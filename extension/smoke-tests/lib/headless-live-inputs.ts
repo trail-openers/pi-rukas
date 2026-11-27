@@ -31,8 +31,11 @@ import { leanStepDeadlineBoundEnabled } from "../../src/lean-step-deadline-bound
 // test-lean-build-reask-pure.ts, its dispatch arms by test-lean-build-reask.ts and its off-arm
 // byte-identity by test-lean-build-reask-off-arm.ts.
 import { leanBuildReaskEnabled } from "../../src/build-reask.ts";
+import {
+  leanProjectRosterEnabled,
+  leanRosterTierLocationEnabled,
+} from "../../src/lean/project-roster-switch.ts";
 import { leanRosterBaseSetupEnabled } from "../../src/lean/roster-base-setup-switch.ts";
-import { leanRosterTierLocationEnabled } from "../../src/lean/project-roster-switch.ts";
 import { leanDetectVerifyEnabled } from "../../src/lean/config-detect.ts";
 import { leanFullTierOperandEnabled } from "../../src/lean/full-tier-operand-switch.ts";
 import { leanPreVerifySharePercent } from "../../src/lean/pre-verify-share-switch.ts";
