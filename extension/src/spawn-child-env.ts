@@ -91,7 +91,9 @@ export function allowedDispatchEnv(
     else dropped.push(key);
   }
   if (dropped.length > 0) {
-    traceWarn(`spawn child env: per-dispatch env keys dropped (not an allowed name): ${dropped.join(", ")}`);
+    traceWarn(
+      `spawn child env: per-dispatch env keys dropped (not an allowed name): ${dropped.join(", ")}`,
+    );
   }
   return Object.keys(kept).length === 0 ? undefined : kept;
 }
