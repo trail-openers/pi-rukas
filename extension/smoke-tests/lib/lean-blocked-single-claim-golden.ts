@@ -12,7 +12,6 @@
  * the model faked. The tool text is the companion's own registration block, which is what Pi hands the model.
  */
 import { readFileSync } from "node:fs";
-import { blockedToolRegistration } from "../../src/blocked-claim-invitation.ts";
 import { BLOCKED_REPORTER_PATH } from "../../src/lean/build-blocked-reporter.ts";
 import { withEnv } from "./env-scope.ts";
 import { CONFLICT, runSingleClaimBuild } from "./lean-blocked-single-claim.ts";
@@ -50,14 +49,23 @@ export type BlockedSingleClaimGolden = Record<"on" | "off", BlockedSingleClaimRe
  * compared against a transcription. The block runs from `pi.registerTool({` to the start of `execute`, where
  * the text the model reads ends and the reply the tool prints begins.
  */
-export function blockedToolText(enabled: boolean): string {
-  // The companion still registers through the same `pi.registerTool({ … })` shape the capture cut on; if it
-  // ever stops doing so, the comparison must stop pretending rather than compare nothing.
+export async function blockedToolText(enabled: boolean): Promise<string> {
+  // On the base tree the wording is spelled out in the companion itself, so the capture reads the registration
+  // block out of the source; from the change onward the wording has a home of its own and the renderer that
+  // owns it prints the very block the source used to spell inline. One import site, two sources of the same
+  // bytes, so the capture and the assertion are comparable byte for byte on either side of the commit.
+  let single: { blockedToolRegistration: (enabled: boolean) => string } | undefined;
+  try {
+    single = await import("../../src/blocked-claim-invitation.ts");
+  } catch {
+    single = undefined;
+  }
   const src = readFileSync(BLOCKED_REPORTER_PATH, "utf8");
   if (!src.includes("pi.registerTool({") || !src.includes("async execute(")) {
     throw new Error("the blocked reporter no longer registers a tool the way the golden was cut");
   }
-  return blockedToolRegistration(enabled);
+  if (single !== undefined) return single.blockedToolRegistration(enabled);
+  return src.slice(src.indexOf("pi.registerTool({"), src.indexOf("async execute("));
 }
 
 /**
@@ -78,7 +86,7 @@ export async function captureBlockedSingleClaim(
     throw new Error(`the record lost the claimed file (got ${JSON.stringify(r.outcome.blockedBy)})`);
   return {
     prompt: r.prompts[0] ?? "",
-    tool: blockedToolText(switchValue !== "0"),
+    tool: await blockedToolText(switchValue !== "0"),
     step: JSON.parse(JSON.stringify(r.outcome)) as unknown,
   };
 }

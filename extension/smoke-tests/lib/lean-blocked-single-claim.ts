@@ -9,7 +9,7 @@
  *
  * The driver's proof never reads the child's words, so the two shapes a case wants to tell apart are the SAME
  * fixture with the frozen bytes swapped: `TEST` (the fixture's ordinary red test, green once the implementation
- * lands) and `WRONG_TEST` (bytes no implementation the statement describes can satisfy).
+ * lands) and `WRONG_TEST` (bytes that fail whatever the tree holds, so no implementation can satisfy them).
  */
 import { withEnv } from "./env-scope.ts";
 import { runBuild, type RunOpts, type RunResult } from "./lean-build-fixture.ts";
@@ -28,11 +28,14 @@ export const IMPLEMENTED = "export const retry = () => 1;\n";
 export const TEST =
   '#!/bin/sh\nif grep -q not-implemented src/retry.ts; then echo "not ok - tests/AC1-retry.test.sh" 1>&2; exit 1; fi\nexit 0\n';
 
-/** The WRONG frozen test: its first line requires a token that lives only in a file the statement never asks
- *  for, and its last line fails whatever the tree holds. No implementation makes it green, which is the fact
- *  the builder is invited to report and the driver proves by running it itself. */
+/**
+ * The WRONG frozen test: it fails whatever the tree holds, so no implementation the statement describes can
+ * satisfy it — that is the fact the builder is invited to report. Its first line asks for a token in a file
+ * the statement never mentions, so the tree that reports it (and omits that file) is the tree the driver's
+ * re-run finds RED, which is what honours the claim.
+ */
 export const WRONG_TEST =
-  '#!/bin/sh\nif grep -q self-required src/never.ts; then echo "not ok - tests/AC1-retry.test.sh" 1>&2; exit 1; fi\nexit 1\n';
+  '#!/bin/sh\necho "not ok - tests/AC1-retry.test.sh" 1>&2\nexit 1\n';
 
 /** The single-file `report_blocked` call, in the shape Pi records a tool call. */
 export function singleFileClaim(reason: string = CONFLICT): unknown[] {

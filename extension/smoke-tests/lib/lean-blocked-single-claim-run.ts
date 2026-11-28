@@ -17,6 +17,7 @@
  * real judge running in a real checkout of the run's base. Only the model is faked: each child writes bytes
  * into its tree and declares its tool calls, and comments are recorded, never posted.
  */
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -37,7 +38,7 @@ import type { RepairRoundDeps } from "../../src/oracle-repair-dispatch.ts";
 import { REPAIR_HEADING } from "../../src/oracle-repair-brief.ts";
 import { specifyOutcome } from "../../src/lean/specify.ts";
 import type { SpecifyDeps } from "../../src/lean/specify.ts";
-import type { Outcome } from "../../src/lean/state.ts";
+import type { Outcome, Step } from "../../src/lean/state.ts";
 import { leanStateFile } from "../../src/lean/state.ts";
 import { repairOutcome } from "../../src/lean/repair.ts";
 import { withRepairBaseTree } from "../../src/oracle-repair-wiring.ts";
@@ -60,16 +61,25 @@ export const SRC_BYTES = "export const retry = () => { throw new Error('not-impl
 /** The implementation the builder may write: the shape the statement describes. */
 export const IMPLEMENTED = "export const retry = () => 1;\n";
 
+/**
+ * The second frozen path a repair case uses. The judge reads each named file's ORIGINAL out of the run's
+ * base commit (`oracle-repair-judge.ts: readOriginal`), so the file a round is asked to correct has to exist
+ * there — and it cannot be `tests/AC1-retry.test.sh`, because `specify` runs its candidates red against the
+ * base and would refuse to re-freeze a file the base already holds. So the wrong test lives here, committed at
+ * the base and claimed by the builder, while the ordinary test at `FROZEN_REL` is what `specify` freezes.
+ */
+export const WRONG_REL = "tests/AC9-wrong.test.sh";
+
 /** The ORDINARY frozen test: red while the source still says `not-implemented`, green once it is implemented.
  *  It names its own path, which is what makes the runner's verdict a real `red`. */
 export const ORDINARY_FROZEN =
   '#!/bin/sh\nif grep -q not-implemented src/retry.ts; then echo "not ok - tests/AC1-retry.test.sh" 1>&2; exit 1; fi\nexit 0\n';
 
-/** The WRONG frozen test: its first line requires a token that only exists in a file the statement never asks
- *  for, and its last line fails whatever the tree holds. No implementation makes it green, which is the fact
- *  the builder is invited to report and the driver proves by running it. */
+/** The WRONG frozen test: it prints a failing case and exits non-zero whatever the tree holds, so no
+ *  implementation the statement describes can satisfy it. That is the fact the builder is invited to report,
+ *  and the driver proves it by running the file on the builder's tree and watching the same red. */
 export const UNSATISFIABLE_FROZEN =
-  '#!/bin/sh\nif grep -q self-required src/never.ts; then echo "not ok - tests/AC1-retry.test.sh" 1>&2; exit 1; fi\nexit 1\n';
+  '#!/bin/sh\necho "not ok - tests/AC1-retry.test.sh" 1>&2\nexit 1\n';
 
 /** A replacement the repair judge ACCEPTS: red at the base (its own check is unsatisfiable there) and it
  *  prints a case the frozen file never printed. */
@@ -80,6 +90,8 @@ export const WEAKENED = '#!/bin/sh\necho "ok - tests/AC1-retry.test.sh"\nexit 0\
 
 /** The builder's own words about the file it claims cannot pass. */
 export const CLAIM_REASON = "the frozen assertion contradicts the problem statement";
+
+
 
 /** The project's per-file runner, and where its tests live. */
 const RUNNER = "sh {file}";
@@ -121,6 +133,27 @@ export interface ClaimRecord {
   stateFile?: { oracleRepair?: boolean; repairsSpent?: number };
 }
 
+/**
+ * The decided `challenge:new-tests` row that puts a committed file into the run's frozen map, in the shape the
+ * adversary's own round writes (`lean-build-fixture.ts` builds the same row for `extraFrozen`).
+ */
+function challengeStep(issue: number, rel: string, bytes: string): Step {
+  return {
+    key: `${String(issue)}:challenge:0`,
+    state: "challenge",
+    startedAt: 2,
+    outcome: { kind: "new-tests", frozen: { [rel]: createHash("sha256").update(bytes).digest("hex") } },
+  };
+}
+
+/**
+ * The decided `challenge:new-tests` row for the file the builder claims, and the only file a repair round can
+ * be asked to correct: `WRONG_REL`, committed at the base so the judge can read its original bytes.
+ */
+function wrongFrozenStep(issue: number, bytes: string): Step {
+  return challengeStep(issue, WRONG_REL, bytes);
+}
+
 function mask(s: string): string {
   return s.replace(/\b[0-9a-f]{40}\b/g, "<sha>");
 }
@@ -160,10 +193,8 @@ const SPECIFY_CHILD: ClaimChildPlan = {
 /** Drive one lean run whose builder files a single-file claim. */
 export async function driveClaimRun(opts: {
   issue?: number;
-  /** The frozen bytes `specify` freezes: the ordinary red test, or the wrong one. */
-  frozen?: string;
-  /** The builder's plan, or one per round. */
-  buildChild?: ClaimChildPlan | ClaimChildPlan[];
+  /** The builder's plan. */
+  buildChild?: ClaimChildPlan;
   /** The specify seat's plan. */
   specifyChild?: ClaimChildPlan;
   /** The repair seat's plan: the bytes it submits as the replacement. */
@@ -174,9 +205,42 @@ export async function driveClaimRun(opts: {
   repairSwitch?: string | undefined;
   /** Whether the run's own gate says green (the default) or red afterwards. */
   verifyGreen?: boolean;
+  /** A tool call to declare INSTEAD of the plan's blocked claim (`[]` for none): the negative control. */
+  toolUses?: unknown[];
+  /**
+   * The bytes the run's BASE holds at `src/retry.ts`. The frozen file is red against the base — that is what
+   * lets `specify` freeze it — so a case whose frozen file checks for something other than `not-implemented`
+   * names the source the base must hold, and the builder leaves that source in place to keep its claim red at
+   * the head too.
+   */
+  baseSource?: string;
+  /**
+   * Bytes to commit at the run's base for `WRONG_REL`, ALONGSIDE the file `specify` freezes, and to hand the
+   * run as a seeded `challenge:new-tests` step so it enters the frozen map. Only a run whose SUBJECT is the
+   * repair round asks for it: the judge reads each named file's ORIGINAL out of the base commit and
+   * hash-checks it against the frozen record (`oracle-repair-judge.ts: readOriginal`), and no file `specify`
+   * froze can be that file — `specify` proves candidates red against the base, so a frozen path has no base
+   * copy to read. The builder claims THIS path, and its tree keeps it red: the same unfinished-source rule
+   * that makes any blocked round honest.
+   */
+  baseFrozen?: string;
+  /**
+   * The bytes the builder's round leaves at `src/retry.ts`. A blocked round is a builder that GAVE UP, so the
+   * default is the unfinished source: the anti-forgery gate runs the named file on this tree and honours the
+   * claim only on the red it watches itself.
+   */
+  headSource?: string;
+  /**
+   * Steps to put in the log before the run's own: the shape a repair case uses to hand the run a second
+   * frozen file — committed at the base, and recorded under a `challenge:new-tests` step the way the
+   * adversary's round records one (see the module header on `WRONG_REL`).
+   */
+  preSteps?: Step[];
 } = {}): Promise<ClaimRecord> {
   const issue = opts.issue ?? CLAIM_ISSUE;
-  const frozen = opts.frozen ?? UNSATISFIABLE_FROZEN;
+  // The wrong-bytes file lives at a second path, so the ordinary test `specify` proves red and freezes is
+  // never shadowed by a base copy of the same name (`baseFrozen`).
+  const wrongRel = opts.baseFrozen === undefined ? FROZEN_REL : WRONG_REL;
   const repo = originRepo({
     // The failing source is part of the repo's FIRST commit: `specify` proves each candidate red against the
     // base, so the source the frozen test fails against has to be there when the base is pinned.
@@ -184,7 +248,13 @@ export async function driveClaimRun(opts: {
       version: 1,
       verify: { fast: "true", test: RUNNER, testDir: TEST_DIR, testGlob: TEST_GLOB },
     },
-    files: { [SRC_REL]: SRC_BYTES },
+    files: {
+      [SRC_REL]: opts.baseSource ?? SRC_BYTES,
+      // The judge reads each named file's ORIGINAL bytes out of the run's base commit and hash-checks them
+      // against the frozen record (`oracle-repair-judge.ts: readOriginal`), so a run that is to reach the
+      // judge holds its frozen file as a base commit as well, and the specify child writes the same bytes.
+      ...(opts.baseFrozen === undefined ? {} : { [WRONG_REL]: opts.baseFrozen }),
+    },
   });
   const comments: string[] = [];
   const restore = setLeanCommentPoster(async (_issue, body) => {
@@ -211,11 +281,20 @@ export async function driveClaimRun(opts: {
       const plan: ClaimChildPlan = isRepair
         ? (opts.repairChild ?? {})
         : isBuilder
-          ? (Array.isArray(opts.buildChild)
-              ? (opts.buildChild[Math.min(buildRounds, opts.buildChild.length - 1)] ??
-                DEFAULT_BUILD_CHILD)
-              : (opts.buildChild ?? DEFAULT_BUILD_CHILD))
-          : (opts.specifyChild ?? SPECIFY_CHILD);
+          ? {
+              // A builder that gave up leaves the source UNFINISHED, so the named file is still red when the
+              // driver re-runs it — see `headSource`.
+              ...(opts.buildChild ?? DEFAULT_BUILD_CHILD),
+              ...(opts.headSource === undefined
+                ? {}
+                : { files: { [SRC_REL]: opts.headSource } }),
+            }
+          : {
+              ...(opts.specifyChild ?? SPECIFY_CHILD),
+              // The frozen bytes are the case's, not the module default's: the record must hash exactly the
+              // file `specify` wrote, or the judge's base-tree check refuses the round for the wrong reason.
+              files: { [FROZEN_REL]: ORDINARY_FROZEN },
+            };
       if (isBuilder) buildRounds += 1;
       const tree = spec.cwd as string;
       for (const [rel, text] of Object.entries(plan.files ?? {})) put(tree, rel, text);
@@ -223,7 +302,9 @@ export async function driveClaimRun(opts: {
       for (const s of plan.submit ?? []) {
         toolUses.push({ name: "submit_tests", arguments: { criterionId: s.criterionId, testFiles: s.testFiles } });
       }
-      if (plan.blocked !== undefined) {
+      if (opts.toolUses !== undefined) {
+        toolUses.push(...opts.toolUses);
+      } else if (plan.blocked !== undefined) {
         toolUses.push({
           name: "report_blocked",
           arguments: {
@@ -318,10 +399,19 @@ export async function driveClaimRun(opts: {
               version: seed.version,
               baseSha: seed.baseSha,
               oracleRepair: opts.repairSwitch !== "0",
+              // The adversary's shape, because it is the shape the frozen map reads: a decided step whose
+              // `frozen` record hashes the committed bytes. Without it the builder's claim for this path is
+              // refused as a file the run never froze.
+              ...(opts.baseFrozen === undefined
+                ? {}
+                : { steps: [challengeStep(issue, WRONG_REL, opts.baseFrozen)] }),
             },
             now: () => FIXED_NOW,
           }),
         );
+        // The live step list is mutated after the run returns, so the log a caller reads is the one the LAST
+        // step wrote — which holds every decided row except the step still in flight. Read the record off the
+        // file, not the object, and the verdict a case asserts is bytes the machine wrote.
         const roundRan = result.run.steps.some((s) => s.state === "repair" && s.outcome !== undefined);
         const outcome = (o: Outcome | undefined): unknown =>
           o === undefined ? undefined : (JSON.parse(mask(JSON.stringify(o))) as unknown);
@@ -333,11 +423,12 @@ export async function driveClaimRun(opts: {
           state: result.run.state,
           code: result.code,
           reason: mask(result.run.result?.reason ?? ""),
-          steps: result.run.steps.map((s) => ({
-            state: s.state,
-            key: s.key,
-            outcome: outcome(s.outcome),
-          })),
+          steps: ((persisted.steps as { state?: string; key?: string; outcome?: unknown }[] | undefined) ??
+            result.run.steps).map((s) => ({
+              state: s.state ?? "",
+              key: s.key ?? "",
+              outcome: s.outcome === undefined ? undefined : JSON.parse(mask(JSON.stringify(s.outcome))),
+            })),
           comments: comments.map(mask),
           failure: leanIssueResult(result.run, result.code).failure,
           build: buildRecord,
