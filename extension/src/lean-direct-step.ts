@@ -32,14 +32,7 @@ import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
-import {
-  type BudgetArms,
-  type BudgetStop,
-  type DispatchUsageRow,
-  budgetStop,
-  dispatchUsageRow,
-  readDispatched,
-} from "./lean/step-budget.ts";
+import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { trace } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
@@ -158,7 +151,12 @@ export async function runDirectAttempt(
 
   // One child, and at most one re-buy after a ceiling stop — the same rule `build` runs by, read
   // from the SAME counter the table bills, so this step cannot spend a round it was not billed.
-  let last: DispatchResult | BudgetStop | undefined;
+  // Only a child that ANSWERED is kept: the ceiling that ended an earlier one is settled here (the
+  // re-buy above), and the handler's question is whether a seat was bought, which the dispatch rows
+  // already answer — a stopped child's text is nobody's verdict, so it is not carried further.
+  // A child that ANSWERED; a ceiling-stopped one is settled at the loop above (re-bought once)
+  // and is nobody's verdict, so only an answer is kept for the fold and the record to describe.
+  let lastResult: DispatchResult | undefined;
   const retriesAllowed = Math.max(0, deps.maxBuildAttempts - deps.buildAttempts);
   for (let tries = 0; ; tries++) {
     const budget = deps.arm(config.buildRow);
@@ -169,24 +167,18 @@ export async function runDirectAttempt(
     rows.push(dispatchUsageRow(result));
     const fired = budget.fired(result);
     if (fired !== undefined) {
-      last = budgetStop(fired);
       // A ceiling-stopped child is re-bought once, and only while the table still has a round to
       // pay for it. Its work rides forward on the commit this step's fold makes.
       if (tries >= retriesAllowed) break;
       trace(`lean/direct: child stopped on its ${fired.limit} ceiling — re-buying once`);
       continue;
     }
-    last = result;
+    lastResult = result;
     // A child that died is not a verdict on the work: the fold below keeps what it wrote, and
     // `review` judges the result. A child that died WITHOUT writing anything folds to nothing and
     // falls through, which is the same answer an empty reply gets.
     break;
   }
-
-  const read = last === undefined ? {} : readDispatched(last);
-  // The ceiling that ended the last child is this step's decision input, not the caller's: it is
-  // read here and acted on by `lean-direct-handler.ts`, which re-buys the seat at most once.
-  const stop = "stop" in read ? read.stop : undefined;
 
   const fold = await normaliseDirectBuild({
     exec: deps.exec,
