@@ -1,0 +1,277 @@
+{
+  "steps": [
+    {
+      "state": "ready",
+      "key": "2676:ready:0",
+      "outcome": {
+        "kind": "ok"
+      }
+    },
+    {
+      "state": "specify",
+      "key": "2676:specify:0",
+      "outcome": {
+        "kind": "ok",
+        "frozen": {
+          "tests/AC1-retry.test.sh": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "tests": {
+          "AC1": [
+            "tests/AC1-retry.test.sh"
+          ]
+        }
+      }
+    },
+    {
+      "state": "build",
+      "key": "2676:build:0",
+      "outcome": {
+        "kind": "ok"
+      }
+    },
+    {
+      "state": "challenge",
+      "key": "2676:challenge:0",
+      "outcome": {
+        "kind": "none"
+      }
+    },
+    {
+      "state": "verify",
+      "key": "2676:verify:0",
+      "outcome": {
+        "kind": "green",
+        "verifiedHead": "<sha>"
+      }
+    },
+    {
+      "state": "publish",
+      "key": "2676:publish:0",
+      "outcome": {
+        "kind": "ok",
+        "prUrl": "https://forge.invalid/o/r/pull/7",
+        "publishedHead": "<sha>",
+        "draft": false,
+        "reason": "already on origin, published PR https://forge.invalid/o/r/pull/7 at <sha12>"
+      }
+    },
+    {
+      "state": "review",
+      "key": "2676:review:0",
+      "outcome": {
+        "kind": "done",
+        "reason": "review is not part of this golden"
+      }
+    },
+    {
+      "state": "ci",
+      "key": "2676:ci:0",
+      "outcome": {
+        "kind": "green"
+      }
+    }
+  ],
+  "stateFile": {
+    "keys": [
+      "schema",
+      "issue",
+      "version",
+      "models",
+      "baseSha",
+      "branch",
+      "state",
+      "counters",
+      "steps",
+      "result"
+    ],
+    "counters": [
+      "buildAttempts",
+      "challengeDone",
+      "reviewDone",
+      "ciFixUsed",
+      "draft"
+    ]
+  },
+  "runSection": "## Run\n- pi-rukas <version>\n- base `<sha>`\n- models: —\n",
+  "result": {
+    "issue": 2676,
+    "status": "handoff",
+    "stateFile": ".pi/lean-state/2676.json",
+    "durationMs": 0,
+    "steps": [
+      {
+        "step": "ready",
+        "startedAt": "2023-11-14T22:13:20.000Z",
+        "endedAt": "2023-11-14T22:13:20.000Z"
+      },
+      {
+        "step": "specify",
+        "startedAt": "2023-11-14T22:13:20.000Z",
+        "endedAt": "2023-11-14T22:13:20.000Z"
+      },
+      {
+        "step": "build",
+        "startedAt": "2023-11-14T22:13:20.000Z",
+        "endedAt": "2023-11-14T22:13:20.000Z"
+      },
+      {
+        "step": "challenge",
+        "startedAt": "2023-11-14T22:13:20.000Z",
+        "endedAt": "2023-11-14T22:13:20.000Z"
+      },
+      {
+        "step": "verify",
+        "startedAt": "2023-11-14T22:13:20.000Z",
+        "endedAt": "2023-11-14T22:13:20.000Z"
+      },
+      {
+        "step": "publish",
+        "startedAt": "2023-11-14T22:13:20.000Z",
+        "endedAt": "2023-11-14T22:13:20.000Z"
+      },
+      {
+        "step": "review",
+        "startedAt": "2023-11-14T22:13:20.000Z",
+        "endedAt": "2023-11-14T22:13:20.000Z"
+      },
+      {
+        "step": "ci",
+        "startedAt": "2023-11-14T22:13:20.000Z",
+        "endedAt": "2023-11-14T22:13:20.000Z"
+      }
+    ],
+    "exitCode": 10,
+    "resumable": false,
+    "driver": "lean",
+    "usage": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "cost": 0,
+      "turns": 0,
+      "toolCalls": 0,
+      "toolErrors": 0,
+      "dispatches": 0,
+      "byRole": {}
+    },
+    "branch": "lean/issue-2676",
+    "prState": "ready",
+    "cap": "review-incomplete",
+    "reviewComplete": false,
+    "prUrl": "https://forge.invalid/o/r/pull/7",
+    "gates": {
+      "specify": {
+        "frozen": {
+          "tests/AC1-retry.test.sh": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "tests": {
+          "AC1": [
+            "tests/AC1-retry.test.sh"
+          ]
+        }
+      },
+      "challenge": {
+        "kind": "none"
+      },
+      "verify": [
+        {
+          "state": "verify",
+          "kind": "green",
+          "tiers": null,
+          "tiersTotal": null,
+          "criteria": null,
+          "criteriaTotal": null,
+          "projectTestsRan": null,
+          "newlyFailing": null,
+          "newlyFailingTotal": null
+        },
+        {
+          "state": "ci",
+          "kind": "green",
+          "tiers": null,
+          "tiersTotal": null,
+          "criteria": null,
+          "criteriaTotal": null,
+          "projectTestsRan": null,
+          "newlyFailing": null,
+          "newlyFailingTotal": null
+        }
+      ],
+      "review": {
+        "kind": "done",
+        "rounds": null,
+        "waves": null,
+        "wavesTotal": null,
+        "reviewBound": null
+      },
+      "handback": {
+        "reason": null,
+        "head": "<sha>",
+        "verified": true,
+        "unshipped": null
+      }
+    }
+  },
+  "machine": {
+    "pairs": 30,
+    "kinds": {
+      "ready": [
+        "ok",
+        "fail",
+        "infra",
+        "setup"
+      ],
+      "specify": [
+        "ok",
+        "no-red-test",
+        "red-test-gap",
+        "budget"
+      ],
+      "build": [
+        "ok",
+        "exhausted",
+        "budget",
+        "blocked"
+      ],
+      "repair": [
+        "repaired",
+        "refused"
+      ],
+      "challenge": [
+        "new-tests",
+        "none",
+        "budget",
+        "skipped"
+      ],
+      "verify": [
+        "green",
+        "red"
+      ],
+      "publish": [
+        "ok"
+      ],
+      "review": [
+        "done",
+        "fixed"
+      ],
+      "ci": [
+        "green",
+        "red"
+      ],
+      "land": [
+        "merged",
+        "refused"
+      ],
+      "handback": [
+        "done"
+      ],
+      "decline": [
+        "done",
+        "report-failed"
+      ]
+    }
+  },
+  "state": "handed-back",
+  "code": 10
+}
