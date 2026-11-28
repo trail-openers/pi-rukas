@@ -3,7 +3,7 @@ import { BLOCKED_EVIDENCE_OUTPUT_CAP, type EvidenceLine } from "../oracle-repair
 /**
  * lean/build-blocked — the anti-forgery gate for a build child's claim that its frozen tests cannot be met
  * (`blocked-claim-invitation.ts` names the shapes; one executed question decides them). The report is
- * narration, not executed evidence, so the driver honours it only when BOTH hold:
+ * narration, so the driver honours it only when BOTH hold:
  *
  *   1. **every named path is in the run's frozen map** — read off the same `frozenFromLog` every other reader
  *      of the contract uses;
