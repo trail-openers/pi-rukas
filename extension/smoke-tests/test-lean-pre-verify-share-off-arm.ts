@@ -44,7 +44,7 @@ import {
   driveOffArm,
   type ShareGolden,
 } from "./lib/lean-pre-verify-share-golden.ts";
-import { OUTCOME_KINDS, hasTransition } from "../src/lean/machine.ts";
+import { HANDLER_STATES, OUTCOME_KINDS, hasTransition } from "../src/lean/machine.ts";
 import { withEnv } from "./lib/env-scope.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -195,10 +195,22 @@ const textOf = (g: ShareGolden): string => comparable(g);
       OUTCOME_KINDS.challenge,
     )})`,
   );
-  // The pair COUNT is `test-lean-machine.ts`'s assertion, not this suite's: a suite that pins an
-  // absolute count goes stale the moment an unrelated step lands, and its red then reads as a
-  // problem with the step it is about. What belongs here is only what this branch owns — the
-  // challenge kind list above, checked by identity against the capture.
+  // The absolute pair count, re-derived from the live registry: the capture saw 27 forward pairs,
+  // and every kind this branch's own steps added is one pair each (challenge's `skipped`, and the
+  // two answers of the new `direct` state). A count that moved for any other reason has nowhere to
+  // be explained but here — a delta that silently absorbs an unrelated step is the failure mode of
+  // a bare `pairs === 30`.
+  const added = OUTCOME_KINDS.challenge.length - 3 + (OUTCOME_KINDS.direct?.length ?? 0);
+  let pairs = 0;
+  for (const state of HANDLER_STATES) for (const kind of OUTCOME_KINDS[state]) pairs++;
+  assert(
+    pairs === 30 + added &&
+      captured?.machine.pairs === 27 &&
+      OUTCOME_KINDS.challenge.every((k) => hasTransition("challenge", k)),
+    `(d) one edge per new kind: the 30 pairs the skipped kind left behind, plus the ${String(
+      added,
+    )} this branch's steps add (got ${String(pairs)})`,
+  );
   console.log("pre-verify-share: the registry's skipped kind and its edge are pinned to the live table");
 }
 

@@ -31,6 +31,9 @@ import { publishOutcome } from "../../src/lean/publish.ts";
 import { renderPiSpec } from "../../src/lean/spec.ts";
 import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
 import { leanStateFile } from "../../src/lean/state.ts";
+import { INITIAL_COUNTERS } from "../../src/lean/state.ts";
+import type { LeanRun } from "../../src/lean/state.ts";
+import { foldLog } from "../../src/lean/resume.ts";
 import type { Outcome, Step } from "../../src/lean/state.ts";
 import type { DispatchSpec } from "../../src/types.ts";
 import type { DispatchResult } from "../../src/types.ts";
@@ -175,6 +178,16 @@ export async function runDirectCase(opts: {
   childDies?: { killCause?: string; errorStop?: string };
   /** The direct gate's deps, for a case that drives its refusals directly. */
   telemetry?: unknown;
+  /** Throw from this step instead of answering it: the shape a harness fault reaches the engine as. */
+  stepThrows?: Step["state"];
+  /** Run the engine a second time over the record this run left (see `crash`/`truncate`). */
+  resumeFrom?: DirectCaseRun;
+  /** The record is the one `runLean` wrote: the counters of a run that SATS at `direct` with no
+   *  decided row (a visit that died before its outcome persisted), so the fold and not a hand-written
+   *  array decides where the resume starts. */
+  crash?: { buildAttempts: number; draft: boolean; state?: Step["state"] };
+  /** Drop the newest N log rows before resuming, so a case can cut the run off mid-flight. */
+  truncate?: number;
   /** The seed's mode stamp. `true` is the on arm; `undefined` writes no key. */
   directFirst?: boolean;
   /** Rounds the table has already billed when this visit starts. */
@@ -182,7 +195,18 @@ export async function runDirectCase(opts: {
   /** Extra scripted verdicts, by state, overriding the defaults below. */
   scripted?: Partial<Record<Step["state"], Outcome>>;
 }): Promise<DirectCaseRun> {
-  const repo = originRepo({ workJson: { version: 1, verify: { fast: "true" } } });
+  // A resume drives the SAME repository the first visit built: a second temp repo would be a second
+  // run, not a resume, and nothing about the log's position would be observable.
+  const repo =
+    opts.resumeFrom === undefined
+      ? originRepo({ workJson: { version: 1, verify: { fast: "true" } } })
+      : {
+          repoRoot: opts.resumeFrom.repoRoot,
+          originHead: "",
+          tip: "",
+          gitBin: undefined,
+          dispose: () => {},
+        };
   const prompts: string[] = [];
   const created: { title: string; head: string; body: string }[] = [];
   try {
@@ -190,8 +214,10 @@ export async function runDirectCase(opts: {
     if (seed.baseSha === "") throw new Error(`seed failed: ${seed.why ?? "no reason"}`);
     const branch = `lean/issue-${String(ON_ISSUE)}`;
     const wt = specifyWorktreePath(repo.repoRoot, ON_ISSUE);
-    mkdirSync(path.join(repo.repoRoot, ".worktrees"), { recursive: true });
-    spawnGit(repo.repoRoot, "worktree", "add", "-q", "-b", branch, wt, "main");
+    if (opts.resumeFrom === undefined) {
+      mkdirSync(path.join(repo.repoRoot, ".worktrees"), { recursive: true });
+      spawnGit(repo.repoRoot, "worktree", "add", "-q", "-b", branch, wt, "main");
+    }
     // The worktree starts as the base commit and CLEAN. A case's child writes into it; a fixture
     // file left untracked here would be captured by the fold and read as the child's work.
 
@@ -214,6 +240,7 @@ export async function runDirectCase(opts: {
       ...opts.scripted,
     };
     const of = (state: Step["state"]): Outcome => {
+      if (opts.stepThrows === state) throw new Error(`the ${state} step could not be run`);
       const o = scriptedDefaults[state];
       if (o === undefined) throw new Error(`no scripted outcome for ${state}`);
       return o;
@@ -300,6 +327,48 @@ export async function runDirectCase(opts: {
       decline: async () => of("decline"),
     };
 
+    const statePath = leanStateFile(repo.repoRoot, ON_ISSUE);
+    if (opts.resumeFrom !== undefined) {
+      // A resume is the SAME record read back, not a rebuilt one: the file the first visit wrote is
+      // the only thing that may seed the second, which is what makes "already attempted" observable.
+      // A crashed visit is reproduced by DELETING its rows and the counters that visit moved, so the
+      // fold — not a hand-written array — decides where the second visit starts.
+      if (opts.crash !== undefined) {
+        const c = opts.crash;
+        // The counters are the engine's OWN fold of the rows that visit really made — the precedent
+        // `lib/lean-resume-fixture.ts` sets — never numbers this file invents. The crashed visit's
+        // rows are gone, so the fold of what remains is exactly what the dead process had persisted.
+        const prior = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
+        const kept = Array.isArray(prior.steps)
+          ? prior.steps.filter((s) => (s as Step).state !== "direct")
+          : [];
+        const counters = foldCounters(kept, c.buildAttempts, c.draft);
+        writeFileSync(
+          statePath,
+          JSON.stringify(
+            {
+              schema: 1,
+              issue: ON_ISSUE,
+              state: c.state ?? "direct",
+              version: seed.version,
+              models: {},
+              baseSha: seed.baseSha,
+              branch,
+              directFirst: true,
+              counters,
+              steps: [],
+            },
+            null,
+            2,
+          ),
+        );
+      } else {
+        const prior = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
+        if (opts.truncate !== undefined && Array.isArray(prior.steps))
+          prior.steps = prior.steps.slice(0, Math.max(0, prior.steps.length - opts.truncate));
+        writeFileSync(statePath, JSON.stringify(prior, null, 2));
+      }
+    }
     const result = await withStubForge(fakeGhDir(ON_SPEC_BODY), () =>
       runLean({
         repoRoot: repo.repoRoot,
@@ -316,7 +385,7 @@ export async function runDirectCase(opts: {
         now: () => ON_NOW,
       }),
     );
-    const statePath = leanStateFile(repo.repoRoot, ON_ISSUE);
+    const stateFile = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
     return {
       result,
       wt,
@@ -324,7 +393,7 @@ export async function runDirectCase(opts: {
       created,
       prompts,
       head: await headOf(wt),
-      stateFile: JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>,
+      stateFile,
     };
   } catch (err) {
     // The state file and the worktree are the case's evidence, so they are read BEFORE this returns
@@ -333,6 +402,30 @@ export async function runDirectCase(opts: {
     // `dispose` takes the temp dir, and the OS reaps it.
     throw err;
   }
+}
+
+/**
+ * The counters the engine's own fold leaves after `steps`, with the two facts the crashed visit had
+ * already settled overlaid: the purse it spent before it died, and the red marker the edge entering
+ * `direct` set. Every other number is the fold's, so the resumed run starts where a real crash left it.
+ */
+function foldCounters(steps: Step[], buildAttempts: number, draft: boolean): LeanRun["counters"] {
+  const base: LeanRun = {
+    schema: 1,
+    issue: ON_ISSUE,
+    version: "test",
+    models: {},
+    baseSha: "",
+    branch: "",
+    state: "ready",
+    counters: { ...INITIAL_COUNTERS },
+    steps,
+  };
+  return {
+    ...foldLog(base, "direct-crash fixture log").pos.counters,
+    buildAttempts,
+    draft,
+  };
 }
 
 /** `git <args>` in `dir`, throwing on failure. */

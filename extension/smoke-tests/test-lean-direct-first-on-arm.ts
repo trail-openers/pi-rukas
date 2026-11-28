@@ -317,4 +317,136 @@ const untagged = await withEnv(ON, () => runDirectCase({ turns: [{ writes: SOURC
   console.log("  ✓ (g) the direct brief names no oracle and no report valve");
 }
 
+// ---------------------------------------------------------------------------
+// (i) A resumed run never repeats a direct attempt, and a crashed one re-runs it exactly once.
+// The record is built by DRIVING the engine and then cutting the log, never by hand-writing rows:
+// the fold decides where a resume starts, so a hand-built array would only prove the array.
+{
+  // A decided `direct` row, followed by the steps that came after it, is a completed attempt.
+  const first = await withEnv(ON, () =>
+    runDirectCase({ turns: [{ writes: SOURCE_WRITE }], directFirst: true }),
+  );
+  assert.equal(
+    first.result.run.steps.filter((s) => s.state === "direct").length,
+    1,
+    "(i) the first visit made its one attempt",
+  );
+  const resumed = await withEnv(ON, () =>
+    runDirectCase({ turns: [{ writes: SOURCE_WRITE }], directFirst: true, resumeFrom: first }),
+  );
+  assert.equal(
+    resumed.result.run.steps.filter((s) => s.state === "direct" && s.outcome !== undefined)
+      .length,
+    1,
+    "(i) a resume over a decided direct row adds no second attempt",
+  );
+  assert.equal(resumed.prompts.length, 0, "(i) the resume dispatched no child at all");
+
+  // The crashed visit: the engine wrote the `direct` row ahead and died before its outcome, so the
+  // purse is already spent and the log's newest row is `ready`. The fold must answer "this visit is
+  // owed" and re-run the child ONCE — a run that skipped it would deliver nothing, and a run that
+  // re-ran it every visit would spend a purse the table already billed.
+  const crashed = await withEnv(ON, () =>
+    runDirectCase({
+      turns: [{ writes: SOURCE_WRITE }],
+      directFirst: true,
+      resumeFrom: first,
+      crash: { buildAttempts: 1, draft: false },
+    }),
+  );
+  const decided = crashed.result.run.steps.filter(
+    (s) => s.state === "direct" && s.outcome !== undefined,
+  );
+  assert.equal(decided.length, 1, "(i) the crashed visit's direct step re-ran once");
+  assert.equal(
+    crashed.prompts.length,
+    1,
+    "(i) the re-run bought exactly one child, not two",
+  );
+  assert.equal(
+    decided[0]?.outcome?.kind,
+    "delivered",
+    "(i) the re-run delivered the work its child wrote",
+  );
+  console.log("  ✓ (i) a resume never repeats a direct attempt; a crash re-runs it once");
+}
+
+// ---------------------------------------------------------------------------
+// (j) A throw and a kill of the direct CHILD both fall through to specify, with the dispatched
+// step sequence asserted. A child that died is not a verdict on the work, and it is not a handback.
+{
+  const threw = await withEnv(ON, () =>
+    runDirectCase({
+      turns: [{ dies: { errorStop: "provider refused" } }],
+      directFirst: true,
+    }),
+  );
+  const seq = threw.result.run.steps.map((s) => s.state).join(" ");
+  assert.equal(
+    threw.result.run.steps.find((s) => s.state === "direct")?.outcome?.kind,
+    "fell-through",
+    "(j) a child that threw is a fall-through, not a handback",
+  );
+  assert.equal(
+    seq,
+    "ready direct specify build verify publish review ci land",
+    "(j) the throw took the frozen route, in order",
+  );
+
+  const killed = await withEnv(ON, () =>
+    runDirectCase({ turns: [{ dies: { killCause: "timeout" } }], directFirst: true }),
+  );
+  assert.equal(
+    killed.result.run.steps.find((s) => s.state === "direct")?.outcome?.kind,
+    "fell-through",
+    "(j) a child killed with nothing on the tree is a fall-through too",
+  );
+  assert.equal(
+    killed.result.run.steps.map((s) => s.state).join(" "),
+    "ready direct specify build verify publish review ci land",
+    "(j) the kill took the same route, and no handback step ran",
+  );
+  assert.equal(
+    killed.result.run.steps.some((s) => s.state === "handback"),
+    false,
+    "(mutation guard) a killed direct child must never reach the throw-to-handback arm",
+  );
+  console.log("  ✓ (j) a thrown and a killed direct child both fall through to specify");
+}
+
+// ---------------------------------------------------------------------------
+// (k) A review that THROWS over a delivered direct head hands that head back, recorded. The
+// review-incomplete machinery only records a head over a DECIDED green verify, and a direct run has
+// no `verify` row at all — so the smallest change that keeps the bytes is the one the design names:
+// the delivered direct row's own gate answers the question that reader asks.
+{
+  const reviewThrew = await withEnv(ON, () =>
+    runDirectCase({
+      turns: [{ writes: SOURCE_WRITE }],
+      directFirst: true,
+      stepThrows: "review",
+      scripted: { handback: { kind: "done", posted: true } },
+    }),
+  );
+  const run = reviewThrew.result.run;
+  assert.equal(run.code, 10, "(k) a review throw over a delivered head ends the run handed back");
+  const hb = run.steps.find((s) => s.state === "handback")?.outcome;
+  assert.equal(
+    typeof hb?.shippedHead,
+    "string",
+    "(k) the handback must RECORD the delivered head, not discard it",
+  );
+  assert.equal(
+    hb?.shippedHead,
+    run.steps.find((s) => s.state === "direct")?.outcome?.directHead,
+    "(k) the head recorded is the head the direct fold made",
+  );
+  assert.equal(
+    hb?.shippedVerified,
+    false,
+    "(k) no gate of this run certified those bytes, so the record says so",
+  );
+  console.log("  ✓ (k) a review throw over a delivered direct head records the head at exit 10");
+}
+
 console.log("All lean direct-first on-arm checks passed.");
