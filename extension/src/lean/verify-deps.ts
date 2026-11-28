@@ -54,18 +54,9 @@ export const RED_REASON_TAIL_CLIP = 3072;
  * `build`'s re-entry prompt re-clips through this function, so record and prompt agree.
  */
 export function clipReason(reason: string): string {
-  return clipReasonTo(reason, RED_REASON_CLIP, RED_REASON_TAIL_CLIP);
-}
-
-/**
- * The same head-and-tail clip at a bound the caller names, with the TAIL kept at most `tail`.
- * A record whose own reader refuses a reason over its cap is clipped through THIS, at that cap:
- * one clipper, and the bound a producer writes is the bound a loader enforces.
- */
-export function clipReasonTo(reason: string, cap: number, tail: number): string {
-  if (reason.length <= cap) return reason;
-  const keep = cap - Math.min(tail, cap - 1) - 1;
-  return `${reason.slice(0, keep)}…${reason.slice(reason.length - Math.min(tail, cap - 1))}`;
+  if (reason.length <= RED_REASON_CLIP) return reason;
+  const head = RED_REASON_CLIP - RED_REASON_TAIL_CLIP - 1;
+  return `${reason.slice(0, head)}…${reason.slice(reason.length - RED_REASON_TAIL_CLIP)}`;
 }
 
 /** `verify`'s dependencies in production form: the real executor and config read. */

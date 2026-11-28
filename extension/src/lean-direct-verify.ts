@@ -38,7 +38,6 @@ import {
 import type { ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
 import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import { commandCriteriaOutcome } from "./lean/verify-commands.ts";
-import { clipReasonTo } from "./lean/verify-deps.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
@@ -100,7 +99,10 @@ function refused(name: string, reason: string): Leg {
  * last.
  */
 function directReason(reason: string): string {
-  return clipReasonTo(reason, DIRECT_VERIFY_REASON_CAP, DIRECT_REASON_TAIL);
+  if (reason.length <= DIRECT_VERIFY_REASON_CAP) return reason;
+  const tail = Math.min(DIRECT_REASON_TAIL, DIRECT_VERIFY_REASON_CAP - 1);
+  const head = DIRECT_VERIFY_REASON_CAP - tail - 1;
+  return `${reason.slice(0, head)}…${reason.slice(reason.length - tail)}`;
 }
 
 /** How much TAIL one leg's words may hold inside the record's cap. */
