@@ -16,9 +16,6 @@
  * `lean-oracle-repair-switch.ts`, and the lean line cap counts only what lives in the engine directory.
  */
 
-/** The child argv flag that carries the choice to the companion that registers the tool. */
-export const BLOCKED_SINGLE_CLAIM_FLAG = "--blocked-single-claim";
-
 /** The companion's environment key: what the dispatch site stamps for the child that loads the companion. */
 export const BLOCKED_SINGLE_CLAIM_ENV = "PI_ENSEMBLE_LEAN_BLOCKED_SINGLE_CLAIM";
 

@@ -11,7 +11,6 @@
  * fixture with the frozen bytes swapped: `TEST` (the fixture's ordinary red test, green once the implementation
  * lands) and `WRONG_TEST` (bytes that fail whatever the tree holds, so no implementation can satisfy them).
  */
-import { withEnv } from "./env-scope.ts";
 import { runBuild, type RunOpts, type RunResult } from "./lean-build-fixture.ts";
 
 /** The frozen acceptance test the builder claims cannot pass. */

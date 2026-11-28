@@ -354,8 +354,6 @@ export interface RunOpts {
   clock?: ClockOpts;
   buildStartedAt?: number; // #2660 — the start the deadline's bound measures from
   armedOpts?: ArmedOptsSink; // #2660 — the arms each dispatch was handed, in order
-  /** Where to record each dispatch's `env` additions (see `RunResult.childEnvs`). */
-  childEnvs?: ChildEnvSink;
   reask?: ReaskOpts; // #2661 the seam the case answers + per-child acts
   // The resumed-child seam, in the slot `buildDeps()` fills, and the run's mode as `command.ts`
   // threads it (#2661). Not inside `reask.deps`: that bag is applied last and would overwrite a leaf
@@ -406,7 +404,6 @@ export async function runBuild(opts: RunOpts): Promise<RunResult> {
     specs.push(spec);
     prompts.push(spec.prompt);
     extraArgs.push(o.extraArgs ?? []);
-    recordDispatchChildEnv(opts.childEnvs, o.env);
     recordDispatchChildEnv(childEnvs, o.env); // #2680 — the stamp the child's companion reads
     opts.onProgressTick?.(o.onProgress);
     childActed = dispatchActs(opts.reask, opts.child, dispatched, childActed, spec, built);

@@ -27,6 +27,7 @@ import {
   CLAIM_REASON,
   FROZEN_REL,
   ORDINARY_FROZEN,
+  SRC_BYTES,
   SRC_REL,
   UNSATISFIABLE_FROZEN,
   driveClaimRun,
@@ -121,18 +122,25 @@ const GAVE_UP = { blocked: [FROZEN_REL] };
     "(2) a single-file claim on a merely-unfinished test is honoured on the driver's own red",
   );
   // And the wrong-shape file: bytes no implementation satisfies, which the driver's re-run also finds red.
+  // The field is the fixture's `frozenText`: a case that named a field the harness does not read would
+  // silently re-run the ordinary frozen test and still print a green line here.
   const wrong = await driveClaimRun({
     issue: 2783,
-    frozenBytes: UNSATISFIABLE_FROZEN,
+    buildChild: { blocked: [FROZEN_REL], files: { [SRC_REL]: SRC_BYTES } },
+    frozenText: UNSATISFIABLE_FROZEN,
   });
   assert(
     wrong.steps.find((x) => x.state === "build")?.outcome?.kind === "blocked",
     "(2) and the unsatisfiable file reaches the same verdict through the same door",
   );
+
 }
 
 // ── (3) a claim for a test that passes at the head is refused, as today ──
 {
+  // The prompt and the tool text are rendered from the ENVIRONMENT at call time, so the arm is pinned
+  // rather than inherited: an off-arm host would otherwise be judged as the shipped default.
+  await withEnv({ [BLOCKED_SINGLE_CLAIM_KNOB]: "1" }, async () => {
   const r = await runSingleClaimBuild(2783, {
     // The child gave up, but the file it named goes green the moment the statement's implementation exists —
     // and the child shipped exactly that. The driver runs it and sees a green, so nothing was proved.
@@ -146,6 +154,7 @@ const GAVE_UP = { blocked: [FROZEN_REL] };
     `(3) a green named test means no blocked verdict (got ${r.outcome?.kind ?? r.threw?.message})`,
   );
   assert(r.outcome?.blockedBy === undefined, "(3) and no claim is recorded");
+  });
 }
 
 // ── (4) the two claim shapes, on and off ──
@@ -187,6 +196,8 @@ const GAVE_UP = { blocked: [FROZEN_REL] };
 
 // ── (5) the guards the invitation must not have loosened ──
 {
+  // Pinned like (3): these two runs read the invitation from the environment too.
+  await withEnv({ [BLOCKED_SINGLE_CLAIM_KNOB]: "1" }, async () => {
   // A claim naming a file the run never froze is refused before anything is run: the frozen map is the first
   // door for either shape.
   const INVENTED = "tmp-invented.test.sh";
@@ -221,6 +232,7 @@ const GAVE_UP = { blocked: [FROZEN_REL] };
       claimed.outcome.blockedBy?.[FROZEN_REL] === "the statement says X, the case asserts Y",
     `(5) and an unclassified reason is recorded as the child wrote it (got ${JSON.stringify(claimed.outcome?.blockedBy)})`,
   );
+  });
 }
 
 for (const dir of ROOTS) {
