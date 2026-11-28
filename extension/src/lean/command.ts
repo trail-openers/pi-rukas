@@ -18,10 +18,7 @@
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { execp } from "../exec.ts";
-import { leanDirectFirstEnabled } from "../lean-direct-first-switch.ts";
-import { directDeps, directOutcome } from "../lean-direct-handler.ts";
-import { leanOracleRepairEnabled } from "../lean-oracle-repair-switch.ts";
-import { armsStepBudget, stepDispatchArms } from "../lean-step-bound.ts";
+import { directHandlerEntry, directStamps } from "../lean-direct-wiring.ts";
 import { repairDeps } from "../oracle-repair-wiring.ts";
 import { spawnSpecialist } from "../spawn.ts";
 import type { DispatchSpec } from "../types.ts";
@@ -377,7 +374,7 @@ export function phase1Handlers(
       return { kind: "infra", reason: facts.failedRules.join("; "), ...rowsField(facts) };
     return { kind, failedRules: facts.failedRules, ...rowsField(facts) };
   };
-  handlers.direct = (ctx) => directOutcome(ctx, directDeps(headless, repoRoot, issue, ctx));
+  handlers.direct = directHandlerEntry(headless, repoRoot, issue);
   handlers.specify = (ctx) => specifyOutcome(ctx, specifyDeps(headless));
   handlers.build = (ctx) => buildOutcome(ctx, buildDeps(headless), headless);
   handlers.repair = (ctx) =>
@@ -430,14 +427,7 @@ export async function runWorkLean(
     repoRoot,
     issue,
     handlers: handlersFor(repoRoot, issue, opts, seed),
-    // Read ONCE, at creation, and persisted: a resume ignores the seed, so a run keeps the reading its
-    // first visit stamped.
-    seed: {
-      version: seed.version,
-      baseSha: seed.baseSha,
-      oracleRepair: leanOracleRepairEnabled(),
-      directFirst: leanDirectFirstEnabled(),
-    },
+    seed: { version: seed.version, baseSha: seed.baseSha, ...directStamps() },
     // The flag travels as a VALUE (`flagBudgetMs` mints the brand from the verb's parsed
     // minutes), never as an env write: one run's `--timeout` must not become the deadline of every
     // later dispatch this process makes.

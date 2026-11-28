@@ -11,10 +11,7 @@
  * wrong shape is a record that reads as evidence and never matches.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
-import {
-  type DirectVerifyRecord,
-  directVerifyProblem,
-} from "../lean-direct-fields.ts";
+import { type DirectVerifyRecord, directVerifyProblem } from "../lean-direct-fields.ts";
 import { repairOutcomeProblem, validatedRepairFields } from "../oracle-repair-fields.ts";
 import { preservedOutcomeField, preservedOutcomeProblem } from "../preserved-record.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
@@ -502,9 +499,7 @@ export function buildOutcome(oc: Record<string, unknown>): Outcome {
       ? { directHead: oc.directHead }
       : {}),
     ...(oc.review === undefined ? {} : { review: buildReviewRecord(oc.review) }),
-    ...(oc.directVerify === undefined
-      ? {}
-      : { directVerify: buildDirectVerify(oc.directVerify) }),
+    ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...(isBudgetLimit(oc.limit) ? { limit: oc.limit } : {}),
     ...(isCount(oc.value) ? { value: oc.value as number } : {}),
