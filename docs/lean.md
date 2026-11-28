@@ -899,7 +899,12 @@ reading of the same facts is `issues[].gates.handback.verified`, a `boolean | nu
 `null` means the projection has no answer (`work-lean-gates.ts`), present only when
 `features.leanGates` is reported ([headless.md](headless.md)). Every other handback is
 unchanged. The rule ships default-on with no switch of its own; the rewind's push is
-unforced and `--atomic`, so the lease is what authorises the move.
+unforced and `--atomic`, so the lease is what authorises the move. Every origin read the
+handback makes crosses the same transport the push does and so runs through the driver's
+network-git wrapper, which sets `GIT_TERMINAL_PROMPT=0` and adds `-o BatchMode=yes` and
+`-o ConnectTimeout=30` to `GIT_SSH_COMMAND` **only where the operator's own value does not
+already carry them** — so an origin that needs an interactive credential is supported by
+setting your own `GIT_SSH_COMMAND`, which the wrapper keeps rather than overwrites.
 
 ### Republishing to the PR the run's own `publish` opened
 
