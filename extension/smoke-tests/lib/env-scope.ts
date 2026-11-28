@@ -15,11 +15,11 @@
 type Env = Record<string, string | undefined>;
 
 /** Run `body` with `overrides` applied to `process.env`, restoring on the way out. */
-export async function withEnv(
+export async function withEnv<T>(
   overrides: Record<string, string | undefined>,
-  body: () => Promise<void>,
+  body: () => Promise<T>,
   env: Env = process.env as Env,
-): Promise<void> {
+): Promise<T> {
   const saved: Env = {};
   for (const k of Object.keys(overrides)) saved[k] = env[k];
   for (const [k, v] of Object.entries(overrides)) {
@@ -27,7 +27,7 @@ export async function withEnv(
     else env[k] = v;
   }
   try {
-    await body();
+    return await body();
   } finally {
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete env[k];

@@ -1,0 +1,105 @@
+/**
+ * lib/lean-blocked-single-claim-golden — the artefacts the widened claim invitation rewrites, captured through
+ * the production path: the builder's kickoff prompt and the text `report_blocked` registers with.
+ *
+ * `test-lean-blocked-single-claim-off-arm.ts` compares both, at `PI_ENSEMBLE_LEAN_BLOCKED_SINGLE_CLAIM=0`,
+ * against `fixtures/lean-state/blocked-single-claim-off-2680.json` — captured ONCE from the base commit by
+ * `fixtures/lean-state/capture-blocked-single-claim-off.ts`. A golden taken from the build that owns the switch
+ * compares the switch with itself, which is why the capture and the comparison never share a tree.
+ *
+ * The prompt is the one the real step dispatched: `lib/lean-build-fixture.ts` drives the real `build` step over
+ * a real temp git repo, with a real frozen script and the real `sh {file}` runner the driver re-runs, and only
+ * the model faked. The tool text is the companion's own registration block, which is what Pi hands the model.
+ */
+import { readFileSync } from "node:fs";
+import { blockedToolRegistration } from "../../src/blocked-claim-invitation.ts";
+import { BLOCKED_REPORTER_PATH } from "../../src/lean/build-blocked-reporter.ts";
+import { withEnv } from "./env-scope.ts";
+import { CONFLICT, runSingleClaimBuild } from "./lean-blocked-single-claim.ts";
+
+/** The committed path of the fixture, relative to `smoke-tests/`. */
+export const BLOCKED_SINGLE_CLAIM_FIXTURE = "fixtures/lean-state/blocked-single-claim-off-2680.json";
+/** The env name the switch reads. */
+export const BLOCKED_SINGLE_CLAIM_KNOB = "PI_ENSEMBLE_LEAN_BLOCKED_SINGLE_CLAIM";
+/** The commit the golden was captured from — the last one whose invitation names only the conflict shape. */
+export const BLOCKED_SINGLE_CLAIM_BASE_COMMIT = "b840e0ef7b";
+
+/** The frozen acceptance test the builder claims cannot pass — also the file the driver ran red. */
+export const FROZEN_REL = "tests/AC1-retry.test.sh";
+
+/** What one arm of the switch leaves: the two texts the builder is offered, and the step record it earned. */
+export interface BlockedSingleClaimRecord {
+  /** The builder's kickoff prompt, exactly as the step dispatched it. */
+  prompt: string;
+  /** The companion's registered tool text: label, description, parameter block. */
+  tool: string;
+  /** The blocked build step's outcome, JSON-normalised, the bytes the run persisted. */
+  step: unknown;
+}
+
+/** The shape the fixture file holds: both arms, captured from the same (pre-change) tree. */
+export type BlockedSingleClaimGolden = Record<"on" | "off", BlockedSingleClaimRecord>;
+
+/**
+ * The `report_blocked` tool as the child sees it, in the same shape on both sides of the comparison.
+ *
+ * The companion registers its tool when Pi loads it, and the bytes the off arm must reproduce are the bytes Pi
+ * was handed. The base capture read them out of the companion's source; the live tree renders them through the
+ * renderer that owns the wording (`blocked-claim-invitation.ts`), whose `blockedToolRegistration` prints the
+ * very block the source used to spell out inline — so the two sides can be compared byte for byte rather than
+ * compared against a transcription. The block runs from `pi.registerTool({` to the start of `execute`, where
+ * the text the model reads ends and the reply the tool prints begins.
+ */
+export function blockedToolText(enabled: boolean): string {
+  // The companion still registers through the same `pi.registerTool({ … })` shape the capture cut on; if it
+  // ever stops doing so, the comparison must stop pretending rather than compare nothing.
+  const src = readFileSync(BLOCKED_REPORTER_PATH, "utf8");
+  if (!src.includes("pi.registerTool({") || !src.includes("async execute(")) {
+    throw new Error("the blocked reporter no longer registers a tool the way the golden was cut");
+  }
+  return blockedToolRegistration(enabled);
+}
+
+/**
+ * Drive the real build step for a builder that names one frozen file, and capture the two texts beside it.
+ *
+ * The knob is passed as a literal rather than left to the ambient environment, so the two arms of a test
+ * differ by exactly one thing and neither capture can be steered by whatever the caller's shell carried.
+ */
+export async function captureBlockedSingleClaim(
+  issue: number,
+  switchValue: string | undefined,
+): Promise<BlockedSingleClaimRecord> {
+  const r = await withBlockedSingleClaimEnv(switchValue, () => runSingleClaimBuild(issue));
+  if (r.threw !== undefined) throw new Error(`build threw: ${r.threw.message}`);
+  if (r.outcome?.kind !== "blocked")
+    throw new Error(`the builder's claim was not honoured (kind ${r.outcome?.kind ?? "none"})`);
+  if (r.outcome.blockedBy?.[FROZEN_REL] !== CONFLICT)
+    throw new Error(`the record lost the claimed file (got ${JSON.stringify(r.outcome.blockedBy)})`);
+  return {
+    prompt: r.prompts[0] ?? "",
+    tool: blockedToolText(switchValue !== "0"),
+    step: JSON.parse(JSON.stringify(r.outcome)) as unknown,
+  };
+}
+
+/**
+ * The run's environment with the lean family pinned, so an arm cannot depend on what the shell happened to
+ * carry: the new knob at `v`, the repair round and the roster as `lib/lean-oracle-repair-scenario.ts` pins
+ * them, and the build re-ask off so a wasted turn can never add a second child (and a second prompt) to the
+ * run whose prompt is compared.
+ */
+export async function withBlockedSingleClaimEnv<T>(
+  v: string | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return withEnv(
+    {
+      [BLOCKED_SINGLE_CLAIM_KNOB]: v,
+      PI_ENSEMBLE_LEAN_ORACLE_REPAIR: "1",
+      PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
+      PI_ENSEMBLE_LEAN_BUILD_REASK: "0",
+    },
+    fn,
+  );
+}
