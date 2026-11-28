@@ -43,7 +43,6 @@ import {
   BLOCKED_SINGLE_CLAIM_KNOB,
   FROZEN_REL,
   type BlockedSingleClaimGolden,
-  blockedToolRender,
   captureBlockedSingleClaim,
   normalizeBlockedSingleClaimPrompt,
   withBlockedSingleClaimEnv,
