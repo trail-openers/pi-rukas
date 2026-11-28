@@ -9,11 +9,11 @@
  */
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { blockedSingleClaimChildEnv } from "../lean-blocked-single-claim-switch.ts";
 import { statReporterPath } from "../reporter-preflight.ts";
 import type { DispatchResult } from "../types.ts";
 import type { WriteFence } from "../write-fence-contract.ts";
 import { BLOCKED_REPORTER_PATH } from "./build-blocked-reporter.ts";
+import { buildChildClaimEnv } from "./build-claim-env.ts";
 import { BuildInfraError } from "./build-errors.ts";
 import { buildPrompt } from "./build-prompt.ts";
 import type { BuildDispatch } from "./build-types.ts";
@@ -59,8 +59,6 @@ export interface BuildDispatchOpts {
    * the check without touching the filesystem.
    */
   statReporter?: (p: string) => Promise<unknown>;
-  /** The parent's reading of the claim invitation, stamped onto the companion this child loads. */
-  singleClaim?: boolean;
 }
 
 /**
@@ -139,10 +137,7 @@ export async function dispatchBuilder(
       writeFence: buildWriteFence(opts.wt, opts.repoRoot, opts.issue),
       ...opts.budget.opts,
       extraArgs: ["--no-skills", "--extension", BLOCKED_REPORTER_PATH],
-      // The companion runs in the child, where the parent's env does not reach it.
-      ...(opts.singleClaim === undefined
-        ? {}
-        : { env: blockedSingleClaimChildEnv(opts.singleClaim) }),
+      env: buildChildClaimEnv(),
     },
   );
   // The row is built from what the child REPORTED, before either branch below decides what the child MEANT.
