@@ -35,13 +35,14 @@ import { DIRECT_VERIFY_REASON_CAP } from "../src/lean-direct-fields.ts";
 import { loadRun } from "../src/lean/state.ts";
 import { exitCodeFor } from "../src/lean/machine.ts";
 import { withEnv } from "./lib/env-scope.ts";
+import { loadWorkConfig as productionLoadConfig } from "../src/lean/config.ts";
+import { onGitEnv } from "./lib/lean-direct-on-arm.ts";
 import {
   ON_FROZEN_REL,
   ON_ISSUE,
   listTree,
   runDirectCase,
 } from "./lib/lean-direct-on-arm.ts";
-import type { ChildWrites } from "./lib/lean-direct-on-arm.ts";
 import { ON_SPEC_BODY } from "./lib/lean-direct-on-arm.ts";
 
 /** The states the run walked, in order — the shape a row is read for. */
@@ -575,63 +576,71 @@ const untagged = await withEnv(ON, () => runDirectCase({ turns: [{ writes: SOURC
 }
 
 // ---------------------------------------------------------------------------
-// (l) A leg whose own words run to several THOUSAND characters cannot write a record the loader
-// refuses. The direct gate carries a leg's raw output into `directVerify.reason`, and the record's
-// OWN reader (`directVerifyProblem`, reached from `loadRun` through `assertRunFile`) refuses a
-// reason over `DIRECT_VERIFY_REASON_CAP` — a record it refuses ends the run with no handback AFTER
-// the PR was opened. So the producer clips at that cap. The flood here is a real gate outcome, not
-// an invented record: the fold's capture leaves the worktree dirty, so the gate's own
-// `git status --porcelain --untracked-files=all` prints several thousand real lines, and the case
-// reads back the file `runLean` wrote through the engine's own reader.
+// (l) A leg whose own words run to thousands of characters cannot write a record the loader
+// refuses. `directVerifyProblem` — reached from `loadRun` through `assertRunFile` — refuses a reason
+// over `DIRECT_VERIFY_REASON_CAP`, and a state file it refuses ends the run with NO handback AFTER
+// its PR was opened. So the producer clips at that cap. The flood is a real gate outcome over a real
+// committed `.pi/work.json`: the project's own tier command, red at the head's commit and green at
+// the base's, so the gate records the tier's OWN words (`runTier`: the command, its exit, and the
+// output's tail) and those words run to thousands of characters. This is the row the mutant trips:
+// with the producer's clip removed the reason is 4,540 characters and the engine's own reader refuses
+// the file the run wrote.
 {
-  // Paths a real child can leave behind, spread over directories so the porcelain block is long.
-  const residue = (n: number): ChildWrites =>
-    Object.fromEntries(
-      Array.from({ length: n }, (_, i) => [
-        `build/out-${String(Math.floor(i / 50))}/part-${String(i)}.bin`,
-        `${"x".repeat(48)}-${String(i)}\n`,
-      ]),
-    );
-  const flood = await withEnv(ON, () =>
+  // A tier command a real project would write, with a long literal in it: what the leg records is
+  // `verify.<name> exited <code>: <cmd>` plus the output's tail, so the command's own length is the
+  // flood's floor.
+  const loudTier = `sh -c ${JSON.stringify("printf x; exit 4")} # ${"d".repeat(2200)}`;
+  const floodCase = await withEnv(ON, () =>
     runDirectCase({
-      turns: [
-        { writes: { ...SOURCE_WRITE, ...residue(1600) } },
-      ],
+      turns: [{ writes: SOURCE_WRITE }],
       directFirst: true,
-      // The fold keeps SOURCE only, so an edit to a file the project calls a test is reverted to
-      // the base's bytes: the residue the child wrote under the suite's own directory stays behind
-      // as untracked files, and the gate's clean-tree read is the leg that speaks them.
-      captureCeiling: 4096,
+      telemetryGate: { verify: { fast: loudTier } },
+      baseTierGreen: true,
+      telemetry: {
+        exec: (cmd: string, o?: Record<string, unknown>) =>
+          cmd === "git"
+            ? execp(cmd, { ...(o ?? {}), env: onGitEnv() })
+            : execp(cmd, (o ?? {}) as never),
+        loadConfig: (root: string, base: string) =>
+          productionLoadConfig(execp as never, root, base),
+        fetchIssueBody: async () => ON_SPEC_BODY,
+      },
     }),
   );
-  const oc = flood.result.run.steps.find((s) => s.state === "direct")?.outcome;
+  const oc = floodCase.result.run.steps.find((s) => s.state === "direct")?.outcome;
   const reason = String(oc?.directVerify?.reason ?? "");
-  assert.ok(
-    reason.length > DIRECT_VERIFY_REASON_CAP - 300,
-    `(l) the leg really spoke thousands of characters (${String(reason.length)})`,
-  );
+  assert.equal(oc?.kind, "delivered", "(l) a tier red at the head still delivers the head");
   assert.equal(
     reason.length <= DIRECT_VERIFY_REASON_CAP,
     true,
     `(l) the producer's reason fits the cap its loader enforces (${String(reason.length)})`,
   );
+  assert.ok(
+    reason.length > DIRECT_VERIFY_REASON_CAP - 200,
+    `(l) the reason really carries the tier's words up to the cap (${String(reason.length)})`,
+  );
+  assert.match(
+    reason,
+    /verify\.fast/,
+    "(l) the clipped reason still names the leg that judged the work",
+  );
   // The record as the NEXT visit reads it: the engine's own reader, over the file the engine wrote.
-  const reloaded = loadRun(flood.repoRoot, ON_ISSUE);
+  const reloaded = loadRun(floodCase.repoRoot, ON_ISSUE);
   assert.ok(reloaded !== undefined, "(l) the state file the run wrote reloads through loadRun");
   const row = reloaded?.steps.find((s) => s.state === "direct");
-  assert.equal(row?.outcome?.kind, "delivered", "(l) the flooded leg did not cost the head");
+  assert.equal(row?.outcome?.kind, "delivered", "(l) the loaded record is the delivered one");
   assert.equal(
     typeof row?.outcome?.directVerify?.reason,
     "string",
-    "(l) the clipped telemetry rides on the reloaded record",
+    "(l) the telemetry rides on the reloaded record",
   );
   assert.equal(
-    flood.result.run.steps.some((s) => s.state === "review"),
+    floodCase.result.run.steps.some((s) => s.state === "review"),
     true,
-    "(l) a long leg reason must still leave the run routed to review",
+    "(l) a tier's long red still leaves the run routed to review",
   );
   console.log(
-    `  ✓ (l) a thousands-of-characters leg output is clipped to the cap and reloads (${String(
+    `  ✓ (l) a ${String(loudTier.length)}-char tier is clipped to the cap and reloads (${String(
       reason.length,
     )} chars)`,
   );

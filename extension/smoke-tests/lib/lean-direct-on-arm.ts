@@ -94,6 +94,31 @@ function gitAwareExec(cmd: string, o?: Record<string, unknown>): Promise<{ stdou
   return execp(cmd, cmd === "git" ? { ...opts, env: { ...onGitEnv() } } : opts);
 }
 
+/**
+ * The gate's executor with one answer changed: a project command asked inside the base probe's own
+ * throwaway checkout comes back GREEN, and every other call (including every git call, so the tree,
+ * the head and the ownership checks stay the run's real ones) goes where the gate sent it. The base
+ * probe's tree is the one path `probeWorktreePath` names, and the probe reads its tier there — so
+ * this is the seam that decides whether a tier's red is excused as the mainline's or recorded as
+ * this run's judgement.
+ */
+function gateExec(telemetry: { exec?: unknown }): DirectStepDeps["verifyDeps"] extends {
+  exec: infer E;
+}
+  ? E
+  : never {
+  const inner = telemetry.exec as (
+    cmd: string,
+    o?: Record<string, unknown>,
+  ) => Promise<unknown>;
+  return ((cmd: string, o?: Record<string, unknown>) =>
+    cmd === "git"
+      ? inner(cmd, o)
+      : String((o as { cwd?: string })?.cwd ?? "").includes("-base")
+        ? Promise.resolve({ stdout: "the base tier is green\n" })
+        : inner(cmd, o)) as never;
+}
+
 /** The git identity the harness's own commits (and the fold's production commit) run under. */
 export function onGitEnv(): Record<string, string> {
   return {
@@ -217,11 +242,16 @@ export async function runDirectCase(opts: {
    *  run is seeded — so the gate reads a real runner out of a real checkout instead of a fake.
    *  `testDir` is the directory the case's suite lives in, which the fixture both seeds and hands
    *  to the runner, so the tier and the roster cannot disagree about which files are the suite. */
-  telemetryGate?: { verify: Record<string, string>; testDir?: string };
+  telemetryGate?: { verify: Record<string, string>; testDir?: string; testGlob?: string };
   /** The gate's deps, given to the step whole: a case that drives the gate's OWN legs over output
    *  only the harness can produce (a tier that floods, a report it cannot read) says so here. Every
    *  other leg is the production read. */
   telemetry?: unknown;
+  /** Answer the project's tier commands as GREEN in the base probe's own throwaway checkout, and
+   *  let them answer for themselves everywhere else. That is the shape which makes a red tier a
+   *  JUDGEMENT rather than an excuse: a tier the base passes is the run's own, so the gate records
+   *  the tier's own words, and those words are as long as the tier's output. */
+  baseTierGreen?: boolean;
   /** Files the harness itself puts on the base commit so the project has a suite to break. */
   suiteFiles?: string[];
 }): Promise<DirectCaseRun> {
@@ -241,6 +271,9 @@ export async function runDirectCase(opts: {
               ...(opts.telemetryGate?.testDir === undefined
                 ? {}
                 : { testDir: opts.telemetryGate.testDir }),
+              ...(opts.telemetryGate?.testGlob === undefined
+                ? {}
+                : { testGlob: opts.telemetryGate.testGlob }),
             },
           },
           ...(opts.suiteFiles === undefined
@@ -409,7 +442,15 @@ export async function runDirectCase(opts: {
           // `.pi/work.json`, one checkout, so the verdict is the production gate's own.
           ...(opts.telemetry === undefined
             ? {}
-            : { verifyDeps: opts.telemetry as DirectStepDeps["verifyDeps"] }),
+            : {
+                verifyDeps: {
+                  ...((opts.telemetry as Record<string, unknown>) ?? {}),
+                  ...(opts.baseTierGreen !== true
+                    ? {}
+                    : { exec: gateExec(opts.telemetry as { exec?: unknown }) },
+                  ),
+                } as unknown as DirectStepDeps["verifyDeps"],
+              }),
           ...(opts.telemetryGate === undefined || opts.telemetry !== undefined
             ? {}
             : {
