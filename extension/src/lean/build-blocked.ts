@@ -1,8 +1,8 @@
 import { blockedClaimKey, blockedProved, usableConflicts } from "../oracle-repair-prove.ts";
 import { BLOCKED_EVIDENCE_OUTPUT_CAP, type EvidenceLine } from "../oracle-repair-record.ts";
 /**
- * lean/build-blocked — the anti-forgery gate for the build child's claim that its frozen tests cannot be met,
- * of either shape `blocked-claim-invitation.ts` names: one executed question decides both.
+ * lean/build-blocked — the anti-forgery gate for the build child's claim that its frozen tests cannot be met.
+ * `blocked-claim-invitation.ts` names both shapes; one executed question decides them.
  *
  * The child's report is narration, not executed evidence. A builder that could end a run by naming a conflict
  * would end runs whose contract it never read, or one that is satisfiable. The driver honours it only when
@@ -14,7 +14,7 @@ import { BLOCKED_EVIDENCE_OUTPUT_CAP, type EvidenceLine } from "../oracle-repair
  *      `verify.test` template through the runner `verify` and `specify` use.
  *
  * A runner that could not start or was killed is NOT a red — it observed nothing — and a green named test is
- * not a conflict either. The re-run itself is `oracle-repair-prove.ts`; the entry and reason bounds are the DURABLE
+ * not a conflict either. The re-run is `oracle-repair-prove.ts`; the entry and reason bounds are the DURABLE
  * record's, so an entry it could not persist is refused before anything is spent running it.
  */
 import { trace, traceWarn } from "../trace.ts";

@@ -6,7 +6,7 @@
  * take instead of probing until the turn ceiling kills it. The child calls it once, naming the files it means
  * and why; Pi validates the params in-process and the parent extracts every call from the child's `tool_use`
  * events (`build-blocked-extract.ts`). The wording is rendered in the child from the environment the dispatch
- * site stamped (`lean-blocked-single-claim-switch.ts`); the claim is judged the same either way, so a wider
+ * site stamped (`lean-blocked-single-claim-switch.ts`): the claim is judged the same either way, so a wider
  * invitation gives the child no new authority.
  *
  * No execution logic, and no trust: the parent does the judging — it requires every
