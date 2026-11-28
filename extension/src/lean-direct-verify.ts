@@ -24,21 +24,25 @@
 import { existsSync } from "node:fs";
 import { execp } from "./exec.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
-import { loadWorkConfig } from "./lean/config.ts";
 import { porcelain } from "./lean/build-git.ts";
+import { loadWorkConfig } from "./lean/config.ts";
 
 import { fetchIssueBody } from "./lean/io.ts";
 import { leanProjectRosterEnabled } from "./lean/project-roster-switch.ts";
+import {
+  assertSpecifyWorktreeOwned,
+  specifyBranch,
+  specifyWorktreePath,
+} from "./lean/specify-tree.ts";
 import type { ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
-import { assertSpecifyWorktreeOwned, specifyBranch, specifyWorktreePath } from "./lean/specify-tree.ts";
-import { clipReason } from "./lean/verify-deps.ts";
-import { probeTierAtBase, confirmTierRedFrom } from "./lean/verify-baseline.ts";
-import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
+import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import { commandCriteriaOutcome } from "./lean/verify-commands.ts";
+import { clipReason } from "./lean/verify-deps.ts";
+import type { VerifyDeps } from "./lean/verify-deps.ts";
+import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
 import { TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
-import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { trace } from "./trace.ts";
 
 /** What the direct head's gate observed. Every field is disclosure: none of it routes. */
@@ -48,8 +52,9 @@ export interface DirectVerify {
   verdict: "green" | "red" | "unknown";
   /** The full commit the legs ran at, when the tree could be read at all. */
   verifiedHead?: string;
-  /** Why the verdict is what it is, in the legs' own words. */
-  reason?: string;
+  /** Why the verdict is what it is, in the legs' own words. Always said: an uncoloured head still
+   *  owes the reader the leg that declined to grade it. */
+  reason: string;
   /** The project-test roster, when one was built — the same record shape the ordinary step writes. */
   projectRoster?: ProjectRosterRecord;
   /** The `command` criteria the leg EXECUTED and that exited 0, by id. */
@@ -130,8 +135,7 @@ export async function directVerifyOutcome(
   );
   // A dirty tree is bytes no commit holds: the gate judged nothing, and that is a refusal, not a
   // verdict on the work.
-  if (dirty !== "")
-    return refusal(`the worktree ${wt} is not clean: ${dirty.slice(0, 500)}`, head);
+  if (dirty !== "") return refusal(`the worktree ${wt} is not clean: ${dirty.slice(0, 500)}`, head);
 
   const config = await deps.loadConfig(repoRoot, ctx.run.baseSha).catch(() => undefined);
   if (config === undefined)
@@ -215,15 +219,15 @@ export async function directVerifyOutcome(
       );
       continue;
     }
-    if (probe.status === "green") legs.push({ name: `verify.${name}`, kind: "judged", reason: one.reason });
+    if (probe.status === "green")
+      legs.push({ name: `verify.${name}`, kind: "judged", reason: one.reason });
     // Red at the base too: the mainline authored it. Disclosed by the reason, excused as a verdict.
     else legs.push({ name: `verify.${name}`, kind: "pass" });
   }
 
-  const specCriteria = await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(
-    () => undefined,
-  );
-  if (specCriteria === undefined) legs.push(refused("command criteria", "the spec could not be read"));
+  const specCriteria = await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(() => undefined);
+  if (specCriteria === undefined)
+    legs.push(refused("command criteria", "the spec could not be read"));
   else {
     const commands = await commandCriteriaOutcome(
       specCriteria,
@@ -234,8 +238,7 @@ export async function directVerifyOutcome(
       undefined,
       {},
     ).catch((err: unknown) => undefined);
-    if (commands === undefined)
-      legs.push(refused("command criteria", "the leg could not be run"));
+    if (commands === undefined) legs.push(refused("command criteria", "the leg could not be run"));
     else {
       const failed = commandsFailedAsExecuted(commands);
       if (failed.kind === "fail")

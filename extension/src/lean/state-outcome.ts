@@ -11,15 +11,12 @@
  * wrong shape is a record that reads as evidence and never matches.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { type DirectVerifyRecord, directVerifyProblem } from "../lean-direct-fields.ts";
 import { repairOutcomeProblem, validatedRepairFields } from "../oracle-repair-fields.ts";
 import { preservedOutcomeField, preservedOutcomeProblem } from "../preserved-record.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
 import { normaliseRelPath, pathProblem } from "./specify-path.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
-import {
-  type DirectVerifyRecord,
-  directVerifyProblem,
-} from "../lean-direct-fields.ts";
 import { reviewBoundProblem, validatedReviewBound } from "./state-dispatches.ts";
 import { dispatchesProblem, isCount, validatedDispatches } from "./state-dispatches.ts";
 import {
@@ -136,6 +133,9 @@ export const DISPATCH_STATES: readonly LeanState[] = [
   // set has its rows DROPPED rather than refused — the quiet failure, where the file loads and the round's
   // cost is simply absent.
   "repair",
+  // The direct attempt pays for one builder, so its rows are cost the run really spent; a state
+  // outside this set has its rows DROPPED rather than refused, which is the quiet failure.
+  "direct",
 ];
 
 /**
@@ -446,7 +446,7 @@ function buildDirectVerify(value: unknown): DirectVerifyRecord {
   return {
     verdict: v.verdict as DirectVerifyRecord["verdict"],
     ...(typeof v.verifiedHead === "string" ? { verifiedHead: v.verifiedHead } : {}),
-    ...(typeof v.reason === "string" ? { reason: v.reason } : {}),
+    reason: v.reason as string,
   };
 }
 

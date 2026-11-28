@@ -13,7 +13,6 @@
  * commit or a reason that says nothing is refused rather than carried.
  */
 import { isFullCommitSha } from "./commit-sha.ts";
-import { clipReason } from "./lean/verify-deps.ts";
 
 /** What the direct gate's telemetry may claim. Anything else is refused on load. */
 const VERDICTS: readonly string[] = ["green", "red", "unknown"];
@@ -32,18 +31,14 @@ export function directVerifyProblem(value: unknown): string | undefined {
     if (typeof v.verifiedHead !== "string" || !isFullCommitSha(v.verifiedHead))
       return "outcome directVerify.verifiedHead must be a 40-hex commit sha";
   }
-  if (v.reason !== undefined) {
-    if (typeof v.reason !== "string" || v.reason.trim() === "")
-      return "outcome directVerify.reason must be a non-empty string";
-    if (v.reason.length > DIRECT_VERIFY_REASON_CAP)
-      return `outcome directVerify.reason must be at most ${String(DIRECT_VERIFY_REASON_CAP)} characters`;
-  }
-  // A verdict that names no commit is a claim about a tree nobody read, and a colour with no reason
-  // is one nobody could explain: both are refused, since the field exists to answer "was it checked".
+  // The field exists to answer "was this head ever checked", so the two halves of that answer are
+  // required rather than carried when absent: the commit the legs ran at, and the words they said.
+  if (typeof v.reason !== "string" || v.reason.trim() === "")
+    return "outcome directVerify.reason must be a non-empty string";
+  if (v.reason.length > DIRECT_VERIFY_REASON_CAP)
+    return `outcome directVerify.reason must be at most ${String(DIRECT_VERIFY_REASON_CAP)} characters`;
   if (v.verdict !== "unknown" && v.verifiedHead === undefined)
     return "outcome directVerify must name the commit it judged on a green or a red";
-  if (v.verdict !== "green" && v.reason === undefined)
-    return "outcome directVerify must say why it is not green";
   return undefined;
 }
 
@@ -53,10 +48,5 @@ export interface DirectVerifyRecord {
   /** The commit the legs ran at, when the tree could be read at all. */
   verifiedHead?: string;
   /** The legs' own words, each named by the leg that spoke. */
-  reason?: string;
-}
-
-/** The gate's own answer, clipped to the record's bound. */
-export function clipDirectVerifyReason(reason: string): string {
-  return clipReason(reason);
+  reason: string;
 }

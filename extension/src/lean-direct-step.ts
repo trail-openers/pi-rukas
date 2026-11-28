@@ -26,14 +26,12 @@
  * nothing", and it is still there.
  */
 import path from "node:path";
-import type { DispatchResult } from "./types.ts";
-import type { BuildDispatch } from "./lean/build-types.ts";
-import type { WriteFence } from "./write-fence-contract.ts";
-import type { BuildExec } from "./lean/build-types.ts";
 import { normaliseDirectBuild } from "./lean-direct-fold.ts";
 import { directPrompt } from "./lean-direct-prompt.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import type { BuildDispatch } from "./lean/build-types.ts";
+import type { BuildExec } from "./lean/build-types.ts";
 import {
   type BudgetArms,
   type BudgetFired,
@@ -44,6 +42,8 @@ import {
   readDispatched,
 } from "./lean/step-budget.ts";
 import { trace } from "./trace.ts";
+import type { DispatchResult } from "./types.ts";
+import type { WriteFence } from "./write-fence-contract.ts";
 
 /** What the run's base-commit config says about this project, as the step needs it. */
 export interface DirectConfig {
@@ -77,7 +77,6 @@ export interface DirectCtx {
   run: {
     branch: string;
     baseSha: string;
-
   };
 }
 
@@ -101,7 +100,6 @@ export interface DirectStepDeps {
   issueBody?: string;
   /** The direct gate's deps; production is `directVerifyDeps()`. */
   verifyDeps?: ReturnType<typeof directVerifyDeps>;
-
 }
 
 /** The direct seat's write fence: the same three paths the build seat gets. */

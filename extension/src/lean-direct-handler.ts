@@ -17,24 +17,24 @@
  */
 import { existsSync } from "node:fs";
 import { execp } from "./exec.ts";
-import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
-import { headSha } from "./lean/build-git.ts";
-import { leanChildOpts } from "./lean/child-opts.ts";
-import { loadWorkConfig, protectedPathsOf } from "./lean/config.ts";
-import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
-import { fetchIssueBody } from "./lean/io.ts";
 import { runDirectAttempt } from "./lean-direct-step.ts";
 import type { DirectBudgetRow, DirectStepDeps } from "./lean-direct-step.ts";
 import { directVerifyDeps } from "./lean-direct-verify.ts";
-import { rereadSpec } from "./lean/spec-for.ts";
-import { specifyWorktreePath } from "./lean/specify-tree.ts";
-import { assertSafeRef } from "./worktree-loss.ts";
-import { spawnSpecialist } from "./spawn.ts";
-import type { DispatchSpec } from "./types.ts";
+import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
+import { headSha } from "./lean/build-git.ts";
 import type { BuildExec } from "./lean/build-types.ts";
+import { leanChildOpts } from "./lean/child-opts.ts";
+import { loadWorkConfig, protectedPathsOf } from "./lean/config.ts";
 import type { Budget } from "./lean/config.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
+import { fetchIssueBody } from "./lean/io.ts";
+import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
+import { rereadSpec } from "./lean/spec-for.ts";
+import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import type { Outcome } from "./lean/state.ts";
+import { spawnSpecialist } from "./spawn.ts";
+import type { DispatchSpec } from "./types.ts";
+import { assertSafeRef } from "./worktree-loss.ts";
 
 /** The minutes a `build` row's ceiling names, in ms — the bound the direct child is armed with. */
 const MINUTE_MS = 60_000;
@@ -43,10 +43,7 @@ const MINUTE_MS = 60_000;
  * The `direct` step. Returns `delivered` | `fell-through`; THROWS on infrastructure (no worktree,
  * an unsafe ref, a HEAD git could not name) because there is no tree to fall through from.
  */
-export async function directOutcome(
-  ctx: HandlerCtx,
-  deps: DirectStepDeps,
-): Promise<Outcome> {
+export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
   const { repoRoot, issue } = ctx;
   const wt = specifyWorktreePath(repoRoot, issue);
   if (!existsSync(wt)) throw new Error(`the worktree ${wt} does not exist`);
@@ -94,7 +91,15 @@ export async function directOutcome(
     ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
     // The direct gate's reading, recorded on THIS step as disclosure. `verifiedHead` is
     // deliberately NOT set: that field is the land gate's certificate and only `verify` issues it.
-    ...(v === undefined ? {} : { directVerify: v }),
+    ...(v === undefined
+      ? {}
+      : {
+          directVerify: {
+            verdict: v.verdict,
+            ...(v.verifiedHead === undefined ? {} : { verifiedHead: v.verifiedHead }),
+            reason: v.reason,
+          },
+        }),
   };
 }
 
@@ -143,6 +148,9 @@ export function directDeps(
         },
       })),
     arm: (row) =>
-      armsStepBudget(row as Budget | undefined, stepDispatchArms(ctx, (row?.minutes ?? 0) * MINUTE_MS, "direct")),
+      armsStepBudget(
+        row as Budget | undefined,
+        stepDispatchArms(ctx, (row?.minutes ?? 0) * MINUTE_MS, "direct"),
+      ),
   };
 }

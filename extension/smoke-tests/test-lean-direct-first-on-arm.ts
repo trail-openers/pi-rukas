@@ -30,8 +30,8 @@
  *       billed.
  */
 import assert from "node:assert";
-import { withEnv } from "./lib/env-scope.ts";
 import { execp } from "../src/exec.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import { ON_FROZEN_REL, ON_ISSUE, runDirectCase } from "./lib/lean-direct-on-arm.ts";
 import { ON_SPEC_BODY } from "./lib/lean-direct-on-arm.ts";
 
@@ -138,7 +138,11 @@ const delivered = await withEnv(ON, () =>
   );
   const run = refused.result.run;
   const oc = run.steps.find((s) => s.state === "direct")?.outcome;
-  assert.equal(oc?.kind, "delivered", "a roster refusal must not cost a delivered head its delivery");
+  assert.equal(
+    oc?.kind,
+    "delivered",
+    "a roster refusal must not cost a delivered head its delivery",
+  );
   const tele = oc?.directVerify as
     | { verdict?: string; reason?: string; verifiedHead?: string }
     | undefined;
@@ -179,7 +183,9 @@ const delivered = await withEnv(ON, () =>
     1,
     "(mutation guard) the refusal billed no extra build round",
   );
-  console.log("  ✓ (e) a roster refusal on a delivered head is telemetry, and the run still reviews");
+  console.log(
+    "  ✓ (e) a roster refusal on a delivered head is telemetry, and the run still reviews",
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -191,7 +197,11 @@ const fell = await withEnv(ON, () =>
   const run = fell.result.run;
   const direct = run.steps.find((s) => s.state === "direct" && s.outcome !== undefined);
   assert.equal(direct?.outcome?.kind, "fell-through", "nothing kept is a fall-through");
-  assert.match(String(direct?.outcome?.reason ?? ""), /no source change/, "the reason names the case");
+  assert.match(
+    String(direct?.outcome?.reason ?? ""),
+    /no source change/,
+    "the reason names the case",
+  );
   assert.equal(fell.prompts.length, 1, "a fall-through buys one child, not two");
   assert.equal(
     run.steps.some((s) => s.state === "specify" && s.outcome?.kind === "ok"),
@@ -200,7 +210,11 @@ const fell = await withEnv(ON, () =>
   );
   // Two rounds were paid for and both are honest: the direct attempt the table billed on its entry
   // edge, and the build the spec route earns. A fall-through is not a refund.
-  assert.equal(run.counters.buildAttempts, 2, "the bought attempt and the build that followed are both billed");
+  assert.equal(
+    run.counters.buildAttempts,
+    2,
+    "the bought attempt and the build that followed are both billed",
+  );
   console.log("  ✓ (b) an empty attempt falls through to specify");
 }
 
@@ -208,7 +222,11 @@ const fell = await withEnv(ON, () =>
 // (c) a child that wrote ONLY tests falls through, and the branch holds no test file.
 const testsOnly = await withEnv(ON, () =>
   runDirectCase({
-    turns: [{ writes: { [ON_FROZEN_REL]: "describe('retry', () => {});\n", "tests/extra.test.ts": "x\n" } }],
+    turns: [
+      {
+        writes: { [ON_FROZEN_REL]: "describe('retry', () => {});\n", "tests/extra.test.ts": "x\n" },
+      },
+    ],
     directFirst: true,
   }),
 );
@@ -227,7 +245,11 @@ const testsOnly = await withEnv(ON, () =>
   // The rule is enforced, not requested: the reverted paths are on the fold's account and the
   // branch's tree holds none of them.
   const shown = JSON.stringify(run.steps.find((s) => s.state === "direct")?.outcome ?? {});
-  assert.doesNotMatch(shown, /tests\/extra\.test\.ts/, "a test file must not reach the delivered head");
+  assert.doesNotMatch(
+    shown,
+    /tests\/extra\.test\.ts/,
+    "a test file must not reach the delivered head",
+  );
   console.log("  ✓ (c) a test-only child falls through with no test file kept");
 }
 
@@ -256,9 +278,7 @@ const died = await withEnv(ON, () =>
 
 // ---------------------------------------------------------------------------
 // (f) the mode is a creation-time fact, and a resume keeps it.
-const untagged = await withEnv(ON, () =>
-  runDirectCase({ turns: [{ writes: SOURCE_WRITE }] }),
-);
+const untagged = await withEnv(ON, () => runDirectCase({ turns: [{ writes: SOURCE_WRITE }] }));
 {
   const run = untagged.result.run;
   assert.equal(
@@ -287,7 +307,11 @@ const untagged = await withEnv(ON, () =>
   assert.doesNotMatch(prompt, /frozen/i, "the direct seat is never told about frozen tests");
   assert.doesNotMatch(prompt, /report_blocked/, "the direct seat gets no oracle-defeat valve");
   assert.match(prompt, /Do not add or edit any test file/, "the source-only rule is in the brief");
-  assert.match(prompt, /retries a transient failure twice/, "the criteria ride in the brief verbatim");
+  assert.match(
+    prompt,
+    /retries a transient failure twice/,
+    "the criteria ride in the brief verbatim",
+  );
   assert.match(prompt, /already checked out/, "the seat is told where it works");
   assert.match(prompt, /Do not commit/, "the fold commits, not the seat");
   console.log("  ✓ (g) the direct brief names no oracle and no report valve");

@@ -19,15 +19,15 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { NormalizedPullRequest } from "../../src/forge-types.ts";
 import { execp } from "../../src/exec.ts";
+import type { NormalizedPullRequest } from "../../src/forge-types.ts";
+import { directDeps, directOutcome } from "../../src/lean-direct-handler.ts";
+import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
 import { handlersFor, leanSeed } from "../../src/lean/command.ts";
 import type { LeanHandlers, RunLeanResult } from "../../src/lean/engine.ts";
 import { runLean } from "../../src/lean/engine.ts";
-import { directDeps, directOutcome } from "../../src/lean-direct-handler.ts";
-import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
-import { publishOutcome } from "../../src/lean/publish.ts";
 import type { PublishDeps } from "../../src/lean/publish-deps.ts";
+import { publishOutcome } from "../../src/lean/publish.ts";
 import { renderPiSpec } from "../../src/lean/spec.ts";
 import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
 import { leanStateFile } from "../../src/lean/state.ts";
@@ -136,10 +136,11 @@ function childResult(): DispatchResult {
 
 /** The arms a case hands the step: no levers, and the ceiling the case named (if any) fires. */
 function caseArms(
-  fired: { limit: "minutes" | "turns" | "tokens" | "stall"; value: number; used: number } | undefined,
+  fired:
+    | { limit: "minutes" | "turns" | "tokens" | "stall"; value: number; used: number }
+    | undefined,
 ) {
-  return (): never =>
-    ({ opts: {}, fired: () => fired }) as never;
+  return (): never => ({ opts: {}, fired: () => fired }) as never;
 }
 
 /**
@@ -226,7 +227,8 @@ export async function runDirectCase(opts: {
       childTurns++;
       if (turn.committed !== undefined) commitAsChild(wt, turn.committed);
       if (turn.writes !== undefined) writeAsChild(wt, turn.writes);
-      if (turn.emptyAnswer === true) return { ...childResult(), text: "" } as unknown as DispatchResult;
+      if (turn.emptyAnswer === true)
+        return { ...childResult(), text: "" } as unknown as DispatchResult;
       if (turn.dies !== undefined)
         return {
           ...childResult(),
@@ -246,7 +248,8 @@ export async function runDirectCase(opts: {
       verify: async () => of("verify"),
       publish: (ctx) =>
         publishOutcome(ctx, {
-          exec: async (cmd, o) => execp(cmd, { ...(o ?? {}), env: { ...onGitEnv(), ...(o?.env ?? {}) } }),
+          exec: async (cmd, o) =>
+            execp(cmd, { ...(o ?? {}), env: { ...onGitEnv(), ...(o?.env ?? {}) } }),
           fetchBody: async () => ON_SPEC_BODY,
           forge: async () => ({
             issueView: async () => ({

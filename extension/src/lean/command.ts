@@ -19,15 +19,15 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { execp } from "../exec.ts";
 import { leanDirectFirstEnabled } from "../lean-direct-first-switch.ts";
+import { directDeps, directOutcome } from "../lean-direct-handler.ts";
 import { leanOracleRepairEnabled } from "../lean-oracle-repair-switch.ts";
+import { armsStepBudget, stepDispatchArms } from "../lean-step-bound.ts";
 import { repairDeps } from "../oracle-repair-wiring.ts";
 import { spawnSpecialist } from "../spawn.ts";
 import type { DispatchSpec } from "../types.ts";
 import { type CycleBudgetMs, flagBudgetMs } from "../work-driver-deadline.ts";
 import { handoffChannel } from "../work-driver-handoff-channel.ts";
 import type { WriteFence } from "../write-fence-contract.ts";
-import { armsStepBudget, stepDispatchArms } from "../lean-step-bound.ts";
-import { directDeps, directOutcome } from "../lean-direct-handler.ts";
 import { proveBaseSha, unresolvedMainlineRule } from "./base-proof.ts";
 import { buildDeps, buildOutcome } from "./build.ts";
 import { challengeDeps, challengeOutcome } from "./challenge.ts";

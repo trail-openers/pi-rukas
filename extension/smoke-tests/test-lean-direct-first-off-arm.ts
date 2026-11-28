@@ -21,13 +21,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { OUTCOME_KINDS } from "../src/lean/machine.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import {
   DIRECT_FIRST_FIXTURE,
+  type DirectFirstGolden,
   GOLDEN_ISSUE,
   driveOffArm,
-  type DirectFirstGolden,
 } from "./lib/lean-direct-first-golden.ts";
-import { withEnv } from "./lib/env-scope.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GOLDEN_PATH = path.join(HERE, DIRECT_FIRST_FIXTURE);
@@ -120,23 +120,23 @@ for (const [i, got] of results.entries()) {
   );
 }
 
-// The masked tables, pinned against the LIVE registry rather than the capture: a pair added or
-// removed anywhere in the table fails here, and `direct`'s two edges are named so the change under
-// review cannot quietly grow them.
+// The tables `direct` changed are pinned here, where the change is under review, by IDENTITY: this
+// suite's own registry is the whole truth, and the capture's tables only pin that the change is the
+// difference. `test-lean-machine.ts` owns the pair enumeration for the whole table, so no other
+// suite is asked to restate a count it does not own and go stale when an unrelated edge lands.
 const kinds = OUTCOME_KINDS as Record<string, readonly string[]>;
-const livePairs = Object.values(kinds).reduce((n, k) => n + k.length, 0);
-assert.equal(
-  livePairs,
-  (captured as DirectFirstGolden).machine.pairs + 2,
-  `the registry holds ${String(livePairs)} forward pairs; the capture held ${
-    (captured as DirectFirstGolden).machine.pairs
-  } plus direct's two — a third moved without a decision here`,
-);
 assert.deepEqual(
   Object.keys(kinds).filter((k) => k !== "direct"),
   Object.keys((captured as DirectFirstGolden).machine.kinds),
   "the registry gained a state beyond `direct`",
 );
 assert.deepEqual([...(kinds.direct ?? [])], ["delivered", "fell-through"], "direct's kinds moved");
+for (const state of Object.keys(kinds).filter((k) => k !== "direct")) {
+  assert.deepEqual(
+    [...(kinds[state] ?? [])],
+    (captured as DirectFirstGolden).machine.kinds[state],
+    `the ${state} kind list moved, and only \`direct\` was supposed to change`,
+  );
+}
 
 console.log("All lean direct-first off-arm checks passed.");

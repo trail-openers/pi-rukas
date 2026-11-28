@@ -1,3 +1,4 @@
+import type { DirectVerifyRecord } from "../lean-direct-fields.ts";
 import type { RepairRecord } from "../oracle-repair-fields.ts";
 import type { EvidenceLine } from "../oracle-repair-record.ts";
 /**
@@ -8,7 +9,6 @@ import type { EvidenceLine } from "../oracle-repair-record.ts";
  * every importer keeps spelling `Outcome` from `state.ts`.
  */
 import type { HandoffChannel } from "../work-driver-handoff-channel.ts";
-import type { DirectVerifyRecord } from "../lean-direct-fields.ts";
 import type { ReviewBoundRecord } from "./review-bound.ts";
 import type { DerivedSpec } from "./state-derived-spec.ts";
 import type { RedRecord, ReviewRecord } from "./state-outcome-gates.ts";
