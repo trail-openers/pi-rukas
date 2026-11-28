@@ -158,20 +158,20 @@ async function spawnSpecialistInner(
   // No positional prompt — sent over stdin RPC channel below.
   const invocation = getPiInvocation(childArgs);
 
-  // #2160 — the ONE child-env construction for this spawn site, and the only
-  // place its env is assembled: `buildChildEnv` (spawn-child-env.ts) stacks the
-  // forge strip, the vipune and fence additions, the git scrub, the GIT_* pins
-  // and the permission marker, and names `tmpDir` as the child's temp root LAST
-  // (#2241), so nothing between here and `spawn()` may write the env. A second
-  // build would hand `spawn()` a different env than the one every other step
-  // adjusted — and silently undo the forge strip. The canary in
-  // test-child-forge-credentials.ts pins this call to exactly one occurrence.
-  const childEnv = buildChildEnv(spec.role, permissions, opts.writeFence, tmpDir, spec.failOpen);
-  // One dispatch's own environment additions, last, so nothing between here and `spawn()` reorders them and
-  // the env the caller sees is the env the child gets. A per-dispatch decision the child's extension honours
-  // (`SpawnOptions.env`) — not a host knob, which the child would already inherit.
-  if (opts.env !== undefined) Object.assign(childEnv, opts.env);
-
+  // #2160 — the ONE child-env construction for this spawn site. Its rules and their
+  // order are documented by the builder itself (spawn-child-env.ts), which names the
+  // child's temp root LAST (#2241), so nothing between here and `spawn()` may write
+  // the env. A second build would hand `spawn()` a different env than the one every
+  // other step adjusted, and would silently undo the forge strip —
+  // test-child-forge-credentials.ts pins the call to exactly one occurrence.
+  const childEnv = buildChildEnv(
+    spec.role,
+    permissions,
+    opts.writeFence,
+    tmpDir,
+    spec.failOpen,
+    opts.env,
+  );
   const leadsGroup = leadsProcessGroup(opts.processGroup);
   const child = spawn(invocation.command, invocation.args, {
     cwd,

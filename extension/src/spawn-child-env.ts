@@ -18,11 +18,14 @@
  *      to win over the host's values (#605; the layout is pinned by
  *      test-subagent-git-guard.ts's lexical canary);
  *   5. `applyChildPermissionEnv` — the permission-mode marker and socket;
- *   6. `childTempEnv` — the child's own temp root, LAST, so no inherited
+ *   6. `dispatchEnv` — this dispatch's own additions (`SpawnOptions.env`), a per-child
+ *      decision the parent made that no host knob can supply; it is merged before rule 7,
+ *      so it can never undo the temp root;
+ *   7. `childTempEnv` — the child's own temp root, LAST, so no inherited
  *      `TMPDIR`/`TMP`/`TEMP` can win (#2241; the placement is pinned by
  *      test-child-tmpdir-2241.ts's canary, which reads this call site in
  *      `spawn.ts` — the caller passes the per-spawn dir and nothing after this
- *      line may touch the env). The same six rules are what
+ *      line may touch the env). The same seven rules are what
  *      {@link buildResumedChildEnv} stacks for a child that resumes a session
  *      outside `spawnSpecialist`, so "the child's env" has one definition.
  *
@@ -79,6 +82,7 @@ export function buildChildEnv(
   writeFence?: WriteFence,
   childTmp?: string,
   failOpen?: boolean,
+  dispatchEnv?: Readonly<Record<string, string>>,
 ): Record<string, string> {
   // #2160 — the base env comes from the one helper both spawn paths call: it
   // strips a non-ops child's forge tokens, points its config roots at a fresh
@@ -124,6 +128,11 @@ export function buildChildEnv(
   childEnv.GIT_TERMINAL_PROMPT = "0";
   childEnv.GIT_PAGER = "cat";
   applyChildPermissionEnv(childEnv, plan);
+  // One dispatch's own additions (`SpawnOptions.env`), merged HERE rather than at the spawn site: the caller
+  // hands them to the one builder so nothing between the builder and `spawn()` can write the env (#2241).
+  // A per-dispatch decision the child's own extension honours, never a host knob (which the child would
+  // inherit anyway). It is applied before the temp root below, so it can never undo that root.
+  if (dispatchEnv !== undefined) Object.assign(childEnv, dispatchEnv);
   // #2241 — the child's own temp root, LAST of the childEnv writes. The
   // per-spawn dir is named TWICE because the two names answer different
   // questions: `PI_ENSEMBLE_CHILD_TMP` is the root the deletion rule (#2200)

@@ -87,8 +87,8 @@ assert(
   const spawnEntry = readFileSync(path.join(SRC, "spawn.ts"), "utf8");
   assert(
     spawn.includes("writeFenceChildEnv(writeFence)") &&
-      spawnEntry.includes(
-        "buildChildEnv(spec.role, permissions, opts.writeFence, tmpDir, spec.failOpen)",
+      /const childEnv = buildChildEnv\(\s*spec\.role,\s*permissions,\s*opts\.writeFence,\s*tmpDir,\s*spec\.failOpen,\s*opts\.env,?\s*\);/.test(
+        spawnEntry,
       ),
     "A: spawn.ts builds the child env from the dispatch's writeFence",
   );

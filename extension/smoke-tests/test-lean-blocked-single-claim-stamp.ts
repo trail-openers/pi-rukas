@@ -165,5 +165,41 @@ for (const arm of ["1", "0"] as const) {
   );
 }
 
+// ── (d) the child env builder is what carries the stamp to the child
+{
+  // The dispatch's `env` reaches the child through ONE door: the per-dispatch additions the spawn site hands
+  // `buildChildEnv` (spawn-child-env.ts), which merges them before the temp root. A site that dropped the
+  // argument, or a builder that dropped the merge, leaves the companion reading the host instead of the
+  // dispatch — so the assertion is on the built env, not on the argument list.
+  const { buildChildEnv } = await import("../src/spawn-child-env.ts");
+  const { blockedSingleClaimChildEnv } = await import("../src/lean-blocked-single-claim-switch.ts");
+  const plan = {
+    subagentGuardEnabled: false,
+    trustChild: false,
+    forge: { keepsLogin: false },
+    ready: Promise.resolve(),
+    stopForgeBroker: (): void => {},
+  };
+  for (const arm of ["1", "0"] as const) {
+    const env = buildChildEnv(
+      "developer",
+      plan,
+      undefined,
+      "/tmp/claim-stamp-child-tmp",
+      undefined,
+      blockedSingleClaimChildEnv(arm === "1"),
+    );
+    assert(
+      env[BLOCKED_SINGLE_CLAIM_ENV] === arm,
+      `(d) arm ${arm}: the child env builder hands the stamp to the child (got ${JSON.stringify(env[BLOCKED_SINGLE_CLAIM_ENV])})`,
+    );
+    // The additions merge BEFORE the temp root, so a per-dispatch env can never undo it (#2241).
+    assert(
+      env.TMPDIR === "/tmp/claim-stamp-child-tmp" && env.TMP === env.TMPDIR && env.TEMP === env.TMPDIR,
+      `(d) arm ${arm}: the per-dispatch additions leave the child's temp root intact`,
+    );
+  }
+}
+
 if (failures() > 0) process.exitCode = 1;
 else console.log("lean blocked single claim stamp: OK");
