@@ -49,23 +49,35 @@ export type BlockedSingleClaimGolden = Record<"on" | "off", BlockedSingleClaimRe
  * compared against a transcription. The block runs from `pi.registerTool({` to the start of `execute`, where
  * the text the model reads ends and the reply the tool prints begins.
  */
-export async function blockedToolText(enabled: boolean): Promise<string> {
-  // On the base tree the wording is spelled out in the companion itself, so the capture reads the registration
-  // block out of the source; from the change onward the wording has a home of its own and the renderer that
-  // owns it prints the very block the source used to spell inline. One import site, two sources of the same
-  // bytes, so the capture and the assertion are comparable byte for byte on either side of the commit.
-  let single: { blockedToolRegistration: (enabled: boolean) => string } | undefined;
+/** Whether this tree has the renderer, which is the difference between the two capture sides. */
+function hasRenderer(): boolean {
   try {
-    single = await import("../../src/blocked-claim-invitation.ts");
+    import.meta.require("../../src/blocked-claim-invitation.ts");
+    return true;
   } catch {
-    single = undefined;
+    return false;
   }
+}
+
+/** The companion's registration block as its SOURCE spells it, for the tree that has no renderer. */
+export function blockedToolSource(): string {
   const src = readFileSync(BLOCKED_REPORTER_PATH, "utf8");
   if (!src.includes("pi.registerTool({") || !src.includes("async execute(")) {
     throw new Error("the blocked reporter no longer registers a tool the way the golden was cut");
   }
-  if (single !== undefined) return single.blockedToolRegistration(enabled);
+  // NOT trimmed: the capture cut the block at `async execute(`, and the indentation that sat between the
+  // parameter block and it is part of the bytes that tree handed Pi.
   return src.slice(src.indexOf("pi.registerTool({"), src.indexOf("async execute("));
+}
+
+/**
+ * The same block as the renderers print it, which is what the live tree's companion must hand Pi. Comparing
+ * the two says the reporter registers what the switch renders; comparing either with the golden says the off
+ * arm is the release's bytes.
+ */
+export async function blockedToolRender(enabled: boolean): Promise<string> {
+  const single = await import("../../src/blocked-claim-invitation.ts");
+  return single.blockedToolRegistration(enabled);
 }
 
 /**
@@ -86,7 +98,7 @@ export async function captureBlockedSingleClaim(
     throw new Error(`the record lost the claimed file (got ${JSON.stringify(r.outcome.blockedBy)})`);
   return {
     prompt: r.prompts[0] ?? "",
-    tool: await blockedToolText(switchValue !== "0"),
+    tool: hasRenderer() ? await blockedToolRender(switchValue !== "0") : blockedToolSource(),
     step: JSON.parse(JSON.stringify(r.outcome)) as unknown,
   };
 }

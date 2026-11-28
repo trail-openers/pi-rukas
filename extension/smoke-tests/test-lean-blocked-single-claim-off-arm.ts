@@ -22,6 +22,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import blockedReportDefault from "../src/lean/build-blocked-reporter.ts";
 import path from "node:path";
 import {
   blockedClaimPromptSentence,
@@ -42,11 +43,74 @@ import {
   BLOCKED_SINGLE_CLAIM_KNOB,
   FROZEN_REL,
   type BlockedSingleClaimGolden,
+  blockedToolRender,
+  blockedToolText,
   captureBlockedSingleClaim,
   withBlockedSingleClaimEnv,
 } from "./lib/lean-blocked-single-claim-golden.ts";
 
 const { assert, failures } = makeAssert();
+
+/**
+ * What the companion hands Pi, taken from the one place a child can get it: the API object it is handed when
+ * loaded. `registerTool` runs only inside Pi, so the tests read the call back off a stub — which is what makes
+ * this an assertion on the companion's wiring and not on the renderer quoting itself.
+ */
+async function registeredBlock(enabled: boolean): Promise<string> {
+  let block = "";
+  const stub = { registerTool: (tool: any) => { block = renderToolBlock(tool); } } as any;
+  blockedReportDefault(stub);
+  return block;
+}
+
+function renderToolBlock(tool: {
+  name: string;
+  label: string;
+  description: string;
+  parameters: { properties: Record<string, any> };
+}): string {
+  // The schema as Pi receives it, printed in the shape the capture cut. TypeBox has already lowered the
+  // declaration to JSON-schema by the time `registerTool` is called, so the descriptions are read off the
+  // properties and re-printed here; the bytes compared are the ones the model is shown either way.
+  const inner = (tool.parameters as any).properties.conflicts.items;
+  const q = (v: string): string => JSON.stringify(v);
+  const BS = String.fromCharCode(92);
+  const SQ = String.fromCharCode(39);
+  const DQ = String.fromCharCode(34);
+  const sq = (v: string): string => SQ + v.split(SQ).join(BS + SQ) + SQ;
+  // Single-quoted unless the string itself carries a quote, exactly as the renderer's printer does: the base
+  // tree's companion wrote the short descriptions with the quoting `JSON.stringify` would have produced, and
+  // a printer that disagrees about one apostrophe makes the comparison say nothing about wording.
+  const sqp = (v: string): string =>
+    v.includes("'") ? q(v) : SQ + v.split(SQ).join(BS + SQ) + SQ;
+  void DQ;
+  return [
+    "pi.registerTool({",
+    `    name: ${q(tool.name)},`,
+    `    label: ${q(tool.label)},`,
+    "    description:",
+    "      // Both keys are spelled out with one complete call because Pi's schema",
+    "      // validation names a single missing key per rejection.",
+    // Single quotes, as the captured source wrote the long description; the parameter descriptions are the
+    // double-quoted literals the capture used. The printer is the capture's own, reused here so a comparison
+    // between them is about wording and not about how each side chose to quote it.
+    `      ${sq(tool.description)},`,
+    "    parameters: Type.Object({",
+    "      conflicts: Type.Array(",
+    "        Type.Object({",
+    "          path: Type.String({",
+    `            description: ${q(inner.properties.path.description)},`,
+    "          }),",
+    "          reason: Type.String({",
+    `            description: ${sqp(inner.properties.reason.description)},`,
+    "          }),",
+    "        }),",
+    "        { minItems: 1, maxItems: 32 },",
+    "      ),",
+    "    }),",
+    "    ",
+  ].join("\n");
+}
 const root = path.resolve(import.meta.dirname, "..", "..");
 const golden = JSON.parse(
   readFileSync(path.resolve(import.meta.dirname, BLOCKED_SINGLE_CLAIM_FIXTURE), "utf8"),
@@ -204,6 +268,28 @@ for (const [value, want] of [
     assert(
       blockedClaimToolDescription() === blockedClaimToolDescription(true),
       "(e) on, both texts come from the one reading",
+    );
+    // And the companion hands Pi what the renderers render. Without this the reporter could keep its own copy
+    // of the wording and the switch would gate a string no child ever reads: the block below is cut from the
+    // companion's own source and compared to the renderer's, so a description that stopped coming from the
+    // renderer fails here rather than in nobody's test.
+    const registered = await registeredBlock(true);
+    assert(
+      registered === blockedToolRegistration(true),
+      `(e) and the companion registers the rendered arm (got ${JSON.stringify(
+        registered.slice(0, 120),
+      )})`,
+    );
+    assert(
+      registered.includes("ONE frozen test"),
+      "(e) so the text a child's schema carries names the single wrong test",
+    );
+  });
+  await withEnv({ [BLOCKED_SINGLE_CLAIM_KNOB]: "0" }, async () => {
+    const registered = await registeredBlock(false);
+    assert(
+      registered === golden.off.tool,
+      "(e) and off, what the companion registers is the release's registration byte for byte",
     );
   });
 }

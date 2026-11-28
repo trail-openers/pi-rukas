@@ -123,8 +123,8 @@ export function blockedToolRegistration(enabled: boolean): string {
     "        { minItems: 1, maxItems: 32 },",
     "      ),",
     "    }),",
-    // The capture cut the block at `async execute(`, and the four spaces that separated the parameter block
-    // from it are part of what the base tree handed Pi; the comparison keeps them.
+    // The four spaces that separated the parameter block from `async execute(` in the captured source: the
+    // capture cut there, so the rendering ends at the same byte the source's block ends at.
     "    ",
   ].join("\n");
 }
