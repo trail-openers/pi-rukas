@@ -19,7 +19,8 @@
  * temp spellings. Run inside a pi-rukas child or a trust-mode session, the ambient values of those names
  * would decide the shape of the base env the rows are judged against, and the counter-base rows would go
  * red on a correct builder. So every build below runs inside `buildHermetically`, which deletes every
- * parent-side input the stack reads. The row subjects are pinned by the PLANS the test builds, never by the
+ * parent-side input the stack reads, over a scratch tree whose root is named absolutely. The row subjects
+ * are pinned by the PLANS the test builds, never by the
  * host's mode: `isParentInTrustMode()` is only reached through `planChildPermissions`, and the two shapes
  * this test compares are written directly onto the plan objects.
  *
