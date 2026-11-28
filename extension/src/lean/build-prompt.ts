@@ -18,8 +18,8 @@
  *
  * The `report_blocked` sentence is the child's ONLY exit valve for a contract it cannot satisfy: without it a
  * builder that finds a frozen assertion it cannot meet has nothing to do but probe it until the turn ceiling
- * kills the step. The tool's report is a claim the driver verifies for itself (`build-blocked.ts`), and the
- * sentence names both shapes that proof accepts. Its renderer is `blocked-claim-invitation.ts`.
+ * kills the step. The report is a claim the driver verifies for itself (`build-blocked.ts`); its renderer is
+ * `blocked-claim-invitation.ts`.
  */
 import { blockedClaimPromptSentence } from "../blocked-claim-invitation.ts";
 import { TEST_RUNNER_PLACEHOLDER } from "./config.ts";

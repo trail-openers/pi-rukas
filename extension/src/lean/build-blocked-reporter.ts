@@ -2,13 +2,12 @@
  * Companion Pi extension loaded into the work-lean `build` child.
  *
  * Registers a single `report_blocked` tool with a TypeBox-validated schema, so a builder that finds its frozen
- * tests CANNOT all pass together, or finds ONE frozen test it cannot satisfy for a reason the statement
- * contradicts, has a machine action to take instead of probing until the turn ceiling kills it. The child calls
- * it once, naming the files it means and why; Pi validates the params in-process and the parent extracts every
- * call from the child's `tool_use` events (`build-blocked-extract.ts`). The wording is the parent's choice,
- * read from the environment the dispatch site stamped for this child
- * (`lean-blocked-single-claim-switch.ts`); the claim is judged the same either way, so a wider invitation
- * gives the child no new authority.
+ * tests CANNOT all pass together, or finds ONE frozen test the statement contradicts, has a machine action to
+ * take instead of probing until the turn ceiling kills it. The child calls it once, naming the files it means
+ * and why; Pi validates the params in-process and the parent extracts every call from the child's `tool_use`
+ * events (`build-blocked-extract.ts`). The wording is rendered in the child from the environment the dispatch
+ * site stamped (`lean-blocked-single-claim-switch.ts`); the claim is judged the same either way, so a wider
+ * invitation gives the child no new authority.
  *
  * No execution logic, and no trust: the parent does the judging — it requires every
  * named path to be in the run's frozen map and RUNS those frozen tests itself on the
