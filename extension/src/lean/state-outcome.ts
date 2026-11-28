@@ -171,6 +171,9 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   verifiedHead: "verify",
   // The direct attempt's own gate, recorded by the `direct` step alone.
   directVerify: "direct",
+  // The commit the direct fold made, recorded by the step that made it. `publish`'s own
+  // `publishedHead` is a different fact about a different step, and each reader asks its own step.
+  directHead: "direct",
   commandCriteria: "verify",
   commandNotRunnable: "verify",
   preserved: "specify",
@@ -332,7 +335,7 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // The handback's head facts and the review's pre-fix head are each a full oid, so a
   // truncated or mistyped value is refused rather than carried: the comment prints them
   // as evidence of what shipped.
-  for (const field of ["shippedHead", "unshippedHead", "preFixHead"] as const) {
+  for (const field of ["shippedHead", "unshippedHead", "preFixHead", "directHead"] as const) {
     if (oc[field] !== undefined && (typeof oc[field] !== "string" || !isFullCommitSha(oc[field])))
       return `outcome ${field} must be a 40-hex commit sha`;
   }
@@ -495,6 +498,9 @@ export function buildOutcome(oc: Record<string, unknown>): Outcome {
     ...rowsField(validatedDispatches(oc.dispatches)),
     ...(oc.reviewBound === undefined ? {} : { reviewBound: validatedReviewBound(oc.reviewBound) }),
     ...(typeof oc.preFixHead === "string" ? { preFixHead: oc.preFixHead } : {}),
+    ...(typeof oc.directHead === "string" && isFullCommitSha(oc.directHead)
+      ? { directHead: oc.directHead }
+      : {}),
     ...(oc.review === undefined ? {} : { review: buildReviewRecord(oc.review) }),
     // Rebuilt rather than carried: only the fields the rules admitted survive to the record.
     ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),

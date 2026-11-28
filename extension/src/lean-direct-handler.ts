@@ -87,7 +87,10 @@ export async function directOutcome(
   return {
     kind: "delivered",
     reason: `direct attempt delivered ${verdict.head?.slice(0, 12)} — ${v?.verdict ?? "unknown"} on its own gate`,
-    publishedHead: verdict.head,
+    // The commit this step's fold made. Three head fields exist on a record and each belongs to the
+    // step that earned it: `verify`'s certificate, `publish`'s pushed head, and this — the commit a
+    // fold made and delivered without any gate having judged it.
+    directHead: verdict.head,
     ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
     // The direct gate's reading, recorded on THIS step as disclosure. `verifiedHead` is
     // deliberately NOT set: that field is the land gate's certificate and only `verify` issues it.

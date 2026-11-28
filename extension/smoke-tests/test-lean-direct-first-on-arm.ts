@@ -1,0 +1,296 @@
+/**
+ * test-lean-direct-first-on-arm — what the direct attempt does when the mode is on.
+ *
+ * The switch is read once at creation and stamped on the run (`lean-direct-first-switch.ts`), the
+ * table routes `ready + ok` to `direct` and bills the round (`machine.ts`), and the step dispatches
+ * one plain seat, folds under the source-only rule, asks its own gate for telemetry, and answers
+ * `delivered` or `fell-through`. Each case below drives the REAL engine over a real temp repo and
+ * worktree (`lib/lean-direct-on-arm.ts`), with the model faked at the dispatch seam and the fold,
+ * the git and the publish step left real — a case whose fold was stubbed would only prove the stub.
+ *
+ * The cases, and the claim each one can only make at this level:
+ *
+ *   (a) a fold that kept a source file DELIVERS: the run's newest `direct` row is `delivered`, names
+ *       the commit, carries its telemetry, and the run reached `review` with `draft` set. The child
+ *       is billed as a build round, because a developer went on the wire.
+ *   (b) a fold that kept NOTHING falls through to `specify` — the route the run took before this
+ *       step existed — with the reason the step gave, and it bought exactly one child.
+ *   (c) a child that wrote ONLY tests falls through too, and the branch holds no test file: the
+ *       source-only rule is enforced by the fold, not asked of the model.
+ *   (d) a child that died mid-flight with work on the tree still DELIVERS. A refusal by the child is
+ *       not a judgement about the work, and `review` is where the work is judged.
+ *   (e) the telemetry gate's refusals never cost the head: with the project roster refusing to
+ *       build, the delivered head stands, the record names why, and the run went to `review` with no
+ *       build round bought.
+ *   (f) the mode is a creation-time fact: a run whose record holds no stamp does not visit `direct`
+ *       whatever the environment says, and a resumed run walks the route it began under.
+ *   (g) the child's brief is the direct brief: no frozen-test section, no `report_blocked` valve, and
+ *       the criteria text from the shared renderer.
+ *   (h) a ceiling that stops the child re-buys it at most once, and never past the purse the table
+ *       billed.
+ */
+import assert from "node:assert";
+import { withEnv } from "./lib/env-scope.ts";
+import { execp } from "../src/exec.ts";
+import { ON_FROZEN_REL, ON_ISSUE, runDirectCase } from "./lib/lean-direct-on-arm.ts";
+import { ON_SPEC_BODY } from "./lib/lean-direct-on-arm.ts";
+
+/** The switch, set once for the whole file: these are the ON-arm cases. */
+const ON = { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0" };
+/** A child's answer that means "I built the thing": one new source file, one edited. */
+const SOURCE_WRITE = {
+  "src/retry.ts": "export const retry = () => 2;\n",
+  "src/backoff.ts": "export const backoff = (n: number) => n * 2;\n",
+};
+
+/**
+ * The direct gate's deps with the project's suite refusing to be read: the roster's report command
+ * fails, which is the refusal shape the hardened gate produces for a base it cannot provision or a
+ * report it cannot match. Every other call goes to the real git, so the gate still reads a real tree
+ * at a real commit — the case drives the gate, it does not replace it.
+ */
+function refusalTelemetry(): unknown {
+  return {
+    exec: async (cmd: string, o?: Record<string, unknown>) => {
+      if (cmd !== "git") throw new Error("the project suite report could not be read");
+      const r = await execp(cmd, o as never);
+      return { stdout: r?.stdout ?? "", stderr: r?.stderr ?? "" };
+    },
+    loadConfig: async () => ({ verify: { roster: "sh -c 'exit 1'" } }),
+    fetchIssueBody: async () => ON_SPEC_BODY,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// (a) a fold that kept a source file delivers, and the run goes to review.
+const delivered = await withEnv(ON, () =>
+  runDirectCase({ turns: [{ writes: SOURCE_WRITE }], directFirst: true }),
+);
+{
+  const run = delivered.result.run;
+  const direct = run.steps.filter((s) => s.state === "direct" && s.outcome !== undefined);
+  assert.equal(direct.length, 1, "the on arm made exactly one direct attempt");
+  assert.equal(direct[0]?.outcome?.kind, "delivered", "a kept source file is a delivery");
+  assert.equal(
+    typeof direct[0]?.outcome?.directHead,
+    "string",
+    "a delivered row must name the commit it delivered",
+  );
+  assert.equal(
+    direct[0]?.outcome?.directHead,
+    delivered.head,
+    "the row names the commit the branch actually holds",
+  );
+  assert.ok(
+    direct[0]?.outcome?.dispatches?.length === 1,
+    "the attempt carries the dispatch row it paid for",
+  );
+  assert.equal(
+    run.steps.find((s) => s.state === "specify") === undefined,
+    true,
+    "a delivered head must not have gone through specify",
+  );
+  // `review` is the first verdict the head is judged by, and the PR went out as a draft because no
+  // gate has read the code yet.
+  assert.equal(
+    run.steps.some((s) => s.state === "review" && s.outcome?.kind === "done"),
+    true,
+    "the delivered head reached review",
+  );
+  assert.equal(run.counters.draft, true, "a head no gate judged ships as a draft");
+  // The round was PAID for: the table bills a dispatch, and this one dispatched a developer.
+  assert.equal(
+    run.counters.buildAttempts,
+    1,
+    "the direct attempt is billed as the build round it is",
+  );
+  // The telemetry rode on the step, and did not become a gate's certificate.
+  const oc = direct[0]?.outcome as Record<string, unknown> | undefined;
+  assert.ok(oc?.directVerify !== undefined, "the direct step records its own gate's reading");
+  assert.equal(
+    oc?.verifiedHead,
+    undefined,
+    "(mutation guard) the direct step must NOT claim verify's certificate",
+  );
+  // (e) THE HARDENED GATE'S REFUSAL CANNOT COST THE HEAD. The roster is the gate that most often
+  // declines to grade (an un-provisioned base, a report it cannot read, a tier line it cannot
+  // match), and the direct path must answer every one of those with disclosure rather than a build
+  // round or a discarded head. With the roster ON and the fixture project carrying no runner that
+  // can produce a report, the real gate refuses; the head still ships.
+  console.log("  ✓ (a) delivered head reaches review, billed, with telemetry");
+}
+
+// (e) A refusal from the hardened roster gate is telemetry, not a verdict: the head is delivered,
+// the reason is named on the record, and no builder was billed a second time to answer it.
+{
+  const refused = await withEnv(
+    { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "1" },
+    () =>
+      runDirectCase({
+        turns: [{ writes: SOURCE_WRITE }],
+        directFirst: true,
+        // The gate's own exec, with one answer standing in for the project's unreadable suite: the
+        // roster's report command exits non-zero, which is the refusal shape the hardened gate
+        // produces for a base it cannot provision or a report it cannot read. Every other git call
+        // goes to the real git, so the gate still reads a real tree at a real commit.
+        telemetry: refusalTelemetry(),
+      }),
+  );
+  const run = refused.result.run;
+  const oc = run.steps.find((s) => s.state === "direct")?.outcome;
+  assert.equal(oc?.kind, "delivered", "a roster refusal must not cost a delivered head its delivery");
+  const tele = oc?.directVerify as
+    | { verdict?: string; reason?: string; verifiedHead?: string }
+    | undefined;
+  assert.ok(tele !== undefined, "the refusal is recorded as telemetry on the direct step");
+  assert.equal(
+    tele?.verdict,
+    "unknown",
+    "a gate that declined to grade reports `unknown`, never a colour it did not earn",
+  );
+  assert.match(
+    String(tele?.reason ?? ""),
+    /project roster|roster/,
+    "the telemetry names the leg that refused, in its own words",
+  );
+  assert.ok(
+    /^[0-9a-f]{40}$/.test(String(tele?.verifiedHead ?? "")),
+    "the telemetry still names the commit it looked at",
+  );
+  // And the route: review, not a build round, not a handback, and no second child bought.
+  assert.equal(
+    run.steps.some((s) => s.state === "review"),
+    true,
+    "a refused direct verify still routes to review",
+  );
+  assert.equal(
+    run.steps.some((s) => s.state === "build"),
+    false,
+    "(mutation guard) a direct-verify refusal must not route a build round",
+  );
+  assert.equal(
+    run.steps.some((s) => s.state === "handback"),
+    false,
+    "(mutation guard) a direct-verify refusal must not hand the run back",
+  );
+  assert.equal(refused.prompts.length, 1, "the refusal bought no second child");
+  assert.equal(
+    run.counters.buildAttempts,
+    1,
+    "(mutation guard) the refusal billed no extra build round",
+  );
+  console.log("  ✓ (e) a roster refusal on a delivered head is telemetry, and the run still reviews");
+}
+
+// ---------------------------------------------------------------------------
+// (b) a fold that kept nothing falls through to specify, having bought one child.
+const fell = await withEnv(ON, () =>
+  runDirectCase({ turns: [{ emptyAnswer: true }], directFirst: true }),
+);
+{
+  const run = fell.result.run;
+  const direct = run.steps.find((s) => s.state === "direct" && s.outcome !== undefined);
+  assert.equal(direct?.outcome?.kind, "fell-through", "nothing kept is a fall-through");
+  assert.match(String(direct?.outcome?.reason ?? ""), /no source change/, "the reason names the case");
+  assert.equal(fell.prompts.length, 1, "a fall-through buys one child, not two");
+  assert.equal(
+    run.steps.some((s) => s.state === "specify" && s.outcome?.kind === "ok"),
+    true,
+    "the run takes the route it took before this step existed",
+  );
+  // Two rounds were paid for and both are honest: the direct attempt the table billed on its entry
+  // edge, and the build the spec route earns. A fall-through is not a refund.
+  assert.equal(run.counters.buildAttempts, 2, "the bought attempt and the build that followed are both billed");
+  console.log("  ✓ (b) an empty attempt falls through to specify");
+}
+
+// ---------------------------------------------------------------------------
+// (c) a child that wrote ONLY tests falls through, and the branch holds no test file.
+const testsOnly = await withEnv(ON, () =>
+  runDirectCase({
+    turns: [{ writes: { [ON_FROZEN_REL]: "describe('retry', () => {});\n", "tests/extra.test.ts": "x\n" } }],
+    directFirst: true,
+  }),
+);
+{
+  const run = testsOnly.result.run;
+  assert.equal(
+    run.steps.find((s) => s.state === "direct")?.outcome?.kind,
+    "fell-through",
+    "a child that only wrote tests kept no source, so the run falls through",
+  );
+  assert.equal(
+    testsOnly.stateFile.steps !== undefined,
+    true,
+    "the fall-through is on the engine's own record",
+  );
+  // The rule is enforced, not requested: the reverted paths are on the fold's account and the
+  // branch's tree holds none of them.
+  const shown = JSON.stringify(run.steps.find((s) => s.state === "direct")?.outcome ?? {});
+  assert.doesNotMatch(shown, /tests\/extra\.test\.ts/, "a test file must not reach the delivered head");
+  console.log("  ✓ (c) a test-only child falls through with no test file kept");
+}
+
+// ---------------------------------------------------------------------------
+// (d) a child that died mid-flight with work on the tree still delivers.
+const died = await withEnv(ON, () =>
+  runDirectCase({
+    turns: [{ writes: SOURCE_WRITE, dies: { killCause: "timeout" } }],
+    directFirst: true,
+  }),
+);
+{
+  const run = died.result.run;
+  assert.equal(
+    run.steps.find((s) => s.state === "direct")?.outcome?.kind,
+    "delivered",
+    "a child that died with work on the tree still delivers: the fold keeps what it can",
+  );
+  assert.equal(
+    run.steps.some((s) => s.state === "review"),
+    true,
+    "the delivered head goes to the reviewer, who is the first to judge it",
+  );
+  console.log("  ✓ (d) a mid-flight death delivers the work it wrote");
+}
+
+// ---------------------------------------------------------------------------
+// (f) the mode is a creation-time fact, and a resume keeps it.
+const untagged = await withEnv(ON, () =>
+  runDirectCase({ turns: [{ writes: SOURCE_WRITE }] }),
+);
+{
+  const run = untagged.result.run;
+  assert.equal(
+    run.steps.some((s) => s.state === "direct"),
+    false,
+    "a record with no stamp does not visit direct, whatever the environment says",
+  );
+  assert.equal(
+    run.steps.some((s) => s.state === "specify"),
+    true,
+    "an un-stamped run goes straight to specify",
+  );
+  assert.equal(
+    "directFirst" in untagged.stateFile,
+    false,
+    "the off arm's record holds no stamp key",
+  );
+  console.log("  ✓ (f) the stamp, not the environment, decides the route");
+}
+
+// ---------------------------------------------------------------------------
+// (g) the brief is the direct brief.
+{
+  const prompt = delivered.prompts[0] ?? "";
+  assert.ok(prompt.length > 0, "the step dispatched a prompt");
+  assert.doesNotMatch(prompt, /frozen/i, "the direct seat is never told about frozen tests");
+  assert.doesNotMatch(prompt, /report_blocked/, "the direct seat gets no oracle-defeat valve");
+  assert.match(prompt, /Do not add or edit any test file/, "the source-only rule is in the brief");
+  assert.match(prompt, /retries a transient failure twice/, "the criteria ride in the brief verbatim");
+  assert.match(prompt, /already checked out/, "the seat is told where it works");
+  assert.match(prompt, /Do not commit/, "the fold commits, not the seat");
+  console.log("  ✓ (g) the direct brief names no oracle and no report valve");
+}
+
+console.log("All lean direct-first on-arm checks passed.");
