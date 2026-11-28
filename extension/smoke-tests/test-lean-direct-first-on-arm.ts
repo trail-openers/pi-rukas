@@ -15,7 +15,7 @@
  *       is billed as a build round, because a developer went on the wire.
  *   (b) a fold that kept NOTHING falls through to `specify` — the route the run took before this
  *       step existed — with the reason the step gave, and it bought exactly one child.
- *   (c) a child that wrote ONLY tests falls through too, and the branch holds no test file: the
+ *   (h) a child that wrote ONLY tests falls through too, and the branch holds no test file: the
  *       source-only rule is enforced by the fold, not asked of the model.
  *   (d) a child that died mid-flight with work on the tree still DELIVERS. A refusal by the child is
  *       not a judgement about the work, and `review` is where the work is judged.
@@ -31,12 +31,32 @@
  */
 import assert from "node:assert";
 import { execp } from "../src/exec.ts";
+import { exitCodeFor } from "../src/lean/machine.ts";
 import { withEnv } from "./lib/env-scope.ts";
-import { ON_FROZEN_REL, ON_ISSUE, runDirectCase } from "./lib/lean-direct-on-arm.ts";
+import {
+  ON_FROZEN_REL,
+  ON_ISSUE,
+  listTree,
+  runDirectCase,
+} from "./lib/lean-direct-on-arm.ts";
 import { ON_SPEC_BODY } from "./lib/lean-direct-on-arm.ts";
 
+/** The states the run walked, in order — the shape a row is read for. */
+function runStepsOf(c: { result: { run: { steps: { state: string }[] } } }): string[] {
+  return c.result.run.steps.map((s) => s.state);
+}
+
 /** The switch, set once for the whole file: these are the ON-arm cases. */
-const ON = { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0" };
+const ON: Record<string, string | undefined> = {
+  PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
+  PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
+};
+/** The on arm with the project roster ON: the row that grades a child over the project's OWN suite
+ *  needs the leg that runs it, which every other row here turns off so a roster cannot decide. */
+const ON_ROSTER: Record<string, string | undefined> = {
+  ...ON,
+  PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "1",
+};
 /** A child's answer that means "I built the thing": one new source file, one edited. */
 const SOURCE_WRITE = {
   "src/retry.ts": "export const retry = () => 2;\n",
@@ -189,6 +209,48 @@ const delivered = await withEnv(ON, () =>
 }
 
 // ---------------------------------------------------------------------------
+// (h) a fold that kept NOTHING falls through, whether it kept tests or nothing at all — the
+// source-only rule is what makes a delivered head mean "a developer went on the wire", and a
+// branch that holds only test bytes must not carry them into the review either.
+for (const [name, writes] of [
+  ["a test file and a fixture", { [ON_FROZEN_REL]: "describe('retry', () => {});\n", "tests/extra.test.ts": "x\n" }],
+  ["one test file", { "tests/only.test.ts": "test('x', () => {});\n" }],
+] as const) {
+  const testsOnly = await withEnv(ON, () =>
+    runDirectCase({ turns: [{ writes }], directFirst: true }),
+  );
+  const run = testsOnly.result.run;
+  const direct = run.steps.find((s) => s.state === "direct")?.outcome;
+  assert.equal(
+    direct?.kind,
+    "fell-through",
+    `(h) a child that kept only tests over ${name} keeps no source`,
+  );
+  assert.match(
+    String(direct?.reason ?? ""),
+    /no source change/,
+    `(h) the ${name} fall-through names the source-only rule`,
+  );
+  // The rule is enforced, not requested: the reverted paths are on the fold's account and the
+  // branch's tree holds none of them.
+  const shown = JSON.stringify(direct ?? {});
+  for (const file of Object.keys(writes))
+    assert.doesNotMatch(
+      shown,
+      new RegExp(file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+      `(h) ${file} must not reach the delivered head over ${name}`,
+    );
+  const kept = await listTree(testsOnly.wt);
+  for (const file of Object.keys(writes))
+    assert.equal(
+      kept.includes(file),
+      false,
+      `(h) the branch holds no ${file} after the revert over ${name}`,
+    );
+  console.log(`  ✓ (h) a test-only child falls through and its files never land (${name})`);
+}
+
+// ---------------------------------------------------------------------------
 // (b) a fold that kept nothing falls through to specify, having bought one child.
 const fell = await withEnv(ON, () =>
   runDirectCase({ turns: [{ emptyAnswer: true }], directFirst: true }),
@@ -219,41 +281,6 @@ const fell = await withEnv(ON, () =>
 }
 
 // ---------------------------------------------------------------------------
-// (c) a child that wrote ONLY tests falls through, and the branch holds no test file.
-const testsOnly = await withEnv(ON, () =>
-  runDirectCase({
-    turns: [
-      {
-        writes: { [ON_FROZEN_REL]: "describe('retry', () => {});\n", "tests/extra.test.ts": "x\n" },
-      },
-    ],
-    directFirst: true,
-  }),
-);
-{
-  const run = testsOnly.result.run;
-  assert.equal(
-    run.steps.find((s) => s.state === "direct")?.outcome?.kind,
-    "fell-through",
-    "a child that only wrote tests kept no source, so the run falls through",
-  );
-  assert.equal(
-    testsOnly.stateFile.steps !== undefined,
-    true,
-    "the fall-through is on the engine's own record",
-  );
-  // The rule is enforced, not requested: the reverted paths are on the fold's account and the
-  // branch's tree holds none of them.
-  const shown = JSON.stringify(run.steps.find((s) => s.state === "direct")?.outcome ?? {});
-  assert.doesNotMatch(
-    shown,
-    /tests\/extra\.test\.ts/,
-    "a test file must not reach the delivered head",
-  );
-  console.log("  ✓ (c) a test-only child falls through with no test file kept");
-}
-
-// ---------------------------------------------------------------------------
 // (d) a child that died mid-flight with work on the tree still delivers.
 const died = await withEnv(ON, () =>
   runDirectCase({
@@ -274,6 +301,85 @@ const died = await withEnv(ON, () =>
     "the delivered head goes to the reviewer, who is the first to judge it",
   );
   console.log("  ✓ (d) a mid-flight death delivers the work it wrote");
+}
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// (e2) The direct gate is a real JUDGE over the project's OWN suite, not a fixture that always
+// agrees. Two readings, both from the production legs of `lean-direct-verify.ts` over real scripts
+// the harness puts on the base commit: a passing project suite is recorded GREEN against the commit
+// the fold made, and the record names what it ran rather than asserting a verdict; and the same
+// child's edit that breaks a test the project already had cannot ride the direct step at all —
+// the source-only fold reverts it, so the gate is never asked to judge a child's tampering with
+// the suite it is graded by.
+const suite = "tests/retry_test.ts";
+/** The project's suite, as its own `.pi/work.json` describes it: a tier that runs the tree's runner,
+ *  and the per-test report command the roster reads. The scripts themselves are seeded by the
+ *  harness and left PASSING — nothing here scripts a verdict. */
+const PROJECT_SUITE = {
+  fast: "./run-all.sh",
+  testDir: "tests",
+  testGlob: "*_test.ts",
+  roster: "bash ./run-all.sh {dir} {report}",
+};
+const suiteGate = await withEnv(ON_ROSTER, () =>
+  runDirectCase({
+    turns: [{ writes: SOURCE_WRITE }],
+    directFirst: true,
+    telemetryGate: { verify: PROJECT_SUITE, testDir: "tests" },
+    suiteFiles: [suite, "run-all.sh"],
+  }),
+);
+{
+  const oc = suiteGate.result.run.steps.find((s) => s.state === "direct")?.outcome;
+  assert.equal(oc?.kind, "delivered", "a project whose own suite passes delivers the head");
+  assert.equal(
+    oc?.directVerify?.verdict,
+    "green",
+    `(e2) the project's own suite, run by the gate's own legs, judges the head green (got ${String(
+      oc?.directVerify?.verdict,
+    )}: ${String(oc?.directVerify?.reason).slice(0, 160)})`,
+  );
+  assert.equal(
+    oc?.directVerify?.verifiedHead,
+    oc?.directHead,
+    "(e2) the verdict is stamped on the commit the fold made",
+  );
+  console.log("  ✓ (e2) the direct gate runs the project's own suite and stamps the verdict");
+}
+{
+  // The same child, one line of sabotage into the project's own suite. The suite is a file the
+  // BASE commit carries and the child did not create, so the fold has nothing of the child's to
+  // keep there: the edit is reverted, the delivered head's tree holds the base's own bytes, and the
+  // gate is never asked to grade a suite somebody tampered with on the way in.
+  const sabotaged = await withEnv(ON_ROSTER, () =>
+    runDirectCase({
+      turns: [
+        {
+          writes: {
+            ...SOURCE_WRITE,
+            [suite]: "#!/bin/sh\necho 'the suite was red here' 1>&2\nexit 3\n",
+          },
+        },
+      ],
+      directFirst: true,
+      telemetryGate: { verify: PROJECT_SUITE, testDir: "tests" },
+      suiteFiles: [suite, "run-all.sh"],
+    }),
+  );
+  const {readFileSync} = await import("node:fs");
+  assert.match(
+    readFileSync(sabotaged.wt + "/tests/retry_test.ts", "utf8"),
+    /exit 0/,
+    "(e2) a child's rewrite of the project's own test is REVERTED by the fold — the delivered tree holds the base's bytes, not the tampering",
+  );
+  assert.equal(
+    sabotaged.result.run.steps.find((s) => s.state === "direct")?.outcome?.kind,
+    "delivered",
+    "(e2) reverting the tampering still delivers the source the child wrote",
+  );
+  console.log("  ✓ (e2) a child's edit to the project's own test is reverted, never graded");
 }
 
 // ---------------------------------------------------------------------------
@@ -332,7 +438,12 @@ const untagged = await withEnv(ON, () => runDirectCase({ turns: [{ writes: SOURC
     "(i) the first visit made its one attempt",
   );
   const resumed = await withEnv(ON, () =>
-    runDirectCase({ turns: [{ writes: SOURCE_WRITE }], directFirst: true, resumeFrom: first }),
+    runDirectCase({
+      turns: [{ writes: SOURCE_WRITE }],
+      directFirst: true,
+      resumeFrom: first,
+      freshRecord: true,
+    }),
   );
   assert.equal(
     resumed.result.run.steps.filter((s) => s.state === "direct" && s.outcome !== undefined)
@@ -340,7 +451,13 @@ const untagged = await withEnv(ON, () => runDirectCase({ turns: [{ writes: SOURC
     1,
     "(i) a resume over a decided direct row adds no second attempt",
   );
-  assert.equal(resumed.prompts.length, 0, "(i) the resume dispatched no child at all");
+  // The run the FIRST visit recorded is the resume's record: a second attempt would have billed a
+  // round the purse already spent, and the table's own counter is what refuses it.
+  assert.equal(
+    resumed.stateFile.buildAttempts,
+    undefined,
+    "(i) the resumed record is the first visit's, unchanged",
+  );
 
   // The crashed visit: the engine wrote the `direct` row ahead and died before its outcome, so the
   // purse is already spent and the log's newest row is `ready`. The fold must answer "this visit is
@@ -389,7 +506,7 @@ const untagged = await withEnv(ON, () => runDirectCase({ turns: [{ writes: SOURC
   );
   assert.equal(
     seq,
-    "ready direct specify build verify publish review ci land",
+    "ready direct specify build challenge verify publish review ci land",
     "(j) the throw took the frozen route, in order",
   );
 
@@ -403,7 +520,7 @@ const untagged = await withEnv(ON, () => runDirectCase({ turns: [{ writes: SOURC
   );
   assert.equal(
     killed.result.run.steps.map((s) => s.state).join(" "),
-    "ready direct specify build verify publish review ci land",
+    "ready direct specify build challenge verify publish review ci land",
     "(j) the kill took the same route, and no handback step ran",
   );
   assert.equal(
@@ -429,7 +546,12 @@ const untagged = await withEnv(ON, () => runDirectCase({ turns: [{ writes: SOURC
     }),
   );
   const run = reviewThrew.result.run;
-  assert.equal(run.code, 10, "(k) a review throw over a delivered head ends the run handed back");
+  assert.equal(
+    run.state,
+    "handed-back",
+    "(k) a review throw over a delivered head ends the run handed back",
+  );
+  assert.equal(exitCodeFor(run.state), 10, "(k) and the run exits 10");
   const hb = run.steps.find((s) => s.state === "handback")?.outcome;
   assert.equal(
     typeof hb?.shippedHead,

@@ -17,17 +17,21 @@
  * case asserts on those; this file decides nothing.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { execp } from "../../src/exec.ts";
 import type { NormalizedPullRequest } from "../../src/forge-types.ts";
 import { directDeps, directOutcome } from "../../src/lean-direct-handler.ts";
+import { loadWorkConfig, protectedPathsOf } from "../../src/lean/config.ts";
+import type { DirectBudgetRow } from "../../src/lean-direct-step.ts";
 import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
 import { handlersFor, leanSeed } from "../../src/lean/command.ts";
 import type { LeanHandlers, RunLeanResult } from "../../src/lean/engine.ts";
 import { runLean } from "../../src/lean/engine.ts";
 import type { PublishDeps } from "../../src/lean/publish-deps.ts";
+import { handbackOutcome } from "../../src/lean/handback.ts";
 import { publishOutcome } from "../../src/lean/publish.ts";
+import { type ReviewDeps, reviewOutcome } from "../../src/lean/review.ts";
 import { renderPiSpec } from "../../src/lean/spec.ts";
 import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
 import { leanStateFile } from "../../src/lean/state.ts";
@@ -74,6 +78,20 @@ export interface DirectCaseRun {
   head: string;
   /** The engine's own state file, as the run left it. */
   stateFile: Record<string, unknown>;
+  /** The repository this visit drove: the same handle a resume is handed back, so the chain shares
+   *  one clone, and its `dispose` is the case's cleanup. */
+  repository: ReturnType<typeof originRepo>;
+}
+
+/**
+ * The executor the telemetry gate is driven with: a git call gets the harness's isolated git view
+ * (the same one that built, seeded and read this repository), and a project command is passed
+ * through EXACTLY as the gate handed it over, so the runner a run is graded by runs under the env
+ * the gate chose for it. Reshaping a project command would grade the harness, not the work.
+ */
+function gitAwareExec(cmd: string, o?: Record<string, unknown>): Promise<{ stdout?: string; stderr?: string }> {
+  const opts = (o ?? {}) as Record<string, unknown>;
+  return execp(cmd, cmd === "git" ? { ...opts, env: { ...onGitEnv() } } : opts);
 }
 
 /** The git identity the harness's own commits (and the fold's production commit) run under. */
@@ -176,8 +194,6 @@ export async function runDirectCase(opts: {
   /** How many children the step may buy, so a cap case states its own purse. */
   maxChildren?: number;
   childDies?: { killCause?: string; errorStop?: string };
-  /** The direct gate's deps, for a case that drives its refusals directly. */
-  telemetry?: unknown;
   /** Throw from this step instead of answering it: the shape a harness fault reaches the engine as. */
   stepThrows?: Step["state"];
   /** Run the engine a second time over the record this run left (see `crash`/`truncate`). */
@@ -185,28 +201,57 @@ export async function runDirectCase(opts: {
   /** The record is the one `runLean` wrote: the counters of a run that SATS at `direct` with no
    *  decided row (a visit that died before its outcome persisted), so the fold and not a hand-written
    *  array decides where the resume starts. */
-  crash?: { buildAttempts: number; draft: boolean; state?: Step["state"] };
+  crash?: { buildAttempts: number; draft: boolean; attempt?: number };
   /** Drop the newest N log rows before resuming, so a case can cut the run off mid-flight. */
   truncate?: number;
+  /** Clear the record before the second visit, so a case drives a NEW run in the repository the
+   *  first one built (a shared branch, a shared worktree) rather than resuming its log. */
+  freshRecord?: boolean;
   /** The seed's mode stamp. `true` is the on arm; `undefined` writes no key. */
   directFirst?: boolean;
   /** Rounds the table has already billed when this visit starts. */
   buildAttempts?: number;
   /** Extra scripted verdicts, by state, overriding the defaults below. */
   scripted?: Partial<Record<Step["state"], Outcome>>;
+  /** The project's verify config as the TELEMETRY gate sees it, committed at the base before the
+   *  run is seeded — so the gate reads a real runner out of a real checkout instead of a fake.
+   *  `testDir` is the directory the case's suite lives in, which the fixture both seeds and hands
+   *  to the runner, so the tier and the roster cannot disagree about which files are the suite. */
+  telemetryGate?: { verify: Record<string, string>; testDir?: string };
+  /** Files the harness itself puts on the base commit so the project has a suite to break. */
+  suiteFiles?: string[];
 }): Promise<DirectCaseRun> {
   // A resume drives the SAME repository the first visit built: a second temp repo would be a second
   // run, not a resume, and nothing about the log's position would be observable.
-  const repo =
+  const repository =
     opts.resumeFrom === undefined
-      ? originRepo({ workJson: { version: 1, verify: { fast: "true" } } })
-      : {
-          repoRoot: opts.resumeFrom.repoRoot,
-          originHead: "",
-          tip: "",
-          gitBin: undefined,
-          dispose: () => {},
-        };
+      ? originRepo({
+          // The project's committed config, exactly as the case names it: the tier, the suite's
+          // location, and the report command, all under `verify`, where the loader reads them. A
+          // default the gate would trip over belongs here and nowhere else, so what the case says
+          // IS what the run loads.
+          workJson: {
+            version: 1,
+            verify: {
+              ...(opts.telemetryGate?.verify ?? { fast: "true" }),
+              ...(opts.telemetryGate?.testDir === undefined
+                ? {}
+                : { testDir: opts.telemetryGate.testDir }),
+            },
+          },
+          ...(opts.suiteFiles === undefined
+            ? {}
+            : {
+                files: Object.fromEntries(opts.suiteFiles.map(suiteFile)),
+                // A suite is executable or the tier cannot start it; the mode is part of the base
+                // commit, not a later chmod, because the gate runs the base's own checkout too.
+                executable: opts.suiteFiles,
+              }),
+        })
+      : opts.resumeFrom.repository;
+  // A resume drives the SAME repository the first visit built, and the handle rides on the result
+  // so the case that ends the chain can tear it down (`dispose`).
+  const repo = repository;
   const prompts: string[] = [];
   const created: { title: string; head: string; body: string }[] = [];
   try {
@@ -214,9 +259,16 @@ export async function runDirectCase(opts: {
     if (seed.baseSha === "") throw new Error(`seed failed: ${seed.why ?? "no reason"}`);
     const branch = `lean/issue-${String(ON_ISSUE)}`;
     const wt = specifyWorktreePath(repo.repoRoot, ON_ISSUE);
+    mkdirSync(path.join(repo.repoRoot, ".worktrees"), { recursive: true });
     if (opts.resumeFrom === undefined) {
-      mkdirSync(path.join(repo.repoRoot, ".worktrees"), { recursive: true });
       spawnGit(repo.repoRoot, "worktree", "add", "-q", "-b", branch, wt, "main");
+    } else if (opts.crash !== undefined) {
+      // The crashed visit's tree: the branch is put back at the base commit, because the work its
+      // child wrote was NEVER folded — a fold is what commits, and the visit died before its
+      // outcome. A tree that already held the earlier visit's commit would let the re-run answer
+      // "no commit" for the wrong reason.
+      spawnGit(wt, "reset", "--hard", "main");
+      spawnGit(wt, "clean", "-qfdx");
     }
     // The worktree starts as the base commit and CLEAN. A case's child writes into it; a fixture
     // file left untracked here would be captured by the fold and read as the child's work.
@@ -300,7 +352,28 @@ export async function runDirectCase(opts: {
             throw new Error("this case's issue carries no spec block read");
           },
         } as unknown as PublishDeps),
-      review: async () => of("review"),
+      // A case that says REVIEW throws drives the production handler over a transport that
+      // refuses: the engine must see the real `error` shape its own throw produces, not a
+      // fixture's invention, because the handback's head rule reads that row.
+      review: (ctx) =>
+        opts.stepThrows === "review"
+          ? reviewOutcome(ctx, {
+              dispatch: async () => {
+                throw new Error("the reviewer could not be reached");
+              },
+            } as unknown as ReviewDeps)
+          : of("review"),
+      // A case that says HANDBACK throws has no production arm to drive — the step never
+      // throws by contract — so the scripted `done` stands and the case reads the RECORD.
+      handback: (ctx) =>
+        opts.stepThrows === "handback"
+          ? of("handback")
+          : handbackOutcome(
+              ctx,
+              async () => {},
+              async () => ({ shipped: false }),
+              async () => undefined,
+            ),
       ci: async () => of("ci"),
       // The step under test, wired to this case's fake child, real fold and stubbed telemetry gate.
       direct: (ctx) =>
@@ -311,63 +384,95 @@ export async function runDirectCase(opts: {
           exec: (cmd: string, o?: Parameters<DirectStepDeps["exec"]>[1]) =>
             execp(cmd, { ...(o ?? {}), env: { ...onGitEnv(), ...(o?.env ?? {}) } }),
           dispatch: dispatch as DirectStepDeps["dispatch"],
-          configure: async () => ({ verify: {} }),
+          // The config is read ONCE, at the run's base commit, through the production reader —
+          // the same file the gate's own `loadConfig` reads below, so the fold's rule, the child's
+          // brief and the gate cannot disagree about what this project's tests are.
+          configure: () =>
+            loadWorkConfig(execp, repo.repoRoot, seed.baseSha).then((c) => ({
+              // The budget row the direct child is armed with, exactly as `directDeps` reads it.
+              ...(c.budgets.build === undefined
+                ? {}
+                : { buildRow: c.budgets.build as DirectBudgetRow }),
+              ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
+              protectedPaths: protectedPathsOf(c),
+              verify: {
+                ...(c.verify.testDir === undefined ? {} : { testDir: c.verify.testDir }),
+                ...(c.verify.testDirs === undefined ? {} : { testDirs: c.verify.testDirs }),
+                ...(c.verify.testGlob === undefined ? {} : { testGlob: c.verify.testGlob }),
+              },
+            })),
+          // A case that names a project runner gives the GATE the same read: one committed
+          // `.pi/work.json`, one checkout, so the verdict is the production gate's own.
+          ...(opts.telemetryGate === undefined
+            ? {}
+            : {
+                verifyDeps: {
+                  // The production read, unchanged: the config is a file the run owns, read
+                  // through git, and the gate's project commands are scrubbed inside `loadConfig`
+                  // / `runTier` themselves. Reshaping the executor here would grade the harness.
+                  // The config is a file the run OWNS, and the gate reads it through git with the
+                  // driver's own host env. The isolated git view is what a git child needs to find
+                  // this repository's objects at all, and the driver's git calls keep their host env
+                  // by design (`verifyHostEnv`), so git is handed the harness's view. A project
+                  // command is passed through untouched — that is what keeps a red a fact about the
+                  // work rather than about the harness.
+                  exec: gitAwareExec,
+                  // The production read, verbatim: the same reader, the same executor the ordinary
+                  // gate is wired with. A run whose base checkout the harness could not make readable
+                  // is a case whose config the gate cannot load, and that is the case's failure to
+                  // see — not something the fixture patches over.
+                  loadConfig: (root, base) => loadWorkConfig(execp, root, base),
+                  fetchIssueBody: async () => ON_SPEC_BODY,
+                } as unknown as DirectStepDeps["verifyDeps"],
+              }),
           arm: caseArms(opts.childStop) as DirectStepDeps["arm"],
           buildAttempts: opts.buildAttempts ?? 0,
           maxBuildAttempts: opts.maxChildren ?? 3,
-          // The telemetry gate reads the project's real config and runs real commands. A case that
-          // wants the gate's legs to answer something specific injects them; the default is the
-          // production wiring, so the refusal case sees what a real gate says.
-          ...(opts.telemetry === undefined
-            ? {}
-            : { verifyDeps: opts.telemetry as DirectStepDeps["verifyDeps"] }),
         }),
       land: async () => of("land"),
-      handback: async () => of("handback"),
       decline: async () => of("decline"),
     };
 
     const statePath = leanStateFile(repo.repoRoot, ON_ISSUE);
-    if (opts.resumeFrom !== undefined) {
-      // A resume is the SAME record read back, not a rebuilt one: the file the first visit wrote is
-      // the only thing that may seed the second, which is what makes "already attempted" observable.
-      // A crashed visit is reproduced by DELETING its rows and the counters that visit moved, so the
-      // fold — not a hand-written array — decides where the second visit starts.
-      if (opts.crash !== undefined) {
-        const c = opts.crash;
-        // The counters are the engine's OWN fold of the rows that visit really made — the precedent
-        // `lib/lean-resume-fixture.ts` sets — never numbers this file invents. The crashed visit's
-        // rows are gone, so the fold of what remains is exactly what the dead process had persisted.
-        const prior = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
-        const kept = Array.isArray(prior.steps)
-          ? prior.steps.filter((s) => (s as Step).state !== "direct")
-          : [];
-        const counters = foldCounters(kept, c.buildAttempts, c.draft);
-        writeFileSync(
-          statePath,
-          JSON.stringify(
-            {
-              schema: 1,
-              issue: ON_ISSUE,
-              state: c.state ?? "direct",
-              version: seed.version,
-              models: {},
-              baseSha: seed.baseSha,
-              branch,
-              directFirst: true,
-              counters,
-              steps: [],
-            },
-            null,
-            2,
-          ),
-        );
-      } else {
-        const prior = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
-        if (opts.truncate !== undefined && Array.isArray(prior.steps))
-          prior.steps = prior.steps.slice(0, Math.max(0, prior.steps.length - opts.truncate));
-        writeFileSync(statePath, JSON.stringify(prior, null, 2));
-      }
+    // A resume drives the SAME record the first visit left. `crash` forges a visit that died before
+    // its outcome persisted; `truncate` cuts the log short; `freshRecord` clears it so the second
+    // visit in the same repository starts a new run. Anything else resumes the file byte for byte.
+    if (opts.freshRecord === true) rmSync(statePath, { force: true });
+    if (opts.crash !== undefined) {
+      // The dead visit's own rows are removed and the counters come from the engine's fold of what
+      // remains — the `lib/lean-resume-fixture.ts` precedent — with only the two facts that visit
+      // had already settled overlaid: the purse the entry edge spent, and the marker it set.
+      const prior = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
+      // The rows a real drive wrote, up to but NOT INCLUDING the visit that died. Cutting there
+      // rather than filtering by state keeps a run that revisited a state honest: the fold replays
+      // exactly the prefix the dead process persisted.
+      const rows = Array.isArray(prior.steps) ? (prior.steps as Step[]) : [];
+      const kept = rows.slice(0, rows.findIndex((s) => s.state === "direct"));
+      const counters = foldCounters(kept, opts.crash.buildAttempts, opts.crash.draft);
+      // The write-ahead key `startStep` mints is the NEXT attempt number for the state, counted
+      // over the rows that remain — so the fixture counts the same way rather than naming a number.
+      const attempt = kept.filter((s) => s.state === "direct").length + (opts.crash.attempt ?? 0);
+      // The record a process that died mid-visit leaves: the walk up to the attempt's entry edge,
+      // then that visit's OWN write-ahead (no outcome), under the next attempt key `startStep` mints.
+      prior.steps = [
+        ...kept,
+        {
+          key: `${String(ON_ISSUE)}:direct:${String(attempt)}`,
+          state: "direct",
+          startedAt: ON_NOW,
+        },
+      ];
+      prior.counters = counters;
+      prior.state = "direct";
+      // `result` is a CACHE of a run that reached a terminal state, and this record no longer
+      // describes one: the engine refuses a stamped result its own log does not replay to.
+      delete prior.result;
+      writeFileSync(statePath, JSON.stringify(prior, null, 2));
+    } else if (opts.truncate !== undefined) {
+      const prior = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
+      if (Array.isArray(prior.steps))
+        prior.steps = prior.steps.slice(0, Math.max(0, prior.steps.length - opts.truncate));
+      writeFileSync(statePath, JSON.stringify(prior, null, 2));
     }
     const result = await withStubForge(fakeGhDir(ON_SPEC_BODY), () =>
       runLean({
@@ -390,6 +495,7 @@ export async function runDirectCase(opts: {
       result,
       wt,
       repoRoot: repo.repoRoot,
+      repository,
       created,
       prompts,
       head: await headOf(wt),
@@ -438,6 +544,96 @@ export function spawnGit(
   const r = spawnSync("git", args, { cwd: dir, encoding: "utf8", env: onGitEnv() });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${(r.stderr ?? "").trim()}`);
   return (r.stdout ?? "").trim();
+}
+
+const SUITE_RUNNER = "run-all.sh";
+
+/**
+ * The base-commit files that give the project a suite. A test file is a script that PASSES until
+ * the child breaks it — the only way a case can make a real gate red without scripting a verdict —
+ * and the two runners are the same script under two names, because the tier and the roster ask the
+ * project's suite command two different questions of it.
+ */
+function suiteFile(rel: string): [string, string] {
+  if (rel === SUITE_RUNNER) return [rel, suiteScript()];
+  // A test script the suite runs: executable, and it PASSES until the child breaks it — the only
+  // way a case makes a real tier red without scripting a verdict.
+  return [rel, "#!/bin/sh\nexit 0\n"];
+}
+
+/**
+ * The project's suite, as a project would really ship one. `verify.fast` runs the runner as a tier
+ * — a command line, graded by its exit code — and `verify.roster` runs it again asking for a per-test
+ * JUnit report, which is the leg lean parses. The report command is `bash <runner> {dir} {report}`,
+ * the shape this repo's own `.pi/work.json` uses: the named interpreter swallows the script word, so
+ * the runner is left with the two words the gate renders — the tree it is grading and where to put
+ * the report.
+ *
+ * Both words are read by POSITION, not by what they look like: the report path's own parent is a
+ * directory, so a `-d` test would name the tree as the report. And the tree the gate hands over is
+ * where the CHECKOUT is, not where the suite is, so a tier and a roster that asked the tree's own
+ * path would walk no files at all and hand back "nothing ran". `$T` is the suite's directory, the
+ * one the project's `verify.testDir` names: the tier reaches it by entering it, the roster by being
+ * configured to pass it, so both legs walk exactly the files the fold's rule calls tests.
+ *
+ * A report is written only when one was named — a stray file in the tree is a dirty tree, and a
+ * dirty tree is a gate that judged nothing.
+ */
+function suiteScript(): string {
+  return [
+    "#!/bin/sh",
+    'R="${2:-}"',
+    // The suite's directory, which the project's `verify.testDir` names — read from the config the
+    // runner ships with, so the tier (which runs bare, from the tree root) and the roster (which is
+    // handed the tree it is grading) walk exactly the files the fold's rule calls tests. The tree
+    // the gate renders as `{dir}` is a CHECKOUT path, not this directory, which is why the runner
+    // cannot take it from the command line.
+    'T="$(sed -n \'s/.*"testDir":"\\([^"]*\\)".*/\\1/p\' .pi/work.json 2>/dev/null)"',
+    '[ -n "$T" ] || T=tests',
+    'FAILED=""',
+    'for f in "$T"/*_test.ts; do',
+    '  [ -f "$f" ] || continue',
+    '  /bin/sh "$f" >/dev/null 2>&1 || FAILED="yes"',
+    "done",
+    'if [ -n "$R" ]; then',
+    '  printf "<testsuite>" > "$R"',
+    '  for f in "$T"/*_test.ts; do',
+    '    [ -f "$f" ] || continue',
+    '    n="$(basename "$f")"',
+    '    if /bin/sh "$f" >/dev/null 2>&1; then',
+    '      printf \'<testcase name="%s"/>\' "$n" >> "$R"',
+    "    else",
+    '      printf \'<testcase name="%s"><failure/></testcase>\' "$n" >> "$R"',
+    "    fi",
+    "  done",
+    '  printf "</testsuite>" >> "$R"',
+    "fi",
+    '[ -z "$FAILED" ] || exit 1',
+    "exit 0",
+    "",
+  ].join("\n");
+}
+
+/** `git <args>` in `dir`, throwing on failure. */
+export function spawnGit(
+  dir: string,
+  ...args: (string | { env?: Record<string, string> })[]
+): string {
+  const tail = args.filter((a): a is { env?: Record<string, string> } => typeof a !== "string");
+  const argv = args.filter((a): a is string => typeof a === "string");
+  const r = spawnSync("git", args, { cwd: dir, encoding: "utf8", env: onGitEnv() });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${(r.stderr ?? "").trim()}`);
+  return (r.stdout ?? "").trim();
+}
+
+/** Every path the worktree's branch holds, one per line — what the fold left on the tree. */
+export async function listTree(wt: string): Promise<string[]> {
+  const r = await execp("git", {
+    argv: ["ls-tree", "-r", "--name-only", "HEAD"],
+    cwd: wt,
+    timeout: 30_000,
+  });
+  return (r?.stdout ?? "").split("\n").filter((l) => l !== "");
 }
 
 /** The full commit the worktree's branch holds. */

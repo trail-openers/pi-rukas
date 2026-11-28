@@ -195,12 +195,12 @@ const textOf = (g: ShareGolden): string => comparable(g);
       OUTCOME_KINDS.challenge,
     )})`,
   );
-  // The absolute pair count, re-derived from the live registry: the capture saw 27 forward pairs,
-  // and every kind this branch's own steps added is one pair each (challenge's `skipped`, and the
-  // two answers of the new `direct` state). A count that moved for any other reason has nowhere to
-  // be explained but here — a delta that silently absorbs an unrelated step is the failure mode of
-  // a bare `pairs === 30`.
-  const added = OUTCOME_KINDS.challenge.length - 3 + (OUTCOME_KINDS.direct?.length ?? 0);
+  // The absolute pair count, re-derived from the live registry. The capture saw 27 forward pairs;
+  // this branch's `challenge.skipped` is inside the 30 the machine suite pinned before `direct`
+  // existed, and the new state's own answers are one pair each. A count that moved for any other
+  // reason has nowhere to be explained but here — a delta that silently absorbs an unrelated step
+  // is the failure mode of a bare `pairs === 30`.
+  const added = OUTCOME_KINDS.direct?.length ?? 0;
   let pairs = 0;
   for (const state of HANDLER_STATES) for (const kind of OUTCOME_KINDS[state]) pairs++;
   assert(
