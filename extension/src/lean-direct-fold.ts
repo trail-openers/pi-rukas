@@ -25,12 +25,6 @@ import { globMatches, testLocationOf } from "./lean/config-test-location.ts";
 /** A file whose own name reads as a test, whatever the project configured. */
 const TEST_BASENAME = /(^|[._-])(test|tests|spec|specs)([._-]|$)|\.(test|spec)\.[^/]+$/i;
 
-/** The fold report plus the direct rule's own reverted list: paths the reset put back because
- *  this attempt ships source only (`lean-direct-fold.ts`). */
-export interface DirectFoldReport extends NormaliseReport {
-  revertedTest?: string[];
-}
-
 /** Why `rel` is a test file this attempt may not keep, or `undefined` when it is source. */
 export function directTestFileProblem(
   rel: string,
@@ -52,8 +46,8 @@ export function directTestFileProblem(
  *
  * Returns the fold's report; `files: []` means the attempt produced nothing, which is the
  * fall-through answer rather than a fault. A changed path {@link directTestFileProblem} calls a
- * test is reverted by the fold's reset and lands in `reverted` with {@link
- * DIRECT_TEST_REVERT_WHY}-style wording, never in `files`.
+ * test is given to the fold's protected predicate, so the reset reverts it and the fold's own
+ * `reverted` list names it: a test file never reaches `files`.
  */
 export async function normaliseDirectBuild(opts: {
   exec: BuildExec;
@@ -69,7 +63,7 @@ export async function normaliseDirectBuild(opts: {
   protected?: readonly string[];
   /** The aggregate capture ceiling in bytes; absent, the production ceiling applies. */
   captureCeiling?: number;
-}): Promise<DirectFoldReport> {
+}): Promise<NormaliseReport> {
   const { exec, wt } = opts;
   // `normaliseBuild`'s protected predicate takes GLOBS matched verbatim, so the direct rule is
   // stated as the exact paths the child wrote: the changed set is read once, before any write, so
@@ -78,7 +72,7 @@ export async function normaliseDirectBuild(opts: {
   const tests = (await changedSet(exec, wt, opts.headBefore)).filter(
     (rel) => directTestFileProblem(rel, opts.verify) !== undefined,
   );
-  const report = await normaliseBuild({
+  return await normaliseBuild({
     exec,
     wt,
     repoRoot: opts.repoRoot,
@@ -92,7 +86,4 @@ export async function normaliseDirectBuild(opts: {
     ...(opts.captureCeiling === undefined ? {} : { budget: undefined }),
     protected: [...(opts.protected ?? []), ...tests],
   });
-  // The fold already reported them under `reverted`; the direct list is the same paths, kept
-  // apart so the step's reason can name the rule that moved them.
-  return tests.length === 0 ? report : { ...report, revertedTest: [...tests] };
 }

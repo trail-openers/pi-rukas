@@ -34,7 +34,6 @@ import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import {
   type BudgetArms,
-  type BudgetFired,
   type BudgetStop,
   type DispatchUsageRow,
   budgetStop,
@@ -124,8 +123,6 @@ export interface DirectVerdict {
   verify?: DirectVerify;
   /** The dispatch rows this step bought, for the outcome's `dispatches`. */
   dispatches?: DispatchUsageRow[];
-  /** The ceiling that ended the last child, when a budget stopped one. */
-  stop?: BudgetFired;
 }
 
 /** The seat's budget role in the arms' and trace's words. */
@@ -186,7 +183,9 @@ export async function runDirectAttempt(
     break;
   }
 
-  const read = last === undefined ? { stop: undefined } : readDispatched(last);
+  const read = last === undefined ? {} : readDispatched(last);
+  // The ceiling that ended the last child is this step's decision input, not the caller's: it is
+  // read here and acted on by `lean-direct-handler.ts`, which re-buys the seat at most once.
   const stop = "stop" in read ? read.stop : undefined;
 
   const fold = await normaliseDirectBuild({
@@ -209,7 +208,6 @@ export async function runDirectAttempt(
     kind: "fell-through",
     reason,
     ...(rows.length === 0 ? {} : { dispatches: rows }),
-    ...(stop === undefined ? {} : { stop }),
   });
 
   if (fold === undefined || fold.files.length === 0)
@@ -239,6 +237,5 @@ export async function runDirectAttempt(
     head,
     verify,
     ...(rows.length === 0 ? {} : { dispatches: rows }),
-    ...(stop === undefined ? {} : { stop }),
   };
 }

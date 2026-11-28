@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { execp } from "./exec.ts";
 /**
  * lean-direct-verify — the DIRECT head's own gate, recorded as TELEMETRY and never as a gate.
  *
@@ -22,8 +24,6 @@
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
 import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
-import { existsSync } from "node:fs";
-import { execp } from "./exec.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
 import { loadWorkConfig } from "./lean/config.ts";
