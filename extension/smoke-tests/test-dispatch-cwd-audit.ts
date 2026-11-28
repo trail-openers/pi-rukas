@@ -33,6 +33,12 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import {
+  AUDITED,
+  NON_WORK_DRIVER,
+  SEAM_PLUMBING,
+  countCallSites,
+} from "./lib/dispatch-cwd-census.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -272,6 +278,12 @@ for (const { file, site, label, why } of ROOT_INTENTIONAL_SITES) {
     /cwd: input\.worktree/.test(read("issue-spec-check.ts")),
     "canary: the approved-spec check child runs in the PR's worktree (cwd: input.worktree)",
   );
+  // #2676 — the direct attempt's seat is a developer child of the same shape as `build`'s: the
+  // site is in the step, and the spec it builds names the run's own specify worktree.
+  assert(
+    /cwd:\s*wt/.test(read("lean-direct-step.ts")),
+    "canary: the direct attempt's child runs in the run's specify worktree (cwd: wt)",
+  );
 }
 
 // ------------------------------------------- census: no dispatch site escapes
@@ -284,103 +296,12 @@ for (const { file, site, label, why } of ROOT_INTENTIONAL_SITES) {
   // as repoRoot-intentional (decision #5). The census counts per file so a
   // NEW call site added to an audited file is also caught when the audit
   // section's count no longer matches; an undeclared file fails outright.
-  const SEAM = /\b(?:dispatch|dispatchCore|dispatchFn|spawnSpecialist|runSingleDispatch)\(/;
   const perFile: Record<string, number> = {};
   for (const entry of readdirSync(SRC, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
-    const raw = readFileSync(path.join(SRC, entry.name), "utf8");
-    let n = 0;
-    for (const line of raw.split("\n")) {
-      if (/^\s*\*/.test(line)) continue; // block-comment line
-      if (SEAM.test(line)) n += 1;
-    }
-    // Subtract the file's own seam DEFINITIONS (export function dispatchCore,
-    // export function spawnSpecialist) — those are the seams, not call sites.
-    const defs =
-      raw.match(/^export (?:async )?function (?:dispatchCore|spawnSpecialist)\(/gm)?.length ?? 0;
-    const calls = Math.max(0, n - defs);
+    const calls = countCallSites(readFileSync(path.join(SRC, entry.name), "utf8"));
     if (calls > 0) perFile[entry.name] = (perFile[entry.name] ?? 0) + calls;
   }
-  // The /work driver's dispatch seams, per file. A file's census count must
-  // EQUAL the count its audit section accounts for: more call sites than
-  // audited = an undeclared new site; fewer = the audit is stale (a site
-  // moved or was deleted without updating the canary).
-  const AUDITED: Record<string, number> = {
-    "work-develop-run.ts": 2, // developer + speculative explore (dependents go through runOneWorkstream)
-    "work-driver-converge-gate.ts": 1, // the corrective re-dispatch
-    "work-driver-lens-fix.ts": 1, // the lens-fix runSingleDispatch (the review is an exec)
-    "adversarial-phase.ts": 1, // makeRunPhase's inner spawn — cwd threaded by the fan-out
-    "lens-review-child.ts": 1, // the lens child — cwd: runOpts.cwd, set by the lens review seam
-    "work-driver-explore-dispatch.ts": 1, // runExplore (the integration-point read, no cwd)
-    "work-driver-commit-fallback.ts": 1, // #861 — the ops-fallback commit-pr dispatch, pinned to the integrate worktree (cwd: integratePath)
-    "work-develop-fence-recovery-run.ts": 1, // #849 — the fence recovery's single re-dispatch, pinned to the violator's worktree (cwd: the recovered workstream's worktree)
-    "work-develop-fence-merge.ts": 1, // #1005 — the merge-and-retry's single re-dispatch of the MERGED workstream, pinned to the violator's (now merged) worktree (cwd: the merged workstream's worktree)
-    // #1044 splits: the two /plan + /research sites the split moved out of
-    // their NON_WORK_DRIVER homes. Both carry an explicit cwd on the spec —
-    // canaries below, in the shape every other cwd-audited file has.
-    "plan-driver-gate.ts": 1, // the gap gate's bounded reviewer dispatch — cwd: args.repoRoot (the plan run has no worktree)
-    "research-angle.ts": 1, // one retrieval angle — cwd: ctx.repoRoot, threaded by research-driver.ts
-    "work-driver-corrective-round.ts": 1, // #1667 — the corrective developer, pinned to the failing workstream's own worktree (cwd: t.cwd)
-    "issue-spec-check.ts": 1, // the approved-spec check child — cwd: input.worktree, the PR's tree
-    "work-driver-plan-quality-corrective.ts": 1, // #1756 r2 — the one-shot plan corrective, moved out of the plan-quality tail for the §12 cap (repoRoot-intentional; see the allowlist row above)
-    // The oracle repair round's seat: the spec (cwd included) is built HERE, at the tree the
-    // round reset and the fence roots, so this is the site and `oracle-repair-wiring.ts` is the
-    // wrapper that forwards it.
-    "oracle-repair-dispatch.ts": 1, // the repair seat — cwd: wt, the specify worktree reset to the commit the red was judged at
-  };
-  // The /plan and /research drivers' seams — outside the /work driver's
-  // scope for this audit (their own cwd hygiene is a separate concern).
-  // Their call sites are exempted from the count-matching above.
-  const NON_WORK_DRIVER = new Set([
-    "plan-driver.ts",
-    "plan-gaps.ts",
-    "plan-investigate.ts",
-    "research-driver.ts",
-  ]);
-  // The seam's own plumbing: dispatch.ts DEFINES dispatchCore and calls
-  // spawnSpecialist internally (the wrapper seam, not a dispatch site);
-  // work-driver-resume.ts's `dispatch(es)` hits are string literals in the
-  // resume message, not calls; work-driver-merged.ts DEFINES runSingleDispatch
-  // (its three call sites are allowlisted above); the fan-out calls the
-  // loopFn seam (ctx.adversarialLoopFn ?? runAdversarialLoop) whose cwd is
-  // pinned in the adversarial section. work-driver-issue-images.ts wraps a
-  // dispatch function to add the issue's images to the spec: it passes the
-  // caller's spec on, cwd included, and decides nothing about where a child
-  // runs.
-  const SEAM_PLUMBING = new Set([
-    "dispatch.ts",
-    // #1975 — the reviewer-isolation wrapper: it holds no dispatch site of its
-    // own, it wraps the caller's `dispatch` to relocate a reviewer spec's cwd
-    // and release the throwaway tree, so it adds no site. `spawn.ts` remains
-    // the only file that calls `spawnSpecialist` here.
-    "spawn-reviewer-isolation.ts",
-    // #2019 — the operator-config guard: like the reviewer-isolation wrapper it
-    // holds no dispatch site of its own. It takes an opaque `runChild` callback,
-    // calls it exactly once, and never re-dispatches, so it adds no site and the
-    // census for this file stays 0. `spawn.ts` remains the only caller.
-    "spawn-operator-config.ts",
-    // #1024 — enterCycle binds the default dispatch to the cycle's AbortSignal;
-    // it forwards each caller's spec (and cwd) unchanged, so it adds no site.
-    "work-driver-cycle-entry.ts",
-    "work-driver-issue-images.ts",
-    // issue-spec.ts wires the spec check's dispatch to spawnSpecialist; the
-    // spec (cwd included) is built by issue-spec-check.ts, audited above.
-    "issue-spec.ts",
-    "work-driver-resume.ts",
-    // #1789 — runSingleDispatch moved here and still DEFINES the seam.
-    "work-driver-merged.ts",
-    "work-driver-dispatch-seam.ts",
-    // The repair round's production wiring: like `issue-spec.ts` it DEFINES the dep's `dispatch`
-    // as a thin forward to `spawnSpecialist` and decides nothing about where a child runs — the
-    // spec, cwd included, is built by `oracle-repair-dispatch.ts`, audited above.
-    "oracle-repair-wiring.ts",
-    // #1634 fix round — the per-workstream pass (and the `loopFn` seam call)
-    // moved to work-driver-adversarial-fanout-run.ts, where the adversarial
-    // cwd section above pins the cwd it threads. The fan-out itself now only
-    // calls that helper, so neither file is a dispatch site of its own.
-    "work-driver-adversarial-fanout.ts",
-    "work-driver-adversarial-fanout-run.ts",
-  ]);
   const allowlisted = new Set(ROOT_INTENTIONAL_SITES.map((s) => s.file));
   const problems: string[] = [];
   for (const [file, count] of Object.entries(perFile)) {

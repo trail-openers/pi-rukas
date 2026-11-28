@@ -11,37 +11,23 @@
  * wrong shape is a record that reads as evidence and never matches.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
-import {
-  type DirectVerifyRecord,
-  buildDirectVerify,
-  directVerifyProblem,
-  isDirectHead,
-} from "../lean-direct-fields.ts";
-import { repairOutcomeProblem, validatedRepairFields } from "../oracle-repair-fields.ts";
-import { preservedOutcomeField, preservedOutcomeProblem } from "../preserved-record.ts";
+import { type DirectVerifyRecord, buildDirectVerify, isDirectHead } from "../lean-direct-fields.ts";
+import { validatedRepairFields } from "../oracle-repair-fields.ts";
+import { preservedOutcomeField } from "../preserved-record.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
 import { normaliseRelPath, pathProblem } from "./specify-path.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
-import { reviewBoundProblem, validatedReviewBound } from "./state-dispatches.ts";
-import { dispatchesProblem, isCount, validatedDispatches } from "./state-dispatches.ts";
+import { validatedDispatches, validatedReviewBound } from "./state-dispatches.ts";
+import { isCount } from "./state-dispatches.ts";
+import { buildRedRecord, buildReviewRecord } from "./state-outcome-gates.ts";
 import {
-  buildRedRecord,
-  buildReviewRecord,
-  redRecordProblem,
-  reviewRecordProblem,
-} from "./state-outcome-gates.ts";
-import {
-  blockedByProblem,
-  commandCriteriaProblem,
-  commandNotRunnableProblem,
-  preexistingFailuresProblem,
-  projectRosterProblem,
   validatedBlockedBy,
   validatedCommandCriteria,
   validatedCommandNotRunnable,
   validatedPreexistingFailures,
   validatedProjectRoster,
 } from "./state-outcome-maps.ts";
+import { RECORD_RULES } from "./state-outcome-records.ts";
 import { derivedSpecOutcomeFields } from "./state-outcome-spec-fields.ts";
 import type { LeanState, Outcome } from "./state.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
@@ -346,64 +332,15 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     return "outcome shippedVerified must be a boolean";
   if (oc.unshippedReason !== undefined && typeof oc.unshippedReason !== "string")
     return "outcome unshippedReason must be a string";
-  if (oc.commandCriteria !== undefined) {
-    const problem = commandCriteriaProblem(oc.commandCriteria);
-    if (problem !== undefined) return problem;
-  }
-  if (oc.commandNotRunnable !== undefined) {
-    const problem = commandNotRunnableProblem(oc.commandNotRunnable);
-    if (problem !== undefined) return problem;
-  }
-  if (oc.blockedBy !== undefined) {
-    const problem = blockedByProblem(oc.blockedBy);
+  for (const [field, rule] of Object.entries(RECORD_RULES)) {
+    if (oc[field] === undefined) continue;
+    const problem = rule(field === "repair" || field === "preserved" ? oc : oc[field]);
     if (problem !== undefined) return problem;
   }
   if (oc.headBefore !== undefined && !SHA1_HEX.test(String(oc.headBefore)))
     return "outcome headBefore must be a full commit sha";
-  const repairProblem = repairOutcomeProblem(oc);
-  if (repairProblem !== undefined) return repairProblem;
-  if (oc.directVerify !== undefined) {
-    const problem = directVerifyProblem(oc.directVerify);
-    if (problem !== undefined) return problem;
-  }
   if (oc.directHead !== undefined && !isDirectHead(oc.directHead))
     return "outcome directHead must be a 40-hex commit sha";
-  // The specific problem, not a collapsed one: an operator reading a refused record has to be able to
-  // tell a non-list from an empty list from an id that is not `AC<n>`.
-  const preservedProblem = preservedOutcomeProblem(oc);
-  if (preservedProblem !== undefined) return preservedProblem;
-  if (oc.preexistingFailures !== undefined) {
-    const problem = preexistingFailuresProblem(oc.preexistingFailures);
-    if (problem !== undefined) return problem;
-  }
-  // The roster licenses the MERGE (`landEarned` reads it), so it is refused rather than carried:
-  // a record whose totals disagree with its own names, or whose name lists are empty, is a claim
-  // no gate could have produced.
-  if (oc.projectRoster !== undefined) {
-    const problem = projectRosterProblem(oc.projectRoster);
-    if (problem !== undefined) return problem;
-  }
-  if (oc.dispatches !== undefined) {
-    const problem = dispatchesProblem(oc.dispatches);
-    if (problem !== undefined) return problem;
-  }
-  // The review step's own clock: refused rather than carried, because a record whose wave
-  // or lanes will not load is a disclosure no reader can print.
-  if (oc.reviewBound !== undefined) {
-    const problem = reviewBoundProblem(oc.reviewBound);
-    if (problem !== undefined) return problem;
-  }
-  // The gate events a host reads off the result record. Refused rather than carried: a
-  // round tally naming a fifth severity, or a wave head that is not an oid, would reach
-  // the host contract as an answer nobody judged.
-  if (oc.review !== undefined) {
-    const problem = reviewRecordProblem(oc.review);
-    if (problem !== undefined) return problem;
-  }
-  if (oc.red !== undefined) {
-    const problem = redRecordProblem(oc.red);
-    if (problem !== undefined) return problem;
-  }
   // `prUrl` is the address `handback` prints, so it is refused when it is not https url
   // text; the length bound keeps a blob out of the record.
   if (oc.prUrl !== undefined) {
