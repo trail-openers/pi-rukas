@@ -21,6 +21,7 @@
  * verdict becomes `unknown`. A verdict of `unknown` is disclosure, never a build round, never a
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
+import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
 import { existsSync } from "node:fs";
 import { execp } from "./exec.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
@@ -37,7 +38,7 @@ import {
 import type { ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
 import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import { commandCriteriaOutcome } from "./lean/verify-commands.ts";
-import { clipReason } from "./lean/verify-deps.ts";
+import { clipReasonTo } from "./lean/verify-deps.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
@@ -91,6 +92,21 @@ function refused(name: string, reason: string): Leg {
 }
 
 /**
+ * The direct gate's reason, bounded to the cap its OWN record reader enforces. The gate joins the
+ * legs' raw tier and roster output, which runs to thousands of characters, and the loader of the
+ * record this lands in refuses a reason over {@link DIRECT_VERIFY_REASON_CAP}: clipped here, at that
+ * cap, no answer the gate gives can become the record that ends the run after its PR was opened.
+ * The TAIL is the larger half, as everywhere a reason is clipped: a runner prints what it died of
+ * last.
+ */
+function directReason(reason: string): string {
+  return clipReasonTo(reason, DIRECT_VERIFY_REASON_CAP, DIRECT_REASON_TAIL);
+}
+
+/** How much TAIL one leg's words may hold inside the record's cap. */
+const DIRECT_REASON_TAIL = 800;
+
+/**
  * Run the direct head's gate. Returns telemetry; NEVER throws and NEVER routes — the caller
  * records the answer beside the `direct` step and the run goes to `review` whatever it says.
  *
@@ -105,7 +121,7 @@ export async function directVerifyOutcome(
   const wt = specifyWorktreePath(repoRoot, issue);
   const refusal = (reason: string, head?: string): DirectVerify => ({
     verdict: "unknown",
-    reason: clipReason(`direct verify (telemetry only): ${reason}`),
+    reason: directReason(`direct verify (telemetry only): ${reason}`),
     ...(head === undefined ? {} : { verifiedHead: head }),
   });
 
@@ -248,7 +264,7 @@ export async function directVerifyOutcome(
       return {
         verdict: verdictOf(legs),
         verifiedHead: head,
-        reason: clipReason(reasonOf(legs, head)),
+        reason: directReason(reasonOf(legs, head)),
         ...(roster === undefined ? {} : { projectRoster: roster }),
         ...(Object.keys(commands.executed).length === 0
           ? {}
@@ -267,7 +283,7 @@ export async function directVerifyOutcome(
   return {
     verdict: verdictOf(legs),
     verifiedHead: head,
-    reason: clipReason(reasonOf(legs, head)),
+    reason: directReason(reasonOf(legs, head)),
     ...(roster === undefined ? {} : { projectRoster: roster }),
   };
 }

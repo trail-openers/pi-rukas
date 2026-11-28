@@ -218,6 +218,10 @@ export async function runDirectCase(opts: {
    *  `testDir` is the directory the case's suite lives in, which the fixture both seeds and hands
    *  to the runner, so the tier and the roster cannot disagree about which files are the suite. */
   telemetryGate?: { verify: Record<string, string>; testDir?: string };
+  /** The gate's deps, given to the step whole: a case that drives the gate's OWN legs over output
+   *  only the harness can produce (a tier that floods, a report it cannot read) says so here. Every
+   *  other leg is the production read. */
+  telemetry?: unknown;
   /** Files the harness itself puts on the base commit so the project has a suite to break. */
   suiteFiles?: string[];
 }): Promise<DirectCaseRun> {
@@ -403,7 +407,10 @@ export async function runDirectCase(opts: {
             })),
           // A case that names a project runner gives the GATE the same read: one committed
           // `.pi/work.json`, one checkout, so the verdict is the production gate's own.
-          ...(opts.telemetryGate === undefined
+          ...(opts.telemetry === undefined
+            ? {}
+            : { verifyDeps: opts.telemetry as DirectStepDeps["verifyDeps"] }),
+          ...(opts.telemetryGate === undefined || opts.telemetry !== undefined
             ? {}
             : {
                 verifyDeps: {

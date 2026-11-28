@@ -31,6 +31,8 @@
  */
 import assert from "node:assert";
 import { execp } from "../src/exec.ts";
+import { DIRECT_VERIFY_REASON_CAP } from "../src/lean-direct-fields.ts";
+import { loadRun } from "../src/lean/state.ts";
 import { exitCodeFor } from "../src/lean/machine.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import {
@@ -39,6 +41,7 @@ import {
   listTree,
   runDirectCase,
 } from "./lib/lean-direct-on-arm.ts";
+import type { ChildWrites } from "./lib/lean-direct-on-arm.ts";
 import { ON_SPEC_BODY } from "./lib/lean-direct-on-arm.ts";
 
 /** The states the run walked, in order — the shape a row is read for. */
@@ -569,6 +572,69 @@ const untagged = await withEnv(ON, () => runDirectCase({ turns: [{ writes: SOURC
     "(k) no gate of this run certified those bytes, so the record says so",
   );
   console.log("  ✓ (k) a review throw over a delivered direct head records the head at exit 10");
+}
+
+// ---------------------------------------------------------------------------
+// (l) A leg whose own words run to several THOUSAND characters cannot write a record the loader
+// refuses. The direct gate carries a leg's raw output into `directVerify.reason`, and the record's
+// OWN reader (`directVerifyProblem`, reached from `loadRun` through `assertRunFile`) refuses a
+// reason over `DIRECT_VERIFY_REASON_CAP` — a record it refuses ends the run with no handback AFTER
+// the PR was opened. So the producer clips at that cap. The flood here is a real gate outcome, not
+// an invented record: the fold's capture leaves the worktree dirty, so the gate's own
+// `git status --porcelain --untracked-files=all` prints several thousand real lines, and the case
+// reads back the file `runLean` wrote through the engine's own reader.
+{
+  // Paths a real child can leave behind, spread over directories so the porcelain block is long.
+  const residue = (n: number): ChildWrites =>
+    Object.fromEntries(
+      Array.from({ length: n }, (_, i) => [
+        `build/out-${String(Math.floor(i / 50))}/part-${String(i)}.bin`,
+        `${"x".repeat(48)}-${String(i)}\n`,
+      ]),
+    );
+  const flood = await withEnv(ON, () =>
+    runDirectCase({
+      turns: [
+        { writes: { ...SOURCE_WRITE, ...residue(1600) } },
+      ],
+      directFirst: true,
+      // The fold keeps SOURCE only, so an edit to a file the project calls a test is reverted to
+      // the base's bytes: the residue the child wrote under the suite's own directory stays behind
+      // as untracked files, and the gate's clean-tree read is the leg that speaks them.
+      captureCeiling: 4096,
+    }),
+  );
+  const oc = flood.result.run.steps.find((s) => s.state === "direct")?.outcome;
+  const reason = String(oc?.directVerify?.reason ?? "");
+  assert.ok(
+    reason.length > DIRECT_VERIFY_REASON_CAP - 300,
+    `(l) the leg really spoke thousands of characters (${String(reason.length)})`,
+  );
+  assert.equal(
+    reason.length <= DIRECT_VERIFY_REASON_CAP,
+    true,
+    `(l) the producer's reason fits the cap its loader enforces (${String(reason.length)})`,
+  );
+  // The record as the NEXT visit reads it: the engine's own reader, over the file the engine wrote.
+  const reloaded = loadRun(flood.repoRoot, ON_ISSUE);
+  assert.ok(reloaded !== undefined, "(l) the state file the run wrote reloads through loadRun");
+  const row = reloaded?.steps.find((s) => s.state === "direct");
+  assert.equal(row?.outcome?.kind, "delivered", "(l) the flooded leg did not cost the head");
+  assert.equal(
+    typeof row?.outcome?.directVerify?.reason,
+    "string",
+    "(l) the clipped telemetry rides on the reloaded record",
+  );
+  assert.equal(
+    flood.result.run.steps.some((s) => s.state === "review"),
+    true,
+    "(l) a long leg reason must still leave the run routed to review",
+  );
+  console.log(
+    `  ✓ (l) a thousands-of-characters leg output is clipped to the cap and reloads (${String(
+      reason.length,
+    )} chars)`,
+  );
 }
 
 console.log("All lean direct-first on-arm checks passed.");
