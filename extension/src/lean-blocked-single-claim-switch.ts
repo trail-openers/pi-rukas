@@ -33,3 +33,12 @@ export function leanBuildBlockedSingleClaimEnabled(): boolean {
 export function blockedSingleClaimChildEnv(enabled: boolean): Record<string, string> {
   return { [BLOCKED_SINGLE_CLAIM_ENV]: enabled ? "1" : "0" };
 }
+
+/**
+ * The env entry to hand the build child whose companion registers `report_blocked`: this process's own
+ * reading. The companion renders its wording in the CHILD, so the dispatch site that loads it stamps the
+ * value itself and the choice travels with that dispatch.
+ */
+export function buildChildClaimEnv(): Record<string, string> {
+  return blockedSingleClaimChildEnv(leanBuildBlockedSingleClaimEnabled());
+}

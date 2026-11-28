@@ -9,11 +9,11 @@
  */
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { buildChildClaimEnv } from "../lean-blocked-single-claim-switch.ts";
 import { statReporterPath } from "../reporter-preflight.ts";
 import type { DispatchResult } from "../types.ts";
 import type { WriteFence } from "../write-fence-contract.ts";
 import { BLOCKED_REPORTER_PATH } from "./build-blocked-reporter.ts";
-import { buildChildClaimEnv } from "./build-claim-env.ts";
 import { BuildInfraError } from "./build-errors.ts";
 import { buildPrompt } from "./build-prompt.ts";
 import type { BuildDispatch } from "./build-types.ts";
