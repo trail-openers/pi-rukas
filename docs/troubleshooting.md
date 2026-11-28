@@ -237,6 +237,31 @@ round out entirely and restores the immediate handback. Source: `extension/src/l
 `extension/src/oracle-repair-judge.ts` (the gate), and
 `extension/smoke-tests/test-lean-build-blocked-repair.ts` with `test-lean-oracle-repair-base-tree.ts` (the pins).
 
+### Symptom: the build quit after a red frozen test and no repair round ran
+
+**Symptom:** a `build` step ends with no change and no claim, the handback names a red it got from `verify` or
+from the child's exhausted run, and the step log holds no `blocked` outcome and no `repair` step at all.
+
+**Cause:** the child found a frozen test it could not satisfy and had nothing to do with it. A claim is the
+only door into the repair round, and the release before this knob invited only one claim shape - the frozen
+tests cannot all pass together - so a builder handed a single wrong test quit instead of reporting it.
+`PI_ENSEMBLE_LEAN_BLOCKED_SINGLE_CLAIM=1` (the default) widens the invitation to the second shape: the
+builder may also report ONE frozen test that cannot pass for a reason the problem statement contradicts.
+What it does NOT change is the proof. The driver still re-runs the named file with the project's own
+`verify.test`, honours the claim only on a red it watched at the builder's head with bytes still matching the
+freeze, and never classifies the child's reason. So a run whose builder quit without the claim still routes
+exactly as it did, and a claim filed for a test that passes at the head is still refused. If the invitation is
+off (`0`) this symptom is expected: the second shape is not offered, and the prompt, the tool description and
+the step record are the bytes of the release that named only the conflict shape.
+
+**Fix:** confirm the switch is not at `0`, then read the trace line `blocked report ignored (claimed …) -
+<why>`: `every named frozen test passed` means the test is right and the implementation is not, and the entry
+to write is an implementation round, not an oracle claim. Source:
+`extension/src/blocked-claim-invitation.ts` (the invitation of both arms),
+`extension/src/oracle-repair-prove.ts` (the executed proof), and
+`extension/smoke-tests/test-lean-blocked-single-claim.ts` with
+`test-lean-blocked-single-claim-off-arm.ts` (the pins).
+
 ### Symptom: a lean step says `the child never submitted a test` although its files are in the tree
 
 **Symptom:** a `specify` (or `challenge`) handback names `the child never submitted a test`, yet the

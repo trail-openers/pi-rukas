@@ -1,12 +1,14 @@
 /**
  * Companion Pi extension loaded into the work-lean `build` child.
  *
- * Registers a single `report_blocked` tool with a TypeBox-validated schema, so a
- * builder that finds its frozen tests CANNOT all pass together has a machine action to
- * take instead of probing until the turn ceiling kills it. The child calls it once,
- * naming each conflicting file and why; Pi validates the params in-process and the
- * parent extracts every call from the child's `tool_use` events
- * (`build-blocked-extract.ts`).
+ * Registers a single `report_blocked` tool with a TypeBox-validated schema, so a builder that finds its frozen
+ * tests CANNOT all pass together, or finds ONE frozen test it cannot satisfy for a reason the statement
+ * contradicts, has a machine action to take instead of probing until the turn ceiling kills it. The child calls
+ * it once, naming the files it means and why; Pi validates the params in-process and the parent extracts every
+ * call from the child's `tool_use` events (`build-blocked-extract.ts`). The wording is the parent's choice,
+ * read from the environment the dispatch site stamped for this child
+ * (`lean-blocked-single-claim-switch.ts`); the claim is judged the same either way, so a wider invitation
+ * gives the child no new authority.
  *
  * No execution logic, and no trust: the parent does the judging — it requires every
  * named path to be in the run's frozen map and RUNS those frozen tests itself on the
@@ -19,6 +21,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
+import {
+  BLOCKED_PATH_DESCRIPTION,
+  blockedClaimToolDescription,
+  blockedReasonDescription,
+} from "../blocked-claim-invitation.ts";
 
 /**
  * Where this file lives: the extension's source directory, so `--extension` gets
@@ -39,19 +46,12 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "report_blocked",
     label: "Report Unsatisfiable Frozen Tests",
-    description:
-      // Both keys are spelled out with one complete call because Pi's schema
-      // validation names a single missing key per rejection.
-      'Report that the frozen acceptance tests cannot ALL pass together, naming each conflicting file and why. Call this ONCE, then stop — do not keep probing. Every entry MUST carry both path (a frozen test file, relative to the working tree, never absolute) and reason (one or two sentences on the contradiction). Example: {"conflicts": [{"path": "tests/AC1-identity.test.ts", "reason": "case 2 requires the array to stay mutable while case 3 mutates it in place and asserts the record is untouched"}]}.',
+    description: blockedClaimToolDescription(),
     parameters: Type.Object({
       conflicts: Type.Array(
         Type.Object({
-          path: Type.String({
-            description: "A frozen test file path, relative to the working tree.",
-          }),
-          reason: Type.String({
-            description: "Why this file's assertions cannot hold at the same time as the others'.",
-          }),
+          path: Type.String({ description: BLOCKED_PATH_DESCRIPTION }),
+          reason: Type.String({ description: blockedReasonDescription() }),
         }),
         { minItems: 1, maxItems: 32 },
       ),

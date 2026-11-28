@@ -48,6 +48,10 @@ import type { DeveloperContinuationFn } from "../developer-session-continuation.
 import { execp } from "../exec.ts";
 import { continuationBoundMs, continuationRow } from "../fixer-truncation.ts";
 import {
+  blockedSingleClaimChildEnv,
+  leanBuildBlockedSingleClaimEnabled,
+} from "../lean-blocked-single-claim-switch.ts";
+import {
   addedByChallengeFromLog,
   budgetStopFromLog,
   frozenFromLog,
@@ -251,6 +255,8 @@ export async function buildOutcome(
       wt,
       repoRoot,
       attempt: label,
+      // A child answers like the process that dispatched it, so its companion gets this process's reading.
+      singleClaim: leanBuildBlockedSingleClaimEnabled(),
       testRunner: config.verify.test,
       issueBody,
       budget,
@@ -466,11 +472,16 @@ export function buildDeps(headless: boolean): BuildDeps {
     exec: (cmd: string, o?: Parameters<ExecFn>[1]) => execp(cmd, o ?? {}),
     dispatch: (
       spec: DispatchSpec,
-      o: { writeFence?: WriteFence; extraArgs?: readonly string[] } & BudgetOpts,
+      o: {
+        writeFence?: WriteFence;
+        extraArgs?: readonly string[];
+        env?: Readonly<Record<string, string>>;
+      } & BudgetOpts,
     ) =>
       spawnSpecialist(spec, {
         writeFence: o.writeFence,
         extraArgs: o.extraArgs,
+        ...(o.env === undefined ? {} : { env: o.env }),
         // Forwarded so the ceiling binds the child; `budgetTurns` is the same
         // ceiling the budget-progress steer counts down from. The grace rides beside the
         // bound: a bound with no grace of its own gets the configured 10 minutes, and a

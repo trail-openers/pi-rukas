@@ -20,6 +20,22 @@ import { type HostInput, flag, input, int } from "./entry.ts";
 
 /** The lean switches, in the list's order. */
 export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
+  // The shape a `build` child is INVITED to claim about its frozen contract: on, the builder's instructions and
+  // the `report_blocked` tool text name two claim shapes — frozen tests that cannot all pass together, and one
+  // frozen test the builder believes is wrong or cannot be satisfied for a reason the problem statement
+  // contradicts — where the release named only the first, so a builder handed a single wrong test quit without
+  // ever entering the repair round. What is BELIEVED is untouched by this knob: the driver still re-runs the
+  // named files with the project's own `verify.test` itself and honours the claim only on a red it watched at
+  // the builder's head with bytes still matching the freeze, and the child's reason is recorded and shown,
+  // never classified. `0` is the ONLY off value: the prompt sentence, the tool description and its parameter
+  // descriptions, and the blocked step record are then the bytes of the release before the second shape existed
+  // (`fixtures/lean-state/blocked-single-claim-off-2680.json`, compared by
+  // `test-lean-blocked-single-claim-off-arm.ts`). Read at call time in the two processes that render the texts
+  // — the parent builds the prompt, the child loads the companion — and the dispatch site stamps the parent's
+  // reading onto that child's environment, so a child always answers like the process that dispatched it. The
+  // reader is `leanBuildBlockedSingleClaimEnabled` in lean-blocked-single-claim-switch.ts; the wording is
+  // blocked-claim-invitation.ts.
+  flag("LEAN_BLOCKED_SINGLE_CLAIM", true),
   // A build child whose recorded turn ended at the model's output-token limit with no tool call — or
   // one clean turn with no tool call and nothing for the change fold to commit — is asked for ONE more
   // turn in its own session, through the same continuation seam the review fixer's wave uses, before

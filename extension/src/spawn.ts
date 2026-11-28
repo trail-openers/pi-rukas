@@ -167,6 +167,10 @@ async function spawnSpecialistInner(
   // adjusted — and silently undo the forge strip. The canary in
   // test-child-forge-credentials.ts pins this call to exactly one occurrence.
   const childEnv = buildChildEnv(spec.role, permissions, opts.writeFence, tmpDir, spec.failOpen);
+  // One dispatch's own environment additions, last, so nothing between here and `spawn()` reorders them and
+  // the env the caller sees is the env the child gets. A per-dispatch decision the child's extension honours
+  // (`SpawnOptions.env`) — not a host knob, which the child would already inherit.
+  if (opts.env !== undefined) Object.assign(childEnv, opts.env);
 
   const leadsGroup = leadsProcessGroup(opts.processGroup);
   const child = spawn(invocation.command, invocation.args, {
