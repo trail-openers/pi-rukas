@@ -97,8 +97,7 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
     case "ready":
       switch (outcome.kind) {
         case "ok":
-          // The stamp is fixed at creation, so the edge cannot flip under a resume. It BILLS the
-          // round: a developer goes on the wire.
+          // Stamped at creation, so the edge cannot flip under a resume; it BILLS the round.
           if (run.directFirst === true) return viaBuild(run, "direct");
           return to(run, "specify");
         case "fail":
@@ -116,10 +115,9 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       break;
 
     case "direct":
-      // `publish` is the only way to `review`: it pushes the branch, and the marker set here ships
-      // it as a DRAFT until a gate says otherwise.
+      // `publish` is the only way to `review`, and the DRAFT marker ships with it.
       if (outcome.kind === "delivered") return to(run, "publish", { draft: true });
-      // The attempt bought nothing: the pre-existing route.
+      // Bought nothing: the pre-existing route.
       if (outcome.kind === "fell-through") return to(run, "specify");
       break;
 

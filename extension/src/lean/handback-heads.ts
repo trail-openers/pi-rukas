@@ -91,10 +91,8 @@ export function handbackHeads(steps: Step[]): HandbackFindings {
   // nothing, so over bytes its own gate named it is owed the same report a `fixed` review the gate has
   // not spoken for is owed. The switch that admits an errored review at all is read by that reader.
   if (newest.outcome.kind === "error") {
-    // A direct-delivered run has no `verify` row at all: the head went out before any oracle
-    // existed, so the reader is asked of the step that DID look at these bytes — the direct
-    // attempt's own gate — and its answer decides only whether the head is marked verified, never
-    // whether the head is kept.
+    // A direct-delivered run has no `verify` row: the reader is asked of the step that DID
+    // look at these bytes, and it decides only the verified mark, never whether the head is kept.
     const delivered = newestDecidedThrough(steps, "direct", at)?.outcome?.directHead;
     if (typeof delivered === "string")
       return leanReviewIncompleteHeadEnabled()
