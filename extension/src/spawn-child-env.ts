@@ -19,8 +19,9 @@
  *      test-subagent-git-guard.ts's lexical canary);
  *   5. `applyChildPermissionEnv` — the permission-mode marker and socket;
  *   6. `dispatchEnv` — this dispatch's own additions (`SpawnOptions.env`), a per-child
- *      decision the parent made that no host knob can supply; it is merged before rule 7,
- *      so it can never undo the temp root;
+ *      decision the parent made that no host knob can supply. Only the names listed in
+ *      {@link DISPATCH_ENV_NAMES} are merged, and the merge sits before rule 7, so it can
+ *      never undo the temp root;
  *   7. `childTempEnv` — the child's own temp root, LAST, so no inherited
  *      `TMPDIR`/`TMP`/`TEMP` can win (#2241; the placement is pinned by
  *      test-child-tmpdir-2241.ts's canary, which reads this call site in
@@ -42,7 +43,6 @@
  */
 
 import { childCodemodeWorkersEnv } from "./child-codemode.ts";
-import { FORGE_READ_SECRET_ENV, FORGE_READ_SOCKET_ENV } from "./child-forge-read-activation.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { BLOCKED_SINGLE_CLAIM_ENV } from "./lean-blocked-single-claim-switch.ts";
@@ -61,40 +61,20 @@ import { traceWarn } from "./trace.ts";
 import { vipuneChildEnv } from "./vipune.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 import { childTempEnv, writeFenceChildEnv } from "./write-fence-contract.ts";
-import { WRITE_FENCE_ENV } from "./write-fence-contract.ts";
 import { CHILD_TMP_ENV } from "./write-fence-deletion.ts";
 
-/** The env name the permission stack writes for a trusted child. */
-const TRUST_MODE_ENV = "PI_ENSEMBLE_TRUST_MODE";
-/** The env name the permission stack writes for a brokered child. */
-const PERM_SOCKET_ENV = "PI_ENSEMBLE_PERM_SOCKET";
-
 /**
- * What a per-dispatch env addition may name: a `PI_ENSEMBLE_LEAN_` knob and nothing else.
- *
- * The additions are merged AFTER the guard stack has written its own entries (the role stamp, the
- * permission markers, the write-fence triple, the forge-read pair), so an unrestricted merge would let one
- * dispatch's option rewrite the very rules the child is meant to be judged by. The only legitimate
- * per-dispatch decision this channel carries is a lean knob the dispatching step computed, and that prefix
- * is the whole set; anything else is dropped and traced by name, never by value. The guard-written names are
- * refused even under the allowed prefix, so a knob spelling cannot reach them either.
+ * The only env names a dispatch may stamp on its own child: a name is allowed because some dispatch
+ * site computes it, never because of how it is spelled. A new per-dispatch knob is added to
+ * {@link DISPATCH_ENV_NAMES}; anything else is dropped and traced once per dispatch by name, never by
+ * value. The guard stack's own entries (the role stamp, the permission markers, the write-fence triple,
+ * the forge-read pair, the temp root) are not in the list, so no dispatch option can rewrite the rules
+ * the child is judged by.
  */
-const DISPATCH_ENV_PREFIX = `${BLOCKED_SINGLE_CLAIM_ENV.slice(0, BLOCKED_SINGLE_CLAIM_ENV.lastIndexOf("_"))}_`;
-
-/** Every name the guard stack itself writes into the child env, which no dispatch may set. */
-const GUARD_WRITTEN_CHILD_ENV: readonly string[] = [
-  CHILD_ROLE_ENV,
-  TRUST_MODE_ENV,
-  PERM_SOCKET_ENV,
-  UNISOLATED_CHILD_ENV,
-  CHILD_TMP_ENV,
-  FORGE_READ_SOCKET_ENV,
-  FORGE_READ_SECRET_ENV,
-  ...WRITE_FENCE_ENV,
-];
+export const DISPATCH_ENV_NAMES: readonly string[] = [BLOCKED_SINGLE_CLAIM_ENV];
 
 /**
- * The dispatch's additions filtered to what it may set, with each dropped key traced once by name.
+ * The dispatch's additions filtered to the allowed names, with the dropped keys traced once by name.
  *
  * `undefined` for an empty result keeps the caller's spread inert: a dispatch that added nothing leaves
  * every key out of the child rather than writing an empty object through the builder.
@@ -104,13 +84,14 @@ export function allowedDispatchEnv(
 ): Record<string, string> | undefined {
   if (dispatchEnv === undefined) return undefined;
   const kept: Record<string, string> = {};
+  const dropped: string[] = [];
   for (const [key, value] of Object.entries(dispatchEnv)) {
-    if (key.startsWith(DISPATCH_ENV_PREFIX) && !GUARD_WRITTEN_CHILD_ENV.includes(key)) {
-      kept[key] = value;
-      continue;
-    }
-    // The name, never the value: a dropped key is a bug in the dispatch site, and its value may be a path.
-    traceWarn(`spawn child env: per-dispatch env key dropped (not a lean knob): ${key}`);
+    if (DISPATCH_ENV_NAMES.includes(key)) kept[key] = value;
+    // The names, never the values: a dropped key is a bug in the dispatch site, and its value may be a path.
+    else dropped.push(key);
+  }
+  if (dropped.length > 0) {
+    traceWarn(`spawn child env: per-dispatch env keys dropped (not an allowed name): ${dropped.join(", ")}`);
   }
   return Object.keys(kept).length === 0 ? undefined : kept;
 }
