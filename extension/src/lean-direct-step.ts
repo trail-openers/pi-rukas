@@ -1,0 +1,246 @@
+/**
+ * lean-direct-step — the `direct` step: one plain build at the issue, before any oracle exists.
+ *
+ * The run reaches this step from `ready` when the mode is on. One dispatch is all it is: the seat
+ * sees the problem statement and the criteria, has no frozen tests to satisfy and no
+ * `report_blocked` valve (both belong to a seat formed around an oracle that does not exist yet —
+ * see `lean-direct-prompt.ts`). Whatever the child leaves is folded into one commit under the
+ * source-only rule (`lean-direct-fold.ts`), and the fold's own verify pass is asked as TELEMETRY
+ * (`lean-direct-verify.ts`), because a head that was already red at the base must not be discarded
+ * and must not bill a builder.
+ *
+ * The verdict is two answers and nothing else:
+ *
+ *   - **delivered** — the fold made a commit whose head differs from the one the step started at.
+ *     The run goes review-ward with that head; `review` is the first verdict it is judged by.
+ *   - **fell-through** — the fold kept nothing (an empty answer, a child that only wrote tests).
+ *     The run goes to `specify`, which is what ran before this step existed.
+ *
+ * `fell-through` is never a fault, and a refusal never turns a delivered head back: a child that
+ * died with work on the tree still delivers, because the fold keeps what it can and `review`
+ * judges. A budget stop is handled HERE rather than routed — the seat is re-bought at most once,
+ * under the same arms `build` uses, exactly as `build` re-buys its own ceiling-stopped child — and
+ * the cap the run's build ceiling names is honoured before that second child goes out, so this step
+ * can never spend a round the table has not billed. A verdict that carries no commit is a
+ * fall-through, never an error: the spec path is the answer to "the direct attempt produced
+ * nothing", and it is still there.
+ */
+import path from "node:path";
+import type { DispatchResult } from "./types.ts";
+import type { BuildDispatch } from "./lean/build-types.ts";
+import type { WriteFence } from "./write-fence-contract.ts";
+import type { BuildExec } from "./lean/build-types.ts";
+import { normaliseDirectBuild } from "./lean-direct-fold.ts";
+import { directPrompt } from "./lean-direct-prompt.ts";
+import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
+import type { DirectVerify } from "./lean-direct-verify.ts";
+import {
+  type BudgetArms,
+  type BudgetFired,
+  type BudgetStop,
+  type DispatchUsageRow,
+  budgetStop,
+  dispatchUsageRow,
+  readDispatched,
+} from "./lean/step-budget.ts";
+import { trace } from "./trace.ts";
+
+/** What the run's base-commit config says about this project, as the step needs it. */
+export interface DirectConfig {
+  /** The project's `verify.test` runner template, quoted in the child's brief. */
+  testRunner?: string;
+  /** The project's configured protected globs. */
+  protectedPaths?: readonly string[];
+  /** The project's test location, for the source-only rule. */
+  verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string };
+  /** The run's `build` budget row: the arms this step's child is bought with. */
+  buildRow?: DirectBudgetRow;
+}
+
+/** The `build` budget row, in the shape this step arms from. */
+export interface DirectBudgetRow {
+  minutes?: number;
+  dollars?: number;
+  toolCalls?: number;
+  turns?: number;
+}
+
+/** Why the attempt fell through, in the words the step log and the report carry. */
+export const DIRECT_FELL_EMPTY = "the direct attempt kept no source change";
+export const DIRECT_FELL_NO_HEAD = "the direct attempt left no commit";
+
+/** The slice of the engine's handler context this step reads: the run, the repo and git. */
+export interface DirectCtx {
+  repoRoot: string;
+  issue: number;
+  exec: BuildExec;
+  run: {
+    branch: string;
+    baseSha: string;
+
+  };
+}
+
+/** The step's outside calls; production wires them from the engine's own seams. */
+export interface DirectStepDeps {
+  dispatch: BuildDispatch;
+  exec: BuildExec;
+  /** Reads the run's base-commit config ONCE per visit: the runner to quote, the protected globs
+   *  to hand the fold, and the project's test location for the source-only rule. */
+  configure: () => Promise<DirectConfig>;
+  /** Builds the arms one child is bought with, from the config row `configure` returned. */
+  arm: (row: DirectBudgetRow | undefined) => BudgetArms;
+
+  /** Rounds the table has already billed (`run.counters.buildAttempts`). */
+  buildAttempts: number;
+  /** The cap a run may dispatch build-shaped rounds for. */
+  maxBuildAttempts: number;
+  /** The aggregate capture ceiling in bytes; absent, the production ceiling applies. */
+  captureCeiling?: number;
+  /** The issue body, for the prompt's issue section. */
+  issueBody?: string;
+  /** The direct gate's deps; production is `directVerifyDeps()`. */
+  verifyDeps?: ReturnType<typeof directVerifyDeps>;
+
+}
+
+/** The direct seat's write fence: the same three paths the build seat gets. */
+export function directWriteFence(wt: string, repoRoot: string, issue: number): WriteFence {
+  return {
+    root: wt,
+    repo: repoRoot,
+    // `<repoRoot>/tmp/lean-<issue>`: the worktree's parent is `.worktrees`, so one `..` from it is
+    // the repo root — the scratch dir the scratch hygiene convention names.
+    scratch: path.join(path.dirname(wt), "..", "tmp", `lean-${String(issue)}`),
+  };
+}
+
+/** What the step decided; the machine reads `kind`. */
+export interface DirectVerdict {
+  kind: "delivered" | "fell-through";
+  /** The commit the delivered head is. */
+  head?: string;
+  /** Why not, when the attempt fell through. */
+  reason?: string;
+  /** The direct gate's own reading of the head it delivered. */
+  verify?: DirectVerify;
+  /** The dispatch rows this step bought, for the outcome's `dispatches`. */
+  dispatches?: DispatchUsageRow[];
+  /** The ceiling that ended the last child, when a budget stopped one. */
+  stop?: BudgetFired;
+}
+
+/** The seat's budget role in the arms' and trace's words. */
+const DIRECT_ROLE = "direct";
+
+/**
+ * Run the direct attempt: dispatch, fold, ask the head's own gate.
+ *
+ * Infrastructure that means "no work happened at all" (no tree, no commit to compare against) comes
+ * back as a fall-through with a reason rather than a throw, because the answer to that is the spec
+ * path and not a handback. A fold that could not account for the tree is likewise a fall-through:
+ * the run has not lost anything it had.
+ */
+export async function runDirectAttempt(
+  ctx: DirectCtx,
+  deps: DirectStepDeps,
+  wt: string,
+  headBefore: string,
+  /** The contract the attempt is made against — the accessor's answer, the same object every later
+   *  step is graded on. The direct attempt reads ONLY its problem text and criteria. */
+  spec: import("./lean/spec.ts").PiSpec,
+): Promise<DirectVerdict> {
+  const rows: DispatchUsageRow[] = [];
+  const config = await deps.configure().catch(() => ({ verify: {} }) as DirectConfig);
+  const prompt = directPrompt({
+    issue: ctx.issue,
+    spec,
+    worktree: wt,
+    ...(config.testRunner === undefined ? {} : { testRunner: config.testRunner }),
+    ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
+  });
+  const fence = directWriteFence(wt, ctx.repoRoot, ctx.issue);
+
+  // One child, and at most one re-buy after a ceiling stop — the same rule `build` runs by, read
+  // from the SAME counter the table bills, so this step cannot spend a round it was not billed.
+  let last: DispatchResult | BudgetStop | undefined;
+  const retriesAllowed = Math.max(0, deps.maxBuildAttempts - deps.buildAttempts);
+  for (let tries = 0; ; tries++) {
+    const budget = deps.arm(config.buildRow);
+    const result = await deps.dispatch(
+      { role: "developer", prompt, cwd: wt },
+      { writeFence: fence, ...budget.opts, extraArgs: ["--no-skills"] },
+    );
+    rows.push(dispatchUsageRow(result));
+    const fired = budget.fired(result);
+    if (fired !== undefined) {
+      last = budgetStop(fired);
+      // A ceiling-stopped child is re-bought once, and only while the table still has a round to
+      // pay for it. Its work rides forward on the commit this step's fold makes.
+      if (tries >= retriesAllowed) break;
+      trace(`lean/direct: child stopped on its ${fired.limit} ceiling — re-buying once`);
+      continue;
+    }
+    last = result;
+    // A child that died is not a verdict on the work: the fold below keeps what it wrote, and
+    // `review` judges the result. A child that died WITHOUT writing anything folds to nothing and
+    // falls through, which is the same answer an empty reply gets.
+    break;
+  }
+
+  const read = last === undefined ? { stop: undefined } : readDispatched(last);
+  const stop = "stop" in read ? read.stop : undefined;
+
+  const fold = await normaliseDirectBuild({
+    exec: deps.exec,
+    wt,
+    repoRoot: ctx.repoRoot,
+    branch: ctx.run.branch,
+    headBefore,
+    attempt: deps.buildAttempts + 1,
+    issue: ctx.issue,
+    verify: config.verify,
+    ...(config.protectedPaths === undefined ? {} : { protected: config.protectedPaths }),
+    ...(deps.captureCeiling === undefined ? {} : { captureCeiling: deps.captureCeiling }),
+  }).catch((err: unknown) => {
+    trace(`lean/direct: the fold could not account for the tree (${(err as Error).message})`);
+    return undefined;
+  });
+
+  const fell = (reason: string): DirectVerdict => ({
+    kind: "fell-through",
+    reason,
+    ...(rows.length === 0 ? {} : { dispatches: rows }),
+    ...(stop === undefined ? {} : { stop }),
+  });
+
+  if (fold === undefined || fold.files.length === 0)
+    return fell(fold === undefined ? DIRECT_FELL_NO_HEAD : DIRECT_FELL_EMPTY);
+
+  const head = await deps
+    .exec("git", { argv: ["rev-parse", "HEAD"], cwd: wt, timeout: 30_000, maxBuffer: 1024 * 1024 })
+    .then((r) => (r?.stdout ?? "").trim())
+    .catch(() => "");
+  if (!/^[0-9a-f]{40}$/.test(head) || head === headBefore) return fell(DIRECT_FELL_NO_HEAD);
+
+  // The head's own gate, as telemetry. It never routes, and it never throws at the caller: an
+  // infra throw from inside it is recorded as one named refusal, because a head that was already
+  // red at the base is worth a reviewer's eyes and costs the run no builder round.
+  let verify: DirectVerify;
+  try {
+    verify = await directVerifyOutcome(ctx, deps.verifyDeps ?? directVerifyDeps());
+  } catch (err) {
+    verify = {
+      verdict: "unknown",
+      reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
+    };
+  }
+  trace(`lean/direct: delivered ${head.slice(0, 8)} (${verify.verdict} on its own gate)`);
+  return {
+    kind: "delivered",
+    head,
+    verify,
+    ...(rows.length === 0 ? {} : { dispatches: rows }),
+    ...(stop === undefined ? {} : { stop }),
+  };
+}

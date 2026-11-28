@@ -48,6 +48,9 @@ const SCHEMA_VERSION = 1;
  */
 export type LeanState =
   | "ready"
+  /** One plain build attempt made BEFORE any oracle exists; routing in `machine.ts`, body in
+   *  `lean-direct-step.ts`. A handler state, so a step that died mid-way re-decides on resume. */
+  | "direct"
   | "specify"
   | "build"
   /** One blind adversary correcting the frozen tests the driver PROVED unsatisfiable. A handler state, so a
@@ -174,6 +177,9 @@ export interface LeanRun {
   /** The switch's reading, stamped at creation and persisted: a run is judged by the rules it started under.
    *  Absent reads as OFF; read only by `repairRoundDue`. */
   oracleRepair?: boolean;
+  /** The `PI_ENSEMBLE_LEAN_DIRECT_FIRST` reading, stamped at creation and persisted so a resume
+   *  walks the route it began under. Absent is OFF; only `machine.ts` reads it. */
+  directFirst?: boolean;
 }
 
 export const INITIAL_COUNTERS: RunCounters = {
@@ -211,7 +217,7 @@ export function nextAttempt(run: LeanRun, state: LeanState): number {
 
 export function createRun(
   init: Pick<LeanRun, "issue" | "version" | "models" | "baseSha" | "branch"> &
-    Partial<Pick<LeanRun, "oracleRepair">>,
+    Partial<Pick<LeanRun, "oracleRepair" | "directFirst">>,
 ): LeanRun {
   return {
     schema: SCHEMA_VERSION,
@@ -225,6 +231,9 @@ export function createRun(
     steps: [],
     // Only stamped when ON: no key is a record from before the round, and the two must stay distinguishable.
     ...(init.oracleRepair === true ? { oracleRepair: true } : {}),
+    // Stamped only when ON: no key is a run from before the mode, and the two must stay
+    // distinguishable in the record.
+    ...(init.directFirst === true ? { directFirst: true } : {}),
   };
 }
 
@@ -281,6 +290,8 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
   // run was never created to spend. Refused like the booleans beside it.
   if (r.oracleRepair !== undefined && typeof r.oracleRepair !== "boolean")
     bad("oracleRepair must be a boolean when present");
+  if (r.directFirst !== undefined && typeof r.directFirst !== "boolean")
+    bad("directFirst must be a boolean when present");
   const models = r.models as Record<string, unknown> | undefined;
   if (!models || typeof models !== "object" || Array.isArray(models))
     bad("models must be an object");
@@ -373,6 +384,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     ...(r.deadlineMs === undefined ? {} : { deadlineMs: assertDeadline(r.deadlineMs) }),
     ...(r.derivedSpec === undefined ? {} : { derivedSpec: assertDerivedSpec(r.derivedSpec) }),
     ...(r.oracleRepair === undefined ? {} : { oracleRepair: r.oracleRepair as boolean }),
+    ...(r.directFirst === undefined ? {} : { directFirst: r.directFirst as boolean }),
   };
 }
 
@@ -393,6 +405,7 @@ function assertResult(
 /** Every state a run can be sitting in mid-flight. */
 const NON_TERMINAL: readonly LeanState[] = [
   "ready",
+  "direct",
   "specify",
   "build",
   "repair",

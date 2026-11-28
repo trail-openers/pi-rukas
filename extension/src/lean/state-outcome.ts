@@ -16,6 +16,10 @@ import { preservedOutcomeField, preservedOutcomeProblem } from "../preserved-rec
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
 import { normaliseRelPath, pathProblem } from "./specify-path.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
+import {
+  type DirectVerifyRecord,
+  directVerifyProblem,
+} from "../lean-direct-fields.ts";
 import { reviewBoundProblem, validatedReviewBound } from "./state-dispatches.ts";
 import { dispatchesProblem, isCount, validatedDispatches } from "./state-dispatches.ts";
 import {
@@ -165,6 +169,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // run never seeded.
   baseSha: "ready",
   verifiedHead: "verify",
+  // The direct attempt's own gate, recorded by the `direct` step alone.
+  directVerify: "direct",
   commandCriteria: "verify",
   commandNotRunnable: "verify",
   preserved: "specify",
@@ -350,6 +356,11 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     return "outcome headBefore must be a full commit sha";
   const repairProblem = repairOutcomeProblem(oc);
   if (repairProblem !== undefined) return repairProblem;
+  // Refused rather than carried: a colour that names no commit is an answer no reader can act on.
+  if (oc.directVerify !== undefined) {
+    const problem = directVerifyProblem(oc.directVerify);
+    if (problem !== undefined) return problem;
+  }
   // The specific problem, not a collapsed one: an operator reading a refused record has to be able to
   // tell a non-list from an empty list from an id that is not `AC<n>`.
   const preservedProblem = preservedOutcomeProblem(oc);
@@ -426,6 +437,16 @@ export function progressProblem(
  * whole claim is that a caller can trust every field it reads, and an `as Outcome` would
  * carry an unvalidated field through as if it had been checked.
  */
+/** The direct gate's telemetry, rebuilt from the fields its rules admitted. */
+function buildDirectVerify(value: unknown): DirectVerifyRecord {
+  const v = value as Record<string, unknown>;
+  return {
+    verdict: v.verdict as DirectVerifyRecord["verdict"],
+    ...(typeof v.verifiedHead === "string" ? { verifiedHead: v.verifiedHead } : {}),
+    ...(typeof v.reason === "string" ? { reason: v.reason } : {}),
+  };
+}
+
 export function buildOutcome(oc: Record<string, unknown>): Outcome {
   const tests = oc.tests as Record<string, string[]> | undefined;
   return {
@@ -475,6 +496,8 @@ export function buildOutcome(oc: Record<string, unknown>): Outcome {
     ...(oc.reviewBound === undefined ? {} : { reviewBound: validatedReviewBound(oc.reviewBound) }),
     ...(typeof oc.preFixHead === "string" ? { preFixHead: oc.preFixHead } : {}),
     ...(oc.review === undefined ? {} : { review: buildReviewRecord(oc.review) }),
+    // Rebuilt rather than carried: only the fields the rules admitted survive to the record.
+    ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...(isBudgetLimit(oc.limit) ? { limit: oc.limit } : {}),
     ...(isCount(oc.value) ? { value: oc.value as number } : {}),

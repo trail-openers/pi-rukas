@@ -1,0 +1,145 @@
+/**
+ * lean-direct-handler — the engine's `direct` step: read the tree, run the attempt, write the verdict.
+ *
+ * `lean-direct-step.ts` holds the algorithm (dispatch, fold, telemetry gate); this file holds the two
+ * things only the engine can supply: the contract the attempt is made against, re-read through the
+ * SAME accessor every later step uses, and the record fields the outcome carries. Nothing here
+ * decides where the run goes — `machine.ts` reads `kind` and routes.
+ *
+ * The step THROWS only for infrastructure that leaves no tree to fall through from (no worktree, an
+ * unsafe ref, a HEAD git could not name). Every "the attempt bought nothing" answer — an empty reply,
+ * a child that only wrote tests, a child its own ceiling stopped with nothing kept — comes back as
+ * `fell-through`, which is the route the run took before this step existed.
+ *
+ * The child is billed as a build round: `machine.ts` spends `buildAttempts` on the edge that entered
+ * `direct`, because a developer went on the wire, and the step buys at most one re-buy from that same
+ * purse (`lean-direct-step.ts`).
+ */
+import { existsSync } from "node:fs";
+import { execp } from "./exec.ts";
+import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
+import { headSha } from "./lean/build-git.ts";
+import { leanChildOpts } from "./lean/child-opts.ts";
+import { loadWorkConfig, protectedPathsOf } from "./lean/config.ts";
+import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
+import { fetchIssueBody } from "./lean/io.ts";
+import { runDirectAttempt } from "./lean-direct-step.ts";
+import type { DirectBudgetRow, DirectStepDeps } from "./lean-direct-step.ts";
+import { directVerifyDeps } from "./lean-direct-verify.ts";
+import { rereadSpec } from "./lean/spec-for.ts";
+import { specifyWorktreePath } from "./lean/specify-tree.ts";
+import { assertSafeRef } from "./worktree-loss.ts";
+import { spawnSpecialist } from "./spawn.ts";
+import type { DispatchSpec } from "./types.ts";
+import type { BuildExec } from "./lean/build-types.ts";
+import type { Budget } from "./lean/config.ts";
+import type { HandlerCtx } from "./lean/engine.ts";
+import type { Outcome } from "./lean/state.ts";
+
+/** The minutes a `build` row's ceiling names, in ms — the bound the direct child is armed with. */
+const MINUTE_MS = 60_000;
+
+/**
+ * The `direct` step. Returns `delivered` | `fell-through`; THROWS on infrastructure (no worktree,
+ * an unsafe ref, a HEAD git could not name) because there is no tree to fall through from.
+ */
+export async function directOutcome(
+  ctx: HandlerCtx,
+  deps: DirectStepDeps,
+): Promise<Outcome> {
+  const { repoRoot, issue } = ctx;
+  const wt = specifyWorktreePath(repoRoot, issue);
+  if (!existsSync(wt)) throw new Error(`the worktree ${wt} does not exist`);
+  try {
+    assertSafeRef(ctx.run.branch);
+  } catch (err) {
+    throw new Error((err as Error).message);
+  }
+  // The commit the attempt starts from, read before its child touches anything: a delivered head
+  // must DIFFER from it, and a head read afterwards cannot say what the child changed.
+  const headBefore = await headSha(deps.exec, wt);
+
+  // The contract, through the accessor every later step reads: an authored block on the issue, or
+  // the derived one the record holds. An unread body or unusable contract is infrastructure — the
+  // same rule `build` applies, for the same reason: building against an unread spec is fiction.
+  const { spec, body } = await rereadSpec(
+    () => fetchIssueBody(repoRoot, issue),
+    ctx.run,
+    (m) => new Error(m),
+  );
+
+  const verdict = await runDirectAttempt(
+    { repoRoot, issue, exec: deps.exec, run: { branch: ctx.run.branch, baseSha: ctx.run.baseSha } },
+    deps,
+    wt,
+    headBefore,
+    spec,
+  );
+
+  if (verdict.kind === "fell-through")
+    return {
+      kind: "fell-through",
+      reason: verdict.reason,
+      ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
+    };
+
+  const v = verdict.verify;
+  return {
+    kind: "delivered",
+    reason: `direct attempt delivered ${verdict.head?.slice(0, 12)} — ${v?.verdict ?? "unknown"} on its own gate`,
+    publishedHead: verdict.head,
+    ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
+    // The direct gate's reading, recorded on THIS step as disclosure. `verifiedHead` is
+    // deliberately NOT set: that field is the land gate's certificate and only `verify` issues it.
+    ...(v === undefined ? {} : { directVerify: v }),
+  };
+}
+
+/** The step's dependencies in production form: the seams the other steps use, wired for this run. */
+export function directDeps(
+  headless: boolean,
+  repoRoot: string,
+  issue: number,
+  ctx: HandlerCtx,
+): DirectStepDeps {
+  return {
+    exec: (cmd: string, o?: Parameters<BuildExec>[1]) => execp(cmd, o ?? {}),
+    dispatch: (spec: DispatchSpec, o: Parameters<DirectStepDeps["dispatch"]>[1]) =>
+      spawnSpecialist(spec, {
+        writeFence: o.writeFence,
+        extraArgs: o.extraArgs,
+        // Forwarded so the ceiling binds the child: `budgetTurns` is the turns ceiling the
+        // budget-progress steer counts down from, and the grace beside the bound keeps a
+        // deadline-derived bound from killing a full grace late — the same arms `build` forwards.
+        childBoundMs: o.childBoundMs,
+        childBoundGraceMs: o.childBoundGraceMs,
+        signal: o.signal,
+        onProgress: o.onProgress,
+        budgetTurns: o.budgetTurns,
+        ...(o.stall === undefined ? {} : { stall: o.stall }),
+        // The budget's kill goes through `killProcessTree`, which only reaches the child's tool
+        // tree when the child leads its own group.
+        processGroup: true,
+        ...leanChildOpts(headless),
+      }),
+    buildAttempts: ctx.run.counters.buildAttempts,
+    maxBuildAttempts: MAX_BUILD_ATTEMPTS,
+    verifyDeps: directVerifyDeps(),
+    // The config is read ONCE per visit, at the run's base commit: one read arms the child, names
+    // the protected globs, quotes the runner and locates the project's tests, so the prompt's rule
+    // and the fold's rule cannot disagree about what counts as a test in this project.
+    configure: () =>
+      loadWorkConfig(execp, repoRoot, ctx.run.baseSha).then((c) => ({
+        buildRow: c.budgets.build as DirectBudgetRow | undefined,
+        ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
+        protectedPaths: protectedPathsOf(c),
+        verify: {
+          ...(c.verify.testDir === undefined ? {} : { testDir: c.verify.testDir }),
+          ...(c.verify.testDirs === undefined ? {} : { testDirs: c.verify.testDirs }),
+          ...(c.verify.testGlob === undefined ? {} : { testGlob: c.verify.testGlob }),
+        },
+      })),
+    arm: (row) =>
+      armsStepBudget(row as Budget | undefined, stepDispatchArms(ctx, (row?.minutes ?? 0) * MINUTE_MS, "direct")),
+  };
+}

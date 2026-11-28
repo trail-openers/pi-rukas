@@ -1,0 +1,299 @@
+/**
+ * lean-direct-verify — the DIRECT head's own gate, recorded as TELEMETRY and never as a gate.
+ *
+ * The direct attempt is delivered before any oracle exists, so the checks lean normally uses to
+ * DECIDE cannot decide here: `verifyOutcome` refuses a run whose log holds no frozen tests, and a
+ * red of its own routes a build round. Over a delivered direct head neither is wanted — a red that
+ * was already red at the base must not discard the head and must not bill a builder. So this module
+ * runs the same evidence the ordinary gate runs, over an EMPTY frozen contract:
+ *
+ *   1. the tree is the run's, at a real commit, and clean;
+ *   2. the toolchain canary, before any tier may be trusted as green;
+ *   3. the project's own pre-existing tests — the roster and its base arm;
+ *   4. the project tiers, fast then full, with one HEAD re-run and one base probe behind a red;
+ *   5. the spec's `command` criteria, last, on the tree the tiers left.
+ *
+ * There is no frozen leg and no frozen-integrity leg: with no frozen map both are vacuous, and the
+ * ordinary step's refusal is replaced by this module's answer. Nothing here turns a judgement into
+ * a throw. Every refusal the hardened gates produce — a roster that could not be built or read, a
+ * roster that came back red, a base probe it calls unusable, a tier that could not start or
+ * overflowed its bound, an unreadable command leg — is recorded with its named reason and the
+ * verdict becomes `unknown`. A verdict of `unknown` is disclosure, never a build round, never a
+ * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
+ */
+import { existsSync } from "node:fs";
+import { execp } from "./exec.ts";
+import { assertSafeRef } from "./lean/../worktree-loss.ts";
+import { loadWorkConfig } from "./lean/config.ts";
+import { porcelain } from "./lean/build-git.ts";
+
+import { fetchIssueBody } from "./lean/io.ts";
+import { leanProjectRosterEnabled } from "./lean/project-roster-switch.ts";
+import type { ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
+import { assertSpecifyWorktreeOwned, specifyBranch, specifyWorktreePath } from "./lean/specify-tree.ts";
+import { clipReason } from "./lean/verify-deps.ts";
+import { probeTierAtBase, confirmTierRedFrom } from "./lean/verify-baseline.ts";
+import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
+import { commandCriteriaOutcome } from "./lean/verify-commands.ts";
+import { buildProjectRoster } from "./lean/verify-roster.ts";
+import { TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
+import { tierRunStream } from "./lean/verify-tier-rerun.ts";
+import type { VerifyDeps } from "./lean/verify-deps.ts";
+import { trace } from "./trace.ts";
+
+/** What the direct head's gate observed. Every field is disclosure: none of it routes. */
+export interface DirectVerify {
+  /** `green` when every leg that ran passed; `red` when a leg judged the work and failed it;
+   *  `unknown` when the only answer on offer was a refusal to grade. */
+  verdict: "green" | "red" | "unknown";
+  /** The full commit the legs ran at, when the tree could be read at all. */
+  verifiedHead?: string;
+  /** Why the verdict is what it is, in the legs' own words. */
+  reason?: string;
+  /** The project-test roster, when one was built — the same record shape the ordinary step writes. */
+  projectRoster?: ProjectRosterRecord;
+  /** The `command` criteria the leg EXECUTED and that exited 0, by id. */
+  commandCriteria?: Record<string, string>;
+  /** Why each `command` criterion did not run, by id. */
+  commandNotRunnable?: Record<string, string>;
+}
+
+/** What the gate needs to know about the run: its branch, its base commit, and its contract source. */
+export interface DirectRun {
+  branch: string;
+  baseSha: string;
+  /** The derived contract, when the run has one — read by the spec accessor the criteria come from. */
+  derivedSpec?: import("./lean/state-derived-spec.ts").DerivedSpec;
+}
+
+/** The slice of the run the gate reads: where the repo is, and which commit the run owns. */
+export interface DirectVerifyCtx {
+  repoRoot: string;
+  issue: number;
+  run: DirectRun;
+}
+
+/** One leg's answer: `undefined` passed, `judged` failed the work, `refused` declined to grade. */
+type Leg = { name: string } & (
+  | { kind: "pass" }
+  | { kind: "judged"; reason: string }
+  | { kind: "refused"; reason: string }
+);
+
+/** Why a leg declined to grade, in its own words. */
+function refused(name: string, reason: string): Leg {
+  return { name, kind: "refused", reason };
+}
+
+/**
+ * Run the direct head's gate. Returns telemetry; NEVER throws and NEVER routes — the caller
+ * records the answer beside the `direct` step and the run goes to `review` whatever it says.
+ *
+ * `deps` is `VerifyDeps`'s shape, so a case that drives the ordinary step drives this one through
+ * the same seams; the production wiring is `directVerifyDeps()`.
+ */
+export async function directVerifyOutcome(
+  ctx: DirectVerifyCtx,
+  deps: VerifyDeps,
+): Promise<DirectVerify> {
+  const { repoRoot, issue } = ctx;
+  const wt = specifyWorktreePath(repoRoot, issue);
+  const refusal = (reason: string, head?: string): DirectVerify => ({
+    verdict: "unknown",
+    reason: clipReason(`direct verify (telemetry only): ${reason}`),
+    ...(head === undefined ? {} : { verifiedHead: head }),
+  });
+
+  if (!existsSync(wt)) return refusal(`the worktree ${wt} does not exist`);
+  const head = await deps
+    .exec("git", { argv: ["rev-parse", "HEAD"], cwd: wt, timeout: 30_000, maxBuffer: 1024 * 1024 })
+    .then((r) => (r?.stdout ?? "").trim())
+    .catch(() => "");
+  if (!/^[0-9a-f]{40}$/.test(head)) return refusal(`could not read HEAD in ${wt}`);
+
+  const branch = specifyBranch(ctx.run.branch, issue);
+  try {
+    assertSafeRef(branch);
+    if (ctx.run.baseSha.trim() !== "") assertSafeRef(ctx.run.baseSha);
+    await assertSpecifyWorktreeOwned(deps.exec, {
+      repoRoot,
+      wt,
+      baseSha: ctx.run.baseSha,
+      branch,
+      headMustBe: head,
+    });
+  } catch (err) {
+    return refusal((err as Error).message, head);
+  }
+  const dirty = await porcelain(deps.exec, wt).catch(
+    (err: unknown) => `could not check the tree is clean: ${(err as Error).message}`,
+  );
+  // A dirty tree is bytes no commit holds: the gate judged nothing, and that is a refusal, not a
+  // verdict on the work.
+  if (dirty !== "")
+    return refusal(`the worktree ${wt} is not clean: ${dirty.slice(0, 500)}`, head);
+
+  const config = await deps.loadConfig(repoRoot, ctx.run.baseSha).catch(() => undefined);
+  if (config === undefined)
+    return refusal("could not load the project config at the run's base", head);
+
+  const timeoutMs = deps.timeoutMs ?? TIER_TIMEOUT_MS;
+  const tiers = tiersOf(config.verify, undefined);
+  const unsound = await canaryFailure(
+    tiers.map(([, cmd]) => cmd),
+    wt,
+    deps.exec,
+  ).catch((err: unknown) => (err as Error)?.message ?? String(err));
+  // A compiler that no longer judges is a refusal to grade: the head stands, disclosed.
+  if (unsound !== undefined) return refusal(`toolchain canary: ${unsound}`, head);
+
+  const legs: Leg[] = [];
+
+  // The project's OWN pre-existing tests, with the base arm. The hardened gate's `none` is a
+  // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
+  // and neither can cost the head.
+  let roster: ProjectRosterRecord | undefined;
+  if (leanProjectRosterEnabled()) {
+    const built = await buildProjectRoster({
+      exec: deps.exec,
+      repoRoot,
+      wt,
+      baseSha: ctx.run.baseSha,
+      issue,
+      timeoutMs,
+      config: config.verify,
+      fullTier: config.verify.full,
+      // No frozen contract exists yet, so nothing is excluded from the pre-existing set.
+      frozen: {},
+    }).catch((err: unknown) => ({
+      status: "none" as const,
+      reason: (err as Error)?.message ?? String(err),
+    }));
+    if (built.status === "roster") {
+      roster = built.record;
+      legs.push({ name: "project roster", kind: "pass" });
+    } else if (built.status === "red") {
+      if (built.record !== undefined) roster = built.record;
+      legs.push({ name: "project roster", kind: "judged", reason: built.reason });
+    } else legs.push(refused("project roster", built.reason));
+  }
+
+  for (const [name, cmd] of tiers) {
+    const one = await runTier(name, cmd, wt, deps.exec, timeoutMs).catch((err: unknown) => ({
+      kind: "infra" as const,
+      reason: (err as Error)?.message ?? String(err),
+    }));
+    if (one.kind === "pass") continue;
+    // A kill, an overflow or a command that never started is the harness, not the work.
+    if (one.kind === "infra") {
+      legs.push(refused(`verify.${name}`, one.reason));
+      continue;
+    }
+    const rerun = await tierRunStream(deps.exec, cmd, wt, timeoutMs).catch(() => undefined);
+    if (rerun === undefined || !confirmTierRedFrom(rerun.ran)) {
+      trace(`lean/direct: verify.${name} did not repeat at HEAD — treated as a flake`);
+      continue;
+    }
+    const probe = await probeTierAtBase({
+      repoRoot,
+      baseSha: ctx.run.baseSha,
+      issue,
+      cmd,
+      timeoutMs,
+      exec: deps.exec,
+      frozen: {},
+    }).catch(() => undefined);
+    if (probe === undefined || probe.status === "unusable") {
+      // The hardened baseline gate's own refusal to call a tier pre-existing: recorded, never
+      // thrown, so a red the mainline authored cannot be mistaken for the run's and cannot bill a
+      // round that could not fix it.
+      legs.push(
+        refused(
+          `verify.${name}`,
+          `${one.reason}${probe === undefined ? "; the base probe could not be read" : `; base probe: ${probe.reason}`}`,
+        ),
+      );
+      continue;
+    }
+    if (probe.status === "green") legs.push({ name: `verify.${name}`, kind: "judged", reason: one.reason });
+    // Red at the base too: the mainline authored it. Disclosed by the reason, excused as a verdict.
+    else legs.push({ name: `verify.${name}`, kind: "pass" });
+  }
+
+  const specCriteria = await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(
+    () => undefined,
+  );
+  if (specCriteria === undefined) legs.push(refused("command criteria", "the spec could not be read"));
+  else {
+    const commands = await commandCriteriaOutcome(
+      specCriteria,
+      config.verify.test,
+      wt,
+      ctx.run.baseSha,
+      deps.exec,
+      undefined,
+      {},
+    ).catch((err: unknown) => undefined);
+    if (commands === undefined)
+      legs.push(refused("command criteria", "the leg could not be run"));
+    else {
+      const failed = commandsFailedAsExecuted(commands);
+      if (failed.kind === "fail")
+        legs.push({ name: "command criteria", kind: "judged", reason: String(failed.reason) });
+      else if (failed.kind === "infra")
+        legs.push(refused("command criteria", String(failed.reason)));
+      return {
+        verdict: verdictOf(legs),
+        verifiedHead: head,
+        reason: clipReason(reasonOf(legs, head)),
+        ...(roster === undefined ? {} : { projectRoster: roster }),
+        ...(Object.keys(commands.executed).length === 0
+          ? {}
+          : {
+              commandCriteria: Object.fromEntries(
+                Object.keys(commands.executed).map((id) => [id, COMMAND_CRITERION_PASSED]),
+              ),
+            }),
+        ...(Object.keys(commands.notRunnable).length === 0
+          ? {}
+          : { commandNotRunnable: { ...commands.notRunnable } }),
+      };
+    }
+  }
+
+  return {
+    verdict: verdictOf(legs),
+    verifiedHead: head,
+    reason: clipReason(reasonOf(legs, head)),
+    ...(roster === undefined ? {} : { projectRoster: roster }),
+  };
+}
+
+/** The one word a recorded `command` criterion carries. */
+const COMMAND_CRITERION_PASSED = "passed";
+
+/** A judgement outranks a refusal, and any answer outranks silence. */
+function verdictOf(legs: Leg[]): DirectVerify["verdict"] {
+  if (legs.some((l) => l.kind === "judged")) return "red";
+  return legs.some((l) => l.kind === "refused") ? "unknown" : "green";
+}
+
+/** The legs' own words, each named by the leg that spoke. */
+function reasonOf(legs: Leg[], head: string): string {
+  const said = legs
+    .filter((l) => l.kind !== "pass")
+    .map((l) => `${l.name}: ${l.reason}`)
+    .join(" | ");
+  return said === ""
+    ? `direct verify (telemetry only): no frozen contract, and every leg that ran passed at ${head}`
+    : `direct verify (telemetry only): ${said}`;
+}
+
+/** The direct gate's dependencies in production form: the same wiring `verifyDeps()` builds. */
+export function directVerifyDeps(): VerifyDeps {
+  return {
+    exec: (cmd, opts) => execp(cmd, opts ?? {}),
+    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
+    fetchIssueBody,
+  };
+}

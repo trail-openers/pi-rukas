@@ -18,6 +18,7 @@
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { execp } from "../exec.ts";
+import { leanDirectFirstEnabled } from "../lean-direct-first-switch.ts";
 import { leanOracleRepairEnabled } from "../lean-oracle-repair-switch.ts";
 import { repairDeps } from "../oracle-repair-wiring.ts";
 import { spawnSpecialist } from "../spawn.ts";
@@ -25,6 +26,8 @@ import type { DispatchSpec } from "../types.ts";
 import { type CycleBudgetMs, flagBudgetMs } from "../work-driver-deadline.ts";
 import { handoffChannel } from "../work-driver-handoff-channel.ts";
 import type { WriteFence } from "../write-fence-contract.ts";
+import { armsStepBudget, stepDispatchArms } from "../lean-step-bound.ts";
+import { directDeps, directOutcome } from "../lean-direct-handler.ts";
 import { proveBaseSha, unresolvedMainlineRule } from "./base-proof.ts";
 import { buildDeps, buildOutcome } from "./build.ts";
 import { challengeDeps, challengeOutcome } from "./challenge.ts";
@@ -374,6 +377,7 @@ export function phase1Handlers(
       return { kind: "infra", reason: facts.failedRules.join("; "), ...rowsField(facts) };
     return { kind, failedRules: facts.failedRules, ...rowsField(facts) };
   };
+  handlers.direct = (ctx) => directOutcome(ctx, directDeps(headless, repoRoot, issue, ctx));
   handlers.specify = (ctx) => specifyOutcome(ctx, specifyDeps(headless));
   handlers.build = (ctx) => buildOutcome(ctx, buildDeps(headless), headless);
   handlers.repair = (ctx) =>
@@ -428,7 +432,12 @@ export async function runWorkLean(
     handlers: handlersFor(repoRoot, issue, opts, seed),
     // Read ONCE, at creation, and persisted: a resume ignores the seed, so a run keeps the reading its
     // first visit stamped.
-    seed: { version: seed.version, baseSha: seed.baseSha, oracleRepair: leanOracleRepairEnabled() },
+    seed: {
+      version: seed.version,
+      baseSha: seed.baseSha,
+      oracleRepair: leanOracleRepairEnabled(),
+      directFirst: leanDirectFirstEnabled(),
+    },
     // The flag travels as a VALUE (`flagBudgetMs` mints the brand from the verb's parsed
     // minutes), never as an env write: one run's `--timeout` must not become the deadline of every
     // later dispatch this process makes.

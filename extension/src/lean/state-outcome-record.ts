@@ -8,6 +8,7 @@ import type { EvidenceLine } from "../oracle-repair-record.ts";
  * every importer keeps spelling `Outcome` from `state.ts`.
  */
 import type { HandoffChannel } from "../work-driver-handoff-channel.ts";
+import type { DirectVerifyRecord } from "../lean-direct-fields.ts";
 import type { ReviewBoundRecord } from "./review-bound.ts";
 import type { DerivedSpec } from "./state-derived-spec.ts";
 import type { RedRecord, ReviewRecord } from "./state-outcome-gates.ts";
@@ -46,6 +47,9 @@ export interface Outcome {
   headBefore?: string;
   /** `build` only: the repair round's observed facts, once bought. Rules: `oracle-repair-fields.ts`. */
   repair?: RepairRecord;
+  /** `direct` only: what the delivered head's own gate saw, as disclosure and never as a verdict.
+   *  It licenses no green and clears no marker; `review` judges the head. `lean-direct-fields.ts`. */
+  directVerify?: DirectVerifyRecord;
   /** The two fields `ready` owns and the engine copies onto the RUN (`applyReadyFacts`): the commit the config was read at, and — for a `derive` run — the contract the engine drafted, which is durable because a derived one exists nowhere else. Checked on load against the contract's own rules. */
   baseSha?: string;
   derivedSpec?: DerivedSpec;
