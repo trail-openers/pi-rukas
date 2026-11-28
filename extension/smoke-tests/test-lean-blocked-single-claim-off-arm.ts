@@ -46,6 +46,7 @@ import {
   blockedToolRender,
   blockedToolText,
   captureBlockedSingleClaim,
+  normalizeBlockedSingleClaimPrompt,
   withBlockedSingleClaimEnv,
 } from "./lib/lean-blocked-single-claim-golden.ts";
 
@@ -143,17 +144,12 @@ for (const [value, want] of [
 // ── (b) off is the release, byte for byte
 {
   const r = await captureBlockedSingleClaim(2680, "0");
-  // The prompt's volatile bytes are the temp paths it quotes verbatim: the verify loop gives each test file
-  // its own `TMPDIR`, so the run's repo sits at `<TMPDIR>/lean-build-<suffix>`, and neither the per-run root
-  // nor the `mkdtemp` suffix is a product byte. Everything else — the problem text, the boundary, the claim
-  // invitation — is compared literally.
-  const norm = (s: string): string =>
-    s
-      .replace(/lean-build-[A-Za-z0-9.]+/g, "lean-build-X")
-      // The per-run temp root, with or without the loop's extra nesting level — both are one `<TMP>`.
-      .replace(/\/var\/tmp\/pytest-janni\/pi-rukas-[A-Za-z0-9]+(\/[^/`\s]+)*/g, "<TMP>");
-  const a = norm(r.prompt).split("\n");
-  const b = norm(golden.off.prompt).split("\n");
+  // The prompt quotes the child's worktree path verbatim, and the whole path is volatile: the verify loop's
+  // per-file `TMPDIR`, the `mkdtemp` suffix and the issue number. Both sides go through the golden lib's one
+  // mask, the one the capture of the fixture applied — `normalizeBlockedSingleClaimPrompt`. Everything else,
+  // the problem text, the boundary and the claim invitation, is compared literally.
+  const a = normalizeBlockedSingleClaimPrompt(r.prompt).split("\n");
+  const b = normalizeBlockedSingleClaimPrompt(golden.off.prompt).split("\n");
   let at = -1;
   for (let i = 0; i < Math.max(a.length, b.length); i++)
     if (a[i] !== b[i]) {
@@ -191,7 +187,9 @@ for (const [value, want] of [
   const offLine = golden.off.prompt
     .split("\n")
     .find((l: string) => l.startsWith("If the frozen tests"));
-  const onLine = on.prompt.split("\n").find((l: string) => l.startsWith("If the frozen tests"));
+  const onLine = normalizeBlockedSingleClaimPrompt(on.prompt)
+    .split("\n")
+    .find((l: string) => l.startsWith("If the frozen tests"));
   assert(
     onLine !== undefined &&
       offLine !== undefined &&

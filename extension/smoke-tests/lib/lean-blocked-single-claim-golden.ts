@@ -26,6 +26,27 @@ export const BLOCKED_SINGLE_CLAIM_BASE_COMMIT = "b840e0ef7b";
 /** The frozen acceptance test the builder claims cannot pass — also the file the driver ran red. */
 export const FROZEN_REL = "tests/AC1-retry.test.sh";
 
+/** The prompt's worktree line, which quotes the run's temp paths verbatim. */
+const WORKTREE_LINE = /^Worktree: `.*` — already checked out.*$/m;
+/** What the masked worktree line says, the same bytes on both sides of the comparison. */
+const WORKTREE_MASKED = "Worktree: `<TMP>` — …";
+
+/**
+ * The prompt as the capture stores it, and as the live arm is normalised to: the worktree line masked.
+ *
+ * The prompt quotes the child's worktree path verbatim, and none of that path is a product byte: the temp root
+ * the verify loop exports as `TMPDIR` (wherever the host puts temp — an unset `TMPDIR`, `/tmp`, `/var/tmp/…`,
+ * macOS's `/var/folders/…`), the `mkdtemp` suffix of the fixture repo, the `.worktrees/lean-<issue>` leaf, and
+ * the `attempt` counter the harness counts from. The masking is this ONE function, which the capture of the
+ * golden and the live comparison both call: when each side masked for itself the comparison passed only under
+ * the temp layout used at capture time, which is how this test went red in CI while green locally. Every other
+ * line — the problem text, the boundary, the claim invitation — is compared literally, including the issue
+ * number and the frozen path.
+ */
+export function normalizeBlockedSingleClaimPrompt(text: string): string {
+  return text.replace(WORKTREE_LINE, WORKTREE_MASKED);
+}
+
 /** What one arm of the switch leaves: the two texts the builder is offered, and the step record it earned. */
 export interface BlockedSingleClaimRecord {
   /** The builder's kickoff prompt, exactly as the step dispatched it. */
@@ -97,7 +118,8 @@ export async function captureBlockedSingleClaim(
   if (r.outcome.blockedBy?.[FROZEN_REL] !== CONFLICT)
     throw new Error(`the record lost the claimed file (got ${JSON.stringify(r.outcome.blockedBy)})`);
   return {
-    prompt: r.prompts[0] ?? "",
+    // The one mask, applied at capture so the committed fixture carries masked bytes.
+    prompt: normalizeBlockedSingleClaimPrompt(r.prompts[0] ?? ""),
     tool: hasRenderer() ? await blockedToolRender(switchValue !== "0") : blockedToolSource(),
     step: JSON.parse(JSON.stringify(r.outcome)) as unknown,
   };
