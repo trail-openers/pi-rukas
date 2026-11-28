@@ -1,7 +1,14 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
-import { linkShareableDeps } from "../worktree-provision.ts";
+import { runHookProvisioning } from "../worktree-provision-hook.ts";
+import { WORKTREE_SETUP_HOOK, linkShareableDeps } from "../worktree-provision.ts";
 import { testLocationOf } from "./config-test-location.ts";
-import { leanProjectRosterEnabled } from "./project-roster-switch.ts";
+import {
+  leanProjectRosterEnabled,
+  leanRosterTierLocationEnabled,
+} from "./project-roster-switch.ts";
+import { leanRosterBaseSetupEnabled } from "./roster-base-setup-switch.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
 import type { PreexistingTierRecord, ProjectRosterRecord } from "./state-outcome-maps.ts";
 import {
@@ -38,10 +45,11 @@ function none(reason: string): ProjectRosterOutcome {
 /**
  * The project suite at the base commit, in a throwaway checkout.
  *
- * The tree is at `probeWorktreePath`, under the repo's `.worktrees/`. Dependencies are
- * symlinked only (`linkShareableDeps` — the project's `.pi/worktree-setup` is arbitrary code and
- * this probe never runs it). The report is read BEFORE the `finally` removes the tree: a roster
- * re-read after teardown is a roster read from nothing.
+ * The tree is at `probeWorktreePath`, under the repo's `.worktrees/`. A project with a
+ * `.pi/worktree-setup` gets it run there, as its own worktree did: a base missing what the hook
+ * generates fails the tests that need it, and a head failure on them would then be excused. Without
+ * one, dependencies are symlinked (`linkShareableDeps`). The report is read BEFORE the `finally`
+ * removes the tree: a roster re-read after teardown is a roster read from nothing.
  */
 async function runProjectSuiteAtBase(opts: {
   exec: VerifyExec;
@@ -99,23 +107,32 @@ async function runProjectSuiteAtBase(opts: {
     // So the checkout is asked directly, in its own cwd, before it is believed: every dependency the
     // repo carries at its root or in a package dir must be a directory here. A project with nothing to
     // link has no expected locations, no problem, and is not this refusal.
-    const provisioned = await linkShareableDeps(exec, repoRoot, abs).catch(
+    const hook = path.join(repoRoot, WORKTREE_SETUP_HOOK);
+    const viaHook = leanRosterBaseSetupEnabled() && existsSync(hook);
+    const provisioned = await (viaHook
+      ? runHookProvisioning(exec, repoRoot, abs, hook)
+      : linkShareableDeps(exec, repoRoot, abs)
+    ).catch(
       (err: unknown) =>
         ({
           problem: `the provisioner itself failed: ${(err as Error)?.message ?? String(err)}`,
         }) as const,
     );
+    // On the hook path only the hook's own failure refuses: its other problems are judged against
+    // repoRoot (a hook that installs from scratch has no source there), which the run's own worktree
+    // only traces, and `undeliveredDeps` below asks what this checkout actually received.
+    const problem = viaHook && !("hookFailed" in provisioned) ? undefined : provisioned.problem;
     const undelivered = await undeliveredDeps(exec, repoRoot, baseSha, abs);
     if (undelivered === undefined)
       return {
         ran: false,
         reason: `the base commit's dependency listing could not be read at ${baseSha.slice(0, 12)}, so no base run may excuse a head failure`,
       };
-    if (provisioned.problem !== undefined || undelivered.length > 0)
+    if (problem !== undefined || undelivered.length > 0)
       return {
         ran: false,
         reason: `the base checkout ${abs} never received the project's dependencies (${
-          provisioned.problem ?? `never arrived: ${clip(undelivered)}`
+          problem ?? `never arrived: ${clip(undelivered)}`
         }), so its suite could not have run and no head failure may be excused against it`,
       };
     return await runProjectSuite(exec, { cwd: abs, ...run, timeoutMs, reportCwd: abs });
@@ -346,17 +363,12 @@ export function arbitrateTierWithRoster(opts: {
   const roster = opts.roster;
   if (roster === undefined) return { kind: "uninvolved" };
   if (opts.headFailed.length === 0) return { kind: "uninvolved" };
-  // The tier's lines and the report's labels are two spellings of one test; compared unnormalised
-  // they never meet and the roster's precedence never fires. A name the base roster failed is the
-  // mainline's own, never this run's regression.
-  const baseFailedNames = new Set(roster.baseFailed.map(testIdOf));
-  const passedNames = new Set(roster.passed.map(testIdOf).filter((n) => !baseFailedNames.has(n)));
-  const newlyFailing = opts.headFailed.filter((line) => passedNames.has(testIdOf(line)));
-  if (newlyFailing.length > 0)
+  const newly = newlyFailingLines(roster, opts.headFailed);
+  if (newly.length > 0)
     return {
       kind: "red",
       // `passed` is verify's head run: the record keeps no base passes, so the reason claims none.
-      reason: `project tests the verify roster saw passing fail this tier: ${clip(newlyFailing.map(testIdOf))} — a name the roster saw pass is this run's to fix, whatever the base printed at ${opts.baseSha.slice(0, 12)}`,
+      reason: `project tests the verify roster saw passing fail this tier: ${clip(newly.map(testIdOf))} — a name the roster saw pass is this run's to fix, whatever the base printed at ${opts.baseSha.slice(0, 12)}`,
     };
   const baseFailed = new Set(opts.baseFailed);
   if (!opts.headFailed.every((name) => baseFailed.has(name))) return { kind: "uninvolved" };
@@ -371,6 +383,40 @@ export function arbitrateTierWithRoster(opts: {
   return { kind: "excused", record };
 }
 
+/** The tier's failing lines that name a test the roster saw passing — the precedence that makes a
+ *  pass-to-pass break visible to a pytest- (or cargo-, or go-) graded project, where the tier's line and
+ *  the report's label never spell one test. */
+function newlyFailingLines(roster: ProjectRosterRecord, headFailed: readonly string[]): string[] {
+  // A location is what `testIdOf` leaves before `::`, so pytest's `tests/x.py::test_a` and its label
+  // `tests.x::test_a` are one file. A `::`-less name spells no test, so it places nothing.
+  const location = (name: string): string | undefined => {
+    const at = name.lastIndexOf("::");
+    return at <= 0 ? undefined : name.slice(0, at);
+  };
+  // Already-broken is the run's OWN base roster's answer, never the tier probe's echo — that echo is what
+  // used to silence this precedence. At its cap the list is a floor, so the location rule stands aside.
+  const capped = roster.baseFailed.length >= ROSTER_NAMES_CAP;
+  const failedLocations = new Set(
+    capped
+      ? []
+      : roster.baseFailed.map((n) => location(testIdOf(n))).filter((f) => f !== undefined),
+  );
+  const failedNames = new Set(roster.baseFailed.map(testIdOf));
+  const passedNames = new Set(roster.passed.map(testIdOf).filter((n) => !failedNames.has(n)));
+  const passedLocations = new Set<string>();
+  for (const name of passedNames) {
+    const loc = location(name);
+    if (loc !== undefined && !failedLocations.has(loc)) passedLocations.add(loc);
+  }
+  return headFailed.filter((line) => {
+    if (passedNames.has(testIdOf(line))) return true;
+    // Off, the arm compares exact labels alone, as it did before the location rule existed.
+    if (!leanRosterTierLocationEnabled() || capped) return false;
+    const loc = location(testIdOf(line));
+    return loc !== undefined && passedLocations.has(loc) && !failedLocations.has(loc);
+  });
+}
+
 /**
  * One test's identity, whether spelled as a tier's failure line or as a report's label.
  *
@@ -378,7 +424,7 @@ export function arbitrateTierWithRoster(opts: {
  * same test `tests.x_test.TestC::test_a`; both become the dotted form before the last `::`. A line
  * that names no `::` test (a TAP or go line) is kept whole, which is what it was compared as before.
  */
-function testIdOf(text: string): string {
+export function testIdOf(text: string): string {
   const id =
     text
       .trim()

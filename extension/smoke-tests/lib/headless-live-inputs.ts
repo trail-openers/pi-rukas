@@ -31,6 +31,11 @@ import { leanStepDeadlineBoundEnabled } from "../../src/lean-step-deadline-bound
 // test-lean-build-reask-pure.ts, its dispatch arms by test-lean-build-reask.ts and its off-arm
 // byte-identity by test-lean-build-reask-off-arm.ts.
 import { leanBuildReaskEnabled } from "../../src/build-reask.ts";
+import {
+  leanProjectRosterEnabled,
+  leanRosterTierLocationEnabled,
+} from "../../src/lean/project-roster-switch.ts";
+import { leanRosterBaseSetupEnabled } from "../../src/lean/roster-base-setup-switch.ts";
 import { leanDetectVerifyEnabled } from "../../src/lean/config-detect.ts";
 import { leanFullTierOperandEnabled } from "../../src/lean/full-tier-operand-switch.ts";
 import { leanPreVerifySharePercent } from "../../src/lean/pre-verify-share-switch.ts";
@@ -234,6 +239,8 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   // docs row by `test-lean-pre-verify-share-switch.ts`.
   ["PI_ENSEMBLE_LEAN_PRE_VERIFY_SHARE", leanPreVerifySharePercent],
   ["PI_ENSEMBLE_LEAN_PROJECT_ROSTER", leanProjectRosterEnabled],
+  ["PI_ENSEMBLE_LEAN_ROSTER_BASE_SETUP", leanRosterBaseSetupEnabled],
+  ["PI_ENSEMBLE_LEAN_ROSTER_TIER_LOCATION", leanRosterTierLocationEnabled],
   ["PI_ENSEMBLE_LEAN_FIXER_TRUNCATION_REASK", leanFixerTruncationReaskEnabled],
   ["PI_ENSEMBLE_LEAN_BUILD_REASK", leanBuildReaskEnabled],
   // The full-tier skip's trailing operand. The reader is `v !== "0"`, so the gate's LIVE loop (env
