@@ -31,6 +31,7 @@ import { leanStepDeadlineBoundEnabled } from "../../src/lean-step-deadline-bound
 // test-lean-build-reask-pure.ts, its dispatch arms by test-lean-build-reask.ts and its off-arm
 // byte-identity by test-lean-build-reask-off-arm.ts.
 import { leanBuildReaskEnabled } from "../../src/build-reask.ts";
+import { leanDirectFirstEnabled } from "../../src/lean-direct-first-switch.ts";
 import {
   leanProjectRosterEnabled,
   leanRosterTierLocationEnabled,
@@ -40,7 +41,6 @@ import { leanDetectVerifyEnabled } from "../../src/lean/config-detect.ts";
 import { leanFullTierOperandEnabled } from "../../src/lean/full-tier-operand-switch.ts";
 import { leanPreVerifySharePercent } from "../../src/lean/pre-verify-share-switch.ts";
 import { leanPreflightProbeContainEnabled } from "../../src/lean/preflight-probe-switch.ts";
-import { leanProjectRosterEnabled } from "../../src/lean/project-roster-switch.ts";
 import { leanPrefixHeadEnabled } from "../../src/lean/review-log.ts";
 import { leanRunnerPreflightEnabled } from "../../src/lean/runner-preflight-switch.ts";
 import { leanSpecifyGapHandbackEnabled } from "../../src/lean/specify-gap-switch.ts";
@@ -243,6 +243,7 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   // The pre-verify share: its default is pinned here, its truth table, its inert arms and its
   // docs row by `test-lean-pre-verify-share-switch.ts`.
   ["PI_ENSEMBLE_LEAN_PRE_VERIFY_SHARE", leanPreVerifySharePercent],
+  ["PI_ENSEMBLE_LEAN_DIRECT_FIRST", leanDirectFirstEnabled],
   ["PI_ENSEMBLE_LEAN_PROJECT_ROSTER", leanProjectRosterEnabled],
   ["PI_ENSEMBLE_LEAN_ROSTER_BASE_SETUP", leanRosterBaseSetupEnabled],
   ["PI_ENSEMBLE_LEAN_ROSTER_TIER_LOCATION", leanRosterTierLocationEnabled],

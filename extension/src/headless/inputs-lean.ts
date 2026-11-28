@@ -52,6 +52,13 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // loader also hands it to classic /work's command-criteria tier. The reader is
   // `leanDetectVerifyEnabled` in lean/config-detect.ts.
   flag("LEAN_DETECT_VERIFY", false),
+  // ONE plain build attempt at the problem statement BEFORE `specify` freezes any test: a seat with
+  // no frozen tests and no `report_blocked` valve, folded under a source-only rule, whose own verify
+  // pass is recorded as telemetry and never routes. A head it made ships as a draft straight to
+  // `review`; nothing kept falls through to `specify`, the route every run took without this step.
+  // `0` restores that route byte for byte. The reader is `leanDirectFirstEnabled` in
+  // lean-direct-first-switch.ts, read once at run creation and stamped on the run.
+  flag("LEAN_DIRECT_FIRST", true),
   // A review fixer whose last turn ended at the model's output-token limit with no edit made is
   // continued ONCE, in its own session, in its own tree behind the same write fence, before the wave
   // is judged "produced no change". The detector reads the child's own recorded `stopReason` and its
@@ -79,13 +86,6 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // test before the run hands back. `0` restores the handback byte for byte. The reader is
   // `leanOracleRepairEnabled` in lean-oracle-repair-switch.ts, read once at run creation.
   flag("LEAN_ORACLE_REPAIR", true),
-  // ONE plain build attempt at the problem statement BEFORE `specify` freezes any test: a seat with
-  // no frozen tests and no `report_blocked` valve, folded under a source-only rule, whose own verify
-  // pass is recorded as telemetry and never routes. A head it made ships as a draft straight to
-  // `review`; nothing kept falls through to `specify`, the route every run took without this step.
-  // `0` restores that route byte for byte. The reader is `leanDirectFirstEnabled` in
-  // lean-direct-first-switch.ts, read once at run creation and stamped on the run.
-  flag("LEAN_DIRECT_FIRST", true),
   int("LEAN_PRE_VERIFY_SHARE", 40),
   // A review fix wave saves the head it starts from before the fixer runs, and the
   // range rides the step's reason, a PR comment, the handback and `issues[].preFixHead`. `0`

@@ -290,24 +290,24 @@ export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
   {
     // #2668 — the switch that lets a run spend its one repair round, read once at run creation and
     // stamped onto the run so nothing later re-reads the environment. Top level beside its sibling
-    // switches; its one production caller is `src/lean/command.ts` importing
-    // `../lean-oracle-repair-switch.ts`, invisible to the flat top-level scan.
+    // switches; its one production caller is the stamping module `src/lean-direct-wiring.ts`
+    // importing `./lean-oracle-repair-switch.ts`, beside it at the top level.
     file: "lean-oracle-repair-switch.ts",
     pending: {},
     testOnly: {
-      // The switch's ONE production reader is the command that stamps the run; the off/on arms and
+      // The switch's ONE production reader is the module that stamps the run; the off/on arms and
       // the default are pinned directly, which is why the export is also on this list.
       leanOracleRepairEnabled:
         "the switch's reader; test-lean-build-blocked-repair.ts pins the off/on arms and test-headless-inputs.ts pins its default",
     },
     canary: {
       symbol: "leanOracleRepairEnabled",
-      importer: "lean/command.ts",
+      importer: "lean-direct-wiring.ts",
     },
     locate: (source: { name: string; text: string }) => ({
-      // The command that stamps the run's switch field — the only file that reads it as a value.
-      production: source.name === "lean/command.ts",
-      importsSeam: /from "\.\.\/lean-oracle-repair-switch\.ts"/.test(source.text),
+      // The module that stamps the run's switch fields — the only file that reads it as a value.
+      production: source.name === "lean-direct-wiring.ts",
+      importsSeam: /from "\.\/lean-oracle-repair-switch\.ts"/.test(source.text),
     }),
   },
 ];
