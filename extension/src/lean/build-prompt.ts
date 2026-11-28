@@ -17,9 +17,10 @@
  * (`build-normalise.ts`), which is why the prompt's "Do not commit" is a courtesy, not a guarantee.
  *
  * The `report_blocked` sentence is the child's ONLY exit valve for a contract it cannot satisfy: without it a
- * builder that finds two frozen assertions in conflict has nothing to do but probe them until the turn ceiling
- * kills the step. The tool's report is a claim the driver verifies for itself (`build-blocked.ts`).
+ * builder that finds a frozen assertion it cannot meet has nothing to do but probe it until the turn ceiling
+ * kills the step. The report is a claim the driver verifies for itself (`build-blocked.ts`).
  */
+import { blockedClaimPromptSentence } from "../blocked-claim-invitation.ts";
 import { TEST_RUNNER_PLACEHOLDER } from "./config.ts";
 import { LEAN_BUILD_ISSUE_LEAD, leanIssueSection } from "./issue-prose.ts";
 import { criteriaBlock, scopeBlock } from "./spec-blocks.ts";
@@ -148,7 +149,7 @@ export function buildPrompt(opts: BuildPromptOpts): string {
         "",
         "These files are the contract. **Do not edit, rename, delete, or replace any of them, and do not add a file that shadows one.** They were proved to fail before the feature existed; a test you weaken to green has not passed anything, and the parent restores every one of them from the commit and treats an edit as the child not doing its job.",
         "",
-        "If the frozen tests cannot all pass together, call `report_blocked` naming each conflicting file and why, then stop. Do not edit a test to make it pass, and do not keep probing after you have reported it.",
+        blockedClaimPromptSentence(),
         "",
         "## The runner",
         "",

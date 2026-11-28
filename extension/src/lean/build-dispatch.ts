@@ -9,6 +9,7 @@
  */
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { buildChildClaimEnv } from "../lean-blocked-single-claim-switch.ts";
 import { statReporterPath } from "../reporter-preflight.ts";
 import type { DispatchResult } from "../types.ts";
 import type { WriteFence } from "../write-fence-contract.ts";
@@ -37,19 +38,15 @@ export interface BuildDispatchOpts {
   attempt: number;
   /** The project's `verify.test` runner template (e.g. `bun run {file}`), if configured. */
   testRunner?: string;
-  /**
-   * The issue body the step already read to parse the spec, threaded to the prompt so the builder sees the
-   * prose the criteria summarise.
-   */
+  /** The issue body the step already read to parse the spec, threaded to the prompt so the builder sees the
+   * prose the criteria summarise. */
   issueBody?: string;
   /** Why this round exists: the `verify:red` or `ci:red` reason, if any. */
   reentry?: string;
   /** The previous attempt's budget stop and what is still failing, if it was one. */
   budgetStop?: string;
-  /**
-   * What the adversary's challenge round added, if anything: the frozen paths it froze, named so this round
-   * knows which files are new to it.
-   */
+  /** What the adversary's challenge round added, if anything: the frozen paths it froze, named so this round
+   * knows which files are new to it. */
   added?: string;
   /** The step's budget arms, armed before the child and read back after. */
   budget: BudgetArms;
@@ -136,6 +133,7 @@ export async function dispatchBuilder(
       writeFence: buildWriteFence(opts.wt, opts.repoRoot, opts.issue),
       ...opts.budget.opts,
       extraArgs: ["--no-skills", "--extension", BLOCKED_REPORTER_PATH],
+      env: buildChildClaimEnv(),
     },
   );
   // The row is built from what the child REPORTED, before either branch below decides what the child MEANT.

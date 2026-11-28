@@ -37,6 +37,11 @@ import type { BudgetOpts, DispatchUsageRow } from "../../src/lean/step-budget.ts
 import type { DispatchResult, DispatchSpec } from "../../src/types.ts";
 import { type ArmedOptsSink, recordArmedOpts } from "./lean-arms-recorder.ts";
 import {
+  type ChildEnvSink,
+  type DispatchChildEnv,
+  recordDispatchChildEnv,
+} from "./lean-dispatch-child-env.ts";
+import {
   type QuietTickOpts,
   type QuietTickReport,
   deliverQuietTick,
@@ -272,6 +277,12 @@ export interface RunResult {
    *  `readonly` because the dispatcher hands over a frozen array — the fixture
    *  stores what it was given rather than a mutable copy of it. */
   extraArgs: readonly (readonly string[])[];
+  /**
+   * The per-dispatch `env` additions of each dispatch (`SpawnOptions.env`), so a case can pin what the
+   * dispatch stamped onto the child rather than what this process reads. An entry is `undefined` when the
+   * dispatch handed the seam no env at all, which is what a site that dropped the stamp looks like.
+   */
+  childEnvs: readonly (DispatchChildEnv | undefined)[];
   worktree: string;
   headBefore: string;
   /** The worktree's HEAD after the step, so a case can say nothing was committed. */
@@ -375,6 +386,7 @@ export async function runBuild(opts: RunOpts): Promise<RunResult> {
   const prompts: string[] = [];
   const specs: DispatchSpec[] = [];
   const extraArgs: (readonly string[])[] = [];
+  const childEnvs: ChildEnvSink = []; // #2680 — what each dispatch stamped on its child
   const gitArgvs: string[][] = [];
   let dispatched = 0;
   let fetched = 0; // written by the reader in `lean-build-asserts.ts`, read by `finish()`
@@ -392,6 +404,7 @@ export async function runBuild(opts: RunOpts): Promise<RunResult> {
     specs.push(spec);
     prompts.push(spec.prompt);
     extraArgs.push(o.extraArgs ?? []);
+    recordDispatchChildEnv(childEnvs, o.env); // #2680 — the stamp the child's companion reads
     opts.onProgressTick?.(o.onProgress);
     childActed = dispatchActs(opts.reask, opts.child, dispatched, childActed, spec, built);
     recordArmedOpts(opts.armedOpts, o); // #2660 — the arms as the seam received them
@@ -456,6 +469,7 @@ export async function runBuild(opts: RunOpts): Promise<RunResult> {
     prompts,
     specs,
     extraArgs,
+    childEnvs,
     worktree: built.worktree,
     headBefore: built.headBefore,
     headAfter: headOf(built.worktree),

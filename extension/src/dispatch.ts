@@ -158,6 +158,8 @@ export function dispatchCore(
     /** #1560 — the per-child run bound (SpawnOptions.childBoundMs). */
     childBoundMs?: number;
     extraArgs?: readonly string[];
+    /** Per-dispatch child environment additions (see `SpawnOptions.env`). */
+    env?: Readonly<Record<string, string>>;
     onSlow?: OnSlowCallback;
     /**
      * Headless S4 (#1024) — the cycle's AbortSignal. Aborting it kills the
@@ -243,6 +245,8 @@ export function dispatchCore(
         // plan-reporter precedent): the plan driver pins its Phase-2 children
         // to the report_plan_item tool via `--no-skills --extension <path>`.
         extraArgs: opts.extraArgs,
+        // One dispatch's own env additions, forwarded the same way `extraArgs` is (see SpawnOptions).
+        ...(opts.env === undefined ? {} : { env: opts.env }),
         processGroup: opts.processGroup,
         workCycleTrust: opts.workCycleTrust,
         writeFence: opts.writeFence,

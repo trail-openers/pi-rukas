@@ -46,6 +46,7 @@ import { leanRunnerPreflightEnabled } from "../../src/lean/runner-preflight-swit
 import { leanSpecifyGapHandbackEnabled } from "../../src/lean/specify-gap-switch.ts";
 import { leanSpecifyPreservesEnabled } from "../../src/lean-specify-preserves-switch.ts";
 import { leanOracleRepairEnabled } from "../../src/lean-oracle-repair-switch.ts";
+import { leanBuildBlockedSingleClaimEnabled } from "../../src/lean-blocked-single-claim-switch.ts";
 import { leanSpecifyReaskEnabled } from "../../src/lean/specify-reask.ts";
 import { claimScanEnabled, evidenceSupplyEnabled } from "../../src/lens-evidence.ts";
 import { lensLargeDiffEnabled } from "../../src/lens-large-diff-switch.ts";
@@ -228,6 +229,10 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   // The oracle repair round: its default is pinned here, its truth table and both arms by
   // `test-lean-build-blocked-repair.ts`. Read at run creation, so the gate's LIVE loop pins "unset means on".
   ["PI_ENSEMBLE_LEAN_ORACLE_REPAIR", leanOracleRepairEnabled],
+  // The build child's claim invitation: its default is pinned here, its truth table, its off-arm byte
+  // identity and its docs rows by `test-lean-blocked-single-claim-off-arm.ts`. Read at call time in the
+  // parent that builds the prompt and in the child that registers the tool.
+  ["PI_ENSEMBLE_LEAN_BLOCKED_SINGLE_CLAIM", leanBuildBlockedSingleClaimEnabled],
   // The truncated-fixer continuation: its default is pinned here, its truth table by
   // `test-lean-review-fix-reask-pure.ts` and its off arm by
   // `test-lean-review-fixer-truncation-off-arm.ts`.

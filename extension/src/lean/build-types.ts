@@ -18,7 +18,12 @@ import type { BudgetOpts } from "./step-budget.ts";
  */
 export type BuildDispatch = (
   spec: DispatchSpec,
-  opts: { writeFence?: WriteFence; extraArgs?: readonly string[] } & BudgetOpts,
+  opts: {
+    writeFence?: WriteFence;
+    extraArgs?: readonly string[];
+    /** What this child's companion is invited to register (see `SpawnOptions.env`). */
+    env?: Readonly<Record<string, string>>;
+  } & BudgetOpts,
 ) => Promise<DispatchResult>;
 
 /** The git executor, in the driver's argv-form shape. */
