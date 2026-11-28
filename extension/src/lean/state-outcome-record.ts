@@ -48,11 +48,10 @@ export interface Outcome {
   /** `build` only: the repair round's observed facts, once bought. Rules: `oracle-repair-fields.ts`. */
   repair?: RepairRecord;
   /** `direct` only: what the delivered head's own gate saw, as disclosure and never as a verdict.
-   *  It licenses no green and clears no marker; `review` judges the head. `lean-direct-fields.ts`. */
+   *  It licenses no green and clears no marker. `lean-direct-fields.ts`. */
   directVerify?: DirectVerifyRecord;
-  /** `direct` only: the full commit the attempt's fold made and the step delivered. Not
-   *  `publishedHead` (the PR step's own fact) and not `verifiedHead` (no gate certified these
-   *  bytes): it says what THIS step committed, which is what "was the head delivered" asks. */
+  /** `direct` only: the commit the attempt's fold made and the step delivered. Not `publishedHead`
+   *  and not `verifiedHead`: it says what THIS step committed. */
   directHead?: string;
   /** The two fields `ready` owns and the engine copies onto the RUN (`applyReadyFacts`): the commit the config was read at, and — for a `derive` run — the contract the engine drafted, which is durable because a derived one exists nowhere else. Checked on load against the contract's own rules. */
   baseSha?: string;

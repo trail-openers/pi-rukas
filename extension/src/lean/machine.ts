@@ -23,8 +23,7 @@ export const OUTCOME_KINDS = {
   // comment on the issue telling someone their ticket is unready. `setup` is the repository's
   // fault (`ready-setup.ts`): it ends the run without a reporting step, so nothing is posted.
   ready: ["ok", "fail", "infra", "setup"],
-  // The direct attempt's two answers: a head the fold made, or nothing to deliver. Neither routes to
-  // a gate — `review` is the first verdict a direct head is judged by.
+  // `review` is the first verdict a delivered direct head is judged by.
   direct: ["delivered", "fell-through"],
   // `red-test-gap` is specify's own child failing to prove a criterion red: the run's failure, so a
   // handback, where `no-red-test` is a refused spec.
@@ -98,9 +97,8 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
     case "ready":
       switch (outcome.kind) {
         case "ok":
-          // The mode is stamped at creation, so this edge cannot flip under a resume. The edge BILLS
-          // the round: a developer goes on the wire, and a dispatch nobody counted is a builder spent
-          // in secret.
+          // The stamp is fixed at creation, so the edge cannot flip under a resume. It BILLS the
+          // round: a developer goes on the wire.
           if (run.directFirst === true) return viaBuild(run, "direct");
           return to(run, "specify");
         case "fail":
@@ -117,14 +115,11 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       }
       break;
 
-    // The direct attempt's two exits, and the reason neither is a failure: `review` is the first
-    // verdict the delivered head is judged by, and a fall-through is the pre-existing route.
     case "direct":
-      // A head nobody has read goes to the reviewer, and `publish` is the only way there: it pushes
-      // the branch and, with the red marker set here, ships it as a DRAFT. `publish + ok` then hands
-      // the PR to `review`, which is the gate this head has been waiting for.
+      // `publish` is the only way to `review`: it pushes the branch, and the marker set here ships
+      // it as a DRAFT until a gate says otherwise.
       if (outcome.kind === "delivered") return to(run, "publish", { draft: true });
-      // The attempt bought nothing: the run takes the road it took before this step existed.
+      // The attempt bought nothing: the pre-existing route.
       if (outcome.kind === "fell-through") return to(run, "specify");
       break;
 

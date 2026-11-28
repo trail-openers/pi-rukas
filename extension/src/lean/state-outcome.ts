@@ -11,7 +11,10 @@
  * wrong shape is a record that reads as evidence and never matches.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
-import { type DirectVerifyRecord, directVerifyProblem } from "../lean-direct-fields.ts";
+import {
+  type DirectVerifyRecord,
+  directVerifyProblem,
+} from "../lean-direct-fields.ts";
 import { repairOutcomeProblem, validatedRepairFields } from "../oracle-repair-fields.ts";
 import { preservedOutcomeField, preservedOutcomeProblem } from "../preserved-record.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
@@ -133,8 +136,8 @@ export const DISPATCH_STATES: readonly LeanState[] = [
   // set has its rows DROPPED rather than refused — the quiet failure, where the file loads and the round's
   // cost is simply absent.
   "repair",
-  // The direct attempt pays for one builder, so its rows are cost the run really spent; a state
-  // outside this set has its rows DROPPED rather than refused, which is the quiet failure.
+  // The direct attempt pays for one builder, so its rows are real spend; a state outside
+  // this set has its rows DROPPED rather than refused.
   "direct",
 ];
 
@@ -169,10 +172,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // run never seeded.
   baseSha: "ready",
   verifiedHead: "verify",
-  // The direct attempt's own gate, recorded by the `direct` step alone.
+  // The direct attempt's own fields, recorded by the `direct` step alone.
   directVerify: "direct",
-  // The commit the direct fold made, recorded by the step that made it. `publish`'s own
-  // `publishedHead` is a different fact about a different step, and each reader asks its own step.
   directHead: "direct",
   commandCriteria: "verify",
   commandNotRunnable: "verify",
@@ -359,7 +360,6 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     return "outcome headBefore must be a full commit sha";
   const repairProblem = repairOutcomeProblem(oc);
   if (repairProblem !== undefined) return repairProblem;
-  // Refused rather than carried: a colour that names no commit is an answer no reader can act on.
   if (oc.directVerify !== undefined) {
     const problem = directVerifyProblem(oc.directVerify);
     if (problem !== undefined) return problem;
@@ -502,8 +502,9 @@ export function buildOutcome(oc: Record<string, unknown>): Outcome {
       ? { directHead: oc.directHead }
       : {}),
     ...(oc.review === undefined ? {} : { review: buildReviewRecord(oc.review) }),
-    // Rebuilt rather than carried: only the fields the rules admitted survive to the record.
-    ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
+    ...(oc.directVerify === undefined
+      ? {}
+      : { directVerify: buildDirectVerify(oc.directVerify) }),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...(isBudgetLimit(oc.limit) ? { limit: oc.limit } : {}),
     ...(isCount(oc.value) ? { value: oc.value as number } : {}),
