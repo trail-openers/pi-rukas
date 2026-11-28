@@ -5,8 +5,8 @@
  * tests CANNOT all pass together, or finds ONE frozen test the statement contradicts, has a machine action to
  * take instead of probing until the turn ceiling kills it. The child calls it once, naming the files it means
  * and why; Pi validates the params in-process and the parent extracts every call from the child's `tool_use`
- * events (`build-blocked-extract.ts`). The wording is rendered in the child from the stamp the dispatch site
- * adds (`lean-blocked-single-claim-switch.ts`), and the claim is judged the same either way.
+ * events (`build-blocked-extract.ts`). Its wording is the stamp the dispatch site adds
+ * (`lean-blocked-single-claim-switch.ts`).
  *
  * No execution logic, and no trust: the parent does the judging — it requires every
  * named path to be in the run's frozen map and RUNS those frozen tests itself on the
