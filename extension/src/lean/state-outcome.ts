@@ -11,7 +11,12 @@
  * wrong shape is a record that reads as evidence and never matches.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
-import { type DirectVerifyRecord, directVerifyProblem } from "../lean-direct-fields.ts";
+import {
+  type DirectVerifyRecord,
+  buildDirectVerify,
+  directVerifyProblem,
+  isDirectHead,
+} from "../lean-direct-fields.ts";
 import { repairOutcomeProblem, validatedRepairFields } from "../oracle-repair-fields.ts";
 import { preservedOutcomeField, preservedOutcomeProblem } from "../preserved-record.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
@@ -333,7 +338,7 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // The handback's head facts and the review's pre-fix head are each a full oid, so a
   // truncated or mistyped value is refused rather than carried: the comment prints them
   // as evidence of what shipped.
-  for (const field of ["shippedHead", "unshippedHead", "preFixHead", "directHead"] as const) {
+  for (const field of ["shippedHead", "unshippedHead", "preFixHead"] as const) {
     if (oc[field] !== undefined && (typeof oc[field] !== "string" || !isFullCommitSha(oc[field])))
       return `outcome ${field} must be a 40-hex commit sha`;
   }
@@ -361,6 +366,8 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     const problem = directVerifyProblem(oc.directVerify);
     if (problem !== undefined) return problem;
   }
+  if (oc.directHead !== undefined && !isDirectHead(oc.directHead))
+    return "outcome directHead must be a 40-hex commit sha";
   // The specific problem, not a collapsed one: an operator reading a refused record has to be able to
   // tell a non-list from an empty list from an id that is not `AC<n>`.
   const preservedProblem = preservedOutcomeProblem(oc);
@@ -437,16 +444,6 @@ export function progressProblem(
  * whole claim is that a caller can trust every field it reads, and an `as Outcome` would
  * carry an unvalidated field through as if it had been checked.
  */
-/** The direct gate's telemetry, rebuilt from the fields its rules admitted. */
-function buildDirectVerify(value: unknown): DirectVerifyRecord {
-  const v = value as Record<string, unknown>;
-  return {
-    verdict: v.verdict as DirectVerifyRecord["verdict"],
-    ...(typeof v.verifiedHead === "string" ? { verifiedHead: v.verifiedHead } : {}),
-    reason: v.reason as string,
-  };
-}
-
 export function buildOutcome(oc: Record<string, unknown>): Outcome {
   const tests = oc.tests as Record<string, string[]> | undefined;
   return {
@@ -495,9 +492,7 @@ export function buildOutcome(oc: Record<string, unknown>): Outcome {
     ...rowsField(validatedDispatches(oc.dispatches)),
     ...(oc.reviewBound === undefined ? {} : { reviewBound: validatedReviewBound(oc.reviewBound) }),
     ...(typeof oc.preFixHead === "string" ? { preFixHead: oc.preFixHead } : {}),
-    ...(typeof oc.directHead === "string" && isFullCommitSha(oc.directHead)
-      ? { directHead: oc.directHead }
-      : {}),
+    ...(isDirectHead(oc.directHead) ? { directHead: oc.directHead } : {}),
     ...(oc.review === undefined ? {} : { review: buildReviewRecord(oc.review) }),
     ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),

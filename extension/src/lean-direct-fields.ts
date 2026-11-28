@@ -13,7 +13,6 @@
  * commit or a reason that says nothing is refused rather than carried.
  */
 import { isFullCommitSha } from "./commit-sha.ts";
-
 /** What the direct gate's telemetry may claim. Anything else is refused on load. */
 const VERDICTS: readonly string[] = ["green", "red", "unknown"];
 
@@ -40,6 +39,21 @@ export function directVerifyProblem(value: unknown): string | undefined {
   if (v.verdict !== "unknown" && v.verifiedHead === undefined)
     return "outcome directVerify must name the commit it judged on a green or a red";
   return undefined;
+}
+
+/** A direct head is a full commit oid or nothing. */
+export function isDirectHead(value: unknown): value is string {
+  return typeof value === "string" && isFullCommitSha(value);
+}
+
+/** The direct gate's telemetry, rebuilt from the fields its rules admitted. */
+export function buildDirectVerify(value: unknown): DirectVerifyRecord {
+  const v = value as Record<string, unknown>;
+  return {
+    verdict: v.verdict as DirectVerifyRecord["verdict"],
+    ...(typeof v.verifiedHead === "string" ? { verifiedHead: v.verifiedHead } : {}),
+    reason: v.reason as string,
+  };
 }
 
 /** The direct gate's telemetry, as the record holds it. */
