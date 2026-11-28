@@ -254,9 +254,11 @@ exactly as it did, and a claim filed for a test that passes at the head is still
 off (`0`) this symptom is expected: the second shape is not offered, and the prompt, the tool description and
 the step record are the bytes of the release that named only the conflict shape.
 
-**Fix:** confirm the switch is not at `0`, then read the trace line `blocked report ignored (claimed …) -
-<why>`: `every named frozen test passed` means the test is right and the implementation is not, and the entry
-to write is an implementation round, not an oracle claim. Source:
+**Fix:** confirm the switch is not at `0`, then read the trace line the refusal prints, in the form
+`lean build #<issue>: blocked report ignored (claimed <path>) — <why>` (the whole line is built by
+`blockedClaimKey` in `extension/src/oracle-repair-prove.ts` and emitted by `lean/build-blocked.ts`):
+`every named frozen test passed` means the test is right and the implementation is not, and the entry to
+write is an implementation round, not an oracle claim. Source:
 `extension/src/blocked-claim-invitation.ts` (the invitation of both arms),
 `extension/src/oracle-repair-prove.ts` (the executed proof), and
 `extension/smoke-tests/test-lean-blocked-single-claim.ts` with

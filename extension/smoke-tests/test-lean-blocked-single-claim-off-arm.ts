@@ -44,7 +44,6 @@ import {
   FROZEN_REL,
   type BlockedSingleClaimGolden,
   blockedToolRender,
-  blockedToolText,
   captureBlockedSingleClaim,
   normalizeBlockedSingleClaimPrompt,
   withBlockedSingleClaimEnv,
@@ -234,9 +233,15 @@ for (const [value, want] of [
     "(d) and says the driver's executed proof is what decides, not the child's reason",
   );
   const lean = readFileSync(path.join(root, "docs", "lean.md"), "utf8");
+  // ROW-SCOPED: the step's OWN row must carry the knob. Joining the candidate rows, or searching the file,
+  // would let an appended duplicate satisfy the assertion while the row a reader actually consults says
+  // nothing (a duplicate row that names the knob and a step row that does not is the mutant this pins).
+  const leanRows = lean.split("\n");
+  const buildRows = leanRows.filter((l) => l.startsWith("| `build` | builder "));
+  assert(buildRows.length === 1, `(d) docs/lean.md has ONE build step row (got ${String(buildRows.length)})`);
   assert(
-    lean.includes(BLOCKED_SINGLE_CLAIM_KNOB),
-    "(d) docs/lean.md names the knob on the step whose child makes the claim",
+    (buildRows[0] ?? "").includes(BLOCKED_SINGLE_CLAIM_KNOB),
+    "(d) and that row itself names the knob on the step whose child makes the claim",
   );
   const ts = readFileSync(path.join(root, "docs", "troubleshooting.md"), "utf8");
   assert(
@@ -244,6 +249,12 @@ for (const [value, want] of [
       ts.includes("every named frozen test passed") &&
       ts.includes("does NOT change"),
     "(d) and troubleshooting.md says what the widened invitation changes and what it leaves alone",
+  );
+  // The line an operator greps for has to be the line the code prints, so the entry quotes the emitting
+  // site's own prefix (oracle-repair-prove.ts builds it, lean/build-blocked.ts traces it).
+  assert(
+    ts.includes("lean build #<issue>: blocked report ignored (claimed <path>)"),
+    "(d) and quotes the refused-claim trace line verbatim, prefix included",
   );
 }
 
