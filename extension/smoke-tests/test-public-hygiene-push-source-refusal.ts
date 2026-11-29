@@ -44,6 +44,7 @@ import {
   scratchDenylist,
   scratchDir,
 } from "./lib/hygiene-denylist-fixture.ts";
+import { between } from "./lib/hygiene-refusal-clause.ts";
 
 const dir = scratchDir("hygiene-push-source-");
 const { env } = scratchDenylist(dir);
@@ -201,14 +202,7 @@ if (true) {
         },
       },
     );
-  // The judged fragment a refusal printed between two phrases it owns: asserting on
-  // THAT clause means the fragment was withheld, not that the term died elsewhere.
-  const between = (t: string, open: string, close: string): string => {
-    const at = t.indexOf(open);
-    const rest = at < 0 ? "" : t.slice(at + open.length);
-    const stop = rest.indexOf(close);
-    return stop < 0 ? rest : rest.slice(0, stop);
-  };
+
   // The precondition the case turns on. Without it `WITHHELD_NAME` below could be
   // some other arm's answer rather than the leak rule firing on a past-bound match.
   assert(
