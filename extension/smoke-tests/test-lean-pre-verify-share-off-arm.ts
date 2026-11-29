@@ -199,17 +199,17 @@ const textOf = (g: ShareGolden): string => comparable(g);
   // this branch's `challenge.skipped` is inside the 30 the machine suite pinned before `direct`
   // existed, and the new state's own answers are one pair each. A count that moved for any other
   // reason has nowhere to be explained but here — a delta that silently absorbs an unrelated step
-  // is the failure mode of a bare `pairs === 30`.
+  // is the failure mode of a bare `pairs === 30`. The `+ 1` is `ready.no-spec`, the kind this branch adds.
   const added = OUTCOME_KINDS.direct?.length ?? 0;
   let pairs = 0;
   for (const state of HANDLER_STATES) for (const kind of OUTCOME_KINDS[state]) pairs++;
   assert(
-    pairs === 30 + added &&
+    pairs === 30 + added + 1 &&
       captured?.machine.pairs === 27 &&
       OUTCOME_KINDS.challenge.every((k) => hasTransition("challenge", k)),
     `(d) one edge per new kind: the 30 pairs the skipped kind left behind, plus the ${String(
       added,
-    )} this branch's steps add (got ${String(pairs)})`,
+    )} this branch's steps add and ready's no-spec (got ${String(pairs)})`,
   );
   console.log("pre-verify-share: the registry's skipped kind and its edge are pinned to the live table");
 }
