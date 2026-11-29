@@ -24,71 +24,41 @@
  * Run: bun run smoke-tests/test-public-hygiene-no-leak.ts
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { execp } from "../src/exec.ts";
 import {
   PublicHygieneError,
   registerPublicHygieneGuard,
   resetPublicHygieneRegistrationForTests,
 } from "../src/public-hygiene-guard.ts";
-import { scanPushRange } from "../src/public-hygiene-push.ts";
-import {
-  WITHHELD_NAME,
-  judge,
-  pushSourceRefusal,
-} from "../src/public-hygiene-push-source.ts";
 import { publicTextRefusal } from "../src/public-hygiene-text.ts";
+import { resetDenylistCacheForTests } from "../src/public-denylist.ts";
 import {
   denylistRefusal,
   genericRefusal,
   unreadableRefusal,
 } from "../src/public-hygiene-refusals.ts";
-import {
-  readPublicDenylist,
-  resetDenylistCacheForTests,
-  type DenylistRead,
-} from "../src/public-denylist.ts";
-import { gitTestEnv } from "./lib/git-test-env.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
+import {
+  TERMS,
+  denyOf,
+  leaks,
+  scratchDenylist,
+  scratchDir,
+} from "./lib/hygiene-denylist-fixture.ts";
 
-const dir = mkdtempSync(path.join(tmpdir(), "hygiene-no-leak-"));
-
-/**
- * The terms, built from pieces. Assembled rather than literal so this FILE
- * cannot itself become a copy of the strings it is proving do not leak — the
- * public-hygiene guard reads its own denylist, and a real private host typed
- * into a tracked test file is exactly the leak under test.
- */
-const TERMS: readonly string[] = [
-  ["example", "private", "host"].join("-"),
-  "10.1.2.3",
-  ["/home/", "alice", "/work"].join(""),
-  ["acme", "internal", "registry"].join("."),
-];
-
-const denylistPath = path.join(dir, "denylist");
-writeFileSync(denylistPath, `${TERMS.join("\n")}\n`, "utf8");
-const env = { PI_ENSEMBLE_PUBLIC_DENYLIST: denylistPath };
-
-/** A github.com repository URL — the host the push scan exists to check. */
-const GITHUB_URL = `https://github.com/${["example", "owner"].join("-")}/${["example", "repo"].join("-")}.git`;
-
-/** Every string a refusal could print, joined for one containment check. */
-function leaks(haystack: string, label: string): void {
-  for (const term of TERMS) {
-    assert(!haystack.includes(term), `${label}: does not contain ${term.slice(0, 6)}…`);
-  }
-}
-
+// The terms, the scratch denylist and the containment check are shared with
+// `test-public-hygiene-push-source-refusal.ts` through `lib/hygiene-denylist-fixture.ts`
+// — one list, one check, so the two suites cannot drift to different definitions of
+// "did not leak". Block 6 points the same variable at a nonexistent path to exercise
+// the unreadable arm, and passes its own env to `denyOf` rather than the module-level
+// one, which is what makes that arm readable at all.
+const dir = scratchDir("hygiene-no-leak-");
+const { env } = scratchDenylist(dir);
 /** A denylist read that never touches the operator's own config. */
-function deny(): DenylistRead {
-  resetDenylistCacheForTests();
-  return readPublicDenylist(env);
-}
+const deny = () => denyOf(env);
 
 // ── 1. The pure text check: every term, every tier, no leak.
 if (true) {
@@ -296,305 +266,6 @@ if (true) {
     assert(reason !== undefined, "an unreadable denylist refuses rather than passing");
     if (reason === undefined) return;
     leaks(reason, "unreadable-denylist refusal");
-  });
-}
-
-// ── 7. The push-source refusal: the failing `rev-parse` names no term.
-//
-// When a push source will not resolve to a commit the scan refuses, and the
-// refusal NAMES the read: subcommand, flags, the source the agent typed, the
-// directory it ran in, and what git answered. Three of those four are
-// agent-authored text, so the operand can itself be the private term — a branch
-// or a worktree named after the project the denylist exists to keep out of the
-// repo. This block is a real clone (the scan's own directory probe, remote list
-// and `rev-parse` must all answer, so a scripted executor that answers nothing
-// would be refused for the directory rather than for the source), and the term
-// sits in the SOURCE: a directory hit would already have been withheld by
-// `describeDir` before this module saw it, and this is the module whose rule is
-// "a name withheld", with the ungated `traceWarn` as its dangerous surface.
-if (true) {
-  await withEnv(env, async () => {
-    const clone = mkdtempSync(path.join(tmpdir(), "hygiene-push-source-"));
-    const env2 = gitTestEnv();
-    const run = (cwd: string, ...args: string[]): Promise<string> =>
-      (execp("git", { argv: args, cwd, env: env2 }) as Promise<{ stdout: string }>).then(
-        (r) => r.stdout,
-      );
-    // An empty clone, as `test-public-hygiene-push.ts`'s fixture builds one:
-    // `remote add` is what makes the scan's target github.com without the
-    // fixture's `remoteUrl` seam, and the branch name is the term.
-    await run(clone, "init", "-q", "--initial-branch=main");
-    await run(clone, "config", "user.email", "t@example.invalid");
-    await run(clone, "config", "user.name", "tester");
-    writeFileSync(path.join(clone, "a.txt"), "hello\n", "utf8");
-    await run(clone, "add", "a.txt");
-    await run(clone, "commit", "-q", "-m", "chore: seed the repository");
-    await run(clone, "remote", "add", "origin", GITHUB_URL);
-    const secretSource = `${TERMS[0]}-branch`;
-    // The push verb assembled from pieces, as `lib/push-fixture.ts` does: the
-    // harness that runs the offline suite reads the COMMAND STRING of a child.
-    const verb = ["pu", "sh"].join("");
-    // The ungated surfaces: the refusal the agent reads AND the stderr the
-    // headless console writer and the run transcript capture verbatim.
-    const written: string[] = [];
-    const realWrite = process.stderr.write.bind(process.stderr);
-    process.stderr.write = ((chunk: string | Uint8Array) => {
-      written.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
-      return true;
-    }) as typeof process.stderr.write;
-    let reason = "";
-    let control = "";
-    try {
-      const ask = (source: string) =>
-        scanPushRange({
-          exec: (cmd, opts) =>
-            execp(cmd, {
-              argv: opts?.argv,
-              cwd: opts?.cwd ?? clone,
-              timeout: opts?.timeout,
-              maxBuffer: opts?.maxBuffer,
-              env: env2,
-            }) as Promise<{ stdout: string; stderr?: string }>,
-          cwd: clone,
-          command: `git ${verb} origin ${source}`,
-          pushVerb: verb,
-          denylist: deny(),
-        });
-      const scanned = await ask(secretSource);
-      assert(!scanned.scanned, "the unresolvable push source is refused, not passed");
-      reason = scanned.problems[0]?.reason ?? "";
-      // The control run, on an ordinary source: same scan, same refusal shape.
-      control = (await ask("a-source-with-no-private-name")).problems[0]?.reason ?? "";
-    } finally {
-      process.stderr.write = realWrite;
-    }
-    const haystack = `${reason}\n${written.join("")}`;
-    // The control that keeps the four assertions below from being vacuous: with
-    // a source that carries no term the SAME refusal prints that source verbatim
-    // — `judge` only withholds a match — so `WITHHELD_NAME` here is the leak rule
-    // firing on the term, not an empty fragment or a read that never ran (both of
-    // which `judge` also withholds, as "").
-    assert(
-      control.includes("a-source-with-no-private-name") && !control.includes(WITHHELD_NAME),
-      `a source with no private name is still printed verbatim by the same refusal (${control.slice(0, 72)}…)`,
-    );
-    assert(
-      reason.includes(WITHHELD_NAME),
-      `and the term-bearing source is withheld in its place (${reason.slice(0, 72)}…)`,
-    );
-    leaks(reason, "push-source refusal");
-    leaks(written.join(""), "push-source refusal / trace lines");
-    // The dangerous surface named: `traceWarn` is ungated stderr, so it has to
-    // withhold too — and it is the line that carries `source=` verbatim.
-    assert(
-      written.join("").includes("public-hygiene: BLOCKED push source"),
-      "the ungated trace line for the refusal was actually captured",
-    );
-    assert(
-      !haystack.includes(secretSource),
-      "neither the refusal nor any captured stderr line prints the source the agent typed",
-    );
-    // Fail closed must not weaken for being private: the same refusal still
-    // refuses and still tells the operator how to switch it off.
-    assert(
-      reason.includes("PI_ENSEMBLE_PUBLIC_HYGIENE=0"),
-      "the withheld-name refusal still names the escape hatch",
-    );
-    assert(reason.includes("Refused:"), "and still reads as a refusal rather than a pass");
-    rmSync(clone, { recursive: true, force: true });
-  });
-}
-
-// ── 8. A term beyond the printed bound is still withheld (#2700).
-//
-// The 120-char bound in `judge` bounds what a refusal and the ungated `traceWarn`
-// may PRINT, not what is TESTED: a literal entry matches with
-// `text.includes(needle)`, so an entry the cut already removed is never matched and
-// the sentence prints the head of the fragment it refused to name. An entry is a
-// substring, so where it sits in a long fragment is its author's business — hence
-// one the cut lands in the middle of, and one entirely past it. Both fragments are
-// shapes the module is really handed: `facts.cwd` is the full directory the agent
-// named, and the accept arm hands `judge` git's WHOLE stdout, the text
-// `git-oid-read.ts` exists to quote. Each is read back out of the clause the
-// refusal printed it in, so an assertion means THAT fragment was withheld.
-{
-  /** A working tree `n` levels deep under `/tmp`, named `leaf`. */
-  const tree = (n: number, leaf: string): string =>
-    path.join("/tmp", ...Array.from({ length: n }, (_u, i) => `wtree-${String(i)}`), leaf);
-  const cut = tree(12, TERMS[0]); // 123 chars: the cut falls INSIDE the entry
-  const deep = tree(16, TERMS[0]); // 159 chars: the entry sits wholly past it
-  // The refusal for a push source that exited `code` and printed `text` on one
-  // stream: `"stderr"` for an absent ref, `"stdout"` for the accept arm.
-  const gitSays = (cwd: string, code: number, stream: "stdout" | "stderr", text: string) =>
-    pushSourceRefusal(
-      {
-        subcommand: "rev-parse",
-        flags: ["--verify", "--quiet"],
-        pushVerb: ["pu", "sh"].join(""),
-        source: "a-source-with-no-private-name",
-        cwd,
-        denylist: deny(),
-        standing: "a push source could not be resolved to a commit",
-      },
-      {
-        ok: false,
-        kind: "odd-output",
-        problem: "rev-parse failed",
-        git: {
-          flags: ["--verify", "--quiet"],
-          code,
-          killed: false,
-          signal: null,
-          stderr: stream === "stderr" ? text : "",
-          stdout: stream === "stdout" ? text : "",
-        },
-      },
-    );
-  // The judged fragment a refusal printed between two phrases it owns: asserting on
-  // THAT clause means the fragment was withheld, not that the term died elsewhere.
-  const between = (t: string, open: string, close: string): string => {
-    const at = t.indexOf(open);
-    const rest = at < 0 ? "" : t.slice(at + open.length);
-    const stop = rest.indexOf(close);
-    return stop < 0 ? rest : rest.slice(0, stop);
-  };
-  // The precondition the case turns on. Without it `WITHHELD_NAME` below could be
-  // some other arm's answer rather than the leak rule firing on a past-bound match.
-  assert(
-    cut.length === 123 && deep.length === 159 && cut.indexOf(TERMS[0]) === 103,
-    `both directories exceed the printed bound, one with the entry the cut lands in (${cut.length}/${deep.length} chars, entry at ${cut.indexOf(TERMS[0])})`,
-  );
-  for (const [what, dir] of [
-    ["an entry the cut lands in the middle of", cut],
-    ["an entry lying entirely past the bound", deep],
-  ] as const) {
-    const refusal = gitSays(dir, 1, "stderr", "");
-    leaks(refusal, `the refusal naming a ${dir.length}-character directory`);
-    const printed = between(refusal, "run in ", ": git says");
-    assert(printed === WITHHELD_NAME, `${what} is withheld (printed: ${printed.slice(0, 46)}…)`);
-    assert(
-      refusal.includes("Refused:") && refusal.includes("PI_ENSEMBLE_PUBLIC_HYGIENE=0"),
-      `${what}: the refusal still refuses and names the escape hatch`,
-    );
-  }
-  const stdout = `warning: rev-parse could not pick one: HEAD under ${deep} matches a stale ref`;
-  const accepted = gitSays("/tmp/an/ordinary/tree", 0, "stdout", stdout);
-  leaks(accepted, "the accept-arm refusal whose stdout carries an entry past the bound");
-  const printedStdout = between(accepted, "git exited 0 and printed ", ", which is not");
-  assert(
-    printedStdout === WITHHELD_NAME,
-    `that stdout is withheld, not printed up to the bound (printed: ${printedStdout.slice(0, 46)}…)`,
-  );
-  // And the same length with no entry prints, clipped to the bound — so the
-  // withholdings above are matches, not an arm that withholds by shape.
-  const benign = tree(16, "public-tree");
-  assert(
-    judge(benign, deny()) === benign.slice(0, 120),
-    "a long fragment with no entry still prints, clipped to the printed bound",
-  );
-}
-
-// ── 9. The read's OWN sentence is judged against the operator's entries.
-//
-// `problem` is not "git's wording around something already truncated": it is built
-// from the argv git was handed — `git <argv> failed: <stderr>` in `readCommitOid`,
-// and the leading-dash refusal with the ref cut to 60 — and on the killed arm where
-// stderr is empty its tail falls back to the executor's rejection message, which
-// node assembles from that same argv. So the agent's own source is inside it on both
-// arms, unjudged unless this call site passes the operator's entries. Judge it with
-// an EMPTY list and both arms print the term — which is why the control below asserts
-// the same clause prints verbatim when the fragment carries no entry.
-if (true) {
-  await withEnv(env, async () => {
-    const verb = ["pu", "sh"].join("");
-    const dashRef = `-${TERMS[0]}-x`;
-    const refused: Parameters<typeof pushSourceRefusal>[1] = {
-      ok: false,
-      kind: "refused",
-      problem: `ref "${dashRef.slice(0, 60)}" begins with "-"`,
-    };
-    // The killed arm as the executor reports it: no exit code, `killed` set, and
-    // `problem` falling back to the rejection message because git printed no stderr.
-    const killed: Parameters<typeof pushSourceRefusal>[1] = {
-      ok: false,
-      kind: "odd-output",
-      problem: `Command failed: git rev-parse --verify --quiet ${dashRef}`,
-      git: {
-        flags: ["--verify", "--quiet"],
-        code: null,
-        killed: true,
-        signal: "SIGKILL",
-        stderr: "",
-        stdout: "",
-      },
-    };
-    /** The `git could not be asked at all (…)` clause, where `problem` is printed. */
-    const clause = (t: string): string => {
-      const at = t.indexOf("asked at all (");
-      return at < 0 ? "" : t.slice(at + "asked at all (".length).split(")")[0] ?? "";
-    };
-    const ask = (
-      source: string,
-      read: Parameters<typeof pushSourceRefusal>[1],
-      list = deny(),
-    ): string =>
-      pushSourceRefusal(
-        {
-          subcommand: "rev-parse",
-          flags: ["--verify", "--quiet"],
-          pushVerb: verb,
-          source,
-          cwd: "/tmp/an/ordinary/tree",
-          denylist: list,
-          standing: "a push source could not be resolved to a commit",
-        },
-        read,
-      );
-    // Both shapes reach the same clause — the arm's own words, not another arm's
-    // placeholder — so an assertion on it pins THIS fragment.
-    assert(
-      clause(ask(dashRef, refused)).length > 0 &&
-        clause(ask(`-another-${TERMS[0]}-y`, killed)).length > 0,
-      "the no-answer clause is the one that prints the read's own sentence",
-    );
-    for (const [what, source, read] of [
-      ["a ref refused for its leading dash", dashRef, refused],
-      ["a read the harness killed", `-${TERMS[0]}-killed`, killed],
-    ] as const) {
-      const refusal = ask(source, read);
-      leaks(refusal, `the refusal whose read's sentence carries the term (${what})`);
-      // The fact survives the detail: the clause this module owns still says git was
-      // not asked, and the refusal is still a refusal with its escape hatch.
-      assert(
-        refusal.includes("git could not be asked at all"),
-        `${what}: the arm's own words survive withholding`,
-      );
-      assert(
-        refusal.includes("Refused:") && refusal.includes("PI_ENSEMBLE_PUBLIC_HYGIENE=0"),
-        `${what}: it still refuses and names the escape hatch`,
-      );
-      const printed = clause(refusal);
-      assert(
-        printed === WITHHELD_NAME,
-        `${what}: the read's own sentence is withheld, not printed (${printed.slice(0, 60)}…)`,
-      );
-    }
-    // The control that keeps the withholdings above from being an arm that blanks by
-    // shape: the SAME arm, driven by the SAME facts object, with the operator's list
-    // swapped for a bare `{state:"absent"}` (what an operator with no entries file
-    // has — `deny()` has entries, so it cannot express this) prints the sentence
-    // verbatim. Same code path in, opposite bit out, so the bit is the list.
-    // `ask(..., refused)` is the leading-dash arm; `judge` on the executor's message
-    // is the killed arm, whose sentence `ask` builds from its own `source`.
-    assert(
-      clause(ask(dashRef, refused, { state: "absent" })) ===
-        `ref "${dashRef.slice(0, 60)}" begins with "-"`,
-      "the same arm prints that sentence verbatim when the list holds no entry",
-    );
-    assert(
-      judge(killed.problem, { state: "absent" }) === killed.problem,
-      "and the same for the killed read's message",
-    );
   });
 }
 
