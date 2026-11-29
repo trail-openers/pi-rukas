@@ -325,14 +325,16 @@ export function refspecSource(refspec: string): string {
 const SOURCE_SUBCOMMAND = "rev-parse";
 
 /**
- * Resolve one source to a commit sha, or the refusal that says WHICH read failed.
- *
  * The refusal is composed from the read's own facts (subcommand, source, directory,
  * git's exit) by `public-hygiene-push-source.ts`, which is also where the leak rule
  * lives: the source is agent-authored text and a bad source name can itself be the
- * private term. `problem` is the bare clause the no-refspec shape has always raised
- * — a HEAD that does not resolve is not a source the agent typed, so the sentence
- * that names a source would name one that does not exist.
+ * private term. Both arms go through it and both mark themselves `selfRefusal`,
+ * including HEAD: the standing sentence (`problem`) still opens the refusal, so the
+ * clause the no-refspec shape has always raised is still there, and `HEAD` is named
+ * as the source because it is the revision the read really was asked for. Marking
+ * only the typed-source arm left HEAD to the generic renderer, which prefixes
+ * `The <location> ` and appended a `--body-file` tail to a sentence about a ref —
+ * "The push the commits to be pushed could not be resolved."
  *
  * `--quiet` IS passed, and it is load-bearing twice over. `git-range.ts`'s
  * `refResolves` names it as the only evidence a caller has that a read was made at
@@ -362,7 +364,6 @@ async function resolveOne(
     maxBuffer,
   });
   if (read.ok) return { commits: [read.oid] };
-  if (src === "HEAD") return { commits: [], problem };
   return {
     commits: [],
     selfRefusal: true,
