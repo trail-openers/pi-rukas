@@ -2,10 +2,9 @@ name: Release Please
 
 on:
   push:
-    # Releases come only from release/X.Y branches. main is excluded while a
-    # downstream picker that takes the newest v0.* tag would ship main's next
-    # minor to running hosts; release-please on main is what cuts that tag.
-    branches: ['release/**']
+    # main cuts the next release; release/X.Y branches cut patch releases
+    # of an older line.
+    branches: [main, 'release/**']
 
 permissions:
   contents: write
