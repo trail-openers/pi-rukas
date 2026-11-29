@@ -124,6 +124,8 @@ export interface ChildTurn {
   committed?: ChildWrites;
   /** The child answered without writing anything. */
   emptyAnswer?: boolean;
+  /** The child's reply text (a selector's answer, for instance). */
+  reply?: string;
   /** The child died: `ok:false`, with these fields. */
   dies?: { killCause?: string; errorStop?: string };
 }
@@ -275,6 +277,8 @@ export async function runDirectCase(opts: {
       ) as unknown as DispatchResult;
     if (turn.emptyAnswer === true)
       return { ...childResult(), text: "" } as unknown as DispatchResult;
+    if (turn.reply !== undefined)
+      return { ...childResult(), text: turn.reply } as unknown as DispatchResult;
     if (turn.dies !== undefined)
       return {
         ...childResult(),

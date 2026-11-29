@@ -54,6 +54,7 @@ function runStepsOf(c: { result: { run: { steps: { state: string }[] } } }): str
 /** The switch, set once for the whole file: these are the ON-arm cases. */
 const ON: Record<string, string | undefined> = {
   PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
+  PI_ENSEMBLE_LEAN_DIRECT_PAIR: "0",
   PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
 };
 /** The on arm with the project roster ON: the row that grades a child over the project's OWN suite
@@ -140,7 +141,8 @@ const delivered = await withEnv(ON, () =>
 // the reason is named on the record, and no builder was billed a second time to answer it.
 {
   const refused = await withEnv(
-    { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "1" },
+    { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
+  PI_ENSEMBLE_LEAN_DIRECT_PAIR: "0", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "1" },
     () =>
       runDirectCase({
         turns: [{ writes: SOURCE_WRITE }],

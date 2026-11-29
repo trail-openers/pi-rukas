@@ -22,6 +22,7 @@ const { assert, failures } = makeAssert();
 
 const ON: Record<string, string | undefined> = {
   PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
+  PI_ENSEMBLE_LEAN_DIRECT_PAIR: "0",
   PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
 };
 

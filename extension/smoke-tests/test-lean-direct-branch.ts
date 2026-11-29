@@ -42,6 +42,9 @@ import {
   reportLines,
 } from "./lib/lean-direct-branch-mutants.ts";
 
+// These rows count ONE direct seat: the pair (`lean-direct-pair.ts`) has its own file.
+process.env.PI_ENSEMBLE_LEAN_DIRECT_PAIR = "0";
+
 const { assert, failures } = makeAssert();
 
 const ISSUE = 2778;

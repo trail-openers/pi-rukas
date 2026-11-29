@@ -16,7 +16,8 @@ import { PROJECT_SUITE, SOURCE_WRITE, suiteFilesOf } from "./lib/lean-direct-row
 const SUITE_TEST = "tests/retry_test.ts";
 /** A project suite that takes longer than the row's wall. */
 const SLOW_SUITE = { ...PROJECT_SUITE, fast: "sleep 20; ./run-all.sh" };
-const BASE_ENV = { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0" };
+const BASE_ENV = { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
+  PI_ENSEMBLE_LEAN_DIRECT_PAIR: "0", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0" };
 
 async function gate(
   env: Record<string, string | undefined>,

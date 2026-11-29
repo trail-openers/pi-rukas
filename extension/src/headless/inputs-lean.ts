@@ -70,6 +70,11 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // head is delivered either way. Absent is ten minutes; `0` is no wall, the release before. The
   // reader is `directGateWallMs` in lean-direct-gate-wall.ts.
   ms("LEAN_DIRECT_GATE_WALL_MS", 600000),
+  // A second independent direct attempt from the base, under the step's re-buy purse, and a selection:
+  // the one head green on its own gate, else a selector seat that reads the problem, the criteria and
+  // both diffs. Any failure keeps attempt A. `0` makes one attempt, the release before. The reader is
+  // `leanDirectPairEnabled` in lean-direct-pair.ts.
+  flag("LEAN_DIRECT_PAIR", true),
   // A red direct gate (what the change broke: a tier red at head and green at the base, a roster test
   // the base passed, a failing command criterion) buys ONE fix round on the delivered head while the
   // build purse has a round: the seat sees the gate's words, fixes the code without touching an

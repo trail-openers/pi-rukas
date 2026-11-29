@@ -28,6 +28,7 @@
 import path from "node:path";
 import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
 import { normaliseDirectBuild } from "./lean-direct-fold.ts";
+import { directPair, leanDirectPairEnabled } from "./lean-direct-pair.ts";
 import { directPrompt, directRegressionPrompt } from "./lean-direct-prompt.ts";
 import { leanDirectRegressionRoundEnabled } from "./lean-direct-regression-round-switch.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
@@ -266,9 +267,56 @@ export async function runDirectAttempt(
       reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
     };
   }
+  // A second independent attempt and a selection between the two (`lean-direct-pair.ts`), under the
+  // same purse rule as the re-buy above. The worktree ends on the head the pair returns.
+  let delivered = head;
+  if (leanDirectPairEnabled() && rows.length - 1 < retriesAllowed) {
+    const answer = await directPair(
+      {
+        wt,
+        headBefore,
+        headA: head,
+        verifyA: verify,
+        issue: ctx.issue,
+        spec,
+        prompt,
+        exec: deps.exec,
+        dispatch: deps.dispatch,
+        dispatchOpts: () => ({
+          writeFence: fence,
+          ...deps.arm(config.config.buildRow).opts,
+          extraArgs: ["--no-skills"],
+        }),
+        usageRow: dispatchUsageRow,
+        fold: (base) =>
+          normaliseDirectBuild({
+            exec: deps.exec,
+            wt,
+            repoRoot: ctx.repoRoot,
+            branch: ctx.run.branch,
+            headBefore: base,
+            attempt: deps.buildAttempts + rows.length,
+            issue: ctx.issue,
+            verify: config.config.verify,
+            ...(config.config.protectedPaths === undefined
+              ? {}
+              : { protected: config.config.protectedPaths }),
+          }),
+        gate: () =>
+          directVerifyOutcome(ctx, deps.verifyDeps ?? directVerifyDeps()).catch(
+            (err: unknown): DirectVerify => ({
+              verdict: "unknown",
+              reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
+            }),
+          ),
+      },
+      rows,
+    );
+    delivered = answer.head;
+    verify = { ...answer.verify, reason: clipReason(`${answer.note}; ${answer.verify.reason}`) };
+  }
   // A red gate names what this change broke (a red already present at the base is excused). One
   // fix round, under the same purse rule as the re-buy above, gets the gate's own words.
-  let delivered = head;
   if (
     verify.verdict === "red" &&
     leanDirectRegressionRoundEnabled() &&
@@ -278,7 +326,7 @@ export async function runDirectAttempt(
       ctx,
       deps,
       wt,
-      head,
+      delivered,
       spec,
       verify,
       config.config,

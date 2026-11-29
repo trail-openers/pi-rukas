@@ -44,6 +44,7 @@ export const AUDITED: Record<string, number> = {
   // #2676 — the direct attempt's seat: the spec (cwd included) is built HERE, at the specify
   // worktree the step's fold commits to. `lean-direct-handler.ts` is the wrapper below.
   "lean-direct-step.ts": 2, // the direct seat and its one regression round — both cwd: wt, the run's specify worktree
+  "lean-direct-pair.ts": 2, // the pair's attempt B and its selector — both cwd: opts.wt, the same specify worktree
 };
 
 /**

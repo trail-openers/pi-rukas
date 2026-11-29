@@ -22,7 +22,8 @@ const SUITE_TEST = "tests/retry_test.ts";
 const CHECKING_SUITE = { ...PROJECT_SUITE, fast: "! grep -q BROKEN src/retry.ts" };
 const BROKEN = { "src/retry.ts": "export const retry = () => 2; // BROKEN\n" };
 const FIXED = { "src/retry.ts": "export const retry = () => 2;\n" };
-const BASE_ENV = { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0" };
+const BASE_ENV = { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
+  PI_ENSEMBLE_LEAN_DIRECT_PAIR: "0", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0" };
 
 async function run(
   env: Record<string, string | undefined>,

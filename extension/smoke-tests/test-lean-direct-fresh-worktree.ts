@@ -47,6 +47,7 @@ import { withEnv } from "./lib/env-scope.ts";
 /** The switch these rows run under: the mode is on, the roster off so no project tier decides. */
 const ON: Record<string, string | undefined> = {
   PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
+  PI_ENSEMBLE_LEAN_DIRECT_PAIR: "0",
   PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
 };
 
