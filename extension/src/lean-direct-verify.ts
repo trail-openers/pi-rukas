@@ -225,7 +225,8 @@ export async function directVerifyOutcome(
     } else if (built.status === "red") {
       if (built.record !== undefined) roster = built.record;
       legs.push({ name: "project roster", kind: "judged", reason: built.reason });
-    } else legs.push(refused("project roster", built.reason));
+    } else if (left() <= 0) legs.push(wallLeg("project roster", built.reason));
+    else legs.push(refused("project roster", built.reason));
   }
 
   for (const [name, cmd] of tiers) {

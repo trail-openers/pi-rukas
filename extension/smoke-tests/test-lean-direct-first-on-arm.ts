@@ -311,7 +311,7 @@ const died = await withEnv(ON, () =>
   assert.doesNotMatch(prompt, /report_blocked/, "the direct seat gets no oracle-defeat valve");
   assert.match(
     prompt,
-    /Write and run tests of your own/,
+    /Check your fix with a few tests of your own/,
     "the complete-fix brief's self-test rule is in the brief (the default)",
   );
   assert.match(

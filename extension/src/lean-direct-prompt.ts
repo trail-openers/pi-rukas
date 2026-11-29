@@ -36,11 +36,11 @@ export const DIRECT_TEST_FILE_RULE =
  * this one asks for the whole fix and has the seat prove it with tests of its own.
  */
 export const DIRECT_COMPLETE_FIX_CONTRACT =
-  "**Make a complete fix: implement everything the problem statement and every criterion ask for, including each case and behaviour they name.** Change nothing the issue does not ask for: no guards, validation or handling for callers, inputs or states that cannot occur. Comments say why the code is the way it is, in a line or two. Before you stop, write and run tests of your own that exercise the behaviour the issue describes, and run the project's existing tests that cover what you changed, with its typecheck and lint.";
+  "**Make a complete fix: implement everything the problem statement and every criterion ask for, including each case and behaviour they name.** Change nothing the issue does not ask for: no guards, validation or handling for callers, inputs or states that cannot occur. Comments say why the code is the way it is, in a line or two. **Write the implementation first** — the source change is the deliverable, and an attempt that ends without one has failed however many tests it wrote. Then check it: a few focused tests of your own for the behaviour the issue describes, and the project's existing tests that cover what you changed, with its typecheck and lint.";
 
 /** The self-test rule that replaces `DIRECT_TEST_FILE_RULE` under the complete-fix brief. */
 export const DIRECT_SELF_TEST_RULE =
-  "**Write and run tests of your own to check your fix, then delete them.** Name each test file `test_<topic>` (in the project's own naming style) inside the project's test directory, create no conftest, fixture, snapshot or test-config file, and delete every test file you wrote before you reply. Nothing you write for testing is shipped: the driver reverts any test file left behind, so spend your effort on the implementation the tests prove.";
+  "**Check your fix with a few tests of your own (one or two files), then delete them.** Name each test file `test_<topic>` (in the project's own naming style) inside the project's test directory, create no conftest, fixture, snapshot or test-config file, and delete every test file you wrote before you reply. Nothing you write for testing is shipped: the driver reverts any test file left behind, so spend your effort on the implementation the tests prove.";
 
 /** The prompt's first line, so a harness and a test can name the seat without paraphrasing it. */
 export const DIRECT_PROMPT_LEAD =
