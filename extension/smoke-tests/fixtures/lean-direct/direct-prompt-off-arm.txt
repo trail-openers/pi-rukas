@@ -1,0 +1,68 @@
+You are the first attempt at this issue. No acceptance test of this run exists yet and nothing you do is measured against one. Implement it as plainly and as well as you can.
+
+Issue #7.
+
+## The problem
+
+The widget drops the last item.
+
+## The acceptance criteria
+
+- **AC1** [test] All items are kept.
+
+## Where you work
+
+Worktree: `/w/lean-7` — already checked out, and your working directory is already there.
+
+**Do not add or edit any test file, and do not touch the project's test directory.** This attempt ships source only: the driver freezes the acceptance tests in a later step, and any test file you write is reverted, so time spent on one is time lost.
+
+## The runner
+
+No project test runner is configured, so use whatever command runs this repository's existing tests.
+
+## What you write
+
+Source files only: the implementation the criteria ask for, and the fixtures an implementation needs.
+
+**Make the smallest change that implements the problem statement and satisfies every criterion.** Change nothing the issue does not ask for: no guards, validation or handling for callers, inputs or states that cannot occur. Comments say why the code is the way it is, in a line or two. To check your own work, use the project's fast typecheck and lint, and run only the project's EXISTING tests.
+
+**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them. **Do not commit**: leave your changes in the working tree, staged or not, and the parent makes the commit.
+
+## What you report
+
+Reply with what you implemented and how you convinced yourself it is right.
+=====
+You are the first attempt at this issue. No acceptance test of this run exists yet and nothing you do is measured against one. Implement it as plainly and as well as you can.
+
+Issue #7.
+
+## The problem
+
+The widget drops the last item.
+
+## The acceptance criteria
+
+- **AC1** [test] All items are kept.
+
+## Where you work
+
+Worktree: `/w/lean-7` — already checked out, and your working directory is already there.
+
+**Do not add or edit any test file, and do not touch the project's test directory.** This attempt ships source only: the driver freezes the acceptance tests in a later step, and any test file you write is reverted, so time spent on one is time lost.
+
+## The runner
+
+The project runs one test file with `pytest {file}` — the literal `{file}` is replaced by the file's path. Use it to run the project's EXISTING tests, never to add new ones.
+
+## What you write
+
+Source files only: the implementation the criteria ask for, and the fixtures an implementation needs.
+
+**Make the smallest change that implements the problem statement and satisfies every criterion.** Change nothing the issue does not ask for: no guards, validation or handling for callers, inputs or states that cannot occur. Comments say why the code is the way it is, in a line or two. To check your own work, use the project's fast typecheck and lint, and run only the project's EXISTING tests.
+
+**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them. **Do not commit**: leave your changes in the working tree, staged or not, and the parent makes the commit.
+
+## What you report
+
+Reply with what you implemented and how you convinced yourself it is right.
+=====
