@@ -48,8 +48,7 @@ const SCHEMA_VERSION = 1;
  */
 export type LeanState =
   | "ready"
-  /** One plain build attempt made BEFORE any oracle exists; routing in `machine.ts`, body in
-   *  `lean-direct-step.ts`. A handler state, so a dead visit re-decides on resume. */
+  /** One plain build attempt made BEFORE any oracle exists; routing in `machine.ts`, body in `lean-direct-step.ts`. A handler state, so a dead visit re-decides on resume. */
   | "direct"
   | "specify"
   | "build"
@@ -177,8 +176,7 @@ export interface LeanRun {
   /** The switch's reading, stamped at creation and persisted: a run is judged by the rules it started under.
    *  Absent reads as OFF; read only by `repairRoundDue`. */
   oracleRepair?: boolean;
-  /** The `PI_ENSEMBLE_LEAN_DIRECT_FIRST` reading, stamped at creation so a resume walks the
-   *  route it began under. Absent is OFF; only `machine.ts` reads it. */
+  /** The `PI_ENSEMBLE_LEAN_DIRECT_FIRST` reading, stamped at creation so a resume walks the route it began under. Absent is OFF; only `machine.ts` reads it. */
   directFirst?: boolean;
 }
 
@@ -229,9 +227,8 @@ export function createRun(
     state: "ready",
     counters: { ...INITIAL_COUNTERS },
     steps: [],
-    // Only stamped when ON: no key is a record from before the round, and the two must stay distinguishable.
+    // Only stamped when ON: no key is a record from before the round or the mode.
     ...(init.oracleRepair === true ? { oracleRepair: true } : {}),
-    // Stamped only when ON: no key is a run from before the mode.
     ...(init.directFirst === true ? { directFirst: true } : {}),
   };
 }

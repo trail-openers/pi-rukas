@@ -124,7 +124,7 @@ export const DISPATCH_STATES: readonly LeanState[] = [
   // set has its rows DROPPED rather than refused — the quiet failure, where the file loads and the round's
   // cost is simply absent.
   "repair",
-  // Rows here are real spend; a state outside this set has its rows DROPPED, not refused.
+  // The direct attempt's rows are real spend too; `direct` joins the states whose rows survive.
   "direct",
 ];
 
@@ -159,7 +159,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // run never seeded.
   baseSha: "ready",
   verifiedHead: "verify",
-  // Recorded by the `direct` step alone.
+  // Both recorded by the `direct` step alone.
   directVerify: "direct",
   directHead: "direct",
   commandCriteria: "verify",

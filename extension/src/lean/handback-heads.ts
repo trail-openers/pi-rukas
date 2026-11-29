@@ -90,9 +90,9 @@ export function handbackHeads(steps: Step[]): HandbackFindings {
   // The two review arms, each a call to the reader that words it (#2667): an errored review judged
   // nothing, so over bytes its own gate named it is owed the same report a `fixed` review the gate has
   // not spoken for is owed. The switch that admits an errored review at all is read by that reader.
+  // A direct-delivered run has no `verify` row, so the direct arm below asks that reader of the step
+  // that DID look at these bytes; it decides only the verified mark, never whether the head is kept.
   if (newest.outcome.kind === "error") {
-    // A direct-delivered run has no `verify` row: the reader is asked of the step that DID
-    // look at these bytes, and it decides only the verified mark, never whether the head is kept.
     const delivered = newestDecidedThrough(steps, "direct", at)?.outcome?.directHead;
     if (typeof delivered === "string")
       return leanReviewIncompleteHeadEnabled()

@@ -6,9 +6,8 @@
  * needs the handoff allowance plus {@link REVIEW_DEADLINE_RESERVE_MS} left just to START (see
  * `review-bound.ts`). The reserve then fired on a head that was already green and published — the
  * cell handed back unverified. This module bounds the GROUP, so the run reaches its gate with time
- * for the review behind it. `direct` belongs to it: that seat is a builder on the wire before any
- * gate has read the work, bought with a `build` row's minutes, and a visit that sat out its ceiling
- * was invisible to every bound here.
+ * for the review behind it. `direct` belongs to it: a builder on the wire before any gate has read
+ * the work, bought with a `build` row's minutes.
  *
  * Both readings happen BEFORE a dispatch and neither is a kill: the group's spend is the sum over
  * every `specify`, `challenge` and `direct` entry in the DURABLE step log (so a resumed run is
@@ -43,7 +42,6 @@ export interface PreVerifyShare {
   reason?: string;
 }
 
-/** Every step that puts a builder or an adversary on the wire BEFORE the run's first verify. */
 const PRE_VERIFY_STATES: readonly Step["state"][] = ["specify", "challenge", "direct"];
 
 /** The group's whole spend over EVERY visit in the durable log, in seconds; a still-running entry

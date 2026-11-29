@@ -23,7 +23,6 @@ export const OUTCOME_KINDS = {
   // comment on the issue telling someone their ticket is unready. `setup` is the repository's
   // fault (`ready-setup.ts`): it ends the run without a reporting step, so nothing is posted.
   ready: ["ok", "fail", "infra", "setup"],
-  // `review` is the first verdict a delivered direct head is judged by.
   direct: ["delivered", "fell-through"],
   // `red-test-gap` is specify's own child failing to prove a criterion red: the run's failure, so a
   // handback, where `no-red-test` is a refused spec.
@@ -98,6 +97,8 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       switch (outcome.kind) {
         case "ok":
           // Stamped at creation, so the edge cannot flip under a resume; it BILLS the round.
+          // `direct`'s `fell-through` rejoins this edge, and `review` is the first verdict a
+          // delivered direct head is judged by.
           if (run.directFirst === true) return viaBuild(run, "direct");
           return to(run, "specify");
         case "fail":
@@ -115,9 +116,9 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       break;
 
     case "direct":
-      // `publish` is the only way to `review`, and the DRAFT marker ships with it.
+      // `publish` is the only way to `review`, and the DRAFT marker ships with it; `fell-through`
+      // bought nothing and takes the pre-existing route.
       if (outcome.kind === "delivered") return to(run, "publish", { draft: true });
-      // Bought nothing: the pre-existing route.
       if (outcome.kind === "fell-through") return to(run, "specify");
       break;
 
