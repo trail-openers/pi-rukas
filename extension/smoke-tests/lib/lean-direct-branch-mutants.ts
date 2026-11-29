@@ -12,6 +12,9 @@
  * `tsconfig.json`) into the scratch tree with `node_modules` symlinked, and editing the copy. Nothing here
  * can reach the checked-out source: every write is below `dir`, and every git call carries the isolated
  * view (`gitTestEnv`) so a fixture cannot be changed by what the machine running it has installed.
+ *
+ * Each copy is loaded by a CHILD process through a runner script written into the copy, never by an
+ * `import(variable)` in this file — see {@link runInSubprocess} for why that distinction is load-bearing.
  */
 
 import { spawnSync } from "node:child_process";
@@ -29,13 +32,46 @@ import { fileURLToPath } from "node:url";
 
 import { gitTestEnv } from "./git-test-env.ts";
 import type { makeAssert } from "./lean-engine-fixtures.ts";
-import { ensureSpecifyWorktreeWithProvision } from "../../src/lean/specify-tree.ts";
-
-/** The source file the mutants cut their copy of the primitive from, relative to the copied extension root. */
-const TREE = "src/lean/specify-tree.ts";
 
 /** The file the two refusals live in, relocated out of the capped `lean/` tree. */
 const GUARDS = "src/lean-tree-inputs.ts";
+
+/**
+ * The runner written at the copy's root — the only module the child imports, so both its specifiers are
+ * literals that resolve INSIDE the copy (never in the checked-out source). The refusals the mutants gut
+ * live in `lean-tree-inputs.ts`; `lean-tree-inputs.ts` is imported too so a copy that lost either module
+ * fails loudly in the child rather than answering the row with a missing export.
+ */
+const RUNNER =
+  'import { ensureSpecifyWorktreeWithProvision } from "./src/lean/specify-tree.ts";\n' +
+  'import { assertLeanTreeInputs } from "./src/lean-tree-inputs.ts";\n' +
+  "const call = JSON.parse(process.argv[2] ?? \"{}\");\n" +
+  "const reply = { threw: undefined, git: [] };\n" +
+  "try {\n" +
+  "  await ensureSpecifyWorktreeWithProvision(\n" +
+  "    async (cmd, opts) => {\n" +
+  "      const argv = opts && opts.argv ? opts.argv.map(String) : [cmd];\n" +
+  "      reply.git.push(argv);\n" +
+  "      const env = { ...process.env, ...(opts && opts.env ? opts.env : {}) };\n" +
+  "      const r = opts && opts.argv\n" +
+  "        ? Bun.spawnSync([cmd, ...argv], { cwd: (opts && opts.cwd) || call.repoRoot, env })\n" +
+  "        : Bun.spawnSync([\"/bin/sh\", \"-c\", cmd], { cwd: (opts && opts.cwd) || call.repoRoot, env });\n" +
+  "      const text = (b) => new TextDecoder().decode(b ?? new Uint8Array());\n" +
+  "      const out = text(r.stdout).trim();\n" +
+  "      const errText = text(r.stderr).trim();\n" +
+  "      if ((r.exitCode ?? -1) !== 0) throw new Error(errText || cmd + \" exited \" + String(r.exitCode));\n" +
+  "      return { stdout: out, stderr: errText, code: 0 };\n" +
+  "    },\n" +
+  "    { repoRoot: call.repoRoot, issue: call.issue, fromRef: call.fromRef, branch: call.branch },\n" +
+  "  );\n" +
+  "} catch (err) {\n" +
+  "  reply.threw = String((err && err.message) || err).slice(0, 220);\n" +
+  "}\n" +
+  "void assertLeanTreeInputs;\n" +
+  'process.stdout.write("\\u0000REPLY\\u0000\" + JSON.stringify(reply));\n';
+
+/** The reply the child writes on stdout, delimited so a stray log line cannot be mistaken for it. */
+const REPLY_MARK = "\u0000REPLY\u0000";
 
 /** The primitive's two refusals, as they stand in the source. */
 const BASE_GUARD = '  if (opts.fromRef.trim() === "")';
@@ -61,65 +97,65 @@ const MUTANTS: Record<string, { base: boolean; branch: boolean }> = {
  */
 export async function primitiveUnmutated(dir: string): Promise<string> {
   const root = scratchRepo(dir, "repo-clean", { "src/a.ts": "export const a = 1;\n" });
-  return runPrimitive(await loadPrimitive(dir, { base: false, branch: false }), root, 2783, "", "");
+  return runPrimitive(dir, { base: false, branch: false }, root, 2783, "", "");
 }
 
-/** Import the primitive from a copy of the source, with the named refusals removed. */
-async function loadPrimitive(
+/** What the child reported for one call: the thrown message, and the argv of every git it issued. */
+interface ChildReply {
+  threw?: string;
+  git: string[][];
+}
+
+/**
+ * Ask a `bun` child to run one primitive call out of a copy of the source.
+ *
+ * The child exists because the copy's path is built at run time: an `import(variable)` here — even a
+ * literal-prefix one — makes this file unlexable to the changed-paths selector, and the driver then falls
+ * back to the FULL suite for every change in the repository (`work-driver-verify-trust`:
+ * `non-literal-specifier`). A literal `spawnSync(process.execPath, [runner, call])` carries no specifier
+ * at all, so the selector sees an ordinary child process. The reply is read off stdout behind a mark, and
+ * a child that died before writing it is reported as the child's own failure, never as a primitive that
+ * resolved.
+ */
+async function runInSubprocess(
   dir: string,
   drop: { base: boolean; branch: boolean },
-): Promise<{
-  ensureSpecifyWorktreeWithProvision: (
-    exec: unknown,
-    opts: { repoRoot: string; issue: number; fromRef: string; branch: string },
-  ) => Promise<unknown>;
-}> {
+  call: { repoRoot: string; issue: number; fromRef: string; branch: string },
+): Promise<ChildReply> {
   const ext = copyExtension(dir, drop.base, drop.branch);
-  return (await Promise.all([
-    import(join(ext, TREE)),
-    import(join(ext, GUARDS)),
-  ])).reduce((tree, mod) => Object.assign(tree, mod), {}) as never;
+  const runner = join(ext, "mutant-runner.ts");
+  writeFileSync(runner, RUNNER, "utf8");
+  const r = spawnSync(process.execPath, [runner, JSON.stringify(call)], {
+    cwd: ext,
+    encoding: "utf8",
+    env: gitEnv(),
+  });
+  const out = r.stdout ?? "";
+  const at = out.lastIndexOf(REPLY_MARK);
+  if (at < 0) {
+    const why = (r.stderr ?? "").trim() || `child exited ${String(r.status ?? -1)}`;
+    return { threw: `mutant child produced no reply: ${why.slice(0, 200)}`, git: [] };
+  }
+  try {
+    const parsed = JSON.parse(out.slice(at + REPLY_MARK.length)) as ChildReply;
+    return { threw: parsed.threw, git: parsed.git ?? [] };
+  } catch (err) {
+    return { threw: `mutant child replied unreadably: ${String((err as Error).message)}`, git: [] };
+  }
 }
 
 /** Ask one primitive for one tree, and report what happened in terms a reader can check. */
 async function runPrimitive(
-  tree: Awaited<ReturnType<typeof loadPrimitive>>,
+  dir: string,
+  drop: { base: boolean; branch: boolean },
   root: string,
   issue: number,
   fromRef: string,
   branch: string,
 ): Promise<string> {
-  const seen: string[] = [];
-  let observed: string;
-  try {
-    await tree.ensureSpecifyWorktreeWithProvision(
-      async (
-        cmd: string,
-        opts: { argv?: string[]; cwd?: string; env?: Record<string, string> } = {},
-      ) => {
-        seen.push(opts.argv ? `${cmd} ${opts.argv.join(" ")}` : cmd);
-        const env = { ...gitEnv(), ...(opts.env ?? {}) };
-        const r = opts.argv
-          ? spawnSync(cmd, opts.argv, { cwd: opts.cwd ?? root, encoding: "utf8", env })
-          : spawnSync("/bin/sh", ["-c", cmd], { cwd: opts.cwd ?? root, encoding: "utf8", env });
-        const code = r.status ?? -1;
-        const out = (r.stdout ?? "").trim();
-        const errText = (r.stderr ?? "").trim();
-        if (code !== 0) {
-          throw Object.assign(new Error(errText || `${cmd} exited ${code}`), {
-            code,
-            stdout: out,
-            stderr: errText,
-          });
-        }
-        return { stdout: out, stderr: errText, code: 0 };
-      },
-      { repoRoot: root, issue, fromRef, branch },
-    );
-    observed = "resolved without throwing";
-  } catch (err) {
-    observed = `threw: ${String((err as Error)?.message ?? err).slice(0, 220)}`;
-  }
+  const reply = await runInSubprocess(dir, drop, { repoRoot: root, issue, fromRef, branch });
+  const seen = reply.git.map((argv) => argv.join(" "));
+  const observed = reply.threw === undefined ? "resolved without throwing" : `threw: ${reply.threw}`;
   const wt = join(root, ".worktrees", `lean-${String(issue)}`);
   const named = existsSync(wt)
     ? git(root, ["-C", wt, "symbolic-ref", "--short", "-q", "HEAD"]).out
@@ -133,6 +169,31 @@ async function runPrimitive(
     ` | head: ${head === "" ? "<unreadable>" : head}` +
     ` | exclude written: ${String(ignored)}`
   );
+}
+
+/**
+ * The primitive with its refusals removed, asked for the tree a branch-less run would have wanted.
+ *
+ * The primitive's job is to refuse BEFORE it writes its exclude entry and touches git, so the evidence a
+ * mutant row needs is git's own answer to the call the guard was standing in front of. Two facts are read
+ * out of the tree afterwards, both from git rather than from the step's account of itself: which branch the
+ * tree names (`symbolic-ref` — empty for a detached HEAD, which is what an empty branch means to
+ * `resetWorktreeToBase`) and what HEAD points at.
+ */
+export async function primitiveWithMutants(dir: string): Promise<Record<string, string>> {
+  const reports: Record<string, string> = {};
+  for (const [key, drop] of Object.entries(MUTANTS)) {
+    const root = scratchRepo(dir, `repo-${key}`, { "src/a.ts": "export const a = 1;\n" });
+    reports[key] = await runPrimitive(
+      dir,
+      drop,
+      root,
+      2782,
+      key === "primitive-base" ? "" : git(root, ["rev-parse", "main"]).out,
+      key === "primitive-branch" ? "" : "lean/issue-2782",
+    );
+  }
+  return reports;
 }
 
 /** The env every git here runs under: the isolated view plus an identity, so `git commit` answers. */
@@ -215,31 +276,6 @@ function mutate(file: string, from: string, to: string, label: string): void {
     throw new Error(`mutant ${label}: ${file} no longer holds ${JSON.stringify(from)}`);
   }
   writeFileSync(file, src.replace(from, to), "utf8");
-}
-
-/**
- * The primitive with its refusals removed, asked for the tree a branch-less run would have wanted.
- *
- * The primitive's job is to refuse BEFORE it writes its exclude entry and touches git, so the evidence a
- * mutant row needs is git's own answer to the call the guard was standing in front of. Two facts are read
- * out of the tree afterwards, both from git rather than from the step's account of itself: which branch the
- * tree names (`symbolic-ref` — empty for a detached HEAD, which is what an empty branch means to
- * `resetWorktreeToBase`) and what HEAD points at.
- */
-export async function primitiveWithMutants(dir: string): Promise<Record<string, string>> {
-  const reports: Record<string, string> = {};
-  for (const [key, drop] of Object.entries(MUTANTS)) {
-    const root = scratchRepo(dir, `repo-${key}`, { "src/a.ts": "export const a = 1;\n" });
-    const tree = await loadPrimitive(dir, drop);
-    reports[key] = await runPrimitive(
-      tree,
-      root,
-      2782,
-      key === "primitive-base" ? "" : git(root, ["rev-parse", "main"]).out,
-      key === "primitive-branch" ? "" : "lean/issue-2782",
-    );
-  }
-  return reports;
 }
 
 /**
