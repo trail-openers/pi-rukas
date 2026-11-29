@@ -30,10 +30,16 @@ import type { DispatchResult } from "./types.ts";
  * `rawCalls` is the count of `report_plan_item` toolUses the child made whether
  * or not the item schema admitted them, so it separates "reporter missing" from
  * "child was dumb" without ever deciding the verdict itself.
+ *
+ * `killedAtBound` is the SAME gate the barrier uses to decide whether to write
+ * the delivery group, passed in rather than re-derived: the ladder's kill arm
+ * and the barrier's delivery marker are one claim about one child, and two
+ * copies of the predicate are two chances for the disclosure literal and the
+ * marker to disagree.
  */
 export function angleFailure(
-  r: Pick<DispatchResult, "ok" | "exitCode" | "errorStop" | "killCause" | "endedAsDone">,
-  args: { ok: boolean; rawCalls: number },
+  r: Pick<DispatchResult, "ok" | "exitCode" | "errorStop">,
+  args: { ok: boolean; rawCalls: number; killedAtBound: boolean },
 ): string | undefined {
   return args.ok
     ? undefined
@@ -44,23 +50,89 @@ export function angleFailure(
         : // #2703 AC2 — a child killed at a bound reports `toolUses: []` because
           // `agent_end.messages` keeps only the last retry segment, so its zero
           // item count says nothing about delivery. Labelling that degraded sends
-          // the operator hunting a reporting bug that is not there. Same gate the
-          // duplicate-risk verdict uses in plan-investigate.ts.
-          r.killCause !== undefined || r.endedAsDone !== undefined
+          // the operator hunting a reporting bug that is not there. The caller
+          // passes the verdict of {@link killedAtDispatchBound}; a kill reaching
+          // the arm below would label a cap pi-rukas imposed as the child's own
+          // reporting fault, and the same shape would carry a delivery marker as
+          // if it had chosen not to deliver.
+          args.killedAtBound
           ? PLAN_KILLED_FAILURE
-          : // The kill gate is evaluated twice — here, and in the barrier's own
-            // `killedAtBound` that decides whether to write `delivered: false`
-            // (plan-investigate.ts). A kill reaching the arm below would label a
-            // cap pi-rukas imposed as the child's own reporting fault, and the
-            // same shape would carry a delivery marker as if it had chosen not to
-            // deliver. test-plan-angle-delivery-shapes.ts is the guard: its
-            // `fs.every((f) => f.failure === PLAN_KILLED_FAILURE)` row and its
-            // `delivered === undefined` row are one barrier run each, so they
-            // fail together the moment the two gates disagree.
-            args.rawCalls === 0
-            ? "0 report_plan_item calls — reporter may not have loaded (check pi version / --extension)"
+          : args.rawCalls === 0
+            ? reporterMissingFailure
             : PLAN_DEGRADED_FAILURE;
 }
+
+/**
+ * The ONE kill-at-a-bound gate (#2703 AC2): a `killCause`, or the sibling shape
+ * that reached its bound and ended as DONE. Read by the barrier for two
+ * decisions that must never disagree — the failure wording {@link angleFailure}
+ * writes, and whether the delivery group is written at all (a kill is a cap
+ * pi-rukas imposed, not a judgement about what the child delivered).
+ *
+ * Exported so the ladder takes the verdict as an argument instead of computing
+ * it a second time: with two copies, neutralising either one could be tested
+ * independently and only the barrier-side copy had a RED row behind it.
+ */
+export function killedAtDispatchBound(
+  r: Pick<DispatchResult, "killCause" | "endedAsDone">,
+): boolean {
+  return r.killCause !== undefined || r.endedAsDone !== undefined;
+}
+
+/**
+ * The ONE "this angle delivered structured content" question (#2703 W2), asked
+ * of what the BARRIER recorded rather than of the `toolUses` array. `toolUses`
+ * is what survives the NEVER CLAIM post-filter and every post-barrier stage
+ * after it, so counting it would call an angle that delivered — and whose items
+ * the operator then ruled out — a child that delivered nothing.
+ *
+ * Per shape, and the claim each one is:
+ *
+ *   - **degraded** (reporter calls made, all schema-refused) — the child's own
+ *     reporting was broken and it contributed nothing: NOT delivered. It is the
+ *     one shape the barrier gives a `delivered: false` marker.
+ *   - **reporter-missing** (`rawCalls === 0`) — an INSTALL fault, not a child
+ *     judgement. Also NOT delivered, and it carries no marker by design: the
+ *     marker is the barrier's claim about a child's reporting, and the cache
+ *     guard reads its bytes (a marker beside `ok: true` is a MISS). This shape is
+ *     instead recognised by the reporter-missing failure literal — the same
+ *     string the ladder writes below — so the guard sees it without any new
+ *     field, and the preflight-vs-generic wording choice in
+ *     `allAnglesFailedSpec` (which matches the OTHER literal,
+ *     `reporterMissingError`) is left exactly where it was.
+ *   - **killed at a bound** — its `toolUses: []` is an artefact of the kill
+ *     (`agent_end.messages` keeps only the last retry segment), so it is NOT
+ *     evidence about delivery. The run is a real run: it reads as DELIVERED to
+ *     this guard, and its kill literal keeps its disclosure distinguishable from
+ *     a child that was simply dumb.
+ *   - **an ok angle the post-filter emptied** — DELIVERED. The investigation
+ *     produced structured content and the operator's own NEVER CLAIM block
+ *     removed it; that is the operator's decision, not a no-content run, and
+ *     halting on it would throw the run away to enforce a rule about its text.
+ *
+ * The kill case is why {@link killedAtDispatchBound} suppresses the marker too:
+ * one kill gate decides both the wording and the record, so neither can accuse a
+ * cap pi-rukas imposed of being the child's own reporting fault.
+ */
+export function angleDelivered(
+  f: Pick<AngleFindings, "ok" | "delivered" | "toolUses" | "failure">,
+): boolean {
+  if (f.delivered === false) return false;
+  if (!f.ok && f.toolUses.length === 0 && f.failure === reporterMissingFailure) return false;
+  return true;
+}
+
+/**
+ * The reporter-missing arm's bytes — the child ran and never touched the
+ * reporter. Kept as the ONE constant the ladder writes and {@link
+ * angleDelivered} compares, so the two spellings of this string cannot drift
+ * apart. It is deliberately NOT `reporterMissingError(PLAN_REPORTER_PATH)` (that
+ * is the pre-spawn stat failure `allAnglesFailedSpec` matches for its own text):
+ * tests pin that the two are distinct, because conflating them would let an
+ * all-degraded run claim nothing was ever dispatched.
+ */
+const reporterMissingFailure =
+  "0 report_plan_item calls — reporter may not have loaded (check pi version / --extension)";
 
 export interface AngleFindings {
   name: string;

@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { EXCLUSION_DISCLOSURE_MAX_ROWS } from "../src/plan-duplicate-disclosure.ts";
 /**
  * #1377 — the cache entry guard (plan-investigation-guard.ts).
  *
@@ -22,7 +23,6 @@
  * Run: cd extension && bun run smoke-tests/test-plan-investigation-guard.ts
  */
 import { isCacheEntry } from "../src/plan-investigation-guard.ts";
-import { EXCLUSION_DISCLOSURE_MAX_ROWS } from "../src/plan-duplicate-disclosure.ts";
 import { isProvenanceShape, validateProvenance } from "../src/plan-provenance.ts";
 
 let exit = 0;
@@ -130,7 +130,7 @@ console.log("provenance: the guard defers to the one validator (no drift):");
     isProvenanceShape(shapedButBad) === true &&
       validateProvenance(shapedButBad).ok === false &&
       isCacheEntry(withProv(shapedButBad)) === false,
-      "the guard follows validateProvenance where isProvenanceShape would have accepted (a shaped line carrying a terminator)",
+    "the guard follows validateProvenance where isProvenanceShape would have accepted (a shaped line carrying a terminator)",
   );
 }
 
@@ -148,7 +148,13 @@ console.log("provenance: the guard applies the FULL value rules, not just the sh
     (cp) => `ok${String.fromCodePoint(cp)}## x`,
   );
   const valueCases: [string, unknown][] = [
-    ...terminators.map((line) => [`a terminator in the line (${JSON.stringify(line)})`, { line, marker: {} }] as [string, unknown]),
+    ...terminators.map(
+      (line) =>
+        [`a terminator in the line (${JSON.stringify(line)})`, { line, marker: {} }] as [
+          string,
+          unknown,
+        ],
+    ),
     ["a NUL in the line", { line: "ok\u0000x", marker: {} }],
     ["a DEL in the line", { line: "ok\u007fx", marker: {} }],
     ["an '@' in the line", { line: "filed by @someone", marker: {} }],
@@ -259,6 +265,21 @@ console.log("the rest of the entry still guards:");
         level: "HIGH",
         rationale: "self",
       };
+    } else if (what === "a delivery marker on an angle that reported itself ok") {
+      // #2703: `delivered` is the barrier's own "this child made reporter calls
+      // and delivered nothing", so the marker beside `ok: true` asserts a hole
+      // the barrier cannot have written. Absence is the delivered answer (the
+      // pre-#2703 shape, asserted as a HIT below) — so this is the only
+      // incoherence the marker itself can produce, and it must be a MISS.
+      (e.barrier as Record<string, unknown>).findings = [
+        {
+          name: "a",
+          ok: true,
+          text: "",
+          toolUses: [{ kind: "edge-case", text: "t", angle: "a" }],
+          delivered: false,
+        },
+      ];
     }
   };
   const cases: [string, string][] = [
@@ -290,6 +311,13 @@ console.log("the rest of the entry still guards:");
       "excludedIssues with no downgradedFrom to explain them",
     ],
     ["a duplicate-risk level outside the marker's four values", "an unknown duplicate-risk level"],
+    // #2703: the delivery marker's contract, asserted through this suite's own
+    // mutator table so a change to `isDeliveryGroup` cannot leave this file
+    // green while only the sibling suite notices.
+    [
+      "a `delivered: false` marker beside ok:true",
+      "a delivery marker on an angle that reported itself ok",
+    ],
   ];
   for (const [name, what] of cases) {
     const e = entry();

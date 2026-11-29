@@ -33,7 +33,7 @@ import {
   relatedExcludingSource,
 } from "./plan-duplicate-self.ts";
 import { traceDuplicateRisk } from "./plan-duplicate-trace.ts";
-import { angleFailure } from "./plan-findings.ts";
+import { angleFailure, killedAtDispatchBound } from "./plan-findings.ts";
 import { applyNeverClaimFilter } from "./plan-never-claim.ts";
 import { forbiddenPhrasesBlock } from "./plan-prior-context.ts";
 import type { PlanType } from "./plan-types.ts";
@@ -285,6 +285,9 @@ export async function runInvestigation(
         text: "",
         toolUses: [] as PlanItemKind[],
         failure: msg,
+        // Nothing was dispatched, so nothing delivered: the guard reads this
+        // record, not the item array the post-filter may later empty.
+        delivered: false as const,
       }));
       return { findings: failed, neverClaimDisclosure: [] };
     }
@@ -384,11 +387,13 @@ export async function runInvestigation(
         // reason travels on the finding so both render sites can show the
         // hole (a timed-out child exits 143 under the timeout above). The
         // ladder itself is `angleFailure` in plan-findings.ts.
-        const failure = angleFailure(r, { ok, rawCalls });
         // A kill is not a delivery judgement (#2703 AC2): the child's zero item
         // count is an artefact of the kill, so the delivery group — which would
         // record `delivered: false` — is written on the degraded shape only.
-        const killedAtBound = r.killCause !== undefined || r.endedAsDone !== undefined;
+        // Computed ONCE and handed to the ladder too, so the wording and the
+        // marker cannot drift apart (`killedAtDispatchBound`, plan-findings.ts).
+        const killedAtBound = killedAtDispatchBound(r);
+        const failure = angleFailure(r, { ok, rawCalls, killedAtBound });
         return {
           name: a.name,
           ok,

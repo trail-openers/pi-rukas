@@ -107,10 +107,7 @@ console.log("the delivery group as the barrier writes it:");
     isCacheEntry(entry({ ...degraded(), cost: undefined })) === true,
     "a degraded marker with no cost is a HIT (no replay usage is not a malformed entry)",
   );
-  assert(
-    isCacheEntry(entry(delivered())) === true,
-    "a finding with no delivery fields is a HIT",
-  );
+  assert(isCacheEntry(entry(delivered())) === true, "a finding with no delivery fields is a HIT");
   // Bytes an entry written before the collapse still carries. They are inert —
   // nothing reads them — so they must not invalidate a real entry.
   assert(
@@ -127,15 +124,24 @@ console.log("the delivery group as the barrier writes it:");
 console.log("an incoherent marker is a MISS — one field, one row:");
 {
   const cases: [string, Record<string, unknown>][] = [
+    ["the marker on an angle that reported itself ok", { ...delivered(), delivered: false }],
     [
-      "the marker on an angle that reported itself ok",
-      { ...delivered(), delivered: false },
+      "the marker written as `delivered: true`",
+      { name: "a", ok: false, text: "", toolUses: [], delivered: true },
     ],
-    ["the marker written as `delivered: true`", { name: "a", ok: false, text: "", toolUses: [], delivered: true }],
-    ["the marker written as a string", { name: "a", ok: false, text: "", toolUses: [], delivered: "false" }],
+    [
+      "the marker written as a string",
+      { name: "a", ok: false, text: "", toolUses: [], delivered: "false" },
+    ],
     ["the marker written as 0", { name: "a", ok: false, text: "", toolUses: [], delivered: 0 }],
-    ["the marker written as null", { name: "a", ok: false, text: "", toolUses: [], delivered: null }],
-    ["the marker written as an object", { name: "a", ok: false, text: "", toolUses: [], delivered: {} }],
+    [
+      "the marker written as null",
+      { name: "a", ok: false, text: "", toolUses: [], delivered: null },
+    ],
+    [
+      "the marker written as an object",
+      { name: "a", ok: false, text: "", toolUses: [], delivered: {} },
+    ],
   ];
   for (const [name, finding] of cases) {
     const e = entry(finding);

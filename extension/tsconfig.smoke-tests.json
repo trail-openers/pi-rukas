@@ -514,6 +514,12 @@
     "smoke-tests/lib/verify-rust-sweep-corpus.ts",
     "smoke-tests/test-verify-rust-id-bearing-arms.ts",
     "smoke-tests/test-verify-rust-veto-sweep.ts",
-    "smoke-tests/test-verify-rust-panic-quote-excuse.ts"
+    "smoke-tests/test-verify-rust-panic-quote-excuse.ts",
+    "smoke-tests/test-plan-angle-delivery-verdict.ts",
+    "smoke-tests/test-plan-angle-delivery-shapes.ts",
+    "smoke-tests/test-plan-angle-delivery-reporter-missing.ts",
+    "smoke-tests/test-plan-angle-delivery-postfilter.ts",
+    "smoke-tests/test-plan-angle-delivery-guard.ts",
+    "smoke-tests/test-plan-angle-delivery-all-angles.ts"
   ]
 }

@@ -227,29 +227,38 @@ function finding(failure: string): AngleFindings {
   // in plan-findings.ts that the ladder alone writes — so its contract is pinned
   // two ways: against the other literals it must never be confused with, and
   // against the arm's own wording, so an edit that renames the constant or
-  // re-words it cannot move both sides of the claim together.
+  // re-words it cannot move both sides of the claim together. Compared through
+  // `string` locals: all four are distinct literal types, so the pairwise `!==`
+  // the compiler sees is a literal-vs-literal comparison it (correctly) calls
+  // always-true — widening the operands to `string` keeps the claim what it is,
+  // a runtime check that the bytes of these four constants never collide.
+  const killedStr: string = PLAN_KILLED_FAILURE;
+  const missingStr: string = REPORTER_MISSING;
+  const degradedStr: string = PLAN_DEGRADED_FAILURE;
+  const preflightStr: string = PREFLIGHT;
   assert(
-    PLAN_KILLED_FAILURE !== REPORTER_MISSING &&
-      PLAN_KILLED_FAILURE !== PLAN_DEGRADED_FAILURE &&
-      PLAN_KILLED_FAILURE !== PREFLIGHT,
-    "AC3: the kill literal is its own string, distinct from the other three the ladder can write",
+    killedStr !== missingStr &&
+      killedStr !== degradedStr &&
+      killedStr !== preflightStr &&
+      missingStr !== degradedStr &&
+      missingStr !== preflightStr &&
+      degradedStr !== preflightStr,
+    "AC3: the four literals the ladder can write are four distinct strings, no two alike",
   );
-  {
-    // The kill arm is the one arm whose bytes reach the operator through the halt
-    // detail too, so a drift here is invisible in the ladder's own tests: they
-    // compare against the constant. Pin the constant to the sentence it must
-    // render, naming the bound and the reason the zero count is not a judgement.
-    const fs = await barrier(NON_REPORTER_CALLS, { killCause: "timeout", exitCode: 143 });
-    assert(
-      fs.length > 0 && fs.every((f) => f.failure === PLAN_KILLED_FAILURE),
-      `AC3: the kill arm renders PLAN_KILLED_FAILURE byte-for-byte (got ${String(fs[0]?.failure)})`,
-    );
-    assert(
-      PLAN_KILLED_FAILURE.includes("killed at the dispatch bound") &&
-        PLAN_KILLED_FAILURE.includes("zero items reflect the kill"),
-      "AC3: the kill literal still names the bound and the reason its zero is not a delivery judgement",
-    );
-  }
+  // The kill arm is the one arm whose bytes reach the operator through the halt
+  // detail too, so a drift here is invisible in the ladder's own tests: they
+  // compare against the constant. Pin the constant to the sentence it must
+  // render, naming the bound and the reason the zero count is not a judgement.
+  const killed = await barrier(NON_REPORTER_CALLS, { killCause: "timeout", exitCode: 143 });
+  assert(
+    killed.length > 0 && killed.every((f) => f.failure === PLAN_KILLED_FAILURE),
+    `AC3: the kill arm renders PLAN_KILLED_FAILURE byte-for-byte (got ${String(killed[0]?.failure)})`,
+  );
+  assert(
+    killedStr.includes("killed at the dispatch bound") &&
+      killedStr.includes("zero items reflect the kill"),
+    "AC3: the kill literal still names the bound and the reason its zero is not a delivery judgement",
+  );
 }
 
 // ------------------- a kill still outranks the zero-raw-calls arm
