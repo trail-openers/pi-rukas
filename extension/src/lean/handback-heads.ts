@@ -1,3 +1,4 @@
+import { isFullCommitSha } from "../commit-sha.ts";
 /**
  * lean/handback-heads — the one reading of the step log that says whether a handback is
  * standing over unverified bytes, and which head it should ship.
@@ -10,7 +11,11 @@
  * "We know a head we can ship" is a different claim from "the run once saw a gate": the newest DECIDED
  * `verify` must be `green` and must name a head.
  */
-import { isFullCommitSha } from "../commit-sha.ts";
+import {
+  DIRECT_UNVERIFIED_REASON,
+  isDirectOnlyRun,
+  leanDirectReviewEnabled,
+} from "../lean-direct-review-switch.ts";
 import {
   type HandbackFindings,
   NO_GATE_VERDICT,
@@ -92,6 +97,11 @@ export function handbackHeads(steps: Step[]): HandbackFindings {
   // not spoken for is owed. The switch that admits an errored review at all is read by that reader.
   // A direct-delivered run has no `verify` row, so the direct arm below asks that reader of the step
   // that DID look at these bytes; it decides only the verified mark, never whether the head is kept.
+  // A direct-only run's review, whatever it decided: origin's head is the one to record, unverified.
+  if (leanDirectReviewEnabled() && isDirectOnlyRun(steps))
+    return newest.outcome.kind === "error" && !leanReviewIncompleteHeadEnabled()
+      ? { applies: false }
+      : { applies: true, reason: DIRECT_UNVERIFIED_REASON, fallbackHead: directHeadOf(steps, at) };
   if (newest.outcome.kind === "error") {
     const delivered = newestDecidedThrough(steps, "direct", at)?.outcome?.directHead;
     if (typeof delivered === "string")
@@ -106,4 +116,10 @@ export function handbackHeads(steps: Step[]): HandbackFindings {
     newestDecidedThrough(steps, "verify", at),
     trailing?.outcome === undefined ? trailing : undefined,
   );
+}
+
+/** The newest decided direct step's delivered head at or before `at`, when it names one. */
+function directHeadOf(steps: Step[], at: number): string | undefined {
+  const head = newestDecidedThrough(steps, "direct", at)?.outcome?.directHead;
+  return typeof head === "string" ? head : undefined;
 }

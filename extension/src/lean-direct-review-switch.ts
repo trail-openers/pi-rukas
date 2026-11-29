@@ -25,3 +25,22 @@ export function isDirectOnlyRun(steps: readonly Step[]): boolean {
   const verified = steps.some((s) => s.state === "verify" && s.outcome !== undefined);
   return delivered && !verified;
 }
+
+/** Why no head of a direct-only run is verified: the handback's own words for the head it records. */
+export const DIRECT_UNVERIFIED_REASON =
+  "this head came from the direct step, and that route has no frozen contract, so no gate verified it";
+
+/**
+ * The cause a direct-only run's handback states after review decided: the verdict, and why the head
+ * is a draft instead of landed. An errored review keeps the causes the log already gives.
+ */
+export function directReviewCause(steps: readonly Step[]): string | undefined {
+  if (!leanDirectReviewEnabled() || !isDirectOnlyRun(steps)) return undefined;
+  const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
+  const kind = review?.outcome?.kind;
+  if (kind === "done")
+    return `review approved the direct head; it stays a draft because ${DIRECT_UNVERIFIED_REASON}`;
+  if (kind === "fixed")
+    return `review fixed findings on the direct head and pushed the fix; it stays a draft because ${DIRECT_UNVERIFIED_REASON}`;
+  return undefined;
+}
