@@ -50,7 +50,15 @@ const IMPLEMENTED = FRESH_IMPLEMENTED;
 /** The scratch project's config: the test location the fold's source-only rule reads. */
 const REPO_WORK_JSON = {
   version: 1,
-  verify: { fast: "true", test: "sh {file}", testDir: "tests", testGlob: "*.test.sh" },
+  verify: {
+    fast: "true",
+    test: "sh {file}",
+    // The roster is unconditional (#2657 retired its switch), so a shell runner that writes no JUnit
+    // report has to name the command that does -- exactly what the run-start rule asks for.
+    roster: "sh roster.sh {report}",
+    testDir: "tests",
+    testGlob: "*.test.sh",
+  },
 };
 const scratch = mkdtempSync(join(tmpdir(), "lean-direct-branch-"));
 /** The forge stub: the issue body every step reads carries the one `test` criterion.
