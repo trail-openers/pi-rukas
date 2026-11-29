@@ -183,21 +183,22 @@ const section = (head: string): string => renderAcceptanceSection(logFor(head), 
         outcome: { kind: "ok", prUrl: "https://github.com/o/r/pull/11", publishedHead: head },
       },
     );
-    // The fix range's own comment is `test-lean-prefix-head.ts`'s; this case counts the two disclosures.
-    process.env.PI_ENSEMBLE_LEAN_PREFIX_HEAD = "0";
     const { outcome, threw } = await runStep(ctx, deps);
-    delete process.env.PI_ENSEMBLE_LEAN_PREFIX_HEAD;
     return { posts, outcome, threw };
   };
 
   const both = await drive("none");
+  // The wave this case pushes also posts its own fix-range comment, so the two disclosures this
+  // case counts are identified by what they disclose, not by their place in the post list.
+  const table = both.posts.filter((p) => p.includes("## The acceptance table"));
+  const unjudged = both.posts.filter((p) => p.includes("never judged"));
   assert(
     both.threw === undefined && both.outcome !== undefined,
     `(b2) the step records its bound and RETURNS while owing two disclosures (${String(both.outcome?.kind)}${both.threw === undefined ? "" : ` / ${both.threw.message.slice(0, 90)}`}) — the mutant: driving an arm that throws, whose finally-armed posts never run`,
   );
   assert(
-    both.posts.length === 2,
-    `(b2) exactly TWO comments — the acceptance table and the unreviewed-lanes disclosure (${String(both.posts.length)} posted: ${JSON.stringify(both.posts.map((p) => p.slice(0, 30)))}) — the mutant: deleting either post, which every other file here cannot see`,
+    table.length === 1 && unjudged.length === 1,
+    `(b2) exactly TWO disclosures — the acceptance table and the unreviewed-lanes disclosure (${JSON.stringify(both.posts.map((p) => p.slice(0, 30)))}) — the mutant: deleting either post, which every other file here cannot see`,
   );
   assert(
     both.posts[0]?.includes("## The acceptance table") === true &&
@@ -205,9 +206,9 @@ const section = (head: string): string => renderAcceptanceSection(logFor(head), 
     `(b2) the FIRST comment is the acceptance table, in the order the step asks for them (${JSON.stringify(both.posts[0]?.slice(0, 40))})`,
   );
   assert(
-    both.posts[1]?.includes("never judged") === true &&
-      !both.posts[1]!.includes("## The acceptance table"),
-    `(b2) and the SECOND is the unreviewed-lanes disclosure, with no table smuggled into it (${JSON.stringify(both.posts[1]?.slice(0, 40))})`,
+    unjudged[0]?.includes("never judged") === true &&
+      !unjudged[0]!.includes("## The acceptance table"),
+    `(b2) and the disclosure is its own comment, with no table smuggled into it (${JSON.stringify(unjudged[0]?.slice(0, 40))})`,
   );
   assert(
     (both.outcome?.reason ?? "").includes("DISCLOSURE NOT POSTED") === false,
@@ -223,8 +224,9 @@ const section = (head: string): string => renderAcceptanceSection(logFor(head), 
     `(b2) a refused comment never fails the step (${String(lostTable.outcome?.kind)}${lostTable.threw === undefined ? "" : ` / ${lostTable.threw.message.slice(0, 90)}`})`,
   );
   assert(
-    lostTable.posts.length === 2,
-    `(b2) and the second post is still ATTEMPTED after the first was refused (${String(lostTable.posts.length)} attempted) — the mutant: an awaited first post whose rejection skips the second, leaving the run with neither disclosure`,
+    lostTable.posts.filter((p) => !p.includes("## The acceptance table")).length === 2 &&
+      lostTable.posts.filter((p) => p.includes("## The acceptance table")).length === 1,
+    `(b2) and the second post is still ATTEMPTED after the first was refused (${JSON.stringify(lostTable.posts.map((p) => p.slice(0, 30)))}) — the mutant: an awaited first post whose rejection skips the second, leaving the run with neither disclosure`,
   );
   assert(
     (lostTable.outcome?.reason ?? "").includes("DISCLOSURE NOT POSTED") &&

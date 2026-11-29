@@ -1,14 +1,20 @@
 /**
- * lib/lean-specify-off-golden — the OFF-arm golden of #2212, in one place.
+ * lib/lean-specify-off-golden — the pre-preflight golden of #2212, in one place.
  *
- * `test-lean-specify-off-golden.ts` compares a switch-off `specify` run against a
- * record captured ONCE from the v0.14.71 tree (R3). Both sides must build the run
+ * `test-lean-specify-off-golden.ts` compares a `driveOffArm({ switchOff: true })`
+ * `specify` run against a record captured ONCE from the v0.14.71 tree (R3), and the
+ * same case with the probe armed as the control. Both sides must build the run
  * the same way, so the recipe lives here and the capture script
  * (`fixtures/lean-state/capture-specify-off.ts`) calls this same function: it is run
  * once against a `git worktree` of the tag, with this file symlinked into that tree
  * so the harness is the one the committed test uses while every `src/` import it
  * makes resolves inside the release. A golden whose harness drifted from its capture
  * would pin nothing.
+ *
+ * The runner preflight this golden's `switchOff` arm skips was a switch until #2657 retired it; it
+ * is unconditional in product code now, so the arm is open to a test only, through
+ * `SpecifyDeps.skipPreflight`. The reset's submodule pass has its own off-arm case, at the
+ * primitive, in `test-lean-submodule-reset-off.ts`.
  *
  * The repo shape is R4's, not the preflight-bug recipe. The runner the base
  * commits is honest about ONE file: it runs a committed green test with `sh` and
@@ -20,7 +26,7 @@
  *
  * The broken-runner recipe cannot produce v0.14.71's outcome: `assertRan` throws
  * for a proof that observed NOTHING, so a runner failing on every file ends
- * `handed-back` on the red proof's own infra clause with the switch on either way.
+ * `handed-back` on the red proof's own infra clause on the armed arm too.
  *
  * What the record holds is R2's definition of byte-identity: the run's terminal
  * state, the exit code, the terminal reason, and each recorded step's `state`,
@@ -123,7 +129,7 @@ export interface GoldenRun {
   state: string;
   code: number;
   reason: string;
-  steps: { state: string; key: string; outcome?: unknown }[];
+  steps: { state: string; key: string; outcome?: MaskedOutcome }[];
   /** How many times the `decline` step ran, and the rules it was handed to report. */
   declineRan: number;
   declineRules: string[];
@@ -138,11 +144,20 @@ export interface DeclineSpy {
 /** One full commit sha, as the step's drop note quotes it. */
 const SHA_TEXT = /\b[0-9a-f]{40}\b/g;
 
+/**
+ * The masked view of a step's outcome: every string the record can carry, including a reason,
+ * a rule, a dispatch row or a nested record, has its shas replaced. `Outcome` is a wide record
+ * type, so the mask is applied to its serialisation rather than field by field — a per-field
+ * version would have to enumerate every field the record gains later, and silently stop masking
+ * one it missed.
+ */
+type MaskedOutcome = { [key: string]: unknown } | undefined;
+
 /** Mask every clock-derived field, and the base sha, of one run record. */
 export function goldenOf(run: LeanRun, code: number, decline: DeclineSpy): GoldenRun {
   const mask = (s: string): string => s.replace(SHA_TEXT, "<base>");
-  const outcome = (o: Outcome | undefined): unknown =>
-    o === undefined ? undefined : (JSON.parse(mask(JSON.stringify(o))) as unknown);
+  const outcome = (o: Outcome | undefined): MaskedOutcome =>
+    o === undefined ? undefined : (JSON.parse(mask(JSON.stringify(o))) as MaskedOutcome);
   return {
     state: run.state,
     code,
@@ -167,24 +182,17 @@ export function goldenOf(run: LeanRun, code: number, decline: DeclineSpy): Golde
 export async function driveOffArm(
   issue: number,
   opts: {
+    /** The pre-preflight arm: no probe, no submodule pass, as v0.14.71 ran it. */
     switchOff: boolean;
     /**
      * Ask `specify` for its probe file before it dispatches and fail the run if the
      * byte is there. This is the golden's own witness that the preflight did not
-     * run: the switch-off arm must leave no probe, and the comparison of two
+     * run: the arm that skips it must leave no probe, and the comparison of two
      * identical records would otherwise pass on a run that paid for one.
      */
     assertNoProbe?: boolean;
     /** The probe basename the off arm must NOT leave behind. */
     probeBasename?: string;
-    /**
-     * Sabotage the run's `verify.test` runner at the instant the reset would have
-     * populated the tree's submodules — the `beforeSubmoduleInit` seam of
-     * `resetWorktreeToBase`. A switch-off run never reaches the seam, because it
-     * never populates anything, so a case that makes the sabotage fatal proves the
-     * submodule call was not issued rather than trusting a record that agrees.
-     */
-    beforeSubmoduleInit?: (wt: string) => void;
     /** Replace `specify` — the golden drives the real step; a probe may stub it. */
     specify?: (ctx: Parameters<typeof specifyOutcome>[0], deps: SpecifyDeps) => Promise<Outcome>;
     decline: DeclineSpy;
@@ -205,7 +213,9 @@ export async function driveOffArm(
     const seed = await leanSeed(repo.repoRoot);
     if (seed.baseSha === "") throw new Error(`seed failed: ${seed.why ?? "no reason"}`);
     const handlers: LeanHandlers = {
-      ...handlersFor(repo.repoRoot, issue, {}, seed),
+      // The record predates the project roster, whose run-start check refuses this shell runner
+      // (it writes no JUnit report): both arms run without one, as v0.14.71 did.
+      ...handlersFor(repo.repoRoot, issue, { noRoster: true }, seed),
       build: noBuild,
       decline: async (ctx) => {
         opts.decline.ran++;
@@ -244,17 +254,8 @@ export async function driveOffArm(
         verify: { fast: "true", test: RUNNER_TEMPLATE },
       }),
       statReporter: async () => ({}),
-      ...(opts.beforeSubmoduleInit === undefined
-        ? {}
-        : { beforeSubmoduleInit: opts.beforeSubmoduleInit }),
+      ...(opts.switchOff ? { skipPreflight: true } : {}),
     };
-    const saved = process.env.PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT;
-    if (opts.switchOff) process.env.PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT = "0";
-    else delete process.env.PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT;
-    // The record predates the project roster, whose run-start check refuses this shell runner
-    // (it writes no JUnit report): both arms run with the roster off, as v0.14.71 had none.
-    const savedRoster = process.env.PI_ENSEMBLE_LEAN_PROJECT_ROSTER;
-    process.env.PI_ENSEMBLE_LEAN_PROJECT_ROSTER = "0";
     try {
       const result = await withStubForge(fakeGhDir(GOLDEN_BODY), () =>
         runLean({
@@ -271,10 +272,6 @@ export async function driveOffArm(
       );
       return goldenOf(result.run, result.code, opts.decline);
     } finally {
-      if (saved === undefined) delete process.env.PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT;
-      else process.env.PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT = saved;
-      if (savedRoster === undefined) delete process.env.PI_ENSEMBLE_LEAN_PROJECT_ROSTER;
-      else process.env.PI_ENSEMBLE_LEAN_PROJECT_ROSTER = savedRoster;
       // The engine's state file and lock live under the repo the run was driven
       // at, and so does the step's worktree. They are the run's output, not its
       // input: a second arm over the same repo would resume the first one's record.

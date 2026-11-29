@@ -29,7 +29,6 @@ import { porcelain } from "./lean/build-git.ts";
 import { loadWorkConfig } from "./lean/config.ts";
 
 import { fetchIssueBody } from "./lean/io.ts";
-import { leanProjectRosterEnabled } from "./lean/project-roster-switch.ts";
 import {
   assertSpecifyWorktreeOwned,
   specifyBranch,
@@ -175,30 +174,28 @@ export async function directVerifyOutcome(
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
   // and neither can cost the head.
   let roster: ProjectRosterRecord | undefined;
-  if (leanProjectRosterEnabled()) {
-    const built = await buildProjectRoster({
-      exec: deps.exec,
-      repoRoot,
-      wt,
-      baseSha: ctx.run.baseSha,
-      issue,
-      timeoutMs,
-      config: config.verify,
-      fullTier: config.verify.full,
-      // No frozen contract exists yet, so nothing is excluded from the pre-existing set.
-      frozen: {},
-    }).catch((err: unknown) => ({
-      status: "none" as const,
-      reason: (err as Error)?.message ?? String(err),
-    }));
-    if (built.status === "roster") {
-      roster = built.record;
-      legs.push({ name: "project roster", kind: "pass" });
-    } else if (built.status === "red") {
-      if (built.record !== undefined) roster = built.record;
-      legs.push({ name: "project roster", kind: "judged", reason: built.reason });
-    } else legs.push(refused("project roster", built.reason));
-  }
+  const built = await buildProjectRoster({
+    exec: deps.exec,
+    repoRoot,
+    wt,
+    baseSha: ctx.run.baseSha,
+    issue,
+    timeoutMs,
+    config: config.verify,
+    fullTier: config.verify.full,
+    // No frozen contract exists yet, so nothing is excluded from the pre-existing set.
+    frozen: {},
+  }).catch((err: unknown) => ({
+    status: "none" as const,
+    reason: (err as Error)?.message ?? String(err),
+  }));
+  if (built.status === "roster") {
+    roster = built.record;
+    legs.push({ name: "project roster", kind: "pass" });
+  } else if (built.status === "red") {
+    if (built.record !== undefined) roster = built.record;
+    legs.push({ name: "project roster", kind: "judged", reason: built.reason });
+  } else legs.push(refused("project roster", built.reason));
 
   for (const [name, cmd] of tiers) {
     const one = await runTier(name, cmd, wt, deps.exec, timeoutMs).catch((err: unknown) => ({

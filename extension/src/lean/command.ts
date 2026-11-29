@@ -33,7 +33,7 @@ import { ciLandHandlers, publishHandler } from "./command-post-publish.ts";
 import { type Budget, type WorkConfig, loadWorkConfig } from "./config.ts";
 import { type LeanHandlers, type RunLeanResult, runLean } from "./engine.ts";
 import { fetchIssueBody, mainlineSha, postDerivedSpec } from "./io.ts";
-import { readySetup } from "./ready-setup.ts";
+import { type LeanRunOpts, readySetup } from "./ready-setup.ts";
 import { repairOutcome } from "./repair.ts";
 import { reportHandlers } from "./report-handlers.ts";
 import { reviewDeps } from "./review-deps.ts";
@@ -70,9 +70,6 @@ interface ReadyFacts {
    */
   derived?: DerivedSpec;
 }
-
-/** What one run is started with besides its issue: its trust mode and its spec-intake override. */
-export type LeanRunOpts = { headless?: boolean; specIntake?: SpecIntake };
 
 /**
  * What `ready` needs from the outside world, all of it injectable.
@@ -146,7 +143,11 @@ export function readyDeps(headless: boolean): ReadyDeps {
 export async function readyOutcome(
   repoRoot: string,
   issue: number,
-  base: Pick<LeanSeed, "baseSha" | "why" | "infra"> & { specIntake?: SpecIntake },
+  base: Pick<LeanSeed, "baseSha" | "why" | "infra"> & {
+    specIntake?: SpecIntake;
+    /** See {@link LeanRunOpts.noRoster} (`run-opts.ts`): the run-start roster rule is skipped. */
+    noRoster?: boolean;
+  },
   deps: ReadyDeps = readyDeps(false),
 ): Promise<{ kind: "ok" | "fail" | "infra" | "setup" | "no-spec"; facts: ReadyFacts }> {
   const d = deps;
@@ -190,7 +191,7 @@ export async function readyOutcome(
   const proof = await proveBaseSha(repoRoot, baseSha);
   if (!proof.ok) return { kind: "fail", facts: { failedRules: [proof.rule] } };
   // The repository's setup, before the issue is read and before any child is billed.
-  const setup = await readySetup(() => d.loadConfig(repoRoot, baseSha));
+  const setup = await readySetup(() => d.loadConfig(repoRoot, baseSha), base.noRoster === true);
   if ("rule" in setup) return { kind: "setup", facts: { failedRules: [setup.rule] } };
   let body: string;
   try {
@@ -336,6 +337,7 @@ export function phase1Handlers(
         ...(seedWhy ? { why: seedWhy } : {}),
         ...(seedInfra ? { infra: true } : {}),
         ...(opts.specIntake ? { specIntake: opts.specIntake } : {}),
+        ...(opts.noRoster === true ? { noRoster: true } : {}),
       },
       d,
     );
@@ -382,7 +384,13 @@ export function phase1Handlers(
   handlers.repair = (ctx) =>
     repairOutcome(ctx, repairDeps(headless, repoRoot, issue, ctx), headless);
   handlers.challenge = (ctx) => challengeOutcome(ctx, challengeDeps(headless));
-  handlers.verify = (ctx) => verifyOutcome(ctx, verifyDeps());
+  handlers.verify = (ctx) =>
+    verifyOutcome(ctx, {
+      ...verifyDeps(),
+      // The pre-roster arm of the specify goldens: the release they record had no project-test
+      // roster at all, so the step gets no builder. Production never sets the flag.
+      ...(opts.noRoster === true ? { buildRoster: undefined } : {}),
+    });
   // The two post-publish steps, in the same one-line shape as the ones above: the step body is
   // the algorithm and `<step>Deps()` is the production wiring.
   Object.assign(handlers, ciLandHandlers(repoRoot, issue), publishHandler(headless));
