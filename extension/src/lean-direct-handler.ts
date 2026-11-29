@@ -10,6 +10,9 @@
  * HEAD git could not name, or a tree it could not put at the base. A MISSING tree is not one of those —
  * it is created, through the same primitive `specify` uses, because the machine routes `ready + ok` here
  * past `specify`, `challenge` and `repair`, the three steps that primitive was otherwise wired for.
+ * The branch the tree is put on is the DERIVED one, `specifyBranch(run.branch, issue)`, as every sibling
+ * step reads it: a fresh run's record carries no branch at all (`newRun` seeds `""`, and `specify` is the
+ * step that normally fills it in), so an assertion on the raw field refuses a run that did nothing wrong.
  * Every "the attempt bought nothing" answer — an empty reply, a child that only wrote tests, a child its
  * own ceiling stopped with nothing kept — comes back as `fell-through`, which is the route the run took
  * before this step existed.
@@ -33,7 +36,7 @@ import { fetchIssueBody } from "./lean/io.ts";
 import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import { rereadSpec } from "./lean/spec-for.ts";
 import { SpecifyResetError } from "./lean/specify-reset.ts";
-import { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
+import { ensureSpecifyWorktreeWithProvision, specifyBranch } from "./lean/specify-tree.ts";
 import type { Outcome } from "./lean/state.ts";
 import { spawnSpecialist } from "./spawn.ts";
 import { traceWarn } from "./trace.ts";
@@ -50,8 +53,11 @@ const MINUTE_MS = 60_000;
  */
 export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
   const { repoRoot, issue } = ctx;
+  // The branch the run is ON, derived the way every sibling step derives it: `run.branch` is "" on a
+  // fresh run, because `specify` — the step that normally fills it — never ran on this route.
+  const branch = specifyBranch(ctx.run.branch, issue);
   try {
-    assertSafeRef(ctx.run.branch);
+    assertSafeRef(branch);
   } catch (err) {
     throw new Error((err as Error).message);
   }
@@ -61,7 +67,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   // uses, so a fresh run and a re-entered one get the same tree: created at the base, or an owned
   // leftover reset to it, with the dependency links rebuilt. `allowAheadOfBase` is what makes a tree the
   // previous visit left on the run's branch safe to adopt rather than a directory to refuse.
-  const wt = await provisionTree(deps, ctx);
+  const wt = await provisionTree(deps, ctx, branch);
   // The commit the attempt starts from, read before its child touches anything: a delivered head
   // must DIFFER from it, and a head read afterwards cannot say what the child changed.
   const headBefore = await headSha(deps.exec, wt);
@@ -76,7 +82,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   );
 
   const verdict = await runDirectAttempt(
-    { repoRoot, issue, exec: deps.exec, run: { branch: ctx.run.branch, baseSha: ctx.run.baseSha } },
+    { repoRoot, issue, exec: deps.exec, run: { branch, baseSha: ctx.run.baseSha } },
     deps,
     wt,
     headBefore,
@@ -124,13 +130,17 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
  * tree got to the base — is infrastructure, and it throws with the primitive's own words rather than a
  * paraphrase of them.
  */
-async function provisionTree(deps: DirectStepDeps, ctx: HandlerCtx): Promise<string> {
+async function provisionTree(
+  deps: DirectStepDeps,
+  ctx: HandlerCtx,
+  branch: string,
+): Promise<string> {
   const prepared = await deps
     .ensureTree({
       repoRoot: ctx.repoRoot,
       issue: ctx.issue,
       fromRef: ctx.run.baseSha,
-      branch: ctx.run.branch,
+      branch,
       allowAheadOfBase: true,
     })
     .catch((err: unknown) => {

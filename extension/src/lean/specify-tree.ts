@@ -27,7 +27,12 @@ import { traceWarn } from "../trace.ts";
 import { ensureGitExclude } from "../work-driver-git-exclude.ts";
 import { provisionWorktree } from "../worktree-provision.ts";
 import { type ExecFn, worktreeCreate, worktreePath } from "../worktree.ts";
-import { NO_HOOKS, headIsDescendant, resetWorktreeToBase } from "./specify-reset.ts";
+import {
+  NO_HOOKS,
+  SpecifyResetError,
+  headIsDescendant,
+  resetWorktreeToBase,
+} from "./specify-reset.ts";
 import { type SubmoduleNote, submoduleNoteClause } from "./specify-submodules.ts";
 import { joinNotes } from "./text-fence.ts";
 import { ROSTER_REPORT_FILE } from "./verify-roster-command.ts";
@@ -166,6 +171,10 @@ export async function assertSpecifyWorktreeOwned(
  * and the provisioning result that says which dependency links the tree has.
  *
  * Missing → created. Present → owned-checked, then reset to the base.
+ *
+ * The primitive guards its own inputs before it touches git. `resetWorktreeToBase` reads an empty branch
+ * as "own no branch, check out detached", so a run whose branch was never derived would land its work on
+ * a HEAD no later step can name; an empty base has nothing to be created at.
  */
 export async function ensureSpecifyWorktreeWithProvision(
   exec: ExecFn,
@@ -181,6 +190,15 @@ export async function ensureSpecifyWorktreeWithProvision(
 ): Promise<{ wt: string; linked: string[]; problem?: string }> {
   // Every lean tree lives under `.worktrees/`, and the roster's report is written into a tree; both are
   // excluded per clone, so neither a porcelain scan nor a tool staging the repo root sees them.
+  // The two refusals sit BEFORE that write: a run that cannot name its tree leaves no exclude entry behind.
+  if (opts.fromRef.trim() === "")
+    throw new SpecifyResetError(
+      `cannot prepare the worktree for issue ${String(opts.issue)}: the run carries no base sha`,
+    );
+  if (opts.branch.trim() === "")
+    throw new SpecifyResetError(
+      `cannot prepare the worktree for issue ${String(opts.issue)}: the run carries no branch — derive it with \`specifyBranch\` before provisioning a tree`,
+    );
   await ensureGitExclude(opts.repoRoot, [".worktrees/", ROSTER_REPORT_FILE]);
   const wt = specifyWorktreePath(opts.repoRoot, opts.issue);
   if (worktreeExists(wt)) {
