@@ -18,7 +18,7 @@
 import { existsSync } from "node:fs";
 import { execp } from "./exec.ts";
 import { runDirectAttempt } from "./lean-direct-step.ts";
-import type { DirectBudgetRow, DirectStepDeps } from "./lean-direct-step.ts";
+import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { directVerifyDeps } from "./lean-direct-verify.ts";
 import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
 import { headSha } from "./lean/build-git.ts";
@@ -138,7 +138,7 @@ export function directDeps(
     // and the fold's rule cannot disagree about what counts as a test in this project.
     configure: () =>
       loadWorkConfig(execp, repoRoot, ctx.run.baseSha).then((c) => ({
-        buildRow: c.budgets.build as DirectBudgetRow | undefined,
+        buildRow: c.budgets.build,
         ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
         protectedPaths: protectedPathsOf(c),
         verify: {

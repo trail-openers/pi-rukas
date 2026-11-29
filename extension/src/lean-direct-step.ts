@@ -49,16 +49,9 @@ export interface DirectConfig {
   protectedPaths?: readonly string[];
   /** The project's test location, for the source-only rule. */
   verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string };
-  /** The run's `build` budget row: the arms this step's child is bought with. */
-  buildRow?: DirectBudgetRow;
-}
-
-/** The `build` budget row, in the shape this step arms from. */
-export interface DirectBudgetRow {
-  minutes?: number;
-  dollars?: number;
-  toolCalls?: number;
-  turns?: number;
+  /** The run's `build` budget row, as the loader validated it (see `lean/config.ts`): the arms
+   *  this step's child is bought with. */
+  buildRow?: Partial<Record<"turns" | "tokens" | "minutes", number>>;
 }
 
 /** Why the attempt fell through, in the words the step log and the report carry. */
@@ -88,7 +81,7 @@ export interface DirectStepDeps {
    *  to hand the fold, and the project's test location for the source-only rule. */
   configure: () => Promise<DirectConfig>;
   /** Builds the arms one child is bought with, from the config row `configure` returned. */
-  arm: (row: DirectBudgetRow | undefined) => BudgetArms;
+  arm: (row: DirectConfig["buildRow"]) => BudgetArms;
 
   /** Rounds the table has already billed (`run.counters.buildAttempts`). */
   buildAttempts: number;

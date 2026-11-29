@@ -21,7 +21,6 @@ import path from "node:path";
 import { execp } from "../../src/exec.ts";
 import { directDeps, directOutcome } from "../../src/lean-direct-handler.ts";
 import { loadWorkConfig, protectedPathsOf } from "../../src/lean/config.ts";
-import type { DirectBudgetRow } from "../../src/lean-direct-step.ts";
 import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
 import { handlersFor, leanSeed } from "../../src/lean/command.ts";
 import type { LeanHandlers, RunLeanResult } from "../../src/lean/engine.ts";
@@ -373,7 +372,7 @@ export async function runDirectCase(opts: {
                   // The budget row the direct child is armed with, exactly as `directDeps` reads it.
                   ...(c.budgets.build === undefined
                     ? {}
-                    : { buildRow: c.budgets.build as DirectBudgetRow }),
+                    : { buildRow: c.budgets.build }),
                   ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
                   protectedPaths: protectedPathsOf(c),
                   verify: {
