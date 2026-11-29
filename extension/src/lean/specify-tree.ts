@@ -23,6 +23,7 @@
  * Every git call here is argv form: the path and the base sha never become a word a shell re-parses.
  */
 import { existsSync, realpathSync } from "node:fs";
+import { assertLeanTreeInputs } from "../lean-tree-inputs.ts";
 import { traceWarn } from "../trace.ts";
 import { ensureGitExclude } from "../work-driver-git-exclude.ts";
 import { provisionWorktree } from "../worktree-provision.ts";
@@ -165,7 +166,8 @@ export async function assertSpecifyWorktreeOwned(
  * Put the specify worktree in a known state at `fromRef`, returning its path
  * and the provisioning result that says which dependency links the tree has.
  *
- * Missing → created. Present → owned-checked, then reset to the base.
+ * Missing → created. Present → owned-checked, then reset to the base, refused by name before anything
+ * is written when the run cannot name its base or its branch.
  */
 export async function ensureSpecifyWorktreeWithProvision(
   exec: ExecFn,
@@ -181,6 +183,7 @@ export async function ensureSpecifyWorktreeWithProvision(
 ): Promise<{ wt: string; linked: string[]; problem?: string }> {
   // Every lean tree lives under `.worktrees/`, and the roster's report is written into a tree; both are
   // excluded per clone, so neither a porcelain scan nor a tool staging the repo root sees them.
+  assertLeanTreeInputs(opts);
   await ensureGitExclude(opts.repoRoot, [".worktrees/", ROSTER_REPORT_FILE]);
   const wt = specifyWorktreePath(opts.repoRoot, opts.issue);
   if (worktreeExists(wt)) {

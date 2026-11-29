@@ -68,6 +68,11 @@ export interface DirectCtx {
   repoRoot: string;
   issue: number;
   exec: BuildExec;
+  /** `run.branch` is the DERIVED branch — `specifyBranch(ctx.run.branch, issue)`, which the handler
+   *  derives once (`lean-direct-handler.ts`) exactly as every sibling step derives it. The fold
+   *  reads THIS, never the raw record field: `resetWorktreeToBase` reads an empty branch as "own no
+   *  branch" and checks out detached, so a raw read would drop the attempt's commit on a HEAD no
+   *  later step can name. */
   run: {
     branch: string;
     baseSha: string;
@@ -224,6 +229,7 @@ export async function runDirectAttempt(
     exec: deps.exec,
     wt,
     repoRoot: ctx.repoRoot,
+    // The DERIVED branch, never the raw record field. See `DirectCtx.run`.
     branch: ctx.run.branch,
     headBefore,
     attempt: deps.buildAttempts + 1,
