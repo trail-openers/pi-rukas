@@ -12,6 +12,7 @@
  * (`"0"`), a red gate is telemetry only, as before.
  */
 import assert from "node:assert";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { withEnv } from "./lib/env-scope.ts";
 import { runDirectCase } from "./lib/lean-direct-on-arm.ts";
@@ -61,7 +62,7 @@ async function run(
   const { oc } = await run({ PI_ENSEMBLE_LEAN_DIRECT_REGRESSION_ROUND: "0" });
   assert.equal(oc?.dispatches?.length, 1, "off: no fix round");
   assert.equal(oc?.directVerify?.verdict, "red", "off: the red stands as telemetry");
-  console.log("  ✓ \"0\" keeps the red gate as telemetry only");
+  console.log('  ✓ "0" keeps the red gate as telemetry only');
 }
 
 // (3) No round left in the purse: no fix round is bought.
@@ -76,18 +77,49 @@ async function run(
 // the worktree is back on that head, so publish ships exactly what the record names.
 {
   const STILL = { "src/retry.ts": "export const retry = () => 3; // BROKEN again\n" };
-  const { oc, wt, run: rec } = await run({ PI_ENSEMBLE_LEAN_DIRECT_REGRESSION_ROUND: undefined }, 3, STILL);
+  const {
+    oc,
+    wt,
+    run: rec,
+  } = await run({ PI_ENSEMBLE_LEAN_DIRECT_REGRESSION_ROUND: undefined }, 3, STILL);
   assert.equal(oc?.dispatches?.length, 2, "the round was bought");
   assert.equal(oc?.directVerify?.verdict, "red", "the first red stands");
-  assert.ok(readFileSync(`${wt}/src/retry.ts`, "utf8").includes("() => 2"), "the first head's bytes");
+  assert.ok(
+    readFileSync(`${wt}/src/retry.ts`, "utf8").includes("() => 2"),
+    "the first head's bytes",
+  );
   assert.equal(rec.steps.find((s) => s.state === "publish")?.outcome?.kind !== "error", true);
+  const reason = String(oc?.directVerify?.reason);
+  const m = /regression round rejected \(the gate is still red; round head ([0-9a-f]{40})\)/.exec(
+    reason,
+  );
+  assert.ok(m, `the record names the rejected round and its head (${reason.slice(0, 200)})`);
+  const kept = execFileSync("git", ["rev-parse", "refs/lean/round/" + String(rec.issue)], {
+    cwd: wt,
+  })
+    .toString()
+    .trim();
+  assert.equal(kept, m?.[1], "the round's commit stays reachable at refs/lean/round/<issue>");
+  assert.match(
+    execFileSync("git", ["show", `${kept}:src/retry.ts`], { cwd: wt }).toString(),
+    /BROKEN again/,
+    "the ref holds the round's own bytes",
+  );
   console.log("  ✓ a round that stays red keeps the first head and its red");
 }
 
 // (5) A long red reason stays within the record's cap after the round, and the run loads.
 {
-  const noisy = { ...CHECKING_SUITE, fast: "for i in $(seq 1 400); do echo noise-line-$i; done; ! grep -q BROKEN src/retry.ts" };
-  const { oc } = await run({ PI_ENSEMBLE_LEAN_DIRECT_REGRESSION_ROUND: undefined }, 3, FIXED, noisy);
+  const noisy = {
+    ...CHECKING_SUITE,
+    fast: "for i in $(seq 1 400); do echo noise-line-$i; done; ! grep -q BROKEN src/retry.ts",
+  };
+  const { oc } = await run(
+    { PI_ENSEMBLE_LEAN_DIRECT_REGRESSION_ROUND: undefined },
+    3,
+    FIXED,
+    noisy,
+  );
   assert.ok(String(oc?.directVerify?.reason).length <= 1200, "the reason fits the record's cap");
   console.log("  ✓ the round's reason fits the record's cap");
 }

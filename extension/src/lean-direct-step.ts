@@ -285,10 +285,14 @@ export async function runDirectAttempt(
       fence,
       rows,
     );
-    if (fixed !== undefined) {
+    if ("head" in fixed) {
       delivered = fixed.head;
       verify = fixed.verify;
-    }
+    } else
+      verify = {
+        ...verify,
+        reason: clipReason(`regression round rejected (${fixed.rejected}); ${verify.reason}`),
+      };
   }
   trace(`lean/direct: delivered ${delivered.slice(0, 8)} (${verify.verdict} on its own gate)`);
   return {
@@ -302,8 +306,8 @@ export async function runDirectAttempt(
 /**
  * The ONE fix round a red direct gate buys. Returns the newer head and its gate ONLY when the round
  * earned it: the fold kept source, the head still differs from the run's base, and the gate is now
- * green. Every other ending puts the worktree back on the first head and returns `undefined`, so
- * the first head and its red stand. Those endings are: a throw, a fold that kept nothing or could
+ * green. Every other ending puts the worktree back on the first head and returns why, so the
+ * first head and its red stand, and the record names the rejected round. Those endings are: a throw, a fold that kept nothing or could
  * not account for the tree, a child that moved HEAD itself, an emptied change, or a gate still red
  * or unknown. The round is bounded by the step's re-buy purse, like the re-buy (see the caller).
  */
@@ -317,19 +321,24 @@ async function regressionRound(
   config: Awaited<ReturnType<DirectStepDeps["configure"]>>,
   fence: ReturnType<typeof directWriteFence>,
   rows: DispatchUsageRow[],
-): Promise<{ head: string; verify: DirectVerify } | undefined> {
+): Promise<{ head: string; verify: DirectVerify } | { rejected: string }> {
   const git = (argv: string[]) =>
     deps
       .exec("git", { argv, cwd: wt, timeout: 60_000, maxBuffer: 1024 * 1024 })
       .then((r) => ({ ok: true, out: (r?.stdout ?? "").trim() }))
       .catch(() => ({ ok: false, out: "" }));
-  const keepFirst = async (why: string): Promise<undefined> => {
+  // A round that did not earn its head is recorded, not erased: the gate reason says why, and its
+  // commit (when it made one) stays reachable at `refs/lean/round/<issue>` for an offline grade.
+  const keepFirst = async (why: string): Promise<{ rejected: string }> => {
+    const tip = (await git(["rev-parse", "HEAD"])).out;
+    const made = /^[0-9a-f]{40}$/.test(tip) && tip !== head;
+    if (made) await git(["update-ref", `refs/lean/round/${ctx.issue}`, tip]);
     await git(["reset", "-q", "--hard", head]);
     await git(["clean", "-fdq"]);
     trace(
       `lean/direct: the regression round did not earn its head (${why}) — the first head stands`,
     );
-    return undefined;
+    return { rejected: made ? `${why}; round head ${tip}` : why };
   };
   try {
     const prompt = directRegressionPrompt({
