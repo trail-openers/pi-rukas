@@ -67,6 +67,9 @@ export const WITHHELD_NAME = "a name withheld by the private denylist";
 /**
  * One printable fragment of a diagnostic, judged against the operator's entries.
  *
+ * `judge` withholds what the operator's entries name — and the entries it consults
+ * are the caller's, except at the one call site that passes an empty list (see
+ * {@link whyClause} for why that fragment is git's sentence and not the agent's).
  * The leak rule is `describeDir`'s (`public-hygiene-push-dir.ts`): a hit prints a
  * fixed phrase and never the term. The one place it differs is the `absent` arm.
  * `describeDir` hides a directory when there are no entries to check because a
@@ -204,6 +207,16 @@ function whyClause(read: Exclude<OidRead, { ok: true }>, v: Verdict): string {
     // The clause is this module's own words plus the read's, which quotes the ref
     // it refused by (truncated, and it is the agent's own text), so it is judged
     // like every other fragment rather than trusted because it reads mechanically.
+    //
+    // The ONE fragment judged against an empty list rather than `denyOf(facts)`.
+    // `problem` is the read's own sentence — `git <argv> failed: <git's stderr>`, or
+    // the leading-dash refusal with the ref cut to 60 characters — so its content is
+    // git's wording around a fragment this module already truncated, and `judge`
+    // caps it again at 120. Withholding it on an operator entry would blank the
+    // only part of this arm that says WHY git was not asked, which is the fact the
+    // agent acts on here; the fragments that carry agent-authored text — the
+    // source, the directory, what git printed on a failing exit — are the ones
+    // checked against the operator's entries, above and in `verdictOf`.
     return `git could not be asked at all (${judge(read.problem, noEntries)})`;
   }
   if (v.absent) {

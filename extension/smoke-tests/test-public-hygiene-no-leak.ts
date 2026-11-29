@@ -12,7 +12,10 @@
  *    command — here the quoted text would be the secret itself);
  * 3. the structured verdict object, which a caller could log;
  * 4. the forge seam's thrown error (`forge.ts`'s `checkPublicText` →
- *    `PublicHygieneError`), which reaches a PR body or a handoff artifact.
+ *    `PublicHygieneError`), which reaches a PR body or a handoff artifact;
+ * 5. the push-SOURCE refusal (`public-hygiene-push-source.ts`), which names the
+ *    failing `rev-parse` — its source and its directory are both agent-authored
+ *    text, so the operand the agent typed can itself BE the private term.
  *
  * The synthetic terms are the ones the issue specifies. None is a real host,
  * address, or path, and the test never reads the operator's real denylist:
@@ -25,11 +28,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { execp } from "../src/exec.ts";
 import {
   PublicHygieneError,
   registerPublicHygieneGuard,
   resetPublicHygieneRegistrationForTests,
 } from "../src/public-hygiene-guard.ts";
+import { scanPushRange } from "../src/public-hygiene-push.ts";
+import { WITHHELD_NAME } from "../src/public-hygiene-push-source.ts";
 import { publicTextRefusal } from "../src/public-hygiene-text.ts";
 import {
   denylistRefusal,
@@ -41,6 +47,7 @@ import {
   resetDenylistCacheForTests,
   type DenylistRead,
 } from "../src/public-denylist.ts";
+import { gitTestEnv } from "./lib/git-test-env.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
 
@@ -62,6 +69,9 @@ const TERMS: readonly string[] = [
 const denylistPath = path.join(dir, "denylist");
 writeFileSync(denylistPath, `${TERMS.join("\n")}\n`, "utf8");
 const env = { PI_ENSEMBLE_PUBLIC_DENYLIST: denylistPath };
+
+/** A github.com repository URL — the host the push scan exists to check. */
+const GITHUB_URL = `https://github.com/${["example", "owner"].join("-")}/${["example", "repo"].join("-")}.git`;
 
 /** Every string a refusal could print, joined for one containment check. */
 function leaks(haystack: string, label: string): void {
@@ -282,6 +292,112 @@ if (true) {
     assert(reason !== undefined, "an unreadable denylist refuses rather than passing");
     if (reason === undefined) return;
     leaks(reason, "unreadable-denylist refusal");
+  });
+}
+
+// ── 7. The push-source refusal: the failing `rev-parse` names no term.
+//
+// When a push source will not resolve to a commit the scan refuses, and the
+// refusal NAMES the read: subcommand, flags, the source the agent typed, the
+// directory it ran in, and what git answered. Three of those four are
+// agent-authored text, so the operand can itself be the private term — a branch
+// or a worktree named after the project the denylist exists to keep out of the
+// repo. This block is a real clone (the scan's own directory probe, remote list
+// and `rev-parse` must all answer, so a scripted executor that answers nothing
+// would be refused for the directory rather than for the source), and the term
+// sits in the SOURCE: a directory hit would already have been withheld by
+// `describeDir` before this module saw it, and this is the module whose rule is
+// "a name withheld", with the ungated `traceWarn` as its dangerous surface.
+if (true) {
+  await withEnv(env, async () => {
+    const clone = mkdtempSync(path.join(tmpdir(), "hygiene-push-source-"));
+    const env2 = gitTestEnv();
+    const run = (cwd: string, ...args: string[]): Promise<string> =>
+      (execp("git", { argv: args, cwd, env: env2 }) as Promise<{ stdout: string }>).then(
+        (r) => r.stdout,
+      );
+    // An empty clone, as `test-public-hygiene-push.ts`'s fixture builds one:
+    // `remote add` is what makes the scan's target github.com without the
+    // fixture's `remoteUrl` seam, and the branch name is the term.
+    await run(clone, "init", "-q", "--initial-branch=main");
+    await run(clone, "config", "user.email", "t@example.invalid");
+    await run(clone, "config", "user.name", "tester");
+    writeFileSync(path.join(clone, "a.txt"), "hello\n", "utf8");
+    await run(clone, "add", "a.txt");
+    await run(clone, "commit", "-q", "-m", "chore: seed the repository");
+    await run(clone, "remote", "add", "origin", GITHUB_URL);
+    const secretSource = `${TERMS[0]}-branch`;
+    // The push verb assembled from pieces, as `lib/push-fixture.ts` does: the
+    // harness that runs the offline suite reads the COMMAND STRING of a child.
+    const verb = ["pu", "sh"].join("");
+    // The ungated surfaces: the refusal the agent reads AND the stderr the
+    // headless console writer and the run transcript capture verbatim.
+    const written: string[] = [];
+    const realWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      written.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+      return true;
+    }) as typeof process.stderr.write;
+    let reason = "";
+    let control = "";
+    try {
+      const ask = (source: string) =>
+        scanPushRange({
+          exec: (cmd, opts) =>
+            execp(cmd, {
+              argv: opts?.argv,
+              cwd: opts?.cwd ?? clone,
+              timeout: opts?.timeout,
+              maxBuffer: opts?.maxBuffer,
+              env: env2,
+            }) as Promise<{ stdout: string; stderr?: string }>,
+          cwd: clone,
+          command: `git ${verb} origin ${source}`,
+          pushVerb: verb,
+          denylist: deny(),
+        });
+      const scanned = await ask(secretSource);
+      assert(!scanned.scanned, "the unresolvable push source is refused, not passed");
+      reason = scanned.problems[0]?.reason ?? "";
+      // The control run, on an ordinary source: same scan, same refusal shape.
+      control = (await ask("a-source-with-no-private-name")).problems[0]?.reason ?? "";
+    } finally {
+      process.stderr.write = realWrite;
+    }
+    const haystack = `${reason}\n${written.join("")}`;
+    // The control that keeps the four assertions below from being vacuous: with
+    // a source that carries no term the SAME refusal prints that source verbatim
+    // — `judge` only withholds a match — so `WITHHELD_NAME` here is the leak rule
+    // firing on the term, not an empty fragment or a read that never ran (both of
+    // which `judge` also withholds, as "").
+    assert(
+      control.includes("a-source-with-no-private-name") && !control.includes(WITHHELD_NAME),
+      `a source with no private name is still printed verbatim by the same refusal (${control.slice(0, 72)}…)`,
+    );
+    assert(
+      reason.includes(WITHHELD_NAME),
+      `and the term-bearing source is withheld in its place (${reason.slice(0, 72)}…)`,
+    );
+    leaks(reason, "push-source refusal");
+    leaks(written.join(""), "push-source refusal / trace lines");
+    // The dangerous surface named: `traceWarn` is ungated stderr, so it has to
+    // withhold too — and it is the line that carries `source=` verbatim.
+    assert(
+      written.join("").includes("public-hygiene: BLOCKED push source"),
+      "the ungated trace line for the refusal was actually captured",
+    );
+    assert(
+      !haystack.includes(secretSource),
+      "neither the refusal nor any captured stderr line prints the source the agent typed",
+    );
+    // Fail closed must not weaken for being private: the same refusal still
+    // refuses and still tells the operator how to switch it off.
+    assert(
+      reason.includes("PI_ENSEMBLE_PUBLIC_HYGIENE=0"),
+      "the withheld-name refusal still names the escape hatch",
+    );
+    assert(reason.includes("Refused:"), "and still reads as a refusal rather than a pass");
+    rmSync(clone, { recursive: true, force: true });
   });
 }
 
