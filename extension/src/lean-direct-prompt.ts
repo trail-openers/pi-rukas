@@ -114,3 +114,42 @@ export function directPrompt(opts: DirectPromptOpts): string {
       ].join("\n"),
   ].join("\n");
 }
+
+export interface DirectRegressionPromptOpts {
+  issue: number;
+  spec: PiSpec;
+  worktree: string;
+  /** The direct gate's own reason: the legs that failed, in their own words. */
+  gateReason: string;
+}
+
+/** The brief for the ONE fix round a red direct gate buys (`lean-direct-regression-round-switch.ts`). */
+export function directRegressionPrompt(opts: DirectRegressionPromptOpts): string {
+  return [
+    `You implemented issue #${opts.issue}, and the project's own checks now fail on your change. They did not fail before it.`,
+    "",
+    "## What failed",
+    "",
+    "The driver ran the project's checks on your commit. Their words:",
+    "",
+    "```",
+    opts.gateReason,
+    "```",
+    "",
+    "## The problem you are solving",
+    "",
+    opts.spec.problem,
+    "",
+    "## The acceptance criteria",
+    "",
+    criteriaBlock(opts.spec),
+    "",
+    "## What to do",
+    "",
+    `Worktree: \`${opts.worktree}\` — your earlier change is committed there, and your working directory is already there.`,
+    "",
+    "Fix the implementation so the failing checks pass again while the problem stays solved and every criterion still holds. Run the failing checks yourself to confirm. **Do not edit, delete or weaken any existing test**, and do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`. Test files you write to check your fix are reverted. **Do not commit**: leave your changes in the working tree, and the parent makes the commit.",
+    "",
+    "Reply with what broke and how you fixed it.",
+  ].join("\n");
+}

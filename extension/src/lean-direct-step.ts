@@ -27,7 +27,8 @@
  */
 import path from "node:path";
 import { normaliseDirectBuild } from "./lean-direct-fold.ts";
-import { directPrompt } from "./lean-direct-prompt.ts";
+import { directPrompt, directRegressionPrompt } from "./lean-direct-prompt.ts";
+import { leanDirectRegressionRoundEnabled } from "./lean-direct-regression-round-switch.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
@@ -264,11 +265,100 @@ export async function runDirectAttempt(
       reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
     };
   }
-  trace(`lean/direct: delivered ${head.slice(0, 8)} (${verify.verdict} on its own gate)`);
+  // A red gate names what this change broke (a red already present at the base is excused). One
+  // fix round, under the same purse rule as the re-buy above, gets the gate's own words.
+  let delivered = head;
+  if (
+    verify.verdict === "red" &&
+    leanDirectRegressionRoundEnabled() &&
+    rows.length - 1 < retriesAllowed
+  ) {
+    const fixed = await regressionRound(
+      ctx,
+      deps,
+      wt,
+      head,
+      spec,
+      verify,
+      config.config,
+      fence,
+      rows,
+    );
+    if (fixed !== undefined) {
+      delivered = fixed.head;
+      verify = fixed.verify;
+    }
+  }
+  trace(`lean/direct: delivered ${delivered.slice(0, 8)} (${verify.verdict} on its own gate)`);
   return {
     kind: "delivered",
-    head,
+    head: delivered,
     verify,
     ...(rows.length === 0 ? {} : { dispatches: rows }),
+  };
+}
+
+/**
+ * The ONE fix round a red direct gate buys. Returns the newer head and its gate, or `undefined` when
+ * the round kept nothing, in which case the first head stands with its red.
+ */
+async function regressionRound(
+  ctx: DirectCtx,
+  deps: DirectStepDeps,
+  wt: string,
+  head: string,
+  spec: import("./lean/spec.ts").PiSpec,
+  first: DirectVerify,
+  config: Awaited<ReturnType<DirectStepDeps["configure"]>>,
+  fence: ReturnType<typeof directWriteFence>,
+  rows: DispatchUsageRow[],
+): Promise<{ head: string; verify: DirectVerify } | undefined> {
+  const prompt = directRegressionPrompt({
+    issue: ctx.issue,
+    spec,
+    worktree: wt,
+    gateReason: first.reason,
+  });
+  const budget = deps.arm(config.buildRow);
+  const result = await deps.dispatch(
+    { role: "developer", prompt, cwd: wt },
+    { writeFence: fence, ...budget.opts, extraArgs: ["--no-skills"] },
+  );
+  rows.push(dispatchUsageRow(result));
+  const fold = await normaliseDirectBuild({
+    exec: deps.exec,
+    wt,
+    repoRoot: ctx.repoRoot,
+    branch: ctx.run.branch,
+    headBefore: head,
+    attempt: deps.buildAttempts + rows.length,
+    issue: ctx.issue,
+    verify: config.verify,
+    ...(config.protectedPaths === undefined ? {} : { protected: config.protectedPaths }),
+  }).catch(() => undefined);
+  if (fold === undefined || fold.files.length === 0) {
+    trace("lean/direct: the regression round kept nothing — the first head stands");
+    return undefined;
+  }
+  const next = await deps
+    .exec("git", { argv: ["rev-parse", "HEAD"], cwd: wt, timeout: 30_000, maxBuffer: 1024 * 1024 })
+    .then((r) => (r?.stdout ?? "").trim())
+    .catch(() => "");
+  if (!/^[0-9a-f]{40}$/.test(next) || next === head) return undefined;
+  let verify: DirectVerify;
+  try {
+    verify = await directVerifyOutcome(ctx, deps.verifyDeps ?? directVerifyDeps());
+  } catch (err) {
+    verify = {
+      verdict: "unknown",
+      reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
+    };
+  }
+  return {
+    head: next,
+    verify: {
+      ...verify,
+      reason: `regression round after a red gate (${first.verdict}); ${verify.reason}`,
+    },
   };
 }
