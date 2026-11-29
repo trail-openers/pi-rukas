@@ -24,10 +24,11 @@
  *
  * The subcommand and its flags are this module's own words, and the push verb
  * arrives as data from the caller (see `PushScanDeps.pushVerb`), so no publish
- * verb is spelled in this file. The three fragments that came from somewhere else
+ * verb is spelled in this file. The four fragments that came from somewhere else
  * — the source (agent-authored), the directory (agent-authored), what git printed
- * (git-authored) — each go through {@link judge} first: they are exactly where a
- * private host or path hides, and this text reaches a transcript, a run log and
+ * (git-authored), and the read's own sentence (built from the argv, so it echoes
+ * the agent's source) — each go through {@link judge} first: they are exactly where
+ * a private host or path hides, and this text reaches a transcript, a run log and
  * the PM's context. A hit prints a fixed withheld-name phrase, never the term.
  *
  * ## The two facts the agent acts on differently
@@ -67,10 +68,8 @@ export const WITHHELD_NAME = "a name withheld by the private denylist";
 /**
  * One printable fragment of a diagnostic, judged against the operator's entries.
  *
- * `judge` withholds what the operator's entries name — and the entries it consults
- * are the caller's, except at the one call site that passes an empty list (see
- * {@link whyClause} for why that fragment is git's sentence and not the agent's).
- * The leak rule is `describeDir`'s (`public-hygiene-push-dir.ts`): a hit prints a
+ * `judge` withholds what the operator's entries name, and the entries it consults
+ * are always the caller's. The leak rule is `describeDir`'s (`public-hygiene-push-dir.ts`): a hit prints a
  * fixed phrase and never the term. The one place it differs is the `absent` arm.
  * `describeDir` hides a directory when there are no entries to check because a
  * refusal about a DIRECTORY loses nothing by naming no place; a refusal about a
@@ -86,7 +85,8 @@ export const WITHHELD_NAME = "a name withheld by the private denylist";
  * a fragment a printed bound had already cut would be tested against text that no
  * longer contains it, and the sentence would print the head of the very fragment it
  * refused to name. `cwd`, git's stdout and the read's own sentence all reach past
- * the bound honestly.
+ * the bound honestly — the read's sentence is built from the argv git was handed,
+ * so it carries the agent's source whether git answered it or never got it.
  */
 export function judge(fragment: string, deny: DenylistRead): string {
   const collapsed = fragment.trim().replace(/\s+/g, " ");
@@ -206,25 +206,29 @@ function readNamed(facts: SourceReadFacts, source: string): string {
 }
 
 /** The clause that says why the source is not a commit, in git's terms or its absence. */
-function whyClause(read: Exclude<OidRead, { ok: true }>, v: Verdict): string {
+function whyClause(
+  facts: SourceReadFacts,
+  read: Exclude<OidRead, { ok: true }>,
+  v: Verdict,
+): string {
   if (v.noAnswer) {
     // git was never asked, or what ran was terminated before it could answer — the
     // ref refused before the call, a spawn that failed, a probe the harness killed.
     // Never worded as an absent ref: none of them says anything about one.
-    // The clause is this module's own words plus the read's, which quotes the ref
-    // it refused by (truncated, and it is the agent's own text), so it is judged
-    // like every other fragment rather than trusted because it reads mechanically.
+    // The clause is this module's own words plus the read's, and the read's sentence
+    // is NOT safe to print on the strength of reading mechanically: it is built from
+    // the argv git was handed (`git <argv> failed: …`, or the leading-dash refusal
+    // with the ref cut to 60), so it carries the agent's own source verbatim — and on
+    // the killed arm, where stderr is empty, its tail falls back to the executor's
+    // rejection message, which node builds from that same argv. So it is judged
+    // against the operator's entries like every other fragment here.
     //
-    // The ONE fragment judged against an empty list rather than `denyOf(facts)`.
-    // `problem` is the read's own sentence — `git <argv> failed: <git's stderr>`, or
-    // the leading-dash refusal with the ref cut to 60 characters — so its content is
-    // git's wording around a fragment this module already truncated, and `judge`
-    // caps it again at 120. Withholding it on an operator entry would blank the
-    // only part of this arm that says WHY git was not asked, which is the fact the
-    // agent acts on here; the fragments that carry agent-authored text — the
-    // source, the directory, what git printed on a failing exit — are the ones
-    // checked against the operator's entries, above and in `verdictOf`.
-    return `git could not be asked at all (${judge(read.problem, noEntries)})`;
+    // Withholding it costs the DETAIL of why git was not asked, not the FACT: the
+    // words this module owns — `git could not be asked at all` — are what sends the
+    // agent to their git rather than their refspec, and they survive. What is lost is
+    // git's wording inside the parentheses, which is the least reliable part of the
+    // arm (it quotes a command the agent typed, which they can re-run in one keystroke).
+    return `git could not be asked at all (${judge(read.problem, denyOf(facts))})`;
   }
   if (v.absent) {
     const said = v.quoted ? `saying ${v.output}` : "and said nothing";
@@ -286,7 +290,7 @@ export function pushSourceRefusal(
   );
   return [
     "Refused: this push could not be checked, and an unchecked push is not a clean one.",
-    `${facts.standing}. The read that failed was ${read4}, run in ${cwd}: ${whyClause(read, v)}.`,
+    `${facts.standing}. The read that failed was ${read4}, run in ${cwd}: ${whyClause(facts, read, v)}.`,
     pushRemedy(facts.pushVerb),
   ].join("\n");
 }

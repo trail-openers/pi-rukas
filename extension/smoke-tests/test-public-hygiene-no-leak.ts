@@ -494,5 +494,109 @@ if (true) {
   );
 }
 
+// ── 9. The read's OWN sentence is judged against the operator's entries.
+//
+// `problem` is not "git's wording around something already truncated": it is built
+// from the argv git was handed — `git <argv> failed: <stderr>` in `readCommitOid`,
+// and the leading-dash refusal with the ref cut to 60 — and on the killed arm where
+// stderr is empty its tail falls back to the executor's rejection message, which
+// node assembles from that same argv. So the agent's own source is inside it on both
+// arms, unjudged unless this call site passes the operator's entries. Judge it with
+// an EMPTY list and both arms print the term — which is why the control below asserts
+// the same clause prints verbatim when the fragment carries no entry.
+if (true) {
+  await withEnv(env, async () => {
+    const verb = ["pu", "sh"].join("");
+    const dashRef = `-${TERMS[0]}-x`;
+    const refused: Parameters<typeof pushSourceRefusal>[1] = {
+      ok: false,
+      kind: "refused",
+      problem: `ref "${dashRef.slice(0, 60)}" begins with "-"`,
+    };
+    // The killed arm as the executor reports it: no exit code, `killed` set, and
+    // `problem` falling back to the rejection message because git printed no stderr.
+    const killed: Parameters<typeof pushSourceRefusal>[1] = {
+      ok: false,
+      kind: "odd-output",
+      problem: `Command failed: git rev-parse --verify --quiet ${dashRef}`,
+      git: {
+        flags: ["--verify", "--quiet"],
+        code: null,
+        killed: true,
+        signal: "SIGKILL",
+        stderr: "",
+        stdout: "",
+      },
+    };
+    /** The `git could not be asked at all (…)` clause, where `problem` is printed. */
+    const clause = (t: string): string => {
+      const at = t.indexOf("asked at all (");
+      return at < 0 ? "" : t.slice(at + "asked at all (".length).split(")")[0] ?? "";
+    };
+    const ask = (
+      source: string,
+      read: Parameters<typeof pushSourceRefusal>[1],
+      list = deny(),
+    ): string =>
+      pushSourceRefusal(
+        {
+          subcommand: "rev-parse",
+          flags: ["--verify", "--quiet"],
+          pushVerb: verb,
+          source,
+          cwd: "/tmp/an/ordinary/tree",
+          denylist: list,
+          standing: "a push source could not be resolved to a commit",
+        },
+        read,
+      );
+    // Both shapes reach the same clause — the arm's own words, not another arm's
+    // placeholder — so an assertion on it pins THIS fragment.
+    assert(
+      clause(ask(dashRef, refused)).length > 0 &&
+        clause(ask(`-another-${TERMS[0]}-y`, killed)).length > 0,
+      "the no-answer clause is the one that prints the read's own sentence",
+    );
+    for (const [what, source, read] of [
+      ["a ref refused for its leading dash", dashRef, refused],
+      ["a read the harness killed", `-${TERMS[0]}-killed`, killed],
+    ] as const) {
+      const refusal = ask(source, read);
+      leaks(refusal, `the refusal whose read's sentence carries the term (${what})`);
+      // The fact survives the detail: the clause this module owns still says git was
+      // not asked, and the refusal is still a refusal with its escape hatch.
+      assert(
+        refusal.includes("git could not be asked at all"),
+        `${what}: the arm's own words survive withholding`,
+      );
+      assert(
+        refusal.includes("Refused:") && refusal.includes("PI_ENSEMBLE_PUBLIC_HYGIENE=0"),
+        `${what}: it still refuses and names the escape hatch`,
+      );
+      const printed = clause(refusal);
+      assert(
+        printed === WITHHELD_NAME,
+        `${what}: the read's own sentence is withheld, not printed (${printed.slice(0, 60)}…)`,
+      );
+    }
+    // The control that keeps the withholdings above from being an arm that blanks by
+    // shape: the SAME arm, driven by the SAME facts object, with the operator's list
+    // swapped for a bare `{state:"absent"}` (what an operator with no entries file
+    // has — `deny()` has entries, so it cannot express this) prints the sentence
+    // verbatim. Same code path in, opposite bit out, so the bit is the list.
+    // `ask(..., refused)` is the leading-dash arm; `judge` on the executor's message
+    // is the killed arm, whose sentence `ask` builds from its own `source`.
+    assert(
+      clause(ask(dashRef, refused, { state: "absent" })) ===
+        `ref "${dashRef.slice(0, 60)}" begins with "-"`,
+      "the same arm prints that sentence verbatim when the list holds no entry",
+    );
+    assert(
+      judge(killed.problem, { state: "absent" }) === killed.problem,
+      "and the same for the killed read's message",
+    );
+  });
+}
+
 rmSync(dir, { recursive: true, force: true });
 process.exit(exit);

@@ -181,12 +181,12 @@ export interface ResolvedSrcs {
  *
  * Each source is stripped of a leading `+` (the force flag) and of its `:dst`
  * half; an empty source is a branch deletion, which publishes no commits and is
- * skipped. Resolution is `rev-parse --verify <src>^{commit}` in argv form (the
- * revision suffix is appended by the shared read rather than taken from the text it
- * is asked about, so a source cannot grow a `--` into the git argv); anything that
- * does not print a commit object id is refused, so a typo, a ref that is not there
- * and a git that could not be asked all stop the push rather than reporting a range
- * nobody resolved.
+ * skipped. Resolution is `rev-parse --verify --quiet <src>^{commit}` in argv
+ * form (the revision suffix is appended by the shared read rather than taken from
+ * the text it is asked about, so a source cannot grow a `--` into the git argv);
+ * anything that does not print a commit object id is refused, so a typo, a ref that
+ * is not there and a git that could not be asked all stop the push rather than
+ * reporting a range nobody resolved.
  */
 export async function resolveSrcs(
   deps: PushScanDeps,
