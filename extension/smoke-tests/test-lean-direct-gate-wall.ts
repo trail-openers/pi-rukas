@@ -15,21 +15,25 @@ import { PROJECT_SUITE, SOURCE_WRITE, suiteFilesOf } from "./lib/lean-direct-row
 
 const SUITE_TEST = "tests/retry_test.ts";
 /** A project suite that takes longer than the row's wall. */
-const SLOW_SUITE = { ...PROJECT_SUITE, fast: "sleep 4; ./run-all.sh" };
+const SLOW_SUITE = { ...PROJECT_SUITE, fast: "sleep 20; ./run-all.sh" };
 const BASE_ENV = { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0" };
 
-async function gate(env: Record<string, string | undefined>) {
+async function gate(
+  env: Record<string, string | undefined>,
+  verify: Record<string, string> = SLOW_SUITE,
+) {
   const started = Date.now();
   const ran = await withEnv({ ...BASE_ENV, ...env }, () =>
     runDirectCase({
       turns: [{ writes: SOURCE_WRITE }],
       directFirst: true,
-      telemetryGate: { verify: SLOW_SUITE, testDir: "tests" },
+      telemetryGate: { verify, testDir: "tests" },
       suiteFiles: suiteFilesOf(SUITE_TEST),
     }),
   );
   const oc = ran.result.run.steps.find((s) => s.state === "direct")?.outcome;
-  return { oc, ms: Date.now() - started };
+  const publish = ran.result.run.steps.find((s) => s.state === "publish");
+  return { oc, ms: Date.now() - started, publish };
 }
 
 // (1) A wall shorter than the suite: the leg is cut, the verdict is unknown with the wall named,
@@ -39,20 +43,41 @@ async function gate(env: Record<string, string | undefined>) {
   assert.equal(oc?.kind, "delivered", "the head is delivered whatever the gate says");
   assert.equal(oc?.directVerify?.verdict, "unknown", "a cut leg is a refusal to grade");
   assert.match(String(oc?.directVerify?.reason), /wall/, "the reason names the wall");
-  assert.ok(ms < 4000 + 3000, `the gate stopped near its wall, not after the suite (took ${ms} ms)`);
+  assert.ok(ms < 15_000, `the gate stopped near its wall, not after the 20 s suite (took ${ms} ms)`);
   console.log("  ✓ a wall shorter than the suite cuts the gate to unknown and keeps the head");
+}
+
+// (1b) A leg the wall kills cannot clean up after itself. What it left in the tree is removed before
+// the gate answers, so `publish`, which refuses a dirty tree, still ships the delivered head.
+{
+  const dirty = { ...PROJECT_SUITE, fast: "echo x > scratch.tmp; sleep 20; rm -f scratch.tmp; ./run-all.sh" };
+  const { oc, publish } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "1000" }, dirty);
+  assert.equal(oc?.directVerify?.verdict, "unknown", "the cut leg is a refusal");
+  assert.notEqual(publish?.outcome?.kind, "error", `publish is not refused (got ${JSON.stringify(publish?.outcome).slice(0, 200)})`);
+  console.log("  ✓ a killed leg's leftovers are removed, so publish still ships the head");
+}
+
+// (1c) A red whose confirmation the wall cuts keeps its first run's words, instead of vanishing.
+{
+  const red = { ...PROJECT_SUITE, fast: "sleep 0.7; echo FAIL-MARKER; exit 1" };
+  const { oc } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "1000" }, red);
+  assert.match(String(oc?.directVerify?.reason), /verify\.fast/, "the tier is named");
+  assert.match(String(oc?.directVerify?.reason), /wall/, "the wall is named");
+  console.log("  ✓ a red cut short by the wall is still reported against its tier");
 }
 
 // (2) "0" is no wall: the slow suite runs to its end and grades green.
 {
-  const { oc } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "0" });
+  const fast = { ...PROJECT_SUITE, fast: "sleep 4; ./run-all.sh" };
+  const { oc } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "0" }, fast);
   assert.equal(oc?.directVerify?.verdict, "green", "without a wall the suite runs and grades");
   console.log("  ✓ \"0\" restores the unbounded gate");
 }
 
 // (3) Absent: the shipped default wall (10 minutes) does not cut a 4-second suite.
 {
-  const { oc } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: undefined });
+  const fast = { ...PROJECT_SUITE, fast: "sleep 4; ./run-all.sh" };
+  const { oc } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: undefined }, fast);
   assert.equal(oc?.directVerify?.verdict, "green", "the default wall leaves a short suite alone");
   console.log("  ✓ the default wall leaves a short suite alone");
 }

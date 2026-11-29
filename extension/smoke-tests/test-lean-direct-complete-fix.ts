@@ -12,6 +12,7 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { directTestFileProblem } from "../src/lean-direct-fold.ts";
 import { directPrompt } from "../src/lean-direct-prompt.ts";
 import { withEnv } from "./lib/env-scope.ts";
 
@@ -62,5 +63,31 @@ for (const value of [undefined, "", "1"]) {
     assert.ok(!text.includes("EXISTING tests, never to add new ones"), "the runner allows own tests");
   });
 }
+
+// (3) The fold's backstop: the self-testing seat's test files are reverted even where the release's
+// name rule misses them; off the switch the rule is the release's.
+const NO_LOCATION = {};
+const ROOT_LOCATION = { testDir: "." };
+const SELF_TEST_PATHS = [
+  "tests/conftest.py",
+  "conftest.py",
+  "tests/helpers.py",
+  "tests/fixtures/data.json",
+  "test/widget.js",
+  "__tests__/Widget.js",
+  "src/__snapshots__/widget.snap",
+  "e2e/login.cy.ts",
+];
+await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_COMPLETE_FIX: undefined }, async () => {
+  for (const loc of [NO_LOCATION, ROOT_LOCATION])
+    for (const rel of SELF_TEST_PATHS)
+      assert.ok(directTestFileProblem(rel, loc) !== undefined, `${rel} is reverted (${JSON.stringify(loc)})`);
+  for (const rel of ["src/widget.py", "pkg/testing_utils/core.py", "package.json"])
+    assert.equal(directTestFileProblem(rel, NO_LOCATION), undefined, `${rel} is source`);
+});
+await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_COMPLETE_FIX: "0" }, async () => {
+  assert.equal(directTestFileProblem("tests/helpers.py", NO_LOCATION), undefined, "off: the release's rule");
+  assert.equal(directTestFileProblem("conftest.py", NO_LOCATION), undefined, "off: the release's rule");
+});
 
 console.log("✓ test-lean-direct-complete-fix");

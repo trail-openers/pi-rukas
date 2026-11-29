@@ -19,6 +19,7 @@ export const DIRECT_GATE_WALL_DEFAULT_MS = 10 * 60_000;
 export function directGateWallMs(): number | undefined {
   const raw = process.env.PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS;
   if (raw === "0") return undefined;
-  const n = raw === undefined ? Number.NaN : Number(raw);
-  return Number.isInteger(n) && n > 0 ? n : DIRECT_GATE_WALL_DEFAULT_MS;
+  if (raw === undefined || !/^[0-9]+$/.test(raw)) return DIRECT_GATE_WALL_DEFAULT_MS;
+  const n = Number(raw);
+  return n > 0 ? n : DIRECT_GATE_WALL_DEFAULT_MS;
 }

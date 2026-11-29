@@ -17,6 +17,7 @@
  * Lives outside `src/lean/` with the mode's other modules: the primitive stays engine code, the
  * policy of what a direct attempt may keep is the mode's.
  */
+import { leanDirectCompleteFixEnabled } from "./lean-direct-complete-fix-switch.ts";
 import { changedSet } from "./lean/build-git.ts";
 import { normaliseBuild } from "./lean/build-normalise.ts";
 import type { BuildExec, NormaliseReport } from "./lean/build-types.ts";
@@ -24,6 +25,12 @@ import { globMatches, testLocationOf } from "./lean/config-test-location.ts";
 
 /** A file whose own name reads as a test, whatever the project configured. */
 const TEST_BASENAME = /(^|[._-])(test|tests|spec|specs)([._-]|$)|\.(test|spec)\.[^/]+$/i;
+
+/** Under the complete-fix brief the seat writes tests of its own, so the source-only rule also
+ *  reads a path as a test when a directory on it is a test directory, or its name is a test-only
+ *  support file. Off the switch the rule is the release's, byte for byte. */
+const SELF_TEST_DIR = /(^|\/)(tests?|__tests__|specs?)\//i;
+const SELF_TEST_SUPPORT = /^conftest\.py$|\.snap$|\.cy\.[^/]+$/i;
 
 /** Why `rel` is a test file this attempt may not keep, or `undefined` when it is source. */
 export function directTestFileProblem(
@@ -38,7 +45,12 @@ export function directTestFileProblem(
     if (loc.testGlob !== undefined && globMatches(loc.testGlob, base))
       return "matches the project's test name pattern";
   }
-  return TEST_BASENAME.test(base) ? "its name reads as a test file" : undefined;
+  if (TEST_BASENAME.test(base)) return "its name reads as a test file";
+  if (leanDirectCompleteFixEnabled()) {
+    if (SELF_TEST_DIR.test(rel)) return "a directory on its path is a test directory";
+    if (SELF_TEST_SUPPORT.test(base)) return "its name is a test-support file";
+  }
+  return undefined;
 }
 
 /**

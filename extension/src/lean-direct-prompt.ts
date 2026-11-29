@@ -40,7 +40,7 @@ export const DIRECT_COMPLETE_FIX_CONTRACT =
 
 /** The self-test rule that replaces `DIRECT_TEST_FILE_RULE` under the complete-fix brief. */
 export const DIRECT_SELF_TEST_RULE =
-  "**Write and run tests of your own to check your fix.** They are not shipped: the driver reverts every test file after this attempt and freezes its own acceptance tests later, so keep your tests in the project's usual test layout and spend your effort on the implementation they prove.";
+  "**Write and run tests of your own to check your fix, then delete them.** Name each test file `test_<topic>` (in the project's own naming style) inside the project's test directory, create no conftest, fixture, snapshot or test-config file, and delete every test file you wrote before you reply. Nothing you write for testing is shipped: the driver reverts any test file left behind, so spend your effort on the implementation the tests prove.";
 
 /** The prompt's first line, so a harness and a test can name the seat without paraphrasing it. */
 export const DIRECT_PROMPT_LEAD =
@@ -101,7 +101,7 @@ export function directPrompt(opts: DirectPromptOpts): string {
         "## What you write",
         "",
         completeFix
-          ? "Source files: the implementation the criteria ask for, and the fixtures an implementation needs. Test files you write to check your fix are reverted after this attempt."
+          ? "Source files: the implementation the criteria ask for, and the fixtures an implementation needs. Delete the test files you wrote to check your fix; any left behind are reverted."
           : "Source files only: the implementation the criteria ask for, and the fixtures an implementation needs.",
         "",
         completeFix ? DIRECT_COMPLETE_FIX_CONTRACT : DIRECT_SCOPE_CONTRACT,

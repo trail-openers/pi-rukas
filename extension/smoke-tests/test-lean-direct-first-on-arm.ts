@@ -309,7 +309,11 @@ const died = await withEnv(ON, () =>
   assert.ok(prompt.length > 0, "the step dispatched a prompt");
   assert.doesNotMatch(prompt, /frozen/i, "the direct seat is never told about frozen tests");
   assert.doesNotMatch(prompt, /report_blocked/, "the direct seat gets no oracle-defeat valve");
-  assert.match(prompt, /Do not add or edit any test file/, "the source-only rule is in the brief");
+  assert.match(
+    prompt,
+    /Write and run tests of your own/,
+    "the complete-fix brief's self-test rule is in the brief (the default)",
+  );
   assert.match(
     prompt,
     /retries a transient failure twice/,
