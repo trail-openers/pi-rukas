@@ -40,7 +40,10 @@
  * ("the repository at <dir> could not be read"). A killed or signalled read is the
  * second one even when git's wording appears in its stderr — `gitSaysAbsent` is the
  * one reader of that distinction in this repo, and a harness kill is not an answer
- * about a ref.
+ * about a ref. Exit 128 is on that side too: it is git's generic fatal exit, and the
+ * broken-clone complaints that live in it (`not a git repository`, `dubious
+ * ownership`) are the same question `gitCatFileSaysAbsent` screens for in its
+ * sibling rule.
  *
  * ## Why this read keeps `--quiet`, and what that costs the sentence
  *
@@ -48,11 +51,12 @@
  * not a wording choice — it moves the revision one slot earlier in the argv, and
  * `test-public-hygiene-push-cwd.ts` reads that slot to prove a quoted source with a
  * space reached git whole. What the flag does cost is git's WORDING on an absent ref:
- * under it a ref that is not there exits 1 with an EMPTY stderr, measured identical
- * for a plain absent ref, a peeled one and a ref asked outside any repository. So
- * the two facts are separated by the EXIT SHAPE and not by prose (see
- * {@link verdictOf}): an expected exit no kill shaped is git's own "not there", and
- * any other code is a git that broke on the way. Nothing here reads git's sentences
+ * under it a ref that is not there in a readable clone exits 1 with an EMPTY stderr,
+ * measured the same for a plain absent ref and a peeled one. So the two facts are
+ * separated by the EXIT SHAPE and not by prose (see {@link verdictOf}): the exit git
+ * reserves for a missing ref, when no kill shaped it, is git's own "not there", and
+ * any other code is a git that broke on the way — which includes the 128 a clone
+ * answers with when it is not a repository at all. Nothing here reads git's sentences
  * to decide what git meant.
  */
 
@@ -146,18 +150,16 @@ interface Verdict {
 }
 
 /**
- * Reduce a failed read to its verdict, judging what git said on the way — a refusal
- * and a trace line that quote git's own output quote an agent-authored path back, so
- * `output` is denylist-judged here and both renderings print it verbatim.
+ * Reduce a failed read to its verdict. What git said is denylist-judged on the way —
+ * a refusal and a trace line that quote git's own output quote an agent-authored path
+ * back — so `output` is judged here and both renderings print it verbatim.
  *
- * `--quiet` is ON for this read, which fixes what each arm can show: a non-zero
- * exit carries an EMPTY stderr (`quiet-probe` measured exit 1 and empty for an
- * absent ref, a peeled absent ref, and a ref asked outside any repository on git
- * 2.53), and an exit 0 carries stdout. So `absent` is decided by the EXIT SHAPE —
- * an expected exit, not shaped by a kill — and never by probing git's wording for
- * an absent-ref phrase, which the flag silences and which could not fire on the
- * very read that reaches this code. A killed or signalled read is the other answer
- * even if a harness handed back stderr that reads like git's.
+ * `--quiet` is ON for this read, which is what lets an exit code alone decide the
+ * two facts: under it an absent ref in a readable clone exits 1 and says NOTHING on
+ * stderr (`quiet-probe` measured exit 1 and empty for an absent ref and a peeled one
+ * on git 2.53), so the wording there is never the evidence — and, once 128 is
+ * excluded from `absent`, nothing else has to be read either. A killed or signalled
+ * read is the other answer even if a harness handed back stderr that reads like git's.
  */
 function verdictOf(read: Exclude<OidRead, { ok: true }>, deny: DenylistRead): Verdict {
   const git: OidGitAnswer | undefined = read.git;
@@ -184,11 +186,19 @@ function verdictOf(read: Exclude<OidRead, { ok: true }>, deny: DenylistRead): Ve
   // what failed `accept`. Both streams are judged here, since both quote the
   // agent's own ref back and a shim may print a path or a host where an id belongs.
   const stdout = git.stdout.trim().replace(/\s+/g, " ");
-  // An expected exit is one git uses for "that ref is not here": 1 under `--quiet`,
-  // 128 without it. Any other code is a git that broke on the way to answering — a
-  // dubious ownership, an unreadable object store, a shim that fails — and says
-  // nothing about whether the ref exists, so it can only ever be the other answer.
-  const expectedExit = code === 1 || code === 128;
+  // The one exit git uses for "that ref is not here" under `--quiet`. 128 is NOT in
+  // the set although `gitSaysAbsent` accepts it for the read that runs WITHOUT the
+  // flag: 128 is git's generic fatal exit, so the broken-clone complaints live in it
+  // (`not a git repository`, `dubious ownership`, an unreadable object store) and
+  // calling one of them a fact about the ref sends the agent to their refspec for a
+  // broken clone. Measured on git 2.53 here, `--quiet` does not prevent that shape —
+  // with `GIT_DIR` at a nonexistent path, the read exits 128 with `fatal: not a git
+  // repository` on stderr either way — so 128 is reachable from THIS read as it
+  // actually runs, not only from a hypothetical `quiet: false` caller. Any code that
+  // is not 1 says nothing about whether the ref exists and gets the other answer;
+  // the false side of this test is the safe one, since "could not be asked" sends the
+  // agent to a read that may in fact have been an absent ref.
+  const expectedExit = code === 1;
   return {
     exited,
     code: code === null ? "none" : String(code),
