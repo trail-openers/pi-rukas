@@ -22,12 +22,15 @@ import { fileURLToPath } from "node:url";
 import { gitTestEnv } from "./git-test-env.ts";
 import type { makeAssert } from "./lean-engine-fixtures.ts";
 
-/** The source file the mutants are cut from, relative to the copied extension root. */
+/** The source file the mutants cut their copy of the primitive from, relative to the copied extension root. */
 const TREE = "src/lean/specify-tree.ts";
 
+/** The file the two refusals live in, relocated out of the capped `lean/` tree. */
+const GUARDS = "src/lean-tree-inputs.ts";
+
 /** The primitive's two refusals, as they stand in the source. */
-const BASE_GUARD = '  if (opts.fromRef.trim() === "")';
-const BRANCH_GUARD = '  if (opts.branch.trim() === "")';
+const BASE_GUARD = '  if (fromRef.trim() === "")';
+const BRANCH_GUARD = '  if (branch.trim() === "")';
 
 /** This module's own extension root — the source the copies are cut from. */
 const EXTENSION = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -63,7 +66,10 @@ async function loadPrimitive(
   ) => Promise<unknown>;
 }> {
   const ext = copyExtension(dir, drop.base, drop.branch);
-  return (await import(join(ext, TREE))) as never;
+  return (await Promise.all([
+    import(join(ext, TREE)),
+    import(join(ext, GUARDS)),
+  ])).reduce((tree, mod) => Object.assign(tree, mod), {}) as never;
 }
 
 /** Ask one primitive for one tree, and report what happened in terms a reader can check. */
@@ -176,17 +182,17 @@ function copyExtension(dir: string, dropBase = false, dropBranch = false): strin
   symlinkSync(join(EXTENSION, "node_modules"), join(ext, "node_modules"), "dir");
   if (dropBase) {
     mutate(
-      join(ext, TREE),
+      join(ext, GUARDS),
       BASE_GUARD,
-      '  if (false && opts.fromRef.trim() === "")',
+      '  if (false && fromRef.trim() === "")',
       "primitive base",
     );
   }
   if (dropBranch) {
     mutate(
-      join(ext, TREE),
+      join(ext, GUARDS),
       BRANCH_GUARD,
-      '  if (false && opts.branch.trim() === "")',
+      '  if (false && branch.trim() === "")',
       "primitive branch",
     );
   }
