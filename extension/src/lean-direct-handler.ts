@@ -6,16 +6,18 @@
  * SAME accessor every later step uses, and the record fields the outcome carries. Nothing here
  * decides where the run goes — `machine.ts` reads `kind` and routes.
  *
- * The step THROWS only for infrastructure that leaves no tree to fall through from (no worktree, an
- * unsafe ref, a HEAD git could not name). Every "the attempt bought nothing" answer — an empty reply,
- * a child that only wrote tests, a child its own ceiling stopped with nothing kept — comes back as
- * `fell-through`, which is the route the run took before this step existed.
+ * The step THROWS only for infrastructure that leaves no tree to fall through from: an unsafe ref, a
+ * HEAD git could not name, or a tree it could not put at the base. A MISSING tree is not one of those —
+ * it is created, through the same primitive `specify` uses, because the machine routes `ready + ok` here
+ * past `specify`, `challenge` and `repair`, the three steps that primitive was otherwise wired for.
+ * Every "the attempt bought nothing" answer — an empty reply, a child that only wrote tests, a child its
+ * own ceiling stopped with nothing kept — comes back as `fell-through`, which is the route the run took
+ * before this step existed.
  *
  * The child is billed as a build round: `machine.ts` spends `buildAttempts` on the edge that entered
  * `direct`, because a developer went on the wire, and the step buys at most one re-buy from that same
  * purse (`lean-direct-step.ts`).
  */
-import { existsSync } from "node:fs";
 import { execp } from "./exec.ts";
 import { runDirectAttempt } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
@@ -30,9 +32,11 @@ import type { HandlerCtx } from "./lean/engine.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import { rereadSpec } from "./lean/spec-for.ts";
-import { specifyWorktreePath } from "./lean/specify-tree.ts";
+import { SpecifyResetError } from "./lean/specify-reset.ts";
+import { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import type { Outcome } from "./lean/state.ts";
 import { spawnSpecialist } from "./spawn.ts";
+import { traceWarn } from "./trace.ts";
 import type { DispatchSpec } from "./types.ts";
 import { assertSafeRef } from "./worktree-loss.ts";
 
@@ -40,18 +44,24 @@ import { assertSafeRef } from "./worktree-loss.ts";
 const MINUTE_MS = 60_000;
 
 /**
- * The `direct` step. Returns `delivered` | `fell-through`; THROWS on infrastructure (no worktree,
- * an unsafe ref, a HEAD git could not name) because there is no tree to fall through from.
+ * The `direct` step. Returns `delivered` | `fell-through`; THROWS on infrastructure (an unsafe ref, a
+ * HEAD git could not name, a tree it could not put at the base) because there is no tree to fall through
+ * from. A tree that is simply MISSING is created, not a fault.
  */
 export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
   const { repoRoot, issue } = ctx;
-  const wt = specifyWorktreePath(repoRoot, issue);
-  if (!existsSync(wt)) throw new Error(`the worktree ${wt} does not exist`);
   try {
     assertSafeRef(ctx.run.branch);
   } catch (err) {
     throw new Error((err as Error).message);
   }
+  // The tree, put at the run's base BEFORE the attempt's starting commit is read: `headBefore` is what
+  // the fold diffs against and what a delivered head must DIFFER from, so a head read off a tree nobody
+  // provisioned is not the commit the attempt started from. Provisioning is the same primitive `specify`
+  // uses, so a fresh run and a re-entered one get the same tree: created at the base, or an owned
+  // leftover reset to it, with the dependency links rebuilt. `allowAheadOfBase` is what makes a tree the
+  // previous visit left on the run's branch safe to adopt rather than a directory to refuse.
+  const wt = await provisionTree(deps, ctx);
   // The commit the attempt starts from, read before its child touches anything: a delivered head
   // must DIFFER from it, and a head read afterwards cannot say what the child changed.
   const headBefore = await headSha(deps.exec, wt);
@@ -103,6 +113,38 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   };
 }
 
+/**
+ * Put the run's worktree at its base and hand back the path the attempt works in.
+ *
+ * A missing tree is CREATED — never a crash, because the answer to "there is no tree yet" is the tree.
+ * A `problem` from provisioning is disclosure, not a verdict: `specify` reads it the same way (a step that
+ * went ahead on an incomplete tree and said so), and this step's delivered outcome has no reason of its
+ * own to carry it, so it is traced. Only a refusal — the primitive throwing, which is
+ * `assertSpecifyWorktreeOwned` declining a directory it does not own, or a reset that could not prove the
+ * tree got to the base — is infrastructure, and it throws with the primitive's own words rather than a
+ * paraphrase of them.
+ */
+async function provisionTree(deps: DirectStepDeps, ctx: HandlerCtx): Promise<string> {
+  const prepared = await deps
+    .ensureTree({
+      repoRoot: ctx.repoRoot,
+      issue: ctx.issue,
+      fromRef: ctx.run.baseSha,
+      branch: ctx.run.branch,
+      allowAheadOfBase: true,
+    })
+    .catch((err: unknown) => {
+      throw new Error(
+        err instanceof SpecifyResetError
+          ? err.message
+          : `could not prepare the worktree for the direct attempt: ${(err as Error).message}`,
+      );
+    });
+  if (prepared.problem !== undefined)
+    traceWarn(`lean direct #${String(ctx.issue)}: tree caveat — ${prepared.problem}`);
+  return prepared.wt;
+}
+
 /** The step's dependencies in production form: the seams the other steps use, wired for this run. */
 export function directDeps(
   headless: boolean,
@@ -112,6 +154,7 @@ export function directDeps(
 ): DirectStepDeps {
   return {
     exec: (cmd: string, o?: Parameters<BuildExec>[1]) => execp(cmd, o ?? {}),
+    ensureTree: (o) => ensureSpecifyWorktreeWithProvision(execp, o),
     dispatch: (spec: DispatchSpec, o: Parameters<DirectStepDeps["dispatch"]>[1]) =>
       spawnSpecialist(spec, {
         writeFence: o.writeFence,

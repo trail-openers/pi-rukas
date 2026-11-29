@@ -24,11 +24,14 @@ const CRASH_ISSUE = 2677;
 export function foldCounters(
   steps: Step[],
   buildAttempts: number,
-  draft: boolean,
+  /** `undefined` takes the fold's own marker: the entry edge that spends a round need not set it, and
+   * `ready + ok → direct` is exactly such an edge — `direct + delivered` is the move that raises `draft`. */
+  draft: boolean | undefined,
+  issue: number = CRASH_ISSUE,
 ): LeanRun["counters"] {
   const base: LeanRun = {
     schema: 1,
-    issue: CRASH_ISSUE,
+    issue,
     version: "test",
     models: {},
     baseSha: "",
@@ -37,9 +40,10 @@ export function foldCounters(
     counters: { ...INITIAL_COUNTERS },
     steps,
   };
+  const folded = foldLog(base, "direct-crash fixture log").pos.counters;
   return {
-    ...foldLog(base, "direct-crash fixture log").pos.counters,
+    ...folded,
     buildAttempts,
-    draft,
+    ...(draft === undefined ? {} : { draft }),
   };
 }
