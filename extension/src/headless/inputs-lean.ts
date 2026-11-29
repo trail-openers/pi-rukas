@@ -16,7 +16,7 @@
  * reader lives under `lean/`; the builders are `entry.ts`'s.
  */
 
-import { type HostInput, flag, input, int } from "./entry.ts";
+import { type HostInput, flag, input, int, ms } from "./entry.ts";
 
 /** The lean switches, in the list's order. */
 export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
@@ -52,6 +52,12 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // loader also hands it to classic /work's command-criteria tier. The reader is
   // `leanDetectVerifyEnabled` in lean/config-detect.ts.
   flag("LEAN_DETECT_VERIFY", false),
+  // The direct seat's brief asks for a COMPLETE fix of the problem statement and every criterion and
+  // lets the seat write and run tests of its own to check it; the fold still reverts every test file,
+  // so the delivered head stays source only. `0` restores the "smallest change, no test file" brief
+  // byte for byte (`smoke-tests/fixtures/lean-direct/direct-prompt-off-arm.txt`). The reader is
+  // `leanDirectCompleteFixEnabled` in lean-direct-complete-fix-switch.ts, read when the brief is built.
+  flag("LEAN_DIRECT_COMPLETE_FIX", true),
   // ONE plain build attempt at the problem statement BEFORE `specify` freezes any test: a seat with
   // no frozen tests and no `report_blocked` valve, folded under a source-only rule, whose own verify
   // pass is recorded as telemetry and never routes. A head it made ships as a draft straight to
@@ -59,6 +65,11 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // `0` restores that route byte for byte. The reader is `leanDirectFirstEnabled` in
   // lean-direct-first-switch.ts, read once at run creation and stamped on the run.
   flag("LEAN_DIRECT_FIRST", true),
+  // The direct gate's wall, in milliseconds: the telemetry gate over a delivered direct head stops
+  // starting legs past it and cuts a running leg at it, recording `unknown` with the wall named; the
+  // head is delivered either way. Absent is ten minutes; `0` is no wall, the release before. The
+  // reader is `directGateWallMs` in lean-direct-gate-wall.ts.
+  ms("LEAN_DIRECT_GATE_WALL_MS", 600000),
   // A review fixer whose last turn ended at the model's output-token limit with no edit made is
   // continued ONCE, in its own session, in its own tree behind the same write fence, before the wave
   // is judged "produced no change". The detector reads the child's own recorded `stopReason` and its

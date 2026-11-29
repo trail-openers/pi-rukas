@@ -1,0 +1,60 @@
+/**
+ * smoke-tests/test-lean-direct-gate-wall — the direct gate's own wall.
+ *
+ * The direct gate is telemetry: it never routes and never drops the head. On large project suites
+ * it still ran for 36–41 minutes per run (pi-ab-bench c38: roster at head and base on a ~5,500-test
+ * suite), and the run's delivered head was the same either way. `PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS`
+ * bounds it: absent, 10 minutes; a positive number of milliseconds, that wall; `"0"`, no wall (the
+ * previous release). A leg that would start past the wall, or is cut by it, records `unknown` with
+ * the wall named. The head is delivered either way.
+ */
+import assert from "node:assert";
+import { withEnv } from "./lib/env-scope.ts";
+import { runDirectCase } from "./lib/lean-direct-on-arm.ts";
+import { PROJECT_SUITE, SOURCE_WRITE, suiteFilesOf } from "./lib/lean-direct-rows.ts";
+
+const SUITE_TEST = "tests/retry_test.ts";
+/** A project suite that takes longer than the row's wall. */
+const SLOW_SUITE = { ...PROJECT_SUITE, fast: "sleep 4; ./run-all.sh" };
+const BASE_ENV = { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0" };
+
+async function gate(env: Record<string, string | undefined>) {
+  const started = Date.now();
+  const ran = await withEnv({ ...BASE_ENV, ...env }, () =>
+    runDirectCase({
+      turns: [{ writes: SOURCE_WRITE }],
+      directFirst: true,
+      telemetryGate: { verify: SLOW_SUITE, testDir: "tests" },
+      suiteFiles: suiteFilesOf(SUITE_TEST),
+    }),
+  );
+  const oc = ran.result.run.steps.find((s) => s.state === "direct")?.outcome;
+  return { oc, ms: Date.now() - started };
+}
+
+// (1) A wall shorter than the suite: the leg is cut, the verdict is unknown with the wall named,
+// and the head is still delivered.
+{
+  const { oc, ms } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "1000" });
+  assert.equal(oc?.kind, "delivered", "the head is delivered whatever the gate says");
+  assert.equal(oc?.directVerify?.verdict, "unknown", "a cut leg is a refusal to grade");
+  assert.match(String(oc?.directVerify?.reason), /wall/, "the reason names the wall");
+  assert.ok(ms < 4000 + 3000, `the gate stopped near its wall, not after the suite (took ${ms} ms)`);
+  console.log("  ✓ a wall shorter than the suite cuts the gate to unknown and keeps the head");
+}
+
+// (2) "0" is no wall: the slow suite runs to its end and grades green.
+{
+  const { oc } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "0" });
+  assert.equal(oc?.directVerify?.verdict, "green", "without a wall the suite runs and grades");
+  console.log("  ✓ \"0\" restores the unbounded gate");
+}
+
+// (3) Absent: the shipped default wall (10 minutes) does not cut a 4-second suite.
+{
+  const { oc } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: undefined });
+  assert.equal(oc?.directVerify?.verdict, "green", "the default wall leaves a short suite alone");
+  console.log("  ✓ the default wall leaves a short suite alone");
+}
+
+console.log("✓ test-lean-direct-gate-wall");

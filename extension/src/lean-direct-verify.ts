@@ -24,6 +24,7 @@ import { execp } from "./exec.ts";
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
 import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
+import { directGateWallMs } from "./lean-direct-gate-wall.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
 import { loadWorkConfig } from "./lean/config.ts";
@@ -160,6 +161,14 @@ export async function directVerifyOutcome(
     return refusal("could not load the project config at the run's base", head);
 
   const timeoutMs = deps.timeoutMs ?? TIER_TIMEOUT_MS;
+  // The gate's own wall (`lean-direct-gate-wall.ts`): every leg's timeout is what is left of it, and
+  // a leg that would start past it records a refusal naming the wall.
+  const wallMs = directGateWallMs();
+  const gateStarted = Date.now();
+  const left = (): number =>
+    wallMs === undefined ? Number.POSITIVE_INFINITY : wallMs - (Date.now() - gateStarted);
+  const bounded = (): number => Math.max(1, Math.min(timeoutMs, left()));
+  const WALL = `the direct gate's wall of ${wallMs ?? 0} ms was reached before this leg could finish`;
   const tiers = tiersOf(config.verify, undefined);
   const unsound = await canaryFailure(
     tiers.map(([, cmd]) => cmd),
@@ -175,14 +184,15 @@ export async function directVerifyOutcome(
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
   // and neither can cost the head.
   let roster: ProjectRosterRecord | undefined;
-  if (leanProjectRosterEnabled()) {
+  if (leanProjectRosterEnabled() && left() <= 0) legs.push(refused("project roster", WALL));
+  else if (leanProjectRosterEnabled()) {
     const built = await buildProjectRoster({
       exec: deps.exec,
       repoRoot,
       wt,
       baseSha: ctx.run.baseSha,
       issue,
-      timeoutMs,
+      timeoutMs: bounded(),
       config: config.verify,
       fullTier: config.verify.full,
       // No frozen contract exists yet, so nothing is excluded from the pre-existing set.
@@ -201,17 +211,25 @@ export async function directVerifyOutcome(
   }
 
   for (const [name, cmd] of tiers) {
-    const one = await runTier(name, cmd, wt, deps.exec, timeoutMs).catch((err: unknown) => ({
+    if (left() <= 0) {
+      legs.push(refused(`verify.${name}`, WALL));
+      continue;
+    }
+    const one = await runTier(name, cmd, wt, deps.exec, bounded()).catch((err: unknown) => ({
       kind: "infra" as const,
       reason: (err as Error)?.message ?? String(err),
     }));
+    if (one.kind !== "pass" && left() <= 0) {
+      legs.push(refused(`verify.${name}`, WALL));
+      continue;
+    }
     if (one.kind === "pass") continue;
     // A kill, an overflow or a command that never started is the harness, not the work.
     if (one.kind === "infra") {
       legs.push(refused(`verify.${name}`, one.reason));
       continue;
     }
-    const rerun = await tierRunStream(deps.exec, cmd, wt, timeoutMs).catch(() => undefined);
+    const rerun = await tierRunStream(deps.exec, cmd, wt, bounded()).catch(() => undefined);
     if (rerun === undefined || !confirmTierRedFrom(rerun.ran)) {
       trace(`lean/direct: verify.${name} did not repeat at HEAD — treated as a flake`);
       continue;
@@ -221,7 +239,7 @@ export async function directVerifyOutcome(
       baseSha: ctx.run.baseSha,
       issue,
       cmd,
-      timeoutMs,
+      timeoutMs: bounded(),
       exec: deps.exec,
       frozen: {},
     }).catch(() => undefined);
@@ -243,8 +261,12 @@ export async function directVerifyOutcome(
     else legs.push({ name: `verify.${name}`, kind: "pass" });
   }
 
-  const specCriteria = await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(() => undefined);
-  if (specCriteria === undefined)
+  const specCriteria =
+    left() <= 0
+      ? undefined
+      : await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(() => undefined);
+  if (left() <= 0) legs.push(refused("command criteria", WALL));
+  else if (specCriteria === undefined)
     legs.push(refused("command criteria", "the spec could not be read"));
   else {
     const commands = await commandCriteriaOutcome(
