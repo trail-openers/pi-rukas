@@ -35,6 +35,11 @@ export const GENERATED = {
    * (test-verify-loop-timing.ts case 2). Distinct names from `many` so a case that
    * leaves one behind cannot change what another case measures. */
   tie: [0, 1, 2, 3, 4].map((i) => `generated-timing-tie-${i}.ts`),
+  /** test-verify-timing-ceiling-channels.ts's own set. The offline suite runs test
+   * files in parallel and every case deletes what it wrote, so two files sharing a
+   * name delete each other's input mid-run. */
+  channelsSlow: "generated-timing-channels-slow.ts",
+  channelsMany: [0, 1, 2].map((i) => `generated-timing-channels-many-${i}.ts`),
 };
 
 /** The committed ceiling fixtures (the AC1 pair), resolved here so the cases name
