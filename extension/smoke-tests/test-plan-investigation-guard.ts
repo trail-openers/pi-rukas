@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import { EXCLUSION_DISCLOSURE_MAX_ROWS } from "../src/plan-duplicate-disclosure.ts";
 /**
  * #1377 — the cache entry guard (plan-investigation-guard.ts).
  *
@@ -22,6 +21,7 @@ import { EXCLUSION_DISCLOSURE_MAX_ROWS } from "../src/plan-duplicate-disclosure.
  *
  * Run: cd extension && bun run smoke-tests/test-plan-investigation-guard.ts
  */
+import { EXCLUSION_DISCLOSURE_MAX_ROWS } from "../src/plan-duplicate-disclosure.ts";
 import { isCacheEntry } from "../src/plan-investigation-guard.ts";
 import { isProvenanceShape, validateProvenance } from "../src/plan-provenance.ts";
 
