@@ -185,7 +185,7 @@ export async function ensureSpecifyWorktreeWithProvision(
   // Every lean tree lives under `.worktrees/`, and the roster's report is written into a tree; both are
   // excluded per clone, so neither a porcelain scan nor a tool staging the repo root sees them.
   // Before that write: a run that cannot name its tree leaves no exclude entry behind.
-  assertLeanTreeInputs(opts.issue, opts.fromRef, opts.branch);
+  assertLeanTreeInputs(opts);
   await ensureGitExclude(opts.repoRoot, [".worktrees/", ROSTER_REPORT_FILE]);
   const wt = specifyWorktreePath(opts.repoRoot, opts.issue);
   if (worktreeExists(wt)) {

@@ -8,18 +8,21 @@
  */
 import { SpecifyResetError } from "./lean/specify-reset.ts";
 
+/** The request for one lean worktree, as far as the refusals read it. */
+interface TreeRequest {
+  issue: number;
+  fromRef: string;
+  branch: string;
+}
+
 /** The run cannot name its tree: refuse it by name, before an exclude entry or a git call. */
-export function assertLeanTreeInputs(
-  issue: number,
-  fromRef: string,
-  branch: string,
-): void {
-  if (fromRef.trim() === "")
+export function assertLeanTreeInputs(opts: TreeRequest): void {
+  if (opts.fromRef.trim() === "")
     throw new SpecifyResetError(
-      `cannot prepare the worktree for issue ${String(issue)}: the run carries no base sha`,
+      `cannot prepare the worktree for issue ${String(opts.issue)}: the run carries no base sha`,
     );
-  if (branch.trim() === "")
+  if (opts.branch.trim() === "")
     throw new SpecifyResetError(
-      `cannot prepare the worktree for issue ${String(issue)}: the run carries no branch — derive it with \`specifyBranch\` before provisioning a tree`,
+      `cannot prepare the worktree for issue ${String(opts.issue)}: the run carries no branch — derive it with \`specifyBranch\` before provisioning a tree`,
     );
 }
