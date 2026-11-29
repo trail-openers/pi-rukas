@@ -150,8 +150,6 @@ export async function runDirectCase(opts: {
    *  decided row (a visit that died before its outcome persisted), so the fold and not a hand-written
    *  array decides where the resume starts. */
   crash?: { buildAttempts: number; draft: boolean; attempt?: number };
-  /** Drop the newest N log rows before resuming, so a case can cut the run off mid-flight. */
-  truncate?: number;
   /** Clear the record before the second visit, so a case drives a NEW run in the repository the
    *  first one built (a shared branch, a shared worktree) rather than resuming its log. */
   freshRecord?: boolean;
@@ -214,289 +212,276 @@ export async function runDirectCase(opts: {
   const repo = repository;
   const prompts: string[] = [];
   const created: { title: string; head: string; body: string }[] = [];
-  try {
-    const seed = await leanSeed(repo.repoRoot);
-    if (seed.baseSha === "") throw new Error(`seed failed: ${seed.why ?? "no reason"}`);
-    const branch = `lean/issue-${String(ON_ISSUE)}`;
-    const wt = specifyWorktreePath(repo.repoRoot, ON_ISSUE);
-    mkdirSync(path.join(repo.repoRoot, ".worktrees"), { recursive: true });
-    if (opts.resumeFrom === undefined) {
-      spawnGit(repo.repoRoot, "worktree", "add", "-q", "-b", branch, wt, "main");
-    } else if (opts.crash !== undefined) {
-      // The crashed visit's tree: the branch is put back at the base commit, because the work its
-      // child wrote was NEVER folded — a fold is what commits, and the visit died before its
-      // outcome. A tree that already held the earlier visit's commit would let the re-run answer
-      // "no commit" for the wrong reason.
-      spawnGit(wt, "reset", "--hard", "main");
-      spawnGit(wt, "clean", "-qfdx");
-    }
-    // The worktree starts as the base commit and CLEAN. A case's child writes into it; a fixture
-    // file left untracked here would be captured by the fold and read as the child's work.
-
-    let childTurns = 0;
-    const scriptedDefaults: Partial<Record<Step["state"], Outcome>> = {
-      ready: { kind: "ok" },
-      specify: {
-        kind: "ok",
-        frozen: { [ON_FROZEN_REL]: "0".repeat(64) },
-        tests: { AC1: [ON_FROZEN_REL] },
-      },
-      build: { kind: "ok" },
-      challenge: { kind: "none" },
-      verify: { kind: "green", verifiedHead: await headOf(wt) },
-      review: { kind: "done", reason: "review is scripted in this case" },
-      ci: { kind: "green" },
-      land: { kind: "merged" },
-      handback: { kind: "done", posted: true },
-      decline: { kind: "done", posted: true },
-      ...opts.scripted,
-    };
-    const of = (state: Step["state"]): Outcome => {
-      if (opts.stepThrows === state) throw new Error(`the ${state} step could not be run`);
-      const o = scriptedDefaults[state];
-      if (o === undefined) throw new Error(`no scripted outcome for ${state}`);
-      return o;
-    };
-
-    // The direct child's hand: it writes what the case says, INTO the worktree, exactly as a real
-    // seat would. The fold below is production code reading that tree.
-    const dispatch = async (spec: DispatchSpec): Promise<DispatchResult> => {
-      prompts.push(spec.prompt);
-      const turn = opts.turns[Math.min(childTurns, opts.turns.length - 1)];
-      childTurns++;
-      // The ceiling the case named fires from its own turn index onward: `at` is the first child
-      // that stops and `until` how many in all, so a purse row can say exactly how many children
-      // the step was able to buy before its purse stopped it. A stopped child's files are still
-      // written — a seat a ceiling cut short left bytes behind, and the fold's reading of them is
-      // part of what these rows ask.
-      const stoppedChild = opts.stopFromChild !== undefined && childTurns >= opts.stopFromChild;
-      if (turn.committed !== undefined) commitAsChild(wt, turn.committed);
-      if (turn.writes !== undefined) writeAsChild(wt, turn.writes);
-      if (stoppedChild)
-        return childResult(
-          opts.childStop ?? { limit: "turns", value: 3, used: 4 },
-        ) as unknown as DispatchResult;
-      if (turn.emptyAnswer === true)
-        return { ...childResult(), text: "" } as unknown as DispatchResult;
-      if (turn.dies !== undefined)
-        return {
-          ...childResult(),
-          ok: false,
-          ...(turn.dies.killCause === undefined ? {} : { killCause: turn.dies.killCause }),
-          ...(turn.dies.errorStop === undefined ? {} : { errorStop: turn.dies.errorStop }),
-        } as unknown as DispatchResult;
-      return childResult();
-    };
-
-    const handlers: LeanHandlers = {
-      ...handlersFor(repo.repoRoot, ON_ISSUE, {}, seed),
-      ready: async () => of("ready"),
-      specify: async () => of("specify"),
-      build: async () => of("build"),
-      challenge: async () => of("challenge"),
-      verify: async () => of("verify"),
-      publish: (ctx) =>
-        publishOutcome(ctx, {
-          exec: async (cmd, o) => gitExec(cmd, { ...(o ?? {}) }),
-          fetchBody: async () => ON_SPEC_BODY,
-          // The forge the step is handed: a recording stub, so `created` is what the case asserts
-          // on. The driver's OWN forge is refused here (see `withStubForge` below) — the one the
-          // engine wired by default is not the one these cases mean.
-          forge: () =>
-            recordingForge(created, ON_PR_URL, ON_ISSUE, ON_SPEC_BODY)().then((f) => {
-              (globalThis as { __FK?: string }).__FK = Object.keys(f).join(",");
-              return {
-                ...f,
-                prList: async () => {
-                  (globalThis as { __LIST?: string }).__LIST = "called";
-                  return [
-                    {
-                      number: 9,
-                      title: "t",
-                      body: "",
-                      state: "OPEN",
-                      url: ON_PR_URL,
-                      headRefName: `lean/issue-${String(ON_ISSUE)}`,
-                      baseRefName: "main",
-                      isDraft: true,
-                      labels: [],
-                    },
-                  ];
-                },
-              } as unknown as Record<string, unknown>;
-            }),
-          issueSpec: async () => undefined,
-          specBlock: async () => {
-            throw new Error("this case's issue carries no spec block read");
-          },
-        } as unknown as PublishDeps),
-      // A case that says REVIEW throws drives the production handler over a transport that
-      // refuses: the engine must see the real `error` shape its own throw produces, not a
-      // fixture's invention, because the handback's head rule reads that row.
-      review: (ctx) =>
-        opts.stepThrows === "review"
-          ? reviewOutcome(ctx, {
-              dispatch: async () => {
-                throw new Error("the reviewer could not be reached");
-              },
-            } as unknown as ReviewDeps)
-          : of("review"),
-      // A case that says HANDBACK throws has no production arm to drive — the step never
-      // throws by contract — so the scripted `done` stands and the case reads the RECORD.
-      handback: (ctx) =>
-        opts.stepThrows === "handback"
-          ? of("handback")
-          : handbackOutcome(
-              ctx,
-              async () => {},
-              async () => ({ shipped: false }),
-              async () => undefined,
-            ),
-      ci: async () => of("ci"),
-      // The step under test, wired to this case's fake child, real fold and stubbed telemetry gate.
-      direct: (ctx) =>
-        directOutcome(ctx, {
-          ...(directDeps(false, repo.repoRoot, ON_ISSUE, ctx) as DirectStepDeps),
-          // The fold commits through the step's executor; a child of this process needs the
-          // harness's git identity in its env or `git commit` refuses for want of a committer.
-          exec: (cmd: string, o?: Parameters<DirectStepDeps["exec"]>[1]) =>
-            gitExec(cmd, { ...(o ?? {}) }),
-          dispatch: dispatch as DirectStepDeps["dispatch"],
-          // The config is read ONCE, at the run's base commit, through the production reader —
-          // the same file the gate's own `loadConfig` reads below, so the fold's rule, the child's
-          // brief and the gate cannot disagree about what this project's tests are.
-          configure: () =>
-            opts.configureRejects === true
-              ? Promise.reject(new Error("the base checkout could not be read"))
-              : loadWorkConfig(execp, repo.repoRoot, seed.baseSha).then((c) => ({
-                  // The budget row the direct child is armed with, exactly as `directDeps` reads it.
-                  ...(c.budgets.build === undefined
-                    ? {}
-                    : { buildRow: c.budgets.build }),
-                  ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
-                  protectedPaths: protectedPathsOf(c),
-                  verify: {
-                    ...(c.verify.testDir === undefined ? {} : { testDir: c.verify.testDir }),
-                    ...(c.verify.testDirs === undefined ? {} : { testDirs: c.verify.testDirs }),
-                    ...(c.verify.testGlob === undefined ? {} : { testGlob: c.verify.testGlob }),
-                  },
-                })),
-          // A case that names a project runner gives the GATE the same read: one committed
-          // `.pi/work.json`, one checkout, so the verdict is the production gate's own.
-          ...(opts.telemetry === undefined
-            ? {}
-            : {
-                verifyDeps: {
-                  ...((opts.telemetry as Record<string, unknown>) ?? {}),
-                  ...(opts.baseTierGreen !== true
-                    ? {}
-                    : { exec: gateExec(opts.telemetry as { exec: never }) },
-                  ),
-                } as unknown as DirectStepDeps["verifyDeps"],
-              }),
-          ...(opts.telemetryGate === undefined || opts.telemetry !== undefined
-            ? {}
-            : {
-                verifyDeps: {
-                  // The production read, unchanged: the config is a file the run owns, read
-                  // through git, and the gate's project commands are scrubbed inside `loadConfig`
-                  // / `runTier` themselves. Reshaping the executor here would grade the harness.
-                  // The config is a file the run OWNS, and the gate reads it through git with the
-                  // driver's own host env. The isolated git view is what a git child needs to find
-                  // this repository's objects at all, and the driver's git calls keep their host env
-                  // by design (`verifyHostEnv`), so git is handed the harness's view. A project
-                  // command is passed through untouched — that is what keeps a red a fact about the
-                  // work rather than about the harness.
-                  exec: gitExec,
-                  // The production read, verbatim: the same reader, the same executor the ordinary
-                  // gate is wired with. A run whose base checkout the harness could not make readable
-                  // is a case whose config the gate cannot load, and that is the case's failure to
-                  // see — not something the fixture patches over.
-                  loadConfig: (root, base) => loadWorkConfig(execp, root, base),
-                  fetchIssueBody: async () => ON_SPEC_BODY,
-                } as unknown as DirectStepDeps["verifyDeps"],
-              }),
-          arm: caseArms(opts.childStop) as DirectStepDeps["arm"],
-          buildAttempts: opts.buildAttempts ?? 0,
-          maxBuildAttempts: opts.maxChildren ?? 3,
-        }),
-      land: async () => of("land"),
-      decline: async () => of("decline"),
-    };
-
-    const statePath = leanStateFile(repo.repoRoot, ON_ISSUE);
-    // A resume drives the SAME record the first visit left. `crash` forges a visit that died before
-    // its outcome persisted; `truncate` cuts the log short; `freshRecord` clears it so the second
-    // visit in the same repository starts a new run. Anything else resumes the file byte for byte.
-    if (opts.freshRecord === true) rmSync(statePath, { force: true });
-    if (opts.crash !== undefined) {
-      // The dead visit's own rows are removed and the counters come from the engine's fold of what
-      // remains — the `lib/lean-resume-fixture.ts` precedent — with only the two facts that visit
-      // had already settled overlaid: the purse the entry edge spent, and the marker it set.
-      const prior = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
-      // The rows a real drive wrote, up to but NOT INCLUDING the visit that died. Cutting there
-      // rather than filtering by state keeps a run that revisited a state honest: the fold replays
-      // exactly the prefix the dead process persisted.
-      const rows = Array.isArray(prior.steps) ? (prior.steps as Step[]) : [];
-      const kept = rows.slice(0, rows.findIndex((s) => s.state === "direct"));
-      const counters = foldCounters(kept, opts.crash.buildAttempts, opts.crash.draft);
-      // The write-ahead key `startStep` mints is the NEXT attempt number for the state, counted
-      // over the rows that remain — so the fixture counts the same way rather than naming a number.
-      const attempt = kept.filter((s) => s.state === "direct").length + (opts.crash.attempt ?? 0);
-      // The record a process that died mid-visit leaves: the walk up to the attempt's entry edge,
-      // then that visit's OWN write-ahead (no outcome), under the next attempt key `startStep` mints.
-      prior.steps = [
-        ...kept,
-        {
-          key: `${String(ON_ISSUE)}:direct:${String(attempt)}`,
-          state: "direct",
-          startedAt: ON_NOW,
-        },
-      ];
-      prior.counters = counters;
-      prior.state = "direct";
-      // `result` is a CACHE of a run that reached a terminal state, and this record no longer
-      // describes one: the engine refuses a stamped result its own log does not replay to.
-      delete prior.result;
-      writeFileSync(statePath, JSON.stringify(prior, null, 2));
-    } else if (opts.truncate !== undefined) {
-      const prior = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
-      if (Array.isArray(prior.steps))
-        prior.steps = prior.steps.slice(0, Math.max(0, prior.steps.length - opts.truncate));
-      writeFileSync(statePath, JSON.stringify(prior, null, 2));
-    }
-    const result = await withStubForge(fakeGhDir(ON_SPEC_BODY), () =>
-      runLean({
-        repoRoot: repo.repoRoot,
-        issue: ON_ISSUE,
-        handlers,
-        seed: {
-          version: seed.version,
-          baseSha: seed.baseSha,
-          // The run's own branch: the fold commits on it, and `publish` pushes it. Left unset it is
-          // "" and every step that reads it refuses the run as an unsafe ref.
-          branch,
-          ...(opts.directFirst === undefined ? {} : { directFirst: opts.directFirst }),
-        },
-        now: () => ON_NOW,
-      }),
-    );
-    const stateFile = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
-    return {
-      result,
-      wt,
-      repoRoot: repo.repoRoot,
-      repository,
-      created,
-      prompts,
-      head: await headOf(wt),
-      stateFile,
-    };
-  } catch (err) {
-    // The state file and the worktree are the case's evidence, so they are read BEFORE this returns
-    // and removed here only on the way out. A case that needs them after the drive keeps the drive
-    // alive (see `runDirectCase`'s return), which is why nothing is torn down on the happy path:
-    // `dispose` takes the temp dir, and the OS reaps it.
-    throw err;
+  const seed = await leanSeed(repo.repoRoot);
+  if (seed.baseSha === "") throw new Error(`seed failed: ${seed.why ?? "no reason"}`);
+  const branch = `lean/issue-${String(ON_ISSUE)}`;
+  const wt = specifyWorktreePath(repo.repoRoot, ON_ISSUE);
+  mkdirSync(path.join(repo.repoRoot, ".worktrees"), { recursive: true });
+  if (opts.resumeFrom === undefined) {
+    spawnGit(repo.repoRoot, "worktree", "add", "-q", "-b", branch, wt, "main");
+  } else if (opts.crash !== undefined) {
+    // The crashed visit's tree: the branch is put back at the base commit, because the work its
+    // child wrote was NEVER folded — a fold is what commits, and the visit died before its
+    // outcome. A tree that already held the earlier visit's commit would let the re-run answer
+    // "no commit" for the wrong reason.
+    spawnGit(wt, "reset", "--hard", "main");
+    spawnGit(wt, "clean", "-qfdx");
   }
+  // The worktree starts as the base commit and CLEAN. A case's child writes into it; a fixture
+  // file left untracked here would be captured by the fold and read as the child's work.
+
+  let childTurns = 0;
+  const scriptedDefaults: Partial<Record<Step["state"], Outcome>> = {
+    ready: { kind: "ok" },
+    specify: {
+      kind: "ok",
+      frozen: { [ON_FROZEN_REL]: "0".repeat(64) },
+      tests: { AC1: [ON_FROZEN_REL] },
+    },
+    build: { kind: "ok" },
+    challenge: { kind: "none" },
+    verify: { kind: "green", verifiedHead: await headOf(wt) },
+    review: { kind: "done", reason: "review is scripted in this case" },
+    ci: { kind: "green" },
+    land: { kind: "merged" },
+    handback: { kind: "done", posted: true },
+    decline: { kind: "done", posted: true },
+    ...opts.scripted,
+  };
+  const of = (state: Step["state"]): Outcome => {
+    if (opts.stepThrows === state) throw new Error(`the ${state} step could not be run`);
+    const o = scriptedDefaults[state];
+    if (o === undefined) throw new Error(`no scripted outcome for ${state}`);
+    return o;
+  };
+
+  // The direct child's hand: it writes what the case says, INTO the worktree, exactly as a real
+  // seat would. The fold below is production code reading that tree.
+  const dispatch = async (spec: DispatchSpec): Promise<DispatchResult> => {
+    prompts.push(spec.prompt);
+    const turn = opts.turns[Math.min(childTurns, opts.turns.length - 1)];
+    childTurns++;
+    // The ceiling the case named fires from its own turn index onward: `at` is the first child
+    // that stops and `until` how many in all, so a purse row can say exactly how many children
+    // the step was able to buy before its purse stopped it. A stopped child's files are still
+    // written — a seat a ceiling cut short left bytes behind, and the fold's reading of them is
+    // part of what these rows ask.
+    const stoppedChild = opts.stopFromChild !== undefined && childTurns >= opts.stopFromChild;
+    if (turn.committed !== undefined) commitAsChild(wt, turn.committed);
+    if (turn.writes !== undefined) writeAsChild(wt, turn.writes);
+    if (stoppedChild)
+      return childResult(
+        opts.childStop ?? { limit: "turns", value: 3, used: 4 },
+      ) as unknown as DispatchResult;
+    if (turn.emptyAnswer === true)
+      return { ...childResult(), text: "" } as unknown as DispatchResult;
+    if (turn.dies !== undefined)
+      return {
+        ...childResult(),
+        ok: false,
+        ...(turn.dies.killCause === undefined ? {} : { killCause: turn.dies.killCause }),
+        ...(turn.dies.errorStop === undefined ? {} : { errorStop: turn.dies.errorStop }),
+      } as unknown as DispatchResult;
+    return childResult();
+  };
+
+  const handlers: LeanHandlers = {
+    ...handlersFor(repo.repoRoot, ON_ISSUE, {}, seed),
+    ready: async () => of("ready"),
+    specify: async () => of("specify"),
+    build: async () => of("build"),
+    challenge: async () => of("challenge"),
+    verify: async () => of("verify"),
+    publish: (ctx) =>
+      publishOutcome(ctx, {
+        exec: async (cmd, o) => gitExec(cmd, { ...(o ?? {}) }),
+        fetchBody: async () => ON_SPEC_BODY,
+        // The forge the step is handed: a recording stub, so `created` is what the case asserts
+        // on. The driver's OWN forge is refused here (see `withStubForge` below) — the one the
+        // engine wired by default is not the one these cases mean.
+        forge: () =>
+          recordingForge(created, ON_PR_URL, ON_ISSUE, ON_SPEC_BODY)().then((f) => {
+            (globalThis as { __FK?: string }).__FK = Object.keys(f).join(",");
+            return {
+              ...f,
+              prList: async () => {
+                (globalThis as { __LIST?: string }).__LIST = "called";
+                return [
+                  {
+                    number: 9,
+                    title: "t",
+                    body: "",
+                    state: "OPEN",
+                    url: ON_PR_URL,
+                    headRefName: `lean/issue-${String(ON_ISSUE)}`,
+                    baseRefName: "main",
+                    isDraft: true,
+                    labels: [],
+                  },
+                ];
+              },
+            } as unknown as Record<string, unknown>;
+          }),
+        issueSpec: async () => undefined,
+        specBlock: async () => {
+          throw new Error("this case's issue carries no spec block read");
+        },
+      } as unknown as PublishDeps),
+    // A case that says REVIEW throws drives the production handler over a transport that
+    // refuses: the engine must see the real `error` shape its own throw produces, not a
+    // fixture's invention, because the handback's head rule reads that row.
+    review: (ctx) =>
+      opts.stepThrows === "review"
+        ? reviewOutcome(ctx, {
+            dispatch: async () => {
+              throw new Error("the reviewer could not be reached");
+            },
+          } as unknown as ReviewDeps)
+        : of("review"),
+    // A case that says HANDBACK throws has no production arm to drive — the step never
+    // throws by contract — so the scripted `done` stands and the case reads the RECORD.
+    handback: (ctx) =>
+      opts.stepThrows === "handback"
+        ? of("handback")
+        : handbackOutcome(
+            ctx,
+            async () => {},
+            async () => ({ shipped: false }),
+            async () => undefined,
+          ),
+    ci: async () => of("ci"),
+    // The step under test, wired to this case's fake child, real fold and stubbed telemetry gate.
+    direct: (ctx) =>
+      directOutcome(ctx, {
+        ...(directDeps(false, repo.repoRoot, ON_ISSUE, ctx) as DirectStepDeps),
+        // The fold commits through the step's executor; a child of this process needs the
+        // harness's git identity in its env or `git commit` refuses for want of a committer.
+        exec: (cmd: string, o?: Parameters<DirectStepDeps["exec"]>[1]) =>
+          gitExec(cmd, { ...(o ?? {}) }),
+        dispatch: dispatch as DirectStepDeps["dispatch"],
+        // The config is read ONCE, at the run's base commit, through the production reader —
+        // the same file the gate's own `loadConfig` reads below, so the fold's rule, the child's
+        // brief and the gate cannot disagree about what this project's tests are.
+        configure: () =>
+          opts.configureRejects === true
+            ? Promise.reject(new Error("the base checkout could not be read"))
+            : loadWorkConfig(execp, repo.repoRoot, seed.baseSha).then((c) => ({
+                // The budget row the direct child is armed with, exactly as `directDeps` reads it.
+                ...(c.budgets.build === undefined
+                  ? {}
+                  : { buildRow: c.budgets.build }),
+                ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
+                protectedPaths: protectedPathsOf(c),
+                verify: {
+                  ...(c.verify.testDir === undefined ? {} : { testDir: c.verify.testDir }),
+                  ...(c.verify.testDirs === undefined ? {} : { testDirs: c.verify.testDirs }),
+                  ...(c.verify.testGlob === undefined ? {} : { testGlob: c.verify.testGlob }),
+                },
+              })),
+        // A case that names a project runner gives the GATE the same read: one committed
+        // `.pi/work.json`, one checkout, so the verdict is the production gate's own.
+        ...(opts.telemetry === undefined
+          ? {}
+          : {
+              verifyDeps: {
+                ...((opts.telemetry as Record<string, unknown>) ?? {}),
+                ...(opts.baseTierGreen !== true
+                  ? {}
+                  : { exec: gateExec(opts.telemetry as { exec: never }) },
+                ),
+              } as unknown as DirectStepDeps["verifyDeps"],
+            }),
+        ...(opts.telemetryGate === undefined || opts.telemetry !== undefined
+          ? {}
+          : {
+              verifyDeps: {
+                // The production read, unchanged: the config is a file the run owns, read
+                // through git, and the gate's project commands are scrubbed inside `loadConfig`
+                // / `runTier` themselves. Reshaping the executor here would grade the harness.
+                // The config is a file the run OWNS, and the gate reads it through git with the
+                // driver's own host env. The isolated git view is what a git child needs to find
+                // this repository's objects at all, and the driver's git calls keep their host env
+                // by design (`verifyHostEnv`), so git is handed the harness's view. A project
+                // command is passed through untouched — that is what keeps a red a fact about the
+                // work rather than about the harness.
+                exec: gitExec,
+                // The production read, verbatim: the same reader, the same executor the ordinary
+                // gate is wired with. A run whose base checkout the harness could not make readable
+                // is a case whose config the gate cannot load, and that is the case's failure to
+                // see — not something the fixture patches over.
+                loadConfig: (root, base) => loadWorkConfig(execp, root, base),
+                fetchIssueBody: async () => ON_SPEC_BODY,
+              } as unknown as DirectStepDeps["verifyDeps"],
+            }),
+        arm: caseArms(opts.childStop) as DirectStepDeps["arm"],
+        buildAttempts: opts.buildAttempts ?? 0,
+        maxBuildAttempts: opts.maxChildren ?? 3,
+      }),
+    land: async () => of("land"),
+    decline: async () => of("decline"),
+  };
+
+  const statePath = leanStateFile(repo.repoRoot, ON_ISSUE);
+  // A resume drives the SAME record the first visit left. `crash` forges a visit that died before
+  // its outcome persisted; `freshRecord` clears it so the second visit in the same repository
+  // starts a new run. Anything else resumes the file byte for byte.
+  if (opts.freshRecord === true) rmSync(statePath, { force: true });
+  if (opts.crash !== undefined) {
+    // The dead visit's own rows are removed and the counters come from the engine's fold of what
+    // remains — the `lib/lean-resume-fixture.ts` precedent — with only the two facts that visit
+    // had already settled overlaid: the purse the entry edge spent, and the marker it set.
+    const prior = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
+    // The rows a real drive wrote, up to but NOT INCLUDING the visit that died. Cutting there
+    // rather than filtering by state keeps a run that revisited a state honest: the fold replays
+    // exactly the prefix the dead process persisted.
+    const rows = Array.isArray(prior.steps) ? (prior.steps as Step[]) : [];
+    const kept = rows.slice(0, rows.findIndex((s) => s.state === "direct"));
+    const counters = foldCounters(kept, opts.crash.buildAttempts, opts.crash.draft);
+    // The write-ahead key `startStep` mints is the NEXT attempt number for the state, counted
+    // over the rows that remain — so the fixture counts the same way rather than naming a number.
+    const attempt = kept.filter((s) => s.state === "direct").length + (opts.crash.attempt ?? 0);
+    // The record a process that died mid-visit leaves: the walk up to the attempt's entry edge,
+    // then that visit's OWN write-ahead (no outcome), under the next attempt key `startStep` mints.
+    prior.steps = [
+      ...kept,
+      {
+        key: `${String(ON_ISSUE)}:direct:${String(attempt)}`,
+        state: "direct",
+        startedAt: ON_NOW,
+      },
+    ];
+    prior.counters = counters;
+    prior.state = "direct";
+    // `result` is a CACHE of a run that reached a terminal state, and this record no longer
+    // describes one: the engine refuses a stamped result its own log does not replay to.
+    delete prior.result;
+    writeFileSync(statePath, JSON.stringify(prior, null, 2));
+  }
+  const result = await withStubForge(fakeGhDir(ON_SPEC_BODY), () =>
+    runLean({
+      repoRoot: repo.repoRoot,
+      issue: ON_ISSUE,
+      handlers,
+      seed: {
+        version: seed.version,
+        baseSha: seed.baseSha,
+        // The run's own branch: the fold commits on it, and `publish` pushes it. Left unset it is
+        // "" and every step that reads it refuses the run as an unsafe ref.
+        branch,
+        ...(opts.directFirst === undefined ? {} : { directFirst: opts.directFirst }),
+      },
+      now: () => ON_NOW,
+    }),
+  );
+  const stateFile = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
+  return {
+    result,
+    wt,
+    repoRoot: repo.repoRoot,
+    repository,
+    created,
+    prompts,
+    head: await headOf(wt),
+    stateFile,
+  };
 }
