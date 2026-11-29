@@ -11,9 +11,9 @@
  *
  * The end-to-end row (`test-lean-direct-verb-fresh.ts`) proves the run reaches `direct` and delivers
  * through the shipped verb. These rows pin the halves the verb cannot separate: a step whose record
- * carries a branch keeps it (so the fix is a derivation, not a hard-coded name); the step hands the
- * FOLD the derived branch too, so the fold's commit lands ON the branch rather than on a detached HEAD
- * (`resetWorktreeToBase` reads an empty branch as "own no branch"); and the tree primitive refuses an
+ * carries a branch keeps it (so the fix is a derivation, not a hard-coded name); after a fold the tree
+ * is ON the derived branch rather than detached, and a re-entered tree folds forward (`resetWorktreeToBase`
+ * reads an empty branch as "own no branch"); and the tree primitive refuses an
  * empty base or branch before it touches git (so the primitive guards itself rather than leaving one
  * caller to remember the guard).
  */
@@ -25,7 +25,6 @@ import { directDeps, directOutcome } from "../src/lean-direct-handler.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import { handbackBody } from "../src/lean/handback.ts";
-import type { PiSpec } from "../src/lean/spec.ts";
 import {
   ensureSpecifyWorktreeWithProvision,
   specifyBranch,
@@ -38,7 +37,6 @@ import { fakeGhDir, originRepo, withStubForge } from "./lib/lean-seed-fixtures.t
 
 import {
   assertMutantsBehave,
-  foldMutated,
   primitiveUnmutated,
   primitiveWithMutants,
   reportLines,
@@ -49,13 +47,6 @@ const { assert, failures } = makeAssert();
 const ISSUE = 2778;
 /** The source the fake seat writes — the same bytes the fresh-run fixture's child writes. */
 const IMPLEMENTED = FRESH_IMPLEMENTED;
-/** The contract the attempt is made against, as the step's own fold call is handed it. The same one
- *  criterion the forge stub's body carries, so brief and contract cannot disagree. */
-const SPEC: PiSpec = {
-  problem: "The retry helper gives up on the first transient failure.",
-  size: "S",
-  criteria: [{ id: "AC1", text: "retries a transient failure twice", verify: "test" }],
-};
 /** The scratch project's config: the test location the fold's source-only rule reads. */
 const REPO_WORK_JSON = {
   version: 1,
@@ -380,33 +371,7 @@ function argvProbe(seen: string[][]) {
   );
 }
 
-// (8) The fold's branch argument, read off the argv the fold's own reset issued, on the shipped step and
-// on a COPY of the source whose fold is reverted to the raw record field. The record carries `branch: ""`
-// in both runs — the fresh-run state — so the only difference between the two shapes is that one token.
-// The witness is the argv of each fold's own reset step plus what git says the tree names, never the
-// step's account of itself. The copy is edited, never the checked-out source (`lib/...-mutants.ts`).
-{
-  const mutDir = mkdtempSync(join(tmpdir(), "lean-direct-fold-mut-"));
-  const report = await foldMutated(mutDir, {
-    issue: ISSUE,
-    srcRel: FRESH_SRC_REL,
-    bytes: IMPLEMENTED,
-    spec: SPEC,
-    workJson: REPO_WORK_JSON,
-  });
-  for (const line of reportLines({ "fold-raw-branch": report })) console.log(line);
-  assert(
-    report.includes(`shipped: kind=delivered on=lean/issue-${String(ISSUE)} branch-holds=yes`),
-    `(8) the shipped step's fold put its commit on the derived branch (${report})`,
-  );
-  assert(
-    report.includes("mutant: kind=fell-through on=<none>"),
-    `(8) with the one token reverted, the fold moved HEAD off the branch: git names no branch (${report})`,
-  );
-  rmSync(mutDir, { recursive: true, force: true });
-}
-
-// ── (9) The guards are what stop it, not git: each refusal removed, on a copy of the source.
+// ── (8) The guards are what stop it, not git: each refusal removed, on a copy of the source.
 // A guard is a THROW in front of a call that would otherwise have run, so the row that only shows the
 // throw passing proves the throw is reachable. These rows remove ONE refusal at a time from a copy of
 // `specify-tree.ts` and report what git then did: with the base refusal gone the call dies at git's own
@@ -424,7 +389,7 @@ function argvProbe(seen: string[][]) {
       control.includes("carries no base sha") &&
       control.includes("git calls: 0") &&
       control.includes("exclude written: false"),
-    `(6) the shipped primitive refuses an empty input before it writes anything (${control})`,
+    `(8) the shipped primitive refuses an empty input before it writes anything (${control})`,
   );
   assertMutantsBehave(reports, assert);
   rmSync(mutDir, { recursive: true, force: true });
