@@ -22,6 +22,13 @@
  *     still prints. That half of the asymmetry is deliberate, and the control below
  *     is its pin.
  *
+ *   - **`unreadable` withholds everything.** A list the guard could not read is a
+ *     list whose entries it cannot rule out, so no fragment is safe to name. This
+ *     is the arm the module header calls load-bearing, and it is the one an
+ *     inverted state test would silently turn into a printer: the block at the end
+ *     drives it directly, since no other suite in this family reaches `judge` in
+ *     that state.
+ *
  * Terms, env and the containment check come from `lib/hygiene-denylist-fixture.ts`,
  * and the clause reader from `lib/hygiene-refusal-clause.ts` — one definition of
  * "which fragment did this refusal actually print", shared with the sibling suite.
@@ -30,7 +37,11 @@
  */
 import { rmSync } from "node:fs";
 import { genericCategoryOf, matchDenylist } from "../src/public-denylist.ts";
-import { WITHHELD_NAME, pushSourceRefusal } from "../src/public-hygiene-push-source.ts";
+import {
+  WITHHELD_NAME,
+  judge,
+  pushSourceRefusal,
+} from "../src/public-hygiene-push-source.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import {
   PUSH_VERB,
@@ -39,7 +50,7 @@ import {
   scratchDenylist,
   scratchDir,
 } from "./lib/hygiene-denylist-fixture.ts";
-import { between } from "./lib/hygiene-refusal-clause.ts";
+import { printedOf } from "./lib/hygiene-refusal-clause.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
 
 const dir = scratchDir("hygiene-push-source-generic-");
@@ -76,9 +87,6 @@ const printed = (text: string): string =>
     },
     oddOutput(text),
   );
-
-/** What the refusal printed where git's stdout belongs. */
-const printedOf = (t: string): string => between(t, "git exited 0 and printed ", ", which is not");
 
 const ORDINARY = "warning: rev-parse printed unexpected text";
 
@@ -169,6 +177,56 @@ if (true) {
       "an ordinary non-private fragment still prints on `absent` — diagnostics are not blanked",
     );
   });
+}
+
+// ── `unreadable` withholds every fragment (#2700 adversarial round 5).
+//
+// The three states of `judge` are decided by two comparisons, and the second one
+// (`deny.state !== "absent"`) is what keeps a denylist file the guard could not read
+// from becoming a permission slip. Flipping it to `=== "absent"` keeps every `absent`
+// and every `ok` assertion in this family green — the two arms above pass either way,
+// because they exercise the other two states — and turns the state `public-denylist.ts`
+// says "must not read as 'no list'" into exactly that: every source, directory and git
+// answer printed verbatim for an operator whose denylist is unreadable. `readPublicDenylist`
+// cannot produce that state on demand here (a missing file is ENOENT, which is
+// `absent`), so the state is constructed, as `public-denylist.ts`'s own header says the
+// states are:
+//   - the pure control, on the same fragment the `absent` arm prints, so the withheld
+//     answer is the STATE and not the fragment's shape;
+//   - the same fragment through the refusal's accept arm, which is the surface that
+//     prints it (and the ungated `traceWarn`'s copy of it), so the assertion is on
+//     where the leak would actually appear.
+{
+  assert(
+    judge(ORDINARY, { state: "unreadable", reason: "EACCES" }) === WITHHELD_NAME,
+    "`unreadable` withholds a fragment that `absent` prints",
+  );
+  const unreadable = (text: string): string =>
+    pushSourceRefusal(
+      {
+        subcommand: "rev-parse",
+        flags: ["--verify", "--quiet"],
+        pushVerb: PUSH_VERB,
+        source: "a-source-with-no-private-name",
+        cwd: "/tmp/an/ordinary/tree",
+        denylist: { state: "unreadable", reason: "EACCES" },
+        standing: "a push source could not be resolved to a commit",
+      },
+      oddOutput(text),
+    );
+  // Precondition: the same fragment does print on `absent`, in this same arm, so the
+  // withheld answer below cannot come from the fragment or the arm.
+  assert(
+    printedOf(printed(ORDINARY)) === ORDINARY && printedOf(unreadable(ORDINARY)) === WITHHELD_NAME,
+    "same fragment, same arm: printed on `absent`, withheld on `unreadable` — the state decides",
+  );
+  // And the term-bearing fragment, which the generic set does not classify, so the
+  // withhold cannot be credited to the generic tier either: on `unreadable` an
+  // ordinary-looking fragment goes too, which is the whole point of the arm.
+  assert(
+    printedOf(unreadable(`warning: rev-parse printed ${TERMS[0]} twice`)) === WITHHELD_NAME,
+    "a fragment only the operator's entries would catch is withheld on `unreadable` too",
+  );
 }
 
 rmSync(dir, { recursive: true, force: true });
