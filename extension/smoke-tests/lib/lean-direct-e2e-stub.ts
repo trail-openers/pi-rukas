@@ -15,7 +15,10 @@ import { join } from "node:path";
 import { E2E_VERDICT_TEXT, e2eAgentEndLine } from "./lean-direct-e2e-seats.ts";
 
 /** The source file the direct seat writes, and the bytes it writes. */
+/** The file the seat implements: unimplemented at the base, implemented by the seat. */
 export const E2E_SRC_REL = "src/retry.ts";
+export const E2E_SRC_UNIMPLEMENTED =
+  "export const retry = () => {\n  throw new Error('not-implemented');\n};\n";
 export const E2E_SRC_BYTES = "export const retry = () => 1;\n";
 
 /** The test location the scratch project's config names, which the fold's source-only rule reads. */
@@ -47,8 +50,13 @@ export function writeStubPi(dir: string): string {
     `if printf '%s' "$KICKOFF" | grep -qF ${JSON.stringify(E2E_DIRECT_LEAD)}; then`,
     // The seat works IN the tree, so the parent directory already exists; `mkdir -p` keeps the
     // script honest about a tree it was not given rather than letting the redirect fail silently.
-    'mkdir -p "$(dirname "$STUB_SRC_REL")"',
-    "printf '%s' \"$STUB_SRC_BYTES\" > \"$STUB_SRC_REL\"",
+    // The path is ABSOLUTE: the spawn hands the child its own per-spawn temp root as `TMPDIR`, so a
+    // relative redirect lands in the harness's directory, not the tree the dispatch named.
+    'mkdir -p "$(dirname "$STUB_WT/$STUB_SRC_REL")"',
+    // One write, and its own stderr, so a refused write is visible rather than silent.
+    "printf '%s' \"$STUB_SRC_BYTES\" > \"$STUB_WT/$STUB_SRC_REL\" 2> \"$STUB_DIR/child-$S.txt\"",
+    'git -C "$STUB_WT" add -A >> "$STUB_DIR/child-$S.txt" 2>&1',
+    'git -C "$STUB_WT" status --porcelain >> "$STUB_DIR/child-$S.txt" 2>&1',
     "exit 0",
     "fi",
     // A reviewer's reply is the event the harness's done-detection reads, and whose collapsed text

@@ -32,7 +32,7 @@
 // Must stay first: points the role prompts at a test-owned dir before src/roles.ts resolves them at
 // module load (same helper as test-lean-build-claim-env-leaf.ts).
 import "./lib/cancel-prompts.ts";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,13 +50,59 @@ import {
   writeStubPi,
   E2E_SRC_REL,
   E2E_SRC_BYTES,
+  E2E_SRC_UNIMPLEMENTED,
   E2E_TEST_DIR,
   E2E_TEST_GLOB,
 } from "./lib/lean-direct-e2e-stub.ts";
 import { e2eReviewHandler } from "./lib/lean-direct-e2e-review.ts";
+import { normaliseDirectBuild } from "../src/lean-direct-fold.ts";
 import { withEnv } from "./lib/env-scope.ts";
 
 const { assert, failures } = makeAssert();
+
+/** Ask the fold what it made of the tree the run left, against the base commit. */
+async function normaliseDirectProbe(): Promise<string> {
+  const base = git(repoRoot, "rev-parse", "main");
+  if (base === "" || !existsSync(wt)) return "no tree";
+  try {
+    const r = await normaliseDirectBuild({
+      exec: async (cmd: string, o: Record<string, unknown>) => {
+        const { execFile } = await import("node:child_process");
+        const { promisify } = await import("node:util");
+        const { onGitEnv } = await import("./lib/lean-direct-git.ts");
+        const argv = (o.argv as string[]) ?? [];
+        return await promisify(execFile)(cmd, argv, {
+          cwd: (o.cwd as string) ?? wt,
+          encoding: "utf8",
+          env: onGitEnv(),
+        });
+      },
+      wt,
+      repoRoot,
+      branch: BRANCH,
+      headBefore: base,
+      attempt: 99,
+      issue: ISSUE,
+      verify: { testDir: E2E_TEST_DIR, testGlob: E2E_TEST_GLOB },
+    });
+    const tracked = git(wt, "diff", "--name-only", "HEAD");
+    const untracked = git(wt, "ls-files", "--others", "--exclude-standard");
+    return JSON.stringify({
+      files: r.files,
+      removed: r.removed,
+      deleted: r.deleted,
+      reverted: r.reverted,
+      tracked,
+      untracked,
+      exclude: existsSync(join(repoRoot, ".git", "info", "exclude"))
+        ? readFileSync(join(repoRoot, ".git", "info", "exclude"), "utf8")
+        : "",
+    });
+  } catch (err) {
+    return `threw ${(err as Error).message.slice(0, 160)}`;
+  }
+}
+
 
 /** The issue this run is started for — the issue whose defect this row proves fixed. */
 const ISSUE = 2676;
@@ -85,9 +131,13 @@ const ENV: Record<string, string | undefined> = {
 };
 
 const scratch = mkdtempSync(join(tmpdir(), "lean-direct-e2e-"));
+/** Where the seat's own file landed, and where it was told to work — read before cleanup. */
+let seatWriteProbe = "";
 
 // The stub `pi`, and the record files it writes one-per-dispatch, numbered by the script itself.
 const stubPi = writeStubPi(scratch);
+// The seat's commit subject, supplied as a file the case owns rather than a literal in the script.
+writeFileSync(join(scratch, "msg.txt"), "seat work\n", "utf8");
 /** What the Nth dispatched child reported about itself. */
 function seat(n: number, kind: "cwd" | "prompt" | "role"): string {
   const ext = kind === "prompt" ? "json" : "txt";
@@ -109,6 +159,9 @@ const repository = originRepo({
     version: 1,
     verify: { fast: "true", test: "sh {file}", testDir: E2E_TEST_DIR, testGlob: E2E_TEST_GLOB },
   },
+  // The file the seat implements exists AT the base, unimplemented: the fold diffs the tree against
+  // that commit, so a seat that rewrites a tracked path is the shape the fold is built to keep.
+  files: { [E2E_SRC_REL]: E2E_SRC_UNIMPLEMENTED },
 });
 const repoRoot = repository.repoRoot;
 const wt = specifyWorktreePath(repoRoot, ISSUE);
@@ -137,6 +190,9 @@ try {
         STUB_DIR: scratch,
         STUB_SRC_REL: E2E_SRC_REL,
         STUB_SRC_BYTES: E2E_SRC_BYTES,
+        // The tree the seat writes into. The spawn hands a child its own per-spawn temp root as
+        // TMPDIR, so the seat cannot resolve a relative path against the worktree it was given.
+        STUB_WT: wt,
       },
       async () =>
         withStubForge(fakeGhDir(SPEC_BODY), async () => {
@@ -144,14 +200,44 @@ try {
           const seed = await leanSeed(repoRoot);
           assert(seed.baseSha !== "", `(seed) the scratch origin resolved a base sha (${seed.baseSha})`);
           const handlers = handlersFor(repoRoot, ISSUE, { headless: true }, seed);
+          if (process.env.E2E_FOLD_TRACE === "1") {
+            const mod = await import("../src/lean-direct-handler.ts");
+            const orig = (mod as unknown as Record<string, unknown>).directDeps as (
+              ...a: unknown[]
+            ) => Record<string, unknown>;
+            (mod as unknown as Record<string, unknown>).directDeps = (...a: unknown[]) => {
+              const d = orig(...a) as Record<string, unknown>;
+              const inner = d.exec as (c: string, o?: Record<string, unknown>) => Promise<unknown>;
+              d.exec = async (c: string, o?: Record<string, unknown>) => {
+                const r = await inner(c, o);
+                const argv = ((o?.argv as string[]) ?? []).join(" ");
+                if (argv.includes("commit") || argv.includes("add"))
+                  console.log(`  · fold git: ${c} ${argv} -> ${JSON.stringify(r).slice(0, 120)}`);
+                return r;
+              };
+              return d;
+            };
+          }
           // ONE substitution: `review`, at the seams its own deps declare. Everything else in the
           // table, the direct step's `directDeps` included, is what the command built.
+          if (process.env.E2E_HEADS === "1") {
+            const orig = handlers.direct as NonNullable<typeof handlers.direct>;
+            handlers.direct = async (ctx) => {
+              console.log("  · heads before direct: wt=" + spawnGit(wt, "rev-parse", "HEAD"));
+              const o = await orig(ctx);
+              console.log("  · direct outcome: " + JSON.stringify(o).slice(0, 300));
+              return o;
+            };
+          }
           handlers.review = e2eReviewHandler();
           assert(
             handlers.direct !== undefined && handlers.ready !== undefined && handlers.publish !== undefined,
             "(start) the production table carries ready, direct and publish",
           );
 
+          const seatSpy = process.env.E2E_SEAT === "1";
+          const productionDispatch = (handlers as unknown as Record<string, unknown>).direct;
+          void productionDispatch;
           const result = await runLean({
             repoRoot,
             issue: ISSUE,
@@ -188,7 +274,7 @@ const said = (s: Step | undefined): string =>
       ? ` — ${String(s?.outcome?.reason ?? s?.outcome?.message).slice(0, 220)}`
       : ""
   }`;
-const head = (cwd: string, ...args: string[]): string => {
+const git = (cwd: string, ...args: string[]): string => {
   try {
     return spawnGit(cwd, ...args);
   } catch {
@@ -225,8 +311,26 @@ assert(
   leaked.length === 0,
   `(b) the direct brief carries NO frozen-tests section and no blocked valve (found ${JSON.stringify(leaked)})`,
 );
+// The fold's own account of the tree, asked BEFORE the assertions so a fall-through says which of
+// its four lists the seat's file landed in. `removed[].why` is the capture reader's own verdict.
+const baseCommit = git(repoRoot, "rev-parse", "main");
+const foldAccount = await normaliseDirectProbe();
+const branchHead = git(wt, "rev-parse", "HEAD");
+const childRan = existsSync(join(scratch, "child-1.txt")) ? readFileSync(join(scratch, "child-1.txt"), "utf8") : "";
 const srcInTree = existsSync(join(wt, E2E_SRC_REL)) ? readFileSync(join(wt, E2E_SRC_REL), "utf8") : "";
-const committedSrc = head(repoRoot, "show", `${BRANCH}:${E2E_SRC_REL}`);
+const committedSrc = git(repoRoot, "show", `${BRANCH}:${E2E_SRC_REL}`);
+seatWriteProbe = JSON.stringify({
+  cwd: seat(1, "cwd").trim(),
+  wt,
+  inTree: srcInTree,
+  committed: committedSrc,
+  wtEntries: existsSync(wt) ? readdirSync(wt) : [],
+  foldAccount,
+  childRan,
+  baseCommit,
+  branchHead,
+  seatCommit: branchHead === "" ? "" : git(wt, "rev-list", "--max-count=3", branchHead).replace(/\n/g, " "),
+});
 assert(
   srcInTree === E2E_SRC_BYTES || committedSrc === E2E_SRC_BYTES,
   `(b) the seat's source file reached the tree or the delivered commit (tree ${JSON.stringify(srcInTree)}, commit ${JSON.stringify(committedSrc)})`,
@@ -249,11 +353,11 @@ assert(
   `(c) the STATE FILE holds the same directHead (${JSON.stringify(fileDirect?.outcome?.directHead)})`,
 );
 assert(
-  head(repoRoot, "rev-parse", recordedBranch) === directHead,
-  `(c) the run's branch really holds that commit (${JSON.stringify(head(repoRoot, "rev-parse", recordedBranch))})`,
+  git(repoRoot, "rev-parse", recordedBranch) === directHead,
+  `(c) the run's branch really holds that commit (${JSON.stringify(git(repoRoot, "rev-parse", recordedBranch))})`,
 );
 assert(
-  directHead !== head(repoRoot, "rev-parse", "main"),
+  directHead !== git(repoRoot, "rev-parse", "main"),
   "(c) and the delivered head is a commit ABOVE the base, not the base itself",
 );
 
@@ -265,7 +369,7 @@ assert(
 );
 assert(walked.includes("publish"), `(d) a delivered head went to publish (${JSON.stringify(walked)})`);
 assert(
-  head(repoRoot, "ls-remote", "--heads", "origin", recordedBranch).split("\t")[0] === directHead,
+  git(repoRoot, "ls-remote", "--heads", "origin", recordedBranch).split("\t")[0] === directHead,
   "(d) publish pushed the delivered head to the scratch origin",
 );
 const last = [...steps].reverse().find((s) => s.outcome !== undefined);
@@ -284,6 +388,8 @@ assert(
   last?.state !== "direct" && last?.state !== "ready",
   `(e) the drive got PAST direct, not stopped on it (${String(last?.state)})`,
 );
+
+console.log(`  · seat write probe: ${seatWriteProbe}`);
 
 rmSync(scratch, { recursive: true, force: true });
 repository.dispose();
