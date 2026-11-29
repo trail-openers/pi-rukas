@@ -315,6 +315,13 @@ export function withoutItems(
   return findings.map((f) => ({
     ...f,
     toolUses: f.toolUses.filter((i) => !dropped.has(i)),
+    // #2703: the delivery group is the barrier's verdict, not this stage's, so
+    // the two operator-line stages (conflicts, dedupe) that drop items here must
+    // not be able to change what an angle is recorded as having delivered.
+    // Named explicitly so the spread's contract is checkable at this one site.
+    delivered: f.delivered,
+    extractedItems: f.extractedItems,
+    cost: f.cost,
   }));
 }
 

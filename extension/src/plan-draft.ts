@@ -16,6 +16,7 @@
 import { exec } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
+import type { AngleFindings, PlanItemKind, PlanItemKindName } from "./plan-angle-verdict.ts";
 import { epicSubIssues } from "./plan-angles.ts";
 import { applyOperatorConflicts } from "./plan-draft-conflicts.ts";
 import { applyOperatorDedupe } from "./plan-draft-dedupe.ts";
@@ -74,23 +75,10 @@ export { anglePromptsFor, type Angle } from "./plan-angles.ts";
 // Phase 3 — draft synthesis (driver assembles the body)
 // ---------------------------------------------------------------------------
 
-export interface AngleFindings {
-  name: string;
-  ok: boolean;
-  text: string;
-  /** Structured items from this angle's tool calls (empty = zero valid calls). */
-  toolUses: PlanItemKind[];
-  /** Why the angle is not ok (timeout/provider/prose-only) — rendered, never hidden. */
-  failure?: string;
-}
-
-export interface PlanItemKind {
-  kind: PlanItemKindName;
-  text: string;
-  angle: string;
-}
-
-export type PlanItemKindName = (typeof PLAN_ITEM_KINDS)[number];
+// AngleFindings / PlanItemKind / PlanItemKindName live in plan-angle-verdict.ts
+// (the 500-line seam, AGENTS.md §12) and are re-exported for existing consumers —
+// the barrier, the guard, the drafting stages and the tests all read them from here.
+export type { AngleFindings, PlanItemKind, PlanItemKindName };
 
 /**
  * Extract report_plan_item calls from an angle's tool_uses (the structured

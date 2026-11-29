@@ -21,6 +21,7 @@
  */
 import type { DispatchHost } from "./async-jobs-lifecycle.ts";
 import type { dispatchCore } from "./dispatch.ts";
+import { angleDelivered, angleDelivery, angleFailure } from "./plan-angle-verdict.ts";
 import { DESCRIPTOR_DATA_FRAMING, anglePromptsFor } from "./plan-angles.ts";
 import type { AngleFindings, MechanicalInventory, PlanItemKind } from "./plan-draft.ts";
 import { extractPlanItems, renderPriorContext } from "./plan-draft.ts";
@@ -363,28 +364,21 @@ export async function runInvestigation(
           if (!tu || typeof tu !== "object") return false;
           return (tu as { name?: string }).name === "report_plan_item";
         }).length;
-        // Structured-first (D8, fail-closed): an angle is "ok" only when the
-        // dispatch succeeded AND it produced at least one structured item.
-        const ok = r.ok && !r.errorStop && toolUses.length > 0;
-        // Disclosure (vipune fixture run, C3/C5): a failed angle used to
-        // vanish silently from the drafted body and the result. The failure
-        // reason travels on the finding so both render sites can show the
-        // hole (a timed-out child exits 143 under the timeout above).
-        const failure = ok
-          ? undefined
-          : !r.ok
-            ? `dispatch failed or timed out (exit ${r.exitCode ?? "?"}${r.exitCode === 143 ? " — killed at the dispatch bound" : ""})`
-            : r.errorStop
-              ? "provider error mid-stream"
-              : rawCalls === 0
-                ? "0 report_plan_item calls — reporter may not have loaded (check pi version / --extension)"
-                : "returned no structured items (prose only)";
+        // Structured-first (D8, fail-closed), #2703: the delivery test and its
+        // wording both come from the extracted ITEMS, never from raw tool-call
+        // presence (see `angleDelivered` / `angleFailure`).
+        const extracted = extractPlanItems(toolUses, a.name);
+        const ok = angleDelivered(r, extracted.length);
+        const failure = angleFailure(r, rawCalls, extracted.length);
         return {
           name: a.name,
           ok,
           text: r.text,
-          toolUses: extractPlanItems(toolUses, a.name),
+          toolUses: extracted,
           failure,
+          // The delivery group, recorded ONCE here (plan-angle-verdict.ts) and
+          // preserved verbatim by every post-barrier spread.
+          ...angleDelivery(r, ok, failure, extracted.length),
         };
       }),
     ),

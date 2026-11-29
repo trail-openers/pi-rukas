@@ -67,7 +67,18 @@ export function applyNeverClaimFilter(
         `NEVER CLAIM filter dropped ${dropped.length} item(s) from angle "${f.name}": matched the operator's phrase ${d.phraseIndex + 1} (exact normalised substring, verbatim-only). Neither the phrase nor the dropped item's text is quoted here — the driver appends this line to the body it then scans for that phrase. Dropped item kind: [${d.kind}].`,
       );
     }
-    return { ...f, toolUses: kept };
+    return {
+      ...f,
+      toolUses: kept,
+      // #2703: the delivery group is the barrier's record of what the child
+      // delivered, so it survives the filter BYTE-IDENTICAL — `extractedItems`
+      // stays the pre-filter count even when every item of an angle is dropped
+      // here. Rebuilding the three fields explicitly (rather than leaning on
+      // `{ ...f }` alone) is what makes the spread's contract checkable.
+      delivered: f.delivered,
+      extractedItems: f.extractedItems,
+      cost: f.cost,
+    };
   });
   return { findings: out, disclosure, droppedCount };
 }

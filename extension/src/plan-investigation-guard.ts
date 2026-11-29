@@ -135,6 +135,32 @@ const isShape = (x: unknown): x is Record<string, unknown> => isPlainObj(x) && i
 const isToolUse = (x: unknown): boolean =>
   isShape(x) && isStr(x.kind) && isStr(x.text) && isStr(x.angle);
 
+/**
+ * #2703 — the per-angle delivery group (`delivered` / `extractedItems` / `cost`)
+ * is admitted as ONE group or not at all, and only in the shape the barrier
+ * writes. Each incoherent variant is a MISS, not a filing: `delivered` with no
+ * `extractedItems` is a verdict that cannot name what was delivered; the count
+ * with no `delivered` is bytes no producer emits; and `delivered: false` beside
+ * `ok: true` asserts an angle both delivered nothing and ran. `cost` is optional
+ * WITHIN the group — the barrier records it only when the dispatch reported
+ * usage (a result rebuilt from disk reports none) — so its absence is a run with
+ * no usage, never a miss on its own. All three absent is well-formed and means
+ * delivered, which is also what an entry written before #2703 means.
+ */
+const isDeliveryGroup = (x: Record<string, unknown>): boolean => {
+  const marker = x.delivered !== undefined;
+  const counted = x.extractedItems !== undefined;
+  if (!marker && !counted) return x.cost === undefined || isNum(x.cost);
+  if (!marker || !counted) return false;
+  return (
+    typeof x.delivered === "boolean" &&
+    (x.delivered === true || x.ok === false) &&
+    Number.isSafeInteger(x.extractedItems) &&
+    (x.extractedItems as number) >= 0 &&
+    (x.cost === undefined || isNum(x.cost))
+  );
+};
+
 const isFinding = (x: unknown): boolean =>
   isShape(x) &&
   isStr(x.name) &&
@@ -142,7 +168,8 @@ const isFinding = (x: unknown): boolean =>
   isStr(x.text) &&
   Array.isArray(x.toolUses) &&
   x.toolUses.every(isToolUse) &&
-  (x.failure === undefined || isStr(x.failure));
+  (x.failure === undefined || isStr(x.failure)) &&
+  isDeliveryGroup(x);
 
 const isGap = (x: unknown): boolean =>
   isShape(x) &&
