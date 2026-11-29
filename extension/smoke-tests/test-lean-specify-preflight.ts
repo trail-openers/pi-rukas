@@ -28,8 +28,8 @@
  *   (e) no `verify.test` at all keeps its old verdict and its old wording, and
  *       still dispatches nobody;
  *
- * The OFF arm of all three throws — `PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT=0` — is
- * `test-lean-specify-preflight-off.ts`, split for the 500-line gate (AGENTS §12).
+ * The probe is unconditional since #2657 retired `PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT`; the arm that
+ * skips it is a test seam (`SpecifyDeps.skipPreflight`), pinned by `test-lean-specify-off-golden.ts`.
  */
 
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";

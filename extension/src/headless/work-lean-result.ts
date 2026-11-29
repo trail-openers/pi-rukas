@@ -45,7 +45,7 @@
  */
 
 import { redactClip } from "../decision-log.ts";
-import { RED_TEST_GAP } from "../lean/specify-gap-switch.ts";
+import { RED_TEST_GAP } from "../lean/specify-attempt.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
 import { type LeanRun, type Outcome, REPORT_STATES, type Step } from "../lean/state.ts";
 import { budgetSentence, budgetTrio } from "../lean/step-budget.ts";
@@ -66,8 +66,9 @@ import { leanGates, reviewBoundSentence } from "./work-lean-gates.ts";
 import { leanHandoff } from "./work-lean-handoff.ts";
 import { prStateOf, prUrlOf, publishedHeadOf, reviewCompleteOf } from "./work-lean-pr.ts";
 
-/** The full head the newest `review` fix wave started from (`PI_ENSEMBLE_LEAN_PREFIX_HEAD`); absent when
- * no review recorded one. Lean-only, so it is typed here rather than on the shared `IssueResult`. */
+/** The full head the newest `review` fix wave started from, saved by the review step before its
+ * fixer ran (`holdPreFixHead`, `lean/review-log.ts`); absent when no review recorded one. Lean-only,
+ * so it is typed here rather than on the shared `IssueResult`. */
 type LeanOnly = { preFixHead?: string };
 
 /** What `work` reports for a finished PR waiting on a person (#1675's vocabulary). */

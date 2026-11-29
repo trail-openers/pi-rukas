@@ -33,7 +33,7 @@ import { testsFromLog } from "../lean-log.ts";
  *
  * The kinds are deliberately apart. `no-red-test` is a VERDICT — the run ends
  * `not-ready` with named rules. `red-test-gap` is this step's own child failing to
- * prove a criterion red, which hands the run back (`specify-gap-switch.ts`). A THROW
+ * prove a criterion red, which hands the run back (`RED_TEST_GAP`, `specify-attempt.ts`). A THROW
  * is infrastructure — an unhealthy base, a worktree the step does not own, a
  * dispatch that died, a commit that did not contain what it was told to — and the
  * engine turns it into handed-back exit 10 without blaming the issue.
@@ -57,8 +57,8 @@ import { providerWaitNote, waitOutProviderFault } from "./provider-wait.ts";
 import { specFor } from "./spec-for.ts";
 import { type PiSpec, readiness } from "./spec.ts";
 import { runSpecifyAttempt } from "./specify-attempt.ts";
+import { RED_TEST_GAP } from "./specify-attempt.ts";
 import type { CaptureResult } from "./specify-capture.ts";
-import { RED_TEST_GAP } from "./specify-gap-switch.ts";
 import { assertRunnerCanRunTests } from "./specify-preflight.ts";
 import { testCriteria } from "./specify-prompt.ts";
 import type { TestRunLimits } from "./specify-proof.ts";
@@ -125,6 +125,13 @@ export interface SpecifyDeps {
    * can otherwise read.
    */
   observeVerdict?: (v: { refused: string[]; silent: boolean }) => void;
+  /**
+   * Skip the runner probe, the way the release before the probe ran: the step asks the project's
+   * runner NOTHING before the dispatch, so none of `specify-preflight.ts`'s throws is reachable.
+   * Product code never supplies it; the pre-preflight golden drives a run from that release, whose
+   * runner fails the probe the step would otherwise hand back on.
+   */
+  skipPreflight?: boolean;
 }
 
 /** The rules a spec fails on re-read, or [] when it still holds. Read through the
@@ -327,12 +334,15 @@ export async function specifyOutcome(ctx: HandlerCtx, deps: SpecifyDeps): Promis
   //     prints nothing naming the file, and the step would decline on the work
   //     it never judged. A configured runner that cannot run an EMPTY test file
   //     throws here — no dispatch, no model call, no rows.
-  const probeNote = await assertRunnerCanRunTests(deps.exec, {
-    wt,
-    template: runnerTemplate,
-    ...(testLocation === undefined ? {} : { testLocation }),
-    ...(deps.preflightLimits === undefined ? {} : { limits: deps.preflightLimits }),
-  });
+  const probeNote =
+    deps.skipPreflight === true
+      ? undefined
+      : await assertRunnerCanRunTests(deps.exec, {
+          wt,
+          template: runnerTemplate,
+          ...(testLocation === undefined ? {} : { testLocation }),
+          ...(deps.preflightLimits === undefined ? {} : { limits: deps.preflightLimits }),
+        });
   // The run's frozen test record, read ONCE. The quota seed does not change
   // while the boundary runs (nothing commits in between), so reading it per
   // `validate` invocation would just re-fold the step log for the same answer.

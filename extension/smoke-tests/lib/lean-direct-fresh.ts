@@ -181,6 +181,9 @@ export async function runFreshCase(opts: {
           verify: {
             fast: "true",
             test: FRESH_RUNNER,
+            // The roster is unconditional (#2657 retired its switch): name the command that writes the
+            // JUnit report the roster enumerates, as the run-start rule asks.
+            roster: "sh roster.sh {report}",
             testDir: FRESH_TEST_DIR,
             testGlob: FRESH_TEST_GLOB,
           },

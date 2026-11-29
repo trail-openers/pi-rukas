@@ -18,7 +18,6 @@ import { readyOutcome } from "../src/lean/command.ts";
 import { defaultConfig } from "../src/lean/config.ts";
 import { rosterStartProblem } from "../src/lean/verify-roster-command.ts";
 import { runEditedBaseVersions } from "../src/lean/verify-roster-edited.ts";
-import { withEnv } from "./lib/env-scope.ts";
 import { gitTestEnv } from "./lib/git-test-env.ts";
 import { makeAssert, tempDir } from "./lib/lean-engine-fixtures.ts";
 import { BODY } from "./lib/lean-seed-fixtures.ts";
@@ -47,8 +46,8 @@ for (const test of [
 for (const test of ["cargo test {file}", "sh runner.sh {file}", "scripts/pytest.sh {file}"]) {
   const said = rosterStartProblem({ test }) ?? "";
   assert(
-    said.includes("set verify.roster to write one to {report}") &&
-      said.includes("PI_ENSEMBLE_LEAN_PROJECT_ROSTER=0"),
+    said.includes("set verify.roster to a command that writes one to {report}") &&
+      said.includes("verify.testDir and verify.testGlob"),
     `(a) ${test} is refused naming verify.roster and {report} (${said})`,
   );
 }
@@ -56,12 +55,10 @@ assert(
   rosterStartProblem({ test: "cargo test {file}", roster: "sh roster.sh {report}" }) === undefined,
   "(a) an explicit verify.roster starts whatever verify.test is",
 );
-await withEnv({ PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0" }, async () => {
-  assert(
-    rosterStartProblem({ test: "cargo test {file}" }) === undefined,
-    "(a) the roster's off arm asks nothing",
-  );
-});
+assert(
+  rosterStartProblem({}) === undefined,
+  "(a) a config with no verify.test asks nothing — there is no runner to derive from",
+);
 
 const repo = tempDir();
 try {
@@ -89,7 +86,8 @@ try {
   const refused = await ready("cargo test {file}");
   const rule = refused.facts.failedRules.join(" ");
   assert(
-    refused.kind === "setup" && rule.includes("set verify.roster to write one to {report}"),
+    refused.kind === "setup" &&
+      rule.includes("set verify.roster to a command that writes one to {report}"),
     `(a) ready refuses the run at its start (${refused.kind}: ${rule})`,
   );
   const started = await ready("pytest -q {file}");

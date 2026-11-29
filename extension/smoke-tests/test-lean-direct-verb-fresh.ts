@@ -97,7 +97,6 @@ const childEnv: Record<string, string> = {
   // The shipped default is the mode under test — the run must reach `direct` because the switch is ON.
   PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
   PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1",
-  PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
   PI_ENSEMBLE_LEAN_DETECT_VERIFY: "0",
   PI_ENSEMBLE_QUIET_STATUS: "1",
   PI_ENSEMBLE_HANDOFF_CHANNEL: "host",

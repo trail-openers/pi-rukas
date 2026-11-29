@@ -48,7 +48,6 @@ import { failureLines } from "../work-driver-verify-failures.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
 import { porcelain } from "./build-git.ts";
 import type { HandlerCtx } from "./engine.ts";
-import { leanProjectRosterEnabled } from "./project-roster-switch.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
 import { assertSpecifyWorktreeOwned, specifyBranch, specifyWorktreePath } from "./specify-tree.ts";
 import type { PreexistingTierRecord, ProjectRosterRecord } from "./state-outcome-maps.ts";
@@ -73,7 +72,6 @@ import { type FrozenClause, composedTierRed, frozenClause } from "./verify-red-r
 import {
   type RosterArbitration,
   arbitrateTierWithRoster,
-  buildProjectRoster,
   rosterHandbackReason,
 } from "./verify-roster.ts";
 import {
@@ -192,15 +190,14 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
   // 5. The project's OWN pre-existing tests, at head and at the base, before any tier runs: their verdict
   // ranks with the frozen contract's, and a run that produced no roster must hand back rather than reach
   // a tier that could grade it green. The base side runs in its own throwaway checkout, so it pays for
-  // itself once and is the only base read a GREEN depends on. The off arm runs NONE of this: no
-  // enumeration, no suite run, no roster on the record, and the land gate asks only the verdict kinds it
-  // asked before.
+  // itself once and is the only base read a GREEN depends on. A caller that supplies no builder
+  // (`deps.buildRoster`) runs the step as the release before the roster did: none of this happens.
   let roster: ProjectRosterRecord | undefined;
   let rostered: Executed | undefined;
   // A roster red's record rides only on the step's red: the tiers below arbitrate on a green roster alone.
   let redRoster: ProjectRosterRecord | undefined;
-  if (leanProjectRosterEnabled()) {
-    const built = await buildProjectRoster({
+  if (deps.buildRoster !== undefined) {
+    const built = await deps.buildRoster({
       exec: deps.exec,
       repoRoot,
       wt,
