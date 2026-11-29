@@ -131,7 +131,7 @@ export interface FreshRun {
  * in: untracked and unstaged. `writeFileSync`'s `mode` option applies only on CREATE, so the mode is set
  * by its own call: the same path can be written twice across a run's turns.
  */
-function put(dir: string, rel: string, text: string): void {
+export function put(dir: string, rel: string, text: string): void {
   const target = path.join(dir, rel);
   mkdirSync(path.dirname(target), { recursive: true });
   writeFileSync(target, text);

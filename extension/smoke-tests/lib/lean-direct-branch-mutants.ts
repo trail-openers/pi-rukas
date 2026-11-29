@@ -15,15 +15,30 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { gitTestEnv } from "./git-test-env.ts";
 import type { makeAssert } from "./lean-engine-fixtures.ts";
+import { runDirectAttempt } from "../../src/lean-direct-step.ts";
+import { ensureSpecifyWorktreeWithProvision } from "../../src/lean/specify-tree.ts";
+import type { PiSpec } from "../../src/lean/spec.ts";
+import type { DispatchResult, DispatchSpec } from "../../src/types.ts";
 
 /** The source file the mutants cut their copy of the primitive from, relative to the copied extension root. */
 const TREE = "src/lean/specify-tree.ts";
+
+/** The step file whose fold call the raw-branch mutant edits. */
+const STEP = "src/lean-direct-step.ts";
 
 /** The file the two refusals live in, relocated out of the capped `lean/` tree. */
 const GUARDS = "src/lean-tree-inputs.ts";
@@ -34,6 +49,23 @@ const BRANCH_GUARD = '  if (opts.branch.trim() === "")';
 
 /** This module's own extension root — the source the copies are cut from. */
 const EXTENSION = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** The step's fold call as it stands in the source — the one line the raw-branch mutant reverts. */
+const FOLD_BRANCH_ARG = "    // The DERIVED branch, never the raw record field. See `DirectCtx.run`.\n    branch: ctx.run.branch,";
+
+/** A seat that writes one source file and answers — the shape `runDirectAttempt`'s child leaves. */
+function seatResult(spec: DispatchSpec, writes: (cwd: string) => void): DispatchResult {
+  writes(spec.cwd ?? "");
+  return {
+    role: spec.role,
+    ok: true,
+    text: "done",
+    toolUses: [],
+    ms: 1,
+    exitCode: 0,
+    usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 1 },
+  };
+}
 
 /** The two mutants, each removing exactly one of the primitive's refusals. */
 const MUTANTS: Record<string, { base: boolean; branch: boolean }> = {
@@ -169,17 +201,23 @@ function scratchRepo(dir: string, name: string, files: Record<string, string>): 
 }
 
 /** Copy `extension/src` next to `dir` and return the copied extension's root. */
-function copyExtension(dir: string, dropBase = false, dropBranch = false): string {
-  const ext = join(
-    dir,
-    `ext-${dropBase ? "b" : ""}${dropBranch ? "r" : ""}`.replace(/-$/, "-clean"),
-  );
+function copyExtension(
+  dir: string,
+  dropBase = false,
+  dropBranch = false,
+  rawFoldBranch = false,
+  tag = "",
+): string {
+  const suffix = tag !== "" ? tag : `${dropBase ? "b" : ""}${dropBranch ? "r" : ""}${rawFoldBranch ? "f" : ""}`;
+  const ext = join(dir, `ext-${suffix === "" ? "clean" : suffix}`);
   mkdirSync(ext, { recursive: true });
   cpSync(join(EXTENSION, "src"), join(ext, "src"), { recursive: true });
   for (const f of ["package.json", "tsconfig.json"]) {
     cpSync(join(EXTENSION, f), join(ext, f));
   }
-  symlinkSync(join(EXTENSION, "node_modules"), join(ext, "node_modules"), "dir");
+  // `realpathSync` because a relative symlink inside a tree bun resolves as a module root lands the
+  // copy's imports outside the copy.
+  symlinkSync(realpathSync(join(EXTENSION, "node_modules")), join(ext, "node_modules"), "dir");
   if (dropBase) {
     mutate(
       join(ext, GUARDS),
@@ -194,6 +232,19 @@ function copyExtension(dir: string, dropBase = false, dropBranch = false): strin
       BRANCH_GUARD,
       '  if (false && opts.branch.trim() === "")',
       "primitive branch",
+    );
+  }
+  if (rawFoldBranch) {
+    // The shipped fold argument, comment and all, replaced by the bare record read — the defect the row
+    // is about. The comment is part of the token on purpose: the mutant names the whole shipped
+    // expression, so a source that lost the comment fails here rather than leaving a mutant that mutates
+    // nothing. `tag` makes the copy's bytes unique, so bun cannot serve one shape's compiled module to
+    // the other (`driveFold`'s header).
+    mutate(
+      join(ext, STEP),
+      FOLD_BRANCH_ARG,
+      `    // MUTANT-${tag}: the raw record field, the shape this finding is about.\n    branch: ctx.run.branch,`,
+      "fold branch",
     );
   }
   return ext;
@@ -234,10 +285,9 @@ export async function primitiveWithMutants(dir: string): Promise<Record<string, 
 }
 
 /**
- * What each mutant MUST be seen doing, so a mutant that quietly stopped being a mutant cannot report a
- * pass. The control row is asserted by the caller (it comes from `primitiveUnmutated`), not here.
+ * The assertions the mutant rows make, so the caller's runner reports failures its own way. The control
+ * row is asserted by the caller (it comes from `primitiveUnmutated`), not here.
  */
-/** The assertions the mutant rows make, so the caller's runner reports failures its own way. */
 export function assertMutantsBehave(
   reports: Record<string, string>,
   assert: ReturnType<typeof makeAssert>["assert"],
@@ -265,4 +315,154 @@ export function reportLines(reports: Record<string, string>): string[] {
   return Object.entries(reports).map(([k, v]) => `  · ${k}: ${v}`);
 }
 
-void 0;
+/** What the fold left behind, read off git rather than off the step's account of itself. */
+interface FoldWitness {
+  /** The branch the tree names (`""` for a detached HEAD), or `<absent>` with no tree. */
+  on: string;
+  /** Does the run's OWN branch hold the seat's commit (`yes`), or is it still at the base (`no`)? */
+  has: "yes" | "no" | "absent";
+  /** The fold's verdict kind. */
+  kind: string;
+}
+
+/**
+ * The raw-branch pair: the shipped fold, then the same fold asked with the raw record field.
+ *
+ * The other mutants here guard the tree primitive; this one is about the step's own fold call, the fifth
+ * and last reader of the raw field. Both halves run over the same scratch repo, whose tree the real
+ * provisioning primitive put on the DERIVED branch, and both go through `runDirectAttempt` — the shipped
+ * call site, so the branch travels the expression under review. The second half passes what the RECORD
+ * holds (`""`, a fresh run) where the first passes what the HANDLER derives (`specifyBranch("", issue)`);
+ * that single value is the whole difference, and `mutantIsRawRead` pins that the two halves really do
+ * differ by it — a mutant whose expression came back identical would report the shipped result and pass.
+ *
+ * Both halves are witnessed off git, never off the step's account of itself, because the step swallows a
+ * fold throw into a fall-through: `on` is what the tree names (`symbolic-ref`, empty for a detached HEAD)
+ * and `has` is whether the run's OWN branch holds the seat's commit.
+ */
+export async function foldMutated(
+  dir: string,
+  opts: {
+    issue: number;
+    srcRel: string;
+    bytes: string;
+    spec: PiSpec;
+    workJson: object;
+  },
+): Promise<string> {
+  const root = scratchRepo(dir, "fold-pair", {
+    [opts.srcRel]: "export const retry = () => {\n  throw new Error('x');\n};\n",
+  });
+  writeFileSync(join(root, ".pi", "work.json"), JSON.stringify(opts.workJson), "utf8");
+  spawnGit(root, ["add", "-A"]);
+  spawnGit(root, ["commit", "-q", "-m", "base carries the config"]);
+  const base = spawnGit(root, ["rev-parse", "HEAD"]);
+  const seen: string[][] = [];
+  // One spawn path for both forms the executor is asked for. `worktreeCreate` issues the SHELL form — a
+  // `git rev-parse …^{tree}` probe — and an executor that returned without running it would answer that
+  // probe with success for a ref that does not exist, which is how a bad base gets past the create guard.
+  const exec = (async (cmd: string, o: Record<string, unknown> = {}) => {
+    const argv = ((o.argv as string[]) ?? []).map(String);
+    seen.push(argv.length > 0 ? argv : [cmd]);
+    const r = o.argv
+      ? spawnSync(cmd, argv, { cwd: (o.cwd as string) ?? root, encoding: "utf8", env: gitEnv() })
+      : spawnSync(cmd, {
+          cwd: (o.cwd as string) ?? root,
+          encoding: "utf8",
+          env: gitEnv(),
+          shell: true,
+        });
+    if ((r.status ?? -1) !== 0) throw new Error((r.stderr ?? "").trim() || `${cmd} exited`);
+    return { stdout: (r.stdout ?? "").trim(), stderr: (r.stderr ?? "").trim() };
+  }) as unknown as (cmd: string, o?: Record<string, unknown>) => Promise<unknown>;
+  const branch = `lean/issue-${String(opts.issue)}`;
+  const made = await ensureSpecifyWorktreeWithProvision(exec, {
+    repoRoot: root,
+    issue: opts.issue,
+    fromRef: base,
+    branch,
+  });
+  // The seat's bytes, written ONCE, and each half folds what is on the tree at the commit its visit
+  // starts from. The first fold keeps them on the branch; the second finds the tree already carrying
+  // them at its own base and so keeps nothing new — the `fell-through` its own report says. What that
+  // second visit's reset did is still the finding: it moved HEAD off the branch and back to the base.
+  mkdirSync(join(made.wt, dirname(opts.srcRel)), { recursive: true });
+  writeFileSync(join(made.wt, opts.srcRel), opts.bytes);
+  const deps = {
+    dispatch: async (spec: DispatchSpec) => seatResult(spec, () => undefined),
+    exec,
+    configure: async () => ({
+      verify: ((opts.workJson as { verify?: object }).verify ?? {}) as Record<string, never>,
+    }),
+    arm: () => ({ opts: {}, fired: () => undefined }),
+    buildAttempts: 1,
+    ensureTree: async (o: unknown) =>
+      (await ensureSpecifyWorktreeWithProvision(exec, o as never)) as never,
+    maxBuildAttempts: 4,
+  };
+  const witness = async (branchArg: string): Promise<FoldWitness> => {
+    const kind = (await runDirectAttempt(
+      { repoRoot: root, issue: opts.issue, exec, run: { branch: branchArg, baseSha: base } },
+      deps,
+      made.wt,
+      spawnGit(made.wt, ["rev-parse", "HEAD"]),
+      opts.spec,
+    )).kind;
+    return {
+      on: spawnGitOr(made.wt, ["symbolic-ref", "--short", "-q", "HEAD"]),
+      has: branchHoldsCommit(root, branch, opts.srcRel, opts.bytes),
+      kind,
+    };
+  };
+  // Shipped first: the handler's derived value, which is what `directOutcome` puts on the attempt ctx.
+  const shipped = await witness(branch);
+  // Then the reading the finding is about — what the step would pass if it read `ctx.run.branch` on a
+  // record that never got one, which is every fresh run's record. The tree is at the shipped visit's
+  // head, so this half's own base is that head and its reset is the only mutation it makes.
+  const mutant = await witness("");
+  // `kind` says what the step reported and `on` what git ended up with. `on` is the load-bearing half:
+  // a fold that reset to the base leaves the tree detached whatever the step chose to call its verdict.
+  return (
+    `shipped: kind=${shipped.kind} on=${shipped.on === "" ? "<none>" : shipped.on} branch-holds=${shipped.has} | ` +
+    `mutant: kind=${mutant.kind} on=${mutant.on === "" ? "<none>" : mutant.on} branch-holds=${mutant.has}`
+  );
+}
+
+/**
+ * The one token this finding is about, and the only thing the two halves of {@link foldMutated} differ by.
+ *
+ * `lean-direct-handler.ts` puts `specifyBranch(ctx.run.branch, issue)` on the attempt ctx and
+ * `lean-direct-step.ts`'s fold reads that value. Reverting the fold to the record field — what it read
+ * before this fix — is the mutation `foldMutated`'s second half models, and it is the shape of every
+ * other reader on the direct route before the derivations landed.
+ */
+export const mutantIsRawRead = { stepFoldArg: "ctx.run.branch", handler: "specifyBranch(ctx.run.branch, issue)" };
+
+/** Does `branch` itself hold a commit whose `srcRel` is exactly `bytes`? Git's answer, one word. */
+function branchHoldsCommit(
+  root: string,
+  branch: string,
+  srcRel: string,
+  bytes: string,
+): "yes" | "no" {
+  const r = spawnSync("git", ["show", `${branch}:${srcRel}`], {
+    cwd: root,
+    encoding: "utf8",
+    env: gitEnv(),
+  });
+  if ((r.status ?? -1) !== 0) return "no";
+  return (r.stdout ?? "").trimEnd() === bytes.trimEnd() ? "yes" : "no";
+}
+
+/** `git <args>` in `dir`, or "" on a non-zero exit — `symbolic-ref` exits 1 for a detached HEAD. */
+function spawnGitOr(dir: string, args: string[]): string {
+  const r = spawnSync("git", args, { cwd: dir, encoding: "utf8", env: gitEnv() });
+  return (r.stdout ?? "").trim();
+}
+
+/** `git <args>` in `dir`, throwing — the fixture's own writes must not fail quietly. */
+function spawnGit(dir: string, args: string[]): string {
+  const r = spawnSync("git", args, { cwd: dir, encoding: "utf8", env: gitEnv() });
+  if ((r.status ?? -1) !== 0) throw new Error(`git ${args.join(" ")}: ${(r.stderr ?? "").trim()}`);
+  return (r.stdout ?? "").trim();
+}

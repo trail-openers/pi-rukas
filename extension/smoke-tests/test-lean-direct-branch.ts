@@ -10,31 +10,35 @@
  * the only reader of the raw field.
  *
  * The end-to-end row (`test-lean-direct-verb-fresh.ts`) proves the run reaches `direct` and delivers
- * through the shipped verb. These rows pin the two halves the verb cannot separate: a step whose record
- * carries a branch keeps it (so the fix is a derivation, not a hard-coded name), and the tree primitive
- * refuses an empty base or branch before it touches git (so the primitive guards itself rather than
- * leaving one caller to remember the guard).
+ * through the shipped verb. These rows pin the halves the verb cannot separate: a step whose record
+ * carries a branch keeps it (so the fix is a derivation, not a hard-coded name); the step hands the
+ * FOLD the derived branch too, so the fold's commit lands ON the branch rather than on a detached HEAD
+ * (`resetWorktreeToBase` reads an empty branch as "own no branch"); and the tree primitive refuses an
+ * empty base or branch before it touches git (so the primitive guards itself rather than leaving one
+ * caller to remember the guard).
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { directDeps, directOutcome } from "../src/lean-direct-handler.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import { handbackBody } from "../src/lean/handback.ts";
+import type { PiSpec } from "../src/lean/spec.ts";
 import {
   ensureSpecifyWorktreeWithProvision,
   specifyBranch,
   specifyWorktreePath,
 } from "../src/lean/specify-tree.ts";
-import { FRESH_SPEC_BODY, FRESH_SRC_REL } from "./lib/lean-direct-fresh.ts";
+import { put, FRESH_IMPLEMENTED, FRESH_SPEC_BODY, FRESH_SRC_REL } from "./lib/lean-direct-fresh.ts";
 import { gitExec, onGitEnv, spawnGit } from "./lib/lean-direct-git.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { fakeGhDir, originRepo, withStubForge } from "./lib/lean-seed-fixtures.ts";
 
 import {
   assertMutantsBehave,
+  foldMutated,
   primitiveUnmutated,
   primitiveWithMutants,
   reportLines,
@@ -43,8 +47,20 @@ import {
 const { assert, failures } = makeAssert();
 
 const ISSUE = 2778;
-/** The source the fake seat writes — a value this file owns, so the assertion has one source. */
-const IMPLEMENTED = "export const retry = () => 1;\n";
+/** The source the fake seat writes — the same bytes the fresh-run fixture's child writes. */
+const IMPLEMENTED = FRESH_IMPLEMENTED;
+/** The contract the attempt is made against, as the step's own fold call is handed it. The same one
+ *  criterion the forge stub's body carries, so brief and contract cannot disagree. */
+const SPEC: PiSpec = {
+  problem: "The retry helper gives up on the first transient failure.",
+  size: "S",
+  criteria: [{ id: "AC1", text: "retries a transient failure twice", verify: "test" }],
+};
+/** The scratch project's config: the test location the fold's source-only rule reads. */
+const REPO_WORK_JSON = {
+  version: 1,
+  verify: { fast: "true", test: "sh {file}", testDir: "tests", testGlob: "*.test.sh" },
+};
 const scratch = mkdtempSync(join(tmpdir(), "lean-direct-branch-"));
 /** The forge stub: the issue body every step reads carries the one `test` criterion.
  *  `withStubForge` also turns the forge off, so the read reaches this script, not an adapter. */
@@ -52,10 +68,7 @@ const ghDir = fakeGhDir(FRESH_SPEC_BODY);
 
 /** A repo with a mainline commit and no worktree at all — the fresh state the step must answer for. */
 const repository = originRepo({
-  workJson: {
-    version: 1,
-    verify: { fast: "true", test: "sh {file}", testDir: "tests", testGlob: "*.test.sh" },
-  },
+  workJson: REPO_WORK_JSON,
   files: { [FRESH_SRC_REL]: "export const retry = () => {\n  throw new Error('x');\n};\n" },
 });
 const repoRoot = repository.repoRoot;
@@ -64,14 +77,6 @@ const wt = specifyWorktreePath(repoRoot, ISSUE);
 
 /** What each dispatched seat was handed. */
 const seats: { cwd: string; role: string }[] = [];
-
-/** Put a file in a tree, executable, creating its parents — the shape a seat leaves work in. */
-function put(dir: string, rel: string, text: string): void {
-  const target = join(dir, rel);
-  mkdirSync(join(target, ".."), { recursive: true });
-  writeFileSync(target, text);
-  chmodSync(target, 0o755);
-}
 
 /** The step's deps, with every outside call the row can see: the seat, the tree, the fold's git. */
 function deps(): DirectStepDeps {
@@ -298,7 +303,110 @@ function argvProbe(seen: string[][]) {
   );
 }
 
-// ── (6) The guards are what stop it, not git: each refusal removed, on a copy of the source.
+// ── (6) The step hands the FOLD the derived branch, so the fold's commit lands ON the branch.
+// Four sites already ask `specifyBranch(ctx.run.branch, issue)`; the fold call was the fifth. The step
+// swallows a fold throw into a fall-through, so a raw read does not crash: the run reads as an
+// uneventful fall-through whose head sits on a detached HEAD. So the row asks git what the tree names
+// afterwards rather than trusting the step's account of itself. Built from the real fold over a real
+// scratch repo: the tree by the same primitive production uses, the seat the same write the step's own
+// fake child makes, and the fold reached through `runDirectAttempt` — the shipped call site.
+{
+  resetTree();
+  const outcome = await withStubForge(ghDir, () => directOutcome(ctx(""), deps()));
+  assert(outcome.kind === "delivered", `(6) the direct attempt delivered a head (${outcome.kind})`);
+  assert(
+    gitOut(wt, ["symbolic-ref", "--short", "-q", "HEAD"]) === `lean/issue-${String(ISSUE)}`,
+    `(6) after the fold the tree is ON the derived branch, not detached (${JSON.stringify(
+      gitOut(wt, ["symbolic-ref", "--short", "-q", "HEAD"]),
+    )})`,
+  );
+  assert(
+    existsSync(join(wt, FRESH_SRC_REL)) &&
+      readFileSync(join(wt, FRESH_SRC_REL), "utf8") === IMPLEMENTED,
+    "(6) the tree still holds the seat's source after the fold",
+  );
+  assert(
+    gitOut(wt, ["show", `HEAD:${FRESH_SRC_REL}`]) === IMPLEMENTED.trimEnd(),
+    `(6) the branch's own commit holds the seat's source (${JSON.stringify(
+      gitOut(wt, ["show", `HEAD:${FRESH_SRC_REL}`]),
+    )})`,
+  );
+  const head = gitOut(wt, ["rev-parse", "HEAD"]);
+  assert(
+    head !== "" && gitOut(repoRoot, ["rev-parse", specifyBranch("", ISSUE)]) === head,
+    "(6) and the branch, not a detached HEAD, is what holds the delivered commit",
+  );
+}
+
+// ── (7) Re-entry: a tree a previous visit left ON the derived branch is folded, not detached.
+{
+  const headBefore = gitOut(wt, ["rev-parse", "HEAD"]);
+  // New bytes for the second seat, so the fold has something to commit: the fold is a no-op when the
+  // tree already holds exactly what the seat writes, and a no-op would pass this row for the wrong reason.
+  const SECOND = "export const retry = () => 2;\n";
+  const second = deps();
+  second.dispatch = (async (spec) => {
+    seats.push({ cwd: spec.cwd ?? "", role: spec.role });
+    if (existsSync(spec.cwd ?? "")) put(spec.cwd as string, FRESH_SRC_REL, SECOND);
+    return {
+      role: spec.role,
+      ok: true,
+      text: "done",
+      toolUses: [],
+      ms: 1,
+      exitCode: 0,
+      usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 1 },
+    };
+  }) as DirectStepDeps["dispatch"];
+  seats.length = 0;
+  const again = await withStubForge(ghDir, () => directOutcome(ctx(""), second));
+  assert(again.kind === "delivered", `(7) a second visit still delivers (${again.kind})`);
+  assert(
+    gitOut(wt, ["symbolic-ref", "--short", "-q", "HEAD"]) === `lean/issue-${String(ISSUE)}`,
+    `(7) the re-entered tree is still ON the derived branch (${JSON.stringify(
+      gitOut(wt, ["symbolic-ref", "--short", "-q", "HEAD"]),
+    )})`,
+  );
+  const head = gitOut(wt, ["rev-parse", "HEAD"]);
+  assert(
+    head !== "" && head !== headBefore,
+    `(7) and the branch moved forward from where the visit started (${JSON.stringify(head)})`,
+  );
+  assert(
+    gitOut(wt, ["show", `HEAD:${FRESH_SRC_REL}`]) === SECOND.trimEnd(),
+    `(7) the new commit holds the second seat's source (${JSON.stringify(
+      gitOut(wt, ["show", `HEAD:${FRESH_SRC_REL}`]),
+    )})`,
+  );
+}
+
+// (8) The fold's branch argument, read off the argv the fold's own reset issued, on the shipped step and
+// on a COPY of the source whose fold is reverted to the raw record field. The record carries `branch: ""`
+// in both runs — the fresh-run state — so the only difference between the two shapes is that one token.
+// The witness is the argv of each fold's own reset step plus what git says the tree names, never the
+// step's account of itself. The copy is edited, never the checked-out source (`lib/...-mutants.ts`).
+{
+  const mutDir = mkdtempSync(join(tmpdir(), "lean-direct-fold-mut-"));
+  const report = await foldMutated(mutDir, {
+    issue: ISSUE,
+    srcRel: FRESH_SRC_REL,
+    bytes: IMPLEMENTED,
+    spec: SPEC,
+    workJson: REPO_WORK_JSON,
+  });
+  for (const line of reportLines({ "fold-raw-branch": report })) console.log(line);
+  assert(
+    report.includes(`shipped: kind=delivered on=lean/issue-${String(ISSUE)} branch-holds=yes`),
+    `(8) the shipped step's fold put its commit on the derived branch (${report})`,
+  );
+  assert(
+    report.includes("mutant: kind=fell-through on=<none>"),
+    `(8) with the one token reverted, the fold moved HEAD off the branch: git names no branch (${report})`,
+  );
+  rmSync(mutDir, { recursive: true, force: true });
+}
+
+// ── (9) The guards are what stop it, not git: each refusal removed, on a copy of the source.
 // A guard is a THROW in front of a call that would otherwise have run, so the row that only shows the
 // throw passing proves the throw is reachable. These rows remove ONE refusal at a time from a copy of
 // `specify-tree.ts` and report what git then did: with the base refusal gone the call dies at git's own
