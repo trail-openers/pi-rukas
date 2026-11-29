@@ -19,15 +19,25 @@
  * authorship; a `commandNotRunnable` reason is path-check prose) because this
  * section reaches six lens briefs, an adversarial brief and a public PR comment.
  */
-import { isFullCommitSha } from "../commit-sha.ts";
 import { testsFromLog } from "../lean-log.ts";
+import {
+  DIRECT_VERIFY_ANCHOR,
+  NO_GATE_ANCHOR,
+  NO_GREEN_VERIFY_CELL,
+  RED_VERIFY_ANCHOR,
+  type CommandRecord,
+  certification,
+  movedHead,
+  noGateCertified,
+} from "./certified-head.ts";
+import { isFullCommitSha } from "../commit-sha.ts";
 import type { ReviewDeps } from "./review-args.ts";
 import { ReviewInfraError } from "./review-errors.ts";
 import { pendingTestEdits, testEditSection } from "./review-test-accept.ts";
 import { specFor } from "./spec-for.ts";
 import { gitQuiet } from "./specify-reset.ts";
 import type { ContractSource } from "./state-derived-spec.ts";
-import { type Step, newestDecided } from "./state.ts";
+import { type Step } from "./state.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 import { fenceText, oneLine } from "./text-fence.ts";
 
@@ -58,13 +68,12 @@ const TEXT_MAX_CHARS = 200;
 const PATH_MAX_CHARS = 200;
 const BRANCH_MAX_CHARS = 200;
 
-/** What every executed row reads when no green verify named a head. "pass" with no
- * head attached is the one word this table exists to license, and the step's entry
- * guard refuses a log like this before pass 1; the renderer still refuses to print
- * it, so no caller ever hands a seat an unanchored `pass`. Exported so the tests pin
- * this wording rather than a copy of it. */
-export const NO_GREEN_VERIFY_CELL =
-  "could-not-run — no decided green verify of this run covers a head";
+/** What every executed row reads when no gate of this run certified the head the table is printed
+ * at. RE-EXPORTED from the one rule (`certified-head.ts`) so the table, its entry guard and its
+ * suites all read one sentence — the rule and the wording cannot drift apart. "pass" with no head
+ * attached is the one word this table exists to license, and the step's entry guard refuses a log
+ * like this before pass 1; the renderer still refuses to print it. */
+export { NO_GREEN_VERIFY_CELL } from "./certified-head.ts";
 
 /** One row, as the renderer, the comment and the tests all read it. */
 export interface AcceptanceRow {
@@ -77,30 +86,6 @@ export interface AcceptanceRow {
   tests: string[];
   /** The cell: what the gate said about this criterion at the head. */
   result: string;
-}
-
-/**
- * What the run's own gate recorded, in the two shapes the table asks for.
- *
- * Both read the NEWEST decided `verify` and nothing else: a red or errored verify
- * says nothing about a head, and an undecided tail is the engine's replay marker,
- * which says less. `any` is the second question — did ANY decided verify of this
- * run come back green — and the renderer needs it to tell "a later gate came back
- * red" apart from "no gate ever ran", two different facts for the operator reading
- * the comment and one the newest verdict alone cannot distinguish.
- */
-function greenVerify(steps: Step[]): { step: Step | undefined; any: boolean } {
-  const step = newestDecided(steps, "verify");
-  return {
-    step: step?.outcome?.kind === "green" ? step : undefined,
-    any: steps.some((x) => x.state === "verify" && x.outcome?.kind === "green"),
-  };
-}
-
-/** The head the gate certified, as a full sha or nothing. */
-function certifiedHead(steps: Step[]): string | undefined {
-  const head = greenVerify(steps).step?.outcome?.verifiedHead;
-  return typeof head === "string" && isFullCommitSha(head) ? head : undefined;
 }
 
 /** The result cell for one criterion, read off the green gate's own record — never
@@ -134,13 +119,21 @@ function resultCell(
 
 /** The table's rows, in spec order, read from the run's own step log. `spec` is
  * the parsed `pi-spec` block, so the row count IS the spec's criteria count by
- * construction and a criterion outside the contract cannot gain a row. */
+ * construction and a criterion outside the contract cannot gain a row.
+ *
+ * `head` is the commit the caller is printing the table AT — the head `review` resolved from
+ * origin, or the head a suite names. It is what the certification must name for any cell to say
+ * `pass`, and the whole reason the direct arm can certify anything: a direct green of some other
+ * commit is a disclosure about bytes this table is not speaking of.
+ */
 export function acceptanceRows(
   steps: Step[],
   spec: { criteria: { id: string; text: string; verify: AcceptanceRow["verify"] }[] },
+  head: string,
 ): AcceptanceRow[] {
-  const head = certifiedHead(steps);
-  const green = greenVerify(steps).step;
+  const gate = certification(steps, head);
+  const at = "head" in gate ? gate.head : undefined;
+  const commands: CommandRecord = "head" in gate ? gate : {};
   const tests = testsFromLog(steps);
   return spec.criteria.map((c) => {
     const paths = tests?.[c.id] ?? [];
@@ -153,14 +146,13 @@ export function acceptanceRows(
         c.id,
         c.verify,
         paths,
-        head,
-        green?.outcome?.commandCriteria,
-        green?.outcome?.commandNotRunnable,
+        at,
+        commands.commandCriteria,
+        commands.commandNotRunnable,
       ),
     };
   });
 }
-
 /** One row as a markdown line. Every field goes through `oneLine`, the renderer
  * for text that must stay on one line. */
 function rowLine(row: AcceptanceRow): string {
@@ -176,6 +168,16 @@ function rowLine(row: AcceptanceRow): string {
 const HEADER = "| Criterion | Requirement | Verify | Frozen tests | Result at head |";
 const DIVIDER = "| --- | --- | --- | --- | --- |";
 
+/**
+ * Whether the DIRECT attempt's own gate is what looked at these bytes — the third of the three
+ * absences an operator must not have confused (a `verify` that came back RED, no gate at all, and a
+ * run the direct attempt delivered). Calling the third "no gate ran" would send the reader to a gate
+ * that never existed while the one that did run sat in the log.
+ */
+function certifiedByDirectGate(steps: Step[]): boolean {
+  return steps.some((s) => s.state === "direct" && s.outcome?.directVerify?.verdict !== undefined);
+}
+
 /** The section a review seat reads, or `undefined` when it has nothing to say — the
  * switch's off arm, and an unparsable spec. Read ONCE per step.
  *
@@ -187,6 +189,7 @@ export function acceptanceSection(
   steps: Step[],
   issueBody: string | undefined,
   run: ContractSource = {},
+  head = "",
 ): string | undefined {
   if (issueBody === undefined || issueBody.trim() === "") return undefined;
   // The accessor, with the record consulted: a table printed for a derived run must
@@ -194,20 +197,20 @@ export function acceptanceSection(
   // whenever no contract exists to tabulate — never a table invented from prose.
   const read = specFor(issueBody, run);
   if (!read.ok) return undefined;
-  const rows = acceptanceRows(steps, read.spec);
+  const rows = acceptanceRows(steps, read.spec, head);
   if (rows.length === 0) return undefined;
-  const head = certifiedHead(steps);
-  // Which absence the reader is told about is a separate question from whether there
-  // is one: a run whose newest decided verify came back RED (the shape a CI-fix round
-  // leaves) and a run that never verified anything both name no head, and a comment
-  // that called the first the second would send the operator looking at the wrong gate.
-  const red = head === undefined && greenVerify(steps).any;
+  // Which absence the reader is told about is a separate question from whether there is one, and the
+  // direct arm never borrows the no-gate sentence: no `verify` ran on this route, so the table names
+  // the step that did look at these bytes.
+  const gate = certification(steps, head);
   const anchor =
-    head === undefined
-      ? red
-        ? "Verified head: none — the newest decided `verify` of this run came back RED, so no green gate covers these rows."
-        : "Verified head: none — no decided green `verify` step of this run named one."
-      : `Verified head: \`${head.slice(0, HEAD_CLIP)}\``;
+    "head" in gate
+      ? `Verified head: \`${gate.head.slice(0, HEAD_CLIP)}\``
+      : gate.absent === "red"
+        ? RED_VERIFY_ANCHOR
+        : certifiedByDirectGate(steps)
+          ? DIRECT_VERIFY_ANCHOR
+          : NO_GATE_ANCHOR;
   // The edited tests that need a reviewer's acceptance ride the same section, so every seat that
   // reads the table — six lenses, both adversarial passes — is told which grants are open.
   const edits = testEditSection(pendingTestEdits(steps));
@@ -224,8 +227,9 @@ export function renderAcceptanceSection(
   steps: Step[],
   issueBody: string | undefined,
   run: ContractSource = {},
+  head = "",
 ): string {
-  return acceptanceSection(steps, issueBody, run) ?? "";
+  return acceptanceSection(steps, issueBody, run, head) ?? "";
 }
 
 /** The comment the step posts on its own PR, once per attempt. `publish` wrote the
@@ -240,9 +244,9 @@ export function acceptanceComment(
   reviewedHead: string,
   run: ContractSource = {},
 ): string {
-  const section = renderAcceptanceSection(steps, issueBody, run);
+  const section = renderAcceptanceSection(steps, issueBody, run, reviewedHead);
   if (section === "") return "";
-  const same = certifiedHead(steps) === reviewedHead;
+  const same = "head" in certification(steps, reviewedHead);
   return `${section}\n\nReviewed head: \`${oneLine(reviewedHead, HEAD_MAX_CHARS)}\` — the commit the gates read, ${
     same ? "which is the certified head." : "not the head a green verify named."
   }`;
@@ -268,7 +272,7 @@ export async function assertHeadIsVerified(
   head: string,
   rows: DispatchUsageRow[],
 ): Promise<void> {
-  const certified = certifiedHead(steps);
+  const gate = certification(steps, head);
   const printedBranch = oneLine(branch, BRANCH_MAX_CHARS);
   // Read origin at the moment of the check: the guard's whole subject is whether
   // origin still holds the certified commit, not what the caller saw earlier.
@@ -279,14 +283,11 @@ export async function assertHeadIsVerified(
       `could not ask git what origin/${printedBranch} is, so the review cannot certify that it reads a verified head`,
       rows,
     );
-  if (certified === undefined)
-    throw new ReviewInfraError(
-      `no decided green verify of this run named a verified head, and origin/${printedBranch} holds ${onOrigin.slice(0, HEAD_CLIP)} — the review cannot print results at a head no gate certified`,
-      rows,
-    );
-  if (certified === onOrigin && head === onOrigin) return;
+  if (!("head" in gate))
+    throw new ReviewInfraError(noGateCertified(printedBranch, onOrigin), rows);
+  if (gate.head === onOrigin && head === onOrigin) return;
   throw new ReviewInfraError(
-    `the branch moved since the gate certified it: the newest green verify covers ${certified.slice(0, HEAD_CLIP)} but origin/${printedBranch} holds ${onOrigin.slice(0, HEAD_CLIP)} and the step resolved ${oneLine(head, HEAD_MAX_CHARS)} — those bytes have never been verified, and reviewing them is not verifying them`,
+    movedHead(gate.head, printedBranch, onOrigin, oneLine(head, HEAD_MAX_CHARS)),
     rows,
   );
 }
