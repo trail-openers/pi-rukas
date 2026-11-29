@@ -37,9 +37,7 @@ import { renderPiSpec } from "../../src/lean/spec.ts";
 import { leanStateFile } from "../../src/lean/state.ts";
 import type { Outcome, Step } from "../../src/lean/state.ts";
 import type { DispatchResult, DispatchSpec } from "../../src/types.ts";
-import { foldLog } from "../../src/lean/resume.ts";
-import type { LeanRun, Step } from "../../src/lean/state.ts";
-import { foldCounters } from "./lean-direct-crash.ts";
+import { forgeCrashedVisit, forgeDroppedVisit } from "./lean-direct-record.ts";
 import { childResult, recordingForge } from "./lean-direct-forge.ts";
 import { gitExec, headOf, spawnGit } from "./lean-direct-git.ts";
 import { fakeGhDir, originRepo, withStubForge } from "./lean-seed-fixtures.ts";
@@ -213,57 +211,9 @@ export async function runFreshCase(opts: {
       spawnGit(repoRoot, "branch", branch, "main");
     }
   } else if (opts.crashedIn !== undefined) {
-    // The bytes a visit that died mid-step left, whatever the drive happened to record afterwards:
-    // the log up to the run's entry into the step that owned the dead visit, then THAT visit's own
-    // write-ahead row — no outcome — under the attempt key `startStep` would have minted. The
-    // snapshot is the position the step's entry edge produced (the fold of the kept prefix, with the
-    // purse that edge spent and the marker it set laid over it), and `result` is removed: a stamped
-    // result is a cache of a terminal run, and this record no longer describes one.
-    const prior = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
-    const rows = Array.isArray(prior.steps) ? (prior.steps as Step[]) : [];
-    const cut = rows.findIndex((s) => s.state === opts.crashedIn);
-    if (cut < 0) throw new Error(`no ${opts.crashedIn} row on the log to crash in`);
-    const kept = rows.slice(0, cut);
-    // The position the entry edge produced, from the engine's OWN fold of the prefix that remains, with
-    // only the two facts that edge settled overlaid: `viaBuild` spends a round on the move into
-    // `direct`, and it is the move that sets `draft` — the fold of the kept prefix has neither, because
-    // the kept prefix ends at `ready`.
-    const counters = foldCounters(kept, 1, undefined, FRESH_ISSUE);
-    const attempt = kept.filter((s) => s.state === opts.crashedIn).length;
-    prior.steps = [
-      ...kept,
-      {
-        key: `${String(FRESH_ISSUE)}:${opts.crashedIn}:${String(attempt)}`,
-        state: opts.crashedIn,
-        startedAt: 1,
-      },
-    ];
-    prior.state = opts.crashedIn;
-    prior.counters = counters;
-    delete prior.result;
-    writeFileSync(statePath, JSON.stringify(prior, null, 2));
+    forgeCrashedVisit(statePath, FRESH_ISSUE, opts.crashedIn);
   } else if (opts.dropUndecided !== undefined) {
-    // The bytes a visit that died before its verdict left: the log up to the last DECIDED row, and the
-    // snapshot the engine's own fold derives from that prefix. `foldLog` answers the question the
-    // fixture must not answer by hand — where the run stands — and a snapshot carried over from the
-    // dropped visit is the forgery `verifiedPosition` exists to refuse.
-    const prior = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
-    const rows = Array.isArray(prior.steps) ? (prior.steps as Step[]) : [];
-    const last = rows[rows.length - 1];
-    if (last === undefined || last.outcome !== undefined || last.state !== opts.dropUndecided)
-      throw new Error(
-        `no undecided ${opts.dropUndecided} row to drop (newest is ${String(last?.state)})`,
-      );
-    // Counters the dead visit had already settled before its row was written — the purse the edge
-    // entering the step billed, and the marker that edge set. Everything else is the fold's.
-    const counters = foldCounters(rows.slice(0, rows.length - 1), 1, true);
-    const kept = rows.slice(0, rows.length - 1);
-    const position = foldLog({ steps: kept } as LeanRun, statePath);
-    prior.steps = kept;
-    prior.state = position.pos.state;
-    prior.counters = { ...position.pos.counters, ...counters };
-    delete prior.result;
-    writeFileSync(statePath, JSON.stringify(prior, null, 2));
+    forgeDroppedVisit(statePath, opts.dropUndecided);
   }
 
   const prompts: string[] = [];
