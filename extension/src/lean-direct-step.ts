@@ -26,6 +26,7 @@
  * nothing", and it is still there.
  */
 import path from "node:path";
+import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
 import { normaliseDirectBuild } from "./lean-direct-fold.ts";
 import { directPrompt, directRegressionPrompt } from "./lean-direct-prompt.ts";
 import { leanDirectRegressionRoundEnabled } from "./lean-direct-regression-round-switch.ts";
@@ -299,8 +300,12 @@ export async function runDirectAttempt(
 }
 
 /**
- * The ONE fix round a red direct gate buys. Returns the newer head and its gate, or `undefined` when
- * the round kept nothing, in which case the first head stands with its red.
+ * The ONE fix round a red direct gate buys. Returns the newer head and its gate ONLY when the round
+ * earned it: the fold kept source, the head still differs from the run's base, and the gate is now
+ * green. Every other ending puts the worktree back on the first head and returns `undefined`, so
+ * the first head and its red stand. Those endings are: a throw, a fold that kept nothing or could
+ * not account for the tree, a child that moved HEAD itself, an emptied change, or a gate still red
+ * or unknown. The round is bounded by the step's re-buy purse, like the re-buy (see the caller).
  */
 async function regressionRound(
   ctx: DirectCtx,
@@ -313,52 +318,82 @@ async function regressionRound(
   fence: ReturnType<typeof directWriteFence>,
   rows: DispatchUsageRow[],
 ): Promise<{ head: string; verify: DirectVerify } | undefined> {
-  const prompt = directRegressionPrompt({
-    issue: ctx.issue,
-    spec,
-    worktree: wt,
-    gateReason: first.reason,
-  });
-  const budget = deps.arm(config.buildRow);
-  const result = await deps.dispatch(
-    { role: "developer", prompt, cwd: wt },
-    { writeFence: fence, ...budget.opts, extraArgs: ["--no-skills"] },
-  );
-  rows.push(dispatchUsageRow(result));
-  const fold = await normaliseDirectBuild({
-    exec: deps.exec,
-    wt,
-    repoRoot: ctx.repoRoot,
-    branch: ctx.run.branch,
-    headBefore: head,
-    attempt: deps.buildAttempts + rows.length,
-    issue: ctx.issue,
-    verify: config.verify,
-    ...(config.protectedPaths === undefined ? {} : { protected: config.protectedPaths }),
-  }).catch(() => undefined);
-  if (fold === undefined || fold.files.length === 0) {
-    trace("lean/direct: the regression round kept nothing — the first head stands");
+  const git = (argv: string[]) =>
+    deps
+      .exec("git", { argv, cwd: wt, timeout: 60_000, maxBuffer: 1024 * 1024 })
+      .then((r) => ({ ok: true, out: (r?.stdout ?? "").trim() }))
+      .catch(() => ({ ok: false, out: "" }));
+  const keepFirst = async (why: string): Promise<undefined> => {
+    await git(["reset", "-q", "--hard", head]);
+    await git(["clean", "-fdq"]);
+    trace(
+      `lean/direct: the regression round did not earn its head (${why}) — the first head stands`,
+    );
     return undefined;
-  }
-  const next = await deps
-    .exec("git", { argv: ["rev-parse", "HEAD"], cwd: wt, timeout: 30_000, maxBuffer: 1024 * 1024 })
-    .then((r) => (r?.stdout ?? "").trim())
-    .catch(() => "");
-  if (!/^[0-9a-f]{40}$/.test(next) || next === head) return undefined;
-  let verify: DirectVerify;
-  try {
-    verify = await directVerifyOutcome(ctx, deps.verifyDeps ?? directVerifyDeps());
-  } catch (err) {
-    verify = {
-      verdict: "unknown",
-      reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
-    };
-  }
-  return {
-    head: next,
-    verify: {
-      ...verify,
-      reason: `regression round after a red gate (${first.verdict}); ${verify.reason}`,
-    },
   };
+  try {
+    const prompt = directRegressionPrompt({
+      issue: ctx.issue,
+      spec,
+      worktree: wt,
+      gateReason: first.reason,
+    });
+    const budget = deps.arm(config.buildRow);
+    const result = await deps.dispatch(
+      { role: "developer", prompt, cwd: wt },
+      { writeFence: fence, ...budget.opts, extraArgs: ["--no-skills"] },
+    );
+    rows.push(dispatchUsageRow(result));
+    const fold = await normaliseDirectBuild({
+      exec: deps.exec,
+      wt,
+      repoRoot: ctx.repoRoot,
+      branch: ctx.run.branch,
+      headBefore: head,
+      attempt: deps.buildAttempts + rows.length,
+      issue: ctx.issue,
+      verify: config.verify,
+      ...(config.protectedPaths === undefined ? {} : { protected: config.protectedPaths }),
+    }).catch(() => undefined);
+    if (fold === undefined) return keepFirst("the fold could not account for the tree");
+    if (fold.files.length === 0) return keepFirst("the round kept nothing");
+    const next = (await git(["rev-parse", "HEAD"])).out;
+    if (!/^[0-9a-f]{40}$/.test(next) || next === head) return keepFirst("no new head");
+    const parent = (await git(["rev-parse", `${next}^`])).out;
+    if (parent !== head) return keepFirst("the new head is not a commit on the first head");
+    if (ctx.run.baseSha.trim() !== "") {
+      const empty = await deps
+        .exec("git", {
+          argv: ["diff", "--quiet", ctx.run.baseSha, next, "--"],
+          cwd: wt,
+          timeout: 60_000,
+        })
+        .then(() => true)
+        .catch(() => false);
+      if (empty) return keepFirst("the round emptied the change");
+    }
+    let verify: DirectVerify;
+    try {
+      verify = await directVerifyOutcome(ctx, deps.verifyDeps ?? directVerifyDeps());
+    } catch {
+      return keepFirst("the gate could not run on the new head");
+    }
+    if (verify.verdict !== "green") return keepFirst(`the gate is still ${verify.verdict}`);
+    return {
+      head: next,
+      verify: {
+        ...verify,
+        reason: clipReason(`regression round fixed a red gate; ${verify.reason}`),
+      },
+    };
+  } catch (err) {
+    return keepFirst(`the round threw (${(err as Error).message})`);
+  }
+}
+
+/** A direct gate reason within the record's cap (`DIRECT_VERIFY_REASON_CAP`). */
+function clipReason(reason: string): string {
+  return reason.length <= DIRECT_VERIFY_REASON_CAP
+    ? reason
+    : `${reason.slice(0, DIRECT_VERIFY_REASON_CAP - 1)}…`;
 }

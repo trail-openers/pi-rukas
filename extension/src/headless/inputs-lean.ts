@@ -73,7 +73,7 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // A red direct gate (what the change broke: a tier red at head and green at the base, a roster test
   // the base passed, a failing command criterion) buys ONE fix round on the delivered head while the
   // build purse has a round: the seat sees the gate's words, fixes the code without touching an
-  // existing test, and the newer head is delivered after the gate runs again. `0` keeps a red gate as
+  // existing test, and the newer head is delivered only if the gate is then green. `0` keeps a red gate as
   // telemetry only. The reader is `leanDirectRegressionRoundEnabled` in
   // lean-direct-regression-round-switch.ts.
   flag("LEAN_DIRECT_REGRESSION_ROUND", true),

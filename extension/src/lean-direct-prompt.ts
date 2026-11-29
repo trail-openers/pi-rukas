@@ -132,9 +132,9 @@ export function directRegressionPrompt(opts: DirectRegressionPromptOpts): string
     "",
     "The driver ran the project's checks on your commit. Their words:",
     "",
-    "```",
+    fenceFor(opts.gateReason),
     opts.gateReason,
-    "```",
+    fenceFor(opts.gateReason),
     "",
     "## The problem you are solving",
     "",
@@ -152,4 +152,10 @@ export function directRegressionPrompt(opts: DirectRegressionPromptOpts): string
     "",
     "Reply with what broke and how you fixed it.",
   ].join("\n");
+}
+
+/** A backtick fence longer than any backtick run inside `text`, so the text cannot close it. */
+function fenceFor(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  return "`".repeat(Math.max(3, longest + 1));
 }
