@@ -81,6 +81,17 @@ export const PLAN_EXTRA_ARGS: string[] = ["--no-skills", "--extension", PLAN_REP
  */
 export const PLAN_MARKER_CHILD_ARGS: string[] = ["--no-skills"];
 
+/**
+ * #2703 — the failure literal for the degraded angle: the child made
+ * `report_plan_item` calls and the reporter schema admitted none of them, so it
+ * delivered nothing while its dispatch reported success. The verdict keys on
+ * delivered items and this string is what both render sites (the Technical
+ * context line and the failed-angle list) show, so it is ONE constant rather
+ * than a sentence at each site.
+ */
+export const PLAN_DEGRADED_FAILURE =
+  "degraded: made report_plan_item calls but delivered 0 schema-valid items (prose only)";
+
 export interface DuplicateRisk {
   /** The four levels the risk child's marker admits; the parser's own default is `medium`. */
   level: DuplicateRiskLevel;
@@ -355,21 +366,32 @@ export async function runInvestigation(
         },
       ).then((r) => {
         const toolUses = r.toolUses; // #633: DispatchResult declares toolUses: unknown[] (non-optional)
+        const items = extractPlanItems(toolUses, a.name);
         // #893 — raw count of report_plan_item toolUses (schema-valid or not),
         // distinct from the post-extraction count. Zero raw calls means the
         // child never called the reporter at all (possibly never loaded);
         // >0 with zero valid items means the calls were schema-invalid.
-        const rawCalls = toolUses.filter((tu) => {
-          if (!tu || typeof tu !== "object") return false;
-          return (tu as { name?: string }).name === "report_plan_item";
-        }).length;
-        // Structured-first (D8, fail-closed): an angle is "ok" only when the
-        // dispatch succeeded AND it produced at least one structured item.
-        const ok = r.ok && !r.errorStop && toolUses.length > 0;
+        const rawCalls = toolUses.filter(
+          (tu) =>
+            !!tu && typeof tu === "object" && (tu as { name?: string }).name === "report_plan_item",
+        ).length;
+        // Structured-first (D8, fail-closed, #2703): an angle is "ok" only when
+        // the dispatch succeeded AND it DELIVERED at least one schema-valid
+        // item. The verdict used to key on `toolUses.length > 0` — the RAW call
+        // count — so a child that fired reporter calls that all failed the
+        // schema rode the dispatch's own `ok` into an ok:true finding with zero
+        // items, and the one arm below that could name it never ran. Raw-call
+        // presence is a diagnostic (it separates "reporter missing" from "child
+        // was dumb"), never a verdict.
+        const ok = r.ok && !r.errorStop && items.length > 0;
         // Disclosure (vipune fixture run, C3/C5): a failed angle used to
         // vanish silently from the drafted body and the result. The failure
         // reason travels on the finding so both render sites can show the
         // hole (a timed-out child exits 143 under the timeout above).
+        // Order is load-bearing (#2703 AC3): the transport arms first, then the
+        // reporter-missing arm (rawCalls 0 — byte-identical, the all-angles spec
+        // and the preflight suite compare it exactly), then the degraded arm — a
+        // child that made calls and delivered nothing.
         const failure = ok
           ? undefined
           : !r.ok
@@ -378,13 +400,23 @@ export async function runInvestigation(
               ? "provider error mid-stream"
               : rawCalls === 0
                 ? "0 report_plan_item calls — reporter may not have loaded (check pi version / --extension)"
-                : "returned no structured items (prose only)";
+                : PLAN_DEGRADED_FAILURE;
         return {
           name: a.name,
           ok,
           text: r.text,
-          toolUses: extractPlanItems(toolUses, a.name),
+          toolUses: items,
           failure,
+          // The delivery group is written on the degraded shape only (AC4):
+          // an ok angle — and every other failure shape — keeps the pre-#2703
+          // two-field-plus-failure bytes, so an old cache entry stays a hit.
+          ...(ok || rawCalls === 0
+            ? {}
+            : {
+                delivered: false as const,
+                extractedItems: items.length,
+                ...(r.usage ? { cost: r.usage.cost } : {}),
+              }),
         };
       }),
     ),

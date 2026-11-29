@@ -135,6 +135,32 @@ const isShape = (x: unknown): x is Record<string, unknown> => isPlainObj(x) && i
 const isToolUse = (x: unknown): boolean =>
   isShape(x) && isStr(x.kind) && isStr(x.text) && isStr(x.angle);
 
+/**
+ * #2703 — the delivery group is ONE claim, so the guard admits it whole or not
+ * at all. Absence is a real answer ("delivered": the pre-#2703 shape, and every
+ * fixture that never made reporter calls), so a finding carrying `delivered:
+ * false` with nothing behind it — a marker with no cost, a cost with no marker,
+ * or a marker on an angle that reported itself ok — asserts a hole the barrier
+ * cannot have written. `extractedItems` is the PRE-filter extraction length, so
+ * on the shape the producer writes it is the one number that agrees with
+ * `toolUses.length === 0` while the post-filter stages were still allowed to
+ * remove items; a non-zero value on a degraded angle is a hand-edited entry.
+ */
+const isDeliveryGroup = (x: Record<string, unknown>): boolean => {
+  const has = x.delivered !== undefined || x.extractedItems !== undefined || x.cost !== undefined;
+  if (!has) return true;
+  return (
+    x.delivered === false &&
+    x.ok === false &&
+    typeof x.extractedItems === "number" &&
+    Number.isSafeInteger(x.extractedItems) &&
+    (x.extractedItems as number) >= 0 &&
+    typeof x.cost === "number" &&
+    Number.isFinite(x.cost) &&
+    x.cost >= 0
+  );
+};
+
 const isFinding = (x: unknown): boolean =>
   isShape(x) &&
   isStr(x.name) &&
@@ -142,7 +168,8 @@ const isFinding = (x: unknown): boolean =>
   isStr(x.text) &&
   Array.isArray(x.toolUses) &&
   x.toolUses.every(isToolUse) &&
-  (x.failure === undefined || isStr(x.failure));
+  (x.failure === undefined || isStr(x.failure)) &&
+  isDeliveryGroup(x);
 
 const isGap = (x: unknown): boolean =>
   isShape(x) &&
