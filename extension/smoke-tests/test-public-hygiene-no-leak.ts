@@ -35,7 +35,11 @@ import {
   resetPublicHygieneRegistrationForTests,
 } from "../src/public-hygiene-guard.ts";
 import { scanPushRange } from "../src/public-hygiene-push.ts";
-import { WITHHELD_NAME } from "../src/public-hygiene-push-source.ts";
+import {
+  WITHHELD_NAME,
+  judge,
+  pushSourceRefusal,
+} from "../src/public-hygiene-push-source.ts";
 import { publicTextRefusal } from "../src/public-hygiene-text.ts";
 import {
   denylistRefusal,
@@ -399,6 +403,95 @@ if (true) {
     assert(reason.includes("Refused:"), "and still reads as a refusal rather than a pass");
     rmSync(clone, { recursive: true, force: true });
   });
+}
+
+// ── 8. A term beyond the printed bound is still withheld (#2700).
+//
+// The 120-char bound in `judge` bounds what a refusal and the ungated `traceWarn`
+// may PRINT, not what is TESTED: a literal entry matches with
+// `text.includes(needle)`, so an entry the cut already removed is never matched and
+// the sentence prints the head of the fragment it refused to name. An entry is a
+// substring, so where it sits in a long fragment is its author's business — hence
+// one the cut lands in the middle of, and one entirely past it. Both fragments are
+// shapes the module is really handed: `facts.cwd` is the full directory the agent
+// named, and the accept arm hands `judge` git's WHOLE stdout, the text
+// `git-oid-read.ts` exists to quote. Each is read back out of the clause the
+// refusal printed it in, so an assertion means THAT fragment was withheld.
+{
+  /** A working tree `n` levels deep under `/tmp`, named `leaf`. */
+  const tree = (n: number, leaf: string): string =>
+    path.join("/tmp", ...Array.from({ length: n }, (_u, i) => `wtree-${String(i)}`), leaf);
+  const cut = tree(12, TERMS[0]); // 123 chars: the cut falls INSIDE the entry
+  const deep = tree(16, TERMS[0]); // 159 chars: the entry sits wholly past it
+  // The refusal for a push source that exited `code` and printed `text` on one
+  // stream: `"stderr"` for an absent ref, `"stdout"` for the accept arm.
+  const gitSays = (cwd: string, code: number, stream: "stdout" | "stderr", text: string) =>
+    pushSourceRefusal(
+      {
+        subcommand: "rev-parse",
+        flags: ["--verify", "--quiet"],
+        pushVerb: ["pu", "sh"].join(""),
+        source: "a-source-with-no-private-name",
+        cwd,
+        denylist: deny(),
+        standing: "a push source could not be resolved to a commit",
+      },
+      {
+        ok: false,
+        kind: "odd-output",
+        problem: "rev-parse failed",
+        git: {
+          flags: ["--verify", "--quiet"],
+          code,
+          killed: false,
+          signal: null,
+          stderr: stream === "stderr" ? text : "",
+          stdout: stream === "stdout" ? text : "",
+        },
+      },
+    );
+  // The judged fragment a refusal printed between two phrases it owns: asserting on
+  // THAT clause means the fragment was withheld, not that the term died elsewhere.
+  const between = (t: string, open: string, close: string): string => {
+    const at = t.indexOf(open);
+    const rest = at < 0 ? "" : t.slice(at + open.length);
+    const stop = rest.indexOf(close);
+    return stop < 0 ? rest : rest.slice(0, stop);
+  };
+  // The precondition the case turns on. Without it `WITHHELD_NAME` below could be
+  // some other arm's answer rather than the leak rule firing on a past-bound match.
+  assert(
+    cut.length === 123 && deep.length === 159 && cut.indexOf(TERMS[0]) === 103,
+    `both directories exceed the printed bound, one with the entry the cut lands in (${cut.length}/${deep.length} chars, entry at ${cut.indexOf(TERMS[0])})`,
+  );
+  for (const [what, dir] of [
+    ["an entry the cut lands in the middle of", cut],
+    ["an entry lying entirely past the bound", deep],
+  ] as const) {
+    const refusal = gitSays(dir, 1, "stderr", "");
+    leaks(refusal, `the refusal naming a ${dir.length}-character directory`);
+    const printed = between(refusal, "run in ", ": git says");
+    assert(printed === WITHHELD_NAME, `${what} is withheld (printed: ${printed.slice(0, 46)}…)`);
+    assert(
+      refusal.includes("Refused:") && refusal.includes("PI_ENSEMBLE_PUBLIC_HYGIENE=0"),
+      `${what}: the refusal still refuses and names the escape hatch`,
+    );
+  }
+  const stdout = `warning: rev-parse could not pick one: HEAD under ${deep} matches a stale ref`;
+  const accepted = gitSays("/tmp/an/ordinary/tree", 0, "stdout", stdout);
+  leaks(accepted, "the accept-arm refusal whose stdout carries an entry past the bound");
+  const printedStdout = between(accepted, "git exited 0 and printed ", ", which is not");
+  assert(
+    printedStdout === WITHHELD_NAME,
+    `that stdout is withheld, not printed up to the bound (printed: ${printedStdout.slice(0, 46)}…)`,
+  );
+  // And the same length with no entry prints, clipped to the bound — so the
+  // withholdings above are matches, not an arm that withholds by shape.
+  const benign = tree(16, "public-tree");
+  assert(
+    judge(benign, deny()) === benign.slice(0, 120),
+    "a long fragment with no entry still prints, clipped to the printed bound",
+  );
 }
 
 rmSync(dir, { recursive: true, force: true });

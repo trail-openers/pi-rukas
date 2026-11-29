@@ -80,12 +80,19 @@ export const WITHHELD_NAME = "a name withheld by the private denylist";
  * silently blank every diagnostic in this module for the commonest configuration.
  * `unreadable` does withhold: a list the guard could not read is a list whose
  * entries it cannot rule out, and that state is itself already a refusal elsewhere.
+ *
+ * The 120-character bound is on what is PRINTED, not on what is TESTED: a literal
+ * entry matches with `text.includes(needle)`, so a term sitting beyond the bound in
+ * a fragment a printed bound had already cut would be tested against text that no
+ * longer contains it, and the sentence would print the head of the very fragment it
+ * refused to name. `cwd`, git's stdout and the read's own sentence all reach past
+ * the bound honestly.
  */
 export function judge(fragment: string, deny: DenylistRead): string {
-  const text = fragment.trim().replace(/\s+/g, " ").slice(0, 120);
-  if (text === "") return WITHHELD_NAME;
-  if (deny.state !== "ok") return deny.state === "absent" ? text : WITHHELD_NAME;
-  return matchDenylist(deny.entries, text) ? WITHHELD_NAME : text;
+  const collapsed = fragment.trim().replace(/\s+/g, " ");
+  if (collapsed === "") return WITHHELD_NAME;
+  if (deny.state !== "ok") return deny.state === "absent" ? collapsed.slice(0, 120) : WITHHELD_NAME;
+  return matchDenylist(deny.entries, collapsed) ? WITHHELD_NAME : collapsed.slice(0, 120);
 }
 
 /** The failing read, in the form the refusal and both trace lines share. */
