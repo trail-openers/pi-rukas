@@ -285,14 +285,17 @@ export async function runDirectAttempt(
       fence,
       rows,
     );
-    if ("head" in fixed) {
+    if ("verify" in fixed) {
       delivered = fixed.head;
       verify = fixed.verify;
-    } else
+    } else {
+      // The first head's tree, possibly on a new commit above the rejected round (see keepFirst).
+      if (fixed.head !== undefined) delivered = fixed.head;
       verify = {
         ...verify,
         reason: clipReason(`regression round rejected (${fixed.rejected}); ${verify.reason}`),
       };
+    }
   }
   trace(`lean/direct: delivered ${delivered.slice(0, 8)} (${verify.verdict} on its own gate)`);
   return {
@@ -321,24 +324,41 @@ async function regressionRound(
   config: Awaited<ReturnType<DirectStepDeps["configure"]>>,
   fence: ReturnType<typeof directWriteFence>,
   rows: DispatchUsageRow[],
-): Promise<{ head: string; verify: DirectVerify } | { rejected: string }> {
+): Promise<{ head: string; verify: DirectVerify } | { rejected: string; head?: string }> {
   const git = (argv: string[]) =>
     deps
       .exec("git", { argv, cwd: wt, timeout: 60_000, maxBuffer: 1024 * 1024 })
       .then((r) => ({ ok: true, out: (r?.stdout ?? "").trim() }))
       .catch(() => ({ ok: false, out: "" }));
-  // A round that did not earn its head is recorded, not erased: the gate reason says why, and its
-  // commit (when it made one) stays reachable at `refs/lean/round/<issue>` for an offline grade.
-  const keepFirst = async (why: string): Promise<{ rejected: string }> => {
+  // A round that did not earn its head is recorded, not erased. When it made a commit, the delivered
+  // head becomes a commit ON TOP of it whose tree is the first head's, so the bytes delivered are the
+  // first head's and the round stays in the branch history an offline grade can read. When that
+  // commit cannot be made, the tree is put back on the first head as before.
+  const keepFirst = async (why: string): Promise<{ rejected: string; head?: string }> => {
     const tip = (await git(["rev-parse", "HEAD"])).out;
     const made = /^[0-9a-f]{40}$/.test(tip) && tip !== head;
-    if (made) await git(["update-ref", `refs/lean/round/${ctx.issue}`, tip]);
-    await git(["reset", "-q", "--hard", head]);
+    const restore = made
+      ? (
+          await git([
+            "commit-tree",
+            `${head}^{tree}`,
+            "-p",
+            tip,
+            "-m",
+            `lean: regression round rejected (${why}); restore the first head's tree`,
+          ])
+        ).out
+      : "";
+    const kept = /^[0-9a-f]{40}$/.test(restore) ? restore : head;
+    await git(["reset", "-q", "--hard", kept]);
     await git(["clean", "-fdq"]);
     trace(
-      `lean/direct: the regression round did not earn its head (${why}) — the first head stands`,
+      `lean/direct: the regression round did not earn its head (${why}) — the first head's tree stands`,
     );
-    return { rejected: made ? `${why}; round head ${tip}` : why };
+    return {
+      rejected: made ? `${why}; round head ${tip}` : why,
+      ...(kept === head ? {} : { head: kept }),
+    };
   };
   try {
     const prompt = directRegressionPrompt({

@@ -94,17 +94,20 @@ async function run(
     reason,
   );
   assert.ok(m, `the record names the rejected round and its head (${reason.slice(0, 200)})`);
-  const kept = execFileSync("git", ["rev-parse", "refs/lean/round/" + String(rec.issue)], {
-    cwd: wt,
-  })
-    .toString()
-    .trim();
-  assert.equal(kept, m?.[1], "the round's commit stays reachable at refs/lean/round/<issue>");
+  const g = (...argv: string[]) => execFileSync("git", argv, { cwd: wt }).toString().trim();
+  const round = m?.[1] ?? "";
+  assert.equal(g("rev-parse", "HEAD^"), round, "the delivered head sits on the rejected round");
   assert.match(
-    execFileSync("git", ["show", `${kept}:src/retry.ts`], { cwd: wt }).toString(),
+    g("show", `${round}:src/retry.ts`),
     /BROKEN again/,
-    "the ref holds the round's own bytes",
+    "the round's own bytes are in the history",
   );
+  assert.equal(
+    g("rev-parse", "HEAD^{tree}"),
+    g("rev-parse", `${round}^^{tree}`),
+    "the first head's tree is delivered",
+  );
+  assert.equal(oc?.directHead, g("rev-parse", "HEAD"), "the record names the delivered commit");
   console.log("  ✓ a round that stays red keeps the first head and its red");
 }
 
