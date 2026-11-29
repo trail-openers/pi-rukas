@@ -58,28 +58,7 @@ export function recordingForge(
   issue: number,
   issueBody: string,
 ): () => Promise<Record<string, unknown>> {
-  // `prList` is the seam the step's whole reuse decision turns on, so it gets the field-by-field
-  // shape `publish` reads (`headRefName` against the branch, `url` for the unsettled-row check,
-  // `isDraft` for the claim) rather than the shorthand the other reads tolerate.
-  const listed = (): Record<string, unknown> => ({
-    number: 9,
-    title: "the retry helper gives up too early",
-    body: "",
-    state: "OPEN",
-    url: prUrl,
-    headRefName: `lean/issue-${String(issue)}`,
-    baseRefName: "main",
-    author: undefined,
-    mergeable: null,
-    mergeStateStatus: null,
-    isDraft: true,
-    labels: [],
-    createdAt: undefined,
-    updatedAt: undefined,
-  });
-  // One row, handed to every read. `headRefName` is the field the step's reuse decision turns on
-  // (its own branch or somebody else's), `isDraft` the claim it publishes, `url` the field its
-  // unsettled-row check reads — so one shape, shared, cannot drift between the two arms.
+  // One row, handed to every read — see `pullRow` for the fields each read turns on.
   const row = () => pullRow(true, prUrl, issue);
   return async () => ({
     issueView: async () => ({
@@ -132,22 +111,34 @@ export function gateExec<E>(telemetry: {
         : inner(cmd, o)) as unknown as E;
 }
 
-/** A dispatch result the step's readers accept: ok, no kill, no error stop, one turn of work. */
-export function childResult(): DispatchResult {
+/** A dispatch result the step's readers accept: ok, no kill, no error stop, one turn of work. A
+ *  `fired` trio stamps the child with the ceiling that ended it — `killCause` is what the arms'
+ *  `fired()` reads back, and `ok:false` is what the fold reads as "this child never answered". */
+export function childResult(
+  fired?: { limit: "minutes" | "turns" | "tokens" | "stall"; value: number; used: number },
+): DispatchResult {
   return {
     role: "developer",
-    ok: true,
+    ok: fired === undefined,
     text: "implemented",
     toolUses: [{ name: "edit" }],
     turns: 2,
+    ...(fired === undefined ? {} : { killCause: "child-bound", budgetStop: fired }),
   } as unknown as DispatchResult;
 }
 
-/** The arms a case hands the step: no levers, and the ceiling the case named (if any) fires. */
+/** The arms a case hands the step: no levers, and the ceiling the case named. `fired()` reads the
+ *  stop back off the RESULT the step got (`killCause` is what the production arms read too), so an
+ *  answered child is not read as a ceiling — a constant here would make every child a stop. */
 export function caseArms(
   fired:
     | { limit: "minutes" | "turns" | "tokens" | "stall"; value: number; used: number }
     | undefined,
 ) {
-  return (): never => ({ opts: {}, fired: () => fired }) as never;
+  return (): never =>
+    ({
+      opts: {},
+      fired: (result: { killCause?: string }) =>
+        fired !== undefined && result.killCause === "child-bound" ? fired : undefined,
+    }) as never;
 }

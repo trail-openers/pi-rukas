@@ -430,4 +430,123 @@ const died = await withEnv(ON, () =>
   );
 }
 
+
+// ---------------------------------------------------------------------------
+// (m) THE PURSE. The edge that entered `direct` billed one build round (`machine.ts` viaBuild), so
+// the step may spend only the children that round pays for — the same rule `lean/build.ts` runs by.
+// Three rows: at the cap the step buys nobody; below it, a ceiling stop re-buys exactly the one
+// child the remaining purse covers; and a dispatch seam that rejects loses neither the rows it
+// already paid for nor the run.
+{
+  // At the cap: the table has no round left, so no child goes on the wire at all.
+  const atCap = await withEnv(ON, () =>
+    runDirectCase({
+      turns: [{ writes: SOURCE_WRITE }],
+      directFirst: true,
+      buildAttempts: 3,
+      maxChildren: 3,
+    }),
+  );
+  const atCapRow = atCap.result.run.steps.find((s) => s.state === "direct")?.outcome;
+  assert.equal(atCap.prompts.length, 0, "(m) at the cap the step dispatches nobody");
+  assert.equal(
+    atCapRow?.kind,
+    "fell-through",
+    `(m) at the cap the step falls through (got ${String(atCapRow?.kind)})`,
+  );
+  assert.match(
+    String(atCapRow?.reason ?? ""),
+    /purse/,
+    `(m) and the reason names the spent purse (got ${JSON.stringify(atCapRow?.reason)})`,
+  );
+  assert.equal(
+    atCap.result.run.steps.some((s) => s.state === "specify" && s.outcome?.kind === "ok"),
+    true,
+    "(m) at the cap the run still takes the spec route",
+  );
+
+  // One round LEFT in the purse: the table billed two of its three rounds before the step was
+  // entered, so the step's own child is the round the entry edge paid for and the ceiling stop that
+  // ended it buys NOTHING further. `max(0, cap - attempts)` without the `- 1` — the pre-fix rule —
+  // bought a second child here, a dispatch the run had no round to pay for.
+  const atCeiling = await withEnv(ON, () =>
+    runDirectCase({
+      turns: [{ writes: SOURCE_WRITE }],
+      directFirst: true,
+      childStop: { limit: "turns", value: 3, used: 4 },
+      stopFromChild: 1,
+      buildAttempts: 2,
+      maxChildren: 3,
+    }),
+  );
+  assert.equal(
+    atCeiling.prompts.length,
+    1,
+    `(m) a visit with one round left buys the one child that round pays for (got ${String(atCeiling.prompts.length)})`,
+  );
+  const ceilingRow = atCeiling.result.run.steps.find((s) => s.state === "direct")?.outcome;
+  assert.equal(
+    ceilingRow?.kind,
+    "delivered",
+    `(m) the stopped child's work still folds and delivers (got ${String(ceilingRow?.kind)})`,
+  );
+
+  // One round LEFT in the purse, one row above: at `buildAttempts` 1 the step has two rounds to
+  // spend, so the ceiling stop that ended its first child DOES buy the second, and the cap stops it
+  // there rather than buying a third.
+  const withPurse = await withEnv(ON, () =>
+    runDirectCase({
+      turns: [{ writes: SOURCE_WRITE }],
+      directFirst: true,
+      childStop: { limit: "turns", value: 3, used: 4 },
+      stopFromChild: 1,
+      buildAttempts: 1,
+      maxChildren: 3,
+    }),
+  );
+  assert.equal(
+    withPurse.prompts.length,
+    2,
+    `(m) a run with rounds left spends them on work and stops at the cap (got ${String(withPurse.prompts.length)})`,
+  );
+
+  // A dispatch that REJECTS is a harness fault, not an answer: the rows already paid for ride on
+  // the fall-through, and nothing throws out of the step. The first child is a ceiling stop, so the
+  // step re-buys and it is THAT second dispatch the seam refuses.
+  const rejected = await withEnv(ON, () =>
+    runDirectCase({
+      turns: [{ writes: SOURCE_WRITE }],
+      directFirst: true,
+      childStop: { limit: "turns", value: 3, used: 4 },
+      stopFromChild: 1,
+      buildAttempts: 1,
+      dispatchRejectsAfter: 1,
+    }),
+  );
+  const rejectedRow = rejected.result.run.steps.find((s) => s.state === "direct")?.outcome;
+  assert.equal(
+    rejectedRow?.kind,
+    "fell-through",
+    `(m) a rejected dispatch falls through rather than throwing (got ${String(rejectedRow?.kind)})`,
+  );
+  assert.equal(
+    rejected.result.run.steps.some((s) => s.state === "specify" && s.outcome?.kind === "ok"),
+    true,
+    "(m) the seam fault takes the spec route rather than ending the run",
+  );
+  assert.equal(
+    rejectedRow?.dispatches?.length,
+    1,
+    `(m) the child the step already paid for is on the record (got ${String(rejectedRow?.dispatches?.length)})`,
+  );
+  assert.match(
+    String(rejectedRow?.reason ?? ""),
+    /dispatch/,
+    `(m) the reason names the dispatch failure (got ${JSON.stringify(rejectedRow?.reason)})`,
+  );
+  console.log(
+    "  ✓ (m) the step spends only the rounds the table billed, and a rejected dispatch keeps its rows",
+  );
+}
+
 console.log("All lean direct-first on-arm checks passed.");

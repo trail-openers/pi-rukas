@@ -136,7 +136,13 @@ export async function runDirectCase(opts: {
   childStop?: { limit: "minutes" | "turns" | "tokens" | "stall"; value: number; used: number };
   /** How many children the step may buy, so a cap case states its own purse. */
   maxChildren?: number;
-  childDies?: { killCause?: string; errorStop?: string };
+  /** From this child number (1-based) on, the answer is a ceiling stop. The purse rows count
+   *  dispatches, and a stop that never ends leaves the step re-buying, so a row states where the
+   *  stops begin and lets the purse itself end them. */
+  stopFromChild?: number;
+  /** The dispatch seam itself rejects (the harness, not the child): after this many children were
+   *  answered normally. `0` rejects the very first dispatch, so nothing is bought at all. */
+  dispatchRejectsAfter?: number;
   /** Throw from this step instead of answering it: the shape a harness fault reaches the engine as. */
   stepThrows?: Step["state"];
   /** Run the engine a second time over the record this run left (see `crash`/`truncate`). */
@@ -257,10 +263,24 @@ export async function runDirectCase(opts: {
     // seat would. The fold below is production code reading that tree.
     const dispatch = async (spec: DispatchSpec): Promise<DispatchResult> => {
       prompts.push(spec.prompt);
+      if (opts.dispatchRejectsAfter !== undefined && childTurns >= opts.dispatchRejectsAfter)
+        // The seam refuses THIS child — the shape a transport rejection reaches the step as. The
+        // prompt is not recorded: what the step asked is not what the case is asking about.
+        return Promise.reject(new Error("the spawn seam could not be reached"));
       const turn = opts.turns[Math.min(childTurns, opts.turns.length - 1)];
       childTurns++;
+      // The ceiling the case named fires from its own turn index onward: `at` is the first child
+      // that stops and `until` how many in all, so a purse row can say exactly how many children
+      // the step was able to buy before its purse stopped it. A stopped child's files are still
+      // written — a seat a ceiling cut short left bytes behind, and the fold's reading of them is
+      // part of what these rows ask.
+      const stoppedChild = opts.stopFromChild !== undefined && childTurns >= opts.stopFromChild;
       if (turn.committed !== undefined) commitAsChild(wt, turn.committed);
       if (turn.writes !== undefined) writeAsChild(wt, turn.writes);
+      if (stoppedChild)
+        return childResult(
+          opts.childStop ?? { limit: "turns", value: 3, used: 4 },
+        ) as unknown as DispatchResult;
       if (turn.emptyAnswer === true)
         return { ...childResult(), text: "" } as unknown as DispatchResult;
       if (turn.dies !== undefined)

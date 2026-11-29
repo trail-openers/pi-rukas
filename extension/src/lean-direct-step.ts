@@ -32,7 +32,12 @@ import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
-import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
+import {
+  type BudgetArms,
+  type BudgetFired,
+  type DispatchUsageRow,
+  dispatchUsageRow,
+} from "./lean/step-budget.ts";
 import { trace } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
@@ -60,6 +65,10 @@ export interface DirectBudgetRow {
 /** Why the attempt fell through, in the words the step log and the report carry. */
 export const DIRECT_FELL_EMPTY = "the direct attempt kept no source change";
 export const DIRECT_FELL_NO_HEAD = "the direct attempt left no commit";
+/** The run's build purse was already spent when the step was entered, so it bought nobody. */
+export const DIRECT_FELL_PURSE = "the run's build purse was already spent";
+/** The dispatch seam itself refused — the harness, not the work. */
+export const DIRECT_FELL_DISPATCH = "the direct child could not be dispatched";
 
 /** The slice of the engine's handler context this step reads: the run, the repo and git. */
 export interface DirectCtx {
@@ -139,6 +148,18 @@ export async function runDirectAttempt(
   spec: import("./lean/spec.ts").PiSpec,
 ): Promise<DirectVerdict> {
   const rows: DispatchUsageRow[] = [];
+  const fell = (reason: string): DirectVerdict => ({
+    kind: "fell-through",
+    reason,
+    ...(rows.length === 0 ? {} : { dispatches: rows }),
+  });
+  // Asked BEFORE anyone is bought. The edge that entered `direct` already billed the round this
+  // visit is running, so `buildAttempts` at or over the cap means the run has no round left to pay
+  // a child with — buying one here would spend a dispatch the table never billed.
+  if (deps.buildAttempts >= deps.maxBuildAttempts)
+    return fell(
+      `${DIRECT_FELL_PURSE} (${String(deps.buildAttempts)} of ${String(deps.maxBuildAttempts)})`,
+    );
   const config = await deps.configure().catch(() => ({ verify: {} }) as DirectConfig);
   const prompt = directPrompt({
     issue: ctx.issue,
@@ -150,33 +171,57 @@ export async function runDirectAttempt(
   const fence = directWriteFence(wt, ctx.repoRoot, ctx.issue);
 
   // One child, and at most one re-buy after a ceiling stop — the same rule `build` runs by, read
-  // from the SAME counter the table bills, so this step cannot spend a round it was not billed.
-  // Only a child that ANSWERED is kept: the ceiling that ended an earlier one is settled here (the
-  // re-buy above), and the handler's question is whether a seat was bought, which the dispatch rows
-  // already answer — a stopped child's text is nobody's verdict, so it is not carried further.
-  // A child that ANSWERED; a ceiling-stopped one is settled at the loop above (re-bought once)
-  // and is nobody's verdict, so only an answer is kept for the fold and the record to describe.
-  let lastResult: DispatchResult | undefined;
-  const retriesAllowed = Math.max(0, deps.maxBuildAttempts - deps.buildAttempts);
+  // from the SAME counter the table bills (`lean/build.ts`: `max(0, cap - dispatched - 1)`), so
+  // this step cannot spend a round it was not billed. `buildAttempts` counts DISPATCHES the table
+  // has already charged, and the edge that entered `direct` charged this visit's own child — that
+  // `+1` is the whole rule: without it a visit the table entered one round under the cap buys a
+  // second child the run has no round left to pay for. Only a child that ANSWERED is kept: the
+  // ceiling that ended an earlier one is settled here (the re-buy), and the handler's question is
+  // whether a seat was bought, which the dispatch rows already answer.
+  const retriesAllowed = Math.max(0, deps.maxBuildAttempts - deps.buildAttempts - 1);
+  // What the newest child's own arming said ended it. The re-buy path breaks out of the loop having
+  // armed the child it stopped on, so `fired` is read from THAT arming and kept: asking a fresh
+  // arming about a child it never armed is how a stop goes unseen.
+  let firedOnChild: BudgetFired | undefined;
+  // The child the fold's account is made from: the LAST one the loop ran, whether it answered,
+  // died, or was stopped. The fold reads the tree rather than the reply, and this is what the
+  // record describes about the seat the run bought.
+  let last: DispatchResult | undefined;
   for (let tries = 0; ; tries++) {
     const budget = deps.arm(config.buildRow);
-    const result = await deps.dispatch(
-      { role: "developer", prompt, cwd: wt },
-      { writeFence: fence, ...budget.opts, extraArgs: ["--no-skills"] },
-    );
+    // A dispatch that REJECTS is the harness refusing, not the child answering. The rows already
+    // paid for ride on the fall-through — they billed rounds and the record must show them — and
+    // nothing throws out of this step for a seam fault: the answer to it is still `specify`.
+    const dispatched = await deps
+      .dispatch(
+        { role: "developer", prompt, cwd: wt },
+        { writeFence: fence, ...budget.opts, extraArgs: ["--no-skills"] },
+      )
+      .catch((err: unknown) => {
+        trace(`lean/direct: the dispatch seam rejected (${(err as Error).message})`);
+        return undefined;
+      });
+    if (dispatched === undefined)
+      return fell(`${DIRECT_FELL_DISPATCH} after ${String(rows.length)} child(ren)`);
+    const result = dispatched;
     rows.push(dispatchUsageRow(result));
-    const fired = budget.fired(result);
-    if (fired !== undefined) {
+    firedOnChild = budget.fired(result);
+    if (firedOnChild !== undefined) {
       // A ceiling-stopped child is re-bought once, and only while the table still has a round to
-      // pay for it. Its work rides forward on the commit this step's fold makes.
+      // pay for it. Its work rides forward on the commit this step's fold makes: the fold reads the
+      // TREE, not the child's reply, so a stopped child's bytes are kept exactly as an answered
+      // child's are, and `review` is the first to judge them. The child the loop ENDS on is the one
+      // the fold describes, so the last answer read — an answer, a death, or a stop — is what the
+      // record carries.
+      last = result;
       if (tries >= retriesAllowed) break;
-      trace(`lean/direct: child stopped on its ${fired.limit} ceiling — re-buying once`);
+      trace(`lean/direct: child stopped on its ${firedOnChild.limit} ceiling — re-buying once`);
       continue;
     }
-    lastResult = result;
     // A child that died is not a verdict on the work: the fold below keeps what it wrote, and
     // `review` judges the result. A child that died WITHOUT writing anything folds to nothing and
     // falls through, which is the same answer an empty reply gets.
+    last = result;
     break;
   }
 
@@ -194,12 +239,6 @@ export async function runDirectAttempt(
   }).catch((err: unknown) => {
     trace(`lean/direct: the fold could not account for the tree (${(err as Error).message})`);
     return undefined;
-  });
-
-  const fell = (reason: string): DirectVerdict => ({
-    kind: "fell-through",
-    reason,
-    ...(rows.length === 0 ? {} : { dispatches: rows }),
   });
 
   if (fold === undefined || fold.files.length === 0)
