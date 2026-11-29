@@ -131,11 +131,17 @@ assert.deepEqual(
   "the registry gained a state beyond `direct`",
 );
 assert.deepEqual([...(kinds.direct ?? [])], ["delivered", "fell-through"], "direct's kinds moved");
+// `ready + no-spec` is a third intended addition, from #2603: that refusal is routed straight to
+// not-ready without a reporting step, so `ready` gained the kind while the off arm's bytes did not
+// move (the capture predates it, and the run never reaches the no-spec rule in this drive).
+const expectedKinds = (captured as DirectFirstGolden).machine.kinds as Record<string, string[]>;
 for (const state of Object.keys(kinds).filter((k) => k !== "direct")) {
+  const expected =
+    state === "ready" ? [...expectedKinds[state], "no-spec"] : expectedKinds[state];
   assert.deepEqual(
     [...(kinds[state] ?? [])],
-    (captured as DirectFirstGolden).machine.kinds[state],
-    `the ${state} kind list moved, and only \`direct\` was supposed to change`,
+    expected,
+    `the ${state} kind list moved, and only \`direct\` and the #2603 \`ready + no-spec\` edge were supposed to change`,
   );
 }
 
