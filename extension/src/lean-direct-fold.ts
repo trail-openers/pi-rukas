@@ -61,8 +61,6 @@ export async function normaliseDirectBuild(opts: {
   verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string };
   /** The project's configured protected globs, from the run's base-commit config. */
   protected?: readonly string[];
-  /** The aggregate capture ceiling in bytes; absent, the production ceiling applies. */
-  captureCeiling?: number;
 }): Promise<NormaliseReport> {
   const { exec, wt } = opts;
   // `normaliseBuild`'s protected predicate takes GLOBS matched verbatim, so the direct rule is
@@ -83,7 +81,6 @@ export async function normaliseDirectBuild(opts: {
     frozen: {},
     attempt: opts.attempt,
     issue: opts.issue,
-    ...(opts.captureCeiling === undefined ? {} : { budget: undefined }),
     protected: [...(opts.protected ?? []), ...tests],
   });
 }

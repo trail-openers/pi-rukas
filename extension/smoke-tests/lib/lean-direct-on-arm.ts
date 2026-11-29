@@ -140,9 +140,6 @@ export async function runDirectCase(opts: {
    *  dispatches, and a stop that never ends leaves the step re-buying, so a row states where the
    *  stops begin and lets the purse itself end them. */
   stopFromChild?: number;
-  /** The dispatch seam itself rejects (the harness, not the child): after this many children were
-   *  answered normally. `0` rejects the very first dispatch, so nothing is bought at all. */
-  dispatchRejectsAfter?: number;
   /** The base-commit config read rejects: the shape an unreadable `.pi/work.json` reaches the step
    *  as. The step must not read that as "no test location configured". */
   configureRejects?: boolean;
@@ -266,10 +263,6 @@ export async function runDirectCase(opts: {
     // seat would. The fold below is production code reading that tree.
     const dispatch = async (spec: DispatchSpec): Promise<DispatchResult> => {
       prompts.push(spec.prompt);
-      if (opts.dispatchRejectsAfter !== undefined && childTurns >= opts.dispatchRejectsAfter)
-        // The seam refuses THIS child — the shape a transport rejection reaches the step as. The
-        // prompt is not recorded: what the step asked is not what the case is asking about.
-        return Promise.reject(new Error("the spawn seam could not be reached"));
       const turn = opts.turns[Math.min(childTurns, opts.turns.length - 1)];
       childTurns++;
       // The ceiling the case named fires from its own turn index onward: `at` is the first child

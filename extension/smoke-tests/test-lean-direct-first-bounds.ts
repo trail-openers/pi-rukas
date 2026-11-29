@@ -5,10 +5,9 @@
  *
  * (m) THE PURSE. The edge that entered `direct` billed one build round (`machine.ts` viaBuild), so
  * the step may spend only the children that round pays for — the same rule `lean/build.ts` runs by
- * (`max(0, cap - dispatched - 1)`). Four readings: at the cap the step buys nobody; one round left
+ * (`max(0, cap - dispatched - 1)`). Three readings: at the cap the step buys nobody; one round left
  * buys exactly the one child that round pays for; two rounds left buys the child and its one
- * re-buy and stops at the cap; and a dispatch seam that rejects loses neither the rows it already
- * paid for nor the run.
+ * re-buy and stops at the cap.
  *
  * (n) The base-commit config read is the source-only rule's own source, so a rejected read is not
  * "no test location configured" — the step buys nobody and names the read that failed.
@@ -111,43 +110,7 @@ const ON: Record<string, string | undefined> = {
     `(m) a run with rounds left spends them on work and stops at the cap (got ${String(withPurse.prompts.length)})`,
   );
 
-  // A dispatch that REJECTS is a harness fault, not an answer: the rows already paid for ride on
-  // the fall-through, and nothing throws out of the step. The first child is a ceiling stop, so the
-  // step re-buys and it is THAT second dispatch the seam refuses.
-  const rejected = await withEnv(ON, () =>
-    runDirectCase({
-      turns: [{ writes: SOURCE_WRITE }],
-      directFirst: true,
-      childStop: { limit: "turns", value: 3, used: 4 },
-      stopFromChild: 1,
-      buildAttempts: 1,
-      dispatchRejectsAfter: 1,
-    }),
-  );
-  const rejectedRow = rejected.result.run.steps.find((s) => s.state === "direct")?.outcome;
-  assert.equal(
-    rejectedRow?.kind,
-    "fell-through",
-    `(m) a rejected dispatch falls through rather than throwing (got ${String(rejectedRow?.kind)})`,
-  );
-  assert.equal(
-    rejected.result.run.steps.some((s) => s.state === "specify" && s.outcome?.kind === "ok"),
-    true,
-    "(m) the seam fault takes the spec route rather than ending the run",
-  );
-  assert.equal(
-    rejectedRow?.dispatches?.length,
-    1,
-    `(m) the child the step already paid for is on the record (got ${String(rejectedRow?.dispatches?.length)})`,
-  );
-  assert.match(
-    String(rejectedRow?.reason ?? ""),
-    /dispatch/,
-    `(m) the reason names the dispatch failure (got ${JSON.stringify(rejectedRow?.reason)})`,
-  );
-  console.log(
-    "  ✓ (m) the step spends only the rounds the table billed, and a rejected dispatch keeps its rows",
-  );
+  console.log("  ✓ (m) the step spends only the rounds the table billed, and no further");
 }
 
 // ---------------------------------------------------------------------------

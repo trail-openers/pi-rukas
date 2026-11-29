@@ -39,7 +39,6 @@ import {
   dispatchUsageRow,
 } from "./lean/step-budget.ts";
 import { trace } from "./trace.ts";
-import type { DispatchResult } from "./types.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 
 /** What the run's base-commit config says about this project, as the step needs it. */
@@ -67,8 +66,6 @@ export const DIRECT_FELL_EMPTY = "the direct attempt kept no source change";
 export const DIRECT_FELL_NO_HEAD = "the direct attempt left no commit";
 /** The run's build purse was already spent when the step was entered, so it bought nobody. */
 export const DIRECT_FELL_PURSE = "the run's build purse was already spent";
-/** The dispatch seam itself refused — the harness, not the work. */
-export const DIRECT_FELL_DISPATCH = "the direct child could not be dispatched";
 /** The run's base-commit config could not be read, so the source-only rule had no test location. */
 export const DIRECT_FELL_CONFIG = "the project config could not be read at the run's base";
 
@@ -97,8 +94,6 @@ export interface DirectStepDeps {
   buildAttempts: number;
   /** The cap a run may dispatch build-shaped rounds for. */
   maxBuildAttempts: number;
-  /** The aggregate capture ceiling in bytes; absent, the production ceiling applies. */
-  captureCeiling?: number;
   /** The issue body, for the prompt's issue section. */
   issueBody?: string;
   /** The direct gate's deps; production is `directVerifyDeps()`. */
@@ -198,37 +193,19 @@ export async function runDirectAttempt(
   // armed the child it stopped on, so `fired` is read from THAT arming and kept: asking a fresh
   // arming about a child it never armed is how a stop goes unseen.
   let firedOnChild: BudgetFired | undefined;
-  // The child the fold's account is made from: the LAST one the loop ran, whether it answered,
-  // died, or was stopped. The fold reads the tree rather than the reply, and this is what the
-  // record describes about the seat the run bought.
-  let last: DispatchResult | undefined;
   for (let tries = 0; ; tries++) {
     const budget = deps.arm(config.config.buildRow);
-    // A dispatch that REJECTS is the harness refusing, not the child answering. The rows already
-    // paid for ride on the fall-through — they billed rounds and the record must show them — and
-    // nothing throws out of this step for a seam fault: the answer to it is still `specify`.
-    const dispatched = await deps
-      .dispatch(
-        { role: "developer", prompt, cwd: wt },
-        { writeFence: fence, ...budget.opts, extraArgs: ["--no-skills"] },
-      )
-      .catch((err: unknown) => {
-        trace(`lean/direct: the dispatch seam rejected (${(err as Error).message})`);
-        return undefined;
-      });
-    if (dispatched === undefined)
-      return fell(`${DIRECT_FELL_DISPATCH} after ${String(rows.length)} child(ren)`);
-    const result = dispatched;
+    const result = await deps.dispatch(
+      { role: "developer", prompt, cwd: wt },
+      { writeFence: fence, ...budget.opts, extraArgs: ["--no-skills"] },
+    );
     rows.push(dispatchUsageRow(result));
     firedOnChild = budget.fired(result);
     if (firedOnChild !== undefined) {
       // A ceiling-stopped child is re-bought once, and only while the table still has a round to
       // pay for it. Its work rides forward on the commit this step's fold makes: the fold reads the
       // TREE, not the child's reply, so a stopped child's bytes are kept exactly as an answered
-      // child's are, and `review` is the first to judge them. The child the loop ENDS on is the one
-      // the fold describes, so the last answer read — an answer, a death, or a stop — is what the
-      // record carries.
-      last = result;
+      // child's are, and `review` is the first to judge them.
       if (tries >= retriesAllowed) break;
       trace(`lean/direct: child stopped on its ${firedOnChild.limit} ceiling — re-buying once`);
       continue;
@@ -236,7 +213,6 @@ export async function runDirectAttempt(
     // A child that died is not a verdict on the work: the fold below keeps what it wrote, and
     // `review` judges the result. A child that died WITHOUT writing anything folds to nothing and
     // falls through, which is the same answer an empty reply gets.
-    last = result;
     break;
   }
 
@@ -252,7 +228,6 @@ export async function runDirectAttempt(
     ...(config.config.protectedPaths === undefined
       ? {}
       : { protected: config.config.protectedPaths }),
-    ...(deps.captureCeiling === undefined ? {} : { captureCeiling: deps.captureCeiling }),
   }).catch((err: unknown) => {
     trace(`lean/direct: the fold could not account for the tree (${(err as Error).message})`);
     return undefined;
