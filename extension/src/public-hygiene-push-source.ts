@@ -61,7 +61,7 @@
  */
 
 import type { OidGitAnswer, OidRead } from "./git-oid-read.ts";
-import { matchDenylist } from "./public-denylist.ts";
+import { genericCategoryOf, matchDenylist } from "./public-denylist.ts";
 import type { DenylistRead } from "./public-denylist.ts";
 import { HYGIENE_ESCAPE_HATCH } from "./public-hygiene-refusals.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -81,6 +81,11 @@ export const WITHHELD_NAME = "a name withheld by the private denylist";
  * what the agent can act on — and `absent` is the NORMAL state of a self-hosted
  * operator running on the built-in generic set alone, so withholding on it would
  * silently blank every diagnostic in this module for the commonest configuration.
+ * On that arm the OPERATOR entries are still not consulted — there is no list to
+ * consult — but the built-in generic tier IS, exactly as `publicTextProblem` and
+ * `describeDir` apply it regardless of denylist state: it needs no file, so the
+ * absence of one is no reason to skip it. A fragment the generic set classifies is
+ * withheld there too, and one it does not classify prints.
  * `unreadable` does withhold: a list the guard could not read is a list whose
  * entries it cannot rule out, and that state is itself already a refusal elsewhere.
  *
@@ -95,7 +100,10 @@ export const WITHHELD_NAME = "a name withheld by the private denylist";
 export function judge(fragment: string, deny: DenylistRead): string {
   const collapsed = fragment.trim().replace(/\s+/g, " ");
   if (collapsed === "") return WITHHELD_NAME;
-  if (deny.state !== "ok") return deny.state === "absent" ? collapsed.slice(0, 120) : WITHHELD_NAME;
+  if (deny.state !== "ok") {
+    if (deny.state !== "absent") return WITHHELD_NAME;
+    return genericCategoryOf(collapsed) ? WITHHELD_NAME : collapsed.slice(0, 120);
+  }
   return matchDenylist(deny.entries, collapsed) ? WITHHELD_NAME : collapsed.slice(0, 120);
 }
 
