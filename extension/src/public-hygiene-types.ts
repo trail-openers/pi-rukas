@@ -22,8 +22,18 @@ export interface PublishText {
 /** Something the command publishes that this module could not read. */
 export interface ScanProblem {
   location: string;
-  /** Why it could not be read. Never contains the file's content. */
+  /**
+   * Why it could not be read. Never contains the file's content.
+   *
+   * A clause, not a sentence: the guard renders a problem as `The <location>
+   * <reason>.` and appends its remedy, so a reason that carried its own subject
+   * printed a second one, and a reason carrying its own remedy said it twice. A
+   * problem that owns its WHOLE refusal — because its remedy is not the generic
+   * body-file one — says so, and the renderer prints it verbatim.
+   */
   reason: string;
+  /** The reason IS the refusal: print it verbatim, adding no subject and no remedy. */
+  selfRefusal?: boolean;
 }
 
 /** Everything one command contributes. */

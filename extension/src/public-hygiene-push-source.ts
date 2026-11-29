@@ -1,0 +1,292 @@
+/**
+ * public-hygiene-push-source — what a refused push-source resolution may SAY
+ * (#2700).
+ *
+ * The scan turns each refspec source into a commit with `git rev-parse --verify
+ * <src>^{commit}` (`git-oid-read.ts`). When that read did not answer, the
+ * scan discarded it and raised one bare sentence shared by every failing read —
+ * "a push source could not be resolved to a commit" — so the agent saw no
+ * subcommand, no source, no directory and no exit, and had nothing to act on. This
+ * module composes that sentence from the read's own facts.
+ *
+ * ## The subject appears once
+ *
+ * The refusal of an unreadable surface is built by prefixing `The <location> ` to
+ * the reason (`refusalFor` → `unreadableRefusal`) and appending a remedy written for
+ * a publish TEXT. A reason that carried its own subject printed it twice — "The push
+ * a push source could not be resolved…" — and gained a tail about `--body-file` and
+ * retrying a git read that belongs to a file the agent named, not to a refspec. So
+ * this module owns its WHOLE refusal, subject included, and the caller marks the
+ * problem `selfRefusal` so the renderer prints these words verbatim: one subject,
+ * and a remedy that tells the agent to dry-run the push and fix the refspec.
+ *
+ * ## What a refusal may repeat, and what it may never repeat
+ *
+ * The subcommand and its flags are this module's own words, and the push verb
+ * arrives as data from the caller (see `PushScanDeps.pushVerb`), so no publish
+ * verb is spelled in this file. The three fragments that came from somewhere else
+ * — the source (agent-authored), the directory (agent-authored), what git printed
+ * (git-authored) — each go through {@link judge} first: they are exactly where a
+ * private host or path hides, and this text reaches a transcript, a run log and
+ * the PM's context. A hit prints a fixed withheld-name phrase, never the term.
+ *
+ * ## The two facts the agent acts on differently
+ *
+ * "git says the ref is absent" sends the agent to their refspec; "git could not be
+ * asked" sends them to their git. Each gets its own wording, and the wording is
+ * the module's own rather than git's, so it cannot be confused with the remote-read
+ * sentence ("this clone's remotes could not be read") or the directory-probe one
+ * ("the repository at <dir> could not be read"). A killed or signalled read is the
+ * second one even when git's wording appears in its stderr — `gitSaysAbsent` is the
+ * one reader of that distinction in this repo, and a harness kill is not an answer
+ * about a ref.
+ *
+ * ## Why this read keeps `--quiet`, and what that costs the sentence
+ *
+ * The read is issued with the shared read's `quiet` option, because dropping it is
+ * not a wording choice — it moves the revision one slot earlier in the argv, and
+ * `test-public-hygiene-push-cwd.ts` reads that slot to prove a quoted source with a
+ * space reached git whole. What the flag does cost is git's WORDING on an absent ref:
+ * under it a ref that is not there exits 1 with an EMPTY stderr, measured identical
+ * for a plain absent ref, a peeled one and a ref asked outside any repository. So
+ * the two facts are separated by the EXIT SHAPE and not by prose (see
+ * {@link verdictOf}): an expected exit no kill shaped is git's own "not there", and
+ * any other code is a git that broke on the way. Nothing here reads git's sentences
+ * to decide what git meant.
+ */
+
+import type { OidGitAnswer, OidRead } from "./git-oid-read.ts";
+import { matchDenylist } from "./public-denylist.ts";
+import type { DenylistRead } from "./public-denylist.ts";
+import { HYGIENE_ESCAPE_HATCH } from "./public-hygiene-refusals.ts";
+import { trace, traceWarn } from "./trace.ts";
+
+/** What every diagnostic says about a fragment the denylist forbids naming. */
+export const WITHHELD_NAME = "a name withheld by the private denylist";
+
+/**
+ * One printable fragment of a diagnostic, judged against the operator's entries.
+ *
+ * `judge` withholds what the operator's entries name — and the entries it consults
+ * are the caller's, except at the one call site that passes an empty list (see
+ * {@link whyClause} for why that fragment is git's sentence and not the agent's).
+ * The leak rule is `describeDir`'s (`public-hygiene-push-dir.ts`): a hit prints a
+ * fixed phrase and never the term. The one place it differs is the `absent` arm.
+ * `describeDir` hides a directory when there are no entries to check because a
+ * refusal about a DIRECTORY loses nothing by naming no place; a refusal about a
+ * failed READ is the opposite case — the source and the directory are the whole of
+ * what the agent can act on — and `absent` is the NORMAL state of a self-hosted
+ * operator running on the built-in generic set alone, so withholding on it would
+ * silently blank every diagnostic in this module for the commonest configuration.
+ * `unreadable` does withhold: a list the guard could not read is a list whose
+ * entries it cannot rule out, and that state is itself already a refusal elsewhere.
+ *
+ * The 120-character bound is on what is PRINTED, not on what is TESTED: a literal
+ * entry matches with `text.includes(needle)`, so a term sitting beyond the bound in
+ * a fragment a printed bound had already cut would be tested against text that no
+ * longer contains it, and the sentence would print the head of the very fragment it
+ * refused to name. `cwd`, git's stdout and the read's own sentence all reach past
+ * the bound honestly.
+ */
+export function judge(fragment: string, deny: DenylistRead): string {
+  const collapsed = fragment.trim().replace(/\s+/g, " ");
+  if (collapsed === "") return WITHHELD_NAME;
+  if (deny.state !== "ok") return deny.state === "absent" ? collapsed.slice(0, 120) : WITHHELD_NAME;
+  return matchDenylist(deny.entries, collapsed) ? WITHHELD_NAME : collapsed.slice(0, 120);
+}
+
+/** The failing read, in the form the refusal and both trace lines share. */
+export interface SourceReadFacts {
+  /** The read's subcommand, as data from the caller: `rev-parse`. */
+  subcommand: string;
+  /** That subcommand's flags, as the read passes them: `--verify`. */
+  flags: string[];
+  /** The push's own verb, as data (`PushScanDeps.pushVerb`) — never a literal here. */
+  pushVerb: string;
+  /** The source that failed to resolve — the left half of the refspec. */
+  source: string;
+  /** The directory the read ran in, which is the directory the push runs in. */
+  cwd: string;
+  /** The operator's entries, for judging every fragment this module prints. */
+  denylist?: DenylistRead;
+  /**
+   * The standing sentence the calling site has always refused with, carried in as
+   * data so this module prints it verbatim ahead of the read it named. It arrives
+   * without a trailing period and owns no subject of its own to clash with the
+   * second sentence's.
+   */
+  standing: string;
+}
+
+/**
+ * The verb to name in the remedy: the one the command itself carried, which is what
+ * the agent should re-run — so the sentence names no verb the command did not use.
+ * An empty verb (the HEAD-resolution shape, which has its own sentence and is never
+ * rendered from here) leaves the advice a plain `git --dry-run`.
+ */
+const remedyVerb = (pushVerb: string): string => (pushVerb === "" ? "" : ` ${pushVerb}`);
+
+const noEntries: DenylistRead = { state: "absent" };
+const denyOf = (facts: SourceReadFacts): DenylistRead => facts.denylist ?? noEntries;
+
+/** One failed read, reduced to the facts the sentence is built from. */
+interface Verdict {
+  /** A process ran and returned an exit code of its own (not whether git ANSWERED). */
+  exited: boolean;
+  /** git's own exit code as text, or "none" when no process reported one. */
+  code: string;
+  /** git itself said the ref is not there — a non-zero exit NO kill or signal shaped. */
+  absent: boolean;
+  /** git said nothing this read could quote: it never ran, or the harness killed it. */
+  noAnswer: boolean;
+  /** What git said, judged: its stderr on a non-zero exit, its stdout on exit 0. */
+  output: string;
+  /** Whether `output` is something git said, versus a placeholder this module chose. */
+  quoted: boolean;
+}
+
+/**
+ * Reduce a failed read to its verdict, judging what git said on the way — a refusal
+ * and a trace line that quote git's own output quote an agent-authored path back, so
+ * `output` is denylist-judged here and both renderings print it verbatim.
+ *
+ * `--quiet` is ON for this read, which fixes what each arm can show: a non-zero
+ * exit carries an EMPTY stderr (`quiet-probe` measured exit 1 and empty for an
+ * absent ref, a peeled absent ref, and a ref asked outside any repository on git
+ * 2.53), and an exit 0 carries stdout. So `absent` is decided by the EXIT SHAPE —
+ * an expected exit, not shaped by a kill — and never by probing git's wording for
+ * an absent-ref phrase, which the flag silences and which could not fire on the
+ * very read that reaches this code. A killed or signalled read is the other answer
+ * even if a harness handed back stderr that reads like git's.
+ */
+function verdictOf(read: Exclude<OidRead, { ok: true }>, deny: DenylistRead): Verdict {
+  const git: OidGitAnswer | undefined = read.git;
+  if (read.kind === "refused" || git === undefined) {
+    return {
+      exited: false,
+      code: "none",
+      absent: false,
+      noAnswer: true,
+      output: "",
+      quoted: false,
+    };
+  }
+  const code = git.code ?? null;
+  const exited = code !== null && code !== 0;
+  // A read the harness terminated is not git answering a question about a ref:
+  // node reports `killed` and the terminating `signal` alongside a numeric code,
+  // so `absent` requires an exit no kill shaped (`gitSaysAbsent`'s rule, and
+  // `refResolves`'s reason for the same test). `exited` stays true, because the
+  // refusal still owes the agent the exit code the process reported.
+  const killed = git.killed === true || (git.signal !== null && git.signal !== undefined);
+  const stderr = git.stderr.trim().replace(/\s+/g, " ");
+  // The accept arm's evidence is STDOUT, not stderr: git exited 0 and its stdout is
+  // what failed `accept`. Both streams are judged here, since both quote the
+  // agent's own ref back and a shim may print a path or a host where an id belongs.
+  const stdout = git.stdout.trim().replace(/\s+/g, " ");
+  // An expected exit is one git uses for "that ref is not here": 1 under `--quiet`,
+  // 128 without it. Any other code is a git that broke on the way to answering — a
+  // dubious ownership, an unreadable object store, a shim that fails — and says
+  // nothing about whether the ref exists, so it can only ever be the other answer.
+  const expectedExit = code === 1 || code === 128;
+  return {
+    exited,
+    code: code === null ? "none" : String(code),
+    absent: exited && !killed && expectedExit,
+    noAnswer: killed,
+    output: judge(exited ? stderr : stdout, deny),
+    quoted: (exited ? stderr : stdout) !== "",
+  };
+}
+
+/** `git <subcommand> <flags> <judged source>`, the read named once, in both renderings. */
+function readNamed(facts: SourceReadFacts, source: string): string {
+  const flags = facts.flags.join(" ");
+  return `git ${facts.subcommand}${flags === "" ? "" : ` ${flags}`} ${source}`;
+}
+
+/** The clause that says why the source is not a commit, in git's terms or its absence. */
+function whyClause(read: Exclude<OidRead, { ok: true }>, v: Verdict): string {
+  if (v.noAnswer) {
+    // git was never asked, or what ran was terminated before it could answer — the
+    // ref refused before the call, a spawn that failed, a probe the harness killed.
+    // Never worded as an absent ref: none of them says anything about one.
+    // The clause is this module's own words plus the read's, which quotes the ref
+    // it refused by (truncated, and it is the agent's own text), so it is judged
+    // like every other fragment rather than trusted because it reads mechanically.
+    //
+    // The ONE fragment judged against an empty list rather than `denyOf(facts)`.
+    // `problem` is the read's own sentence — `git <argv> failed: <git's stderr>`, or
+    // the leading-dash refusal with the ref cut to 60 characters — so its content is
+    // git's wording around a fragment this module already truncated, and `judge`
+    // caps it again at 120. Withholding it on an operator entry would blank the
+    // only part of this arm that says WHY git was not asked, which is the fact the
+    // agent acts on here; the fragments that carry agent-authored text — the
+    // source, the directory, what git printed on a failing exit — are the ones
+    // checked against the operator's entries, above and in `verdictOf`.
+    return `git could not be asked at all (${judge(read.problem, noEntries)})`;
+  }
+  if (v.absent) {
+    const said = v.quoted ? `saying ${v.output}` : "and said nothing";
+    return `git says the ref is absent (git exited ${v.code} ${said})`;
+  }
+  if (v.exited) {
+    const said = v.quoted ? `with ${v.output}` : "with no message";
+    return `git could not be asked (git exited ${v.code} ${said})`;
+  }
+  // The accept-predicate arm: exit 0 and stdout is not an object id. The ABSENCE of
+  // a non-zero exit is stated because that is exactly the fact that makes a shim's
+  // silence a refusal rather than a resolution, and what git printed is named
+  // because "it printed something odd" is not something an agent can act on.
+  const printed = v.quoted ? v.output : "nothing at all";
+  return `git exited 0 and printed ${printed}, which is not an object id; there was no non-zero exit`;
+}
+
+/** The remedy of a push whose commits the scan could not locate: dry-run, then fix. */
+function pushRemedy(pushVerb: string): string {
+  const verb = remedyVerb(pushVerb);
+  const dryRun = ["--", "dry-run"].join("");
+  return `Check the source with \`git${verb} ${dryRun}\` and \`git log -1 <source>\`, then correct the refspec or run the command from the repository the push publishes from. If this push is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`;
+}
+
+/**
+ * The refusal for a push source this scan could not turn into a commit.
+ *
+ * It opens with `standing`, the sentence this site has refused with since the scan
+ * existed, and names the failing read after it: subcommand, source, directory, and
+ * on a non-zero exit the code and what git said. Both are required and neither may
+ * be bought at the price of the other — a refusal that said only "a push source
+ * could not be resolved" is the bare sentence this issue exists to retire, and one
+ * that dropped the standing sentence breaks what the field learned to match on. The
+ * second sentence takes THE READ as its subject ("The read that failed was git
+ * rev-parse …", not "The push source …"), so the two never double a subject.
+ *
+ * The trace gets the same judged fragments — a gated line at the failing read, and
+ * an ungated `traceWarn` on every terminal refusal, because a refusal an operator
+ * cannot see is a refusal they cannot debug.
+ */
+export function pushSourceRefusal(
+  facts: SourceReadFacts,
+  read: Exclude<OidRead, { ok: true }>,
+): string {
+  const deny = denyOf(facts);
+  const source = judge(facts.source, deny);
+  const cwd = judge(facts.cwd, deny);
+  const v = verdictOf(read, deny);
+  const read4 = readNamed(facts, source);
+  // The exit the diagnostic reports: git's own code where a process gave one, and
+  // "0" wherever it did not — a read that never ran, and the exit-0-with-no-id arm,
+  // which is the arm whose whole point is that there was no non-zero exit.
+  const exit = v.code === "none" ? "0" : v.code;
+  trace(
+    `public-hygiene: push source read failed — ${read4} (cwd ${cwd}, exit ${exit}${v.exited ? "" : ", no non-zero exit"})`,
+  );
+  traceWarn(
+    `public-hygiene: BLOCKED push source subcommand=${facts.subcommand} source=${source} cwd=${cwd} exit=${exit}`,
+  );
+  return [
+    "Refused: this push could not be checked, and an unchecked push is not a clean one.",
+    `${facts.standing}. The read that failed was ${read4}, run in ${cwd}: ${whyClause(read, v)}.`,
+    pushRemedy(facts.pushVerb),
+  ].join("\n");
+}

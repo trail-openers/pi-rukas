@@ -1482,7 +1482,23 @@ history minus everything already on a remote-tracking ref: `git log <srcs> --not
 already public). `--all`/`--branches`/`--mirror` and `--tags` are listed by
 category. A `-d`/`--delete` push, or a refspec with an empty source, publishes no
 commits and is scanned clean. A source that does not resolve is a refusal, never
-a clean range. Non-github.com remotes are not push-scanned (a private remote is
+a clean range, and the refusal names the read that failed: `git rev-parse --verify
+--quiet <src>^{commit}`, the source it was asked about, the directory it ran in, and
+git's exit — with git's own verdict stated plainly on each side of the divide
+(`git says the ref is absent` for an exit git reserves for a missing ref, `git could
+not be asked` for any other non-zero exit, for a read a harness killed, and for the
+exit-0-with-no-object-id case a shim or a wrapper produces, where the refusal also
+says in words that there was no non-zero exit and prints what git printed instead).
+Before that sentence existed every failed read collapsed into one shared clause, so
+the agent had no subcommand, source, directory or exit to act on. Four things it
+never does: it never repeats the shared sentence's subject (the read is the subject of
+its own clause), it never names a source or a directory the operator's denylist
+matches (it prints `a name withheld by the private denylist` instead of the term), it
+never uses the body-file remedy that belongs to a publish text, and it never decides
+what git meant by reading git's prose — under `--quiet` an absent ref exits 1 with an
+empty stderr, the same stderr a probe outside any repository leaves, so the divide
+above is drawn from the EXIT SHAPE and nothing here greps for `Needed a single
+revision`. Non-github.com remotes are not push-scanned (a private remote is
 not the public forge).
 
 **The remote may be a URL, and then the URL is the target.** `git push
@@ -1518,9 +1534,13 @@ read it used to look like.
 **Fix:** `git log --format=%B <srcs> --not --remotes` and read the messages; the
 refusal names the short sha and the path, so `git show <sha>` finds the line.
 Amend or rebase the offending commit and push again. If the refusal instead says
-the range *could not be read*, the cause is git (an unreadable remote URL, a hung
-`git log`) and the fix is to make that read work — a range nobody read is not a
-clean range.
+the range *could not be read*, the cause is the read it names, and the sentence
+carries the fact to act on: for a push source, `git says the ref is absent` means
+the refspec names a ref this clone does not have (`git <verb> --dry-run` and
+`git log -1 <source>` confirm it, and the directory printed is the one git was
+asked in — check it against your `-C`); `git could not be asked` means git itself
+failed (a non-repository directory, a dubious ownership, a killed or hung git) and
+the fix is to make that read work. A range nobody read is not a clean range.
 
 ### `bin/pre-push-hygiene.sh` does nothing on a human push
 
