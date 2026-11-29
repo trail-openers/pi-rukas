@@ -143,6 +143,9 @@ export async function runDirectCase(opts: {
   /** The dispatch seam itself rejects (the harness, not the child): after this many children were
    *  answered normally. `0` rejects the very first dispatch, so nothing is bought at all. */
   dispatchRejectsAfter?: number;
+  /** The base-commit config read rejects: the shape an unreadable `.pi/work.json` reaches the step
+   *  as. The step must not read that as "no test location configured". */
+  configureRejects?: boolean;
   /** Throw from this step instead of answering it: the shape a harness fault reaches the engine as. */
   stepThrows?: Step["state"];
   /** Run the engine a second time over the record this run left (see `crash`/`truncate`). */
@@ -371,19 +374,21 @@ export async function runDirectCase(opts: {
           // the same file the gate's own `loadConfig` reads below, so the fold's rule, the child's
           // brief and the gate cannot disagree about what this project's tests are.
           configure: () =>
-            loadWorkConfig(execp, repo.repoRoot, seed.baseSha).then((c) => ({
-              // The budget row the direct child is armed with, exactly as `directDeps` reads it.
-              ...(c.budgets.build === undefined
-                ? {}
-                : { buildRow: c.budgets.build as DirectBudgetRow }),
-              ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
-              protectedPaths: protectedPathsOf(c),
-              verify: {
-                ...(c.verify.testDir === undefined ? {} : { testDir: c.verify.testDir }),
-                ...(c.verify.testDirs === undefined ? {} : { testDirs: c.verify.testDirs }),
-                ...(c.verify.testGlob === undefined ? {} : { testGlob: c.verify.testGlob }),
-              },
-            })),
+            opts.configureRejects === true
+              ? Promise.reject(new Error("the base checkout could not be read"))
+              : loadWorkConfig(execp, repo.repoRoot, seed.baseSha).then((c) => ({
+                  // The budget row the direct child is armed with, exactly as `directDeps` reads it.
+                  ...(c.budgets.build === undefined
+                    ? {}
+                    : { buildRow: c.budgets.build as DirectBudgetRow }),
+                  ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
+                  protectedPaths: protectedPathsOf(c),
+                  verify: {
+                    ...(c.verify.testDir === undefined ? {} : { testDir: c.verify.testDir }),
+                    ...(c.verify.testDirs === undefined ? {} : { testDirs: c.verify.testDirs }),
+                    ...(c.verify.testGlob === undefined ? {} : { testGlob: c.verify.testGlob }),
+                  },
+                })),
           // A case that names a project runner gives the GATE the same read: one committed
           // `.pi/work.json`, one checkout, so the verdict is the production gate's own.
           ...(opts.telemetry === undefined

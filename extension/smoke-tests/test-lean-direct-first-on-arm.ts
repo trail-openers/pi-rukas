@@ -544,6 +544,28 @@ const died = await withEnv(ON, () =>
     /dispatch/,
     `(m) the reason names the dispatch failure (got ${JSON.stringify(rejectedRow?.reason)})`,
   );
+  // The base-commit config read is the source-only rule's own source. A rejected read must not
+  // become "no test location configured": the step buys nobody and says which read failed.
+  const noConfig = await withEnv(ON, () =>
+    runDirectCase({
+      turns: [{ writes: SOURCE_WRITE }],
+      directFirst: true,
+      configureRejects: true,
+    }),
+  );
+  assert.equal(noConfig.prompts.length, 0, "(n) an unreadable config buys no child");
+  const noConfigRow = noConfig.result.run.steps.find((s) => s.state === "direct")?.outcome;
+  assert.equal(
+    noConfigRow?.kind,
+    "fell-through",
+    `(n) an unreadable config falls through (got ${String(noConfigRow?.kind)})`,
+  );
+  assert.match(
+    String(noConfigRow?.reason ?? ""),
+    /config/,
+    `(n) and the reason names the config read (got ${JSON.stringify(noConfigRow?.reason)})`,
+  );
+  console.log("  ✓ (n) an unreadable base config falls through without buying a child");
   console.log(
     "  ✓ (m) the step spends only the rounds the table billed, and a rejected dispatch keeps its rows",
   );

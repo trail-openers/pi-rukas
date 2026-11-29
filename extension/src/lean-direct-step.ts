@@ -69,6 +69,8 @@ export const DIRECT_FELL_NO_HEAD = "the direct attempt left no commit";
 export const DIRECT_FELL_PURSE = "the run's build purse was already spent";
 /** The dispatch seam itself refused — the harness, not the work. */
 export const DIRECT_FELL_DISPATCH = "the direct child could not be dispatched";
+/** The run's base-commit config could not be read, so the source-only rule had no test location. */
+export const DIRECT_FELL_CONFIG = "the project config could not be read at the run's base";
 
 /** The slice of the engine's handler context this step reads: the run, the repo and git. */
 export interface DirectCtx {
@@ -160,12 +162,25 @@ export async function runDirectAttempt(
     return fell(
       `${DIRECT_FELL_PURSE} (${String(deps.buildAttempts)} of ${String(deps.maxBuildAttempts)})`,
     );
-  const config = await deps.configure().catch(() => ({ verify: {} }) as DirectConfig);
+  // The config read is the source-only rule's own source: `verify.testDir` / `testDirs` /
+  // `testGlob` are what tell the fold which bytes are a test. An unreadable `.pi/work.json` is
+  // therefore NOT "no test location configured" — that reading would loosen the rule exactly when
+  // the project's own config went unreadable. The read is asked before anyone is bought, so this
+  // refusal costs the run no child and discards nothing: the run takes the spec route, which reads
+  // the same config through its own seam.
+  const config = await deps
+    .configure()
+    .then((c) => ({ ok: true as const, config: c }))
+    .catch((err: unknown) => {
+      trace(`lean/direct: the base config could not be read (${(err as Error).message})`);
+      return { ok: false as const };
+    });
+  if (config.ok === false) return fell(DIRECT_FELL_CONFIG);
   const prompt = directPrompt({
     issue: ctx.issue,
     spec,
     worktree: wt,
-    ...(config.testRunner === undefined ? {} : { testRunner: config.testRunner }),
+    ...(config.config.testRunner === undefined ? {} : { testRunner: config.config.testRunner }),
     ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
   });
   const fence = directWriteFence(wt, ctx.repoRoot, ctx.issue);
@@ -188,7 +203,7 @@ export async function runDirectAttempt(
   // record describes about the seat the run bought.
   let last: DispatchResult | undefined;
   for (let tries = 0; ; tries++) {
-    const budget = deps.arm(config.buildRow);
+    const budget = deps.arm(config.config.buildRow);
     // A dispatch that REJECTS is the harness refusing, not the child answering. The rows already
     // paid for ride on the fall-through — they billed rounds and the record must show them — and
     // nothing throws out of this step for a seam fault: the answer to it is still `specify`.
@@ -233,8 +248,10 @@ export async function runDirectAttempt(
     headBefore,
     attempt: deps.buildAttempts + 1,
     issue: ctx.issue,
-    verify: config.verify,
-    ...(config.protectedPaths === undefined ? {} : { protected: config.protectedPaths }),
+    verify: config.config.verify,
+    ...(config.config.protectedPaths === undefined
+      ? {}
+      : { protected: config.config.protectedPaths }),
     ...(deps.captureCeiling === undefined ? {} : { captureCeiling: deps.captureCeiling }),
   }).catch((err: unknown) => {
     trace(`lean/direct: the fold could not account for the tree (${(err as Error).message})`);
