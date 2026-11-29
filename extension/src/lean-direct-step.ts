@@ -32,6 +32,7 @@ import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
+import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import {
   type BudgetArms,
   type BudgetFired,
@@ -85,6 +86,16 @@ export interface DirectStepDeps {
 
   /** Rounds the table has already billed (`run.counters.buildAttempts`). */
   buildAttempts: number;
+  /**
+   * Put the run's worktree at the base and report the path, the links it has and any caveat: the same
+   * primitive `specify`, `challenge` and the repair round use (`ensureSpecifyWorktreeWithProvision` in
+   * production). A dependency because the tree is the step's own precondition — a FRESH run reaches
+   * `direct` without having passed any step that creates the path — and a seam so a case can watch the
+   * provisioning the real `directDeps` would do.
+   */
+  ensureTree: (
+    o: Parameters<typeof ensureSpecifyWorktreeWithProvision>[1],
+  ) => Promise<{ wt: string; linked: string[]; problem?: string }>;
   /** The cap a run may dispatch build-shaped rounds for. */
   maxBuildAttempts: number;
   /** The issue body, for the prompt's issue section. */
