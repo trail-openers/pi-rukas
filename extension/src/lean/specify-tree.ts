@@ -168,7 +168,7 @@ export async function assertSpecifyWorktreeOwned(
  *
  * Missing → created. Present → owned-checked, then reset to the base.
  *
- * The primitive guards its own inputs before it touches git; the refusals are `lean-tree-inputs.ts`.
+ * The primitive guards its own inputs before it touches git (`lean-tree-inputs.ts`).
  */
 export async function ensureSpecifyWorktreeWithProvision(
   exec: ExecFn,
@@ -184,8 +184,7 @@ export async function ensureSpecifyWorktreeWithProvision(
 ): Promise<{ wt: string; linked: string[]; problem?: string }> {
   // Every lean tree lives under `.worktrees/`, and the roster's report is written into a tree; both are
   // excluded per clone, so neither a porcelain scan nor a tool staging the repo root sees them.
-  // Before that write: a run that cannot name its tree leaves no exclude entry behind.
-  assertLeanTreeInputs(opts);
+  assertLeanTreeInputs(opts); // before the exclude write: a refused run leaves no entry behind
   await ensureGitExclude(opts.repoRoot, [".worktrees/", ROSTER_REPORT_FILE]);
   const wt = specifyWorktreePath(opts.repoRoot, opts.issue);
   if (worktreeExists(wt)) {
