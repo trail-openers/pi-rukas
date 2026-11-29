@@ -1,48 +1,55 @@
 #!/usr/bin/env bun
 /**
- * Issue #2719 AC2, second half — the routes an in-process hook cannot reach, judged
- * from OUTSIDE the process that leaked. `lib/verify-kill.sh:109` SIGKILLs every
- * collected pid unconditionally after a 2 s grace, and `lib/git-test-env.ts` states the
+ * Issue #2719 AC2, second half — the routes an in-process hook CANNOT reach, judged
+ * from outside the process that leaked. `lib/verify-kill.sh` SIGKILLs every collected
+ * pid unconditionally after a 2 s grace, and `lib/git-test-env.ts` states the
  * consequence for its own directory: "A SIGKILL still leaks; the gate's per-run TMPDIR
  * (lib/verify-loop.sh) is the backstop for that." The fixtures directory has no such
- * backstop, so the only thing that can close it is a sweep in a different process.
+ * backstop, so the only thing that can close it is a sweep in a different process —
+ * `test-AC2-fixture-sweep-out-of-band.ts`, which this file drives as a real child.
  *
- * This file therefore does two things, and the order is the whole point:
- *   1. it leaks on purpose, by a route no `exit`/`SIGINT`/`SIGTERM` hook can serve, and
- *      proves the leak happened; and
- *   2. it then sweeps, as a LATER process would, and asserts the directory is clean —
- *      the out-of-band sweep being what a killed process could not do for itself.
+ * The order is the whole point:
+ *   1. leak on purpose, by a route no `exit`/`SIGINT`/`SIGTERM` hook can serve, and
+ *      prove the leak happened (the SIGKILL result is asserted as a LEAK, deliberately —
+ *      AC5 asks that this route be disclosed rather than claimed closed, and a test that
+ *      asserted a killed process cleans up would be asserting the impossible);
+ *   2. then run the shipped out-of-band guard and assert the directory is clean — the
+ *      sweep being the backstop a killed process could not be.
  *
- * The SIGKILL result is asserted as a LEAK, deliberately. AC5 asks that this route be
- * disclosed rather than claimed closed: a test asserting a killed process cleans up
- * would be asserting the impossible, and the honest red here is the one that says a
- * SIGKILL leaves the file behind.
+ * `spawn`, not `spawnSync`, for the signalled arms: `spawnSync` hands the child the
+ * parent's signal dispositions and cannot be signalled mid-run from the parent, so the
+ * route under test would not be the route the parent observes.
  *
- * The child is a real file under lib/ rather than an inline script: bun gives an ES
- * module no `require`, and its signal dispositions are async, so a child that installs
- * no handler can outlive a TERM — see the two arms below, which record what the runtime
- * actually did rather than what the test expected.
+ * Every row states the POSITIVE condition: `lib/assert-rig.ts` prints `✓` for truthy, so
+ * a message written as failure text prints `✓ FAIL …` and reads green.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import * as path from "node:path";
-import { GENERATED, HERE } from "./lib/verify-loop-timing-harness.ts";
 import { assert, exit } from "./lib/assert-rig.ts";
+import { GENERATED, HERE } from "./lib/verify-loop-timing-harness.ts";
 
 const FIXTURES = path.join(HERE, "fixtures", "verify-loop");
 const CHILD = path.join(HERE, "lib", "sigterm-fixture-child-2719.ts");
+/** The out-of-band guard whose sweep is the backstop for the SIGKILL route. */
+const GUARD = path.join(HERE, "test-AC2-fixture-sweep-out-of-band.ts");
 
 function generated(): string[] {
   return readdirSync(FIXTURES).filter((f) => f.startsWith("generated-timing-"));
 }
 
-/** The names the child writes for the `many` case, asserted against rather than trusted:
- * a route whose fixture never appeared would pass a "cleaned up" assertion vacuously. */
+/** The names the child writes, asserted against rather than trusted: a route whose
+ * fixture never appeared would pass a "cleaned up" assertion on an empty set. */
 const LEAK_NAMES = [GENERATED.many[0] as string, GENERATED.many[1] as string];
 
-/** Signal a spawned child after `delayMs`, and report how it ended plus what it left. */
-function signalArm(mode: "sigterm" | "default", signal: NodeJS.Signals): Promise<{ code: number | null; sig: string | null; left: string[] }> {
-  return new Promise((resolve) => {
+type Arm = { code: number | null; sig: string | null; left: string[] };
+
+/** Spawn the child in `mode`, signal it after `delayMs`, and report how it ended plus
+ * what the directory holds. The kill is deliberately racy (a 1.2 s hold) and the
+ * assertions below judge what the runtime actually did, not what was asked for — which
+ * is recorded in `sig`/`code` so a runtime that ignored the signal would be named. */
+function signalArm(mode: string, signal: NodeJS.Signals): Promise<Arm> {
+  return new Promise<Arm>((resolve) => {
     const c = spawn("bun", [CHILD, mode], { cwd: HERE });
     const t = setTimeout(() => c.kill(signal), 1200);
     c.on("exit", (code, sig) => {
@@ -54,7 +61,7 @@ function signalArm(mode: "sigterm" | "default", signal: NodeJS.Signals): Promise
 
 // ---- 1. SIGKILL: the route no hook can serve. Disclosed as a leak, not fixed.
 {
-  const r = await signalArm("sigterm", "SIGKILL");
+  const r = await signalArm("plain", "SIGKILL");
   assert(
     r.sig === "SIGKILL",
     `AC2 SIGKILL: the child was killed rather than exiting on its own (code ${String(r.code)}, signal ${String(r.sig)})`,
@@ -65,57 +72,76 @@ function signalArm(mode: "sigterm" | "default", signal: NodeJS.Signals): Promise
   );
 }
 
-// ---- 2. The out-of-band sweep is JUDGED as the guard test's own act, not performed
-// here. This process plants the leak through the SIGKILL arm above and then asks whether
-// the shipped guard — `test-verify-timing-fixture-sweep.ts`, the file the change adds —
-// clears it when it runs. Asking the directory is the only evidence available: the
-// harness' `removeGenerated` is `rmSync(p,{force:true})` in a `try/catch` that swallows
-// its own failure, so "the guard ran" is not evidence at all (that is AC3's point, and
-// the reason this file does not simply call the cleanup verb and trust it).
-//
-// Today this is RED because no such guard is registered in `tsconfig.smoke-tests.json`
-// and no such file exists: nothing in the repository sweeps this directory out of band,
-// so a SIGKILL's leftovers sit in a tracked directory indefinitely. That is the
-// abandonment route #2719 is about, and the reason #2710 did not close it.
+// ---- 2. The out-of-band sweep, run as the separate process it is. `bun run <guard>` —
+// exactly how the shipped loop runs a test file (`lib/verify-kill.sh`), so this judges
+// the guard the way the gate does. Asking the DIRECTORY afterwards is the only evidence:
+// the harness' `removeGenerated` swallows its own failure, so "the guard ran" proves
+// nothing (AC3's point, and the reason this file does not simply call a cleanup verb).
 {
   const before = generated();
   assert(
     LEAK_NAMES.every((n) => before.includes(n)),
     `AC2 precondition: the killed child left its fixtures in the directory, so the judgement below has something to judge (found ${JSON.stringify(before)})`,
   );
-
-  const GUARD = path.join(HERE, "test-verify-timing-fixture-sweep.ts");
   assert(
     existsSync(GUARD),
-    `AC2: the out-of-band guard test exists as a runnable file (${GUARD}) — without it nothing in this repository sweeps the fixtures directory from another process`,
+    `AC2: the out-of-band guard exists as a runnable file (${GUARD}) — without it nothing in this repository sweeps the fixtures directory from another process`,
   );
-  if (existsSync(GUARD)) {
-    const g = spawnSync("bun", [GUARD], { cwd: HERE, encoding: "utf8", timeout: 300_000 });
-    assert(
-      g.status === 0,
-      `AC2: the guard test passes on its own run (status ${g.status}; stderr ${JSON.stringify((g.stderr || "").slice(0, 200))})`,
-    );
-  }
+  const g = spawnSync("bun", ["run", path.basename(GUARD)], {
+    cwd: HERE,
+    encoding: "utf8",
+    timeout: 300_000,
+  });
   assert(
-    generated().length === 0,
-    `AC2: after the guard test's own run, the directory holds none of the GENERATED names a SIGKILL left behind (left ${JSON.stringify(generated())})`,
+    g.status === 0,
+    `AC2: the guard test passes on its own run (status ${g.status}; stderr ${JSON.stringify((g.stderr || "").slice(0, 200))})`,
+  );
+  const left = generated();
+  assert(
+    left.length === 0,
+    `AC2: after the guard test's own run the directory holds none of the GENERATED names a SIGKILL left behind (left ${JSON.stringify(left)})`,
   );
 }
 
-// ---- 3. SIGTERM with the harness-style handler: an in-process hook DOES serve this
-// one, which is the distinction AC1's route list and AC5's disclosure both rest on.
+// ---- 3. SIGTERM with the shipped handler: an in-process hook DOES serve this one. The
+// handler is the shipped one (the child imports `lib/fixture-sweep.ts`), so what is
+// judged is the sweep's own SIGTERM route and not a test-local imitation of it.
 {
-  const r = await signalArm("sigterm", "SIGTERM");
+  const r = await signalArm("hooked", "SIGTERM");
   assert(
     r.code === 143 || r.sig === "SIGTERM",
     `AC2 SIGTERM: the child ended on the signal rather than on its timer (code ${String(r.code)}, signal ${String(r.sig)})`,
   );
+  const left = generated();
+  assert(
+    left.length === 0,
+    `AC2 SIGTERM: the shipped SIGTERM hook swept the fixtures the same child wrote, which is the distinction between this route and the SIGKILL arm above (left ${JSON.stringify(left)})`,
+  );
 }
 
-// ---- 4. The committed files survived the whole exercise.
+// ---- 4. No scratch from this file survives, so the tree it judges is the tree the
+// gate sees. The guard's own sweep is what takes the harness-owned names; this loop takes
+// any `generated-timing-*` still here at the end of this run, which after the assertions
+// above can only be this file's own leftovers.
+for (const n of generated()) {
+  try {
+    unlinkSync(path.join(FIXTURES, n));
+  } catch {
+    /* left for the next guard run's out-of-band sweep, which is AC2's own subject */
+  }
+}
+assert(
+  generated().length === 0,
+  `AC2: this file returns with the fixtures directory free of every generated-timing-* name (left ${JSON.stringify(generated())})`,
+);
+
+// ---- 5. The committed files survived the whole exercise.
 {
   const committed = readdirSync(FIXTURES).filter((f) => /^(fixture-|allpass-)/.test(f));
-  assert(committed.length === 23, `AC2: no committed fixture-*/allpass-* file was lost across the kill arms and the sweep (found ${committed.length} of 23)`);
+  assert(
+    committed.length === 23,
+    `AC2: no committed fixture-*/allpass-* file was lost across the kill arms and the sweep (found ${committed.length} of 23)`,
+  );
 }
 
 // Name the file on the failing path: the smoke pool's digest tail keeps `✗`-containing

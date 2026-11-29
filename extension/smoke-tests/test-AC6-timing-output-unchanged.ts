@@ -34,6 +34,7 @@
  */
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
+import { assert, exit } from "./lib/assert-rig.ts";
 import {
   CEILING_RE,
   FIXTURES,
@@ -44,11 +45,15 @@ import {
   removeGenerated,
   writeGenerated,
 } from "./lib/verify-loop-timing-harness.ts";
-import { assert, exit } from "./lib/assert-rig.ts";
 
 const ALL_NAMES: string[] = [
-  GENERATED.slow6, GENERATED.slow2, GENERATED.slow1, GENERATED.channelsSlow,
-  ...GENERATED.many, ...GENERATED.tie, ...GENERATED.channelsMany,
+  GENERATED.slow6,
+  GENERATED.slow2,
+  GENERATED.slow1,
+  GENERATED.channelsSlow,
+  ...GENERATED.many,
+  ...GENERATED.tie,
+  ...GENERATED.channelsMany,
 ];
 
 // ---- 1. Byte-constant for a given fixture: the slept line and the fail label.
@@ -84,16 +89,25 @@ const ALL_NAMES: string[] = [
 // ---- 2. Generated names keep the loop's own acceptance rules.
 {
   const bad = ALL_NAMES.filter((n) => !n.startsWith("generated-timing-"));
-  assert(bad.length === 0, `AC6: every generated name keeps the generated-timing- prefix (offenders ${JSON.stringify(bad)})`);
+  assert(
+    bad.length === 0,
+    `AC6: every generated name keeps the generated-timing- prefix (offenders ${JSON.stringify(bad)})`,
+  );
   const notTs = ALL_NAMES.filter((n) => !n.endsWith(".ts"));
-  assert(notTs.length === 0, `AC6: every generated name keeps the .ts suffix the loop needs to run it (offenders ${JSON.stringify(notTs)})`);
+  assert(
+    notTs.length === 0,
+    `AC6: every generated name keeps the .ts suffix the loop needs to run it (offenders ${JSON.stringify(notTs)})`,
+  );
   const live = ALL_NAMES.filter((n) => n.endsWith("-live.ts"));
   assert(
     live.length === 0,
     `AC6: no generated name matches *-live.ts — lib/verify-loop.sh skips those and can exit 3 (no tests ran) on a list that looked non-empty (offenders ${JSON.stringify(live)})`,
   );
   const dupes = ALL_NAMES.filter((n, i) => ALL_NAMES.indexOf(n) !== i);
-  assert(dupes.length === 0, `AC6: the name sets stay disjoint, which is what stops one case deleting another's input mid-run (#2710) (duplicates ${JSON.stringify(dupes)})`);
+  assert(
+    dupes.length === 0,
+    `AC6: the name sets stay disjoint, which is what stops one case deleting another's input mid-run (#2710) (duplicates ${JSON.stringify(dupes)})`,
+  );
   assert(
     ALL_NAMES.every((n) => !n.includes("/")),
     "AC6: generated names stay inside the fixtures directory the loop looks in, one basename each",
@@ -102,9 +116,15 @@ const ALL_NAMES: string[] = [
 
 // ---- 3. The thresholds the timing cases assert against are the shipped shapes.
 {
-  assert(TIME_RE.test("TIME 7 smoke-tests/fixtures/verify-loop/x.ts"), "AC6: the TIME row shape is unchanged");
+  assert(
+    TIME_RE.test("TIME 7 smoke-tests/fixtures/verify-loop/x.ts"),
+    "AC6: the TIME row shape is unchanged",
+  );
   assert(!TIME_RE.test(" TIME 7 x.ts"), "AC6: the TIME row stays unindented, as case 4 pins");
-  assert(HEADER_RE.test("SLOWEST: top 3 of 3 (N=30)"), "AC6: the summary header shape is unchanged");
+  assert(
+    HEADER_RE.test("SLOWEST: top 3 of 3 (N=30)"),
+    "AC6: the summary header shape is unchanged",
+  );
   assert(TOTAL_RE.test("TOTAL wall 12  sum 20  max 7"), "AC6: the TOTAL shape is unchanged");
   // The line `lib/verify-timing-ceiling.sh:273` actually prints — `CEILING: <secs>s
   // <file> (ceiling <N>s)` — with the `s` after the seconds value, which the harness' own
@@ -113,7 +133,12 @@ const ALL_NAMES: string[] = [
     CEILING_RE.test("CEILING: 9s smoke-tests/fixtures/verify-loop/fixture-slow.ts (ceiling 20s)"),
     "AC6: the CEILING row shape is unchanged (verify-timing-ceiling.sh:273)",
   );
-  assert(readFileSync(path.join(FIXTURES, "..", "..", "..", "timing-allowlist.json"), "utf8").includes("baseline_count"), "AC6: the shrink-only allow-list still carries its baseline_count field — this change does not touch it");
+  assert(
+    readFileSync(path.join(FIXTURES, "..", "..", "..", "timing-allowlist.json"), "utf8").includes(
+      "baseline_count",
+    ),
+    "AC6: the shrink-only allow-list still carries its baseline_count field — this change does not touch it",
+  );
 }
 
 // ---- 4. removeGenerated stays total and idempotent, so a sweep may call it freely.
@@ -126,7 +151,10 @@ const ALL_NAMES: string[] = [
   } catch (e) {
     threw = String(e);
   }
-  assert(threw === "", `AC6: removeGenerated stays non-throwing and idempotent on a name nothing wrote, so the sweep can call it on every name on every route (threw ${JSON.stringify(threw)})`);
+  assert(
+    threw === "",
+    `AC6: removeGenerated stays non-throwing and idempotent on a name nothing wrote, so the sweep can call it on every name on every route (threw ${JSON.stringify(threw)})`,
+  );
 }
 
 process.exit(exit);

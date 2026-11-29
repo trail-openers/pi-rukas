@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { GENERATED, HERE, mkdtempDirSync } from "./lib/verify-loop-timing-harness.ts";
 import { assert, exit } from "./lib/assert-rig.ts";
+import { GENERATED, HERE, mkdtempDirSync } from "./lib/verify-loop-timing-harness.ts";
 
 /**
  * Issue #2719 AC1 — the harness sweeps what `writeGenerated` wrote on every exit
@@ -42,7 +42,11 @@ function left(): string[] {
 /** Run one arm. `mutate` is CommonJS: bun gives an ES module no `require` binding,
  * and `node:fs` can only be patched through its CJS module object (replacing an
  * `import * as fs` binding throws). */
-function arm(name: string, body: string, mutate?: string): { wrote: boolean; status: number; left: string[] } {
+function arm(
+  name: string,
+  body: string,
+  mutate?: string,
+): { wrote: boolean; status: number; left: string[] } {
   const lines: string[] = [];
   if (mutate) {
     const m = path.join(SCRATCH, `mutate-${name}.cts`);
@@ -53,7 +57,9 @@ function arm(name: string, body: string, mutate?: string): { wrote: boolean; sta
   // The arm's witness: a file in the SCRATCH dir, written through the CJS `fs` object
   // so the fatal arm's patch of `writeFileSync` cannot make it throw. Before the body,
   // because `process.exit(0)` discards the statements after it.
-  lines.push(`require("node:fs").appendFileSync(${JSON.stringify(path.join(SCRATCH, `wrote-${name}`))}, "wrote");`);
+  lines.push(
+    `require("node:fs").appendFileSync(${JSON.stringify(path.join(SCRATCH, `wrote-${name}`))}, "wrote");`,
+  );
   lines.push(body);
   const file = path.join(SCRATCH, `arm-${name}.ts`);
   writeFileSync(file, lines.join("\n") + "\n");
@@ -64,6 +70,22 @@ function arm(name: string, body: string, mutate?: string): { wrote: boolean; sta
     `AC1 arm ${name}: the child reached its write at all (without this the sweep assertion below would be judged on an empty set; stderr ${JSON.stringify((r.stderr || "").slice(0, 140))})`,
   );
   return { wrote, status: r.status ?? -1, left: left() };
+}
+
+/** Take any generated-timing-* leftovers this file's children left behind, so a RED run
+ * still returns the tree it judged to the state the pre-push gate reads. `unlinkSync`
+ * (not `rmSync`) is on this file's import list, so the call site is checkable rather than
+ * reached through a `require` binding bun does not give an ES module. A name that cannot
+ * go is named by the next arm's directory assertion, and by the guard test's out-of-band
+ * sweep. */
+function cleanOwnLeftovers(): void {
+  for (const f of left()) {
+    try {
+      unlinkSync(path.join(FIXTURES, f));
+    } catch {
+      /* named by the assertion that sees it */
+    }
+  }
 }
 
 // ---- Arm 1: a clean end.
@@ -134,10 +156,26 @@ function arm(name: string, body: string, mutate?: string): { wrote: boolean; sta
 
 // ---- The committed fixtures are not collateral of a sweep.
 {
-  const committed = ["allpass-a.ts", "allpass-b.ts", "fixture-1.ts", "fixture-hang.ts", "fixture-spawn-live.ts", "fixture-ceiling-over.ts"];
+  const committed = [
+    "allpass-a.ts",
+    "allpass-b.ts",
+    "fixture-1.ts",
+    "fixture-hang.ts",
+    "fixture-spawn-live.ts",
+    "fixture-ceiling-over.ts",
+  ];
   const missing = committed.filter((f) => !existsSync(path.join(FIXTURES, f)));
-  assert(missing.length === 0, `AC1: a sweep may not take committed fixtures with it (missing ${JSON.stringify(missing)})`);
+  assert(
+    missing.length === 0,
+    `AC1: a sweep may not take committed fixtures with it (missing ${JSON.stringify(missing)})`,
+  );
 }
+
+cleanOwnLeftovers();
+assert(
+  left().length === 0,
+  `AC1: this file returns with the fixtures directory free of every generated-timing-* name, so a red arm does not abandon the input its children wrote (left ${JSON.stringify(left())})`,
+);
 
 // Name the file on the failing path: the smoke pool's digest tail keeps `✗`-containing
 // lines (lib/verify-report.sh), so a red run is attributable to this file and not only
