@@ -66,6 +66,7 @@
  * run's cause would read `no transition for review + "budget"`.
  */
 import { truncatedFixerOutputTokens } from "../fixer-truncation.ts";
+import { isDirectOnlyRun, leanDirectReviewEnabled } from "../lean-direct-review-switch.ts";
 import { frozenFromLog } from "../lean-log.ts";
 import { armsStepBudget, stepDispatchArms } from "../lean-step-bound.ts";
 import { isCarried } from "../lens-review-types.ts";
@@ -217,7 +218,10 @@ async function reviewPass(
   // **The head the gates are about to read is the head the gate certified**, asked
   // once before pass 1 is bought. Skipped entirely with no table, so the off arm pays
   // no git read.
-  if (acceptanceTable !== undefined)
+  // A delivered direct head has no decided `verify` behind it by design; with the switch on the
+  // seats review it as unverified instead of the step refusing it (`lean-direct-review-switch.ts`).
+  const directReview = leanDirectReviewEnabled() && isDirectOnlyRun(ctx.steps);
+  if (acceptanceTable !== undefined && !directReview)
     await assertHeadIsVerified(deps, ctx.steps, repoRoot, branch, head, rows);
   // The step's account of what it judged, accumulated across the WHOLE step —
   // `review-tally.ts` owns the fold and its caps; this is the one handle.
