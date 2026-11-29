@@ -34,7 +34,6 @@ import type { InvestigationCacheEntry } from "./plan-investigation-cache.ts";
 import { isPlainObject, validateProvenance } from "./plan-provenance.ts";
 
 const isStr = (x: unknown): x is string => typeof x === "string";
-const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
 
 /**
@@ -136,30 +135,22 @@ const isToolUse = (x: unknown): boolean =>
   isShape(x) && isStr(x.kind) && isStr(x.text) && isStr(x.angle);
 
 /**
- * #2703 — the delivery group is ONE claim, so the guard admits it whole or not
- * at all. Absence is a real answer ("delivered": the pre-#2703 shape, and every
- * fixture that never made reporter calls), so a finding carrying `delivered:
- * false` with nothing behind it — a marker with no cost, a cost with no marker,
- * or a marker on an angle that reported itself ok — asserts a hole the barrier
- * cannot have written. `extractedItems` is the PRE-filter extraction length, so
- * on the shape the producer writes it is the one number that agrees with
- * `toolUses.length === 0` while the post-filter stages were still allowed to
- * remove items; a non-zero value on a degraded angle is a hand-edited entry.
+ * #2703 — the delivery group is ONE claim ("this angle made reporter calls and
+ * delivered nothing"), carried by the single field `delivered`. Absence is a
+ * real answer ("delivered": the pre-#2703 shape, and every fixture that never
+ * made reporter calls), so a finding carrying `delivered: false` on an angle that
+ * reported itself ok asserts a hole the barrier cannot have written, and a
+ * `delivered` that is not the literal `false` is no marker this producer emits.
+ *
+ * It polices that field and nothing else. The group used to carry a companion
+ * extraction count and the child's cost, which no consumer ever read; requiring
+ * them made a genuine degraded entry whose replay carried no usage a permanent
+ * MISS — re-dispatched on every confirm, the availability half of the cache leak
+ * #2701 exists to close. Any such byte left in an old entry is inert: the render
+ * sites read `ok` and `failure`, never the extra keys.
  */
-const isDeliveryGroup = (x: Record<string, unknown>): boolean => {
-  const has = x.delivered !== undefined || x.extractedItems !== undefined || x.cost !== undefined;
-  if (!has) return true;
-  return (
-    x.delivered === false &&
-    x.ok === false &&
-    typeof x.extractedItems === "number" &&
-    Number.isSafeInteger(x.extractedItems) &&
-    (x.extractedItems as number) >= 0 &&
-    typeof x.cost === "number" &&
-    Number.isFinite(x.cost) &&
-    x.cost >= 0
-  );
-};
+const isDeliveryGroup = (x: Record<string, unknown>): boolean =>
+  x.delivered === undefined || (x.delivered === false && x.ok === false);
 
 const isFinding = (x: unknown): boolean =>
   isShape(x) &&
