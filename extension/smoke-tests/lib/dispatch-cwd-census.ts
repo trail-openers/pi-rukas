@@ -43,7 +43,7 @@ export const AUDITED: Record<string, number> = {
   "oracle-repair-dispatch.ts": 1, // the repair seat — cwd: wt, the specify worktree reset to the judged commit
   // #2676 — the direct attempt's seat: the spec (cwd included) is built HERE, at the specify
   // worktree the step's fold commits to. `lean-direct-handler.ts` is the wrapper below.
-  "lean-direct-step.ts": 1, // the direct seat — cwd: wt, the run's specify worktree
+  "lean-direct-step.ts": 2, // the direct seat and its one regression round — both cwd: wt, the run's specify worktree
 };
 
 /**
