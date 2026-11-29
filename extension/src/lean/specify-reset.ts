@@ -17,6 +17,9 @@
  */
 import { existsSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+// The error every reset here throws lives with the tree-input refusals, outside the capped tree, and is
+// re-exported for the call sites that have always read it from here.
+import { SpecifyResetError } from "../lean-tree-inputs.ts";
 import type { ExecFn } from "../worktree.ts";
 import { leanRunnerPreflightEnabled } from "./runner-preflight-switch.ts";
 import {
@@ -28,11 +31,7 @@ import {
 import { changedPaths } from "./specify-tree.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 import { checkoutHolds } from "./submodule-verify.ts";
-
-/** A reset the step cannot confirm. The engine turns this into handed-back 10. */
-export class SpecifyResetError extends Error {
-  override readonly name = "SpecifyResetError";
-}
+export { SpecifyResetError } from "../lean-tree-inputs.ts";
 
 /** A commit the step cannot verify. Same treatment. */
 export class SpecifyCommitError extends Error {

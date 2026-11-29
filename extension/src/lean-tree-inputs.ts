@@ -1,12 +1,17 @@
 /**
- * lean-tree-inputs — the refusals a lean worktree refuses BEFORE it touches git.
+ * lean-tree-inputs — the refusals a lean worktree refuses BEFORE it touches git, and the error they throw.
  *
  * `resetWorktreeToBase` reads an empty branch as "own no branch, check out detached", so a run whose
  * branch was never derived would land its work on a HEAD no later step can name; an empty base has
  * nothing to be created at. The primitive guards its own inputs rather than leaving one caller to
- * remember the guard, and the checks live here so the tree module stays about git.
+ * remember the guard, and the refusals live here — outside the capped `lean/` tree — so that tree keeps
+ * nothing but git. `specify-reset.ts` re-exports the error for call sites that have always read it there.
  */
-import { SpecifyResetError } from "./lean/specify-reset.ts";
+
+/** A reset the step cannot confirm, or a tree it cannot name. The engine turns this into handed-back 10. */
+export class SpecifyResetError extends Error {
+  override readonly name = "SpecifyResetError";
+}
 
 /** The request for one lean worktree, as far as the refusals read it. */
 interface TreeRequest {

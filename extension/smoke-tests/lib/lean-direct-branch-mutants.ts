@@ -29,8 +29,8 @@ const TREE = "src/lean/specify-tree.ts";
 const GUARDS = "src/lean-tree-inputs.ts";
 
 /** The primitive's two refusals, as they stand in the source. */
-const BASE_GUARD = '  if (fromRef.trim() === "")';
-const BRANCH_GUARD = '  if (branch.trim() === "")';
+const BASE_GUARD = '  if (opts.fromRef.trim() === "")';
+const BRANCH_GUARD = '  if (opts.branch.trim() === "")';
 
 /** This module's own extension root — the source the copies are cut from. */
 const EXTENSION = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -184,7 +184,7 @@ function copyExtension(dir: string, dropBase = false, dropBranch = false): strin
     mutate(
       join(ext, GUARDS),
       BASE_GUARD,
-      '  if (false && fromRef.trim() === "")',
+      '  if (false && opts.fromRef.trim() === "")',
       "primitive base",
     );
   }
@@ -192,7 +192,7 @@ function copyExtension(dir: string, dropBase = false, dropBranch = false): strin
     mutate(
       join(ext, GUARDS),
       BRANCH_GUARD,
-      '  if (false && branch.trim() === "")',
+      '  if (false && opts.branch.trim() === "")',
       "primitive branch",
     );
   }
