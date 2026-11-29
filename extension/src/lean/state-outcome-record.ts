@@ -1,3 +1,4 @@
+import type { DirectVerifyRecord } from "../lean-direct-fields.ts";
 import type { RepairRecord } from "../oracle-repair-fields.ts";
 import type { EvidenceLine } from "../oracle-repair-record.ts";
 /**
@@ -46,6 +47,12 @@ export interface Outcome {
   headBefore?: string;
   /** `build` only: the repair round's observed facts, once bought. Rules: `oracle-repair-fields.ts`. */
   repair?: RepairRecord;
+  /** `direct` only: what the delivered head's own gate saw, as disclosure and never as a verdict.
+   *  It licenses no green and clears no marker. `lean-direct-fields.ts`. */
+  directVerify?: DirectVerifyRecord;
+  /** `direct` only: the commit the attempt's fold made and the step delivered. Not `publishedHead`
+   *  and not `verifiedHead`: it says what THIS step committed. */
+  directHead?: string;
   /** The two fields `ready` owns and the engine copies onto the RUN (`applyReadyFacts`): the commit the config was read at, and — for a `derive` run — the contract the engine drafted, which is durable because a derived one exists nowhere else. Checked on load against the contract's own rules. */
   baseSha?: string;
   derivedSpec?: DerivedSpec;

@@ -18,7 +18,7 @@
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { execp } from "../exec.ts";
-import { leanOracleRepairEnabled } from "../lean-oracle-repair-switch.ts";
+import { directHandlerEntry, directStamps } from "../lean-direct-wiring.ts";
 import { repairDeps } from "../oracle-repair-wiring.ts";
 import { spawnSpecialist } from "../spawn.ts";
 import type { DispatchSpec } from "../types.ts";
@@ -374,6 +374,7 @@ export function phase1Handlers(
       return { kind: "infra", reason: facts.failedRules.join("; "), ...rowsField(facts) };
     return { kind, failedRules: facts.failedRules, ...rowsField(facts) };
   };
+  handlers.direct = directHandlerEntry(headless, repoRoot, issue);
   handlers.specify = (ctx) => specifyOutcome(ctx, specifyDeps(headless));
   handlers.build = (ctx) => buildOutcome(ctx, buildDeps(headless), headless);
   handlers.repair = (ctx) =>
@@ -426,9 +427,7 @@ export async function runWorkLean(
     repoRoot,
     issue,
     handlers: handlersFor(repoRoot, issue, opts, seed),
-    // Read ONCE, at creation, and persisted: a resume ignores the seed, so a run keeps the reading its
-    // first visit stamped.
-    seed: { version: seed.version, baseSha: seed.baseSha, oracleRepair: leanOracleRepairEnabled() },
+    seed: { version: seed.version, baseSha: seed.baseSha, ...directStamps() },
     // The flag travels as a VALUE (`flagBudgetMs` mints the brand from the verb's parsed
     // minutes), never as an env write: one run's `--timeout` must not become the deadline of every
     // later dispatch this process makes.

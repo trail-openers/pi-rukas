@@ -216,12 +216,29 @@ for (const [state, kind] of [
   ["challenge", "new-tests"],
   ["verify", "red"],
   ["ci", "red"],
+  // The direct-first route's one visit: the stamped `ready + ok` dispatches a builder, so it buys
+  // its round the same way `specify + ok` does. Read on a stamped run only — un-stamped, the same
+  // pair goes to `specify` and bills nothing, which the loop below pins.
+  ["ready", "ok"],
 ] as const) {
-  const before = run(state as LeanState, { counters: { ...INITIAL_COUNTERS, buildAttempts: 1 } });
+  const before = run(
+    state as LeanState,
+    state === "ready"
+      ? // The direct seat exists only for a run stamped at creation; without the stamp the table
+        // routes this pair to `specify` and dispatches nothing to bill.
+        { counters: { ...INITIAL_COUNTERS, buildAttempts: 1 }, directFirst: true }
+      : { counters: { ...INITIAL_COUNTERS, buildAttempts: 1 } },
+  );
   const after = next(before, { kind });
-  assert(after.counters.buildAttempts === 2, `${state} + ${kind} spends exactly one build attempt`);
+  assert(
+    after.state === (state === "ready" ? "direct" : "build") &&
+      after.counters.buildAttempts === 2,
+    `${state} + ${kind} spends exactly one build attempt (got ${after.state}/${String(after.counters.buildAttempts)})`,
+  );
 }
 for (const [state, kind] of [
+  // Un-stamped, `ready + ok` is the route the base commit ran: straight to `specify`, no builder on
+  // the wire, nothing to bill.
   ["ready", "ok"],
   ["build", "ok"],
   ["build", "budget"],

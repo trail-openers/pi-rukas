@@ -195,15 +195,21 @@ const textOf = (g: ShareGolden): string => comparable(g);
       OUTCOME_KINDS.challenge,
     )})`,
   );
+  // The absolute pair count, re-derived from the live registry. The capture saw 27 forward pairs;
+  // this branch's `challenge.skipped` is inside the 30 the machine suite pinned before `direct`
+  // existed, and the new state's own answers are one pair each. A count that moved for any other
+  // reason has nowhere to be explained but here — a delta that silently absorbs an unrelated step
+  // is the failure mode of a bare `pairs === 30`.
+  const added = OUTCOME_KINDS.direct?.length ?? 0;
   let pairs = 0;
   for (const state of HANDLER_STATES) for (const kind of OUTCOME_KINDS[state]) pairs++;
   assert(
-    pairs === 30 &&
+    pairs === 30 + added &&
       captured?.machine.pairs === 27 &&
       OUTCOME_KINDS.challenge.every((k) => hasTransition("challenge", k)),
-    `(d) one edge per new kind, and the pair count moved from the capture's 27 to the registry's 30 (got ${String(
-      pairs,
-    )})`,
+    `(d) one edge per new kind: the 30 pairs the skipped kind left behind, plus the ${String(
+      added,
+    )} this branch's steps add (got ${String(pairs)})`,
   );
   console.log("pre-verify-share: the registry's skipped kind and its edge are pinned to the live table");
 }

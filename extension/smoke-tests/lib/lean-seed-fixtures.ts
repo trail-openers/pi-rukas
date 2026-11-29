@@ -369,6 +369,12 @@ export function originRepo(
      */
     files?: Record<string, string>;
     /**
+     * Paths among `files` that the base commit must carry as EXECUTABLE (mode 100755). A test
+     * runner a tier starts is a file it starts, and the mode, like the bytes, belongs to the base
+     * commit: a chmod after the seed is a chmod on a tree the run's base does not hold.
+     */
+    executable?: string[];
+    /**
      * Stand in for `git` on the PATH while the returned `gitBin` is installed
      * (see `withGitBin`): `"<ref>=<sha>"` answers one exact
      * `git rev-parse --verify --quiet <ref>` with `<sha>` (`<sha>` empty is
@@ -425,6 +431,10 @@ export function originRepo(
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, text, "utf8");
   }
+  // The mode is written BEFORE the add, so the base commit itself carries the exec bit — the gate
+  // runs the base's own checkout, and a runner that was only made executable in the worktree is
+  // "could not be started" there.
+  for (const rel of opts.executable ?? []) chmodSync(path.join(repoRoot, rel), 0o755);
   setup(["add", "-A"]);
   if (withLocalMain) {
     setup(["commit", "-q", "-m", "base"]);
