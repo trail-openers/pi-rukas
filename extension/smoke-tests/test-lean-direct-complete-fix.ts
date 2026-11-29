@@ -54,7 +54,9 @@ for (const value of [undefined, "", "1"]) {
     assert.ok(!/smallest change/i.test(text), `no "smallest change" with the switch ${value}`);
     assert.ok(!text.includes("Do not add or edit any test file"), "self-tests are allowed");
     assert.ok(/complete fix/i.test(text), "the brief asks for a complete fix");
-    assert.ok(/write and run tests of your own/i.test(text), "the seat is told to self-test");
+    assert.ok(/tests of your own/i.test(text), "the seat is told to self-test");
+    assert.ok(/Then write the implementation/.test(text), "implementation comes before tests");
+    assert.ok(/find every place the behaviour lives/.test(text), "the seat locates the behaviour first");
     assert.ok(/reverted/i.test(text), "the seat is told its test files are not shipped");
     assert.ok(
       text.includes("Change nothing the issue does not ask for"),

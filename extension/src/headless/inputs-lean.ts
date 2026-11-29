@@ -70,6 +70,13 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // head is delivered either way. Absent is ten minutes; `0` is no wall, the release before. The
   // reader is `directGateWallMs` in lean-direct-gate-wall.ts.
   ms("LEAN_DIRECT_GATE_WALL_MS", 600000),
+  // A red direct gate (what the change broke: a tier red at head and green at the base, a roster test
+  // the base passed, a failing command criterion) buys ONE fix round on the delivered head while the
+  // build purse has a round: the seat sees the gate's words, fixes the code without touching an
+  // existing test, and the newer head is delivered only if the gate is then green. `0` keeps a red gate as
+  // telemetry only. The reader is `leanDirectRegressionRoundEnabled` in
+  // lean-direct-regression-round-switch.ts.
+  flag("LEAN_DIRECT_REGRESSION_ROUND", true),
   // A review fixer whose last turn ended at the model's output-token limit with no edit made is
   // continued ONCE, in its own session, in its own tree behind the same write fence, before the wave
   // is judged "produced no change". The detector reads the child's own recorded `stopReason` and its

@@ -26,8 +26,10 @@
  * nothing", and it is still there.
  */
 import path from "node:path";
+import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
 import { normaliseDirectBuild } from "./lean-direct-fold.ts";
-import { directPrompt } from "./lean-direct-prompt.ts";
+import { directPrompt, directRegressionPrompt } from "./lean-direct-prompt.ts";
+import { leanDirectRegressionRoundEnabled } from "./lean-direct-regression-round-switch.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
@@ -264,11 +266,134 @@ export async function runDirectAttempt(
       reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
     };
   }
-  trace(`lean/direct: delivered ${head.slice(0, 8)} (${verify.verdict} on its own gate)`);
+  // A red gate names what this change broke (a red already present at the base is excused). One
+  // fix round, under the same purse rule as the re-buy above, gets the gate's own words.
+  let delivered = head;
+  if (
+    verify.verdict === "red" &&
+    leanDirectRegressionRoundEnabled() &&
+    rows.length - 1 < retriesAllowed
+  ) {
+    const fixed = await regressionRound(
+      ctx,
+      deps,
+      wt,
+      head,
+      spec,
+      verify,
+      config.config,
+      fence,
+      rows,
+    );
+    if (fixed !== undefined) {
+      delivered = fixed.head;
+      verify = fixed.verify;
+    }
+  }
+  trace(`lean/direct: delivered ${delivered.slice(0, 8)} (${verify.verdict} on its own gate)`);
   return {
     kind: "delivered",
-    head,
+    head: delivered,
     verify,
     ...(rows.length === 0 ? {} : { dispatches: rows }),
   };
+}
+
+/**
+ * The ONE fix round a red direct gate buys. Returns the newer head and its gate ONLY when the round
+ * earned it: the fold kept source, the head still differs from the run's base, and the gate is now
+ * green. Every other ending puts the worktree back on the first head and returns `undefined`, so
+ * the first head and its red stand. Those endings are: a throw, a fold that kept nothing or could
+ * not account for the tree, a child that moved HEAD itself, an emptied change, or a gate still red
+ * or unknown. The round is bounded by the step's re-buy purse, like the re-buy (see the caller).
+ */
+async function regressionRound(
+  ctx: DirectCtx,
+  deps: DirectStepDeps,
+  wt: string,
+  head: string,
+  spec: import("./lean/spec.ts").PiSpec,
+  first: DirectVerify,
+  config: Awaited<ReturnType<DirectStepDeps["configure"]>>,
+  fence: ReturnType<typeof directWriteFence>,
+  rows: DispatchUsageRow[],
+): Promise<{ head: string; verify: DirectVerify } | undefined> {
+  const git = (argv: string[]) =>
+    deps
+      .exec("git", { argv, cwd: wt, timeout: 60_000, maxBuffer: 1024 * 1024 })
+      .then((r) => ({ ok: true, out: (r?.stdout ?? "").trim() }))
+      .catch(() => ({ ok: false, out: "" }));
+  const keepFirst = async (why: string): Promise<undefined> => {
+    await git(["reset", "-q", "--hard", head]);
+    await git(["clean", "-fdq"]);
+    trace(
+      `lean/direct: the regression round did not earn its head (${why}) — the first head stands`,
+    );
+    return undefined;
+  };
+  try {
+    const prompt = directRegressionPrompt({
+      issue: ctx.issue,
+      spec,
+      worktree: wt,
+      gateReason: first.reason,
+    });
+    const budget = deps.arm(config.buildRow);
+    const result = await deps.dispatch(
+      { role: "developer", prompt, cwd: wt },
+      { writeFence: fence, ...budget.opts, extraArgs: ["--no-skills"] },
+    );
+    rows.push(dispatchUsageRow(result));
+    const fold = await normaliseDirectBuild({
+      exec: deps.exec,
+      wt,
+      repoRoot: ctx.repoRoot,
+      branch: ctx.run.branch,
+      headBefore: head,
+      attempt: deps.buildAttempts + rows.length,
+      issue: ctx.issue,
+      verify: config.verify,
+      ...(config.protectedPaths === undefined ? {} : { protected: config.protectedPaths }),
+    }).catch(() => undefined);
+    if (fold === undefined) return keepFirst("the fold could not account for the tree");
+    if (fold.files.length === 0) return keepFirst("the round kept nothing");
+    const next = (await git(["rev-parse", "HEAD"])).out;
+    if (!/^[0-9a-f]{40}$/.test(next) || next === head) return keepFirst("no new head");
+    const parent = (await git(["rev-parse", `${next}^`])).out;
+    if (parent !== head) return keepFirst("the new head is not a commit on the first head");
+    if (ctx.run.baseSha.trim() !== "") {
+      const empty = await deps
+        .exec("git", {
+          argv: ["diff", "--quiet", ctx.run.baseSha, next, "--"],
+          cwd: wt,
+          timeout: 60_000,
+        })
+        .then(() => true)
+        .catch(() => false);
+      if (empty) return keepFirst("the round emptied the change");
+    }
+    let verify: DirectVerify;
+    try {
+      verify = await directVerifyOutcome(ctx, deps.verifyDeps ?? directVerifyDeps());
+    } catch {
+      return keepFirst("the gate could not run on the new head");
+    }
+    if (verify.verdict !== "green") return keepFirst(`the gate is still ${verify.verdict}`);
+    return {
+      head: next,
+      verify: {
+        ...verify,
+        reason: clipReason(`regression round fixed a red gate; ${verify.reason}`),
+      },
+    };
+  } catch (err) {
+    return keepFirst(`the round threw (${(err as Error).message})`);
+  }
+}
+
+/** A direct gate reason within the record's cap (`DIRECT_VERIFY_REASON_CAP`). */
+function clipReason(reason: string): string {
+  return reason.length <= DIRECT_VERIFY_REASON_CAP
+    ? reason
+    : `${reason.slice(0, DIRECT_VERIFY_REASON_CAP - 1)}…`;
 }
