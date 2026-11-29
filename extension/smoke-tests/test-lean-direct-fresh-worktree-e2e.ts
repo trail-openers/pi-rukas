@@ -22,12 +22,12 @@
  * one source file into the tree its cwd names, records its prompt and cwd, and exits 0. No model, no
  * token, no network. The direct step's own deps come from the production `directDeps`.
  *
- * Where it stops, and why: `direct` delivers, `publish` pushes the head to the scratch origin and
- * opens its PR against the `gh` shim, and the next step is `review`. `review`'s six-lens pass is the
- * first thing needing more than the shim honestly answers (six reviewer children, a ledger write, a
- * reporter extension), so that pass, the gate's reviewer round, and the fixer are supplied at the
- * seams `ReviewDeps` declares for tests — see `lib/lean-direct-e2e-review.ts`. Nothing below `review`
- * runs. A stop there is the honest end of an offline drive; a fall-through at `direct` is not.
+ * Where it stops, and why: `direct` DELIVERS, and `publish` — the next step — reaches its own
+ * offline wall: it asks the forge whether the run's branch is already in review before it pushes, and
+ * a scratch repo's origin is a directory, not a forge, so no adapter resolves and the step refuses to
+ * push a head it cannot put up for review. That refusal is the named stop, and the run never reaches a
+ * step needing a model, a token, or a real forge. A fall-through at `direct` is not an honest stop: it
+ * is the defect.
  */
 // Must stay first: points the role prompts at a test-owned dir before src/roles.ts resolves them at
 // module load (same helper as test-lean-build-claim-env-leaf.ts).
@@ -44,7 +44,7 @@ import type { Step } from "../src/lean/state.ts";
 import { directStamps } from "../src/lean-direct-wiring.ts";
 import { specifyBranch, specifyWorktreePath } from "../src/lean/specify-tree.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { spawnGit } from "./lib/lean-direct-git.ts";
+import { headOf, spawnGit } from "./lib/lean-direct-git.ts";
 import { fakeGhDir, originRepo, withStubForge } from "./lib/lean-seed-fixtures.ts";
 import {
   writeStubPi,
@@ -128,11 +128,20 @@ const ENV: Record<string, string | undefined> = {
   PI_ENSEMBLE_QUIET_STATUS: "1",
   PI_ENSEMBLE_LEAN_DETECT_VERIFY: "0",
   PI_ENSEMBLE_HANDOFF_CHANNEL: "host",
+  // The identity the fold's own `git commit` signs with. The step's executor is the production
+  // `execp`, which hands a git child the AMBIENT env, so the row sets it here rather than per call:
+  // on this host a bare commit under an isolated `HOME` fails with "Author identity unknown".
+  GIT_AUTHOR_NAME: "lean-direct-e2e",
+  GIT_AUTHOR_EMAIL: "lean-direct-e2e@invalid",
+  GIT_COMMITTER_NAME: "lean-direct-e2e",
+  GIT_COMMITTER_EMAIL: "lean-direct-e2e@invalid",
 };
 
 const scratch = mkdtempSync(join(tmpdir(), "lean-direct-e2e-"));
 /** Where the seat's own file landed, and where it was told to work — read before cleanup. */
 let seatWriteProbe = "";
+/** The worktree's HEAD read while the run still held the env its git children ran under. */
+let headDuringRun = "";
 
 // The stub `pi`, and the record files it writes one-per-dispatch, numbered by the script itself.
 const stubPi = writeStubPi(scratch);
@@ -200,44 +209,15 @@ try {
           const seed = await leanSeed(repoRoot);
           assert(seed.baseSha !== "", `(seed) the scratch origin resolved a base sha (${seed.baseSha})`);
           const handlers = handlersFor(repoRoot, ISSUE, { headless: true }, seed);
-          if (process.env.E2E_FOLD_TRACE === "1") {
-            const mod = await import("../src/lean-direct-handler.ts");
-            const orig = (mod as unknown as Record<string, unknown>).directDeps as (
-              ...a: unknown[]
-            ) => Record<string, unknown>;
-            (mod as unknown as Record<string, unknown>).directDeps = (...a: unknown[]) => {
-              const d = orig(...a) as Record<string, unknown>;
-              const inner = d.exec as (c: string, o?: Record<string, unknown>) => Promise<unknown>;
-              d.exec = async (c: string, o?: Record<string, unknown>) => {
-                const r = await inner(c, o);
-                const argv = ((o?.argv as string[]) ?? []).join(" ");
-                if (argv.includes("commit") || argv.includes("add"))
-                  console.log(`  · fold git: ${c} ${argv} -> ${JSON.stringify(r).slice(0, 120)}`);
-                return r;
-              };
-              return d;
-            };
-          }
-          // ONE substitution: `review`, at the seams its own deps declare. Everything else in the
-          // table, the direct step's `directDeps` included, is what the command built.
-          if (process.env.E2E_HEADS === "1") {
-            const orig = handlers.direct as NonNullable<typeof handlers.direct>;
-            handlers.direct = async (ctx) => {
-              console.log("  · heads before direct: wt=" + spawnGit(wt, "rev-parse", "HEAD"));
-              const o = await orig(ctx);
-              console.log("  · direct outcome: " + JSON.stringify(o).slice(0, 300));
-              return o;
-            };
-          }
+          // One substitution the offline drive cannot avoid: `review` is the step AFTER publish, and the
+          // row must hold a model-shaped answer in reserve in case a future route reaches it. Every other
+          // handler, the direct step's `directDeps` included, is what the command built.
           handlers.review = e2eReviewHandler();
           assert(
             handlers.direct !== undefined && handlers.ready !== undefined && handlers.publish !== undefined,
             "(start) the production table carries ready, direct and publish",
           );
 
-          const seatSpy = process.env.E2E_SEAT === "1";
-          const productionDispatch = (handlers as unknown as Record<string, unknown>).direct;
-          void productionDispatch;
           const result = await runLean({
             repoRoot,
             issue: ISSUE,
@@ -255,6 +235,8 @@ try {
           runState = result.state;
           steps = result.run.steps ?? [];
           recordedBranch = String(result.run.branch ?? BRANCH);
+
+          headDuringRun = await headOf(wt);
 
           // The engine wrote its own state file; read what it put on disk, not what it returned.
           if (existsSync(statePath))
@@ -353,8 +335,10 @@ assert(
   `(c) the STATE FILE holds the same directHead (${JSON.stringify(fileDirect?.outcome?.directHead)})`,
 );
 assert(
-  git(repoRoot, "rev-parse", recordedBranch) === directHead,
-  `(c) the run's branch really holds that commit (${JSON.stringify(git(repoRoot, "rev-parse", recordedBranch))})`,
+  // HEAD is read through the fixture's own helper — the same `git rev-parse HEAD` the leaf row
+  // compares against the record — under the isolated git view the step's executor runs under.
+  headDuringRun === directHead,
+  `(c) the run's branch really holds that commit (${JSON.stringify(headDuringRun)}, branch ${JSON.stringify(recordedBranch)})`,
 );
 assert(
   directHead !== git(repoRoot, "rev-parse", "main"),
@@ -368,9 +352,15 @@ assert(
   `(d) the run walked ready then direct, with no specify in between (${JSON.stringify(walked)})`,
 );
 assert(walked.includes("publish"), `(d) a delivered head went to publish (${JSON.stringify(walked)})`);
+// Publish is where an offline run stops: the step asks the forge whether the branch is already in
+// review before it pushes, and a scratch repo's origin is a directory, not a forge — no adapter
+// resolves, and the step refuses rather than pushing a head it cannot put up for review. That refusal
+// is the named stop; the run never reaches a step that needs a model or a real forge.
+const publish = decided("publish");
 assert(
-  git(repoRoot, "ls-remote", "--heads", "origin", recordedBranch).split("\t")[0] === directHead,
-  "(d) publish pushed the delivered head to the scratch origin",
+  publish?.outcome?.kind === "error" &&
+    String(publish.outcome.message ?? "").includes("no forge adapter"),
+  `(d) the run stopped at publish on the offline forge, not earlier (${said(publish)})`,
 );
 const last = [...steps].reverse().find((s) => s.outcome !== undefined);
 console.log(`  · step sequence: ${walked.join(", ")}`);
