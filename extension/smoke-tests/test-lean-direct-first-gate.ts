@@ -195,6 +195,11 @@ const untagged = await withEnv(ON, () => runDirectCase({ turns: [{ writes: SOURC
     runDirectCase({
       turns: [{ dies: { errorStop: "provider refused" } }],
       directFirst: true,
+      // The roster is unconditional (#2657 retired its switch), so the frozen route's `land` needs
+      // the project's own suite to exist: a case that walks the whole sequence seeds it, as the
+      // rows above do.
+      telemetryGate: { verify: PROJECT_SUITE, testDir: "tests" },
+      suiteFiles: suiteFilesOf(SUITE_TEST),
     }),
   );
   const seq = threw.result.run.steps.map((s) => s.state).join(" ");
@@ -210,7 +215,14 @@ const untagged = await withEnv(ON, () => runDirectCase({ turns: [{ writes: SOURC
   );
 
   const killed = await withEnv(ON, () =>
-    runDirectCase({ turns: [{ dies: { killCause: "timeout" } }], directFirst: true }),
+    runDirectCase({
+      turns: [{ dies: { killCause: "timeout" } }],
+      directFirst: true,
+      // The same unconditional-roster seeding as the throw row above: `land` asks the record for a
+      // roster now that its switch is retired, so a row that walks the whole route seeds a suite.
+      telemetryGate: { verify: PROJECT_SUITE, testDir: "tests" },
+      suiteFiles: suiteFilesOf(SUITE_TEST),
+    }),
   );
   assert.equal(
     killed.result.run.steps.find((s) => s.state === "direct")?.outcome?.kind,
