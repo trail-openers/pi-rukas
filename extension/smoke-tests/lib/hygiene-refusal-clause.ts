@@ -10,6 +10,11 @@
  * extraction, shared by the two push-source suites so they cannot drift to different
  * definitions of "which fragment did this refusal print".
  *
+ * `clauses` are the two phrases that bracket the fragment the accept arm printed,
+ * exported so a caller that must build its facts objects itself (the `unreadable`
+ * arm below cannot reuse a shared helper that hard-codes a denylist state) still
+ * brackets the same fragment the sibling suites assert on.
+ *
  * Used by: `test-public-hygiene-push-source-refusal.ts`,
  * `test-public-hygiene-push-source-generic.ts`.
  */
@@ -19,3 +24,12 @@ export const between = (t: string, open: string, close: string): string => {
   const stop = rest.indexOf(close);
   return stop < 0 ? rest : rest.slice(0, stop);
 };
+
+/** The accept arm's own words, which bracket the judged fragment and nothing else. */
+export const clauses = {
+  open: "git exited 0 and printed ",
+  close: ", which is not",
+} as const;
+
+/** What the accept arm of a refusal printed where git's stdout belongs. */
+export const printedOf = (t: string): string => between(t, clauses.open, clauses.close);
