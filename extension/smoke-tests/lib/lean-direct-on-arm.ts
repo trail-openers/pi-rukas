@@ -367,9 +367,7 @@ export async function runDirectCase(opts: {
             ? Promise.reject(new Error("the base checkout could not be read"))
             : loadWorkConfig(execp, repo.repoRoot, seed.baseSha).then((c) => ({
                 // The budget row the direct child is armed with, exactly as `directDeps` reads it.
-                ...(c.budgets.build === undefined
-                  ? {}
-                  : { buildRow: c.budgets.build }),
+                buildRow: c.budgets.build,
                 ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
                 protectedPaths: protectedPathsOf(c),
                 verify: {
