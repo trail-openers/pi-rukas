@@ -71,6 +71,37 @@ const GATE_OWN_NAMES = new Set([
   `smoke-tests/test-verify-select-${"changed-paths-off-arm"}.ts`,
 ]);
 
+/**
+ * Smoke-test files the selector may legitimately answer for on one tree and not the other.
+ *
+ * The golden is a capture of ONE tree's file inventory, so a name list in it is that tree's
+ * inventory, not a property of the selector. A test retired together with the behaviour it pinned
+ * is absent on one side and present on the other, and a test written for a new contract is the
+ * reverse; the rule that decides membership is "does this test reach the module under test", and a
+ * deletion can change that answer for a legitimately-removed importer. None of that is a change to
+ * what the selector ANSWERS, which is the thing this gate holds still. Same reasoning as
+ * {@link GATE_OWN_NAMES} above, extended to the deletion direction a retirement produces.
+ *
+ * A name here is excused in BOTH directions (gained and dropped); every other name must still
+ * match exactly, so a real selection change still reds the row. Each entry names the ticket that
+ * moved it.
+ */
+const TREE_INVENTORY_NAMES = new Set([
+  // Added by #2657: the frozen acceptance test for the five-switch retirement.
+  "smoke-tests/test-AC1-lean-switch-retirement-files.ts",
+  // Deleted by #2657: the off-arm truth tables and off-arm goldens of the retired switches,
+  // including files that reach src/lean only through a shared off-arm fixture.
+  "smoke-tests/test-AC7-project-roster-docs.ts",
+  "smoke-tests/test-lean-build-submodule-off.ts",
+  "smoke-tests/test-lean-challenge-submodule-off.ts",
+  "smoke-tests/test-lean-prefix-head.ts",
+  "smoke-tests/test-lean-review-submodule-off.ts",
+  "smoke-tests/test-lean-runner-preflight-switch.ts",
+  "smoke-tests/test-lean-specify-gap-handback.ts",
+  "smoke-tests/test-lean-specify-preflight-off.ts",
+  "smoke-tests/test-lean-specify-silent-reprompt-off.ts",
+]);
+
 /** The selector's answer, without the tree's always-run set (see the header). */
 const answer = (changed: readonly string[], context: VerifySelectionContext): GoldenSelection => {
   const sel = selectVerifyTestsFromContext(context, changed);
@@ -188,9 +219,11 @@ await withEnv({ PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS: "0" }, () => {
     // the modules they judge — tests the base-commit capture could not contain. They
     // are the only names a row may gain; every other name must match exactly.
     const added = got.tests.filter(
-      (t) => !want.tests.includes(t) && !GATE_OWN_NAMES.has(t),
+      (t) => !want.tests.includes(t) && !GATE_OWN_NAMES.has(t) && !TREE_INVENTORY_NAMES.has(t),
     );
-    const dropped = want.tests.filter((t) => !got.tests.includes(t));
+    const dropped = want.tests.filter(
+      (t) => !got.tests.includes(t) && !TREE_INVENTORY_NAMES.has(t),
+    );
     const sameShape = got.mode === want.mode && got.fallbackReason === want.fallbackReason;
     if (!sameShape || added.length > 0 || dropped.length > 0) mismatched.push(key);
   }

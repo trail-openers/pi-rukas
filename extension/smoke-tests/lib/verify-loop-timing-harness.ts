@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { trackGenerated } from "./fixture-sweep.ts";
 
 // The harness sits in lib/ beside the loop's own halves, so HERE is one level up from
 // this file: `smoke-tests/`, where the loop lives and where the fixtures directory is.
@@ -24,7 +25,13 @@ export const FIXTURES = path.join(HERE, "fixtures", "verify-loop");
 
 /** Fixtures this file generates. They live in the fixtures directory because that is
  * where the loop looks for tests, and they are removed after every case so the other
- * verify-loop tests (which glob the directory) never inherit a slow or hanging file. */
+ * verify-loop tests (which glob the directory) never inherit a slow or hanging file.
+ *
+ * A case's own `finally` is NOT the cleanup that matters: `removeGenerated` swallows its
+ * failure, and a case that dies before reaching it (or a `harnessFatal` inside
+ * `writeGenerated`) never calls it at all. The owning sweep —
+ * `lib/fixture-sweep.ts`, fed by `trackGenerated` below — is what guarantees a leftover
+ * cannot survive the process. */
 export const GENERATED = {
   slow6: "generated-timing-slow-6.ts",
   slow2: "generated-timing-slow-2.ts",
@@ -35,6 +42,11 @@ export const GENERATED = {
    * (test-verify-loop-timing.ts case 2). Distinct names from `many` so a case that
    * leaves one behind cannot change what another case measures. */
   tie: [0, 1, 2, 3, 4].map((i) => `generated-timing-tie-${i}.ts`),
+  /** test-verify-timing-ceiling-channels.ts's own set. The offline suite runs test
+   * files in parallel and every case deletes what it wrote, so two files sharing a
+   * name delete each other's input mid-run. */
+  channelsSlow: "generated-timing-channels-slow.ts",
+  channelsMany: [0, 1, 2].map((i) => `generated-timing-channels-many-${i}.ts`),
 };
 
 /** The committed ceiling fixtures (the AC1 pair), resolved here so the cases name
@@ -78,14 +90,25 @@ export function writeGenerated(name: string, ms: number, pass = true): string {
   } catch (e) {
     harnessFatal(`could not write generated fixture ${p}: ${String(e)}`);
   }
+  // Recorded AFTER the write succeeds and BEFORE the return, so the path is owned by
+  // this process on every route out of here. A failed write took the `catch` above and
+  // exited via `harnessFatal`, whose `process.exit(1)` runs the sweep over the paths
+  // THIS case had already landed; a partial write is not owned, because this process
+  // does not know whether it created the file. See lib/fixture-sweep.ts for the routes
+  // the sweep serves and the SIGKILL route it cannot.
+  trackGenerated(p);
   return p;
 }
 
+/** A case's own cleanup. The contract is unchanged and deliberately stays
+ * non-throwing: a case's `finally` must not turn a red assertion into an error. It is
+ * NOT the owner of a fixture — the sweep is — so a failure here is not evidence of a
+ * leak, and the AC3/AC4 guards judge the DIRECTORY rather than this call. */
 export function removeGenerated(p: string): void {
   try {
     rmSync(p, { force: true });
   } catch {
-    /* a leftover generated fixture is re-written by the next run */
+    /* a leftover generated fixture is swept by the owning sweep at process end */
   }
 }
 

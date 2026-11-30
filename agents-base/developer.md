@@ -216,6 +216,7 @@ Still yours, in your assigned worktree: `git add`, `git commit`, `git status`, `
 1. Which files you changed (exact paths)
 2. What the change does (one sentence)
 3. Local check results (tests/lint/typecheck pass/fail)
+4. If `lens_diagnostics` is in your toolset: its result for the code files you changed. After your last edit, call it with `source=lsp` on those files, and fix the errors your change introduced. A "clean" note on a write or edit result is not this call and can miss a type error. Report a refused call or an unconfirmed file as not checked, never as clean. This never replaces item 3.
 
 ## Quality Requirements
 

@@ -290,6 +290,10 @@ export function tracePlanRun(args: {
   dryRun: boolean;
   capReason?: string;
 }): void {
+  // `structured=` is the post-filter count, deliberately NOT `angleDelivered`:
+  // this line reports what survived into the draft, while the all-angles halt
+  // decides on the barrier's delivery record. A killed or NEVER-CLAIM-emptied
+  // angle therefore reads 0 here while the run still takes the drafted path.
   const structured = args.findings.filter((f) => f.toolUses.length > 0).length;
   trace(
     `plan-driver: type=${args.type} angles=${args.findings.length} structured=${structured} gaps=${args.gaps.length} filed=${!!args.issueUrl} dryRun=${args.dryRun} capReason=${args.capReason ?? "none"}`,

@@ -11,9 +11,9 @@
  * runtime only stays true if something greps it (R8), and the needle here is the exact sentence
  * that was wrong — a rewrite that quietly restores it fails this file.
  *
- * The other half of the pair is the switch's own name in both documents: an operator who reaches
- * for `PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT=0` to escape a submodule hand-back has reached for the
- * OUTER gate, and the docs have to say that the source of the seeding is a different knob.
+ * The other half of the pair is the always-on statement of both gates: an operator who reaches for
+ * the retired `PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT` to escape a submodule hand-back finds no lever, so
+ * the docs have to say the probe and the reset's seeding are unconditional.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -58,11 +58,11 @@ assert(
   "(troubleshooting) and says a submodule this host never had is disclosed, not fetched",
 );
 
-// The closing paragraph of the same entry, which named only the outer gate.
+// The closing paragraph of the same entry, which named only the outer gate. #2657 retired that
+// gate, so what the entry must now state is that BOTH the probe and the reset's seeding always run.
 assert(
-  /PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT.*OUTER|OUTER\s*\n?\s*gate/s.test(troubleshooting) ||
-    /that switch is the OUTER/.test(troubleshooting),
-  "(troubleshooting) the entry says the runner-preflight switch is the outer gate",
+  /always on|always ask/i.test(troubleshooting) && /clean -fdx/.test(troubleshooting),
+  "(troubleshooting) the entry says the probe and the reset's submodule seeding are both unconditional",
 );
 
 // The step table row an operator reads before they read the troubleshooting entry at all.

@@ -211,6 +211,11 @@ export const ALLOWLIST = new Set<string>([
   "sandbox-fs-guard",
   "oo-rewrite-guard",
   "eslint-disable",
+  // --- pi-lens's diagnostics tool: a third-party extension forwarded to the
+  //     developer only when the operator installed it, so no roster source in
+  //     this checkout supplies it. developer.md's return protocol names it
+  //     conditionally ("if `lens_diagnostics` is in your toolset").
+  "lens_diagnostics",
   // --- Workflow / finding value tokens
   "category",
   "finding",

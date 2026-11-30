@@ -166,10 +166,17 @@ async function reviewPass(
   const issueBody = await deps.fetchIssueBody(repoRoot, issue).catch((err: unknown) => {
     throw new ReviewInfraError(`could not read the issue: ${(err as Error).message}`);
   });
+  // The head the gates are about to read, and the head the table CITES: read once, before the table is
+  // composed, because every `pass at <head>` cell names a commit and a table built without one could
+  // only cite a head it guessed at. The same value feeds the guard below and the PR comment, and is
+  // re-read after a fix wave (`assertFixAdvanced`). `rows` starts here — this is the first read that
+  // spends any, and it accumulates across the WHOLE step, not one pass.
+  const rows: DispatchUsageRow[] = [];
+  let head = await reviewedHead(deps, repoRoot, branch, rows);
   // The executed acceptance table, composed ONCE per step so every brief and the PR comment
   // carry the SAME bytes. `undefined` rather than `""` when there is none, the PR comment's
   // and the head guard's off-arm byte-identity.
-  const acceptanceTable = acceptanceSection(ctx.steps, issueBody, ctx.run);
+  const acceptanceTable = acceptanceSection(ctx.steps, issueBody, ctx.run, head);
   // What the seats read: the table plus the project-test roster summary, which every run carries.
   // The head guard and the PR comment still key on the table alone.
   const seats = seatSections(acceptanceTable, ctx.steps);
@@ -211,10 +218,6 @@ async function reviewPass(
   const stopped = (rec: ReviewBoundRecord): ReviewInfraError =>
     Object.assign(new ReviewInfraError(rec.reason, rows), { reviewBound: rec });
 
-  // `rows` accumulates across the WHOLE step, not one pass: the handback must say what
-  // every child cost, including the one that failed. Nothing re-derives it per pass.
-  const rows: DispatchUsageRow[] = [];
-  let head = await reviewedHead(deps, repoRoot, branch, rows);
   // **The head the gates are about to read is the head the gate certified**, asked
   // once before pass 1 is bought. Skipped entirely with no table, so the off arm pays
   // no git read.

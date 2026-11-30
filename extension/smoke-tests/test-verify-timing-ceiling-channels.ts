@@ -84,7 +84,7 @@ function assert(cond: boolean, msg: string): void {
   // it — because a run with nothing slow in it would pass this on the absence of the
   // ceiling's rows rather than on their being additive. The fixture's own printed line
   // is a constant, which is what lets two runs of it be compared byte for byte.
-  const A = writeGenerated(GENERATED.slow1, 2000);
+  const A = writeGenerated(GENERATED.channelsSlow, 2000);
   const set = [A, PASS, FAIL];
   try {
     const base = runLoop(set);
@@ -195,7 +195,7 @@ function assert(cond: boolean, msg: string): void {
   // counted — see the probe's placement inside the loader).
   // Generated slow files, not the committed fixture: an exemption is keyed on a PATH,
   // and this run must exempt nothing so every row asks the list its question. Names from
-  // `GENERATED.many` are the ones the harness already removes after every case.
+  // `GENERATED.channelsMany`, which no other test file writes.
   //
   // 1 s ceiling against 2 s fixtures, never a sub-second fixture: the row the count
   // depends on is a whole-second floor, so the input has to sit at least a clear second
@@ -204,7 +204,7 @@ function assert(cond: boolean, msg: string): void {
   // over-bound rows and does not care how far past the bound a row sits, so the cheap
   // side of the pair is the ceiling, not the fixture, and three rows cost two seconds
   // instead of eight.
-  const rows = GENERATED.many.slice(0, 3).map((n) => writeGenerated(n, 2000));
+  const rows = GENERATED.channelsMany.map((n) => writeGenerated(n, 2000));
   const probeDir = mkdtempDirSync(path.join(tmpdir(), "pi-2465-readcount-"));
   const probe = path.join(probeDir, "probe.log");
   const list = writeAllowlist([]);

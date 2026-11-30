@@ -8,6 +8,62 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.0](https://github.com/trail-openers/pi-rukas/compare/v0.15.13...v0.16.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **lean:** under lean.specIntake "require" (and for a blank body in either mode) a no-spec refusal no longer posts a comment on the issue, runs no decline step, and the headless result carries no handoff body for it. Exit code (11) and failure.kind are unchanged.
+* **lean:** hand back a specify gap instead of declining it ([#2609](https://github.com/trail-openers/pi-rukas/issues/2609))
+
+### Features
+
+* **lean:** a specify child can declare a criterion it must preserve ([#2675](https://github.com/trail-openers/pi-rukas/issues/2675)) ([7347b47](https://github.com/trail-openers/pi-rukas/commit/7347b47fd074d2a397988dbd75dc7a7cb0e716ff))
+* **lean:** one blind repair round for a wrong frozen test ([#2674](https://github.com/trail-openers/pi-rukas/issues/2674)) ([231491a](https://github.com/trail-openers/pi-rukas/commit/231491a7f85ef4caf5dbcf5778c608d47741e208))
+* **lean:** try one direct build before the oracle is frozen ([#2684](https://github.com/trail-openers/pi-rukas/issues/2684)) ([51f927e](https://github.com/trail-openers/pi-rukas/commit/51f927e4d46eed140620c4bc2bbeffaf5ed5739f))
+* **prompts:** report pi-lens LSP diagnostics when available ([#2696](https://github.com/trail-openers/pi-rukas/issues/2696)) ([66b3a14](https://github.com/trail-openers/pi-rukas/commit/66b3a148b4718d9865cb84ad7005997f5e9aba0a)), closes [#2689](https://github.com/trail-openers/pi-rukas/issues/2689)
+* **work:** emit a heartbeat while the verify gate runs ([#2627](https://github.com/trail-openers/pi-rukas/issues/2627)) ([17a1044](https://github.com/trail-openers/pi-rukas/commit/17a1044b17b3ef1e7ab1f2ff7a9ef76a782d0d48))
+
+
+### Bug Fixes
+
+* **guards:** refuse child reads of the forge config directories ([#2652](https://github.com/trail-openers/pi-rukas/issues/2652)) ([c96d685](https://github.com/trail-openers/pi-rukas/commit/c96d685430d6890d218aa147f9ffb38d6faf95d7))
+* **lean:** bound a hung model request inside a lean step ([#2659](https://github.com/trail-openers/pi-rukas/issues/2659)) ([11c1e8a](https://github.com/trail-openers/pi-rukas/commit/11c1e8a8a73cffcda48583b4a147c785e5c80160))
+* **lean:** bound a lean step's child by the cycle deadline ([#2669](https://github.com/trail-openers/pi-rukas/issues/2669)) ([740e568](https://github.com/trail-openers/pi-rukas/commit/740e56897a591a6300168742c35da257668cca38))
+* **lean:** bound the pre-verify steps so review can start ([#2645](https://github.com/trail-openers/pi-rukas/issues/2645)) ([45fb130](https://github.com/trail-openers/pi-rukas/commit/45fb130a44ab59ad9a90aba65e7198aee3520bfe))
+* **lean:** derive the run branch in the direct step ([#2687](https://github.com/trail-openers/pi-rukas/issues/2687)) ([88d1e59](https://github.com/trail-openers/pi-rukas/commit/88d1e5982945fb7f465d2d8d0667adbf17507096))
+* **lean:** give a wasted build turn one bounded re-ask ([#2673](https://github.com/trail-openers/pi-rukas/issues/2673)) ([ad3ab7a](https://github.com/trail-openers/pi-rukas/commit/ad3ab7acfb4523f69d52391640f071bf33d09348))
+* **lean:** hand back a specify gap instead of declining it ([#2609](https://github.com/trail-openers/pi-rukas/issues/2609)) ([04082ca](https://github.com/trail-openers/pi-rukas/commit/04082ca6101a36f236688d9ab483608f0a66d30e))
+* **lean:** hand back at once when build exhausts with no verified head ([#2623](https://github.com/trail-openers/pi-rukas/issues/2623)) ([f739ebc](https://github.com/trail-openers/pi-rukas/commit/f739ebcbd8009eb1cf85670ab5880ed5e0f10c3c))
+* **lean:** hand back the verified head when review does not complete ([#2681](https://github.com/trail-openers/pi-rukas/issues/2681)) ([b840e0e](https://github.com/trail-openers/pi-rukas/commit/b840e0ef7b85e4b0c358e93e1411d3dc27b15cdf))
+* **lean:** let the builder report one wrong frozen test ([#2682](https://github.com/trail-openers/pi-rukas/issues/2682)) ([1ce10e8](https://github.com/trail-openers/pi-rukas/commit/1ce10e8e4b1f7999392b5a705813b505a0818dd8))
+* **lean:** let the full tier skip match a two-word report flag ([#2647](https://github.com/trail-openers/pi-rukas/issues/2647)) ([a3e22d7](https://github.com/trail-openers/pi-rukas/commit/a3e22d7956f5e6d780c53ebea63690218290f57a))
+* **lean:** name the failing tests a verify red hands the builder ([#2624](https://github.com/trail-openers/pi-rukas/issues/2624)) ([5c7bbe2](https://github.com/trail-openers/pi-rukas/commit/5c7bbe206b316977c9a7605d73ca8431795da921))
+* **lean:** post nothing on the issue for a no-spec refusal ([0e34d20](https://github.com/trail-openers/pi-rukas/commit/0e34d20d8dc1fbe4e4988186adf44a4c277b0419))
+* **lean:** provision the direct step worktree on a fresh run ([#2685](https://github.com/trail-openers/pi-rukas/issues/2685)) ([d8a0b9c](https://github.com/trail-openers/pi-rukas/commit/d8a0b9c97d4004bdb4191c61f0afdc373a2e1d32))
+* **lean:** skip the duplicate full-suite run when the roster ran it ([#2630](https://github.com/trail-openers/pi-rukas/issues/2630)) ([c488c87](https://github.com/trail-openers/pi-rukas/commit/c488c87cb2eb716d5c64692d655e891d5d28b737))
+* **lean:** the roster cannot be fooled by an un-provisioned base or an unmatched tier line ([#2683](https://github.com/trail-openers/pi-rukas/issues/2683)) ([7f0e3a3](https://github.com/trail-openers/pi-rukas/commit/7f0e3a3da93ca4cd5aa17bc0049395291da4e77a)), closes [#2410](https://github.com/trail-openers/pi-rukas/issues/2410)
+* **spawn:** credit submit_tests and report_blocked made through codemode ([#2622](https://github.com/trail-openers/pi-rukas/issues/2622)) ([7632100](https://github.com/trail-openers/pi-rukas/commit/76321007475dd4a8fcfc972ee80e8a8134d04d94))
+* **spawn:** forward pi-lens to developer children only ([#2678](https://github.com/trail-openers/pi-rukas/issues/2678)) ([90b1dd3](https://github.com/trail-openers/pi-rukas/commit/90b1dd3d5dbcc2cfb06324974d2a626e3890a965)), closes [#2677](https://github.com/trail-openers/pi-rukas/issues/2677)
+* **verify:** make the offline suite pass inside the factory container ([#2612](https://github.com/trail-openers/pi-rukas/issues/2612)) ([fafb99a](https://github.com/trail-openers/pi-rukas/commit/fafb99a5c19fc7a1d8c467dc4e8ed9d8af891186))
+* **verify:** select tests for docs, config and helper changes ([#2653](https://github.com/trail-openers/pi-rukas/issues/2653)) ([ca9b4be](https://github.com/trail-openers/pi-rukas/commit/ca9b4be4c8541f3fec12ac1f2ed55e169bb0d1a3))
+* **work:** match cargo's per-thread panic id in the Rust panic dialect ([#2402](https://github.com/trail-openers/pi-rukas/issues/2402)) ([fabf616](https://github.com/trail-openers/pi-rukas/commit/fabf616baf0c13809889b314511d24384f09a9cd))
+* **work:** re-ask the explore session once before a fresh re-dispatch ([#2614](https://github.com/trail-openers/pi-rukas/issues/2614)) ([cda0c5f](https://github.com/trail-openers/pi-rukas/commit/cda0c5fded6ad2dca254ad3886d45e3df024d7b0)), closes [#2611](https://github.com/trail-openers/pi-rukas/issues/2611)
+
+## [0.15.15](https://github.com/trail-openers/pi-rukas/compare/v0.15.14...v0.15.15) (2026-11-26)
+
+
+### Bug Fixes
+
+* **verify:** select tests for docs, config and helper changes (backport) ([#2656](https://github.com/trail-openers/pi-rukas/issues/2656)) ([f8a6278](https://github.com/trail-openers/pi-rukas/commit/f8a6278032b6fa2091986f5fa51f6a19367be3b2))
+
+## [0.15.14](https://github.com/trail-openers/pi-rukas/compare/v0.15.13...v0.15.14) (2026-11-25)
+
+
+### Features
+
+* **work:** emit a heartbeat while the verify gate runs ([#2628](https://github.com/trail-openers/pi-rukas/issues/2628)) ([bd24d55](https://github.com/trail-openers/pi-rukas/commit/bd24d556df6006563c187dac2512b70768e2f6e5))
+
 ## [0.15.13](https://github.com/trail-openers/pi-rukas/compare/v0.15.12...v0.15.13) (2026-11-23)
 
 

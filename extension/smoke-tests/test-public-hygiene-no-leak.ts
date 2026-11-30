@@ -12,7 +12,10 @@
  *    command — here the quoted text would be the secret itself);
  * 3. the structured verdict object, which a caller could log;
  * 4. the forge seam's thrown error (`forge.ts`'s `checkPublicText` →
- *    `PublicHygieneError`), which reaches a PR body or a handoff artifact.
+ *    `PublicHygieneError`), which reaches a PR body or a handoff artifact;
+ * 5. the push-SOURCE refusal (`public-hygiene-push-source.ts`), which names the
+ *    failing `rev-parse` — its source and its directory are both agent-authored
+ *    text, so the operand the agent typed can itself BE the private term.
  *
  * The synthetic terms are the ones the issue specifies. None is a real host,
  * address, or path, and the test never reads the operator's real denylist:
@@ -21,8 +24,7 @@
  * Run: bun run smoke-tests/test-public-hygiene-no-leak.ts
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
@@ -31,50 +33,32 @@ import {
   resetPublicHygieneRegistrationForTests,
 } from "../src/public-hygiene-guard.ts";
 import { publicTextRefusal } from "../src/public-hygiene-text.ts";
+import { resetDenylistCacheForTests } from "../src/public-denylist.ts";
 import {
   denylistRefusal,
   genericRefusal,
   unreadableRefusal,
 } from "../src/public-hygiene-refusals.ts";
-import {
-  readPublicDenylist,
-  resetDenylistCacheForTests,
-  type DenylistRead,
-} from "../src/public-denylist.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
+import {
+  TERMS,
+  denyOf,
+  leaks,
+  scratchDenylist,
+  scratchDir,
+} from "./lib/hygiene-denylist-fixture.ts";
 
-const dir = mkdtempSync(path.join(tmpdir(), "hygiene-no-leak-"));
-
-/**
- * The terms, built from pieces. Assembled rather than literal so this FILE
- * cannot itself become a copy of the strings it is proving do not leak — the
- * public-hygiene guard reads its own denylist, and a real private host typed
- * into a tracked test file is exactly the leak under test.
- */
-const TERMS: readonly string[] = [
-  ["example", "private", "host"].join("-"),
-  "10.1.2.3",
-  ["/home/", "alice", "/work"].join(""),
-  ["acme", "internal", "registry"].join("."),
-];
-
-const denylistPath = path.join(dir, "denylist");
-writeFileSync(denylistPath, `${TERMS.join("\n")}\n`, "utf8");
-const env = { PI_ENSEMBLE_PUBLIC_DENYLIST: denylistPath };
-
-/** Every string a refusal could print, joined for one containment check. */
-function leaks(haystack: string, label: string): void {
-  for (const term of TERMS) {
-    assert(!haystack.includes(term), `${label}: does not contain ${term.slice(0, 6)}…`);
-  }
-}
-
+// The terms, the scratch denylist and the containment check are shared with
+// `test-public-hygiene-push-source-refusal.ts` through `lib/hygiene-denylist-fixture.ts`
+// — one list, one check, so the two suites cannot drift to different definitions of
+// "did not leak". Block 6 points the same variable at a nonexistent path to exercise
+// the unreadable arm, and passes its own env to `denyOf` rather than the module-level
+// one, which is what makes that arm readable at all.
+const dir = scratchDir("hygiene-no-leak-");
+const { env } = scratchDenylist(dir);
 /** A denylist read that never touches the operator's own config. */
-function deny(): DenylistRead {
-  resetDenylistCacheForTests();
-  return readPublicDenylist(env);
-}
+const deny = () => denyOf(env);
 
 // ── 1. The pure text check: every term, every tier, no leak.
 if (true) {

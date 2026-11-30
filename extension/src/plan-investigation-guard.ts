@@ -34,7 +34,6 @@ import type { InvestigationCacheEntry } from "./plan-investigation-cache.ts";
 import { isPlainObject, validateProvenance } from "./plan-provenance.ts";
 
 const isStr = (x: unknown): x is string => typeof x === "string";
-const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
 
 /**
@@ -135,6 +134,24 @@ const isShape = (x: unknown): x is Record<string, unknown> => isPlainObj(x) && i
 const isToolUse = (x: unknown): boolean =>
   isShape(x) && isStr(x.kind) && isStr(x.text) && isStr(x.angle);
 
+/**
+ * #2703 — the delivery group is ONE claim ("this angle made reporter calls and
+ * delivered nothing"), carried by the single field `delivered`. Absence is a
+ * real answer ("delivered": the pre-#2703 shape, and every fixture that never
+ * made reporter calls), so a finding carrying `delivered: false` on an angle that
+ * reported itself ok asserts a hole the barrier cannot have written, and a
+ * `delivered` that is not the literal `false` is no marker this producer emits.
+ *
+ * It polices that field and nothing else. The group used to carry a companion
+ * extraction count and the child's cost, which no consumer ever read; requiring
+ * them made a genuine degraded entry whose replay carried no usage a permanent
+ * MISS — re-dispatched on every confirm, the availability half of the cache leak
+ * #2701 exists to close. Any such byte left in an old entry is inert: the render
+ * sites read `ok` and `failure`, never the extra keys.
+ */
+const isDeliveryGroup = (x: Record<string, unknown>): boolean =>
+  x.delivered === undefined || (x.delivered === false && x.ok === false);
+
 const isFinding = (x: unknown): boolean =>
   isShape(x) &&
   isStr(x.name) &&
@@ -142,7 +159,8 @@ const isFinding = (x: unknown): boolean =>
   isStr(x.text) &&
   Array.isArray(x.toolUses) &&
   x.toolUses.every(isToolUse) &&
-  (x.failure === undefined || isStr(x.failure));
+  (x.failure === undefined || isStr(x.failure)) &&
+  isDeliveryGroup(x);
 
 const isGap = (x: unknown): boolean =>
   isShape(x) &&

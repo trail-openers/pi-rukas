@@ -95,6 +95,8 @@ export const CLAIM_REASON = "the frozen assertion contradicts the problem statem
 
 /** The project's per-file runner, and where its tests live. */
 const RUNNER = "sh {file}";
+/** Writes a JUnit report the roster can enumerate, so the run-start rule accepts the shell runner. */
+const ROSTER_CMD = "sh roster.sh {report}";
 const TEST_DIR = "tests";
 const TEST_GLOB = "*.test.sh";
 
@@ -246,7 +248,15 @@ export async function driveClaimRun(opts: {
     // base, so the source the frozen test fails against has to be there when the base is pinned.
     workJson: {
       version: 1,
-      verify: { fast: "true", test: RUNNER, testDir: TEST_DIR, testGlob: TEST_GLOB },
+      verify: {
+        fast: "true",
+        test: RUNNER,
+        testDir: TEST_DIR,
+        testGlob: TEST_GLOB,
+        // The roster is unconditional (#2657 retired its switch), so a shell runner that writes no JUnit
+        // report has to name the command that does -- exactly what the run-start rule asks for.
+        roster: ROSTER_CMD,
+      },
     },
     files: {
       [SRC_REL]: opts.baseSource ?? SRC_BYTES,
@@ -329,7 +339,15 @@ export async function driveClaimRun(opts: {
 
     const config = {
       ...defaultConfig(),
-      verify: { fast: "true", test: RUNNER, testDir: TEST_DIR, testGlob: TEST_GLOB },
+      verify: {
+        fast: "true",
+        test: RUNNER,
+        testDir: TEST_DIR,
+        testGlob: TEST_GLOB,
+        // The roster is unconditional (#2657 retired its switch), so a shell runner that writes no JUnit
+        // report has to name the command that does -- exactly what the run-start rule asks for.
+        roster: ROSTER_CMD,
+      },
     };
     const specifyDeps: SpecifyDeps = {
       exec: run,

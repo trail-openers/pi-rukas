@@ -99,6 +99,10 @@ export function refusalFor(
   hit: DenylistHitLocation | undefined,
   generic: { location: string; category: GenericCategory } | undefined,
 ): string | undefined {
+  // A problem that owns its refusal says so, and its own words are printed:
+  // wrapping it would restore the subject it deliberately carries once and append
+  // the remedy for a body file to a sentence about a git read.
+  if (problem?.selfRefusal === true) return problem.reason;
   if (problem) return unreadableRefusal(problem.location, problem.reason);
   if (hit) return denylistRefusal(hit);
   if (generic) return genericRefusal(generic.location, generic.category);

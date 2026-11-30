@@ -356,7 +356,14 @@ async function scanCommits(
   // The commits this push would publish, named by the command itself.
   const srcs = await resolveSrcs(deps, git, names);
   if (srcs.problem !== undefined) {
-    return { scanned: false, texts: [], problems: [{ location: "push", reason: srcs.problem }] };
+    return {
+      scanned: false,
+      texts: [],
+      // `selfRefusal` passes through: a source-resolution problem carries its own
+      // refusal (the failing read named, with a push-specific remedy), while the
+      // sentences this module's other reads raise stay clauses for the generic one.
+      problems: [{ location: "push", reason: srcs.problem, selfRefusal: srcs.selfRefusal }],
+    };
   }
   if (srcs.commits.length === 0) {
     // Every refspec was a delete: no commit leaves this clone, so there is

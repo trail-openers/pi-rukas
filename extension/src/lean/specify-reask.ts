@@ -39,14 +39,6 @@ import { type SubmitTestsRow, extractSubmitTests } from "./submit-tests-extract.
 import { SUBMIT_TESTS_REPORTER_PATH } from "./submit-tests-reporter.ts";
 import { joinNotes } from "./text-fence.ts";
 
-/**
- * The ONE reader of the switch. Default on; only the literal `"0"` takes the re-ask out, and then an
- * attempt dispatches exactly as before it existed. Read at CALL time, so a smoke file can pin an arm.
- */
-export function leanSpecifyReaskEnabled(): boolean {
-  return process.env.PI_ENSEMBLE_LEAN_SPECIFY_REASK !== "0";
-}
-
 /** The options every specify dispatch — the adversary and its re-ask — is sent with. */
 export function adversaryDispatchOpts(o: {
   wt: string;

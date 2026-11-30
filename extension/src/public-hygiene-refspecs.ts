@@ -39,6 +39,7 @@
 
 import { readCommitOid } from "./git-oid-read.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
+import { pushSourceRefusal } from "./public-hygiene-push-source.ts";
 import type { PushScanDeps } from "./public-hygiene-push.ts";
 import { looksLikeRemoteUrl, pushOptionGluedValue } from "./public-hygiene-remote.ts";
 import { PUSH_SCAN_MAX_BUFFER, PUSH_SCAN_TIMEOUT_MS } from "./public-hygiene-scan.ts";
@@ -167,6 +168,12 @@ export function pushRefspecs(
 export interface ResolvedSrcs {
   commits: string[];
   problem?: string;
+  /**
+   * `problem` is a complete refusal rather than a clause, so the renderer prints it
+   * verbatim: the source-resolution sentence names the failing read and carries a
+   * push-specific remedy, neither of which the generic unreadable refusal supplies.
+   */
+  selfRefusal?: boolean;
 }
 
 /**
@@ -175,10 +182,10 @@ export interface ResolvedSrcs {
  * Each source is stripped of a leading `+` (the force flag) and of its `:dst`
  * half; an empty source is a branch deletion, which publishes no commits and is
  * skipped. Resolution is `rev-parse --verify --quiet <src>^{commit}` in argv
- * form (the revision suffix is appended here rather than taken from the text it
- * is asked about, so a source cannot grow a `--` into the git argv); anything
- * that does not print a commit object id is refused, so a typo, a ref that is
- * not there and a git that could not be asked all stop the push rather than
+ * form (the revision suffix is appended by the shared read rather than taken from
+ * the text it is asked about, so a source cannot grow a `--` into the git argv);
+ * anything that does not print a commit object id is refused, so a typo, a ref that
+ * is not there and a git that could not be asked all stop the push rather than
  * reporting a range nobody resolved.
  */
 export async function resolveSrcs(
@@ -272,7 +279,12 @@ export async function resolveSrcs(
       src,
       "a push source could not be resolved to a commit",
     );
-    if (resolved.problem !== undefined) return { commits: [], problem: resolved.problem };
+    if (resolved.problem !== undefined)
+      return {
+        commits: [],
+        problem: resolved.problem,
+        selfRefusal: resolved.selfRefusal,
+      };
     commits.push(...resolved.commits);
   }
   if (selectors.length > 0) {
@@ -305,10 +317,39 @@ export function refspecSource(refspec: string): string {
 }
 
 /**
- * Resolve one source to a commit sha, or the generic refusal to print. The
- * refusal never quotes the source: it is agent-authored text and a bad source
- * name can itself carry a private term. The shared read appends the peel suffix
- * and refuses a leading dash, so a source cannot grow a `--` into the git argv.
+ * The subcommand of the source-resolution read. Its FLAGS are not restated here:
+ * they come off the read that ran (`OidGitAnswer.flags`), so a sentence can only
+ * ever name a command the scan actually issued. Restating them here is what let
+ * the refusal print `--verify` on a call that also carried `--quiet`.
+ */
+const SOURCE_SUBCOMMAND = "rev-parse";
+
+/**
+ * The refusal is composed from the read's own facts (subcommand, source, directory,
+ * git's exit) by `public-hygiene-push-source.ts`, which is also where the leak rule
+ * lives: the source is agent-authored text and a bad source name can itself be the
+ * private term. Both arms go through it and both mark themselves `selfRefusal`,
+ * including HEAD: the standing sentence (`problem`) still opens the refusal, so the
+ * clause the no-refspec shape has always raised is still there, and `HEAD` is named
+ * as the source because it is the revision the read really was asked for. Marking
+ * only the typed-source arm left HEAD to the generic renderer, which prefixes
+ * `The <location> ` and appended a `--body-file` tail to a sentence about a ref —
+ * "The push the commits to be pushed could not be resolved."
+ *
+ * `--quiet` IS passed, and it is load-bearing twice over. `git-range.ts`'s
+ * `refResolves` names it as the only evidence a caller has that a read was made at
+ * all, and dropping it is not a wording choice: it moves the revision from `argv[3]`
+ * to `argv[2]`, and the H8 pin in `test-public-hygiene-push-cwd.ts` reads `argv[3]`
+ * to prove a quoted source with a space reached git whole. The peel suffix, the
+ * accept predicate and every other part of the argv are as they were, and the
+ * leading-dash injection guard is `git-oid-read.ts`'s.
+ *
+ * What `--quiet` costs is git's wording on an absent ref in a readable clone (it
+ * exits 1 with an empty stderr rather than 128 with `fatal: Needed a single
+ * revision`), and the sentence does not need that wording: it reports the EXIT, which
+ * separates the two facts it is built to separate without reading prose. 128 itself
+ * is classed as "git could not be asked", not as an absent ref — it is git's generic
+ * fatal exit and the broken-clone complaints live in it.
  */
 async function resolveOne(
   deps: PushScanDeps,
@@ -324,8 +365,23 @@ async function resolveOne(
     timeoutMs: timeout,
     maxBuffer,
   });
-  if (!read.ok) return { commits: [], problem };
-  return { commits: [read.oid] };
+  if (read.ok) return { commits: [read.oid] };
+  return {
+    commits: [],
+    selfRefusal: true,
+    problem: pushSourceRefusal(
+      {
+        subcommand: SOURCE_SUBCOMMAND,
+        flags: read.git?.flags ?? ["--verify"],
+        pushVerb: deps.pushVerb ?? "",
+        source: src,
+        cwd: deps.cwd,
+        denylist: deps.denylist,
+        standing: problem,
+      },
+      read,
+    ),
+  };
 }
 
 /**

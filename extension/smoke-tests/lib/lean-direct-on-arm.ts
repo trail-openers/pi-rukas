@@ -235,6 +235,18 @@ export async function runDirectCase(opts: {
   // file left untracked here would be captured by the fold and read as the child's work.
 
   let childTurns = 0;
+  // The roster a scripted GREEN carries, built from the suite this case actually seeded — not a
+  // constant. `verify` is scripted here, so its roster is scripted with it, and it has to name the
+  // files the case put on the base commit or the record would vouch for a suite the run never had.
+  const scriptedRoster: NonNullable<Outcome["projectRoster"]> = {
+    baseSha: seed.baseSha,
+    files: opts.suiteFiles ?? [],
+    passed: (opts.suiteFiles ?? []).map((rel) => `${rel}::passes`),
+    failed: [],
+    baseFailed: [],
+    total: opts.suiteFiles?.length ?? 0,
+    baseTotal: opts.suiteFiles?.length ?? 0,
+  };
   const scriptedDefaults: Partial<Record<Step["state"], Outcome>> = {
     ready: { kind: "ok" },
     specify: {
@@ -244,7 +256,10 @@ export async function runDirectCase(opts: {
     },
     build: { kind: "ok" },
     challenge: { kind: "none" },
-    verify: { kind: "green", verifiedHead: await headOf(wt) },
+    // A green verify the merge may rest on: the roster is unconditional (#2657 retired its switch),
+    // so `landEarned` reads the green as a RECORD and refuses a green that names no project suite.
+    // The row is scripted, so the roster is the scripted suite's own — the files this case seeded.
+    verify: { kind: "green", verifiedHead: await headOf(wt), projectRoster: scriptedRoster },
     review: { kind: "done", reason: "review is scripted in this case" },
     ci: { kind: "green" },
     land: { kind: "merged" },
