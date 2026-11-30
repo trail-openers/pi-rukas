@@ -10,8 +10,8 @@
  *  1. ONE reviewer child (`FIXER_ROLE`, because the seat must write its checks and the adversarial
  *     role cannot write; its wall clock is the adversarial reviewer's own `adversarialChildBoundMs`,
  *     tightened by the step's armed budget), in a SCRATCH clone detached at the head with no remote —
- *     never the run's worktree (`lean-direct-proof-review-tree.ts`) — briefed with the problem and criteria, the range `base..head` and the direct
- *     step's own gate record, and told to write one check per finding and reply in a fixed grammar;
+ *     never the run's worktree (`lean-direct-proof-review-tree.ts`) — briefed with the problem and
+ *     criteria, the range `base..head` and the direct step's own gate record, and told to write one check per finding and reply in a fixed grammar;
  *  2. the DRIVER running each check (`lean-direct-proof-review-checks.ts`) in that tree, reset to the
  *     head with only the checks laid back on top;
  *  3. a verdict that is DISCLOSE-ONLY: a mechanical check cannot tell a regression from a change the
@@ -86,7 +86,7 @@ const DISCLOSURE_MAX = 1500;
 
 type Judged = { finding: ProofFinding; verdict: ProofVerdict };
 
-/** A head-red finding the base run made a regression; a CRITICAL one is what blocks. */
+/** A head-red finding the base run made a regression (disclosed; nothing blocks). */
 const isRegression = (j: Judged): boolean => j.verdict.proven && j.verdict.regression === true;
 
 /** The record a bench reads off every arm's reason. */
@@ -229,7 +229,7 @@ export async function directProofReview(
     if (!(await layChecks(deps, repoRoot, scratch, head, checks)))
       throw new ReviewInfraError(`could not reset the scratch tree to ${head}`, rows);
     // A finding red at the head is asked once more at the BASE, in a second tree made only when the
-    // first one needs it: green there is a regression, red there too is disclosed and never blocks.
+    // first one needs it: green there is a regression, red there too is `redAtBase`; both are disclosed.
     let baseTree: string | undefined;
     const clock = proofClock(PROOF_CHECKS_TOTAL_MS, stopped);
     const atBaseOf = async (finding: ProofFinding): Promise<ProofVerdict> => {
