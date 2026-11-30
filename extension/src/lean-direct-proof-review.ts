@@ -28,6 +28,7 @@ import { neutraliseEvidence } from "./comment-evidence.ts";
 import {
   PROOF_CHECKS_TOTAL_MS,
   PROOF_MAX_FINDINGS,
+  PROOF_SEVERITIES,
   type ProofFinding,
   type ProofVerdict,
   atBase,
@@ -70,6 +71,9 @@ import { worktreePath } from "./worktree.ts";
 export function leanDirectProofReviewEnabled(): boolean {
   return process.env.PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW !== "0";
 }
+
+/** The label the reviewer's cost row is billed under. */
+export const PROOF_REVIEWER_ROLE = "proof-reviewer";
 
 /** How much of the findings' disclosure one reason line carries. */
 const DISCLOSURE_MAX = 1500;
@@ -183,7 +187,9 @@ export async function directProofReview(
         rows,
       );
     }
-    rows.push(dispatchUsageRow(result));
+    // Billed under its own label: the seat is a developer child so it can write its checks, but a
+    // reader counting fixer rows as "a fix wave ran" must not count this one.
+    rows.push({ ...dispatchUsageRow(result), role: PROOF_REVIEWER_ROLE });
     const fired = budget.fired(result);
     if (fired !== undefined) return incomplete(budgetSentence("review", fired));
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
@@ -195,12 +201,17 @@ export async function directProofReview(
     const reply = parseProofReply(result.text ?? "");
     if (!reply.ok) return incomplete(`the reviewer's reply was unreadable: ${reply.why}`);
     total = reply.findings.length;
+    // CRITICAL first, so the cap never skips the one finding that could block; a stable sort keeps
+    // the reviewer's own order within a severity.
+    const findings = [...reply.findings].sort(
+      (a, b) => PROOF_SEVERITIES.indexOf(a.severity) - PROOF_SEVERITIES.indexOf(b.severity),
+    );
 
     // The checks run at the HEAD as committed: the tree is reset and cleaned, so nothing the reviewer
     // changed or left beside its checks survives, and only the named check files are laid back.
     const checks = readChecks(
       scratch,
-      reply.findings.map((f) => f.check),
+      findings.map((f) => f.check),
     );
     if (!(await layChecks(deps, repoRoot, scratch, head, checks)))
       throw new ReviewInfraError(`could not reset the scratch tree to ${head}`, rows);
@@ -225,7 +236,7 @@ export async function directProofReview(
     };
     let stop: string | undefined;
     try {
-      for (const [i, finding] of reply.findings.entries()) {
+      for (const [i, finding] of findings.entries()) {
         const blocked = judged.some((j) => isRegression(j) && j.finding.severity === "CRITICAL");
         let verdict: ProofVerdict = blocked
           ? { proven: false, why: "not run: a proven CRITICAL regression already blocks" }
