@@ -94,6 +94,10 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // review verdict, because `ci`/`land` need a verified head. `0` restores the refusal. The reader is
   // `leanDirectReviewEnabled` in lean-direct-review-switch.ts.
   flag("LEAN_DIRECT_REVIEW", true),
+  // A blocking review of a direct-only run is REPORTED: no fix wave, nothing pushed, and the step
+  // names the block. `0` runs the one fix wave. The reader is `leanDirectReviewReportOnlyEnabled`
+  // in lean-direct-review-switch.ts.
+  flag("LEAN_DIRECT_REVIEW_REPORT_ONLY", true),
   // A review fixer whose last turn ended at the model's output-token limit with no edit made is
   // continued ONCE, in its own session, in its own tree behind the same write fence, before the wave
   // is judged "produced no change". The detector reads the child's own recorded `stopReason` and its
