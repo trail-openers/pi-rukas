@@ -66,6 +66,7 @@
  * run's cause would read `no transition for review + "budget"`.
  */
 import { truncatedFixerOutputTokens } from "../fixer-truncation.ts";
+import { isDirectOnlyRun, leanDirectReviewEnabled } from "../lean-direct-review-switch.ts";
 import { frozenFromLog } from "../lean-log.ts";
 import { armsStepBudget, stepDispatchArms } from "../lean-step-bound.ts";
 import { isCarried } from "../lens-review-types.ts";
@@ -165,11 +166,8 @@ async function reviewPass(
   const issueBody = await deps.fetchIssueBody(repoRoot, issue).catch((err: unknown) => {
     throw new ReviewInfraError(`could not read the issue: ${(err as Error).message}`);
   });
-  // The head the gates are about to read, and the head the table CITES: read once, before the table is
-  // composed, because every `pass at <head>` cell names a commit and a table built without one could
-  // only cite a head it guessed at. The same value feeds the guard below and the PR comment, and is
-  // re-read after a fix wave (`assertFixAdvanced`). `rows` starts here — this is the first read that
-  // spends any, and it accumulates across the WHOLE step, not one pass.
+  // Read before the table: every `pass at <head>` cell cites this head, as do the guard and the PR
+  // comment. `rows` starts here and accumulates across the WHOLE step, not one pass.
   const rows: DispatchUsageRow[] = [];
   let head = await reviewedHead(deps, repoRoot, branch, rows);
   // The executed acceptance table, composed ONCE per step so every brief and the PR comment
@@ -220,7 +218,10 @@ async function reviewPass(
   // **The head the gates are about to read is the head the gate certified**, asked
   // once before pass 1 is bought. Skipped entirely with no table, so the off arm pays
   // no git read.
-  if (acceptanceTable !== undefined)
+  // A delivered direct head has no decided `verify` behind it by design; with the switch on the
+  // seats review it as unverified instead of the step refusing it (`lean-direct-review-switch.ts`).
+  const directReview = leanDirectReviewEnabled() && isDirectOnlyRun(ctx.steps);
+  if (acceptanceTable !== undefined && !directReview)
     await assertHeadIsVerified(deps, ctx.steps, repoRoot, branch, head, rows);
   // The step's account of what it judged, accumulated across the WHOLE step —
   // `review-tally.ts` owns the fold and its caps; this is the one handle.

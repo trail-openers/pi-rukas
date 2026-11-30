@@ -1,3 +1,4 @@
+import { execp } from "../exec.ts";
 /**
  * lean/handback — the step that tells the operator what the run still needs.
  *
@@ -8,7 +9,7 @@
  * It NEVER throws: a comment that failed to post is information in the record, not a reason to change the
  * verdict.
  */
-import { execp } from "../exec.ts";
+import { directReviewCause } from "../lean-direct-review-switch.ts";
 import { endedBy } from "../lean-handback-cause.ts";
 import { frozenFromLog } from "../lean-log.ts";
 import { repairCause } from "../oracle-repair-disclose.ts";
@@ -115,6 +116,7 @@ export function neededFromLog(steps: Step[]): string {
     gapCause(steps) ??
     budgetCause(steps) ??
     exhaustedCause(steps) ??
+    directReviewCause(steps) ??
     endedBy(steps) ??
     newestReason(steps, "verify", "red") ??
     newestReason(steps, "ci", "red") ??
@@ -326,7 +328,7 @@ export async function handbackOutcome(
             { ...NO_HEAD, noHeadReason: heads.reason }
           : await rewind(heads.verifiedHead);
       // Read AFTER the rewind, so it is origin's post-move value.
-      originHead = await readOrigin(ctx);
+      originHead = (await readOrigin(ctx)) ?? heads.fallbackHead;
     }
     // The draft-publish arm's facts are the run's own publish record, so an unreadable origin cannot swallow
     // the line that says the head is unverified.

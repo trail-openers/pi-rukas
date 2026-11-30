@@ -13,6 +13,7 @@
  * test file it writes anyway is reverted, so `specify`'s base stays the run's base commit and the
  * frozen path can still run from it.
  */
+import { leanDirectCompleteFixEnabled } from "./lean-direct-complete-fix-switch.ts";
 import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
 import { LEAN_BUILD_ISSUE_LEAD, leanIssueSection } from "./lean/issue-prose.ts";
 import { criteriaBlock, scopeBlock } from "./lean/spec-blocks.ts";
@@ -28,6 +29,18 @@ export const DIRECT_SCOPE_CONTRACT =
 /** The rule the fold enforces, stated once and named so a test can pin it. */
 export const DIRECT_TEST_FILE_RULE =
   "**Do not add or edit any test file, and do not touch the project's test directory.** This attempt ships source only: the driver freezes the acceptance tests in a later step, and any test file you write is reverted, so time spent on one is time lost.";
+
+/**
+ * The complete-fix scope contract (the switch's default). Bench data showed the smallest-change
+ * brief stopping at narrow fixes that passed the seat's own checks and missed the issue's target, so
+ * this one asks for the whole fix and has the seat prove it with tests of its own.
+ */
+export const DIRECT_COMPLETE_FIX_CONTRACT =
+  "**Make a complete fix: implement everything the problem statement and every criterion ask for, including each case and behaviour they name.** Change nothing the issue does not ask for: no guards, validation or handling for callers, inputs or states that cannot occur. Comments say why the code is the way it is, in a line or two. **Before you edit, find every place the behaviour lives**: search for the functions, options, messages and names the issue mentions, and read their callers and the modules that implement the same behaviour, because a complete fix often spans several modules. **Then write the implementation** — the source change is the deliverable, and an attempt that ends without one has failed however many tests it wrote. Then check it: a few focused tests of your own for the behaviour the issue describes, and the project's existing tests that cover what you changed, with its typecheck and lint.";
+
+/** The self-test rule that replaces `DIRECT_TEST_FILE_RULE` under the complete-fix brief. */
+export const DIRECT_SELF_TEST_RULE =
+  "**Check your fix with a few tests of your own (one or two files), then delete them.** Name each test file `test_<topic>` (in the project's own naming style) inside the project's test directory, create no conftest, fixture, snapshot or test-config file, and delete every test file you wrote before you reply. Nothing you write for testing is shipped: the driver reverts any test file left behind, so spend your effort on the implementation the tests prove.";
 
 /** The prompt's first line, so a harness and a test can name the seat without paraphrasing it. */
 export const DIRECT_PROMPT_LEAD =
@@ -47,10 +60,17 @@ export interface DirectPromptOpts {
 
 /** Build the kickoff prompt for the direct-attempt child. */
 export function directPrompt(opts: DirectPromptOpts): string {
+  const completeFix = leanDirectCompleteFixEnabled();
+  const noRunner = completeFix
+    ? "No project test runner is configured, so use whatever command runs this repository's tests: its existing ones and your own."
+    : "No project test runner is configured, so use whatever command runs this repository's existing tests.";
+  const runnerUse = completeFix
+    ? "Use it to run the project's tests and your own."
+    : "Use it to run the project's EXISTING tests, never to add new ones.";
   const runner =
     opts.testRunner === undefined || opts.testRunner.trim() === ""
-      ? "No project test runner is configured, so use whatever command runs this repository's existing tests."
-      : `The project runs one test file with \`${opts.testRunner}\` — the literal \`${TEST_RUNNER_PLACEHOLDER}\` is replaced by the file's path. Use it to run the project's EXISTING tests, never to add new ones.`;
+      ? noRunner
+      : `The project runs one test file with \`${opts.testRunner}\` — the literal \`${TEST_RUNNER_PLACEHOLDER}\` is replaced by the file's path. ${runnerUse}`;
   const issueSection = leanIssueSection(opts.issueBody, LEAN_BUILD_ISSUE_LEAD, opts.spec.problem);
   return [
     `${DIRECT_PROMPT_LEAD} Implement it as plainly and as well as you can.`,
@@ -72,7 +92,7 @@ export function directPrompt(opts: DirectPromptOpts): string {
     "",
     scopeBlock(opts.spec) +
       [
-        DIRECT_TEST_FILE_RULE,
+        completeFix ? DIRECT_SELF_TEST_RULE : DIRECT_TEST_FILE_RULE,
         "",
         "## The runner",
         "",
@@ -80,9 +100,11 @@ export function directPrompt(opts: DirectPromptOpts): string {
         "",
         "## What you write",
         "",
-        "Source files only: the implementation the criteria ask for, and the fixtures an implementation needs.",
+        completeFix
+          ? "Source files: the implementation the criteria ask for, and the fixtures an implementation needs. Delete the test files you wrote to check your fix; any left behind are reverted."
+          : "Source files only: the implementation the criteria ask for, and the fixtures an implementation needs.",
         "",
-        DIRECT_SCOPE_CONTRACT,
+        completeFix ? DIRECT_COMPLETE_FIX_CONTRACT : DIRECT_SCOPE_CONTRACT,
         "",
         "**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them. **Do not commit**: leave your changes in the working tree, staged or not, and the parent makes the commit.",
         "",
@@ -91,4 +113,49 @@ export function directPrompt(opts: DirectPromptOpts): string {
         "Reply with what you implemented and how you convinced yourself it is right.",
       ].join("\n"),
   ].join("\n");
+}
+
+export interface DirectRegressionPromptOpts {
+  issue: number;
+  spec: PiSpec;
+  worktree: string;
+  /** The direct gate's own reason: the legs that failed, in their own words. */
+  gateReason: string;
+}
+
+/** The brief for the ONE fix round a red direct gate buys (`lean-direct-regression-round-switch.ts`). */
+export function directRegressionPrompt(opts: DirectRegressionPromptOpts): string {
+  return [
+    `You implemented issue #${opts.issue}, and the project's own checks now fail on your change. They did not fail before it.`,
+    "",
+    "## What failed",
+    "",
+    "The driver ran the project's checks on your commit. Their words:",
+    "",
+    fenceFor(opts.gateReason),
+    opts.gateReason,
+    fenceFor(opts.gateReason),
+    "",
+    "## The problem you are solving",
+    "",
+    opts.spec.problem,
+    "",
+    "## The acceptance criteria",
+    "",
+    criteriaBlock(opts.spec),
+    "",
+    "## What to do",
+    "",
+    `Worktree: \`${opts.worktree}\` — your earlier change is committed there, and your working directory is already there.`,
+    "",
+    "Fix the implementation so the failing checks pass again while the problem stays solved and every criterion still holds. Run the failing checks yourself to confirm. **Do not edit, delete or weaken any existing test**, and do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`. Test files you write to check your fix are reverted. **Do not commit**: leave your changes in the working tree, and the parent makes the commit.",
+    "",
+    "Reply with what broke and how you fixed it.",
+  ].join("\n");
+}
+
+/** A backtick fence longer than any backtick run inside `text`, so the text cannot close it. */
+function fenceFor(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  return "`".repeat(Math.max(3, longest + 1));
 }

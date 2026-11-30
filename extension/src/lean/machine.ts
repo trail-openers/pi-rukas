@@ -1,3 +1,4 @@
+import { isDirectOnlyRun, leanDirectReviewEnabled } from "../lean-direct-review-switch.ts";
 import { repairRoundDue } from "../oracle-repair-due.ts";
 /**
  * lean/machine — the whole transition table, in one pure function.
@@ -231,6 +232,10 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       break;
 
     case "review":
+      // A delivered direct head has no verified head for `ci`/`land` to stand on, and `verify` holds
+      // no frozen contract to run: the run reports what review judged, as a draft.
+      if (leanDirectReviewEnabled() && isDirectOnlyRun(run.steps))
+        return to(run, "handback", { reviewDone: true });
       if (outcome.kind === "done") return to(run, "ci", { reviewDone: true });
       if (outcome.kind === "fixed") return to(run, "verify", { reviewDone: true });
       break;

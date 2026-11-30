@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { execp } from "./exec.ts";
+import { commandLeg } from "./lean-direct-command.ts";
 /**
  * lean-direct-verify — the DIRECT head's own gate, recorded as TELEMETRY and never as a gate.
  *
@@ -24,11 +25,10 @@ import { execp } from "./exec.ts";
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
 import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
+import { directGateWallMs } from "./lean-direct-gate-wall.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
 import { loadWorkConfig } from "./lean/config.ts";
-
-import { commandLeg } from "./lean-direct-command.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import {
   assertSpecifyWorktreeOwned,
@@ -159,6 +159,31 @@ export async function directVerifyOutcome(
     return refusal("could not load the project config at the run's base", head);
 
   const timeoutMs = deps.timeoutMs ?? TIER_TIMEOUT_MS;
+  // The gate's own wall (`lean-direct-gate-wall.ts`): every leg's timeout is what is left of it, and
+  // a leg that would start past it records a refusal naming the wall.
+  const wallMs = directGateWallMs();
+  const gateStarted = Date.now();
+  const left = (): number =>
+    wallMs === undefined ? Number.POSITIVE_INFINITY : wallMs - (Date.now() - gateStarted);
+  const bounded = (): number => Math.max(1, Math.min(timeoutMs, left()));
+  const WALL = `the direct gate's wall of ${wallMs ?? 0} ms was reached before this leg could finish`;
+  // A leg the wall cut was killed mid-run, so its own cleanup never ran: whatever it left in the tree
+  // is removed before the gate answers, or `publish` would refuse a tree the run never wrote.
+  let cut = false;
+  const wallLeg = (name: string, also?: string): Leg => {
+    cut = true;
+    return refused(name, also === undefined ? WALL : `${WALL}; ${also}`);
+  };
+  const answer = async (result: DirectVerify): Promise<DirectVerify> => {
+    if (!cut) return result;
+    await deps
+      .exec("git", { argv: ["reset", "-q", "--hard", head], cwd: wt, timeout: 60_000 })
+      .catch(() => undefined);
+    await deps
+      .exec("git", { argv: ["clean", "-fdq"], cwd: wt, timeout: 60_000 })
+      .catch(() => undefined);
+    return result;
+  };
   const tiers = tiersOf(config.verify, undefined);
   const unsound = await canaryFailure(
     tiers.map(([, cmd]) => cmd),
@@ -174,41 +199,59 @@ export async function directVerifyOutcome(
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
   // and neither can cost the head.
   let roster: ProjectRosterRecord | undefined;
-  const built = await buildProjectRoster({
-    exec: deps.exec,
-    repoRoot,
-    wt,
-    baseSha: ctx.run.baseSha,
-    issue,
-    timeoutMs,
-    config: config.verify,
-    fullTier: config.verify.full,
-    // No frozen contract exists yet, so nothing is excluded from the pre-existing set.
-    frozen: {},
-  }).catch((err: unknown) => ({
-    status: "none" as const,
-    reason: (err as Error)?.message ?? String(err),
-  }));
-  if (built.status === "roster") {
-    roster = built.record;
-    legs.push({ name: "project roster", kind: "pass" });
-  } else if (built.status === "red") {
-    if (built.record !== undefined) roster = built.record;
-    legs.push({ name: "project roster", kind: "judged", reason: built.reason });
-  } else legs.push(refused("project roster", built.reason));
+  if (left() <= 0) legs.push(wallLeg("project roster"));
+  else {
+    const built = await buildProjectRoster({
+      exec: deps.exec,
+      repoRoot,
+      wt,
+      baseSha: ctx.run.baseSha,
+      issue,
+      // The roster may run two suites (head, then base), each under this timeout.
+      timeoutMs: Math.max(1, Math.min(timeoutMs, Math.floor(left() / 2))),
+      config: config.verify,
+      fullTier: config.verify.full,
+      // No frozen contract exists yet, so nothing is excluded from the pre-existing set.
+      frozen: {},
+    }).catch((err: unknown) => ({
+      status: "none" as const,
+      reason: (err as Error)?.message ?? String(err),
+    }));
+    if (built.status === "roster") {
+      roster = built.record;
+      legs.push({ name: "project roster", kind: "pass" });
+    } else if (built.status === "red") {
+      if (built.record !== undefined) roster = built.record;
+      legs.push({ name: "project roster", kind: "judged", reason: built.reason });
+    } else if (left() <= 0) legs.push(wallLeg("project roster", built.reason));
+    else legs.push(refused("project roster", built.reason));
+  }
 
   for (const [name, cmd] of tiers) {
-    const one = await runTier(name, cmd, wt, deps.exec, timeoutMs).catch((err: unknown) => ({
+    if (left() <= 0) {
+      legs.push(wallLeg(`verify.${name}`));
+      continue;
+    }
+    const one = await runTier(name, cmd, wt, deps.exec, bounded()).catch((err: unknown) => ({
       kind: "infra" as const,
       reason: (err as Error)?.message ?? String(err),
     }));
+    if (one.kind !== "pass" && left() <= 0) {
+      legs.push(wallLeg(`verify.${name}`));
+      continue;
+    }
     if (one.kind === "pass") continue;
     // A kill, an overflow or a command that never started is the harness, not the work.
     if (one.kind === "infra") {
       legs.push(refused(`verify.${name}`, one.reason));
       continue;
     }
-    const rerun = await tierRunStream(deps.exec, cmd, wt, timeoutMs).catch(() => undefined);
+    const rerun = await tierRunStream(deps.exec, cmd, wt, bounded()).catch(() => undefined);
+    // A red whose confirmation the wall cut is still a red the first run saw: said, not dropped.
+    if (left() <= 0) {
+      legs.push(wallLeg(`verify.${name}`, `the first run was red: ${one.reason}`));
+      continue;
+    }
     if (rerun === undefined || !confirmTierRedFrom(rerun.ran)) {
       trace(`lean/direct: verify.${name} did not repeat at HEAD — treated as a flake`);
       continue;
@@ -218,10 +261,14 @@ export async function directVerifyOutcome(
       baseSha: ctx.run.baseSha,
       issue,
       cmd,
-      timeoutMs,
+      timeoutMs: bounded(),
       exec: deps.exec,
       frozen: {},
     }).catch(() => undefined);
+    if (left() <= 0) {
+      legs.push(wallLeg(`verify.${name}`, `red at head on two runs: ${one.reason}`));
+      continue;
+    }
     if (probe === undefined || probe.status === "unusable") {
       // The hardened baseline gate's own refusal to call a tier pre-existing: recorded, never
       // thrown, so a red the mainline authored cannot be mistaken for the run's and cannot bill a
@@ -240,21 +287,24 @@ export async function directVerifyOutcome(
     else legs.push({ name: `verify.${name}`, kind: "pass" });
   }
 
-  const specCriteria = await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(() => undefined);
   // The `command` tier, over the same reader the ordinary gate uses, and recorded in the same two
   // maps (`lean-direct-command.ts`): the tier is a fact about the tree, not about which step asked,
   // so the acceptance table answers a `command` row from whichever gate judged this run. The gate
   // never throws, so a leg that could not be run is an ANSWER — every criterion the spec asked for
   // is carried as not-runnable with a reason, never left absent where the table would print a
-  // criterion nobody declined.
-  const commands = await commandLeg({
-    criteria: specCriteria,
-    template: config.verify.test,
-    wt,
-    baseSha: ctx.run.baseSha,
-    exec: deps.exec,
-  });
-  if (commands.refused !== undefined) legs.push(refused("command criteria", commands.refused));
+  // criterion nobody declined. Past the wall the leg is not run at all, and the wall leg says so.
+  const commands =
+    left() <= 0
+      ? undefined
+      : await commandLeg({
+          criteria: await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(() => undefined),
+          template: config.verify.test,
+          wt,
+          baseSha: ctx.run.baseSha,
+          exec: deps.exec,
+        });
+  if (commands === undefined) legs.push(wallLeg("command criteria"));
+  else if (commands.refused !== undefined) legs.push(refused("command criteria", commands.refused));
   else {
     const failed = commandsFailedAsExecuted(commands.outcome);
     if (failed.kind === "fail")
@@ -262,18 +312,18 @@ export async function directVerifyOutcome(
     else if (failed.kind === "infra") legs.push(refused("command criteria", String(failed.reason)));
   }
 
-  return {
+  return answer({
     verdict: verdictOf(legs),
     verifiedHead: head,
     reason: directReason(reasonOf(legs, head)),
     ...(roster === undefined ? {} : { projectRoster: roster }),
-    ...(Object.keys(commands.executed).length === 0
+    ...(commands === undefined || Object.keys(commands.executed).length === 0
       ? {}
       : { commandCriteria: { ...commands.executed } }),
-    ...(Object.keys(commands.notRunnable).length === 0
+    ...(commands === undefined || Object.keys(commands.notRunnable).length === 0
       ? {}
       : { commandNotRunnable: { ...commands.notRunnable } }),
-  };
+  });
 }
 /** A judgement outranks a refusal, and any answer outranks silence. */
 function verdictOf(legs: Leg[]): DirectVerify["verdict"] {

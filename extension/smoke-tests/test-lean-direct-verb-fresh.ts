@@ -296,18 +296,15 @@ assert(
 const review = decided("review");
 const reviewSaid = said(review);
 console.log(`  · review outcome: ${reviewSaid}`);
-// QUOTED, not asserted away: the audit's finding is that a direct-first head reaching `review` has no
-// certified head to be judged at, because `verify` never ran on this route. The row pins that the step
-// REFUSES rather than passing a head no gate read, and prints its exact reason.
+// With `PI_ENSEMBLE_LEAN_DIRECT_REVIEW` on (the default), a delivered direct head is REVIEWED rather
+// than refused at the certified-head guard (`lean-direct-review-switch.ts`): the step gets past its
+// entry and dispatches its seats. This scratch environment has no lens skills, so the seats themselves
+// report incomplete; what the row pins is that the guard's refusal is gone.
 assert(
-  review?.outcome?.kind === "error",
-  `(f) review refused the delivered direct head rather than passing it (${reviewSaid})`,
-);
-assert(
-  String(review?.outcome?.message ?? review?.outcome?.reason ?? "").includes(
+  !String(review?.outcome?.message ?? review?.outcome?.reason ?? "").includes(
     "no decided green verify",
   ),
-  `(f) the refusal is the certified-head guard's own words (${reviewSaid})`,
+  `(f) review no longer refuses the delivered direct head at its entry guard (${reviewSaid})`,
 );
 // The forge traffic the run really issued, read from the stub's own record. The stub is reached through
 // the run's PATH, and the child env keeps PATH for a non-ops role, but a script that writes its record
