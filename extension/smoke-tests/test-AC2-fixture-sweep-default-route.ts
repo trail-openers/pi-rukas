@@ -29,6 +29,14 @@
  * parent's alone, so no other process can name them; the parent still chooses them, so the
  * assertions below name exactly what the child wrote.
  *
+ * THE PARENT RECORDS WHETHER IT ACTUALLY SIGNALED. `c.kill()` reports delivery, and
+ * every arm captures that before `exit` fires. Without it the SIGKILL row is satisfied by
+ * a child nobody ever signalled — a parent killed mid-arm abandons its child, which now
+ * ends on its own deadline (see the child's jsdoc), and an abandoned child and a killed
+ * one look identical in the directory. So a row that needs a signal asserts the signal
+ * landed. The parent also SIGKILLs a child still alive on its own `exit`, which is the
+ * best-effort reap for the routes where a hook can still run.
+ *
  * Every row states the POSITIVE condition: `lib/assert-rig.ts` prints `✓` for truthy, so
  * a message written as failure text prints `✓ FAIL …` and reads green.
  */
@@ -113,6 +121,14 @@ const SCRATCH = mkdtempSync(path.join(tmpdir(), `pi-2719-ac2-${process.pid}-`));
 type Arm = {
   code: number | null;
   sig: string | null;
+  /** Whether the parent's `kill()` reported the signal as delivered. Without it a child
+   * that ended on its own deadline is indistinguishable from one this process killed, and
+   * the SIGKILL leak row would be satisfied by a child nobody ever signalled. */
+  signalled: boolean;
+  /** True when `exit` never fired and the arm's own deadline ended it. Such an arm has no
+   * verdict at all, so the rows below that need one fail rather than hang until the pool's
+   * watchdog kills the file and reports nothing. */
+  timedOut: boolean;
   /** The directory's own-name entries at the child's exit — the snapshot every row below
    * judges. Read once, because a second read after a SIGKILL asks what every other process
    * on the machine did to this directory in the intervening milliseconds: that is the
@@ -129,25 +145,58 @@ type Arm = {
  * the signal arrives mid-run rather than during startup. */
 const HOLD_MS = 1200;
 
+/** How long to wait for `exit` after the signal before calling the arm dead. Generous
+ * against a loaded pool, and far below the file's watchdog, so a child whose `exit` never
+ * fires is reported as a failed arm instead of parking the whole file. */
+const EXIT_DEADLINE_MS = 10_000;
+
+/** The child this file spawned and has not yet seen exit. Best-effort reaped on the
+ * parent's own `exit` below; the child's own deadline is what covers a SIGKILLed parent,
+ * which no hook of ours can serve. */
+let live: { pid?: number } | null = null;
+process.on("exit", () => {
+  try {
+    live?.pid !== undefined && process.kill(live.pid, "SIGKILL");
+  } catch {
+    /* already gone — the child's own deadline is the backstop */
+  }
+});
+
 /** Spawn the child in `mode`, signal it after `HOLD_MS`, and report how it ended, what the
  * directory held at its exit, and what it held while it ran. The assertions below judge
- * what the runtime actually did, not what was asked for — which is why `sig`/`code` are
- * reported, so a runtime that ignored the signal is named rather than excused. */
+ * what the runtime actually did, not what was asked for — which is why `sig`/`code` and
+ * `signalled` are reported, so a runtime that ignored the signal, or a parent that never
+ * delivered it, is named rather than excused. */
 function signalArm(mode: string, signal: NodeJS.Signals, mark?: string): Promise<Arm> {
   return new Promise<Arm>((resolve) => {
     const c = spawn("bun", [CHILD, mode, mark ?? "", LEAK_NAMES.join(",")], { cwd: HERE });
+    live = c;
     let wrote: string[] = [];
+    let signalled = false;
     // Poll while the child lives, recording the widest set of its names ever seen. A child
     // that wrote nothing is caught here, not by the exit snapshot.
     const witness = setInterval(() => {
       const seen = own().filter((f) => LEAK_NAMES.includes(f));
       if (seen.length > wrote.length) wrote = seen;
     }, 25);
-    const t = setTimeout(() => c.kill(signal), HOLD_MS);
-    c.on("exit", (code, sig) => {
+    const settle = (arm: Arm): void => {
       clearTimeout(t);
+      clearTimeout(deadline);
       clearInterval(witness);
-      resolve({ code, sig: sig ?? null, left: own(), wrote });
+      live = null;
+      resolve(arm);
+    };
+    const t = setTimeout(() => {
+      signalled = c.kill(signal);
+    }, HOLD_MS);
+    // An arm that never sees `exit` has no verdict, and a file that waits for one reports
+    // nothing at all — the same failure as silence, and worse, because it costs the pool
+    // its whole watchdog. Fail the arm and let the rows below red.
+    const deadline = setTimeout(() => {
+      settle({ code: null, sig: null, signalled, timedOut: true, left: own(), wrote });
+    }, EXIT_DEADLINE_MS);
+    c.on("exit", (code, sig) => {
+      settle({ code, sig: sig ?? null, signalled, timedOut: false, left: own(), wrote });
     });
   });
 }
@@ -155,6 +204,14 @@ function signalArm(mode: string, signal: NodeJS.Signals, mark?: string): Promise
 // ---- 1. SIGKILL: the route no hook can serve. Disclosed as a leak, not fixed.
 {
   const r = await signalArm("plain", "SIGKILL");
+  assert(
+    !r.timedOut,
+    `AC2 SIGKILL: the arm reached a verdict — the child's exit event fired within ${EXIT_DEADLINE_MS}ms, so the rows below judge a real process rather than a hang (${JSON.stringify(r)})`,
+  );
+  assert(
+    r.signalled,
+    `AC2 SIGKILL: this parent delivered the SIGKILL to the child before it ended, so the leak row below is about a process this file killed and not one that abandoned its parent (kill reported ${String(r.signalled)})`,
+  );
   assert(
     r.sig === "SIGKILL",
     `AC2 SIGKILL: the child was killed rather than exiting on its own (code ${String(r.code)}, signal ${String(r.sig)})`,
@@ -218,6 +275,10 @@ function signalArm(mode: string, signal: NodeJS.Signals, mark?: string): Promise
   const mark = path.join(SCRATCH, "hooked-mark");
   writeFileSync(mark, "stale"); // the child overwrites it; a leftover from an earlier run is not a witness
   const r = await signalArm("hooked", "SIGTERM", mark);
+  assert(
+    !r.timedOut && r.signalled,
+    `AC2 SIGTERM: this parent delivered the SIGTERM and saw the child exit within ${EXIT_DEADLINE_MS}ms, so the route judged below is the signalled one (signalled ${String(r.signalled)}, timedOut ${String(r.timedOut)})`,
+  );
   assert(
     r.code === 143 || r.sig === "SIGTERM",
     `AC2 SIGTERM: the child ended on the signal rather than on its timer (code ${String(r.code)}, signal ${String(r.sig)})`,

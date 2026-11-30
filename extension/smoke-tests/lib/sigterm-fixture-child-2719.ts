@@ -31,6 +31,16 @@
  *                is the distinction AC1's route list and AC5's disclosure both rest on:
  *                the routes an in-process hook can reach, against the one it cannot.
  *
+ * THE CHILD'S LIFE IS BOUNDED BY THE CHILD. The hold below is a timer, not
+ * `await new Promise<never>(() => {})`: a promise that never settles keeps the event loop
+ * open past its parent, so a child whose parent was killed mid-arm is reparented to init
+ * and burns a core until something outside this repository notices. The timer gives the
+ * child its own deadline (`PARENT_DEADLINE_MS`, several times the parent's `HOLD_MS`), so
+ * the abandonment case ends by itself. The trade is that the arm can only prove what it
+ * observes: the parent must report the signal as DELIVERED for a row to count, since a
+ * child that ended on its own timer is otherwise indistinguishable from one the parent
+ * killed.
+ *
  * Sleeps are short and bounded; nothing here spawns, hangs unboundedly, or prints the
  * reporter's failure glyph. The child writes no reporter glyph either: it is the process
  * the parent judges, and its own stdout is not the evidence.
@@ -95,6 +105,14 @@ if (mode === "hooked") {
 // The leak itself: the same bytes the harness would have written, written here.
 for (const n of NAMES) writeGenerated(n, 10);
 
-// Hold the event loop so only a signal ends the child. A timer would end it on its own
-// and the parent would judge a clean end rather than a killed process.
-await new Promise<never>(() => {});
+/** How long the child may live without being signalled: several times the parent's
+ * `HOLD_MS`, so during a normal run the parent's signal always lands first and is what
+ * ends the child. When the parent is gone nobody signals, and this is what stops the
+ * child holding a core after it. */
+const PARENT_DEADLINE_MS = 8_000;
+
+// Hold the event loop open until either the parent's signal or this child's own deadline
+// ends it — see the jsdoc: a never-settling promise keeps a reparented child spinning on a
+// core indefinitely, and no process in this repository can reap one whose name carries a
+// dead parent's pid tag.
+await new Promise<void>((resolve) => setTimeout(resolve, PARENT_DEADLINE_MS).unref?.());
