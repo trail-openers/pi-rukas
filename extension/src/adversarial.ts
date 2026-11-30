@@ -28,7 +28,12 @@ import {
 import { reviewerBoundGrace } from "./adversarial-reviewer-grace.ts";
 import { type RoundReview, roundAfterReread } from "./adversarial-round-state.ts";
 import { type RoundRecord, createUsageTally } from "./adversarial-usage.ts";
-import { reaskResultText, reaskRoundOnce } from "./adversarial-verdict-reask.ts";
+import {
+  reaskInfraCtx,
+  reaskRecordField,
+  reaskResultText,
+  reaskRoundOnce,
+} from "./adversarial-verdict-reask.ts";
 import {
   type LoopResultState,
   decideLoopAction,
@@ -350,25 +355,19 @@ export async function runAdversarialLoop(
     // An unreadable verdict is the round's LAST chance rather than its end: a
     // reviewer that wrote its report (fence included) performed the review, and
     // the verdict it signed is recoverable by asking its own session for the one
-    // line. `recovered` is the loop's account of that, read at each return
-    // below; `undefined` means no re-ask ran or nothing was salvaged — which is
-    // the pre-feature behaviour, byte for byte. ONE ask per round number, and it
-    // sits here rather than inside `runPhase` on purpose: `runPhase` is the one
+    // line. `asked` is undefined when no re-ask ran (the pre-feature behaviour,
+    // byte for byte); `recovered` is what it salvaged. ONE ask per round number,
+    // here rather than inside `runPhase` on purpose: `runPhase` is the one
     // dispatcher shared by every adversarial role in this file — the fixer, and
     // the lens and code-review-specialist passes of `runPhase`'s consumers — and
-    // a re-ask living there would follow it everywhere. The review dispatch is
-    // the only one this loop makes, so it is the only one that can be asked.
-    const recovered =
+    // a re-ask living there would follow it everywhere.
+    const asked =
       verdict.verdictParsed === false
         ? await reaskRoundOnce(adv, round, tally, params, orchestratorJobId, signal)
         : undefined;
+    const recovered = asked?.recovered;
     const finalVerdict = recovered?.verdict ?? verdict;
-    rounds.push({
-      round,
-      verdict: finalVerdict,
-      ms: adv.ms,
-      ...(recovered === undefined ? {} : { verdictFromReask: true }),
-    });
+    rounds.push({ round, verdict: finalVerdict, ms: adv.ms, ...reaskRecordField(asked) });
     if (params.reportOnly) {
       if (finalVerdict.verdictParsed !== true) {
         return ledgerWrite(
@@ -377,7 +376,7 @@ export async function runAdversarialLoop(
             "review",
             adv,
             { ...advCls, headline: "produced no readable VERDICT marker" },
-            infraCtxNow(),
+            reaskInfraCtx(infraCtxNow(), asked, rounds),
           ),
         );
       }
@@ -416,7 +415,7 @@ export async function runAdversarialLoop(
             ...advCls,
             headline: "produced no readable VERDICT marker on the final round",
           },
-          infraCtxNow(),
+          reaskInfraCtx(infraCtxNow(), asked, rounds),
         ),
       );
     }

@@ -283,7 +283,8 @@ export interface DispatchResult {
      * line). `status` and `verdictParsed` are read exactly as they were before,
      * so every existing reader of this record — the lean gate, the fix router,
      * the re-entry reconstruction — works unchanged; the field exists so a reader
-     * can tell a recovered verdict from one the reviewer signed itself.
+     * can tell a recovered verdict from one the reviewer signed itself. #2745:
+     * `false` when the re-ask was attempted and failed; absent when none was made.
      */
     verdictFromReask?: boolean;
   }>;

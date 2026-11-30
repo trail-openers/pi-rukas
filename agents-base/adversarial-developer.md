@@ -98,7 +98,8 @@ If the body of a finding contains phrases such as "not a new issue", "pre-existi
 
 ## Output Format
 
-```
+Write these sections as plain lines, not inside a code fence: a `VERDICT:` line inside a fence is not read as a verdict.
+
 VERDICT: [CRITICAL_ISSUES_FOUND|ISSUES_FOUND|MINOR_OBSERVATIONS|APPROVED]
 
 CRITICAL ISSUES:
@@ -125,7 +126,6 @@ TESTED SCENARIOS:
 
 REASONING SUMMARY:
 [One paragraph: what you attacked, what held up, what broke. Required for every verdict including APPROVED.]
-```
 
 **Mandatory rules for findings:**
 - Every CRITICAL and ISSUES finding MUST include a `Quote:` field with a verbatim snippet from a file that was actually modified in this diff. If you cannot quote a line from the changed code, drop the finding — it is out of scope.

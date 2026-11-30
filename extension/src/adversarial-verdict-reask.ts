@@ -48,7 +48,8 @@ import type { AdversarialVerdict, DispatchResult } from "./types.ts";
 /** Re-exported so the loop's params module names the seam type without reaching
  * across the child seam for it. */
 export type { ReaskOutcome, VerdictReaskFn } from "./adversarial-verdict-reask-child.ts";
-import { parseVerdict } from "./adversarial-verdict.ts";
+import type { RoundRecord } from "./adversarial-usage.ts";
+import { parseVerdict, toRoundRecords } from "./adversarial-verdict.ts";
 
 /**
  * The ONE reader of the re-ask switch. `PI_ENSEMBLE_ADVERSARIAL_VERDICT_REASK`
@@ -273,18 +274,55 @@ export interface ReaskedRoundVerdict {
  * the second child of a round starts in the tree the round reviewed and never in
  * the parent's process directory.
  */
-export function reaskRoundOnce(
+export async function reaskRoundOnce(
   adv: DispatchResult,
   round: number,
   tally: { accumulateUsageOnly: (r: DispatchResult) => void },
   params: { verdictReask?: VerdictReaskFn; workCwd?: string },
   jobId?: string,
   signal?: { aborted: boolean },
-): Promise<ReaskedRoundVerdict | undefined> {
-  if (!adversarialVerdictReaskEnabled() || signal?.aborted === true) {
-    return Promise.resolve(undefined);
-  }
-  return reaskRoundVerdict(adv, round, tally, params.verdictReask, jobId, params.workCwd);
+): Promise<ReaskAttempt | undefined> {
+  if (!adversarialVerdictReaskEnabled() || signal?.aborted === true) return undefined;
+  return {
+    recovered: await reaskRoundVerdict(
+      adv,
+      round,
+      tally,
+      params.verdictReask,
+      jobId,
+      params.workCwd,
+    ),
+  };
+}
+
+/** #2745 — what {@link reaskRoundOnce} hands the loop when it ASKED: the recovered
+ * verdict, or `undefined` when the ask failed (no session, a dead or timed-out
+ * child, an unreadable answer). `undefined` in place of the whole attempt means no
+ * ask was made — the switch is off or the loop was aborted. */
+export interface ReaskAttempt {
+  recovered: ReaskedRoundVerdict | undefined;
+}
+
+/** #2745 — the round record's re-ask field: absent when no ask was made (the
+ * pre-feature record, byte for byte), `true` when the ask recovered the verdict and
+ * `false` when it was attempted and failed — so a lost verdict says whether the
+ * rescue ran. */
+export function reaskRecordField(
+  asked: ReaskAttempt | undefined,
+): Pick<RoundRecord, "verdictFromReask"> {
+  return asked === undefined ? {} : { verdictFromReask: asked.recovered !== undefined };
+}
+
+/** #2745 — the infrastructure-failure context for a round the re-ask was attempted
+ * on: the result carries the loop's own round records, so the failed attempt
+ * (`verdictFromReask: false`) reaches the caller instead of the empty list. A round
+ * no ask touched keeps the pre-feature empty list. */
+export function reaskInfraCtx<C extends { toRoundRecords: (rounds: never[]) => unknown }>(
+  ctx: C,
+  asked: ReaskAttempt | undefined,
+  rounds: RoundRecord[],
+): C {
+  return asked === undefined ? ctx : { ...ctx, toRoundRecords: () => toRoundRecords(rounds) };
 }
 
 /** The result text of a round whose verdict arrived through the re-ask: the
