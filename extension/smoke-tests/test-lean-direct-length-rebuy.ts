@@ -15,7 +15,6 @@ import { SOURCE_WRITE } from "./lib/lean-direct-rows.ts";
 const ENV = {
   PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
   PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
-  PI_ENSEMBLE_LEAN_DIRECT_REGRESSION_ROUND: "0",
 };
 const step = async (
   turns: Parameters<typeof runDirectCase>[0]["turns"],
