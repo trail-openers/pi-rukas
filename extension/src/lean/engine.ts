@@ -11,6 +11,7 @@
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import { reportErroredReview } from "../lean-errored-review-report.ts";
+import { handlerErrorReason } from "../lean-handler-error-reason.ts";
 import { trace } from "../trace.ts";
 import {
   type CycleBudgetMs,
@@ -292,7 +293,7 @@ async function settle(
   const withFacts = state === "ready" ? applyReadyFacts(logged, outcome) : logged;
   if (outcome.kind === "error") {
     drive.save(withFacts);
-    const reason = `handler error at ${state}: ${String(outcome.message ?? "")}`;
+    const reason = handlerErrorReason(state, outcome.message);
     // #2667: a `review` that threw over a certified head owes the reporting step the throw would
     // skip; every other state's throw, and an errored review over nothing green, takes the stamp.
     const reported =

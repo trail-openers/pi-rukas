@@ -14,6 +14,7 @@
  *
  * A leaf module: it imports no step and no engine type.
  */
+import { handlerErrorReason } from "../lean-handler-error-reason.ts";
 import {
   DISPATCHES_MAX_ROWS,
   validatedDispatches,
@@ -47,6 +48,7 @@ export function errorOutcome(state: LeanState, err: unknown): ErrorOutcome {
   const out: ErrorOutcome = { kind: "error", message };
   if (rows.length > 0) out.dispatches = rows;
   if (state === "review") {
+    out.reason = handlerErrorReason(state, message); // #2745: the run stamp's text, on the record too
     const bound = validatedReviewBound((err as { reviewBound?: unknown })?.reviewBound);
     if (bound !== undefined) out.reviewBound = bound;
   }
