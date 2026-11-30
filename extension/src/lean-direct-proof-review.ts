@@ -48,6 +48,7 @@ import {
   readChecks,
   refsMoved,
   refsSnapshot,
+  trackedAt,
 } from "./lean-direct-proof-review-tree.ts";
 import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
 import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
@@ -211,9 +212,12 @@ export async function directProofReview(
 
     // The checks run at the HEAD as committed: the tree is reset and cleaned, so nothing the reviewer
     // changed or left beside its checks survives, and only the named check files are laid back.
+    const tracked = new Set<string>();
+    for (const f of findings)
+      if (await trackedAt(deps, scratch, [head, base], f.check)) tracked.add(f.check);
     const checks = readChecks(
       scratch,
-      findings.map((f) => f.check),
+      findings.map((f) => f.check).filter((c) => !tracked.has(c)),
     );
     if (!(await layChecks(deps, repoRoot, scratch, head, checks)))
       throw new ReviewInfraError(`could not reset the scratch tree to ${head}`, rows);
@@ -239,8 +243,9 @@ export async function directProofReview(
     let stop: string | undefined;
     try {
       for (const [i, finding] of findings.entries()) {
-        let verdict: ProofVerdict =
-          i < PROOF_MAX_FINDINGS
+        let verdict: ProofVerdict = tracked.has(finding.check)
+          ? { proven: false, why: "the check path is tracked at the head or the base, not a check" }
+          : i < PROOF_MAX_FINDINGS
             ? await proveFinding(scratch, finding, { env: checkEnv.env, clock })
             : {
                 proven: false,

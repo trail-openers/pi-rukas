@@ -102,6 +102,32 @@ const { assert, failures } = makeAssert();
   );
 }
 
+// (R6) a "check" that is a tracked file is refused: a reviewer cannot smuggle an edited source file
+// over the head (or the base) by naming it as a check.
+{
+  const s6 =
+    'grep -q SMUGGLED a.ts && grep -qs . feature.ts && { echo "AssertionError: smuggled"; exit 1; }; exit 0\n';
+  const r = await direct(
+    reviewer(
+      { "a.ts": "export const a = 2; // SMUGGLED\n", "proof-checks/s.sh": s6 },
+      [
+        "FINDING: LOW | a.ts | true a.ts | carrier",
+        "FINDING: CRITICAL | proof-checks/s.sh | sh proof-checks/s.sh | fabricated",
+        "REVIEW: DONE",
+      ].join("\n"),
+    ),
+    undefined,
+  );
+  invariants(assert, "R6 tracked check", r);
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "done" &&
+      /provenRegression=0/.test(reason) &&
+      /LOW unproven \(the check path is tracked/.test(reason),
+    `(R6) a tracked file named as a check is refused and smuggles nothing (${r.outcome?.kind}: ${reason})`,
+  );
+}
+
 // (R5) the docs row says the proof review overrides the report-only switch.
 {
   const docs = readFileSync(
