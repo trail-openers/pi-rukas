@@ -65,8 +65,15 @@ export const REVIEW_DONE = "REVIEW: DONE";
  */
 const FINDING_LINE =
   /^FINDING: (CRITICAL|HIGH|MEDIUM|LOW) \| ([^|\s][^|]*?) \| ([^|\s][^|]*?) \| ([^|\s].*?)$/;
-/** A line that looks like a finding, however it is dressed: it must then be one, exactly. */
-const LOOKS_LIKE_FINDING = /finding\W*:/i;
+/**
+ * A line that is SHAPED like a finding, however it is dressed: one that opens (after a bullet, a list
+ * number or markdown emphasis) with "finding"/"findings", optionally after "critical" — `FINDING 1:`,
+ * `Finding #1:`, `FINDINGS:`, `FINDING -`, `CRITICAL FINDING |` — or a markdown table row that names
+ * one. Such a line must then match the grammar exactly. Prose that mentions a finding mid-sentence
+ * is not shaped like one and stays readable.
+ */
+const LOOKS_LIKE_FINDING = /^\W*(\d+[.)]\s*)?\**\s*(critical\s+)?findings?\b/i;
+const FINDING_TABLE_ROW = /^\s*\|.*finding/i;
 
 /**
  * Read the reviewer's reply. Strict: the last non-empty line is `REVIEW: DONE`, and every line that
@@ -79,7 +86,7 @@ export function parseProofReply(text: string): ProofReply {
   if (last !== REVIEW_DONE) return { ok: false, why: `the last line is not "${REVIEW_DONE}"` };
   const findings: ProofFinding[] = [];
   for (const line of lines) {
-    if (!LOOKS_LIKE_FINDING.test(line)) continue;
+    if (!LOOKS_LIKE_FINDING.test(line) && !FINDING_TABLE_ROW.test(line)) continue;
     const m = FINDING_LINE.exec(line);
     if (m === null || /\|\s*$/.test(m[4] as string))
       return { ok: false, why: `an unreadable finding line: ${line.slice(0, 160)}` };
