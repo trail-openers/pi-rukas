@@ -35,22 +35,41 @@ function movedRow(tag: string, r: ProofRow): void {
   invariants(assert, tag, r, { moved: true });
   assert(
     r.outcome?.kind === "error" &&
-      /^review incomplete: the head moved/.test(r.outcome?.message ?? "") &&
+      /^review incomplete: (the head|a ref of the run repo) moved/.test(r.outcome?.message ?? "") &&
       (r.outcome?.reason ?? "") !== "",
-    `(${tag}) a moved head is incomplete, never done (${r.outcome?.kind}: ${r.outcome?.message ?? r.threw?.message})`,
+    `(${tag}) a moved ref is incomplete, never done (${r.outcome?.kind}: ${r.outcome?.message ?? r.threw?.message})`,
   );
 }
 
-// (G1) the child moves the local branch ref from inside its scratch tree.
+/** A row whose child or check tried to move a ref and could not: the run repo is untouched. */
+function heldRow(tag: string, r: ProofRow): void {
+  invariants(assert, tag, r);
+  assert(
+    r.outcome?.kind === "done",
+    `(${tag}) nothing moved, so the review completes (${r.outcome?.kind}: ${r.outcome?.message ?? r.threw?.message})`,
+  );
+}
+
+// (G1a) the child moves the branch inside its scratch: the scratch is a clone, so the run repo's
+// branch does not move.
 {
   const r = await direct(async (spec: DispatchSpec) => {
     git(spec.cwd as string, "update-ref", `refs/heads/${BRANCH}`, "HEAD~1");
     return result({ role: "developer", text: "REVIEW: DONE" });
   }, undefined);
-  movedRow("G1 child moves the branch", r);
+  heldRow("G1a child moves a ref in its own clone", r);
 }
 
-// (G2) a check command pushes origin's branch back.
+// (G1b) the child reaches the run repo by path and moves ANOTHER ref: any ref is watched.
+{
+  const r = await direct(async (spec: DispatchSpec) => {
+    git(path.join(spec.cwd as string, "..", ".."), "update-ref", "refs/heads/pwned", "HEAD");
+    return result({ role: "developer", text: "REVIEW: DONE" });
+  }, undefined);
+  movedRow("G1b child moves another ref of the run repo", r);
+}
+
+// (G2a) a check pushes to `origin`: the scratch clone has no remote, so nothing moves.
 {
   const push = `git push -q -f origin HEAD~2:refs/heads/${BRANCH} 2>/dev/null; echo "AssertionError: x"; exit 1\n`;
   const r = await direct(
@@ -60,7 +79,33 @@ function movedRow(tag: string, r: ProofRow): void {
     ),
     undefined,
   );
-  movedRow("G2 a check pushes origin", r);
+  heldRow("G2a a check pushes to origin", r);
+}
+
+// (G2b) a check pushes to the origin by its URL: every git transport is refused in a check's env.
+{
+  const push = `git push -q -f "$(git -C ../.. remote get-url origin)" HEAD~2:refs/heads/${BRANCH} 2>/dev/null; echo "AssertionError: x"; exit 1\n`;
+  const r = await direct(
+    reviewer(
+      { "proof-checks/p.sh": push },
+      "FINDING: LOW | proof-checks/p.sh | sh proof-checks/p.sh | pushes\nREVIEW: DONE",
+    ),
+    undefined,
+  );
+  heldRow("G2b a check pushes to origin's URL", r);
+}
+
+// (G6) a check moves another local ref of the run repo by path: incomplete, never done.
+{
+  const move = `git -C ../.. update-ref refs/heads/main refs/heads/${BRANCH}; echo "AssertionError: x"; exit 1\n`;
+  const r = await direct(
+    reviewer(
+      { "proof-checks/m.sh": move },
+      "FINDING: LOW | proof-checks/m.sh | sh proof-checks/m.sh | moves main\nREVIEW: DONE",
+    ),
+    undefined,
+  );
+  movedRow("G6 a check moves main", r);
 }
 
 // (G3) a check runs with the child's scrubbed env: no forge token, no driver knob.
@@ -69,17 +114,29 @@ function movedRow(tag: string, r: ProofRow): void {
   const out = path.join(mkdtempSync(path.join(tmpdir(), "lean-proof-env-out-")), "leak");
   writeFileSync(
     path.join(root, "leak.sh"),
-    `printf '%s|%s' "$GH_TOKEN" "$PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW" > ${out}; echo "AssertionError: x"; exit 1\n`,
+    `printf '%s|%s|%s|%s|%s' "$GH_TOKEN" "$PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW" "$ANTHROPIC_API_KEY" "$AWS_SECRET_ACCESS_KEY" "$HOME" > ${out}; echo "AssertionError: x"; exit 1\n`,
   );
-  await withEnv({ GH_TOKEN: "sekrit-proof", PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: "1" }, () =>
-    proveFinding(
-      root,
-      { severity: "LOW", check: "leak.sh", command: "sh leak.sh", claim: "x" },
-      { timeoutMs: 10_000 },
-    ),
+  const realHome = process.env.HOME ?? "";
+  await withEnv(
+    {
+      GH_TOKEN: "sekrit-proof",
+      PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: "1",
+      ANTHROPIC_API_KEY: "ant-key",
+      AWS_SECRET_ACCESS_KEY: "aws-key",
+    },
+    () =>
+      proveFinding(
+        root,
+        { severity: "LOW", check: "leak.sh", command: "sh leak.sh", claim: "x" },
+        { timeoutMs: 10_000 },
+      ),
   );
-  const leaked = readFileSync(out, "utf8");
-  assert(leaked === "|", `(G3) the check saw neither the token nor a driver knob (${leaked})`);
+  const [gh, knob, ant, aws, home] = readFileSync(out, "utf8").split("|");
+  assert(
+    gh === "" && knob === "" && ant === "" && aws === "",
+    `(G3) the check saw no token, driver knob, model key or cloud key (${[gh, knob, ant, aws].join(",")})`,
+  );
+  assert(home !== "" && home !== realHome, `(G3) the check's HOME is a throwaway (${home})`);
   rmSync(root, { recursive: true, force: true });
   rmSync(path.dirname(out), { recursive: true, force: true });
 }
