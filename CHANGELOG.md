@@ -8,6 +8,23 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.1](https://github.com/trail-openers/pi-rukas/compare/v0.16.0...v0.16.1) (2026-11-30)
+
+
+### Features
+
+* **lean:** a blocking review of a direct head is reported, not fixed ([#2737](https://github.com/trail-openers/pi-rukas/issues/2737)) ([d598e56](https://github.com/trail-openers/pi-rukas/commit/d598e56f1ebef08b8e82b6a698eadfd86ae6184e))
+* **lean:** direct seat asks for a complete fix; a wall on the direct gate ([#2694](https://github.com/trail-openers/pi-rukas/issues/2694)) ([e33a7a1](https://github.com/trail-openers/pi-rukas/commit/e33a7a1ba545da2d8c0b20d3053696e3512cd3fe))
+* **lean:** one disclose-only reviewer whose checks the driver runs ([#2741](https://github.com/trail-openers/pi-rukas/issues/2741)) ([34e2ea8](https://github.com/trail-openers/pi-rukas/commit/34e2ea8c289ad74741a3c81cb09d0c3de8c62e3b))
+
+
+### Bug Fixes
+
+* **adversarial:** rescue the seat's verdict and record the re-ask; give the review error a reason ([#2747](https://github.com/trail-openers/pi-rukas/issues/2747)) ([d00b205](https://github.com/trail-openers/pi-rukas/commit/d00b20528c93f812c3f61f369b23729b7f60e930))
+* **hygiene:** name the failing git read when a push source cannot be resolved ([#2715](https://github.com/trail-openers/pi-rukas/issues/2715)) ([f06f5b1](https://github.com/trail-openers/pi-rukas/commit/f06f5b11205b33c38cc0ff0891dc805ecc3e4e2a))
+* **hygiene:** ship the judge() denylist fixes that missed the [#2715](https://github.com/trail-openers/pi-rukas/issues/2715) squash ([#2725](https://github.com/trail-openers/pi-rukas/issues/2725)) ([130b0ac](https://github.com/trail-openers/pi-rukas/commit/130b0ac3e2661390a78528f4a57e49531211e432))
+* **smoke-tests:** sweep generated verify-loop fixtures on every exit route ([#2729](https://github.com/trail-openers/pi-rukas/issues/2729)) ([b6f3e57](https://github.com/trail-openers/pi-rukas/commit/b6f3e5733cbf7ea4771bfcd21944d4d563bb770a))
+
 ## [0.16.0](https://github.com/trail-openers/pi-rukas/compare/v0.15.13...v0.16.0) (2026-11-29)
 
 
