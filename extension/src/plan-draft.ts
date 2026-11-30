@@ -13,13 +13,12 @@
  * (plan-reporter.ts); this module reads structured items from
  * `result.toolUses` — no line-splitting prose (D1-D8 fix).
  */
-import { exec } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { promisify } from "node:util";
 import { epicSubIssues } from "./plan-angles.ts";
 import { applyOperatorConflicts } from "./plan-draft-conflicts.ts";
 import { applyOperatorDedupe } from "./plan-draft-dedupe.ts";
 import { droppedSectionWithHolder } from "./plan-dropped-holder.ts";
+import type { AngleFindings } from "./plan-findings.ts";
 import {
   type MechanicalInventory,
   mechanicalInventory,
@@ -74,15 +73,11 @@ export { anglePromptsFor, type Angle } from "./plan-angles.ts";
 // Phase 3 — draft synthesis (driver assembles the body)
 // ---------------------------------------------------------------------------
 
-export interface AngleFindings {
-  name: string;
-  ok: boolean;
-  text: string;
-  /** Structured items from this angle's tool calls (empty = zero valid calls). */
-  toolUses: PlanItemKind[];
-  /** Why the angle is not ok (timeout/provider/prose-only) — rendered, never hidden. */
-  failure?: string;
-}
+// The investigation angle's record (name/ok/text/toolUses/failure + the #2703
+// delivery group) is the barrier's contract, so its shape lives in
+// plan-findings.ts — re-exported here so consumers (the driver, the drafter's
+// helpers, the cache guard, the tests) keep naming one module.
+export type { AngleFindings } from "./plan-findings.ts";
 
 export interface PlanItemKind {
   kind: PlanItemKindName;
