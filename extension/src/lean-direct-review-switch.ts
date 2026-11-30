@@ -1,3 +1,5 @@
+import { ReviewInfraError } from "./lean/review-errors.ts";
+import type { Step } from "./lean/state.ts";
 /**
  * lean-direct-review-switch — the ONE reader of the switch that lets `review` judge a delivered
  * direct head.
@@ -12,11 +14,35 @@
  *
  * Only the literal `"0"` turns it off. Read when the review step starts.
  */
-import type { Step } from "./lean/state.ts";
+import type { DispatchUsageRow } from "./lean/step-budget.ts";
 
 /** Whether `review` runs on a delivered direct head. */
 export function leanDirectReviewEnabled(): boolean {
   return process.env.PI_ENSEMBLE_LEAN_DIRECT_REVIEW !== "0";
+}
+
+/**
+ * Whether `review` on a direct-only run REPORTS a blocking finding instead of running its fix wave.
+ * pi-ab-bench c45: the wave pushed on 2 of 9 direct heads and hurt both on the hidden tests (fromager
+ * 7/7 -> 1/7), with no gate checking the pushed head. On (the shipped default), a blocking review of a
+ * direct head ends the step without a push: the head stays the direct head and the handback names
+ * the findings. Off (`"0"`), the one fix wave runs, as in the release before. Only `"0"` turns it off.
+ */
+export function leanDirectReviewReportOnlyEnabled(): boolean {
+  return process.env.PI_ENSEMBLE_LEAN_DIRECT_REVIEW_REPORT_ONLY !== "0";
+}
+
+/** A direct head is reported, not fixed: throws before the fix wave when the switch is on. */
+export function reportOnlyStop(
+  directReview: boolean,
+  verdict: string,
+  rows: DispatchUsageRow[],
+): void {
+  if (directReview && leanDirectReviewReportOnlyEnabled())
+    throw new ReviewInfraError(
+      `review blocked the direct head (${verdict}); report only, no fix wave on this route`,
+      rows,
+    );
 }
 
 /** A run whose head came from the direct step and that never reached a decided `verify`. */
