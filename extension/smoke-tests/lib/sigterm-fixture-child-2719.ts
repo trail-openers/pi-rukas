@@ -2,11 +2,22 @@
 /**
  * Issue #2719 AC2 — the leak child for `test-AC2-fixture-sweep-default-route.ts`.
  *
- * It writes two of the harness' own generated-fixture names into the tracked fixtures
- * directory and then holds the event loop open forever, so the only thing that ends it is
- * the signal the parent sends. That is the point of it being a FILE rather than an inline
- * `bun -e` script: the routes under test are the runtime's signal dispositions, and a
- * script whose text the parent builds cannot be re-run byte-identically by a reviewer.
+ * It writes two `generated-timing-*` files into the tracked fixtures directory and then
+ * holds the event loop open forever, so the only thing that ends it is the signal the
+ * parent sends. That is the point of it being a FILE rather than an inline `bun -e`
+ * script: the routes under test are the runtime's signal dispositions, and a script whose
+ * text the parent builds cannot be re-run byte-identically by a reviewer.
+ *
+ * THE NAMES COME FROM THE PARENT, they are not invented here. The smoke pool runs test
+ * files in parallel and every process that calls `writeGenerated` installs an exit-time
+ * sweep over the paths it wrote, so two children writing the same well-known name in the
+ * shared fixtures directory means one arm's fixtures are reaped by a sibling job's sweep
+ * before the parent gets to judge them. argv[4] carries the names the parent chose and
+ * argv[3] is its per-parent token — `generated-timing-*` names carrying that token are
+ * this arm's alone, so no sibling's sweep can name them. A name the child invented would
+ * leave the parent unable to assert on what the child actually wrote, so an arm that
+ * reaches here without two well-formed names from its parent exits rather than judging a
+ * directory nothing wrote.
  *
  * WHAT THE MODES ARE, and why both are needed:
  *
@@ -21,26 +32,32 @@
  *                the routes an in-process hook can reach, against the one it cannot.
  *
  * Sleeps are short and bounded; nothing here spawns, hangs unboundedly, or prints the
- * reporter's failure glyph.
+ * reporter's failure glyph. The child writes no reporter glyph either: it is the process
+ * the parent judges, and its own stdout is not the evidence.
  */
 import { rmSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
 import { trackGenerated } from "./fixture-sweep.ts";
-import { GENERATED, HERE, writeGenerated } from "./verify-loop-timing-harness.ts";
+import { HERE, writeGenerated } from "./verify-loop-timing-harness.ts";
 
 const FIXTURES = path.join(HERE, "fixtures", "verify-loop");
 const mode = process.argv[2] ?? "plain";
-const NAMES = [GENERATED.many[0] as string, GENERATED.many[1] as string];
+/** The names, as the parent named them. A token-less argv[4] falls back to the plain
+ * harness names, which is the shape that collides with a sibling job's sweep — reachable
+ * only by hand, and the parent always passes both arguments. */
+const NAMES = (process.argv[4] ?? "").split(",").filter(Boolean);
 
 if (mode === "hooked") {
-  // The shipped owner: `trackGenerated` installs `process.on("exit")` plus `once`
-  // SIGINT/SIGTERM on its first call, which is precisely the shape the harness gets from
-  // `writeGenerated`. Registered BEFORE the writes so the list is non-empty at the moment
-  // of the signal either way.
-  for (const n of NAMES) trackGenerated(path.join(FIXTURES, n));
+  // Registered BEFORE `trackGenerated`, and the order is the mechanism, not a preference.
+  // bun dispatches a synchronous signal in registration order and the shipped sweep's own
+  // SIGTERM handler ends the process (it must — a handler that only swept would leave the
+  // run hanging for the pool's watchdog to pay a second grace). A handler registered AFTER
+  // that one is never reached: the sweep exits the process before dispatch walks to it, and
+  // a witness written there is a row that can never go green. Measured both ways on this
+  // host: registered first the mark lands, registered last it does not.
+  // Written to the scratch dir the parent names, as a FILE: bun discards a
+  // `console.log` issued before `process.exit`, so stdout cannot witness this line.
   process.once("SIGTERM", () => {
-    // Written to the scratch dir the parent names, as a FILE: bun discards a
-    // `console.log` issued before `process.exit`, so stdout cannot witness this line.
     const mark = process.argv[3];
     if (mark) {
       try {
@@ -50,6 +67,17 @@ if (mode === "hooked") {
       }
     }
   });
+  // The shipped owner: `trackGenerated` installs `process.on("exit")` plus `once`
+  // SIGINT/SIGTERM on its first call, which is precisely the shape the harness gets from
+  // `writeGenerated`. Registered before the writes so the list is non-empty at the moment
+  // of the signal either way.
+  for (const n of NAMES) trackGenerated(path.join(FIXTURES, n));
+} else if (NAMES.length !== 2 || NAMES.some((n) => !/^generated-timing-.*\.ts$/.test(n))) {
+  // The parent must be able to name what it judges. Missing, single or misshapen names
+  // would make the leak arm judge a directory that nothing wrote, so this fails loudly
+  // instead of running an arm on the wrong input.
+  console.error(`sigterm-fixture-child-2719: parent must pass two generated-timing-*.ts names, got ${JSON.stringify(process.argv[4] ?? "")}`);
+  process.exit(2);
 } else if (mode !== "plain") {
   // An unknown mode is a caller bug, and silently running the `plain` arm would make the
   // leak assertion judge the wrong process. Fail loudly, and remove what was not written.

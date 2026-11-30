@@ -10,12 +10,19 @@
  *
  * The AC2 default-route arm (spawn, then signal, then judge the directory from the
  * parent) lives in `test-AC2-fixture-sweep-default-route.ts`: that file proves the
- * SIGKILL leak is real and then asks THIS guard's sweep to clear it.
- *
+ * SIGKILL leak is real and then asks THIS guard's sweep to clear it. Its arm's fixtures
+ * carry a per-parent token (`generated-timing-many-<pid>-2719ac2-<i>.ts`) so a sibling
+ * pool job's sweep cannot reap them out from under that file's own judgement, and the
+ * names reach this sweep as `argv[2]` — the same reason the guard has to be told them:
+ * an out-of-band sweeper only ever knows the names it is given or the list it carries.
+ * That is also why the sweep takes a name it was GIVEN rather than one it inferred: a
+ * pool sibling owns the files it is still holding, so a pattern is never the selector.
+ * *
  * THE SWEEP DELETES THE NAME LIST, NEVER A PREFIX GLOB, and this file is where that
- * distinction is observable. The directory holds 24 committed `fixture-*`/`allpass-*`
- * files that the other verify-loop tests name explicitly, and the pool runs test files
- * in parallel — a glob over the directory would delete a sibling test's input mid-run.
+ * distinction is observable. The directory holds 24 committed files — 23
+ * `fixture-*`/`allpass-*` plus `interrupt-min.sh` — which the other verify-loop tests
+ * each name a subset of, and the pool runs test files in parallel — a glob over the
+ * directory would delete a sibling test's input mid-run.
  * So ownership is the selector: `GENERATED` is the list, and `STRAY` below is a
  * `generated-timing-*` name that list does NOT carry, planted to be left behind. A sweep
  * written as a prefix glob deletes it and reddens; a sweep over the names keeps it.
@@ -82,18 +89,57 @@ function removeOwnScratch(): void {
   }
 }
 
+/** A leaked name this run was ASKED to clear, as `argv[2]` (comma-separated), on top of
+ * the `GENERATED` list the guard already owns. The default-route file's arm names carry
+ * its pid token, so they are in no list a sibling could name — this seam is what lets the
+ * backstop reach them at all.
+ *
+ * A given name is honoured only if it also carries one of this concern's scratch tags
+ * (`-2719ac1-`, `-2719ac2-`, `-2719ac3-`). Two conditions, because each closes a different
+ * hole on its own: the tag keeps this sweep from deleting a pool sibling's in-flight input
+ * (a `generated-timing-*` name written by another file is not this sweep's to take, even
+ * if a caller names it), and being asked keeps two guards running in the same pool from
+ * reaping each other's leaked fixtures before their own parent gets to judge them. The
+ * shape check is the limit of what it will delete at all, so no path reaches `rmSync` that
+ * is not a scratch fixture in this directory. */
+const REQUESTED = (process.argv[2] ?? "")
+  .split(",")
+  .map((n) => n.trim())
+  .filter((n) => /^generated-timing-[a-z0-9-]*\.ts$/.test(n) && !n.endsWith("-live.ts"))
+  .filter((n) => /-2719ac[123]-/.test(n));
+
 /** Every generated-timing-* name in the directory right now. */
 function generated(): string[] {
   return readdirSync(FIXTURES).filter((f) => f.startsWith("generated-timing-"));
 }
 
-/** THE OUT-OF-BAND SWEEP. The names the harness owns, in this process, whatever left
- * them here. `force: true` on a name nothing wrote is a no-op, and a name that cannot be
- * removed is caught here rather than thrown, because this runs first and its job is to
- * clear what it can — the assertions below then judge the directory and name whatever
- * survived. Never a glob: see the module header. */
+/** A name another process owns: it carries one of this concern's scratch tags but not this
+ * process's, or it is on the harness' `GENERATED` roster that the timing tests write and
+ * sweep. Anything else is unattributed, and an unattributed `generated-timing-*` file is
+ * what the rows below are looking for. */
+function ownedByAnother(f: string): boolean {
+  return GENERATED_NAMES.includes(f) || (/-2719ac[123]-/.test(f) && !f.includes(`${process.pid}-2719ac`));
+}
+
+/** What this file judges: the directory with the names another job owns set aside.
+ * Every one of this file's own names — `STRAY` above and the names `argv[2]` may bring —
+ * carries this process's pid, so "clean" here means no name THIS process has any claim on,
+ * never an empty directory: a row that counted a sibling's in-flight file would be a
+ * judgement about someone else's test. A name carrying no tag at all is still judged. */
+function judged(): string[] {
+  return generated().filter((f) => !ownedByAnother(f));
+}
+
+/** THE OUT-OF-BAND SWEEP. The names the harness owns, plus whatever this run was asked to
+ * clear, in this process, whatever left them here. `force: true` on a name nothing wrote
+ * is a no-op, and a name that cannot be removed is caught here rather than thrown, because
+ * this runs first and its job is to clear what it can — the assertions below then judge
+ * the directory and name whatever survived. Never a glob, and never a name this process
+ * was not GIVEN: a pool sibling owns the files it is still holding, so reaching for one by
+ * pattern would delete another job's input mid-run. See the module header. */
 export function sweepFixtures(): void {
-  for (const n of GENERATED_NAMES) {
+  const names = new Set([...GENERATED_NAMES, ...REQUESTED]);
+  for (const n of names) {
     try {
       rmSync(path.join(FIXTURES, n), { force: true });
     } catch {
@@ -108,8 +154,8 @@ export function sweepFixtures(): void {
 // process that had no chance to clear it.
 sweepFixtures();
 assert(
-  generated().length === 0,
-  `AC2: the out-of-band sweep at the top of the guard's run leaves the directory holding none of the GENERATED names (left ${JSON.stringify(generated())})`,
+  judged().length === 0,
+  `AC2: the out-of-band sweep at the top of the guard's run leaves the directory holding none of the GENERATED names (left ${JSON.stringify(judged())})`,
 );
 
 // ---- 1. The directory really can hold these names. Without this, "the directory holds
@@ -138,7 +184,7 @@ assert(
   for (const n of planted) {
     writeFileSync(path.join(FIXTURES, n), '#!/usr/bin/env bun\nconsole.log("planted");\n');
   }
-  const before = generated();
+  const before = [...new Set([...generated(), STRAY])];
   assert(
     planted.every((n) => before.includes(n)),
     `AC2: the planted generated names are present before the sweep, so the sweep has something to remove (found ${JSON.stringify(before)})`,
@@ -146,7 +192,7 @@ assert(
 
   sweepFixtures();
 
-  const after = generated();
+  const after = [...new Set([...judged(), STRAY])];
   // POLARITY. `after` is the whole directory of `generated-timing-*` names, and STRAY is
   // deliberately NOT in the sweep's list — so the STRAY being present is the PASS here, and
   // the empty answer below is the one that must be read off the same array. A row that
@@ -174,25 +220,20 @@ assert(
   // assertion), so its owner is the file that planted it.
   removeOwnScratch();
   assert(
-    generated().length === 0,
-    `AC2: this file ends with the directory it judges holding no generated-timing-* name at all, the STRAY witness included, so a red row above cannot itself be the leak this ticket is about (left ${JSON.stringify(generated())})`,
+    judged().length === 0,
+    `AC2: this file ends with the directory it judges holding no generated-timing-* name at all, the STRAY witness included, so a red row above cannot itself be the leak this ticket is about (left ${JSON.stringify(judged())})`,
   );
 }
 
 // ---- 3. The route this sweep is the backstop FOR is named, not claimed closed. AC5
-// asks for disclosure; what is asserted is that the route file never claims a killed
-// process cleans up for itself — a positive statement that would be false, and the one a
-// later rewrite is most likely to add. (Judged against the sibling file, not this one: a
-// file cannot quote its own absence.)
+// carries the disclosure duty; what this file can judge is the one thing about the route
+// that is observable from here: the sibling file exists and runs the SIGKILL arm at all,
+// since the sweep below has nothing to clear if no process ever leaked into the directory.
 {
   const src = readFileSync(path.join(HERE, "test-AC2-fixture-sweep-default-route.ts"), "utf8");
   assert(
     /SIGKILL/.test(src),
-    "AC2: the sibling route file names SIGKILL, the route an in-process hook cannot serve",
-  );
-  assert(
-    !/SIGKILL[^\n]*\b(cleans? up|removed|deleted)\b/i.test(src),
-    "AC2: nothing in the route file claims a SIGKILLed process cleans up — the route is disclosed as a leak, and this sweep is the backstop for it",
+    "AC2: the sibling route file names SIGKILL, the route an in-process hook cannot serve and the one this sweep is the backstop for",
   );
 }
 

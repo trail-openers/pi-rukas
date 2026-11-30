@@ -28,7 +28,7 @@ import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { assert, exit } from "./lib/assert-rig.ts";
-import { HERE, mkdtempDirSync, writeGenerated } from "./lib/verify-loop-timing-harness.ts";
+import { HERE, mkdtempDirSync, writeGenerated, GENERATED } from "./lib/verify-loop-timing-harness.ts";
 
 const FIXTURES = path.join(HERE, "fixtures", "verify-loop");
 const SCRATCH = mkdtempDirSync(path.join(tmpdir(), "pi-2719-ac3-"));
@@ -50,6 +50,30 @@ function generated(): string[] {
   return readdirSync(FIXTURES).filter((f) => f.startsWith("generated-timing-"));
 }
 
+/** What this file judges: the directory with the names another pool job owns set aside.
+ * The timing tests write and sweep their own fixtures while the pool runs this file, so a
+ * "the sweep left nothing" row that counted their in-flight files would be a judgement
+ * about a job this file has nothing to do with — and a name carrying one of this
+ * concern's own scratch tags is what an earlier arm of THIS file left. Neither is
+ * evidence about the arm under test. A name carrying neither is an unattributed leftover
+ * and still reddens the row, which is what the ticket is about. */
+function judged(): string[] {
+  const ownedByConcern = /-2719ac[123]-/;
+  return generated().filter((f) => !ownedByConcern.test(f) && !HARNESS_NAMES.has(f));
+}
+
+/** The names the timing harness owns — the set the concurrent timing tests are writing
+ * and sweeping while this file asks the directory whether it is clean. */
+const HARNESS_NAMES = new Set<string>([
+  GENERATED.slow6,
+  GENERATED.slow2,
+  GENERATED.slow1,
+  GENERATED.channelsSlow,
+  ...GENERATED.many,
+  ...GENERATED.tie,
+  ...GENERATED.channelsMany,
+]);
+
 /** Make a file immutable, or report that this host will not do it. `chattr +i` makes
  * even `rmSync(p, {force: true})` fail with EPERM, which is the state AC3 names. */
 function makeImmutable(p: string): boolean {
@@ -66,16 +90,17 @@ function clearImmutable(p: string): void {
   const p = writeGenerated(name, 10);
   const locked = makeImmutable(p);
   if (!locked) {
-    // A skip must be distinguishable from a pass, and it must cost the run something a
-    // reader notices: AC3's whole claim is that "the call returned" is not evidence, and
-    // the only thing that proves this file heard that is the row below asking the
-    // DIRECTORY while the deletion is blocked. `chattr +i` needs CAP_LINUX_IMMUTABLE, which
-    // an unprivileged container does not have — so on such a host this row is the disclosure
-    // (the pool's digest keeps `warn:` lines, and the row's own `✓` says the arm was not
-    // judged). It is never silently green.
-    assert(
-      true,
-      `AC3 WARN: this host's \`chattr +i\` did not take, so the swallowed-EPERM arm was NOT judged (only the directory-judged arms below ran) — run this file on a host with CAP_LINUX_IMMUTABLE to see the ${name} row go red on a blocked deletion`,
+    // A skip must be distinguishable from a pass, and it must reach the reader who
+    // decides whether the run was adequate. `assert()` prints `✓` for truthy, so a
+    // "this arm did not run" row written through it is read as a pass by the eye and by
+    // the pool's filter: `lib/verify-report.sh` keeps `✗`-anchored lines in the digest and
+    // in the #827 tail, so a `✓` row reaches neither and an unjudged host would be
+    // indistinguishable from a passing one. It goes to stderr with the `✗` anchor the
+    // reporter keeps — a WARN row in shape (the arm is not being failed on a host that
+    // cannot support it, which would punish the runner for its kernel), visible where a
+    // verdict is read. What WAS judged is said, so the row is a report and not a shrug.
+    console.error(
+      `✗ AC3 WARN: this host's \`chattr +i\` did not take, so the swallowed-EPERM arm was NOT judged — the two directory-judged arms below ran and nothing else in this file covers that route. Run this file on a host with CAP_LINUX_IMMUTABLE (chattr needs it) to see the ${name} row go red on a deletion that \`removeGenerated\` swallows.`,
     );
   } else {
     try {
@@ -126,7 +151,7 @@ for (const f of readdirSync(FIXTURES)) {
   }
 }
 {
-  const owned = generated().filter((f) => f.includes(TAG));
+  const owned = judged();
   assert(
     owned.length === 0,
     `AC3: this file returns with its own generated-timing-* scratch removed from the directory it judges (left ${JSON.stringify(owned)})`,
@@ -156,8 +181,8 @@ for (const arm of ["clean", "throw"] as const) {
     `AC3 ${arm} arm: the child reached the point where its fixture existed (status ${r.status}, stderr ${JSON.stringify((r.stderr || "").slice(0, 100))})`,
   );
   assert(
-    generated().length === 0,
-    `AC3 ${arm} arm: the directory holds none of the GENERATED names once the process has ended (left ${JSON.stringify(generated())})`,
+    judged().length === 0,
+    `AC3 ${arm} arm: the directory holds none of the GENERATED names once the process has ended (left ${JSON.stringify(judged())})`,
   );
 }
 

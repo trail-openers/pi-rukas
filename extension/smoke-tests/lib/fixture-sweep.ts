@@ -22,19 +22,23 @@
  * names by hand (never by a prefix glob) and
  * `test-AC2-fixture-sweep-default-route.ts` asks that guard for the cleanup.
  *
- * SWEEP WHAT WE WROTE, NEVER A GLOB. The directory holds 24 committed
- * `fixture-*`/`allpass-*` files that other verify-loop tests name explicitly, and a
- * prefix sweep would delete a sibling test's input mid-run (the pool runs test files in
- * parallel). Ownership is the only safe selector, so the sweep deletes the recorded
- * paths and nothing else.
+ * SWEEP WHAT WE WROTE, NEVER A GLOB. The directory holds 24 committed files, of which 23
+ * match the `fixture-*`/`allpass-*` prefix the verify-loop tests count (`interrupt-min.sh`
+ * is tracked too but matches neither prefix, so that count does not cover it), and each of
+ * those tests names a subset of them. A prefix sweep would delete a sibling test's input
+ * mid-run (the pool runs test files in parallel). Ownership is the only safe selector, so
+ * the sweep deletes the recorded paths and nothing else.
  *
  * The list is process-local by design: a child the harness spawns writes its own
  * fixtures and reaps its own record, which is what makes the AC1 arms observable from
  * the parent.
  *
- * Lives in lib/ beside the harness rather than in the harness itself because the harness
- * sits at the §12 line cap; the split seam is "write/parse" vs "own/remove", and the
- * harness re-exports `trackGenerated` so its callers keep one import.
+ * Lives in lib/ beside the harness for two reasons. The owner must be importable by a
+ * SEPARATE process — `lib/sigterm-fixture-child-2719.ts` registers the real shipped
+ * sweep, so what the SIGTERM arm proves is the route production uses rather than a copy
+ * of it — and the harness is 459 lines at base against the §12 500-line cap, which the
+ * sweep and its registry would not fit inside. Callers import `trackGenerated` from
+ * this module directly; the harness imports it and does not re-export it.
  */
 import { rmSync } from "node:fs";
 

@@ -3,7 +3,7 @@ import { existsSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { assert, exit } from "./lib/assert-rig.ts";
-import { GENERATED, HERE, mkdtempDirSync } from "./lib/verify-loop-timing-harness.ts";
+import { HERE, mkdtempDirSync } from "./lib/verify-loop-timing-harness.ts";
 
 /**
  * Issue #2719 AC1 — the harness sweeps what `writeGenerated` wrote on every exit
@@ -27,16 +27,30 @@ const HARNESS = path.join(HERE, "lib", "verify-loop-timing-harness.ts");
 const FIXTURES = path.join(HERE, "fixtures", "verify-loop");
 const SCRATCH = mkdtempDirSync(path.join(tmpdir(), "pi-2719-ac1-"));
 
-/** Names are taken out of `GENERATED` rather than spelled, so they stay inside the
- * loop's own acceptance rules: `generated-timing-` prefix, `.ts`, never `-live`. */
-const SLOW = GENERATED.many[0] as string;
-const FIRST = GENERATED.tie[0] as string;
-const SECOND = GENERATED.tie[1] as string;
+/** Names follow the harness' own shapes — `generated-timing-*`, `.ts`, never `-live` — so
+ * they stay inside the loop's acceptance rules for a scratch fixture.
+ *
+ * Each carries this process's token. The pool runs test files in parallel against one
+ * shared fixtures directory, and a well-known name here is a file two jobs write, judge
+ * and delete over each other — the same idiom the AC2/AC3 sweeps use (`-2719ac1-`, and
+ * their cleanup predicates require the tag). The token also means a sibling job's
+ * exit-time sweep cannot name this arm's fixture between the write and the judgement. */
+const TAG = `${process.pid}-2719ac1`;
+const SLOW = `generated-timing-many-${TAG}-slow.ts`;
+const FIRST = `generated-timing-tie-${TAG}-0.ts`;
+const SECOND = `generated-timing-tie-${TAG}-1.ts`;
 
-/** Every file a child left in the fixtures directory, whatever its name — so the
- * assertion cannot be satisfied by a sweep that only recognises the names it knows. */
+/** A name this file's children write. Anything else in the directory belongs to another
+ * job in the pool, however it got there. */
+function own(f: string): boolean {
+  return f.includes(TAG);
+}
+
+/** Every file a child of THIS file left in the fixtures directory — so the assertion
+ * cannot be satisfied by a sweep that only recognises the names it knows, and cannot
+ * count a sibling job's in-flight fixture as this arm's leak. */
 function left(): string[] {
-  return readdirSync(FIXTURES).filter((f) => f.startsWith("generated-timing-"));
+  return readdirSync(FIXTURES).filter((f) => f.startsWith("generated-timing-") && own(f));
 }
 
 /** Run one arm. `mutate` is CommonJS: bun gives an ES module no `require` binding,
@@ -72,12 +86,13 @@ function arm(
   return { wrote, status: r.status ?? -1, left: left() };
 }
 
-/** Take any generated-timing-* leftovers this file's children left behind, so a RED run
- * still returns the tree it judged to the state the pre-push gate reads. `unlinkSync`
- * (not `rmSync`) is on this file's import list, so the call site is checkable rather than
- * reached through a `require` binding bun does not give an ES module. A name that cannot
- * go is named by the next arm's directory assertion, and by the guard test's out-of-band
- * sweep. */
+/** Take the generated-timing-* leftovers THIS file's children left behind, so a RED run
+ * still returns the tree it judged to the state the pre-push gate reads. Matched on the
+ * tag every name above carries, so a concurrent sibling job's own inputs are outside the
+ * match. `unlinkSync` (not `rmSync`) is on this file's import list, so the call site is
+ * checkable rather than reached through a `require` binding bun does not give an ES
+ * module. A name that cannot go is named by the next arm's directory assertion, and by
+ * the guard test's out-of-band sweep. */
 function cleanOwnLeftovers(): void {
   for (const f of left()) {
     try {

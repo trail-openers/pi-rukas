@@ -147,8 +147,8 @@ function guard(repo: string): string[] {
     "\u0000",
   ).filter((l) => l !== "");
   assert(
-    ignored.length >= 0 && index.length > 100,
-    `AC4 (real repo) control: the status half of the guard runs against this repository too (${ignored.length} porcelain rows read), so the empty roster above is not the absence of either enumeration`,
+    index.length > 100,
+    `AC4 (real repo) control: both enumerations read this repository — the index roster carries ${index.length} paths and the porcelain status ${ignored.length} rows — so the empty roster above is an answer, not an unreadable tree`,
   );
 }
 
