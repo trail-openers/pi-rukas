@@ -13,8 +13,7 @@
  *   - the record is the engine's own: `runLean` writes the state file, and the case reads that file
  *     back rather than a fixture, which is what makes a resume case a resume case.
  *
- * `runDirectCase` drives one visit and hands back the run, the worktree, and the forge's record. The
- * case asserts on those; this file decides nothing.
+ * `runDirectCase` drives one visit and returns the run, worktree and forge record; it decides nothing.
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -23,18 +22,15 @@ import { directDeps, directOutcome } from "../../src/lean-direct-handler.ts";
 import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
 import { handlersFor, leanSeed } from "../../src/lean/command.ts";
 import { loadWorkConfig, protectedPathsOf } from "../../src/lean/config.ts";
-import type { LeanHandlers, RunLeanResult } from "../../src/lean/engine.ts";
-import { runLean } from "../../src/lean/engine.ts";
+import { type LeanHandlers, type RunLeanResult, runLean } from "../../src/lean/engine.ts";
 import { handbackOutcome } from "../../src/lean/handback.ts";
 import type { PublishDeps } from "../../src/lean/publish-deps.ts";
 import { publishOutcome } from "../../src/lean/publish.ts";
 import { type ReviewDeps, reviewOutcome } from "../../src/lean/review.ts";
 import { renderPiSpec } from "../../src/lean/spec.ts";
 import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
-import { leanStateFile } from "../../src/lean/state.ts";
-import type { Outcome, Step } from "../../src/lean/state.ts";
-import type { DispatchSpec } from "../../src/types.ts";
-import type { DispatchResult } from "../../src/types.ts";
+import { type Outcome, type Step, leanStateFile } from "../../src/lean/state.ts";
+import type { DispatchResult, DispatchSpec } from "../../src/types.ts";
 import { foldCounters } from "./lean-direct-crash.ts";
 import { caseArms, childResult, gateExec, recordingForge } from "./lean-direct-forge.ts";
 import { gitExec, headOf, onGitEnv, spawnGit } from "./lean-direct-git.ts";
@@ -235,17 +231,16 @@ export async function runDirectCase(opts: {
   // file left untracked here would be captured by the fold and read as the child's work.
 
   let childTurns = 0;
-  // The roster a scripted GREEN carries, built from the suite this case actually seeded — not a
-  // constant. `verify` is scripted here, so its roster is scripted with it, and it has to name the
-  // files the case put on the base commit or the record would vouch for a suite the run never had.
+  // A scripted green's roster names the suite this case seeded, never a suite the run never had.
+  const suite = opts.suiteFiles ?? [];
   const scriptedRoster: NonNullable<Outcome["projectRoster"]> = {
     baseSha: seed.baseSha,
-    files: opts.suiteFiles ?? [],
-    passed: (opts.suiteFiles ?? []).map((rel) => `${rel}::passes`),
+    files: suite,
+    passed: suite.map((rel) => `${rel}::passes`),
     failed: [],
     baseFailed: [],
-    total: opts.suiteFiles?.length ?? 0,
-    baseTotal: opts.suiteFiles?.length ?? 0,
+    total: suite.length,
+    baseTotal: suite.length,
   };
   const scriptedDefaults: Partial<Record<Step["state"], Outcome>> = {
     ready: { kind: "ok" },
@@ -256,9 +251,7 @@ export async function runDirectCase(opts: {
     },
     build: { kind: "ok" },
     challenge: { kind: "none" },
-    // A green verify the merge may rest on: the roster is unconditional (#2657 retired its switch),
-    // so `landEarned` reads the green as a RECORD and refuses a green that names no project suite.
-    // The row is scripted, so the roster is the scripted suite's own — the files this case seeded.
+    // `landEarned` refuses a green that names no project suite, so the scripted green carries one.
     verify: { kind: "green", verifiedHead: await headOf(wt), projectRoster: scriptedRoster },
     review: { kind: "done", reason: "review is scripted in this case" },
     ci: { kind: "green" },

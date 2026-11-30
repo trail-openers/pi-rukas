@@ -52,12 +52,6 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // loader also hands it to classic /work's command-criteria tier. The reader is
   // `leanDetectVerifyEnabled` in lean/config-detect.ts.
   flag("LEAN_DETECT_VERIFY", false),
-  // The direct seat's brief asks for a COMPLETE fix of the problem statement and every criterion and
-  // lets the seat write and run tests of its own to check it; the fold still reverts every test file,
-  // so the delivered head stays source only. `0` restores the "smallest change, no test file" brief
-  // byte for byte (`smoke-tests/fixtures/lean-direct/direct-prompt-off-arm.txt`). The reader is
-  // `leanDirectCompleteFixEnabled` in lean-direct-complete-fix-switch.ts, read when the brief is built.
-  flag("LEAN_DIRECT_COMPLETE_FIX", true),
   // Whether the direct attempt's OWN green certifies the head it delivered — the rule lives in
   // lean-certified-head.ts, which `review`'s acceptance table, its entry guard and `publish`'s push
   // all read. `0` puts the release before the direct mode certified back byte for byte: only a
@@ -65,6 +59,12 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // direct gate's word alone. Read at CALL time. The reader is `leanDirectCertifyEnabled` in
   // lean-direct-certify-switch.ts.
   flag("LEAN_DIRECT_CERTIFY", true),
+  // The direct seat's brief asks for a COMPLETE fix of the problem statement and every criterion and
+  // lets the seat write and run tests of its own to check it; the fold still reverts every test file,
+  // so the delivered head stays source only. `0` restores the "smallest change, no test file" brief
+  // byte for byte (`smoke-tests/fixtures/lean-direct/direct-prompt-off-arm.txt`). The reader is
+  // `leanDirectCompleteFixEnabled` in lean-direct-complete-fix-switch.ts, read when the brief is built.
+  flag("LEAN_DIRECT_COMPLETE_FIX", true),
   // ONE plain build attempt at the problem statement BEFORE `specify` freezes any test: a seat with
   // no frozen tests and no `report_blocked` valve, folded under a source-only rule, whose own verify
   // pass is recorded as telemetry and never routes. A head it made ships as a draft straight to
