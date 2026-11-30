@@ -39,6 +39,8 @@ export interface AdversarialRoundRecord {
   round: number;
   status: AdversarialRoundStatus;
   verdictParsed: boolean;
+  verdictFromReask?: boolean;
+  reaskFailure?: string;
 }
 
 export interface AdversarialOutcome {

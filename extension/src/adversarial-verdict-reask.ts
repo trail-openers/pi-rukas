@@ -33,7 +33,12 @@
  */
 
 import { spawnVerdictReaskChild } from "./adversarial-verdict-reask-child.ts";
-import type { ReaskOutcome, VerdictReaskFn } from "./adversarial-verdict-reask-child.ts";
+import type {
+  ReaskFailure,
+  ReaskOutcome,
+  ReaskRoundFailure,
+  VerdictReaskFn,
+} from "./adversarial-verdict-reask-child.ts";
 import {
   VERDICT_REASK_BOUND_MS,
   VERDICT_REASK_LABEL,
@@ -106,10 +111,11 @@ export interface ReaskedVerdict {
 /**
  * Ask the reviewer's own session for just the verdict line.
  *
- * Returns `undefined` for every way this can fail — no session file, a spawn
- * that died, a timeout, an empty answer — because the round's answer to all of
- * them is the same infrastructure failure the loop already produces, and a
- * failure code would only invite a caller to pass on one.
+ * Returns `undefined` when no child was asked (the dispatch named no session
+ * file), and `{failure}` for every way an ask can fail — a spawn that died, a
+ * timeout, a missing session, an empty answer. The round's answer to all of them
+ * is the same infrastructure failure; the kind is kept only for the record
+ * (#2745), never to pass a round on.
  */
 async function reaskAdversarialVerdict(args: {
   transcriptPath: string | undefined;
@@ -121,7 +127,7 @@ async function reaskAdversarialVerdict(args: {
   jobId?: string;
   /** Injected in tests; production is {@link spawnVerdictReaskChild}. */
   reask?: VerdictReaskFn;
-}): Promise<ReaskedVerdict | ReaskUnreadable | undefined> {
+}): Promise<ReaskedVerdict | ReaskUnreadable | { failure: ReaskFailure } | undefined> {
   const transcriptPath = args.transcriptPath;
   if (transcriptPath === undefined || transcriptPath === "") return undefined;
   const reask = args.reask ?? spawnVerdictReaskChild;
@@ -169,7 +175,7 @@ async function reaskAdversarialVerdict(args: {
     trace(
       `adversarial: verdict re-ask got no answer (${out.reason}) for ${transcriptPath ?? "<none>"}`,
     );
-    return undefined;
+    return { failure: out.reason };
   }
   // The answer is read by the SAME strict reader the reviewer's reply goes
   // through, so a fenced answer, a menu echo or prose stays unreadable here
@@ -212,6 +218,19 @@ export async function reaskRoundVerdict(
    * rather than the parent's cwd. */
   cwd?: string,
 ): Promise<ReaskedRoundVerdict | undefined> {
+  return (await reaskRoundAttempt(adv, round, tally, reask, jobId, cwd))?.recovered;
+}
+
+/** {@link reaskRoundVerdict}, keeping what the record needs: `undefined` when no
+ * child was asked, else the recovered verdict or the kind of failure (#2745). */
+async function reaskRoundAttempt(
+  adv: DispatchResult,
+  round: number,
+  tally: { accumulateUsageOnly: (r: DispatchResult) => void },
+  reask?: VerdictReaskFn,
+  jobId?: string,
+  cwd?: string,
+): Promise<ReaskAttempt | undefined> {
   const recovered = await reaskAdversarialVerdict({
     transcriptPath: adv.transcriptPath,
     role: adv.role,
@@ -221,6 +240,7 @@ export async function reaskRoundVerdict(
     ...(reask === undefined ? {} : { reask }),
   });
   if (recovered === undefined) return undefined;
+  if ("failure" in recovered) return { recovered: undefined, failure: recovered.failure };
   if ("unreadable" in recovered) {
     // Nothing was salvaged, so nothing was spent beyond the ask itself — but the
     // child still ran, and an operator reading the totals should see it.
@@ -228,7 +248,7 @@ export async function reaskRoundVerdict(
       `adversarial: round ${String(round)} re-ask answered without a readable verdict — ` +
         `head ${JSON.stringify(recovered.text.slice(0, 120))}`,
     );
-    return undefined;
+    return { recovered: undefined, failure: "unreadable" };
   }
   // The cost of the child is the round's; its attribution is nobody's.
   tally.accumulateUsageOnly({
@@ -245,13 +265,15 @@ export async function reaskRoundVerdict(
   // text of the reviewer's own reply. A fix prompt or a PR body built from this
   // sees the review that was performed, not the one-line follow-up.
   return {
-    verdict: {
-      status: recovered.status,
-      findings: adv.text,
-      raw: adv.text,
-      verdictParsed: true,
+    recovered: {
+      verdict: {
+        status: recovered.status,
+        findings: adv.text,
+        raw: adv.text,
+        verdictParsed: true,
+      },
+      source: recovered.source,
     },
-    source: recovered.source,
   };
 }
 
@@ -283,34 +305,28 @@ export async function reaskRoundOnce(
   signal?: { aborted: boolean },
 ): Promise<ReaskAttempt | undefined> {
   if (!adversarialVerdictReaskEnabled() || signal?.aborted === true) return undefined;
-  return {
-    recovered: await reaskRoundVerdict(
-      adv,
-      round,
-      tally,
-      params.verdictReask,
-      jobId,
-      params.workCwd,
-    ),
-  };
+  return reaskRoundAttempt(adv, round, tally, params.verdictReask, jobId, params.workCwd);
 }
 
-/** #2745 — what {@link reaskRoundOnce} hands the loop when it ASKED: the recovered
- * verdict, or `undefined` when the ask failed (no session, a dead or timed-out
- * child, an unreadable answer). `undefined` in place of the whole attempt means no
- * ask was made — the switch is off or the loop was aborted. */
+/** #2745 — what {@link reaskRoundOnce} hands the loop when a child was ASKED: the
+ * recovered verdict, or `undefined` and the kind of failure. `undefined` in place
+ * of the whole attempt means no child was asked — the switch is off, the loop was
+ * aborted, or the dispatch named no session file. */
 export interface ReaskAttempt {
   recovered: ReaskedRoundVerdict | undefined;
+  failure?: ReaskRoundFailure;
 }
 
-/** #2745 — the round record's re-ask field: absent when no ask was made (the
- * pre-feature record, byte for byte), `true` when the ask recovered the verdict and
- * `false` when it was attempted and failed — so a lost verdict says whether the
- * rescue ran. */
+/** #2745 — the round record's re-ask fields: absent when no child was asked (the
+ * pre-feature record, byte for byte), `verdictFromReask: true` when the ask
+ * recovered the verdict, and `false` with `reaskFailure` naming why when it did
+ * not — so a lost verdict says whether the rescue ran and what stopped it. */
 export function reaskRecordField(
   asked: ReaskAttempt | undefined,
-): Pick<RoundRecord, "verdictFromReask"> {
-  return asked === undefined ? {} : { verdictFromReask: asked.recovered !== undefined };
+): Pick<RoundRecord, "verdictFromReask" | "reaskFailure"> {
+  if (asked === undefined) return {};
+  if (asked.recovered !== undefined) return { verdictFromReask: true };
+  return { verdictFromReask: false, ...(asked.failure ? { reaskFailure: asked.failure } : {}) };
 }
 
 /** #2745 — the infrastructure-failure context for a round the re-ask was attempted

@@ -279,14 +279,13 @@ export interface DispatchResult {
     verdictParsed: boolean;
     /**
      * The round's reviewer signed no readable verdict and this status came from
-     * the re-ask (a second child on the reviewer's own session, asked for the one
-     * line). `status` and `verdictParsed` are read exactly as they were before,
-     * so every existing reader of this record — the lean gate, the fix router,
-     * the re-entry reconstruction — works unchanged; the field exists so a reader
-     * can tell a recovered verdict from one the reviewer signed itself. #2745:
-     * `false` when the re-ask was attempted and failed; absent when none was made.
+     * the re-ask (a second child on the reviewer's own session). `status` and
+     * `verdictParsed` are read as before, so every existing reader works
+     * unchanged. #2745: `false` (with `reaskFailure` naming why) when the re-ask
+     * ran and failed; both absent when no child was asked.
      */
     verdictFromReask?: boolean;
+    reaskFailure?: import("./adversarial-verdict-reask-child.ts").ReaskRoundFailure;
   }>;
   /** Total review rounds executed; present when the loop exited with no verdict. */
   roundsExecuted?: number;

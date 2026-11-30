@@ -122,6 +122,8 @@ export function outcomeEvents(
         round: r.round,
         status: r.status,
         verdictParsed: r.verdictParsed,
+        ...(r.verdictFromReask === undefined ? {} : { verdictFromReask: r.verdictFromReask }),
+        ...(r.reaskFailure === undefined ? {} : { reaskFailure: r.reaskFailure }),
       });
     }
     if (multi) {
