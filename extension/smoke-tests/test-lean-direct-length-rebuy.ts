@@ -44,6 +44,20 @@ const step = async (
   console.log("  ✓ a cut child with an unchanged tree is re-bought once with the note");
 }
 
+// (1b) A cut child that wrote only a TEST file changed no source: it is re-bought too.
+{
+  const { oc } = await step(
+    [
+      { stopReason: "length", writes: { "tests/retry_test.ts": "// a test\n" } },
+      { writes: SOURCE_WRITE },
+    ],
+    undefined,
+  );
+  assert.equal(oc?.dispatches?.length, 2, "a cut child with only a test written is re-bought");
+  assert.equal(oc?.kind, "delivered");
+  console.log("  ✓ a cut child that wrote only a test is re-bought");
+}
+
 // (2) A cut child that wrote is kept: no re-buy.
 {
   const { oc } = await step([{ stopReason: "length", writes: SOURCE_WRITE }], undefined);

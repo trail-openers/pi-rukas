@@ -32,25 +32,54 @@ const TEST_BASENAME = /(^|[._-])(test|tests|spec|specs)([._-]|$)|\.(test|spec)\.
 const SELF_TEST_DIR = /(^|\/)(tests?|__tests__|specs?)\//i;
 const SELF_TEST_SUPPORT = /^conftest\.py$|\.snap$|\.cy\.[^/]+$/i;
 
-/** A configured test directory that holds only tests. Under the complete-fix brief a test directory
- *  whose own name is not a test directory's (`toqito`, a package root with its tests beside the
- *  source) does NOT make every file under it a test: the name rules below still revert the tests
- *  in it. pi-ab-bench c39 (toqito, `verify.testDir` = the package root): this rule reverted 445
- *  lines of source and the attempt fell through. Off the switch, every configured directory. */
-const TEST_ONLY_DIR = /(^|\/)(tests?|__tests__|specs?|testing)$/i;
-function testOnlyDir(dir: string): boolean {
-  return !leanDirectCompleteFixEnabled() || TEST_ONLY_DIR.test(dir.replace(/\/+$/, ""));
+/** A package marker at a directory's root: the directory is an importable source package. */
+const PACKAGE_MARKERS = ["__init__.py", "index.ts", "index.js", "index.mjs", "index.tsx"];
+
+/**
+ * The configured test directories that are SOURCE PACKAGE roots at `base`: a marker file
+ * ({@link PACKAGE_MARKERS}) sits directly in them. Under the complete-fix brief, such a directory
+ * does not make every file under it a test, because its tests sit beside the source (pi-ab-bench
+ * c39, toqito: `verify.testDir` was the package root and the rule reverted 445 lines of source).
+ * The name rules still revert the tests in it. Any other test directory, whatever its name
+ * (`e2e`, `integration`, `t`), keeps the strict rule. Off the switch, none.
+ */
+export async function directSourceRoots(
+  exec: BuildExec,
+  wt: string,
+  base: string,
+  verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string },
+): Promise<string[]> {
+  const loc = testLocationOf(verify);
+  if (!leanDirectCompleteFixEnabled() || loc === undefined) return [];
+  const roots: string[] = [];
+  for (const d of loc.testDirs)
+    for (const marker of PACKAGE_MARKERS) {
+      const ok = await exec("git", {
+        argv: ["cat-file", "-e", `${base}:${d}/${marker}`],
+        cwd: wt,
+        timeout: 60_000,
+      })
+        .then(() => true)
+        .catch(() => false);
+      if (ok) {
+        roots.push(d);
+        break;
+      }
+    }
+  return roots;
 }
 
 /** Why `rel` is a test file this attempt may not keep, or `undefined` when it is source. */
 export function directTestFileProblem(
   rel: string,
   verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string },
+  /** Test directories that are source package roots ({@link directSourceRoots}); none by default. */
+  sourceRoots: readonly string[] = [],
 ): string | undefined {
   const base = rel.split("/").pop() ?? "";
   const loc = testLocationOf(verify);
   if (loc !== undefined) {
-    if (loc.testDirs.some((d) => rel.startsWith(`${d}/`) && testOnlyDir(d)))
+    if (loc.testDirs.some((d) => rel.startsWith(`${d}/`) && !sourceRoots.includes(d)))
       return "inside the project's test directory";
     if (loc.testGlob !== undefined && globMatches(loc.testGlob, base))
       return "matches the project's test name pattern";
@@ -89,8 +118,9 @@ export async function normaliseDirectBuild(opts: {
   // stated as the exact paths the child wrote: the changed set is read once, before any write, so
   // the fold's list and this list cannot disagree about what the child touched. A path the child
   // never wrote costs nothing.
+  const roots = await directSourceRoots(exec, wt, opts.headBefore, opts.verify);
   const tests = (await changedSet(exec, wt, opts.headBefore)).filter(
-    (rel) => directTestFileProblem(rel, opts.verify) !== undefined,
+    (rel) => directTestFileProblem(rel, opts.verify, roots) !== undefined,
   );
   return await normaliseBuild({
     exec,

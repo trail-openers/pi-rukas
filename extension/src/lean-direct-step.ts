@@ -1,5 +1,6 @@
 import path from "node:path";
 import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
+import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
 import { normaliseDirectBuild } from "./lean-direct-fold.ts";
 import { LENGTH_REBUY_NOTE, leanDirectLengthRebuyEnabled } from "./lean-direct-length-rebuy.ts";
 import { directPrompt, directRegressionPrompt } from "./lean-direct-prompt.ts";
@@ -231,7 +232,7 @@ export async function runDirectAttempt(
       !lengthRebought &&
       result.stopReason === "length" &&
       tries < retriesAllowed &&
-      (await changedSet(deps.exec, wt, headBefore).catch(() => ["?"])).length === 0
+      (await changedSource(deps.exec, wt, headBefore, config.config.verify)) === 0
     ) {
       trace("lean/direct: child was cut at its output cap with an unchanged tree — re-buying once");
       prompt = `${prompt}\n${LENGTH_REBUY_NOTE}`;
@@ -353,7 +354,12 @@ async function regressionRound(
   // commit cannot be made, the tree is put back on the first head as before.
   const keepFirst = async (why: string): Promise<{ rejected: string; head?: string }> => {
     const tip = (await git(["rev-parse", "HEAD"])).out;
-    const made = /^[0-9a-f]{40}$/.test(tip) && tip !== head;
+    // Only a commit ON the first head is the round's: a child that amended, reset or detached HEAD
+    // made something else, and that is put back on the first head with nothing kept.
+    const made =
+      /^[0-9a-f]{40}$/.test(tip) &&
+      tip !== head &&
+      (await git(["rev-parse", `${tip}^`])).out === head;
     const restore = made
       ? (
           await git([
@@ -362,7 +368,7 @@ async function regressionRound(
             "-p",
             tip,
             "-m",
-            `lean: regression round rejected (${why}); restore the first head's tree`,
+            `lean: regression round rejected (${why.split("\n")[0]?.slice(0, 160)}); restore the first head's tree`,
           ])
         ).out
       : "";
@@ -442,4 +448,20 @@ function clipReason(reason: string): string {
   return reason.length <= DIRECT_VERIFY_REASON_CAP
     ? reason
     : `${reason.slice(0, DIRECT_VERIFY_REASON_CAP - 1)}…`;
+}
+
+/** How many changed paths since `headBefore` the direct fold would keep as source; -1 unreadable. */
+async function changedSource(
+  exec: DirectStepDeps["exec"],
+  wt: string,
+  headBefore: string,
+  verify: Parameters<typeof directTestFileProblem>[1],
+): Promise<number> {
+  try {
+    const roots = await directSourceRoots(exec, wt, headBefore, verify);
+    const changed = await changedSet(exec, wt, headBefore);
+    return changed.filter((rel) => directTestFileProblem(rel, verify, roots) === undefined).length;
+  } catch {
+    return -1;
+  }
 }

@@ -127,4 +127,54 @@ async function run(
   console.log("  ✓ the round's reason fits the record's cap");
 }
 
+// (6) A round child that rewrites HEAD itself (an amend of the first head) made no round commit: the
+// tree and branch go back to the first head, nothing of the child's is kept, and no round head is named.
+{
+  const AMEND = { "src/retry.ts": "export const retry = () => 4; // BROKEN amended\n" };
+  const ran = await withEnv(
+    { ...BASE_ENV, PI_ENSEMBLE_LEAN_DIRECT_REGRESSION_ROUND: undefined },
+    () =>
+      runDirectCase({
+        turns: [
+          { writes: BROKEN },
+          {
+            writes: AMEND,
+            git: [
+              ["add", "-A"],
+              [
+                "-c",
+                "user.name=c",
+                "-c",
+                "user.email=c@c",
+                "commit",
+                "-q",
+                "--amend",
+                "-m",
+                "child amended",
+              ],
+            ],
+          },
+        ],
+        directFirst: true,
+        maxChildren: 3,
+        telemetryGate: { verify: CHECKING_SUITE, testDir: "tests" },
+        suiteFiles: suiteFilesOf(SUITE_TEST),
+      }),
+  );
+  const oc = ran.result.run.steps.find((s) => s.state === "direct")?.outcome;
+  const g = (...argv: string[]) => execFileSync("git", argv, { cwd: ran.wt }).toString().trim();
+  assert.equal(oc?.directHead, g("rev-parse", "HEAD"), "the record names the tree's head");
+  assert.ok(
+    !g("log", "--format=%s").includes("child amended"),
+    "the child's own commit is not delivered",
+  );
+  assert.doesNotMatch(String(oc?.directVerify?.reason), /round head/, "no round head is claimed");
+  assert.match(
+    readFileSync(`${ran.wt}/src/retry.ts`, "utf8"),
+    /\(\) => 2/,
+    "the first head's bytes",
+  );
+  console.log("  ✓ a round child that amends HEAD keeps nothing and claims no round head");
+}
+
 console.log("✓ test-lean-direct-regression-round");

@@ -126,6 +126,8 @@ export interface ChildTurn {
   emptyAnswer?: boolean;
   /** The child's final turn's stop reason (`"length"`: cut at its output cap). */
   stopReason?: string;
+  /** Git commands the child runs in the tree after its writes (amend, reset, detach). */
+  git?: string[][];
   /** The child died: `ok:false`, with these fields. */
   dies?: { killCause?: string; errorStop?: string };
 }
@@ -271,6 +273,7 @@ export async function runDirectCase(opts: {
     const stoppedChild = opts.stopFromChild !== undefined && childTurns >= opts.stopFromChild;
     if (turn.committed !== undefined) commitAsChild(wt, turn.committed);
     if (turn.writes !== undefined) writeAsChild(wt, turn.writes);
+    for (const argv of turn.git ?? []) spawnGit(wt, ...argv);
     if (stoppedChild)
       return childResult(
         opts.childStop ?? { limit: "turns", value: 3, used: 4 },
