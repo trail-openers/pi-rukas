@@ -24,8 +24,6 @@
  * on every arm; nothing it holds reaches the branch. Off (`"0"`), `review` runs as before. Only `"0"`
  * turns it off; read when the review step starts.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import {
   PROOF_MAX_FINDINGS,
@@ -36,7 +34,12 @@ import {
   proveFinding,
 } from "./lean-direct-proof-review-checks.ts";
 import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
-import { headSnapshot } from "./lean-direct-proof-review-tree.ts";
+import {
+  headSnapshot,
+  layChecks,
+  openScratch,
+  readChecks,
+} from "./lean-direct-proof-review-tree.ts";
 import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
 import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
@@ -47,7 +50,6 @@ import { assertReviewEntry } from "./lean/review-entry.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
 import { reviewedHead } from "./lean/review-git.ts";
 import { removeWorktree } from "./lean/review-tree.ts";
-import { gitQuiet } from "./lean/specify-reset.ts";
 import { specifyBranch } from "./lean/specify-tree.ts";
 import { DISPATCHES_MAX_ROWS } from "./lean/state-dispatches.ts";
 import type { Outcome } from "./lean/state.ts";
@@ -135,12 +137,7 @@ export async function directProofReview(
     stepDispatchArms(ctx, minutes * 60_000, "review"),
   );
   const scratch = worktreePath(repoRoot, `lean-${String(issue)}-proof-${String(ctx.now())}`);
-  // A crashed attempt at the same path is cleared first; a fresh path needs nothing.
-  if (existsSync(scratch)) await removeWorktree(deps, repoRoot, scratch);
-  if (
-    (await gitQuiet(deps.exec, repoRoot, ["worktree", "add", "--detach", scratch, head])) ===
-    undefined
-  )
+  if (!(await openScratch(deps, repoRoot, scratch, head)))
     throw new ReviewInfraError(`could not make the proof review's scratch tree at ${head}`, rows);
   const before = await headSnapshot(deps, repoRoot, issue, branch);
   const moved = async (): Promise<string | undefined> => {
@@ -189,23 +186,14 @@ export async function directProofReview(
     if (!reply.ok) return incomplete(`the reviewer's reply was unreadable: ${reply.why}`);
     total = reply.findings.length;
 
-    // The checks run at the HEAD: whatever else the reviewer changed or committed in the scratch tree
-    // is reset away and only the named check files are laid back.
-    const checks = new Map<string, Buffer>();
-    for (const f of reply.findings)
-      try {
-        checks.set(f.check, readFileSync(path.resolve(scratch, f.check)));
-      } catch {
-        // A check that is not there is judged unproven by `proveFinding`.
-      }
-    if ((await gitQuiet(deps.exec, scratch, ["reset", "-q", "--hard", head])) === undefined)
+    // The checks run at the HEAD as committed: the tree is reset and cleaned, so nothing the reviewer
+    // changed or left beside its checks survives, and only the named check files are laid back.
+    const checks = readChecks(
+      scratch,
+      reply.findings.map((f) => f.check),
+    );
+    if (!(await layChecks(deps, repoRoot, scratch, head, checks)))
       throw new ReviewInfraError(`could not reset the scratch tree to ${head}`, rows);
-    for (const [rel, bytes] of checks) {
-      const abs = path.resolve(scratch, rel);
-      if (!abs.startsWith(`${scratch}${path.sep}`)) continue;
-      mkdirSync(path.dirname(abs), { recursive: true });
-      writeFileSync(abs, bytes);
-    }
     for (const [i, finding] of reply.findings.entries()) {
       const clock = stopped();
       if (clock !== undefined) return incomplete(clock);

@@ -145,7 +145,7 @@ async function runOnce(
 }
 
 /** Why `rel` is not a check file inside `root`, or `undefined` when it is one. */
-function checkPathProblem(root: string, rel: string): string | undefined {
+export function checkPathProblem(root: string, rel: string): string | undefined {
   if (path.isAbsolute(rel)) return "the check path is absolute";
   const abs = path.resolve(root, rel);
   if (!existsSync(abs) || !statSync(abs).isFile())
