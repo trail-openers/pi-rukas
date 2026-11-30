@@ -43,7 +43,7 @@ export function proofReviewPrompt(o: {
       "",
       "Find the defects in this change that are real: the change does not do what the problem and criteria ask, or it breaks behaviour that worked before. For EACH defect you believe is real, write a check — a test file in this tree, in the project's own test style — that fails at this head because of the defect and would pass once it is fixed.",
       "",
-      "The driver, not you, then runs each check's command from this tree's root, three times, with a timeout, on the head as committed (anything you changed other than your check files is reset away first). A finding counts only when all three runs fail on an assertion. A check that fails to import, collect, compile or set up, times out, or passes, proves nothing and is reported as unproven. Do not edit source files, do not commit, do not push.",
+      "The driver, not you, then runs each check's command from this tree's root, three times, with a timeout, on the head as committed: the tree is reset and cleaned first, so every file you changed or created other than the check files your findings name is gone, untracked and ignored files included. A finding counts only when all three runs fail on an assertion. A check that fails to import, collect, compile or set up, times out, or passes, proves nothing and is reported as unproven. Do not edit source files, do not commit, do not push.",
       "",
       "Severity: CRITICAL only for a defect that makes the change wrong for what the issue asks (the main behaviour is broken, or existing behaviour regresses); HIGH, MEDIUM, LOW for the rest. Report at most six findings, the most serious first. No defect you can prove is a valid answer.",
       "",

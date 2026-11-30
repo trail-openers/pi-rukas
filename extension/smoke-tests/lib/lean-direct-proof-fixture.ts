@@ -65,8 +65,10 @@ export async function direct(
   dispatch: ReviewDeps["dispatch"],
   env: string | undefined,
   over: Partial<ReviewDeps> = {},
+  arrange: (repoRoot: string) => void = () => {},
 ) {
   const { repoRoot, baseSha } = makeRepo();
+  arrange(repoRoot);
   await setup({ repoRoot, baseSha, branch: BRANCH, feature: DEFECT });
   const wt = path.join(repoRoot, ".worktrees", "lean-7");
   put(wt, "a.ts", "export const a = 2;\n");

@@ -6,7 +6,15 @@
  * `review incomplete: the head moved`, never `done`; and a check runs with the child's scrubbed
  * environment, never the driver's.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { proveFinding } from "../src/lean-direct-proof-review-checks.ts";
@@ -74,6 +82,62 @@ function movedRow(tag: string, r: ProofRow): void {
   assert(leaked === "|", `(G3) the check saw neither the token nor a driver knob (${leaked})`);
   rmSync(root, { recursive: true, force: true });
   rmSync(path.dirname(out), { recursive: true, force: true });
+}
+
+// (G4) what the reviewer left beside its checks is cleaned away before the driver runs them: an
+// untracked helper that makes the check red is gone, so the check passes and proves nothing.
+{
+  const check = '[ -e helper.txt ] && { echo "AssertionError: helper says so"; exit 1; }; exit 0\n';
+  const r = await direct(
+    reviewer(
+      { "proof-checks/c.sh": check, "helper.txt": "x\n", "conftest.py": "raise AssertionError\n" },
+      "FINDING: LOW | proof-checks/c.sh | sh proof-checks/c.sh | helper\nREVIEW: DONE",
+    ),
+    undefined,
+  );
+  invariants(assert, "G4 clean", r);
+  assert(
+    r.outcome?.kind === "done" && /proven=0/.test(r.outcome?.reason ?? ""),
+    `(G4) an untracked helper does not survive into the check runs (${r.outcome?.reason})`,
+  );
+}
+
+// (G5) the scratch tree is provisioned like the fixer's tree: the child and the checks see the
+// project's linked dependencies.
+{
+  let sawDep = false;
+  const check =
+    '[ -e node_modules/dep/index.js ] && { echo "AssertionError: dep says no"; exit 1; }; echo "Error: Cannot find module dep"; exit 1\n';
+  const stub = reviewer(
+    { "proof-checks/d.sh": check },
+    "FINDING: LOW | proof-checks/d.sh | sh proof-checks/d.sh | dep\nREVIEW: DONE",
+  );
+  const r = await direct(
+    async (spec, o) => {
+      sawDep = existsSync(path.join(spec.cwd as string, "node_modules", "dep", "index.js"));
+      return stub(spec, o);
+    },
+    undefined,
+    {},
+    (repoRoot) => {
+      mkdirSync(path.join(repoRoot, "node_modules", "dep"), { recursive: true });
+      writeFileSync(
+        path.join(repoRoot, "node_modules", "dep", "index.js"),
+        "module.exports = 1;\n",
+      );
+      writeFileSync(path.join(repoRoot, "package.json"), "{}\n");
+      appendFileSync(
+        path.join(repoRoot, ".git", "info", "exclude"),
+        "node_modules\npackage.json\n",
+      );
+    },
+  );
+  invariants(assert, "G5 provisioned", r);
+  assert(sawDep, "(G5) the reviewer child sees the linked dependencies");
+  assert(
+    !/setup error/.test(r.outcome?.reason ?? ""),
+    `(G5) the checks resolve the linked dependencies (${r.outcome?.reason})`,
+  );
 }
 
 cleanupRoots();
