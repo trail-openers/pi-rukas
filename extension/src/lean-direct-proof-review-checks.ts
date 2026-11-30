@@ -14,9 +14,13 @@
  * The reply grammar is strict for the same reason: a reply missing `REVIEW: DONE`, or holding a
  * `FINDING:` line the grammar does not read, is unreadable, and unreadable is never clean.
  */
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { createChildForgeConfigDir, stripForgeCredentials } from "./child-forge-env.ts";
 import { execp } from "./exec.ts";
+import { FIXER_ROLE } from "./lean/step-budget.ts";
+import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
 
 export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
 export type ProofSeverity = (typeof PROOF_SEVERITIES)[number];
@@ -91,10 +95,32 @@ interface CheckRun {
   output: string;
 }
 
-async function runOnce(cwd: string, command: string, timeoutMs: number): Promise<CheckRun> {
+/**
+ * The env a check runs with: the reviewer child's, never the driver's. The project-command scrub every
+ * driver-run project command gets (`verifyChildEnv`: no driver knob), the forge login stripped the way
+ * a non-ops child's is, its config roots pointed at an empty directory, and no git prompt or ssh
+ * transport, so a check cannot push over ssh or answer a credential prompt. Pushes git can still make
+ * (a local remote) are caught by the step's head re-read, not here.
+ */
+export function proofCheckEnv(): { env: NodeJS.ProcessEnv; dispose: () => void } {
+  const env: Record<string, string | undefined> = { ...verifyChildEnv() };
+  const root = mkdtempSync(path.join(tmpdir(), "lean-proof-forge-"));
+  stripForgeCredentials(env, FIXER_ROLE, createChildForgeConfigDir(root));
+  env.GIT_TERMINAL_PROMPT = "0";
+  env.GIT_SSH_COMMAND = "false";
+  return { env, dispose: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+async function runOnce(
+  cwd: string,
+  command: string,
+  timeoutMs: number,
+  env: NodeJS.ProcessEnv,
+): Promise<CheckRun> {
   try {
     const r = await execp(command, {
       cwd,
+      env,
       timeout: timeoutMs,
       killGroup: true,
       maxBuffer: OUTPUT_MAX,
@@ -130,21 +156,31 @@ function checkPathProblem(root: string, rel: string): string | undefined {
 export async function proveFinding(
   root: string,
   finding: ProofFinding,
-  opts: { timeoutMs?: number } = {},
+  opts: { timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
 ): Promise<ProofVerdict> {
   const bad = checkPathProblem(root, finding.check);
   if (bad !== undefined) return { proven: false, why: bad };
-  for (let i = 1; i <= PROOF_RUNS; i++) {
-    const run = await runOnce(root, finding.command, opts.timeoutMs ?? PROOF_CHECK_TIMEOUT_MS);
-    const at = `run ${String(i)} of ${String(PROOF_RUNS)}`;
-    if (run.timedOut) return { proven: false, why: `${at} timed out or was killed` };
-    if (run.code === 0) return { proven: false, why: `${at} passed` };
-    if (run.code === null || run.code === 126 || run.code === 127)
-      return { proven: false, why: `${at} could not run the command` };
-    if (NOT_REACHED.test(run.output))
-      return { proven: false, why: `${at} failed on a collection, import or setup error` };
-    if (!ASSERTION.test(run.output))
-      return { proven: false, why: `${at} failed without an assertion failure` };
+  const own = opts.env === undefined ? proofCheckEnv() : undefined;
+  try {
+    for (let i = 1; i <= PROOF_RUNS; i++) {
+      const run = await runOnce(
+        root,
+        finding.command,
+        opts.timeoutMs ?? PROOF_CHECK_TIMEOUT_MS,
+        opts.env ?? own?.env ?? {},
+      );
+      const at = `run ${String(i)} of ${String(PROOF_RUNS)}`;
+      if (run.timedOut) return { proven: false, why: `${at} timed out or was killed` };
+      if (run.code === 0) return { proven: false, why: `${at} passed` };
+      if (run.code === null || run.code === 126 || run.code === 127)
+        return { proven: false, why: `${at} could not run the command` };
+      if (NOT_REACHED.test(run.output))
+        return { proven: false, why: `${at} failed on a collection, import or setup error` };
+      if (!ASSERTION.test(run.output))
+        return { proven: false, why: `${at} failed without an assertion failure` };
+    }
+  } finally {
+    own?.dispose();
   }
   return {
     proven: true,

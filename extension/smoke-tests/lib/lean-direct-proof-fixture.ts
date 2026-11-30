@@ -1,0 +1,161 @@
+/**
+ * lib/lean-direct-proof-fixture — the direct-only review run the proof-review suites share.
+ *
+ * A real repo with a direct head delivered and published, the review step driven through
+ * `reviewOutcome`, the model children stubbed. What a row reads back is the outcome, how many
+ * children ran, what the one child was briefed with, and whether the branch head, the run's worktree
+ * and the scratch tree are what they were.
+ */
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import path from "node:path";
+import { outcomeProblem } from "../../src/lean/state-outcome.ts";
+import { withEnv } from "./env-scope.ts";
+import { put } from "./lean-build-fixture.ts";
+import {
+  BRANCH,
+  type DispatchSpec,
+  type ReviewDeps,
+  cleanLensRound,
+  ctxFor,
+  depsWith,
+  git,
+  makeRepo,
+  result,
+  runStep,
+  setup,
+} from "./lean-review-fixtures.ts";
+
+/** Every file of a tree, hashed by path, `.git` excluded: "byte-identical" as one string. */
+export function treeDigest(root: string): string {
+  const h = createHash("sha256");
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir).sort()) {
+      if (name === ".git") continue;
+      const p = path.join(dir, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else
+        h.update(`${path.relative(root, p)}\0`)
+          .update(readFileSync(p))
+          .update("\0");
+    }
+  };
+  walk(root);
+  return h.digest("hex");
+}
+
+/** A stub reviewer: writes `checks` into the tree it was dispatched to and replies `reply`. */
+export function reviewer(checks: Record<string, string>, reply: string, over = {}) {
+  return async (spec: DispatchSpec) => {
+    for (const [name, body] of Object.entries(checks)) put(spec.cwd as string, name, body);
+    return result({ role: "developer", text: reply, ...over });
+  };
+}
+
+/** The head's change: `feature.ts` is new, and `a.ts`, which the base had, now says 2. */
+export const DEFECT = "export const add = (a: number, b: number) => a - b;\n";
+/** Red at the head and green at the base: a real regression of `a.ts`. */
+export const REGRESSION_CHECK =
+  'grep -q "a = 1" a.ts || { echo "AssertionError: a is no longer 1"; exit 1; }\n';
+/** Red at the head and red at the base: the new file is wrong, and absent at the base. */
+export const NEW_BEHAVIOUR_CHECK =
+  'grep -q "a + b" feature.ts || { echo "AssertionError: add() subtracts"; exit 1; }\n';
+
+export async function direct(
+  dispatch: ReviewDeps["dispatch"],
+  env: string | undefined,
+  over: Partial<ReviewDeps> = {},
+) {
+  const { repoRoot, baseSha } = makeRepo();
+  await setup({ repoRoot, baseSha, branch: BRANCH, feature: DEFECT });
+  const wt = path.join(repoRoot, ".worktrees", "lean-7");
+  put(wt, "a.ts", "export const a = 2;\n");
+  git(wt, "commit", "-qam", "feat: a is 2");
+  git(wt, "push", "-q", "origin", `refs/heads/${BRANCH}`);
+  const head = git(wt, "rev-parse", "HEAD");
+  const ctx = ctxFor(repoRoot, baseSha, BRANCH);
+  ctx.steps.push(
+    {
+      key: "7:direct:0",
+      state: "direct",
+      startedAt: 1,
+      outcome: {
+        kind: "delivered",
+        directHead: head,
+        directVerify: { verdict: "green", reason: "tier unit: green at head" },
+      },
+    },
+    {
+      key: "7:publish:0",
+      state: "publish",
+      startedAt: 2,
+      outcome: { kind: "ok", publishedHead: head },
+    },
+  );
+  const before = { tree: treeDigest(wt), status: git(wt, "status", "--porcelain") };
+  let children = 0;
+  const briefs: DispatchSpec[] = [];
+  const { outcome, threw } = await withEnv(
+    { PI_ENSEMBLE_LEAN_DIRECT_REVIEW: undefined, PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: env },
+    () =>
+      runStep(
+        ctx,
+        depsWith({
+          adversarial: async () => {
+            children++;
+            return result({ loopOutcome: "approved" });
+          },
+          lens: async () => {
+            children++;
+            return cleanLensRound();
+          },
+          dispatch: async (spec, o) => {
+            children++;
+            briefs.push(spec);
+            return dispatch(spec, o);
+          },
+          ...over,
+        }),
+      ),
+  );
+  const leftovers = readdirSync(path.join(repoRoot, ".worktrees")).filter((n) => n !== "lean-7");
+  return {
+    repoRoot,
+    baseSha,
+    outcome,
+    threw,
+    children,
+    briefs,
+    head,
+    leftovers,
+    worktrees: git(repoRoot, "worktree", "list"),
+    sameHead:
+      git(repoRoot, "rev-parse", `origin/${BRANCH}`) === head &&
+      git(repoRoot, "rev-parse", BRANCH) === head &&
+      git(wt, "rev-parse", "HEAD") === head,
+    sameTree: treeDigest(wt) === before.tree && git(wt, "status", "--porcelain") === before.status,
+  };
+}
+
+export type ProofRow = Awaited<ReturnType<typeof direct>>;
+
+/** The invariants every proof-review row holds; `moved` rows skip the head/tree pair. */
+export function invariants(
+  assert: (c: boolean, m: string) => void,
+  tag: string,
+  r: ProofRow,
+  opts: { moved?: boolean } = {},
+): void {
+  const problem =
+    r.outcome === undefined ? "no outcome" : outcomeProblem({ ...r.outcome }, "review");
+  assert(problem === undefined, `(${tag}) the state loader accepts the record (${problem})`);
+  assert(r.children === 1, `(${tag}) exactly one child is dispatched (got ${r.children})`);
+  if (opts.moved !== true) {
+    assert(r.sameHead, `(${tag}) the branch head is the direct head before and after`);
+    assert(r.sameTree, `(${tag}) the run's worktree is byte-identical before and after`);
+  }
+  assert(
+    r.leftovers.length === 0 && !/proof/.test(r.worktrees),
+    `(${tag}) the scratch tree is removed (${r.leftovers.join(",")})`,
+  );
+}

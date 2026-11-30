@@ -12,144 +12,20 @@
  *    `reason`, never `done`;
  *  - `"0"` runs today's adversarial + six-lens review.
  */
-import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import path from "node:path";
 import { defaultConfig } from "../src/lean/config.ts";
-import { outcomeProblem } from "../src/lean/state-outcome.ts";
-import { withEnv } from "./lib/env-scope.ts";
-import { put } from "./lib/lean-build-fixture.ts";
-import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import {
-  BRANCH,
-  type DispatchSpec,
-  type ReviewDeps,
-  cleanLensRound,
-  cleanupRoots,
-  ctxFor,
-  depsWith,
-  git,
-  makeRepo,
-  result,
-  runStep,
-  setup,
-} from "./lib/lean-review-fixtures.ts";
+  NEW_BEHAVIOUR_CHECK,
+  type ProofRow,
+  REGRESSION_CHECK,
+  direct,
+  invariants as holds,
+  reviewer,
+} from "./lib/lean-direct-proof-fixture.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
-
-/** Every file of a tree, hashed by path, `.git` excluded: "byte-identical" as one string. */
-function treeDigest(root: string): string {
-  const h = createHash("sha256");
-  const walk = (dir: string): void => {
-    for (const name of readdirSync(dir).sort()) {
-      if (name === ".git") continue;
-      const p = path.join(dir, name);
-      if (statSync(p).isDirectory()) walk(p);
-      else
-        h.update(`${path.relative(root, p)}\0`)
-          .update(readFileSync(p))
-          .update("\0");
-    }
-  };
-  walk(root);
-  return h.digest("hex");
-}
-
-/** A stub reviewer: writes `checks` into the tree it was dispatched to and replies `reply`. */
-function reviewer(checks: Record<string, string>, reply: string, over = {}) {
-  return async (spec: DispatchSpec) => {
-    for (const [name, body] of Object.entries(checks)) put(spec.cwd as string, name, body);
-    return result({ role: "developer", text: reply, ...over });
-  };
-}
-
-/** The defect: `add` subtracts. The check reads the head's own bytes, so it is red only on it. */
-const DEFECT = "export const add = (a: number, b: number) => a - b;\n";
-const CHECK = 'grep -q "a + b" feature.ts || { echo "AssertionError: add() subtracts"; exit 1; }\n';
-
-async function direct(
-  dispatch: ReviewDeps["dispatch"],
-  env: string | undefined,
-  over: Partial<ReviewDeps> = {},
-) {
-  const { repoRoot, baseSha } = makeRepo();
-  const head = await setup({ repoRoot, baseSha, branch: BRANCH, feature: DEFECT });
-  const ctx = ctxFor(repoRoot, baseSha, BRANCH);
-  ctx.steps.push(
-    {
-      key: "7:direct:0",
-      state: "direct",
-      startedAt: 1,
-      outcome: {
-        kind: "delivered",
-        directHead: head,
-        directVerify: { verdict: "green", reason: "tier unit: green at head" },
-      },
-    },
-    {
-      key: "7:publish:0",
-      state: "publish",
-      startedAt: 2,
-      outcome: { kind: "ok", publishedHead: head },
-    },
-  );
-  const wt = path.join(repoRoot, ".worktrees", "lean-7");
-  const before = { tree: treeDigest(wt), status: git(wt, "status", "--porcelain") };
-  let children = 0;
-  const briefs: DispatchSpec[] = [];
-  const { outcome, threw } = await withEnv(
-    { PI_ENSEMBLE_LEAN_DIRECT_REVIEW: undefined, PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: env },
-    () =>
-      runStep(
-        ctx,
-        depsWith({
-          adversarial: async () => {
-            children++;
-            return result({ loopOutcome: "approved" });
-          },
-          lens: async () => {
-            children++;
-            return cleanLensRound();
-          },
-          dispatch: async (spec, o) => {
-            children++;
-            briefs.push(spec);
-            return dispatch(spec, o);
-          },
-          ...over,
-        }),
-      ),
-  );
-  const leftovers = readdirSync(path.join(repoRoot, ".worktrees")).filter((n) => n !== "lean-7");
-  return {
-    outcome,
-    threw,
-    children,
-    briefs,
-    head,
-    leftovers,
-    worktrees: git(repoRoot, "worktree", "list"),
-    sameHead:
-      git(repoRoot, "rev-parse", `origin/${BRANCH}`) === head &&
-      git(repoRoot, "rev-parse", BRANCH) === head &&
-      git(wt, "rev-parse", "HEAD") === head,
-    sameTree: treeDigest(wt) === before.tree && git(wt, "status", "--porcelain") === before.status,
-  };
-}
-
-type Row = Awaited<ReturnType<typeof direct>>;
-function invariants(tag: string, r: Row): void {
-  const problem =
-    r.outcome === undefined ? "no outcome" : outcomeProblem({ ...r.outcome }, "review");
-  assert(problem === undefined, `(${tag}) the state loader accepts the record (${problem})`);
-  assert(r.children === 1, `(${tag}) exactly one child is dispatched (got ${r.children})`);
-  assert(r.sameHead, `(${tag}) the branch head is the direct head before and after`);
-  assert(r.sameTree, `(${tag}) the run's worktree is byte-identical before and after`);
-  assert(
-    r.leftovers.length === 0 && !/proof/.test(r.worktrees),
-    `(${tag}) the scratch tree is removed (${r.leftovers.join(",")})`,
-  );
-}
+const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(assert, tag, r, o);
 
 // (B1) clean: no findings → done, with the telemetry on the reason.
 {
@@ -179,7 +55,7 @@ function invariants(tag: string, r: Row): void {
 {
   const r = await direct(
     reviewer(
-      { "proof-checks/add.sh": CHECK },
+      { "proof-checks/add.sh": REGRESSION_CHECK },
       "FINDING: CRITICAL | proof-checks/add.sh | sh proof-checks/add.sh | add() subtracts its operands\nREVIEW: DONE",
     ),
     undefined,
@@ -203,7 +79,7 @@ function invariants(tag: string, r: Row): void {
 {
   const r = await direct(
     reviewer(
-      { "proof-checks/add.sh": CHECK, "proof-checks/ok.sh": "exit 0\n" },
+      { "proof-checks/add.sh": NEW_BEHAVIOUR_CHECK, "proof-checks/ok.sh": "exit 0\n" },
       [
         "FINDING: HIGH | proof-checks/add.sh | sh proof-checks/add.sh | add() subtracts",
         "FINDING: CRITICAL | proof-checks/ok.sh | sh proof-checks/ok.sh | imagined bug",
