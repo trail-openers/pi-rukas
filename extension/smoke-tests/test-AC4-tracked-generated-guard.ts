@@ -146,15 +146,18 @@ function guard(repo: string): string[] {
   // The second half's witness is `ignoredMatches` itself, called BOUNDED exactly as the
   // guard calls it — pattern pathspec plus the 4 MiB ceiling. An unbounded whole-tree
   // `status --ignored -uall` here is what blew `spawnSync git ENOBUFS` on the CI runner:
-  // the dev box's `.git/info/exclude` shrinks the listing, the runner's does not. And the
-  // roster it returns is legitimately EMPTY on a clean repo — that is the answer under
-  // test — so what this row witnesses is that the enumeration RUNS AND READS, not that it
-  // contains paths. Reachability of the tree itself is the row above's job. No try/catch:
-  // a failed enumeration has to leave this row red, which is the whole point of it.
+  // the dev box's `.git/info/exclude` shrinks the listing, the runner's does not. On this
+  // clean target the pattern pathspec matches nothing, so the roster is legitimately EMPTY
+  // and `Array.isArray` moves on no argument of the git call — what this row witnesses is
+  // REACHABILITY (the call returns instead of throwing), not that the pattern discriminates
+  // a leak from its absence. The teeth are judged positively by the ignored-mutant arm
+  // below, where a matching ignored path yields exactly one row. Reachability of the tree
+  // itself is the row above's job. No try/catch: a failed enumeration has to leave this row
+  // red, which is the whole point of it.
   const ignored = ignoredMatches(REPO_ROOT);
   assert(
     Array.isArray(ignored),
-    `AC4 (real repo) control: the ignored-worktree half of the guard runs and reads on this repository — the pattern-scoped status returned an array (${ignored.length} rows), so the empty roster above is an answer, not an unreadable tree`,
+    `AC4 (real repo) control: the guard's own bounded ignored-worktree enumeration runs and reads on this repository (pattern-scoped \`status --ignored\` returned an array, ${ignored.length} rows — 0 is the correct empty answer on a clean tree). What this row witnesses is reachability: the call returns rather than throwing, so the empty offenders roster above is an answer and not an unreadable tree. That the pattern can NAME a hidden leak is judged positively by the ignored-mutant arm below, where a repo holding one matching ignored path yields exactly one row — not here.`,
   );
 }
 
