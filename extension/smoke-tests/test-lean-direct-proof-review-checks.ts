@@ -83,27 +83,40 @@ const noAssertion = finding("bare.sh", 'echo "something went wrong"; exit 1\n');
   assert(!gone.proven, `(A7) a missing check file is unproven (${gone.why})`);
 }
 
-// (P) the reply parser.
+// (P) the reply parser: strict, so a finding the grammar cannot read is never a clean reply.
 {
   const ok = parseProofReply(
-    "thinking...\nFINDING: HIGH | tests/x.test.sh | sh tests/x.test.sh | a | b | add subtracts\nREVIEW: DONE\n",
+    "thinking...\nFINDING: HIGH | tests/x.test.sh | sh tests/x.test.sh | returns a | b\nREVIEW: DONE\n",
   );
   assert(
     ok.ok &&
       ok.findings.length === 1 &&
       ok.findings[0]?.severity === "HIGH" &&
-      ok.findings[0]?.command === "sh tests/x.test.sh | a | b" &&
-      ok.findings[0]?.claim === "add subtracts",
-    `(P1) a finding line parses; a piped command keeps its pipes (${JSON.stringify(ok)})`,
+      ok.findings[0]?.command === "sh tests/x.test.sh" &&
+      ok.findings[0]?.claim === "returns a | b",
+    `(P1) a finding line parses; a pipe in the claim stays in the claim (${JSON.stringify(ok)})`,
   );
   const clean = parseProofReply("REVIEW: DONE");
   assert(clean.ok && clean.findings.length === 0, "(P2) no findings and REVIEW: DONE is clean");
   const prose = parseProofReply("Looks fine to me.");
   assert(!prose.ok && prose.why !== "", "(P3) a reply with no REVIEW: DONE is unreadable");
-  const bad = parseProofReply("FINDING: SEVERE | x | y | z\nREVIEW: DONE");
-  assert(!bad.ok, "(P4) a malformed finding line makes the reply unreadable");
-  const short = parseProofReply("FINDING: LOW | x | y\nREVIEW: DONE");
-  assert(!short.ok, "(P5) a finding line missing a field makes the reply unreadable");
+  const unread: [string, string][] = [
+    ["P4 bad severity", "FINDING: SEVERE | x | y | z"],
+    ["P5 missing field", "FINDING: LOW | x | y"],
+    ["P6 bullet", "- FINDING: CRITICAL | a.sh | sh a.sh | broken"],
+    ["P7 bold", "**FINDING:** CRITICAL | a.sh | sh a.sh | broken"],
+    ["P8 backticks", "`FINDING: CRITICAL | a.sh | sh a.sh | broken`"],
+    ["P9 case", "Finding: CRITICAL | a.sh | sh a.sh | broken"],
+    ["P10 lower severity", "FINDING: critical | a.sh | sh a.sh | broken"],
+    ["P11 trailing pipe", "FINDING: HIGH | a.sh | sh a.sh | broken |"],
+    ["P12 empty field", "FINDING: HIGH || a.sh | sh a.sh | broken"],
+  ];
+  for (const [tag, line] of unread) {
+    const r = parseProofReply(`${line}\nREVIEW: DONE`);
+    assert(!r.ok, `(${tag}) a finding-like line off the grammar is unreadable: ${line}`);
+  }
+  const early = parseProofReply("REVIEW: DONE\nFINDING: CRITICAL | a.sh | sh a.sh | broken\n");
+  assert(!early.ok, "(P13) REVIEW: DONE must be the last non-empty line");
 }
 
 rmSync(scratch, { recursive: true, force: true });

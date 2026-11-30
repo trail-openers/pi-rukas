@@ -49,7 +49,7 @@ export function proofReviewPrompt(o: {
       "",
       "## Reply",
       "",
-      "End your reply with one line per finding, then the done line:",
+      "End your reply with one line per finding, then the done line as the very last line. Write each line exactly as shown: no bullet, bold or backticks, and no `|` inside the path or the command. A line the driver cannot read makes the whole review unreadable.",
       "",
       "FINDING: <CRITICAL|HIGH|MEDIUM|LOW> | <check path relative to this tree> | <command that runs it from this tree's root> | <one-line claim>",
       REVIEW_DONE,
