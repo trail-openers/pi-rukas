@@ -66,7 +66,11 @@
  * run's cause would read `no transition for review + "budget"`.
  */
 import { truncatedFixerOutputTokens } from "../fixer-truncation.ts";
-import { isDirectOnlyRun, leanDirectReviewEnabled } from "../lean-direct-review-switch.ts";
+import {
+  isDirectOnlyRun,
+  leanDirectReviewEnabled,
+  reportOnlyStop,
+} from "../lean-direct-review-switch.ts";
 import { frozenFromLog } from "../lean-log.ts";
 import { armsStepBudget, stepDispatchArms } from "../lean-step-bound.ts";
 import { isCarried } from "../lens-review-types.ts";
@@ -317,6 +321,7 @@ async function reviewPass(
       );
     }
 
+    reportOnlyStop(directReview, review.verdict, rows); // lean-direct-review-switch.ts
     // The wave has not started, so this is still a pass-1 stop: handback.
     const preFix = clock();
     if (preFix.live) handback(preFix, unjudgedLenses(review));
