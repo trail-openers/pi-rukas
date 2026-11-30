@@ -396,7 +396,10 @@ if (verified && pins.codingAgent) {
 // expected superset covers what is found — so a NEW unreviewed version claim
 // fails the gate instead of drifting (the structural reason the #787
 // contradiction survived two minors). Fixtures under smoke-tests/fixtures are
-// canary inputs, not claims, and are excluded.
+// canary inputs, not claims, and are excluded. So is the project wiki under
+// .tehas/: tehas's onboarding and cycles write it as a record of what they
+// found (a page may quote a version it read), not a claim of what pi-rukas
+// supports.
 
 {
   const verifiedV = parseVerifiedLine(compat)?.version ?? "";
@@ -411,6 +414,7 @@ if (verified && pins.codingAgent) {
   for (const f of allFiles) {
     const rel = path.relative(REPO_ROOT, f);
     if (rel.includes(`${path.sep}fixtures${path.sep}`)) continue;
+    if (rel.startsWith(`.tehas${path.sep}`)) continue;
     const text = read(rel);
     const literals = piVersionLiterals(text);
     if (literals.length === 0) continue;
