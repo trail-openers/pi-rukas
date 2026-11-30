@@ -24,10 +24,11 @@
  *
  * The subcommand and its flags are this module's own words, and the push verb
  * arrives as data from the caller (see `PushScanDeps.pushVerb`), so no publish
- * verb is spelled in this file. The three fragments that came from somewhere else
+ * verb is spelled in this file. The four fragments that came from somewhere else
  * — the source (agent-authored), the directory (agent-authored), what git printed
- * (git-authored) — each go through {@link judge} first: they are exactly where a
- * private host or path hides, and this text reaches a transcript, a run log and
+ * (git-authored), and the read's own sentence (built from the argv, so it echoes
+ * the agent's source) — each go through {@link judge} first: they are exactly where
+ * a private host or path hides, and this text reaches a transcript, a run log and
  * the PM's context. A hit prints a fixed withheld-name phrase, never the term.
  *
  * ## The two facts the agent acts on differently
@@ -39,7 +40,10 @@
  * ("the repository at <dir> could not be read"). A killed or signalled read is the
  * second one even when git's wording appears in its stderr — `gitSaysAbsent` is the
  * one reader of that distinction in this repo, and a harness kill is not an answer
- * about a ref.
+ * about a ref. Exit 128 is on that side too: it is git's generic fatal exit, and the
+ * broken-clone complaints that live in it (`not a git repository`, `dubious
+ * ownership`) are the same question `gitCatFileSaysAbsent` screens for in its
+ * sibling rule.
  *
  * ## Why this read keeps `--quiet`, and what that costs the sentence
  *
@@ -47,16 +51,17 @@
  * not a wording choice — it moves the revision one slot earlier in the argv, and
  * `test-public-hygiene-push-cwd.ts` reads that slot to prove a quoted source with a
  * space reached git whole. What the flag does cost is git's WORDING on an absent ref:
- * under it a ref that is not there exits 1 with an EMPTY stderr, measured identical
- * for a plain absent ref, a peeled one and a ref asked outside any repository. So
- * the two facts are separated by the EXIT SHAPE and not by prose (see
- * {@link verdictOf}): an expected exit no kill shaped is git's own "not there", and
- * any other code is a git that broke on the way. Nothing here reads git's sentences
+ * under it a ref that is not there in a readable clone exits 1 with an EMPTY stderr,
+ * measured the same for a plain absent ref and a peeled one. So the two facts are
+ * separated by the EXIT SHAPE and not by prose (see {@link verdictOf}): the exit git
+ * reserves for a missing ref, when no kill shaped it, is git's own "not there", and
+ * any other code is a git that broke on the way — which includes the 128 a clone
+ * answers with when it is not a repository at all. Nothing here reads git's sentences
  * to decide what git meant.
  */
 
 import type { OidGitAnswer, OidRead } from "./git-oid-read.ts";
-import { matchDenylist } from "./public-denylist.ts";
+import { genericCategoryOf, matchDenylist } from "./public-denylist.ts";
 import type { DenylistRead } from "./public-denylist.ts";
 import { HYGIENE_ESCAPE_HATCH } from "./public-hygiene-refusals.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -67,10 +72,8 @@ export const WITHHELD_NAME = "a name withheld by the private denylist";
 /**
  * One printable fragment of a diagnostic, judged against the operator's entries.
  *
- * `judge` withholds what the operator's entries name — and the entries it consults
- * are the caller's, except at the one call site that passes an empty list (see
- * {@link whyClause} for why that fragment is git's sentence and not the agent's).
- * The leak rule is `describeDir`'s (`public-hygiene-push-dir.ts`): a hit prints a
+ * `judge` withholds what the operator's entries name, and the entries it consults
+ * are always the caller's. The leak rule is `describeDir`'s (`public-hygiene-push-dir.ts`): a hit prints a
  * fixed phrase and never the term. The one place it differs is the `absent` arm.
  * `describeDir` hides a directory when there are no entries to check because a
  * refusal about a DIRECTORY loses nothing by naming no place; a refusal about a
@@ -78,6 +81,11 @@ export const WITHHELD_NAME = "a name withheld by the private denylist";
  * what the agent can act on — and `absent` is the NORMAL state of a self-hosted
  * operator running on the built-in generic set alone, so withholding on it would
  * silently blank every diagnostic in this module for the commonest configuration.
+ * On that arm the OPERATOR entries are still not consulted — there is no list to
+ * consult — but the built-in generic tier IS, exactly as `publicTextProblem` and
+ * `describeDir` apply it regardless of denylist state: it needs no file, so the
+ * absence of one is no reason to skip it. A fragment the generic set classifies is
+ * withheld there too, and one it does not classify prints.
  * `unreadable` does withhold: a list the guard could not read is a list whose
  * entries it cannot rule out, and that state is itself already a refusal elsewhere.
  *
@@ -86,12 +94,16 @@ export const WITHHELD_NAME = "a name withheld by the private denylist";
  * a fragment a printed bound had already cut would be tested against text that no
  * longer contains it, and the sentence would print the head of the very fragment it
  * refused to name. `cwd`, git's stdout and the read's own sentence all reach past
- * the bound honestly.
+ * the bound honestly — the read's sentence is built from the argv git was handed,
+ * so it carries the agent's source whether git answered it or never got it.
  */
 export function judge(fragment: string, deny: DenylistRead): string {
   const collapsed = fragment.trim().replace(/\s+/g, " ");
   if (collapsed === "") return WITHHELD_NAME;
-  if (deny.state !== "ok") return deny.state === "absent" ? collapsed.slice(0, 120) : WITHHELD_NAME;
+  if (deny.state !== "ok") {
+    if (deny.state !== "absent") return WITHHELD_NAME;
+    return genericCategoryOf(collapsed) ? WITHHELD_NAME : collapsed.slice(0, 120);
+  }
   return matchDenylist(deny.entries, collapsed) ? WITHHELD_NAME : collapsed.slice(0, 120);
 }
 
@@ -146,18 +158,16 @@ interface Verdict {
 }
 
 /**
- * Reduce a failed read to its verdict, judging what git said on the way — a refusal
- * and a trace line that quote git's own output quote an agent-authored path back, so
- * `output` is denylist-judged here and both renderings print it verbatim.
+ * Reduce a failed read to its verdict. What git said is denylist-judged on the way —
+ * a refusal and a trace line that quote git's own output quote an agent-authored path
+ * back — so `output` is judged here and both renderings print it verbatim.
  *
- * `--quiet` is ON for this read, which fixes what each arm can show: a non-zero
- * exit carries an EMPTY stderr (`quiet-probe` measured exit 1 and empty for an
- * absent ref, a peeled absent ref, and a ref asked outside any repository on git
- * 2.53), and an exit 0 carries stdout. So `absent` is decided by the EXIT SHAPE —
- * an expected exit, not shaped by a kill — and never by probing git's wording for
- * an absent-ref phrase, which the flag silences and which could not fire on the
- * very read that reaches this code. A killed or signalled read is the other answer
- * even if a harness handed back stderr that reads like git's.
+ * `--quiet` is ON for this read, which is what lets an exit code alone decide the
+ * two facts: under it an absent ref in a readable clone exits 1 and says NOTHING on
+ * stderr (`quiet-probe` measured exit 1 and empty for an absent ref and a peeled one
+ * on git 2.53), so the wording there is never the evidence — and, once 128 is
+ * excluded from `absent`, nothing else has to be read either. A killed or signalled
+ * read is the other answer even if a harness handed back stderr that reads like git's.
  */
 function verdictOf(read: Exclude<OidRead, { ok: true }>, deny: DenylistRead): Verdict {
   const git: OidGitAnswer | undefined = read.git;
@@ -184,11 +194,19 @@ function verdictOf(read: Exclude<OidRead, { ok: true }>, deny: DenylistRead): Ve
   // what failed `accept`. Both streams are judged here, since both quote the
   // agent's own ref back and a shim may print a path or a host where an id belongs.
   const stdout = git.stdout.trim().replace(/\s+/g, " ");
-  // An expected exit is one git uses for "that ref is not here": 1 under `--quiet`,
-  // 128 without it. Any other code is a git that broke on the way to answering — a
-  // dubious ownership, an unreadable object store, a shim that fails — and says
-  // nothing about whether the ref exists, so it can only ever be the other answer.
-  const expectedExit = code === 1 || code === 128;
+  // The one exit git uses for "that ref is not here" under `--quiet`. 128 is NOT in
+  // the set although `gitSaysAbsent` accepts it for the read that runs WITHOUT the
+  // flag: 128 is git's generic fatal exit, so the broken-clone complaints live in it
+  // (`not a git repository`, `dubious ownership`, an unreadable object store) and
+  // calling one of them a fact about the ref sends the agent to their refspec for a
+  // broken clone. Measured on git 2.53 here, `--quiet` does not prevent that shape —
+  // with `GIT_DIR` at a nonexistent path, the read exits 128 with `fatal: not a git
+  // repository` on stderr either way — so 128 is reachable from THIS read as it
+  // actually runs, not only from a hypothetical `quiet: false` caller. Any code that
+  // is not 1 says nothing about whether the ref exists and gets the other answer;
+  // the false side of this test is the safe one, since "could not be asked" sends the
+  // agent to a read that may in fact have been an absent ref.
+  const expectedExit = code === 1;
   return {
     exited,
     code: code === null ? "none" : String(code),
@@ -206,25 +224,29 @@ function readNamed(facts: SourceReadFacts, source: string): string {
 }
 
 /** The clause that says why the source is not a commit, in git's terms or its absence. */
-function whyClause(read: Exclude<OidRead, { ok: true }>, v: Verdict): string {
+function whyClause(
+  facts: SourceReadFacts,
+  read: Exclude<OidRead, { ok: true }>,
+  v: Verdict,
+): string {
   if (v.noAnswer) {
     // git was never asked, or what ran was terminated before it could answer — the
     // ref refused before the call, a spawn that failed, a probe the harness killed.
     // Never worded as an absent ref: none of them says anything about one.
-    // The clause is this module's own words plus the read's, which quotes the ref
-    // it refused by (truncated, and it is the agent's own text), so it is judged
-    // like every other fragment rather than trusted because it reads mechanically.
+    // The clause is this module's own words plus the read's, and the read's sentence
+    // is NOT safe to print on the strength of reading mechanically: it is built from
+    // the argv git was handed (`git <argv> failed: …`, or the leading-dash refusal
+    // with the ref cut to 60), so it carries the agent's own source verbatim — and on
+    // the killed arm, where stderr is empty, its tail falls back to the executor's
+    // rejection message, which node builds from that same argv. So it is judged
+    // against the operator's entries like every other fragment here.
     //
-    // The ONE fragment judged against an empty list rather than `denyOf(facts)`.
-    // `problem` is the read's own sentence — `git <argv> failed: <git's stderr>`, or
-    // the leading-dash refusal with the ref cut to 60 characters — so its content is
-    // git's wording around a fragment this module already truncated, and `judge`
-    // caps it again at 120. Withholding it on an operator entry would blank the
-    // only part of this arm that says WHY git was not asked, which is the fact the
-    // agent acts on here; the fragments that carry agent-authored text — the
-    // source, the directory, what git printed on a failing exit — are the ones
-    // checked against the operator's entries, above and in `verdictOf`.
-    return `git could not be asked at all (${judge(read.problem, noEntries)})`;
+    // Withholding it costs the DETAIL of why git was not asked, not the FACT: the
+    // words this module owns — `git could not be asked at all` — are what sends the
+    // agent to their git rather than their refspec, and they survive. What is lost is
+    // git's wording inside the parentheses, which is the least reliable part of the
+    // arm (it quotes a command the agent typed, which they can re-run in one keystroke).
+    return `git could not be asked at all (${judge(read.problem, denyOf(facts))})`;
   }
   if (v.absent) {
     const said = v.quoted ? `saying ${v.output}` : "and said nothing";
@@ -286,7 +308,7 @@ export function pushSourceRefusal(
   );
   return [
     "Refused: this push could not be checked, and an unchecked push is not a clean one.",
-    `${facts.standing}. The read that failed was ${read4}, run in ${cwd}: ${whyClause(read, v)}.`,
+    `${facts.standing}. The read that failed was ${read4}, run in ${cwd}: ${whyClause(facts, read, v)}.`,
     pushRemedy(facts.pushVerb),
   ].join("\n");
 }

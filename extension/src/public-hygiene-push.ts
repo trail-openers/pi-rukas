@@ -68,7 +68,7 @@
  * command naming a dirty one, the scan read the wrong commits and reported the
  * push clean while the dirty branch went out unscanned. So `pushRefspecs` reads
  * the arguments after the remote (skipping options), `resolveSrcs` turns each
- * source into a commit with `rev-parse --verify <src>^{commit}`, and the
+ * source into a commit with `rev-parse --verify --quiet <src>^{commit}`, and the
  * scan reads those commits' history minus everything already on a remote-
  * tracking ref. A source that does not resolve REFUSES: "I could not work out
  * what you are pushing" is not "what you are pushing is clean". A delete

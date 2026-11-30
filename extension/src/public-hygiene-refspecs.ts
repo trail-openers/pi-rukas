@@ -181,12 +181,12 @@ export interface ResolvedSrcs {
  *
  * Each source is stripped of a leading `+` (the force flag) and of its `:dst`
  * half; an empty source is a branch deletion, which publishes no commits and is
- * skipped. Resolution is `rev-parse --verify <src>^{commit}` in argv form (the
- * revision suffix is appended by the shared read rather than taken from the text it
- * is asked about, so a source cannot grow a `--` into the git argv); anything that
- * does not print a commit object id is refused, so a typo, a ref that is not there
- * and a git that could not be asked all stop the push rather than reporting a range
- * nobody resolved.
+ * skipped. Resolution is `rev-parse --verify --quiet <src>^{commit}` in argv
+ * form (the revision suffix is appended by the shared read rather than taken from
+ * the text it is asked about, so a source cannot grow a `--` into the git argv);
+ * anything that does not print a commit object id is refused, so a typo, a ref that
+ * is not there and a git that could not be asked all stop the push rather than
+ * reporting a range nobody resolved.
  */
 export async function resolveSrcs(
   deps: PushScanDeps,
@@ -344,10 +344,12 @@ const SOURCE_SUBCOMMAND = "rev-parse";
  * accept predicate and every other part of the argv are as they were, and the
  * leading-dash injection guard is `git-oid-read.ts`'s.
  *
- * What `--quiet` costs is git's wording on an absent ref (it exits 1 with an empty
- * stderr rather than 128 with `fatal: Needed a single revision`), and the sentence
- * does not need that wording: it reports the EXIT, which separates the two facts it
- * is built to separate without reading prose.
+ * What `--quiet` costs is git's wording on an absent ref in a readable clone (it
+ * exits 1 with an empty stderr rather than 128 with `fatal: Needed a single
+ * revision`), and the sentence does not need that wording: it reports the EXIT, which
+ * separates the two facts it is built to separate without reading prose. 128 itself
+ * is classed as "git could not be asked", not as an absent ref — it is git's generic
+ * fatal exit and the broken-clone complaints live in it.
  */
 async function resolveOne(
   deps: PushScanDeps,
