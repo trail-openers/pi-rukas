@@ -1,0 +1,5 @@
+# How this repository is kept, for the tehas system. Each table has one
+# owner; [standard] and [platform] are scripts/architecture.py's for now.
+[standard]
+url = "https://github.com/tehas-app/tehas-standard"
+version = "v2"
