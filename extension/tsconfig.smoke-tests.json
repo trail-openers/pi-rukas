@@ -520,6 +520,9 @@
     "smoke-tests/test-plan-angle-delivery-reporter-missing.ts",
     "smoke-tests/test-plan-angle-delivery-postfilter.ts",
     "smoke-tests/test-plan-angle-delivery-guard.ts",
-    "smoke-tests/test-plan-angle-delivery-all-angles.ts"
+    "smoke-tests/test-plan-angle-delivery-all-angles.ts",
+    "smoke-tests/plan-angle-delivery-pipeline-fixture.ts",
+    "smoke-tests/test-plan-angle-delivery-all-angles-precedence.ts",
+    "smoke-tests/test-plan-angle-delivery-all-angles-shapes.ts"
   ]
 }
