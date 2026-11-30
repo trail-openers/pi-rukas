@@ -66,6 +66,7 @@ export async function direct(
   env: string | undefined,
   over: Partial<ReviewDeps> = {},
   arrange: (repoRoot: string) => void = () => {},
+  onCtx: (ctx: ReturnType<typeof ctxFor>) => void = () => {},
 ) {
   const { repoRoot, baseSha } = makeRepo();
   arrange(repoRoot);
@@ -94,6 +95,7 @@ export async function direct(
       outcome: { kind: "ok", publishedHead: head },
     },
   );
+  onCtx(ctx);
   const before = { tree: treeDigest(wt), status: git(wt, "status", "--porcelain") };
   let children = 0;
   const briefs: DispatchSpec[] = [];
