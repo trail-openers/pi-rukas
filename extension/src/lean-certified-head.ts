@@ -1,5 +1,5 @@
 /**
- * lean/certified-head — the ONE rule that says which commit one of this run's own gates certified,
+ * lean-certified-head — the ONE rule that says which commit one of this run's own gates certified,
  * and which refusal to hand a step when none did.
  *
  * `review`'s acceptance table, its entry guard and `publish`'s push all read one fact — "a gate of
@@ -13,14 +13,14 @@
  * contract, so its green discloses what the legs saw rather than certifying a tree: which is why
  * `verifiedHead` stays `verify`'s alone (`lean-direct-fields.ts`) and the head read here is the step's
  * own `directHead`, and why it counts only when that head IS the head the caller is acting on. It
- * runs behind `direct-certify-switch.ts`; off, only `verify` certifies, as before the direct mode.
+ * runs behind `lean-direct-certify-switch.ts`; off, only `verify` certifies, as before the direct mode.
  * Nothing else certifies — `ci`'s green rides a head `verify` already named.
  */
-import { isFullCommitSha } from "../commit-sha.ts";
-import type { DirectVerifyRecord } from "../lean-direct-fields.ts";
-import { leanDirectCertifyEnabled } from "./direct-certify-switch.ts";
-import type { Step } from "./state.ts";
-import { newestDecided } from "./state.ts";
+import { isFullCommitSha } from "./commit-sha.ts";
+import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
+import type { DirectVerifyRecord } from "./lean-direct-fields.ts";
+import type { Step } from "./lean/state.ts";
+import { newestDecided } from "./lean/state.ts";
 
 /** What a gate recorded about the spec's `command` criteria, by criterion id — the two maps the
  * acceptance table tabulates and `publish` holds a direct head to. */

@@ -1,3 +1,4 @@
+import type { Criterion } from "./lean/spec.ts";
 /**
  * lean-direct-command — the `command` criteria a direct gate must account for, and the record it
  * writes for them.
@@ -15,7 +16,6 @@
  * the durable record may hold.
  */
 import { RECORD_REASON_MAX_CHARS } from "./lean/state-outcome-maps.ts";
-import type { Criterion } from "./lean/spec.ts";
 import { oneLine } from "./lean/text-fence.ts";
 import { type CommandCriteriaOutcome, commandCriteriaOutcome } from "./lean/verify-commands.ts";
 

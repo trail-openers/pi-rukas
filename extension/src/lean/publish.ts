@@ -33,9 +33,9 @@
 import { existsSync } from "node:fs";
 import type { NormalizedPullRequest } from "../forge-types.ts";
 import { specBlockProblem } from "../issue-spec-block.ts";
+import { certification } from "../lean-certified-head.ts";
 import { frozenFromLog, testsFromLog } from "../lean-log.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
-import { certification } from "./certified-head.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { challengeBudgetFromLog, challengeSkipReasonFromLog, publishBody } from "./publish-body.ts";
 import { type PublishDeps, PublishInfraError, assertPublishableBranch } from "./publish-deps.ts";

@@ -28,13 +28,13 @@ import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
 import { loadWorkConfig } from "./lean/config.ts";
 
+import { commandLeg } from "./lean-direct-command.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import {
   assertSpecifyWorktreeOwned,
   specifyBranch,
   specifyWorktreePath,
 } from "./lean/specify-tree.ts";
-import { commandLeg } from "./lean-direct-command.ts";
 import type { ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
 import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
@@ -259,8 +259,7 @@ export async function directVerifyOutcome(
     const failed = commandsFailedAsExecuted(commands.outcome);
     if (failed.kind === "fail")
       legs.push({ name: "command criteria", kind: "judged", reason: String(failed.reason) });
-    else if (failed.kind === "infra")
-      legs.push(refused("command criteria", String(failed.reason)));
+    else if (failed.kind === "infra") legs.push(refused("command criteria", String(failed.reason)));
   }
 
   return {

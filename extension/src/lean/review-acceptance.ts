@@ -1,3 +1,14 @@
+import { isFullCommitSha } from "../commit-sha.ts";
+import {
+  type CommandRecord,
+  DIRECT_VERIFY_ANCHOR,
+  NO_GATE_ANCHOR,
+  NO_GREEN_VERIFY_CELL,
+  RED_VERIFY_ANCHOR,
+  certification,
+  movedHead,
+  noGateCertified,
+} from "../lean-certified-head.ts";
 /**
  * lean/review-acceptance — the spec's criteria, their frozen tests and what the
  * gate said about them at the head, as ONE table the review seats read.
@@ -20,24 +31,13 @@
  * section reaches six lens briefs, an adversarial brief and a public PR comment.
  */
 import { testsFromLog } from "../lean-log.ts";
-import {
-  DIRECT_VERIFY_ANCHOR,
-  NO_GATE_ANCHOR,
-  NO_GREEN_VERIFY_CELL,
-  RED_VERIFY_ANCHOR,
-  type CommandRecord,
-  certification,
-  movedHead,
-  noGateCertified,
-} from "./certified-head.ts";
-import { isFullCommitSha } from "../commit-sha.ts";
 import type { ReviewDeps } from "./review-args.ts";
 import { ReviewInfraError } from "./review-errors.ts";
 import { pendingTestEdits, testEditSection } from "./review-test-accept.ts";
 import { specFor } from "./spec-for.ts";
 import { gitQuiet } from "./specify-reset.ts";
 import type { ContractSource } from "./state-derived-spec.ts";
-import { type Step } from "./state.ts";
+import type { Step } from "./state.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 import { fenceText, oneLine } from "./text-fence.ts";
 
@@ -69,11 +69,11 @@ const PATH_MAX_CHARS = 200;
 const BRANCH_MAX_CHARS = 200;
 
 /** What every executed row reads when no gate of this run certified the head the table is printed
- * at. RE-EXPORTED from the one rule (`certified-head.ts`) so the table, its entry guard and its
+ * at. RE-EXPORTED from the one rule (`lean-certified-head.ts`) so the table, its entry guard and its
  * suites all read one sentence — the rule and the wording cannot drift apart. "pass" with no head
  * attached is the one word this table exists to license, and the step's entry guard refuses a log
  * like this before pass 1; the renderer still refuses to print it. */
-export { NO_GREEN_VERIFY_CELL } from "./certified-head.ts";
+export { NO_GREEN_VERIFY_CELL } from "../lean-certified-head.ts";
 
 /** One row, as the renderer, the comment and the tests all read it. */
 export interface AcceptanceRow {
@@ -283,8 +283,7 @@ export async function assertHeadIsVerified(
       `could not ask git what origin/${printedBranch} is, so the review cannot certify that it reads a verified head`,
       rows,
     );
-  if (!("head" in gate))
-    throw new ReviewInfraError(noGateCertified(printedBranch, onOrigin), rows);
+  if (!("head" in gate)) throw new ReviewInfraError(noGateCertified(printedBranch, onOrigin), rows);
   if (gate.head === onOrigin && head === onOrigin) return;
   throw new ReviewInfraError(
     movedHead(gate.head, printedBranch, onOrigin, oneLine(head, HEAD_MAX_CHARS)),
