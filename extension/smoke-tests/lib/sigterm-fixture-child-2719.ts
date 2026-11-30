@@ -31,15 +31,24 @@
  *                is the distinction AC1's route list and AC5's disclosure both rest on:
  *                the routes an in-process hook can reach, against the one it cannot.
  *
- * THE CHILD'S LIFE IS BOUNDED BY THE CHILD. The hold below is a timer, not
- * `await new Promise<never>(() => {})`: a promise that never settles keeps the event loop
- * open past its parent, so a child whose parent was killed mid-arm is reparented to init
- * and burns a core until something outside this repository notices. The timer gives the
- * child its own deadline (`PARENT_DEADLINE_MS`, several times the parent's `HOLD_MS`), so
- * the abandonment case ends by itself. The trade is that the arm can only prove what it
- * observes: the parent must report the signal as DELIVERED for a row to count, since a
- * child that ended on its own timer is otherwise indistinguishable from one the parent
- * killed.
+ * THE ABANDONMENT CASE IS BOUNDED BY THE PARENT, NOT BY THIS CHILD. The hold below is a
+ * timer, not `await new Promise<never>(() => {})`: a promise that never settles keeps the
+ * event loop open past its parent, so a child whose parent was killed mid-arm is reparented
+ * to init and burns a core until something outside this repository notices. But what makes
+ * the parent's `!r.timedOut` verdict PASS rather than time out is the PARENT, not this
+ * timer: under `await` the resolve is a microtask that runs regardless of the handle's
+ * refcount, so `unref()` cannot drain the loop here, and the child falls through into a
+ * never-settling promise that holds a core on its own. Measured on bun 1.4.5: an
+ * unsignalled child of this shape is still alive at 8 s, and one with a plain ref'd timer
+ * at the same spot is indistinguishable from it — what drains the loop is an unref'd timer
+ * that is never awaited, which this line is not. What the timer DOES do is resolve at 8 s,
+ * which ends the process and lets its own `exit` sweep clear the fixtures well inside the
+ * parent's 10 s `EXIT_DEADLINE_MS` — that margin is the only reason `!r.timedOut` is a
+ * meaningful row rather than a permanent red. So the timer is the hold and what ends the
+ * process; the parent is what bounds and judges the case. The trade is that the arm can
+ * only prove what it observes: the parent must report the signal as DELIVERED for a row to
+ * report the signal as DELIVERED for a row to count, since a child nobody ever killed is
+ * otherwise indistinguishable from one the parent killed.
  *
  * Sleeps are short and bounded; nothing here spawns, hangs unboundedly, or prints the
  * reporter's failure glyph. The child writes no reporter glyph either: it is the process
@@ -105,14 +114,16 @@ if (mode === "hooked") {
 // The leak itself: the same bytes the harness would have written, written here.
 for (const n of NAMES) writeGenerated(n, 10);
 
-/** How long the child may live without being signalled: several times the parent's
- * `HOLD_MS`, so during a normal run the parent's signal always lands first and is what
- * ends the child. When the parent is gone nobody signals, and this is what stops the
- * child holding a core after it. */
+/** How long the hold lasts: several times the parent's `HOLD_MS`, so during a normal run
+ * the parent's signal always lands first and is what ends the child. It does NOT bound an
+ * abandoned child — see the jsdoc: awaited, this timer only delays the fall-through into
+ * the never-settling hold below, and the bound on that case is the parent's
+ * `EXIT_DEADLINE_MS`. */
 const PARENT_DEADLINE_MS = 8_000;
 
-// Hold the event loop open until either the parent's signal or this child's own deadline
-// ends it — see the jsdoc: a never-settling promise keeps a reparented child spinning on a
-// core indefinitely, and no process in this repository can reap one whose name carries a
-// dead parent's pid tag.
+// Hold the event loop open until the parent's signal ends the child — see the jsdoc: a
+// never-settling promise keeps a reparented child spinning on a core indefinitely, and no
+// process in this repository can reap one whose name carries a dead parent's pid tag.
+// `unref()` is kept for what it costs nothing to keep (it would let the process drain if
+// this line were ever the last statement) and claims nothing: awaited, it changes nothing.
 await new Promise<void>((resolve) => setTimeout(resolve, PARENT_DEADLINE_MS).unref?.());
