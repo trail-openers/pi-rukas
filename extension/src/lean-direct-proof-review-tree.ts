@@ -131,3 +131,21 @@ export async function layChecks(
   }
   return true;
 }
+
+/**
+ * Whether `rel` names a file git tracks at any of `refs`: such a path is a source or an existing
+ * test, never a check, and laying the reviewer's copy over it would run the checks on bytes no commit
+ * holds.
+ */
+export async function trackedAt(
+  deps: ReviewDeps,
+  dir: string,
+  refs: readonly string[],
+  rel: string,
+): Promise<boolean> {
+  const spec = path.posix.normalize(rel.split(path.sep).join("/"));
+  for (const ref of refs)
+    if ((await gitQuiet(deps.exec, dir, ["cat-file", "-e", `${ref}:${spec}`])) !== undefined)
+      return true;
+  return false;
+}
