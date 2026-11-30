@@ -15,6 +15,7 @@
  * Split from `adversarial.ts` (AGENTS.md §12, the 500-line gate).
  */
 
+import type { ReaskRoundFailure } from "./adversarial-verdict-reask-child.ts";
 import type { AdversarialVerdict, DispatchResult, DispatchUsage } from "./types.ts";
 import { addCount, andFromProvider } from "./usage-fold.ts";
 
@@ -93,4 +94,6 @@ export interface RoundRecord {
    * `false` when the re-ask was attempted and failed (#2745). Absent for every
    * round no re-ask touched, so the record of the pre-re-ask loop is unchanged. */
   verdictFromReask?: boolean;
+  /** Why a re-ask that ran recovered nothing (#2745); present only beside `false`. */
+  reaskFailure?: ReaskRoundFailure;
 }

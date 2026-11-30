@@ -22,7 +22,14 @@ import { readFileSync } from "node:fs";
 import type { ReaskOutcome, VerdictReaskFn } from "../src/adversarial-verdict-reask-child.ts";
 import { readAdversarialVerdict } from "../src/adversarial-verdict-read.ts";
 import type { DispatchResult } from "../src/types.ts";
-import { DIFF, FENCE, armReviewer, isolateLedger } from "./lib/adversarial-reask-fixtures.ts";
+import type { AdversarialOutcome } from "../src/work-driver-adversarial-types.ts";
+import {
+  DIFF,
+  FENCE,
+  armReviewer,
+  isolateLedger,
+  setNextTranscript,
+} from "./lib/adversarial-reask-fixtures.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
@@ -85,15 +92,19 @@ for (const shape of SHAPES) {
 }
 
 let calls = 0;
-let answer: ReaskOutcome = { ok: false, reason: "no-answer" };
+let answer: ReaskOutcome | "reject" = { ok: false, reason: "no-answer" };
 const reask: VerdictReaskFn = async () => {
   calls++;
+  if (answer === "reject") throw new Error("seam rejected");
   return answer;
 };
 
-async function drive(reply: string): Promise<DispatchResult> {
+/** `transcript`: what the reviewer's dispatch reports as its session file; the
+ * default is the fixture's path, `""`/`null` (→ undefined) the no-session cases. */
+async function drive(reply: string, transcript?: string | null): Promise<DispatchResult> {
   calls = 0;
   armReviewer({ reply });
+  if (transcript !== undefined) setNextTranscript(transcript ?? undefined);
   return runAdversarialLoop(
     {
       diff: DIFF,
@@ -122,11 +133,16 @@ for (const shape of SHAPES) {
     `(AC2) ${shape.name}: the re-ask ran once and the round records a recovered verdict (asked ${String(calls)}, record ${JSON.stringify(wonRecord)})`,
   );
 
-  for (const failed of [
-    { ok: false, reason: "no-answer" },
-    { ok: false, reason: "no-session" },
-    { ok: true, text: "I already gave my verdict above." },
-  ] as ReaskOutcome[]) {
+  // Each way an ask can fail, and the kind the round record must name for it.
+  const failures: Array<[ReaskOutcome | "reject", string]> = [
+    [{ ok: false, reason: "no-answer" }, "no-answer"],
+    [{ ok: false, reason: "no-session" }, "no-session"],
+    [{ ok: false, reason: "timeout" }, "timeout"],
+    [{ ok: false, reason: "spawn-failed" }, "spawn-failed"],
+    ["reject", "spawn-failed"],
+    [{ ok: true, text: "I already gave my verdict above." }, "unreadable"],
+  ];
+  for (const [failed, kind] of failures) {
     answer = failed;
     const lost = await drive(shape.reply);
     const lostRecord = lost.adversarialRounds?.[0];
@@ -135,10 +151,47 @@ for (const shape of SHAPES) {
         lost.loopOutcome === "infra-failure" &&
         lost.adversarialRounds?.length === 1 &&
         lostRecord?.verdictFromReask === false &&
+        lostRecord.reaskFailure === kind &&
         lostRecord.verdictParsed === false,
-      `(AC2) ${shape.name}: a failed re-ask (${JSON.stringify(failed)}) ran once, stays the infra-failure, and its round records verdictFromReask false (asked ${String(calls)}, rounds ${JSON.stringify(lost.adversarialRounds)})`,
+      `(AC2) ${shape.name}: a failed re-ask (${JSON.stringify(failed)}) ran once, stays the infra-failure, and its round records verdictFromReask false with reaskFailure ${kind} (asked ${String(calls)}, rounds ${JSON.stringify(lost.adversarialRounds)})`,
     );
   }
+  assert(
+    !("reaskFailure" in (wonRecord ?? {})),
+    `(AC2) ${shape.name}: a recovered round names no failure`,
+  );
+
+  // A dispatch that named no session file: no child is asked, so no attempt is
+  // recorded — the record is the pre-feature one (adversarial-usage.ts RoundRecord).
+  for (const transcript of ["", null]) {
+    answer = { ok: true, text: "VERDICT: ISSUES_FOUND" };
+    const none = await drive(shape.reply, transcript);
+    assert(
+      calls === 0 &&
+        none.loopOutcome === "infra-failure" &&
+        Array.isArray(none.adversarialRounds) &&
+        none.adversarialRounds.length === 0,
+      `(AC2) ${shape.name}: transcript ${JSON.stringify(transcript)} — no child asked, no attempt recorded (asked ${String(calls)}, rounds ${JSON.stringify(none.adversarialRounds)})`,
+    );
+  }
+  setNextTranscript(undefined);
+}
+
+// The /work driver's `adversarial-round` event carries the record's re-ask fields.
+{
+  const { roundsRecords } = await import("../src/work-driver-adversarial-reentry.ts");
+  const { outcomeEvents } = await import("../src/work-driver-adversarial-fanout-events.ts");
+  answer = { ok: false, reason: "no-session" };
+  const lost = await drive(SHAPES[0]?.reply ?? "");
+  const events = outcomeEvents(
+    [{ id: "ws", records: roundsRecords(lost) } as unknown as AdversarialOutcome],
+    false,
+  ).filter((e) => e.kind === "adversarial-round");
+  const ev = events[0] as { verdictFromReask?: boolean; reaskFailure?: string } | undefined;
+  assert(
+    events.length === 1 && ev?.verdictFromReask === false && ev.reaskFailure === "no-session",
+    `(AC2) the adversarial-round event carries verdictFromReask false and reaskFailure no-session (got ${JSON.stringify(events)})`,
+  );
 }
 
 // The off arm attempts nothing and records nothing new.
