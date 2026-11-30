@@ -53,7 +53,7 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
   );
 }
 
-// (A/B2) a seeded defect, proven CRITICAL → the report-only handback naming it; never done.
+// (A/B2) a seeded regression, proven CRITICAL → disclosed on a `done`: the review never blocks.
 {
   const r = await direct(
     reviewer(
@@ -64,12 +64,10 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
   );
   invariants("B2 proven CRITICAL", r);
   assert(
-    r.outcome?.kind === "error" &&
-      /review blocked the direct head \(proven CRITICAL regression: add\(\) subtracts its operands/.test(
-        r.outcome?.message ?? "",
-      ) &&
+    r.outcome?.kind === "done" &&
+      /CRITICAL proven regression: add\(\) subtracts its operands/.test(r.outcome?.reason ?? "") &&
       /provenCritical=1/.test(r.outcome?.reason ?? ""),
-    `(B2) a proven CRITICAL hands back naming it (${r.outcome?.kind}: ${r.outcome?.message ?? r.threw?.message})`,
+    `(B2) a proven CRITICAL regression is disclosed, not blocked (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
   );
   assert(
     (r.outcome?.dispatches ?? []).length === 1,
