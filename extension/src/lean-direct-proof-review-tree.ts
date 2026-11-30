@@ -1,57 +1,97 @@
 /**
- * lean-direct-proof-review-tree — the git facts the proof review guards: the head it reviewed, read
- * everywhere it can move.
+ * lean-direct-proof-review-tree — the proof review's scratch trees, and the refs it guards.
  *
- * The scratch tree shares the run repo's refs and its remotes, so the reviewer child or a check it
- * names can move the run's branch without touching the run's worktree. The step therefore reads the
- * branch at every place it lives — origin itself, the remote-tracking ref, the local branch, the run
- * worktree's HEAD — before the child runs and again after the child and after the checks. Any
- * difference is "the head moved", and the step never reports `done` over a head it did not review.
+ * A scratch tree is a LOCAL CLONE of the run repo (`--shared`, so no object is copied) detached at
+ * one commit, with its `origin` removed: a child or a check working in it moves only the clone's own
+ * refs and has no remote to push to. Nothing stops a process from naming the run repo by its path, so
+ * the step also snapshots EVERY ref of the run repo, origin's heads and the run worktree's HEAD before
+ * the child runs and compares after the child and after the checks: any difference is incomplete,
+ * and the step never reports `done` over a repo that changed under it.
  */
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { checkPathProblem } from "./lean-direct-proof-review-checks.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
-import { removeWorktree } from "./lean/review-tree.ts";
 import { gitQuiet } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import { traceWarn } from "./trace.ts";
 import { provisionWorktree } from "./worktree-provision.ts";
 
-/** Where the branch lives, as one comparable string; an unreadable place reads as `?`. */
-export async function headSnapshot(
+/** Every ref of the run repo, origin's heads, and the run worktree's HEAD: name -> object. */
+export async function refsSnapshot(
   deps: ReviewDeps,
   repoRoot: string,
   issue: number,
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const lines = async (cwd: string, argv: string[]): Promise<string[]> =>
+    ((await gitQuiet(deps.exec, cwd, argv))?.stdout ?? "?").split("\n").filter((l) => l !== "");
+  for (const l of await lines(repoRoot, ["for-each-ref", "--format=%(objectname) %(refname)"])) {
+    const [sha, name] = l.split(" ");
+    out.set(`local ${name ?? "?"}`, sha ?? "?");
+  }
+  for (const l of await lines(repoRoot, ["ls-remote", "origin"])) {
+    const [sha, name] = l.split("\t");
+    out.set(`origin ${name ?? "?"}`, sha ?? "?");
+  }
+  const wt = await lines(specifyWorktreePath(repoRoot, issue), ["rev-parse", "HEAD"]);
+  out.set("worktree HEAD", wt[0] ?? "?");
+  return out;
+}
+
+/** What moved between two snapshots, or `undefined`: the run's branch first, then any other ref. */
+export function refsMoved(
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
   branch: string,
-): Promise<string> {
-  const read = async (cwd: string, argv: string[]): Promise<string> =>
-    (await gitQuiet(deps.exec, cwd, argv))?.stdout.trim().split(/\s/)[0] ?? "?";
-  return [
-    `origin=${await read(repoRoot, ["ls-remote", "origin", `refs/heads/${branch}`])}`,
-    `tracking=${await read(repoRoot, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`])}`,
-    `local=${await read(repoRoot, ["rev-parse", "--verify", "-q", `refs/heads/${branch}`])}`,
-    `worktree=${await read(specifyWorktreePath(repoRoot, issue), ["rev-parse", "HEAD"])}`,
-  ].join(" ");
+): string | undefined {
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter(
+    (k) => before.get(k) !== after.get(k),
+  );
+  if (changed.length === 0) return undefined;
+  const say = (k: string) =>
+    `${k} ${(before.get(k) ?? "absent").slice(0, 12)} -> ${(after.get(k) ?? "absent").slice(0, 12)}`;
+  const own = [
+    `local refs/heads/${branch}`,
+    `local refs/remotes/origin/${branch}`,
+    `origin refs/heads/${branch}`,
+    "worktree HEAD",
+  ];
+  const head = changed.filter((k) => own.includes(k));
+  const list = (ks: string[]) => ks.slice(0, 5).map(say).join(", ");
+  return head.length > 0
+    ? `the head moved (${list(head)})`
+    : `a ref of the run repo moved (${list(changed)})`;
 }
 
 /**
- * Make (or remake) a scratch tree detached at `ref`, provisioned the way the review fixer's tree is
- * (`provisionWorktree`: the project's linked dependencies), so a check that imports the project can
- * resolve it. `false` when git could not make it.
+ * Make (or remake) a scratch tree at `dir`: a shared local clone of the run repo detached at `ref`,
+ * its `origin` removed, provisioned the way the review fixer's tree is (`provisionWorktree`: the
+ * project's linked dependencies) so a check that imports the project can resolve it. `false` when git
+ * could not make it.
  */
 export async function openScratch(
   deps: ReviewDeps,
   repoRoot: string,
-  wt: string,
+  dir: string,
   ref: string,
 ): Promise<boolean> {
-  if (existsSync(wt)) await removeWorktree(deps, repoRoot, wt);
-  const made = await gitQuiet(deps.exec, repoRoot, ["worktree", "add", "--detach", wt, ref]);
-  if (made === undefined) return false;
-  const provision = await provisionWorktree(deps.exec, repoRoot, wt);
+  rmSync(dir, { recursive: true, force: true });
+  const steps: [string, string[]][] = [
+    [repoRoot, ["clone", "-q", "--shared", "--no-checkout", repoRoot, dir]],
+    [dir, ["checkout", "-q", "--detach", ref]],
+    [dir, ["remote", "remove", "origin"]],
+  ];
+  for (const [cwd, argv] of steps)
+    if ((await gitQuiet(deps.exec, cwd, argv)) === undefined) return false;
+  const provision = await provisionWorktree(deps.exec, repoRoot, dir);
   if (provision.problem !== undefined) traceWarn(`lean proof review: ${provision.problem}`);
   return true;
+}
+
+/** Remove a scratch tree; it is a plain directory, registered nowhere. */
+export function closeScratch(dir: string): void {
+  rmSync(dir, { recursive: true, force: true });
 }
 
 /** The named check files' bytes, read only where each is a regular file inside `root`. */

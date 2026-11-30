@@ -9,8 +9,8 @@
  *
  *  1. ONE reviewer child (`FIXER_ROLE`, because the seat must write its checks and the adversarial
  *     role cannot write; its wall clock is the adversarial reviewer's own `adversarialChildBoundMs`,
- *     tightened by the step's armed budget), in a SCRATCH worktree detached at the head — never the
- *     run's worktree — briefed with the problem and criteria, the range `base..head` and the direct
+ *     tightened by the step's armed budget), in a SCRATCH clone detached at the head with no remote —
+ *     never the run's worktree (`lean-direct-proof-review-tree.ts`) — briefed with the problem and criteria, the range `base..head` and the direct
  *     step's own gate record, and told to write one check per finding and reply in a fixed grammar;
  *  2. the DRIVER running each check (`lean-direct-proof-review-checks.ts`) in that tree, reset to the
  *     head with only the checks laid back on top;
@@ -42,10 +42,12 @@ import {
 } from "./lean-direct-proof-review-checks.ts";
 import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
 import {
-  headSnapshot,
+  closeScratch,
   layChecks,
   openScratch,
   readChecks,
+  refsMoved,
+  refsSnapshot,
 } from "./lean-direct-proof-review-tree.ts";
 import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
 import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
@@ -56,7 +58,6 @@ import { fixWriteFence } from "./lean/review-deps.ts";
 import { assertReviewEntry } from "./lean/review-entry.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
 import { reviewedHead } from "./lean/review-git.ts";
-import { removeWorktree } from "./lean/review-tree.ts";
 import { specifyBranch } from "./lean/specify-tree.ts";
 import { DISPATCHES_MAX_ROWS } from "./lean/state-dispatches.ts";
 import type { Outcome } from "./lean/state.ts";
@@ -153,14 +154,12 @@ export async function directProofReview(
     budgetFor(config, "review"),
     stepDispatchArms(ctx, minutes * 60_000, "review"),
   );
+  const before = await refsSnapshot(deps, repoRoot, issue);
+  const moved = async (): Promise<string | undefined> =>
+    refsMoved(before, await refsSnapshot(deps, repoRoot, issue), branch);
   const scratch = worktreePath(repoRoot, `lean-${String(issue)}-proof-${String(ctx.now())}`);
   if (!(await openScratch(deps, repoRoot, scratch, head)))
     throw new ReviewInfraError(`could not make the proof review's scratch tree at ${head}`, rows);
-  const before = await headSnapshot(deps, repoRoot, issue, branch);
-  const moved = async (): Promise<string | undefined> => {
-    const now = await headSnapshot(deps, repoRoot, issue, branch);
-    return now === before ? undefined : `the head moved (before: ${before}; after: ${now})`;
-  };
   const checkEnv = proofCheckEnv();
   try {
     const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
@@ -256,7 +255,7 @@ export async function directProofReview(
         }
       }
     } finally {
-      if (baseTree !== undefined) await removeWorktree(deps, repoRoot, baseTree);
+      if (baseTree !== undefined) closeScratch(baseTree);
     }
     const afterChecks = await moved();
     if (afterChecks !== undefined) return incomplete(afterChecks);
@@ -271,6 +270,6 @@ export async function directProofReview(
     };
   } finally {
     checkEnv.dispose();
-    await removeWorktree(deps, repoRoot, scratch);
+    closeScratch(scratch);
   }
 }

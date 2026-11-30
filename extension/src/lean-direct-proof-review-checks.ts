@@ -14,13 +14,10 @@
  * The reply grammar is strict for the same reason: a reply missing `REVIEW: DONE`, or holding a
  * `FINDING:` line the grammar does not read, is unreadable, and unreadable is never clean.
  */
-import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createChildForgeConfigDir, stripForgeCredentials } from "./child-forge-env.ts";
 import { execp } from "./exec.ts";
-import { FIXER_ROLE } from "./lean/step-budget.ts";
-import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
 
 export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
 export type ProofSeverity = (typeof PROOF_SEVERITIES)[number];
@@ -133,19 +130,60 @@ interface CheckRun {
   output: string;
 }
 
+/** The variables a check inherits: the toolchain's locators and the locale, nothing that holds a key. */
+const CHECK_ENV_ALLOW = [
+  "PATH",
+  "LANG",
+  "LANGUAGE",
+  "LC_ALL",
+  "LC_CTYPE",
+  "LC_MESSAGES",
+  "TERM",
+  "TZ",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "JAVA_HOME",
+  "GOROOT",
+  "GOPATH",
+  "CARGO_HOME",
+  "RUSTUP_HOME",
+  "PYENV_ROOT",
+  "VIRTUAL_ENV",
+  "CONDA_PREFIX",
+  "NVM_DIR",
+  "NODE_PATH",
+  "BUN_INSTALL",
+  "VOLTA_HOME",
+];
+
 /**
- * The env a check runs with: the reviewer child's, never the driver's. The project-command scrub every
- * driver-run project command gets (`verifyChildEnv`: no driver knob), the forge login stripped the way
- * a non-ops child's is, its config roots pointed at an empty directory, and no git prompt or ssh
- * transport, so a check cannot push over ssh or answer a credential prompt. Pushes git can still make
- * (a local remote) are caught by the step's head re-read, not here.
+ * The env a check runs with: an ALLOW-LIST, not a scrub. The locale and the toolchain locators pass;
+ * every other variable — model keys, cloud keys, forge tokens, driver knobs — does not exist for it.
+ * `HOME` and `TMPDIR` are a throwaway directory, so no credential file under the operator's home is
+ * read, and git refuses every transport (`protocol.allow=never`) and every prompt, so a check cannot
+ * push even to a path.
  */
 export function proofCheckEnv(): { env: NodeJS.ProcessEnv; dispose: () => void } {
-  const env: Record<string, string | undefined> = { ...verifyChildEnv() };
-  const root = mkdtempSync(path.join(tmpdir(), "lean-proof-forge-"));
-  stripForgeCredentials(env, FIXER_ROLE, createChildForgeConfigDir(root));
-  env.GIT_TERMINAL_PROMPT = "0";
-  env.GIT_SSH_COMMAND = "false";
+  const root = mkdtempSync(path.join(tmpdir(), "lean-proof-env-"));
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of CHECK_ENV_ALLOW) {
+    const v = process.env[name];
+    if (v !== undefined) env[name] = v;
+  }
+  const tmp = path.join(root, "tmp");
+  mkdirSync(tmp);
+  Object.assign(env, {
+    HOME: root,
+    TMPDIR: tmp,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_SSH_COMMAND: "false",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "protocol.allow",
+    GIT_CONFIG_VALUE_0: "never",
+  });
   return { env, dispose: () => rmSync(root, { recursive: true, force: true }) };
 }
 
