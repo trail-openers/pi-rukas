@@ -26,12 +26,14 @@
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import {
+  PROOF_CHECKS_TOTAL_MS,
   PROOF_MAX_FINDINGS,
   type ProofFinding,
   type ProofVerdict,
   atBase,
   parseProofReply,
   proofCheckEnv,
+  proofClock,
   proveFinding,
 } from "./lean-direct-proof-review-checks.ts";
 import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
@@ -205,6 +207,7 @@ export async function directProofReview(
     // A finding red at the head is asked once more at the BASE, in a second tree made only when the
     // first one needs it: green there is a regression, red there too is disclosed and never blocks.
     let baseTree: string | undefined;
+    const clock = proofClock(PROOF_CHECKS_TOTAL_MS, stopped);
     const atBaseOf = async (finding: ProofFinding): Promise<ProofVerdict> => {
       if (baseTree === undefined) {
         baseTree = `${scratch}-base`;
@@ -214,31 +217,40 @@ export async function directProofReview(
         )
           return { proven: true, why: "at base: the base tree could not be made" };
       }
-      const b = await atBase(baseTree, finding, { env: checkEnv.env });
+      const b = await atBase(baseTree, finding, { env: checkEnv.env, clock });
+      if (b.kind === "stopped") return { proven: true, stopped: b.why, why: `stopped: ${b.why}` };
       return b.kind === "unrunnable"
         ? { proven: true, why: `at base: ${b.why}` }
         : { proven: true, regression: b.kind === "green", why: b.why };
     };
+    let stop: string | undefined;
     try {
       for (const [i, finding] of reply.findings.entries()) {
-        const clock = stopped();
-        if (clock !== undefined) return incomplete(clock);
-        let verdict: ProofVerdict =
-          i < PROOF_MAX_FINDINGS
-            ? await proveFinding(scratch, finding, { env: checkEnv.env })
+        const blocked = judged.some((j) => isRegression(j) && j.finding.severity === "CRITICAL");
+        let verdict: ProofVerdict = blocked
+          ? { proven: false, why: "not run: a proven CRITICAL regression already blocks" }
+          : i < PROOF_MAX_FINDINGS
+            ? await proveFinding(scratch, finding, { env: checkEnv.env, clock })
             : {
                 proven: false,
                 why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run`,
               };
-        if (verdict.proven) verdict = await atBaseOf(finding);
+        if (verdict.proven && verdict.stopped === undefined && verdict.regression === undefined)
+          verdict = await atBaseOf(finding);
         judged = [...judged, { finding, verdict }];
+        if (verdict.stopped !== undefined) {
+          stop = verdict.stopped;
+          break;
+        }
       }
     } finally {
       if (baseTree !== undefined) await removeWorktree(deps, repoRoot, baseTree);
     }
     const afterChecks = await moved();
     if (afterChecks !== undefined) return incomplete(afterChecks);
+    // A stop after a proven CRITICAL regression still reports the block it proved.
     const critical = judged.find((j) => isRegression(j) && j.finding.severity === "CRITICAL");
+    if (critical === undefined && stop !== undefined) return incomplete(stop);
     if (critical !== undefined)
       return handback(
         `review blocked the direct head (proven CRITICAL regression: ${neutraliseEvidence(`${critical.finding.claim} — ${critical.finding.check}`).slice(0, 240)}); report only, no fix wave on this route`,

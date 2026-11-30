@@ -43,6 +43,8 @@ export interface ProofVerdict {
   proven: boolean;
   /** Set once the base run is asked: green there (a regression), or red there too. */
   regression?: boolean;
+  /** The clock stopped the runs before a verdict: the step's stop, not a fact about the check. */
+  stopped?: string;
   why: string;
 }
 
@@ -50,6 +52,8 @@ export interface ProofVerdict {
 export const PROOF_RUNS = 3;
 /** One run's wall clock. */
 export const PROOF_CHECK_TIMEOUT_MS = 3 * 60_000;
+/** The wall all of one review's check runs share, whatever the step's own bound says. */
+export const PROOF_CHECKS_TOTAL_MS = 15 * 60_000;
 /** The most findings the driver will run; the rest are disclosed unproven. */
 export const PROOF_MAX_FINDINGS = 6;
 const OUTPUT_MAX = 4 * 1024 * 1024;
@@ -98,6 +102,29 @@ const ASSERTION =
 /** Output that says the check never reached its assertions: collection, import, syntax, setup. */
 const NOT_REACHED =
   /ModuleNotFoundError|\bImportError\b|\bSyntaxError\b|\bIndentationError\b|errors? during collection|\bERROR collecting\b|collected 0 items|no tests ran|Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND|command not found|No such file or directory|\[build failed\]|\[setup failed\]|fixture '[^']*' not found|error\[E\d{4}\]/i;
+
+/**
+ * What the checks may still spend, read before EVERY run: the step's own stop (its budget or the cycle
+ * deadline's reserve), or the checks' fixed total cap, which holds even when the step bound is inert.
+ * `leftMs` clamps each run's timeout so no run outlives the cap.
+ */
+export interface ProofClock {
+  stop: () => string | undefined;
+  leftMs: () => number;
+}
+
+export function proofClock(capMs: number, stepStop: () => string | undefined): ProofClock {
+  const start = Date.now();
+  const leftMs = (): number => capMs - (Date.now() - start);
+  return {
+    leftMs,
+    stop: () =>
+      stepStop() ??
+      (leftMs() <= 0
+        ? `the proof checks spent their ${String(Math.round(capMs / 60_000))}-minute cap`
+        : undefined),
+  };
+}
 
 /** One run, as the driver saw it. */
 interface CheckRun {
@@ -160,6 +187,14 @@ export function checkPathProblem(root: string, rel: string): string | undefined 
   return undefined;
 }
 
+/** One run's timeout: the per-run wall, clamped to what the clock leaves. */
+function runTimeout(timeoutMs: number | undefined, clock: ProofClock | undefined): number {
+  return Math.max(
+    1,
+    Math.min(timeoutMs ?? PROOF_CHECK_TIMEOUT_MS, clock?.leftMs() ?? Number.POSITIVE_INFINITY),
+  );
+}
+
 /** Why one red run cannot count as an assertion failure, or `undefined` when it does. */
 function notAnAssertion(run: CheckRun): string | undefined {
   if (run.timedOut) return "timed out or was killed";
@@ -178,7 +213,7 @@ function notAnAssertion(run: CheckRun): string | undefined {
 export async function proveFinding(
   root: string,
   finding: ProofFinding,
-  opts: { timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
+  opts: { timeoutMs?: number; env?: NodeJS.ProcessEnv; clock?: ProofClock } = {},
 ): Promise<ProofVerdict> {
   const bad = checkPathProblem(root, finding.check);
   if (bad !== undefined) return { proven: false, why: bad };
@@ -187,10 +222,12 @@ export async function proveFinding(
   const own = opts.env === undefined ? proofCheckEnv() : undefined;
   try {
     for (let i = 1; i <= PROOF_RUNS; i++) {
+      const stopped = opts.clock?.stop();
+      if (stopped !== undefined) return { proven: false, stopped, why: `stopped: ${stopped}` };
       const run = await runOnce(
         root,
         finding.command,
-        opts.timeoutMs ?? PROOF_CHECK_TIMEOUT_MS,
+        runTimeout(opts.timeoutMs, opts.clock),
         opts.env ?? own?.env ?? {},
       );
       const why = notAnAssertion(run);
@@ -214,14 +251,16 @@ export async function proveFinding(
 export async function atBase(
   root: string,
   finding: ProofFinding,
-  opts: { timeoutMs?: number; env: NodeJS.ProcessEnv },
-): Promise<{ kind: "green" | "red" | "unrunnable"; why: string }> {
+  opts: { timeoutMs?: number; env: NodeJS.ProcessEnv; clock?: ProofClock },
+): Promise<{ kind: "green" | "red" | "unrunnable" | "stopped"; why: string }> {
   if (checkPathProblem(root, finding.check) !== undefined)
     return { kind: "unrunnable", why: "the check file is not in the base tree" };
+  const stopped = opts.clock?.stop();
+  if (stopped !== undefined) return { kind: "stopped", why: stopped };
   const run = await runOnce(
     root,
     finding.command,
-    opts.timeoutMs ?? PROOF_CHECK_TIMEOUT_MS,
+    runTimeout(opts.timeoutMs, opts.clock),
     opts.env,
   );
   if (run.code === 0) return { kind: "green", why: "green at base" };
