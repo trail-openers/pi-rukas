@@ -54,29 +54,37 @@ const OUTPUT_MAX = 4 * 1024 * 1024;
 /** The reply's last word, on a line of its own. */
 export const REVIEW_DONE = "REVIEW: DONE";
 
-/** Read the reviewer's reply. Strict: anything off-grammar is unreadable. */
+/**
+ * One finding line, exactly: four fields split from the LEFT, so a `|` inside the claim stays in the
+ * claim and never shifts a field. The path and the command hold no `|` (a piped command is not a
+ * finding the driver will run), and the claim may not end in one.
+ */
+const FINDING_LINE =
+  /^FINDING: (CRITICAL|HIGH|MEDIUM|LOW) \| ([^|\s][^|]*?) \| ([^|\s][^|]*?) \| ([^|\s].*?)$/;
+/** A line that looks like a finding, however it is dressed: it must then be one, exactly. */
+const LOOKS_LIKE_FINDING = /finding\W*:/i;
+
+/**
+ * Read the reviewer's reply. Strict: the last non-empty line is `REVIEW: DONE`, and every line that
+ * looks like a finding (a bullet, bold, backticks, another case) must match the grammar exactly, or
+ * the reply is unreadable. A dropped finding would read as a clean review.
+ */
 export function parseProofReply(text: string): ProofReply {
   const lines = text.split("\n").map((l) => l.trim());
-  if (!lines.includes(REVIEW_DONE)) return { ok: false, why: `no "${REVIEW_DONE}" line` };
+  const last = [...lines].reverse().find((l) => l !== "");
+  if (last !== REVIEW_DONE) return { ok: false, why: `the last line is not "${REVIEW_DONE}"` };
   const findings: ProofFinding[] = [];
   for (const line of lines) {
-    if (!line.startsWith("FINDING:")) continue;
-    const parts = line
-      .slice("FINDING:".length)
-      .split(" | ")
-      .map((p) => p.trim());
-    const severity = parts[0] as ProofSeverity;
-    const claim = parts[parts.length - 1] ?? "";
-    const command = parts.slice(2, -1).join(" | ");
-    if (
-      parts.length < 4 ||
-      !PROOF_SEVERITIES.includes(severity) ||
-      parts[1] === "" ||
-      command === "" ||
-      claim === ""
-    )
+    if (!LOOKS_LIKE_FINDING.test(line)) continue;
+    const m = FINDING_LINE.exec(line);
+    if (m === null || /\|\s*$/.test(m[4] as string))
       return { ok: false, why: `an unreadable finding line: ${line.slice(0, 160)}` };
-    findings.push({ severity, check: parts[1] as string, command, claim });
+    findings.push({
+      severity: m[1] as ProofSeverity,
+      check: (m[2] as string).trim(),
+      command: (m[3] as string).trim(),
+      claim: (m[4] as string).trim(),
+    });
   }
   return { ok: true, findings };
 }
