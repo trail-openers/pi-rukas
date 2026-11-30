@@ -10,9 +10,12 @@
  * release before it, read against a golden captured from that release.
  */
 import assert from "node:assert";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { directTestFileProblem } from "../src/lean-direct-fold.ts";
+import { execp } from "../src/exec.ts";
+import { directSourceRoots, directTestFileProblem } from "../src/lean-direct-fold.ts";
 import { directPrompt } from "../src/lean-direct-prompt.ts";
 import { withEnv } from "./lib/env-scope.ts";
 
@@ -56,13 +59,19 @@ for (const value of [undefined, "", "1"]) {
     assert.ok(/complete fix/i.test(text), "the brief asks for a complete fix");
     assert.ok(/tests of your own/i.test(text), "the seat is told to self-test");
     assert.ok(/Then write the implementation/.test(text), "implementation comes before tests");
-    assert.ok(/find every place the behaviour lives/.test(text), "the seat locates the behaviour first");
+    assert.ok(
+      /find every place the behaviour lives/.test(text),
+      "the seat locates the behaviour first",
+    );
     assert.ok(/reverted/i.test(text), "the seat is told its test files are not shipped");
     assert.ok(
       text.includes("Change nothing the issue does not ask for"),
       "the no-scope-creep clause stays",
     );
-    assert.ok(!text.includes("EXISTING tests, never to add new ones"), "the runner allows own tests");
+    assert.ok(
+      !text.includes("EXISTING tests, never to add new ones"),
+      "the runner allows own tests",
+    );
   });
 }
 
@@ -83,13 +92,79 @@ const SELF_TEST_PATHS = [
 await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_COMPLETE_FIX: undefined }, async () => {
   for (const loc of [NO_LOCATION, ROOT_LOCATION])
     for (const rel of SELF_TEST_PATHS)
-      assert.ok(directTestFileProblem(rel, loc) !== undefined, `${rel} is reverted (${JSON.stringify(loc)})`);
+      assert.ok(
+        directTestFileProblem(rel, loc) !== undefined,
+        `${rel} is reverted (${JSON.stringify(loc)})`,
+      );
   for (const rel of ["src/widget.py", "pkg/testing_utils/core.py", "package.json"])
     assert.equal(directTestFileProblem(rel, NO_LOCATION), undefined, `${rel} is source`);
 });
+// (4) A configured test directory that is a SOURCE PACKAGE root at the base (a package marker in it):
+// its source is kept and its tests are still reverted. A test directory with no marker, whatever its
+// name, keeps the strict rule. Off the switch, the release's rule reverts everything in it.
+const PACKAGE_ROOT = { testDir: "toqito", testGlob: "test_*.py" };
+const E2E = { testDir: "e2e", testGlob: "*.spec.ts" };
+const repo = mkdtempSync(join(tmpdir(), "lean-direct-roots-"));
+const g = (...argv: string[]) => execFileSync("git", argv, { cwd: repo }).toString().trim();
+g("init", "-q");
+mkdirSync(join(repo, "toqito/state_props"), { recursive: true });
+mkdirSync(join(repo, "e2e"), { recursive: true });
+writeFileSync(join(repo, "toqito/__init__.py"), "");
+writeFileSync(join(repo, "e2e/helpers.ts"), "export {};\n");
+g("add", "-A");
+g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base");
+const base = g("rev-parse", "HEAD");
+await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_COMPLETE_FIX: undefined }, async () => {
+  const roots = await directSourceRoots(execp, repo, base, PACKAGE_ROOT);
+  assert.deepEqual(roots, ["toqito"], "the package root is found by its marker");
+  assert.deepEqual(await directSourceRoots(execp, repo, base, E2E), [], "e2e has no marker");
+  for (const rel of ["toqito/state_props/entropy.py", "toqito/state_props/_utils.py"])
+    assert.equal(
+      directTestFileProblem(rel, PACKAGE_ROOT, roots),
+      undefined,
+      `${rel} is source in a package root`,
+    );
+  assert.ok(
+    directTestFileProblem("toqito/state_props/entropy.py", PACKAGE_ROOT) !== undefined,
+    "without the root's marker the strict rule stands",
+  );
+  for (const rel of [
+    "toqito/state_props/tests/test_entropy.py",
+    "toqito/conftest.py",
+    "toqito/test_x.py",
+  ])
+    assert.ok(
+      directTestFileProblem(rel, PACKAGE_ROOT, roots) !== undefined,
+      `${rel} is still a test`,
+    );
+  for (const rel of ["e2e/helpers.ts", "e2e/fixtures/expected.json"])
+    assert.ok(
+      directTestFileProblem(rel, E2E, []) !== undefined,
+      `${rel} stays reverted in a marker-less test dir`,
+    );
+});
 await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_COMPLETE_FIX: "0" }, async () => {
-  assert.equal(directTestFileProblem("tests/helpers.py", NO_LOCATION), undefined, "off: the release's rule");
-  assert.equal(directTestFileProblem("conftest.py", NO_LOCATION), undefined, "off: the release's rule");
+  assert.deepEqual(
+    await directSourceRoots(execp, repo, base, PACKAGE_ROOT),
+    [],
+    "off: no source roots",
+  );
+});
+await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_COMPLETE_FIX: "0" }, async () => {
+  assert.ok(
+    directTestFileProblem("toqito/state_props/entropy.py", PACKAGE_ROOT) !== undefined,
+    "off: the release's rule",
+  );
+  assert.equal(
+    directTestFileProblem("tests/helpers.py", NO_LOCATION),
+    undefined,
+    "off: the release's rule",
+  );
+  assert.equal(
+    directTestFileProblem("conftest.py", NO_LOCATION),
+    undefined,
+    "off: the release's rule",
+  );
 });
 
 console.log("✓ test-lean-direct-complete-fix");

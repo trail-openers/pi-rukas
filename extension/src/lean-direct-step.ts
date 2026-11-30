@@ -1,3 +1,12 @@
+import path from "node:path";
+import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
+import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
+import { normaliseDirectBuild } from "./lean-direct-fold.ts";
+import { LENGTH_REBUY_NOTE, leanDirectLengthRebuyEnabled } from "./lean-direct-length-rebuy.ts";
+import { directPrompt, directRegressionPrompt } from "./lean-direct-prompt.ts";
+import { leanDirectRegressionRoundEnabled } from "./lean-direct-regression-round-switch.ts";
+import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
+import type { DirectVerify } from "./lean-direct-verify.ts";
 /**
  * lean-direct-step — the `direct` step: one plain build at the issue, before any oracle exists.
  *
@@ -25,13 +34,7 @@
  * fall-through, never an error: the spec path is the answer to "the direct attempt produced
  * nothing", and it is still there.
  */
-import path from "node:path";
-import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
-import { normaliseDirectBuild } from "./lean-direct-fold.ts";
-import { directPrompt, directRegressionPrompt } from "./lean-direct-prompt.ts";
-import { leanDirectRegressionRoundEnabled } from "./lean-direct-regression-round-switch.ts";
-import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
-import type { DirectVerify } from "./lean-direct-verify.ts";
+import { changedSet } from "./lean/build-git.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
@@ -182,7 +185,7 @@ export async function runDirectAttempt(
       return { ok: false as const };
     });
   if (config.ok === false) return fell(DIRECT_FELL_CONFIG);
-  const prompt = directPrompt({
+  let prompt = directPrompt({
     issue: ctx.issue,
     spec,
     worktree: wt,
@@ -204,6 +207,7 @@ export async function runDirectAttempt(
   // armed the child it stopped on, so `fired` is read from THAT arming and kept: asking a fresh
   // arming about a child it never armed is how a stop goes unseen.
   let firedOnChild: BudgetFired | undefined;
+  let lengthRebought = false;
   for (let tries = 0; ; tries++) {
     const budget = deps.arm(config.config.buildRow);
     const result = await deps.dispatch(
@@ -219,6 +223,20 @@ export async function runDirectAttempt(
       // child's are, and `review` is the first to judge them.
       if (tries >= retriesAllowed) break;
       trace(`lean/direct: child stopped on its ${firedOnChild.limit} ceiling — re-buying once`);
+      continue;
+    }
+    // A child cut at its output cap before it changed anything is re-bought once with a note
+    // (`lean-direct-length-rebuy.ts`); one that wrote is kept, because the fold reads the tree.
+    if (
+      leanDirectLengthRebuyEnabled() &&
+      !lengthRebought &&
+      result.stopReason === "length" &&
+      tries < retriesAllowed &&
+      (await changedSource(deps.exec, wt, headBefore, config.config.verify)) === 0
+    ) {
+      trace("lean/direct: child was cut at its output cap with an unchanged tree — re-buying once");
+      prompt = `${prompt}\n${LENGTH_REBUY_NOTE}`;
+      lengthRebought = true;
       continue;
     }
     // A child that died is not a verdict on the work: the fold below keeps what it wrote, and
@@ -285,9 +303,16 @@ export async function runDirectAttempt(
       fence,
       rows,
     );
-    if (fixed !== undefined) {
+    if ("verify" in fixed) {
       delivered = fixed.head;
       verify = fixed.verify;
+    } else {
+      // The first head's tree, possibly on a new commit above the rejected round (see keepFirst).
+      if (fixed.head !== undefined) delivered = fixed.head;
+      verify = {
+        ...verify,
+        reason: clipReason(`regression round rejected (${fixed.rejected}); ${verify.reason}`),
+      };
     }
   }
   trace(`lean/direct: delivered ${delivered.slice(0, 8)} (${verify.verdict} on its own gate)`);
@@ -302,8 +327,8 @@ export async function runDirectAttempt(
 /**
  * The ONE fix round a red direct gate buys. Returns the newer head and its gate ONLY when the round
  * earned it: the fold kept source, the head still differs from the run's base, and the gate is now
- * green. Every other ending puts the worktree back on the first head and returns `undefined`, so
- * the first head and its red stand. Those endings are: a throw, a fold that kept nothing or could
+ * green. Every other ending puts the worktree back on the first head and returns why, so the
+ * first head and its red stand, and the record names the rejected round. Those endings are: a throw, a fold that kept nothing or could
  * not account for the tree, a child that moved HEAD itself, an emptied change, or a gate still red
  * or unknown. The round is bounded by the step's re-buy purse, like the re-buy (see the caller).
  */
@@ -317,19 +342,46 @@ async function regressionRound(
   config: Awaited<ReturnType<DirectStepDeps["configure"]>>,
   fence: ReturnType<typeof directWriteFence>,
   rows: DispatchUsageRow[],
-): Promise<{ head: string; verify: DirectVerify } | undefined> {
+): Promise<{ head: string; verify: DirectVerify } | { rejected: string; head?: string }> {
   const git = (argv: string[]) =>
     deps
       .exec("git", { argv, cwd: wt, timeout: 60_000, maxBuffer: 1024 * 1024 })
       .then((r) => ({ ok: true, out: (r?.stdout ?? "").trim() }))
       .catch(() => ({ ok: false, out: "" }));
-  const keepFirst = async (why: string): Promise<undefined> => {
-    await git(["reset", "-q", "--hard", head]);
+  // A round that did not earn its head is recorded, not erased. When it made a commit, the delivered
+  // head becomes a commit ON TOP of it whose tree is the first head's, so the bytes delivered are the
+  // first head's and the round stays in the branch history an offline grade can read. When that
+  // commit cannot be made, the tree is put back on the first head as before.
+  const keepFirst = async (why: string): Promise<{ rejected: string; head?: string }> => {
+    const tip = (await git(["rev-parse", "HEAD"])).out;
+    // Only a commit ON the first head is the round's: a child that amended, reset or detached HEAD
+    // made something else, and that is put back on the first head with nothing kept.
+    const made =
+      /^[0-9a-f]{40}$/.test(tip) &&
+      tip !== head &&
+      (await git(["rev-parse", `${tip}^`])).out === head;
+    const restore = made
+      ? (
+          await git([
+            "commit-tree",
+            `${head}^{tree}`,
+            "-p",
+            tip,
+            "-m",
+            `lean: regression round rejected (${why.split("\n")[0]?.slice(0, 160)}); restore the first head's tree`,
+          ])
+        ).out
+      : "";
+    const kept = /^[0-9a-f]{40}$/.test(restore) ? restore : head;
+    await git(["reset", "-q", "--hard", kept]);
     await git(["clean", "-fdq"]);
     trace(
-      `lean/direct: the regression round did not earn its head (${why}) — the first head stands`,
+      `lean/direct: the regression round did not earn its head (${why}) — the first head's tree stands`,
     );
-    return undefined;
+    return {
+      rejected: made ? `${why}; round head ${tip}` : why,
+      ...(kept === head ? {} : { head: kept }),
+    };
   };
   try {
     const prompt = directRegressionPrompt({
@@ -396,4 +448,20 @@ function clipReason(reason: string): string {
   return reason.length <= DIRECT_VERIFY_REASON_CAP
     ? reason
     : `${reason.slice(0, DIRECT_VERIFY_REASON_CAP - 1)}…`;
+}
+
+/** How many changed paths since `headBefore` the direct fold would keep as source; -1 unreadable. */
+async function changedSource(
+  exec: DirectStepDeps["exec"],
+  wt: string,
+  headBefore: string,
+  verify: Parameters<typeof directTestFileProblem>[1],
+): Promise<number> {
+  try {
+    const roots = await directSourceRoots(exec, wt, headBefore, verify);
+    const changed = await changedSet(exec, wt, headBefore);
+    return changed.filter((rel) => directTestFileProblem(rel, verify, roots) === undefined).length;
+  } catch {
+    return -1;
+  }
 }

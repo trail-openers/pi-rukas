@@ -20,13 +20,13 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { execp } from "../../src/exec.ts";
 import { directDeps, directOutcome } from "../../src/lean-direct-handler.ts";
-import { loadWorkConfig, protectedPathsOf } from "../../src/lean/config.ts";
 import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
 import { handlersFor, leanSeed } from "../../src/lean/command.ts";
+import { loadWorkConfig, protectedPathsOf } from "../../src/lean/config.ts";
 import type { LeanHandlers, RunLeanResult } from "../../src/lean/engine.ts";
 import { runLean } from "../../src/lean/engine.ts";
-import type { PublishDeps } from "../../src/lean/publish-deps.ts";
 import { handbackOutcome } from "../../src/lean/handback.ts";
+import type { PublishDeps } from "../../src/lean/publish-deps.ts";
 import { publishOutcome } from "../../src/lean/publish.ts";
 import { type ReviewDeps, reviewOutcome } from "../../src/lean/review.ts";
 import { renderPiSpec } from "../../src/lean/spec.ts";
@@ -124,6 +124,10 @@ export interface ChildTurn {
   committed?: ChildWrites;
   /** The child answered without writing anything. */
   emptyAnswer?: boolean;
+  /** The child's final turn's stop reason (`"length"`: cut at its output cap). */
+  stopReason?: string;
+  /** Git commands the child runs in the tree after its writes (amend, reset, detach). */
+  git?: string[][];
   /** The child died: `ok:false`, with these fields. */
   dies?: { killCause?: string; errorStop?: string };
 }
@@ -269,10 +273,13 @@ export async function runDirectCase(opts: {
     const stoppedChild = opts.stopFromChild !== undefined && childTurns >= opts.stopFromChild;
     if (turn.committed !== undefined) commitAsChild(wt, turn.committed);
     if (turn.writes !== undefined) writeAsChild(wt, turn.writes);
+    for (const argv of turn.git ?? []) spawnGit(wt, ...argv);
     if (stoppedChild)
       return childResult(
         opts.childStop ?? { limit: "turns", value: 3, used: 4 },
       ) as unknown as DispatchResult;
+    if (turn.stopReason !== undefined)
+      return { ...childResult(), text: "", stopReason: turn.stopReason } as unknown as DispatchResult;
     if (turn.emptyAnswer === true)
       return { ...childResult(), text: "" } as unknown as DispatchResult;
     if (turn.dies !== undefined)

@@ -40,6 +40,8 @@ export interface HandbackFindings {
   /** The draft-publish arm's own claim, set only for that arm: the head publish pushed, unverified. */
   shippedHead?: string;
   shippedVerified?: false;
+  /** The head to record when origin cannot be read: a direct-only run's delivered head. */
+  fallbackHead?: string;
 }
 
 /**

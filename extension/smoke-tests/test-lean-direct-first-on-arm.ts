@@ -188,10 +188,13 @@ const delivered = await withEnv(ON, () =>
     false,
     "(mutation guard) a direct-verify refusal must not route a build round",
   );
-  assert.equal(
-    run.steps.some((s) => s.state === "handback"),
-    false,
-    "(mutation guard) a direct-verify refusal must not hand the run back",
+  // A direct-only run reports after review (`lean-direct-review-switch.ts`); what the refusal must not
+  // do is hand the run back BEFORE review judged the head.
+  const reviewAt = run.steps.findIndex((s) => s.state === "review");
+  const handbackAt = run.steps.findIndex((s) => s.state === "handback");
+  assert.ok(
+    handbackAt === -1 || (reviewAt !== -1 && handbackAt > reviewAt),
+    "(mutation guard) a direct-verify refusal must not hand the run back before review",
   );
   assert.equal(refused.prompts.length, 1, "the refusal bought no second child");
   assert.equal(
