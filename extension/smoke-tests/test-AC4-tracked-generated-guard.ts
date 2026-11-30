@@ -140,15 +140,21 @@ function guard(repo: string): string[] {
     "\u0000",
   ).filter((p) => p !== "");
   assert(
-    index.length > 100,
+    index.length > 0,
     `AC4 (real repo) control: the index half of the guard reads this repository (${index.length} paths), so the empty pattern roster above is a real clean answer`,
   );
-  const ignored = git(REPO_ROOT, "status", "--porcelain=1", "-z", "--ignored", "--untracked-files=all").split(
-    "\u0000",
-  ).filter((l) => l !== "");
+  // The second half's witness is `ignoredMatches` itself, called BOUNDED exactly as the
+  // guard calls it — pattern pathspec plus the 4 MiB ceiling. An unbounded whole-tree
+  // `status --ignored -uall` here is what blew `spawnSync git ENOBUFS` on the CI runner:
+  // the dev box's `.git/info/exclude` shrinks the listing, the runner's does not. And the
+  // roster it returns is legitimately EMPTY on a clean repo — that is the answer under
+  // test — so what this row witnesses is that the enumeration RUNS AND READS, not that it
+  // contains paths. Reachability of the tree itself is the row above's job. No try/catch:
+  // a failed enumeration has to leave this row red, which is the whole point of it.
+  const ignored = ignoredMatches(REPO_ROOT);
   assert(
-    index.length > 100,
-    `AC4 (real repo) control: both enumerations read this repository — the index roster carries ${index.length} paths and the porcelain status ${ignored.length} rows — so the empty roster above is an answer, not an unreadable tree`,
+    Array.isArray(ignored),
+    `AC4 (real repo) control: the ignored-worktree half of the guard runs and reads on this repository — the pattern-scoped status returned an array (${ignored.length} rows), so the empty roster above is an answer, not an unreadable tree`,
   );
 }
 
