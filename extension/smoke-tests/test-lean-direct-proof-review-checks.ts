@@ -115,6 +115,28 @@ const noAssertion = finding("bare.sh", 'echo "something went wrong"; exit 1\n');
     const r = parseProofReply(`${line}\nREVIEW: DONE`);
     assert(!r.ok, `(${tag}) a finding-like line off the grammar is unreadable: ${line}`);
   }
+  const looksLike: [string, string][] = [
+    ["P14 numbered", "FINDING 1: CRITICAL | a.sh | sh a.sh | broken"],
+    ["P15 hash-numbered", "Finding #1: CRITICAL | a.sh | sh a.sh | broken"],
+    ["P16 plural", "FINDINGS: CRITICAL | a.sh | sh a.sh | broken"],
+    ["P17 dash", "FINDING - CRITICAL | a.sh | sh a.sh | broken"],
+    ["P18 no colon", "FINDING | CRITICAL | a.sh | sh a.sh | broken"],
+    ["P19 bracket", "FINDING [CRITICAL]: a.sh | sh a.sh | broken"],
+    ["P20 severity first", "CRITICAL FINDING | a.sh | sh a.sh | broken"],
+    ["P21 list number", "1. FINDING: CRITICAL | a.sh | sh a.sh | broken"],
+    ["P22 table row", "| FINDING | CRITICAL | a.sh | sh a.sh | broken |"],
+  ];
+  for (const [tag, line] of looksLike) {
+    const r = parseProofReply(`${line}\nREVIEW: DONE`);
+    assert(!r.ok, `(${tag}) a finding-shaped line off the grammar is unreadable: ${line}`);
+  }
+  for (const prose of ["My one finding: nothing is wrong.", "The finding: the code is fine."]) {
+    const r = parseProofReply(`${prose}\nREVIEW: DONE`);
+    assert(
+      r.ok && r.findings.length === 0,
+      `(P23) prose that mentions a finding mid-sentence stays readable: ${prose}`,
+    );
+  }
   const early = parseProofReply("REVIEW: DONE\nFINDING: CRITICAL | a.sh | sh a.sh | broken\n");
   assert(!early.ok, "(P13) REVIEW: DONE must be the last non-empty line");
 }
