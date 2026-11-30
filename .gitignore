@@ -40,3 +40,8 @@ dist/prompts/
 outputs/
 .feynman/
 .pi-subagents/
+
+# Core dumps. A host whose kernel.core_pattern is `core` writes core.<pid>
+# into the working directory when a test crashes a process; the version
+# census in test-pi-version-drift.ts then reads it (ENOMEM).
+core.[0-9]*
