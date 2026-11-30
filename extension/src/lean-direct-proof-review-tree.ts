@@ -8,7 +8,7 @@
  * the child runs and compares after the child and after the checks: any difference is incomplete,
  * and the step never reports `done` over a repo that changed under it.
  */
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { checkPathProblem } from "./lean-direct-proof-review-checks.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -16,6 +16,7 @@ import { gitQuiet } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import { traceWarn } from "./trace.ts";
 import { provisionWorktree } from "./worktree-provision.ts";
+import { worktreePath } from "./worktree.ts";
 
 /** Every ref of the run repo, origin's heads, and the run worktree's HEAD: name -> object. */
 export async function refsSnapshot(
@@ -148,4 +149,35 @@ export async function trackedAt(
     if ((await gitQuiet(deps.exec, dir, ["cat-file", "-e", `${ref}:${spec}`])) !== undefined)
       return true;
   return false;
+}
+
+/**
+ * Remove the scratch trees an earlier attempt of this issue's review left — a crash or a kill skips
+ * the step's `finally` — named `lean-<issue>-proof-<stamp>` (and `-base`) with a stamp older than
+ * this step's. A tree an older release registered as a worktree is unregistered first.
+ */
+export async function sweepScratch(
+  deps: ReviewDeps,
+  repoRoot: string,
+  issue: number,
+  stamp: number,
+): Promise<void> {
+  const parent = path.dirname(worktreePath(repoRoot, "x"));
+  const shape = new RegExp(`^lean-${String(issue)}-proof-(\\d+)(?:-base)?$`);
+  let names: string[];
+  try {
+    names = readdirSync(parent);
+  } catch {
+    return;
+  }
+  let swept = false;
+  for (const name of names) {
+    const m = shape.exec(name);
+    if (m === null || Number(m[1]) >= stamp) continue;
+    const dir = path.join(parent, name);
+    await gitQuiet(deps.exec, repoRoot, ["worktree", "remove", "--force", dir]);
+    rmSync(dir, { recursive: true, force: true });
+    swept = true;
+  }
+  if (swept) await gitQuiet(deps.exec, repoRoot, ["worktree", "prune"]);
 }
