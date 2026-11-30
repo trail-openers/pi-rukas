@@ -36,7 +36,9 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
     `(B1) a clean reply is done (${r.outcome?.kind} ${r.threw?.message ?? ""})`,
   );
   assert(
-    /findings=0 proven=0 provenCritical=0 selfReview=true/.test(r.outcome?.reason ?? ""),
+    /findings=0 proven=0 provenRegression=0 redAtBase=0 provenCritical=0 selfReview=true/.test(
+      r.outcome?.reason ?? "",
+    ),
     `(B1) the reason carries the telemetry (${r.outcome?.reason})`,
   );
   const brief = r.briefs[0];
@@ -63,7 +65,7 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
   invariants("B2 proven CRITICAL", r);
   assert(
     r.outcome?.kind === "error" &&
-      /review blocked the direct head \(proven CRITICAL: add\(\) subtracts its operands/.test(
+      /review blocked the direct head \(proven CRITICAL regression: add\(\) subtracts its operands/.test(
         r.outcome?.message ?? "",
       ) &&
       /provenCritical=1/.test(r.outcome?.reason ?? ""),
@@ -92,10 +94,10 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
   const reason = r.outcome?.reason ?? "";
   assert(
     r.outcome?.kind === "done" &&
-      /findings=2 proven=1 provenCritical=0/.test(reason) &&
-      /HIGH proven.*add\(\) subtracts/.test(reason) &&
+      /findings=2 proven=1 provenRegression=0 redAtBase=1 provenCritical=0/.test(reason) &&
+      /HIGH red at base too.*add\(\) subtracts/.test(reason) &&
       /CRITICAL unproven.*imagined bug/.test(reason),
-    `(A) a proven HIGH and an unproven CRITICAL ship the head, disclosed (${r.outcome?.kind}: ${reason})`,
+    `(A) a HIGH red at base too and an unproven CRITICAL ship the head, disclosed (${r.outcome?.kind}: ${reason})`,
   );
 }
 

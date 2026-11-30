@@ -59,7 +59,7 @@ export const REGRESSION_CHECK =
   'grep -q "a = 1" a.ts || { echo "AssertionError: a is no longer 1"; exit 1; }\n';
 /** Red at the head and red at the base: the new file is wrong, and absent at the base. */
 export const NEW_BEHAVIOUR_CHECK =
-  'grep -q "a + b" feature.ts || { echo "AssertionError: add() subtracts"; exit 1; }\n';
+  'grep -qs "a + b" feature.ts || { echo "AssertionError: add() subtracts"; exit 1; }\n';
 
 export async function direct(
   dispatch: ReviewDeps["dispatch"],

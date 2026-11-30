@@ -39,7 +39,10 @@ export type ProofReply = { ok: true; findings: ProofFinding[] } | { ok: false; w
 
 /** What one finding's runs proved, and why not when they did not. */
 export interface ProofVerdict {
+  /** Red on an assertion at the head on every run. */
   proven: boolean;
+  /** Set once the base run is asked: green there (a regression), or red there too. */
+  regression?: boolean;
   why: string;
 }
 
@@ -157,9 +160,20 @@ export function checkPathProblem(root: string, rel: string): string | undefined 
   return undefined;
 }
 
+/** Why one red run cannot count as an assertion failure, or `undefined` when it does. */
+function notAnAssertion(run: CheckRun): string | undefined {
+  if (run.timedOut) return "timed out or was killed";
+  if (run.code === 0) return "passed";
+  if (run.code === null || run.code === 126 || run.code === 127) return "could not run the command";
+  if (NOT_REACHED.test(run.output)) return "failed on a collection, import or setup error";
+  if (!ASSERTION.test(run.output)) return "failed without an assertion failure";
+  return undefined;
+}
+
 /**
- * Run one finding's check `PROOF_RUNS` times in `root` and judge it. Stops at the first run that
- * cannot prove anything: the verdict is unproven whatever the later runs would say.
+ * Run one finding's check `PROOF_RUNS` times in `root` (the head) and judge it. Stops at the first run
+ * that cannot prove anything: the verdict is unproven whatever the later runs would say. `proven`
+ * here is "red on an assertion at the head every time"; whether that is a REGRESSION is `atBase`'s.
  */
 export async function proveFinding(
   root: string,
@@ -168,6 +182,8 @@ export async function proveFinding(
 ): Promise<ProofVerdict> {
   const bad = checkPathProblem(root, finding.check);
   if (bad !== undefined) return { proven: false, why: bad };
+  if (!finding.command.includes(finding.check))
+    return { proven: false, why: "the command does not run the named check" };
   const own = opts.env === undefined ? proofCheckEnv() : undefined;
   try {
     for (let i = 1; i <= PROOF_RUNS; i++) {
@@ -177,15 +193,9 @@ export async function proveFinding(
         opts.timeoutMs ?? PROOF_CHECK_TIMEOUT_MS,
         opts.env ?? own?.env ?? {},
       );
-      const at = `run ${String(i)} of ${String(PROOF_RUNS)}`;
-      if (run.timedOut) return { proven: false, why: `${at} timed out or was killed` };
-      if (run.code === 0) return { proven: false, why: `${at} passed` };
-      if (run.code === null || run.code === 126 || run.code === 127)
-        return { proven: false, why: `${at} could not run the command` };
-      if (NOT_REACHED.test(run.output))
-        return { proven: false, why: `${at} failed on a collection, import or setup error` };
-      if (!ASSERTION.test(run.output))
-        return { proven: false, why: `${at} failed without an assertion failure` };
+      const why = notAnAssertion(run);
+      if (why !== undefined)
+        return { proven: false, why: `run ${String(i)} of ${String(PROOF_RUNS)} ${why}` };
     }
   } finally {
     own?.dispose();
@@ -194,4 +204,27 @@ export async function proveFinding(
     proven: true,
     why: `red on an assertion in ${String(PROOF_RUNS)} of ${String(PROOF_RUNS)} runs`,
   };
+}
+
+/**
+ * One run of a head-red check in `root` at the run's BASE commit: `green` (exit 0) makes the finding a
+ * proven regression, `red` (an assertion failure) means the check fails without the change too, and
+ * anything else is `unrunnable` — never a regression.
+ */
+export async function atBase(
+  root: string,
+  finding: ProofFinding,
+  opts: { timeoutMs?: number; env: NodeJS.ProcessEnv },
+): Promise<{ kind: "green" | "red" | "unrunnable"; why: string }> {
+  if (checkPathProblem(root, finding.check) !== undefined)
+    return { kind: "unrunnable", why: "the check file is not in the base tree" };
+  const run = await runOnce(
+    root,
+    finding.command,
+    opts.timeoutMs ?? PROOF_CHECK_TIMEOUT_MS,
+    opts.env,
+  );
+  if (run.code === 0) return { kind: "green", why: "green at base" };
+  const why = notAnAssertion(run);
+  return why === undefined ? { kind: "red", why: "red at base too" } : { kind: "unrunnable", why };
 }
