@@ -46,9 +46,9 @@
  * parent's 10 s `EXIT_DEADLINE_MS` — that margin is the only reason `!r.timedOut` is a
  * meaningful row rather than a permanent red. So the timer is the hold and what ends the
  * process; the parent is what bounds and judges the case. The trade is that the arm can
- * only prove what it observes: the parent must report the signal as DELIVERED for a row to
- * report the signal as DELIVERED for a row to count, since a child nobody ever killed is
- * otherwise indistinguishable from one the parent killed.
+ * only prove what it observes: the parent must report the signal as DELIVERED for a row
+ * to count, since a child nobody ever killed is otherwise indistinguishable from one the
+ * parent killed.
  *
  * Sleeps are short and bounded; nothing here spawns, hangs unboundedly, or prints the
  * reporter's failure glyph. The child writes no reporter glyph either: it is the process
