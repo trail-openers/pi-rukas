@@ -56,13 +56,19 @@ for (const value of [undefined, "", "1"]) {
     assert.ok(/complete fix/i.test(text), "the brief asks for a complete fix");
     assert.ok(/tests of your own/i.test(text), "the seat is told to self-test");
     assert.ok(/Then write the implementation/.test(text), "implementation comes before tests");
-    assert.ok(/find every place the behaviour lives/.test(text), "the seat locates the behaviour first");
+    assert.ok(
+      /find every place the behaviour lives/.test(text),
+      "the seat locates the behaviour first",
+    );
     assert.ok(/reverted/i.test(text), "the seat is told its test files are not shipped");
     assert.ok(
       text.includes("Change nothing the issue does not ask for"),
       "the no-scope-creep clause stays",
     );
-    assert.ok(!text.includes("EXISTING tests, never to add new ones"), "the runner allows own tests");
+    assert.ok(
+      !text.includes("EXISTING tests, never to add new ones"),
+      "the runner allows own tests",
+    );
   });
 }
 
@@ -83,13 +89,49 @@ const SELF_TEST_PATHS = [
 await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_COMPLETE_FIX: undefined }, async () => {
   for (const loc of [NO_LOCATION, ROOT_LOCATION])
     for (const rel of SELF_TEST_PATHS)
-      assert.ok(directTestFileProblem(rel, loc) !== undefined, `${rel} is reverted (${JSON.stringify(loc)})`);
+      assert.ok(
+        directTestFileProblem(rel, loc) !== undefined,
+        `${rel} is reverted (${JSON.stringify(loc)})`,
+      );
   for (const rel of ["src/widget.py", "pkg/testing_utils/core.py", "package.json"])
     assert.equal(directTestFileProblem(rel, NO_LOCATION), undefined, `${rel} is source`);
 });
+// (4) A configured test directory that is a package root (tests beside the source): its source is
+// kept, its tests are still reverted. Off the switch, the release's rule reverts everything in it.
+const PACKAGE_ROOT = { testDir: "toqito", testGlob: "test_*.py" };
+await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_COMPLETE_FIX: undefined }, async () => {
+  for (const rel of ["toqito/state_props/entropy.py", "toqito/state_props/_utils.py"])
+    assert.equal(
+      directTestFileProblem(rel, PACKAGE_ROOT),
+      undefined,
+      `${rel} is source under a package-root testDir`,
+    );
+  for (const rel of [
+    "toqito/state_props/tests/test_entropy.py",
+    "toqito/conftest.py",
+    "toqito/test_x.py",
+  ])
+    assert.ok(directTestFileProblem(rel, PACKAGE_ROOT) !== undefined, `${rel} is still a test`);
+  assert.ok(
+    directTestFileProblem("tests/x.py", { testDir: "tests", testGlob: "test_*.py" }) !== undefined,
+    "a tests/ testDir still holds tests",
+  );
+});
 await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_COMPLETE_FIX: "0" }, async () => {
-  assert.equal(directTestFileProblem("tests/helpers.py", NO_LOCATION), undefined, "off: the release's rule");
-  assert.equal(directTestFileProblem("conftest.py", NO_LOCATION), undefined, "off: the release's rule");
+  assert.ok(
+    directTestFileProblem("toqito/state_props/entropy.py", PACKAGE_ROOT) !== undefined,
+    "off: the release's rule",
+  );
+  assert.equal(
+    directTestFileProblem("tests/helpers.py", NO_LOCATION),
+    undefined,
+    "off: the release's rule",
+  );
+  assert.equal(
+    directTestFileProblem("conftest.py", NO_LOCATION),
+    undefined,
+    "off: the release's rule",
+  );
 });
 
 console.log("✓ test-lean-direct-complete-fix");

@@ -32,6 +32,16 @@ const TEST_BASENAME = /(^|[._-])(test|tests|spec|specs)([._-]|$)|\.(test|spec)\.
 const SELF_TEST_DIR = /(^|\/)(tests?|__tests__|specs?)\//i;
 const SELF_TEST_SUPPORT = /^conftest\.py$|\.snap$|\.cy\.[^/]+$/i;
 
+/** A configured test directory that holds only tests. Under the complete-fix brief a test directory
+ *  whose own name is not a test directory's (`toqito`, a package root with its tests beside the
+ *  source) does NOT make every file under it a test: the name rules below still revert the tests
+ *  in it. pi-ab-bench c39 (toqito, `verify.testDir` = the package root): this rule reverted 445
+ *  lines of source and the attempt fell through. Off the switch, every configured directory. */
+const TEST_ONLY_DIR = /(^|\/)(tests?|__tests__|specs?|testing)$/i;
+function testOnlyDir(dir: string): boolean {
+  return !leanDirectCompleteFixEnabled() || TEST_ONLY_DIR.test(dir.replace(/\/+$/, ""));
+}
+
 /** Why `rel` is a test file this attempt may not keep, or `undefined` when it is source. */
 export function directTestFileProblem(
   rel: string,
@@ -40,7 +50,7 @@ export function directTestFileProblem(
   const base = rel.split("/").pop() ?? "";
   const loc = testLocationOf(verify);
   if (loc !== undefined) {
-    if (loc.testDirs.some((d) => rel.startsWith(`${d}/`)))
+    if (loc.testDirs.some((d) => rel.startsWith(`${d}/`) && testOnlyDir(d)))
       return "inside the project's test directory";
     if (loc.testGlob !== undefined && globMatches(loc.testGlob, base))
       return "matches the project's test name pattern";
