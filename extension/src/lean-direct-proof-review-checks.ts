@@ -1,0 +1,153 @@
+/**
+ * lean-direct-proof-review-checks — what a proof reviewer's reply says, and what the DRIVER's own
+ * runs of its checks prove.
+ *
+ * The reviewer is a model and its claims are not evidence; a check the driver ran is. So the reply is
+ * read for one thing only, a list of findings each naming a check and the command that runs it, and
+ * every finding is then judged by running that command in the scratch tree at head, `PROOF_RUNS`
+ * times, each under a timeout that kills the whole process group. A finding is PROVEN only when every
+ * run exits non-zero on an assertion failure. Anything the driver cannot tell apart from a broken
+ * check — a pass, a timeout, a kill, a collection, import or syntax error, a non-zero exit with no
+ * assertion in its output, a check path outside the tree or not there — is unproven. When unsure,
+ * unproven: a false "proven" hands a good head back, and a false "unproven" only discloses.
+ *
+ * The reply grammar is strict for the same reason: a reply missing `REVIEW: DONE`, or holding a
+ * `FINDING:` line the grammar does not read, is unreadable, and unreadable is never clean.
+ */
+import { existsSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
+import { execp } from "./exec.ts";
+
+export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
+export type ProofSeverity = (typeof PROOF_SEVERITIES)[number];
+
+/** One finding as the reviewer stated it. */
+export interface ProofFinding {
+  severity: ProofSeverity;
+  /** The check file, relative to the scratch tree's root. */
+  check: string;
+  /** The shell command that runs it, from the scratch tree's root. */
+  command: string;
+  claim: string;
+}
+
+export type ProofReply = { ok: true; findings: ProofFinding[] } | { ok: false; why: string };
+
+/** What one finding's runs proved, and why not when they did not. */
+export interface ProofVerdict {
+  proven: boolean;
+  why: string;
+}
+
+/** How many times the driver runs each check; every run must be an assertion failure. */
+export const PROOF_RUNS = 3;
+/** One run's wall clock. */
+export const PROOF_CHECK_TIMEOUT_MS = 3 * 60_000;
+/** The most findings the driver will run; the rest are disclosed unproven. */
+export const PROOF_MAX_FINDINGS = 6;
+const OUTPUT_MAX = 4 * 1024 * 1024;
+
+/** The reply's last word, on a line of its own. */
+export const REVIEW_DONE = "REVIEW: DONE";
+
+/** Read the reviewer's reply. Strict: anything off-grammar is unreadable. */
+export function parseProofReply(text: string): ProofReply {
+  const lines = text.split("\n").map((l) => l.trim());
+  if (!lines.includes(REVIEW_DONE)) return { ok: false, why: `no "${REVIEW_DONE}" line` };
+  const findings: ProofFinding[] = [];
+  for (const line of lines) {
+    if (!line.startsWith("FINDING:")) continue;
+    const parts = line
+      .slice("FINDING:".length)
+      .split(" | ")
+      .map((p) => p.trim());
+    const severity = parts[0] as ProofSeverity;
+    const claim = parts[parts.length - 1] ?? "";
+    const command = parts.slice(2, -1).join(" | ");
+    if (
+      parts.length < 4 ||
+      !PROOF_SEVERITIES.includes(severity) ||
+      parts[1] === "" ||
+      command === "" ||
+      claim === ""
+    )
+      return { ok: false, why: `an unreadable finding line: ${line.slice(0, 160)}` };
+    findings.push({ severity, check: parts[1] as string, command, claim });
+  }
+  return { ok: true, findings };
+}
+
+/** Output that says the check FAILED ON AN ASSERTION: the only red that can prove anything. */
+const ASSERTION =
+  /\bAssertion(?:Failed)?Error\b|\bassertion failed\b|\bassertion `[^`]*` failed|\bexpect\(received\)|^E\s+assert\b|^--- FAIL: |\bComparisonFailure\b/im;
+/** Output that says the check never reached its assertions: collection, import, syntax, setup. */
+const NOT_REACHED =
+  /ModuleNotFoundError|\bImportError\b|\bSyntaxError\b|\bIndentationError\b|errors? during collection|\bERROR collecting\b|collected 0 items|no tests ran|Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND|command not found|No such file or directory|\[build failed\]|\[setup failed\]|fixture '[^']*' not found|error\[E\d{4}\]/i;
+
+/** One run, as the driver saw it. */
+interface CheckRun {
+  code: number | null;
+  timedOut: boolean;
+  output: string;
+}
+
+async function runOnce(cwd: string, command: string, timeoutMs: number): Promise<CheckRun> {
+  try {
+    const r = await execp(command, {
+      cwd,
+      timeout: timeoutMs,
+      killGroup: true,
+      maxBuffer: OUTPUT_MAX,
+    });
+    return { code: 0, timedOut: false, output: `${r.stdout}\n${r.stderr}` };
+  } catch (err) {
+    const e = err as { code?: unknown; killed?: boolean; stdout?: string; stderr?: string };
+    return {
+      code: typeof e.code === "number" ? e.code : null,
+      timedOut: e.killed === true,
+      output: `${e.stdout ?? ""}\n${e.stderr ?? ""}`,
+    };
+  }
+}
+
+/** Why `rel` is not a check file inside `root`, or `undefined` when it is one. */
+function checkPathProblem(root: string, rel: string): string | undefined {
+  if (path.isAbsolute(rel)) return "the check path is absolute";
+  const abs = path.resolve(root, rel);
+  if (!existsSync(abs) || !statSync(abs).isFile())
+    return "the check file is not in the scratch tree";
+  const real = realpathSync(abs);
+  const top = realpathSync(root);
+  if (real !== top && !real.startsWith(`${top}${path.sep}`))
+    return "the check path leaves the scratch tree";
+  return undefined;
+}
+
+/**
+ * Run one finding's check `PROOF_RUNS` times in `root` and judge it. Stops at the first run that
+ * cannot prove anything: the verdict is unproven whatever the later runs would say.
+ */
+export async function proveFinding(
+  root: string,
+  finding: ProofFinding,
+  opts: { timeoutMs?: number } = {},
+): Promise<ProofVerdict> {
+  const bad = checkPathProblem(root, finding.check);
+  if (bad !== undefined) return { proven: false, why: bad };
+  for (let i = 1; i <= PROOF_RUNS; i++) {
+    const run = await runOnce(root, finding.command, opts.timeoutMs ?? PROOF_CHECK_TIMEOUT_MS);
+    const at = `run ${String(i)} of ${String(PROOF_RUNS)}`;
+    if (run.timedOut) return { proven: false, why: `${at} timed out or was killed` };
+    if (run.code === 0) return { proven: false, why: `${at} passed` };
+    if (run.code === null || run.code === 126 || run.code === 127)
+      return { proven: false, why: `${at} could not run the command` };
+    if (NOT_REACHED.test(run.output))
+      return { proven: false, why: `${at} failed on a collection, import or setup error` };
+    if (!ASSERTION.test(run.output))
+      return { proven: false, why: `${at} failed without an assertion failure` };
+  }
+  return {
+    proven: true,
+    why: `red on an assertion in ${String(PROOF_RUNS)} of ${String(PROOF_RUNS)} runs`,
+  };
+}
