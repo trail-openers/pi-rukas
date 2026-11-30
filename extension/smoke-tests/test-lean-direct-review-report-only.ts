@@ -51,6 +51,8 @@ async function directReview(reportOnly: string | undefined) {
     {
       PI_ENSEMBLE_LEAN_DIRECT_REVIEW: undefined,
       PI_ENSEMBLE_LEAN_DIRECT_REVIEW_REPORT_ONLY: reportOnly,
+      // These rows pin the adversarial + six-lens seats; the proof review replaces them when on.
+      PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: "0",
     },
     () =>
       runStep(

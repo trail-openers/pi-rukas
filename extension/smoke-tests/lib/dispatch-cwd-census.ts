@@ -44,6 +44,9 @@ export const AUDITED: Record<string, number> = {
   // #2676 — the direct attempt's seat: the spec (cwd included) is built HERE, at the specify
   // worktree the step's fold commits to. `lean-direct-handler.ts` is the wrapper below.
   "lean-direct-step.ts": 2, // the direct seat and its one regression round — both cwd: wt, the run's specify worktree
+  // The direct proof review's one reviewer: the spec (cwd included) is built HERE, at the scratch
+  // worktree detached at the reviewed head — never the run's worktree.
+  "lean-direct-proof-review.ts": 1, // the proof reviewer — cwd: scratch
 };
 
 /**
