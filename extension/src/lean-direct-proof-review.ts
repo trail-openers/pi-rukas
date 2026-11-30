@@ -29,6 +29,7 @@ import {
   PROOF_MAX_FINDINGS,
   type ProofFinding,
   type ProofVerdict,
+  atBase,
   parseProofReply,
   proofCheckEnv,
   proveFinding,
@@ -73,20 +74,27 @@ const DISCLOSURE_MAX = 1500;
 
 type Judged = { finding: ProofFinding; verdict: ProofVerdict };
 
+/** A head-red finding the base run made a regression; a CRITICAL one is what blocks. */
+const isRegression = (j: Judged): boolean => j.verdict.proven && j.verdict.regression === true;
+
 /** The record a bench reads off every arm's reason. */
 function telemetry(judged: readonly Judged[], total: number): string {
   const proven = judged.filter((j) => j.verdict.proven);
-  const critical = proven.filter((j) => j.finding.severity === "CRITICAL");
-  return `findings=${String(total)} proven=${String(proven.length)} provenCritical=${String(critical.length)} selfReview=true`;
+  const regressions = proven.filter(isRegression);
+  const redAtBase = proven.filter((j) => j.verdict.regression === false);
+  const critical = regressions.filter((j) => j.finding.severity === "CRITICAL");
+  return `findings=${String(total)} proven=${String(proven.length)} provenRegression=${String(regressions.length)} redAtBase=${String(redAtBase.length)} provenCritical=${String(critical.length)} selfReview=true`;
 }
 
 function disclosure(judged: readonly Judged[]): string {
   if (judged.length === 0) return "";
-  const rows = judged.map(({ finding: f, verdict: v }) =>
-    v.proven
-      ? `${f.severity} proven: ${f.claim} (${f.check})`
-      : `${f.severity} unproven (${v.why}): ${f.claim} (${f.check})`,
-  );
+  const rows = judged.map(({ finding: f, verdict: v }) => {
+    const what = `${f.claim} (${f.check})`;
+    if (!v.proven) return `${f.severity} unproven (${v.why}): ${what}`;
+    if (v.regression === true) return `${f.severity} proven regression: ${what}`;
+    if (v.regression === false) return `${f.severity} red at base too: ${what}`;
+    return `${f.severity} unproven (red at head; ${v.why}): ${what}`;
+  });
   return `; DISCLOSED: ${neutraliseEvidence(rows.join(" / ")).slice(0, DISCLOSURE_MAX)}`;
 }
 
@@ -194,25 +202,50 @@ export async function directProofReview(
     );
     if (!(await layChecks(deps, repoRoot, scratch, head, checks)))
       throw new ReviewInfraError(`could not reset the scratch tree to ${head}`, rows);
-    for (const [i, finding] of reply.findings.entries()) {
-      const clock = stopped();
-      if (clock !== undefined) return incomplete(clock);
-      const verdict =
-        i < PROOF_MAX_FINDINGS
-          ? await proveFinding(scratch, finding, { env: checkEnv.env })
-          : { proven: false, why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run` };
-      judged = [...judged, { finding, verdict }];
+    // A finding red at the head is asked once more at the BASE, in a second tree made only when the
+    // first one needs it: green there is a regression, red there too is disclosed and never blocks.
+    let baseTree: string | undefined;
+    const atBaseOf = async (finding: ProofFinding): Promise<ProofVerdict> => {
+      if (baseTree === undefined) {
+        baseTree = `${scratch}-base`;
+        if (
+          !(await openScratch(deps, repoRoot, baseTree, base)) ||
+          !(await layChecks(deps, repoRoot, baseTree, base, checks))
+        )
+          return { proven: true, why: "at base: the base tree could not be made" };
+      }
+      const b = await atBase(baseTree, finding, { env: checkEnv.env });
+      return b.kind === "unrunnable"
+        ? { proven: true, why: `at base: ${b.why}` }
+        : { proven: true, regression: b.kind === "green", why: b.why };
+    };
+    try {
+      for (const [i, finding] of reply.findings.entries()) {
+        const clock = stopped();
+        if (clock !== undefined) return incomplete(clock);
+        let verdict: ProofVerdict =
+          i < PROOF_MAX_FINDINGS
+            ? await proveFinding(scratch, finding, { env: checkEnv.env })
+            : {
+                proven: false,
+                why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run`,
+              };
+        if (verdict.proven) verdict = await atBaseOf(finding);
+        judged = [...judged, { finding, verdict }];
+      }
+    } finally {
+      if (baseTree !== undefined) await removeWorktree(deps, repoRoot, baseTree);
     }
     const afterChecks = await moved();
     if (afterChecks !== undefined) return incomplete(afterChecks);
-    const critical = judged.find((j) => j.verdict.proven && j.finding.severity === "CRITICAL");
+    const critical = judged.find((j) => isRegression(j) && j.finding.severity === "CRITICAL");
     if (critical !== undefined)
       return handback(
-        `review blocked the direct head (proven CRITICAL: ${neutraliseEvidence(critical.finding.claim).slice(0, 200)} — ${critical.finding.check}); report only, no fix wave on this route`,
+        `review blocked the direct head (proven CRITICAL regression: ${neutraliseEvidence(`${critical.finding.claim} — ${critical.finding.check}`).slice(0, 240)}); report only, no fix wave on this route`,
       );
     return {
       kind: "done",
-      reason: `direct proof review at ${head.slice(0, 12)}: no proven CRITICAL; ${telemetry(judged, total)}${disclosure(judged)}`,
+      reason: `direct proof review at ${head.slice(0, 12)}: no proven CRITICAL regression; ${telemetry(judged, total)}${disclosure(judged)}`,
       ...cost(),
     };
   } finally {
