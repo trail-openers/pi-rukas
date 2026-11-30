@@ -1,0 +1,314 @@
+/**
+ * lean-direct-proof-review-checks — what a proof reviewer's reply says, and what the DRIVER's own
+ * runs of its checks prove.
+ *
+ * The reviewer is a model and its claims are not evidence; a check the driver ran is. So the reply is
+ * read for one thing only, a list of findings each naming a check and the command that runs it, and
+ * every finding is then judged by running that command in the scratch tree at head, `PROOF_RUNS`
+ * times, each under a timeout that kills the whole process group. A finding is PROVEN only when every
+ * run exits non-zero on an assertion failure. Anything the driver cannot tell apart from a broken
+ * check — a pass, a timeout, a kill, a collection, import or syntax error, a non-zero exit with no
+ * assertion in its output, a check path outside the tree or not there — is unproven. When unsure,
+ * unproven: a false "proven" hands a good head back, and a false "unproven" only discloses.
+ *
+ * The reply grammar is strict for the same reason: a reply missing `REVIEW: DONE`, or holding a
+ * `FINDING:` line the grammar does not read, is unreadable, and unreadable is never clean.
+ */
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { execp } from "./exec.ts";
+
+export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
+export type ProofSeverity = (typeof PROOF_SEVERITIES)[number];
+
+/** One finding as the reviewer stated it. */
+export interface ProofFinding {
+  severity: ProofSeverity;
+  /** The check file, relative to the scratch tree's root. */
+  check: string;
+  /** The shell command that runs it, from the scratch tree's root. */
+  command: string;
+  claim: string;
+}
+
+export type ProofReply = { ok: true; findings: ProofFinding[] } | { ok: false; why: string };
+
+/** What one finding's runs proved, and why not when they did not. */
+export interface ProofVerdict {
+  /** Red on an assertion at the head on every run. */
+  proven: boolean;
+  /** Set once the base run is asked: green there (a regression), or red there too. */
+  regression?: boolean;
+  /** The clock stopped the runs before a verdict: the step's stop, not a fact about the check. */
+  stopped?: string;
+  why: string;
+}
+
+/** How many times the driver runs each check; every run must be an assertion failure. */
+export const PROOF_RUNS = 3;
+/** One run's wall clock. */
+export const PROOF_CHECK_TIMEOUT_MS = 3 * 60_000;
+/** The wall all of one review's check runs share, whatever the step's own bound says. */
+export const PROOF_CHECKS_TOTAL_MS = 15 * 60_000;
+/** The most findings the driver will run; the rest are disclosed unproven. */
+export const PROOF_MAX_FINDINGS = 6;
+const OUTPUT_MAX = 4 * 1024 * 1024;
+
+/** The reply's last word, on a line of its own. */
+export const REVIEW_DONE = "REVIEW: DONE";
+
+/**
+ * One finding line, exactly: four fields split from the LEFT, so a `|` inside the claim stays in the
+ * claim and never shifts a field. The path and the command hold no `|` (a piped command is not a
+ * finding the driver will run), and the claim may not end in one.
+ */
+const FINDING_LINE =
+  /^FINDING: (CRITICAL|HIGH|MEDIUM|LOW) \| ([^|\s][^|]*?) \| ([^|\s][^|]*?) \| ([^|\s].*?)$/;
+/**
+ * A line that is SHAPED like a finding, however it is dressed: one that opens (after a bullet, a list
+ * number or markdown emphasis) with "finding"/"findings", optionally after "critical" — `FINDING 1:`,
+ * `Finding #1:`, `FINDINGS:`, `FINDING -`, `CRITICAL FINDING |` — or a markdown table row that names
+ * one. Such a line must then match the grammar exactly. Prose that mentions a finding mid-sentence
+ * is not shaped like one and stays readable.
+ */
+const LOOKS_LIKE_FINDING = /^\W*(\d+[.)]\s*)?\**\s*(critical\s+)?findings?\b/i;
+const FINDING_TABLE_ROW = /^\s*\|.*finding/i;
+
+/**
+ * Read the reviewer's reply. Strict: the last non-empty line is `REVIEW: DONE`, and every line that
+ * looks like a finding (a bullet, bold, backticks, another case) must match the grammar exactly, or
+ * the reply is unreadable. A dropped finding would read as a clean review.
+ */
+export function parseProofReply(text: string): ProofReply {
+  const lines = text.split("\n").map((l) => l.trim());
+  const last = [...lines].reverse().find((l) => l !== "");
+  if (last !== REVIEW_DONE) return { ok: false, why: `the last line is not "${REVIEW_DONE}"` };
+  const findings: ProofFinding[] = [];
+  for (const line of lines) {
+    if (!LOOKS_LIKE_FINDING.test(line) && !FINDING_TABLE_ROW.test(line)) continue;
+    const m = FINDING_LINE.exec(line);
+    if (m === null || /\|\s*$/.test(m[4] as string))
+      return { ok: false, why: `an unreadable finding line: ${line.slice(0, 160)}` };
+    findings.push({
+      severity: m[1] as ProofSeverity,
+      check: (m[2] as string).trim(),
+      command: (m[3] as string).trim(),
+      claim: (m[4] as string).trim(),
+    });
+  }
+  return { ok: true, findings };
+}
+
+/** Output that says the check FAILED ON AN ASSERTION: the only red that can prove anything. */
+const ASSERTION =
+  /\bAssertion(?:Failed)?Error\b|\bassertion failed\b|\bassertion `[^`]*` failed|\bexpect\(received\)|^E\s+assert\b|^--- FAIL: |\bComparisonFailure\b/im;
+/** Output that says the check never reached its assertions: collection, import, syntax, setup. */
+const NOT_REACHED =
+  /ModuleNotFoundError|\bImportError\b|\bSyntaxError\b|\bIndentationError\b|errors? during collection|\bERROR collecting\b|collected 0 items|no tests ran|Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND|command not found|No such file or directory|\[build failed\]|\[setup failed\]|fixture '[^']*' not found|error\[E\d{4}\]/i;
+
+/**
+ * What the checks may still spend, read before EVERY run: the step's own stop (its budget or the cycle
+ * deadline's reserve), or the checks' fixed total cap, which holds even when the step bound is inert.
+ * `leftMs` clamps each run's timeout so no run outlives the cap.
+ */
+export interface ProofClock {
+  stop: () => string | undefined;
+  leftMs: () => number;
+}
+
+export function proofClock(capMs: number, stepStop: () => string | undefined): ProofClock {
+  const start = Date.now();
+  const leftMs = (): number => capMs - (Date.now() - start);
+  return {
+    leftMs,
+    stop: () =>
+      stepStop() ??
+      (leftMs() <= 0
+        ? `the proof checks spent their ${String(Math.round(capMs / 60_000))}-minute cap`
+        : undefined),
+  };
+}
+
+/** One run, as the driver saw it. */
+interface CheckRun {
+  code: number | null;
+  timedOut: boolean;
+  output: string;
+}
+
+/** The variables a check inherits: the toolchain's locators and the locale, nothing that holds a key. */
+const CHECK_ENV_ALLOW = [
+  "PATH",
+  "LANG",
+  "LANGUAGE",
+  "LC_ALL",
+  "LC_CTYPE",
+  "LC_MESSAGES",
+  "TERM",
+  "TZ",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "JAVA_HOME",
+  "GOROOT",
+  "GOPATH",
+  "CARGO_HOME",
+  "RUSTUP_HOME",
+  "PYENV_ROOT",
+  "VIRTUAL_ENV",
+  "CONDA_PREFIX",
+  "NVM_DIR",
+  "NODE_PATH",
+  "BUN_INSTALL",
+  "VOLTA_HOME",
+];
+
+/**
+ * The env a check runs with: an ALLOW-LIST, not a scrub. The locale and the toolchain locators pass;
+ * every other variable — model keys, cloud keys, forge tokens, driver knobs — does not exist for it.
+ * `HOME` and `TMPDIR` are a throwaway directory, so no credential file under the operator's home is
+ * read, and git refuses every transport (`protocol.allow=never`) and every prompt, so a check cannot
+ * push even to a path.
+ */
+export function proofCheckEnv(): { env: NodeJS.ProcessEnv; dispose: () => void } {
+  const root = mkdtempSync(path.join(tmpdir(), "lean-proof-env-"));
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of CHECK_ENV_ALLOW) {
+    const v = process.env[name];
+    if (v !== undefined) env[name] = v;
+  }
+  const tmp = path.join(root, "tmp");
+  mkdirSync(tmp);
+  Object.assign(env, {
+    HOME: root,
+    TMPDIR: tmp,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_SSH_COMMAND: "false",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "protocol.allow",
+    GIT_CONFIG_VALUE_0: "never",
+  });
+  return { env, dispose: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+async function runOnce(
+  cwd: string,
+  command: string,
+  timeoutMs: number,
+  env: NodeJS.ProcessEnv,
+): Promise<CheckRun> {
+  try {
+    const r = await execp(command, {
+      cwd,
+      env,
+      timeout: timeoutMs,
+      killGroup: true,
+      maxBuffer: OUTPUT_MAX,
+    });
+    return { code: 0, timedOut: false, output: `${r.stdout}\n${r.stderr}` };
+  } catch (err) {
+    const e = err as { code?: unknown; killed?: boolean; stdout?: string; stderr?: string };
+    return {
+      code: typeof e.code === "number" ? e.code : null,
+      timedOut: e.killed === true,
+      output: `${e.stdout ?? ""}\n${e.stderr ?? ""}`,
+    };
+  }
+}
+
+/** Why `rel` is not a check file inside `root`, or `undefined` when it is one. */
+export function checkPathProblem(root: string, rel: string): string | undefined {
+  if (path.isAbsolute(rel)) return "the check path is absolute";
+  const abs = path.resolve(root, rel);
+  if (!existsSync(abs) || !statSync(abs).isFile())
+    return "the check file is not in the scratch tree";
+  const real = realpathSync(abs);
+  const top = realpathSync(root);
+  if (real !== top && !real.startsWith(`${top}${path.sep}`))
+    return "the check path leaves the scratch tree";
+  return undefined;
+}
+
+/** One run's timeout: the per-run wall, clamped to what the clock leaves. */
+function runTimeout(timeoutMs: number | undefined, clock: ProofClock | undefined): number {
+  return Math.max(
+    1,
+    Math.min(timeoutMs ?? PROOF_CHECK_TIMEOUT_MS, clock?.leftMs() ?? Number.POSITIVE_INFINITY),
+  );
+}
+
+/** Why one red run cannot count as an assertion failure, or `undefined` when it does. */
+function notAnAssertion(run: CheckRun): string | undefined {
+  if (run.timedOut) return "timed out or was killed";
+  if (run.code === 0) return "passed";
+  if (run.code === null || run.code === 126 || run.code === 127) return "could not run the command";
+  if (NOT_REACHED.test(run.output)) return "failed on a collection, import or setup error";
+  if (!ASSERTION.test(run.output)) return "failed without an assertion failure";
+  return undefined;
+}
+
+/**
+ * Run one finding's check `PROOF_RUNS` times in `root` (the head) and judge it. Stops at the first run
+ * that cannot prove anything: the verdict is unproven whatever the later runs would say. `proven`
+ * here is "red on an assertion at the head every time"; whether that is a REGRESSION is `atBase`'s.
+ */
+export async function proveFinding(
+  root: string,
+  finding: ProofFinding,
+  opts: { timeoutMs?: number; env?: NodeJS.ProcessEnv; clock?: ProofClock } = {},
+): Promise<ProofVerdict> {
+  const bad = checkPathProblem(root, finding.check);
+  if (bad !== undefined) return { proven: false, why: bad };
+  if (!finding.command.includes(finding.check))
+    return { proven: false, why: "the command does not run the named check" };
+  const own = opts.env === undefined ? proofCheckEnv() : undefined;
+  try {
+    for (let i = 1; i <= PROOF_RUNS; i++) {
+      const stopped = opts.clock?.stop();
+      if (stopped !== undefined) return { proven: false, stopped, why: `stopped: ${stopped}` };
+      const run = await runOnce(
+        root,
+        finding.command,
+        runTimeout(opts.timeoutMs, opts.clock),
+        opts.env ?? own?.env ?? {},
+      );
+      const why = notAnAssertion(run);
+      if (why !== undefined)
+        return { proven: false, why: `run ${String(i)} of ${String(PROOF_RUNS)} ${why}` };
+    }
+  } finally {
+    own?.dispose();
+  }
+  return {
+    proven: true,
+    why: `red on an assertion in ${String(PROOF_RUNS)} of ${String(PROOF_RUNS)} runs`,
+  };
+}
+
+/**
+ * One run of a head-red check in `root` at the run's BASE commit: `green` (exit 0) makes the finding a
+ * proven regression, `red` (an assertion failure) means the check fails without the change too, and
+ * anything else is `unrunnable` — never a regression.
+ */
+export async function atBase(
+  root: string,
+  finding: ProofFinding,
+  opts: { timeoutMs?: number; env: NodeJS.ProcessEnv; clock?: ProofClock },
+): Promise<{ kind: "green" | "red" | "unrunnable" | "stopped"; why: string }> {
+  if (checkPathProblem(root, finding.check) !== undefined)
+    return { kind: "unrunnable", why: "the check file is not in the base tree" };
+  const stopped = opts.clock?.stop();
+  if (stopped !== undefined) return { kind: "stopped", why: stopped };
+  const run = await runOnce(
+    root,
+    finding.command,
+    runTimeout(opts.timeoutMs, opts.clock),
+    opts.env,
+  );
+  if (run.code === 0) return { kind: "green", why: "green at base" };
+  const why = notAnAssertion(run);
+  return why === undefined ? { kind: "red", why: "red at base too" } : { kind: "unrunnable", why };
+}
