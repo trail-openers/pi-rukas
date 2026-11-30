@@ -28,6 +28,7 @@ import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
 import { loadWorkConfig } from "./lean/config.ts";
 
+import { commandLeg } from "./lean-direct-command.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import {
   assertSpecifyWorktreeOwned,
@@ -36,7 +37,6 @@ import {
 } from "./lean/specify-tree.ts";
 import type { ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
 import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
-import { commandCriteriaOutcome } from "./lean/verify-commands.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
@@ -241,42 +241,25 @@ export async function directVerifyOutcome(
   }
 
   const specCriteria = await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(() => undefined);
-  if (specCriteria === undefined)
-    legs.push(refused("command criteria", "the spec could not be read"));
+  // The `command` tier, over the same reader the ordinary gate uses, and recorded in the same two
+  // maps (`lean-direct-command.ts`): the tier is a fact about the tree, not about which step asked,
+  // so the acceptance table answers a `command` row from whichever gate judged this run. The gate
+  // never throws, so a leg that could not be run is an ANSWER — every criterion the spec asked for
+  // is carried as not-runnable with a reason, never left absent where the table would print a
+  // criterion nobody declined.
+  const commands = await commandLeg({
+    criteria: specCriteria,
+    template: config.verify.test,
+    wt,
+    baseSha: ctx.run.baseSha,
+    exec: deps.exec,
+  });
+  if (commands.refused !== undefined) legs.push(refused("command criteria", commands.refused));
   else {
-    const commands = await commandCriteriaOutcome(
-      specCriteria,
-      config.verify.test,
-      wt,
-      ctx.run.baseSha,
-      deps.exec,
-      undefined,
-      {},
-    ).catch((err: unknown) => undefined);
-    if (commands === undefined) legs.push(refused("command criteria", "the leg could not be run"));
-    else {
-      const failed = commandsFailedAsExecuted(commands);
-      if (failed.kind === "fail")
-        legs.push({ name: "command criteria", kind: "judged", reason: String(failed.reason) });
-      else if (failed.kind === "infra")
-        legs.push(refused("command criteria", String(failed.reason)));
-      return {
-        verdict: verdictOf(legs),
-        verifiedHead: head,
-        reason: directReason(reasonOf(legs, head)),
-        ...(roster === undefined ? {} : { projectRoster: roster }),
-        ...(Object.keys(commands.executed).length === 0
-          ? {}
-          : {
-              commandCriteria: Object.fromEntries(
-                Object.keys(commands.executed).map((id) => [id, COMMAND_CRITERION_PASSED]),
-              ),
-            }),
-        ...(Object.keys(commands.notRunnable).length === 0
-          ? {}
-          : { commandNotRunnable: { ...commands.notRunnable } }),
-      };
-    }
+    const failed = commandsFailedAsExecuted(commands.outcome);
+    if (failed.kind === "fail")
+      legs.push({ name: "command criteria", kind: "judged", reason: String(failed.reason) });
+    else if (failed.kind === "infra") legs.push(refused("command criteria", String(failed.reason)));
   }
 
   return {
@@ -284,12 +267,14 @@ export async function directVerifyOutcome(
     verifiedHead: head,
     reason: directReason(reasonOf(legs, head)),
     ...(roster === undefined ? {} : { projectRoster: roster }),
+    ...(Object.keys(commands.executed).length === 0
+      ? {}
+      : { commandCriteria: { ...commands.executed } }),
+    ...(Object.keys(commands.notRunnable).length === 0
+      ? {}
+      : { commandNotRunnable: { ...commands.notRunnable } }),
   };
 }
-
-/** The one word a recorded `command` criterion carries. */
-const COMMAND_CRITERION_PASSED = "passed";
-
 /** A judgement outranks a refusal, and any answer outranks silence. */
 function verdictOf(legs: Leg[]): DirectVerify["verdict"] {
   if (legs.some((l) => l.kind === "judged")) return "red";

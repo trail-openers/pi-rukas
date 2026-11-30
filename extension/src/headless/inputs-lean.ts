@@ -52,6 +52,13 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // loader also hands it to classic /work's command-criteria tier. The reader is
   // `leanDetectVerifyEnabled` in lean/config-detect.ts.
   flag("LEAN_DETECT_VERIFY", false),
+  // Whether the direct attempt's OWN green certifies the head it delivered — the rule lives in
+  // lean-certified-head.ts, which `review`'s acceptance table, its entry guard and `publish`'s push
+  // all read. `0` puts the release before the direct mode certified back byte for byte: only a
+  // `verify` green certifies, so a direct-delivered head cannot reach review or publish on the
+  // direct gate's word alone. Read at CALL time. The reader is `leanDirectCertifyEnabled` in
+  // lean-direct-certify-switch.ts.
+  flag("LEAN_DIRECT_CERTIFY", true),
   // ONE plain build attempt at the problem statement BEFORE `specify` freezes any test: a seat with
   // no frozen tests and no `report_blocked` valve, folded under a source-only rule, whose own verify
   // pass is recorded as telemetry and never routes. A head it made ships as a draft straight to

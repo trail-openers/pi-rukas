@@ -10,9 +10,17 @@
  *
  * The rules are strict in the direction of the field's purpose: a record nobody reads can be loose,
  * but this one is read as the answer to "was this head ever checked?", so a verdict that names no
- * commit or a reason that says nothing is refused rather than carried.
+ * commit or a reason that says nothing is refused rather than carried. The two command maps are held
+ * to `verify`'s own rules for the same fields, so the two gates cannot disagree about what a
+ * recorded `command` criterion looks like.
  */
 import { isFullCommitSha } from "./commit-sha.ts";
+import {
+  commandCriteriaProblem,
+  commandNotRunnableProblem,
+  validatedCommandCriteria,
+  validatedCommandNotRunnable,
+} from "./lean/state-outcome-maps.ts";
 /** What the direct gate's telemetry may claim. Anything else is refused on load. */
 const VERDICTS: readonly string[] = ["green", "red", "unknown"];
 
@@ -38,6 +46,16 @@ export function directVerifyProblem(value: unknown): string | undefined {
     return `outcome directVerify.reason must be at most ${String(DIRECT_VERIFY_REASON_CAP)} characters`;
   if (v.verdict !== "unknown" && v.verifiedHead === undefined)
     return "outcome directVerify must name the commit it judged on a green or a red";
+  // The same rules the ordinary gate's records are held to, so a hand-edited direct row cannot
+  // carry a command map the `verify` loader would have refused.
+  for (const [field, rule] of [
+    ["commandCriteria", commandCriteriaProblem],
+    ["commandNotRunnable", commandNotRunnableProblem],
+  ] as const) {
+    if (v[field] === undefined) continue;
+    const problem = rule(v[field]);
+    if (problem !== undefined) return problem.replace("outcome ", "outcome directVerify ");
+  }
   return undefined;
 }
 
@@ -53,6 +71,12 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
     verdict: v.verdict as DirectVerifyRecord["verdict"],
     ...(typeof v.verifiedHead === "string" ? { verifiedHead: v.verifiedHead } : {}),
     reason: v.reason as string,
+    ...(v.commandCriteria === undefined
+      ? {}
+      : { commandCriteria: validatedCommandCriteria(v.commandCriteria) }),
+    ...(v.commandNotRunnable === undefined
+      ? {}
+      : { commandNotRunnable: validatedCommandNotRunnable(v.commandNotRunnable) }),
   };
 }
 
@@ -63,4 +87,10 @@ export interface DirectVerifyRecord {
   verifiedHead?: string;
   /** The legs' own words, each named by the leg that spoke. */
   reason: string;
+  /** The `command` criteria the leg EXECUTED and that exited 0, by id. Beside the verdict, so the
+   *  answer to "what did the direct gate actually check?" is one record rather than the reason's
+   *  prose — the acceptance table reads command cells off it, exactly as it does a `verify`'s. */
+  commandCriteria?: Record<string, string>;
+  /** Why each `command` criterion did not run, by id. */
+  commandNotRunnable?: Record<string, string>;
 }
