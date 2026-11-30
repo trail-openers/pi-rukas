@@ -269,10 +269,10 @@ export function buildAdversarialPrompt(opts: {
   // read — and it is empty for every caller that does not render one.
   const criteria = opts.reviewCriteria ? `\n\n${opts.reviewCriteria}` : "";
   // The instruction that keeps a report from being written inside one fence. The
-  // role prompt's `## Output Format` prints its whole template — `VERDICT:`
-  // included — inside a ``` block, and a reviewer that copies that layout
-  // verbatim signs nothing the reader can see: a fenced line is a verdict being
-  // shown, not signed. The re-ask (adversarial-verdict-reask.ts) recovers such a
+  // role prompt's `## Output Format` template is plain lines since #2745 (it was a
+  // ``` block, and a reviewer that copied it signed nothing the reader can see:
+  // a fenced line is a verdict being shown, not signed), but a reviewer may
+  // still fence its own reply. The re-ask (adversarial-verdict-reask.ts) recovers such a
   // round; this sentence is what stops it happening. It says WHERE the line goes
   // and never repeats the values — the menu below is the only place they are
   // printed, and a second copy would be a second menu to echo.

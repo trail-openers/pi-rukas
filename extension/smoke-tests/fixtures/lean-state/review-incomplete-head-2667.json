@@ -167,7 +167,8 @@
                 "turns": 6
               }
             }
-          ]
+          ],
+          "reason": "handler error at review: review stopped: minutes budget 15 exceeded (used 16)"
         }
       }
     ],
@@ -251,7 +252,7 @@
         "prState": "draft",
         "failure": {
           "kind": "crashed",
-          "message": "review stopped: minutes budget 15 exceeded (used 16)",
+          "message": "handler error at review: review stopped: minutes budget 15 exceeded (used 16)",
           "step": "handoff",
           "role": "code-review-specialist"
         },

@@ -49,6 +49,9 @@ export type AdversarialEventFragment =
       round: number;
       status: "CRITICAL_ISSUES_FOUND" | "ISSUES_FOUND" | "MINOR_OBSERVATIONS" | "APPROVED";
       verdictParsed: boolean;
+      /** #2745 — the round record's re-ask outcome, carried verbatim when present. */
+      verdictFromReask?: boolean;
+      reaskFailure?: string;
     }
   | {
       /**

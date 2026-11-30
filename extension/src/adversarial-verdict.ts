@@ -43,6 +43,7 @@
  */
 
 import { readAdversarialVerdict } from "./adversarial-verdict-read.ts";
+import type { ReaskRoundFailure } from "./adversarial-verdict-reask-child.ts";
 import type { AdversarialVerdict, AdversarialVerdictStatus, DispatchResult } from "./types.ts";
 
 /**
@@ -326,15 +327,17 @@ export function toRoundRecords(
     round: number;
     verdict: AdversarialVerdict;
     verdictFromReask?: boolean;
+    reaskFailure?: ReaskRoundFailure;
   }>,
 ): DispatchResult["adversarialRounds"] {
   return rounds.map((r) => ({
     round: r.round,
     status: r.verdict.status,
     verdictParsed: r.verdict.verdictParsed !== false,
-    // Printed only when a round's verdict came from the re-ask, so the records
-    // of an ordinary loop stay exactly the objects they always were.
-    ...(r.verdictFromReask === true ? { verdictFromReask: true } : {}),
+    // Printed only for a round the re-ask was attempted on (#2745: `false` when it
+    // failed), so the records of an ordinary loop stay exactly the objects they were.
+    ...(typeof r.verdictFromReask === "boolean" ? { verdictFromReask: r.verdictFromReask } : {}),
+    ...(r.reaskFailure === undefined ? {} : { reaskFailure: r.reaskFailure }),
   }));
 }
 

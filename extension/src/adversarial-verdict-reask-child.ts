@@ -41,6 +41,11 @@ import type { AdversarialVerdict, DispatchResult } from "./types.ts";
  * operator needs in order to tell a wedged provider from a missing session. */
 export type ReaskFailure = "no-session" | "spawn-failed" | "timeout" | "no-answer";
 
+/** #2745 — why a round's re-ask yielded no verdict, as the round record names it:
+ * a {@link ReaskFailure}, or `unreadable` when the child answered and the strict
+ * reader still found no verdict in the answer. */
+export type ReaskRoundFailure = ReaskFailure | "unreadable";
+
 /** What the re-ask returned: the re-ask child's own reply, or why it did not.
  *
  * There is exactly one shape that can carry an answer, and the reader of this
