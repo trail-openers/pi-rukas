@@ -70,6 +70,11 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // head is delivered either way. Absent is ten minutes; `0` is no wall, the release before. The
   // reader is `directGateWallMs` in lean-direct-gate-wall.ts.
   ms("LEAN_DIRECT_GATE_WALL_MS", 600000),
+  // A direct child cut at its output cap (`stopReason: "length"`) with an unchanged tree is re-bought
+  // once under the step's re-buy purse, its brief ending with a note to reason briefly and edit early.
+  // `0` lets the empty tree fall through. The reader is `leanDirectLengthRebuyEnabled` in
+  // lean-direct-length-rebuy.ts.
+  flag("LEAN_DIRECT_LENGTH_REBUY", true),
   // A red direct gate (what the change broke: a tier red at head and green at the base, a roster test
   // the base passed, a failing command criterion) buys ONE fix round on the delivered head while the
   // build purse has a round: the seat sees the gate's words, fixes the code without touching an

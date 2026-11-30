@@ -1,3 +1,11 @@
+import path from "node:path";
+import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
+import { normaliseDirectBuild } from "./lean-direct-fold.ts";
+import { LENGTH_REBUY_NOTE, leanDirectLengthRebuyEnabled } from "./lean-direct-length-rebuy.ts";
+import { directPrompt, directRegressionPrompt } from "./lean-direct-prompt.ts";
+import { leanDirectRegressionRoundEnabled } from "./lean-direct-regression-round-switch.ts";
+import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
+import type { DirectVerify } from "./lean-direct-verify.ts";
 /**
  * lean-direct-step — the `direct` step: one plain build at the issue, before any oracle exists.
  *
@@ -25,13 +33,7 @@
  * fall-through, never an error: the spec path is the answer to "the direct attempt produced
  * nothing", and it is still there.
  */
-import path from "node:path";
-import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
-import { normaliseDirectBuild } from "./lean-direct-fold.ts";
-import { directPrompt, directRegressionPrompt } from "./lean-direct-prompt.ts";
-import { leanDirectRegressionRoundEnabled } from "./lean-direct-regression-round-switch.ts";
-import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
-import type { DirectVerify } from "./lean-direct-verify.ts";
+import { changedSet } from "./lean/build-git.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
@@ -182,7 +184,7 @@ export async function runDirectAttempt(
       return { ok: false as const };
     });
   if (config.ok === false) return fell(DIRECT_FELL_CONFIG);
-  const prompt = directPrompt({
+  let prompt = directPrompt({
     issue: ctx.issue,
     spec,
     worktree: wt,
@@ -204,6 +206,7 @@ export async function runDirectAttempt(
   // armed the child it stopped on, so `fired` is read from THAT arming and kept: asking a fresh
   // arming about a child it never armed is how a stop goes unseen.
   let firedOnChild: BudgetFired | undefined;
+  let lengthRebought = false;
   for (let tries = 0; ; tries++) {
     const budget = deps.arm(config.config.buildRow);
     const result = await deps.dispatch(
@@ -219,6 +222,20 @@ export async function runDirectAttempt(
       // child's are, and `review` is the first to judge them.
       if (tries >= retriesAllowed) break;
       trace(`lean/direct: child stopped on its ${firedOnChild.limit} ceiling — re-buying once`);
+      continue;
+    }
+    // A child cut at its output cap before it changed anything is re-bought once with a note
+    // (`lean-direct-length-rebuy.ts`); one that wrote is kept, because the fold reads the tree.
+    if (
+      leanDirectLengthRebuyEnabled() &&
+      !lengthRebought &&
+      result.stopReason === "length" &&
+      tries < retriesAllowed &&
+      (await changedSet(deps.exec, wt, headBefore).catch(() => ["?"])).length === 0
+    ) {
+      trace("lean/direct: child was cut at its output cap with an unchanged tree — re-buying once");
+      prompt = `${prompt}\n${LENGTH_REBUY_NOTE}`;
+      lengthRebought = true;
       continue;
     }
     // A child that died is not a verdict on the work: the fold below keeps what it wrote, and
