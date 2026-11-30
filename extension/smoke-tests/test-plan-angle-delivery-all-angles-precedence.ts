@@ -29,6 +29,11 @@ import type { AngleFindings } from "../src/plan-findings.ts";
 import { PLAN_DEGRADED_FAILURE } from "../src/plan-investigate.ts";
 import { NON_REPORTER_CALLS, barrier } from "./plan-angle-delivery-pipeline-fixture.ts";
 
+// Declared here rather than inherited from the verify-loop, so this file's
+// offline claim holds when it is run standalone.
+process.env.PI_ENSEMBLE_FORGE = "none";
+process.env.PI_ENSEMBLE_PLAN_CACHE = "0";
+
 let exit = 0;
 function assert(cond: boolean, msg: string) {
   if (cond) console.log(`\u2713 ${msg}`);
