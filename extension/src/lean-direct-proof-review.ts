@@ -48,6 +48,7 @@ import {
   readChecks,
   refsMoved,
   refsSnapshot,
+  sweepScratch,
   trackedAt,
 } from "./lean-direct-proof-review-tree.ts";
 import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
@@ -158,11 +159,17 @@ export async function directProofReview(
   const before = await refsSnapshot(deps, repoRoot, issue);
   const moved = async (): Promise<string | undefined> =>
     refsMoved(before, await refsSnapshot(deps, repoRoot, issue), branch);
-  const scratch = worktreePath(repoRoot, `lean-${String(issue)}-proof-${String(ctx.now())}`);
-  if (!(await openScratch(deps, repoRoot, scratch, head)))
-    throw new ReviewInfraError(`could not make the proof review's scratch tree at ${head}`, rows);
-  const checkEnv = proofCheckEnv();
+  const stamp = ctx.now();
+  await sweepScratch(deps, repoRoot, issue, stamp);
+  const scratch = worktreePath(repoRoot, `lean-${String(issue)}-proof-${String(stamp)}`);
+  let checkEnv: ReturnType<typeof proofCheckEnv> | undefined;
+  // Everything from the scratch tree's creation on is inside the `try`, so no throw — a temp dir that
+  // cannot be made, a git call that dies — leaves the tree behind.
   try {
+    if (!(await openScratch(deps, repoRoot, scratch, head)))
+      throw new ReviewInfraError(`could not make the proof review's scratch tree at ${head}`, rows);
+    checkEnv = proofCheckEnv();
+    const env = checkEnv.env;
     const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
     const directVerify = [...ctx.steps]
       .reverse()
@@ -234,7 +241,7 @@ export async function directProofReview(
         )
           return { proven: true, why: "at base: the base tree could not be made" };
       }
-      const b = await atBase(baseTree, finding, { env: checkEnv.env, clock });
+      const b = await atBase(baseTree, finding, { env, clock });
       if (b.kind === "stopped") return { proven: true, stopped: b.why, why: `stopped: ${b.why}` };
       return b.kind === "unrunnable"
         ? { proven: true, why: `at base: ${b.why}` }
@@ -246,7 +253,7 @@ export async function directProofReview(
         let verdict: ProofVerdict = tracked.has(finding.check)
           ? { proven: false, why: "the check path is tracked at the head or the base, not a check" }
           : i < PROOF_MAX_FINDINGS
-            ? await proveFinding(scratch, finding, { env: checkEnv.env, clock })
+            ? await proveFinding(scratch, finding, { env, clock })
             : {
                 proven: false,
                 why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run`,
@@ -274,7 +281,7 @@ export async function directProofReview(
       ...cost(),
     };
   } finally {
-    checkEnv.dispose();
+    checkEnv?.dispose();
     closeScratch(scratch);
   }
 }

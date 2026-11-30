@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { execp } from "../src/exec.ts";
 import { proveFinding } from "../src/lean-direct-proof-review-checks.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { type ProofRow, direct, invariants, reviewer } from "./lib/lean-direct-proof-fixture.ts";
@@ -27,6 +28,7 @@ import {
   cleanupRoots,
   git,
   result,
+  stepGitEnv,
 } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -195,6 +197,46 @@ function heldRow(tag: string, r: ProofRow): void {
     !/setup error/.test(r.outcome?.reason ?? ""),
     `(G5) the checks resolve the linked dependencies (${r.outcome?.reason})`,
   );
+}
+
+// (L1) a throw after the scratch tree exists (the check env's temp dir cannot be made) still
+// removes the scratch tree.
+{
+  const saved = process.env.TMPDIR;
+  let r: ProofRow | undefined;
+  try {
+    r = await direct(reviewer({}, "REVIEW: DONE"), undefined, {
+      exec: (cmd, o) => {
+        if ((o?.argv ?? []).includes("clone")) process.env.TMPDIR = "/nonexistent-proof-tmp";
+        return execp(cmd, { ...(o ?? {}), env: { ...stepGitEnv(), ...(o?.env ?? {}) } });
+      },
+    });
+  } finally {
+    process.env.TMPDIR = saved;
+  }
+  assert(
+    r !== undefined && r.leftovers.length === 0,
+    `(L1) a throw after the scratch exists leaves no scratch behind (${r?.leftovers.join(",")}; ${r?.threw?.message ?? r?.outcome?.kind})`,
+  );
+}
+
+// (L2) scratch trees a crashed earlier attempt left — a directory and a registered worktree — are
+// swept at the step's start.
+{
+  const r = await direct(reviewer({}, "REVIEW: DONE"), undefined, {}, (repoRoot) => {
+    mkdirSync(path.join(repoRoot, ".worktrees", "lean-7-proof-0-base", "x"), { recursive: true });
+    git(
+      repoRoot,
+      "worktree",
+      "add",
+      "-q",
+      "--detach",
+      path.join(repoRoot, ".worktrees", "lean-7-proof-0"),
+      "HEAD",
+    );
+  });
+  invariants(assert, "L2 sweep", r);
+  assert(r.outcome?.kind === "done", `(L2) the review completes (${r.outcome?.kind})`);
 }
 
 cleanupRoots();
