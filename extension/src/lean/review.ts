@@ -166,11 +166,8 @@ async function reviewPass(
   const issueBody = await deps.fetchIssueBody(repoRoot, issue).catch((err: unknown) => {
     throw new ReviewInfraError(`could not read the issue: ${(err as Error).message}`);
   });
-  // The head the gates are about to read, and the head the table CITES: read once, before the table is
-  // composed, because every `pass at <head>` cell names a commit and a table built without one could
-  // only cite a head it guessed at. The same value feeds the guard below and the PR comment, and is
-  // re-read after a fix wave (`assertFixAdvanced`). `rows` starts here — this is the first read that
-  // spends any, and it accumulates across the WHOLE step, not one pass.
+  // Read before the table: every `pass at <head>` cell cites this head, as do the guard and the PR
+  // comment. `rows` starts here and accumulates across the WHOLE step, not one pass.
   const rows: DispatchUsageRow[] = [];
   let head = await reviewedHead(deps, repoRoot, branch, rows);
   // The executed acceptance table, composed ONCE per step so every brief and the PR comment
