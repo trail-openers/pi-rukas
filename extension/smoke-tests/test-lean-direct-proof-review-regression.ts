@@ -4,8 +4,9 @@
  *
  * Red three times at the head proves only that the check fails there: a check that always fails, or
  * one encoding the reviewer's own misreading, is red at the head too. So a finding red at the head is
- * run once more at the run's base commit. Green there is a proven regression and a CRITICAL one blocks;
- * red there too is disclosed (`redAtBase`) and never blocks. A command that does not run the named
+ * run once more at the run's base commit. Green there is a proven regression, red there too is
+ * `redAtBase`; both are disclosed and neither blocks (the review is disclose-only until the bench has
+ * measured `provenRegression` precision). A command that does not run the named
  * check proves nothing.
  */
 import { readFileSync } from "node:fs";
@@ -35,7 +36,7 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// (R2) a real regression — green at the base, red at the head — is proven and a CRITICAL blocks.
+// (R2) a real regression — green at the base, red at the head — is proven and disclosed; no block.
 {
   const r = await direct(
     reviewer(
@@ -46,10 +47,10 @@ const { assert, failures } = makeAssert();
   );
   invariants(assert, "R2 regression", r);
   assert(
-    r.outcome?.kind === "error" &&
-      /proven CRITICAL regression: a changed/.test(r.outcome?.message ?? "") &&
+    r.outcome?.kind === "done" &&
+      /CRITICAL proven regression: a changed/.test(r.outcome?.reason ?? "") &&
       /provenRegression=1 redAtBase=0 provenCritical=1/.test(r.outcome?.reason ?? ""),
-    `(R2) a proven CRITICAL regression blocks (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
+    `(R2) a proven CRITICAL regression is disclosed on a done (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
   );
 }
 
@@ -89,10 +90,10 @@ const { assert, failures } = makeAssert();
   );
   invariants(assert, "R4 severity order", r);
   assert(
-    r.outcome?.kind === "error" &&
-      /proven CRITICAL regression: a changed/.test(r.outcome?.message ?? "") &&
-      /not run/.test(r.outcome?.reason ?? ""),
-    `(R4) a CRITICAL past the cap is run first and blocks; the rest are disclosed (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
+    r.outcome?.kind === "done" &&
+      /CRITICAL proven regression: a changed/.test(r.outcome?.reason ?? "") &&
+      /over the cap/.test(r.outcome?.reason ?? ""),
+    `(R4) a CRITICAL past the cap is run first; the rest are disclosed (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
   );
   const row = r.outcome?.dispatches?.[0];
   assert(

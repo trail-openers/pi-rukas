@@ -2,7 +2,7 @@
  * smoke-tests/test-lean-direct-proof-review-clock — the proof checks run inside the step's clock.
  *
  * The clock is read before EVERY check run, not once per finding; a stop ends the remaining runs.
- * A stop after a proven CRITICAL regression reports the block it proved, not "incomplete". Each
+ * A stop is incomplete, and what was proven before it is still disclosed on the reason. Each
  * run's timeout is clamped to what the checks' fixed total cap leaves, so an inert step bound still
  * bounds the checks.
  */
@@ -50,7 +50,7 @@ function clockAt(marker: string) {
   );
 }
 
-// (S2) a stop after a proven CRITICAL regression reports the block it proved.
+// (S2) a stop after a proven CRITICAL regression is incomplete and still discloses the regression.
 {
   const marker = path.join(tmp, "s2");
   const regress = REGRESSION_CHECK.replace(
@@ -71,13 +71,13 @@ function clockAt(marker: string) {
     () => {},
     clockAt(marker),
   );
-  invariants(assert, "S2 block then stop", r);
+  invariants(assert, "S2 regression then stop", r);
   assert(
     r.outcome?.kind === "error" &&
-      /review blocked the direct head \(proven CRITICAL regression: a changed/.test(
-        r.outcome?.message ?? "",
-      ),
-    `(S2) the proven block is reported, not incomplete (${r.outcome?.kind}: ${r.outcome?.message})`,
+      /^review incomplete/.test(r.outcome?.message ?? "") &&
+      /provenCritical=1/.test(r.outcome?.reason ?? "") &&
+      /CRITICAL proven regression: a changed/.test(r.outcome?.reason ?? ""),
+    `(S2) the stop is incomplete and the proven regression is disclosed (${r.outcome?.kind}: ${r.outcome?.reason})`,
   );
 }
 

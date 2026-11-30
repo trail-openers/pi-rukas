@@ -1,6 +1,6 @@
 /**
  * lean-direct-proof-review — on a direct-only run, `review` is ONE test-grounded reviewer whose
- * checks the driver runs, report-only.
+ * checks the driver runs, disclose-only.
  *
  * pi-ab-bench c45: on direct heads the adversarial pass plus six lenses (7 children on a clean pass,
  * up to ~20 when it blocked) read text only, never ran code, cost 22-89% of a cell's wall at ~5x
@@ -14,12 +14,15 @@
  *     step's own gate record, and told to write one check per finding and reply in a fixed grammar;
  *  2. the DRIVER running each check (`lean-direct-proof-review-checks.ts`) in that tree, reset to the
  *     head with only the checks laid back on top;
- *  3. a verdict: no proven CRITICAL is `done` (the head ships; every finding is disclosed on the
- *     reason, proven or not, with why); a proven CRITICAL is the report-only handback, the `error`
- *     the engine already routes there; an unreadable reply, a failed child, or a budget or clock stop
- *     is `review incomplete`, also an `error`, with a non-empty `reason` — never `done`.
+ *  3. a verdict that is DISCLOSE-ONLY: a mechanical check cannot tell a regression from a change the
+ *     issue asked for (an "old behaviour" check is green at the base and red at the head either way),
+ *     so no finding blocks until the bench has measured `provenRegression` precision. A completed
+ *     review is `done` with every finding disclosed on the reason, proven or not, with why; an
+ *     unreadable reply, a failed child, a budget or clock stop, or a moved ref is `review
+ *     incomplete`, an `error` with a non-empty `reason` — never `done`.
  *
- * Every arm's reason carries `findings=N proven=P provenCritical=C selfReview=true`: the reviewer is
+ * Every arm's reason carries `findings=N proven=P provenRegression=R redAtBase=B provenCritical=C
+ * selfReview=true`: the reviewer is
  * the builder's model family, which a reading of its precision must know. The scratch tree is removed
  * on every arm; nothing it holds reaches the branch. Off (`"0"`), `review` runs as before. Only `"0"`
  * turns it off; read when the review step starts.
@@ -101,7 +104,8 @@ function disclosure(judged: readonly Judged[]): string {
     if (v.regression === false) return `${f.severity} red at base too: ${what}`;
     return `${f.severity} unproven (red at head; ${v.why}): ${what}`;
   });
-  return `; DISCLOSED: ${neutraliseEvidence(rows.join(" / ")).slice(0, DISCLOSURE_MAX)}`;
+  // Each row is neutralised (and clipped) on its own, so one long claim cannot push the rest off.
+  return `; DISCLOSED: ${rows.map(neutraliseEvidence).join(" / ").slice(0, DISCLOSURE_MAX)}`;
 }
 
 /**
@@ -132,13 +136,12 @@ export async function directProofReview(
   const cost = (): Partial<Outcome> =>
     rows.length === 0 ? {} : { dispatches: rows.slice(-DISPATCHES_MAX_ROWS) };
   // The engine's error route, RETURNED rather than thrown so the record keeps a reason and the rows.
-  const handback = (message: string): Outcome => ({
+  const incomplete = (why: string): Outcome => ({
     kind: "error",
-    message,
-    reason: `${message}; ${telemetry(judged, total)}${disclosure(judged)}`,
+    message: `review incomplete: ${why}`,
+    reason: `review incomplete: ${why}; ${telemetry(judged, total)}${disclosure(judged)}`,
     ...cost(),
   });
-  const incomplete = (why: string): Outcome => handback(`review incomplete: ${why}`);
   const stopped = (): string | undefined => {
     const stop = stepBound(ctx, minutes, ctx.now());
     return stop.live ? (stop.reason ?? "the review step's clock stopped it") : undefined;
@@ -201,7 +204,7 @@ export async function directProofReview(
     const reply = parseProofReply(result.text ?? "");
     if (!reply.ok) return incomplete(`the reviewer's reply was unreadable: ${reply.why}`);
     total = reply.findings.length;
-    // CRITICAL first, so the cap never skips the one finding that could block; a stable sort keeps
+    // CRITICAL first, so the cap never skips the most serious findings; a stable sort keeps
     // the reviewer's own order within a severity.
     const findings = [...reply.findings].sort(
       (a, b) => PROOF_SEVERITIES.indexOf(a.severity) - PROOF_SEVERITIES.indexOf(b.severity),
@@ -237,10 +240,8 @@ export async function directProofReview(
     let stop: string | undefined;
     try {
       for (const [i, finding] of findings.entries()) {
-        const blocked = judged.some((j) => isRegression(j) && j.finding.severity === "CRITICAL");
-        let verdict: ProofVerdict = blocked
-          ? { proven: false, why: "not run: a proven CRITICAL regression already blocks" }
-          : i < PROOF_MAX_FINDINGS
+        let verdict: ProofVerdict =
+          i < PROOF_MAX_FINDINGS
             ? await proveFinding(scratch, finding, { env: checkEnv.env, clock })
             : {
                 proven: false,
@@ -259,16 +260,13 @@ export async function directProofReview(
     }
     const afterChecks = await moved();
     if (afterChecks !== undefined) return incomplete(afterChecks);
-    // A stop after a proven CRITICAL regression still reports the block it proved.
-    const critical = judged.find((j) => isRegression(j) && j.finding.severity === "CRITICAL");
-    if (critical === undefined && stop !== undefined) return incomplete(stop);
-    if (critical !== undefined)
-      return handback(
-        `review blocked the direct head (proven CRITICAL regression: ${neutraliseEvidence(`${critical.finding.claim} — ${critical.finding.check}`).slice(0, 240)}); report only, no fix wave on this route`,
-      );
+    // Disclose-only: nothing a mechanical check proves can tell a regression from a change the issue
+    // asked for, so no finding blocks; a stop is incomplete, and what was proven before it rides the
+    // reason either way.
+    if (stop !== undefined) return incomplete(stop);
     return {
       kind: "done",
-      reason: `direct proof review at ${head.slice(0, 12)}: no proven CRITICAL regression; ${telemetry(judged, total)}${disclosure(judged)}`,
+      reason: `direct proof review at ${head.slice(0, 12)}, disclose-only: ${telemetry(judged, total)}${disclosure(judged)}`,
       ...cost(),
     };
   } finally {
