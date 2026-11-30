@@ -32,9 +32,11 @@ import {
   type ProofFinding,
   type ProofVerdict,
   parseProofReply,
+  proofCheckEnv,
   proveFinding,
 } from "./lean-direct-proof-review-checks.ts";
 import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
+import { headSnapshot } from "./lean-direct-proof-review-tree.ts";
 import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
 import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
@@ -140,6 +142,12 @@ export async function directProofReview(
     undefined
   )
     throw new ReviewInfraError(`could not make the proof review's scratch tree at ${head}`, rows);
+  const before = await headSnapshot(deps, repoRoot, issue, branch);
+  const moved = async (): Promise<string | undefined> => {
+    const now = await headSnapshot(deps, repoRoot, issue, branch);
+    return now === before ? undefined : `the head moved (before: ${before}; after: ${now})`;
+  };
+  const checkEnv = proofCheckEnv();
   try {
     const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
     const directVerify = [...ctx.steps]
@@ -175,6 +183,8 @@ export async function directProofReview(
       return incomplete(
         `the proof reviewer failed (${result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`})`,
       );
+    const afterChild = await moved();
+    if (afterChild !== undefined) return incomplete(afterChild);
     const reply = parseProofReply(result.text ?? "");
     if (!reply.ok) return incomplete(`the reviewer's reply was unreadable: ${reply.why}`);
     total = reply.findings.length;
@@ -201,10 +211,12 @@ export async function directProofReview(
       if (clock !== undefined) return incomplete(clock);
       const verdict =
         i < PROOF_MAX_FINDINGS
-          ? await proveFinding(scratch, finding)
+          ? await proveFinding(scratch, finding, { env: checkEnv.env })
           : { proven: false, why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run` };
       judged = [...judged, { finding, verdict }];
     }
+    const afterChecks = await moved();
+    if (afterChecks !== undefined) return incomplete(afterChecks);
     const critical = judged.find((j) => j.verdict.proven && j.finding.severity === "CRITICAL");
     if (critical !== undefined)
       return handback(
@@ -216,6 +228,7 @@ export async function directProofReview(
       ...cost(),
     };
   } finally {
+    checkEnv.dispose();
     await removeWorktree(deps, repoRoot, scratch);
   }
 }
