@@ -23,8 +23,12 @@
  * `test-plan-angle-delivery-all-angles-precedence.ts`. All three run in the
  * offline loop and each also runs standalone.
  *
- * Fully offline: the dispatch seam is stubbed, vipune and the forge are stubbed,
- * and the investigation cache is off, so no entry is read or written.
+ * Fully offline. The dispatch seam is stubbed here, and this file declares its
+ * own offline guard (`PI_ENSEMBLE_PLAN_CACHE=0`, `PI_ENSEMBLE_FORGE=none`, live
+ * spawn forbidden) rather than relying on the verify-loop to set them, so the
+ * claim holds when the file is run standalone as well as under the loop. The
+ * barrier path reaches neither the cache, the forge, nor vipune for this input,
+ * so no entry is read or written either way.
  */
 
 import { allAnglesFailedHalt, allAnglesFailedSpec } from "../src/plan-driver-halt.ts";
@@ -33,6 +37,11 @@ import type { AngleFindings } from "../src/plan-findings.ts";
 import { PLAN_DEGRADED_FAILURE, PLAN_REPORTER_PATH } from "../src/plan-investigate.ts";
 import { reporterMissingError } from "../src/reporter-preflight.ts";
 import { DESC, NON_REPORTER_CALLS, barrier } from "./plan-angle-delivery-pipeline-fixture.ts";
+
+// Declared here rather than inherited from the verify-loop, so this file's
+// offline claim holds when it is run standalone.
+process.env.PI_ENSEMBLE_FORGE = "none";
+process.env.PI_ENSEMBLE_PLAN_CACHE = "0";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
