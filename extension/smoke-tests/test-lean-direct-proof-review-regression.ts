@@ -8,6 +8,8 @@
  * red there too is disclosed (`redAtBase`) and never blocks. A command that does not run the named
  * check proves nothing.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { REGRESSION_CHECK, direct, invariants, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
@@ -64,6 +66,55 @@ const { assert, failures } = makeAssert();
   assert(
     r.outcome?.kind === "done" && /does not run the named check/.test(r.outcome?.reason ?? ""),
     `(R3) a command that does not run the named check is unproven (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
+  );
+}
+
+// (R4) findings are run CRITICAL first, so a CRITICAL listed after the cap is still run; the ones the
+// cap skips are disclosed.
+{
+  const lows = Array.from(
+    { length: 6 },
+    (_, i) => `FINDING: LOW | proof-checks/l.sh | sh proof-checks/l.sh | low ${String(i)}`,
+  );
+  const r = await direct(
+    reviewer(
+      { "proof-checks/a.sh": REGRESSION_CHECK, "proof-checks/l.sh": "exit 0\n" },
+      [
+        ...lows,
+        "FINDING: CRITICAL | proof-checks/a.sh | sh proof-checks/a.sh | a changed",
+        "REVIEW: DONE",
+      ].join("\n"),
+    ),
+    undefined,
+  );
+  invariants(assert, "R4 severity order", r);
+  assert(
+    r.outcome?.kind === "error" &&
+      /proven CRITICAL regression: a changed/.test(r.outcome?.message ?? "") &&
+      /not run/.test(r.outcome?.reason ?? ""),
+    `(R4) a CRITICAL past the cap is run first and blocks; the rest are disclosed (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
+  );
+  const row = r.outcome?.dispatches?.[0];
+  assert(
+    row?.role === "proof-reviewer",
+    `(R4) the reviewer's cost row is billed to the proof reviewer, not a fixer (${row?.role})`,
+  );
+}
+
+// (R5) the docs row says the proof review overrides the report-only switch.
+{
+  const docs = readFileSync(
+    path.join(import.meta.dirname, "..", "..", "docs", "configuration.md"),
+    "utf8",
+  );
+  const row = docs
+    .split("\n")
+    .find((l) => l.startsWith("| `PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW`"));
+  assert(
+    row !== undefined &&
+      /PI_ENSEMBLE_LEAN_DIRECT_REVIEW_REPORT_ONLY/.test(row) &&
+      /provenRegression=/.test(row),
+    "(R5) the docs row names the REPORT_ONLY override and the regression telemetry",
   );
 }
 
