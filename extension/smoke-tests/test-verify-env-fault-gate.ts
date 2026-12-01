@@ -171,6 +171,15 @@ try {
       g.failures.every((fl) => !/no specific failing line could be extracted/.test(fl)),
       "AC3: no failure carries the base's sentinel",
     );
+    // The per-worktree leg is a SEPARATE producer of this shape: each worktree's
+    // own run is judged on its own bytes, and an unlabelled entry there would
+    // reach the cap router as a code verdict and spend a corrective round on a
+    // diff nobody ran. The consolidated pass does not excuse it (#1005), so an
+    // unlabelled per-worktree fault would also decide the cap on its own.
+    assert(
+      g.notes.filter((n) => n.includes(VERIFY_ENV_FAULT_LABEL)).length >= 2,
+      `the per-worktree leg labels its own faults (labelled notes: ${g.notes.filter((n) => n.includes(VERIFY_ENV_FAULT_LABEL)).length})`,
+    );
     assert(
       developVerifyCap(g) === "verify-env:develop",
       `AC3: the gate's own cap computation raises verify-env:develop (got ${developVerifyCap(g)})`,
