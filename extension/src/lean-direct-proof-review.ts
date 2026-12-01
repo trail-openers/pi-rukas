@@ -21,7 +21,8 @@
  *     unreadable reply, a failed child, a budget or clock stop, or a moved ref is `review
  *     incomplete`, an `error` with a non-empty `reason` — never `done`. An unreadable reply is
  *     first asked once more on the reviewer's own session (#2757, `lean-direct-proof-review-reask.ts`);
- *     findings read from that answer add `reask=true` to the reason.
+ *     findings read from that answer add `reask=true` to the reason, and every re-ask adds
+ *     `reaskFirstShaped=N`, the first reply's finding-shaped line count it was held to.
  *
  * Every arm's reason carries `findings=N proven=P provenRegression=R redAtBase=B provenCritical=C
  * selfReview=true`: the reviewer is
@@ -99,12 +100,12 @@ type Judged = { finding: ProofFinding; verdict: ProofVerdict };
 const isRegression = (j: Judged): boolean => j.verdict.proven && j.verdict.regression === true;
 
 /** The record a bench reads off every arm's reason. */
-function telemetry(judged: readonly Judged[], total: number, reasked: boolean): string {
+function telemetry(judged: readonly Judged[], total: number): string {
   const proven = judged.filter((j) => j.verdict.proven);
   const regressions = proven.filter(isRegression);
   const redAtBase = proven.filter((j) => j.verdict.regression === false);
   const critical = regressions.filter((j) => j.finding.severity === "CRITICAL");
-  return `findings=${String(total)} proven=${String(proven.length)} provenRegression=${String(regressions.length)} redAtBase=${String(redAtBase.length)} provenCritical=${String(critical.length)} selfReview=true${reasked ? " reask=true" : ""}`;
+  return `findings=${String(total)} proven=${String(proven.length)} provenRegression=${String(regressions.length)} redAtBase=${String(redAtBase.length)} provenCritical=${String(critical.length)} selfReview=true`;
 }
 
 function disclosure(judged: readonly Judged[]): string {
@@ -145,14 +146,14 @@ export async function directProofReview(
   const minutes = budgetFor(config, "review")?.minutes ?? 0;
   let judged: Judged[] = [];
   let total = 0;
-  let reasked = false;
+  let reaskTag = "";
   const cost = (): Partial<Outcome> =>
     rows.length === 0 ? {} : { dispatches: rows.slice(-DISPATCHES_MAX_ROWS) };
   // The engine's error route, RETURNED rather than thrown so the record keeps a reason and the rows.
   const incomplete = (why: string): Outcome => ({
     kind: "error",
     message: `review incomplete: ${why}`,
-    reason: `review incomplete: ${why}; ${telemetry(judged, total, reasked)}${disclosure(judged)}`,
+    reason: `review incomplete: ${why}; ${telemetry(judged, total)}${reaskTag}${disclosure(judged)}`,
     ...cost(),
   });
   const stopped = (): string | undefined => {
@@ -237,11 +238,17 @@ export async function directProofReview(
         rows,
         ...leanChildOpts(deps.headless),
       });
-      if (!again.ok) return incomplete(`${unreadable}; the re-ask did not help: ${again.why}`);
+      reaskTag = ` reaskFirstShaped=${String(again.firstShaped)}`;
+      const failed = again.ok ? "" : `${unreadable}; the re-ask did not help: ${again.why}`;
+      // A ref that moved is named on every arm, and says whether a re-ask child had run.
       const afterReask = await moved();
-      if (afterReask !== undefined) return incomplete(afterReask);
+      if (afterReask !== undefined)
+        return incomplete(
+          `${afterReask}${again.ran ? " (after the proof reviewer's re-ask ran)" : ""}${failed === "" ? "" : `; ${failed}`}`,
+        );
+      if (!again.ok) return incomplete(failed);
       reply = again;
-      reasked = true;
+      reaskTag = ` reask=true${reaskTag}`;
     }
     total = reply.findings.length;
     // CRITICAL first, so the cap never skips the most serious findings; a stable sort keeps
@@ -336,7 +343,7 @@ export async function directProofReview(
     if (fix?.incomplete !== undefined) return incomplete(`${fix.incomplete}; ${fix.summary}`);
     return {
       kind: "done",
-      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? "disclose-only:" : `${fix.summary};`} ${telemetry(judged, total, reasked)}${disclosure(judged)}`,
+      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? "disclose-only:" : `${fix.summary};`} ${telemetry(judged, total)}${reaskTag}${disclosure(judged)}`,
       ...cost(),
     };
   } finally {

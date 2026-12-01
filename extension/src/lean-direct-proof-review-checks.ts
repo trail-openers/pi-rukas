@@ -86,18 +86,45 @@ export function parseProofReply(text: string): ProofReply {
   if (last !== REVIEW_DONE) return { ok: false, why: `the last line is not "${REVIEW_DONE}"` };
   const findings: ProofFinding[] = [];
   for (const line of lines) {
-    if (!LOOKS_LIKE_FINDING.test(line) && !FINDING_TABLE_ROW.test(line)) continue;
-    const m = FINDING_LINE.exec(line);
-    if (m === null || /\|\s*$/.test(m[4] as string))
+    if (!shapedLikeFinding(line)) continue;
+    const finding = readFindingLine(line);
+    if (finding === undefined)
       return { ok: false, why: `an unreadable finding line: ${line.slice(0, 160)}` };
-    findings.push({
-      severity: m[1] as ProofSeverity,
-      check: (m[2] as string).trim(),
-      command: (m[3] as string).trim(),
-      claim: (m[4] as string).trim(),
-    });
+    findings.push(finding);
   }
   return { ok: true, findings };
+}
+
+const shapedLikeFinding = (line: string): boolean =>
+  LOOKS_LIKE_FINDING.test(line) || FINDING_TABLE_ROW.test(line);
+
+/** One trimmed line read by the grammar, or `undefined` when it is off it. */
+function readFindingLine(line: string): ProofFinding | undefined {
+  const m = FINDING_LINE.exec(line);
+  if (m === null || /\|\s*$/.test(m[4] as string)) return undefined;
+  return {
+    severity: m[1] as ProofSeverity,
+    check: (m[2] as string).trim(),
+    command: (m[3] as string).trim(),
+    claim: (m[4] as string).trim(),
+  };
+}
+
+/**
+ * What a reply carried, whatever else made it unreadable (#2757): how many lines were SHAPED like a
+ * finding, and which of them were grammar-valid. A re-ask is held to this evidence, so a re-asked
+ * answer can never silently drop or downgrade what the first reply already wrote in grammar.
+ */
+export function proofReplyEvidence(text: string): { shaped: number; valid: ProofFinding[] } {
+  let shaped = 0;
+  const valid: ProofFinding[] = [];
+  for (const line of text.split("\n").map((l) => l.trim())) {
+    if (!shapedLikeFinding(line)) continue;
+    shaped++;
+    const finding = readFindingLine(line);
+    if (finding !== undefined) valid.push(finding);
+  }
+  return { shaped, valid };
 }
 
 /** Output that says the check FAILED ON AN ASSERTION: the only red that can prove anything. */
