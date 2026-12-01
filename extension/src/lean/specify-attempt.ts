@@ -92,9 +92,9 @@ interface SpecifyAttemptArgs {
   resubmit?: boolean;
   /** #2644 — the hung-request lever the caller derived from the run's deadline. */
   stall?: Parameters<typeof armBudget>[1];
-  /** The child bound the caller derived from the run's deadline at this dispatch; it rides beside
-   *  the lever, both from one `stepDispatchArms`. */
-  bound?: Parameters<typeof armBudget>[2];
+  /** Derives the child bound from the run's deadline AT the instant it is called, so each dispatch
+   *  (attempt, re-ask) gets what the deadline leaves then (`rearmingDispatchArms`, #2753). */
+  bound?: () => Parameters<typeof armBudget>[2];
 }
 
 interface SpecifyAttemptResult {
@@ -203,8 +203,8 @@ export async function runSpecifyAttempt(args: SpecifyAttemptArgs): Promise<Speci
   const observeVerdict = deps.observeVerdict;
   // The body the step already fetched to parse `spec` — threaded, never re-read.
   const { issueBody } = args;
-  // Each dispatch gets its own budget, armed the way the first was.
-  const budget = armBudget(budgetFor(config, "specify"), args.stall, args.bound);
+  const bound = args.bound?.(); // each dispatch arms its own budget, at its own instant
+  const budget = armBudget(budgetFor(config, "specify"), args.stall, bound);
   if (budget.warning !== undefined) traceWarn(`lean specify #${String(issue)}: ${budget.warning}`);
   // Minted here, before the child exists, so its re-ask can open the same session. A retry attempt
   // gets none: the step's ceiling is one child, one follow-up and one fresh retry.
@@ -248,7 +248,7 @@ export async function runSpecifyAttempt(args: SpecifyAttemptArgs): Promise<Speci
     return {
       outcome: verdictReasonClause(
         budgetVerdictWithRows("specify", dispatchedRead.stop, rows),
-        args.bound,
+        bound,
       ),
       refused: [],
       silent: false,
@@ -277,6 +277,7 @@ export async function runSpecifyAttempt(args: SpecifyAttemptArgs): Promise<Speci
   };
   // Before readiness is judged, a child that declared some test criteria and not others is asked once
   // for the rest, while its files are still in the tree (`specify-reask.ts`).
+  const reaskBound = args.bound?.();
   const reask = await reaskMissing({
     skipped: first.skipped,
     refuses: async () => (await validateSubmitRows(first.rows, boundary)).dropped.length > 0,
@@ -289,8 +290,8 @@ export async function runSpecifyAttempt(args: SpecifyAttemptArgs): Promise<Speci
     ),
     declared: first.rows.length,
     budget: budgetFor(config, "specify"),
-    // The re-ask keeps the first child's bound, so the pair agrees on the room.
-    bound: args.bound,
+    // The re-ask is armed at ITS instant, so a late follow-up still ends inside the line.
+    bound: reaskBound,
     wt,
     repoRoot,
     issue,
@@ -298,7 +299,7 @@ export async function runSpecifyAttempt(args: SpecifyAttemptArgs): Promise<Speci
   if (reask !== undefined) rows.push(reask.row);
   if (reask !== undefined && "stop" in reask)
     return {
-      outcome: verdictReasonClause(budgetVerdictWithRows("specify", reask.stop, rows), args.bound),
+      outcome: verdictReasonClause(budgetVerdictWithRows("specify", reask.stop, rows), reaskBound),
       refused: [],
       silent: false,
       dispatched: rows,

@@ -169,9 +169,8 @@ export function armBudget(
   const minutesBreach = (result: DispatchResult): BudgetFired => {
     const breach: BudgetFired = {
       limit: "minutes",
-      // No row of its own: the bound that DID fire — this arm's deadline clamp, else the one
-      // the spawn stamped on a sibling-bounded child, else what the child ran.
-      value: minutes > 0 ? minutes : minutesUsed(boundMs ?? result.killBudgetMs ?? result.ms ?? 0),
+      // The bound that DID fire: the spawn's stamp, else the row, else the deadline's clamp.
+      value: minutesUsed(result.killBudgetMs ?? rowMs ?? boundMs ?? result.ms ?? 0),
       used: minutesUsed(result.ms ?? 0),
     };
     // The one lever with no hook to trace it, so the reader says it out loud. The flag dedupes.

@@ -30,6 +30,13 @@ import { withEnv } from "./lib/env-scope.ts";
 import { configWithRunner } from "./lib/lean-build-asserts.ts";
 import { runBuild } from "./lib/lean-build-fixture.ts";
 import { makeRepo } from "./lib/lean-config-fixture.ts";
+import {
+  makeRepo as makeSpecifyRepo,
+  redScript,
+  runSpecify,
+  submit,
+} from "./lib/lean-specify-fixture.ts";
+import { CONFIG as SPECIFY_CONFIG, writeTest } from "./lib/lean-specify-shared.ts";
 import { ALLOWANCE_MS, ctxWith, panelEnv } from "./lib/lean-step-bound-arms.ts";
 
 let failed = 0;
@@ -247,6 +254,96 @@ for (const state of STEPS) {
   assert(
     unstamped?.limit === "minutes" && unstamped.used === 31,
     `(e) a child-bound kill with no stamped bound still reads as minutes, not turns (got ${JSON.stringify(unstamped)})`,
+  );
+}
+
+// ── (f) a specify retry armed LATE is bounded from ITS instant, not the step's ──
+// The step used to arm once at entry and hand that bound to attempt 1, the re-ask and attempt 2.
+// With no row, attempt 2 dispatched 30 minutes in would carry a bound measured from minute 1 and
+// die minutes past deadline + allowance — the bench's wall takes the patch first.
+{
+  // 150 min, not 70: the pre-verify share refuses any retry once 43 min or less remain.
+  const deadline = START + 150 * 60_000;
+  let t = START + 60_000;
+  const armed: BudgetOpts[] = [];
+  const repo = makeSpecifyRepo({ "src/retry.ts": "export const retry = 1;\n" });
+  const r = await withEnv(panelEnv(), async () =>
+    runSpecify({
+      issue: 2756,
+      repoRoot: repo.repoRoot,
+      baseSha: repo.baseSha,
+      specBody: [
+        "```pi-spec v1",
+        JSON.stringify({
+          problem: "The retry helper gives up too early.",
+          size: "S",
+          criteria: [{ id: "AC1", text: "the AC1 behaviour", verify: "test" }],
+          scope: { paths: ["src/retry.ts"], out: [] },
+        }),
+        "```",
+      ].join("\n"),
+      config: SPECIFY_CONFIG,
+      // Attempt 1 works for 29 minutes and submits nothing; attempt 2 is armed at minute 30.
+      writes: (wt, n) => {
+        if (n === 1) t = START + 30 * 60_000;
+        else writeTest(wt, redScript());
+      },
+      toolUses: (n) => (n === 1 ? [] : [submit("AC1", ["tests/AC1-retry.test.sh"])]),
+      clock: { now: () => t, deadlineMs: deadline },
+      stepStartedAt: START,
+      armedOpts: armed,
+    }),
+  );
+  const late = armed[1];
+  const line = deadline + ALLOWANCE_MS - (START + 30 * 60_000);
+  assert(
+    armed.length >= 2,
+    `(f) the retry was dispatched (${String(armed.length)}; ${String(r.threw?.message)} ${JSON.stringify(r.outcome)})`,
+  );
+  assert(
+    late?.childBoundMs !== undefined &&
+      late.childBoundGraceMs !== undefined &&
+      late.childBoundMs + late.childBoundGraceMs <= line,
+    `(f) the late retry's kill lands inside deadline + allowance from ITS arm (bound ${String(late?.childBoundMs)} + grace ${String(late?.childBoundGraceMs)} vs ${String(line)})`,
+  );
+}
+
+// ── (g) no room left, or a switch off: a live deadline never leaves a child unbounded ──
+for (const [label, deadlineMs, over] of [
+  ["5 min before the deadline", START + 5 * 60_000, {}],
+  ["1 min past the deadline", START - 60_000, {}],
+  ["past deadline + allowance", START - 20 * 60_000, {}],
+  ["the deadline switch off", START + 60 * 60_000, { PI_ENSEMBLE_LEAN_STEP_DEADLINE_BOUND: "0" }],
+] as const) {
+  const ctx = ctxWith({ issue: 2753, state: "build", now: START, startedAt: START, deadlineMs });
+  const arms = await withEnv(panelEnv(over), async () =>
+    armBudget(defaultConfig().budgets.build, undefined, stepChildBound(ctx, 0, "build")),
+  );
+  const { childBoundMs: bound, childBoundGraceMs: grace } = arms.opts;
+  // The kill may land no later than deadline + allowance, or — once that line has passed — one
+  // second and the floored grace after the arm.
+  const line = Math.max(deadlineMs + ALLOWANCE_MS - START, 1_000 + 30_000);
+  assert(
+    bound !== undefined && grace !== undefined && bound + grace <= line,
+    `(g) ${label}: the child is bounded and killed by ${String(line)} ms (bound ${String(bound)}, grace ${String(grace)})`,
+  );
+}
+
+// ── (h) the stop names the bound that actually killed the child ──────────────
+{
+  const arms = await withEnv(panelEnv(), async () =>
+    armBudget({ turns: 400, tokens: 60_000_000, minutes: 30 }),
+  );
+  const fired = arms.fired({
+    role: "developer",
+    ok: false,
+    ms: 31 * 60_000,
+    killCause: "child-bound",
+    killBudgetMs: 20 * 60_000,
+  } as never);
+  assert(
+    fired?.value === 20,
+    `(h) a 20-min bound that killed under a 30-min row is named 20 (got ${JSON.stringify(fired)})`,
   );
 }
 
