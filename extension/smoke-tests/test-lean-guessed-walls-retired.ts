@@ -18,12 +18,15 @@
 import type { ChildProcess } from "node:child_process";
 import { noteCycleDeadline, runWithCycleClock } from "../src/cycle-deadline-clock.ts";
 import { maxMinutesLimit, parseMaxMinutes } from "../src/dispatch-budget-params.ts";
+import { directGateWallMs } from "../src/lean-direct-gate-wall.ts";
 import { DERIVE_DEFAULT_BUDGET } from "../src/lean/derive-budget.ts";
 import { deriveBudget } from "../src/lean/spec-derive.ts";
 import { armBudget } from "../src/lean/step-budget.ts";
 import { createWallClockBackstop, spawnWallClockMs } from "../src/spawn-supervision.ts";
 import { spawnBackstopMs } from "../src/spawn-support.ts";
 import { withEnv } from "./lib/env-scope.ts";
+import { runDirectCase } from "./lib/lean-direct-on-arm.ts";
+import { PROJECT_SUITE, SOURCE_WRITE, suiteFilesOf } from "./lib/lean-direct-rows.ts";
 
 let failed = 0;
 function assert(cond: boolean, msg: string): void {
@@ -117,6 +120,55 @@ await withEnv({ PI_ENSEMBLE_SPAWN_TIMEOUT_MS: undefined }, async () => {
   assert(
     armBudget(row).opts.childBoundMs === 2 * 60_000,
     "B6: a .pi/work.json budgets.derive.minutes still bounds the child",
+  );
+}
+
+// ── D16: the direct gate's wall (was 10 min) ────────────────────────────────
+// Every leg keeps its own per-run timeout (the verify tier's), so a hung suite is still ended.
+await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: undefined }, async () => {
+  assert(
+    directGateWallMs() === undefined,
+    `D16: absent PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS is no wall (got ${String(directGateWallMs())})`,
+  );
+});
+for (const [raw, want] of [
+  ["0", undefined],
+  ["1000", 1000],
+] as const) {
+  await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: raw }, async () => {
+    assert(directGateWallMs() === want, `D16: "${raw}" reads as ${String(want)}`);
+  });
+}
+{
+  // The gate reads its clock with Date.now(): every read here is eleven minutes later than the
+  // last, so each leg starts past the old ten-minute wall. With no wall it still runs and grades.
+  const realNow = Date.now;
+  let reads = 0;
+  Date.now = () => realNow() + reads++ * 11 * 60_000;
+  let verdict: string | undefined;
+  try {
+    const ran = await withEnv(
+      {
+        PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
+        PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
+        PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: undefined,
+      },
+      () =>
+        runDirectCase({
+          turns: [{ writes: SOURCE_WRITE }],
+          directFirst: true,
+          telemetryGate: { verify: PROJECT_SUITE, testDir: "tests" },
+          suiteFiles: suiteFilesOf("tests/retry_test.ts"),
+        }),
+    );
+    verdict = ran.result.run.steps.find((s) => s.state === "direct")?.outcome?.directVerify
+      ?.verdict;
+  } finally {
+    Date.now = realNow;
+  }
+  assert(
+    verdict === "green",
+    `D16: a gate whose legs run past the old 10 min is not cut, and grades (got ${String(verdict)})`,
   );
 }
 

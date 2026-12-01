@@ -4,8 +4,8 @@
  * The direct gate is telemetry: it never routes and never drops the head. On large project suites
  * it still ran for 36–41 minutes per run (pi-ab-bench c38: roster at head and base on a ~5,500-test
  * suite), and the run's delivered head was the same either way. `PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS`
- * bounds it: absent, 10 minutes; a positive number of milliseconds, that wall; `"0"`, no wall (the
- * previous release). A leg that would start past the wall, or is cut by it, records `unknown` with
+ * bounds it when an operator sets it: a positive number of milliseconds, that wall; absent or `"0"`,
+ * no wall (#2759 retired the 10-minute default). A leg that would start past the wall, or is cut by it, records `unknown` with
  * the wall named. The head is delivered either way.
  */
 import assert from "node:assert";
@@ -74,12 +74,12 @@ async function gate(
   console.log("  ✓ \"0\" restores the unbounded gate");
 }
 
-// (3) Absent: the shipped default wall (10 minutes) does not cut a 4-second suite.
+// (3) Absent: no wall (#2759; it was 10 minutes), so the suite runs and grades.
 {
   const fast = { ...PROJECT_SUITE, fast: "sleep 4; ./run-all.sh" };
   const { oc } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: undefined }, fast);
-  assert.equal(oc?.directVerify?.verdict, "green", "the default wall leaves a short suite alone");
-  console.log("  ✓ the default wall leaves a short suite alone");
+  assert.equal(oc?.directVerify?.verdict, "green", "absent is no wall: the suite runs and grades");
+  console.log("  ✓ absent is no wall");
 }
 
 console.log("✓ test-lean-direct-gate-wall");

@@ -67,9 +67,9 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   flag("LEAN_DIRECT_FIRST", true),
   // The direct gate's wall, in milliseconds: the telemetry gate over a delivered direct head stops
   // starting legs past it and cuts a running leg at it, recording `unknown` with the wall named; the
-  // head is delivered either way. Absent is ten minutes; `0` is no wall, the release before. The
+  // head is delivered either way. Absent or `0` is no wall (#2759; absent was ten minutes). The
   // reader is `directGateWallMs` in lean-direct-gate-wall.ts.
-  ms("LEAN_DIRECT_GATE_WALL_MS", 600000),
+  ms("LEAN_DIRECT_GATE_WALL_MS", null),
   // A direct child cut at its output cap (`stopReason: "length"`) with an unchanged tree is re-bought
   // once under the step's re-buy purse, its brief ending with a note to reason briefly and edit early.
   // `0` lets the empty tree fall through. The reader is `leanDirectLengthRebuyEnabled` in
