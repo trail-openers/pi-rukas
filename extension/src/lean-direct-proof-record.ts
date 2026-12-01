@@ -32,11 +32,14 @@ export interface ProofRunRecord {
   tailTruncated: boolean;
 }
 
-/** One fix-loop reading of a check at a head; round 0 is the guard reading before any fixer. */
+/**
+ * One fix-loop reading of a finding's check at a head; round 0 is the guard reading before any
+ * fixer. `lay-failed`: the scratch tree could not be put at the head, so nothing ran.
+ */
 export interface ProofRoundRecord {
   round: number;
   head: string;
-  state: CheckState["state"];
+  state: CheckState["state"] | "lay-failed";
   why: string;
   runs: ProofRunRecord[];
 }
@@ -77,11 +80,11 @@ export function runRecord(run: {
   };
 }
 
-/** What the review and the fix loop collect while they run: runs by finding, readings by check. */
+/** What the review and the fix loop collect while they run, by finding (never by check path). */
 export class ProofEvidence {
   readonly head = new Map<ProofFinding, ProofRunRecord[]>();
   readonly base = new Map<ProofFinding, ProofRunRecord[]>();
-  readonly rounds = new Map<string, ProofRoundRecord[]>();
+  readonly rounds = new Map<ProofFinding, ProofRoundRecord[]>();
 
   headRuns(f: ProofFinding): ProofRunRecord[] {
     return got(this.head, f);
@@ -91,8 +94,8 @@ export class ProofEvidence {
     return got(this.base, f);
   }
 
-  round(check: string, r: ProofRoundRecord): void {
-    got(this.rounds, check).push(r);
+  round(f: ProofFinding, r: ProofRoundRecord): void {
+    got(this.rounds, f).push(r);
   }
 }
 
@@ -109,16 +112,25 @@ export function proofRecordFile(repoRoot: string, issue: number, stamp: number):
   return path.join(leanStateDir(repoRoot), `${String(issue)}-proof-${String(stamp)}.jsonl`);
 }
 
-/** The verdict as a word a reader can count. */
-function verdictWord(v: ProofVerdict | undefined): string {
-  if (v === undefined) return "not-run";
+/**
+ * The verdict as a word a reader can count, one word per meaning: `not-run` is over the cap,
+ * `not-reached` a finding the step stopped before, and `proven-base-unrunnable` a check red at the
+ * head whose base run could not be read (the disclosure's "unproven (red at head; ...)").
+ */
+function verdictWord(v: ProofVerdict): string {
   if (v.notRun === true) return "not-run";
   if (v.stopped !== undefined) return "stopped";
   if (!v.proven) return "unproven";
   if (v.regression === true) return "regression";
   if (v.regression === false) return "red-at-base";
-  return "proven";
+  return "proven-base-unrunnable";
 }
+
+/** What a stated finding with no verdict is recorded as, unless the review says otherwise. */
+const NOT_REACHED = {
+  verdict: "not-reached",
+  why: "not reached: the review stopped before this check ran",
+};
 
 const same = (a: ProofFinding, b: ProofFinding): boolean =>
   a.severity === b.severity &&
@@ -139,6 +151,8 @@ export interface ProofRecordInput {
   evidence: ProofEvidence;
   /** The first reply's grammar-valid findings when the review was re-asked, else `undefined`. */
   firstReply: readonly ProofFinding[] | undefined;
+  /** What a finding without a verdict is: by default `not-reached`. */
+  unjudged?: { verdict: string; why: string };
 }
 
 /** The records, one line per stated finding. */
@@ -157,13 +171,13 @@ export function proofRecordLines(i: ProofRecordInput): string[] {
       claim: f.claim,
       reask: i.firstReply !== undefined && !i.firstReply.some((g) => same(f, g)),
       reviewReasked: i.firstReply !== undefined,
-      verdict: verdictWord(verdict),
-      why: verdict?.why ?? "not reached: the review stopped before this check ran",
+      verdict: verdict === undefined ? (i.unjudged ?? NOT_REACHED).verdict : verdictWord(verdict),
+      why: verdict?.why ?? (i.unjudged ?? NOT_REACHED).why,
       headRuns: i.evidence.head.get(f) ?? [],
       baseRun: i.evidence.base.get(f)?.[0] ?? null,
       checkText: text?.text ?? null,
       checkTextTruncated: text?.truncated ?? false,
-      fixRounds: i.evidence.rounds.get(f.check) ?? [],
+      fixRounds: i.evidence.rounds.get(f) ?? [],
     });
   });
 }

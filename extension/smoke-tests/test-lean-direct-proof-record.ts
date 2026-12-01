@@ -11,7 +11,7 @@
  *  - (P5) the fix loop's rounds are recorded per check, with the head and the runs;
  *  - (P6) an output tail is clipped at 8 KB and the check text at 64 KB, on a character boundary.
  */
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 import {
   CHECK_TEXT_MAX,
@@ -28,45 +28,11 @@ import {
   reviewer,
 } from "./lib/lean-direct-proof-fixture.ts";
 import { CHECK, FINDING, USAGE, seam, withSession } from "./lib/lean-direct-proof-reask-fixture.ts";
+import { REL, byCheck, records } from "./lib/lean-direct-proof-record-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
-const REL = ".pi/lean-state/7-proof-1.jsonl";
-type Run = {
-  exit: number | null;
-  killed: boolean;
-  ms: number;
-  tail: string;
-  tailTruncated: boolean;
-};
-type Rec = {
-  issue: number;
-  head: string;
-  base: string;
-  severity: string;
-  check: string;
-  command: string;
-  claim: string;
-  reask: boolean;
-  reviewReasked: boolean;
-  verdict: string;
-  why: string;
-  headRuns: Run[];
-  baseRun: Run | null;
-  checkText: string | null;
-  checkTextTruncated: boolean;
-  fixRounds: { round: number; head: string; state: string; why: string; runs: Run[] }[];
-};
-const records = (repoRoot: string): Rec[] => {
-  const file = path.join(repoRoot, REL);
-  if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8")
-    .split("\n")
-    .filter((l) => l !== "")
-    .map((l) => JSON.parse(l) as Rec);
-};
-const byCheck = (recs: Rec[], check: string) => recs.find((r) => r.check === check);
 
 assert(
   proofRecordFile("/repo", 7, 1) === path.join("/repo", REL),

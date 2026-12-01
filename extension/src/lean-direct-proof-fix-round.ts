@@ -86,15 +86,19 @@ export async function statesAt(
   findings: readonly ProofFinding[],
   round: number,
 ): Promise<Map<string, CheckState> | string> {
-  if (!(await layChecks(r.deps, r.ctx.repoRoot, r.scratch, head, r.checks)))
-    return `the scratch tree could not be put at ${head.slice(0, 12)}`;
+  if (!(await layChecks(r.deps, r.ctx.repoRoot, r.scratch, head, r.checks))) {
+    const why = `the scratch tree could not be put at ${head.slice(0, 12)}`;
+    for (const f of findings)
+      r.evidence?.round(f, { round, head, state: "lay-failed", why, runs: [] });
+    return why;
+  }
   const clock = passClock(r);
   const states = new Map<string, CheckState>();
   for (const f of findings) {
     if (states.has(f.check)) continue;
     const runs: ProofRunRecord[] = [];
     const s = await checkState(r.scratch, f, { env: r.env, clock, runs });
-    r.evidence?.round(f.check, { round, head, state: s.state, why: s.why, runs });
+    r.evidence?.round(f, { round, head, state: s.state, why: s.why, runs });
     if (s.stopped !== undefined) return `stopped: ${s.stopped}`;
     states.set(f.check, s);
   }

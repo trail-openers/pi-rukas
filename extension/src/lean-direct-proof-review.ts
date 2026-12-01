@@ -158,6 +158,27 @@ export async function directProofReview(
   let firstReply: ProofFinding[] | undefined;
   let laid: ReadonlyMap<string, Buffer> = new Map();
   let recordTag: string | undefined;
+  let unjudged: { verdict: string; why: string } | undefined;
+  let stamp = 0;
+  // Written once — from a returned outcome, or from the scratch tree's `finally` on a throw — before
+  // the tree closes; best-effort, so the outcome never depends on it. No stated finding writes nothing.
+  const persist = (): string => {
+    if (stated.length === 0) return "";
+    recordTag ??= writeProofRecords({
+      repoRoot,
+      issue,
+      stamp,
+      head,
+      base,
+      findings: stated,
+      judged,
+      checks: laid,
+      evidence,
+      firstReply,
+      ...(unjudged === undefined ? {} : { unjudged }),
+    });
+    return recordTag;
+  };
   const cost = (): Partial<Outcome> =>
     rows.length === 0 ? {} : { dispatches: rows.slice(-DISPATCHES_MAX_ROWS) };
   // The engine's error route, RETURNED rather than thrown so the record keeps a reason and the rows.
@@ -181,23 +202,7 @@ export async function directProofReview(
   const before = await refsSnapshot(deps, repoRoot, issue);
   const moved = async (): Promise<string | undefined> =>
     refsMoved(before, await refsSnapshot(deps, repoRoot, issue), branch);
-  const stamp = ctx.now();
-  // Written once, from inside the scratch tree's `try`; best-effort, so the outcome never depends on it.
-  const persist = (): string => {
-    recordTag ??= writeProofRecords({
-      repoRoot,
-      issue,
-      stamp,
-      head,
-      base,
-      findings: stated,
-      judged,
-      checks: laid,
-      evidence,
-      firstReply,
-    });
-    return recordTag;
-  };
+  stamp = ctx.now();
   await sweepScratch(deps, repoRoot, issue, stamp);
   const scratch = worktreePath(repoRoot, `lean-${String(issue)}-proof-${String(stamp)}`);
   let checkEnv: ReturnType<typeof proofCheckEnv> | undefined;
@@ -251,6 +256,10 @@ export async function directProofReview(
       // #2757: one re-ask on the reviewer's own session, read by the same strict grammar; the
       // scratch tree is NOT reset first — the checks the reviewer wrote are in it.
       const unreadable = `the reviewer's reply was unreadable: ${reply.why}`;
+      // Until a readable answer replaces them, the first reply's grammar-valid findings are what the
+      // record holds: stated, and never run.
+      stated = proofReplyEvidence(result.text ?? "").valid;
+      unjudged = { verdict: "not-run", why: "review incomplete before checks ran" };
       const late = stopped();
       if (late !== undefined) return incomplete(`${unreadable}; no re-ask: ${late}`);
       const again = await reaskProofReply(deps, {
@@ -266,6 +275,7 @@ export async function directProofReview(
         ...leanChildOpts(deps.headless),
       });
       reaskTag = ` reaskFirstShaped=${String(again.firstShaped)}`;
+      if (again.ran) firstReply = stated;
       const failed = again.ok ? "" : `${unreadable}; the re-ask did not help: ${again.why}`;
       // A ref that moved is named on every arm, and says whether a re-ask child had run.
       const afterReask = await moved();
@@ -276,7 +286,6 @@ export async function directProofReview(
       if (!again.ok) return incomplete(failed);
       reply = again;
       reaskTag = ` reask=true${reaskTag}`;
-      firstReply = proofReplyEvidence(result.text ?? "").valid;
     }
     total = reply.findings.length;
     // CRITICAL first, so the cap never skips the most serious findings; a stable sort keeps
@@ -297,6 +306,7 @@ export async function directProofReview(
     );
     stated = findings;
     laid = checks;
+    unjudged = undefined;
     if (!(await layChecks(deps, repoRoot, scratch, head, checks)))
       throw new ReviewInfraError(`could not reset the scratch tree to ${head}`, rows);
     // A finding red at the head is asked once more at the BASE, in a second tree made only when the
@@ -384,6 +394,7 @@ export async function directProofReview(
       ...cost(),
     };
   } finally {
+    persist();
     checkEnv?.dispose();
     closeScratch(scratch);
   }
