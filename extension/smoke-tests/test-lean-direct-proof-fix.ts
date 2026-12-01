@@ -110,6 +110,14 @@ const B = { "proof-checks/b.sh": NEW_BEHAVIOUR_CHECK };
       (fixer?.prompt ?? "").includes("must stay 1"),
     `(X1) one fixer in the run's worktree, briefed with the issue, the check and the valve (${r.children})`,
   );
+  const brief = fixer?.prompt ?? "";
+  assert(
+    /may be wrong/.test(brief) &&
+      /does not ask for/.test(brief) &&
+      /contradicts/.test(brief) &&
+      !/undoing the change cannot pass it/.test(brief),
+    "(X1) the brief says a check is the reviewer's reading, and the valve covers what the issue does not ask for",
+  );
   const extra = (opts[0] as { extraArgs?: readonly string[] } | undefined)?.extraArgs ?? [];
   assert(
     extra.includes("--no-skills"),
@@ -122,10 +130,12 @@ const B = { "proof-checks/b.sh": NEW_BEHAVIOUR_CHECK };
   assert(r.leftovers.length === 0, `(X1) no scratch tree is left (${r.leftovers.join(",")})`);
 }
 
-// (X2) a dispute that quotes the issue leaves the head and discloses; one that does not, is refused.
+// (X2) a dispute that quotes the issue leaves the head and discloses (X2c: a red-at-base check the
+// issue's own sentence contradicts); one that does not quote it, is refused.
 for (const [tag, sentence, honoured] of [
   ["X2a", "Make add() add its two numbers.", true],
   ["X2b", "Make add() subtract its two numbers.", false],
+  ["X2c", "The value of a must stay 1 for every caller.", true],
 ] as const) {
   const r = await direct(
     children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [
@@ -145,7 +155,9 @@ for (const [tag, sentence, honoured] of [
   assert(
     honoured
       ? /disputed=1 remaining=0/.test(reason) &&
-          /DISPUTED: proof-checks\/b\.sh \| Make add\(\) add its two numbers\./.test(reason)
+          new RegExp(`DISPUTED: proof-checks/b\\.sh \\| ${sentence.replace(/[()]/g, "\\$&")}`).test(
+            reason,
+          )
       : /disputed=0 remaining=1/.test(reason) && /REMAINING: HIGH add subtracts/.test(reason),
     `(${tag}) the dispute is ${honoured ? "honoured and disclosed" : "refused"} (${reason})`,
   );

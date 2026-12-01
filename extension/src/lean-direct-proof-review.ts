@@ -296,6 +296,7 @@ export async function directProofReview(
             judged,
             env,
             stopped,
+            clock,
             arm: () =>
               armsStepBudget(
                 budgetFor(config, "review"),

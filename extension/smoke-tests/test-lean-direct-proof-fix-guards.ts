@@ -8,9 +8,13 @@
  *  - (X11) a reviewer check that was GREEN at the head (an unproven finding) is a guard: a round that
  *    turns it red is rejected;
  *  - (X12) red before and red after for another reason is rejected;
- *  - (X13) a ref the fixer moves ends the step as `review incomplete`, like the reviewer.
+ *  - (X13) a ref the fixer moves ends the step as `review incomplete`, like the reviewer;
+ *  - (X14) a fixer that COMMITS its fix moves only the run's own branch: the fold takes it;
+ *  - (X15) guards are capped at six, CRITICAL first: a seventh green check guards nothing;
+ *  - (X16) a guard reading the clock stops means no round runs, disclosed on a `done`.
  */
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { defaultConfig } from "../src/lean/config.ts";
 import { put } from "./lib/lean-build-fixture.ts";
@@ -106,7 +110,7 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
   );
   assert(
     /accepted=0 fixed=0/.test(reason) &&
-      /gate=green→red/.test(reason) &&
+      /gate=green→green rejectedGate=red /.test(reason) &&
       /round 1 rejected: the direct gate went green → red/.test(reason),
     `(X4) the gate's red is the rejection (${reason})`,
   );
@@ -229,10 +233,102 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
   assert(
     r.outcome?.kind === "error" &&
       /^review incomplete: a ref of the run repo moved/.test(reason) &&
-      /proof fix: rounds=1 accepted=0/.test(reason) &&
+      /proof fix: rounds=1 accepted=0 .*gate=green→green delivered=/.test(reason) &&
+      !/rejectedGate=/.test(reason) &&
       git(r.repoRoot, "rev-parse", `origin/${BRANCH}`) === r.head,
     `(X13) a moved ref is review incomplete and nothing is pushed (${r.outcome?.kind}: ${reason || r.threw?.message})`,
   );
+}
+
+// (X14) a fixer that commits moves only the run's own branch and HEAD: the fold squashes it.
+{
+  const r = await direct(
+    children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [
+      (wt) => {
+        put(wt, "feature.ts", ADD);
+        git(wt, "commit", "-qam", "fix: add adds");
+        return "fixed and committed";
+      },
+    ]),
+    undefined,
+    deps,
+    () => {},
+    () => {},
+    ON,
+  );
+  const reason = r.outcome?.reason ?? "";
+  const origin = git(r.repoRoot, "rev-parse", `origin/${BRANCH}`);
+  assert(
+    r.outcome?.kind === "done" && /accepted=1/.test(reason) && origin !== r.head,
+    `(X14) a committed fix is folded and accepted (${r.outcome?.kind}: ${reason || r.threw?.message})`,
+  );
+}
+
+// (X15) at most six guards, CRITICAL first: a seventh green LOW check is not a guard.
+{
+  const greens: Record<string, string> = {};
+  const lines: string[] = [];
+  for (let n = 1; n <= 6; n++) {
+    greens[`proof-checks/g${String(n)}.sh`] = "exit 0\n";
+    lines.push(
+      `FINDING: LOW | proof-checks/g${String(n)}.sh | sh proof-checks/g${String(n)}.sh | g${String(n)}`,
+    );
+  }
+  greens["proof-checks/g7.sh"] = GUARD_CHECK;
+  lines.push("FINDING: LOW | proof-checks/g7.sh | sh proof-checks/g7.sh | g7");
+  const r = await direct(
+    children(reviewer({ ...greens, ...B }, `${B_FINDING}\n${lines.join("\n")}\nREVIEW: DONE`), [
+      (wt) => {
+        put(wt, "feature.ts", ADD);
+        put(wt, "a.ts", "export const a = 3;\n");
+        return "fixed add, moved a";
+      },
+    ]),
+    undefined,
+    deps,
+    () => {},
+    () => {},
+    ON,
+  );
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "done" && /accepted=1/.test(reason),
+    `(X15) the seventh green check is past the guard cap (${reason || r.threw?.message})`,
+  );
+}
+
+// (X16) the guard reading runs out of clock: no round runs, and the reason says so.
+{
+  const tmp = mkdtempSync(path.join(tmpdir(), "lean-proof-fix-clock-"));
+  const marker = path.join(tmp, "stop");
+  const count = path.join(tmp, "count");
+  // Green every run; from its second run on (the first guard reading) it makes the clock live.
+  const guard = `echo x >> ${count}; [ "$(wc -l < ${count})" -ge 2 ] && touch ${marker}; exit 0\n`;
+  const deadline = 10 * 3_600_000;
+  const r = await direct(
+    children(
+      reviewer({ "proof-checks/g.sh": guard, ...B }, `${B_FINDING}\n${G_FINDING}\nREVIEW: DONE`),
+      [fixAdd()],
+    ),
+    undefined,
+    deps,
+    () => {},
+    ((ctx: { run: { deadlineMs?: number }; now: () => number }) => {
+      ctx.run.deadlineMs = deadline;
+      ctx.now = () => (existsSync(marker) ? deadline - 1 : 1);
+    }) as never,
+    ON,
+  );
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "done" &&
+      r.children === 1 &&
+      r.sameHead &&
+      /rounds=0 /.test(reason) &&
+      /the loop did not run: the guards could not be read: stopped/.test(reason),
+    `(X16) a guard reading cut by the clock runs no round (${r.children}: ${reason || r.threw?.message})`,
+  );
+  rmSync(tmp, { recursive: true, force: true });
 }
 
 cleanupRoots();

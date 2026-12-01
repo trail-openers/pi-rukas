@@ -2,8 +2,9 @@
  * lean-direct-proof-fix-prompt — the proof fixer's brief, and the one thing read from its reply: the
  * dispute valve (`lean-direct-proof-fix.ts`, #2751).
  *
- * A mechanical check cannot tell "old behaviour the issue asks to change" from a regression: both are
- * green at the base and red at the head. So the fixer may answer a finding with
+ * A blocking check fails at the head and at the base, so it asserts behaviour nobody has built yet —
+ * the REVIEWER's reading of the issue, which may be wrong: it may ask for something the issue does not
+ * ask for, or contradict what it does. So the fixer may answer a finding with
  * `DISPUTE: <check path> | <the issue sentence>`, and the driver honours it only when the check is a
  * blocking one and the sentence is quoted from the issue (whitespace aside). Everything else in the
  * reply is prose; the driver judges the round by re-running the checks, never by what the fixer says.
@@ -57,7 +58,7 @@ export function proofFixPrompt(o: {
     .map((f) => `- ${f.severity}: ${f.claim}\n  check: \`${f.check}\`\n  command: \`${f.command}\``)
     .join("\n");
   return [
-    `You fix the implementation of issue #${String(o.issue)} in ${o.worktree}. A reviewer wrote checks that fail at this head; the driver ran each one three times and every run failed on an assertion, and each fails at the base commit too: it asserts behaviour that neither the base nor this head has, so undoing the change cannot pass it.`,
+    `You fix the implementation of issue #${String(o.issue)} in ${o.worktree}. A reviewer wrote checks that fail at this head; the driver ran each one three times and every run failed on an assertion, and each fails at the base commit too. Each check is the reviewer's reading of the issue, and it may be wrong.`,
     `## Issue\n\n${fenceText(o.issueBody, ISSUE_MAX)}`,
     `## The failing checks\n\n${rows}\n\nThe check files are in the tree at those paths. Run a check's command from the tree's root to see it fail.`,
     [
@@ -69,7 +70,7 @@ export function proofFixPrompt(o: {
       "",
       "## Dispute",
       "",
-      "A check can assert the old behaviour that the issue itself asks to change. Do not make such a check pass. Reply with one line for it, quoting the sentence of the issue that asks for the change, word for word:",
+      "A check may assert behaviour the issue does not ask for, or behaviour that contradicts what the issue asks for. Do not make such a check pass. Reply with one line for it, quoting, word for word, the sentence of the issue that the check goes beyond or contradicts:",
       "",
       "DISPUTE: <check path> | <the issue sentence>",
     ].join("\n"),

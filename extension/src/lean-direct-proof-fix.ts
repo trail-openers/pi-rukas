@@ -45,7 +45,12 @@ import {
   pushBranch,
   statesAt,
 } from "./lean-direct-proof-fix-round.ts";
-import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
+import {
+  PROOF_MAX_FINDINGS,
+  PROOF_SEVERITIES,
+  type ProofFinding,
+  type ProofVerdict,
+} from "./lean-direct-proof-review-checks.ts";
 import { layChecks, refsMoved, refsSnapshot } from "./lean-direct-proof-review-tree.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -114,7 +119,7 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
   let blocking = initial;
   let current = i.head;
   let gate = i.gate;
-  let lastGate: string | undefined;
+  let rejectedGate: string | undefined;
   const green = new Set<string>();
   const disputes: { check: string; sentence: string }[] = [];
   const notes: string[] = [];
@@ -139,13 +144,17 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     notes.push(`round ${String(rounds)} rejected: ${why}${left === undefined ? "" : `; ${left}`}`);
   };
 
-  // The guards: every unproven check that runs green at the head before any fixer touches it.
+  // The guards: the unproven checks (at most `PROOF_MAX_FINDINGS`, CRITICAL first) that run green at
+  // the head before any fixer touches it. A reading the clock cut runs no round at all.
   const runnable = i.judged
     .filter((j) => !isProven(j) && i.checks.has(j.finding.check))
     .map((j) => j.finding)
-    .filter((f) => f.command.includes(f.check));
+    .filter((f) => f.command.includes(f.check))
+    .sort((a, b) => PROOF_SEVERITIES.indexOf(a.severity) - PROOF_SEVERITIES.indexOf(b.severity))
+    .slice(0, PROOF_MAX_FINDINGS);
   const before = runnable.length === 0 ? new Map() : await statesAt(i, current, runnable);
-  if (typeof before === "string") notes.push(`guards not read: ${before}`);
+  if (typeof before === "string")
+    notes.push(`the loop did not run: the guards could not be read: ${before}`);
   else for (const [check, s] of before) if (s.state === "green") green.add(check);
   const guards = runnable.filter((f) => green.has(f.check));
   const tracked = [...i.judged.filter(isProven).map((j) => j.finding), ...guards];
@@ -186,7 +195,13 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     }
     i.rows.push(dispatchUsageRow(result));
     // The same bracket the reviewer gets: a ref the fixer moved is the step's incomplete, not a round.
-    incomplete = refsMoved(refsBefore, await refsSnapshot(deps, repoRoot, issue), branch);
+    // The run's own branch and worktree HEAD are the fold's to judge (it squashes a child's commits
+    // and refuses a HEAD that left the round's head); any other ref, or origin, is not a round's.
+    incomplete = refsMoved(
+      othersOf(refsBefore, branch),
+      othersOf(await refsSnapshot(deps, repoRoot, issue), branch),
+      branch,
+    );
     if (incomplete !== undefined) {
       await reject(incomplete);
       break;
@@ -228,14 +243,15 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
       break;
     }
     const after = await gateAt(i);
-    lastGate = after.verdict;
     const gateWhy = gateProblem(gate, after);
     if (gateWhy !== undefined) {
+      rejectedGate = after.verdict;
       await reject(gateWhy);
       break;
     }
     const unpushed = await pushBranch(i, wt);
     if (unpushed !== undefined) {
+      rejectedGate = after.verdict;
       await reject(unpushed);
       break;
     }
@@ -254,8 +270,15 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
       ? ""
       : `; DISPUTED: ${disputes.map((d) => neutraliseEvidence(`${d.check} | ${d.sentence}`)).join(" / ")}`;
   const noteText = notes.length === 0 ? "" : `; ${notes.map(neutraliseEvidence).join("; ")}`;
-  const gateText = `${i.gate?.verdict ?? "absent"}→${lastGate ?? "not run"}`;
+  // The gate of the DELIVERED head; a rejected round's reading is reported beside it.
+  const gateText = `${i.gate?.verdict ?? "absent"}→${gate?.verdict ?? "absent"}${rejectedGate === undefined ? "" : ` rejectedGate=${rejectedGate}`}`;
   const delivered = await originHead(i, wt);
   const summary = `proof fix: rounds=${String(rounds)} accepted=${String(accepted)} fixed=${String(fixed)} disputed=${String(disputes.length)} remaining=${String(blocking.length)} gate=${gateText} delivered=${delivered}; REMAINING: ${remaining}${disputedText}${noteText}`;
   return incomplete === undefined ? { summary } : { summary, incomplete };
+}
+
+/** A ref snapshot without the run's own local branch and worktree HEAD. */
+function othersOf(snap: ReadonlyMap<string, string>, branch: string): Map<string, string> {
+  const own = new Set([`local refs/heads/${branch}`, "worktree HEAD"]);
+  return new Map([...snap].filter(([k]) => !own.has(k)));
 }
