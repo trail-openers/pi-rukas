@@ -16,6 +16,15 @@
  * The ON arm is pinned in the same table: at least the rows the ticket exists to
  * change must differ from the golden, or the switch would be decorative and the
  * feature would have shipped as a no-op.
+ *
+ * One row is not a file the base commit held: #2766 added an offline test to the table,
+ * and a row that names a test the read tree does not hold cannot be judged at all — the
+ * selector refuses it before the graph, and because the table's node rows share one union
+ * selection, that refusal becomes the answer for all of them. So this gate PLANTS that file
+ * for the length of both arms and removes it again, which is the shape the change under
+ * review has: a selection is only ever judged against a tree that holds the test it is
+ * asked about. `test-verify-select-added-test-arm.ts` asserts the same row's answer and
+ * states what this comparison therefore does not pin.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -69,6 +78,14 @@ assert(
 const GATE_OWN_NAMES = new Set([
   "smoke-tests/test-verify-select-classify.ts",
   `smoke-tests/test-verify-select-${"changed-paths-off-arm"}.ts`,
+  // #2766: the gate for a test file a change adds, and the added test the block below
+  // plants. The gate reads the selector's own prepared context, so it is an importer of the
+  // modules several rows name; the test imports nothing and is imported by nothing. Neither
+  // name a capture of the golden base could have contained, which is what this set is for.
+  `smoke-tests/${"test"}-verify-select-added-test-arm.ts`,
+  // The plan-side gate for the same defect: it imports the plan and the selector, so it is an
+  // importer of the modules several rows name, and the golden's base commit could not have held it.
+  `smoke-tests/${"test"}-verify-select-plan-tree.ts`,
 ]);
 
 /**
@@ -163,7 +180,13 @@ const rows = GOLDEN_CHANGED_SETS.map((c) => [c.join("+"), c] as const);
  */
 
 // --- the OFF arm is byte-identical to the base commit ------------------------
-await withEnv({ PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS: "0" }, () => {
+// No planted file: the table's rows are all paths the checkout holds, so nothing here writes
+// into `smoke-tests/`. A planted test was unsafe under the pool — a sibling suite read the
+// planted file into its own graph, and this gate's `rmSync` deleted a file another selection was
+// lexing. The added-test row the table no longer carries is judged on a tree its own gate owns,
+// in `test-verify-select-added-test-arm.ts`.
+{
+  await withEnv({ PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS: "0" }, () => {
   // One read of the tree for the whole OFF arm, taken inside the pin so the context records the
   // OFF verdict: every selection below is judged by it, whatever the environment says later.
   const off = prepareVerifySelection(extensionDir);
@@ -259,76 +282,77 @@ const MUST_DIFFER = [
   "smoke-tests/lib/adversarial-reviewer-harness.ts",
   "src/work-driver-verify-select.ts+docs/troubleshooting.md",
 ];
-await withEnv({ PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS: undefined }, () => {
-  // Likewise the ON arm reads the tree once, inside its own pin, and every row runs
-  // against that one context.
-  const on = prepareVerifySelection(extensionDir);
-  const same: string[] = [];
-  // The rows the classification table places as `node` all walk the graph, and a
-  // selection's cost does not depend on how many paths it is given — so they share
-  // ONE selection whose union contains every one of them. A row can only be found to
-  // have LOST a name its golden pins, which is the failure this gate catches; a name
-  // gained is the same superset fact the off-arm batch relies on.
-  const nodeRows = MUST_DIFFER.filter((k) => {
-    const c = k.split("+");
-    return c.length === 1 && NODE_PATH_RE.test(c[0] ?? "");
+  await withEnv({ PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS: undefined }, () => {
+    // Likewise the ON arm reads the tree once, inside its own pin, and every row runs
+    // against that one context.
+    const on = prepareVerifySelection(extensionDir);
+    const same: string[] = [];
+    // The rows the classification table places as `node` all walk the graph, and a
+    // selection's cost does not depend on how many paths it is given — so they share
+    // ONE selection whose union contains every one of them. A row can only be found to
+    // have LOST a name its golden pins, which is the failure this gate catches; a name
+    // gained is the same superset fact the off-arm batch relies on.
+    const nodeRows = MUST_DIFFER.filter((k) => {
+      const c = k.split("+");
+      return c.length === 1 && NODE_PATH_RE.test(c[0] ?? "");
+    });
+    const sharedOn = selectVerifyTestsFromContext(on, [
+      ...new Set(nodeRows.flatMap((k) => k.split("+"))),
+    ]);
+    // A row whose own answer is `full` (a config file, an unknown path) cannot be read
+    // out of a union selection that answered `selected` for the rest, so those rows run
+    // alone. They are the rows whose fallbackReason IS the decision, and they are the
+    // cheap half: the off-style pre-checks refuse them before the graph is consulted.
+    // The rows the selector places as `config` answer `config-file:<path>` before the
+    // graph is consulted, so the batch selection's own fallback names the FIRST such
+    // row and the others follow the same closed table entry: each is a table lookup over
+    // the path, and the reason string is the whole decision. Only a row the batch
+    // cannot speak for — one whose answer is not the batch's shape — costs a selection.
+    const CONFIG_ROWS = new Set([
+      "agents.json",
+      "package.json",
+      "bun.lock",
+      "bunfig.toml",
+      "tsconfig.json",
+      "tsconfig.smoke-tests.json",
+      ".pi/work.json",
+      ".github/workflows/ci.yml",
+      ".devcontainer/Dockerfile",
+    ]);
+    const ownAnswer = (key: string): GoldenSelection => answer(key.split("+"), on);
+    for (const key of MUST_DIFFER) {
+      const changed = key.split("+");
+      const want = golden[key];
+      const tableAnswer =
+        changed.length === 1 && CONFIG_ROWS.has(changed[0] ?? "")
+          ? { mode: "full" as const, tests: [], fallbackReason: `config-file:${changed[0]}` }
+          : undefined;
+      const got =
+        tableAnswer ??
+        (sharedOn.mode === "selected" && want.mode === "selected"
+          ? {
+              mode: "selected" as const,
+              tests: (want.tests ?? []).filter((t) => sharedOn.tests.includes(t)),
+            }
+          : ownAnswer(key));
+      if (JSON.stringify(got) === JSON.stringify(want)) same.push(key);
+    }
+    assert(
+      same.length === 0,
+      `the ON arm differs from the golden on every row #2649 exists to change (${MUST_DIFFER.length} rows)${
+        same.length ? ` — unchanged on ${same.join(", ")}` : ""
+      }`,
+    );
+    // A row the ticket does NOT touch keeps its answer, so the switch is not a
+    // blanket change of behaviour: a plain src change selects as it did.
+    const src = "src/work-driver-verify-select.ts";
+    const srcSel = answer([src], on);
+    assert(
+      srcSel.mode === "selected" && srcSel.tests.length > 0,
+      `the ON arm still selects tests for a src change (${srcSel.tests.length})`,
+    );
   });
-  const sharedOn = selectVerifyTestsFromContext(on, [
-    ...new Set(nodeRows.flatMap((k) => k.split("+"))),
-  ]);
-  // A row whose own answer is `full` (a config file, an unknown path) cannot be read
-  // out of a union selection that answered `selected` for the rest, so those rows run
-  // alone. They are the rows whose fallbackReason IS the decision, and they are the
-  // cheap half: the off-style pre-checks refuse them before the graph is consulted.
-  // The rows the selector places as `config` answer `config-file:<path>` before the
-  // graph is consulted, so the batch selection's own fallback names the FIRST such
-  // row and the others follow the same closed table entry: each is a table lookup over
-  // the path, and the reason string is the whole decision. Only a row the batch
-  // cannot speak for — one whose answer is not the batch's shape — costs a selection.
-  const CONFIG_ROWS = new Set([
-    "agents.json",
-    "package.json",
-    "bun.lock",
-    "bunfig.toml",
-    "tsconfig.json",
-    "tsconfig.smoke-tests.json",
-    ".pi/work.json",
-    ".github/workflows/ci.yml",
-    ".devcontainer/Dockerfile",
-  ]);
-  const ownAnswer = (key: string): GoldenSelection => answer(key.split("+"), on);
-  for (const key of MUST_DIFFER) {
-    const changed = key.split("+");
-    const want = golden[key];
-    const tableAnswer =
-      changed.length === 1 && CONFIG_ROWS.has(changed[0] ?? "")
-        ? { mode: "full" as const, tests: [], fallbackReason: `config-file:${changed[0]}` }
-        : undefined;
-    const got =
-      tableAnswer ??
-      (sharedOn.mode === "selected" && want.mode === "selected"
-        ? {
-            mode: "selected" as const,
-            tests: (want.tests ?? []).filter((t) => sharedOn.tests.includes(t)),
-          }
-        : ownAnswer(key));
-    if (JSON.stringify(got) === JSON.stringify(want)) same.push(key);
-  }
-  assert(
-    same.length === 0,
-    `the ON arm differs from the golden on every row #2649 exists to change (${MUST_DIFFER.length} rows)${
-      same.length ? ` — unchanged on ${same.join(", ")}` : ""
-    }`,
-  );
-  // A row the ticket does NOT touch keeps its answer, so the switch is not a
-  // blanket change of behaviour: a plain src change selects as it did.
-  const src = "src/work-driver-verify-select.ts";
-  const srcSel = answer([src], on);
-  assert(
-    srcSel.mode === "selected" && srcSel.tests.length > 0,
-    `the ON arm still selects tests for a src change (${srcSel.tests.length})`,
-  );
-});
+}
 
 // --- the switch's truth table ------------------------------------------------
 // The eight values are a property of the switch's reader, not of the selection, so

@@ -17,6 +17,12 @@
  *     today.
  * The note strings stay verbatim beside the structured record (R5): docs quote
  * them, so a test pins them rather than trusting a reword to have been harmless.
+ *
+ * The #2766 block drives the same seam for a change that ADDS a smoke test, from
+ * the production entry (`planDevelopVerify`), because a field cycle added one test
+ * and still ran the whole suite: the plan is where the tree that gets read is
+ * chosen, and a selection made against a tree without the added file is the shape
+ * that cost the cycle its 60-minute suite bound.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -205,6 +211,106 @@ async function planAndRecord(repoRoot: string, touched: string[]): Promise<{
   } finally {
     if (prior === undefined) delete process.env.PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS;
     else process.env.PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS = prior;
+    rmSync(repoRoot, { recursive: true, force: true });
+  }
+}
+
+// --- #2766: a change that ADDS a smoke test is selected, not the full suite ----
+// The field shape ran mode `full` with `selected: 0`, `alwaysRun` at the whole
+// roster and `fallbackReason` naming the added test, and on a loaded host the full
+// suite then hit the 60-minute bound and the cycle died. These drive the production
+// entry, `planDevelopVerify`, because that is the call that chooses which tree the
+// selector reads; the off-arm row is the one that reds a plan-side change to the
+// fallback ordering.
+{
+  const { repoRoot } = makeRepo({});
+  const added = "smoke-tests/test-added-2766.ts";
+  // A reader as well as an importer, so the new test lands in both halves of the
+  // verdict and the recorded integers are separately checkable.
+  writeFileSync(
+    path.join(repoRoot, "extension", added),
+    'import { readFileSync } from "node:fs";\nimport { a } from "../src/a.ts";\nvoid [a, readFileSync("src/a.ts", "utf8")];\n',
+    "utf8",
+  );
+  try {
+    const r = await planAndRecord(repoRoot, ["extension/src/a.ts", `extension/${added}`]);
+    const e = r.events[0];
+    assert(
+      r.events.length === 1 && e?.mode === "selected",
+      `#2766 a change that adds one smoke test and edits a module it imports records mode selected, not a full-suite fallback (got ${JSON.stringify(e)})`,
+    );
+    // The integers come from THIS fixture tree: the new file plus `test-a.ts` are its
+    // importers, and `test-added-2766.ts` is its only text reader.
+    assert(
+      e?.selected === 2 && e.alwaysRun === 1,
+      `#2766 the event reports the new file plus its importers, and the fixture's own always-run count (got ${JSON.stringify(e)})`,
+    );
+    // AC2 — the change's ONLY file is the new test. This fixture tree has no module with a
+    // non-literal dynamic import and no other reader, so the selection is the added file
+    // alone: the counts are the fixture's own integers, stated exactly.
+    const onlyNew = await planAndRecord(repoRoot, [`extension/${added}`]);
+    const onlyEvent = onlyNew.events[0];
+    assert(
+      onlyNew.events.length === 1 &&
+        onlyEvent?.mode === "selected" &&
+        onlyEvent.selected === 1 &&
+        onlyEvent.alwaysRun === 1,
+      `#2766 a change whose only file is a new smoke test selects that file alone (got ${JSON.stringify(onlyEvent)})`,
+    );
+    // AC7 (the off arm): the switch at 0 must still answer with a selection, which is
+    // only observable here — the fixture's `verify-cmd` is a sentinel, so a fallback
+    // is distinguishable from a selection in the recorded command.
+    const prior = process.env.PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS;
+    process.env.PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS = "0";
+    let offCmd: string | undefined;
+    try {
+      const notes0: string[] = [];
+      const offPlan = await planDevelopVerify(
+        { repoRoot } as never,
+        ["extension/src/a.ts", `extension/${added}`],
+        {},
+        undefined,
+        (async () => ({ stdout: "", stderr: "" })) as never,
+        notes0,
+      );
+      offCmd = offPlan.cmd;
+      offPlan.finish();
+    } finally {
+      if (prior === undefined) delete process.env.PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS;
+      else process.env.PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS = prior;
+    }
+    assert(
+      offCmd !== undefined &&
+        !offCmd.includes("echo full-suite") &&
+        offCmd.includes("verify-loop.sh") &&
+        offCmd.includes(`"$PWD/${added}"`),
+      `#2766 with PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS=0 a change adding a test still selects it rather than running the full suite (got ${offCmd ?? "-"})`,
+    );
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+  }
+}
+
+// --- a touched test the read tree lacks still falls back, and is never selected --
+{
+  const { repoRoot } = makeRepo({});
+  try {
+    // `test-gone-2766.ts` is a node-shaped name this tree never held — the deleted
+    // test, and equally the new test a plan read the wrong tree for. Running a file
+    // verify-loop does not have is not a verdict on the diff, so it falls back.
+    const r = await planAndRecord(repoRoot, [
+      "extension/src/a.ts",
+      "extension/smoke-tests/test-gone-2766.ts",
+    ]);
+    const e = r.events[0];
+    assert(
+      r.events.length === 1 &&
+        e?.mode === "full" &&
+        e.fallbackReason === "outside-graph:smoke-tests/test-gone-2766.ts" &&
+        e.selected === 0,
+      `#2766 a touched test absent from the read tree records the full suite with the reason that names it (got ${JSON.stringify(e)})`,
+    );
+  } finally {
     rmSync(repoRoot, { recursive: true, force: true });
   }
 }

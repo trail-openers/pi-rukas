@@ -8,6 +8,10 @@
  * anything the graph cannot judge falls back to the full suite with the reason
  * recorded. The always-run set, computed from the tree's own smoke tests, is
  * present in every selection.
+ *
+ * The #2766 rows write a new test into the tree and select on it: the selector's
+ * answer is judged against the tree it actually read, and the field failure was a
+ * plan built on a tree that did not hold the added file.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -175,6 +179,75 @@ assert(
   self.mode === "selected" && self.tests.includes("smoke-tests/test-unrelated.ts"),
   "a changed or added test file always selects itself",
 );
+
+// --- #2766: a test file the change ADDS is selectable from the tree that holds it ---
+// The field shape: a cycle adds one smoke test and edits a module it imports, and the
+// develop round ran the whole suite because the selection refused the added name. The
+// rows below write each file into `ext` before selecting on it, so the tree the
+// selector reads is the tree that holds the change — the distinction that produced the
+// fallback. Existence stays `graph.nodes.has(name)`: a name this fixture never wrote is
+// the deleted-test case, asserted above and in `test-verify-select-verdict.ts`.
+{
+  // AC1 — a change that adds a smoke test AND edits a source file: the new test and the
+  // existing importers of that module both run, and the round is not the full suite. The
+  // new test reads the module through `path.join`, the way a test that opens a source file
+  // by name does, so it is genuinely one of the module's importers rather than the empty
+  // file the golden row uses. (The golden row stays empty-bodied on purpose: a file with
+  // edges would widen the off-arm gate's shared union selection for its sibling rows.)
+  write(
+    "smoke-tests/test-added-2766.ts",
+    'import { readFileSync } from "node:fs";\nvoid readFileSync("src/a.ts", "utf8");\n',
+  );
+  const added = sel(["src/a.ts", "smoke-tests/test-added-2766.ts"]);
+  assert(
+    added.mode === "selected" &&
+      added.tests.includes("smoke-tests/test-added-2766.ts") &&
+      added.tests.includes("smoke-tests/test-a.ts") &&
+      added.fallbackReason === undefined,
+    `#2766 a change that adds a test file and edits a module it imports selects the new test and its existing importers (got ${added.mode}/${added.fallbackReason ?? "-"}/${JSON.stringify(added.tests)})`,
+  );
+  // AC2 — a change whose only new file is a test: the new file is the selection, and the
+  // only other names it may carry are ones the selector owes every selection regardless of
+  // the diff — the tree's dynamic-import floor and its always-run readers. An exact
+  // `tests.length === 1` would be a claim about this fixture's floor, not about the rule.
+  const only = sel(["smoke-tests/test-added-2766.ts"]);
+  const floor = sel(["smoke-tests/test-nonlit.ts"]);
+  assert(
+    only.mode === "selected" &&
+      only.tests.includes("smoke-tests/test-added-2766.ts") &&
+      only.tests.every(
+        (t) =>
+          t === "smoke-tests/test-added-2766.ts" ||
+          floor.tests.includes(t) ||
+          only.alwaysRun.includes(t),
+      ),
+    `#2766 a change whose only touched file is a new test selects that file, and nothing but the standing dynamic-import floor and the always-run set beside it (got ${only.mode}/${JSON.stringify(only.tests)})`,
+  );
+  // AC3 — the reason for a new test whose reach the graph cannot judge is the reason
+  // the graph already emits for an untrusted node, naming the doubtful file. Written
+  // from pieces so this gate is not itself an exact namer of the module it selects on.
+  const dynMod = `src/${"loader"}.ts`;
+  write(
+    "smoke-tests/test-added-dyn-2766.ts",
+    `import { load } from "../${dynMod}";\nvoid load;\n`,
+  );
+  const dyn = sel([dynMod, "smoke-tests/test-added-dyn-2766.ts"]);
+  assert(
+    dyn.mode === "full" && dyn.fallbackReason === `non-literal-specifier:${dynMod}`,
+    `#2766 a new test that reaches a non-literal dynamic import falls back with the graph's own reason, naming it (got ${dyn.mode}/${dyn.fallbackReason ?? "-"})`,
+  );
+  // A test name the read tree does not hold keeps its fallback, so a deleted test can
+  // never reach verify-loop even when it is named beside a module that selects fine.
+  const missing = sel(["src/a.ts", "smoke-tests/test-never-written-2766.ts"]);
+  assert(
+    missing.mode === "full" &&
+      missing.fallbackReason === "outside-graph:smoke-tests/test-never-written-2766.ts" &&
+      missing.tests.length === 0,
+    `#2766 a touched test the read tree lacks falls back and is never selected (got ${missing.mode}/${missing.fallbackReason ?? "-"})`,
+  );
+  rmSync(path.join(ext, "smoke-tests", "test-added-2766.ts"));
+  rmSync(path.join(ext, "smoke-tests", "test-added-dyn-2766.ts"));
+}
 
 // --- full-suite fallbacks, each with its reason -----------------------------
 // #2649 split these: a changed helper is now a graph node (asserted in
