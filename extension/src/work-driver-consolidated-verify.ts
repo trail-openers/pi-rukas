@@ -28,6 +28,7 @@ import { restoreClaim, verifiedRestoreRoot } from "./work-driver-restore.ts";
 import type { VerifiedRestoreResult } from "./work-driver-restore.ts";
 import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
 import { UNATTRIBUTED_NOTE, isTimedOutKill } from "./work-driver-verify-develop-helpers.ts";
+import type { ResolvedVerifyEnv } from "./work-driver-verify-env-fault.ts";
 import {
   combinedExecFailureStream,
   rawOutputClause,
@@ -96,6 +97,16 @@ export async function runConsolidatedVerifyUnlocked(
   opts: ConsolidatedVerifyOpts,
 ): Promise<ConsolidatedVerifyResult> {
   const { repoRoot, baseSha, worktrees, scratchDir, verifyCmd, timeoutMs } = opts;
+  // #2679 — the environment the project's command runs with, and what the
+  // driver resolved its executables from. The consolidated probe executes at
+  // `repoRoot` (the transient cherry-picked tree the gate exists to judge);
+  // the ENVIRONMENT comes from a named source worktree, so the exec's cwd and
+  // its environment are deliberately two different trees. Resolved ONCE so
+  // the first run and the flake re-run are the same gate (see `verifyEnv`).
+  const verifyEnv: ResolvedVerifyEnv = opts.envResolver?.() ?? {
+    env: verifyChildEnv(),
+    interpreter: "PATH",
+  };
   // #1362 — the configured exemptions, threaded from the cycle context. An
   // untracked file under one of its prefixes is not dirt here either, so a
   // tool's own local file no longer refuses the consolidated verify.
@@ -239,7 +250,7 @@ export async function runConsolidatedVerifyUnlocked(
             timeout: timeoutMs,
             maxBuffer: 8 * 1024 * 1024,
             // The driver's knobs never reach the project's gate.
-            env: verifyChildEnv(),
+            env: verifyEnv.env,
           }),
         );
       } catch (err) {
@@ -324,6 +335,11 @@ export async function runConsolidatedVerifyUnlocked(
           timeoutMs,
           scratchDir,
           runTimestamp,
+          // #2679 — the SAME env the first run executed with: run1 and run2
+          // are one gate, and a re-run that resolves its executables
+          // differently is a different gate whose pass proves nothing about
+          // the run it re-ran.
+          verifyEnv.env,
         );
         if (secondRun === undefined) {
           recovered = true;
@@ -434,6 +450,9 @@ export async function runConsolidatedVerifyUnlocked(
         retryDecision,
         logPath: finalLogPath,
         rawFailure,
+        // #2679 — what the driver resolved the run's executables from, on the
+        // result so the fault's reason names it without parsing prose.
+        interpreter: verifyEnv.interpreter,
         ...(timedOut ? { timedOut } : {}),
         // #1427 — the persisted hang report, carried structurally for the same
         // reason `logPath` is: the cap emit site records it on the event, and a

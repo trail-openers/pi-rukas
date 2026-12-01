@@ -332,6 +332,15 @@ export function humanActionFor(
   // raised on the code.
   if (/:build-residue\b/.test(reason))
     return `#${primary}'s cycle was declined by git-ignored build output in the repo root — keep the project's build out of the checkout (CARGO_TARGET_DIR or a .gitignore entry), clear what is there, then re-run \`/work ${primary} --restart\` (the diff was never judged)`;
+  // #2679 — checked BEFORE the `verify-env:` rule below: an all-import-error
+  // run shares that cap family with the fork failure, and the advice differs
+  // — there is nothing to free on the host, the project's own environment is
+  // out of date. Anchored to the `:import-fault` suffix `parkReason` writes,
+  // the only carrier this match reads (the same rule the residue row above
+  // follows: a failure string that merely MENTIONED the tag must not decide
+  // the advice).
+  if (/:import-fault\b/.test(reason))
+    return `#${primary}'s verify command imported nothing — every collected module failed the same import and no test row ran, so the run judged no diff. Sync the environment the project's lockfile pins in the worktree (provisioning / the project's own sync command), check the interpreter the fault names, then re-run \`/work ${primary} --restart\``;
   if (reason.includes(HOST_EXHAUSTION_SUFFIX) || /verify-env:/.test(reason)) {
     return `free processes on the host (it could not fork — the gate never ran on #${primary}), then re-run \`/work ${primary} --restart\``;
   }

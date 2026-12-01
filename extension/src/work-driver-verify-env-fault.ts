@@ -1,0 +1,218 @@
+/**
+ * work-driver-verify-env-fault — #2679: the consolidated verify's named
+ * environment fault.
+ *
+ * The defect this closes. The consolidated probe runs the project's verify
+ * command and, when every collected module dies on the same import error
+ * (`ModuleNotFoundError` for the project's own package, 130+ collection
+ * errors, zero failed test rows), the gate reported the same sentence a code
+ * failure gets: "no specific failing line could be extracted". Nothing about
+ * the change was judged — the command resolved an interpreter outside the
+ * environment the lockfile pins — yet the handoff indicted the change, and
+ * each handoff cost an ops rebuild plus a developer pass.
+ *
+ * Two rules, both load-bearing:
+ *
+ *   - **"no test row fails" has an executable definition.** A row is a line
+ *     the shared failure table recognises AND that names a check
+ *     (`namesTest`, `work-driver-verify-failures.ts`), EXCEPT the `pytest-error`
+ *     shape: `ERROR path::name` is pytest's COLLECTION report for a module it
+ *     never imported — it names the test pytest intended to run, not a row
+ *     that ran and lost. That exception is what lets an all-collection-error
+ *     stream be a fault at all; every other naming shape (`FAILED path::name`,
+ *     `✗`, `not ok`, a script tally) is a row that ran, and one of those makes
+ *     the run a normal red.
+ *   - **"every" is judged on bytes the gate executed** — the run's own raw
+ *     stream (`ConsolidatedVerifyResult.rawFailure`, whose bytes are what
+ *     `writeConsolidatedVerifyLog` persisted). Never the 800-char attributed
+ *     window the classifier reads (a 130-error stream is truncated long before
+ *     the "every" is answerable), and never a child's narration. The bound is
+ *     `ENV_FAULT_SCAN_MAX`: past it the answer is "not a fault", because a
+ *     judgement made on a cut of untrusted output is not worth a name.
+ *
+ * The fault arm is reachable ONLY from a consolidated run that produced a
+ * stream: the `skipped` and `reused` arms report `passed` with no
+ * `rawFailure`, and there is nothing there to judge.
+ *
+ * The gate runs this arm only while `PI_ENSEMBLE_VERIFY_ENV_FAULT` is not the
+ * literal `"0"` (`work-driver-verify-env-fault-switch.ts`, the single reader).
+ * No consumer of that switch lives in this module, so the off arm reaches
+ * nothing here at all.
+ */
+
+import { readdirSync } from "node:fs";
+import { classifyFailureLine } from "./work-driver-verify-failures.ts";
+import { looksLikeMissingDeps } from "./worktree-provision.ts";
+
+/**
+ * The label the cap router keys on — the one marker this fault carries,
+ * exported so tests read it back instead of hand-typing a copy that can drift.
+ */
+export const VERIFY_ENV_FAULT_LABEL = "[verify-env-fault]";
+
+/** True when a failure string is this fault's. */
+export function isVerifyEnvFaultFailure(failure: string): boolean {
+  return failure.includes(VERIFY_ENV_FAULT_LABEL);
+}
+
+/**
+ * The exact arm `verifyCapFor` takes for this fault, exported as a literal the
+ * mutant anchors on (the `TOOLCHAIN_UNSOUND_CAP_ARM` precedent) — a hand-typed
+ * copy in a test can drift from the source and mutate nothing.
+ */
+export const VERIFY_ENV_FAULT_CAP_ARM =
+  "  if (failures.some(isVerifyEnvFaultFailure)) return `verify-env:${step}`;\n";
+
+/** How many bytes of a raw stream the judgement is allowed to read. */
+export const ENV_FAULT_SCAN_MAX = 256 * 1024;
+
+/** At most this many distinct import-error lines are kept as evidence. */
+const ENV_FAULT_EVIDENCE_MAX = 3;
+
+/** The per-line bound for kept evidence, mirroring the other evidence readers. */
+const ENV_FAULT_LINE_MAX = 300;
+
+/** A missing-module / unresolvable-import line: the SAME predicate the
+ *  provisioning probes speak with, not a sixth private regex — this fault and
+ *  the deps gate must never disagree about what a missing dependency is. */
+function isImportErrorLine(line: string): boolean {
+  return looksLikeMissingDeps(line);
+}
+
+/** A line naming a check that actually ran and failed — a test row. */
+function isTestRowLine(line: string): boolean {
+  const kind = classifyFailureLine(line);
+  // The single documented exception: `ERROR path::name` is a collection report.
+  return kind?.namesTest === true && kind.shape !== "pytest-error";
+}
+
+function boundLine(line: string): string {
+  return line.length > ENV_FAULT_LINE_MAX ? `${line.slice(0, ENV_FAULT_LINE_MAX)} …` : line;
+}
+
+/** What the scan of one raw stream concluded. */
+export interface EnvFaultReading {
+  /** Every collected module failed on the same import error and no row ran. */
+  allModulesImportError: boolean;
+  /** The first import-error line of the stream, bounded. */
+  firstImportError?: string;
+  /** The distinct import-error lines, in first-seen order. */
+  importErrorLines: string[];
+  /** Test rows the stream named (every naming shape but pytest collection). */
+  failedRowLines: string[];
+  /** True when the stream was cut at `ENV_FAULT_SCAN_MAX` before its end. */
+  truncated: boolean;
+}
+
+/**
+ * Read one raw verify stream and answer the fault question. The stream is
+ * untrusted project output; every kept line is bounded and the whole scan is
+ * bounded. No redaction happens HERE: these same bytes are written to the
+ * run's log verbatim, and the fault's public reason is composed by its
+ * renderer through `redactThenBound`, so exactly one reader redacts.
+ */
+export function readEnvFaultStream(raw: string): EnvFaultReading {
+  const truncated = raw.length > ENV_FAULT_SCAN_MAX;
+  const text = truncated ? raw.slice(0, ENV_FAULT_SCAN_MAX) : raw;
+  const importErrorLines: string[] = [];
+  const failedRowLines: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of text.split("\n")) {
+    const line = entry.trim();
+    if (line.length === 0) continue;
+    if (isTestRowLine(line)) {
+      if (!failedRowLines.includes(line)) failedRowLines.push(line);
+      continue;
+    }
+    if (!isImportErrorLine(line)) continue;
+    if (seen.has(line)) continue;
+    seen.add(line);
+    if (importErrorLines.length < ENV_FAULT_EVIDENCE_MAX) importErrorLines.push(boundLine(line));
+  }
+  return {
+    allModulesImportError: importErrorLines.length > 0 && failedRowLines.length === 0 && !truncated,
+    ...(importErrorLines.length > 0 ? { firstImportError: importErrorLines[0] } : {}),
+    importErrorLines,
+    failedRowLines,
+    truncated,
+  };
+}
+
+/** The env the driver resolved for one consolidated run, and what it resolved. */
+export interface ResolvedVerifyEnv {
+  /** The env to exec the project command with. */
+  env: NodeJS.ProcessEnv;
+  /**
+   * What the driver resolved the command's executables from. LABELLED as the
+   * driver's resolution: the command runs under `/bin/sh -c`, so the driver
+   * cannot observe which interpreter the shell exec'd — the honest claim is
+   * what the driver handed the run, never an "observed interpreter".
+   */
+  interpreter: string;
+}
+
+/** A tree's own environment directory (the `SHAREABLE_DEPS` name at the root). */
+const VENV_DIR = ".venv";
+
+/**
+ * The environment the consolidated probe runs the project's command with:
+ * `base` (the driver's scrubbed child env) plus, when the named source
+ * worktree carries a worktree-local environment, that environment's `bin`
+ * prepended to `PATH` and `VIRTUAL_ENV` pinned to it — so the command's
+ * executables resolve from the worktree's own tree, not from the ambient
+ * `PATH` that resolves a system interpreter whose shebang names a different
+ * minor version (or a deleted worktree's interpreter).
+ *
+ * The rule is keyed on the same `SHAREABLE_DEPS` contract provisioning uses
+ * (`.venv` at the tree root) and is SKIPPED — never failed — when the tree
+ * names no such environment: a `node_modules` / `vendor` / no-environment
+ * tree keeps today's resolution byte for byte, and a probe fault drops the pin
+ * rather than naming an environment nobody saw. Nothing installs, syncs or
+ * repairs here: provisioning owns that, and the fault this feeds is a report,
+ * not a remediation.
+ */
+export function resolveVerifyEnv(
+  base: NodeJS.ProcessEnv,
+  sourceWorktree: string | undefined,
+  probe: (abs: string) => boolean = defaultNonEmptyDir,
+): ResolvedVerifyEnv {
+  const passthrough: ResolvedVerifyEnv = { env: base, interpreter: "PATH" };
+  if (sourceWorktree === undefined) return passthrough;
+  const venv = `${sourceWorktree.replace(/\/+$/, "")}/${VENV_DIR}`;
+  if (!probe(venv)) return passthrough;
+  const bin = `${venv}/bin`;
+  if (!probe(bin)) return passthrough;
+  const pathValue = [bin, base.PATH].filter((p) => p !== undefined && p !== "").join(":");
+  return {
+    env: { ...base, PATH: pathValue, VIRTUAL_ENV: venv },
+    interpreter: bin,
+  };
+}
+
+/** A directory that exists and holds entries; any fault reads as "no environment". */
+function defaultNonEmptyDir(abs: string): boolean {
+  try {
+    return readdirSync(abs).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The fault's own reason lines: the environment the driver resolved the run's
+ * executables from, and the first import-error line the executed stream
+ * printed — the two things an operator needs to fix the environment, and both
+ * of them honest about their source. The interpreter is labelled as the
+ * driver's resolution because that is all it can be: the command runs under
+ * `/bin/sh -c`, so no reader observes the interpreter the shell exec'd, and a
+ * reason that claimed an observed path would name a byte the run never printed.
+ */
+export function envFaultReasonLines(reading: EnvFaultReading, interpreter: string): string[] {
+  const lines = [
+    `the driver resolved the command's executables from ${interpreter} (the driver's resolution, not an observed interpreter path)`,
+  ];
+  if (reading.firstImportError !== undefined) {
+    lines.push(`first import error reported by the run: ${reading.firstImportError}`);
+  }
+  return lines;
+}

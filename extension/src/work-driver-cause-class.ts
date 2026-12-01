@@ -66,6 +66,7 @@ import { UNGRANTED_PROTECTED_MARK } from "./work-driver-doctrine.ts";
 import { isHostExhaustionFailure } from "./work-driver-exec-error.ts";
 import { lensFixBoundKillVerdict } from "./work-driver-lens-fix-kill-cause.ts";
 import { BASELINE_RED_MARKER } from "./work-driver-verify-baseline.ts";
+import { isVerifyEnvFaultFailure } from "./work-driver-verify-env-fault.ts";
 import { failureLines, isHarnessEchoLine } from "./work-driver-verify-failures.ts";
 import { INTEGRATE_CREATE_FAILED_PREFIX, lastCapHit } from "./workflow-state-cap.ts";
 import type { WorkState } from "./workflow-state.ts";
@@ -352,6 +353,19 @@ function verifyVerdict(state: WorkState, cap: string, issue: number): CauseVerdi
     return verdict(
       "environment",
       "build output at the repo root stopped the gate before it judged the change",
+      evidenceLines(failures),
+      envRule,
+    );
+  }
+  // #2679 — every collected module of the consolidated run failed to import and
+  // no test row ran: the command's executables came from outside any environment
+  // the cycle owns, so nothing about the change was judged. It must not fall
+  // through to the sentinel below, which indicts the change for a stream that
+  // named no check because it could import nothing.
+  if (failures.some(isVerifyEnvFaultFailure)) {
+    return verdict(
+      "environment",
+      "every collected module failed to import, so the verify command judged nothing — the worktree's environment, not the change",
       evidenceLines(failures),
       envRule,
     );

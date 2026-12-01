@@ -19,6 +19,7 @@
  * passed" note.
  */
 
+import { redactThenBound } from "./text-flatten.ts";
 import { describeSiblingFenceViolations } from "./work-develop-fence-verdicts.ts";
 import type { ConsolidatedVerifyResult } from "./work-driver-consolidated-verify.ts";
 import {
@@ -35,6 +36,12 @@ import { describeObservedConsolidationConflict } from "./work-driver-explain-con
 import type { FenceViolationRecord } from "./work-driver-scope-fence.ts";
 import { TIER_KNOB } from "./work-driver-verify-budget.ts";
 import { verifyTimeoutFailure } from "./work-driver-verify-develop-helpers.ts";
+import { verifyEnvFaultEnabled } from "./work-driver-verify-env-fault-switch.ts";
+import {
+  VERIFY_ENV_FAULT_LABEL,
+  envFaultReasonLines,
+  readEnvFaultStream,
+} from "./work-driver-verify-env-fault.ts";
 import { rawOutputClause } from "./work-driver-verify-flake.ts";
 import type { AlreadyVerifiedTree } from "./work-driver-verify-tree.ts";
 
@@ -101,6 +108,44 @@ function declaredPathsByWorkstream(
   }
   return out;
 }
+
+/**
+ * #2679 — the environment fault's failure string for one consolidated run, or
+ * `undefined` when the run is not this shape (the caller then classifies it
+ * exactly as before).
+ *
+ * The judgement is made on `rawFailure` — the executed run's own stream, the
+ * same bytes `writeConsolidatedVerifyLog` persisted — and it fires only when
+ * every collected module died on the same import error and the stream named no
+ * test row (`readEnvFaultStream`). A normal red keeps its verdict: one row that
+ * ran and lost is a code failure whatever sat beside it.
+ *
+ * Both named parts pass through `redactThenBound` — the reader every other
+ * evidence line in this family goes through. The stream is untrusted project
+ * output that routinely echoes values, and the interpreter line is a path the
+ * operator's own host put there; neither is published unredacted.
+ */
+function envFaultFailure(
+  cons: { interpreter?: string },
+  cmd: string,
+  rawFailure: string,
+): string | undefined {
+  if (!verifyEnvFaultEnabled()) return undefined;
+  if (rawFailure.length === 0) return undefined;
+  const reading = readEnvFaultStream(rawFailure);
+  if (!reading.allModulesImportError) return undefined;
+  const lines = envFaultReasonLines(reading, cons.interpreter ?? "PATH").map(
+    (l) => redactThenBound(l, ENV_FAULT_REASON_MAX).text,
+  );
+  return (
+    // One template literal: the sentence is a single published string and
+    // splitting it into `+` fragments is what let a fragment's spacing drift.
+    `${VERIFY_ENV_FAULT_LABEL} verify command \`${cmd}\` on the CONSOLIDATED tree judged nothing — every collected module failed to import with the same error and no test row failed, so the run reached no verdict on the change. ${lines.join("; ")}. The command's executables were not resolved from a worktree this cycle owns: sync that environment (provisioning owns that — the gate never installs) and re-run. This is an environment fault, not a defect in the change — do NOT inspect the diff first.`
+  );
+}
+
+/** The bound on one rendered fault reason line (project output is untrusted). */
+const ENV_FAULT_REASON_MAX = 400;
 
 export function reportConsolidatedVerifyOutcome(
   cons: ConsolidatedVerifyResult,
@@ -284,6 +329,15 @@ export function reportConsolidatedVerifyOutcome(
     // the same bounded evidence the classifier saw, not the whole stream — a
     // passing stage that merely prints the phrase must not relabel a real
     // failure further down.
+    //
+    // #2679 — an environment fault is the same kind of non-verdict and is
+    // asked of the SAME bytes the gate executed: the run's own raw stream, in
+    // full, not the 800-char window (a 130-collection-error stream is
+    // truncated before the "every module, one import error" question is even
+    // answerable) and never a child's narration. It sits ahead of the
+    // classifier because the classifier has no answer for this shape: it
+    // printed the sentinel over a run that judged nothing.
+    const envFault = envFaultFailure(cons, cmd, rawFailure);
     failures.push(
       (cons.timedOut === true
         ? // #1427 — the hang report carries the test names, the process tree and
@@ -302,7 +356,9 @@ export function reportConsolidatedVerifyOutcome(
               classifierInput,
               pidLimitSnapshot(),
             )
-          : consolidatedFailureMessage(verdict, cmd)) + logClause,
+          : envFault !== undefined
+            ? envFault
+            : consolidatedFailureMessage(verdict, cmd)) + logClause,
     );
     // #841 — thread the ACTUAL written log path back (the write's own
     // return — undefined when the write failed, in which case there is

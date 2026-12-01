@@ -11,11 +11,13 @@ import type { ConsolidatedVerifyResult } from "./work-driver-consolidated-verify
 import { runConsolidatedVerify } from "./work-driver-consolidated-verify.ts";
 import { buildPerWorktreeFailuresByWs } from "./work-driver-consolidation-classify.ts";
 import type { DriverContext, DriverExecFn } from "./work-driver-context.ts";
+import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
 import {
   buildConsolidatedRetry,
   buildConsolidatedVerifyOpts,
 } from "./work-driver-verify-consolidated-opts.ts";
 import { developVerifiedTree } from "./work-driver-verify-eligibility.ts";
+import type { ResolvedVerifyEnv } from "./work-driver-verify-env-fault.ts";
 import type { GatePass } from "./work-driver-verify-gate-reuse.ts";
 import { gatePerAssertion } from "./work-driver-verify-record.ts";
 import type { WorkState } from "./workflow-state.ts";
@@ -50,6 +52,13 @@ export type ConsolidatedRunArgs = {
   reusedWholeGate: boolean;
   /** The held pass when the whole gate was reused; the probe then never runs. */
   reused: GatePass | undefined;
+  /**
+   * #2679 — the environment the project command runs with, resolved by the
+   * develop gate (which owns the worktree map) ONCE per call. Threaded to the
+   * probe so run1 and the flake re-run exec with the identical `{cwd, env}`
+   * pair. Absent = the driver's scrubbed child env with `PATH` resolution.
+   */
+  envResolver?: () => ResolvedVerifyEnv;
 };
 
 /**
@@ -170,6 +179,10 @@ export async function runConsolidatedLeg(args: ConsolidatedRunArgs): Promise<{
           ...(suiteTimeoutKnob !== undefined ? { suiteTimeoutKnob } : {}),
           ...(fastTimeoutMs === undefined ? {} : { fastTierTimeoutMs: fastTimeoutMs }),
           ...(alreadyVerifiedTree !== undefined ? { alreadyVerifiedTree } : {}),
+          // #2679 — the run's environment, forwarded verbatim: this layer
+          // resolves nothing and interprets nothing, it only keeps the one
+          // resolution the gate made in front of both runs.
+          ...(args.envResolver !== undefined ? { envResolver: args.envResolver } : {}),
           dirtyRootExempt: ctx.dirtyRootExempt,
           ...(args.walkProcessTree !== undefined ? { walkProcessTree: args.walkProcessTree } : {}),
           retry: buildConsolidatedRetry({

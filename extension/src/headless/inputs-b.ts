@@ -358,6 +358,15 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   // a Python repo goes back to running nothing in the develop gate. Read at
   // call time by `verifyPytestDisabled`.
   flag("VERIFY_PYTEST", true),
+  // #2679 — the consolidated verify names an environment fault when every
+  // collected module of the run's OWN stream died on the same import error and
+  // no test row failed (a worktree whose environment the command never used,
+  // not a red change): its own cap arm, its own reason, no corrective round.
+  // Shipped ON; `"0"` is the only off value and restores the base bytes — the
+  // classifier's verdict, the sentinel wording and the `{cwd, env}` pair of
+  // both runs — pinned by `test-verify-env-fault-switch.ts`. Read at call time
+  // by `verifyEnvFaultEnabled`.
+  flag("VERIFY_ENV_FAULT", true),
 
   flag("VERIFY_SELECT", true),
   // #2649 — the closed classification table for changed non-node paths (docs, config,
