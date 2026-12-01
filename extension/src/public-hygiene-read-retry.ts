@@ -92,28 +92,55 @@ function codeOf(e: KillShape): number | null {
  * question about the cause.
  *
  * The two executor paths stamp a wall-clock kill differently and both must read as
- * one fact. `execp`'s non-`killGroup` path — the one the push scan takes, since
- * nothing in `public-hygiene-*.ts` sets `killGroup` — is `promisify(execFile)`, and
- * node's own timeout ends the direct child with **`killed: true, signal: "SIGTERM"
- * and code: null`**; the `killGroup` path SIGKILLs the group and stamps
- * `timedOutKill: true` itself (`exec.ts`'s `groupKillError`). `timedOutKill` is
- * therefore the honest field where it exists, and where it does not a kill with no
- * exit code is node's own timeout — an overflow, by contrast, never reports a null
- * code (it arrives as `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`), so a chatty read that
- * broke its bound is not re-asked for a second bound's worth of output it will
- * never get.
+ * one fact, and the ONE place that fact is decided is the last line of this
+ * function — `public-hygiene-push-source.ts`'s `verdictOf` tests the same two
+ * fields (`killed === true` or a `signal` that is neither null nor undefined) to
+ * call a read "not git answering", so a rejection that names a signal and no
+ * `killed` is a kill to the classifier and, keyed on `killed` alone, not a kill
+ * here: it would be classified as killed, never retried, and refused as a timeout
+ * that was never asked twice. A kill is therefore **`killed === true` OR a signal
+ * is present**, and in both cases the read must carry **no numeric exit code** —
+ * git's own exit alongside a signal is somebody else's kill, not this read's clock.
+ *
+ * What each path carries: `execp`'s non-`killGroup` path — the one the push scan
+ * takes, since nothing in `public-hygiene-*.ts` sets `killGroup` — is
+ * `promisify(execFile)`, and node's own timeout ends the direct child with
+ * **`killed: true, signal: "SIGTERM"` and code `null`**; the `killGroup` path
+ * SIGKILLs the group and stamps **`timedOutKill: true, signal: "SIGKILL"` and code
+ * `null`** itself (`exec.ts`'s `groupKillError`). `timedOutKill` is the honest
+ * field where it exists; where it does not, a kill with no exit code is node's own
+ * timeout.
+ *
+ * A `code` that is a STRING is not a wall-clock kill either, and that is a separate
+ * arm from the `overflow` marker: node reports an output overflow as
+ * `ERR_CHILD_PROCESS_STDIO_MAXBUFFER` and a git that cannot be spawned as `ENOENT`,
+ * both with a string `code` and neither of them a bound that expired. The `overflow`
+ * field is stamped only on the group path the push scan does not take, so a
+ * predicate that keyed on the marker alone would call node's own overflow a timeout
+ * and re-ask a chatty read for a second bound's worth of output it cannot get.
  */
 export function isExecTimeout(e: unknown): boolean {
   if (e === null || typeof e !== "object") return false;
   const k = e as KillShape;
   if (k.timedOutKill !== undefined) return k.timedOutKill === true;
   if (k.overflow !== undefined) return false;
-  return k.killed === true && codeOf(k) === null;
+  if (typeof k.code === "string") return false;
+  const killed = k.killed === true || (k.signal !== null && k.signal !== undefined);
+  return killed && codeOf(k) === null;
 }
 
-/** The wall clock ONE attempt of a retried read runs under. See the module header. */
+/**
+ * The wall clock ONE attempt of a retried read runs under. See the module header.
+ *
+ * Floored at 1 ms, because node reads `timeout: 0` as NO timeout at all: an
+ * unbounded retry is the opposite of what a bound is for, and it is what a caller
+ * with a degenerate bound would otherwise hand the executor. A caller whose bound
+ * leaves no room for a second read at all (below 2 ms) gets `0` back and must not
+ * retry — see {@link readCommitOidOnceMore}.
+ */
 export function retryBoundFor(timeoutMs: number): number {
-  return Math.floor(timeoutMs / 2);
+  if (timeoutMs < 2) return 0;
+  return Math.max(1, Math.floor(timeoutMs / 2));
 }
 
 /** `readCommitOid`'s verdict for a read that never ran (a ref beginning with `-`). */
@@ -123,6 +150,21 @@ function neverRan(read: Exclude<OidRead, { ok: true }>): boolean {
 
 /** One attempt's answer: the read git gave, or the rejection it threw. */
 type Attempt = { read: OidRead } | { thrown: unknown };
+
+/** {@link readCommitOidOnceMore}'s answer, plus the one fact the read shape lost. */
+export type OnceMoreRead = OidRead & {
+  /**
+   * True when THIS read is the second attempt: the first was killed by its own
+   * bound, so the read was asked twice. Carried as data rather than inferred from
+   * the returned read, because the second attempt answers with git's own exit —
+   * `128`, `1`, anything — and an exit code says nothing about the kill that came
+   * before it. Without it, a first attempt the wall clock ended followed by a
+   * second that exited 128 prints "git could not be asked", which sends the
+   * operator to their git for a host that was merely loaded, when the truth is a
+   * read that timed out once and then answered badly.
+   */
+  retriedAfterTimeout?: boolean;
+};
 
 /**
  * `readCommitOid`, retried ONCE when the first read was killed by its own bound.
@@ -136,14 +178,25 @@ type Attempt = { read: OidRead } | { thrown: unknown };
  *
  * When the first attempt was killed and the second answered with a code, the
  * second answer is returned: it is git's own answer, and an absent ref has to read
- * as absent even when the read before it timed out.
+ * as absent even when the read before it timed out. It comes back marked
+ * {@link OnceMoreRead.retriedAfterTimeout} so the sentence can still name the kill.
+ *
+ * The caller's `budgetMs` is the wall clock the WHOLE scan still has, and a retry
+ * is asked only when it leaves one full per-read bound (`timeoutMs`) ahead of the
+ * pair. A second read that cannot finish inside the scan is worse than no second
+ * read: it burns the rest of the budget and the guard's generic outer sentence
+ * replaces the specific cause the retry exists to print. So the retry is refused
+ * outright when the budget is short, and the first read's timeout sentence is what
+ * the operator gets, with no second git call at all. `budgetMs` is optional because
+ * a caller with no outer clock has nothing to say, and gets the plain half-bound
+ * retry.
  */
 export async function readCommitOidOnceMore(
   exec: OidExec,
   cwd: string,
   ref: string,
-  opts: OidReadOptions,
-): Promise<OidRead> {
+  opts: OidReadOptions & { budgetMs?: number },
+): Promise<OnceMoreRead> {
   const first = await attempt(exec, cwd, ref, opts);
   if ("read" in first) {
     const read = first.read;
@@ -154,8 +207,16 @@ export async function readCommitOidOnceMore(
     throw first.thrown;
   }
   const bound = retryBoundFor(opts.timeoutMs);
+  const hasRoom =
+    bound > 0 && (opts.budgetMs === undefined || opts.budgetMs >= opts.timeoutMs);
+  if (!hasRoom) {
+    // No second read, but the cause the first read already proved: its clock ended
+    // it. Marked as the timed-out read it is, so the refusal says "timed out, retry"
+    // rather than anything about the ref.
+    return { ...first.read, retriedAfterTimeout: true };
+  }
   const second = await attempt(exec, cwd, ref, { ...opts, timeoutMs: bound });
-  if ("read" in second) return second.read;
+  if ("read" in second) return { ...second.read, retriedAfterTimeout: true };
   throw second.thrown;
 }
 
@@ -188,15 +249,30 @@ async function attempt(
  * With no entries file the built-in generic tier alone decides whether the
  * fragment prints — `judge`'s rule, stated in its own module.
  */
-export function describeTimeout(problem: string, git: FailedGit, denylist?: DenylistRead): string {
+export function describeTimeout(
+  problem: string,
+  git: FailedGit,
+  denylist?: DenylistRead,
+): string {
   const raw = (git?.stderr.trim() === "" ? problem : (git?.stderr ?? "")).trim();
-  return `git was asked and its read timed out (${carryFragment(raw, denylist)}); retry the push`;
+  // The fallback arm IS `problem`, which `git-oid-read.ts` builds from the argv git
+  // was handed and node builds the same way for a killed process: it carries the REF
+  // being read, and a ref is agent-authored text that can itself BE the private term.
+  // So it is judged on the caller's `denylist` through the one carry path below — a
+  // denylisted term inside the ref name prints the withheld phrase here too, exactly
+  // as it does for git's own stderr.
+  const carried = carryFragment(raw, denylist);
+  // `WITHHELD_NAME` is a clause about a fragment that EXISTS and was withheld. When
+  // there was no fragment at all (empty argv, empty stderr) printing it would tell
+  // the operator their ref was withheld when nothing was ever there to withhold.
+  const fragment = carried === "" ? "" : ` (${carried})`;
+  return `git was asked and its read timed out${fragment}; retry the push`;
 }
 
 /** The one printable fragment of a timed-out read, or nothing when it cannot print. */
 function carryFragment(fragment: string, denylist: DenylistRead | undefined): string {
   const collapsed = fragment.replace(/\s+/g, " ").trim();
-  if (collapsed === "") return WITHHELD_NAME;
+  if (collapsed === "") return "";
   const deny = denylist ?? { state: "absent" };
   if (deny.state === "unreadable") return WITHHELD_NAME;
   // The tier rule is `publicTextProblem`'s and `judge`'s: the OPERATOR'S ENTRIES

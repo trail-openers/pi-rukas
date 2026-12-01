@@ -171,6 +171,21 @@ interface Verdict {
 }
 
 /**
+ * {@link readCommitOidOnceMore}'s answer, plus the one fact the read shape lost.
+ *
+ * The retry is a second git call whose CAUSE is the first call, and an `OidRead`
+ * carries only the bytes of the call it came from. `public-hygiene-read-retry.ts`
+ * owns the retry and stamps this field; this module only reads it, so the classifier
+ * can tell "git answered 128" from "the clock killed the read before it, and then
+ * git answered 128" — one of which is a broken git and the other a loaded host, and
+ * they send the operator to different places.
+ */
+export type SourceRead = Exclude<OidRead, { ok: true }> & {
+  /** True when the read is the SECOND attempt of a wall-clock kill. */
+  retriedAfterTimeout?: boolean;
+};
+
+/**
  * Reduce a failed read to its verdict. What git said is denylist-judged on the way —
  * a refusal and a trace line that quote git's own output quote an agent-authored path
  * back — so `output` is judged here and both renderings print it verbatim.
@@ -182,7 +197,7 @@ interface Verdict {
  * excluded from `absent`, nothing else has to be read either. A killed or signalled
  * read is the other answer even if a harness handed back stderr that reads like git's.
  */
-function verdictOf(read: Exclude<OidRead, { ok: true }>, deny: DenylistRead): Verdict {
+function verdictOf(read: SourceRead, deny: DenylistRead): Verdict {
   const git: OidGitAnswer | undefined = read.git;
   if (read.kind === "refused" || git === undefined) {
     return {
@@ -226,11 +241,16 @@ function verdictOf(read: Exclude<OidRead, { ok: true }>, deny: DenylistRead): Ve
     code: code === null ? "none" : String(code),
     absent: exited && !killed && expectedExit,
     noAnswer: killed,
-    // THE CAUSE, AND ONLY A CAUSE THE RETRY COULD NOT CLEAR. `read.cause` is the
-    // executor's own rejection, so this is the same predicate the retry keyed on —
-    // a read that reaches here was asked twice. Anything else that was killed (an
-    // overflow, another party's signal) is not a timeout and stays unaskable.
-    timedOut: killed && isExecTimeout(read.cause),
+    // THE CAUSE, AND ONLY A CAUSE THE RETRY COULD NOT CLEAR. Two facts decide it,
+    // because one read shape cannot carry both: `isExecTimeout(read.cause)` says THIS
+    // read was ended by a wall clock, and `retriedAfterTimeout` says it was the
+    // second of the pair. The second one is what catches the mixed case — a first
+    // attempt the clock ended and a second that answered with git's own 128 — where
+    // the rejection in hand carries an exit code and reads as nothing of the kind.
+    // Without it that operator is told "git could not be asked" and sent to their
+    // git, when what happened was a loaded host. Anything killed that the retry did
+    // not ask (an overflow, another party's signal) stays unaskable.
+    timedOut: killed && (isExecTimeout(read.cause) || read.retriedAfterTimeout === true),
     output: judge(exited ? stderr : stdout, deny),
     quoted: (exited ? stderr : stdout) !== "",
   };
@@ -243,11 +263,7 @@ function readNamed(facts: SourceReadFacts, source: string): string {
 }
 
 /** The clause that says why the source is not a commit, in git's terms or its absence. */
-function whyClause(
-  facts: SourceReadFacts,
-  read: Exclude<OidRead, { ok: true }>,
-  v: Verdict,
-): string {
+function whyClause(facts: SourceReadFacts, read: SourceRead, v: Verdict): string {
   if (v.timedOut) {
     // The read ran, ran again, and the wall clock ended both. The clause is the
     // retry module's, because that module owns what a timed-out read may repeat:
@@ -315,7 +331,7 @@ function pushRemedy(pushVerb: string): string {
  */
 export function pushSourceRefusal(
   facts: SourceReadFacts,
-  read: Exclude<OidRead, { ok: true }>,
+  read: SourceRead,
 ): string {
   const deny = denyOf(facts);
   const source = judge(facts.source, deny);

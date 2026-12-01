@@ -305,6 +305,113 @@ const sourceFacts = (source: string, denylist: DenylistRead) => ({
     isExecTimeout(null) === false && isExecTimeout("x") === false,
     "a non-object is not a kill either",
   );
+
+  // ── The classifier and the predicate are ONE fact about the same bytes.
+  //
+  // `public-hygiene-push-source.ts`'s `verdictOf` calls a read killed on
+  // `killed === true || signal != null`. If this predicate asked for `killed` alone,
+  // a rejection naming a signal with no `killed` flag would be classified as killed
+  // (so it could never reach the absent-ref sentence) and NOT be retried — the
+  // operator would read a cause that was never asked twice. So the shape the
+  // classifier calls a kill is the shape the retry asks about, and a read carrying
+  // git's own numeric exit beside a signal is git ANSWERING and stays unasked.
+  const signalOnly = Object.assign(new Error("git ended by a signal"), {
+    killed: undefined,
+    signal: "SIGTERM",
+    code: null,
+    stderr: "",
+  });
+  assert(
+    isExecTimeout(signalOnly) === true,
+    "a rejection with a signal, no killed flag and no code is a kill the retry asks about",
+  );
+
+  // The overflow marker is stamped only on the `killGroup` path (`exec.ts`'s
+  // `groupKillError`), which the push scan does NOT take. The non-group path reports
+  // node's own error NAME in `code`. A predicate keyed on the marker alone would call
+  // that shape a timeout and re-ask a read that already printed more than its bound.
+  const overflowNoMarker = Object.assign(new Error("stdout maxBuffer exceeded: git"), {
+    code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+    killed: true,
+    signal: "SIGKILL",
+    stderr: "",
+  });
+  assert(
+    isExecTimeout(overflowNoMarker) === false,
+    "an overflow reported by node's error NAME, with no overflow marker, is not re-asked",
+  );
+  const { exec: overflowExec, calls: overflowCalls } = scripted([
+    { line: lineOf("chatty"), answer: { error: overflowNoMarker } },
+  ]);
+  const overflowRead = await readCommitOidOnceMore(overflowExec, "/repo", "chatty", OPTS);
+  assert(!overflowRead.ok, "and such a read is still a failed read");
+  assert(
+    overflowCalls.length === 1,
+    `with exactly ONE git call — no second bound spent on output that cannot arrive (${String(overflowCalls.length)})`,
+  );
+}
+
+// ── 4b. The MIXED pair: the clock ended the first read, git answered the second.
+//
+// The second attempt's read is the one returned — git's own answer is the answer —
+// and an exit code says NOTHING about the kill that came before it. Without carrying
+// that fact, a first attempt the wall clock ended and a second that exited 128 print
+// "git could not be asked", which sends the operator to their git for a host that was
+// merely loaded. With it, the same bytes say the read timed out and to retry.
+{
+  const exit128 = Object.assign(new Error("fatal: not a git repository"), {
+    code: 128,
+    killed: false,
+    signal: null,
+    stderr: "",
+  });
+  const { exec, calls } = scripted([
+    { line: lineOf("feature/mixed"), answer: killed },
+    { line: lineOf("feature/mixed"), answer: { error: exit128 } },
+  ]);
+  const r = await readCommitOidOnceMore(exec, "/repo", "feature/mixed", OPTS);
+  assert(calls.length === 2, "the mixed pair is still asked exactly twice");
+  assert(
+    !r.ok && r.retriedAfterTimeout === true,
+    "and the second read carries that it was the retry",
+  );
+  const refusal = pushSourceRefusal(sourceFacts("feature/mixed", deny()), r);
+  assert(
+    refusal.includes("timed out") && refusal.includes("retry"),
+    `the refusal names the timeout and tells the operator to retry (${refusal.slice(130, 250)})`,
+  );
+  assert(
+    !refusal.includes("git could not be asked"),
+    "and does NOT send them to their git for a read the clock ended",
+  );
+  // The false side: the SAME exit 128 with no timeout before it is still the
+  // unaskable sentence — the clause fires on the carried fact, not on the retry path
+  // existing. Built by hand rather than re-read from the recorder above, which has
+  // spent its script: the shape is `git-oid-read.ts`'s rejection arm, exactly as it
+  // lands when nothing before it was killed.
+  const neverRetried: Exclude<Awaited<ReturnType<typeof readCommitOid>>, { ok: true }> = {
+    ok: false,
+    kind: "odd-output",
+    problem: "git rev-parse --verify --quiet feature/mixed^{commit} failed: ",
+    cause: exit128,
+    git: {
+      flags: ["--verify", "--quiet"],
+      code: 128,
+      killed: false,
+      signal: null,
+      stderr: "",
+      stdout: "",
+    },
+  };
+  assert(
+    neverRetried.retriedAfterTimeout === undefined,
+    "an un-retried read carries no such fact",
+  );
+  const secondSentence = pushSourceRefusal(sourceFacts("feature/mixed", deny()), neverRetried);
+  assert(
+    secondSentence.includes("git could not be asked") && !secondSentence.includes("timed out"),
+    "and the same exit 128 on a read nobody retried keeps the unaskable sentence",
+  );
 }
 
 // ── 5. A rejection that carries NO exit information propagates, with no retry.
@@ -348,10 +455,61 @@ const sourceFacts = (source: string, denylist: DenylistRead) => ({
 // A doubled per-read bound can never produce the guard's generic outer sentence,
 // because the pair plus every other read in the scan stays inside the four bounds
 // `boundedScan(PUSH_SCAN_TIMEOUT_MS * 4)` allows.
+//
+// The floor is the other half of the same argument: node reads `timeout: 0` as NO
+// timeout, so a bound that floored to zero would hand the executor an UNBOUNDED
+// second read — which is not a shorter bound, it is no guard at all. So the floor is
+// 1 ms, and a caller whose bound cannot afford a second read at all (below 2 ms)
+// gets `0` back, meaning "do not retry".
 {
   assert(retryBoundFor(8_000) === 4_000, "a retry gets half the caller's bound");
   assert(retryBoundFor(10_001) === 5_000, "and an odd bound floors rather than overshoots");
-  assert(retryBoundFor(1) === 0, "a bound below one floor cannot ask for a negative timeout");
+  assert(
+    retryBoundFor(1) === 0,
+    "a bound under 2 ms cannot afford a second read, and the answer is 'do not retry'",
+  );
+  assert(
+    retryBoundFor(0) === 0,
+    "and neither can a bound of zero — node reads 0 as no timeout at all",
+  );
+  assert(
+    retryBoundFor(3) === 1 && retryBoundFor(2) === 1,
+    "a bound that affords only a millisecond gets a millisecond, never zero",
+  );
+
+  // The no-room arm at the read level: the caller's outer budget is shorter than one
+  // per-read bound, so there is no second git call and the first read's timeout
+  // sentence is what stands.
+  const noRoom = scripted([
+    { line: lineOf("feature/x"), answer: killed },
+    { line: lineOf("feature/x"), answer: killed },
+  ]);
+  const spent = await readCommitOidOnceMore(noRoom.exec, "/repo", "feature/x", {
+    ...OPTS,
+    budgetMs: OPTS.timeoutMs - 1,
+  });
+  assert(
+    noRoom.calls.length === 1,
+    `an exhausted outer budget makes NO second git call (${String(noRoom.calls.length)})`,
+  );
+  assert(
+    !spent.ok && spent.retriedAfterTimeout === true,
+    "and the read still carries the timeout as its cause, so the refusal never blames the ref",
+  );
+
+  // A budget with room asks twice, which is the false side of the row above.
+  const withRoom = scripted([
+    { line: lineOf("feature/y"), answer: killed },
+    { line: lineOf("feature/y"), answer: answer(OID40) },
+  ]);
+  const roomy = await readCommitOidOnceMore(withRoom.exec, "/repo", "feature/y", {
+    ...OPTS,
+    budgetMs: OPTS.timeoutMs,
+  });
+  assert(
+    withRoom.calls.length === 2 && roomy.ok,
+    `a budget that leaves one full per-read bound asks twice (${String(withRoom.calls.length)})`,
+  );
 }
 
 // ── 7. The clause a persistent timeout prints: judged RAW, then redacted.
@@ -413,12 +571,21 @@ if (true) {
       describeTimeout(ordinary, git({ stderr: ordinary }), { state: "unreadable", reason: "EACCES" }).includes("withheld"),
       "`unreadable` withholds the fragment an ordinary list prints",
     );
-    // Empty stderr — the usual shape of a SIGKILLed process — prints no fragment
-    // but still names the cause and the remedy.
+    // Empty stderr AND an empty read sentence — the shape where there was no
+    // fragment at all — names the cause and the remedy and prints no withheld
+    // clause, because nothing was withheld: there was nothing there.
     const nothing = describeTimeout("", git({ stderr: "" }), deny());
     assert(
-      nothing.includes("timed out") && nothing.includes("withheld"),
-      `no stderr still produces an actionable clause (${nothing.slice(0, 90)})`,
+      nothing.includes("timed out") &&
+        nothing.includes("retry") &&
+        !nothing.includes("withheld"),
+      `no stderr still produces an actionable clause, and no withheld phrase for a fragment that never existed (${nothing.slice(0, 90)})`,
+    );
+    // A fragment that EXISTS and was withheld still says so — the arm above must not
+    // quiet the phrase that tells the operator something was hidden from them.
+    assert(
+      describeTimeout("", git({ stderr: `/home/alice/secret` }), deny()).includes("withheld"),
+      "a withheld fragment still prints the withheld phrase",
     );
     // The redaction is the shared one, so this arm cannot drift into a private
     // redactor of its own: the same span, the same marker.
