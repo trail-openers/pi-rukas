@@ -179,7 +179,9 @@ assert(
   );
   assert(
     bad.outcome?.kind === good.outcome?.kind &&
-      badReason.replace(failTag, "") === okReason.replace(` checks=${REL}`, "") &&
+      // Two fixture repos, so two heads: each reason is read with its own head named alike.
+      badReason.replace(failTag, "").replace(bad.head.slice(0, 12), "HEAD") ===
+        okReason.replace(` checks=${REL}`, "").replace(good.head.slice(0, 12), "HEAD") &&
       bad.sameHead &&
       bad.sameTree,
     `(P4) the outcome is otherwise unchanged (${okReason} | ${badReason})`,

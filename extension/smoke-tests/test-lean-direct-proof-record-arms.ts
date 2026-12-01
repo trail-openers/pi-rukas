@@ -7,7 +7,8 @@
  *  - (T1) a throw after the findings are stated (the scratch tree cannot be reset) still writes them;
  *  - (S1) a clock stop mid-checks is incomplete, names the file, and records `stopped` and
  *    `not-reached` apart;
- *  - (R1) a failed re-ask records the first reply's grammar-valid findings as not run;
+ *  - (R1) a failed re-ask records the first reply's grammar-valid findings as `not-checked`, with
+ *    the check text the reviewer wrote; (R2) a tracked path's text is never read;
  *  - (V1) a check red at the head whose base run is unreadable is `proven-base-unrunnable`;
  *  - (F1) two findings on one check keep their own fix-round readings;
  *  - (L1) a round whose scratch tree cannot be laid is recorded `lay-failed`.
@@ -134,7 +135,8 @@ function refuseReset(n: number): ReviewDeps["exec"] {
   );
 }
 
-// (R1) the re-ask fails: the first reply's grammar-valid finding is recorded, never run.
+// (R1) the re-ask fails: the first reply's grammar-valid finding is recorded, never checked, with
+// the check file the reviewer wrote.
 {
   const s = seam({ ok: true, text: "Findings:\n- HIGH: x\nREVIEW: DONE", usage: USAGE, ms: 9 });
   const first = `Findings (a heading the grammar refuses):\n${FINDING}\nREVIEW: DONE`;
@@ -148,12 +150,30 @@ function refuseReset(n: number): ReviewDeps["exec"] {
       (r.outcome.reason ?? "").includes(`checks=${REL}`) &&
       recs.length === 1 &&
       f?.check === CHECK &&
-      f.verdict === "not-run" &&
+      f.verdict === "not-checked" &&
+      f.checkText === REGRESSION_CHECK &&
+      f.checkTextTruncated === false &&
       f.why === "review incomplete before checks ran" &&
       f.reviewReasked === true &&
       f.reask === false &&
       f.headRuns.length === 0,
     `(R1) a failed re-ask records the first reply's findings (${r.outcome?.reason}; ${JSON.stringify(f)})`,
+  );
+}
+
+// (R2) the same arm over a path git tracks (a source file): no text is read from it.
+{
+  const s = seam({ ok: true, text: "Findings:\n- HIGH: x\nREVIEW: DONE", usage: USAGE, ms: 9 });
+  const tracked = "FINDING: HIGH | a.ts | sh a.ts | a is a source";
+  const r = await direct(
+    reviewer({}, `Findings (a heading):\n${tracked}\nREVIEW: DONE`, withSession),
+    undefined,
+    { continueSession: s.fn },
+  );
+  const f = records(r.repoRoot)[0];
+  assert(
+    f?.check === "a.ts" && f.verdict === "not-checked" && f.checkText === null,
+    `(R2) a tracked path's text is not recorded (${JSON.stringify(f)})`,
   );
 }
 

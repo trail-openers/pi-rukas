@@ -259,7 +259,13 @@ export async function directProofReview(
       // Until a readable answer replaces them, the first reply's grammar-valid findings are what the
       // record holds: stated, and never run.
       stated = proofReplyEvidence(result.text ?? "").valid;
-      unjudged = { verdict: "not-run", why: "review incomplete before checks ran" };
+      unjudged = { verdict: "not-checked", why: "review incomplete before checks ran" };
+      // The check files the reviewer wrote, read by the same rule the run uses (untracked, inside
+      // the tree): an unreadable review's checks are the record's most wanted bytes.
+      const untracked: string[] = [];
+      for (const f of stated)
+        if (!(await trackedAt(deps, scratch, [head, base], f.check))) untracked.push(f.check);
+      laid = readChecks(scratch, untracked);
       const late = stopped();
       if (late !== undefined) return incomplete(`${unreadable}; no re-ask: ${late}`);
       const again = await reaskProofReply(deps, {
