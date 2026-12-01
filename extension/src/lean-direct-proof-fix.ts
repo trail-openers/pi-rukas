@@ -153,7 +153,7 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     .filter((f) => f.command.includes(f.check))
     .sort((a, b) => PROOF_SEVERITIES.indexOf(a.severity) - PROOF_SEVERITIES.indexOf(b.severity))
     .slice(0, PROOF_MAX_FINDINGS);
-  const before = runnable.length === 0 ? new Map() : await statesAt(i, current, runnable);
+  const before = runnable.length === 0 ? new Map() : await statesAt(i, current, runnable, 0);
   if (typeof before === "string")
     notes.push(`the loop did not run: the guards could not be read: ${before}`);
   else for (const [check, s] of before) if (s.state === "green") green.add(check);
@@ -231,7 +231,7 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
       else await putBack(false);
       break;
     }
-    const states = await statesAt(i, newHead, tracked);
+    const states = await statesAt(i, newHead, tracked, rounds);
     if (typeof states === "string") {
       await reject(states);
       break;

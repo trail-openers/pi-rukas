@@ -23,6 +23,9 @@
  *     first asked once more on the reviewer's own session (#2757, `lean-direct-proof-review-reask.ts`);
  *     findings read from that answer add `reask=true` to the reason, and every re-ask adds
  *     `reaskFirstShaped=N`, the first reply's finding-shaped line count it was held to.
+ *  4. the per-check evidence written, one JSON line per stated finding, beside the run record before
+ *     the scratch tree closes (#2758, `lean-direct-proof-record.ts`); the reason names the file as
+ *     `checks=<path>`, or a failed write as `checksUnwritten=<path> (<why>)`, and nothing else moves.
  *
  * Every arm's reason carries `findings=N proven=P provenRegression=R redAtBase=B provenCritical=C
  * selfReview=true`: the reviewer is
@@ -36,6 +39,7 @@
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
+import { ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
 import {
   PROOF_CHECKS_TOTAL_MS,
   PROOF_MAX_FINDINGS,
@@ -46,6 +50,7 @@ import {
   parseProofReply,
   proofCheckEnv,
   proofClock,
+  proofReplyEvidence,
   proveFinding,
 } from "./lean-direct-proof-review-checks.ts";
 import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
@@ -147,13 +152,19 @@ export async function directProofReview(
   let judged: Judged[] = [];
   let total = 0;
   let reaskTag = "";
+  // #2758: the evidence the record is written from, and the reason's token naming it.
+  const evidence = new ProofEvidence();
+  let stated: ProofFinding[] = [];
+  let firstReply: ProofFinding[] | undefined;
+  let laid: ReadonlyMap<string, Buffer> = new Map();
+  let recordTag: string | undefined;
   const cost = (): Partial<Outcome> =>
     rows.length === 0 ? {} : { dispatches: rows.slice(-DISPATCHES_MAX_ROWS) };
   // The engine's error route, RETURNED rather than thrown so the record keeps a reason and the rows.
   const incomplete = (why: string): Outcome => ({
     kind: "error",
     message: `review incomplete: ${why}`,
-    reason: `review incomplete: ${why}; ${telemetry(judged, total)}${reaskTag}${disclosure(judged)}`,
+    reason: `review incomplete: ${why}; ${telemetry(judged, total)}${reaskTag}${persist()}${disclosure(judged)}`,
     ...cost(),
   });
   const stopped = (): string | undefined => {
@@ -171,6 +182,22 @@ export async function directProofReview(
   const moved = async (): Promise<string | undefined> =>
     refsMoved(before, await refsSnapshot(deps, repoRoot, issue), branch);
   const stamp = ctx.now();
+  // Written once, from inside the scratch tree's `try`; best-effort, so the outcome never depends on it.
+  const persist = (): string => {
+    recordTag ??= writeProofRecords({
+      repoRoot,
+      issue,
+      stamp,
+      head,
+      base,
+      findings: stated,
+      judged,
+      checks: laid,
+      evidence,
+      firstReply,
+    });
+    return recordTag;
+  };
   await sweepScratch(deps, repoRoot, issue, stamp);
   const scratch = worktreePath(repoRoot, `lean-${String(issue)}-proof-${String(stamp)}`);
   let checkEnv: ReturnType<typeof proofCheckEnv> | undefined;
@@ -249,6 +276,7 @@ export async function directProofReview(
       if (!again.ok) return incomplete(failed);
       reply = again;
       reaskTag = ` reask=true${reaskTag}`;
+      firstReply = proofReplyEvidence(result.text ?? "").valid;
     }
     total = reply.findings.length;
     // CRITICAL first, so the cap never skips the most serious findings; a stable sort keeps
@@ -267,6 +295,8 @@ export async function directProofReview(
       scratch,
       findings.map((f) => f.check).filter((c) => !tracked.has(c)),
     );
+    stated = findings;
+    laid = checks;
     if (!(await layChecks(deps, repoRoot, scratch, head, checks)))
       throw new ReviewInfraError(`could not reset the scratch tree to ${head}`, rows);
     // A finding red at the head is asked once more at the BASE, in a second tree made only when the
@@ -282,7 +312,7 @@ export async function directProofReview(
         )
           return { proven: true, why: "at base: the base tree could not be made" };
       }
-      const b = await atBase(baseTree, finding, { env, clock });
+      const b = await atBase(baseTree, finding, { env, clock, runs: evidence.baseRuns(finding) });
       if (b.kind === "stopped") return { proven: true, stopped: b.why, why: `stopped: ${b.why}` };
       return b.kind === "unrunnable"
         ? { proven: true, why: `at base: ${b.why}` }
@@ -294,9 +324,14 @@ export async function directProofReview(
         let verdict: ProofVerdict = tracked.has(finding.check)
           ? { proven: false, why: "the check path is tracked at the head or the base, not a check" }
           : i < PROOF_MAX_FINDINGS
-            ? await proveFinding(scratch, finding, { env, clock })
+            ? await proveFinding(scratch, finding, {
+                env,
+                clock,
+                runs: evidence.headRuns(finding),
+              })
             : {
                 proven: false,
+                notRun: true,
                 why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run`,
               };
         if (verdict.proven && verdict.stopped === undefined && verdict.regression === undefined)
@@ -339,12 +374,13 @@ export async function directProofReview(
               ),
             rows,
             gate: directVerify,
+            evidence,
           })
         : undefined;
     if (fix?.incomplete !== undefined) return incomplete(`${fix.incomplete}; ${fix.summary}`);
     return {
       kind: "done",
-      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? "disclose-only:" : `${fix.summary};`} ${telemetry(judged, total)}${reaskTag}${disclosure(judged)}`,
+      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? "disclose-only:" : `${fix.summary};`} ${telemetry(judged, total)}${reaskTag}${persist()}${disclosure(judged)}`,
       ...cost(),
     };
   } finally {

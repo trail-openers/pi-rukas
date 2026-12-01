@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } fr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "./exec.ts";
+import { type ProofRunRecord, runRecord } from "./lean-direct-proof-record.ts";
 
 export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
 export type ProofSeverity = (typeof PROOF_SEVERITIES)[number];
@@ -42,6 +43,8 @@ export interface ProofVerdict {
   regression?: boolean;
   /** The clock stopped the runs before a verdict: the step's stop, not a fact about the check. */
   stopped?: string;
+  /** Over the cap: never run, so never judged (#2758 records it as not run). */
+  notRun?: true;
   why: string;
 }
 
@@ -161,6 +164,7 @@ export function proofClock(capMs: number, stepStop: () => string | undefined): P
 interface CheckRun {
   code: number | null;
   timedOut: boolean;
+  ms: number;
   output: string;
 }
 
@@ -226,7 +230,21 @@ async function runOnce(
   command: string,
   timeoutMs: number,
   env: NodeJS.ProcessEnv,
+  runs?: ProofRunRecord[],
 ): Promise<CheckRun> {
+  const start = Date.now();
+  const run = await runOnceTimed(cwd, command, timeoutMs, env);
+  const out = { ...run, ms: Date.now() - start };
+  runs?.push(runRecord(out));
+  return out;
+}
+
+async function runOnceTimed(
+  cwd: string,
+  command: string,
+  timeoutMs: number,
+  env: NodeJS.ProcessEnv,
+): Promise<Omit<CheckRun, "ms">> {
   try {
     const r = await execp(command, {
       cwd,
@@ -285,7 +303,13 @@ function notAnAssertion(run: CheckRun): string | undefined {
 export async function proveFinding(
   root: string,
   finding: ProofFinding,
-  opts: { timeoutMs?: number; env?: NodeJS.ProcessEnv; clock?: ProofClock } = {},
+  opts: {
+    timeoutMs?: number;
+    env?: NodeJS.ProcessEnv;
+    clock?: ProofClock;
+    /** Each run, as the driver saw it, for the record (#2758). */
+    runs?: ProofRunRecord[];
+  } = {},
 ): Promise<ProofVerdict> {
   const bad = checkPathProblem(root, finding.check);
   if (bad !== undefined) return { proven: false, why: bad };
@@ -301,6 +325,7 @@ export async function proveFinding(
         finding.command,
         runTimeout(opts.timeoutMs, opts.clock),
         opts.env ?? own?.env ?? {},
+        opts.runs,
       );
       const why = notAnAssertion(run);
       if (why !== undefined)
@@ -323,7 +348,12 @@ export async function proveFinding(
 export async function atBase(
   root: string,
   finding: ProofFinding,
-  opts: { timeoutMs?: number; env: NodeJS.ProcessEnv; clock?: ProofClock },
+  opts: {
+    timeoutMs?: number;
+    env: NodeJS.ProcessEnv;
+    clock?: ProofClock;
+    runs?: ProofRunRecord[];
+  },
 ): Promise<{ kind: "green" | "red" | "unrunnable" | "stopped"; why: string }> {
   if (checkPathProblem(root, finding.check) !== undefined)
     return { kind: "unrunnable", why: "the check file is not in the base tree" };
@@ -334,6 +364,7 @@ export async function atBase(
     finding.command,
     runTimeout(opts.timeoutMs, opts.clock),
     opts.env,
+    opts.runs,
   );
   if (run.code === 0) return { kind: "green", why: "green at base" };
   const why = notAnAssertion(run);
@@ -351,7 +382,7 @@ export type CheckState = { state: "green" | "red" | "other"; stopped?: string; w
 export async function checkState(
   root: string,
   finding: ProofFinding,
-  opts: { env: NodeJS.ProcessEnv; clock?: ProofClock },
+  opts: { env: NodeJS.ProcessEnv; clock?: ProofClock; runs?: ProofRunRecord[] },
 ): Promise<CheckState> {
   const bad = checkPathProblem(root, finding.check);
   if (bad !== undefined) return { state: "other", why: bad };
@@ -360,7 +391,13 @@ export async function checkState(
   for (let i = 1; i <= PROOF_RUNS; i++) {
     const stopped = opts.clock?.stop();
     if (stopped !== undefined) return { state: "other", stopped, why: `stopped: ${stopped}` };
-    const run = await runOnce(root, finding.command, runTimeout(undefined, opts.clock), opts.env);
+    const run = await runOnce(
+      root,
+      finding.command,
+      runTimeout(undefined, opts.clock),
+      opts.env,
+      opts.runs,
+    );
     if (run.code === 0) green++;
     else if (notAnAssertion(run) === undefined) red++;
   }

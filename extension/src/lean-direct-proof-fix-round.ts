@@ -4,6 +4,7 @@
  * check, the direct gate's rule, and the push and origin read through the network-git wrapper.
  */
 import { normaliseDirectBuild } from "./lean-direct-fold.ts";
+import type { ProofEvidence, ProofRunRecord } from "./lean-direct-proof-record.ts";
 import {
   type CheckState,
   PROOF_CHECKS_TOTAL_MS,
@@ -34,6 +35,8 @@ export interface RoundCtx {
   checks: ReadonlyMap<string, Buffer>;
   env: NodeJS.ProcessEnv;
   stopped: () => string | undefined;
+  /** Where each round's per-check reading is recorded (#2758); record-only. */
+  evidence?: ProofEvidence;
 }
 
 /**
@@ -75,12 +78,13 @@ export async function foldRound(
 
 /**
  * Each finding's check state at `head`, run in the scratch tree with only the checks laid; one entry
- * per check path. A string is why the runs could not finish.
+ * per check path. A string is why the runs could not finish. Each reading is recorded as `round`'s.
  */
 export async function statesAt(
   r: RoundCtx,
   head: string,
   findings: readonly ProofFinding[],
+  round: number,
 ): Promise<Map<string, CheckState> | string> {
   if (!(await layChecks(r.deps, r.ctx.repoRoot, r.scratch, head, r.checks)))
     return `the scratch tree could not be put at ${head.slice(0, 12)}`;
@@ -88,7 +92,9 @@ export async function statesAt(
   const states = new Map<string, CheckState>();
   for (const f of findings) {
     if (states.has(f.check)) continue;
-    const s = await checkState(r.scratch, f, { env: r.env, clock });
+    const runs: ProofRunRecord[] = [];
+    const s = await checkState(r.scratch, f, { env: r.env, clock, runs });
+    r.evidence?.round(f.check, { round, head, state: s.state, why: s.why, runs });
     if (s.stopped !== undefined) return `stopped: ${s.stopped}`;
     states.set(f.check, s);
   }

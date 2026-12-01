@@ -1,0 +1,188 @@
+/**
+ * lean-direct-proof-record — the direct proof review's per-check evidence, kept (#2758).
+ *
+ * The review's reason carries counters and a clipped disclosure; the scratch tree that held the
+ * checks is removed on every arm. What a bench needs to measure the review — each check's command,
+ * its head and base runs, its failure output, the check file itself, and each fix round's reading —
+ * is written here, ONE JSON line per finding the reviewer stated, to
+ * `.pi/lean-state/<issue>-proof-<stamp>.jsonl` beside the run record, before the scratch tree closes.
+ * The reason names the file (`checks=<path>`), or the failed write (`checksUnwritten=<path> (<why>)`).
+ *
+ * Best-effort and record-only: a failed write never changes the review's outcome, and nothing here
+ * is read back by the driver. Output tails are clipped at `RUN_TAIL_MAX`, the check text at
+ * `CHECK_TEXT_MAX`, always on a character boundary.
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import type { CheckState, ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
+import { leanStateDir } from "./lean/state-store.ts";
+
+/** The most of one run's output a record keeps: its tail. */
+export const RUN_TAIL_MAX = 8 * 1024;
+/** The most of a check file's text a record keeps: its head. */
+export const CHECK_TEXT_MAX = 64 * 1024;
+
+/** One run of a check, as the driver saw it. */
+export interface ProofRunRecord {
+  exit: number | null;
+  /** Timed out or killed: the process group was killed. */
+  killed: boolean;
+  ms: number;
+  tail: string;
+  tailTruncated: boolean;
+}
+
+/** One fix-loop reading of a check at a head; round 0 is the guard reading before any fixer. */
+export interface ProofRoundRecord {
+  round: number;
+  head: string;
+  state: CheckState["state"];
+  why: string;
+  runs: ProofRunRecord[];
+}
+
+/** At most `max` bytes of `text`'s UTF-8, from its head or its tail, never splitting a character. */
+export function clipUtf8(
+  text: string | Buffer,
+  max: number,
+  from: "head" | "tail",
+): { text: string; truncated: boolean } {
+  const buf = typeof text === "string" ? Buffer.from(text, "utf8") : text;
+  if (buf.length <= max) return { text: buf.toString("utf8"), truncated: false };
+  const cont = (i: number): boolean => ((buf[i] ?? 0) & 0xc0) === 0x80;
+  if (from === "tail") {
+    let start = buf.length - max;
+    while (start < buf.length && cont(start)) start++;
+    return { text: buf.subarray(start).toString("utf8"), truncated: true };
+  }
+  let end = max;
+  while (end > 0 && cont(end)) end--;
+  return { text: buf.subarray(0, end).toString("utf8"), truncated: true };
+}
+
+/** One run's record from what the driver saw. */
+export function runRecord(run: {
+  code: number | null;
+  timedOut: boolean;
+  ms: number;
+  output: string;
+}): ProofRunRecord {
+  const tail = clipUtf8(run.output, RUN_TAIL_MAX, "tail");
+  return {
+    exit: run.code,
+    killed: run.timedOut,
+    ms: run.ms,
+    tail: tail.text,
+    tailTruncated: tail.truncated,
+  };
+}
+
+/** What the review and the fix loop collect while they run: runs by finding, readings by check. */
+export class ProofEvidence {
+  readonly head = new Map<ProofFinding, ProofRunRecord[]>();
+  readonly base = new Map<ProofFinding, ProofRunRecord[]>();
+  readonly rounds = new Map<string, ProofRoundRecord[]>();
+
+  headRuns(f: ProofFinding): ProofRunRecord[] {
+    return got(this.head, f);
+  }
+
+  baseRuns(f: ProofFinding): ProofRunRecord[] {
+    return got(this.base, f);
+  }
+
+  round(check: string, r: ProofRoundRecord): void {
+    got(this.rounds, check).push(r);
+  }
+}
+
+function got<K, V>(m: Map<K, V[]>, k: K): V[] {
+  const have = m.get(k);
+  if (have !== undefined) return have;
+  const fresh: V[] = [];
+  m.set(k, fresh);
+  return fresh;
+}
+
+/** Where issue `issue`'s review started at `stamp` keeps its records: beside the run record. */
+export function proofRecordFile(repoRoot: string, issue: number, stamp: number): string {
+  return path.join(leanStateDir(repoRoot), `${String(issue)}-proof-${String(stamp)}.jsonl`);
+}
+
+/** The verdict as a word a reader can count. */
+function verdictWord(v: ProofVerdict | undefined): string {
+  if (v === undefined) return "not-run";
+  if (v.notRun === true) return "not-run";
+  if (v.stopped !== undefined) return "stopped";
+  if (!v.proven) return "unproven";
+  if (v.regression === true) return "regression";
+  if (v.regression === false) return "red-at-base";
+  return "proven";
+}
+
+const same = (a: ProofFinding, b: ProofFinding): boolean =>
+  a.severity === b.severity &&
+  a.check === b.check &&
+  a.command === b.command &&
+  a.claim === b.claim;
+
+export interface ProofRecordInput {
+  repoRoot: string;
+  issue: number;
+  stamp: number;
+  head: string;
+  base: string;
+  /** Every finding the reviewer stated, in the order the driver took them. */
+  findings: readonly ProofFinding[];
+  judged: readonly { finding: ProofFinding; verdict: ProofVerdict }[];
+  checks: ReadonlyMap<string, Buffer>;
+  evidence: ProofEvidence;
+  /** The first reply's grammar-valid findings when the review was re-asked, else `undefined`. */
+  firstReply: readonly ProofFinding[] | undefined;
+}
+
+/** The records, one line per stated finding. */
+export function proofRecordLines(i: ProofRecordInput): string[] {
+  return i.findings.map((f) => {
+    const verdict = i.judged.find((j) => j.finding === f)?.verdict;
+    const bytes = i.checks.get(f.check);
+    const text = bytes === undefined ? undefined : clipUtf8(bytes, CHECK_TEXT_MAX, "head");
+    return JSON.stringify({
+      issue: i.issue,
+      head: i.head,
+      base: i.base,
+      severity: f.severity,
+      check: f.check,
+      command: f.command,
+      claim: f.claim,
+      reask: i.firstReply !== undefined && !i.firstReply.some((g) => same(f, g)),
+      reviewReasked: i.firstReply !== undefined,
+      verdict: verdictWord(verdict),
+      why: verdict?.why ?? "not reached: the review stopped before this check ran",
+      headRuns: i.evidence.head.get(f) ?? [],
+      baseRun: i.evidence.base.get(f)?.[0] ?? null,
+      checkText: text?.text ?? null,
+      checkTextTruncated: text?.truncated ?? false,
+      fixRounds: i.evidence.rounds.get(f.check) ?? [],
+    });
+  });
+}
+
+/**
+ * Write the records and return the reason's token: ` checks=<path>`, ` checksUnwritten=<path>
+ * (<why>)` when the write failed, or `""` when the reviewer stated no finding. Never throws.
+ */
+export function writeProofRecords(i: ProofRecordInput): string {
+  if (i.findings.length === 0) return "";
+  const file = proofRecordFile(i.repoRoot, i.issue, i.stamp);
+  const rel = path.relative(i.repoRoot, file);
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `${proofRecordLines(i).join("\n")}\n`);
+    return ` checks=${rel}`;
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException;
+    const why = (e?.code ?? String(e?.message ?? err)).replace(/[()\n]/g, " ").slice(0, 120);
+    return ` checksUnwritten=${rel} (${why})`;
+  }
+}

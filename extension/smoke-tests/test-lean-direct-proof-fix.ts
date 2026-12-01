@@ -163,8 +163,9 @@ for (const [tag, sentence, honoured] of [
   );
 }
 
+// The reason names the evidence record (#2758) on both arms; the rest is #2741's bytes.
 const disclosed = (head: string, rows: string, counts: string) =>
-  `direct proof review at ${head.slice(0, 12)}, disclose-only: findings=1 proven=1 ${counts} provenCritical=0 selfReview=true; DISCLOSED: ${rows}`;
+  `direct proof review at ${head.slice(0, 12)}, disclose-only: findings=1 proven=1 ${counts} provenCritical=0 selfReview=true checks=.pi/lean-state/7-proof-1.jsonl; DISCLOSED: ${rows}`;
 
 // (X6) `0` is #2741's disclose-only arm, byte for byte, over a finding the loop would fix.
 {
