@@ -114,6 +114,7 @@ import { stepNoticeThresholdMs } from "../../src/work-driver-step-notice.ts";
 import { timeoutFlagPrecedenceEnabled } from "../../src/work-driver-timeout-flag-precedence-switch.ts";
 import { verifyTimeoutMs } from "../../src/work-driver-verify-budget.ts";
 import { verifyPytestDisabled } from "../../src/work-driver-verify-cmd.ts";
+import { verifyEnvFaultEnabled } from "../../src/work-driver-verify-env-fault-switch.ts";
 import { verifyCommandCriteriaEnabled } from "../../src/work-driver-verify-develop-command-criteria.ts";
 import { testDeleteTolerance } from "../../src/work-driver-verify-develop-helpers.ts";
 import {
@@ -313,6 +314,10 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   // the LIVE loop's deleted env pins "unset means on"; the truth table and the off
   // arm's byte-identity are pinned by test-verify-select-changed-paths-off-arm.ts.
   ["PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS", () => changedPathRulesEnabled()],
+  // #2679 — the verify environment-fault arm. Same reader shape (`!== "0"`), so
+  // the LIVE loop's deleted env pins "unset means on"; the truth table, the docs
+  // row and the off arm's byte-identity are pinned by test-verify-env-fault-switch.ts.
+  ["PI_ENSEMBLE_VERIFY_ENV_FAULT", verifyEnvFaultEnabled],
 ];
 
 /** The switch that would override a dimension's own default is cleared too. */

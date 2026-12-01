@@ -50,10 +50,29 @@ import { looksLikeMissingDeps } from "./worktree-provision.ts";
  */
 export const VERIFY_ENV_FAULT_LABEL = "[verify-env-fault]";
 
-/** True when a failure string is this fault's. */
+/**
+ * True when a failure string is this fault's.
+ *
+ * The label alone is not enough: this predicate decides whether a develop gate
+ * parks `verify-env:develop` (no corrective round) or `verify-failed:develop`
+ * (one round, blamed on the diff). A string that carries the label and none of
+ * the fault's own sentence — a truncated entry, or a project output line that
+ * happens to quote the marker — must not be read as a judgement the driver made.
+ * The two clauses are the label the reporter emits and the predicate the
+ * judgement was made with, so a fault either says both or is not one.
+ */
 export function isVerifyEnvFaultFailure(failure: string): boolean {
-  return failure.includes(VERIFY_ENV_FAULT_LABEL);
+  return failure.includes(VERIFY_ENV_FAULT_LABEL) && failure.includes(VERIFY_ENV_FAULT_SENTENCE);
 }
+
+/**
+ * The clause every fault sentence carries, and the only one this predicate
+ * matches on a failure string. A constant rather than a phrase from the reason
+ * template: the reason is composed with the interpreter and the first import
+ * line, and a substring of it is a thing the reporter could reword out from
+ * under the router.
+ */
+export const VERIFY_ENV_FAULT_SENTENCE = "judged nothing";
 
 /**
  * The exact arm `verifyCapFor` takes for this fault, exported as a literal the

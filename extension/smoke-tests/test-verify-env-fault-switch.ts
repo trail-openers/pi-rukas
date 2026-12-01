@@ -32,7 +32,8 @@
  * Offline: temp git repos, a stub verify command, no interpreter needed.
  */
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -328,6 +329,46 @@ try {
     await withEnv(VERIFY_ENV_FAULT_ENV, "0", async () => {
       assert(!verifyEnvFaultEnabled(), 'only the literal "0" turns the arm off');
     });
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // 4b. The switch is registered and documented where the repo requires every
+  //     `PI_ENSEMBLE_*` read to be named. The headless inventory is the one
+  //     that keeps a driver knob out of the project's child env (#1642), and
+  //     the docs row is the operator's only description of the off value.
+  {
+    const docs = readFileSync(
+      path.resolve(import.meta.dirname, "..", "..", "docs", "configuration.md"),
+      "utf8",
+    );
+    // Matched by its leading table cell: another knob's row may cite the name.
+    const row = docs.split("\n").find((l) => l.startsWith(`| \`${VERIFY_ENV_FAULT_ENV}\` |`));
+    assert(row !== undefined, "docs/configuration.md carries a row for the switch");
+    for (const [needle, why] of [
+      ['`"0"`', "names the one off value, so an operator can spell the disable"],
+      ["verify-env:", "names the cap the fault parks, not verify-failed"],
+      ["no corrective developer round", "says a corrective round is not dispatched"],
+      [".venv/bin", "names the environment the executables resolve from"],
+      ["skipped, never failed", "says a tree with no environment keeps today's resolution"],
+      ["never installs", "says the gate does not repair the environment"],
+    ] as const) {
+      assert(row?.includes(needle) === true, `the docs row says ${why} (looks for ${needle})`);
+    }
+
+    // The headless inventory (`HEADLESS_INPUTS`) is what makes `verifyChildEnv`
+    // drop the knob from the project's child env (#1642); the LIVE list is what
+    // pins unset-means-on. A read that is in neither leaks the driver's own
+    // configuration into a project's suite.
+    const { HEADLESS_INPUTS } = await import("../src/headless/inputs.ts");
+    assert(
+      HEADLESS_INPUTS.some((e) => e.name === VERIFY_ENV_FAULT_ENV),
+      "HEADLESS_INPUTS lists the flag, so verifyChildEnv scrubs it from the project's child env",
+    );
+    const { LIVE_INPUTS } = await import("./lib/headless-live-inputs.ts");
+    assert(
+      LIVE_INPUTS.some(([n]) => n === VERIFY_ENV_FAULT_ENV),
+      "the live inventory lists the flag with its reader, so unset-means-on is pinned",
+    );
   }
 
   {

@@ -123,10 +123,29 @@ function redWithOneRow(): string {
     "a truncated stream is never a fault — the 'every' is not answerable on a cut",
   );
 
+  // The predicate keys on the label AND the fault's own clause: this decision
+  // chooses between `verify-env` (no round) and `verify-failed` (a round, the
+  // diff blamed), so a string that carries the marker without the sentence —
+  // truncated, or project output quoting it — must not be read as a judgement.
   assert(
-    isVerifyEnvFaultFailure(`${VERIFY_ENV_FAULT_LABEL} x`) &&
-      !isVerifyEnvFaultFailure("verify command failed"),
-    "the label is the fault's one marker",
+    isVerifyEnvFaultFailure(
+      `${VERIFY_ENV_FAULT_LABEL} verify command \`x\` on /w judged nothing`,
+    ),
+    "the fault's own string is recognised",
+  );
+  assert(
+    !isVerifyEnvFaultFailure("verify command failed"),
+    "an ordinary verify failure is not the fault",
+  );
+  assert(
+    !isVerifyEnvFaultFailure(`${VERIFY_ENV_FAULT_LABEL} x`),
+    "the label alone is not enough — a marker without the fault's sentence is not a judgement",
+  );
+  assert(
+    !isVerifyEnvFaultFailure(
+      `${VERIFY_ENV_FAULT_LABEL} the project printed: judged nothing happened after teardown`,
+    ) === false,
+    "sanity: a fault sentence that keeps the clause stays a fault however the rest reads",
   );
 }
 
