@@ -232,6 +232,150 @@ await withEnv({ ...gitEnv, PI_ENSEMBLE_PUBLIC_DENYLIST: list }, async () => {
     );
     execp("git", { argv: ["worktree", "remove", "--force", wt], cwd: work, env: gitEnv } as never);
   }
+  // ── A source read the wall clock killed, end to end through the hook production
+  // registers (#2762).
+  //
+  // The field report was a valid plain push refused intermittently with the
+  // missing-ref sentence, and the refusal was indistinguishable from a typo'd
+  // branch. This is the only harness that feeds the guard a real tool cwd and the
+  // real executor, so it is where the two sentences have to be separable in the
+  // reason text itself: the retry has to be observable on recorded argv, and the
+  // doubled per-read bound must not tip the scan into the guard's generic outer
+  // sentence — which sends an operator to a scan timeout instead of to the read
+  // that timed out.
+  {
+    /** Every git call the hook's executor saw, with the bound it was handed. */
+    const calls: { argv: string[]; timeout: number | undefined; cwd?: string }[] = [];
+    // `kills` is a mutable box the two rows below set: the first kills the NEXT
+    // source read (the retry succeeds), the second kills BOTH of them (the
+    // refusal's cause has to survive). Everything else falls through to the real
+    // executor, so the scan's other reads — the probe, the remote list, the logs —
+    // are genuine git calls in a genuine repository.
+    const kills = { next: 0 };
+    const execFn = ((cmd: string, opts: Record<string, unknown> = {}) => {
+      const argv = (opts.argv as string[] | undefined) ?? [];
+      calls.push({ argv, timeout: opts.timeout as number | undefined, cwd: opts.cwd as string });
+      if (kills.next > 0 && argv[0] === "rev-parse" && argv[1] === "--verify") {
+        kills.next -= 1;
+        return Promise.reject(
+          Object.assign(new Error("Command failed: git"), {
+            code: null,
+            killed: true,
+            // What `execp`'s non-killGroup path — the one the push scan takes —
+            // really reports for a read its own `timeout` ended.
+            signal: "SIGTERM",
+            stderr: "",
+          }),
+        );
+      }
+      return execp(cmd, { ...opts, env: gitEnv } as never) as Promise<{ stdout: string }>;
+    }) as unknown as typeof execp;
+
+    const wt = path.join(root, "wt-timeout");
+    await gitRun("worktree", "add", "-q", "-b", "to-branch", wt);
+    const wtRun = (...args: string[]): Promise<string> =>
+      execp("git", {
+        argv: args,
+        cwd: wt,
+        env: { ...gitEnv, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid" },
+        timeout: 30_000,
+      } as never).then((r) => r.stdout);
+    writeFileSync(path.join(wt, "t.txt"), "a public line\n", "utf8");
+    await wtRun("add", "t.txt");
+    await wtRun("commit", "-q", "-m", "chore: a public note on the timeout branch");
+
+    resetPublicHygieneRegistrationForTests();
+    resetDenylistCacheForTests();
+    const handlers: Handler[] = [];
+    registerPublicHygieneGuard(
+      {
+        on: (e: string, fn: Handler) => {
+          if (e === "tool_call") handlers.push(fn);
+        },
+      } as unknown as ExtensionAPI,
+      { execFn },
+    );
+    const ask = async (command: string) => {
+      for (const h of handlers) {
+        const r = (await h({ toolName: "bash", input: { command } }, { cwd: work })) as
+          | { block?: boolean; reason?: string }
+          | undefined;
+        if (r?.block) return r;
+      }
+      return undefined;
+    };
+    const sourceReads = (): number =>
+      calls.filter((c) => c.argv[0] === "rev-parse" && c.argv[1] === "--verify").length;
+
+    // The control on the retry row: the same clean push is ALLOWED when nothing is
+    // killed, so the refusal below is the killed read and not the branch.
+    const command = `git -C ${wt} ${PUSH} -u origin to-branch`;
+    calls.length = 0;
+    assert(
+      (await ask(command)) === undefined,
+      "the clean worktree push is allowed when its source read answers the first time",
+    );
+    assert(
+      sourceReads() === 1,
+      `and the scan issued exactly one source read for it (${String(sourceReads())}) — so the retry below is a second read, not a first`,
+    );
+
+    // One killed source read, and the push goes through.
+    kills.next = 1;
+    calls.length = 0;
+    const retried = await ask(command);
+    const asked = calls.filter((c) => c.argv[0] === "rev-parse" && c.argv[1] === "--verify");
+    assert(
+      retried === undefined,
+      `one killed source read is RETRIED and the valid push is allowed (${retried?.reason?.slice(0, 90)})`,
+    );
+    assert(
+      asked.length === 2,
+      `exactly two source reads were recorded — one retry, not a loop (${String(asked.length)})`,
+    );
+    assert(
+      asked[0]?.argv.join(" ") === asked[1]?.argv.join(" "),
+      `and the retry's argv is byte-identical to the killed read's (${JSON.stringify(asked[1]?.argv)})`,
+    );
+    // The generic outer sentence is what a doubled bound produces; the bound the
+    // retry actually carried is the evidence that it cannot, asserted rather than
+    // measured against the clock.
+    assert(
+      asked[0]?.timeout !== undefined &&
+        asked[1]?.timeout !== undefined &&
+        asked[1].timeout === Math.floor(asked[0].timeout / 2),
+      `and the retry carried HALF the first read's bound (${String(asked[0]?.timeout)} then ${String(asked[1]?.timeout)}), so the pair cannot spend the scan's outer budget and print the generic timeout sentence`,
+    );
+
+    // Both reads killed: refused, and by the timeout sentence.
+    kills.next = 2;
+    calls.length = 0;
+    const persistent = await ask(`git -C ${wt} ${PUSH} origin to-branch`);
+    assert(
+      persistent?.block === true,
+      "a source read killed twice is refused, never passed (fail closed)",
+    );
+    const reason = persistent?.reason ?? "";
+    assert(
+      reason.includes("timed out") && reason.includes("retry"),
+      `and the reason says the read TIMED OUT and tells the operator to retry (${reason.slice(110, 230)})`,
+    );
+    assert(
+      !reason.includes("git says the ref is absent"),
+      "and a killed read is not worded as an absent ref",
+    );
+    assert(
+      !reason.includes("within the scan's time limit"),
+      "nor as the guard's generic outer scan limit, which is the other cause an operator would go looking for",
+    );
+    assert(
+      sourceReads() === 2,
+      `and the read was asked exactly twice before the refusal (${String(sourceReads())})`,
+    );
+    await wtRun("worktree", "remove", "--force", wt).catch(() => {});
+    await gitRun("worktree", "prune").catch(() => {});
+    await gitRun("branch", "-D", "to-branch").catch(() => {});
+  }
   assert(
     pushGitCwd(work, "gh pr comment 1 --body 'see git push elsewhere'") === work,
     "a command that merely mentions the verb does not move it",

@@ -31,6 +31,16 @@
  * a private host or path hides, and this text reaches a transcript, a run log and
  * the PM's context. A hit prints a fixed withheld-name phrase, never the term.
  *
+ * ## A third fact, bought at no cost to the first two
+ *
+ * A read the WALL CLOCK killed is neither of those. The scan retries it once
+ * (`public-hygiene-read-retry.ts`); when the retry was killed too, the refusal says
+ * so — the read timed out, retry the push — rather than sending the agent to a
+ * refspec that was never the problem. The predicate is the retry's own, so a read
+ * killed by something other than this read's clock (a `maxBuffer` overflow, another
+ * party's signal) stays on the unaskable side it has always been on, and the two
+ * sentences above are untouched.
+ *
  * ## The two facts the agent acts on differently
  *
  * "git says the ref is absent" sends the agent to their refspec; "git could not be
@@ -63,6 +73,7 @@
 import type { OidGitAnswer, OidRead } from "./git-oid-read.ts";
 import { genericCategoryOf, matchDenylist } from "./public-denylist.ts";
 import type { DenylistRead } from "./public-denylist.ts";
+import { describeTimeout, isExecTimeout } from "./public-hygiene-read-retry.ts";
 import { HYGIENE_ESCAPE_HATCH } from "./public-hygiene-refusals.ts";
 import { trace, traceWarn } from "./trace.ts";
 
@@ -151,11 +162,28 @@ interface Verdict {
   absent: boolean;
   /** git said nothing this read could quote: it never ran, or the harness killed it. */
   noAnswer: boolean;
+  /** The kill came from this read's own time bound, and the retry did not clear it. */
+  timedOut: boolean;
   /** What git said, judged: its stderr on a non-zero exit, its stdout on exit 0. */
   output: string;
   /** Whether `output` is something git said, versus a placeholder this module chose. */
   quoted: boolean;
 }
+
+/**
+ * {@link readCommitOidOnceMore}'s answer, plus the one fact the read shape lost.
+ *
+ * The retry is a second git call whose CAUSE is the first call, and an `OidRead`
+ * carries only the bytes of the call it came from. `public-hygiene-read-retry.ts`
+ * owns the retry and stamps this field; this module only reads it, so the classifier
+ * can tell "git answered 128" from "the clock killed the read before it, and then
+ * git answered 128" — one of which is a broken git and the other a loaded host, and
+ * they send the operator to different places.
+ */
+export type SourceRead = Exclude<OidRead, { ok: true }> & {
+  /** True when the read is the SECOND attempt of a wall-clock kill. */
+  retriedAfterTimeout?: boolean;
+};
 
 /**
  * Reduce a failed read to its verdict. What git said is denylist-judged on the way —
@@ -169,7 +197,7 @@ interface Verdict {
  * excluded from `absent`, nothing else has to be read either. A killed or signalled
  * read is the other answer even if a harness handed back stderr that reads like git's.
  */
-function verdictOf(read: Exclude<OidRead, { ok: true }>, deny: DenylistRead): Verdict {
+function verdictOf(read: SourceRead, deny: DenylistRead): Verdict {
   const git: OidGitAnswer | undefined = read.git;
   if (read.kind === "refused" || git === undefined) {
     return {
@@ -177,6 +205,7 @@ function verdictOf(read: Exclude<OidRead, { ok: true }>, deny: DenylistRead): Ve
       code: "none",
       absent: false,
       noAnswer: true,
+      timedOut: false,
       output: "",
       quoted: false,
     };
@@ -212,6 +241,30 @@ function verdictOf(read: Exclude<OidRead, { ok: true }>, deny: DenylistRead): Ve
     code: code === null ? "none" : String(code),
     absent: exited && !killed && expectedExit,
     noAnswer: killed,
+    // THE CAUSE, AND ONLY A CAUSE THE RETRY COULD NOT CLEAR. Two facts decide it,
+    // because one read shape cannot carry both: `isExecTimeout(read.cause)` says THIS
+    // read was ended by a wall clock, and `retriedAfterTimeout` says it was the
+    // second of the pair. The second one is what catches the mixed case — a first
+    // attempt the clock ended and a second that answered with git's own 128 — where
+    // the rejection in hand carries an exit code and reads as nothing of the kind.
+    // Without it that operator is told "git could not be asked" and sent to their
+    // git, when what happened was a loaded host. Anything killed that the retry did
+    // not ask (an overflow, another party's signal) stays unaskable.
+    // THE CAUSE, AND ONLY A CAUSE THE RETRY COULD NOT CLEAR. Two facts decide it,
+    // because one read shape cannot carry both. `isExecTimeout(read.cause)` is the
+    // predicate the retry itself keyed on: THIS read's rejection was a wall-clock
+    // kill, which is the shape of a pair whose bound expired twice.
+    //
+    // `retriedAfterTimeout` is the pair itself: the read in hand was the SECOND
+    // attempt, so something before it was killed by the clock. It may NOT be gated on
+    // the read's own kill shape, which is what the mixed case turns on — when the
+    // retry ANSWERS with git's own 128 the read carries `killed: false, signal: null`
+    // and an exit code, because git really did answer, and an arm that asked `killed`
+    // first could only ever print "git could not be asked", sending the operator to
+    // their git for a host that was merely loaded. Being the retry IS the timeout
+    // fact, whatever the retry answered with. Anything the retry did not ask (an
+    // overflow, another party's signal) keeps the unaskable sentence it has always had.
+    timedOut: read.retriedAfterTimeout === true || (killed && isExecTimeout(read.cause)),
     output: judge(exited ? stderr : stdout, deny),
     quoted: (exited ? stderr : stdout) !== "",
   };
@@ -224,11 +277,14 @@ function readNamed(facts: SourceReadFacts, source: string): string {
 }
 
 /** The clause that says why the source is not a commit, in git's terms or its absence. */
-function whyClause(
-  facts: SourceReadFacts,
-  read: Exclude<OidRead, { ok: true }>,
-  v: Verdict,
-): string {
+function whyClause(facts: SourceReadFacts, read: SourceRead, v: Verdict): string {
+  if (v.timedOut) {
+    // The read ran, ran again, and the wall clock ended both. The clause is the
+    // retry module's, because that module owns what a timed-out read may repeat:
+    // the cause, and nothing the read printed that a judge or the redactor would
+    // have to withhold.
+    return describeTimeout(read.problem, read.git, denyOf(facts));
+  }
   if (v.noAnswer) {
     // git was never asked, or what ran was terminated before it could answer — the
     // ref refused before the call, a spawn that failed, a probe the harness killed.
@@ -264,8 +320,16 @@ function whyClause(
   return `git exited 0 and printed ${printed}, which is not an object id; there was no non-zero exit`;
 }
 
-/** The remedy of a push whose commits the scan could not locate: dry-run, then fix. */
-function pushRemedy(pushVerb: string): string {
+/**
+ * The remedy of a push whose commits the scan could not locate: dry-run, then fix.
+ *
+ * Exported, because this is the ONE push remedy sentence: `public-hygiene-refusals.ts`
+ * reaches the same advice from the guard's unreadable-surface family, and a second
+ * copy of it is how one refusal began printing `git --dry-run` — a dry run with no
+ * verb, which is not a command. The verb arrives as data (`PushScanDeps.pushVerb`)
+ * and no publish verb is spelled anywhere in either module.
+ */
+export function pushRemedy(pushVerb: string): string {
   const verb = remedyVerb(pushVerb);
   const dryRun = ["--", "dry-run"].join("");
   return `Check the source with \`git${verb} ${dryRun}\` and \`git log -1 <source>\`, then correct the refspec or run the command from the repository the push publishes from. If this push is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`;
@@ -287,10 +351,7 @@ function pushRemedy(pushVerb: string): string {
  * an ungated `traceWarn` on every terminal refusal, because a refusal an operator
  * cannot see is a refusal they cannot debug.
  */
-export function pushSourceRefusal(
-  facts: SourceReadFacts,
-  read: Exclude<OidRead, { ok: true }>,
-): string {
+export function pushSourceRefusal(facts: SourceReadFacts, read: SourceRead): string {
   const deny = denyOf(facts);
   const source = judge(facts.source, deny);
   const cwd = judge(facts.cwd, deny);

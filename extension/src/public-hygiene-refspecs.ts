@@ -37,10 +37,10 @@
  * inferring the range from HEAD instead of from the command.
  */
 
-import { readCommitOid } from "./git-oid-read.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
 import { pushSourceRefusal } from "./public-hygiene-push-source.ts";
 import type { PushScanDeps } from "./public-hygiene-push.ts";
+import { readCommitOidOnceMore } from "./public-hygiene-read-retry.ts";
 import { looksLikeRemoteUrl, pushOptionGluedValue } from "./public-hygiene-remote.ts";
 import { PUSH_SCAN_MAX_BUFFER, PUSH_SCAN_TIMEOUT_MS } from "./public-hygiene-scan.ts";
 import { isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
@@ -358,7 +358,10 @@ async function resolveOne(
   src: string,
   problem: string,
 ): Promise<ResolvedSrcs> {
-  const read = await readCommitOid(deps.exec, deps.cwd, src, {
+  // The read of #2762: on a loaded host this call is occasionally killed by its own
+  // bound, and the sentence below printed that as a missing ref. One retry of a
+  // wall-clock kill, and only of one, is what the operator used to do by hand.
+  const read = await readCommitOidOnceMore(deps.exec, deps.cwd, src, {
     peel: "commit",
     quiet: true,
     accept: (sha) => /^[0-9a-f]{40,64}$/.test(sha),
