@@ -8,6 +8,13 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.2](https://github.com/trail-openers/pi-rukas/compare/v0.16.1...v0.16.2) (2026-12-01)
+
+
+### Features
+
+* **work:** accept host notes and id-less items in the comments blob ([#2752](https://github.com/trail-openers/pi-rukas/issues/2752)) ([b403918](https://github.com/trail-openers/pi-rukas/commit/b403918a5359484badcc5aacc44f93c22279bf18))
+
 ## [0.16.1](https://github.com/trail-openers/pi-rukas/compare/v0.16.0...v0.16.1) (2026-11-30)
 
 
