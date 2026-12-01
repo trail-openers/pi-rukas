@@ -22,7 +22,7 @@ import { gitQuiet } from "./lean/specify-reset.ts";
 import { netRefProblem, runNetGit } from "./work-driver-net-git.ts";
 
 /** The gate as the loop compares it: the verdict and the legs' words. */
-export type GateRead = Pick<DirectVerify, "verdict" | "reason">;
+export type GateRead = Pick<DirectVerify, "verdict" | "reason" | "redAtHead">;
 
 /** What a round reads from the loop. */
 export interface RoundCtx {
@@ -105,8 +105,9 @@ export async function statesAt(
 
 /**
  * Why the gate's reading of the new head rejects the round, or `undefined`. Red rejects unless the
- * head was already red for the very same reason; a green head must stay green; `unknown` (or no
- * reading before) is otherwise accepted, and the caller records it.
+ * head was already red for the very same reason; a green head must stay green; an `unknown` that saw
+ * the suite red at the head (`redAtHead`, its base probe cut or unusable) rejects unless the head was
+ * already red; any other `unknown` (or no reading before) is accepted, and the caller records it.
  */
 export function gateProblem(before: GateRead | undefined, after: GateRead): string | undefined {
   const was = before?.verdict ?? "absent";
@@ -114,6 +115,8 @@ export function gateProblem(before: GateRead | undefined, after: GateRead): stri
     return `the direct gate went ${was} → red`;
   if (before?.verdict === "green" && after.verdict !== "green")
     return `the direct gate went green → ${after.verdict}`;
+  if (after.verdict === "unknown" && after.redAtHead === true && before?.verdict !== "red")
+    return `the direct gate went ${was} → unknown with the suite red at the head`;
   return undefined;
 }
 

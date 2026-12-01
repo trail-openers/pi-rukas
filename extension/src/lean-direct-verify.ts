@@ -31,6 +31,7 @@ import { loadWorkConfig } from "./lean/config.ts";
 
 import { fetchIssueBody } from "./lean/io.ts";
 import { leanProjectRosterEnabled } from "./lean/project-roster-switch.ts";
+import type { Criterion } from "./lean/spec.ts";
 import {
   assertSpecifyWorktreeOwned,
   specifyBranch,
@@ -38,7 +39,11 @@ import {
 } from "./lean/specify-tree.ts";
 import type { ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
 import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
-import { commandCriteriaOutcome } from "./lean/verify-commands.ts";
+import {
+  COMMAND_CRITERION_MAX,
+  type CommandCriteriaOutcome,
+  commandCriteriaOutcome,
+} from "./lean/verify-commands.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
@@ -62,6 +67,9 @@ export interface DirectVerify {
   commandCriteria?: Record<string, string>;
   /** Why each `command` criterion did not run, by id. */
   commandNotRunnable?: Record<string, string>;
+  /** A tier was red at the head on two runs but its base probe was cut or unusable, so the verdict is
+   *  `unknown`: the proof-fix loop must not read that as a head no worse than an ungraded one. */
+  redAtHead?: true;
 }
 
 /** What the gate needs to know about the run: its branch, its base commit, and its contract source. */
@@ -202,6 +210,7 @@ export async function directVerifyOutcome(
   if (unsound !== undefined) return refusal(`toolchain canary: ${unsound}`, head);
 
   const legs: Leg[] = [];
+  let redAtHead = false;
 
   // The project's OWN pre-existing tests, with the base arm. The hardened gate's `none` is a
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
@@ -274,10 +283,12 @@ export async function directVerifyOutcome(
       frozen: {},
     }).catch(() => undefined);
     if (left() <= 0) {
+      redAtHead = true;
       legs.push(wallLeg(`verify.${name}`, `red at head on two runs: ${one.reason}`));
       continue;
     }
     if (probe === undefined || probe.status === "unusable") {
+      redAtHead = true;
       // The hardened baseline gate's own refusal to call a tier pre-existing: recorded, never
       // thrown, so a red the mainline authored cannot be mistaken for the run's and cannot bill a
       // round that could not fix it.
@@ -303,16 +314,14 @@ export async function directVerifyOutcome(
   else if (specCriteria === undefined)
     legs.push(refused("command criteria", "the spec could not be read"));
   else {
-    const commands = await commandCriteriaOutcome(
-      specCriteria,
-      config.verify.test,
-      wt,
-      ctx.run.baseSha,
-      deps.exec,
-      undefined,
-      {},
-    ).catch((err: unknown) => undefined);
-    if (commands === undefined) legs.push(refused("command criteria", "the leg could not be run"));
+    // On the gate's clock (#2760): each criterion is its own run, timed by what the gate has left, so
+    // the leg cannot outlive the gate's share of the room.
+    const commands = await commandsOnClock(specCriteria, left, bounded, (batch, ms) =>
+      commandCriteriaOutcome(batch, config.verify.test, wt, ctx.run.baseSha, deps.exec, ms, {}),
+    );
+    if (commands === undefined && left() <= 0) legs.push(wallLeg("command criteria"));
+    else if (commands === undefined)
+      legs.push(refused("command criteria", "the leg could not be run"));
     else {
       const failed = commandsFailedAsExecuted(commands);
       if (failed.kind === "fail")
@@ -324,6 +333,7 @@ export async function directVerifyOutcome(
         verifiedHead: head,
         reason: directReason(reasonOf(legs, head)),
         ...(roster === undefined ? {} : { projectRoster: roster }),
+        ...(redAtHead ? { redAtHead: true as const } : {}),
         ...(Object.keys(commands.executed).length === 0
           ? {}
           : {
@@ -343,7 +353,33 @@ export async function directVerifyOutcome(
     verifiedHead: head,
     reason: directReason(reasonOf(legs, head)),
     ...(roster === undefined ? {} : { projectRoster: roster }),
+    ...(redAtHead ? { redAtHead: true as const } : {}),
   });
+}
+
+/**
+ * The `command` criteria leg, one criterion per run, each timed by `bounded()`; `undefined` when a run
+ * could not answer or the clock ran out before every criterion ran (the caller names which). Over the
+ * cap the whole list goes in one call, which refuses it before running anything.
+ */
+async function commandsOnClock(
+  criteria: Criterion[],
+  left: () => number,
+  bounded: () => number,
+  run: (batch: Criterion[], timeoutMs: number) => Promise<CommandCriteriaOutcome>,
+): Promise<CommandCriteriaOutcome | undefined> {
+  const wanted = criteria.filter((c) => c.verify === "command");
+  const batches = wanted.length > COMMAND_CRITERION_MAX ? [wanted] : wanted.map((c) => [c]);
+  const all: CommandCriteriaOutcome = { executed: {}, notRunnable: {} };
+  for (const batch of batches) {
+    if (left() <= 0) return undefined;
+    const one = await run(batch, bounded()).catch(() => undefined);
+    if (one === undefined) return undefined;
+    Object.assign(all.executed, one.executed);
+    Object.assign(all.notRunnable, one.notRunnable);
+    if (one.failed !== undefined) all.failed ??= one.failed;
+  }
+  return all;
 }
 
 /** The one word a recorded `command` criterion carries. */

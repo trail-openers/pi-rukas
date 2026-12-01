@@ -18,10 +18,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
-import { execp } from "../src/exec.ts";
 import { directGateReserveMs, directGateWallMs } from "../src/lean-direct-gate-wall.ts";
-import { defaultConfig, loadWorkConfig } from "../src/lean/config.ts";
-import { reviewOutcome } from "../src/lean/review.ts";
+import { defaultConfig } from "../src/lean/config.ts";
 import { failedLensRow } from "../src/lens-review-child-failure.ts";
 import { armChildBound, lensChildBoundMs } from "../src/spawn-child-bound.ts";
 import { createWallClockBackstop } from "../src/spawn-supervision.ts";
@@ -33,12 +31,12 @@ import {
 import type { DispatchResult } from "../src/types.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { put } from "./lib/lean-build-fixture.ts";
-import { gitExec } from "./lib/lean-direct-git.ts";
-import { ON_NOW, ON_SPEC_BODY, runDirectCase } from "./lib/lean-direct-on-arm.ts";
+import { slowGateRun } from "./lib/lean-direct-gate-share-fixture.ts";
+import { ON_NOW, runDirectCase } from "./lib/lean-direct-on-arm.ts";
 import { ISSUE, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
 import { direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { PROJECT_SUITE, SOURCE_WRITE, suiteFilesOf } from "./lib/lean-direct-rows.ts";
-import { BRANCH, cleanupRoots, depsWith, git } from "./lib/lean-review-fixtures.ts";
+import { BRANCH, cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
 
 let failed = 0;
 function assert(cond: boolean, msg: string): void {
@@ -116,75 +114,34 @@ const tmp = mkdtempSync(path.join(tmpdir(), "lean-walls-guards-"));
 }
 
 // ── (H1c) #2760: a slow suite near the deadline still lets the proof review run ──
-// Real time from the fixture's epoch, 30 s of room above the review's own stop line (the handoff
-// allowance plus the review reserve). The suite sleeps far past that. A gate that may run to the
-// review's stop line takes all 30 s and the proof review opens inside its reserve; a gate that keeps
-// the review its share is cut first, publish pushes, and the one proof reviewer is dispatched.
+// 40 s of room above the review's own stop line, the clock anchored after the repo is built. The suite
+// sleeps far past that. A gate that may run to the review's stop line takes all of it and the proof
+// review opens inside its reserve; a gate that keeps the review its share is cut first, publish
+// pushes, and the one proof reviewer is dispatched.
 {
-  const allowance = 2_000;
-  const reserve = 15 * 60_000;
-  const room = 30_000;
-  const started = Date.now();
-  let reviewers = 0;
-  const ran = await withEnv(
-    {
-      PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
-      PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
-      PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: undefined,
-      PI_ENSEMBLE_LEAN_DIRECT_REVIEW: undefined,
-      PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: undefined,
-      PI_ENSEMBLE_HANDOFF_TIMEOUT_MS: String(allowance),
-      PI_ENSEMBLE_CYCLE_DEADLINE: String(ON_NOW + allowance + reserve + room),
-    },
-    () =>
-      runDirectCase({
-        turns: [{ writes: SOURCE_WRITE }],
-        directFirst: true,
-        telemetryGate: {
-          verify: { ...PROJECT_SUITE, fast: "sleep 90; ./run-all.sh" },
-          testDir: "tests",
-        },
-        suiteFiles: suiteFilesOf("tests/retry_test.ts"),
-        now: () => ON_NOW + (Date.now() - started),
-        review: (ctx) =>
-          reviewOutcome(
-            ctx,
-            depsWith({
-              exec: gitExec as never,
-              fetchIssueBody: async () => ON_SPEC_BODY,
-              loadConfig: (root, base) => loadWorkConfig(execp, root, base),
-              dispatch: async (spec, o) => {
-                reviewers++;
-                return reviewer({}, "REVIEW: DONE")(spec, o);
-              },
-            }),
-          ),
-      }),
-  );
-  const steps = ran.result.run.steps;
-  const oc = steps.find((s) => s.state === "direct")?.outcome;
+  const r = await slowGateRun({
+    verify: { ...PROJECT_SUITE, fast: "sleep 120; ./run-all.sh" },
+    room: 40_000,
+  });
   assert(
-    oc?.kind === "delivered" && oc.directVerify?.verdict === "unknown",
-    `(H1c) the direct head was delivered with its gate cut (got ${JSON.stringify(oc?.directVerify)})`,
+    r.direct?.kind === "delivered" && r.direct.directVerify?.verdict === "unknown",
+    `(H1c) the direct head was delivered with its gate cut (got ${JSON.stringify(r.direct?.directVerify)})`,
   );
-  const publish = steps.find((s) => s.state === "publish")?.outcome;
   assert(
-    publish !== undefined && publish.kind !== "error",
-    `(H1c) publish ran (got ${JSON.stringify(publish ?? null).slice(0, 200)})`,
+    r.publish !== undefined && r.publish.kind !== "error",
+    `(H1c) publish ran (got ${JSON.stringify(r.publish ?? null).slice(0, 200)})`,
   );
-  const review = steps.find((s) => s.state === "review")?.outcome;
-  const said = `${review?.reason ?? ""} ${review?.message ?? ""}`;
+  const said = `${r.review?.reason ?? ""} ${r.review?.message ?? ""}`;
   assert(
-    review?.kind === "done" && !/review incomplete|reserve/.test(said),
-    `(H1c) the proof review ran, not stopped inside its reserve (got ${review?.kind}: ${said.slice(0, 300)})`,
+    r.review?.kind === "done" && !/review incomplete|reserve/.test(said),
+    `(H1c) the proof review ran, not stopped inside its reserve (got ${r.review?.kind}: ${said.slice(0, 300)})`,
   );
-  assert(reviewers === 1, `(H1c) the one proof reviewer was dispatched (${String(reviewers)})`);
-  const delivered = oc?.kind === "delivered" ? (oc.directHead ?? "") : "";
+  assert(r.reviewers === 1, `(H1c) the one proof reviewer was dispatched (${String(r.reviewers)})`);
   assert(
-    delivered !== "" &&
-      /^direct proof review at /.test(review?.reason ?? "") &&
-      (review?.reason ?? "").includes(delivered.slice(0, 12)),
-    `(H1c) the head that shipped is the head the review judged (${delivered.slice(0, 12)})`,
+    r.delivered !== "" &&
+      /^direct proof review at /.test(r.review?.reason ?? "") &&
+      (r.review?.reason ?? "").includes(r.delivered.slice(0, 12)),
+    `(H1c) the head that shipped is the head the review judged (${r.delivered.slice(0, 12)})`,
   );
 }
 
@@ -200,6 +157,22 @@ await withEnv({ PI_ENSEMBLE_HANDOFF_TIMEOUT_MS: "2000" }, async () => {
   assert(
     directGateReserveMs(line - 1, 0) === reserve,
     "(H1d) already inside the review's line: the review reserve, never less",
+  );
+  assert(
+    directGateReserveMs(line, 0) === reserve,
+    "(H1d) exactly on the review's line: the reserve",
+  );
+  assert(
+    directGateReserveMs(line + 1, 0) === reserve,
+    "(H1d) 1 ms above the line (odd): the half floors to 0, the gate gets the odd ms",
+  );
+  assert(
+    directGateReserveMs(line + 3, 0) === reserve + 1,
+    "(H1d) 3 ms above the line: the review keeps 1, the gate gets 2 (the floor favours the gate by at most 1 ms)",
+  );
+  assert(
+    directGateReserveMs(line + 40 * 60_000, 10 * 60_000) === reserve + 15 * 60_000,
+    "(H1d) the room is read from the gate's own start, not the epoch",
   );
 });
 
