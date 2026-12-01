@@ -5,13 +5,17 @@
  *   (S1) the `command` criteria leg runs on the gate's clock: a criterion that would outlive the
  *        gate's share is cut, recorded as a refusal naming the deadline, and the proof review runs;
  *   (S2) a proof-fix round under an `unknown` baseline whose after-gate saw the suite red at the head
- *        (two runs) before its base probe was cut is rejected and not pushed (`redAtHead`).
+ *        (two runs) before its base probe was cut is rejected and not pushed (`redAtHead`);
+ *   (S3) the per-criterion split keeps the single-call timeouts: each run gets at most the 120 s test
+ *        timeout (or less, by the gate's clock), and ONE 600 s budget spans the whole leg.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { commandsOnClock } from "../src/lean-direct-verify.ts";
 import { defaultConfig } from "../src/lean/config.ts";
 import { renderPiSpec } from "../src/lean/spec.ts";
+import { TEST_TIMEOUT_MS } from "../src/lean/specify-proof.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import { slowGateRun } from "./lib/lean-direct-gate-share-fixture.ts";
 import { ISSUE, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
@@ -116,6 +120,68 @@ const tmp = mkdtempSync(path.join(tmpdir(), "lean-gate-share-"));
   assert(
     git(r.repoRoot, "rev-parse", `origin/${BRANCH}`) === r.head,
     "(S2) and the round was not pushed",
+  );
+}
+
+// ── (S3) the per-criterion timeouts are the single call's ─────────────────────────
+{
+  const crit = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `AC${String(i + 1)}`,
+      text: "an existing test still passes",
+      verify: "command" as const,
+      command: `tests/t${String(i)}.sh`,
+    }));
+  const empty = async () => ({ executed: {}, notRunnable: {} });
+  // A roomy gate clock: each run gets the 120 s test timeout, never the 600 s tier budget.
+  const seen: number[] = [];
+  const roomy = await commandsOnClock(
+    crit(2),
+    () => 3_600_000,
+    () => 3_600_000,
+    async (_b, ms) => {
+      seen.push(ms);
+      return empty();
+    },
+  );
+  assert(
+    roomy.ok && seen.length === 2 && seen.every((ms) => ms === TEST_TIMEOUT_MS),
+    `(S3) each criterion gets the ${String(TEST_TIMEOUT_MS)} ms test timeout (${seen.join(",")})`,
+  );
+  // A tight gate clock wins over the test timeout.
+  const tight: number[] = [];
+  await commandsOnClock(
+    crit(1),
+    () => 5_000,
+    () => 5_000,
+    async (_b, ms) => {
+      tight.push(ms);
+      return empty();
+    },
+  );
+  assert(tight[0] === 5_000, `(S3) the gate's clock bounds a run below it (${String(tight[0])})`);
+  // ONE 600 s budget across the leg: each run spends 250 s, so the third gets the 100 s left and the
+  // fourth is refused with the single call's own words.
+  let t = 0;
+  const shared: number[] = [];
+  const spent = await commandsOnClock(
+    crit(4),
+    () => 3_600_000,
+    () => 3_600_000,
+    async (_b, ms) => {
+      shared.push(ms);
+      t += 250_000;
+      return empty();
+    },
+    () => t,
+  );
+  assert(
+    shared.join(",") === `${String(TEST_TIMEOUT_MS)},${String(TEST_TIMEOUT_MS)},100000`,
+    `(S3) the tier budget is shared, not restarted per criterion (${shared.join(",")})`,
+  );
+  assert(
+    !spent.ok && spent.why === "command criteria exceeded 600s",
+    `(S3) its exhaustion is the single call's refusal (${spent.ok ? "ok" : spent.why})`,
   );
 }
 

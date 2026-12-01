@@ -32,6 +32,7 @@ import { loadWorkConfig } from "./lean/config.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import { leanProjectRosterEnabled } from "./lean/project-roster-switch.ts";
 import type { Criterion } from "./lean/spec.ts";
+import { TEST_TIMEOUT_MS } from "./lean/specify-proof.ts";
 import {
   assertSpecifyWorktreeOwned,
   specifyBranch,
@@ -41,6 +42,7 @@ import type { ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
 import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import {
   COMMAND_CRITERION_MAX,
+  COMMAND_TIER_BUDGET_MS,
   type CommandCriteriaOutcome,
   commandCriteriaOutcome,
 } from "./lean/verify-commands.ts";
@@ -316,13 +318,13 @@ export async function directVerifyOutcome(
   else {
     // On the gate's clock (#2760): each criterion is its own run, timed by what the gate has left, so
     // the leg cannot outlive the gate's share of the room.
-    const commands = await commandsOnClock(specCriteria, left, bounded, (batch, ms) =>
+    const ran = await commandsOnClock(specCriteria, left, bounded, (batch, ms) =>
       commandCriteriaOutcome(batch, config.verify.test, wt, ctx.run.baseSha, deps.exec, ms, {}),
     );
-    if (commands === undefined && left() <= 0) legs.push(wallLeg("command criteria"));
-    else if (commands === undefined)
-      legs.push(refused("command criteria", "the leg could not be run"));
+    if (!ran.ok && left() <= 0) legs.push(wallLeg("command criteria"));
+    else if (!ran.ok) legs.push(refused("command criteria", ran.why));
     else {
+      const commands = ran.outcome;
       const failed = commandsFailedAsExecuted(commands);
       if (failed.kind === "fail")
         legs.push({ name: "command criteria", kind: "judged", reason: String(failed.reason) });
@@ -358,28 +360,40 @@ export async function directVerifyOutcome(
 }
 
 /**
- * The `command` criteria leg, one criterion per run, each timed by `bounded()`; `undefined` when a run
- * could not answer or the clock ran out before every criterion ran (the caller names which). Over the
- * cap the whole list goes in one call, which refuses it before running anything.
+ * The `command` criteria leg, one criterion per run, with the single-call semantics kept: each run gets
+ * at most {@link TEST_TIMEOUT_MS}, the whole leg shares ONE {@link COMMAND_TIER_BUDGET_MS} budget whose
+ * exhaustion is the same refusal, and every run is also bounded by the gate's clock (`bounded()`).
+ * Not ok when a run could not answer or a clock ran out first; the caller names a gate cut. Over the
+ * cap the whole list goes in one call, which refuses it before running anything. `now` is a seam.
  */
-async function commandsOnClock(
+export async function commandsOnClock(
   criteria: Criterion[],
   left: () => number,
   bounded: () => number,
   run: (batch: Criterion[], timeoutMs: number) => Promise<CommandCriteriaOutcome>,
-): Promise<CommandCriteriaOutcome | undefined> {
+  now: () => number = Date.now,
+): Promise<{ ok: true; outcome: CommandCriteriaOutcome } | { ok: false; why: string }> {
   const wanted = criteria.filter((c) => c.verify === "command");
   const batches = wanted.length > COMMAND_CRITERION_MAX ? [wanted] : wanted.map((c) => [c]);
   const all: CommandCriteriaOutcome = { executed: {}, notRunnable: {} };
+  const started = now();
   for (const batch of batches) {
-    if (left() <= 0) return undefined;
-    const one = await run(batch, bounded()).catch(() => undefined);
-    if (one === undefined) return undefined;
+    if (left() <= 0) return { ok: false, why: "the gate's clock ran out" };
+    const tierLeft = COMMAND_TIER_BUDGET_MS - (now() - started);
+    if (tierLeft <= 0)
+      return {
+        ok: false,
+        why: `command criteria exceeded ${String(COMMAND_TIER_BUDGET_MS / 1000)}s`,
+      };
+    const one = await run(batch, Math.max(1, Math.min(TEST_TIMEOUT_MS, bounded(), tierLeft))).catch(
+      (err: unknown) => (err as Error)?.message ?? String(err),
+    );
+    if (typeof one === "string") return { ok: false, why: one };
     Object.assign(all.executed, one.executed);
     Object.assign(all.notRunnable, one.notRunnable);
     if (one.failed !== undefined) all.failed ??= one.failed;
   }
-  return all;
+  return { ok: true, outcome: all };
 }
 
 /** The one word a recorded `command` criterion carries. */
