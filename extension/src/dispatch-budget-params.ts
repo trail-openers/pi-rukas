@@ -31,35 +31,34 @@ import { spawnBackstopMs } from "./spawn-support.ts";
 /** Turn ceiling: above it a "bound" is a backstop, not a budget, and Pi's own
  *  retry arithmetic stops being meaningful to report as a fraction. */
 export const MAX_TURNS_LIMIT = 1000;
-/** The largest `maxMinutes` whose bound can still end a child: the spawn's
- *  wall-clock backstop, less the wrap-up grace the bound spends before its
- *  kill. Past that the 2-h backstop ends the child first, so the bound is a
- *  number the PM believes it armed and the runtime never enforces — which is
- *  the one thing this module's validation exists to refuse. Read per call so an
- *  operator who lowers `PI_ENSEMBLE_SPAWN_TIMEOUT_MS` does not keep a ceiling
- *  that admits unreachable bounds. */
-export function maxMinutesLimit(): number {
-  return Math.max(1, Math.floor((spawnBackstopMs() - childBoundGraceMs()) / 60_000));
+/** The largest `maxMinutes` whose bound can still end a child: an operator's
+ *  spawn backstop (`PI_ENSEMBLE_SPAWN_TIMEOUT_MS`), less the wrap-up grace the
+ *  bound spends before its kill. Past that the backstop ends the child first, so
+ *  the bound is a number the PM believes it armed and the runtime never enforces.
+ *  No backstop (the shipped default since #2759) is no ceiling: every bound is
+ *  reachable. Read per call so an operator's knob is respected. */
+export function maxMinutesLimit(): number | undefined {
+  const backstop = spawnBackstopMs();
+  if (backstop === undefined) return undefined;
+  return Math.max(1, Math.floor((backstop - childBoundGraceMs()) / 60_000));
 }
-/** The shipped default ceiling for the TypeBox descriptions, which are built
- *  once at tool-registration and so cannot read a live knob: the spawn's 2-h
- *  wall-clock backstop, less the 10-min wrap-up grace the bound spends before
- *  its kill → 110 minutes. `maxMinutesLimit()` is the live form the parse uses
- *  and the one tests pin. */
-const DEFAULT_MAX_MINUTES_LIMIT = Math.floor((2 * 60 * 60_000 - 10 * 60_000) / 60_000);
 
 /** One accepted value, or the sentence that refuses it. */
-function validate(name: string, value: unknown, ceiling: number, unit: string): number | undefined {
+function validate(
+  name: string,
+  value: unknown,
+  ceiling: number | undefined,
+  unit: string,
+): number | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "number" || !Number.isInteger(value) || !Number.isFinite(value)) {
+  const range = ceiling === undefined ? "at least 1" : `between 1 and ${String(ceiling)}`;
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
     throw new Error(
-      `${name} must be a whole number of ${unit} between 1 and ${String(ceiling)} (got ${JSON.stringify(value)}).`,
+      `${name} must be a whole number of ${unit} ${range} (got ${JSON.stringify(value)}).`,
     );
   }
-  if (value < 1 || value > ceiling) {
-    throw new Error(
-      `${name} must be between 1 and ${String(ceiling)} ${unit} (got ${String(value)}).`,
-    );
+  if (value < 1 || (ceiling !== undefined && value > ceiling)) {
+    throw new Error(`${name} must be ${range} ${unit} (got ${String(value)}).`);
   }
   return value;
 }
@@ -79,6 +78,4 @@ export function parseMaxMinutes(value: unknown): number | undefined {
  *  and a reader finds one definition rather than two. The static bounds live in
  *  the schemas as minimum/maximum; only the live minutes ceiling stays prose. */
 export const MAX_TURNS_DESCRIPTION = `Optional turn bound. It paces only: the child is steered at 50% and 80% of it ("turn 20 of 40"), the 80% line telling it to commit (developer) or report its findings (every other role). It does NOT end the child — nothing kills at the turn bound. Use maxMinutes for a bound that stops the child.`;
-export const MAX_MINUTES_DESCRIPTION = `Optional wall-clock bound in minutes, at most ${String(
-  DEFAULT_MAX_MINUTES_LIMIT,
-)} by default. It paces and it stops: the child is steered at 50% and 80% of it with the minutes it has left, then steered to wrap up at the bound and ENDED once the wrap-up grace runs out — unless it committed or reported, in which case it is ended as done. A bound past what the spawn's wall-clock backstop grants is refused.`;
+export const MAX_MINUTES_DESCRIPTION = `Optional wall-clock bound in minutes. It paces and it stops: the child is steered at 50% and 80% of it with the minutes it has left, then steered to wrap up at the bound and ENDED once the wrap-up grace runs out — unless it committed or reported, in which case it is ended as done. A bound past what an operator's spawn wall-clock backstop grants is refused.`;

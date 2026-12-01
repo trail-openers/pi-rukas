@@ -176,7 +176,7 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   ["PI_ENSEMBLE_SPAWN_CAP", spawnCap],
   ["PI_ENSEMBLE_HOST_SPAWN_CAP", hostSpawnCap],
   ["PI_ENSEMBLE_HOST_SPAWN_WAIT_MS", hostSpawnWaitMs],
-  ["PI_ENSEMBLE_SPAWN_TIMEOUT_MS", spawnBackstopMs],
+  ["PI_ENSEMBLE_SPAWN_TIMEOUT_MS", () => spawnBackstopMs() ?? null],
   ["PI_ENSEMBLE_STEP_NOTICE_MS", stepNoticeThresholdMs],
   ["PI_ENSEMBLE_TEST_DELETE_TOLERANCE", testDeleteTolerance],
   ["PI_ENSEMBLE_TOOL_INACTIVITY_TIMEOUT_MS", toolInactivityTimeoutMs],

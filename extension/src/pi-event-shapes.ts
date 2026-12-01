@@ -17,12 +17,10 @@ import type { StallFired } from "./request-stall-policy.ts";
 
 export interface SpawnOptions extends WriteFenceOpt {
   /**
-   * Hard cap on child wall-clock. Defaults to the runaway backstop
-   * (`SPAWN_BACKSTOP_MS`, 2 h) — deliberately far above any legitimate
-   * runtime, because liveness (`inactivityTimeoutMs`) is what actually
-   * detects a hang. Critical: without any cap, a stalled model API call
-   * (Cerebras / Copilot / Anthropic — any provider) leaves the child hung
-   * forever and the parent's `await once(child, "exit")` never resolves.
+   * Hard cap on child wall-clock. Defaults to an operator's
+   * `PI_ENSEMBLE_SPAWN_TIMEOUT_MS`, else none (#2759): liveness
+   * (`inactivityTimeoutMs`, `toolInactivityTimeoutMs`) is what ends a stalled
+   * model API call, so the parent's `await once(child, "exit")` still resolves.
    *
    * NOT a PM-callable knob. No agent-facing dispatch tool schema exposes
    * `timeoutMs` — verified across dispatch_specialist, dispatch_parallel,
