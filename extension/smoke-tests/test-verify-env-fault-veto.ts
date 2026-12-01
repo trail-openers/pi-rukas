@@ -35,6 +35,9 @@ import { decideCorrectiveRound } from "../src/work-driver-corrective-decide.ts";
 import { reportConsolidatedVerifyOutcome } from "../src/work-driver-consolidated-verify-report.ts";
 import type { ConsolidatedVerifyResult } from "../src/work-driver-consolidated-verify-types.ts";
 import { verifyCapFor } from "../src/work-driver-verify-develop-helpers.ts";
+import { parkReason } from "../src/work-queue-park-reason.ts";
+import { humanActionFor } from "../src/work-queue.ts";
+import { appendEvent, initialState } from "../src/workflow-state.ts";
 import {
   ENV_FAULT_SCAN_MAX,
   VERIFY_ENV_FAULT_LABEL,
@@ -335,6 +338,65 @@ function staysCode(
   assert(
     cap.truncated && !cap.allModulesImportError,
     "a stream past the bound (the executor's own capture ceiling) is not a fault",
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// 4. The queue's park suffix, as it behaves today — pinned, with its gap
+//    stated rather than papered over.
+//
+// The suffix is what routes the park to the import fault's advice instead of
+// "inspect the diff", so a real fault must earn it. What it does NOT do yet is
+// attribute the fault string to the run that produced it: the fault's reason is
+// published prose by now, so a project's own gate can print the label and the
+// clause beside a genuine per-worktree failure and have the park wear the
+// environment advice. That is the #1421 build-residue defect one shape over,
+// and the fix is the same shape (`buildResidueOnly` — a structural boolean the
+// gate records on its own run), which is larger than this arm's verdict.
+// Pinned as-is so the eventual fix is a red test, not a silent change.
+{
+  const FAULT = `${VERIFY_ENV_FAULT_LABEL} verify command \`pytest\` on the CONSOLIDATED tree judged nothing — every collected module failed to import`;
+  const REAL = "verify command `pytest` failed in /w/default: FAILED tests/x.py::test_a - assert 1 == 2";
+  const parkedWith = (failures: string[], cap: string): string => {
+    let s = initialState(2679, 1);
+    s = {
+      ...s,
+      pipelineState: {
+        ...s.pipelineState,
+        status: "handoff" as const,
+        verifyEvidence: {
+          step: "develop" as const,
+          failures,
+          at: 0,
+          origin: "outcome-gate" as const,
+        },
+      },
+    };
+    s = appendEvent(s, {
+      kind: "cap-hit",
+      at: 1,
+      cap,
+      reviewRound: 0,
+      nextStep: "handoff",
+    });
+    return parkReason(s).reason;
+  };
+
+  assert(
+    parkedWith([FAULT], "verify-env:develop") === "cap verify-env:develop:import-fault",
+    `a real fault carries the suffix that buys the environment advice (got ${parkedWith([FAULT], "verify-env:develop")})`,
+  );
+  assert(
+    /imported nothing/.test(humanActionFor(parkedWith([FAULT], "verify-env:develop"), 2679)),
+    "and the queue's action for that reason is the environment advice, not the diff",
+  );
+  // DISCLOSED: the cap says the code was judged, and the suffix still says the
+  // run imported nothing. The reader has no structural signal to tell a
+  // driver-made fault from a project that quoted one.
+  assert(
+    parkedWith([FAULT, REAL], "verify-failed:develop") ===
+      "cap verify-failed:develop:import-fault",
+    `current behaviour pinned: a project-printed fault sentence beside a real failure still earns the suffix (got ${parkedWith([FAULT, REAL], "verify-failed:develop")})`,
   );
 }
 
