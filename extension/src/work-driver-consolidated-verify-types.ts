@@ -161,6 +161,14 @@ export type ConsolidatedVerifyResult =
        */
       interpreter?: string;
       /**
+       * #2679 — a path the resolved environment points at that does not exist
+       * here: the `.venv` interpreter's (or the project test runner's) shebang
+       * named a tree that is gone. Reported in the fault's own sentence rather
+       * than used silently, because a link into a deleted worktree is the one
+       * environment fault the operator can fix without rebuilding anything.
+       */
+      staleInterpreter?: string;
+      /**
        * True when the run that ended the run was KILLED at `timeoutMs`
        * rather than exiting non-zero. Its stream stops wherever the kill
        * landed, so it carries no verdict about the code: the caller reports

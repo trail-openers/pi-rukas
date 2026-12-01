@@ -37,11 +37,13 @@ import { reportConsolidatedVerifyOutcome } from "../src/work-driver-consolidated
 import type { ConsolidatedVerifyResult } from "../src/work-driver-consolidated-verify-types.ts";
 import { VERIFY_TIMEOUT_LABEL, verifyCapFor } from "../src/work-driver-verify-develop-helpers.ts";
 import {
+  ENV_FAULT_MIN_IMPORT_ERRORS,
   ENV_FAULT_SCAN_MAX,
   VERIFY_ENV_FAULT_CAP_ARM,
   VERIFY_ENV_FAULT_LABEL,
   isVerifyEnvFaultFailure,
   readEnvFaultStream,
+  staleShebangTarget,
 } from "../src/work-driver-verify-env-fault.ts";
 import { humanActionFor } from "../src/work-queue.ts";
 import { HOST_EXHAUSTION_LABEL } from "../src/work-driver-exec-error.ts";
@@ -95,7 +97,10 @@ function redWithOneRow(): string {
   // `ERROR path::name` names a test the collector never imported: it is a
   // collection report, and this is the one shape the predicate must NOT count
   // as a row — without the exception the field report never reads as a fault.
-  const namedErrors = importFaultStream(2).replace(
+  // Three modules, so the stream is one the bar lets be a fault at all: with
+  // fewer, this assertion would pass on `failedRowLines` being short rather
+  // than on the collection line being excluded.
+  const namedErrors = importFaultStream(3).replace(
     "ERROR tests/test_module_0.py",
     "ERROR tests/test_module_0.py::test_collected_but_never_ran",
   );
@@ -112,6 +117,36 @@ function redWithOneRow(): string {
   assert(
     !readEnvFaultStream("").allModulesImportError,
     "an empty stream is not a fault — absence is never a judgement",
+  );
+
+  // The "every collected module" bar has a floor. One or two modules that could
+  // not import is a dependency genuinely missing for those modules — a normal
+  // red the developer fixes — and only a stream whose import errors reach the
+  // bar says the whole suite imported nothing.
+  for (const n of [1, 2]) {
+    assert(
+      !readEnvFaultStream(importFaultStream(n)).allModulesImportError,
+      `${n} import error${n === 1 ? "" : "s"} is a normal red, not "every module" (the bar is ${ENV_FAULT_MIN_IMPORT_ERRORS})`,
+    );
+  }
+  assert(
+    readEnvFaultStream(importFaultStream(ENV_FAULT_MIN_IMPORT_ERRORS)).allModulesImportError,
+    `the stream reaches the bar at ${ENV_FAULT_MIN_IMPORT_ERRORS} import errors`,
+  );
+  // The count is of import-error LINES, so the field shape — one message
+  // repeated across every collected module — reaches the bar, while the same
+  // message twice does not.
+  assert(
+    readEnvFaultStream(
+      "ERROR tests/a.py\nE   ModuleNotFoundError: No module named 'p'\n".repeat(20),
+    ).allModulesImportError,
+    "twenty copies of ONE import error reach the bar — repetition across modules is the evidence",
+  );
+  assert(
+    !readEnvFaultStream(
+      "ERROR tests/a.py\nE   ModuleNotFoundError: No module named 'p'\n".repeat(2),
+    ).allModulesImportError,
+    "two copies of one import error do not reach the bar",
   );
 
   // The bound is a fail-toward-today, not a judgement on a cut.
@@ -152,13 +187,18 @@ function redWithOneRow(): string {
 // ─────────────────────────────────────────────────────────────────────────
 // 2. The reporter: the fault's own sentence, from the run's own bytes.
 {
-  const runFault = (rawFailure: string, interpreter?: string): string[] => {
+  const runFault = (
+    rawFailure: string,
+    interpreter?: string,
+    staleInterpreter?: string,
+  ): string[] => {
     const failures: string[] = [];
     const cons: ConsolidatedVerifyResult = {
       status: "failed",
       detail: "detail",
       rawFailure,
       ...(interpreter !== undefined ? { interpreter } : {}),
+      ...(staleInterpreter !== undefined ? { staleInterpreter } : {}),
     };
     reportConsolidatedVerifyOutcome(cons, {
       cmd: "uv run pytest -q",
@@ -208,6 +248,58 @@ function redWithOneRow(): string {
   assert(
     noInterpreter[0]?.includes("PATH") === true,
     "a run whose environment was never resolved says PATH, and does not invent a path",
+  );
+
+  // A `.venv` linked in by provisioning whose interpreter's shebang names a
+  // deleted tree is reported in this sentence, not used silently — it is the
+  // one environment fault the operator fixes with a re-provision rather than a
+  // rebuild, and a reason that stayed silent about it sent operators hunting
+  // the lockfile instead.
+  const stale = runFault(importFaultStream(), "/w/default/.venv/bin", "/deleted/worktree/.venv/bin/python3");
+  assert(
+    stale.length === 1 &&
+      stale[0]?.includes("/deleted/worktree/.venv/bin/python3") === true &&
+      stale[0]?.includes("does not exist") === true,
+    `the fault names the stale interpreter target (got: ${stale[0]?.slice(0, 200)})`,
+  );
+}
+
+// ───────────────────────────────────────────────────────────────────────
+// 2b. The stale-interpreter probe: read from the executable's own bytes.
+{
+  const BIN = "/w/a/.venv/bin";
+  const scripts: Record<string, string> = {
+    [`${BIN}/python3`]: "#!/deleted/worktree/.venv/bin/python3\n",
+    [`${BIN}/python`]: "#!/usr/bin/python3\n",
+    [`${BIN}/pytest`]: "#!/usr/bin/env python3\n",
+  };
+  const read = (abs: string) => scripts[abs]?.split("\n", 1)[0]?.replace(/^#!/, "").trim() ?? "";
+  const exists = (abs: string) => abs !== "/deleted/worktree/.venv/bin/python3";
+  assert(
+    staleShebangTarget(BIN, ["python3"], read, exists) ===
+      "/deleted/worktree/.venv/bin/python3",
+    "an interpreter whose shebang names a missing path is reported",
+  );
+  assert(
+    staleShebangTarget(BIN, ["python"], read, exists) === undefined,
+    "an interpreter whose shebang exists on this host is not reported",
+  );
+  // `#!/usr/bin/env python3` resolves off PATH — the host can find that
+  // interpreter, so it is not the deleted-worktree shape.
+  assert(
+    staleShebangTarget(BIN, ["pytest"], read, exists) === undefined,
+    "an env-style shebang is not the deleted-worktree shape",
+  );
+  assert(
+    staleShebangTarget(BIN, ["nope"], read, exists) === undefined,
+    "an absent executable names nothing — no answer is never a judgement",
+  );
+  // The default probe reads the real filesystem: a stub whose shebang names a
+  // path under the deleted fixture is caught, and one whose shebang is a real
+  // system interpreter is not.
+  assert(
+    staleShebangTarget("/nonexistent-bin-dir", ["python3"]) === undefined,
+    "the default probe on a directory that cannot be read says nothing, and does not throw",
   );
 }
 

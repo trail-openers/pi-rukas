@@ -453,6 +453,9 @@ export async function runConsolidatedVerifyUnlocked(
         // #2679 — what the driver resolved the run's executables from, on the
         // result so the fault's reason names it without parsing prose.
         interpreter: verifyEnv.interpreter,
+        ...(verifyEnv.staleInterpreter !== undefined
+          ? { staleInterpreter: verifyEnv.staleInterpreter }
+          : {}),
         ...(timedOut ? { timedOut } : {}),
         // #1427 — the persisted hang report, carried structurally for the same
         // reason `logPath` is: the cap emit site records it on the event, and a

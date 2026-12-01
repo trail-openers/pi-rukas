@@ -148,7 +148,7 @@ function declaredPathsByWorkstream(
  * operator's own host put there; neither is published unredacted.
  */
 export function envFaultFailure(
-  cons: { interpreter?: string },
+  cons: { interpreter?: string; staleInterpreter?: string },
   cmd: string,
   rawFailure: string,
   /** Where the run ran, so a per-worktree fault names its tree. */
@@ -158,7 +158,7 @@ export function envFaultFailure(
   if (rawFailure.length === 0) return undefined;
   const reading = readEnvFaultStream(rawFailure);
   if (!reading.allModulesImportError) return undefined;
-  const lines = envFaultReasonLines(reading, cons.interpreter ?? "PATH").map(
+  const lines = envFaultReasonLines(reading, cons.interpreter ?? "PATH", cons.staleInterpreter).map(
     (l) => redactThenBound(l, ENV_FAULT_REASON_MAX).text,
   );
   return (

@@ -32,6 +32,14 @@ import {
   plainVerifyFailure,
 } from "../src/work-develop-verify-failure.ts";
 import { VERIFY_ENV_FAULT_ENV } from "../src/work-driver-verify-env-fault-switch.ts";
+
+/**
+ * The base's handoff wording for a stream that named no check. The off arm
+ * must reproduce it: this cycle exists because that sentence indicted a change
+ * nobody had run, and the arm the operator falls back to has to answer the way
+ * the base answered.
+ */
+const NO_SPECIFIC_ASSERTION_SENTENCE = "no specific assertion could be extracted";
 import { verifyStepOutcome } from "../src/work-driver-verify.ts";
 import { gitTestEnv } from "./lib/git-test-env.ts";
 import { withEnv } from "./lib/verify-pytest-switch.ts";
@@ -56,7 +64,10 @@ const root = mkdtempSync(path.join(process.env.TMPDIR ?? tmpdir(), "pi-ens-2679-
  * The field shape: pytest collected the suite and imported nothing. Every line
  * is a collection ERROR (not a test row), all with the same message, and no
  * `FAILED`/`✗` row anywhere — so a classifier reading rows alone extracts
- * nothing and used to print its "no specific failing line" sentinel.
+ * nothing and used to print its "no specific failing line" sentinel. Three
+ * modules, because the fault's own bar asks for at least that many import
+ * errors: a two-module stream is the shape the arm deliberately declines to
+ * name, and a fixture under the bar would judge nothing.
  */
 const IMPORT_ERROR = [
   "==================================== ERRORS ====================================",
@@ -66,8 +77,11 @@ const IMPORT_ERROR = [
   "_______________________ ERROR collecting tests/test_b.py _______________________",
   "ImportError while importing test module '/w/tests/test_b.py'.",
   "E   ModuleNotFoundError: No module named 'pymodbus'",
-  "!!!!!!!!!!!!!!!!!!! Interrupted: 2 errors during collection !!!!!!!!!!!!!!!!!!!!",
-  "2 errors in 0.42s",
+  "_______________________ ERROR collecting tests/test_c.py _______________________",
+  "ImportError while importing test module '/w/tests/test_c.py'.",
+  "E   ModuleNotFoundError: No module named 'pymodbus'",
+  "!!!!!!!!!!!!!!!!!!! Interrupted: 3 errors during collection !!!!!!!!!!!!!!!!!!!!",
+  "3 errors in 0.42s",
 ].join("\n");
 
 /** Write a project verify command that prints `stream` on stderr and exits 1. */
@@ -174,7 +188,7 @@ try {
       "file-a.ts": "export const a = 1;\n",
       "file-b.ts": "export const b = 2;\n",
     });
-    installVerifyCmd(f.repo, "off-arm", IMPORT_ERROR);
+    installFailingVerifyCmd(f.repo, IMPORT_ERROR);
     await commitWork(f.worktrees);
 
     const g = await withEnv(VERIFY_ENV_FAULT_ENV, "0", () => gate(f.repo, 2680, f));
@@ -184,9 +198,18 @@ try {
       !all.includes(VERIFY_ENV_FAULT_LABEL),
       "AC5: with the switch off the fault's label never appears",
     );
+    // The base's OWN sentence for this shape, not merely "a verify failure":
+    // the whole point of the arm is that the base read this stream as a code
+    // verdict whose failing line it could not name. An assertion that accepted
+    // any verify-failure string would stay green if the off arm lost the
+    // classifier's wording altogether.
     assert(
-      /verify-failed:develop/.test(all) || /verify command/.test(all),
-      `AC5: the off arm keeps the base's plain verify-failure shape (got: ${all.slice(0, 300)})`,
+      all.includes(NO_SPECIFIC_ASSERTION_SENTENCE),
+      `AC5: the off arm reproduces the base's handoff sentence verbatim (got: ${all.slice(0, 300)})`,
+    );
+    assert(
+      developVerifyCap(g) === "verify-failed:develop",
+      `AC5: the off arm parks the base's cap, not the fault's (got ${developVerifyCap(g)})`,
     );
   }
 
@@ -198,7 +221,10 @@ try {
       "file-a.ts": "export const a = 1;\n",
       "file-b.ts": "export const b = 2;\n",
     });
-    installVerifyCmd(f.repo, "red-row", `${IMPORT_ERROR}\nFAILED tests/test_c.py::test_c - assert 1 == 2`);
+    installFailingVerifyCmd(
+      f.repo,
+      `${IMPORT_ERROR}\nFAILED tests/test_z.py::test_z - assert 1 == 2`,
+    );
     await commitWork(f.worktrees);
 
     const g = await withEnv(VERIFY_ENV_FAULT_ENV, undefined, () =>
@@ -211,7 +237,7 @@ try {
       "AC3: one real failing row keeps the classifier's verdict, not the fault",
     );
     assert(
-      /test_c/.test(all),
+      /test_z/.test(all),
       `AC3: the red row the run reported is still in the evidence (got: ${all.slice(0, 300)})`,
     );
   }

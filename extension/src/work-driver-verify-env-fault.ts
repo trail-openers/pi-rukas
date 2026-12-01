@@ -40,7 +40,7 @@
  * nothing here at all.
  */
 
-import { readdirSync } from "node:fs";
+import { constants, accessSync, readFileSync, readdirSync } from "node:fs";
 import { classifyFailureLine } from "./work-driver-verify-failures.ts";
 import { looksLikeMissingDeps } from "./worktree-provision.ts";
 
@@ -84,6 +84,14 @@ export const VERIFY_ENV_FAULT_CAP_ARM =
 
 /** How many bytes of a raw stream the judgement is allowed to read. */
 export const ENV_FAULT_SCAN_MAX = 256 * 1024;
+
+/**
+ * How many import-error lines the stream must carry before the arm fires. One
+ * module that could not import is a normal red — a dependency genuinely missing
+ * for that module — and two is not yet "every collected module". The field
+ * report that opened this ticket carried 130+.
+ */
+export const ENV_FAULT_MIN_IMPORT_ERRORS = 3;
 
 /** At most this many distinct import-error lines are kept as evidence. */
 const ENV_FAULT_EVIDENCE_MAX = 3;
@@ -136,6 +144,13 @@ export function readEnvFaultStream(raw: string): EnvFaultReading {
   const importErrorLines: string[] = [];
   const failedRowLines: string[] = [];
   const seen = new Set<string>();
+  // The bar counts import-error LINES, not distinct messages. The reported
+  // shape is ONE message repeated across every collected module, so a count of
+  // distinct messages would answer "no whole suite failed to import" to the
+  // very stream this fault exists for. Repetition is the evidence: a stream
+  // that says the same import failed three times says three modules imported
+  // nothing. The kept-evidence cap stays a cap, not the predicate.
+  let importErrorLinesSeen = 0;
   for (const entry of text.split("\n")) {
     const line = entry.trim();
     if (line.length === 0) continue;
@@ -144,12 +159,16 @@ export function readEnvFaultStream(raw: string): EnvFaultReading {
       continue;
     }
     if (!isImportErrorLine(line)) continue;
+    importErrorLinesSeen++;
     if (seen.has(line)) continue;
     seen.add(line);
     if (importErrorLines.length < ENV_FAULT_EVIDENCE_MAX) importErrorLines.push(boundLine(line));
   }
   return {
-    allModulesImportError: importErrorLines.length > 0 && failedRowLines.length === 0 && !truncated,
+    allModulesImportError:
+      importErrorLinesSeen >= ENV_FAULT_MIN_IMPORT_ERRORS &&
+      failedRowLines.length === 0 &&
+      !truncated,
     ...(importErrorLines.length > 0 ? { firstImportError: importErrorLines[0] } : {}),
     importErrorLines,
     failedRowLines,
@@ -168,6 +187,14 @@ export interface ResolvedVerifyEnv {
    * what the driver handed the run, never an "observed interpreter".
    */
   interpreter: string;
+  /**
+   * A path the resolved environment points at that does not exist on this host
+   * — the deleted-worktree shape (a `.venv` symlinked in by provisioning whose
+   * interpreter's shebang names a tree that is gone). Present only when the
+   * probe actually read such a shebang, so the fault can say it instead of
+   * silently using the link.
+   */
+  staleInterpreter?: string;
 }
 
 /** A tree's own environment directory (the `SHAREABLE_DEPS` name at the root). */
@@ -206,9 +233,11 @@ export function resolveVerifyEnv(
   const bin = `${venv}/bin`;
   if (!probeSafe(probe, bin)) return passthrough;
   const pathValue = [bin, base.PATH].filter((p) => p !== undefined && p !== "").join(":");
+  const stale = staleShebangTarget(bin);
   return {
     env: { ...base, PATH: pathValue, VIRTUAL_ENV: venv },
     interpreter: bin,
+    ...(stale !== undefined ? { staleInterpreter: stale } : {}),
   };
 }
 
@@ -238,13 +267,77 @@ function defaultNonEmptyDir(abs: string): boolean {
  * driver's resolution because that is all it can be: the command runs under
  * `/bin/sh -c`, so no reader observes the interpreter the shell exec'd, and a
  * reason that claimed an observed path would name a byte the run never printed.
+ *
+ * A `.venv` link whose interpreter points at a tree that no longer exists is
+ * the shape the same field report described (a symlink into a deleted
+ * worktree), and it is reported in this sentence rather than used silently:
+ * the probe reads the executable's own shebang, and a shebang that names a
+ * path which does not exist is the environment fault an operator can act on.
  */
-export function envFaultReasonLines(reading: EnvFaultReading, interpreter: string): string[] {
+export function envFaultReasonLines(
+  reading: EnvFaultReading,
+  interpreter: string,
+  stale?: string,
+): string[] {
   const lines = [
     `the driver resolved the command's executables from ${interpreter} (the driver's resolution, not an observed interpreter path)`,
   ];
+  if (stale !== undefined) {
+    lines.push(`its shebang names ${stale}, which does not exist on this host`);
+  }
   if (reading.firstImportError !== undefined) {
     lines.push(`first import error reported by the run: ${reading.firstImportError}`);
   }
   return lines;
+}
+
+/** Reads one executable's first line; a fault reads as "no shebang to judge". */
+function readShebangLine(abs: string): string {
+  try {
+    const fd = readFileSync(abs);
+    // Only the first line is ever a shebang, and a built artifact is not text:
+    // clipping before decoding keeps a large binary off the fault path.
+    const head = fd.subarray(0, 256).toString("utf8");
+    const line = head.split("\n", 1)[0] ?? "";
+    return line.startsWith("#!") ? line.slice(2).trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The path a resolved environment's executable points at when it no longer
+ * exists, or `undefined` when nothing is stale. Two names are checked — the
+ * interpreter and the project's test runner in the same `bin` — because either
+ * can be the link that outlived its target, and the fault is only honest if it
+ * names the one that did. An unreadable file is not reported: this sits on the
+ * verify path, where "could not tell" is never "found broken".
+ */
+export function staleShebangTarget(
+  binDir: string,
+  names: readonly string[] = ["python3", "python", "pytest"],
+  readShebang: (abs: string) => string = readShebangLine,
+  exists: (abs: string) => boolean = defaultExists,
+): string | undefined {
+  for (const name of names) {
+    const shebang = readShebang(`${binDir}/${name}`);
+    // A script whose shebang is the interpreter itself — the reported shape is a
+    // `python3` whose `#!` names a deleted worktree's interpreter. A relative or
+    // `env`-style shebang (`#!/usr/bin/env python3`) resolves off PATH, so an
+    // interpreter the host can find is not the deleted-worktree shape this reports.
+    if (!shebang.startsWith("/")) continue;
+    const target = shebang.split(/\s+/)[0] ?? "";
+    if (target.length > 0 && !exists(target)) return target;
+  }
+  return undefined;
+}
+
+/** Existence of a path; a fault reading it is "not there", never a thrown failure. */
+function defaultExists(abs: string): boolean {
+  try {
+    accessSync(abs, constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
