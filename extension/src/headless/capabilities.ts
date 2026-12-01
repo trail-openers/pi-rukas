@@ -110,6 +110,15 @@ export const HEADLESS_FEATURES = {
    */
   issueComments: true,
   /**
+   * The comments contract additionally accepts the `host` source — a person's
+   * note carried from the host with no comment behind it (`by` "host", the
+   * issue's `url`, its text bounded by the 64 KB section cap instead of the
+   * 4,000-character per-item cut) — and an `id` of 0 on a `refresh` or `host`
+   * item. A host refuses its note on a build without this flag: that build
+   * drops such items as malformed, and only the report's `dropped` count shows it.
+   */
+  commentsHostSource: true,
+  /**
    * #1920 slice B — `work-lean`'s success document is the SAME schema the
    * `work` verb writes: `schemaVersion: 5` and one `issues[]` entry with
    * `status`, `cap`, `failure`, `branch`, `prUrl`, `usage` (with `byRole`) and

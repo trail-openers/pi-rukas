@@ -55,6 +55,14 @@ type Fetch = (issue: number, cwd: string) => Promise<{ stdout: string }>;
 export const ITEM_MAX_CHARS = 4000;
 export const SECTION_MAX_BYTES = 64 * 1024;
 const BLOB_MAX_BYTES = 4 * 1024 * 1024;
+/**
+ * The largest `wholeText` note guaranteed to fit the section on its own.
+ * Rendering quotes every line (`> `, 2 bytes) and adds a header (≤ 500 bytes
+ * with the url at its 300-char bound), so a third of the cap bounds the text
+ * itself in the worst case; under it the render loop's newest-first pass can
+ * never `break` with nothing kept and silently take the other comments down.
+ */
+export const HOST_TEXT_MAX_BYTES = Math.floor((SECTION_MAX_BYTES - 1024) / 3);
 
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,38}(\[bot\])?$/;
@@ -62,14 +70,33 @@ const URL = /^https:\/\/[A-Za-z0-9._~%/?&=+:#-]{1,300}$/;
 const FILE_PATH = /^[^`\p{Cc}]{1,300}$/u;
 const SHA256 = /^[0-9a-f]{64}$/;
 
-/** Per source: the keys beyond the common six, required and optional. */
-const SOURCES: Record<string, { need: string[]; may: string[]; label: string }> = {
+/**
+ * Per source: the keys beyond the common six, required and optional, and the
+ * two relaxations an item with no comment behind it needs. `zeroId` accepts
+ * `id: 0` where nothing stands behind the item to number (a dispatcher's
+ * refresh note, a person's host note); `wholeText` bounds a host note by the
+ * section cap rather than the per-item cut, because a person wrote it on
+ * purpose, and `fixedBy` is the only `by` the source may carry — the one it
+ * renders with authority from.
+ */
+const SOURCES: Record<
+  string,
+  {
+    need: string[];
+    may: string[];
+    label: string;
+    zeroId?: boolean;
+    wholeText?: boolean;
+    fixedBy?: string;
+  }
+> = {
   "issue-comment": { need: [], may: [], label: "Issue comment" },
   "pr-comment": { need: ["pr"], may: [], label: "Comment" },
   review: { need: ["pr"], may: [], label: "Review" },
   "review-comment": { need: ["pr", "path"], may: ["line"], label: "Review comment" },
   fixer: { need: [], may: ["pr"], label: "Fixer note" },
-  refresh: { need: [], may: ["pr"], label: "Refresh note" },
+  refresh: { need: [], may: ["pr"], label: "Refresh note", zeroId: true },
+  host: { need: [], may: [], label: "Host note", zeroId: true, wholeText: true, fixedBy: "host" },
 };
 const COMMON = ["source", "id", "by", "at", "url", "text"];
 
@@ -96,8 +123,14 @@ function parseItem(raw: unknown): Item | undefined {
   if (Object.keys(o).some((k) => !allowed.has(k))) return undefined;
   if ([...COMMON, ...spec.need].some((k) => !(k in o))) return undefined;
   const { id, by, at, url, text, pr, path: file, line } = o;
-  if (!posInt(id) || typeof text !== "string") return undefined;
+  if (!(posInt(id) || (spec.zeroId === true && id === 0))) return undefined;
+  if (typeof text !== "string") return undefined;
+  // Too big to render is too big to keep: an item whose own block cannot fit
+  // the section would break the render pass with nothing kept, so it is
+  // dropped and counted here, where the other items survive it.
+  if (spec.wholeText === true && Buffer.byteLength(text) > HOST_TEXT_MAX_BYTES) return undefined;
   if (typeof by !== "string" || !LOGIN.test(by)) return undefined;
+  if (spec.fixedBy !== undefined && by !== spec.fixedBy) return undefined;
   if (typeof at !== "string" || !ISO.test(at)) return undefined;
   if (typeof url !== "string" || !URL.test(url)) return undefined;
   if (pr !== undefined && !posInt(pr)) return undefined;
@@ -112,7 +145,7 @@ function renderItem(i: Item): string {
     i.path === undefined ? "" : ` \`${i.path}${i.line === undefined ? "" : `:${i.line}`}\``;
   const chars = [...i.text];
   const text =
-    chars.length > ITEM_MAX_CHARS
+    chars.length > ITEM_MAX_CHARS && SOURCES[i.source]?.wholeText !== true
       ? `${chars.slice(0, ITEM_MAX_CHARS).join("")}\n[cut at ${ITEM_MAX_CHARS} characters]`
       : i.text;
   const quoted = text
