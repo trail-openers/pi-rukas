@@ -179,14 +179,27 @@ export function resolveVerifyEnv(
   const passthrough: ResolvedVerifyEnv = { env: base, interpreter: "PATH" };
   if (sourceWorktree === undefined) return passthrough;
   const venv = `${sourceWorktree.replace(/\/+$/, "")}/${VENV_DIR}`;
-  if (!probe(venv)) return passthrough;
+  // A probe fault — from the default filesystem probe OR from an injected one —
+  // is "no environment", never a rejection and never a pin: this sits on the
+  // verify path, where a directory the gate cannot open must not fail the step
+  // it is judging (#1394's rule for every provisioning probe).
+  if (!probeSafe(probe, venv)) return passthrough;
   const bin = `${venv}/bin`;
-  if (!probe(bin)) return passthrough;
+  if (!probeSafe(probe, bin)) return passthrough;
   const pathValue = [bin, base.PATH].filter((p) => p !== undefined && p !== "").join(":");
   return {
     env: { ...base, PATH: pathValue, VIRTUAL_ENV: venv },
     interpreter: bin,
   };
+}
+
+/** Run a probe so no answer — including a thrown one — can escape as a failure. */
+function probeSafe(probe: (abs: string) => boolean, abs: string): boolean {
+  try {
+    return probe(abs);
+  } catch {
+    return false;
+  }
 }
 
 /** A directory that exists and holds entries; any fault reads as "no environment". */

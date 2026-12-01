@@ -19,8 +19,13 @@ import { gitTestEnv } from "./git-test-env.ts";
 
 const execFileP = promisify(execFile);
 
-/** A counted verify invocation: where the project's command ran. */
-export type Runs = Array<{ cwd: string }>;
+/**
+ * A counted verify invocation: where the project's command ran, and (when the
+ * caller asked for it) the environment it ran with. #2679 — `env` is optional
+ * and only populated by the recording executor, so every pre-#2679 caller
+ * keeps its `{cwd}`-only view and its assertions unchanged.
+ */
+export type Runs = Array<{ cwd: string; env?: NodeJS.ProcessEnv }>;
 
 /**
  * The per-case executor bookkeeping: counted verify runs plus the repoRoot a
@@ -56,11 +61,18 @@ export function makeExec(
     breakAtRepoRoot?: (cmd: string) => boolean;
     /** Called as each verify run is counted, before its outcome. */
     onRun?: () => void;
+    /**
+     * #2679 — record the run's `env` beside its `cwd`. The gate's contract is
+     * that the pair, not the cwd alone, identifies the gate: two runs of one
+     * cycle that differ in their environment are two gates, and a test cannot
+     * say so unless the pair is kept.
+     */
+    recordEnv?: boolean;
   } = {},
 ): NonNullable<DriverContext["verifyExecFn"]> {
   return async (cmd, o) => {
     if (cmd.startsWith("sh -c 'echo run >>")) {
-      counts.runs.push({ cwd: o?.cwd ?? "?" });
+      counts.runs.push({ cwd: o?.cwd ?? "?", ...(opts.recordEnv ? { env: o?.env } : {}) });
       opts.onRun?.();
       if (opts.fail) {
         throw Object.assign(new Error("verify command exited non-zero"), {
