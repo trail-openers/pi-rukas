@@ -287,6 +287,20 @@ const sourceFacts = (source: string, denylist: DenylistRead) => ({
     isExecTimeout(Object.assign(new Error("killed by the group"), { code: null, killed: true, timedOutKill: true, signal: "SIGKILL" })) === true,
     "and so is the killGroup path's stamped shape",
   );
+  // A git that could not be spawned at all fails identically twice, so a retry is
+  // two bounds spent on an answer that cannot arrive. Measured on `execp`: node
+  // reports ENOENT with a STRING code and no `killed`, which is why the predicate
+  // asks for `killed` as well as for the absence of a numeric code — neither field
+  // alone separates a spawn failure from a wall-clock kill.
+  const enoent = Object.assign(new Error("spawn git ENOENT"), {
+    code: "ENOENT",
+    killed: undefined,
+    signal: undefined,
+  });
+  assert(
+    isExecTimeout(enoent) === false,
+    "a git that could not be spawned is not re-asked — it fails the same way twice",
+  );
   assert(
     isExecTimeout(null) === false && isExecTimeout("x") === false,
     "a non-object is not a kill either",

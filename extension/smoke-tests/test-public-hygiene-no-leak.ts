@@ -37,6 +37,7 @@ import { resetDenylistCacheForTests } from "../src/public-denylist.ts";
 import {
   denylistRefusal,
   genericRefusal,
+  refusalFor,
   unreadableRefusal,
 } from "../src/public-hygiene-refusals.ts";
 import { withEnv } from "./lib/env-scope.ts";
@@ -111,6 +112,24 @@ if (true) {
   const pushRefusal = unreadableRefusal("push", "the outgoing commits could not be read");
   const commitRefusal = unreadableRefusal("commit message", "is read from stdin (-F -)");
   const bodyRefusal = unreadableRefusal("body file", "could not read the named file (ENOENT)");
+  // Pinned through `refusalFor`, not the helper it calls: the guard reaches the
+  // remedy only by that one route, and a branch keyed on the helper's own argument
+  // — rather than the `ScanProblem.location` the guard carries — passes every
+  // helper-level assertion and still prints the body-file sentence at the agent.
+  assert(
+    refusalFor({ location: "push", reason: "the outgoing commits could not be read" }, undefined, undefined)
+      === pushRefusal,
+    "the guard's route reaches the push remedy, not a re-derived one",
+  );
+  assert(
+    refusalFor({ location: "commit message", reason: "is read from stdin (-F -)" }, undefined, undefined)
+      === commitRefusal,
+    "and reaches the commit-message remedy from the location the scan carries",
+  );
+  assert(
+    !refusalFor({ location: "commit message", reason: "x" }, undefined, undefined)!.includes("--body-file"),
+    "so the route itself, not just the helper, carries no body-file wording for a commit",
+  );
   assert(
     pushRefusal.includes("dry-run") && pushRefusal.includes("git log -1"),
     `a push refusal names the dry run and the source log (${pushRefusal.slice(120, 230)})`,
