@@ -19,7 +19,9 @@
  *     so no finding blocks until the bench has measured `provenRegression` precision. A completed
  *     review is `done` with every finding disclosed on the reason, proven or not, with why; an
  *     unreadable reply, a failed child, a budget or clock stop, or a moved ref is `review
- *     incomplete`, an `error` with a non-empty `reason` — never `done`.
+ *     incomplete`, an `error` with a non-empty `reason` — never `done`. An unreadable reply is
+ *     first asked once more on the reviewer's own session (#2757, `lean-direct-proof-review-reask.ts`);
+ *     findings read from that answer add `reask=true` to the reason.
  *
  * Every arm's reason carries `findings=N proven=P provenRegression=R redAtBase=B provenCritical=C
  * selfReview=true`: the reviewer is
@@ -46,6 +48,7 @@ import {
   proveFinding,
 } from "./lean-direct-proof-review-checks.ts";
 import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
+import { reaskProofReply } from "./lean-direct-proof-review-reask.ts";
 import {
   closeScratch,
   layChecks,
@@ -58,6 +61,7 @@ import {
 } from "./lean-direct-proof-review-tree.ts";
 import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
 import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
+import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { stepBound } from "./lean/review-bound.ts";
@@ -95,12 +99,12 @@ type Judged = { finding: ProofFinding; verdict: ProofVerdict };
 const isRegression = (j: Judged): boolean => j.verdict.proven && j.verdict.regression === true;
 
 /** The record a bench reads off every arm's reason. */
-function telemetry(judged: readonly Judged[], total: number): string {
+function telemetry(judged: readonly Judged[], total: number, reasked: boolean): string {
   const proven = judged.filter((j) => j.verdict.proven);
   const regressions = proven.filter(isRegression);
   const redAtBase = proven.filter((j) => j.verdict.regression === false);
   const critical = regressions.filter((j) => j.finding.severity === "CRITICAL");
-  return `findings=${String(total)} proven=${String(proven.length)} provenRegression=${String(regressions.length)} redAtBase=${String(redAtBase.length)} provenCritical=${String(critical.length)} selfReview=true`;
+  return `findings=${String(total)} proven=${String(proven.length)} provenRegression=${String(regressions.length)} redAtBase=${String(redAtBase.length)} provenCritical=${String(critical.length)} selfReview=true${reasked ? " reask=true" : ""}`;
 }
 
 function disclosure(judged: readonly Judged[]): string {
@@ -141,13 +145,14 @@ export async function directProofReview(
   const minutes = budgetFor(config, "review")?.minutes ?? 0;
   let judged: Judged[] = [];
   let total = 0;
+  let reasked = false;
   const cost = (): Partial<Outcome> =>
     rows.length === 0 ? {} : { dispatches: rows.slice(-DISPATCHES_MAX_ROWS) };
   // The engine's error route, RETURNED rather than thrown so the record keeps a reason and the rows.
   const incomplete = (why: string): Outcome => ({
     kind: "error",
     message: `review incomplete: ${why}`,
-    reason: `review incomplete: ${why}; ${telemetry(judged, total)}${disclosure(judged)}`,
+    reason: `review incomplete: ${why}; ${telemetry(judged, total, reasked)}${disclosure(judged)}`,
     ...cost(),
   });
   const stopped = (): string | undefined => {
@@ -213,8 +218,31 @@ export async function directProofReview(
       );
     const afterChild = await moved();
     if (afterChild !== undefined) return incomplete(afterChild);
-    const reply = parseProofReply(result.text ?? "");
-    if (!reply.ok) return incomplete(`the reviewer's reply was unreadable: ${reply.why}`);
+    let reply = parseProofReply(result.text ?? "");
+    if (!reply.ok) {
+      // #2757: one re-ask on the reviewer's own session, read by the same strict grammar; the
+      // scratch tree is NOT reset first — the checks the reviewer wrote are in it.
+      const unreadable = `the reviewer's reply was unreadable: ${reply.why}`;
+      const late = stopped();
+      if (late !== undefined) return incomplete(`${unreadable}; no re-ask: ${late}`);
+      const again = await reaskProofReply(deps, {
+        reviewer: result,
+        cwd: scratch,
+        writeFence: fixWriteFence(scratch, repoRoot, issue),
+        budget: armsStepBudget(
+          budgetFor(config, "review"),
+          stepDispatchArms(ctx, minutes * 60_000, "review"),
+        ),
+        role: PROOF_REVIEWER_ROLE,
+        rows,
+        ...leanChildOpts(deps.headless),
+      });
+      if (!again.ok) return incomplete(`${unreadable}; the re-ask did not help: ${again.why}`);
+      const afterReask = await moved();
+      if (afterReask !== undefined) return incomplete(afterReask);
+      reply = again;
+      reasked = true;
+    }
     total = reply.findings.length;
     // CRITICAL first, so the cap never skips the most serious findings; a stable sort keeps
     // the reviewer's own order within a severity.
@@ -308,7 +336,7 @@ export async function directProofReview(
     if (fix?.incomplete !== undefined) return incomplete(`${fix.incomplete}; ${fix.summary}`);
     return {
       kind: "done",
-      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? "disclose-only:" : `${fix.summary};`} ${telemetry(judged, total)}${disclosure(judged)}`,
+      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? "disclose-only:" : `${fix.summary};`} ${telemetry(judged, total, reasked)}${disclosure(judged)}`,
       ...cost(),
     };
   } finally {
