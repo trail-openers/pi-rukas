@@ -252,6 +252,26 @@ async function runOnceTimed(
   }
 }
 
+/**
+ * Whether `command` names the scratch tree `root` by its absolute path (as given or its real path):
+ * `cd <root> &&`, `--rootdir=<root>`, `PYTHONPATH=<root>/src`. Such a command runs in the HEAD tree
+ * wherever it is started, so its base run would read the head and a regression would read red at
+ * base. The finding is unproven, whatever its check path (#2761).
+ */
+export function commandNamesRoot(root: string, command: string): boolean {
+  const tops = new Set([path.resolve(root)]);
+  try {
+    tops.add(realpathSync(root));
+  } catch {
+    // No real path: the lexical root alone.
+  }
+  return [...tops].some((top) => command.includes(top));
+}
+
+/** The why of a finding whose command names the scratch tree's absolute path. */
+export const ROOTED_COMMAND =
+  "the command names the scratch tree's absolute path, so its base run would run the head";
+
 /** Which path rule refused a check (#2761): `tracked` is the review's own, read from git. */
 export type PathRule = "absolute" | "missing" | "outside" | "tracked";
 export type PathRefusal = { rule: PathRule; why: string };

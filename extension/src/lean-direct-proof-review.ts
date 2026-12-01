@@ -49,7 +49,9 @@ import {
   PROOF_SEVERITIES,
   type ProofFinding,
   type ProofVerdict,
+  ROOTED_COMMAND,
   atBase,
+  commandNamesRoot,
   parseProofReply,
   proofCheckEnv,
   proofClock,
@@ -321,6 +323,13 @@ export async function directProofReview(
     // #2761: a HIGH/CRITICAL refused on its path (tracked, missing, outside) is re-asked once into a
     // new untracked file, unless the review's one re-ask is spent; read before the tree is reset.
     let refusals = await pathRefusals(deps, scratch, [head, base], sorted);
+    // Stated before the re-ask, so an incomplete after it still records and discloses them.
+    stated = sorted;
+    unjudged = { verdict: "not-checked", why: "review incomplete before checks ran" };
+    laid = readChecks(
+      scratch,
+      sorted.filter((f) => !refusals.has(f)).map((f) => f.check),
+    );
     const repath = await repathRefused(deps, {
       findings: sorted,
       refusals,
@@ -334,20 +343,8 @@ export async function directProofReview(
       const n = [...repath.notes.values()].filter((p) => p.repathed).length;
       reaskTag += ` reaskPaths=${String(repath.asked)} repathed=${String(n)}`;
     }
-    if (repath.ran) {
-      firstReply ??= sorted;
-      const afterRepath = await moved();
-      if (afterRepath !== undefined)
-        return incomplete(`${afterRepath} (after the proof reviewer's path re-ask ran)`);
-    }
     if (findings.some((f, i) => f !== sorted[i]))
       refusals = await pathRefusals(deps, scratch, [head, base], findings);
-    const refused = (f: ProofFinding): ProofVerdict => {
-      const miss = paths.get(f)?.miss;
-      const why = refusals.get(f)?.why ?? "";
-      return { proven: false, why: miss === undefined ? why : `${why}; not re-pathed: ${miss}` };
-    };
-
     // The checks run at the HEAD as committed: the tree is reset and cleaned, so nothing the reviewer
     // changed or left beside its checks survives, and only the named check files are laid back.
     const checks = readChecks(
@@ -356,6 +353,17 @@ export async function directProofReview(
     );
     stated = findings;
     laid = checks;
+    if (repath.ran) {
+      firstReply ??= sorted;
+      const afterRepath = await moved();
+      if (afterRepath !== undefined)
+        return incomplete(`${afterRepath} (after the proof reviewer's path re-ask ran)`);
+    }
+    const refused = (f: ProofFinding): ProofVerdict => {
+      const miss = paths.get(f)?.miss;
+      const why = refusals.get(f)?.why ?? "";
+      return { proven: false, why: miss === undefined ? why : `${why}; not re-pathed: ${miss}` };
+    };
     unjudged = undefined;
     if (!(await layChecks(deps, repoRoot, scratch, head, checks)))
       throw new ReviewInfraError(`could not reset the scratch tree to ${head}`, rows);
@@ -385,17 +393,19 @@ export async function directProofReview(
         let verdict: ProofVerdict =
           refusal?.rule === "tracked" || (refusal !== undefined && i < PROOF_MAX_FINDINGS)
             ? refused(finding)
-            : i < PROOF_MAX_FINDINGS
-              ? await proveFinding(scratch, finding, {
-                  env,
-                  clock,
-                  runs: evidence.headRuns(finding),
-                })
-              : {
-                  proven: false,
-                  notRun: true,
-                  why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run`,
-                };
+            : i < PROOF_MAX_FINDINGS && commandNamesRoot(scratch, finding.command)
+              ? { proven: false, why: ROOTED_COMMAND }
+              : i < PROOF_MAX_FINDINGS
+                ? await proveFinding(scratch, finding, {
+                    env,
+                    clock,
+                    runs: evidence.headRuns(finding),
+                  })
+                : {
+                    proven: false,
+                    notRun: true,
+                    why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run`,
+                  };
         if (verdict.proven && verdict.stopped === undefined && verdict.regression === undefined)
           verdict = await atBaseOf(finding);
         judged = [...judged, { finding, verdict }];

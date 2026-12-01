@@ -15,6 +15,7 @@
  * There is ONE re-ask per review in total: when #2757's unreadable-reply re-ask ran, a refused
  * finding is not re-asked and its record says so.
  */
+import path from "node:path";
 import {
   PROOF_MAX_FINDINGS,
   PROOF_SEVERITIES,
@@ -56,6 +57,7 @@ export async function pathRefusals(
 }
 
 const rank = (f: ProofFinding): number => PROOF_SEVERITIES.indexOf(f.severity);
+const norm = (check: string): string => path.posix.normalize(check);
 const line = (f: ProofFinding): string =>
   `FINDING: ${f.severity} | ${f.check} | ${f.command} | ${f.claim}`;
 
@@ -91,14 +93,18 @@ function readAnswer(
       () =>
         `it answered ${String(reply.findings.length)} finding line(s) for ${String(refused.length)} refused`,
     );
-  const taken = new Set(others.map((f) => f.check));
+  // Every path a finding already names — the other findings' and every refused original — spelled
+  // one way, so `./x` cannot alias `x`.
+  const taken = new Set([...others, ...refused].map((f) => norm(f.check)));
   return refused.map((f, i) => {
     const g = treeRelative(cwd, reply.findings[i] as ProofFinding);
+    const check = norm(g.check);
     if (rank(g) > rank(f)) return `it downgraded ${f.severity} to ${g.severity}`;
-    if (g.check === f.check) return "it kept the refused path";
-    if (taken.has(g.check)) return `it named another finding's check ${g.check}`;
-    taken.add(g.check);
-    return { ...f, check: g.check, command: g.command };
+    if (g.claim.trim() !== f.claim.trim()) return "it changed the claim";
+    if (check === norm(f.check)) return "it kept the refused path";
+    if (taken.has(check)) return `it named another finding's check ${check}`;
+    taken.add(check);
+    return { ...f, check, command: g.command };
   });
 }
 
@@ -106,7 +112,7 @@ export type RepathOutcome = {
   /** The findings to judge, the re-pathed ones in their refused finding's place. */
   findings: ProofFinding[];
   notes: Map<ProofFinding, PathNote>;
-  /** How many findings were re-asked (0: none), and whether a child was spent on it. */
+  /** How many findings a re-ask child was asked about (0: no child ran), and whether one ran. */
   asked: number;
   ran: boolean;
 };
@@ -136,13 +142,13 @@ export async function repathRefused(
     for (const f of blocking) notes.set(f, { ...(notes.get(f) as PathNote), miss: why });
     return none;
   };
-  if (o.spent) return miss("the review's one re-ask was spent");
+  if (o.spent) return miss("no re-ask: the review's one re-ask was spent");
   const late = o.late();
-  if (late !== undefined) return { ...miss(late), asked: blocking.length };
+  if (late !== undefined) return miss(`no re-ask: ${late}`);
   const refused = blocking.map((f) => [f, o.refusals.get(f) as PathRefusal] as const);
   const asked = await askReviewerOnce(deps, o.reask, repathPrompt(refused));
-  const out = { asked: blocking.length, ran: asked.ran };
-  if (!asked.ok) return { ...miss(asked.why), ...out };
+  const out = { asked: asked.ran ? blocking.length : 0, ran: asked.ran };
+  if (!asked.ok) return { ...miss(asked.ran ? asked.why : `no re-ask: ${asked.why}`), ...out };
   const others = o.findings.filter((f) => !blocking.includes(f));
   const answers = readAnswer(asked.text, o.reask.cwd, blocking, others);
   const swap = new Map<ProofFinding, ProofFinding>();
