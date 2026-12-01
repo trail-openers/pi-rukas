@@ -67,15 +67,6 @@ export const GOLDEN_CHANGED_SETS: readonly (readonly string[])[] = [
   ["src/000-not-a-real-module.ts"],
   ["smoke-tests/test-work-driver-verify-select.ts"],
   ["src/work-driver-verify-shared.ts"],
-  // #2766: a test file a change ADDS, which the base-commit capture of course lacks. A
-  // new offline test imports nothing and is imported by nothing, so its own row answers
-  // `selected` with exactly one name — the file — whatever else the tree holds. That is
-  // what makes it a fair off-arm row: it pins the arm's answer for an added test without
-  // depending on the roster the tree grew since the golden base. The name is assembled
-  // from pieces so this gate is not itself an exact namer of it.
-  [`smoke-tests/${"test"}-zz-2766-golden-added.ts`],
-  
-  
   [],
 ];
 

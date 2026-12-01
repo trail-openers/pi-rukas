@@ -19,15 +19,13 @@ import {
 /** The extension directory these rows select on — the real checkout, one level up. */
 export const extensionDir = path.resolve(import.meta.dirname, "..", "..");
 
-/** The classes the selector answers differently: literal namers, a TS helper, a src
- * module, configuration, a path the table cannot place, the empty set, and a test file the
- * change adds. The last is #2766's shape: a new offline test the tree holds is judged
- * through the node set and the importer closure, a route no other row of this table walks,
- * and it is the one whose absence cost a field cycle its whole develop round. Row 6 belongs
- * to `test-verify-select-real-tree-agreement-added-test.ts`, which pays for the third
- * directory-side read so the three suites that index these rows by position keep the timing
- * budget they were split for: rows 0-1 and 2-3 are read by the two classified halves and
- * rows 4-5 by the unclassified one, all three green and unedited with this row appended. */
+/** The classes the selector answers differently: literal namers, a TS helper, a src module,
+ * configuration, a path the table cannot place, and the empty set. A test file the change ADDS is
+ * deliberately absent: judging it needs a tree that HOLDS the file, and a row here would plant one
+ * into the same `smoke-tests/` every other row reads — unsafe while the pool runs a sibling suite
+ * against that tree. `test-verify-select-added-test-arm.ts` judges that shape on a tree it owns.
+ * Rows 0-1 and 2-3 are read by the two classified halves and rows 4-5 by the unclassified one, so
+ * each file pays only its own directory-side reads. */
 export const AGREEMENT_ROWS: readonly (readonly string[])[] = [
   ["docs/troubleshooting.md"],
   ["smoke-tests/lib/adversarial-reviewer-harness.ts"],
@@ -35,9 +33,6 @@ export const AGREEMENT_ROWS: readonly (readonly string[])[] = [
   ["agents.json"],
   ["weird/unplaceable.bin"],
   [],
-  // Assembled from pieces so no file here is an exact namer of a name the selector has to
-  // judge: this row reads the tree as it is, and the tree is the thing under test.
-  [`smoke-tests/${"test"}-zz-2766-added.ts`],
 ];
 
 /** The classified half of the table, split across two files by row range so each file

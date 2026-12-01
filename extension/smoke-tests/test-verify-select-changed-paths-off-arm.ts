@@ -26,7 +26,7 @@
  * asked about. `test-verify-select-added-test-arm.ts` asserts the same row's answer and
  * states what this comparison therefore does not pin.
  */
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { withEnv } from "./lib/env-scope.ts";
 import {
@@ -83,7 +83,6 @@ const GATE_OWN_NAMES = new Set([
   // modules several rows name; the test imports nothing and is imported by nothing. Neither
   // name a capture of the golden base could have contained, which is what this set is for.
   `smoke-tests/${"test"}-verify-select-added-test-arm.ts`,
-  `smoke-tests/${"test"}-zz-2766-golden-added.ts`,
   // The plan-side gate for the same defect: it imports the plan and the selector, so it is an
   // importer of the modules several rows name, and the golden's base commit could not have held it.
   `smoke-tests/${"test"}-verify-select-plan-tree.ts`,
@@ -181,17 +180,12 @@ const rows = GOLDEN_CHANGED_SETS.map((c) => [c.join("+"), c] as const);
  */
 
 // --- the OFF arm is byte-identical to the base commit ------------------------
-// #2766: the added-test row names an offline test the base commit never held, so both arms
-// read a tree that PLANTS it — the state the change under review is in. Without the file the
-// selector refuses that name before the graph, and the shared union selection carries that
-// refusal to every row that batches with it.
-const ADDED_TEST = `smoke-tests/${"test"}-zz-2766-golden-added.ts`;
-const ADDED_TEST_FILE = path.join(extensionDir, ADDED_TEST);
-// An EMPTY body on purpose: a test that read repository text would join the always-run set,
-// and one that imported a module would be reached by that module's other importers. Either
-// would widen the shared selection for rows this table has nothing to say about.
-writeFileSync(ADDED_TEST_FILE, "export {};\n", "utf8");
-try {
+// No planted file: the table's rows are all paths the checkout holds, so nothing here writes
+// into `smoke-tests/`. A planted test was unsafe under the pool — a sibling suite read the
+// planted file into its own graph, and this gate's `rmSync` deleted a file another selection was
+// lexing. The added-test row the table no longer carries is judged on a tree its own gate owns,
+// in `test-verify-select-added-test-arm.ts`.
+{
   await withEnv({ PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS: "0" }, () => {
   // One read of the tree for the whole OFF arm, taken inside the pin so the context records the
   // OFF verdict: every selection below is judged by it, whatever the environment says later.
@@ -358,8 +352,6 @@ const MUST_DIFFER = [
       `the ON arm still selects tests for a src change (${srcSel.tests.length})`,
     );
   });
-} finally {
-  rmSync(ADDED_TEST_FILE, { force: true });
 }
 
 // --- the switch's truth table ------------------------------------------------
