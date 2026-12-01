@@ -35,6 +35,7 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
 import { changedSet } from "./lean/build-git.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
+import { REVIEW_DEADLINE_RESERVE_MS } from "./lean/review-bound.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import {
   type BudgetArms,
@@ -79,11 +80,11 @@ export interface DirectCtx {
   run: {
     branch: string;
     baseSha: string;
-    /** The host deadline, which clamps the head's gate (`lean-direct-gate-wall.ts`). */
-    deadlineMs?: number;
+    /** The host deadline, or `undefined`; it clamps the head's gate (`lean-direct-gate-wall.ts`). */
+    deadlineMs: number | undefined;
   };
   /** The run's clock, the deadline's reference. */
-  now?: () => number;
+  now: () => number;
 }
 
 /** The step's outside calls; production wires them from the engine's own seams. */
@@ -279,7 +280,12 @@ export async function runDirectAttempt(
   // red at the base is worth a reviewer's eyes and costs the run no builder round.
   let verify: DirectVerify;
   try {
-    verify = await directVerifyOutcome(ctx, deps.verifyDeps ?? directVerifyDeps());
+    // The review reserve rides on top of the allowance: a gate the deadline cuts still leaves publish
+    // and review the room the engine needs to start them, so the head ships.
+    verify = await directVerifyOutcome(
+      { ...ctx, reserveMs: REVIEW_DEADLINE_RESERVE_MS },
+      deps.verifyDeps ?? directVerifyDeps(),
+    );
   } catch (err) {
     verify = {
       verdict: "unknown",

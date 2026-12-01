@@ -90,7 +90,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       run: {
         branch,
         baseSha: ctx.run.baseSha,
-        ...(ctx.run.deadlineMs === undefined ? {} : { deadlineMs: ctx.run.deadlineMs }),
+        deadlineMs: ctx.run.deadlineMs,
       },
     },
     deps,

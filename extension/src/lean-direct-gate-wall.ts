@@ -34,15 +34,30 @@ export interface GateClock {
   why: () => string;
 }
 
-/** The gate's clock: the tighter of the operator's wall and the host deadline less its allowance. */
-export function gateClock(deadlineMs: number | undefined, now: () => number): GateClock {
+/**
+ * The gate's clock: the tighter of the operator's wall and the host deadline less the handoff
+ * allowance and `reserveMs`. The `direct` step passes the review reserve, so a cut gate still leaves
+ * publish and review their room (the engine starts no step inside the allowance alone); a proof-fix
+ * round's gate, already inside review, passes 0.
+ */
+export function gateClock(
+  deadlineMs: number | undefined,
+  now: () => number,
+  reserveMs: number,
+): GateClock {
   const wallMs = directGateWallMs();
   const started = Date.now();
   const wallLeft = (): number =>
     wallMs === undefined ? Number.POSITIVE_INFINITY : wallMs - (Date.now() - started);
   const deadlineLeft = (): number => {
     try {
-      return clampToCycleDeadline(deadlineMs, now(), Number.POSITIVE_INFINITY, "direct gate leg");
+      if (deadlineMs === undefined) return Number.POSITIVE_INFINITY;
+      return clampToCycleDeadline(
+        deadlineMs - reserveMs,
+        now(),
+        Number.POSITIVE_INFINITY,
+        "direct gate leg",
+      );
     } catch {
       return 0;
     }
@@ -51,7 +66,7 @@ export function gateClock(deadlineMs: number | undefined, now: () => number): Ga
     left: () => Math.min(wallLeft(), deadlineLeft()),
     why: () =>
       deadlineLeft() <= wallLeft()
-        ? "the cycle deadline, less the handoff allowance, was reached before this leg could finish"
+        ? `the cycle deadline, less the handoff allowance${reserveMs > 0 ? " and the review reserve" : ""}, was reached before this leg could finish`
         : `the direct gate's wall of ${String(wallMs)} ms was reached before this leg could finish`,
   };
 }

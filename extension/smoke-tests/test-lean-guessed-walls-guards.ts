@@ -45,9 +45,17 @@ function assert(cond: boolean, msg: string): void {
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const tmp = mkdtempSync(path.join(tmpdir(), "lean-walls-guards-"));
 
-// ── (H1a) the direct gate on a near deadline ────────────────────────────────
+// ── (H1a) the direct gate on a near deadline: cut, and the head still SHIPS ────────
+// The run's clock is real time from the fixture's epoch, plus an offset the suite itself bumps 16
+// minutes once it has run 8 s. A gate that may run to deadline − allowance (the line where the engine
+// starts nothing) lives through the bump and leaves publish no room; a gate clamped to keep the review
+// reserve is cut first, and publish pushes the delivered head.
 {
   const allowance = 2_000;
+  const reserve = 15 * 60_000;
+  const offsetFile = path.join(tmp, "clock-offset");
+  const offset = (): number =>
+    existsSync(offsetFile) ? Number(readFileSync(offsetFile, "utf8").trim()) || 0 : 0;
   const started = Date.now();
   const ran = await withEnv(
     {
@@ -55,32 +63,49 @@ const tmp = mkdtempSync(path.join(tmpdir(), "lean-walls-guards-"));
       PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
       PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: undefined,
       PI_ENSEMBLE_HANDOFF_TIMEOUT_MS: String(allowance),
-      // Room to start the step, and a few seconds for the gate past the allowance.
-      PI_ENSEMBLE_CYCLE_DEADLINE: String(ON_NOW + allowance + 6_000),
+      // Room for the step, the review reserve, and a few seconds of gate.
+      PI_ENSEMBLE_CYCLE_DEADLINE: String(ON_NOW + allowance + reserve + 6_000),
     },
     () =>
       runDirectCase({
         turns: [{ writes: SOURCE_WRITE }],
         directFirst: true,
         telemetryGate: {
-          verify: { ...PROJECT_SUITE, fast: "sleep 30; ./run-all.sh" },
+          verify: {
+            ...PROJECT_SUITE,
+            fast: `sleep 8; echo 960000 > ${offsetFile}; sleep 30; ./run-all.sh`,
+          },
           testDir: "tests",
         },
         suiteFiles: suiteFilesOf("tests/retry_test.ts"),
-        // A clock that runs, from the fixture's epoch.
-        now: () => ON_NOW + (Date.now() - started),
+        now: () => ON_NOW + (Date.now() - started) + offset(),
       }),
   );
   const ms = Date.now() - started;
-  const oc = ran.result.run.steps.find((s) => s.state === "direct")?.outcome;
-  assert(oc?.kind === "delivered", `(H1a) the head still ships (got ${String(oc?.kind)})`);
+  const steps = ran.result.run.steps;
+  const oc = steps.find((s) => s.state === "direct")?.outcome;
+  assert(oc?.kind === "delivered", `(H1a) the direct step delivered (got ${String(oc?.kind)})`);
   assert(
     oc?.directVerify?.verdict === "unknown" && /deadline/.test(String(oc?.directVerify?.reason)),
     `(H1a) the gate cut by the deadline is unknown, naming the deadline (got ${JSON.stringify(oc?.directVerify)})`,
   );
+  assert(ms < 30_000, `(H1a) the gate was cut, not run through the suite (${ms} ms)`);
+  const publish = steps.find((s) => s.state === "publish");
   assert(
-    ms < 25_000,
-    `(H1a) the gate stopped at the deadline, not after the 30 s suite (${ms} ms)`,
+    publish?.outcome !== undefined && publish.outcome.kind !== "error",
+    `(H1a) publish ran after the gate (got ${JSON.stringify(publish?.outcome ?? ran.result.run.stopReason ?? null).slice(0, 300)})`,
+  );
+  const delivered = oc?.kind === "delivered" ? (oc.directHead ?? "") : "";
+  const remote = (() => {
+    try {
+      return git(ran.repoRoot, "ls-remote", "origin");
+    } catch {
+      return "";
+    }
+  })();
+  assert(
+    delivered !== "" && remote.includes(delivered),
+    `(H1a) origin carries the delivered head ${delivered.slice(0, 12)}`,
   );
 }
 

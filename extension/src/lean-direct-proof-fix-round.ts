@@ -122,7 +122,7 @@ export async function gateAt(r: RoundCtx): Promise<DirectVerify> {
   const run = {
     branch: r.ctx.run.branch,
     baseSha: r.ctx.run.baseSha,
-    ...(r.ctx.run.deadlineMs === undefined ? {} : { deadlineMs: r.ctx.run.deadlineMs }),
+    deadlineMs: r.ctx.run.deadlineMs,
   };
   const derived = r.ctx.run.derivedSpec;
   return directVerifyOutcome(
@@ -131,6 +131,8 @@ export async function gateAt(r: RoundCtx): Promise<DirectVerify> {
       issue: r.ctx.issue,
       run: derived === undefined ? run : { ...run, derivedSpec: derived },
       now: r.ctx.now,
+      // Already inside review, whose own stop keeps publish's room: the allowance alone.
+      reserveMs: 0,
     },
     { exec: r.deps.exec, loadConfig: r.deps.loadConfig, fetchIssueBody: r.deps.fetchIssueBody },
   ).catch((err: unknown): DirectVerify => ({ verdict: "unknown", reason: (err as Error).message }));

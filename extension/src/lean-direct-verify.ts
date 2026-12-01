@@ -68,8 +68,9 @@ export interface DirectVerify {
 export interface DirectRun {
   branch: string;
   baseSha: string;
-  /** The host's cycle deadline, when the run has one: every gate leg is clamped to it. */
-  deadlineMs?: number;
+  /** The host's cycle deadline, or `undefined` when the run has none: every gate leg is clamped to
+   *  it. Required, so a caller cannot drop the clamp by leaving it out. */
+  deadlineMs: number | undefined;
   /** The derived contract, when the run has one — read by the spec accessor the criteria come from. */
   derivedSpec?: import("./lean/state-derived-spec.ts").DerivedSpec;
 }
@@ -80,7 +81,10 @@ export interface DirectVerifyCtx {
   issue: number;
   run: DirectRun;
   /** The run's clock; the deadline is read against it. */
-  now?: () => number;
+  now: () => number;
+  /** Room the gate leaves before the deadline on top of the handoff allowance: the review reserve
+   *  in `direct`, 0 for a proof-fix round's gate (already inside review). */
+  reserveMs: number;
 }
 
 /** One leg's answer: `undefined` passed, `judged` failed the work, `refused` declined to grade. */
@@ -167,7 +171,7 @@ export async function directVerifyOutcome(
   const timeoutMs = deps.timeoutMs ?? TIER_TIMEOUT_MS;
   // The gate's clock (`lean-direct-gate-wall.ts`): the host deadline and any operator wall. Every
   // leg's timeout is what is left of it, and a leg that would start past it records a refusal naming it.
-  const clock = gateClock(ctx.run.deadlineMs, ctx.now ?? Date.now);
+  const clock = gateClock(ctx.run.deadlineMs, ctx.now, ctx.reserveMs);
   const left = clock.left;
   const bounded = (): number => Math.max(1, Math.min(timeoutMs, left()));
   // A leg the wall cut was killed mid-run, so its own cleanup never ran: whatever it left in the tree
