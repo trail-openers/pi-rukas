@@ -6,9 +6,11 @@
 import { normaliseDirectBuild } from "./lean-direct-fold.ts";
 import {
   type CheckState,
+  PROOF_CHECKS_TOTAL_MS,
   type ProofClock,
   type ProofFinding,
   checkState,
+  proofClock,
 } from "./lean-direct-proof-review-checks.ts";
 import { layChecks } from "./lean-direct-proof-review-tree.ts";
 import { type DirectVerify, directVerifyOutcome } from "./lean-direct-verify.ts";
@@ -32,8 +34,14 @@ export interface RoundCtx {
   checks: ReadonlyMap<string, Buffer>;
   env: NodeJS.ProcessEnv;
   stopped: () => string | undefined;
-  /** The step's ONE check clock: the review's own runs and every pass of the loop share it. */
-  clock: ProofClock;
+}
+
+/**
+ * A FRESH check clock for one pass: `PROOF_CHECKS_TOTAL_MS` from now, under the step's own stop. Per
+ * pass, so a fixer's or the gate's wall never spends the next pass's checks.
+ */
+export function passClock(r: Pick<RoundCtx, "stopped">): ProofClock {
+  return proofClock(PROOF_CHECKS_TOTAL_MS, r.stopped);
 }
 
 /** Fold the round's tree, source only; the new head, or why there is none (`""`: no change). */
@@ -76,10 +84,11 @@ export async function statesAt(
 ): Promise<Map<string, CheckState> | string> {
   if (!(await layChecks(r.deps, r.ctx.repoRoot, r.scratch, head, r.checks)))
     return `the scratch tree could not be put at ${head.slice(0, 12)}`;
+  const clock = passClock(r);
   const states = new Map<string, CheckState>();
   for (const f of findings) {
     if (states.has(f.check)) continue;
-    const s = await checkState(r.scratch, f, { env: r.env, clock: r.clock });
+    const s = await checkState(r.scratch, f, { env: r.env, clock });
     if (s.stopped !== undefined) return `stopped: ${s.stopped}`;
     states.set(f.check, s);
   }

@@ -11,7 +11,9 @@
  *  - (X13) a ref the fixer moves ends the step as `review incomplete`, like the reviewer;
  *  - (X14) a fixer that COMMITS its fix moves only the run's own branch: the fold takes it;
  *  - (X15) guards are capped at six, CRITICAL first: a seventh green check guards nothing;
- *  - (X16) a guard reading the clock stops means no round runs, disclosed on a `done`.
+ *  - (X16) a guard reading the clock stops means no round runs, disclosed on a `done`;
+ *  - (X17) a fixer that runs past 15 minutes does not spend the next pass's check clock: each check
+ *    pass gets its own, so the round is accepted.
  */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -329,6 +331,34 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
     `(X16) a guard reading cut by the clock runs no round (${r.children}: ${reason || r.threw?.message})`,
   );
   rmSync(tmp, { recursive: true, force: true });
+}
+
+// (X17) a slow fixer (the stub moves the wall clock 16 minutes on) is followed by an accepted round.
+{
+  const realNow = Date.now;
+  try {
+    const r = await direct(
+      children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [
+        (wt) => {
+          const skew = 16 * 60_000;
+          Date.now = () => realNow() + skew;
+          return fixAdd()(wt);
+        },
+      ]),
+      undefined,
+      deps,
+      () => {},
+      () => {},
+      ON,
+    );
+    const reason = r.outcome?.reason ?? "";
+    assert(
+      r.outcome?.kind === "done" && /rounds=1 accepted=1/.test(reason),
+      `(X17) a slow fixer's round is still judged and accepted (${reason || r.threw?.message})`,
+    );
+  } finally {
+    Date.now = realNow;
+  }
 }
 
 cleanupRoots();

@@ -42,6 +42,7 @@ import {
   gateAt,
   gateProblem,
   originHead,
+  passClock,
   pushBranch,
   statesAt,
 } from "./lean-direct-proof-fix-round.ts";
@@ -160,7 +161,9 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
   const tracked = [...i.judged.filter(isProven).map((j) => j.finding), ...guards];
 
   while (blocking.length > 0 && typeof before !== "string") {
-    const stop = i.stopped();
+    // Asked before a fixer is bought: the step's stop, and whether a check pass could start at all. A
+    // round whose checks cannot run cannot be accepted, so it buys nobody.
+    const stop = i.stopped() ?? passClock(i).stop();
     if (stop !== undefined) {
       notes.push(`stopped before round ${String(rounds + 1)}: ${stop}`);
       break;
