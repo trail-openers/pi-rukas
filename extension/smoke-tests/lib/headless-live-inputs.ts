@@ -147,7 +147,7 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   // #2611 — the bound on the ONE same-session explore re-ask.
   ["PI_ENSEMBLE_EXPLORE_REASK_BOUND_MS", exploreReaskBoundMs],
   ["PI_ENSEMBLE_SETTLED_REAP_MS", settledReapMs],
-  ["PI_ENSEMBLE_LENS_BOUND_MS", lensChildBoundMs],
+  ["PI_ENSEMBLE_LENS_BOUND_MS", () => lensChildBoundMs() ?? null],
   // #1742 — the per-lens-fix-dispatch caller ceiling.
   ["PI_ENSEMBLE_LENS_FIX_BOUND_MS", () => lensFixBoundMs()],
   // #1779 — the escape hatch for the lens-fix partial-fix conversion (a bound
@@ -310,7 +310,7 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   // Both read `PI_ENSEMBLE_DISPATCH_CAPS`, so SWITCHES clears it: a headless run
   // must resolve the same numbers the live readers do with the caps on.
   ["PI_ENSEMBLE_REVIEW_BASH_TIMEOUT_MS", () => reviewBashBoundSeconds()! * 1000],
-  ["PI_ENSEMBLE_ADVERSARIAL_BOUND_MS", adversarialChildBoundMs],
+  ["PI_ENSEMBLE_ADVERSARIAL_BOUND_MS", () => adversarialChildBoundMs() ?? null],
   ["PI_ENSEMBLE_REVIEW_WALL_CLOCK_MS", () => reviewWallClockMs()],
   ["PI_ENSEMBLE_SESSION_REATTACH", sessionReattachEnabled],
   ["PI_ENSEMBLE_TRANSIENT_RETRY", transientRetryEnabled],

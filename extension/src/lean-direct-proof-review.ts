@@ -85,6 +85,7 @@ import {
   dispatchUsageRow,
 } from "./lean/step-budget.ts";
 import { adversarialChildBoundMs } from "./review-bounds.ts";
+import { tighterBound } from "./spawn-child-bound.ts";
 import { worktreePath } from "./worktree.ts";
 
 /** Whether a direct-only run's review is the one proof reviewer. Only `"0"` turns it off. */
@@ -225,10 +226,7 @@ export async function directProofReview(
           prompt: proofReviewPrompt({ issue, issueBody, run: ctx.run, base, head, directVerify }),
         },
         {
-          childBoundMs: Math.min(
-            budgetBoundMs ?? Number.POSITIVE_INFINITY,
-            adversarialChildBoundMs(),
-          ),
+          childBoundMs: tighterBound(budgetBoundMs, adversarialChildBoundMs()),
           writeFence: fixWriteFence(scratch, repoRoot, issue),
           ...arms,
         },

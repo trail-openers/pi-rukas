@@ -55,7 +55,6 @@ import {
 import { layChecks, refsMoved, refsSnapshot } from "./lean-direct-proof-review-tree.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
-import { FIX_BOUND_MS } from "./lean/review.ts";
 import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import {
@@ -186,7 +185,7 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
           prompt: proofFixPrompt({ issue, issueBody: i.issueBody, worktree: wt, blocking }),
         },
         {
-          childBoundMs: Math.min(FIX_BOUND_MS, budgetBoundMs ?? Number.POSITIVE_INFINITY),
+          childBoundMs: budgetBoundMs,
           writeFence: directWriteFence(wt, repoRoot, issue),
           ...arms,
           extraArgs: ["--no-skills"],

@@ -71,10 +71,19 @@ export function settledReapMs(): number {
   return envMs("PI_ENSEMBLE_SETTLED_REAP_MS", 60_000);
 }
 
-/** A lens child's bound (policy default 30 min, #1564). A lens ended at it is
- *  not retried: its lane is recorded not-reviewed and the round is incomplete. */
-export function lensChildBoundMs(): number {
-  return envMs("PI_ENSEMBLE_LENS_BOUND_MS", 30 * MINUTE_MS);
+/** An operator's lens child bound (`PI_ENSEMBLE_LENS_BOUND_MS`, #1564), or none:
+ *  absent is no bound (#2759 retired the 30-minute guess; the silence detectors end
+ *  a hung lens). A lens ended at it is not retried: its lane is recorded
+ *  not-reviewed and the round is incomplete. */
+export function lensChildBoundMs(): number | undefined {
+  const n = Number(process.env.PI_ENSEMBLE_LENS_BOUND_MS);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+/** The tightest of the bounds given, or `undefined` when none is set (no bound). */
+export function tighterBound(...bounds: Array<number | undefined>): number | undefined {
+  const set = bounds.filter((b): b is number => b !== undefined);
+  return set.length === 0 ? undefined : Math.min(...set);
 }
 
 /** Time between the wrap-up steer and the kill (policy: 10 min). */

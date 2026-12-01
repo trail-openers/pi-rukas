@@ -20,7 +20,6 @@ import {
   type VerdictReaskFn,
   reaskRoundOnce,
 } from "../src/adversarial-verdict-reask.ts";
-import { FIX_BOUND_MS } from "../src/lean/review.ts";
 import type { BudgetArms, BudgetOpts } from "../src/lean/step-budget.ts";
 import { adversarialChildBoundMs } from "../src/review-bounds.ts";
 import { childBoundGraceMs, lensChildBoundMs } from "../src/spawn-child-bound.ts";
@@ -60,10 +59,13 @@ interface Armed {
 }
 
 /** Where a child armed with `a` is killed, from its dispatch: its bound plus its grace. */
-function killAt(a: Armed | undefined, cap: number): number {
+/** `cap` is the child's own knob, or undefined: none ships by default since #2759. */
+function killAt(a: Armed | undefined, cap: number | undefined): number {
   if (a === undefined) return Number.POSITIVE_INFINITY;
   return (
-    a.at + Math.min(cap, a.bound ?? Number.POSITIVE_INFINITY) + (a.grace ?? childBoundGraceMs())
+    a.at +
+    Math.min(cap ?? Number.POSITIVE_INFINITY, a.bound ?? Number.POSITIVE_INFINITY) +
+    (a.grace ?? childBoundGraceMs())
   );
 }
 
@@ -152,7 +154,7 @@ for (const allowance of [ALLOWANCE_MS, 5 * MIN]) {
     lensLate !== undefined && lensKill <= line,
     `(a) a lens sent at ${at} is killed by deadline + allowance (kill ${String((lensKill - DEADLINE) / MIN)} min past the deadline; allowance ${String(allowance / MIN)})`,
   );
-  const fixKill = killAt(r.fixer[0], FIX_BOUND_MS);
+  const fixKill = killAt(r.fixer[0], undefined);
   assert(
     r.fixer[0]?.at === LATE && fixKill <= line,
     `(b) the fixer sent at ${at} is killed by deadline + allowance (kill ${String((fixKill - DEADLINE) / MIN)} min past the deadline)`,
@@ -167,11 +169,11 @@ for (const allowance of [ALLOWANCE_MS, 5 * MIN]) {
     gateLate?.reask !== undefined && LATE + gateLate.reask <= line,
     `(d) the gate's loop is handed the line its verdict re-ask may not outlive (${String(gateLate?.reask)})`,
   );
-  // The first lens, sent at the step's start, still gets its own cap: a bound only ever tightens.
+  // The first lens, sent at the step's start, has no cap of its own since #2759 (it was 30 min):
+  // the deadline alone bounds it, and still lands its kill inside the line.
   assert(
-    r.lens[0]?.at === START &&
-      killAt(r.lens[0], lensChildBoundMs()) - START <= lensChildBoundMs() + childBoundGraceMs(),
-    `(a) a lens sent with room to spare keeps its own cap (${JSON.stringify(r.lens[0])})`,
+    r.lens[0]?.at === START && killAt(r.lens[0], lensChildBoundMs()) <= line,
+    `(a) a lens sent with room to spare is bounded by the deadline alone (${JSON.stringify(r.lens[0])})`,
   );
 }
 
@@ -234,7 +236,8 @@ for (const allowance of [ALLOWANCE_MS, 5 * MIN]) {
       all.length === 4 &&
       all.every((a) => a.bound === 45 * MIN && a.grace === undefined && a.reask === undefined) &&
       r.fixer.length === 1 &&
-      r.fixer[0]?.bound === Math.min(FIX_BOUND_MS, 45 * MIN) &&
+      // #2759 — no 20-minute fixer cap: the row bounds the fixer as it bounds every child.
+      r.fixer[0]?.bound === 45 * MIN &&
       r.fixer[0]?.grace === undefined,
     `(f) with no deadline the row bounds every child and no grace travels (${JSON.stringify({ lens: r.lens, gate: r.gate, fixer: r.fixer, kind: r.outcome?.kind, threw: r.threw?.message })})`,
   );

@@ -44,6 +44,10 @@ import { adversarialChildBoundMs } from "./review-bounds.ts";
 import type { DispatchResult } from "./types.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 
+/** The re-ask continuation's wall when no operator bound is set: it is a resumed session with no
+ *  silence detector, so nothing else ends a hung one (#2759 kept it; it was the reviewer's 30 min). */
+const REASK_CONTINUATION_BOUND_MS = 30 * 60_000;
+
 /** The one prompt the re-ask is given: the grammar again, and nothing to do but restate. */
 export const PROOF_REASK_PROMPT = [
   "Your previous reply could not be read: a line in it looked like a finding but was not in the required format, or it did not end with the done line.",
@@ -124,7 +128,11 @@ export async function reaskProofReply(
   const transcript = opts.reviewer.transcriptPath;
   if (typeof transcript !== "string" || transcript === "")
     return { ...head, ok: false, why: "the reviewer left no session to resume" };
-  const boundMs = continuationBoundMs(opts.budget, adversarialChildBoundMs());
+  // A continuation runs under no silence detector, so it keeps a wall of its own (#2759).
+  const boundMs = continuationBoundMs(
+    opts.budget,
+    adversarialChildBoundMs() ?? REASK_CONTINUATION_BOUND_MS,
+  );
   const started = Date.now();
   let outcome: ContinuationOutcome;
   try {

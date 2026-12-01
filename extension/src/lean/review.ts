@@ -119,7 +119,7 @@ import type { Outcome, ReviewBoundRecord } from "./state.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 import { armBudget, budgetFor } from "./step-budget.ts";
 
-/** The fixer's wall clock, the shape the other steps pass as `childBoundMs`. */
+/** A fixer CONTINUATION's wall: it runs under no silence detector, so this is its hang guard (#2759). */
 export const FIX_BOUND_MS = 20 * 60_000;
 
 /**

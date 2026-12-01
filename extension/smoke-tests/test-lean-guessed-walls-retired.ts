@@ -16,8 +16,15 @@
  */
 
 import type { ChildProcess } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { noteCycleDeadline, runWithCycleClock } from "../src/cycle-deadline-clock.ts";
 import { maxMinutesLimit, parseMaxMinutes } from "../src/dispatch-budget-params.ts";
+import { defaultConfig } from "../src/lean/config.ts";
+import { reviewDeps } from "../src/lean/review-deps.ts";
+import type { BudgetArms } from "../src/lean/step-budget.ts";
+import { adversarialChildBoundMs } from "../src/review-bounds.ts";
+import { lensChildBoundMs } from "../src/spawn-child-bound.ts";
+import type { DispatchResult, DispatchSpec } from "../src/types.ts";
 import { directGateWallMs } from "../src/lean-direct-gate-wall.ts";
 import { passClock } from "../src/lean-direct-proof-fix-round.ts";
 import * as proofChecks from "../src/lean-direct-proof-review-checks.ts";
@@ -29,6 +36,18 @@ import { spawnBackstopMs } from "../src/spawn-support.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { runDirectCase } from "./lib/lean-direct-on-arm.ts";
 import { PROJECT_SUITE, SOURCE_WRITE, suiteFilesOf } from "./lib/lean-direct-rows.ts";
+import {
+  BRANCH,
+  cleanupRoots,
+  ctxFor,
+  depsWith,
+  git,
+  makeRepo,
+  rejectsThenClears,
+  result,
+  runStep,
+  setup,
+} from "./lib/lean-review-fixtures.ts";
 
 let failed = 0;
 function assert(cond: boolean, msg: string): void {
@@ -213,5 +232,112 @@ for (const [raw, want] of [
     "PROOF: the step's own stop (its deadline reserve) still stops the checks",
   );
 }
+
+// ── review children: the lens (was 30 min), adversarial reviewer (30) and fixer (20) bounds ─────
+// Each is a spawned child under the silence detectors; a host deadline still reaches it through the
+// step's armed bound. An explicit env knob or `budgets.review.minutes` still bounds it.
+await withEnv(
+  { PI_ENSEMBLE_LENS_BOUND_MS: undefined, PI_ENSEMBLE_ADVERSARIAL_BOUND_MS: undefined },
+  async () => {
+    assert(
+      lensChildBoundMs() === undefined,
+      `REVIEW: absent PI_ENSEMBLE_LENS_BOUND_MS is no lens bound (got ${String(lensChildBoundMs())})`,
+    );
+    assert(
+      adversarialChildBoundMs() === undefined,
+      `REVIEW: absent PI_ENSEMBLE_ADVERSARIAL_BOUND_MS is no reviewer bound (got ${String(adversarialChildBoundMs())})`,
+    );
+  },
+);
+await withEnv(
+  { PI_ENSEMBLE_LENS_BOUND_MS: "60000", PI_ENSEMBLE_ADVERSARIAL_BOUND_MS: String(5 * HOUR) },
+  async () => {
+    assert(lensChildBoundMs() === 60_000, "REVIEW: an explicit lens bound still applies");
+    assert(
+      adversarialChildBoundMs() === 5 * HOUR,
+      `REVIEW: an explicit reviewer bound applies as set, with no built-in ceiling (got ${String(adversarialChildBoundMs())})`,
+    );
+  },
+);
+/** What the lean lens seam hands the lens engine, for one env and one armed budget. */
+async function lensDelivered(
+  env: Record<string, string | undefined>,
+  budgetOpts: Record<string, unknown>,
+): Promise<Record<string, unknown> | undefined> {
+  return withEnv(env, async () => {
+    const calls: Record<string, unknown>[] = [];
+    const deps = reviewDeps(false);
+    deps.lensEngine = (async (opts: Record<string, unknown>) => {
+      calls.push(opts);
+      return { verdict: "APPROVED", findings: [], lenses: [], usage: undefined } as never;
+    }) as never;
+    await deps.lens({
+      base: "0123456789abcdef0123456789abcdef01234567",
+      head: "0123456789abcdef0123456789abcdef01234568",
+      branch: "lean/issue-7",
+      cwd: "/tmp",
+      wave: "full",
+      pr: undefined,
+      context: "ctx",
+      evidence: undefined,
+      extraFindings: [],
+      headless: false,
+      budget: { opts: budgetOpts, fired: () => undefined } as unknown as BudgetArms,
+    });
+    return calls[0];
+  });
+}
+{
+  const free = await lensDelivered({ PI_ENSEMBLE_LENS_BOUND_MS: undefined }, {});
+  assert(
+    free !== undefined && free.childBoundMs === undefined,
+    `REVIEW: a lean lens child with no knob and no armed bound gets no wall (got ${String(free?.childBoundMs)})`,
+  );
+  const deadline = await lensDelivered(
+    { PI_ENSEMBLE_LENS_BOUND_MS: undefined },
+    { childBoundMs: 3 * HOUR },
+  );
+  assert(
+    deadline?.childBoundMs === 3 * HOUR,
+    `REVIEW: the step's armed bound (the deadline's) reaches the lens past the old 30 min (got ${String(deadline?.childBoundMs)})`,
+  );
+}
+/** What the lean fixer's own dispatch receives, for one `budgets.review` row. */
+async function fixerDelivered(budget: { minutes?: number }): Promise<
+  Record<string, unknown> | undefined
+> {
+  const { repoRoot, baseSha } = makeRepo();
+  await setup({ repoRoot, baseSha, branch: BRANCH, feature: "export const f = 1;\n" });
+  const calls: Record<string, unknown>[] = [];
+  const deps = depsWith({
+    adversarial: rejectsThenClears("1. the finding the fixer will answer"),
+    dispatch: async (spec: DispatchSpec, o: unknown) => {
+      calls.push((o ?? {}) as Record<string, unknown>);
+      const wt = (spec as { cwd: string }).cwd;
+      writeFileSync(`${wt}/fix.ts`, `export const fixed = ${String(calls.length)};\n`);
+      git(wt, "add", "-A");
+      git(wt, "commit", "-q", "-m", `fix: ${String(calls.length)}`);
+      return result({ role: "developer" }) as DispatchResult;
+    },
+  });
+  const cfg = defaultConfig();
+  cfg.budgets.review = { turns: 0, tokens: 0, minutes: 0, ...budget };
+  deps.loadConfig = async () => cfg;
+  await runStep(ctxFor(repoRoot, baseSha, BRANCH), deps);
+  return calls[0];
+}
+{
+  const free = await fixerDelivered({});
+  assert(
+    free !== undefined && free.childBoundMs === undefined,
+    `REVIEW: a lean fixer with no review minutes and no deadline gets no wall (was 20 min; got ${String(free?.childBoundMs)})`,
+  );
+  const explicit = await fixerDelivered({ minutes: 90 });
+  assert(
+    explicit?.childBoundMs === 90 * 60_000,
+    `REVIEW: an explicit budgets.review.minutes of 90 bounds the fixer at 90, not a 20-minute guess (got ${String(explicit?.childBoundMs)})`,
+  );
+}
+cleanupRoots();
 
 process.exit(failed);

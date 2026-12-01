@@ -29,7 +29,7 @@ import { cappedSuffix } from "../lens-review-render.ts";
 import { runLensReview } from "../lens-review.ts";
 import { adversarialChildBoundMs as loopChildBoundMs } from "../review-bounds.ts";
 import { resolveLensReviewThreshold } from "../review-threshold-at-base.ts";
-import { lensChildBoundMs } from "../spawn-child-bound.ts";
+import { lensChildBoundMs, tighterBound } from "../spawn-child-bound.ts";
 import { makeRunId, spawnSpecialist } from "../spawn.ts";
 import { FIXER_DECLINE_RULE } from "../work-driver-lens-issue.ts";
 import { netGitEnv } from "../work-driver-net-git.ts";
@@ -111,7 +111,7 @@ export function reviewDeps(headless: boolean): ReviewDeps {
           commentTimeoutMs: verifyTimeoutMs(),
           processGroup: true,
           ...arms,
-          childBoundMs: Math.min(budgetBoundMs ?? Number.POSITIVE_INFINITY, loopChildBoundMs()),
+          childBoundMs: tighterBound(budgetBoundMs, loopChildBoundMs()),
           // The step's hung-request lever, as the frozen whole minutes: the reading that
           // decides whether the child is quiet. Its abort already rides `arms.signal`.
           ...(budgetStall === undefined ? {} : { stallWindowMinutes: budgetStall.windowMinutes }),
@@ -164,7 +164,7 @@ export function reviewDeps(headless: boolean): ReviewDeps {
         processGroup: true,
         // The operator's own lever, read here: `lensChildBoundMs()` is the single source
         // for a lens child's wall clock, and a literal here would make that knob inert.
-        childBoundMs: Math.min(budgetBoundMs ?? Number.POSITIVE_INFINITY, lensChildBoundMs()),
+        childBoundMs: tighterBound(budgetBoundMs, lensChildBoundMs()),
         // The project's blocking bar, threaded from the step (see `LensArgs.threshold`):
         // without it the layer falls to `DEFAULT_REVIEW_THRESHOLD` — HIGH — and this step
         // buys a fixer for findings the project said are disclosable.

@@ -27,15 +27,14 @@ export async function runFixer(
 ): Promise<DispatchResult> {
   let result: DispatchResult;
   // `arms` is `opts.budget.opts` with `childBoundMs` out of the object AND its type, so no spread
-  // re-supplies it and wins over `FIX_BOUND_MS` (as in `review-deps.ts`). The `stall` arm stays in.
+  // re-supplies it (as in `review-deps.ts`). The `stall` arm stays in.
   const { childBoundMs: budgetBoundMs, ...arms } = opts.budget.opts;
   try {
     result = await deps.dispatch(
       { role: FIXER_ROLE, prompt: fixPrompt(opts), cwd: opts.worktree },
       {
-        // The smaller of the step's ceiling and the armed budget's: a budget may
-        // only ever TIGHTEN the bound of the step's most expensive child.
-        childBoundMs: Math.min(FIX_BOUND_MS, budgetBoundMs ?? Number.POSITIVE_INFINITY),
+        // The step's armed bound alone: no built-in minutes (#2759).
+        childBoundMs: budgetBoundMs,
         // The fixer is a developer with a worktree and a contract, so it gets the
         // same fence `build`'s builder gets: without one a fixer could write
         // anywhere the process can. Same scratch shape as `BuildDispatch`, and the
