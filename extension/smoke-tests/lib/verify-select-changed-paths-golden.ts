@@ -73,7 +73,7 @@ export const GOLDEN_CHANGED_SETS: readonly (readonly string[])[] = [
   // what makes it a fair off-arm row: it pins the arm's answer for an added test without
   // depending on the roster the tree grew since the golden base. The name is assembled
   // from pieces so this gate is not itself an exact namer of it.
-  [`smoke-tests/${"test"}-zz-2766-added.ts`],
+  [`smoke-tests/${"test"}-zz-2766-golden-added.ts`],
   
   
   [],

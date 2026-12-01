@@ -83,7 +83,10 @@ const GATE_OWN_NAMES = new Set([
   // modules several rows name; the test imports nothing and is imported by nothing. Neither
   // name a capture of the golden base could have contained, which is what this set is for.
   `smoke-tests/${"test"}-verify-select-added-test-arm.ts`,
-  `smoke-tests/${"test"}-zz-2766-added.ts`,
+  `smoke-tests/${"test"}-zz-2766-golden-added.ts`,
+  // The plan-side gate for the same defect: it imports the plan and the selector, so it is an
+  // importer of the modules several rows name, and the golden's base commit could not have held it.
+  `smoke-tests/${"test"}-verify-select-plan-tree.ts`,
 ]);
 
 /**
@@ -182,7 +185,7 @@ const rows = GOLDEN_CHANGED_SETS.map((c) => [c.join("+"), c] as const);
 // read a tree that PLANTS it — the state the change under review is in. Without the file the
 // selector refuses that name before the graph, and the shared union selection carries that
 // refusal to every row that batches with it.
-const ADDED_TEST = `smoke-tests/${"test"}-zz-2766-added.ts`;
+const ADDED_TEST = `smoke-tests/${"test"}-zz-2766-golden-added.ts`;
 const ADDED_TEST_FILE = path.join(extensionDir, ADDED_TEST);
 // An EMPTY body on purpose: a test that read repository text would join the always-run set,
 // and one that imported a module would be reached by that module's other importers. Either

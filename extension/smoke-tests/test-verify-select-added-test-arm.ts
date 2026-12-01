@@ -60,7 +60,13 @@ const assert = (c: boolean, m: string) => {
 };
 
 const extensionDir = path.resolve(import.meta.dirname, "..");
-const ADDED = `smoke-tests/${"test"}-zz-2766-added.ts`;
+// Two gates plant an added test into the same `smoke-tests/` directory and the pool runs them
+// side by side, so each gate owns its OWN planted name: sharing one name meant one gate's
+// `rmSync` deleted the other's file mid-selection, and `buildGraph` died on the ENOENT rather
+// than any assertion failing. This gate plants the golden table's added-test row; the agreement
+// gate plants the row the agreement table carries. Assembled from pieces so no file here is an
+// exact namer of the name the selector is asked about.
+const ADDED = `smoke-tests/${"test"}-zz-2766-golden-added.ts`;
 const ADDED_FILE = path.join(extensionDir, ADDED);
 
 assert(
