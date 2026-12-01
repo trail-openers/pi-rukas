@@ -16,13 +16,19 @@
  * `proof-reviewer` row, whatever it answered; a refusal that spawned nothing bills nothing. A
  * re-ask the bound ended is read through the step budget's own `fired`, as the reviewer's kill is.
  *
- * The answer is held to the FIRST reply's evidence (`proofReplyEvidence`), fail-closed: a re-ask
- * that answers `REVIEW: DONE` alone over a reply that had finding-shaped lines, that returns fewer
- * findings than the first reply wrote in grammar, or that drops or downgrades one of them (matched
- * on check path, severity no lower) is unreadable — a re-ask must never turn a review with findings
- * into a clean one. The one reply that may re-ask to zero findings is one with no finding-shaped
- * line at all, i.e. one that failed only on its done line.
+ * The answer is held to the FIRST reply's evidence (`proofReplyEvidence`), fail-closed. It is
+ * refused when it reports no finding over a first reply that had a finding-shaped line, fewer
+ * findings than the first reply wrote in grammar, more findings than the first reply had
+ * finding-shaped lines, or no restatement (same normalised check path, severity no lower) of one of
+ * the first reply's grammar-valid findings. What is RUN is the first reply's grammar-valid findings
+ * verbatim — severity, check, command and claim as first written — plus only those re-ask findings
+ * on a check no first-reply finding names, after them. So a re-ask cannot drop, downgrade or re-word
+ * a finding the first reply already wrote in grammar; what it adds is bounded by the first reply's
+ * shaped-line count and is only as trustworthy as the re-ask itself. The one reply that may re-ask
+ * to zero findings is one with no finding-shaped line at all, i.e. one that failed only on its done
+ * line.
  */
+import path from "node:path";
 import type { ContinuationOutcome } from "./developer-session-continuation.ts";
 import { continuationBoundMs, continuationRow } from "./fixer-truncation.ts";
 import {
@@ -58,23 +64,44 @@ export type ProofReaskResult = { firstShaped: number; ran: boolean } & (
 );
 
 const rank = (f: ProofFinding): number => PROOF_SEVERITIES.indexOf(f.severity);
+const norm = (check: string): string => path.posix.normalize(check);
 
-/** Why `answer` falls short of what the first reply already wrote, or `undefined` when it does not. */
-function shortOf(
+/**
+ * The findings to run, or why `answer` falls short of the first reply. The first reply's
+ * grammar-valid findings are kept verbatim and go first; from the answer, only findings on a check no
+ * first-reply finding names are added. Each first-reply finding, most severe first, must be restated
+ * on its (normalised) check at a severity no lower; the least severe such restatement is taken, so
+ * two findings on one check match in either order.
+ */
+function heldTo(
   first: ReturnType<typeof proofReplyEvidence>,
   answer: ProofFinding[],
-): string | undefined {
+): { findings: ProofFinding[] } | { short: string } {
   if (answer.length === 0 && first.shaped > 0)
-    return `it reported no finding over a first reply with ${String(first.shaped)} finding-shaped line(s)`;
+    return {
+      short: `it reported no finding over a first reply with ${String(first.shaped)} finding-shaped line(s)`,
+    };
   if (answer.length < first.valid.length)
-    return `it reported ${String(answer.length)} finding(s) where the first reply wrote ${String(first.valid.length)} in grammar`;
+    return {
+      short: `it reported ${String(answer.length)} finding(s) where the first reply wrote ${String(first.valid.length)} in grammar`,
+    };
+  if (answer.length > first.shaped)
+    return {
+      short: `it reported ${String(answer.length)} finding(s) over a first reply with ${String(first.shaped)} finding-shaped line(s)`,
+    };
   const left = [...answer];
-  for (const f of first.valid) {
-    const i = left.findIndex((g) => g.check === f.check && rank(g) <= rank(f));
-    if (i < 0) return `it dropped or downgraded the first reply's ${f.severity} ${f.check}`;
-    left.splice(i, 1);
+  for (const f of [...first.valid].sort((x, y) => rank(x) - rank(y))) {
+    let pick = -1;
+    left.forEach((g, i) => {
+      const fits = norm(g.check) === norm(f.check) && rank(g) <= rank(f);
+      if (fits && (pick < 0 || rank(g) > rank(left[pick] as ProofFinding))) pick = i;
+    });
+    if (pick < 0)
+      return { short: `it dropped or downgraded the first reply's ${f.severity} ${f.check}` };
+    left.splice(pick, 1);
   }
-  return undefined;
+  const named = new Set(first.valid.map((f) => norm(f.check)));
+  return { findings: [...first.valid, ...answer.filter((g) => !named.has(norm(g.check)))] };
 }
 
 /** Ask the reviewer once more for its finding lines, and read the answer by the strict grammar. */
@@ -144,8 +171,8 @@ export async function reaskProofReply(
   }
   const reply = parseProofReply(outcome.text);
   if (!reply.ok) return { ...ran, ok: false, why: `its answer was unreadable too: ${reply.why}` };
-  const short = shortOf(first, reply.findings);
-  return short === undefined
-    ? { ...ran, ok: true, findings: reply.findings }
-    : { ...ran, ok: false, why: `its answer fell short of the first reply: ${short}` };
+  const held = heldTo(first, reply.findings);
+  return "findings" in held
+    ? { ...ran, ok: true, findings: held.findings }
+    : { ...ran, ok: false, why: `its answer fell short of the first reply: ${held.short}` };
 }

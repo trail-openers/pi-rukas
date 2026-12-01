@@ -239,6 +239,78 @@ for (const [tag, answer] of [
   );
 }
 
+// (N1) a re-ask that restates a valid first-reply finding with a command that proves nothing
+// (`true`) cannot unprove it: the first reply's grammar-valid findings are kept verbatim.
+{
+  const { r, reason } = await reasked(
+    HEADED,
+    `FINDING: HIGH | ${CHECK} | true | a is no longer 1\nREVIEW: DONE`,
+  );
+  invariants("N1 verbatim", r);
+  assert(
+    r.outcome?.kind === "done" &&
+      /findings=1 proven=1 provenRegression=1/.test(reason) &&
+      /reask=true/.test(reason),
+    `(N1) the first reply's command is the one run, not the re-ask's (${reason})`,
+  );
+}
+
+// (N2) a re-ask that reports more findings than the first reply had finding-shaped lines is refused:
+// invented findings could push a first-reply finding past the check cap.
+{
+  const invented = Array.from(
+    { length: 6 },
+    (_, i) =>
+      `FINDING: CRITICAL | proof-checks/x${String(i)}.sh | sh proof-checks/x${String(i)}.sh | made up ${String(i)}`,
+  ).join("\n");
+  const { r, reason } = await reasked(HEADED, `${invented}\n${FINDING}\nREVIEW: DONE`);
+  invariants("N2 over the shaped count", r);
+  assert(
+    r.outcome?.kind === "error" &&
+      /it reported 7 finding\(s\) over a first reply with 2 finding-shaped line/.test(reason),
+    `(N2) a re-ask past the first reply's shaped count stays incomplete (${reason})`,
+  );
+}
+
+// (N2) within one severity the first reply's verbatim findings run ahead of a re-ask-only one.
+{
+  const added = "FINDING: HIGH | proof-checks/new.sh | sh proof-checks/new.sh | an added claim";
+  const { r, reason } = await reasked(HEADED, `${added}\n${FINDING}\nREVIEW: DONE`);
+  invariants("N2 order", r);
+  const verbatim = reason.indexOf("a is no longer 1");
+  const extra = reason.indexOf("an added claim");
+  assert(
+    r.outcome?.kind === "done" && /findings=2/.test(reason) && verbatim >= 0 && verbatim < extra,
+    `(N2) the verbatim finding runs before the added one of the same severity (${reason})`,
+  );
+}
+
+// (N4) paths are compared normalised: `./x` restates `x`.
+{
+  const { r, reason } = await reasked(
+    HEADED,
+    `FINDING: HIGH | ./${CHECK} | sh ./${CHECK} | a is no longer 1\nREVIEW: DONE`,
+  );
+  invariants("N4 normalised path", r);
+  assert(
+    r.outcome?.kind === "done" && /findings=1 proven=1/.test(reason),
+    `(N4) ./${CHECK} restates ${CHECK} (${reason})`,
+  );
+}
+
+// (N4) two findings on one check, restated in swapped order, are each matched (most severe first).
+{
+  const low = `FINDING: LOW | ${CHECK} | sh ${CHECK} | low claim`;
+  const high = `FINDING: HIGH | ${CHECK} | sh ${CHECK} | high claim`;
+  const first = HEADED.replace(FINDING, `${low}\n${high}`);
+  const { r, reason } = await reasked(first, `${high}\n${low}\nREVIEW: DONE`);
+  invariants("N4 swapped order", r);
+  assert(
+    r.outcome?.kind === "done" && /findings=2/.test(reason),
+    `(N4) a swapped restatement of two findings on one check is accepted (${reason})`,
+  );
+}
+
 cleanupRoots();
 if (failures() > 0) process.exit(1);
 console.log("✓ test-lean-direct-proof-review-reask");

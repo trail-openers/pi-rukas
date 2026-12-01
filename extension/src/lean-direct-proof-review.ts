@@ -252,7 +252,8 @@ export async function directProofReview(
     }
     total = reply.findings.length;
     // CRITICAL first, so the cap never skips the most serious findings; a stable sort keeps
-    // the reviewer's own order within a severity.
+    // the reviewer's own order within a severity (after a re-ask, the first reply's verbatim
+    // findings ahead of the re-ask's additions).
     const findings = [...reply.findings].sort(
       (a, b) => PROOF_SEVERITIES.indexOf(a.severity) - PROOF_SEVERITIES.indexOf(b.severity),
     );
