@@ -6,7 +6,9 @@
  * `.pi/work.json` overrides it) and `lean/spec-derive.ts`, which imports that
  * loader, arms the child with it. Declaring the number in either would make the
  * other import it back. The child reads text already in its prompt and has no
- * repository to explore, so it needs neither a builder's turns nor a reviewer's wall clock.
+ * repository to explore, so it needs no builder's turns. No `minutes` (#2759): a minute guess cannot
+ * know the endpoint's speed; the silence detectors end a hung child, and `budgets.derive.minutes`
+ * still bounds it when a repository sets one.
  */
 import type { Budget } from "./config.ts";
 
@@ -14,5 +16,4 @@ import type { Budget } from "./config.ts";
 export const DERIVE_DEFAULT_BUDGET: Budget = Object.freeze({
   turns: 30,
   tokens: 2_000_000,
-  minutes: 10,
 });

@@ -533,7 +533,7 @@ host's deadline (`--timeout` or the cycle env), from which its bound is derived
 per dispatch, and the `review` step's own wall keeps only its deadline reserve.
 A repository that wants a minute ceiling sets `budgets.<state>.minutes` itself.
 | `ci` | 0 | 0 | 30 |
-| `derive` | 30 | 2M | 10 |
+| `derive` | 30 | 2M | — |
 
 A `specify` row bounds each child the step dispatches, not the step: with `PI_ENSEMBLE_LEAN_SPECIFY_REASK` on, one step can pay the adversary, one same-session follow-up for criteria it never submitted, and one fresh retry — up to three times the row in the worst case, which a host sizing a run's budget should count.
 
@@ -541,7 +541,8 @@ A `build` row bounds each child the step dispatches, not the step: with `PI_ENSE
 
 `derive` is not a state — it is the spec-intake child's row (see **Spec intake**
 below), and it exists so an operator can price and bound a drafting pass without
-touching a step's ceiling. The figure is declared in `lean/derive-budget.ts`, the
+touching a step's ceiling. It ships no `minutes` (#2759; was 10): the silence
+detectors end a hung child, and `budgets.derive.minutes` still bounds it when set. The figure is declared in `lean/derive-budget.ts`, the
 leaf both `config.ts` and `spec-derive.ts` read, so the ceiling and the code that
 arms the child with it cannot drift.
 

@@ -18,6 +18,9 @@
 import type { ChildProcess } from "node:child_process";
 import { noteCycleDeadline, runWithCycleClock } from "../src/cycle-deadline-clock.ts";
 import { maxMinutesLimit, parseMaxMinutes } from "../src/dispatch-budget-params.ts";
+import { DERIVE_DEFAULT_BUDGET } from "../src/lean/derive-budget.ts";
+import { deriveBudget } from "../src/lean/spec-derive.ts";
+import { armBudget } from "../src/lean/step-budget.ts";
 import { createWallClockBackstop, spawnWallClockMs } from "../src/spawn-supervision.ts";
 import { spawnBackstopMs } from "../src/spawn-support.ts";
 import { withEnv } from "./lib/env-scope.ts";
@@ -84,5 +87,37 @@ await withEnv({ PI_ENSEMBLE_SPAWN_TIMEOUT_MS: undefined }, async () => {
     `C2: a host deadline still bounds the child with no backstop (got ${JSON.stringify(wall)})`,
   );
 });
+
+// ── B6: the spec-derive child's minutes (was 10) ─────────────────────────────
+// A child: the silence detectors end it if it hangs; turns and tokens still cap it.
+{
+  assert(
+    !Object.hasOwn(DERIVE_DEFAULT_BUDGET, "minutes"),
+    `B6: the shipped derive row carries no minutes (got ${String(DERIVE_DEFAULT_BUDGET.minutes)})`,
+  );
+  const arms = armBudget(deriveBudget());
+  assert(
+    arms.opts.childBoundMs === undefined,
+    `B6: a derive child with no repository row is armed with no minute bound (got ${String(arms.opts.childBoundMs)})`,
+  );
+  assert(
+    arms.fired({ role: "explore", ok: true, ms: 3 * HOUR } as never) === undefined,
+    "B6: a derive child that ran three hours is no budget breach",
+  );
+  assert(
+    DERIVE_DEFAULT_BUDGET.turns === 30 && DERIVE_DEFAULT_BUDGET.tokens === 2_000_000,
+    "B6: the turn and token ceilings stay",
+  );
+  const row = deriveBudget({
+    version: 1,
+    autoMerge: false,
+    verify: {},
+    budgets: { derive: { turns: 5, tokens: 1000, minutes: 2 } },
+  });
+  assert(
+    armBudget(row).opts.childBoundMs === 2 * 60_000,
+    "B6: a .pi/work.json budgets.derive.minutes still bounds the child",
+  );
+}
 
 process.exit(failed);

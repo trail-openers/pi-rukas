@@ -265,13 +265,18 @@ for (const [child, needle, label] of [
 
 // ── The budget arms reach the child, so a ceiling really bounds it (R3).
 {
+  // #2759 — the shipped row has no minutes, so a repository row's minutes is what is forwarded.
   let seenArms: Pick<BudgetArms, "opts"> | undefined;
-  await deriveSpec({ title: "t", body: "b" }, (_spec, arms) => {
-    seenArms = arms;
-    return Promise.resolve(reply(deriveReply(BULLETS)));
-  });
+  await deriveSpec(
+    { title: "t", body: "b" },
+    (_spec, arms) => {
+      seenArms = arms;
+      return Promise.resolve(reply(deriveReply(BULLETS)));
+    },
+    { budget: { ...DERIVE_DEFAULT_BUDGET, minutes: 10 } },
+  );
   assert(
-    seenArms?.opts?.childBoundMs === DERIVE_DEFAULT_BUDGET.minutes * 60_000,
+    seenArms?.opts?.childBoundMs === 10 * 60_000,
     `the minutes lever is forwarded as childBoundMs (got ${String(seenArms?.opts?.childBoundMs)})`,
   );
   assert(
@@ -471,9 +476,10 @@ assert(
     DERIVE_ROLE === "explore",
     `the deriving child is the read-only role (got ${DERIVE_ROLE})`,
   );
+  // #2759 — no shipped minutes: the ceiling is turns and tokens; a repository row may add minutes.
   assert(
-    DERIVE_DEFAULT_BUDGET.minutes <= 10 && DERIVE_DEFAULT_BUDGET.turns <= 60,
-    `the shipped ceiling is a modest one — ${String(DERIVE_DEFAULT_BUDGET.minutes)} min / ${String(DERIVE_DEFAULT_BUDGET.turns)} turns`,
+    DERIVE_DEFAULT_BUDGET.minutes === undefined && DERIVE_DEFAULT_BUDGET.turns <= 60,
+    `the shipped ceiling is a modest one with no minute guess — ${String(DERIVE_DEFAULT_BUDGET.turns)} turns`,
   );
   const withRow = deriveBudget({
     version: 1,
@@ -491,8 +497,8 @@ assert(
     `no row falls back to the shipped ceiling (got ${JSON.stringify(withoutRow)})`,
   );
   assert(
-    deriveBudget(undefined).minutes === DERIVE_DEFAULT_BUDGET.minutes,
-    "a run with no config at all still bounds the child",
+    deriveBudget(undefined).turns === DERIVE_DEFAULT_BUDGET.turns,
+    "a run with no config at all still bounds the child's turns",
   );
 }
 
