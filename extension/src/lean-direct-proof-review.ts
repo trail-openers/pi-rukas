@@ -265,7 +265,13 @@ export async function directProofReview(
       const untracked: string[] = [];
       for (const f of stated)
         if (!(await trackedAt(deps, scratch, [head, base], f.check))) untracked.push(f.check);
-      laid = readChecks(scratch, untracked);
+      // Best-effort: an unreadable check file (the reviewer's own mode bits) must not turn the
+      // re-ask path into a throw; the record simply goes without that text.
+      try {
+        laid = readChecks(scratch, untracked);
+      } catch {
+        laid = new Map();
+      }
       const late = stopped();
       if (late !== undefined) return incomplete(`${unreadable}; no re-ask: ${late}`);
       const again = await reaskProofReply(deps, {

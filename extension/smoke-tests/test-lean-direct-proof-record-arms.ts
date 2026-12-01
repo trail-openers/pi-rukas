@@ -13,7 +13,7 @@
  *  - (F1) two findings on one check keep their own fix-round readings;
  *  - (L1) a round whose scratch tree cannot be laid is recorded `lay-failed`.
  */
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
@@ -174,6 +174,28 @@ function refuseReset(n: number): ReviewDeps["exec"] {
   assert(
     f?.check === "a.ts" && f.verdict === "not-checked" && f.checkText === null,
     `(R2) a tracked path's text is not recorded (${JSON.stringify(f)})`,
+  );
+}
+
+// (N1) an unreadable reply whose check file the reviewer left unreadable (mode 000): the early read
+// is best-effort, so the step still returns its incomplete reason instead of throwing.
+{
+  const s = seam({ ok: true, text: "Findings:\n- HIGH: x\nREVIEW: DONE", usage: USAGE, ms: 9 });
+  const first = `Findings (a heading the grammar refuses):\n${FINDING}\nREVIEW: DONE`;
+  const writes = reviewer({ [CHECK]: REGRESSION_CHECK }, first, withSession);
+  const locked: ReviewDeps["dispatch"] = async (spec) => {
+    const out = await writes(spec);
+    chmodSync(path.join(spec.cwd as string, CHECK), 0o000);
+    return out;
+  };
+  const r = await direct(locked, undefined, { continueSession: s.fn });
+  const f = records(r.repoRoot)[0];
+  assert(
+    r.outcome?.kind === "error" &&
+      /the re-ask did not help/.test(r.outcome.reason ?? "") &&
+      f?.verdict === "not-checked" &&
+      f.checkText === null,
+    `(N1) an unreadable check file never turns the re-ask path into a throw (${r.outcome?.reason}; ${JSON.stringify(f)})`,
   );
 }
 
