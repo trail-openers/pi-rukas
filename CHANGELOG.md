@@ -8,6 +8,14 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.3](https://github.com/trail-openers/pi-rukas/compare/v0.16.2...v0.16.3) (2026-12-01)
+
+
+### Bug Fixes
+
+* **hygiene:** name the cause of a refused push source read ([#2764](https://github.com/trail-openers/pi-rukas/issues/2764)) ([0503bc8](https://github.com/trail-openers/pi-rukas/commit/0503bc89094e46a6a39d22dadbd4a524a9b7f2ca))
+* **verify:** select a test file the change adds from the tree that holds it ([#2767](https://github.com/trail-openers/pi-rukas/issues/2767)) ([59b137d](https://github.com/trail-openers/pi-rukas/commit/59b137d7613ed7ef4853640eb5e8ff391decd94f))
+
 ## [0.16.2](https://github.com/trail-openers/pi-rukas/compare/v0.16.1...v0.16.2) (2026-12-01)
 
 
