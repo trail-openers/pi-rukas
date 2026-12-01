@@ -296,18 +296,17 @@ export function verifyCapFor<S extends string>(
     isVerifyEnvFaultFailure(f);
   if (!failures.every(noVerdict))
     return baselineRedOnly ? `verify-baseline-red:${step}` : `verify-failed:${step}`;
-  if (failures.some(isHostExhaustionFailure)) return `verify-env:${step}`;
   // #2679 — every collected module failed to import and no test row ran: the
-  // command judged nothing, so this is an environment refusal like the fork
-  // failure beside it, and it shares that cap family. It is asked AFTER the
-  // host check (a host that could not fork explains a stream of nothing) and
-  // BEFORE the timeout check (a kill is the actionable diagnosis whatever the
-  // killed stream contained), which is why it lives inside the every-noVerdict
-  // guard rather than as an early return. An early `some` return would let
-  // `[fault] + [timeout]` read as an environment fault and hide the bound the
-  // operator can actually change — the round-1 defect the residue comment
-  // above records for the same shape.
+  // command ran and judged nothing. It leads the other no-verdict arms inside
+  // the guard because it is the one entry that says the COMMAND executed — a
+  // host that could not fork never started it, and a killed run reached its
+  // bound — so the diagnosis an operator can act on is the environment the
+  // command resolved, not the pid ceiling or the time bound. It sits after the
+  // toolchain canary (a compiler proven unsound outranks everything) and after
+  // the every-noVerdict guard, so one real failure beside it still reads
+  // `verify-failed` — the same placement rule the residue branch documents.
   if (failures.some(isVerifyEnvFaultFailure)) return `verify-env:${step}`;
+  if (failures.some(isHostExhaustionFailure)) return `verify-env:${step}`;
   // #1324 — a run killed at its bound decided this cap BEFORE anything else
   // can: "the bound was too short" is the actionable diagnosis, and it stays
   // actionable whether or not the gate also declined on residue. Checking the
