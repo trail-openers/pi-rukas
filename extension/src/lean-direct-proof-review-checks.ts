@@ -265,10 +265,11 @@ export function commandNamesRoot(root: string, text: string): boolean {
   } catch {
     // No real path: the lexical root alone.
   }
-  // The root as a whole path: followed by `/`, whitespace, a quote, `;`, `&`, `)` or the end, so a
-  // sibling such as `<root>-notes.txt` is not the root.
+  // The root as a whole path: not followed by a character that would continue its last component,
+  // so a sibling such as `<root>-notes.txt` is not the root while `<root>:` (a PYTHONPATH entry),
+  // `<root>|`, `<root>>` and the rest are.
   return [...tops].some((top) =>
-    new RegExp(`${top.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=[/\\s"'\`;&)]|$)`, "m").test(text),
+    new RegExp(`${top.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9._-])`).test(text),
   );
 }
 

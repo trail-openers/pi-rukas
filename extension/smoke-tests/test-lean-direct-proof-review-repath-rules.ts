@@ -16,6 +16,7 @@
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { commandNamesRoot } from "../src/lean-direct-proof-review-checks.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import { ADD, ISSUE, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
 import {
@@ -297,6 +298,26 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
     /findings=1 proven=1 provenRegression=1/.test(r.outcome?.reason ?? ""),
     `(Q12) a sibling of the scratch root is not refused (${r.outcome?.reason})`,
   );
+}
+
+// (Q13) the root as a whole path, whatever follows it: `:` (a PYTHONPATH entry), `|`, `>`, `,`,
+// braces and brackets all name the root; a sibling that only extends its last component does not.
+{
+  const root = mkdtempSync(path.join(tmpdir(), "lean-root-"));
+  for (const text of [
+    `PYTHONPATH=${root}:$PYTHONPATH pytest t.py`,
+    `cd ${root}|| exit 1`,
+    `cd ${root}>/dev/null`,
+    `ROOT=${root}, x`,
+    `{${root}}`,
+    `[${root}]`,
+    `cd ${root}`,
+    `pytest --rootdir=${root} t.py`,
+  ])
+    assert(commandNamesRoot(root, text), `(Q13) names the root: ${text.replace(root, "<root>")}`);
+  for (const text of [`ls ${root}-notes`, `ls ${root}.bak`, `ls ${root}_x`, `ls ${root}2`])
+    assert(!commandNamesRoot(root, text), `(Q13) a sibling: ${text.replace(root, "<root>")}`);
+  rmSync(root, { recursive: true, force: true });
 }
 
 rmSync(tmp, { recursive: true, force: true });
