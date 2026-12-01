@@ -258,19 +258,26 @@ async function runOnceTimed(
  * wherever it is started, so its base run would read the head and a regression would read red at
  * base. The finding is unproven, whatever its check path (#2761).
  */
-export function commandNamesRoot(root: string, command: string): boolean {
+export function commandNamesRoot(root: string, text: string): boolean {
   const tops = new Set([path.resolve(root)]);
   try {
     tops.add(realpathSync(root));
   } catch {
     // No real path: the lexical root alone.
   }
-  return [...tops].some((top) => command.includes(top));
+  // The root as a whole path: followed by `/`, whitespace, a quote, `;`, `&`, `)` or the end, so a
+  // sibling such as `<root>-notes.txt` is not the root.
+  return [...tops].some((top) =>
+    new RegExp(`${top.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=[/\\s"'\`;&)]|$)`, "m").test(text),
+  );
 }
 
 /** The why of a finding whose command names the scratch tree's absolute path. */
 export const ROOTED_COMMAND =
   "the command names the scratch tree's absolute path, so its base run would run the head";
+/** The why of a finding whose check FILE names the scratch tree's absolute path (same harm). */
+export const ROOTED_CHECK =
+  "the check file names the scratch tree's absolute path, so its base run would run the head";
 
 /** Which path rule refused a check (#2761): `tracked` is the review's own, read from git. */
 export type PathRule = "absolute" | "missing" | "outside" | "tracked";

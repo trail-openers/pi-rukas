@@ -9,7 +9,9 @@
  *  - (Q5-Q7) a CRITICAL, a `missing` and an `outside` refusal are each re-asked and proven;
  *  - (Q8) a re-path onto another finding's path (`./` spelling, or another refused original) and
  *    (Q9) a changed claim are not re-pathed;
- *  - (Q10) no session to resume: no ask is counted on the reason, and the record says why.
+ *  - (Q10) no session to resume: no ask is counted on the reason, and the record says why;
+ *  - (Q11) a check FILE that names the scratch root is unproven and fixes nothing; (Q12) a sibling
+ *    path that only starts with the root is not the root.
  */
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -256,6 +258,44 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
       rec?.repathed === false &&
       /not re-pathed: no re-ask: the step has no session seam/.test(rec.why),
     `(Q10) an ask never made is not counted, and the record says why (${r.outcome?.reason}; ${JSON.stringify(rec)})`,
+  );
+}
+
+// (Q11) a check FILE that names the scratch root (`cd <scratch>`), fix loop ON: unproven, no fixer.
+{
+  const r = await direct(
+    async (spec: DispatchSpec) => {
+      const cwd = spec.cwd as string;
+      put(cwd, CHECK, `cd ${cwd} && ${REGRESSION_CHECK}`);
+      return result({ role: "developer", text: `${REPATHED}\nREVIEW: DONE`, ...withSession });
+    },
+    undefined,
+    deps,
+    () => {},
+    () => {},
+    ON,
+  );
+  holds(assert, "Q11 rooted check file", r);
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "done" &&
+      /proven=0/.test(reason) &&
+      /HIGH unproven \(the check file names the scratch tree's absolute path/.test(reason) &&
+      !/proof fix:/.test(reason),
+    `(Q11) a check file naming the scratch root is unproven and fixes nothing (${reason})`,
+  );
+}
+
+// (Q12) a sibling path that only starts with the root (`<scratch>-notes.txt`) is not the root.
+{
+  const r = await direct(
+    rooted((c) => `FINDING: HIGH | ${CHECK} | sh ${CHECK} ${c}-notes.txt | ${CLAIM}`),
+    undefined,
+  );
+  holds(assert, "Q12 sibling path", r);
+  assert(
+    /findings=1 proven=1 provenRegression=1/.test(r.outcome?.reason ?? ""),
+    `(Q12) a sibling of the scratch root is not refused (${r.outcome?.reason})`,
   );
 }
 

@@ -49,6 +49,7 @@ import {
   PROOF_SEVERITIES,
   type ProofFinding,
   type ProofVerdict,
+  ROOTED_CHECK,
   ROOTED_COMMAND,
   atBase,
   commandNamesRoot,
@@ -395,17 +396,20 @@ export async function directProofReview(
             ? refused(finding)
             : i < PROOF_MAX_FINDINGS && commandNamesRoot(scratch, finding.command)
               ? { proven: false, why: ROOTED_COMMAND }
-              : i < PROOF_MAX_FINDINGS
-                ? await proveFinding(scratch, finding, {
-                    env,
-                    clock,
-                    runs: evidence.headRuns(finding),
-                  })
-                : {
-                    proven: false,
-                    notRun: true,
-                    why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run`,
-                  };
+              : i < PROOF_MAX_FINDINGS &&
+                  commandNamesRoot(scratch, checks.get(finding.check)?.toString("utf8") ?? "")
+                ? { proven: false, why: ROOTED_CHECK }
+                : i < PROOF_MAX_FINDINGS
+                  ? await proveFinding(scratch, finding, {
+                      env,
+                      clock,
+                      runs: evidence.headRuns(finding),
+                    })
+                  : {
+                      proven: false,
+                      notRun: true,
+                      why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run`,
+                    };
         if (verdict.proven && verdict.stopped === undefined && verdict.regression === undefined)
           verdict = await atBaseOf(finding);
         judged = [...judged, { finding, verdict }];
