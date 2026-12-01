@@ -41,7 +41,6 @@ import { neutraliseEvidence } from "./comment-evidence.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
 import {
-  PROOF_CHECKS_TOTAL_MS,
   PROOF_MAX_FINDINGS,
   PROOF_SEVERITIES,
   type ProofFinding,
@@ -324,7 +323,7 @@ export async function directProofReview(
     // A finding red at the head is asked once more at the BASE, in a second tree made only when the
     // first one needs it: green there is a regression, red there too is `redAtBase`; both are disclosed.
     let baseTree: string | undefined;
-    const clock = proofClock(PROOF_CHECKS_TOTAL_MS, stopped);
+    const clock = proofClock(stopped);
     const atBaseOf = async (finding: ProofFinding): Promise<ProofVerdict> => {
       if (baseTree === undefined) {
         baseTree = `${scratch}-base`;

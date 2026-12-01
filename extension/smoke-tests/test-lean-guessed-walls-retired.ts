@@ -19,6 +19,8 @@ import type { ChildProcess } from "node:child_process";
 import { noteCycleDeadline, runWithCycleClock } from "../src/cycle-deadline-clock.ts";
 import { maxMinutesLimit, parseMaxMinutes } from "../src/dispatch-budget-params.ts";
 import { directGateWallMs } from "../src/lean-direct-gate-wall.ts";
+import { passClock } from "../src/lean-direct-proof-fix-round.ts";
+import * as proofChecks from "../src/lean-direct-proof-review-checks.ts";
 import { DERIVE_DEFAULT_BUDGET } from "../src/lean/derive-budget.ts";
 import { deriveBudget } from "../src/lean/spec-derive.ts";
 import { armBudget } from "../src/lean/step-budget.ts";
@@ -169,6 +171,46 @@ for (const [raw, want] of [
   assert(
     verdict === "green",
     `D16: a gate whose legs run past the old 10 min is not cut, and grades (got ${String(verdict)})`,
+  );
+}
+
+// ── PROOF_CHECKS_TOTAL_MS: the proof checks' shared total (was 15 min) ───────
+// Each check run keeps its own per-run timeout (PROOF_CHECK_TIMEOUT_MS); the number of runs is
+// finite (PROOF_MAX_FINDINGS × PROOF_RUNS, head and base), so the checks still end.
+{
+  assert(
+    !("PROOF_CHECKS_TOTAL_MS" in proofChecks),
+    "PROOF: no shipped total cap on one review's check runs",
+  );
+  assert(
+    proofChecks.PROOF_CHECK_TIMEOUT_MS === 3 * 60_000,
+    "PROOF: the per-run timeout (the hang guard on one check process) stays",
+  );
+  const realNow = Date.now;
+  const start = realNow();
+  let offset = 0;
+  Date.now = () => start + offset;
+  let stop: string | undefined;
+  try {
+    const clock = passClock({ stopped: () => undefined });
+    offset = 2 * HOUR;
+    stop = clock.stop();
+  } finally {
+    Date.now = realNow;
+  }
+  assert(
+    stop === undefined,
+    `PROOF: checks two hours into a pass are not stopped by a total cap (got ${String(stop)})`,
+  );
+  let stepStop: string | undefined;
+  try {
+    stepStop = passClock({ stopped: () => "the cycle deadline's reserve" }).stop();
+  } finally {
+    Date.now = realNow;
+  }
+  assert(
+    stepStop === "the cycle deadline's reserve",
+    "PROOF: the step's own stop (its deadline reserve) still stops the checks",
   );
 }
 

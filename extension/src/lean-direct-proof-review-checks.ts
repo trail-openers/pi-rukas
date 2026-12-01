@@ -50,10 +50,9 @@ export interface ProofVerdict {
 
 /** How many times the driver runs each check; every run must be an assertion failure. */
 export const PROOF_RUNS = 3;
-/** One run's wall clock. */
+/** One run's wall clock: the hang guard on a single check process, which nothing else ends. There is
+ *  no total across runs (#2759 retired a 15-minute guess); the run count is finite. */
 export const PROOF_CHECK_TIMEOUT_MS = 3 * 60_000;
-/** The wall all of one review's check runs share, whatever the step's own bound says. */
-export const PROOF_CHECKS_TOTAL_MS = 15 * 60_000;
 /** The most findings the driver will run; the rest are disclosed unproven. */
 export const PROOF_MAX_FINDINGS = 6;
 const OUTPUT_MAX = 4 * 1024 * 1024;
@@ -138,26 +137,15 @@ const NOT_REACHED =
   /ModuleNotFoundError|\bImportError\b|\bSyntaxError\b|\bIndentationError\b|errors? during collection|\bERROR collecting\b|collected 0 items|no tests ran|Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND|command not found|No such file or directory|\[build failed\]|\[setup failed\]|fixture '[^']*' not found|error\[E\d{4}\]/i;
 
 /**
- * What the checks may still spend, read before EVERY run: the step's own stop (its budget or the cycle
- * deadline's reserve), or the checks' fixed total cap, which holds even when the step bound is inert.
- * `leftMs` clamps each run's timeout so no run outlives the cap.
+ * Whether the checks may still run, read before EVERY run: the step's own stop (its budget or the
+ * cycle deadline's reserve). No fixed total of its own (#2759).
  */
 export interface ProofClock {
   stop: () => string | undefined;
-  leftMs: () => number;
 }
 
-export function proofClock(capMs: number, stepStop: () => string | undefined): ProofClock {
-  const start = Date.now();
-  const leftMs = (): number => capMs - (Date.now() - start);
-  return {
-    leftMs,
-    stop: () =>
-      stepStop() ??
-      (leftMs() <= 0
-        ? `the proof checks spent their ${String(Math.round(capMs / 60_000))}-minute cap`
-        : undefined),
-  };
+export function proofClock(stepStop: () => string | undefined): ProofClock {
+  return { stop: stepStop };
 }
 
 /** One run, as the driver saw it. */
@@ -277,12 +265,9 @@ export function checkPathProblem(root: string, rel: string): string | undefined 
   return undefined;
 }
 
-/** One run's timeout: the per-run wall, clamped to what the clock leaves. */
-function runTimeout(timeoutMs: number | undefined, clock: ProofClock | undefined): number {
-  return Math.max(
-    1,
-    Math.min(timeoutMs ?? PROOF_CHECK_TIMEOUT_MS, clock?.leftMs() ?? Number.POSITIVE_INFINITY),
-  );
+/** One run's timeout: the per-run wall. */
+function runTimeout(timeoutMs: number | undefined): number {
+  return Math.max(1, timeoutMs ?? PROOF_CHECK_TIMEOUT_MS);
 }
 
 /** Why one red run cannot count as an assertion failure, or `undefined` when it does. */
@@ -323,7 +308,7 @@ export async function proveFinding(
       const run = await runOnce(
         root,
         finding.command,
-        runTimeout(opts.timeoutMs, opts.clock),
+        runTimeout(opts.timeoutMs),
         opts.env ?? own?.env ?? {},
         opts.runs,
       );
@@ -359,13 +344,7 @@ export async function atBase(
     return { kind: "unrunnable", why: "the check file is not in the base tree" };
   const stopped = opts.clock?.stop();
   if (stopped !== undefined) return { kind: "stopped", why: stopped };
-  const run = await runOnce(
-    root,
-    finding.command,
-    runTimeout(opts.timeoutMs, opts.clock),
-    opts.env,
-    opts.runs,
-  );
+  const run = await runOnce(root, finding.command, runTimeout(opts.timeoutMs), opts.env, opts.runs);
   if (run.code === 0) return { kind: "green", why: "green at base" };
   const why = notAnAssertion(run);
   return why === undefined ? { kind: "red", why: "red at base too" } : { kind: "unrunnable", why };
@@ -391,13 +370,7 @@ export async function checkState(
   for (let i = 1; i <= PROOF_RUNS; i++) {
     const stopped = opts.clock?.stop();
     if (stopped !== undefined) return { state: "other", stopped, why: `stopped: ${stopped}` };
-    const run = await runOnce(
-      root,
-      finding.command,
-      runTimeout(undefined, opts.clock),
-      opts.env,
-      opts.runs,
-    );
+    const run = await runOnce(root, finding.command, runTimeout(undefined), opts.env, opts.runs);
     if (run.code === 0) green++;
     else if (notAnAssertion(run) === undefined) red++;
   }

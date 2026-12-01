@@ -7,7 +7,6 @@ import { normaliseDirectBuild } from "./lean-direct-fold.ts";
 import type { ProofEvidence, ProofRunRecord } from "./lean-direct-proof-record.ts";
 import {
   type CheckState,
-  PROOF_CHECKS_TOTAL_MS,
   type ProofClock,
   type ProofFinding,
   checkState,
@@ -40,11 +39,10 @@ export interface RoundCtx {
 }
 
 /**
- * A FRESH check clock for one pass: `PROOF_CHECKS_TOTAL_MS` from now, under the step's own stop. Per
- * pass, so a fixer's or the gate's wall never spends the next pass's checks.
+ * A check clock for one pass, under the step's own stop (no fixed total since #2759).
  */
 export function passClock(r: Pick<RoundCtx, "stopped">): ProofClock {
-  return proofClock(PROOF_CHECKS_TOTAL_MS, r.stopped);
+  return proofClock(r.stopped);
 }
 
 /** Fold the round's tree, source only; the new head, or why there is none (`""`: no change). */

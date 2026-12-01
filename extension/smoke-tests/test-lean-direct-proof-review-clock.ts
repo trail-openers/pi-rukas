@@ -3,8 +3,8 @@
  *
  * The clock is read before EVERY check run, not once per finding; a stop ends the remaining runs.
  * A stop is incomplete, and what was proven before it is still disclosed on the reason. Each
- * run's timeout is clamped to what the checks' fixed total cap leaves, so an inert step bound still
- * bounds the checks.
+ * run is bounded by its own per-run timeout; there is no fixed total across runs (#2759 retired the
+ * 15-minute cap, which S3 used to pin).
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -81,7 +81,7 @@ function clockAt(marker: string) {
   );
 }
 
-// (S3) each run's timeout is clamped to what the checks' total cap leaves.
+// (S3) a hung check run is ended by its own per-run timeout (the cap S3 pinned was retired, #2759).
 {
   const root = mkdtempSync(path.join(tmpdir(), "lean-proof-cap-"));
   writeFileSync(path.join(root, "slow.sh"), 'sleep 3; echo "AssertionError: late"; exit 1\n');
@@ -89,9 +89,9 @@ function clockAt(marker: string) {
   const v = await proveFinding(
     root,
     { severity: "LOW", check: "slow.sh", command: "sh slow.sh", claim: "x" },
-    { timeoutMs: 60_000, clock: proofClock(300, () => undefined) },
+    { timeoutMs: 300, clock: proofClock(() => undefined) },
   );
-  assert(!v.proven && Date.now() - t0 < 2_000, `(S3) the total cap cuts the run (${v.why})`);
+  assert(!v.proven && Date.now() - t0 < 2_000, `(S3) the per-run timeout cuts the run (${v.why})`);
   rmSync(root, { recursive: true, force: true });
 }
 
