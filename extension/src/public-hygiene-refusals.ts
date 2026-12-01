@@ -39,13 +39,49 @@ export interface DenylistHitLocation {
 }
 
 /**
- * The remedy, phrased once so the refusals cannot drift apart. The path is the
- * agent's only route to the term, and pointing at a line number rather than
- * quoting it is what makes that route a deliberate act by a human operator
- * rather than a copy-paste into the next public comment.
+ * The remedy, phrased once so the refusals cannot drift apart — except at its
+ * last clause, which is the one that has to be true of the thing being refused.
+ *
+ * The path is the agent's only route to the term, and pointing at a line number
+ * rather than quoting it is what makes that route a deliberate act by a human
+ * operator rather than a copy-paste into the next public comment.
  */
 function remedy(line: number): string {
   return `Rewrite the text without that term. The private denylist is at ${publicDenylistPath()} (the entry that fired is line ${line}); the term itself is deliberately not repeated here, because this message reaches the transcript and the run log. If this publish is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`;
+}
+
+/**
+ * The text of an unreadable surface: what could not be read, and the shape that
+ * can be.
+ *
+ * The remedy names a publish TEXT, because an unreadable surface is almost always
+ * a body or a comment the agent meant to hand over and the guard never got. Two
+ * locations are the exception, and they are the two whose remedy the sentence got
+ * wrong: a `git push` has no body file to put anything in (it reads its text from
+ * history), and a `git commit`'s message is what the agent was already trying to
+ * pass, so telling it to use `--body-file` named an option the verb does not have.
+ * Those two name the thing that works instead, and the shared text-publish remedy
+ * — the wording the body-file refusals are asserted on — is untouched.
+ */
+export function unreadableRefusal(what: string, reason: string): string {
+  return [
+    "Refused: this publish could not be checked, and an unchecked publish is not a clean one.",
+    `The ${what} ${reason}.`,
+    `Fix why it could not be read and run the command again — ${remedyFor(what)}. If this publish is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`,
+  ].join("\n");
+}
+
+/** The working alternative for the surface the refusal is about. */
+function remedyFor(what: string): string {
+  const head = what.split(" ")[0] ?? "";
+  if (head === "push") {
+    const dryRun = ["--", "dry-run"].join("");
+    return `check what the push publishes with \`git ${dryRun}\` and \`git log -1 <source>\`, and run it from the repository the push publishes from, or retry the git read`;
+  }
+  if (what === "commit message") {
+    return "pass the message with -m on the command line or -F <message-file>, or retry the git read";
+  }
+  return "put the body in a file under the working directory or the system temp dir and pass it with --body-file (for gh api, -F field=@file), or retry the git read";
 }
 
 /** A denylist entry matched in a piece of public text. */
@@ -71,13 +107,6 @@ export function genericRefusal(location: string, category: GenericCategory): str
 }
 
 /** A publish whose text this guard could not read. */
-export function unreadableRefusal(what: string, reason: string): string {
-  return [
-    "Refused: this publish could not be checked, and an unchecked publish is not a clean one.",
-    `The ${what} ${reason}.`,
-    `Fix why it could not be read and run the command again — put the body in a file under the working directory or the system temp dir and pass it with --body-file (for gh api, -F field=@file), or retry the git read. If this publish is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`,
-  ].join("\n");
-}
 
 /** The denylist file is configured but unreadable, so the private check cannot run. */
 export function denylistUnreadableRefusal(reason: string): string {

@@ -18,11 +18,13 @@
 
 import { writeFileSync } from "node:fs";
 import path from "node:path";
+import { readPublicDenylist } from "../src/public-denylist.ts";
 import { ownPushSegment } from "../src/public-hygiene-push-dir.ts";
 import { scanPushRange } from "../src/public-hygiene-push.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import {
   PUSH,
+  ScanEnv,
   TERM,
   baseSha,
   cleanup,
@@ -143,6 +145,120 @@ import { assert, exit } from "./merge-guard-helpers.ts";
     headHit !== undefined && !headHit.reason.includes(TERM),
     "and the refusal still carries no term",
   );
+
+  // ── A RELATIVE `-C` operand is resolved against the TOOL cwd, not the process
+  // cwd, and every recorded git call runs in the absolute directory (#2762).
+  //
+  // Every other `-C` case above interpolates an absolute `wtDir`, so no row ever
+  // handed the scan a relative operand — and `ownPushSegment` resolves one against
+  // `deps.toolCwd ?? deps.cwd`, which for a caller that passed `cwd` only is the
+  // directory the scan was handed rather than the directory the tool call was made
+  // in. The scan then probed, listed remotes and resolved refs wherever the process
+  // happened to sit: 2316's shape, reported as a read that could not be done.
+  // `inspectAt` pre-absolutises its own tool cwd and cannot see this, so the row
+  // drives `scanPushRange` the way the registered hook does — `cwd` moved into the
+  // push's tree, `toolCwd` the process's own directory — and asserts on the cwd
+  // every git call actually carried.
+  {
+    const rel = ".worktrees/rel-2762";
+    const relAbs = path.join(repo, rel);
+    await git("worktree", "add", "-q", "-b", "rel-branch", relAbs);
+    await commitIn(relAbs, "r.txt", `host = ${TERM}\n`, `chore: ${TERM} in the relative tree`);
+    await reset();
+    // Three readings of the one operand — the probe, the git closure that carries
+    // the remote list and both logs, and the source resolution. The absolute-`-C`
+    // rows above cannot see any of this: `path.resolve` is a no-op on an absolute
+    // path, so only a RELATIVE operand reaching a git call makes the absolutisation
+    // observable, and only a tree that is not the harness's own process cwd makes a
+    // wrong resolution observable. `ownPushSegment` resolves a relative operand
+    // against `deps.toolCwd ?? deps.cwd`, so a caller that hands the scan a `cwd`
+    // and no `toolCwd` — a direct caller, and every `scanPushRange` row in this
+    // suite — resolves it against the scan's own directory instead. The scan's cwd
+    // is then NOT where the agent's `-C` pointed, and git is asked in the wrong
+    // clone. Every recorded call carrying `relAbs` is the evidence.
+    const command = `git -C ${rel} ${PUSH} origin rel-branch`;
+    for (const [shape, scanDeps] of [
+      // The registered guard's shape: the tool call's directory is handed over.
+      ["toolCwd carried", { cwd: relAbs, toolCwd: repo }],
+      // The direct-caller shape, and the one that was wrong: no `toolCwd`, so the
+      // only thing the operand can be resolved against is the scan's own cwd — a
+      // directory the caller chose for its own reasons, here the clone itself, so
+      // resolving against it lands on the worktree and resolving against the
+      // process cwd would not.
+      ["no toolCwd", { cwd: repo }],
+    ] as const) {
+      reads.length = 0;
+      const r = await scanPushRange({
+        exec: recordingExec,
+        ...scanDeps,
+        // The same pinned denylist the registered guard hands the scan, so the
+        // directory sentence below is judged against a list rather than the `absent`
+        // arm that names no directory at all.
+        denylist: readPublicDenylist(ScanEnv.env()),
+        remoteUrl: githubUrl,
+        ...scanOpts(command),
+      });
+      assert(
+        r.scanned && r.texts.some((t) => t.text.includes(TERM)),
+        `a relative \`-C ${rel}\` is SCANNED, not refused, and its commit is read (${shape})`,
+      );
+      assert(
+        reads.length > 0 && reads.every((x) => x.cwd === relAbs),
+        `and every recorded git call ran in the ABSOLUTE resolved directory (${shape}: ${String(reads.length)} calls, ${JSON.stringify([...new Set(reads.map((x) => x.cwd))])})`,
+      );
+      assert(
+        reads.every((x) => !x.cwd.startsWith(".")),
+        `so no git call was handed a relative cwd of its own (${shape})`,
+      );
+    }
+    // The probe, the remote list, the source read and the commit reads are FOUR
+    // readers of the one operand, so each is named: a fix that absolutised only the
+    // probe would leave the commit reads asking the wrong clone, and the verdict
+    // would still look right.
+    reads.length = 0;
+    await scanPushRange({
+      exec: recordingExec,
+      cwd: repo,
+      denylist: readPublicDenylist(ScanEnv.env()),
+      remoteUrl: githubUrl,
+      ...scanOpts(command),
+    });
+    for (const [what, match] of [
+      ["the directory probe", (a: string[]) => a[0] === "rev-parse" && a[1] === "--show-toplevel"],
+      ["the remote list", (a: string[]) => a[0] === "remote"],
+      ["the source resolution", (a: string[]) => a[0] === "rev-parse" && a[1] === "--verify"],
+      ["the commit reads", (a: string[]) => a[0] === "log"],
+    ] as const) {
+      const of = readsOf(match);
+      assert(
+        of.length > 0 && of.every((x) => x.cwd === relAbs),
+        `and ${what} ran in the absolute resolved directory too (${String(of.length)} calls)`,
+      );
+    }
+    // The other direction: the same relative operand naming no repository is still
+    // refused, and the sentence still names the directory by its basename.
+    await reset();
+    const badCommand = `git -C .worktrees/nothing-2762 ${PUSH} origin main`;
+    const bad = await scanPushRange({
+      exec: recordingExec,
+      cwd: repo,
+      toolCwd: repo,
+      denylist: readPublicDenylist(ScanEnv.env()),
+      remoteUrl: githubUrl,
+      ...scanOpts(badCommand),
+    });
+    assert(
+      !bad.scanned && bad.problems.length > 0,
+      "a relative `-C` operand that is no repository is still refused, never scanned clean",
+    );
+    assert(
+      (bad.problems[0]?.reason ?? "").includes("nothing-2762"),
+      "and the refusal names the directory the agent typed, which is what they can act on",
+    );
+    await git("worktree", "remove", "--force", relAbs).catch(() => {});
+    await git("branch", "-D", "rel-branch").catch(() => {});
+    await reset();
+  }
 
   // The inverse: HEAD clean in the worktree, dirty in the session tree. A scan
   // that read the session HEAD would refuse a push that publishes nothing dirty.

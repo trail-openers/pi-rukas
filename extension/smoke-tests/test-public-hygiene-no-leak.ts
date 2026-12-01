@@ -97,6 +97,51 @@ if (true) {
   const dl = denylistRefusal({ location: "body", line: 7 });
   assert(dl.includes("line 7"), "the denylist refusal names the denylist line");
   assert(dl.includes("body"), "and the surface it matched in");
+
+  // ── The unreadable-surface remedy names the thing that WORKS for that surface.
+  //
+  // The sentence was written for a publish TEXT and printed for every unreadable
+  // surface, including two that have no body file to put anything in: a `git push`
+  // reads its text from history, and a `git commit`'s message is what the agent was
+  // already trying to pass. Told to use `--body-file`, an agent pushes to a forge
+  // that does not read one. Each of the three families is pinned on both sides —
+  // the remedy it must name and the one it must not — so the branch cannot collapse
+  // back into one sentence in either direction. The text-publish wording is asserted
+  // verbatim because the body-file refusals across this family are matched on it.
+  const pushRefusal = unreadableRefusal("push", "the outgoing commits could not be read");
+  const commitRefusal = unreadableRefusal("commit message", "is read from stdin (-F -)");
+  const bodyRefusal = unreadableRefusal("body file", "could not read the named file (ENOENT)");
+  assert(
+    pushRefusal.includes("dry-run") && pushRefusal.includes("git log -1"),
+    `a push refusal names the dry run and the source log (${pushRefusal.slice(120, 230)})`,
+  );
+  assert(
+    !pushRefusal.includes("--body-file"),
+    "and a push refusal does not send the agent to a body file a push has no use for",
+  );
+  assert(
+    commitRefusal.includes("-m") && commitRefusal.includes("-F"),
+    `a commit-message refusal names the command-line message and a message file (${commitRefusal.slice(120, 230)})`,
+  );
+  assert(
+    !commitRefusal.includes("--body-file"),
+    "and a commit refusal names no gh flag at all",
+  );
+  assert(
+    bodyRefusal.includes("--body-file") && bodyRefusal.includes("-F field=@file"),
+    "while a text-publish refusal keeps its body-file wording verbatim",
+  );
+  for (const [what, refusal] of [
+    ["push", pushRefusal],
+    ["commit message", commitRefusal],
+    ["body file", bodyRefusal],
+  ] as const) {
+    assert(
+      refusal.includes("PI_ENSEMBLE_PUBLIC_HYGIENE=0") && refusal.startsWith("Refused:"),
+      `${what}: still a refusal that names the escape hatch`,
+    );
+    leaks(refusal, `unreadableRefusal(${what})`);
+  }
 }
 
 // ── 3. The tool_call hook: the reason AND the trace line carry no term.

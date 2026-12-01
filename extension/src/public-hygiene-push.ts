@@ -80,10 +80,12 @@
  * the commits. `DELETE_FLAGS` carries the git semantics and the reasoning.
  */
 
+import path from "node:path";
 import { parseRemoteUrl } from "./forge-detect.ts";
 import { execGit } from "./git-range.ts";
 import type { DenylistRead } from "./public-denylist.ts";
 import { codeOf } from "./public-hygiene-files.ts";
+import type { PushSegment } from "./public-hygiene-push-dir.ts";
 import {
   ONE_PUSH_REASON,
   UNPARSABLE_PUSH_REASON,
@@ -184,7 +186,17 @@ export async function scanPushRange(deps: PushScanDeps): Promise<PushScanResult>
   if (unparsable !== undefined) {
     return { scanned: false, texts: [], problems: [{ location: "push", reason: unparsable }] };
   }
-  const read = { ...deps, cwd: segment === "self" || segment === "refused" ? deps.cwd : segment };
+  const read = { ...deps, cwd: scanDirectory(segment, deps) };
+  // THE ONE DIRECTORY EVERY GIT CALL OF THIS SCAN RUNS IN. `ownPushSegment` resolves
+  // a `git -C <dir>` operand against `deps.toolCwd ?? deps.cwd`, absolutely, and
+  // that answer is carried here rather than re-derived: the probe, the `git` closure
+  // that runs the remote list and both `git log`s, and the source resolution in
+  // `resolveSrcs` are four readers of one operand, and a second reader of the
+  // command's `-C` is how the scan ends up asking git in the clone the push does not
+  // publish from (#2168, and the relative-operand shape of #2316). `scanDirectory`
+  // is where the four agree, so the invariant is established once and the assertion
+  // in `test-public-hygiene-push-cwd.ts` — that every recorded git call carried the
+  // absolute resolved directory — is a property of this line, not of luck.
   const git = (args: string[]) => execGit(read.exec, read.cwd, args, { timeout, maxBuffer });
   // Is there a repository at all to read here, and is the command's own way of
   // naming one admissible? Refuse on the directory BEFORE asking git anything
@@ -441,4 +453,20 @@ async function scanCommits(
 /** A short SHA for the refusal's location. */
 function shortSha(sha: string): string {
   return sha.slice(0, 9);
+}
+
+/**
+ * The directory this scan's git reads run in.
+ *
+ * `ownPushSegment` answers a resolved directory, the scan's own cwd, or the
+ * refused-flag marker, and the marker is not a path — so the marker falls back to
+ * `deps.cwd`. The result is then normalised through `path.resolve`, which is a
+ * no-op on the absolute path `ownPushSegment` always returns for a `-C` operand and
+ * for a path-shaped `deps.cwd`: the scan hands `execGit` one absolute directory and
+ * four readers cannot disagree about which. The relative-operand rows in
+ * `test-public-hygiene-push-cwd.ts` pin that agreement on recorded argv.
+ */
+function scanDirectory(segment: PushSegment, deps: PushScanDeps): string {
+  const dir = segment === "self" || segment === "refused" ? deps.cwd : segment;
+  return path.resolve(dir);
 }

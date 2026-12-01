@@ -31,6 +31,16 @@
  * a private host or path hides, and this text reaches a transcript, a run log and
  * the PM's context. A hit prints a fixed withheld-name phrase, never the term.
  *
+ * ## A third fact, bought at no cost to the first two
+ *
+ * A read the WALL CLOCK killed is neither of those. The scan retries it once
+ * (`public-hygiene-read-retry.ts`); when the retry was killed too, the refusal says
+ * so — the read timed out, retry the push — rather than sending the agent to a
+ * refspec that was never the problem. The predicate is the retry's own, so a read
+ * killed by something other than this read's clock (a `maxBuffer` overflow, another
+ * party's signal) stays on the unaskable side it has always been on, and the two
+ * sentences above are untouched.
+ *
  * ## The two facts the agent acts on differently
  *
  * "git says the ref is absent" sends the agent to their refspec; "git could not be
@@ -63,6 +73,7 @@
 import type { OidGitAnswer, OidRead } from "./git-oid-read.ts";
 import { genericCategoryOf, matchDenylist } from "./public-denylist.ts";
 import type { DenylistRead } from "./public-denylist.ts";
+import { describeTimeout, isExecTimeout } from "./public-hygiene-read-retry.ts";
 import { HYGIENE_ESCAPE_HATCH } from "./public-hygiene-refusals.ts";
 import { trace, traceWarn } from "./trace.ts";
 
@@ -151,6 +162,8 @@ interface Verdict {
   absent: boolean;
   /** git said nothing this read could quote: it never ran, or the harness killed it. */
   noAnswer: boolean;
+  /** The kill came from this read's own time bound, and the retry did not clear it. */
+  timedOut: boolean;
   /** What git said, judged: its stderr on a non-zero exit, its stdout on exit 0. */
   output: string;
   /** Whether `output` is something git said, versus a placeholder this module chose. */
@@ -177,6 +190,7 @@ function verdictOf(read: Exclude<OidRead, { ok: true }>, deny: DenylistRead): Ve
       code: "none",
       absent: false,
       noAnswer: true,
+      timedOut: false,
       output: "",
       quoted: false,
     };
@@ -212,6 +226,11 @@ function verdictOf(read: Exclude<OidRead, { ok: true }>, deny: DenylistRead): Ve
     code: code === null ? "none" : String(code),
     absent: exited && !killed && expectedExit,
     noAnswer: killed,
+    // THE CAUSE, AND ONLY A CAUSE THE RETRY COULD NOT CLEAR. `read.cause` is the
+    // executor's own rejection, so this is the same predicate the retry keyed on —
+    // a read that reaches here was asked twice. Anything else that was killed (an
+    // overflow, another party's signal) is not a timeout and stays unaskable.
+    timedOut: killed && isExecTimeout(read.cause),
     output: judge(exited ? stderr : stdout, deny),
     quoted: (exited ? stderr : stdout) !== "",
   };
@@ -229,6 +248,13 @@ function whyClause(
   read: Exclude<OidRead, { ok: true }>,
   v: Verdict,
 ): string {
+  if (v.timedOut) {
+    // The read ran, ran again, and the wall clock ended both. The clause is the
+    // retry module's, because that module owns what a timed-out read may repeat:
+    // the cause, and nothing the read printed that a judge or the redactor would
+    // have to withhold.
+    return describeTimeout(read.problem, read.git, denyOf(facts));
+  }
   if (v.noAnswer) {
     // git was never asked, or what ran was terminated before it could answer — the
     // ref refused before the call, a spawn that failed, a probe the harness killed.
