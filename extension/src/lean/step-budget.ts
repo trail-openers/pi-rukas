@@ -169,7 +169,9 @@ export function armBudget(
   const minutesBreach = (result: DispatchResult): BudgetFired => {
     const breach: BudgetFired = {
       limit: "minutes",
-      value: minutes > 0 ? minutes : minutesUsed(boundMs ?? 0),
+      // No row of its own: the bound that DID fire — this arm's deadline clamp, else the one
+      // the spawn stamped on a sibling-bounded child, else what the child ran.
+      value: minutes > 0 ? minutes : minutesUsed(boundMs ?? result.killBudgetMs ?? result.ms ?? 0),
       used: minutesUsed(result.ms ?? 0),
     };
     // The one lever with no hook to trace it, so the reader says it out loud. The flag dedupes.
@@ -183,18 +185,15 @@ export function armBudget(
     // A turns / tokens / stall breach the hook measured outranks anything read from the cause.
     if (hit !== undefined) return hit;
     if (result.killCause !== CHILD_BOUND_CAUSE) return undefined;
-    // The minutes lever, inferred from the cause `applyChildBound` stamps — or, with no wall clock
-    // armed, a turns / tokens signal. The stall lever's abort rides the SAME controller, so a
-    // `child-bound` cause — this arm's bound, a sibling's tighter one, or the stub
-    // `adversarial-phase.ts` leaves on a child it refused to buy — NEVER names the stall: that lever
-    // froze its own breach in `hit`, already returned above.
-    if (boundMs === undefined) {
-      if (turns <= 0 && tokens <= 0) return undefined;
-      return turns > 0
-        ? { limit: "turns", value: turns, used: 0 }
-        : { limit: "tokens", value: tokens, used: 0 };
-    }
-    return minutesBreach(result);
+    // A child that RAN or carries a stamped bound was ended by a wall clock — this arm's or a
+    // sibling's (lens, adversarial, fixer): a minutes breach, never a turns / tokens ceiling it did
+    // not reach (#2753). Only a child that never ran and names no bound reads as turns / tokens.
+    if (boundMs !== undefined || result.killBudgetMs !== undefined || (result.ms ?? 0) > 0)
+      return minutesBreach(result);
+    if (turns <= 0 && tokens <= 0) return undefined;
+    return turns > 0
+      ? { limit: "turns", value: turns, used: 0 }
+      : { limit: "tokens", value: tokens, used: 0 };
   };
   // One line, minutes half first: the ceiling the runtime will not enforce under
   // `PI_ENSEMBLE_DISPATCH_CAPS=0`, and the stall lever that armed nothing.

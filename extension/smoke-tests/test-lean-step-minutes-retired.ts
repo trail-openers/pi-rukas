@@ -217,4 +217,37 @@ for (const state of STEPS) {
   );
 }
 
+// ── (e) a sibling child bound is reported as what fired, never as turns ──────
+// A review child ended by ANOTHER bound (lens 30 min, adversarial 30 min, fixer 20 min) arrives
+// with `killCause: "child-bound"` while the step's own row arms no minutes. It must read as that
+// bound's minutes, not as "turns 400 exceeded (used 0)" — a ceiling the child never reached.
+{
+  const ctx = ctxWith({ issue: 2753, state: "review", now: START, startedAt: START });
+  const row = defaultConfig().budgets.review;
+  const arms = await withEnv(panelEnv(), async () =>
+    armBudget(row, undefined, stepChildBound(ctx, 0, "review")),
+  );
+  const stamped = arms.fired({
+    role: "developer",
+    ok: false,
+    ms: 31 * 60_000,
+    killCause: "child-bound",
+    killBudgetMs: 20 * 60_000,
+  } as never);
+  assert(
+    stamped?.limit === "minutes" && stamped.value === 20 && stamped.used === 31,
+    `(e) a sibling 20-min bound reads as minutes 20, used 31 (got ${JSON.stringify(stamped)})`,
+  );
+  const unstamped = arms.fired({
+    role: "adversarial-developer",
+    ok: false,
+    ms: 31 * 60_000,
+    killCause: "child-bound",
+  } as never);
+  assert(
+    unstamped?.limit === "minutes" && unstamped.used === 31,
+    `(e) a child-bound kill with no stamped bound still reads as minutes, not turns (got ${JSON.stringify(unstamped)})`,
+  );
+}
+
 process.exit(failed);
