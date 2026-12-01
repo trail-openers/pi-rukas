@@ -181,6 +181,8 @@ export async function runDirectCase(opts: {
   baseTierGreen?: boolean;
   /** Files the harness itself puts on the base commit so the project has a suite to break. */
   suiteFiles?: string[];
+  /** Drive `review` through this handler instead of the scripted verdict (a real review step). */
+  review?: LeanHandlers["review"];
 }): Promise<DirectCaseRun> {
   // A resume drives the SAME repository the first visit built: a second temp repo would be a second
   // run, not a resume, and nothing about the log's position would be observable.
@@ -340,7 +342,9 @@ export async function runDirectCase(opts: {
     // refuses: the engine must see the real `error` shape its own throw produces, not a
     // fixture's invention, because the handback's head rule reads that row.
     review: (ctx) =>
-      opts.stepThrows === "review"
+      opts.review !== undefined
+        ? opts.review(ctx)
+        : opts.stepThrows === "review"
         ? reviewOutcome(ctx, {
             dispatch: async () => {
               throw new Error("the reviewer could not be reached");

@@ -13,7 +13,8 @@
  * endpoint's speed); anything else is no wall, with a warning. Each leg keeps its own per-run
  * timeout, so a hung suite still ends.
  */
-import { clampToCycleDeadline } from "./lean/deadline.ts";
+import { clampToCycleDeadline, handoffAllowanceMs } from "./lean/deadline.ts";
+import { REVIEW_DEADLINE_RESERVE_MS } from "./lean/review-bound.ts";
 import { traceWarn } from "./trace.ts";
 
 const WALL_ENV = "PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS";
@@ -28,6 +29,21 @@ export function directGateWallMs(): number | undefined {
   return undefined;
 }
 
+/**
+ * The room the `direct` gate leaves before the deadline on top of the handoff allowance (#2760): the
+ * review reserve, plus HALF of what the deadline leaves above the review's own stop line (allowance
+ * plus reserve, `review-bound.ts`) when the gate starts. The gate is telemetry and the proof review is
+ * the step that can change the head, so the gate never takes more of that room than it leaves the
+ * review: a slow suite near the deadline is cut at the midpoint, and publish and review start with at
+ * least the share the gate had. Derived from the deadline and the reserve alone; a gate that finishes
+ * inside its half is untouched.
+ */
+export function directGateReserveMs(deadlineMs: number | undefined, now: number): number {
+  if (deadlineMs === undefined) return REVIEW_DEADLINE_RESERVE_MS;
+  const above = deadlineMs - now - handoffAllowanceMs() - REVIEW_DEADLINE_RESERVE_MS;
+  return REVIEW_DEADLINE_RESERVE_MS + Math.max(0, Math.floor(above / 2));
+}
+
 /** What the gate's legs may still spend, and why a leg was cut. */
 export interface GateClock {
   left: () => number;
@@ -36,9 +52,9 @@ export interface GateClock {
 
 /**
  * The gate's clock: the tighter of the operator's wall and the host deadline less the handoff
- * allowance and `reserveMs`. The `direct` step passes the review reserve, so a cut gate still leaves
- * publish and review their room (the engine starts no step inside the allowance alone); a proof-fix
- * round's gate, already inside review, passes 0.
+ * allowance and `reserveMs`. The `direct` step passes {@link directGateReserveMs}, so a cut gate still
+ * leaves publish and review their room (the engine starts no step inside the allowance alone); a
+ * proof-fix round's gate, already inside review, passes 0.
  */
 export function gateClock(
   deadlineMs: number | undefined,
@@ -66,7 +82,7 @@ export function gateClock(
     left: () => Math.min(wallLeft(), deadlineLeft()),
     why: () =>
       deadlineLeft() <= wallLeft()
-        ? `the cycle deadline, less the handoff allowance${reserveMs > 0 ? " and the review reserve" : ""}, was reached before this leg could finish`
+        ? `the cycle deadline, less the handoff allowance${reserveMs > 0 ? " and the room kept for publish and the review" : ""}, was reached before this leg could finish`
         : `the direct gate's wall of ${String(wallMs)} ms was reached before this leg could finish`,
   };
 }

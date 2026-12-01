@@ -82,7 +82,7 @@ export interface DirectVerifyCtx {
   run: DirectRun;
   /** The run's clock; the deadline is read against it. */
   now: () => number;
-  /** Room the gate leaves before the deadline on top of the handoff allowance: the review reserve
+  /** Room the gate leaves before the deadline on top of the handoff allowance: `directGateReserveMs`
    *  in `direct`, 0 for a proof-fix round's gate (already inside review). */
   reserveMs: number;
 }

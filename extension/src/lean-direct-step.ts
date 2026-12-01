@@ -1,6 +1,7 @@
 import path from "node:path";
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
 import { normaliseDirectBuild } from "./lean-direct-fold.ts";
+import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
 import { LENGTH_REBUY_NOTE, leanDirectLengthRebuyEnabled } from "./lean-direct-length-rebuy.ts";
 import { directPrompt } from "./lean-direct-prompt.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
@@ -35,7 +36,6 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
 import { changedSet } from "./lean/build-git.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
-import { REVIEW_DEADLINE_RESERVE_MS } from "./lean/review-bound.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import {
   type BudgetArms,
@@ -280,10 +280,11 @@ export async function runDirectAttempt(
   // red at the base is worth a reviewer's eyes and costs the run no builder round.
   let verify: DirectVerify;
   try {
-    // The review reserve rides on top of the allowance: a gate the deadline cuts still leaves publish
-    // and review the room the engine needs to start them, so the head ships.
+    // The review reserve plus half the room above the review's stop line rides on top of the
+    // allowance (#2760): a gate the deadline cuts still leaves publish and the proof review room to
+    // run, so the head ships reviewed.
     verify = await directVerifyOutcome(
-      { ...ctx, reserveMs: REVIEW_DEADLINE_RESERVE_MS },
+      { ...ctx, reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()) },
       deps.verifyDeps ?? directVerifyDeps(),
     );
   } catch (err) {
