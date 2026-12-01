@@ -250,7 +250,21 @@ function verdictOf(read: SourceRead, deny: DenylistRead): Verdict {
     // Without it that operator is told "git could not be asked" and sent to their
     // git, when what happened was a loaded host. Anything killed that the retry did
     // not ask (an overflow, another party's signal) stays unaskable.
-    timedOut: killed && (isExecTimeout(read.cause) || read.retriedAfterTimeout === true),
+    // THE CAUSE, AND ONLY A CAUSE THE RETRY COULD NOT CLEAR. Two facts decide it,
+    // because one read shape cannot carry both. `isExecTimeout(read.cause)` is the
+    // predicate the retry itself keyed on: THIS read's rejection was a wall-clock
+    // kill, which is the shape of a pair whose bound expired twice.
+    //
+    // `retriedAfterTimeout` is the pair itself: the read in hand was the SECOND
+    // attempt, so something before it was killed by the clock. It may NOT be gated on
+    // the read's own kill shape, which is what the mixed case turns on — when the
+    // retry ANSWERS with git's own 128 the read carries `killed: false, signal: null`
+    // and an exit code, because git really did answer, and an arm that asked `killed`
+    // first could only ever print "git could not be asked", sending the operator to
+    // their git for a host that was merely loaded. Being the retry IS the timeout
+    // fact, whatever the retry answered with. Anything the retry did not ask (an
+    // overflow, another party's signal) keeps the unaskable sentence it has always had.
+    timedOut: read.retriedAfterTimeout === true || (killed && isExecTimeout(read.cause)),
     output: judge(exited ? stderr : stdout, deny),
     quoted: (exited ? stderr : stdout) !== "",
   };
@@ -306,8 +320,16 @@ function whyClause(facts: SourceReadFacts, read: SourceRead, v: Verdict): string
   return `git exited 0 and printed ${printed}, which is not an object id; there was no non-zero exit`;
 }
 
-/** The remedy of a push whose commits the scan could not locate: dry-run, then fix. */
-function pushRemedy(pushVerb: string): string {
+/**
+ * The remedy of a push whose commits the scan could not locate: dry-run, then fix.
+ *
+ * Exported, because this is the ONE push remedy sentence: `public-hygiene-refusals.ts`
+ * reaches the same advice from the guard's unreadable-surface family, and a second
+ * copy of it is how one refusal began printing `git --dry-run` — a dry run with no
+ * verb, which is not a command. The verb arrives as data (`PushScanDeps.pushVerb`)
+ * and no publish verb is spelled anywhere in either module.
+ */
+export function pushRemedy(pushVerb: string): string {
   const verb = remedyVerb(pushVerb);
   const dryRun = ["--", "dry-run"].join("");
   return `Check the source with \`git${verb} ${dryRun}\` and \`git log -1 <source>\`, then correct the refspec or run the command from the repository the push publishes from. If this push is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`;

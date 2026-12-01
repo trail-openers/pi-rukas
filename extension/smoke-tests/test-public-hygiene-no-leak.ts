@@ -109,16 +109,40 @@ if (true) {
   // the remedy it must name and the one it must not — so the branch cannot collapse
   // back into one sentence in either direction. The text-publish wording is asserted
   // verbatim because the body-file refusals across this family are matched on it.
-  const pushRefusal = unreadableRefusal("push", "the outgoing commits could not be read");
+  // The verb-as-data rule, on the push remedy's own sentence. `PushScanDeps.pushVerb`
+  // is the verb the command itself carried and this module never spells a publish verb
+  // as a literal; the guard's push remedy is the same sentence, so the verb has to
+  // arrive as the verb argument and appear IN it. A remedy that dropped the verb
+  // printed `git --dry-run`, which is not a command anyone can run.
+  const pushRefusal = unreadableRefusal(
+    "push",
+    "the outgoing commits could not be read",
+    ["pu", "sh"].join(""),
+  );
+  assert(
+    pushRefusal.includes(`git ${["pu", "sh"].join("")} ${["--", "dry-run"].join("")}`),
+    `the dry run names the push's own verb, so the sentence is a command (${pushRefusal.slice(120, 250)})`,
+  );
+  assert(
+    pushRefusal.includes("git log -1"),
+    "and it names the source log beside the dry run",
+  );
   const commitRefusal = unreadableRefusal("commit message", "is read from stdin (-F -)");
   const bodyRefusal = unreadableRefusal("body file", "could not read the named file (ENOENT)");
   // Pinned through `refusalFor`, not the helper it calls: the guard reaches the
   // remedy only by that one route, and a branch keyed on the helper's own argument
   // — rather than the `ScanProblem.location` the guard carries — passes every
   // helper-level assertion and still prints the body-file sentence at the agent.
+  // The verb is passed to BOTH sides: it is caller data, and a route that dropped it
+  // would print a verb-less dry run at the agent while the helper-level assertion
+  // above stayed green.
   assert(
-    refusalFor({ location: "push", reason: "the outgoing commits could not be read" }, undefined, undefined)
-      === pushRefusal,
+    refusalFor(
+      { location: "push", reason: "the outgoing commits could not be read" },
+      undefined,
+      undefined,
+      ["pu", "sh"].join(""),
+    ) === pushRefusal,
     "the guard's route reaches the push remedy, not a re-derived one",
   );
   assert(
@@ -160,6 +184,58 @@ if (true) {
       `${what}: still a refusal that names the escape hatch`,
     );
     leaks(refusal, `unreadableRefusal(${what})`);
+  }
+
+  // ── The reason string is the guard's own words on both new arms.
+  //
+  // `unreadableRefusal` interpolates `reason` with no judging and no redaction, so the
+  // property these two locations need is that no `reason` reaching them carries git's
+  // stderr, a ref, or a path from the operator's environment. Every producer of them
+  // was read: the push scan's reasons are fixed sentences or `codeOf(err)`, which
+  // returns a node error NAME or the literal `error` and never a message; the
+  // commit-message family is three constants and the file reader's
+  // `could not read the named file (<code>)`, which names no path. So nothing is
+  // judged here that does not need judging, and this pins that from the outside — with
+  // the operator's entries loaded, so a leak of a term would show as a term.
+  for (const [what, reason] of [
+    ["push", "the outgoing commits could not be read (ERR_CHILD_PROCESS_STDIO_MAXBUFFER)"],
+    ["push", "the repository at a directory named in the command could not be read (timed out)"],
+    ["push", "this clone's remotes could not be read (timed out)"],
+    ["push", "the push destination URL could not be read"],
+    [
+      "commit message",
+      "comes from another commit (-c/-C/--reuse-message), so its text is not in this command",
+    ],
+    ["commit message", "is read from stdin (-F -), so its text is not in this command"],
+    ["commit message", "is read from standard input, so its text is not in this command"],
+  ] as const) {
+    const refusal = unreadableRefusal(what, reason, ["pu", "sh"].join(""));
+    leaks(refusal, `unreadableRefusal(${what}) reason carriage`);
+    assert(
+      refusal.startsWith("Refused:") && refusal.includes("PI_ENSEMBLE_PUBLIC_HYGIENE=0"),
+      `${what}: the reason arm is still a refusal that names the escape hatch`,
+    );
+  }
+
+  // The same through the route the guard takes, where a branch keyed on the helper's
+  // argument rather than `ScanProblem.location` would pass the block above and still
+  // print the wrong remedy at the agent.
+  for (const [location, reason] of [
+    ["push", "the outgoing range could not be read (ERR_STREAM_WRITE_AFTER_END)"],
+    ["commit message", "is read from standard input, so its text is not in this command"],
+  ] as const) {
+    const refusal = refusalFor({ location, reason }, undefined, undefined, [
+      "pu",
+      "sh",
+    ].join(""));
+    assert(refusal !== undefined, `${location}: the route refuses`);
+    leaks(refusal ?? "", `refusalFor(${location}) carriage`);
+    if (location === "push") {
+      assert(
+        (refusal ?? "").includes(`git ${["pu", "sh"].join("")} ${["--", "dry-run"].join("")}`),
+        "and the guard's push route names the verb-carrying dry run, the one sentence the push-source module owns",
+      );
+    }
   }
 }
 

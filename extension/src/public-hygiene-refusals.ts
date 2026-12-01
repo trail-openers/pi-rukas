@@ -25,6 +25,7 @@
 
 import { publicDenylistPath } from "./public-denylist.ts";
 import type { GenericCategory } from "./public-denylist.ts";
+import { pushRemedy } from "./public-hygiene-push-source.ts";
 import type { ScanProblem } from "./public-hygiene-types.ts";
 
 /** The escape hatch, quoted verbatim in every refusal so it is discoverable. */
@@ -62,21 +63,47 @@ function remedy(line: number): string {
  * pass, so telling it to use `--body-file` named an option the verb does not have.
  * Those two name the thing that works instead, and the shared text-publish remedy
  * — the wording the body-file refusals are asserted on — is untouched.
+ *
+ * `pushVerb` is the push's own verb, as data from the caller (`PushScanDeps.pushVerb`),
+ * and it is REQUIRED for the push arm to name a command at all: the dry run is
+ * `git <verb> --dry-run`, and a sentence that omitted the verb printed
+ * `git --dry-run`, which is not a command anyone can run. The push remedy is
+ * `public-hygiene-push-source.ts`, and the one sentence it owns — `pushRemedy` —
+ * is imported there rather than restated here. This module spells no publish verb:
+ * it is not this module's business what the command's verb was, and a restatement is
+ * how the push refusal came to print `git --dry-run`, a dry run with no verb, which
+ * is not a command anyone can run.
  */
-export function unreadableRefusal(what: string, reason: string): string {
+export function unreadableRefusal(
+  what: string,
+  reason: string,
+  pushVerb = "",
+): string {
   return [
     "Refused: this publish could not be checked, and an unchecked publish is not a clean one.",
     `The ${what} ${reason}.`,
-    `Fix why it could not be read and run the command again — ${remedyFor(what)}. If this publish is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`,
+    `Fix why it could not be read and run the command again — ${remedyFor(what, pushVerb)}. If this publish is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`,
   ].join("\n");
 }
 
-/** The working alternative for the surface the refusal is about. */
-function remedyFor(what: string): string {
+/**
+ * The working alternative for the surface the refusal is about.
+ *
+ * The push arm delegates to the push-source module's `pushRemedy`, which owns the
+ * dry-run-and-log sentence the push-source refusal prints. Lower-casing it here is
+ * the one difference, because this sentence continues "run the command again — …".
+ */
+function remedyFor(what: string, pushVerb: string): string {
   const head = what.split(" ")[0] ?? "";
   if (head === "push") {
-    const dryRun = ["--", "dry-run"].join("");
-    return `check what the push publishes with \`git ${dryRun}\` and \`git log -1 <source>\`, and run it from the repository the push publishes from, or retry the git read`;
+    // The verb arrives as data and must be a word the command itself carried, so the
+    // advice reads as a command. `""` is the shape `PushScanDeps.pushVerb` has when the
+    // verb position was unknowable; the sentence then names the verb-less dry run the
+    // push-source refusal prints, which is that caller's honest answer and not this
+    // module's invention.
+    const sentence = pushRemedy(pushVerb);
+    const advice = sentence.slice(0, sentence.indexOf(", then ")).replace("Check", "check");
+    return `${advice}, and run it from the repository the push publishes from, or retry the git read`;
   }
   if (what === "commit message") {
     return "pass the message with -m on the command line or -F <message-file>, or retry the git read";
@@ -127,12 +154,13 @@ export function refusalFor(
   problem: ScanProblem | undefined,
   hit: DenylistHitLocation | undefined,
   generic: { location: string; category: GenericCategory } | undefined,
+  pushVerb = "",
 ): string | undefined {
   // A problem that owns its refusal says so, and its own words are printed:
   // wrapping it would restore the subject it deliberately carries once and append
   // the remedy for a body file to a sentence about a git read.
   if (problem?.selfRefusal === true) return problem.reason;
-  if (problem) return unreadableRefusal(problem.location, problem.reason);
+  if (problem) return unreadableRefusal(problem.location, problem.reason, pushVerb);
   if (hit) return denylistRefusal(hit);
   if (generic) return genericRefusal(generic.location, generic.category);
   return undefined;

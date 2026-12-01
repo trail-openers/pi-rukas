@@ -475,7 +475,9 @@ export async function inspectCommand(
   const problem = problems[0];
   if (problem) {
     return {
-      reason: refusalFor(problem, undefined, undefined) ?? "",
+      // The verb is the one the scanned command carried, passed as data so the push
+      // remedy names a command the agent can actually run (`git <verb> --dry-run`).
+      reason: refusalFor(problem, undefined, undefined, PUSH_VERB) ?? "",
       verdict: { kind: "unreadable", location: problem.location, length: 0 },
     };
   }
