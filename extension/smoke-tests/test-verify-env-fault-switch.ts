@@ -88,14 +88,18 @@ interface CountedRun {
 /**
  * Real git, a counted verify command. The counter keeps the executor's actual
  * `{cwd, env}` pair — the assertion is about what the run was handed, never
- * about what a caller says it passed. git always runs with the sanctioned test
- * env, so a pinned project env cannot retarget the driver's own git reads.
+ * about what a caller says it passed. Both forms of the git branch run for real
+ * (#1279: driver git calls arrive as `{argv}`, and a fake that runs the bare
+ * `cmd` through a shell turns one into a usage error) and both keep the
+ * sanctioned test env under the caller's own keys, so the probe's pinned
+ * project environment can retarget the project command and never the driver's
+ * own git reads.
  */
 function countingExec(
   runs: CountedRun[],
   opts: { fail?: boolean; onCall?: () => void } = {},
-) {
-  return (async (cmd: string, o?: { cwd?: string; env?: NodeJS.ProcessEnv }) => {
+): NonNullable<DriverContext["verifyExecFn"]> {
+  return async (cmd, o) => {
     if (cmd === VERIFY_CMD) {
       runs.push({ cwd: o?.cwd ?? "?", cmd, env: o?.env });
       opts.onCall?.();
@@ -107,13 +111,17 @@ function countingExec(
       }
       return { stdout: "" };
     }
-    const { stdout } = await execFileP("/bin/sh", ["-c", cmd], {
-      cwd: o?.cwd,
-      maxBuffer: 8 * 1024 * 1024,
-      env: gitTestEnv(),
-    });
+    // `shell` is the caller's interpreter choice for the string form and is
+    // never an execFile option: with it set, execFile joins its argv into one
+    // string for that shell (#1981).
+    const { shell, argv, ...rest } = o ?? {};
+    const env = rest.env ? { ...gitTestEnv(), ...rest.env } : gitTestEnv();
+    const maxBuffer = rest.maxBuffer ?? 8 * 1024 * 1024;
+    const { stdout } = argv
+      ? await execFileP(cmd, argv, { cwd: rest.cwd, maxBuffer, env })
+      : await execFileP(shell ?? "/bin/sh", ["-c", cmd], { cwd: rest.cwd, maxBuffer, env });
     return { stdout };
-  }) as NonNullable<DriverContext["verifyExecFn"]>;
+  };
 }
 
 /** A two-workstream cycle with committed work on both sides. */
