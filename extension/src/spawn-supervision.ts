@@ -30,6 +30,7 @@
 
 import type { ChildProcess } from "node:child_process";
 import { clampToCycleDeadline } from "./cycle-deadline-clock.ts";
+import { MAX_TIMER_MS } from "./spawn-child-bound.ts";
 import { killProcessTree } from "./spawn-kill.ts";
 import { spawnBackstopMs } from "./spawn-support.ts";
 import { traceWarn } from "./trace.ts";
@@ -52,8 +53,8 @@ function guardedKill(child: ChildProcess, what: string): void {
  * `onTimeout` returns true when the caller took the kill over itself (#1521: a
  * child that committed or reported is ended as done instead of killed). The
  * caller sets `timedOut` first, so `killCause()` reports "timeout" even when
- * the signal cannot land. A non-finite `timeoutMs` is no wall: nothing is armed
- * (node would fire an overflowing delay at once).
+ * the signal cannot land. A `timeoutMs` past `MAX_TIMER_MS` (or non-finite) is no wall: nothing is
+ * armed, since node would fire an overflowing delay at once.
  */
 export function createWallClockBackstop(opts: {
   child: ChildProcess;
@@ -61,7 +62,7 @@ export function createWallClockBackstop(opts: {
   onTimeout: () => boolean | undefined;
 }): () => void {
   const { child, timeoutMs, onTimeout } = opts;
-  if (!Number.isFinite(timeoutMs)) return () => undefined;
+  if (!(timeoutMs <= MAX_TIMER_MS)) return () => undefined;
   const timeout = setTimeout(() => {
     if (onTimeout() === true) return;
     guardedKill(child, "wall-clock backstop");

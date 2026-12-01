@@ -82,7 +82,17 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   );
 
   const verdict = await runDirectAttempt(
-    { repoRoot, issue, exec: deps.exec, run: { branch, baseSha: ctx.run.baseSha } },
+    {
+      repoRoot,
+      issue,
+      exec: deps.exec,
+      now: ctx.now,
+      run: {
+        branch,
+        baseSha: ctx.run.baseSha,
+        ...(ctx.run.deadlineMs === undefined ? {} : { deadlineMs: ctx.run.deadlineMs }),
+      },
+    },
     deps,
     wt,
     headBefore,

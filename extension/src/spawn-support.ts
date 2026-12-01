@@ -24,6 +24,7 @@ import {
   extensionForwardArgs,
   piEnsembleExtensionPath,
 } from "./spawn-extension-forward.ts";
+import { traceWarn } from "./trace.ts";
 import type { DispatchUsage } from "./types.ts";
 
 // #543 F6 / #952 — the token-budget cap moved to spawn-token-budget.ts
@@ -60,9 +61,14 @@ export {
  * the driver's heartbeat (#799 F1), not here.
  */
 export function inactivityTimeoutMs(): number {
-  const env = Number(process.env.PI_ENSEMBLE_INACTIVITY_TIMEOUT_MS);
-  if (Number.isFinite(env) && env >= 0) return env;
-  return 30 * 60_000;
+  return silenceKnobMs("PI_ENSEMBLE_INACTIVITY_TIMEOUT_MS", 30 * 60_000);
+}
+
+/** A silence-detector knob: blank is unset (the default detector), never `0` (the watch off). */
+function silenceKnobMs(key: string, fallbackMs: number): number {
+  const raw = process.env[key]?.trim();
+  const env = raw === undefined || raw === "" ? Number.NaN : Number(raw);
+  return Number.isFinite(env) && env >= 0 ? env : fallbackMs;
 }
 
 /**
@@ -81,9 +87,7 @@ export function inactivityTimeoutMs(): number {
  * watch — the model-silence bound is a separate knob).
  */
 export function toolInactivityTimeoutMs(): number {
-  const env = Number(process.env.PI_ENSEMBLE_TOOL_INACTIVITY_TIMEOUT_MS);
-  if (Number.isFinite(env) && env >= 0) return env;
-  return 60 * 60_000;
+  return silenceKnobMs("PI_ENSEMBLE_TOOL_INACTIVITY_TIMEOUT_MS", 60 * 60_000);
 }
 
 /**
@@ -97,8 +101,12 @@ export function toolInactivityTimeoutMs(): number {
  * bounds every child (`cycle-deadline-clock.ts`).
  */
 export function spawnBackstopMs(): number | undefined {
-  const env = Number(process.env.PI_ENSEMBLE_SPAWN_TIMEOUT_MS);
-  return Number.isFinite(env) && env > 0 ? env : undefined;
+  const raw = process.env.PI_ENSEMBLE_SPAWN_TIMEOUT_MS?.trim();
+  if (raw === undefined || raw === "") return undefined;
+  const env = Number(raw);
+  if (Number.isFinite(env) && env > 0) return env;
+  traceWarn(`PI_ENSEMBLE_SPAWN_TIMEOUT_MS="${raw}" is not a positive number of ms — no backstop`);
+  return undefined;
 }
 
 // Per-spawn stderr tail cap. The full byte budget is enough to retain the

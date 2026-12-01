@@ -24,7 +24,7 @@ import { execp } from "./exec.ts";
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
 import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
-import { directGateWallMs } from "./lean-direct-gate-wall.ts";
+import { gateClock } from "./lean-direct-gate-wall.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
 import { loadWorkConfig } from "./lean/config.ts";
@@ -68,6 +68,8 @@ export interface DirectVerify {
 export interface DirectRun {
   branch: string;
   baseSha: string;
+  /** The host's cycle deadline, when the run has one: every gate leg is clamped to it. */
+  deadlineMs?: number;
   /** The derived contract, when the run has one — read by the spec accessor the criteria come from. */
   derivedSpec?: import("./lean/state-derived-spec.ts").DerivedSpec;
 }
@@ -77,6 +79,8 @@ export interface DirectVerifyCtx {
   repoRoot: string;
   issue: number;
   run: DirectRun;
+  /** The run's clock; the deadline is read against it. */
+  now?: () => number;
 }
 
 /** One leg's answer: `undefined` passed, `judged` failed the work, `refused` declined to grade. */
@@ -161,20 +165,18 @@ export async function directVerifyOutcome(
     return refusal("could not load the project config at the run's base", head);
 
   const timeoutMs = deps.timeoutMs ?? TIER_TIMEOUT_MS;
-  // The gate's own wall (`lean-direct-gate-wall.ts`): every leg's timeout is what is left of it, and
-  // a leg that would start past it records a refusal naming the wall.
-  const wallMs = directGateWallMs();
-  const gateStarted = Date.now();
-  const left = (): number =>
-    wallMs === undefined ? Number.POSITIVE_INFINITY : wallMs - (Date.now() - gateStarted);
+  // The gate's clock (`lean-direct-gate-wall.ts`): the host deadline and any operator wall. Every
+  // leg's timeout is what is left of it, and a leg that would start past it records a refusal naming it.
+  const clock = gateClock(ctx.run.deadlineMs, ctx.now ?? Date.now);
+  const left = clock.left;
   const bounded = (): number => Math.max(1, Math.min(timeoutMs, left()));
-  const WALL = `the direct gate's wall of ${wallMs ?? 0} ms was reached before this leg could finish`;
   // A leg the wall cut was killed mid-run, so its own cleanup never ran: whatever it left in the tree
   // is removed before the gate answers, or `publish` would refuse a tree the run never wrote.
   let cut = false;
   const wallLeg = (name: string, also?: string): Leg => {
     cut = true;
-    return refused(name, also === undefined ? WALL : `${WALL}; ${also}`);
+    const why = clock.why();
+    return refused(name, also === undefined ? why : `${why}; ${also}`);
   };
   const answer = async (result: DirectVerify): Promise<DirectVerify> => {
     if (!cut) return result;

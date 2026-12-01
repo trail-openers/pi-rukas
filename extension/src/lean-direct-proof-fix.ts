@@ -244,6 +244,12 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
       await reject(`a green check turned red: ${broken.join(", ")}`);
       break;
     }
+    // The engine reads the deadline only between steps: a gate is not started past the step's stop.
+    const gateStop = i.stopped();
+    if (gateStop !== undefined) {
+      await reject(`stopped before its gate: ${gateStop}`);
+      break;
+    }
     const after = await gateAt(i);
     const gateWhy = gateProblem(gate, after);
     if (gateWhy !== undefined) {

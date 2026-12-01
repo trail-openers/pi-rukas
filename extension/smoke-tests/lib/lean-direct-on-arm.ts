@@ -161,6 +161,8 @@ export async function runDirectCase(opts: {
   directFirst?: boolean;
   /** Rounds the table has already billed when this visit starts. */
   buildAttempts?: number;
+  /** The run's clock; frozen at `ON_NOW` unless a case needs time to pass (a deadline row). */
+  now?: () => number;
   /** Extra scripted verdicts, by state, overriding the defaults below. */
   scripted?: Partial<Record<Step["state"], Outcome>>;
   /** The project's verify config as the TELEMETRY gate sees it, committed at the base before the
@@ -475,7 +477,7 @@ export async function runDirectCase(opts: {
         branch,
         ...(opts.directFirst === undefined ? {} : { directFirst: opts.directFirst }),
       },
-      now: () => ON_NOW,
+      now: opts.now ?? (() => ON_NOW),
     }),
   );
   const stateFile = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;

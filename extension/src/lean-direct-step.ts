@@ -79,7 +79,11 @@ export interface DirectCtx {
   run: {
     branch: string;
     baseSha: string;
+    /** The host deadline, which clamps the head's gate (`lean-direct-gate-wall.ts`). */
+    deadlineMs?: number;
   };
+  /** The run's clock, the deadline's reference. */
+  now?: () => number;
 }
 
 /** The step's outside calls; production wires them from the engine's own seams. */
