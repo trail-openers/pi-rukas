@@ -88,8 +88,9 @@ export const ENV_FAULT_SCAN_MAX = 256 * 1024;
 /**
  * How many import-error lines the stream must carry before the arm fires. One
  * module that could not import is a normal red — a dependency genuinely missing
- * for that module — and two is not yet "every collected module". The field
- * report that opened this ticket carried 130+.
+ * for that module — and two is not yet "every collected module". A suite that
+ * imported nothing at all prints one line per module, so the bar is the point
+ * where "some modules" and "the suite" stop being the same sentence.
  */
 export const ENV_FAULT_MIN_IMPORT_ERRORS = 3;
 
@@ -228,7 +229,7 @@ export function resolveVerifyEnv(
   // A probe fault — from the default filesystem probe OR from an injected one —
   // is "no environment", never a rejection and never a pin: this sits on the
   // verify path, where a directory the gate cannot open must not fail the step
-  // it is judging (#1394's rule for every provisioning probe).
+  // it is judging — the same fail-open rule every provisioning probe follows.
   if (!probeSafe(probe, venv)) return passthrough;
   const bin = `${venv}/bin`;
   if (!probeSafe(probe, bin)) return passthrough;
@@ -269,10 +270,10 @@ function defaultNonEmptyDir(abs: string): boolean {
  * reason that claimed an observed path would name a byte the run never printed.
  *
  * A `.venv` link whose interpreter points at a tree that no longer exists is
- * the shape the same field report described (a symlink into a deleted
- * worktree), and it is reported in this sentence rather than used silently:
- * the probe reads the executable's own shebang, and a shebang that names a
- * path which does not exist is the environment fault an operator can act on.
+ * a real shape (a symlink into a deleted worktree), and it is reported in this
+ * sentence rather than used silently: the probe reads the executable's own
+ * shebang, and a shebang that names a path which does not exist is the
+ * environment fault an operator can act on without rebuilding anything.
  */
 export function envFaultReasonLines(
   reading: EnvFaultReading,

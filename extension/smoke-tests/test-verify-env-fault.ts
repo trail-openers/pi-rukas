@@ -58,7 +58,7 @@ function assert(cond: boolean, msg: string) {
   }
 }
 
-/** The field-report stream: 132 collection errors, one import, no rows. */
+/** A suite that imported nothing: one collection error per module, one import message, no rows. */
 function importFaultStream(n = 132): string {
   const head = "============================= test session starts ==============================\n";
   const errors: string[] = [];
@@ -96,7 +96,7 @@ function redWithOneRow(): string {
 
   // `ERROR path::name` names a test the collector never imported: it is a
   // collection report, and this is the one shape the predicate must NOT count
-  // as a row — without the exception the field report never reads as a fault.
+  // as a row — without the exception an all-collection-error run never reads as a fault.
   // Three modules, so the stream is one the bar lets be a fault at all: with
   // fewer, this assertion would pass on `failedRowLines` being short rather
   // than on the collection line being excluded.
@@ -133,7 +133,7 @@ function redWithOneRow(): string {
     readEnvFaultStream(importFaultStream(ENV_FAULT_MIN_IMPORT_ERRORS)).allModulesImportError,
     `the stream reaches the bar at ${ENV_FAULT_MIN_IMPORT_ERRORS} import errors`,
   );
-  // The count is of import-error LINES, so the field shape — one message
+  // The count is of import-error LINES, so the shape this exists for — one message
   // repeated across every collected module — reaches the bar, while the same
   // message twice does not.
   assert(

@@ -110,22 +110,6 @@ function declaredPathsByWorkstream(
 }
 
 /**
- * #2679 — the environment fault's failure string for one consolidated run, or
- * `undefined` when the run is not this shape (the caller then classifies it
- * exactly as before).
- *
- * The judgement is made on `rawFailure` — the executed run's own stream, the
- * same bytes `writeConsolidatedVerifyLog` persisted — and it fires only when
- * every collected module died on the same import error and the stream named no
- * test row (`readEnvFaultStream`). A normal red keeps its verdict: one row that
- * ran and lost is a code failure whatever sat beside it.
- *
- * Both named parts pass through `redactThenBound` — the reader every other
- * evidence line in this family goes through. The stream is untrusted project
- * output that routinely echoes values, and the interpreter line is a path the
- * operator's own host put there; neither is published unredacted.
- */
-/**
  * #2679 — the environment fault's failure string for one run of the project's
  * command, or `undefined` when the run is not this shape (the caller then
  * classifies it exactly as before).
