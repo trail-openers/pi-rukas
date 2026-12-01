@@ -207,8 +207,7 @@ export async function readCommitOidOnceMore(
     throw first.thrown;
   }
   const bound = retryBoundFor(opts.timeoutMs);
-  const hasRoom =
-    bound > 0 && (opts.budgetMs === undefined || opts.budgetMs >= opts.timeoutMs);
+  const hasRoom = bound > 0 && (opts.budgetMs === undefined || opts.budgetMs >= opts.timeoutMs);
   if (!hasRoom) {
     // No second read, but the cause the first read already proved: its clock ended
     // it. Marked as the timed-out read it is, so the refusal says "timed out, retry"
@@ -249,11 +248,7 @@ async function attempt(
  * With no entries file the built-in generic tier alone decides whether the
  * fragment prints — `judge`'s rule, stated in its own module.
  */
-export function describeTimeout(
-  problem: string,
-  git: FailedGit,
-  denylist?: DenylistRead,
-): string {
+export function describeTimeout(problem: string, git: FailedGit, denylist?: DenylistRead): string {
   const raw = (git?.stderr.trim() === "" ? problem : (git?.stderr ?? "")).trim();
   // The fallback arm IS `problem`, which `git-oid-read.ts` builds from the argv git
   // was handed and node builds the same way for a killed process: it carries the REF

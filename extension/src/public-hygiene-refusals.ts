@@ -74,11 +74,7 @@ function remedy(line: number): string {
  * how the push refusal came to print `git --dry-run`, a dry run with no verb, which
  * is not a command anyone can run.
  */
-export function unreadableRefusal(
-  what: string,
-  reason: string,
-  pushVerb = "",
-): string {
+export function unreadableRefusal(what: string, reason: string, pushVerb = ""): string {
   return [
     "Refused: this publish could not be checked, and an unchecked publish is not a clean one.",
     `The ${what} ${reason}.`,

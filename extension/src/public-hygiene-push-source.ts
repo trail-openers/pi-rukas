@@ -351,10 +351,7 @@ export function pushRemedy(pushVerb: string): string {
  * an ungated `traceWarn` on every terminal refusal, because a refusal an operator
  * cannot see is a refusal they cannot debug.
  */
-export function pushSourceRefusal(
-  facts: SourceReadFacts,
-  read: SourceRead,
-): string {
+export function pushSourceRefusal(facts: SourceReadFacts, read: SourceRead): string {
   const deny = denyOf(facts);
   const source = judge(facts.source, deny);
   const cwd = judge(facts.cwd, deny);

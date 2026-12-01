@@ -23,16 +23,20 @@
  *
  *   - **retry once, and only a timeout** — one kill then an answer scans; both
  *     kills refuse with the timeout sentence; git's own exit 1 says the ref is
- *     absent and is asked exactly ONCE (the false side of the retry predicate — a
- *     rule that retried everything would pass every other block here);
- *   - **`killed` alone is not the predicate** — a `maxBuffer` overflow (which
- *     `exec.ts` stamps `killed: true, signal: "SIGKILL"` too) is not re-asked, and
- *     the per-attempt bound is half the caller's, so the doubled read cannot
- *     consume the guard's outer `boundedScan(PUSH_SCAN_TIMEOUT_MS * 4)`;
+ *     absent and is asked exactly ONCE (the false side of the retry predicate);
+ *   - **`killed` alone is not the predicate** — an overflow (which `exec.ts` stamps
+ *     `killed: true, signal: "SIGKILL"` too) is not re-asked, and the per-attempt
+ *     bound is half the caller's, so the doubled read cannot consume the guard's
+ *     outer `boundedScan(PUSH_SCAN_TIMEOUT_MS * 4)`;
  *   - **the re-throw survives** — an executor rejection carrying no code, killed or
  *     signal propagates and performs no retry, which is the argv-drift detector;
- *   - **the cause prints, the secret and the term do not** — a credential-shaped
- *     span prints redacted, and a home path or a denylist term is withheld.
+ *   - **the mixed pair carries its cause** — a first read the clock ended and a
+ *     second that answered with 128 still reads as the timeout, not as "could not
+ *     be asked".
+ *
+ * What a timed-out read may PRINT — its stderr judged raw then redacted, a
+ * denylisted ref name withheld, a credential span redacted — is the sibling suite
+ * `test-public-hygiene-read-retry-clause.ts`, split off by the 500-line gate.
  *
  * Offline; synthetic terms and tokens only.
  */
@@ -46,15 +50,11 @@ import {
   retryBoundFor,
 } from "../src/public-hygiene-read-retry.ts";
 import { pushSourceRefusal } from "../src/public-hygiene-push-source.ts";
-import { redactSecrets } from "../src/secret-patterns.ts";
-import { withEnv } from "./lib/env-scope.ts";
 import {
-  TERMS,
   denyOf,
   scratchDenylist,
   scratchDir,
 } from "./lib/hygiene-denylist-fixture.ts";
-import { between } from "./lib/hygiene-refusal-clause.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
 
 const dir = scratchDir("hygiene-read-retry-");
@@ -433,14 +433,13 @@ const sourceFacts = (source: string, denylist: DenylistRead) => ({
   );
   assert(calls.length === 1, "and the retry asked nothing more once it threw");
 
-  // And the throw is the executor's own, not the fake's bookkeeping: an executor
-  // that rejects with a bare object carrying no fields at all is `readCommitOid`'s
-  // propagate-instead-of-verdict case, so `readCommitOidOnceMore` must not retry it
-  // nor invent a verdict for it.
-  const bare = { exec: async () => Promise.reject(new Error("no executor here")) , calls: [] as Call[] };
+  // The throw is the executor's OWN, not the fake's bookkeeping: an executor that
+  // rejects with an error carrying no exit fields at all is `readCommitOid`'s
+  // propagate-instead-of-verdict case, so a retry that swallowed it would turn the
+  // argv-drift detector into a verdict.
   let thrown: unknown = undefined;
   try {
-    await readCommitOidOnceMore(bare.exec, "/repo", "x", OPTS);
+    await readCommitOidOnceMore(async () => Promise.reject(new Error("no executor here")), "/repo", "x", OPTS);
   } catch (err) {
     thrown = err;
   }
@@ -476,125 +475,6 @@ const sourceFacts = (source: string, denylist: DenylistRead) => ({
     retryBoundFor(3) === 1 && retryBoundFor(2) === 1,
     "a bound that affords only a millisecond gets a millisecond, never zero",
   );
-
-  // The no-room arm at the read level: the caller's outer budget is shorter than one
-  // per-read bound, so there is no second git call and the first read's timeout
-  // sentence is what stands.
-  const noRoom = scripted([
-    { line: lineOf("feature/x"), answer: killed },
-    { line: lineOf("feature/x"), answer: killed },
-  ]);
-  const spent = await readCommitOidOnceMore(noRoom.exec, "/repo", "feature/x", {
-    ...OPTS,
-    budgetMs: OPTS.timeoutMs - 1,
-  });
-  assert(
-    noRoom.calls.length === 1,
-    `an exhausted outer budget makes NO second git call (${String(noRoom.calls.length)})`,
-  );
-  assert(
-    !spent.ok && spent.retriedAfterTimeout === true,
-    "and the read still carries the timeout as its cause, so the refusal never blames the ref",
-  );
-
-  // A budget with room asks twice, which is the false side of the row above.
-  const withRoom = scripted([
-    { line: lineOf("feature/y"), answer: killed },
-    { line: lineOf("feature/y"), answer: answer(OID40) },
-  ]);
-  const roomy = await readCommitOidOnceMore(withRoom.exec, "/repo", "feature/y", {
-    ...OPTS,
-    budgetMs: OPTS.timeoutMs,
-  });
-  assert(
-    withRoom.calls.length === 2 && roomy.ok,
-    `a budget that leaves one full per-read bound asks twice (${String(withRoom.calls.length)})`,
-  );
-}
-
-// ── 7. The clause a persistent timeout prints: judged RAW, then redacted.
-//
-// Order is the rule. Redaction replaces a credential with a marker, so a term
-// sitting INSIDE the credential would otherwise be tested against text that no
-// longer holds it while the un-redacted bytes printed. Both directions are pinned
-// on the same arm: a credential-shaped span prints redacted, and a fragment either
-// judge withholds prints no fragment at all.
-if (true) {
-  await withEnv(env, async () => {
-    const credential = "fatal: could not read from https://user:Hunt2rSecret@db.internal/x";
-    const control = describeTimeout(credential, git({ stderr: credential }), { state: "absent" });
-    assert(
-      control.includes("timed out") && control.includes("Hunt2rSecret") === false,
-      `a credential span prints redacted, never verbatim (${control.slice(0, 100)})`,
-    );
-    assert(
-      control.includes("[REDACTED]"),
-      "and the redactor's marker is what replaced it, so the sentence says something was withheld there",
-    );
-    // The precondition that keeps the two below from being an arm that blanks by
-    // shape: an ordinary fragment prints verbatim through the same call.
-    const ordinary = "fatal: the remote end hung up unexpectedly";
-    assert(
-      describeTimeout(ordinary, git({ stderr: ordinary }), { state: "absent" }).includes(ordinary),
-      "an ordinary stderr fragment prints verbatim on this arm",
-    );
-    for (const [what, text] of [
-      ["a personal home path", "fatal: cannot open /home/alice/x/config for reading"],
-      ["a denylist term outside any credential span", `fatal: cannot resolve ${TERMS[0]}-anything`],
-      // The case the ordering rule exists for: a term INSIDE the credential, where
-      // a redact-then-judge order would test the operator's entries against text the
-      // redactor had already blanked and print the un-redacted bytes anyway.
-      ["a denylist term inside a credential span", `fatal: auth for https://user:${TERMS[0]}@db.internal/x`],
-    ] as const) {
-      const refusal = describeTimeout(text, git({ stderr: text }), deny());
-      assert(
-        refusal.includes("timed out") && !refusal.includes(text),
-        `${what}: the fragment is withheld while the cause survives (${refusal.slice(0, 90)})`,
-      );
-      for (const term of TERMS) {
-        assert(!refusal.includes(term), `${what}: and the refusal carries no ${term.slice(0, 6)}…`);
-      }
-    }
-    // The generic tier applies with NO entries file too — a home path is withheld
-    // whether or not the operator has a list.
-    assert(
-      describeTimeout(
-        "fatal: cannot open /home/alice/x/config for reading",
-        git({ stderr: "fatal: cannot open /home/alice/x/config for reading" }),
-        { state: "absent" },
-      ).includes("withheld"),
-      "a home path is withheld by the built-in generic tier with no entries file",
-    );
-    // An unreadable list withholds every fragment, which is `judge`'s rule and the
-    // reason this arm cannot be reduced to "print the redaction".
-    assert(
-      describeTimeout(ordinary, git({ stderr: ordinary }), { state: "unreadable", reason: "EACCES" }).includes("withheld"),
-      "`unreadable` withholds the fragment an ordinary list prints",
-    );
-    // Empty stderr AND an empty read sentence — the shape where there was no
-    // fragment at all — names the cause and the remedy and prints no withheld
-    // clause, because nothing was withheld: there was nothing there.
-    const nothing = describeTimeout("", git({ stderr: "" }), deny());
-    assert(
-      nothing.includes("timed out") &&
-        nothing.includes("retry") &&
-        !nothing.includes("withheld"),
-      `no stderr still produces an actionable clause, and no withheld phrase for a fragment that never existed (${nothing.slice(0, 90)})`,
-    );
-    // A fragment that EXISTS and was withheld still says so — the arm above must not
-    // quiet the phrase that tells the operator something was hidden from them.
-    assert(
-      describeTimeout("", git({ stderr: `/home/alice/secret` }), deny()).includes("withheld"),
-      "a withheld fragment still prints the withheld phrase",
-    );
-    // The redaction is the shared one, so this arm cannot drift into a private
-    // redactor of its own: the same span, the same marker.
-    assert(
-      redactSecrets(credential).text === credential.replace("user:Hunt2rSecret@db.internal", (m) => m.replace("Hunt2rSecret", "[REDACTED]")) ||
-        !redactSecrets(credential).text.includes("Hunt2rSecret"),
-      "and the redaction is `redactSecrets`' own, applied to the surviving fragment",
-    );
-  });
 }
 
 /** The shape `readCommitOid` leaves on a failed read, for the clause's fixtures. */
