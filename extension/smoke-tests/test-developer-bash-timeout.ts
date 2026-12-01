@@ -18,9 +18,9 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { DEFAULT_BUDGETS } from "../src/lean/config.ts";
-import { isDeveloperRole } from "../src/review-bounds.ts";
 import { developerBashBoundSeconds } from "../src/review-bash-timeout.ts";
-import { withEnv } from "./lib/env-scope.ts";
+import { isDeveloperRole } from "../src/review-bounds.ts";
+import { toolInactivityTimeoutMs } from "../src/spawn-support.ts";
 import {
   DEVELOPER_BOUND,
   REVIEWER_BOUND,
@@ -29,6 +29,7 @@ import {
   reviewer,
   throughFrozenInput,
 } from "./lib/bash-timeout-harness.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import { assert, exit as failureExit } from "./merge-guard-helpers.ts";
 
 // ============================================================
@@ -130,7 +131,17 @@ import { assert, exit as failureExit } from "./merge-guard-helpers.ts";
   );
 
   // Every other value outside the accepted range: no bound, and no invented one.
-  for (const garbage of ["-1", "abc", "NaN", "Infinity", "1e308", "0x10", "1.5", "999", "2147484000"]) {
+  for (const garbage of [
+    "-1",
+    "abc",
+    "NaN",
+    "Infinity",
+    "1e308",
+    "0x10",
+    "1.5",
+    "999",
+    "2147484000",
+  ]) {
     const out = await developer(
       { PI_ENSEMBLE_DEVELOPER_BASH_TIMEOUT_MS: garbage },
       { command: "sleep 99999" },
@@ -202,22 +213,32 @@ import { assert, exit as failureExit } from "./merge-guard-helpers.ts";
   );
 
   // The reader itself, so the documented default and the hook's cannot drift.
-  await withEnv({ PI_ENSEMBLE_DEVELOPER_BASH_TIMEOUT_MS: undefined }, async () => {
-    assert(
-      developerBashBoundSeconds() === DEVELOPER_BOUND,
-      `the developer knob's default is ${DEVELOPER_BOUND}s / 900000 ms (got ${String(developerBashBoundSeconds())})`,
-    );
-    // #2377's point: the bound must end the call before the step ends the
-    // dispatch, so the default sits strictly below the lean `specify` budget —
-    // the seat whose never-returning call was the incident. A raise past it
-    // reintroduces the 41-min stall the knob exists to prevent. Stated in
-    // SECONDS on both sides, the unit `developerBashBoundSeconds` returns.
-    const specifySeconds = (DEFAULT_BUDGETS.specify ?? { minutes: 0 }).minutes * 60;
-    assert(
-      developerBashBoundSeconds()! < specifySeconds,
-      `the developer default must stay below the lean specify step budget (${String(developerBashBoundSeconds())}s vs ${String(specifySeconds)}s — at or above it, a never-returning call outlives the step)`,
-    );
-  });
+  await withEnv(
+    {
+      PI_ENSEMBLE_DEVELOPER_BASH_TIMEOUT_MS: undefined,
+      PI_ENSEMBLE_TOOL_INACTIVITY_TIMEOUT_MS: undefined,
+    },
+    async () => {
+      assert(
+        developerBashBoundSeconds() === DEVELOPER_BOUND,
+        `the developer knob's default is ${DEVELOPER_BOUND}s / 900000 ms (got ${String(developerBashBoundSeconds())})`,
+      );
+      // #2377's point: the bound must end the CALL before anything ends the child. The lean
+      // `specify` row used to be that ceiling (20 min); #2753 retired the shipped step minutes,
+      // so the specify row carries none and the ceiling a never-returning call meets first is
+      // the tool-silence detector. The default must stay strictly below it. In SECONDS on both
+      // sides, the unit `developerBashBoundSeconds` returns.
+      assert(
+        DEFAULT_BUDGETS.specify?.minutes === undefined,
+        "the lean specify row ships no minutes (#2753), so it is not the ceiling here",
+      );
+      const toolSilenceSeconds = toolInactivityTimeoutMs() / 1000;
+      assert(
+        (developerBashBoundSeconds() ?? Number.POSITIVE_INFINITY) < toolSilenceSeconds,
+        `the developer default must stay below the tool-silence bound (${String(developerBashBoundSeconds())}s vs ${String(toolSilenceSeconds)}s — at or above it, a never-returning call costs the child)`,
+      );
+    },
+  );
   // R2's other half: the warning for a value that is neither default nor valid
   // is written exactly once and names the value — a reader called twice would
   // emit it twice, and the operator would not know which knob complained. The
@@ -276,7 +297,10 @@ import { assert, exit as failureExit } from "./merge-guard-helpers.ts";
 //    and the hook must agree with the predicate role by role.
 // ============================================================
 {
-  assert(isDeveloperRole("developer") === true, "isDeveloperRole accepts the developer role itself");
+  assert(
+    isDeveloperRole("developer") === true,
+    "isDeveloperRole accepts the developer role itself",
+  );
   for (const near of ["adversarial-developer", "", "developer ", "Developer", "lens-fix"]) {
     assert(
       isDeveloperRole(near) === false,

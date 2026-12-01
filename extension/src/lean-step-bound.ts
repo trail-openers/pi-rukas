@@ -85,8 +85,9 @@ export const MIN_KILL_GRACE_MS = 30_000;
 type InertCause = "switch" | "deadline" | "caps" | "now" | "room" | "row";
 
 /** The one cause table, so the disclosure and the decision cannot disagree. */
-function inertCause(arms: StepBoundArms, minutes: number): InertCause | undefined {
-  if (minutes <= 0) return "row";
+function inertCause(arms: StepBoundArms, full: number): InertCause | undefined {
+  // No row AND no deadline: nothing bounds the child, and no lever was there to arm (#2753).
+  if (!Number.isFinite(full) && arms.deadlineMs === undefined) return "row";
   if (!leanStepDeadlineBoundEnabled()) return "switch";
   if (arms.deadlineMs === undefined) return "deadline";
   if (arms.now === undefined) return "now";
@@ -105,13 +106,14 @@ const CAUSE_TEXT: Record<InertCause, string> = {
   caps: "PI_ENSEMBLE_DISPATCH_CAPS=0",
   now: "no dispatch instant",
   room: "no room outside the handoff allowance",
-  row: "no minutes row",
+  row: "no minutes row and no cycle deadline",
 };
 
 /** What one arm decided: the bound the child gets, and the disclosure when it changed. */
 export interface StepBound {
-  /** The bound to hand the dispatch, ms. Always the configured minutes when the rule is
-   *  inert — never zero, never negative, never a timer that kills the child on arrival. */
+  /** The bound to hand the dispatch, ms. Always the configured minutes (`Infinity` with no
+   *  row) when the rule is inert — never zero, never negative, never a timer that kills the
+   *  child on arrival. */
   readonly boundMs: number;
   /** True when the deadline (not the row) set the bound. */
   readonly clamped: boolean;
@@ -135,8 +137,8 @@ function deadlineRoom(arms: StepBoundArms, allowance: number): number {
 /**
  * The bound one dispatch may be given, asked at arm time.
  *
- * `full` is the configured minutes' worth of milliseconds (0 when the state has no row,
- * which means no bound at all and nothing for this rule to shorten). The result is
+ * `full` is the configured minutes' worth of milliseconds, or `Infinity` when the state has
+ * no row (#2753): unbounded, so only the deadline can bound the child. The result is
  * never larger than `full` and never the engine's boundary stop: a deadline that leaves
  * no room outside the allowance leaves the CHILD'S OWN bound untouched rather than
  * arming a timer that fires on arrival — starting no step at all is the engine's job
@@ -148,8 +150,8 @@ function deadlineRoom(arms: StepBoundArms, allowance: number): number {
 export function leanStepBound(arms: StepBoundArms, full: number, state: string): StepBound {
   const cause = inertCause(arms, full);
   if (cause !== undefined) {
-    // A state with no minutes row has no bound for this rule to shorten: that is not an
-    // inert lever, it is no lever, and saying so on every dispatch would be noise.
+    // No row and no deadline: that is not an inert lever, it is no lever, and saying so on
+    // every dispatch would be noise.
     const inert =
       cause === "row" ? undefined : `step deadline bound is inert: ${CAUSE_TEXT[cause]}`;
     if (inert !== undefined) traceOnce(`${state}: ${inert}`);
@@ -184,7 +186,8 @@ export function leanStepBound(arms: StepBoundArms, full: number, state: string):
   const sentence = `cycle deadline ${String(deadlineMs)} left ${String(minutesLeft)} min outside the ${String(
     Math.round(allowance / MINUTE_MS),
   )} min handoff allowance and the ${String(Math.round(grace / MINUTE_MS))} min child grace`;
-  traceOnce(`${state}: child bound ${String(full)} clamped to ${String(left)} (${sentence})`);
+  const from = Number.isFinite(full) ? String(full) : "unbounded";
+  traceOnce(`${state}: child bound ${from} clamped to ${String(left)} (${sentence})`);
   return { boundMs: left, clamped: true, sentence, graceMs: grace };
 }
 
@@ -281,10 +284,9 @@ export function stepChildBound(
   full: number,
   state: string,
 ): StepBound | undefined {
-  // No row means no bound existed to shorten, and a rule that armed one would be a
-  // bound no operator configured.
-  if (full <= 0) return undefined;
-  return leanStepBound(dispatchArms(ctx), full, state);
+  // No row is NO minute bound, never a zero one (#2753): the child is unbounded, and only the
+  // run's deadline, when the host set one, derives a bound for it.
+  return leanStepBound(dispatchArms(ctx), full > 0 ? full : Number.POSITIVE_INFINITY, state);
 }
 
 /**

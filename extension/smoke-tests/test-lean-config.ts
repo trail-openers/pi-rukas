@@ -329,10 +329,12 @@ assert(defaultConfig().verify.full === undefined, "defaultConfig() without one l
 // `JSON.stringify` equality says "the table is wrong" and leaves the reader to
 // diff two objects by eye, and it also depends on key insertion order.
 const EXPECTED_BUDGETS: Record<string, Budget> = {
-  specify: { turns: 400, tokens: 60_000_000, minutes: 20 },
-  build: { turns: 400, tokens: 60_000_000, minutes: 45 },
-  challenge: { turns: 400, tokens: 60_000_000, minutes: 15 },
-  review: { turns: 400, tokens: 60_000_000, minutes: 30 },
+  // #2753: the four step rows ship NO minutes — absent, not 0 — so only a repository's
+  // own row or the host deadline bounds those children.
+  specify: { turns: 400, tokens: 60_000_000 },
+  build: { turns: 400, tokens: 60_000_000 },
+  challenge: { turns: 400, tokens: 60_000_000 },
+  review: { turns: 400, tokens: 60_000_000 },
   ci: { turns: 0, tokens: 0, minutes: 30 },
   // The spec-intake child: one bounded drafting pass, its own row so an operator
   // can price it without touching a step's ceiling.
@@ -357,8 +359,9 @@ for (const [state, expected] of Object.entries(EXPECTED_BUDGETS)) {
     `DEFAULT_BUDGETS.${state}.tokens is ${expected.tokens} (got ${actual.tokens})`,
   );
   assert(
-    actual.minutes === expected.minutes,
-    `DEFAULT_BUDGETS.${state}.minutes is ${expected.minutes} (got ${actual.minutes})`,
+    actual.minutes === expected.minutes &&
+      Object.hasOwn(actual, "minutes") === Object.hasOwn(expected, "minutes"),
+    `DEFAULT_BUDGETS.${state}.minutes is ${String(expected.minutes)} (got ${String(actual.minutes)})`,
   );
 }
 

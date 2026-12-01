@@ -144,7 +144,7 @@ export type BudgetArms = {
  * grace period and the reported `ms` overshoots, so {@link minutesUsed} rounds up. `turns` / `tokens` /
  * `stall` abort through one controller, and a breach of any of them is a `budget` stop, never a cancel.
  * `derived` is what the run's deadline leaves (`lean-step-bound.ts`); absent, or a row already tighter,
- * and the minutes lever is the configured row exactly as it was.
+ * and the minutes lever is the configured row exactly as it was. No row is NO minute bound, never zero (#2753).
  */
 export function armBudget(
   b: Budget | undefined,
@@ -154,7 +154,8 @@ export function armBudget(
   const minutes = b?.minutes ?? 0;
   const turns = b?.turns ?? 0;
   const tokens = b?.tokens ?? 0;
-  const boundMs = minutes > 0 ? Math.max(1_000, derived?.boundMs ?? minutes * 60_000) : undefined;
+  const rowMs = minutes > 0 ? minutes * 60_000 : undefined;
+  const boundMs = derived?.clamped === true ? Math.max(1_000, derived.boundMs) : rowMs;
   const traced = derived === undefined ? undefined : deadlineTrace(derived);
   // The grace travels with the bound only when the deadline set it, so the kill stays inside the
   // line plus the handoff allowance instead of a configured grace past it.
@@ -168,7 +169,7 @@ export function armBudget(
   const minutesBreach = (result: DispatchResult): BudgetFired => {
     const breach: BudgetFired = {
       limit: "minutes",
-      value: minutes,
+      value: minutes > 0 ? minutes : minutesUsed(boundMs ?? 0),
       used: minutesUsed(result.ms ?? 0),
     };
     // The one lever with no hook to trace it, so the reader says it out loud. The flag dedupes.

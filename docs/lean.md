@@ -509,7 +509,8 @@ this config also needs a `verify.roster` (below) or
   it at the run's base sha and refuses the merge without it. An unreadable
   config refuses too, naming the read rather than pretending the project declined.
 - **`budgets`** — per state, each `{turns, tokens, minutes}`, non-negative
-  integers (`0` is unbounded for turns and tokens, never for minutes), merged
+  integers (`0` is unbounded for turns and tokens; `minutes` absent or `0` is
+  no minute bound, never "no time left"), merged
   **over** the shipped defaults, so naming `build` alone keeps the defaults for
   the others. A state name with no default row is **refused** — a typo'd key is
   a ceiling nobody reads.
@@ -520,10 +521,17 @@ pins the table against literals, so changing a number is a deliberate edit):
 
 | State | turns | tokens | minutes |
 |---|---|---|---|
-| `specify` | 400 | 60M | 20 |
-| `build` | 400 | 60M | 45 |
-| `challenge` | 400 | 60M | 15 |
-| `review` | 400 | 60M | 30 |
+| `specify` | 400 | 60M | — |
+| `build` | 400 | 60M | — |
+| `challenge` | 400 | 60M | — |
+| `review` | 400 | 60M | — |
+
+The four step rows ship **no `minutes`** (#2753): the right length depends on the
+endpoint's token speed, so a shipped guess only ever steered and killed slow but
+working children. With no row, a step's child is bounded in time only by the
+host's deadline (`--timeout` or the cycle env), from which its bound is derived
+per dispatch, and the `review` step's own wall keeps only its deadline reserve.
+A repository that wants a minute ceiling sets `budgets.<state>.minutes` itself.
 | `ci` | 0 | 0 | 30 |
 | `derive` | 30 | 2M | 10 |
 
@@ -736,13 +744,13 @@ that and ends `handed-back` at 10 with its document, the way `work` parks. The
 resolved absolute deadline is persisted on the run's state record (`deadlineMs`)
 at the first boundary that resolves it, so a resume keeps the clock its first
 round started and a host can tell a deadline stop from any other handback. A
-step already running is bounded by its own budget (`WorkConfig.budgets`) alone:
-unlike `work`, lean opens no cycle clock, so the deadline decides only when a step
-may START and never shortens a child that is already up. The `review` step is the
+step already running has each child bounded by what the deadline leaves outside
+the allowance (#2660), or by the repository's own `minutes` row when that is
+tighter; with neither, nothing bounds it in time but the silence detectors. The `review` step is the
 one step that consults the deadline from *inside* itself, stopping when the time
 left falls inside the handoff allowance plus `REVIEW_DEADLINE_RESERVE_MS` (see
-"The review step's own clock" above). Size the step budgets
-under the caller's kill, and pass the deadline so the run reports before it.
+"The review step's own clock" above). Pass the deadline so the run reports
+before the caller's kill.
 
 The **routed report** is the exception to "nothing runs past the line", and the one
 step that therefore needs its own wall. When the clock stops a working step whose
