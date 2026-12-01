@@ -173,6 +173,10 @@ assert(caps.features.continuePr === true, "features.continuePr is true");
 assert(caps.features.issueSpec === true, "features.issueSpec is true");
 assert(caps.features.issueComments === true, "features.issueComments is true");
 assert(
+  caps.features.commentsHostSource === true,
+  "features.commentsHostSource is true (#2724: host notes and id-less refresh items are accepted)",
+);
+assert(
   caps.features.repeatParkGuard === true,
   "features.repeatParkGuard is true (#1743: parks are remembered and a third identical start is refused)",
 );

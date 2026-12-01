@@ -3,9 +3,11 @@
  * The host's comments blob joins the issue text a single-issue cycle works from.
  *
  * Covers: the blob's integrity checks and the item shape, the rendering (oldest
- * first, per-item cut, 64 KB cap), that it is not gated on images, the explore
- * prompt and the cached artifact plan reads, a byte-identical cycle without a
- * `comments` entry, the repeat-park fingerprint, and the result field.
+ * first, per-item cut, 64 KB cap), the host source and id-less items (refresh
+ * and host carry id 0, a host note is trimmed only by the section cap), that it
+ * is not gated on images, the explore prompt and the cached artifact plan
+ * reads, a byte-identical cycle without a `comments` entry, the repeat-park
+ * fingerprint, and the result field.
  */
 
 import { createHash } from "node:crypto";
@@ -228,6 +230,57 @@ const good = await blobDir(blobOf(ALL));
   assert(
     Buffer.byteLength(big?.section ?? "") <= SECTION_MAX_BYTES + 1024,
     "the section stays near 64 KB",
+  );
+}
+{
+  const hostNote = {
+    source: "host",
+    id: 0,
+    by: "host",
+    at: "2026-11-03T09:08:00Z",
+    url: "https://github.com/o/r/issues/42",
+    text: "prefer the left meter",
+  };
+  const zero = [
+    item(0, "2026-11-03T09:07:00Z", { source: "refresh" }),
+    hostNote,
+    item(0, "2026-11-03T09:09:00Z"),
+  ];
+  const got = await loadIssueComments([ISSUE], env(await blobDir(blobOf(zero))));
+  assert(
+    got?.report.count === 2 && got.report.dropped === 1,
+    "refresh and host carry id 0; another source may not",
+  );
+  assert(
+    (got?.section ?? "").includes(
+      "### Host note by host, 2026-11-03T09:08:00Z (https://github.com/o/r/issues/42)",
+    ),
+    "the host note renders under its label",
+  );
+}
+{
+  const long = "z".repeat(ITEM_MAX_CHARS + 50);
+  const host = (text: string) => ({
+    source: "host",
+    id: 0,
+    by: "host",
+    at: "2026-11-03T09:00:00Z",
+    url: "https://github.com/o/r/issues/42",
+    text,
+  });
+  const kept = await loadIssueComments([ISSUE], env(await blobDir(blobOf([host(long)]))));
+  const s = kept?.section ?? "";
+  assert(
+    s.includes(long) && !s.includes("[cut at"),
+    "a host note is not cut at 4,000 characters",
+  );
+  const huge = await loadIssueComments(
+    [ISSUE],
+    env(await blobDir(blobOf([host("z".repeat(SECTION_MAX_BYTES + 1))]))),
+  );
+  assert(
+    huge?.report.count === 0 && huge.report.dropped === 1,
+    "but the 64 KB section cap still trims it",
   );
 }
 {

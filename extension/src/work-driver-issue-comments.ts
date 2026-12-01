@@ -62,14 +62,24 @@ const URL = /^https:\/\/[A-Za-z0-9._~%/?&=+:#-]{1,300}$/;
 const FILE_PATH = /^[^`\p{Cc}]{1,300}$/u;
 const SHA256 = /^[0-9a-f]{64}$/;
 
-/** Per source: the keys beyond the common six, required and optional. */
-const SOURCES: Record<string, { need: string[]; may: string[]; label: string }> = {
+/**
+ * Per source: the keys beyond the common six, required and optional, and the
+ * two relaxations an item with no comment behind it needs. `zeroId` accepts
+ * `id: 0` where nothing stands behind the item to number (a dispatcher's
+ * refresh note, a person's host note); `wholeText` bounds a host note by the
+ * section cap rather than the per-item cut, because a person wrote it on purpose.
+ */
+const SOURCES: Record<
+  string,
+  { need: string[]; may: string[]; label: string; zeroId?: boolean; wholeText?: boolean }
+> = {
   "issue-comment": { need: [], may: [], label: "Issue comment" },
   "pr-comment": { need: ["pr"], may: [], label: "Comment" },
   review: { need: ["pr"], may: [], label: "Review" },
   "review-comment": { need: ["pr", "path"], may: ["line"], label: "Review comment" },
   fixer: { need: [], may: ["pr"], label: "Fixer note" },
-  refresh: { need: [], may: ["pr"], label: "Refresh note" },
+  refresh: { need: [], may: ["pr"], label: "Refresh note", zeroId: true },
+  host: { need: [], may: [], label: "Host note", zeroId: true, wholeText: true },
 };
 const COMMON = ["source", "id", "by", "at", "url", "text"];
 
@@ -96,7 +106,8 @@ function parseItem(raw: unknown): Item | undefined {
   if (Object.keys(o).some((k) => !allowed.has(k))) return undefined;
   if ([...COMMON, ...spec.need].some((k) => !(k in o))) return undefined;
   const { id, by, at, url, text, pr, path: file, line } = o;
-  if (!posInt(id) || typeof text !== "string") return undefined;
+  if (!(posInt(id) || (spec.zeroId === true && id === 0))) return undefined;
+  if (typeof text !== "string") return undefined;
   if (typeof by !== "string" || !LOGIN.test(by)) return undefined;
   if (typeof at !== "string" || !ISO.test(at)) return undefined;
   if (typeof url !== "string" || !URL.test(url)) return undefined;
@@ -112,7 +123,7 @@ function renderItem(i: Item): string {
     i.path === undefined ? "" : ` \`${i.path}${i.line === undefined ? "" : `:${i.line}`}\``;
   const chars = [...i.text];
   const text =
-    chars.length > ITEM_MAX_CHARS
+    chars.length > ITEM_MAX_CHARS && SOURCES[i.source]?.wholeText !== true
       ? `${chars.slice(0, ITEM_MAX_CHARS).join("")}\n[cut at ${ITEM_MAX_CHARS} characters]`
       : i.text;
   const quoted = text
