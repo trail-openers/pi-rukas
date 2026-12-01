@@ -3435,5 +3435,11 @@
     "mode": "full",
     "tests": [],
     "fallbackReason": "no-changed-files"
+  },
+  "smoke-tests/test-zz-2766-added.ts": {
+    "mode": "selected",
+    "tests": [
+      "smoke-tests/test-zz-2766-added.ts"
+    ]
   }
 }
