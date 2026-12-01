@@ -21,6 +21,7 @@ import type { DriverContext } from "../src/work-driver-context.ts";
 import { runExplore } from "../src/work-driver-explore.ts";
 import type { DriverHost } from "../src/work-driver-host.ts";
 import {
+  HOST_TEXT_MAX_BYTES,
   ITEM_MAX_CHARS,
   SECTION_MAX_BYTES,
   insertComments,
@@ -259,28 +260,49 @@ const good = await blobDir(blobOf(ALL));
   );
 }
 {
-  const long = "z".repeat(ITEM_MAX_CHARS + 50);
-  const host = (text: string) => ({
+  const host = (text: string, by = "host") => ({
     source: "host",
     id: 0,
-    by: "host",
+    by,
     at: "2026-11-03T09:00:00Z",
     url: "https://github.com/o/r/issues/42",
     text,
   });
-  const kept = await loadIssueComments([ISSUE], env(await blobDir(blobOf([host(long)]))));
+  const long = "z".repeat(ITEM_MAX_CHARS + 50);
+  const atBound = "w".repeat(HOST_TEXT_MAX_BYTES);
+  const kept = await loadIssueComments(
+    [ISSUE],
+    env(await blobDir(blobOf([host(long), host(atBound)]))),
+  );
   const s = kept?.section ?? "";
   assert(
-    s.includes(long) && !s.includes("[cut at"),
-    "a host note is not cut at 4,000 characters",
+    kept?.report.count === 2 &&
+      s.includes(long) &&
+      !s.includes("[cut at") &&
+      s.includes(atBound),
+    "a host note is not cut at 4,000 characters, and one at the section bound renders",
   );
   const huge = await loadIssueComments(
     [ISSUE],
-    env(await blobDir(blobOf([host("z".repeat(SECTION_MAX_BYTES + 1))]))),
+    env(
+      await blobDir(
+        blobOf([host("z".repeat(SECTION_MAX_BYTES + 1)), item(1, "2026-11-03T08:00:00Z")]),
+      ),
+    ),
   );
   assert(
-    huge?.report.count === 0 && huge.report.dropped === 1,
-    "but the 64 KB section cap still trims it",
+    huge?.report.count === 1 &&
+      huge.report.dropped === 1 &&
+      (huge.section ?? "").includes(`${U}1)`),
+    "a note too big for the section is dropped and counted, and the comments beside it survive",
+  );
+  const wrongBy = await loadIssueComments(
+    [ISSUE],
+    env(await blobDir(blobOf([host("prefer the left meter", "tehas-bot")]))),
+  );
+  assert(
+    wrongBy?.report.count === 0 && wrongBy.report.dropped === 1,
+    "a host item is the host's only: by must be host",
   );
 }
 {
