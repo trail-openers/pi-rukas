@@ -26,7 +26,10 @@
  * a finding the first reply already wrote in grammar; what it adds is bounded by the first reply's
  * shaped-line count and is only as trustworthy as the re-ask itself. The one reply that may re-ask
  * to zero findings is one with no finding-shaped line at all, i.e. one that failed only on its done
- * line.
+ * line. An absolute check path inside the tree is compared as its relative one (#2761).
+ *
+ * The seam itself (`askReviewerOnce`) is shared with #2761's path re-ask; the review spends at most
+ * one of the two.
  */
 import path from "node:path";
 import type { ContinuationOutcome } from "./developer-session-continuation.ts";
@@ -37,6 +40,7 @@ import {
   REVIEW_DONE,
   parseProofReply,
   proofReplyEvidence,
+  treeRelative,
 } from "./lean-direct-proof-review-checks.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { type BudgetArms, type DispatchUsageRow, budgetSentence } from "./lean/step-budget.ts";
@@ -108,26 +112,37 @@ function heldTo(
   return { findings: [...first.valid, ...answer.filter((g) => !named.has(norm(g.check)))] };
 }
 
-/** Ask the reviewer once more for its finding lines, and read the answer by the strict grammar. */
-export async function reaskProofReply(
+/** What one re-ask needs: the reviewer's result (its session), where and how it may run. */
+export type ReaskOpts = {
+  reviewer: DispatchResult;
+  cwd: string;
+  writeFence: WriteFence;
+  budget: BudgetArms;
+  role: string;
+  rows: DispatchUsageRow[];
+  workCycleTrust?: boolean;
+};
+
+/** One ask's answer text, or why there is none; `ran` says whether a child was spent on it. */
+export type AskResult = { ran: boolean } & (
+  | { ok: true; text: string }
+  | { ok: false; why: string }
+);
+
+/**
+ * Ask the reviewer `prompt` ONCE on its own session (the seam both re-ask triggers share: #2757's
+ * unreadable reply and #2761's refused check paths). A child that ran is billed as its own row.
+ */
+export async function askReviewerOnce(
   deps: Pick<ReviewDeps, "continueSession">,
-  opts: {
-    reviewer: DispatchResult;
-    cwd: string;
-    writeFence: WriteFence;
-    budget: BudgetArms;
-    role: string;
-    rows: DispatchUsageRow[];
-    workCycleTrust?: boolean;
-  },
-): Promise<ProofReaskResult> {
-  const first = proofReplyEvidence(opts.reviewer.text ?? "");
-  const head = { firstShaped: first.shaped, ran: false };
+  opts: ReaskOpts,
+  prompt: string,
+): Promise<AskResult> {
   const seam = deps.continueSession;
-  if (seam === undefined) return { ...head, ok: false, why: "the step has no session seam" };
+  if (seam === undefined) return { ran: false, ok: false, why: "the step has no session seam" };
   const transcript = opts.reviewer.transcriptPath;
   if (typeof transcript !== "string" || transcript === "")
-    return { ...head, ok: false, why: "the reviewer left no session to resume" };
+    return { ran: false, ok: false, why: "the reviewer left no session to resume" };
   // A continuation runs under no silence detector, so it keeps a wall of its own (#2759).
   const boundMs = continuationBoundMs(
     opts.budget,
@@ -142,45 +157,59 @@ export async function reaskProofReply(
       cwd: opts.cwd,
       writeFence: opts.writeFence,
       boundMs,
-      prompt: PROOF_REASK_PROMPT,
+      prompt,
       ...(opts.workCycleTrust === undefined ? {} : { workCycleTrust: opts.workCycleTrust }),
     });
   } catch (err) {
     return {
-      ...head,
+      ran: false,
       ok: false,
       why: `the child threw: ${(err as Error)?.message ?? String(err)}`,
     };
   }
   if (!outcome.ok && UNSPAWNED.has(outcome.reason))
-    return { ...head, ok: false, why: `the child failed (${outcome.reason})` };
+    return { ran: false, ok: false, why: `the child failed (${outcome.reason})` };
   // A child ran, so it is billed once; a failed one reports no `ms`, so the seam's elapsed stands in.
   const elapsed = Date.now() - started;
   opts.rows.push(
     continuationRow(outcome.ok ? outcome : { ...outcome, ms: elapsed }, opts.role, undefined),
   );
-  const ran = { firstShaped: first.shaped, ran: true };
-  if (!outcome.ok) {
-    // The bound ended it: the step budget names a minutes breach exactly as for the reviewer's kill.
-    const fired =
-      outcome.reason === "timeout" && opts.budget.opts.childBoundMs !== undefined
-        ? opts.budget.fired({
-            role: opts.reviewer.role,
-            ok: false,
-            text: "",
-            toolUses: [],
-            ms: elapsed,
-            exitCode: null,
-            killCause: "child-bound",
-          })
-        : undefined;
-    const why = fired === undefined ? outcome.reason : budgetSentence("review", fired);
-    return { ...ran, ok: false, why: `the child failed (${why})` };
-  }
-  const reply = parseProofReply(outcome.text);
-  if (!reply.ok) return { ...ran, ok: false, why: `its answer was unreadable too: ${reply.why}` };
-  const held = heldTo(first, reply.findings);
+  if (outcome.ok) return { ran: true, ok: true, text: outcome.text };
+  // The bound ended it: the step budget names a minutes breach exactly as for the reviewer's kill.
+  const fired =
+    outcome.reason === "timeout" && opts.budget.opts.childBoundMs !== undefined
+      ? opts.budget.fired({
+          role: opts.reviewer.role,
+          ok: false,
+          text: "",
+          toolUses: [],
+          ms: elapsed,
+          exitCode: null,
+          killCause: "child-bound",
+        })
+      : undefined;
+  const why = fired === undefined ? outcome.reason : budgetSentence("review", fired);
+  return { ran: true, ok: false, why: `the child failed (${why})` };
+}
+
+/** Ask the reviewer once more for its finding lines, and read the answer by the strict grammar. */
+export async function reaskProofReply(
+  deps: Pick<ReviewDeps, "continueSession">,
+  opts: ReaskOpts,
+): Promise<ProofReaskResult> {
+  const raw = proofReplyEvidence(opts.reviewer.text ?? "");
+  // #2761: an absolute path inside the tree is its relative one, on both sides of the comparison.
+  const first = { ...raw, valid: raw.valid.map((f) => treeRelative(opts.cwd, f)) };
+  const asked = await askReviewerOnce(deps, opts, PROOF_REASK_PROMPT);
+  const head = { firstShaped: first.shaped, ran: asked.ran };
+  if (!asked.ok) return { ...head, ok: false, why: asked.why };
+  const reply = parseProofReply(asked.text);
+  if (!reply.ok) return { ...head, ok: false, why: `its answer was unreadable too: ${reply.why}` };
+  const held = heldTo(
+    first,
+    reply.findings.map((f) => treeRelative(opts.cwd, f)),
+  );
   return "findings" in held
-    ? { ...ran, ok: true, findings: held.findings }
-    : { ...ran, ok: false, why: `its answer fell short of the first reply: ${held.short}` };
+    ? { ...head, ok: true, findings: held.findings }
+    : { ...head, ok: false, why: `its answer fell short of the first reply: ${held.short}` };
 }

@@ -252,17 +252,50 @@ async function runOnceTimed(
   }
 }
 
-/** Why `rel` is not a check file inside `root`, or `undefined` when it is one. */
-export function checkPathProblem(root: string, rel: string): string | undefined {
-  if (path.isAbsolute(rel)) return "the check path is absolute";
+/** Which path rule refused a check (#2761): `tracked` is the review's own, read from git. */
+export type PathRule = "absolute" | "missing" | "outside" | "tracked";
+export type PathRefusal = { rule: PathRule; why: string };
+
+/** Which rule refuses `rel` as a check file inside `root`, or `undefined` when it is one. */
+export function checkPathRule(root: string, rel: string): PathRefusal | undefined {
+  if (path.isAbsolute(rel))
+    return { rule: "absolute", why: "the check path is absolute and outside the scratch tree" };
   const abs = path.resolve(root, rel);
   if (!existsSync(abs) || !statSync(abs).isFile())
-    return "the check file is not in the scratch tree";
+    return { rule: "missing", why: "the check file is not in the scratch tree" };
   const real = realpathSync(abs);
   const top = realpathSync(root);
   if (real !== top && !real.startsWith(`${top}${path.sep}`))
-    return "the check path leaves the scratch tree";
+    return { rule: "outside", why: "the check path leaves the scratch tree" };
   return undefined;
+}
+
+/** Why `rel` is not a check file inside `root`, or `undefined` when it is one. */
+export function checkPathProblem(root: string, rel: string): string | undefined {
+  return checkPathRule(root, rel)?.why;
+}
+
+/**
+ * #2761: a finding whose check path is ABSOLUTE but lexically inside `root` (as given, or through
+ * its real path), read as its tree-relative path, with that path put in place of the absolute one
+ * in the command. Containment is still `checkPathRule`'s, on the relative path: a link inside the
+ * tree that leads out of it is refused there. Any other finding is returned as it is.
+ */
+export function treeRelative(root: string, f: ProofFinding): ProofFinding {
+  if (!path.isAbsolute(f.check)) return f;
+  const tops = [path.resolve(root)];
+  try {
+    tops.push(realpathSync(root));
+  } catch {
+    // No real path to try: the lexical root alone.
+  }
+  for (const top of tops) {
+    const rel = path.relative(top, path.normalize(f.check));
+    if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))
+      continue;
+    return { ...f, check: rel, command: f.command.split(f.check).join(rel) };
+  }
+  return f;
 }
 
 /** One run's timeout: the per-run wall. */

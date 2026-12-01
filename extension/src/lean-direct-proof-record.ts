@@ -10,7 +10,8 @@
  *
  * Best-effort and record-only: a failed write never changes the review's outcome, and nothing here
  * is read back by the driver. Output tails are clipped at `RUN_TAIL_MAX`, the check text at
- * `CHECK_TEXT_MAX`, always on a character boundary.
+ * `CHECK_TEXT_MAX`, always on a character boundary. A finding refused on its check path names the
+ * rule (`pathRule`: tracked, missing, outside, absolute) and whether a re-ask re-pathed it (#2761).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -154,6 +155,8 @@ export interface ProofRecordInput {
   firstReply: readonly ProofFinding[] | undefined;
   /** What a finding without a verdict is: by default `not-reached`. */
   unjudged?: { verdict: string; why: string };
+  /** #2761: the path rule that refused a finding's first check, and whether a re-ask re-pathed it. */
+  paths?: ReadonlyMap<ProofFinding, { rule: string; repathed: boolean }>;
 }
 
 /** The records, one line per stated finding. */
@@ -172,6 +175,8 @@ export function proofRecordLines(i: ProofRecordInput): string[] {
       claim: f.claim,
       reask: i.firstReply !== undefined && !i.firstReply.some((g) => same(f, g)),
       reviewReasked: i.firstReply !== undefined,
+      pathRule: i.paths?.get(f)?.rule ?? null,
+      repathed: i.paths?.get(f)?.repathed ?? false,
       verdict: verdict === undefined ? (i.unjudged ?? NOT_REACHED).verdict : verdictWord(verdict),
       why: verdict?.why ?? (i.unjudged ?? NOT_REACHED).why,
       headRuns: i.evidence.head.get(f) ?? [],

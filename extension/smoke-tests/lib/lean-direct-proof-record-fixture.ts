@@ -24,6 +24,8 @@ export type Rec = {
   claim: string;
   reask: boolean;
   reviewReasked: boolean;
+  pathRule: string | null;
+  repathed: boolean;
   verdict: string;
   why: string;
   headRuns: Run[];

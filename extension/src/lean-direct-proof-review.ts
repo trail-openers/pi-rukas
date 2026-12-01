@@ -22,7 +22,11 @@
  *     incomplete`, an `error` with a non-empty `reason` — never `done`. An unreadable reply is
  *     first asked once more on the reviewer's own session (#2757, `lean-direct-proof-review-reask.ts`);
  *     findings read from that answer add `reask=true` to the reason, and every re-ask adds
- *     `reaskFirstShaped=N`, the first reply's finding-shaped line count it was held to.
+ *     `reaskFirstShaped=N`, the first reply's finding-shaped line count it was held to. An absolute
+ *     check path inside the tree is read as its relative one; a readable reply's HIGH/CRITICAL
+ *     finding refused on its check PATH is re-asked into a new untracked file
+ *     (#2761, `lean-direct-proof-review-repath.ts`; the reason adds `reaskPaths=N repathed=M`).
+ *     One re-ask per review in total, whichever trigger spends it.
  *  4. the per-check evidence written, one JSON line per stated finding, beside the run record before
  *     the scratch tree closes (#2758, `lean-direct-proof-record.ts`); the reason names the file as
  *     `checks=<path>`, or a failed write as `checksUnwritten=<path> (<why>)`, and nothing else moves.
@@ -51,9 +55,11 @@ import {
   proofClock,
   proofReplyEvidence,
   proveFinding,
+  treeRelative,
 } from "./lean-direct-proof-review-checks.ts";
 import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
-import { reaskProofReply } from "./lean-direct-proof-review-reask.ts";
+import { type ReaskOpts, reaskProofReply } from "./lean-direct-proof-review-reask.ts";
+import { type PathNote, pathRefusals, repathRefused } from "./lean-direct-proof-review-repath.ts";
 import {
   closeScratch,
   layChecks,
@@ -159,6 +165,8 @@ export async function directProofReview(
   let laid: ReadonlyMap<string, Buffer> = new Map();
   let recordTag: string | undefined;
   let unjudged: { verdict: string; why: string } | undefined;
+  // #2761: per finding, the path rule that refused its first check and whether a re-ask re-pathed it.
+  let paths: ReadonlyMap<ProofFinding, PathNote> = new Map();
   let stamp = 0;
   // Written once — from a returned outcome, or from the scratch tree's `finally` on a throw — before
   // the tree closes; best-effort, so the outcome never depends on it. No stated finding writes nothing.
@@ -175,6 +183,7 @@ export async function directProofReview(
       checks: laid,
       evidence,
       firstReply,
+      paths,
       ...(unjudged === undefined ? {} : { unjudged }),
     });
     return recordTag;
@@ -248,6 +257,21 @@ export async function directProofReview(
       );
     const afterChild = await moved();
     if (afterChild !== undefined) return incomplete(afterChild);
+    // One re-ask per review, whichever trigger spends it (#2757's unreadable reply, #2761's paths);
+    // each is on the reviewer's own session in the scratch tree, never reset before it.
+    const reaskOpts = (): ReaskOpts => ({
+      reviewer: result,
+      cwd: scratch,
+      writeFence: fixWriteFence(scratch, repoRoot, issue),
+      budget: armsStepBudget(
+        budgetFor(config, "review"),
+        stepDispatchArms(ctx, minutes * 60_000, "review"),
+      ),
+      role: PROOF_REVIEWER_ROLE,
+      rows,
+      ...leanChildOpts(deps.headless),
+    });
+    let reasked = false;
     let reply = parseProofReply(result.text ?? "");
     if (!reply.ok) {
       // #2757: one re-ask on the reviewer's own session, read by the same strict grammar; the
@@ -255,7 +279,7 @@ export async function directProofReview(
       const unreadable = `the reviewer's reply was unreadable: ${reply.why}`;
       // Until a readable answer replaces them, the first reply's grammar-valid findings are what the
       // record holds: stated, and never run.
-      stated = proofReplyEvidence(result.text ?? "").valid;
+      stated = proofReplyEvidence(result.text ?? "").valid.map((f) => treeRelative(scratch, f));
       unjudged = { verdict: "not-checked", why: "review incomplete before checks ran" };
       // The check files the reviewer wrote, read by the same rule the run uses (untracked, inside
       // the tree): an unreadable review's checks are the record's most wanted bytes.
@@ -271,18 +295,8 @@ export async function directProofReview(
       }
       const late = stopped();
       if (late !== undefined) return incomplete(`${unreadable}; no re-ask: ${late}`);
-      const again = await reaskProofReply(deps, {
-        reviewer: result,
-        cwd: scratch,
-        writeFence: fixWriteFence(scratch, repoRoot, issue),
-        budget: armsStepBudget(
-          budgetFor(config, "review"),
-          stepDispatchArms(ctx, minutes * 60_000, "review"),
-        ),
-        role: PROOF_REVIEWER_ROLE,
-        rows,
-        ...leanChildOpts(deps.headless),
-      });
+      const again = await reaskProofReply(deps, reaskOpts());
+      reasked = true;
       reaskTag = ` reaskFirstShaped=${String(again.firstShaped)}`;
       if (again.ran) firstReply = stated;
       const failed = again.ok ? "" : `${unreadable}; the re-ask did not help: ${again.why}`;
@@ -300,18 +314,45 @@ export async function directProofReview(
     // CRITICAL first, so the cap never skips the most serious findings; a stable sort keeps
     // the reviewer's own order within a severity (after a re-ask, the first reply's verbatim
     // findings ahead of the re-ask's additions).
-    const findings = [...reply.findings].sort(
-      (a, b) => PROOF_SEVERITIES.indexOf(a.severity) - PROOF_SEVERITIES.indexOf(b.severity),
-    );
+    // #2761: an absolute check path inside the tree is read as its tree-relative path.
+    const sorted = reply.findings
+      .map((f) => treeRelative(scratch, f))
+      .sort((a, b) => PROOF_SEVERITIES.indexOf(a.severity) - PROOF_SEVERITIES.indexOf(b.severity));
+    // #2761: a HIGH/CRITICAL refused on its path (tracked, missing, outside) is re-asked once into a
+    // new untracked file, unless the review's one re-ask is spent; read before the tree is reset.
+    let refusals = await pathRefusals(deps, scratch, [head, base], sorted);
+    const repath = await repathRefused(deps, {
+      findings: sorted,
+      refusals,
+      spent: reasked,
+      late: stopped,
+      reask: reaskOpts(),
+    });
+    const findings = repath.findings;
+    paths = repath.notes;
+    if (repath.asked > 0) {
+      const n = [...repath.notes.values()].filter((p) => p.repathed).length;
+      reaskTag += ` reaskPaths=${String(repath.asked)} repathed=${String(n)}`;
+    }
+    if (repath.ran) {
+      firstReply ??= sorted;
+      const afterRepath = await moved();
+      if (afterRepath !== undefined)
+        return incomplete(`${afterRepath} (after the proof reviewer's path re-ask ran)`);
+    }
+    if (findings.some((f, i) => f !== sorted[i]))
+      refusals = await pathRefusals(deps, scratch, [head, base], findings);
+    const refused = (f: ProofFinding): ProofVerdict => {
+      const miss = paths.get(f)?.miss;
+      const why = refusals.get(f)?.why ?? "";
+      return { proven: false, why: miss === undefined ? why : `${why}; not re-pathed: ${miss}` };
+    };
 
     // The checks run at the HEAD as committed: the tree is reset and cleaned, so nothing the reviewer
     // changed or left beside its checks survives, and only the named check files are laid back.
-    const tracked = new Set<string>();
-    for (const f of findings)
-      if (await trackedAt(deps, scratch, [head, base], f.check)) tracked.add(f.check);
     const checks = readChecks(
       scratch,
-      findings.map((f) => f.check).filter((c) => !tracked.has(c)),
+      findings.filter((f) => !refusals.has(f)).map((f) => f.check),
     );
     stated = findings;
     laid = checks;
@@ -340,19 +381,21 @@ export async function directProofReview(
     let stop: string | undefined;
     try {
       for (const [i, finding] of findings.entries()) {
-        let verdict: ProofVerdict = tracked.has(finding.check)
-          ? { proven: false, why: "the check path is tracked at the head or the base, not a check" }
-          : i < PROOF_MAX_FINDINGS
-            ? await proveFinding(scratch, finding, {
-                env,
-                clock,
-                runs: evidence.headRuns(finding),
-              })
-            : {
-                proven: false,
-                notRun: true,
-                why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run`,
-              };
+        const refusal = refusals.get(finding);
+        let verdict: ProofVerdict =
+          refusal?.rule === "tracked" || (refusal !== undefined && i < PROOF_MAX_FINDINGS)
+            ? refused(finding)
+            : i < PROOF_MAX_FINDINGS
+              ? await proveFinding(scratch, finding, {
+                  env,
+                  clock,
+                  runs: evidence.headRuns(finding),
+                })
+              : {
+                  proven: false,
+                  notRun: true,
+                  why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run`,
+                };
         if (verdict.proven && verdict.stopped === undefined && verdict.regression === undefined)
           verdict = await atBaseOf(finding);
         judged = [...judged, { finding, verdict }];
