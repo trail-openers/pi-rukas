@@ -4,7 +4,7 @@ Auto-loaded by Pi when any agent works inside this repo. Static rules only: conv
 
 > ℹ️ **Recursive context.** pi-rukas both *uses* Pi (when you, the agent, run inside it) and *configures* Pi (its product — role prompts and an orchestrator extension). "The agent" means *you*, the reader. "Subagents" / "role prompts" / "specialists" mean pi-rukas's product surface.
 
-**Where else to look.** `docs/configuration.md` is the home of every `PI_ENSEMBLE_*` knob — this file lists none; `pi-rukas-headless --capabilities` prints the machine-readable list. `docs/troubleshooting.md` is symptom → cause → fix. `docs/headless.md` is the headless contract. A rule stated here in one sentence is a mechanism described there in full; never copy a mechanism description into this file, and never cite an issue number here — history belongs to git.
+**Where else to look.** `docs/configuration.md` is the home of every `PI_ENSEMBLE_*` knob — this file lists none; `pi-rukas-headless --capabilities` prints the machine-readable list. `docs/troubleshooting.md` is symptom → cause → fix. `docs/headless.md` is the headless contract. Never copy a mechanism description into this file, and never cite an issue number — history belongs to git.
 
 ---
 
@@ -28,7 +28,7 @@ If any check fails: fix it, re-run, only then push. Do NOT:
 - ❌ Push and hope CI catches it
 - ❌ Run only the smoke test that exercises your change — they're all fast offline
 
-**Live smoke tests are NOT in the pre-push set.** `extension/smoke-tests/test-*-live.ts` spawn real Pi children and cost real tokens. Run them when you change child-process behaviour (`spawn.ts`), bump the Pi pin, or investigate a production-only failure. CI runs the offline tests only.
+**Live smoke tests are NOT in the pre-push set** (`extension/smoke-tests/test-*-live.ts` spawn real Pi children and cost real tokens; CI runs the offline tests only). Run them when you change child-process behaviour (`spawn.ts`), bump the Pi pin, or investigate a production-only failure.
 
 ### Review findings and the review budget
 
@@ -83,7 +83,7 @@ Each module's responsibilities are documented in the jsdoc header of its source 
 
 ## 4. Pi compatibility (load-bearing)
 
-The extension depends on Pi's CLI flags, JSON event stream shape, and `ExtensionAPI` surface. The dev-dependency pins in `extension/package.json` (`@earendil-works/pi-coding-agent` + `@earendil-works/pi-tui`, co-pinned and moved in lockstep) are **deliberate and non-normative**: a CI-reproducibility device, explicitly NOT a supported-version claim. Operators upgrade Pi freely — `pi` is a global install outside this package manager. The single maintained claim is the "Last verified against pi X.Y.Z" line in [docs/pi-compatibility.md](docs/pi-compatibility.md); every other site restates it and never carries an independent literal that can drift (enforced by `extension/smoke-tests/test-pi-version-drift.ts`).
+The extension depends on Pi's CLI flags, JSON event stream shape, and `ExtensionAPI` surface. The dev-dependency pins in `extension/package.json` (`@earendil-works/pi-coding-agent` + `@earendil-works/pi-tui`, co-pinned and moved in lockstep) are **deliberate and non-normative**: a CI-reproducibility device, NOT a supported-version claim. Operators upgrade Pi freely — `pi` is a global install outside this package manager. The single maintained claim is the "Last verified against pi X.Y.Z" line in [docs/pi-compatibility.md](docs/pi-compatibility.md); every other site restates it and carries no independent literal (enforced by `extension/smoke-tests/test-pi-version-drift.ts`).
 
 Last verified against `pi` **1.4.0 (2026-11-01)** — the line above in [docs/pi-compatibility.md](docs/pi-compatibility.md) is the single source of truth; this restatement must agree with it (and with the pins' co-pin state) or the drift gate fails.
 
@@ -127,9 +127,9 @@ The extension's npm dependencies are guarded against zero-day supply-chain attac
 
 **Every line of code, every test and every comment is a liability. It must earn its place, and the burden is on the person adding it.**
 
-- **Prefer deleting to adding.** The smallest change that solves the issue wins. Elegance beats completeness.
+- **Prefer deleting to adding.** The smallest change that solves the issue wins.
 - Before creating a module, function, type, file or test, answer: is it required by the issue; can existing code do it (search first); is this the simplest way; would it be maintainable in six months. Any "no" → DO NOT CREATE IT.
-- A fix for a review finding may not grow the code more than the defect warrants. "This could theoretically fail" does not by itself justify new harness or test code — ask whether the risk is real, and show what breaks if you do not add it.
+- A fix for a review finding may not grow the code more than the defect warrants. "This could theoretically fail" does not justify new harness or test code — ask whether the risk is real, and show what breaks if you do not add it.
 - A new gate must be observed failing on a deliberate mutant, in the same change that ships it. A gate never run in a failing state proves nothing and is itself bloat.
 - **Reviewers apply the same rule.** A finding whose fix would add more than it protects is said to be so, with that reasoning, rather than filed as a demand.
 - ❌ "Nice to have" features not in the issue · premature abstractions that appear once · defensive coding for unlikely scenarios · backwards-compat shims for in-progress refactors (this project is alpha; break things deliberately and document it).
@@ -152,7 +152,7 @@ These principles apply to **every** gate in this repository:
 4. **Doctrine is read at the cycle's base commit, never from the working tree,** so a cycle cannot rewrite the rules it is judged by mid-cycle. Documentation still ships with the PR — this repo's own "docs ship with the PR" rule is what that preserves.
 5. **A cap is a stop signal that produces a handoff, never a question.** No "should I continue?" — the artifact *is* the answer, and the turn ends.
 6. **Deterministic git/gh work is mechanized in driver code, not narrated to an LLM.** Every worst-class incident in this harness was an LLM improvising an enumerable shell recipe; deleting that failure source beats detecting its failures. A fallback to an LLM path is recovery from mechanized failure, never an opt-out.
-7. **Prose is convention; a hook or a test is enforcement.** A rule that must hold gets a deterministic check, not a sentence. When a natural-language document must be consulted, it is consulted through one judged seam whose answer is honoured only against a verified quote — never through hand-rolled regexes over operator prose.
+7. **Prose is convention; a hook or a test is enforcement.** A rule that must hold gets a deterministic check, not a sentence. A natural-language document is consulted through one judged seam whose answer is honoured only against a verified quote — never through hand-rolled regexes over operator prose.
 
 ---
 
@@ -210,7 +210,7 @@ Experimental architectural work lives on its own feature branch. Stack spikes on
 
 ### Gate files
 
-**Gate files: `AGENTS.md`, `.github/`, `.pi/` and `agents.json`.** These define what verification, review and permission mean for a cycle. `.github/`, `.pi/` and `agents.json` halt a cycle that changes them, and the operator admits the path deliberately for the single run that is genuinely about that file (`/work <issue> --allow-protected <path>`). An `AGENTS.md` edit ships in the PR alongside the behaviour it documents, and grants that cycle nothing: the driver reads doctrine at the cycle's base commit, so the governing copy is the one on `main` and the edit takes effect for later cycles once an operator merges it. **A PR that changes a gate file is merged by the operator** — agents hold merge authority for everything else (see the grant below).
+**Gate files: `AGENTS.md`, `.github/`, `.pi/` and `agents.json`.** These define what verification, review and permission mean for a cycle. `.github/`, `.pi/` and `agents.json` halt a cycle that changes them, and the operator admits the path for the single run genuinely about that file (`/work <issue> --allow-protected <path>`). An `AGENTS.md` edit ships in the PR alongside the behaviour it documents, and grants that cycle nothing: the driver reads doctrine at the cycle's base commit, so the governing copy is the one on `main`, and the edit takes effect for later cycles once an operator merges it. **A PR that changes a gate file is merged by the operator** — agents hold merge authority for everything else (see the grant below).
 
 ### LLMs are allowed to squash merge PRs/MRs
 
@@ -275,13 +275,13 @@ If it changes frequently or is task-specific, don't document it as a file. Use i
 
 ### Module-level descriptions live in source jsdoc, not in tables
 
-Don't add file-by-file "what does X own" tables to AGENTS.md or CONTRIBUTING.md: such tables drift with every refactor and become a second source of truth. The answer to "what does `dispatch-deck.ts` do?" is "open the file", and each statement here lives in one file.
+Don't add file-by-file "what does X own" tables to AGENTS.md or CONTRIBUTING.md: such tables drift with every refactor and become a second source of truth. The answer to "what does `dispatch-deck.ts` do?" is "open the file".
 
 ### Public repository hygiene
 
 This repository and its issues, pull requests, comments and releases are public. Never include the maintainers' private hosts, networks, addresses, private projects, personal paths, or field-run identifiers in files, commit messages, PR or issue text. Summarise field evidence generically; detail lives outside this repository.
 
-The rule is enforced, not just stated: a mode-independent hook refuses a publish, commit message, or push to a public GitHub remote whose text matches the operator's private denylist, and refuses a surface it cannot read rather than assuming it is clean. It never prints the matched term. Mechanism: `public-hygiene-guard.ts`, `public-denylist.ts`; operator-facing form: [docs/troubleshooting.md](docs/troubleshooting.md) → "Public repository hygiene".
+A mode-independent hook refuses a publish, commit message, or push to a public GitHub remote whose text matches the operator's private denylist, and refuses a surface it cannot read rather than assuming it is clean; it never prints the matched term. Mechanism: `public-hygiene-guard.ts`, `public-denylist.ts`; operator-facing form: [docs/troubleshooting.md](docs/troubleshooting.md) → "Public repository hygiene".
 
 ---
 
@@ -291,13 +291,13 @@ The rule is enforced, not just stated: a mode-independent hook refuses a publish
 
 - Biome (lint + format) is the single source of truth: `bun run check`
 - No `// @ts-ignore`, no `// @ts-expect-error` without an explicit reason in the comment
-- Avoid `any` — use `unknown` and narrow with type guards. If you must cast, comment WHY.
+- Avoid `any` — use `unknown` and narrow with type guards; if you must cast, comment WHY.
 
 ### File size limits
 
 - **Hard limit**: 500 lines per source file · **ideal**: 300 or fewer · **refactor trigger**: over the cap, or 3+ distinct responsibilities
 
-The gate scans the **whole repository** — every `.ts`, `.sh` and workflow `.yml`, not just `extension/`. Markdown and JSON are excluded deliberately: the limit is about logic a person holds in their head, and `docs/troubleshooting.md` is long by design. Excluded directories are named explicitly in the test, because an implicit exclusion is indistinguishable from a gap. Enforcement is `extension/smoke-tests/test-file-size-limit.ts`, observed red on an oversized fixture and printing the file closest to the cap. Split large modules along a natural seam (per-step handlers each in their own file behind a shared context module is the house pattern) and keep the comment that explains the seam.
+The gate scans the **whole repository** — every `.ts`, `.sh` and workflow `.yml`, not just `extension/`. Markdown and JSON are excluded deliberately: the limit is about logic a person holds in their head, and `docs/troubleshooting.md` is long by design. Excluded directories are named explicitly in the test, because an implicit exclusion is indistinguishable from a gap. Enforcement is `extension/smoke-tests/test-file-size-limit.ts`, observed red on an oversized fixture and printing the file closest to the cap. Split large modules along a natural seam (per-step handlers each in their own file behind a shared context module is the house pattern).
 
 ### Markdown (`modules/`)
 
@@ -326,7 +326,7 @@ The sticky preamble injection (`commands.ts:PM_STICKY_PREAMBLE`) is prompt-layer
 
 ### 🚨 AGENTS.md re-read habit
 
-Pi auto-loads this file into every agent's context. Doctrine code must NOT instruct agents to re-read AGENTS.md — state the requirement directly, don't reference "as documented in AGENTS.md".
+Pi auto-loads this file into every agent's context. Doctrine code must NOT instruct agents to re-read it — state the requirement directly, don't reference "as documented in AGENTS.md".
 
 ### 🚨 Transcript context bloat
 
@@ -340,19 +340,21 @@ CLI flags and event shapes change between Pi versions. The dev pins keep CI repr
 
 Ops must detect the mainline, verify a clean working tree, and fast-forward via `git pull --ff-only` before branching. Branching off whatever HEAD points at burns time on phantom conflicts.
 
-### 🚨 `dispatch_parallel` with 1 spec
-
-`dispatch_parallel` enforces ≥2 specs at runtime. For a single subagent, use `dispatch_specialist`.
-
----
+### 🚨 `dispatch_parallel` with 1 spec — the helper enforces ≥2 specs at runtime; for a single subagent use `dispatch_specialist`.
 
 ## 14. Quick commands reference
 
-The authoritative set is §1. One-offs: `./install.sh` (install), `cd extension && bun run smoke-tests/<test>.ts` (one offline test).
+The authoritative set is §1; the one-off is `./install.sh` (install).
 
 ---
 
 *For human contributors: see [CONTRIBUTING.md](CONTRIBUTING.md) for the human-targeted workflow (dev setup, commit conventions, supply-chain notes).*
 *For Pi compatibility: see [CONTRIBUTING.md § Pi compatibility](CONTRIBUTING.md#pi-compatibility).*
 
-tehas: the gate, the standard, the wiki: `.tehas/README.md`.
+## Standard
+
+`tehas.toml` names the standard: [tehas-standard v2](https://github.com/tehas-app/tehas-standard/tree/v2/v2); read its `coding.md` and `architecture.md` before writing code. Its test is a ratchet: one check per piece of knowledge, its files, its `max`, a `why` above zero; a count under its `max` fails too, and a raised `max` needs a new `why`. This repository keeps neither that script, `architecture.toml`, nor `docs/architecture.md` (where a departure's reason lives), so the standard is declared and not enforced. A newer version is the person's decision.
+
+## Project wiki
+
+`.tehas/wiki/` is this project's wiki: read `index.md` first, `overview.md` for its state, `log.md` for the append-only record. Keep it current in the same pull request: append to `log.md`, update the pages the work changes, never rewrite an old entry.

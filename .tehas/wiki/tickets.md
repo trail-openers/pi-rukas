@@ -1,80 +1,183 @@
 ---
 title: "Tickets"
-sources: []
-verified_at: 8a08abc640c5
+sources:
+  - "gh issue list --state open/closed --limit 500 --json number,title,labels,createdAt"
+  - "gh pr list --state merged --limit 60"
+  - "gh api repos/trail-openers/pi-rukas/milestones"
+  - "gh label list"
+  - "git log --oneline"
+verified_at: b403918a5359
 ---
 # Tickets
 
-> Automatically generated and not verified. Generated 2026-11-30.
+> Automatically generated and not verified. Generated 2026-11-30. Updated 2026-12-01.
 
-The ticket history as of 2026-11-30; the factory adds to it as work lands.
+The ticket history as of 2026-12-01, commit b403918a5359; the factory adds to it as work lands.
+Counts from `gh issue list --state open|closed --limit 500 --json number`.
 
-## Open
+## State of the tracker, mechanically
 
-- #2730 tehas control
-- #2728 Bug: A pull request can be opened and get zero workflow runs, so its checks report nothing and the merge gate has no executed CI evidence to verify
-- #2724 comments.json: a host source, and items with no comment id (refresh, host)
-- #2723 work-lean: forge-less and runner-probe stops come back as crashed with no handoff body
-- #2722 work-lean: a specify child commits red tests but never calls submit_tests, and the retry starts from scratch
-- #2721 work-lean: the direct fold reverts every source file when verify.testGlob names a source extension
-- #2719 Bug: A verify-loop run that fails mid-case abandons generated timing fixtures in the tracked, non-gitignored smoke-tests/fixtures/verify-loop directory; give the harness an owning sweep and a guard that a generated fixture is never tracked
-- #2718 Bug: The /work adversarial fix round reports a VIOLATION and fails an unrelated cycle because untracked agent scratch at the repository root is visible to the caller-repository snapshot
-- #2716 Bug: Fix the lean handback comment so a run that recorded a step reason never posts "the run ended without recording why"
-- #2713 docs: the no-spec row of headless.md still promises a decline comment and a handoff body
-- #2711 Bug: Fix the lean engine's unreachable review path: a run whose direct attempt delivers a green head hands back at review because the review acceptance check only recognises decided verify steps and ignores the direct gate's green answer
-- #2707 Bug: Stop a degraded plan run from being filed verbatim from the investigation cache: derive fileable from angle health so a barrier holding degraded angles cannot replay into a filed spec
-- #2705 feat: Name degraded plan angles to the operator: a degradedAngles field on PlanResult rendered on the INVESTIGATION STATUS surface with cost figures, and one bounded re-ask of a degraded angle that fails closed when dispatch caps are off
-- #2704 Bug: Make the plan gap gate and the filed spec honest about degraded angles: per-angle delivery in the round-1 findings summary, degraded prose excluded from the References fallback and the Technical Context section
-- #2701 Bug: Fix the plan driver's angle delivery check: an angle child that made tool calls but emitted zero structured report_plan_item items must be recorded as degraded (not ok) at the plan-investigate.ts barrier; the gap gate must see per-angle delivery; a
-- #2693 Bug: Fix the public-hygiene push guard so that a publish it cannot resolve is refused with the failing git read named (which invocation, which source, which cwd, git's own stderr and exit), surfaced under PI_ENSEMBLE_DEBUG and as traceWarn when the
-- #2692 Bug: direct seat brief asks for the smallest change and no tests
-- #2691 Bug: direct step verify gate has no wall and costs 40 minutes
-- #2686 Bug: lean commits fail on a host without a git identity
-- #2679 Bug: consolidated verify reports an environment fault as a failure
-- #2676 feat: lean tries a direct build attempt before freezing tests
-- #2672 Bug: Publish guard refuses clean pushes and commit-tree publishes
-- #2671 chore: Harden the recent lean and develop gate changes
-- #2670 Bug: Lean review spends its whole budget in one adversarial dispatch
-- #2666 Bug: probeTierAtBase should run the project setup hook: the baseline tier probe provisions its base checkout with symlinked deps only, so on a project whose tier needs what .pi/worktree-setup generates the probe answers red and every run hands back at
-- #2655 Bug: AGENTS.md grants agents squash-merge authority but .pi/merge-authors vetoes by PR author identity, so a fully-gated PR by a non-listed author parks forever
-- #2654 Bug: a zero-case verify roster hands the cycle back at verify
-- #2651 Bug: a red verify runs the whole suite about four times back to back
-- #2648 Bug: a running verify is never bounded by the time left to the deadline
-- #2646 Bug: a killed verify run leaves no per-test evidence of where it was
-- #2643 feat: Audit spine: roster, completion state and rollback
-- #2642 feat: Audit spine: image, offline proof and tamper CI
-- #2641 Bug: a created GitLab issue is reported as a create error
-- #2640 feat: Audit spine: adapter family and versioned parsers
-- #2639 Bug: a fixture line in test output becomes a gate failure's evidence
-- #2637 feat: Audit spine: evidence-citation gate and refutation verifier
-- #2636 feat: Audit spine: synthesis, GitHub evidence, report and docs
-- #2635 feat: Audit spine: collector core and trust boundary
-- #2632 EPIC: Evidence-first audit with a harness-enforced evidence spine
+- **338 open, 500+ closed** (the closed query capped at its limit, so "500+" is a floor).
+- **Opened by month**: 2026-06 ×2, 2026-08 ×1, 2026-09 ×7, **2026-10 ×170**, **2026-11 ×155**,
+  2026-12 ×3. The backlog is young; it accumulated in the last eight weeks.
+- **103 of the 338 open carry `frozen`** — all of them September/October — parked behind one
+  label description: "Driver stabilization freeze: parked, not closed. Not picked up until
+  #1642 lifts it." **Epic #1642 is itself still open**, so the freeze has no announced end.
+  This is the single most consequential fact about the tracker.
+- **Milestones** (`gh api .../milestones`): `3 = 0.18 Luja Puukiipijä` (open, 324 open /
+  112 closed), `4 = 0.16 Vaskinen Haapana` (open, 5 open / 2 closed — **already shipped** as
+  v0.16.1), `5 = 0.17 Nuori Hömötiainen` (open, 4 / 0). Releases are tracked by
+  release-please, not by milestones, and the `0.18` catch-all holds nearly the whole backlog —
+  so the field is not a plan today. Detail: `roadmap.md`.
+- **Labels** (40 defined). Open-issue counts: `frozen` 103, `tehas:improvement` 29, `epic` 17,
+  `audit-v2` 4, `npm` 4, `bug` 5, `needs-human-attention` 3, `tehas:question` 3, `tehas:running`
+  1 (this ticket), `tehas:lean` 1, `tehas:shipped` 1. The `tehas:*` lifecycle vocabulary is
+  complete (`ready` `running` `awaiting-merge` `shipped` `blocked` `pause` `question` `plan`
+  `refine` `planning` `replaced` `refined` `finish` `prototype` `classic` `all-hands`
+  `millwright-escalated` `refreshing` `improvement` `lean`) and `#2730` is the standing
+  **tehas control issue**: the `tehas:pause` label on it stops the factory.
+  Looked-out-of-use: `autorelease: pending`/`tagged` (release-please residue), `compat`, `ci`,
+  `deps`, `npm` on anything current — defined, no open issue counted with them.
+- **Open pull requests**: one, **#2754 `chore(main): release 0.16.2`** — release-please's
+  standing release PR.
+- **Bugs vs features** (title prefix, open set): ~65 `Bug:`, ~45 `feat:`, ~20 `chore:`,
+  15 `EPIC:`, 3 `docs:`, 2 `research:` → roughly 2:1 defect work against new capability,
+  i.e. a harness being stabilised rather than extended.
+- **15 open epics**: #2632 audit spine · #2525 publish as a Pi package · #2477 run ledger ·
+  #2424 offline gate too slow · #2158 replace the text-reading merge guard · #2157 forge access
+  only through the forge · #1883 work-lean · #1731 review checks the issue's criteria · #1729
+  Level-2 sandbox cage · #1683 quality-gated releases · #1642 driver stabilization · #1544
+  harden the /work review/merge loop · #1308 one generic decision seam · #1018 headless runner ·
+  #869 skill corpus.
 
-## Closed
+## Open, grouped by what they are about
 
-- #2706 Bug: Specify issue #2695: give each verify-loop timing test process its own generated fixture names in smoke-tests/lib/verify-loop-timing-harness.ts so test-verify-loop-timing.ts and test-verify-timing-ceiling-channels.ts cannot delete each other's
-- #2703 Bug: Record a degraded delivery verdict at the plan investigation barrier: an angle dispatched ok with no errorStop and no kill cause that produced zero schema-valid structured items is recorded ok:false with a new degraded failure string, while the
-- #2700 Bug: Fix the public-hygiene push guard so that a publish it cannot resolve is refused with the failing git read named (subcommand, source string, cwd, and git's own stderr/exit on the non-zero arm), surfaced under PI_ENSEMBLE_DEBUG and as an ungated
-- #2697 Bug: fix(plan): judge angle delivery, not tool-call presence
-- #2695 Two verify-loop timing tests delete each other's generated fixtures when run in parallel
-- #2689 Developer prompt: run pi-lens LSP diagnostics on changed files when available
-- #2680 Bug: builder never files a claim for one wrong frozen test
-- #2677 Forward pi-lens to developer children only, with its file rewrites off
-- #2668 feat: Lean repairs a wrong frozen test once instead of handing back
-- #2667 Bug: Lean hands back a verified-green head when review fails
-- #2664 chore: Implement trail-openers/pi-rukas#2657: retire five lean switches that ship default-on in extension/src/lean — PI_ENSEMBLE_LEAN_SPECIFY_GAP_HANDBACK, PI_ENSEMBLE_LEAN_PROJECT_ROSTER, PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT, PI_ENSEMBLE_LEAN_PREFIX_HEAD,
-- #2663 chore: Retire every lean switch that has shipped default-on — remove PI_ENSEMBLE_LEAN_HANDBACK_NET_GIT and PI_ENSEMBLE_LEAN_BUILD_ISSUE_PROSE from extension/src/lean, keeping the on arm and deleting each reader module, the off arm, and the off-arm-only
-- #2662 A 0.16 tag carrying the lean fixes, for tehas 2.2
-- #2661 Bug: A wasted build turn gets a bounded re-ask before exhaustion
-- #2660 Bug: A lean build step's child bound ignores the cycle deadline
-- #2657 chore(lean): retire five switches that ship on (keep the on arm)
-- #2650 Bug: lean hands back when a preservation criterion has no red test
-- #2649 Bug: the verify test selection falls back to the full suite too often
-- #2644 Bug: a hung model request outlives lean's deadline and loses the work
-- #2638 Bug: helper children can read the forge config files that hold tokens
-- #2634 Bug: lean's pre-verify steps leave no time for review
-- #2633 Bug: the full-tier skip misses a roster with a two-word report flag
+The full open list is in the forge; this is the shape of it, chosen so a reader can find
+"their" cluster. Numbers are issue numbers.
+
+**Lean — the engine's own correctness (the active frontier).**
+#2753 (retire the per-step minute budgets — "no wall-clock limit as a design lever", quotes an
+operator noni decision) · #2751 (fix proven HIGH/CRITICAL findings on a direct-only run) ·
+#2721 (the direct fold reverts every source file when `verify.testGlob` names a source
+extension) · #2722 (a specify child commits red tests but never calls `submit_tests`) ·
+#2723 (forge-less and runner-probe stops come back as `crashed` with no handoff body) ·
+#2716 (a handback that says "the run ended without recording why" when a reason *was*
+recorded) · #2686 (lean commits fail on a host with no git identity) · #2676/#2672/#2671
+(direct-build attempt; publish guard refusing clean pushes and commit-tree publishes;
+hardening) · #2654 (a zero-case roster hands back) · #2615 (runner preflight hides why the
+probe failed) · #2590 (whole-repo roster for projects with no test directory) · #2413
+(protected-path glob backtracking) · #2401 (derived Python verify ignores the dev extra) ·
+#2367/#2361 (`--spec-intake derive` polish) · #2363 (verify tiers) · #2332 (**comments that
+state the opposite of what the code does**) · #2211 (base-vs-head regression delta) ·
+#2201/#2196/#2195/#2183 (specify's red-proof strictness) · #2161 (requirement-coverage lever) ·
+#2129 (`verify.fix`).
+
+**Verify / CI evidence — the repository's dominant theme.**
+#2728 (**a PR can be opened with zero workflow runs, so the merge gate has no executed CI
+evidence**) · #2679 (environment fault reported as a failure) · #2666 (the base tier probe
+skips the project setup hook) · #2651 (a red verify runs the whole suite ~4× back to back) ·
+#2648 (a running verify is never bounded by the time left to the deadline) · #2646/#2602/#2601
+(a killed verify leaves no stage, timing, resources or per-test evidence) · #2639 (a fixture
+line becomes a failure's evidence) · #2621 (verify excuses a red the roster already showed
+pre-existing) · #2475/#2473/#2470 (timing ceiling and the develop-round selector) ·
+#2398 (a failure text names a bound that was never armed) · #2118 (a test red on the base
+failed develop verify for unrelated changes) · #1877 · #1831 · #1807 (the fast tier runs the
+whole suite) · #1806/#1392 (consolidated verify names no assertion) · #1796 (trust a green CI
+check on the base).
+
+**Review, lenses and the review loop's economics.**
+#2750 (**a lens child killed at its per-lens bound leaves its mutation applied in the shared
+worktree**) · #2746 (driver and lens children loop on re-reads until the turn ceiling) ·
+#2734 (the reviewer write fence does not guard ref-moving git) · #2736 (a PR merged while a
+stricter re-review was in flight) · #2288 · #2152 (lens children run whole test suites) ·
+#1962 (lens-fix stops cycles with the PR open) · #1960/#1959/#1958/#1949/#1951/#1948/#1947/
+#1946/#1945 (lens coverage sealing, fail-closed ingestion, carried-finding identity) ·
+#1939/#1935/#1932 (diff parsing and cited line numbers) · #1755/#1754/#1753/#1747/#1735/
+#1695/#1787 (lens children at 40–140 minutes, bounds misreported, an interrupt counted as a
+pass) · #1313.
+
+**Merge guard, publish guard and the hygiene guard (the guards that hold real work).**
+#2693/#2672/#2390/#2359/#2316/#2219/#2128/#2206 (the public-hygiene and merge guards refusing
+commands that cannot reach a forge, or holding commands that merely *mention* one) ·
+#2655 (**AGENTS.md grants agents squash-merge but `.pi/merge-authors` vetoes by author, so a
+fully-gated PR by a non-listed author parks forever**) · #2629 (no path for release-branch PRs)
+· #2158 (epic: replace the text-reading merge guard) · #2391 (no `gh api` write path) ·
+#2061 (a mode-independent child guard) · #2354/#2378/#2369/#2616/#1823 (child guards, write
+fence, confined-child env).
+
+**Plan / research drivers and spec integrity.**
+#2707/#2705/#2704/#2701 (degraded plan angles: filed verbatim, not named to the operator,
+honest gap gate; the angle-delivery check) · #2641 (a created GitLab issue reported as a create
+error) · #2237/#2234/#2184/#1905 (investigator text copied into the public body; unreadable
+titles; `EPIC: EPIC`) · #2208/#2206/#1761/#1758/#1756/#1737/#2159 (plan gate and intent
+resolver refusals) · #2256 (`stripPiSpecBlocks`) · #1969 (the gap gate).
+
+**Tehas / factory integration.**
+#2731 (this onboarding) · #2730 (the control issue; stays open by design) · #2744 (identifier
+auto-correction, re-file of nessie#1263) · #2742-adjacent wiki skips · #2613 (ship a skill for
+Pi sessions working with a factory) · #2433 (prune prompts no manifest names) · #1250.
+
+**Audit spine (`audit-v2`), next release's centrepiece.**
+#2632 epic + #2635 collector core and trust boundary · #2636 synthesis, GitHub evidence,
+report and docs · #2637 evidence-citation gate and refutation verifier · #2640 adapter family
+and versioned parsers · #2642 image, offline proof and tamper CI · #2643 roster, completion
+state and rollback.
+
+**Publishing and the image.**
+#2525 epic + #2526 (make the repo root a publishable Pi package) · #2527 (declare Pi packages
+as peers) · #2528 (publish to npm from release-please) · #2529 (cover the `install.sh` steps
+`pi install` does not run) · #2046 (slim runner image) · #201 (**image is 4.75 GB, target
+≤2 GB — open since 2026-06-12**) · #198 (**cosign signing + trivy scan on publish-image — open
+since 2026-06-12**) · #353 (Fedora/rootless podman, open since 2026-08-05) · #2059.
+
+**Sandbox cage (epic #1729's sub-issues, all open, filed together 2026-10-21).**
+#1721 (no docker socket/SSH/gh creds by default) · #1722 (allowlist env forwarding) · #1723
+(internal network, host-side broker) · #1724 (broker injects model and GitHub credentials) ·
+#1726 (selftest proves egress/canary) · #1727 (devcontainer joins the cage) · #1728
+(`PI_ENSEMBLE_CAGE_RUNTIME`).
+
+**Git / forge portability and hosts.**
+#2686/#1864 (no git identity on the host) · #2641/#2385/#2345 (glab forms glab rejects;
+`-d @<file>`) · #2503 (the merge guard's CI read breaks on older `gh`) · #2616 · #2411 ·
+#2218 (`origin/main` does not resolve) · #1870 (**breaks silently on git 2.17–2.23**) ·
+#2661/#2660 (bounded re-ask, child bound vs deadline) · #2136-family worktree lifecycle.
+
+## Closed since the last entry (the work that actually landed, newest first)
+
+All merged to `main` and squash-merged, from the merge list and `git log`:
+
+- #2752 `feat(work): accept host notes and id-less items in the comments blob` (2026-12-01)
+- #2749 `refactor(lean): retire the direct-step regression round`
+- #2747 `fix(adversarial): rescue the seat's verdict and record the re-ask; give the review error a reason`
+- #2742 `test(pi-version-drift): the site census skips the project wiki under .tehas/` — the gate edited *because* this wiki exists
+- #2741 `feat(lean): one disclose-only reviewer whose checks the driver runs`
+- #2740 `docs(lean): record the evidence behind lean's review shape` (adds `docs/lean-review-evidence.md`)
+- #2739 `work-lean #2711: fix the lean engine's unreachable review path`
+- #2738 `chore: ignore core dumps (core.<pid>)`
+- #2737 `feat(lean): a blocking review of a direct head is reported, not fixed`
+- #2735/#2733 `docs(smoke)` comment corrections on the leaked-fixture child
+- **#2732 `Onboarding for its factory: AGENTS.md, the gate and the project wiki`** — the PR that created `.tehas/` (8 files, +235), this wiki's first commit
+- #2729 `fix(smoke-tests): sweep generated verify-loop fixtures on every exit route`
+- #2727 `test(plan): let the split suites declare their own offline guard`
+- #2725/#2715 `fix(hygiene): …` — the public-hygiene judge() fixes; **#2725 exists because a squash lost work from #2715**
+- #2720 `feat(lean): review judges a delivered direct head`
+- #2712 `work-lean #2703: record a degraded delivery verdict at the plan investigation barrier`
+- #2717/#2708 `chore(main): release 0.16.1 / 0.16.0`
+- #2710 `test(verify): stop two timing tests sharing generated fixtures`
+- #2702 `ci(release): cut releases from main again`
+- #2699/#2690 `test(lean)` — direct-first goldens
+- #2698/#2694/#2687/#2685/#2684 `feat(lean)` — direct-first, its wall, its provisioning
+- #2696 `feat(prompts): report pi-lens LSP diagnostics when available`
+- #2683/#2682/#2681/#2678/#2675/#2674/#2673/#2669/#2665/#2659 — the lean hardening wave
+- #2656/#2653 `fix(verify): select tests for docs, config and helper changes` (+ its 0.15 backport)
+- #2652 `fix(guards): refuse child reads of the forge config directories`
+- #2647/#2645/#2630/#2627/#2626/#2624/#2623/#2622/#2614/#2612 — verify selection, the verify
+  heartbeat, the noni wiring (#2626)
+
+**The reading of the last two weeks**: lean's direct-first path plus its review shape, and
+everything that had to be fixed after each of them landed. 20 of the last ~30 merges are
+lean-related, and most of those are follow-ups to the previous one — the signature of a
+frontier being cut rather than polished.
 
 ## Recent commits
 
@@ -108,3 +211,13 @@ The ticket history as of 2026-11-30; the factory adds to it as work lands.
 - fix(lean): skip the duplicate full-suite run when the roster ran it (#2630)
 - chore(noni): wire the project for the decision ledger (#2626)
 - feat(work): emit a heartbeat while the verify gate runs (#2627)
+
+## What to watch in the tracker
+
+1. **#1642** — until its disposition is stated, 103 issues have no owner.
+2. **#2728** — a PR can merge with no CI evidence at all; it undermines every other gate.
+3. **#2655** — the merge-authority contradiction; nobody can predict whether a cycle merges.
+4. **#2753** — removes lean's minute budgets and shrinks a module sitting one line from its cap;
+   it changes the meaning of most of the bound/park tickets above.
+5. **#2632 cluster** — the durable answer to the evidence problem, and the one whose sandbox
+   prerequisites are unmet today.
