@@ -1,54 +1,56 @@
 /**
- * lean-direct-proof-fix — on a direct-only run, the proof review's PROVEN HIGH/CRITICAL findings are
- * fixed in a loop bounded by progress, never by minutes (#2751).
+ * lean-direct-proof-fix — on a direct-only run, the proof review's proven HIGH/CRITICAL findings that
+ * are red at the head AND at the base are fixed in a loop bounded by progress, never by minutes
+ * (#2751).
  *
  * The proof review (`lean-direct-proof-review.ts`) is disclose-only. With
  * `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX` on (the shipped default), once it completes:
  *
- *  1. The BLOCKING set is every HIGH or CRITICAL finding whose check is proven at the head: red on an
- *     assertion in every run there, and asked at the base (a regression, or red there too). An empty
- *     set runs nothing, and the step's record is the disclose-only bytes.
- *  2. A ROUND is one fixer child (`FIXER_ROLE`) in the run's worktree at the newest accepted head,
- *     with the check files laid in it, briefed with the issue and the blocking checks
- *     (`lean-direct-proof-fix-prompt.ts`). Its tree is folded by the direct step's source-only rule
- *     (`normaliseDirectBuild`), with every check path added to the protected set: check files and
- *     test files are reverted, so neither ever ships.
- *  3. A `DISPUTE: <check> | <issue sentence>` line quoting the issue takes that finding out of the
+ *  1. The BLOCKING set is every HIGH or CRITICAL finding whose check is red on an assertion in every
+ *     run at the head AND red at the base. Such a check asserts behaviour neither the base nor the
+ *     head has, so no revert can satisfy it. A check green at the base (a "regression") cannot be told
+ *     from old behaviour the issue asked to change, so it is disclosed and never blocks. An empty set
+ *     runs nothing, and the step's record is the disclose-only bytes.
+ *  2. Every reviewer check that is GREEN at the head before round 1 (unproven findings included) is a
+ *     GUARD, re-run each round with the proven checks.
+ *  3. A ROUND is one fixer child in the run's worktree at the newest accepted head, with the check
+ *     files laid in it, briefed with the issue and the blocking checks
+ *     (`lean-direct-proof-fix-prompt.ts`), bracketed by the same ref snapshot the reviewer is: a
+ *     moved ref ends the step as `review incomplete`. Its tree is folded by the direct step's
+ *     source-only rule with every check path protected, so check and test files never ship.
+ *  4. A `DISPUTE: <check> | <issue sentence>` line quoting the issue takes that finding out of the
  *     blocking set; it is disclosed.
- *  4. The round is ACCEPTED only on progress: re-run every proven check at the folded head
- *     (`checkState`, three runs, the driver's own copy of each check); at least one blocking check
- *     must now be green, no check green at the last accepted head may be anything but green, and the
- *     direct gate (`directVerifyOutcome`) re-run at the new head must not grade it worse than the last
- *     accepted head (green > unknown > red). Only then is the head pushed, unforced. Otherwise the
- *     worktree is put back on the last accepted head and the loop ends.
- *  5. The loop runs until the blocking set is empty or a round is rejected. Each round shrinks the
- *     set or ends the loop, so it is bounded by the number of findings. The step's own clock and
- *     budget plumbing still stop it: the clock is read before each round and by every check run,
- *     and each fixer is armed from the review step's row.
+ *  5. The round is ACCEPTED only on progress (`lean-direct-proof-fix-round.ts`): at least one blocking
+ *     check is green in every re-run, every check green at the last accepted head is still green, and
+ *     the direct gate re-run at the new head passes `gateProblem`. Only then is the head pushed,
+ *     unforced, through the network-git wrapper. Otherwise the worktree goes back to the last accepted
+ *     head and the loop ends.
+ *  6. Each round shrinks the set or ends the loop, so it is bounded by the number of findings. The
+ *     step's own clock and budget plumbing still stop it: the clock is read before each round and by
+ *     every check run, and each fixer is armed from the review step's row.
  *
  * The step stays `done` and the run still ends at `handback` as a draft, which reads origin's head:
- * the newest accepted one. The reason opens with the loop's counts and the REMAINING findings.
+ * the newest accepted one. The reason opens with the loop's counts, the gate's before/after, origin's
+ * delivered sha and the REMAINING findings.
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
-import { normaliseDirectBuild } from "./lean-direct-fold.ts";
 import { proofFixPrompt, readDisputes } from "./lean-direct-proof-fix-prompt.ts";
 import {
-  type CheckState,
-  PROOF_CHECKS_TOTAL_MS,
-  type ProofFinding,
-  type ProofVerdict,
-  checkState,
-  proofClock,
-} from "./lean-direct-proof-review-checks.ts";
-import { layChecks } from "./lean-direct-proof-review-tree.ts";
+  type GateRead,
+  type RoundCtx,
+  foldRound,
+  gateAt,
+  gateProblem,
+  originHead,
+  pushBranch,
+  statesAt,
+} from "./lean-direct-proof-fix-round.ts";
+import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
+import { layChecks, refsMoved, refsSnapshot } from "./lean-direct-proof-review-tree.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
-import { type DirectVerify, directVerifyOutcome } from "./lean-direct-verify.ts";
-import type { WorkConfig } from "./lean/config.ts";
-import { protectedPathsOf } from "./lean/config.ts";
-import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { FIX_BOUND_MS } from "./lean/review.ts";
-import { gitQuiet, resetWorktreeToBase } from "./lean/specify-reset.ts";
+import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import {
   type BudgetArms,
@@ -56,7 +58,6 @@ import {
   budgetSentence,
   dispatchUsageRow,
 } from "./lean/step-budget.ts";
-import { netRefProblem } from "./work-driver-net-git.ts";
 import { provisionWorktree } from "./worktree-provision.ts";
 
 /** Whether a direct-only run's proven HIGH/CRITICAL findings are fixed. Only `"0"` turns it off. */
@@ -65,62 +66,61 @@ export function leanDirectProofFixEnabled(): boolean {
 }
 
 type Judged = { finding: ProofFinding; verdict: ProofVerdict };
-type Gate = DirectVerify["verdict"];
 
 const BLOCKING_SEVERITIES: readonly string[] = ["CRITICAL", "HIGH"];
-const GATE_RANK: Record<Gate, number> = { red: 0, unknown: 1, green: 2 };
 
 /** A proven check: red on an assertion at the head every run, and asked at the base. */
 const isProven = (j: Judged): boolean => j.verdict.proven && j.verdict.regression !== undefined;
 
-/** The findings that block: proven, at HIGH or above. */
+/** The findings that block: HIGH or above, red at the head and red at the base too. */
 export function blockingOf(judged: readonly Judged[]): ProofFinding[] {
   return judged
-    .filter((j) => isProven(j) && BLOCKING_SEVERITIES.includes(j.finding.severity))
+    .filter(
+      (j) =>
+        j.verdict.proven &&
+        j.verdict.regression === false &&
+        BLOCKING_SEVERITIES.includes(j.finding.severity),
+    )
     .map((j) => j.finding);
 }
 
-export interface ProofFixInput {
-  ctx: HandlerCtx;
-  deps: ReviewDeps;
-  config: WorkConfig;
+export interface ProofFixInput extends RoundCtx {
   issueBody: string;
-  /** The run's derived branch. */
-  branch: string;
   /** The head the proof review judged; origin's head when the loop starts. */
   head: string;
-  /** The review's scratch tree, re-used to re-run the checks at each round's head. */
-  scratch: string;
-  checks: ReadonlyMap<string, Buffer>;
   judged: readonly Judged[];
-  env: NodeJS.ProcessEnv;
-  /** The review step's own stop (its budget or the cycle deadline's reserve). */
-  stopped: () => string | undefined;
   /** Arms one fixer from the review step's row, exactly as the reviewer was armed. */
   arm: () => BudgetArms;
   rows: DispatchUsageRow[];
-  /** The direct gate's verdict on `head`, from the direct step's record. */
-  gate: Gate | undefined;
+  /** The direct gate's reading of `head`, from the direct step's record. */
+  gate: GateRead | undefined;
+}
+
+/** The loop's summary line, and — when a ref moved under the fixer — why the step is incomplete. */
+export interface ProofFixResult {
+  summary: string;
+  incomplete?: string;
 }
 
 /**
- * Run the loop. Returns the summary the review's reason opens with; never throws for a round's own
- * failure (each one ends the loop with its reason disclosed).
+ * Run the loop. A round's own failure ends the loop with its reason disclosed; only a moved ref is
+ * returned as `incomplete`, which the review turns into `review incomplete`.
  */
-export async function proofFixLoop(i: ProofFixInput): Promise<string> {
+export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
   const { ctx, deps, branch } = i;
   const { repoRoot, issue } = ctx;
   const wt = specifyWorktreePath(repoRoot, issue);
-  const tracked = i.judged.filter(isProven).map((j) => j.finding);
   const initial = blockingOf(i.judged);
   let blocking = initial;
   let current = i.head;
   let gate = i.gate;
+  let lastGate: string | undefined;
   const green = new Set<string>();
   const disputes: { check: string; sentence: string }[] = [];
   const notes: string[] = [];
   let rounds = 0;
   let accepted = 0;
+  let incomplete: string | undefined;
 
   /** The worktree at `current`, clean and provisioned, with the checks laid when asked. */
   const putBack = async (lay: boolean): Promise<string | undefined> => {
@@ -139,7 +139,18 @@ export async function proofFixLoop(i: ProofFixInput): Promise<string> {
     notes.push(`round ${String(rounds)} rejected: ${why}${left === undefined ? "" : `; ${left}`}`);
   };
 
-  while (blocking.length > 0) {
+  // The guards: every unproven check that runs green at the head before any fixer touches it.
+  const runnable = i.judged
+    .filter((j) => !isProven(j) && i.checks.has(j.finding.check))
+    .map((j) => j.finding)
+    .filter((f) => f.command.includes(f.check));
+  const before = runnable.length === 0 ? new Map() : await statesAt(i, current, runnable);
+  if (typeof before === "string") notes.push(`guards not read: ${before}`);
+  else for (const [check, s] of before) if (s.state === "green") green.add(check);
+  const guards = runnable.filter((f) => green.has(f.check));
+  const tracked = [...i.judged.filter(isProven).map((j) => j.finding), ...guards];
+
+  while (blocking.length > 0 && typeof before !== "string") {
     const stop = i.stopped();
     if (stop !== undefined) {
       notes.push(`stopped before round ${String(rounds + 1)}: ${stop}`);
@@ -153,6 +164,7 @@ export async function proofFixLoop(i: ProofFixInput): Promise<string> {
     }
     const budget = i.arm();
     const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
+    const refsBefore = await refsSnapshot(deps, repoRoot, issue);
     let result: Awaited<ReturnType<ReviewDeps["dispatch"]>>;
     try {
       result = await deps.dispatch(
@@ -165,6 +177,7 @@ export async function proofFixLoop(i: ProofFixInput): Promise<string> {
           childBoundMs: Math.min(FIX_BOUND_MS, budgetBoundMs ?? Number.POSITIVE_INFINITY),
           writeFence: directWriteFence(wt, repoRoot, issue),
           ...arms,
+          extraArgs: ["--no-skills"],
         },
       );
     } catch (err) {
@@ -172,6 +185,12 @@ export async function proofFixLoop(i: ProofFixInput): Promise<string> {
       break;
     }
     i.rows.push(dispatchUsageRow(result));
+    // The same bracket the reviewer gets: a ref the fixer moved is the step's incomplete, not a round.
+    incomplete = refsMoved(refsBefore, await refsSnapshot(deps, repoRoot, issue), branch);
+    if (incomplete !== undefined) {
+      await reject(incomplete);
+      break;
+    }
     const fired = budget.fired(result);
     if (fired !== undefined) {
       await reject(budgetSentence("review", fired));
@@ -187,37 +206,43 @@ export async function proofFixLoop(i: ProofFixInput): Promise<string> {
     disputes.push(...disputed);
     blocking = blocking.filter((f) => !disputed.some((d) => d.check === f.check));
 
-    const newHead = await fold(i, wt, current, rounds);
+    const newHead = await foldRound(i, wt, current, rounds);
     if (typeof newHead !== "string") {
       if (blocking.length > 0 || newHead.why !== "")
         await reject(newHead.why || "no source change");
       else await putBack(false);
       break;
     }
-    const why = await judgeRound(i, newHead, tracked, blocking, green, gate);
-    if (typeof why === "string") {
-      await reject(why);
+    const states = await statesAt(i, newHead, tracked);
+    if (typeof states === "string") {
+      await reject(states);
       break;
     }
-    const unsafe = netRefProblem(`refs/heads/${branch}`);
-    const pushed =
-      unsafe === undefined
-        ? await gitQuiet(deps.exec, wt, [
-            "push",
-            "origin",
-            `refs/heads/${branch}:refs/heads/${branch}`,
-          ])
-        : undefined;
-    if (pushed === undefined) {
-      await reject(
-        `could not push ${newHead.slice(0, 12)} to origin/${branch}${unsafe === undefined ? "" : ` (${unsafe})`}`,
-      );
+    if (!blocking.some((f) => states.get(f.check)?.state === "green")) {
+      await reject("no blocking check turned green");
+      break;
+    }
+    const broken = [...green].filter((c) => states.get(c)?.state !== "green");
+    if (broken.length > 0) {
+      await reject(`a green check turned red: ${broken.join(", ")}`);
+      break;
+    }
+    const after = await gateAt(i);
+    lastGate = after.verdict;
+    const gateWhy = gateProblem(gate, after);
+    if (gateWhy !== undefined) {
+      await reject(gateWhy);
+      break;
+    }
+    const unpushed = await pushBranch(i, wt);
+    if (unpushed !== undefined) {
+      await reject(unpushed);
       break;
     }
     current = newHead;
     accepted++;
-    gate = why.gate;
-    for (const [check, s] of why.states) if (s.state === "green") green.add(check);
+    gate = after;
+    for (const [check, s] of states) if (s.state === "green") green.add(check);
     blocking = blocking.filter((f) => !green.has(f.check));
   }
 
@@ -229,75 +254,8 @@ export async function proofFixLoop(i: ProofFixInput): Promise<string> {
       ? ""
       : `; DISPUTED: ${disputes.map((d) => neutraliseEvidence(`${d.check} | ${d.sentence}`)).join(" / ")}`;
   const noteText = notes.length === 0 ? "" : `; ${notes.map(neutraliseEvidence).join("; ")}`;
-  return `proof fix: rounds=${String(rounds)} accepted=${String(accepted)} fixed=${String(fixed)} disputed=${String(disputes.length)} remaining=${String(blocking.length)} delivered=${current.slice(0, 12)}; REMAINING: ${remaining}${disputedText}${noteText}`;
-}
-
-/** Fold the round's tree, source only; the new head, or why there is none (`""`: no change). */
-async function fold(
-  i: ProofFixInput,
-  wt: string,
-  headBefore: string,
-  round: number,
-): Promise<string | { why: string }> {
-  try {
-    const report = await normaliseDirectBuild({
-      exec: i.deps.exec,
-      wt,
-      repoRoot: i.ctx.repoRoot,
-      branch: i.branch,
-      headBefore,
-      attempt: round,
-      issue: i.ctx.issue,
-      verify: i.config.verify,
-      protected: [...(protectedPathsOf(i.config) ?? []), ...i.checks.keys()],
-    });
-    if (report.files.length === 0) return { why: "" };
-  } catch (err) {
-    return { why: `the fold refused the fixer's tree: ${(err as Error).message}` };
-  }
-  const head = (await gitQuiet(i.deps.exec, wt, ["rev-parse", "HEAD"]))?.stdout.trim() ?? "";
-  return /^[0-9a-f]{40}$/.test(head) && head !== headBefore
-    ? head
-    : { why: "the fold left no new commit" };
-}
-
-/**
- * Judge a folded head: why it is rejected, or the check states and the gate verdict it is accepted
- * with.
- */
-async function judgeRound(
-  i: ProofFixInput,
-  head: string,
-  tracked: readonly ProofFinding[],
-  blocking: readonly ProofFinding[],
-  green: ReadonlySet<string>,
-  gate: Gate | undefined,
-): Promise<string | { states: Map<string, CheckState>; gate: Gate }> {
-  if (!(await layChecks(i.deps, i.ctx.repoRoot, i.scratch, head, i.checks)))
-    return `the scratch tree could not be put at ${head.slice(0, 12)}`;
-  const clock = proofClock(PROOF_CHECKS_TOTAL_MS, i.stopped);
-  const states = new Map<string, CheckState>();
-  for (const f of tracked) {
-    if (states.has(f.check)) continue;
-    const s = await checkState(i.scratch, f, { env: i.env, clock });
-    if (s.stopped !== undefined) return `stopped: ${s.stopped}`;
-    states.set(f.check, s);
-  }
-  if (!blocking.some((f) => states.get(f.check)?.state === "green"))
-    return "no blocking check turned green";
-  const broken = [...green].filter((c) => states.get(c)?.state !== "green");
-  if (broken.length > 0) return `a green check turned red: ${broken.join(", ")}`;
-  const run = { branch: i.ctx.run.branch, baseSha: i.ctx.run.baseSha };
-  const derived = i.ctx.run.derivedSpec;
-  const after = await directVerifyOutcome(
-    {
-      repoRoot: i.ctx.repoRoot,
-      issue: i.ctx.issue,
-      run: derived === undefined ? run : { ...run, derivedSpec: derived },
-    },
-    { exec: i.deps.exec, loadConfig: i.deps.loadConfig, fetchIssueBody: i.deps.fetchIssueBody },
-  ).catch((err: unknown): DirectVerify => ({ verdict: "unknown", reason: (err as Error).message }));
-  if (gate !== undefined && GATE_RANK[after.verdict] < GATE_RANK[gate])
-    return `the direct gate went ${gate} -> ${after.verdict}`;
-  return { states, gate: after.verdict };
+  const gateText = `${i.gate?.verdict ?? "absent"}→${lastGate ?? "not run"}`;
+  const delivered = await originHead(i, wt);
+  const summary = `proof fix: rounds=${String(rounds)} accepted=${String(accepted)} fixed=${String(fixed)} disputed=${String(disputes.length)} remaining=${String(blocking.length)} gate=${gateText} delivered=${delivered}; REMAINING: ${remaining}${disputedText}${noteText}`;
+  return incomplete === undefined ? { summary } : { summary, incomplete };
 }

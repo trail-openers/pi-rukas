@@ -302,12 +302,13 @@ export async function directProofReview(
                 stepDispatchArms(ctx, minutes * 60_000, "review"),
               ),
             rows,
-            gate: directVerify?.verdict,
-          }).then((summary) => `${summary};`)
-        : "disclose-only:";
+            gate: directVerify,
+          })
+        : undefined;
+    if (fix?.incomplete !== undefined) return incomplete(`${fix.incomplete}; ${fix.summary}`);
     return {
       kind: "done",
-      reason: `direct proof review at ${head.slice(0, 12)}, ${fix} ${telemetry(judged, total)}${disclosure(judged)}`,
+      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? "disclose-only:" : `${fix.summary};`} ${telemetry(judged, total)}${disclosure(judged)}`,
       ...cost(),
     };
   } finally {

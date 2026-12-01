@@ -57,7 +57,7 @@ export function proofFixPrompt(o: {
     .map((f) => `- ${f.severity}: ${f.claim}\n  check: \`${f.check}\`\n  command: \`${f.command}\``)
     .join("\n");
   return [
-    `You fix the implementation of issue #${String(o.issue)} in ${o.worktree}. A reviewer wrote checks that fail at this head; the driver ran each one three times and every run failed on an assertion.`,
+    `You fix the implementation of issue #${String(o.issue)} in ${o.worktree}. A reviewer wrote checks that fail at this head; the driver ran each one three times and every run failed on an assertion, and each fails at the base commit too: it asserts behaviour that neither the base nor this head has, so undoing the change cannot pass it.`,
     `## Issue\n\n${fenceText(o.issueBody, ISSUE_MAX)}`,
     `## The failing checks\n\n${rows}\n\nThe check files are in the tree at those paths. Run a check's command from the tree's root to see it fail.`,
     [
@@ -65,7 +65,7 @@ export function proofFixPrompt(o: {
       "",
       "Change the implementation so the checks pass, in the way the issue asks. Do not edit the check files and do not edit or add tests: the driver re-runs its own copy of each check, and every check or test file you change is reverted before the head ships. Do not commit, push, rebase or reset; leave your edits in the tree.",
       "",
-      "The driver keeps your round only if at least one of these checks now passes, every check that passed still passes, and the project's own gate is no worse. Otherwise your edits are thrown away.",
+      "The driver keeps your round only if at least one of these checks now passes, every reviewer check that passed still passes, and the project's own gate is not red (unless it was already red for the same reason) and not worse than green when it was green. Otherwise your edits are thrown away.",
       "",
       "## Dispute",
       "",

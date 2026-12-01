@@ -1,0 +1,240 @@
+/**
+ * smoke-tests/test-lean-direct-proof-fix-guards — what REJECTS a proof-fix round (#2751).
+ *
+ *  - (X3) a round that turns an earlier green check red is rejected; round 1's head ships;
+ *  - (X4) a round the direct gate grades red over a green head is rejected and the head restored;
+ *  - (X5) a round that turns no blocking check green ends the loop with the head restored;
+ *  - (X10) an `unknown` gate before and after is accepted, and recorded on the reason;
+ *  - (X11) a reviewer check that was GREEN at the head (an unproven finding) is a guard: a round that
+ *    turns it red is rejected;
+ *  - (X12) red before and red after for another reason is rejected;
+ *  - (X13) a ref the fixer moves ends the step as `review incomplete`, like the reviewer.
+ */
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { defaultConfig } from "../src/lean/config.ts";
+import { put } from "./lib/lean-build-fixture.ts";
+import {
+  ADD,
+  B_FINDING,
+  GUARD_CHECK,
+  G_FINDING,
+  ISSUE,
+  ON,
+  SUB_CHECK,
+  S_FINDING,
+  children,
+} from "./lib/lean-direct-proof-fix-fixture.ts";
+import { DEFECT, NEW_BEHAVIOUR_CHECK, direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import { BRANCH, cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
+
+const { assert, failures } = makeAssert();
+const deps = { fetchIssueBody: async () => ISSUE };
+const B = { "proof-checks/b.sh": NEW_BEHAVIOUR_CHECK };
+const fixAdd =
+  (extra = "") =>
+  (wt: string) => {
+    put(wt, "feature.ts", `${ADD}${extra}`);
+    return "fixed add";
+  };
+type Ctx = { steps: { state: string; outcome?: { directVerify?: unknown } }[] };
+const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
+  const d = ctx.steps.find((s) => s.state === "direct");
+  if (d?.outcome !== undefined) d.outcome.directVerify = { verdict, reason };
+};
+
+// (X3) round 1 adds sub; round 2 fixes add but drops sub, so it is rejected: round 1's head ships.
+{
+  let round1 = "";
+  const r = await direct(
+    children(
+      reviewer(
+        { "proof-checks/s.sh": SUB_CHECK, ...B },
+        `${S_FINDING}\n${B_FINDING}\nREVIEW: DONE`,
+      ),
+      [
+        (wt) => {
+          put(wt, "feature.ts", `${DEFECT}export const sub = 1;\n`);
+          return "added sub";
+        },
+        (wt) => {
+          round1 = git(wt, "rev-parse", "HEAD");
+          put(wt, "feature.ts", ADD);
+          return "fixed add";
+        },
+      ],
+    ),
+    undefined,
+    deps,
+    () => {},
+    () => {},
+    ON,
+  );
+  const origin = git(r.repoRoot, "rev-parse", `origin/${BRANCH}`);
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "done" && round1 !== "" && round1 !== r.head && origin === round1,
+    `(X3) origin holds round 1's head (${reason || r.threw?.message})`,
+  );
+  assert(
+    git(r.wt, "rev-parse", "HEAD") === round1 && git(r.wt, "status", "--porcelain") === "",
+    "(X3) the run's worktree is back on round 1's head",
+  );
+  assert(
+    /rounds=2 accepted=1 fixed=1 disputed=0 remaining=1/.test(reason) &&
+      /REMAINING: HIGH add subtracts/.test(reason) &&
+      /round 2 rejected: a green check turned red: proof-checks\/s\.sh/.test(reason),
+    `(X3) the rejection is disclosed (${reason})`,
+  );
+}
+
+// (X4) a fix the direct gate grades red over a green head is rejected, and the head restored.
+{
+  const r = await direct(
+    children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [fixAdd("// BROKEN\n")]),
+    undefined,
+    { ...deps, loadConfig: async () => defaultConfig("! grep -qs BROKEN feature.ts") },
+    () => {},
+    () => {},
+    ON,
+  );
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "done" && r.sameHead && r.sameTree,
+    `(X4) the head and the worktree are restored (${reason || r.threw?.message})`,
+  );
+  assert(
+    /accepted=0 fixed=0/.test(reason) &&
+      /gate=green→red/.test(reason) &&
+      /round 1 rejected: the direct gate went green → red/.test(reason),
+    `(X4) the gate's red is the rejection (${reason})`,
+  );
+}
+
+// (X5) a round that turns nothing green ends the loop: one fixer, head restored.
+{
+  const r = await direct(
+    children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [
+      (wt) => {
+        put(wt, "other.ts", "export const other = 1;\n");
+        return "tried";
+      },
+      fixAdd(),
+    ]),
+    undefined,
+    deps,
+    () => {},
+    () => {},
+    ON,
+  );
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "done" && r.sameHead && r.sameTree && r.children === 2,
+    `(X5) one fixer, the head restored (${r.children}: ${reason || r.threw?.message})`,
+  );
+  assert(
+    /rounds=1 accepted=0/.test(reason) &&
+      /round 1 rejected: no blocking check turned green/.test(reason),
+    `(X5) the no-progress stop is disclosed (${reason})`,
+  );
+  assert(!existsSync(path.join(r.wt, "other.ts")), "(X5) the rejected round's bytes are gone");
+}
+
+// (X10) unknown before and after is accepted, and the reason records it.
+{
+  const r = await direct(
+    children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [fixAdd()]),
+    undefined,
+    deps,
+    () => {},
+    recordGate("unknown", "no roster") as never,
+    { ...ON, PI_ENSEMBLE_LEAN_PROJECT_ROSTER: undefined },
+  );
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "done" && /accepted=1 .*gate=unknown→unknown/.test(reason),
+    `(X10) unknown -> unknown is accepted and recorded (${reason || r.threw?.message})`,
+  );
+}
+
+// (X11) a check green at the head before round 1 is a guard: turning it red rejects the round.
+{
+  const r = await direct(
+    children(
+      reviewer(
+        { "proof-checks/g.sh": GUARD_CHECK, ...B },
+        `${G_FINDING}\n${B_FINDING}\nREVIEW: DONE`,
+      ),
+      [
+        (wt) => {
+          put(wt, "feature.ts", ADD);
+          put(wt, "a.ts", "export const a = 3;\n");
+          return "fixed add, moved a";
+        },
+      ],
+    ),
+    undefined,
+    deps,
+    () => {},
+    () => {},
+    ON,
+  );
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "done" &&
+      r.sameHead &&
+      r.sameTree &&
+      /round 1 rejected: a green check turned red: proof-checks\/g\.sh/.test(reason),
+    `(X11) a broken guard rejects the round (${reason || r.threw?.message})`,
+  );
+}
+
+// (X12) red before, red after for another reason: rejected.
+{
+  const r = await direct(
+    children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [fixAdd("// BROKEN\n")]),
+    undefined,
+    { ...deps, loadConfig: async () => defaultConfig("! grep -qs BROKEN feature.ts") },
+    () => {},
+    recordGate("red", "tier unit: an older red") as never,
+    ON,
+  );
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "done" &&
+      r.sameHead &&
+      /round 1 rejected: the direct gate went red → red/.test(reason),
+    `(X12) a different red is rejected (${reason || r.threw?.message})`,
+  );
+}
+
+// (X13) a ref the fixer moves is `review incomplete`, an error, as the reviewer's would be.
+{
+  const r = await direct(
+    children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [
+      (wt) => {
+        git(wt, "branch", "stray");
+        put(wt, "feature.ts", ADD);
+        return "fixed add";
+      },
+    ]),
+    undefined,
+    deps,
+    () => {},
+    () => {},
+    ON,
+  );
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "error" &&
+      /^review incomplete: a ref of the run repo moved/.test(reason) &&
+      /proof fix: rounds=1 accepted=0/.test(reason) &&
+      git(r.repoRoot, "rev-parse", `origin/${BRANCH}`) === r.head,
+    `(X13) a moved ref is review incomplete and nothing is pushed (${r.outcome?.kind}: ${reason || r.threw?.message})`,
+  );
+}
+
+cleanupRoots();
+if (failures() > 0) process.exit(1);
+console.log("✓ test-lean-direct-proof-fix-guards");
