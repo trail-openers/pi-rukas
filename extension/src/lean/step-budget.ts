@@ -41,6 +41,8 @@ export interface BudgetOpts {
   childBoundGraceMs?: number;
   /** #2644: quiet this long with nothing in flight is a hung request (#951). Absent = lever not armed. */
   stall?: StallOpts;
+  /** #2755: the most a child sent NOW may run before its kill under the run's deadline; absent = none. */
+  deadlineKillMs?: () => number;
 }
 
 /**

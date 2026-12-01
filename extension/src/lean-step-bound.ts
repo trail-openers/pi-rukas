@@ -41,7 +41,7 @@ import { leanStepDeadlineBoundEnabled } from "./lean-step-deadline-bound-switch.
 import type { Budget } from "./lean/config.ts";
 import { REVIEW_DEADLINE_RESERVE_MS } from "./lean/review-bound.ts";
 import type { Outcome } from "./lean/state.ts";
-import { type BudgetArms, armBudget } from "./lean/step-budget.ts";
+import { type BudgetArms, type BudgetOpts, armBudget } from "./lean/step-budget.ts";
 import type { StallArms } from "./request-stall-policy.ts";
 import { capsEnabled, childBoundGraceMs } from "./spawn-child-bound.ts";
 import { traceWarn } from "./trace.ts";
@@ -345,6 +345,47 @@ export function rearmingDispatchArms(
   state: string,
 ): { stall: StallArms; bound: () => StepBound | undefined } {
   return { stall: stallArms(ctx), bound: () => stepChildBound(ctx, minutesRow, state) };
+}
+
+/**
+ * A step's ONE armed budget whose child bound is re-armed at every dispatch (#2755): `review` hands
+ * one arms object to its lenses, its adversarial gate and its fixer, and a bound measured at step
+ * entry let a child sent just before the reserve run its full cap and grace past the line. Each read
+ * of `opts` IS a dispatch (every seam reads it once, as it sends), so it re-derives the bound and its
+ * grace from what the deadline leaves at that instant, the way `rearmingDispatchArms` does for
+ * specify. The abort, the progress hook and the stall lever stay the step's one arm. `deadlineKillMs`
+ * hands a child with no grace of its own (the verdict re-ask) the same line. With no deadline the
+ * step's entry arm comes back as is, so that arm is byte-identical.
+ */
+export function rearmingStepBudget(
+  b: Budget | undefined,
+  ctx: StepArmsCtx,
+  minutes: number,
+  state: string,
+): BudgetArms {
+  const armed = armsStepBudget(b, stepDispatchArms(ctx, minutes * MINUTE_MS, state));
+  if (ctx.run.deadlineMs === undefined) return armed;
+  const { childBoundMs: _bound, childBoundGraceMs: _grace, ...shared } = armed.opts;
+  return {
+    ...armed,
+    get opts(): BudgetOpts {
+      const now = armBudget(b, undefined, stepChildBound(ctx, minutes * MINUTE_MS, state)).opts;
+      return {
+        ...shared,
+        ...(now.childBoundMs === undefined ? {} : { childBoundMs: now.childBoundMs }),
+        ...(now.childBoundGraceMs === undefined
+          ? {}
+          : { childBoundGraceMs: now.childBoundGraceMs }),
+        deadlineKillMs: () => {
+          // No row: the deadline's own bound, whose kill lands one grace behind it.
+          const line = stepChildBound(ctx, 0, state);
+          return line?.clamped === true
+            ? line.boundMs + (line.graceMs ?? 0)
+            : Number.POSITIVE_INFINITY;
+        },
+      };
+    },
+  };
 }
 
 /** The #2644 silence lever's arms, from the durable step entry. */

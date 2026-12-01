@@ -73,7 +73,7 @@ import {
   reportOnlyStop,
 } from "../lean-direct-review-switch.ts";
 import { frozenFromLog } from "../lean-log.ts";
-import { armsStepBudget, stepDispatchArms } from "../lean-step-bound.ts";
+import { rearmingStepBudget } from "../lean-step-bound.ts";
 import { isCarried } from "../lens-review-types.ts";
 import { traceWarn } from "../trace.ts";
 import { protectedPathsOf } from "./config.ts";
@@ -193,18 +193,14 @@ async function reviewPass(
   const runId = fixRunIdFromLog(ctx.steps) ?? fixRunId(ctx.now);
   // The step's budget, armed the way `build`, `challenge` and `specify` arm theirs. A
   // child that spends it is NOT a routed verdict — this step has no `budget` arrow, so the
-  // stop throws with the rows it paid for. Both levers measure from the durable review entry,
-  // which the wave's stop below measures its spend from too.
-  const budget = armsStepBudget(
-    budgetFor(config, "review"),
-    // #2660: the stall window and what the deadline leaves, from one read of the step log.
-    stepDispatchArms(ctx, (budgetFor(config, "review")?.minutes ?? 0) * 60_000, "review"),
-  );
+  // stop throws with the rows it paid for. The stall window measures from the durable entry;
+  // each child's bound from what the deadline leaves when IT is sent (#2755).
+  const reviewMinutes = budgetFor(config, "review")?.minutes ?? 0;
+  const budget = rearmingStepBudget(budgetFor(config, "review"), ctx, reviewMinutes, "review");
   if (budget.warning !== undefined) traceWarn(`lean review #${String(issue)}: ${budget.warning}`);
   // **The step's OWN clock, beside the per-child arms and for a different job** — it
   // bounds the whole wave, and its spend comes off the durable review entry so a resumed
   // attempt counts what its crashed self spent. On a returned pass a stop is absent.
-  const reviewMinutes = budgetFor(config, "review")?.minutes ?? 0;
   let boundRecord: ReviewBoundRecord | undefined;
   const clock = (): StepStop => stepBound(ctx, reviewMinutes, ctx.now());
   /** Record a stop, say it out loud, hand it back for the caller to route. */
