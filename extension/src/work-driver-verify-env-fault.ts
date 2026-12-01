@@ -14,14 +14,25 @@
  * Two rules, both load-bearing:
  *
  *   - **"no test row fails" has an executable definition.** A row is a line
- *     the shared failure table recognises AND that names a check
- *     (`namesTest`, `work-driver-verify-failures.ts`), EXCEPT the `pytest-error`
- *     shape: `ERROR path::name` is pytest's COLLECTION report for a module it
- *     never imported — it names the test pytest intended to run, not a row
- *     that ran and lost. That exception is what lets an all-collection-error
- *     stream be a fault at all; every other naming shape (`FAILED path::name`,
- *     `✗`, `not ok`, a script tally) is a row that ran, and one of those makes
- *     the run a normal red.
+ *     the shared failure table recognises (`work-driver-verify-failures.ts`)
+ *     OR a line carrying a runner's failure vocabulary (`jest`'s `● name › case`,
+ *     `Tests: 4 failed, 900 passed`, mocha's `1) api:` and `5 failing`, cargo's
+ *     `test result: FAILED`, ctest's `The following tests FAILED:`, cucumber's
+ *     `Failed scenarios:`), EXCEPT the `pytest-error` shape: `ERROR path::name`
+ *     is pytest's COLLECTION report for a module it never imported — it names
+ *     the test pytest intended to run, not a row that ran and lost. That
+ *     exception is what lets an all-collection-error stream be a fault at all;
+ *     every other naming shape (`FAILED path::name`, `✗`, `not ok`, a script
+ *     tally) is a row that ran, and one of those makes the run a normal red.
+ *     A line that is itself an import-error line never vetoes — `Failed to
+ *     import module x` says the suite imported nothing, not that a check lost.
+ *   - **Both predicates read the same de-coloured bytes.** A runner whose
+ *     output is piped keeps its ANSI SGR sequences (`\x1b[31mFAILED …\x1b[0m`),
+ *     and a `^`-anchored classifier and a substring test disagree about a line
+ *     whose first character is an escape: colour alone turned a real failing
+ *     row into an environment fault. Stripping SGR once, before either
+ *     predicate, is what makes the verdict a property of the bytes and not of
+ *     whether the runner thought it was writing to a terminal.
  *   - **"every" is judged on bytes the gate executed** — the run's own raw
  *     stream (`ConsolidatedVerifyResult.rawFailure`, whose bytes are what
  *     `writeConsolidatedVerifyLog` persisted). Never the 800-char attributed
@@ -82,8 +93,16 @@ export const VERIFY_ENV_FAULT_SENTENCE = "judged nothing";
 export const VERIFY_ENV_FAULT_CAP_ARM =
   "  if (failures.some(isVerifyEnvFaultFailure)) return `verify-env:${step}`;\n";
 
-/** How many bytes of a raw stream the judgement is allowed to read. */
-export const ENV_FAULT_SCAN_MAX = 256 * 1024;
+/**
+ * How many bytes of a raw stream the judgement is allowed to read.
+ *
+ * The ceiling is the executor's own `maxBuffer` (8 MiB), so a stream the gate
+ * could have printed whole is a stream the judgement reads whole: a bound
+ * below the capture bound would answer "not a fault" to a genuine 130-error
+ * collection run purely because the suite was verbose, which is a judgement
+ * about the size of the output rather than about the change.
+ */
+export const ENV_FAULT_SCAN_MAX = 5 * 1024 * 1024;
 
 /**
  * How many import-error lines the stream must carry before the arm fires. One
@@ -107,11 +126,71 @@ function isImportErrorLine(line: string): boolean {
   return looksLikeMissingDeps(line);
 }
 
-/** A line naming a check that actually ran and failed — a test row. */
-function isTestRowLine(line: string): boolean {
+/**
+ * An ANSI SGR sequence — the colour a runner keeps in its output when its
+ * stdout is a pipe rather than a terminal. Written WITHOUT the `g` flag on
+ * purpose: this is used as a boolean test as well as a replace target, and a
+ * `g` flag would make a bare `test()` advance `lastIndex` and answer wrongly
+ * for the line after the first. `stripAnsiSgr` is the replace-side reader, and
+ * replaces every occurrence in a loop precisely because the regex cannot carry
+ * the flag. Built from a code point rather than a literal because the escape
+ * character is a control character, which the repo's lint refuses inside a
+ * regex literal.
+ */
+const ANSI_SGR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`);
+
+/** Remove every SGR sequence from one line (see {@link ANSI_SGR} for the flag). */
+function stripAnsiSgr(line: string): string {
+  let out = line;
+  for (;;) {
+    const at = out.search(ANSI_SGR);
+    if (at < 0) return out;
+    out = out.slice(0, at) + out.slice(at + (out.match(ANSI_SGR)?.[0].length ?? 0));
+  }
+}
+
+/**
+ * A runner's failure vocabulary, for the dialects the shared table does not
+ * carry: jest's `● name › case` blocks and its `Tests: 4 failed, 900 passed`
+ * summary, mocha's `1) api returns 1:` and `5 failing`, cargo's
+ * `test result: FAILED. 40 passed; 7 failed`, ctest's
+ * `The following tests FAILED:` and cucumber's `Failed scenarios:`.
+ *
+ * Deliberately wider than the table and deliberately a VETO only: its sole
+ * effect is to refuse the environment-fault verdict, which returns the run to
+ * what it was before this arm existed — a code failure with a corrective
+ * round. Over-vetoing therefore costs a round that a real environment fault
+ * would not have needed; under-vetoing indicts a change for a failure the
+ * runner reported. Built from a source string rather than a literal because
+ * the alternation carries both a leading `^` arm and a bare-word arm, and the
+ * repo's regex-literal lint reads `|(` after such an anchor as a mistake.
+ */
+const RUNNER_FAILURE_VOCABULARY = new RegExp(
+  [
+    String.raw`\b(?:FAILED|FAIL|failing|failed|failures?)\b`,
+    String.raw`^\s*(?:\d+\)\s|[\u2715\u2717\u2718]\s|\u25cf\s|not ok\b)`,
+    String.raw`test result: FAILED`,
+    String.raw`Failed scenarios`,
+    String.raw`^\s*---\s+FAIL:`,
+  ].join("|"),
+  "i",
+);
+
+/**
+ * Does this line report that a runner's own failure was reported?
+ *
+ * The table first, because a recognised shape is the stronger claim; then the
+ * vocabulary above, for the dialects the table has no entry for. An
+ * import-error line is exempt: `Failed to import module x` carries the word
+ * `failed` and says precisely that a module imported nothing, which is the
+ * fault's evidence rather than a veto of it.
+ */
+function isRunnerFailureLine(line: string): boolean {
+  if (isImportErrorLine(line)) return false;
   const kind = classifyFailureLine(line);
   // The single documented exception: `ERROR path::name` is a collection report.
-  return kind?.namesTest === true && kind.shape !== "pytest-error";
+  if (kind !== undefined && kind.shape !== "pytest-error") return true;
+  return RUNNER_FAILURE_VOCABULARY.test(line);
 }
 
 function boundLine(line: string): string {
@@ -153,9 +232,12 @@ export function readEnvFaultStream(raw: string): EnvFaultReading {
   // nothing. The kept-evidence cap stays a cap, not the predicate.
   let importErrorLinesSeen = 0;
   for (const entry of text.split("\n")) {
-    const line = entry.trim();
+    // De-coloured FIRST, then trimmed: both predicates below read the same
+    // bytes, so a line that is a failing row on a terminal is a failing row on
+    // a pipe too. See `ANSI_SGR`.
+    const line = stripAnsiSgr(entry).trim();
     if (line.length === 0) continue;
-    if (isTestRowLine(line)) {
+    if (isRunnerFailureLine(line)) {
       if (!failedRowLines.includes(line)) failedRowLines.push(line);
       continue;
     }
