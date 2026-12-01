@@ -75,9 +75,15 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // `0` lets the empty tree fall through. The reader is `leanDirectLengthRebuyEnabled` in
   // lean-direct-length-rebuy.ts.
   flag("LEAN_DIRECT_LENGTH_REBUY", true),
+  // After the direct proof review (LEAN_DIRECT_PROOF_REVIEW below), its proven HIGH/CRITICAL
+  // findings are fixed in a loop bounded by progress: one fixer per round in the run's worktree, a
+  // round kept only when a blocking check turns green, no green check turns red and the direct gate
+  // is no worse; a `DISPUTE:` quoting the issue takes a finding out. `0` is the disclose-only review. The reader is `leanDirectProofFixEnabled` in
+  // lean-direct-proof-fix.ts.
+  flag("LEAN_DIRECT_PROOF_FIX", true),
   // A direct-only run's review is ONE reviewer that writes a check per finding in a scratch tree; the
-  // driver runs each check three times and only a proven CRITICAL hands back. Report-only, the head
-  // never moves. `0` runs the adversarial + six-lens review. The reader is
+  // driver runs each check three times and discloses every finding; the head moves only through
+  // LEAN_DIRECT_PROOF_FIX above. `0` runs the adversarial + six-lens review. The reader is
   // `leanDirectProofReviewEnabled` in lean-direct-proof-review.ts.
   flag("LEAN_DIRECT_PROOF_REVIEW", true),
   // `review` judges a delivered direct head (no decided `verify` exists on that route) instead of

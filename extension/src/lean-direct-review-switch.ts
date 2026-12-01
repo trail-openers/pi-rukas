@@ -64,6 +64,12 @@ export function directReviewCause(steps: readonly Step[]): string | undefined {
   if (!leanDirectReviewEnabled() || !isDirectOnlyRun(steps)) return undefined;
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const kind = review?.outcome?.kind;
+  // #2751: a proof fix loop ran, so its counts and the REMAINING findings lead the handback.
+  const fix = /^direct proof review at [0-9a-f]{12}, (proof fix: .*?); findings=/.exec(
+    review?.outcome?.reason ?? "",
+  )?.[1];
+  if (kind === "done" && fix !== undefined)
+    return `review's ${fix}; the head stays a draft because ${DIRECT_UNVERIFIED_REASON}`;
   if (kind === "done")
     return `review approved the direct head; it stays a draft because ${DIRECT_UNVERIFIED_REASON}`;
   if (kind === "fixed")

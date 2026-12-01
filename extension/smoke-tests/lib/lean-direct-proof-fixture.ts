@@ -67,6 +67,8 @@ export async function direct(
   over: Partial<ReviewDeps> = {},
   arrange: (repoRoot: string) => void = () => {},
   onCtx: (ctx: ReturnType<typeof ctxFor>) => void = () => {},
+  /** More env for the step; by default the fix loop is off, so these rows are #2741's arm. */
+  env2: Record<string, string | undefined> = { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" },
 ) {
   const { repoRoot, baseSha } = makeRepo();
   arrange(repoRoot);
@@ -100,7 +102,11 @@ export async function direct(
   let children = 0;
   const briefs: DispatchSpec[] = [];
   const { outcome, threw } = await withEnv(
-    { PI_ENSEMBLE_LEAN_DIRECT_REVIEW: undefined, PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: env },
+    {
+      PI_ENSEMBLE_LEAN_DIRECT_REVIEW: undefined,
+      PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: env,
+      ...env2,
+    },
     () =>
       runStep(
         ctx,
@@ -126,6 +132,7 @@ export async function direct(
   return {
     repoRoot,
     baseSha,
+    wt,
     outcome,
     threw,
     children,

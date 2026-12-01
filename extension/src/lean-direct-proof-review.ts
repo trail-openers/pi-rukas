@@ -26,8 +26,13 @@
  * the builder's model family, which a reading of its precision must know. The scratch tree is removed
  * on every arm; nothing it holds reaches the branch. Off (`"0"`), `review` runs as before. Only `"0"`
  * turns it off; read when the review step starts.
+ *
+ * A completed review's proven HIGH/CRITICAL findings then go to the progress-bounded fix loop
+ * (`lean-direct-proof-fix.ts`, `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX`); with none, or that switch at
+ * `"0"`, the record is the disclose-only one above.
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
+import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import {
   PROOF_CHECKS_TOTAL_MS,
   PROOF_MAX_FINDINGS,
@@ -275,9 +280,34 @@ export async function directProofReview(
     // asked for, so no finding blocks; a stop is incomplete, and what was proven before it rides the
     // reason either way.
     if (stop !== undefined) return incomplete(stop);
+    // #2751: proven HIGH/CRITICAL findings are fixed in a progress-bounded loop. Nothing blocking,
+    // or the switch at "0", is the disclose-only record byte for byte.
+    const fix =
+      leanDirectProofFixEnabled() && blockingOf(judged).length > 0
+        ? await proofFixLoop({
+            ctx,
+            deps,
+            config,
+            issueBody,
+            branch,
+            head,
+            scratch,
+            checks,
+            judged,
+            env,
+            stopped,
+            arm: () =>
+              armsStepBudget(
+                budgetFor(config, "review"),
+                stepDispatchArms(ctx, minutes * 60_000, "review"),
+              ),
+            rows,
+            gate: directVerify?.verdict,
+          }).then((summary) => `${summary};`)
+        : "disclose-only:";
     return {
       kind: "done",
-      reason: `direct proof review at ${head.slice(0, 12)}, disclose-only: ${telemetry(judged, total)}${disclosure(judged)}`,
+      reason: `direct proof review at ${head.slice(0, 12)}, ${fix} ${telemetry(judged, total)}${disclosure(judged)}`,
       ...cost(),
     };
   } finally {
