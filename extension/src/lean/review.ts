@@ -223,8 +223,7 @@ async function reviewPass(
   // **The head the gates are about to read is the head the gate certified**, asked
   // once before pass 1 is bought. Skipped entirely with no table, so the off arm pays
   // no git read.
-  // A delivered direct head has no decided `verify` behind it by design; with the switch on the
-  // seats review it as unverified instead of the step refusing it (`lean-direct-review-switch.ts`).
+  // A direct head has no decided `verify`; the seats review it as unverified (lean-direct-review-switch).
   const directReview = leanDirectReviewEnabled() && isDirectOnlyRun(ctx.steps);
   if (acceptanceTable !== undefined && !directReview)
     await assertHeadIsVerified(deps, ctx.steps, repoRoot, branch, head, rows);
