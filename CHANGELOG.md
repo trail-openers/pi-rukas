@@ -8,6 +8,14 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.6](https://github.com/trail-openers/pi-rukas/compare/v0.16.5...v0.16.6) (2026-12-02)
+
+
+### Bug Fixes
+
+* **hygiene:** read large clean pushes per commit, excuse unchanged content, scan commit-tree ([#2778](https://github.com/trail-openers/pi-rukas/issues/2778)) ([3b88b30](https://github.com/trail-openers/pi-rukas/commit/3b88b30047b746f07213993418cb3148918b3866))
+* **spawn:** keep scanning and tail a one-shot child's stdout past the cap ([#2776](https://github.com/trail-openers/pi-rukas/issues/2776)) ([57526da](https://github.com/trail-openers/pi-rukas/commit/57526da9d568f7af89e598a1a9b38db2aae102a9))
+
 ## [0.16.5](https://github.com/trail-openers/pi-rukas/compare/v0.16.4...v0.16.5) (2026-12-02)
 
 
