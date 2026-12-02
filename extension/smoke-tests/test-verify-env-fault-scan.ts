@@ -20,6 +20,7 @@
  *
  * Offline: fixtures only, no git, no interpreter.
  */
+import { stripAnsiAndControl } from "../src/dispatch-deck-line.ts";
 import { readEnvFaultStream } from "../src/work-driver-verify-env-fault.ts";
 
 let exit = 0;
@@ -33,16 +34,29 @@ function assert(cond: boolean, msg: string) {
 
 const E = String.fromCharCode(27);
 
-function elapsedMs(fn: () => unknown): number {
-  const t0 = performance.now();
-  fn();
-  return performance.now() - t0;
+function bestOfFiveMs(fn: () => unknown): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const t0 = performance.now();
+    fn();
+    best = Math.min(best, performance.now() - t0);
+  }
+  return best;
+}
+
+/**
+ * One call to each strip so an equality row can compare them OUTSIDE the timed
+ * loop: `bestOfFiveMs` discards what the closure returns, so the canary's output
+ * checks cannot be taken from the measured runs.
+ */
+function bothStrips(text: string): [string, string] {
+  return [sliceStripEscapes(text), stripAnsiAndControl(text)];
 }
 
 /**
  * The strip the cost bar exists to catch: SGR removed by RE-SLICING the string
  * once per escape, which is quadratic in the line. Kept here as the measured
- * reference for the assertion in section 6, and used by nothing else — the
+ * reference for the canary row in section 6, and used by nothing else — the
  * shipped reader is `stripAnsiAndControl`'s single pass.
  */
 function sliceStripEscapes(text: string): string {
@@ -131,19 +145,48 @@ const ROW = "FAILED tests/x.py::test_a - assert 1 == 2";
   );
   assert(e.failedRowLines.length === 0, "a line of nothing but escapes names no row");
 
-  // THE TRAP, measured and not assumed: the shape the bar exists to catch, at
-  // the largest size that keeps this file inside its own 30 s ceiling. The old
-  // strip rebuilt the string once per escape
-  // (`text = text.slice(0, i) + text.slice(j + 1)`), so one escape-dense line
-  // cost its length squared (measured locally: ~51 s at 1.6 MB, which is why the
-  // reference runs at a fifth of that); the shipped scanner is one left-to-right
-  // pass over 5 MB in 15 ms. If the shipped reader ever regresses to the slicing
-  // shape, the escape-dense measurement above stops being meaningfully below this
-  // reference.
-  const quadraticMs = elapsedMs(() => sliceStripEscapes(`${E}[0m`.repeat(80_000)));
+  // THE TRAP, measured and not assumed. ONE input at ONE n, so the ratio depends
+  // only on the shape of each pass: a growth ratio across two sizes is a load
+  // measurement whose distributions overlap, so either bar can be tripped by
+  // another process while both strips are exactly as they are. Best of five inside
+  // each time keeps a scheduler spike out of the smaller reading, and n is the
+  // smallest size where the shipped reading sits well above the clock's resolution.
+  const CANARY_N = 6_000;
+  const SAME_INPUT_RATIO_BAR = 30;
+  const canaryInput = `${E}[0m`.repeat(CANARY_N);
+  const [canaryQuadraticOut, canaryShippedOut] = bothStrips(canaryInput);
   assert(
-    quadraticMs > 10 * (ms3 + 1),
-    `the harness CAN see the quadratic strip it is guarding against: re-slicing once per escape took ${quadraticMs.toFixed(0)} ms on a 320 KB line against the shipped scanner's ${ms3.toFixed(0)} ms on 5 MB, so a fast pass above is an observation and not a blind spot`,
+    canaryShippedOut === canaryQuadraticOut && canaryQuadraticOut === "",
+    `on the timed canary line both strips keep nothing (shipped ${canaryShippedOut.length}, reference ${canaryQuadraticOut.length})`,
+  );
+
+  // Output is asserted where the strip has something to keep: a canary row on an
+  // all-escape line says nothing about a pass that returns "" for every input,
+  // and the ratio would read its ~0.0001 ms as speed. On a line that keeps one
+  // character per escape, a no-op or a truncating strip is RED on the string.
+  const KEPT_N = 1_000;
+  const keptInput = `${E}[0mx`.repeat(KEPT_N);
+  const [keptQuadraticOut, keptShippedOut] = bothStrips(keptInput);
+  assert(
+    keptShippedOut === "x".repeat(KEPT_N) && keptQuadraticOut === keptShippedOut,
+    `the shipped single pass keeps every character the reference keeps, on ${KEPT_N} escapes with kept text between (kept ${keptShippedOut.length})`,
+  );
+
+  // And on the shapes the escape families above only cover through the reader:
+  // kept text with the escapes of a decorated row around it.
+  const mixedLine = `${E}[31mFAILED tests/x.py::test_a${E}[0m - assert 1 == 2${E}[m`;
+  const mixedExpected = "FAILED tests/x.py::test_a - assert 1 == 2";
+  const [mixedQuadraticOut, mixedShippedOut] = bothStrips(mixedLine);
+  assert(
+    mixedShippedOut === mixedExpected && mixedQuadraticOut === mixedShippedOut,
+    `shipped and reference agree on a decorated row, non-empty (got ${JSON.stringify(mixedShippedOut)})`,
+  );
+
+  const quadraticMs = bestOfFiveMs(() => sliceStripEscapes(canaryInput));
+  const shippedMs = bestOfFiveMs(() => stripAnsiAndControl(canaryInput));
+  assert(
+    quadraticMs > SAME_INPUT_RATIO_BAR * shippedMs,
+    `the harness CAN see the quadratic strip it is guarding against: re-slicing once per escape took ${quadraticMs.toFixed(1)} ms against the shipped single pass's ${shippedMs.toFixed(3)} ms on the SAME ${CANARY_N.toLocaleString("en-US")}-escape line (${(quadraticMs / shippedMs).toFixed(1)}x, bar ${SAME_INPUT_RATIO_BAR}x), so the fast scans above are an observation and not a blind spot`,
   );
 
   // The kept evidence is bounded per LINE as well as in count: a runner that
