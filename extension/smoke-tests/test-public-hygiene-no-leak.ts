@@ -94,7 +94,7 @@ if (true) {
   leaks(denylistRefusal({ location: "body", line: 7 }), "denylistRefusal");
   leaks(genericRefusal("commit message", "private-ipv4"), "genericRefusal(ipv4)");
   leaks(genericRefusal("issue body", "home-path"), "genericRefusal(home)");
-  leaks(unreadableRefusal("body file", "EACCES"), "unreadableRefusal");
+  leaks(unreadableRefusal("body file", "EACCES"), "unreadableRefusal", true);
   const dl = denylistRefusal({ location: "body", line: 7 });
   assert(dl.includes("line 7"), "the denylist refusal names the denylist line");
   assert(dl.includes("body"), "and the surface it matched in");
@@ -183,7 +183,10 @@ if (true) {
       refusal.includes("PI_ENSEMBLE_PUBLIC_HYGIENE=0") && refusal.startsWith("Refused:"),
       `${what}: still a refusal that names the escape hatch`,
     );
-    leaks(refusal, `unreadableRefusal(${what})`);
+    // The text-publish arm legitimately PRINTS the body-file remedy (the assertion
+    // above pins it verbatim), so it opts out of the remedy-absence half of the
+    // check; the push and commit arms do not, and are the negative assertions.
+    leaks(refusal, `unreadableRefusal(${what})`, what === "body file");
   }
 
   // ── The reason string is the guard's own words on both new arms.
@@ -230,6 +233,12 @@ if (true) {
     ].join(""));
     assert(refusal !== undefined, `${location}: the route refuses`);
     leaks(refusal ?? "", `refusalFor(${location}) carriage`);
+    if (location === "push") {
+      assert(
+        !(refusal ?? "").includes(["-", "-", "body", "-", "file"].join("")),
+        "and the guard's push route carries no body-file advice",
+      );
+    }
     if (location === "push") {
       assert(
         (refusal ?? "").includes(`git ${["pu", "sh"].join("")} ${["--", "dry-run"].join("")}`),

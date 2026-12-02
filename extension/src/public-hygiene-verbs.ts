@@ -375,54 +375,92 @@ export function scanGitCommit(argv: string[], cwd: string, scan: PublishScan): v
     scan.problems.push({ location: "commit message", reason: REUSED_MESSAGE_REASON });
     return;
   }
+  for (const part of COMMIT_FLAG_READERS) {
+    part(argv, cwd, scan);
+  }
+}
+
+/**
+ * The three spellings a commit message reaches git in, as three readers of one
+ * argv. `git commit` and the plumbing verb that writes the same commit object
+ * (`public-hygiene-plumbing.ts`) take the same flags, and each verb reader claims
+ * its OWN verb - so the flag grammar has exactly one owner and the two verbs cannot
+ * drift on what a message-file or a bundled message flag means.
+ *
+ * Each reader looks only for its own word shapes and ignores every other word, so a
+ * verb's operands - a plumbing commit's `<tree>` and its parent reference, which are
+ * neither a cluster, a text flag, nor a file flag - contribute no text. An operand is
+ * never read as the message.
+ */
+export const COMMIT_FLAG_READERS: readonly CommitFlagReader[] = [
+  scanCommitMessageClusters,
+  scanCommitMessageTextFlags,
+  scanCommitMessageFileFlags,
+];
+
+/** One reader of one family of the commit message's flag spellings. */
+export type CommitFlagReader = (argv: string[], cwd: string, scan: PublishScan) => void;
+
+/**
+ * The bundled short-flag clusters (`-am<msg>`, `-aF<file>`), read as getopt parses
+ * them. A word that OPENS with a message-file flag (`-Fmsg.txt`) is not a cluster:
+ * that letter is both a valueless switch a cluster may carry and the message-file
+ * option, and git reads the leading letter as the option with `msg.txt` as its
+ * operand - read as a cluster the same word would claim a message of `sg.txt`. The
+ * cluster reader steps aside for it and the file reader below reads the operand.
+ */
+function scanCommitMessageClusters(argv: string[], cwd: string, scan: PublishScan): void {
   for (let i = 0; i < argv.length; i++) {
     const w = argv[i] ?? "";
     const cluster = commitCluster(w);
-    if (cluster !== undefined) {
-      scan.textSurfaceNamed = true;
-      // A cluster carrying a reuse letter (`-ac HEAD`, `-qc HEAD`, `-amc`) takes
-      // its message from ANOTHER commit, so the tail is not prose and no text this
-      // guard can read is in the command — the same refusal as a bare `-c`/`-C`,
-      // asked BEFORE the file/text branches so a bundled `-amc` is never read as
-      // a message of `c`.
-      if (cluster.reuses === true) {
-        scan.problems.push({ location: "commit message", reason: REUSED_MESSAGE_REASON });
-        continue;
-      }
-      // A bundled cluster (`-am`, `-qmx`, `-aF<file>`, `-F=x.md`) carries its
-      // value in the rest of the word after the last `m`/`F`, or in the next word
-      // when that tail is empty. Everything after the letter belongs to the VALUE
-      // — with at most one `=` consumed as getopt's argument separator — which is
-      // why `-amq SECRET` publishes `q SECRET` and `-F=x.md` opens `x.md`.
-      if (cluster.kind === "commit message file") {
-        const file = cluster.tail === "" ? (argv[i + 1] ?? "") : cluster.tail;
-        if (cluster.tail === "") i++;
-        if (file === "-") {
-          scan.problems.push({ location: "commit message", reason: STDIN_MESSAGE_REASON });
-          continue;
-        }
-        const read = readPublishFile(file, cwd, "commit message");
-        if (read.problem) scan.problems.push(read.problem);
-        else if (read.text !== undefined)
-          scan.texts.push({ location: "commit message", text: read.text, generic: true });
-        continue;
-      }
-      if (cluster.tail !== "") {
-        if (cluster.tail === "-") {
-          scan.problems.push({ location: "commit message", reason: STDIN_TEXT_REASON });
-          continue;
-        }
-        scan.texts.push({ location: "commit message", text: cluster.tail, generic: true });
-        continue;
-      }
-      const next = argv[i + 1];
-      if (next === "-")
-        scan.problems.push({ location: "commit message", reason: STDIN_TEXT_REASON });
-      else if (next !== undefined)
-        scan.texts.push({ location: "commit message", text: next, generic: true });
-      i++;
+    if (cluster === undefined || opensFileFlag(w)) continue;
+    scan.textSurfaceNamed = true;
+    // A cluster carrying a reuse letter (`-ac HEAD`, `-qc HEAD`, `-amc`) takes
+    // its message from ANOTHER commit, so the tail is not prose and no text this
+    // guard can read is in the command — the same refusal as a bare `-c`/`-C`,
+    // asked BEFORE the file/text branches so a bundled `-amc` is never read as
+    // a message of `c`.
+    if (cluster.reuses === true) {
+      scan.problems.push({ location: "commit message", reason: REUSED_MESSAGE_REASON });
       continue;
     }
+    // A bundled cluster (`-am`, `-qmx`, `-aF<file>`, `-F=x.md`) carries its
+    // value in the rest of the word after the last `m`/`F`, or in the next word
+    // when that tail is empty. Everything after the letter belongs to the VALUE
+    // — with at most one `=` consumed as getopt's argument separator — which is
+    // why `-amq SECRET` publishes `q SECRET` and `-F=x.md` opens `x.md`.
+    if (cluster.kind === "commit message file") {
+      const file = cluster.tail === "" ? (argv[i + 1] ?? "") : cluster.tail;
+      if (cluster.tail === "") i++;
+      if (file === "-") {
+        scan.problems.push({ location: "commit message", reason: STDIN_MESSAGE_REASON });
+        continue;
+      }
+      const read = readPublishFile(file, cwd, "commit message");
+      if (read.problem) scan.problems.push(read.problem);
+      else if (read.text !== undefined)
+        scan.texts.push({ location: "commit message", text: read.text, generic: true });
+      continue;
+    }
+    if (cluster.tail !== "") {
+      if (cluster.tail === "-") {
+        scan.problems.push({ location: "commit message", reason: STDIN_TEXT_REASON });
+        continue;
+      }
+      scan.texts.push({ location: "commit message", text: cluster.tail, generic: true });
+      continue;
+    }
+    const next = argv[i + 1];
+    if (next === "-") scan.problems.push({ location: "commit message", reason: STDIN_TEXT_REASON });
+    else if (next !== undefined)
+      scan.texts.push({ location: "commit message", text: next, generic: true });
+    i++;
+  }
+}
+
+/** The separate, glued-long and glued-short spellings of the message text flags. */
+function scanCommitMessageTextFlags(argv: string[], cwd: string, scan: PublishScan): void {
+  for (let i = 0; i < argv.length; i++) {
     for (const flag of COMMIT_MESSAGE_FLAGS) {
       // Same reader as the gh text flags: `-msecret` carries the message in the
       // flag word, and reading the NEXT word instead scanned a one-word commit
@@ -438,10 +476,27 @@ export function scanGitCommit(argv: string[], cwd: string, scan: PublishScan): v
         i += v.used;
       }
     }
+  }
+}
+
+/**
+ * The separate, glued-long (`--file=msg.txt`) and glued-short (`-Fmsg.txt`) spellings
+ * of the message-file flags. The glued short form is the one the cluster grammar
+ * misreads (see {@link scanCommitMessageClusters}), and a reader that recognised only
+ * the separate and `=`-glued spellings left it claiming no text, no problem and no
+ * named surface - the scan's fail-closed invariant could not fire for it either, and
+ * the file's contents, which ARE the publish, went out unread.
+ */
+function scanCommitMessageFileFlags(argv: string[], cwd: string, scan: PublishScan): void {
+  for (let i = 0; i < argv.length; i++) {
+    const w = argv[i] ?? "";
     for (const flag of COMMIT_MESSAGE_FILE_FLAGS) {
-      if (w !== flag && !w.startsWith(`${flag}=`)) continue;
+      if (!usesFileFlag(w, flag)) continue;
       scan.textSurfaceNamed = true;
-      const v = valueAfter(argv, i);
+      const v =
+        w === flag
+          ? valueAfter(argv, i)
+          : { value: w.slice(flag.length).replace(/^=/, ""), used: 0 };
       if (!v) continue;
       const read = readPublishFile(v.value, cwd, "commit message");
       if (read.problem) scan.problems.push(read.problem);
@@ -450,4 +505,24 @@ export function scanGitCommit(argv: string[], cwd: string, scan: PublishScan): v
       i += v.used;
     }
   }
+}
+
+/**
+ * Does `w` use the message-file `flag`, in any of its three spellings? A glued SHORT
+ * form is recognised only when the word is longer than the flag (`-Fmsg.txt`, never
+ * `-F` alone), and a glued LONG form only at its own `=` (`--file=msg.txt`, never a
+ * longer flag that merely starts with this one).
+ */
+function usesFileFlag(w: string, flag: string): boolean {
+  if (w === flag) return true;
+  if (flag.length > 2) return w.startsWith(`${flag}=`);
+  return w.startsWith(flag) && w.length > flag.length;
+}
+
+/** Does `w` open with a message-file flag, in any spelling? */
+function opensFileFlag(w: string): boolean {
+  for (const flag of COMMIT_MESSAGE_FILE_FLAGS) {
+    if (usesFileFlag(w, flag)) return true;
+  }
+  return false;
 }

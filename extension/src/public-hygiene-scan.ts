@@ -80,6 +80,7 @@ export { PUSH_VERB } from "./public-hygiene-verbs.ts";
 import { publishArgv, publishCommandLines } from "./public-hygiene-command.ts";
 import { codeOf } from "./public-hygiene-files.ts";
 import { isAssignment } from "./public-hygiene-operands.ts";
+import { COMMIT_TREE_VERB, scanCommitTree } from "./public-hygiene-plumbing.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
 import { containsShellExpansion, shellExpansionProblem } from "./public-hygiene-substitution.ts";
 import type { PublishScan, PublishText, ScanProblem } from "./public-hygiene-types.ts";
@@ -128,7 +129,7 @@ export function publishesText(argv: readonly string[]): boolean {
       body.includes("api")
     );
   }
-  if (base === "git") return body.includes("commit");
+  if (base === "git") return body.includes("commit") || body.includes(COMMIT_TREE_VERB);
   return false;
 }
 
@@ -152,6 +153,10 @@ export function scanPublishSurfaces(command: string, cwd: string): PublishScan {
     scanGhPublish(argv, cwd, scan);
     scanGhApi(argv, cwd, scan);
     scanGitCommit(argv, cwd, scan);
+    // The plumbing verb that writes a commit object is a publish whose message the
+    // commit reader declines (`commit-tree` is not the word `commit`), so it is
+    // registered here rather than by loosening the raw-text backstop.
+    scanCommitTree(argv, cwd, scan);
     // A publish-text flag whose value the shell builds (`--body "$(cat x)"`,
     // `--body $BODY`, a backtick, a process substitution) is a surface this
     // module cannot read, and the rule for one of those has never changed: it is
@@ -181,6 +186,7 @@ export function scanPublishSurfaces(command: string, cwd: string): PublishScan {
         scanGhPublish(inner, cwd, scan);
         scanGhApi(inner, cwd, scan);
         scanGitCommit(inner, cwd, scan);
+        scanCommitTree(inner, cwd, scan);
         if (publishesText(inner)) {
           for (const operand of unreadableOperands(inner, substitutes ? nested : undefined)) {
             scan.problems.push({ location: operand.location, reason: SHELL_BUILT_REASON });

@@ -76,10 +76,25 @@ export function denyOf(env: Record<string, string>): DenylistRead {
   return readPublicDenylist(env);
 }
 
-/** Every string a refusal could print, checked for every term in one pass. */
-export function leaks(haystack: string, label: string): void {
+/**
+ * Every string a refusal could print, checked for every term in one pass — plus
+ * the two remedies no PUSH or COMMIT refusal may print.
+ *
+ * A push reads its text from history and a `git commit` message is what the agent
+ * was already passing, so body-file advice is not a route either of them has, and
+ * the guard has printed it for both. The strings are assembled from pieces because
+ * this file is read by the guard's own suites and a refusal-wording constant should
+ * not have to be restated in every one of them. A caller that asserts the gh
+ * remedy's presence passes `allowBodyFile` — the text-publish arm of the check is
+ * the one place the wording is correct and must survive.
+ */
+export function leaks(haystack: string, label: string, allowBodyFile = false): void {
   for (const term of TERMS) {
     assert(!haystack.includes(term), `${label}: does not contain ${term.slice(0, 6)}…`);
+  }
+  if (allowBodyFile) return;
+  for (const remedy of [["-", "-", "body", "-", "file"].join(""), ["field", "=", "@", "file"].join("")]) {
+    assert(!haystack.includes(remedy), `${label}: carries no body-file advice`);
   }
 }
 
