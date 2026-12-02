@@ -77,6 +77,15 @@ export const LISTED = [
   // asserts both: the identity argv, and that the exclusion still appears on every
   // chunk of the same scan.
   "public-hygiene-identity.ts",
+  // #2763 AC2 — the argv and the parsing half of the identity question, split out of
+  // `public-hygiene-identity.ts` under the same size cap. It builds the two tree-read
+  // argv (`--no-renames --name-only` and `--numstat`, both terminated by `--`) and the
+  // tip resolve (`rev-parse --verify --quiet …^{commit}`, never with the terminator flag
+  // the rev-parse canary forbids), and reads git's numstat text back into the set of
+  // paths with added lines. It raises no git call of its own — the caller's executor runs
+  // every argv it returns — and it holds no `--not --remotes`, because a tree diff against
+  // one named tip was never the exclusion's question.
+  "public-hygiene-identity-reads.ts",
   // #2168 — the push scan's repository probe (`git rev-parse --show-toplevel`)
   // runs in the directory the push itself runs in, so it takes the same argv
   // form and the caller's own `timeout`/`maxBuffer`: it is the first read of the

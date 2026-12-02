@@ -46,6 +46,7 @@ import { scanPushRange } from "../../src/public-hygiene-push.ts";
 import { PUSH_SCAN_MAX_BUFFER, PUSH_SCAN_TIMEOUT_MS } from "../../src/public-hygiene-scan.ts";
 import type { ExecFn } from "../../src/worktree.ts";
 import { gitTestEnv } from "./git-test-env.ts";
+export { isNameOnlyRead, isNumstatRead, isTipRead } from "./hygiene-range-identity-argv.ts";
 
 export const TERM = ["example", "private", "host"].join("-");
 /** A second synthetic term, for a row that must tell TWO denylist entries apart. */
@@ -436,27 +437,6 @@ export const inspectWithCommandList = (
 };
 
 /** The identity reads the scan issued: the tip resolve and the two tree diffs. */
-/**
- * The identity module's resolve of the DESTINATION's tip.
- *
- * `rev-parse --verify --quiet` is also how the push scan resolves each refspec source and
- * HEAD, so the subcommand alone counts those too — and a row that asserted "the tip was
- * resolved once per range" on the subcommand alone would fail on a scan that resolved the
- * tip exactly once. The destination resolve is the only one whose ref is a remote-tracking
- * ref, and the peeled `^{commit}` suffix is the identity module's own, so the pair pins it.
- */
-export const isTipRead = (argv: readonly string[]): boolean =>
-  argv[0] === "rev-parse" &&
-  argv[1] === "--verify" &&
-  argv[2] === "--quiet" &&
-  String(argv[3] ?? "").startsWith("refs/remotes/") &&
-  String(argv[3] ?? "").endsWith("^{commit}");
-
-export const isNameOnlyRead = (argv: readonly string[]): boolean =>
-  argv[0] === "diff" && argv.includes("--name-only");
-
-export const isNumstatRead = (argv: readonly string[]): boolean =>
-  argv[0] === "diff" && argv.includes("--numstat");
 
 /**
  * The patch bytes git prints for ONE commit's own diff, under a bound wide enough to

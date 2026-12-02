@@ -83,6 +83,15 @@
  * the guard reports the FIRST dirty text it was handed.
  */
 
+import {
+  isObjectId,
+  numstatArgv,
+  pathsWithAddedLines,
+  printedNumstatRows,
+  splitRows,
+  tipArgv,
+  treeDiffArgv,
+} from "./public-hygiene-identity-reads.ts";
 import { isListingOverflow } from "./public-hygiene-listing.ts";
 import { pushRefspecs, refspecSource, splitPushWords } from "./public-hygiene-refspecs.ts";
 import { pushRemoteName } from "./public-hygiene-remote.ts";
@@ -123,11 +132,7 @@ export const REMOTE_HEAD = "HEAD";
 export type CommitOid = string;
 
 /** Why nothing was excused — a CATEGORY, so a trace can name it without a ref. */
-export type IdentityDoubt =
-  | "no-tip"
-  | "unreadable"
-  | "no-destination"
-  | "not-a-repository";
+export type IdentityDoubt = "no-tip" | "unreadable" | "no-destination" | "not-a-repository";
 
 /**
  * One commit's answer: the paths whose added lines the destination already holds.
@@ -253,10 +258,7 @@ export function destinationOf(
  * names a deletion (`:refs/heads/x`) — a push that publishes no commit and therefore
  * needs no comparison at all.
  */
-function destinationBranches(
-  facts: IdentityFacts,
-  words: readonly string[],
-): string[] | undefined {
+function destinationBranches(facts: IdentityFacts, words: readonly string[]): string[] | undefined {
   const parsed = pushRefspecs(words, facts.pushVerb, new Set(facts.remoteNames));
   const destinations: string[] = [];
   for (const refspec of parsed.refspecs) {
@@ -311,10 +313,6 @@ async function readDestinationTip(
   | { kind: "doubt"; doubt: IdentityDoubt }
   | { kind: "not-a-repository" }
 > {
-  const ref =
-    branch === ""
-      ? `refs/remotes/${remote}/${REMOTE_HEAD}`
-      : `refs/remotes/${remote}/${branch}`;
   // A destination that begins with `-` is refused BEFORE git is asked: a terminator
   // flag is not an option `rev-parse` may be handed (see the module above), and
   // asking git to resolve `-x` would hand a git that echoes its options a stdout to
@@ -322,8 +320,7 @@ async function readDestinationTip(
   if (branch.startsWith("-") || remote.startsWith("-")) {
     return { kind: "doubt", doubt: "no-destination" };
   }
-  const argv = [IDENTITY_TIP_SUBCOMMAND, VERIFY_FLAG, QUIET_FLAG, `${ref}${COMMIT_PEEL}`];
-  const read = await ask(facts, argv, isObjectId);
+  const read = await ask(facts, tipArgv(remote, branch), isObjectId);
   if (read.kind === "ok") return { kind: "ok", tip: read.stdout.trim() };
   if (read.kind === "not-a-repository") return read;
   return { kind: "doubt", doubt: read.doubt };
@@ -335,8 +332,7 @@ async function readCommitIdentity(
   tip: string,
   commit: CommitOid,
 ): Promise<
-  | { answer: IdentityAnswer; problem?: undefined }
-  | { problem: ScanProblem; answer?: undefined }
+  { answer: IdentityAnswer; problem?: undefined } | { problem: ScanProblem; answer?: undefined }
 > {
   // STEP 1 — what differs between the destination's tree and this commit's.
   const differing = await ask(facts, treeDiffArgv(tip, commit), () => true);
@@ -363,30 +359,6 @@ async function readCommitIdentity(
   const excusable = new Set<string>();
   for (const path of paths) if (!added.has(path)) excusable.add(path);
   return { answer: { excusable } };
-}
-
-/** The argv of step 1: the paths whose content differs, one per line. */
-export function treeDiffArgv(tip: string, commit: CommitOid): string[] {
-  return [
-    IDENTITY_DIFF_SUBCOMMAND,
-    NO_RENAMES_FLAG,
-    NAME_ONLY_FLAG,
-    tip,
-    commit,
-    PATH_SEPARATOR,
-  ];
-}
-
-/** The argv of step 2: the per-path added/deleted counts of the same two trees. */
-export function numstatArgv(tip: string, commit: CommitOid): string[] {
-  return [
-    IDENTITY_DIFF_SUBCOMMAND,
-    NO_RENAMES_FLAG,
-    NUMSTAT_FLAG,
-    tip,
-    commit,
-    PATH_SEPARATOR,
-  ];
 }
 
 /** The problem of a scan whose reads contradict each other — a category, no text. */
@@ -467,62 +439,4 @@ function gitSaysNotARepository(err: unknown): boolean {
   const stderr = (err as { stderr?: unknown } | null)?.stderr;
   if (typeof stderr !== "string") return false;
   return /not a git (?:repository|repo)/i.test(stderr);
-}
-
-/** Did the tip read print an object id and nothing else? */
-function isObjectId(stdout: string): boolean {
-  return /^[0-9a-f]{40,64}$/.test(stdout.trim());
-}
-
-/** Did the numstat read print at least one row of the shape git prints? */
-function printedNumstatRows(stdout: string): boolean {
-  return numstatRows(stdout).length > 0;
-}
-
-/** A numstat count: a line count, or `-` for a path git treats as binary. */
-const NUMSTAT_COUNT = /^(?:\d+|-)$/;
-
-/** The `--numstat` rows, as `[added, deleted, path]` triples. */
-function numstatRows(stdout: string): [string, string, string][] {
-  const rows: [string, string, string][] = [];
-  for (const line of stdout.split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed === "") continue;
-    const parts = trimmed.split("\t");
-    if (parts.length < 3) continue;
-    const added = parts[0] ?? "";
-    const deleted = parts[1] ?? "";
-    const path = parts.slice(2).join("\t");
-    if (path === "") continue;
-    if (!NUMSTAT_COUNT.test(added) || !NUMSTAT_COUNT.test(deleted)) continue;
-    rows.push([added, deleted, path]);
-  }
-  return rows;
-}
-
-/**
- * The paths whose numstat row carries ADDED lines.
- *
- * `0` added means the destination's content at this path is what this commit holds:
- * the patch's `+` lines for it are re-emitted text. A binary row (`-`) is a path
- * whose content changed and counts as added — content git will not count is content
- * this scan has not been told is unchanged.
- */
-function pathsWithAddedLines(stdout: string): Set<string> | undefined {
-  const rows = numstatRows(stdout);
-  if (rows.length === 0) return undefined;
-  const added = new Set<string>();
-  for (const [count, , path] of rows) {
-    if (count === "0") continue;
-    added.add(path);
-  }
-  return added;
-}
-
-/** Whole lines, trimmed, no blanks. */
-function splitRows(out: string): string[] {
-  return out
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l !== "");
 }

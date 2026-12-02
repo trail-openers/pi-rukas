@@ -33,8 +33,12 @@
  * Synthetic terms only; the push verb is assembled, never written.
  */
 
+import { parseChunk } from "../src/public-hygiene-chunk.ts";
+import { treeDiffArgv } from "../src/public-hygiene-identity-reads.ts";
+import type { PublishText } from "../src/public-hygiene-types.ts";
 import {
   MEASURE_BUFFER,
+  repo as RIG_REPO,
   TERM,
   TERM_B,
   cleanup,
@@ -55,17 +59,17 @@ import {
   pushCommand,
   remoteHas,
   reset,
-  repo as RIG_REPO,
   scanWith,
   seedSha,
   transport,
   unreadableListPath,
 } from "./lib/hygiene-range-rig.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
-import { parseChunk } from "../src/public-hygiene-chunk.ts";
-import type { PublishText } from "../src/public-hygiene-types.ts";
-import { treeDiffArgv } from "../src/public-hygiene-identity.ts";
-const split = (out: string): string[] => out.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+const split = (out: string): string[] =>
+  out
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
 
 /** A rejected read shaped like node's execFile failure for a git that exited 128. */
 const gitFailure = (stderr: string, code: number | string = 128) =>
@@ -109,24 +113,6 @@ function sabotage(kind: IdentityReadKind, rejection: unknown) {
 }
 
 /** A recorder over the identity argv plus the chunk reads, in one pass. */
-function identityRecorder() {
-  const argv: Record<IdentityReadKind | "patch", string[][]> = {
-    tip: [],
-    nameOnly: [],
-    numstat: [],
-    patch: [],
-  };
-  const exec = ((cmd: string, opts: { argv?: string[]; cwd?: string }) => {
-    const a = opts.argv ?? [];
-    if (isTipRead(a)) argv.tip.push([...a]);
-    if (isNameOnlyRead(a)) argv.nameOnly.push([...a]);
-    if (isNumstatRead(a)) argv.numstat.push([...a]);
-    if (isPatchRead(a)) argv.patch.push([...a]);
-    return passThrough(cmd, opts) as never;
-  }) as unknown as typeof passThrough;
-  return { exec, argv };
-}
-
 // ── 1. AC2, the excuse. A path byte identical to the remote tip's, whose content the
 // pushed range nevertheless RE-EMITS as added lines, is not reported. The fixture proves
 // every link — that the path is identical, that git really printed those added lines, and
@@ -476,7 +462,10 @@ function identityRecorder() {
     reason.includes("z-second.txt"),
     `the refusal cites the GENUINELY added path, not the excused one that came first (${reason.slice(0, 200)})`,
   );
-  assert(!reason.includes("a-first.txt"), "and it does not blame the path the destination already holds");
+  assert(
+    !reason.includes("a-first.txt"),
+    "and it does not blame the path the destination already holds",
+  );
   assert(reason.includes(sha.slice(0, 9)), "and it names the commit that actually added the line");
   assert(!reason.includes(TERM) && !reason.includes(TERM_B), "and it names no term");
   assert(/denylist line 2\b/.test(reason), "and the denylist entry by line number");
@@ -493,61 +482,6 @@ function identityRecorder() {
     "a configured denylist the reader could not read is still a refusal",
   );
   assert(!(guard?.reason ?? "").includes(TERM), "and it still names no term");
-  await reset();
-}
-
-// ── 10. The identity argv: one tip resolve for the range, one tree diff per commit,
-// and the range-wide exclusion untouched on the chunk reads.
-{
-  await reset();
-  await commitFiles([["stable.txt", PUBLIC]], "chore: a file the tip holds");
-  const tip = (await git("rev-parse", "HEAD")).trim();
-  await remoteHas(tip);
-  await commitOne("added.txt", PUBLIC, "chore: add a second file");
-  await commitOne("third.txt", PUBLIC, "chore: add a third file");
-  const listed = await listedCommits(["main"]);
-  const rec = identityRecorder();
-  const scan = await scanWith(pushCommand(), rec.exec);
-  assert(scan.scanned && scan.problems.length === 0, "the two-commit range scanned clean");
-  assert(
-    rec.argv.tip.length === 1 && rec.argv.nameOnly.length >= 1,
-    `the destination's tip was resolved once for the range, not per commit (${String(rec.argv.tip.length)} for ${String(listed.length)} commits)`,
-  );
-  assert(
-    rec.argv.tip[0]?.[0] === "rev-parse" &&
-      rec.argv.tip[0]?.[1] === "--verify" &&
-      rec.argv.tip[0]?.[2] === "--quiet",
-    `and the tip read is the bounded argv form (${JSON.stringify(rec.argv.tip[0])})`,
-  );
-  assert(
-    rec.argv.tip.every((a) => !a.includes("--end-of-options")),
-    "and no rev-parse of this scan carries the terminator flag the canary forbids",
-  );
-  assert(
-    rec.argv.nameOnly.length > 0 && rec.argv.nameOnly.length <= listed.length,
-    `one tree diff per commit the destination's tree does not already equal (${String(rec.argv.nameOnly.length)} of ${String(listed.length)} commits)`,
-  );
-  assert(
-    rec.argv.nameOnly.every((a) => a.includes("--no-renames") && a.includes("--name-only")),
-    "every tree diff is the --no-renames --name-only form, so a rename stays a delete plus an add",
-  );
-  assert(
-    rec.argv.nameOnly.every((a) => a[a.length - 1] === "--") &&
-      rec.argv.numstat.every((a) => a[a.length - 1] === "--"),
-    "and every tree diff terminates its revisions with --, so a refspec cannot grow a git option",
-  );
-  assert(
-    rec.argv.numstat.every((a) => a.includes("--numstat") && a.includes("--no-renames")),
-    "and the per-path counts are read --numstat with renames kept apart",
-  );
-  assert(
-    rec.argv.patch.length === listed.length &&
-      rec.argv.patch.every((a) => {
-        const at = a.indexOf("--not");
-        return at >= 0 && a[at + 1] === "--remotes";
-      }),
-    "the range-wide --not --remotes exclusion survives on EVERY chunk, alongside the identity read",
-  );
   await reset();
 }
 

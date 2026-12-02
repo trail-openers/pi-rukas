@@ -1,5 +1,5 @@
-import type { PatchCursor } from "./public-hygiene-range.ts";
 import { WHOLE_TREE_MATCH } from "./public-hygiene-identity.ts";
+import type { PatchCursor } from "./public-hygiene-range.ts";
 /**
  * One patch chunk, read as one commit, attributed through the caller's cursor.
  *

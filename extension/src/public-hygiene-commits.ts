@@ -38,15 +38,15 @@
 
 import { codeOf } from "./public-hygiene-files.ts";
 import { readRangeIdentity } from "./public-hygiene-identity.ts";
+import type { PushScanDeps } from "./public-hygiene-push.ts";
 import {
   RANGE_LIST_SUBCOMMAND,
   RANGE_PATCH_SUBCOMMAND,
   readRangePatch,
 } from "./public-hygiene-range.ts";
+import type { ResolvedSrcs } from "./public-hygiene-refspecs.ts";
 import { PUSH_SCAN_MAX_BUFFER, PUSH_SCAN_TIMEOUT_MS } from "./public-hygiene-scan.ts";
 import type { PublishText, PushScanResult, ScanProblem } from "./public-hygiene-types.ts";
-import type { PushScanDeps } from "./public-hygiene-push.ts";
-import type { ResolvedSrcs } from "./public-hygiene-refspecs.ts";
 
 /**
  * The commit half of the scan: read the outgoing messages and the added lines of the
@@ -133,7 +133,9 @@ async function readCommitMessages(
   git: (args: string[]) => Promise<string>,
   srcs: ResolvedSrcs,
   range: readonly string[],
-): Promise<{ texts: PublishText[]; problem?: undefined } | { problem: ScanProblem; texts?: undefined }> {
+): Promise<
+  { texts: PublishText[]; problem?: undefined } | { problem: ScanProblem; texts?: undefined }
+> {
   let log: string;
   try {
     log = await git(["log", "--format=%H%x09%B%x1e", ...srcs.commits, ...range]);
