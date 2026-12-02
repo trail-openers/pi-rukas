@@ -47,6 +47,7 @@ import {
   VERDICT_REASK_SOURCE_TAG,
 } from "./adversarial-verdict-reask-constants.ts";
 import { emitSteered } from "./lifecycle-events.ts";
+import { type OneShotFailureFields, oneShotFailureDetail } from "./rpc-oneshot-child.ts";
 import { trace } from "./trace.ts";
 import type { AdversarialVerdict, DispatchResult } from "./types.ts";
 
@@ -156,11 +157,14 @@ async function reaskAdversarialVerdict(args: {
       const shape = value as { ok?: unknown; text?: unknown; reason?: unknown } | null;
       if (shape === null || typeof shape !== "object" || typeof shape.ok !== "boolean") {
         trace(`adversarial: verdict re-ask seam answered with a non-outcome for ${transcriptPath}`);
-        return { ok: false, reason: "no-answer" } as const;
+        // A child that never ran has no diagnosis to give, and this row says so by
+        // carrying NEITHER field: `undefined`, not `""`, because an empty tail would
+        // state that the child printed an empty line.
+        return { ok: false, reason: "no-answer", stderrTail: undefined, exit: undefined } as const;
       }
       if (shape.ok === true && typeof shape.text !== "string") {
         trace(`adversarial: verdict re-ask seam answered ok with no text for ${transcriptPath}`);
-        return { ok: false, reason: "no-answer" } as const;
+        return { ok: false, reason: "no-answer", stderrTail: undefined, exit: undefined } as const;
       }
       return value as ReaskOutcome;
     })
@@ -170,10 +174,20 @@ async function reaskAdversarialVerdict(args: {
       return { ok: false, reason: "spawn-failed" } as const;
     });
   if (!out.ok) {
-    // A spawn, bound or stream failure reaches the trace with its reason, and the
-    // round falls through to the infrastructure failure it had before this call.
+    // The round falls through to the infrastructure failure it had before this
+    // call existed, so this line is the only place a failed ask leaves a trace —
+    // the child's own diagnosis (its exit and redacted stderr tail) is printed
+    // HERE, at the consumer that decides what the round does next, because that
+    // is the line an operator greps when a round lost its verdict.
+    //
+    // The detail fields are read through the shared shape rather than off `out`
+    // directly: the two synthetic rows above (a seam that fulfilled something this
+    // reader cannot read) name a reason but never reached a child, and a row with
+    // nothing to say contributes the empty string, which is what a silent failure
+    // has always printed.
+    const diagnosis: OneShotFailureFields = out as OneShotFailureFields;
     trace(
-      `adversarial: verdict re-ask got no answer (${out.reason}) for ${transcriptPath ?? "<none>"}`,
+      `adversarial: verdict re-ask got no answer (${out.reason}${oneShotFailureDetail(diagnosis)}) for ${transcriptPath ?? "<none>"}`,
     );
     return { failure: out.reason };
   }

@@ -8,6 +8,20 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.5](https://github.com/trail-openers/pi-rukas/compare/v0.16.4...v0.16.5) (2026-12-02)
+
+
+### Bug Fixes
+
+* **spawn:** hold a one-shot rpc child's stdin open until agent_end ([#2773](https://github.com/trail-openers/pi-rukas/issues/2773)) ([f59b593](https://github.com/trail-openers/pi-rukas/commit/f59b5931769f2157b5146d086cc3658cdd21a5b5))
+
+## [0.16.4](https://github.com/trail-openers/pi-rukas/compare/v0.16.3...v0.16.4) (2026-12-02)
+
+
+### Features
+
+* **verify:** name an all-import-error consolidated run as an environment fault ([#2769](https://github.com/trail-openers/pi-rukas/issues/2769)) ([10c63af](https://github.com/trail-openers/pi-rukas/commit/10c63af61c30d025b040e342ed0378ad4e275339))
+
 ## [0.16.3](https://github.com/trail-openers/pi-rukas/compare/v0.16.2...v0.16.3) (2026-12-01)
 
 
