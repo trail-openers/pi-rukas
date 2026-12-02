@@ -336,6 +336,18 @@ export const scanWith = (
     ...extra,
   });
 
+/**
+ * The scan's denylist, read the way the guard reads it.
+ *
+ * The row that drives `scanPushRange` directly (the guard's own seam, with its own
+ * `maxBuffer`) has to hand it a denylist, and a scan handed no denylist is a scan that
+ * checked nothing — which would turn every "no problem" in this family into a tautology.
+ */
+export const denyOfScan = async () => {
+  resetDenylistCacheForTests();
+  return readPublicDenylist(scanEnv());
+};
+
 /** The guard's verdict, with the once-per-process caches reset as the guard requires. */
 export const inspectWith = (
   command: string,
