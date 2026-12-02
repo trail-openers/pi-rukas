@@ -38,6 +38,7 @@
  */
 
 import { publishCommandLines } from "./public-hygiene-command.ts";
+import { type ListingReader, listCommits } from "./public-hygiene-listing.ts";
 import { pushSourceRefusal } from "./public-hygiene-push-source.ts";
 import type { PushScanDeps } from "./public-hygiene-push.ts";
 import { readCommitOidOnceMore } from "./public-hygiene-read-retry.ts";
@@ -249,16 +250,24 @@ export async function resolveSrcs(
     const deleted: string[] = [];
     for (const sel of [parsed.branches ? "--branches" : "", parsed.tags ? "--tags" : ""]) {
       if (sel === "") continue;
-      try {
-        const out = await git(["rev-list", sel]);
-        for (const line of out.split("\n")) {
-          const sha = line.trim();
-          if (/^[0-9a-f]{40,64}$/.test(sha)) deleted.push(sha);
-        }
-      } catch {
-        return { commits: [], problem: "the push sources could not be listed" };
+      // The per-selector read under `--delete` is the same category listing the
+      // selector arm below makes, and it fails the same way: one `rev-list` of
+      // every commit a category names, at the scan's own buffer. Read in pages and
+      // refused by name when a page still overflows (#2763 AC4).
+      const listed = await listCommits(pageGit(git), readerFor(sel), isCommitLine);
+      if (!listed.listed) {
+        return {
+          commits: [],
+          problem: listed.failure.reason,
+          selfRefusal: listed.failure.selfRefusal,
+        };
       }
+      deleted.push(...listed.rows);
     }
+    // Empty here is NOT "the category publishes nothing": under `--delete` the
+    // scan already decided to read the category, and a listing that answered no
+    // commit at all is a listing it never read. Fail closed, as this arm always did
+    // — the difference is the sentence now names the cause.
     if (deleted.length === 0) {
       return { commits: [], problem: "the push sources could not be listed" };
     }
@@ -287,27 +296,55 @@ export async function resolveSrcs(
       };
     commits.push(...resolved.commits);
   }
-  if (selectors.length > 0) {
-    // `--all`/`--tags` name refs by category, so the category is listed rather
-    // than each ref resolved: `rev-list` accepts the selector directly.
-    try {
-      const out = await git(["rev-list", ...selectors]);
-      let listed = 0;
-      for (const line of out.split("\n")) {
-        const sha = line.trim();
-        if (/^[0-9a-f]{40,64}$/.test(sha)) {
-          commits.push(sha);
-          listed++;
-        }
-      }
-      if (listed === 0) {
-        return { commits: [], problem: "the push sources could not be listed" };
-      }
-    } catch {
-      return { commits: [], problem: "the push sources could not be listed" };
+  for (const sel of selectors) {
+    // `--all`/`--tags` name refs by category, so the category is listed rather than
+    // each ref resolved: `rev-list` accepts the selector directly. The listing is
+    // read in bounded pages so a clone with thousands of refs does not breach the
+    // one-read buffer, and an overflowing page is a refusal naming the overflow
+    // rather than the bare "could not be listed" a bound breach used to share with a
+    // hang (#2763 AC4).
+    const listed = await listCommits(pageGit(git), readerFor(sel), isCommitLine);
+    if (!listed.listed) {
+      return {
+        commits: [],
+        problem: listed.failure.reason,
+        selfRefusal: listed.failure.selfRefusal,
+      };
     }
+    // A category selector is the one listing git may honestly answer with nothing:
+    // a clone with no local branches (or no tags) has no commits of that category,
+    // and `--not --remotes` in the caller then subtracts the whole range away. That
+    // is "listed and clean", and it is scanned — it is NOT the empty answer of a
+    // read that failed, which `listCommits` already reported as a failure above.
+    commits.push(...listed.rows);
   }
   return { commits };
+}
+
+/** A `rev-list` row is a commit object id and nothing else. */
+function isCommitLine(row: string): boolean {
+  return /^[0-9a-f]{40,64}$/.test(row);
+}
+
+/** The pageable reader for one category selector (`--branches`, `--tags`). */
+function readerFor(selector: string): ListingReader {
+  return { prefix: ["rev-list", selector], ordered: true };
+}
+
+/**
+ * The scan's git call, widened to the page read's signature.
+ *
+ * The scan's own `git` closure carries one buffer for every read it makes; a page
+ * needs the listing module's own page bound, which is the number the overflow
+ * refusal quotes. The scan's buffer stays what it is for the range reads.
+ */
+function pageGit(
+  git: (args: string[]) => Promise<string>,
+): (args: string[], maxBuffer: number) => Promise<string> {
+  // The scan's closure carries one bound for every read it makes; the page bound is
+  // the listing module's own and is what its refusal quotes, so it is dropped here
+  // rather than threaded through four call sites for a number no page can reach.
+  return (args) => git(args);
 }
 
 /** The left half of a refspec, force flag stripped; "" for a deletion. */

@@ -272,7 +272,17 @@ export async function scanPushRange(deps: PushScanDeps): Promise<PushScanResult>
     return {
       scanned: false,
       texts: [],
-      problems: [{ location: "push", reason: remotes.problem }],
+      // The one remote-listing problem that owns its whole refusal is the output
+      // overflow: its sentence carries its own subject and its own remedy, so the
+      // generic renderer must not prefix `The push ` to it or append body-file advice
+      // to a sentence about a git read (#2763).
+      problems: [
+        {
+          location: "push",
+          reason: remotes.problem,
+          selfRefusal: remotes.selfRefusal,
+        },
+      ],
     };
   }
   const listed = remotes.names;

@@ -26,12 +26,25 @@
  * The directory questions — which segment of a chain this scan is the scan of, and
  * what a refusal may say about a directory — are answered in
  * `public-hygiene-push-dir.ts` from the command's own words, not from git.
+ *
+ * ## The one listing read with no page shape
+ *
+ * `git remote` names the clone's configured remotes, and it is read in one call: a
+ * listing whose read overflows its buffer is refused naming the overflow, never
+ * answered with the empty list a `.catch` used to hand back. The empty list is the
+ * dangerous answer, because an empty anchor list makes the refspec reader find no
+ * remote word, and the caller then resolves HEAD and reports a range this push may
+ * not publish as clean. `git for-each-ref refs/remotes` is NOT a page of this read —
+ * it lists remote-tracking refs, a different question — so paging it would answer a
+ * question the scan did not ask. The overflow classification and the sentence live
+ * in `public-hygiene-listing.ts`.
  */
 
+import { listingOverflowFailure } from "./public-hygiene-listing.ts";
 import type { PushScanDeps } from "./public-hygiene-push.ts";
 import { splitPushWords } from "./public-hygiene-refspecs.ts";
 import { looksLikeRemoteUrl, parsePushUrlTarget, pushRemoteName } from "./public-hygiene-remote.ts";
-import { PUSH_SCAN_TIMEOUT_MS } from "./public-hygiene-scan.ts";
+import { PUSH_SCAN_MAX_BUFFER, PUSH_SCAN_TIMEOUT_MS } from "./public-hygiene-scan.ts";
 
 /**
  * The sentinel the remote-list read resolves to when the executor never
@@ -73,25 +86,64 @@ export async function bounded<T>(ms: number, fallback: T, work: Promise<T>): Pro
  * "I could not ask git what remotes exist" is not "this clone has none", and
  * reporting it as the second one would let a transient git failure read as a
  * clean scan. This is the one place the scan asks git for its remotes.
+ *
+ * A read whose OUTPUT overflowed is the same danger in a different shape, and it
+ * used to print the timed-out sentence: the refusal now names the overflow and the
+ * byte bound and carries its own subject and remedy (`selfRefusal`), so a bound that
+ * broke is never reportable as a hang and never reportable as a clean scan (#2763).
  */
+type RemoteAnswer = { stdout: string } | { err: unknown };
+
 export async function pushRemoteNames(
   deps: PushScanDeps,
   git: (args: string[]) => Promise<string>,
-): Promise<{ names: string[]; problem?: string }> {
-  const asked = await bounded(
+): Promise<{ names: string[]; problem?: string; selfRefusal?: true }> {
+  const asked = await bounded<RemoteAnswer | typeof askFailed>(
     deps.timeoutMs ?? PUSH_SCAN_TIMEOUT_MS,
     askFailed,
-    git(["remote"]).catch(() => askFailed),
+    // The rejection is kept rather than swallowed: which bound broke is a fact the
+    // refusal owes the operator, and once an overflow and a kill are both collapsed
+    // to one sentinel the arm below cannot tell them apart.
+    git(["remote"]).then(
+      (stdout) => ({ stdout }),
+      (err: unknown) => ({ err }),
+    ),
   );
   if (asked === askFailed) {
     return { names: [], problem: "this clone's remotes could not be read (timed out)" };
   }
+  if ("err" in asked) {
+    const overflow = remoteListingOverflow(asked.err, deps);
+    if (overflow !== undefined) return { names: [], ...overflow };
+    return { names: [], problem: "this clone's remotes could not be read" };
+  }
   return {
-    names: asked
+    names: asked.stdout
       .split("\n")
       .map((l) => l.trim())
       .filter(Boolean),
   };
+}
+
+/**
+ * The refusal of a `git remote` whose read breached its output bound, or `undefined`
+ * when the rejection says something else. The classifier and the sentence are the
+ * listing module's; all this module adds is which read broke.
+ *
+ * The bound named is the one the scan's own reads carry (`deps.maxBuffer`, which the
+ * scan defaults to `PUSH_SCAN_MAX_BUFFER`), because that is the ceiling this read was
+ * actually given — naming the listing module's page bound here would quote a number
+ * no read of this clone was ever held to.
+ */
+function remoteListingOverflow(
+  err: unknown,
+  deps: PushScanDeps,
+): { problem: string; selfRefusal: true } | undefined {
+  const failure = listingOverflowFailure(err, deps.maxBuffer ?? PUSH_SCAN_MAX_BUFFER, {
+    listing: "remote",
+    denylist: deps.denylist,
+  });
+  return failure === undefined ? undefined : { problem: failure.reason, selfRefusal: true };
 }
 
 /** A destination read from the command: its host, or why it could not be read. */
