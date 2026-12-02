@@ -253,14 +253,30 @@ function staysCode(
 
   // The exemption that keeps the veto from eating the fault's own evidence: a
   // line the shared deps predicate reads as a missing module may carry the word
-  // `failed` and must not veto. (A prose line that carries the word and no
-  // import signature — `Failed to import module x` — is NOT exempt: the deps
-  // predicate does not know that wording, and the safe direction is to return
-  // the run to a code failure. Asserted that way below.)
-  const wording = `${importFaultStream(4)}\nERROR tests/test_a.py: failed to open the file — ModuleNotFoundError: No module named 'theproject'\n`;
+  // `failed` and must not veto. The shape is pytest's own collection report — the
+  // `ERROR path::name` line and the `E   ModuleNotFoundError:` detail it prints
+  // under it. (A prose line that carries the word and no import signature —
+  // `Failed to import module x` — is NOT exempt: the deps predicate does not know
+  // that wording, and the safe direction is to return the run to a code failure.
+  // Asserted that way below.)
+  const wording = `${importFaultStream(4)}\nERROR tests/test_a.py::test_never_collected\nE   ModuleNotFoundError: No module named 'theproject'\n`;
   assert(
     readEnvFaultStream(wording).allModulesImportError,
-    "a failed-to-open line that also names the missing module is an import error, not a veto",
+    "a collection line that also names the missing module is an import error, not a veto",
+  );
+  // DISCLOSED, and the direction is the safe one: `ERROR path: some prose —
+  // ModuleNotFoundError: …` is vetoed, because the shared failure table reads
+  // `path: <detail>` as a `named-file` ROW before any import exemption is asked.
+  // The old reader answered "fault" for that shape only because its SGR-only strip
+  // never reached the table with those bytes; the complete strip made the table's
+  // own claim visible. A run that reports one named file it could not open is a
+  // report the developer should see, so the round is the right answer — and the
+  // collection shapes pytest actually prints (above, and the real captured
+  // `pytest -q` fixture in `test-verify-env-fault-widen.ts`) stay the fault.
+  const colonProse = `${importFaultStream(4)}\nERROR tests/test_a.py: failed to open the file\nE   ModuleNotFoundError: No module named 'theproject'\n`;
+  assert(
+    readEnvFaultStream(colonProse).allModulesImportError === false,
+    "pinned: a `path: detail` line is the table's row, so it vetoes rather than exempting",
   );
   assert(
     readEnvFaultStream(`${importFaultStream(4)}\nfailed to open tests/a.py: 1 failed\n`)

@@ -27,12 +27,17 @@
  *     A line that is itself an import-error line never vetoes — `Failed to
  *     import module x` says the suite imported nothing, not that a check lost.
  *   - **Both predicates read the same de-coloured bytes.** A runner whose
- *     output is piped keeps its ANSI SGR sequences (`\x1b[31mFAILED …\x1b[0m`),
- *     and a `^`-anchored classifier and a substring test disagree about a line
- *     whose first character is an escape: colour alone turned a real failing
- *     row into an environment fault. Stripping SGR once, before either
- *     predicate, is what makes the verdict a property of the bytes and not of
- *     whether the runner thought it was writing to a terminal.
+ *     output is piped keeps its ANSI sequences, and a `^`-anchored classifier
+ *     and a substring test disagree about a line whose first character is an
+ *     escape: colour alone turned a real failing row into an environment fault.
+ *     The stripping is the SAME one-pass scanner the deck's terminal-safe
+ *     rendering uses (`stripAnsiAndControl`), and it strips CSI to any final
+ *     byte — cursor moves and erases (`ESC[1A`, `ESC[2K`, `ESC[?25l`) sit in a
+ *     piped runner's output too, and an SGR-only strip left the escape in front
+ *     of the row. It also drops `\r`, which a runner uses to overwrite a
+ *     progress line, so the row question is asked of the raw line as well as
+ *     the stripped one: either reading that says "row" is a row, and neither
+ *     says "row" for a stream to reach the fault verdict.
  *   - **"every" is judged on bytes the gate executed** — the run's own raw
  *     stream (`ConsolidatedVerifyResult.rawFailure`, whose bytes are what
  *     `writeConsolidatedVerifyLog` persisted). Never the 800-char attributed
@@ -52,8 +57,11 @@
  */
 
 import { constants, accessSync, readFileSync, readdirSync } from "node:fs";
-import { classifyFailureLine } from "./work-driver-verify-failures.ts";
-import { looksLikeMissingDeps } from "./worktree-provision.ts";
+import { stripAnsiAndControl } from "./dispatch-deck-line.ts";
+import {
+  type FaultTracebackState,
+  judgeFaultStreamLine,
+} from "./work-driver-verify-env-fault-vocabulary.ts";
 
 /**
  * The label the cap router keys on — the one marker this fault carries,
@@ -113,88 +121,31 @@ export const ENV_FAULT_SCAN_MAX = 5 * 1024 * 1024;
  */
 export const ENV_FAULT_MIN_IMPORT_ERRORS = 3;
 
-/** At most this many distinct import-error lines are kept as evidence. */
+/**
+ * At most this many distinct evidence lines of each kind are kept: the bar
+ * itself counts LINES, not kept entries (see `importErrorLinesSeen`), so the
+ * cap is a bound on memory and on what a judgement carries, never the predicate.
+ */
 const ENV_FAULT_EVIDENCE_MAX = 3;
 
 /** The per-line bound for kept evidence, mirroring the other evidence readers. */
 const ENV_FAULT_LINE_MAX = 300;
 
-/** A missing-module / unresolvable-import line: the SAME predicate the
- *  provisioning probes speak with, not a sixth private regex — this fault and
- *  the deps gate must never disagree about what a missing dependency is. */
-function isImportErrorLine(line: string): boolean {
-  return looksLikeMissingDeps(line);
-}
-
-/**
- * An ANSI SGR sequence — the colour a runner keeps in its output when its
- * stdout is a pipe rather than a terminal. Written WITHOUT the `g` flag on
- * purpose: this is used as a boolean test as well as a replace target, and a
- * `g` flag would make a bare `test()` advance `lastIndex` and answer wrongly
- * for the line after the first. `stripAnsiSgr` is the replace-side reader, and
- * replaces every occurrence in a loop precisely because the regex cannot carry
- * the flag. Built from a code point rather than a literal because the escape
- * character is a control character, which the repo's lint refuses inside a
- * regex literal.
- */
-const ANSI_SGR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`);
-
-/** Remove every SGR sequence from one line (see {@link ANSI_SGR} for the flag). */
-function stripAnsiSgr(line: string): string {
-  let out = line;
-  for (;;) {
-    const at = out.search(ANSI_SGR);
-    if (at < 0) return out;
-    out = out.slice(0, at) + out.slice(at + (out.match(ANSI_SGR)?.[0].length ?? 0));
-  }
-}
-
-/**
- * A runner's failure vocabulary, for the dialects the shared table does not
- * carry: jest's `● name › case` blocks and its `Tests: 4 failed, 900 passed`
- * summary, mocha's `1) api returns 1:` and `5 failing`, cargo's
- * `test result: FAILED. 40 passed; 7 failed`, ctest's
- * `The following tests FAILED:` and cucumber's `Failed scenarios:`.
- *
- * Deliberately wider than the table and deliberately a VETO only: its sole
- * effect is to refuse the environment-fault verdict, which returns the run to
- * what it was before this arm existed — a code failure with a corrective
- * round. Over-vetoing therefore costs a round that a real environment fault
- * would not have needed; under-vetoing indicts a change for a failure the
- * runner reported. Built from a source string rather than a literal because
- * the alternation carries both a leading `^` arm and a bare-word arm, and the
- * repo's regex-literal lint reads `|(` after such an anchor as a mistake.
- */
-const RUNNER_FAILURE_VOCABULARY = new RegExp(
-  [
-    String.raw`\b(?:FAILED|FAIL|failing|failed|failures?)\b`,
-    String.raw`^\s*(?:\d+\)\s|[\u2715\u2717\u2718]\s|\u25cf\s|not ok\b)`,
-    String.raw`test result: FAILED`,
-    String.raw`Failed scenarios`,
-    String.raw`^\s*---\s+FAIL:`,
-  ].join("|"),
-  "i",
-);
-
-/**
- * Does this line report that a runner's own failure was reported?
- *
- * The table first, because a recognised shape is the stronger claim; then the
- * vocabulary above, for the dialects the table has no entry for. An
- * import-error line is exempt: `Failed to import module x` carries the word
- * `failed` and says precisely that a module imported nothing, which is the
- * fault's evidence rather than a veto of it.
- */
-function isRunnerFailureLine(line: string): boolean {
-  if (isImportErrorLine(line)) return false;
-  const kind = classifyFailureLine(line);
-  // The single documented exception: `ERROR path::name` is a collection report.
-  if (kind !== undefined && kind.shape !== "pytest-error") return true;
-  return RUNNER_FAILURE_VOCABULARY.test(line);
-}
-
 function boundLine(line: string): string {
   return line.length > ENV_FAULT_LINE_MAX ? `${line.slice(0, ENV_FAULT_LINE_MAX)} …` : line;
+}
+
+/**
+ * The whole line, read the way the scanner reads a line: `\r` is the runner's
+ * overwrite, so the bytes after the last one are what a terminal showed.
+ *
+ * Not the scanner itself — that drops `\r`, and a row that sits behind an
+ * overwrite is still the row the operator saw. The row question is asked of the
+ * whole line AND of this segment, and a row on either reading is a row.
+ */
+function lastCrSegment(line: string): string {
+  const at = line.lastIndexOf("\r");
+  return at < 0 ? line : line.slice(at + 1);
 }
 
 /** What the scan of one raw stream concluded. */
@@ -217,13 +168,21 @@ export interface EnvFaultReading {
  * bounded. No redaction happens HERE: these same bytes are written to the
  * run's log verbatim, and the fault's public reason is composed by its
  * renderer through `redactThenBound`, so exactly one reader redacts.
+ *
+ * Cost: one pass, and no kept structure grows with the stream. Every line is
+ * judged on its de-coloured bytes AND on the segment after its last `\r` — the
+ * shared scanner drops `\r`, and a runner overwrites a progress line with a row
+ * after the last one, so the row question is asked both ways and either reading
+ * that says "row" is a row (never the other way round: an escape is decoration,
+ * so a row can only ever be FOUND by reading the stripped bytes).
  */
 export function readEnvFaultStream(raw: string): EnvFaultReading {
   const truncated = raw.length > ENV_FAULT_SCAN_MAX;
   const text = truncated ? raw.slice(0, ENV_FAULT_SCAN_MAX) : raw;
   const importErrorLines: string[] = [];
   const failedRowLines: string[] = [];
-  const seen = new Set<string>();
+  const seenImportErrors = new Set<string>();
+  const seenRows = new Set<string>();
   // The bar counts import-error LINES, not distinct messages. The reported
   // shape is ONE message repeated across every collected module, so a count of
   // distinct messages would answer "no whole suite failed to import" to the
@@ -231,20 +190,50 @@ export function readEnvFaultStream(raw: string): EnvFaultReading {
   // that says the same import failed three times says three modules imported
   // nothing. The kept-evidence cap stays a cap, not the predicate.
   let importErrorLinesSeen = 0;
+  // The row predicate is only ever asked for "is there at least one row", and
+  // a row is terminal for the verdict, so once the evidence cap is reached the
+  // scan stops LOOKING for rows — it cannot stop scanning, because the bar
+  // still has to count the import-error lines further down the stream.
+  let rowsSought = true;
+  let traceback: FaultTracebackState = "none";
   for (const entry of text.split("\n")) {
-    // De-coloured FIRST, then trimmed: both predicates below read the same
-    // bytes, so a line that is a failing row on a terminal is a failing row on
-    // a pipe too. See `ANSI_SGR`.
-    const line = stripAnsiSgr(entry).trim();
+    if (entry.length === 0) continue;
+    // De-coloured FIRST, then trimmed: both predicates read the same bytes, so
+    // a line that is a failing row on a terminal is a failing row on a pipe too
+    // — for every escape the scanner knows, not only the SGR family.
+    const line = stripAnsiAndControl(entry).trim();
     if (line.length === 0) continue;
-    if (isRunnerFailureLine(line)) {
-      if (!failedRowLines.includes(line)) failedRowLines.push(line);
+    // Both readings of the line are judged — the de-coloured whole, and the
+    // segment after its last carriage return — and the traceback arm is carried
+    // across the stream by the vocabulary module, which owns the ORDER the
+    // traceback is read in. The CR shape matters because a runner paints its
+    // progress and then the row on the SAME line, after the last `\r`, so the
+    // scanner's reading fuses the two and a `^`-anchored predicate sees progress
+    // text where a verdict was printed. Either reading that says "row" is a row
+    // — never the reverse, since an escape is decoration: the stripped reading
+    // can find a row the raw bytes hid, never invent one the run did not print.
+    let judged = judgeFaultStreamLine(line, traceback);
+    if (!judged.verdict.row) {
+      const segment = lastCrSegment(line).trim();
+      if (segment.length > 0 && segment !== line) {
+        const again = judgeFaultStreamLine(segment, judged.traceback);
+        if (again.verdict.row) judged = again;
+      }
+    }
+    const verdict = judged.verdict;
+    traceback = judged.traceback;
+    if (verdict.row) {
+      if (rowsSought && !seenRows.has(line)) {
+        seenRows.add(line);
+        if (failedRowLines.length < ENV_FAULT_EVIDENCE_MAX) failedRowLines.push(boundLine(line));
+        if (failedRowLines.length >= ENV_FAULT_EVIDENCE_MAX) rowsSought = false;
+      }
       continue;
     }
-    if (!isImportErrorLine(line)) continue;
+    if (!verdict.importError) continue;
     importErrorLinesSeen++;
-    if (seen.has(line)) continue;
-    seen.add(line);
+    if (seenImportErrors.has(line)) continue;
+    seenImportErrors.add(line);
     if (importErrorLines.length < ENV_FAULT_EVIDENCE_MAX) importErrorLines.push(boundLine(line));
   }
   return {

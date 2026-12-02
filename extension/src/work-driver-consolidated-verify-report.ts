@@ -126,10 +126,17 @@ function declaredPathsByWorkstream(
  * test row (`readEnvFaultStream`). A normal red keeps its verdict: one row that
  * ran and lost is a code failure whatever sat beside it.
  *
- * Both named parts pass through `redactThenBound` — the reader every other
- * evidence line in this family goes through. The stream is untrusted project
- * output that routinely echoes values, and the interpreter line is a path the
- * operator's own host put there; neither is published unredacted.
+ * Every part of the sentence the run or the project put there passes through
+ * `redactThenBound` — the reader every other evidence line in this family goes
+ * through. That is the project's own command (`cmd`), the tree the run ran on
+ * (`where`), the interpreter line the driver composed, and the import-error line
+ * quoted from the stream: all four are untrusted bytes, the command and the
+ * stream routinely echo values, and the tree path is one the project named. The
+ * driver's own label, its sentence and its guidance are the only parts written
+ * verbatim, so a project that prints the driver's label in its command or its
+ * output cannot have this predicate answered by its own prose: a failure whose
+ * only copy of the label sits inside the quoted command is not a fault the driver
+ * made, and the sentence keeps the shape that says so.
  */
 export function envFaultFailure(
   cons: { interpreter?: string; staleInterpreter?: string },
@@ -145,10 +152,17 @@ export function envFaultFailure(
   const lines = envFaultReasonLines(reading, cons.interpreter ?? "PATH", cons.staleInterpreter).map(
     (l) => redactThenBound(l, ENV_FAULT_REASON_MAX).text,
   );
+  // The two parts the CALLER supplied are as untrusted as the stream: `cmd` is
+  // the project's own command string (which routinely carries a token or a
+  // userinfo password), and `where` is a tree path the project named — and a
+  // project that prints the driver's label in either one would otherwise have
+  // `isVerifyEnvFaultFailure` answered by its own prose. Redact, then bound.
+  const publishedCmd = redactThenBound(cmd, ENV_FAULT_REASON_MAX).text;
+  const publishedWhere = redactThenBound(where, ENV_FAULT_REASON_MAX).text;
   return (
     // One template literal: the sentence is a single published string and
     // splitting it into `+` fragments is what let a fragment's spacing drift.
-    `${VERIFY_ENV_FAULT_LABEL} verify command \`${cmd}\` on ${where} judged nothing — every collected module failed to import with the same error and no test row failed, so the run reached no verdict on the change. ${lines.join("; ")}. The command's executables were not resolved from a worktree this cycle owns: sync that environment (provisioning owns that — the gate never installs) and re-run. This is an environment fault, not a defect in the change — do NOT inspect the diff first.`
+    `${VERIFY_ENV_FAULT_LABEL} verify command \`${publishedCmd}\` on ${publishedWhere} judged nothing — every collected module failed to import with the same error and no test row failed, so the run reached no verdict on the change. ${lines.join("; ")}. The command's executables were not resolved from a worktree this cycle owns: sync that environment (provisioning owns that — the gate never installs) and re-run. This is an environment fault, not a defect in the change — do NOT inspect the diff first.`
   );
 }
 
