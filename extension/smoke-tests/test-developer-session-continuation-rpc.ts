@@ -48,6 +48,17 @@ const FENCE = {
   scratch: path.join(dir, "tmp", "issue-9"),
 };
 
+/** A filler line prefix the stub closes with its sequence number and a brace, sized so a
+ *  few thousand of them put the child's stream past the parent's stdout cap. This is the
+ *  caller the field report names — a continuation reaches the cap after roughly a quarter
+ *  of its own unique tool output, because each tool result is replayed in several events. */
+const FILLER_PREFIX = '{"type":"message_update","seq":';
+const FILLER_LINE = `${FILLER_PREFIX}${"x".repeat(2048 - FILLER_PREFIX.length - 8)},"t":"`;
+/** Past `ONE_SHOT_MAX_STDOUT_BYTES` (4 MiB) with room to spare. */
+const OVER_CAP_LINES = 2_200;
+/** Well under it — the arm that pins the retained stream stays byte-identical. */
+const SUB_BOUND_LINES = 500;
+
 const baseArgs = (over: object = {}) => ({
   transcriptPath: SESSION,
   role: FIXER_ROLE,
@@ -183,6 +194,55 @@ try {
     assert(
       out.ok === false && out.exit === undefined,
       "(4) and a killed child's row claims no status the child never reported",
+    );
+  }
+  // ── (5) A PAST-CAP CONTINUATION ANSWERS PROMPTLY, AND A SUB-BOUND ONE IS UNTOUCHED ──
+  {
+    // The field report's own path: the continuation whose stream passed the cap was
+    // billed as a bound kill with nothing kept, because the pump stopped reading at the
+    // cap and never saw the `agent_end` that would have closed stdin. The bound here is
+    // long on purpose — an unfixed parent sits all of it.
+    const t0 = Date.now();
+    const out = await ask(
+      {
+        fillerLines: OVER_CAP_LINES,
+        fillerLine: FILLER_LINE,
+        stdoutLines: [agentEndLine("continued past the cap")],
+        replyMs: 100,
+      },
+      { boundMs: 9_000 },
+    );
+    const took = Date.now() - t0;
+    assert(
+      out.ok === true && out.text.includes("continued past the cap"),
+      `(5) a continuation whose reply arrives past the stdout cap still answers, read from the retained tail (${JSON.stringify(out).slice(0, 140)})`,
+    );
+    assert(
+      took < 3_000,
+      `(5) and it ended on its own agent_end rather than the 9000ms bound — ${String(took)}ms, well under bound/3`,
+    );
+    assert(
+      out.ok === true && out.usage === undefined,
+      `(5) and a tail whose earlier lines are fragments fabricates no usage (${JSON.stringify(out.ok === true ? out.usage : undefined)})`,
+    );
+
+    // The same ask at a stream the bound never touches behaves exactly as it did: the
+    // ring has no reason to evict, so what the reader gets is the child's own bytes.
+    const t1 = Date.now();
+    const small = await ask({
+      fillerLines: SUB_BOUND_LINES,
+      fillerLine: FILLER_LINE,
+      stdoutLines: [agentEndLine("sub-bound reply")],
+      replyMs: 100,
+    });
+    const tookSmall = Date.now() - t1;
+    assert(
+      small.ok === true && small.text === "sub-bound reply\n",
+      `(5) and the same child at ~1 MiB still answers with its own reply unchanged (${JSON.stringify(small).slice(0, 140)})`,
+    );
+    assert(
+      tookSmall < 3_000,
+      `(5) and the sub-bound child ended on its agent_end too — ${String(tookSmall)}ms`,
     );
   }
 } finally {

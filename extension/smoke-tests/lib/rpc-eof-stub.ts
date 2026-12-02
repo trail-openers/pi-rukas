@@ -49,6 +49,9 @@ let answered = false;
 function printAnswer() {
   if (answered) return;
   answered = true;
+  // The filler first: a chatty resumed session passes the parent's cap long before
+  // its final agent_end, and these lines are what put a stub child past it.
+  for (let i = 0; i < (cfg.fillerLines || 0); i++) write(cfg.fillerLine + i + "}\\n");
   for (const line of cfg.stdoutLines || []) write(line + "\\n");
 }
 if (cfg.recordPrompt) fs.writeFileSync(cfg.recordPrompt, "");
@@ -80,6 +83,16 @@ process.stdin.on("end", () => {
 export type StubConfig = {
   /** Lines the child prints on stdout once its prompt answers. */
   stdoutLines?: string[];
+  /** How many well-formed rpc event LINES to print BEFORE the final answer. Each is
+   *  `fillerLine` with its sequence number and the closing brace appended, so a caller
+   *  can hand the parent a stream past `ONE_SHOT_MAX_STDOUT_BYTES` — the shape a
+   *  resumed session's replay arrives in, where every tool result appears in several
+   *  events. Lines rather than a byte blob, because an rpc stream is newline-delimited
+   *  JSON and a line the pump cannot terminate is a line it can never read. */
+  fillerLines?: number;
+  /** The JSON prefix of each filler line, closed by the stub's sequence number and
+   *  brace. Sized by the caller so the filler reaches the volume it needs. */
+  fillerLine?: string;
   /** Lines the child writes to stderr, before anything else happens. */
   stderrLines?: string[];
   /** Milliseconds the in-flight "prompt" takes before its answer exists. */

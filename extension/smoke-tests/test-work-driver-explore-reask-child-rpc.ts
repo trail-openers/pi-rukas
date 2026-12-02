@@ -241,6 +241,40 @@ try {
       `(5) and the child's own failure line carries the same diagnosis, not only the consumer's (${JSON.stringify(childLine)})`,
     );
   }
+  // ── (6) THE OVER-CAP CHILD THAT NEVER ANSWERS IS STILL THE BOUND'S ───────
+  {
+    // The arm a naive "keep scanning past the cap" fix silently turns into an
+    // unbounded read: a past-cap child that never prints a final `agent_end` must
+    // still be ended by the bound, still report a timeout, and still claim no status.
+    // (The answered arm is NOT pinned here — this caller answers with whatever arrived
+    // on a timed-out run, so it cannot tell a fixed pump from an unfixed one; the
+    // verdict-reask and continuation suites carry those rows.)
+    const FILLER_PREFIX = '{"type":"message_update","seq":';
+    const fillerLine = `${FILLER_PREFIX}${"x".repeat(2048 - FILLER_PREFIX.length - 8)},"t":"`;
+    const t0 = Date.now();
+    const out = await run(
+      {
+        fillerLines: 2_200,
+        fillerLine,
+        stdoutLines: [agentEndLine(SPEC)],
+        hang: true,
+      },
+      { boundMs: 700 },
+    );
+    const took = Date.now() - t0;
+    assert(
+      out.ok === false && out.reason === "timeout",
+      `(6) an over-cap child that never answers is ended by the existing bound (${JSON.stringify(out).slice(0, 140)})`,
+    );
+    assert(
+      out.ok === false && out.exit === undefined,
+      "(6) and a killed child's row claims no status the child never reported",
+    );
+    assert(
+      took < 5_000,
+      `(6) and the bound ended it, not the suite — ${String(took)}ms for a 700ms bound`,
+    );
+  }
 } finally {
   stage.dispose();
   rmSync(dir, { recursive: true, force: true });

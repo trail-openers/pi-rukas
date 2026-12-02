@@ -55,6 +55,14 @@ const ASK = {
 
 const ANSWER = "VERDICT: ISSUES_FOUND";
 
+/** A filler line prefix the stub closes with its sequence number and a brace, sized so
+ *  a few thousand of them put the child's stream past the parent's stdout cap — the
+ *  shape a resumed session's replay arrives in. */
+const FILLER_PREFIX = '{"type":"message_update","seq":';
+const FILLER_LINE = `${FILLER_PREFIX}${"x".repeat(2048 - FILLER_PREFIX.length - 8)},"t":"`;
+/** Enough filler lines to pass `ONE_SHOT_MAX_STDOUT_BYTES` with room to spare. */
+const OVER_CAP_LINES = 2_200;
+
 const run = (cfg: Parameters<RpcStubStage["installStub"]>[0], over: object = {}) =>
   withEnv({ PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1" }, async () => {
     stage.installStub(cfg);
@@ -217,6 +225,59 @@ try {
     assert(
       !line.includes("\n\n") && line.trimEnd().split("\n").length === 1,
       `(5) and it is still ONE physical log line (${String(line.split("\n").length)} newline-separated parts)`,
+    );
+  }
+  // ── (6) A PAST-CAP CHILD THAT ANSWERS ENDS PROMPTLY ──────────────────────
+  {
+    // The regression this pins: a resumed session's replay passes the parent's stdout
+    // cap, and a pump that stopped reading there never saw the final `agent_end`, never
+    // closed stdin, and billed an ANSWERED child as a bound kill with nothing kept. The
+    // discriminating arm is the wall clock: an unfixed parent waits the whole bound.
+    const t0 = Date.now();
+    const out = await run(
+      {
+        fillerLines: OVER_CAP_LINES,
+        fillerLine: FILLER_LINE,
+        stdoutLines: [agentEndLine(ANSWER)],
+        replyMs: 100,
+      },
+      { boundMs: 9_000 },
+    );
+    const took = Date.now() - t0;
+    assert(
+      out.ok === true && out.text.includes(ANSWER),
+      `(6) a child whose answer arrives past the stdout cap still answers, read from the retained tail (${JSON.stringify(out).slice(0, 140)})`,
+    );
+    assert(
+      took < 3_000,
+      `(6) and it ended on its own agent_end, not on the 9000ms bound — ${String(took)}ms, well under bound/3`,
+    );
+  }
+
+  // ── (7) THE OVER-CAP CHILD THAT NEVER ANSWERS IS STILL THE BOUND'S ────────
+  {
+    const t0 = Date.now();
+    const out = await run(
+      {
+        fillerLines: OVER_CAP_LINES,
+        fillerLine: FILLER_LINE,
+        stdoutLines: [agentEndLine(ANSWER)],
+        hang: true,
+      },
+      { boundMs: 700 },
+    );
+    const took = Date.now() - t0;
+    assert(
+      out.ok === false && out.reason === "timeout",
+      `(7) an over-cap child that never prints a final agent_end is still reported as a timeout (${JSON.stringify(out).slice(0, 140)})`,
+    );
+    assert(
+      out.ok === false && out.exit === undefined,
+      "(7) and it claims no status the killed child never reported",
+    );
+    assert(
+      took < 5_000,
+      `(7) and the bound ended it, not the suite — ${String(took)}ms for a 700ms bound, so draining past the cap did not stall the read`,
     );
   }
 } finally {
