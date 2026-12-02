@@ -10,6 +10,7 @@
  * never fire on one (dispatch-failed tail, #686/#693).
  */
 import { readMarker } from "./reply-markers.ts";
+import { oneShotFailureDetail } from "./rpc-oneshot-child.ts";
 import { slowRecorder } from "./slow-events.ts";
 import { exploreChildBoundMs } from "./spawn-child-bound.ts";
 import { transcriptPathFor } from "./spawn-support.ts";
@@ -104,7 +105,12 @@ export async function reaskExploreSession(args: {
     // Narrowed through the union's own discriminant, so the reason is read only
     // where the type says one exists. A seam that says it was never reached
     // (`asked: false` — the test shape for "the ask could not run") is not an
-    // ask that ran, and the caller must not record one.
+    // ask that ran, and the caller must not record one. The stderr tail and exit
+    // the child left are printed HERE — this is the consumer that decides what the
+    // step does next, so it is the line an operator greps when an ask died.
+    trace(
+      `${EXPLORE_REASK_SOURCE_TAG}: the ask got no answer (${out.reason}${oneShotFailureDetail(out)}) for ${transcriptPath}`,
+    );
     return {
       spec: undefined,
       asked: !("asked" in out && out.asked === false),

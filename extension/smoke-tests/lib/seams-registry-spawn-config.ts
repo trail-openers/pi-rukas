@@ -76,4 +76,28 @@ export const SEAMS_SPAWN_CONFIG: Seam[] = [
     pending: {},
     canary: { symbol: "VERDICT_REASK_PROMPT", importer: "adversarial-verdict-reask.ts" },
   },
+  {
+    // The one-shot rpc child protocol: one prompt, stdin held open, and the close
+    // done by the first `agent_end`. Its three callers are the one-shot children
+    // (the verdict re-ask, the explore re-ask, the developer session continuation),
+    // which is the whole point of extracting it — a stdin rule each of them used to
+    // get wrong in the same way.
+    file: "rpc-oneshot-child.ts",
+    pending: {},
+    testOnly: {
+      // The line rule the pump closes on, driven directly so the decision has one
+      // test rather than three near-copies of it.
+      isFinalAgentEndLine:
+        "the agent_end / willRetry line rule; test-rpc-oneshot-child.ts (1) pins that only a final agent_end answers and (1)'s willRetry arm pins the retry that must not be cut off",
+      // The pump, separated from the run so a case can hand it PassThrough streams
+      // and assert the close without a process.
+      attachAgentEndStdinClose:
+        "the stdout pump and its single close; test-rpc-oneshot-child.ts (1)-(2) and (6) pin the line rule, the non-answer, and the stdout cap",
+      // The cap itself, named by no caller outside the module: an unbounded stdout
+      // accumulator is the parent's OOM, which is why it is asserted to exist.
+      ONE_SHOT_MAX_STDOUT_BYTES:
+        "the bound the pump drains past and drops; test-rpc-oneshot-child.ts (6) pins the overflow keeps nothing rather than a truncated stream a reader would misread",
+    },
+    canary: { symbol: "runOneShotChild", importer: "adversarial-verdict-reask-child.ts" },
+  },
 ];
