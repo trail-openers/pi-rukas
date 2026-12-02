@@ -17,28 +17,17 @@
  */
 
 import {
-  MEASURE_BUFFER,
   TERM,
   cleanup,
-  commitFiles,
   commitOne,
-  git,
   inspectWithCommandList,
-  isNameOnlyRead,
-  isNumstatRead,
-  isTipRead,
   listPath,
   passThrough,
   pushCommand,
-  remoteHas,
-  repo,
   reset,
   scanWith,
-  seedSha,
   gitFailure,
   killedRead,
-  type IdentityReadKind,
-  transport,
   groupOverflow,
   maxBufferOverflow,
 } from "./lib/hygiene-range-rig.ts";

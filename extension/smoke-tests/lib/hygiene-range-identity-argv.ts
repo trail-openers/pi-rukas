@@ -85,22 +85,6 @@ export const killedRead = () =>
   });
 
 /**
- * The shapes a row uses to make one identity read FAIL, and the selector that says which.
- *
- * A rejection has to look like the real thing: node's execFile failure carries `code`,
- * `killed`, `signal` and the git stderr, and the identity module reads those to tell an
- * absent repository from a broken read from a wall-clock kill. A plain `new Error()` would
- * let a row pass that production would classify differently.
- */
-
-/** Which identity read a sabotaged row means. */
-export type IdentityReadKind = "tip" | "nameOnly" | "numstat";
-
-/** The predicate for one identity read's argv. */
-export function isIdentityRead(kind: IdentityReadKind): (argv: readonly string[]) => boolean {
-  return kind === "tip" ? isTipRead : kind === "nameOnly" ? isNameOnlyRead : isNumstatRead;
-}
-/**
  * An executor that rejects every identity read of kind `kind`, and answers the rest through
  * `forward` — which the caller takes from the rig, so the reads it does not intercept still
  * run in the directory the SCAN named rather than the rig's clone.
