@@ -1,15 +1,16 @@
-
 import {
   TERM,
   cleanup,
   commitOne,
   inspectWith,
+  inspectWithList,
   isPatchRead,
   listPath,
   passThrough,
   pushCommand,
   recorder,
   reset,
+  unreadableListPath,
 } from "./lib/hygiene-range-rig.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
 
@@ -146,23 +147,41 @@ const HOST = TERM;
     named !== "" && named.includes("pi-rukas"),
     `and names the list's path, where the operator edits it (${JSON.stringify(named)})`,
   );
+  assert(SCRATCH_LIST !== "", "and the rig installed its own scratch list");
+
+  // The opposite state, which the same reader must NOT confuse with the one above: a list
+  // that is simply absent is not a fault, and the built-in generic set still applies. A
+  // reader that degraded "no list configured" to "unreadable" would refuse EVERY publish
+  // in the repo, and a control that only ever tests a readable list cannot see that.
+  await reset();
+  await commitOne("pkg/h.txt", "an ordinary public line\n", "chore: an ordinary commit");
+  const absentList = await inspectWithList(
+    pushCommand(),
+    passThrough,
+    `${unreadableListPath}-does-not-exist`,
+  );
   assert(
-    SCRATCH_LIST !== "",
-    "and the rig installed its own scratch list, which is what matched at all",
+    absentList === undefined,
+    `a configured-but-absent list is not a fault, and a clean publish stays allowed (${String(absentList?.reason).split("\n")[1]?.slice(0, 130)})`,
   );
 
-  const unreadable = await inspectWith(pushCommand(), passThrough, {
-    denylistOverride: {
-      state: "unreadable",
-      reason: "the denylist could not be read (EACCES)",
-    },
-  });
+  // The list is configured but the reader genuinely cannot read it (a directory where the
+  // file should be), so the state arrives through the reader and the guard's OWN
+  // classification is what the row tests. A pre-fabricated unreadable value would walk
+  // past the very branch this row exists to pin, and a guard that degraded an unreadable
+  // list to "no entries" would let the term through while reporting a checked publish.
+  const unreadable = await inspectWithList(pushCommand(), passThrough, unreadableListPath);
   assert(unreadable !== undefined, "an unreadable denylist is a refusal, never a clean scan");
   assert(
     unreadable?.verdict.kind === "unreadable",
-    `and the verdict says so rather than claiming a check ran (${String(unreadable?.verdict.kind)})`,
+    `and the verdict says the check did not run (${String(unreadable?.verdict.kind)}: ${String(unreadable?.reason).split("\n")[1]?.slice(0, 120)})`,
   );
   assert(!(unreadable?.reason ?? "").includes(HOST), "and the unreadable refusal quotes no term");
+  assert(
+    (unreadable?.reason ?? "").includes("not a regular file") ||
+      /could not be read/.test(unreadable?.reason ?? ""),
+    "and it says why, in the reader's own words",
+  );
   await reset();
 }
 

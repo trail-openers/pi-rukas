@@ -151,6 +151,39 @@ export const scanEnv = (): NodeJS.ProcessEnv =>
 
 /** The scratch list's path, exported so a row can assert the refusal NAMES it. */
 export const listPath = denylistPath;
+
+/**
+ * A list path the reader must call UNREADABLE: a directory, which is the shape the
+ * reader refuses on rather than treating as an empty list.
+ *
+ * The unreadable arm of the guard cannot be tested by handing it a pre-fabricated
+ * `{ state: "unreadable" }` value — the guard's own classification of that state is the
+ * thing under test, and an injected value walks straight past it. The honest input is a
+ * configured list the reader really cannot read, which git-style is a directory where the
+ * file should be: `statSync` succeeds, `isFile()` does not, and the reader answers with
+ * its own unreadable state and reason.
+ */
+export const unreadableListPath = path.join(root, "denylist-is-a-directory");
+mkdirSync(unreadableListPath, { recursive: true });
+
+/**
+ * The guard's verdict on `command`, with the DENYLIST PATH chosen by the caller.
+ *
+ * The list is read from the environment by the guard's own reader, so a row that wants a
+ * particular list state has to change what that reader is pointed at, not what it
+ * returns. This is the same entry point {@link inspectWith} uses; only the env it reads
+ * the configured path from differs.
+ */
+export const inspectWithList = (command: string, exec: ExecFn, list: string) => {
+  resetPublicHygieneRegistrationForTests();
+  resetDenylistCacheForTests();
+  const env = { ...scanEnv(), PI_ENSEMBLE_PUBLIC_DENYLIST: list } as NodeJS.ProcessEnv;
+  const read = (): DenylistRead => readPublicDenylist(env);
+  return inspectCommand(command, repo, exec, read, {
+    remoteUrl: githubUrl,
+    denylist: read(),
+  });
+};
 export const denyOf = (): ReturnType<typeof readPublicDenylist> => {
   resetDenylistCacheForTests();
   return readPublicDenylist(scanEnv());
