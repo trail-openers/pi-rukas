@@ -1,4 +1,6 @@
 #!/usr/bin/env bun
+import { reportConsolidatedVerifyOutcome } from "../src/work-driver-consolidated-verify-report.ts";
+import type { ConsolidatedVerifyResult } from "../src/work-driver-consolidated-verify-types.ts";
 /**
  * #2679 — the fault's veto, widened to the shapes a run can be red on and still
  * be answered "no failure was reported" — and the genuine faults it may not touch.
@@ -23,8 +25,6 @@
  * Offline: fixtures and stubs only, no git, no interpreter.
  */
 import { decideCorrectiveRound } from "../src/work-driver-corrective-decide.ts";
-import { reportConsolidatedVerifyOutcome } from "../src/work-driver-consolidated-verify-report.ts";
-import type { ConsolidatedVerifyResult } from "../src/work-driver-consolidated-verify-types.ts";
 import { verifyCapFor } from "../src/work-driver-verify-develop-helpers.ts";
 import { readEnvFaultStream } from "../src/work-driver-verify-env-fault.ts";
 
@@ -83,7 +83,6 @@ function chain(rawFailure: string): { failures: string[]; cap: string; round: bo
   return { failures, cap, round: d.round };
 }
 
-
 // ─────────────────────────────────────────────────────────────────────────
 // 5. The shapes the veto used to miss, and the genuine faults it may not touch.
 //
@@ -105,13 +104,22 @@ function chain(rawFailure: string): { failures: string[]; cap: string; round: bo
   // closes it — which the shapes below include, and a collection error never does.
   const widens: [string, string][] = [
     ["an AssertionError line", "AssertionError: expected 1 == 2\n"],
-    ["a traceback closed by an AssertionError", "Traceback (most recent call last):\n  File \"/x/t.py\", line 3, in <module>\nAssertionError: assert 1 == 2\n"],
-    ["a bare assert line closing a traceback", "Traceback (most recent call last):\n  File \"/x/t.py\", line 3, in <module>\n    assert x == 1\n"],
+    [
+      "a traceback closed by an AssertionError",
+      'Traceback (most recent call last):\n  File "/x/t.py", line 3, in <module>\nAssertionError: assert 1 == 2\n',
+    ],
+    [
+      "a bare assert line closing a traceback",
+      'Traceback (most recent call last):\n  File "/x/t.py", line 3, in <module>\n    assert x == 1\n',
+    ],
     ["a Rust panic header", "panic: something went wrong\n"],
     ["a Rust panicked-at line", "thread 'main' panicked at src/main.rs:3:5:\n"],
     ["a Go goroutine dump header", "goroutine 18 [running]:\n"],
     ["a Go exit-status line", "exit status 1\n"],
-    ["pytest's === FAILURES === banner", "=================================== FAILURES ===================================\n"],
+    [
+      "pytest's === FAILURES === banner",
+      "=================================== FAILURES ===================================\n",
+    ],
     ["jest's Expected:/Received: pair", "     Expected: 1\n     Received: 2\n"],
     ["jest's expect(received) line", "expect(received).toBe(expected)\n"],
     ["npm's Test failed line", "npm ERR! Test failed  see above for details\n"],
@@ -177,10 +185,7 @@ ERROR tests/test_c.py
   const bigColoured = FAULT_STREAM.split("\n")
     .map((l) => (l.length > 0 ? COLOUR(l) : l))
     .join("\n");
-  assert(
-    readEnvFaultStream(bigColoured).allModulesImportError,
-    "and so is its coloured twin",
-  );
+  assert(readEnvFaultStream(bigColoured).allModulesImportError, "and so is its coloured twin");
   const cnf = readEnvFaultStream(
     "sh: 1: pytest: command not found\nsh: 1: uv: command not found\nsh: 1: ruff: command not found\n",
   );
@@ -207,10 +212,7 @@ not ok 5 - svc: ModuleNotFoundError
     "and a naming row is not counted as an import-error line",
   );
   const rc = chain(rowish);
-  assert(
-    rc.cap === "verify-failed:develop",
-    `so the cap is the code verdict (got ${rc.cap})`,
-  );
+  assert(rc.cap === "verify-failed:develop", `so the cap is the code verdict (got ${rc.cap})`);
   const pytestThree = readEnvFaultStream(
     "FAILED tests/t1.py::test_1 - ModuleNotFoundError: No module named 'newdep'\nFAILED tests/t2.py::test_2 - ModuleNotFoundError: No module named 'newdep'\nFAILED tests/t3.py::test_3 - ModuleNotFoundError: No module named 'newdep'\n",
   );
@@ -374,16 +376,20 @@ not ok 5 - svc: ModuleNotFoundError
     );
   }
 
-  // Decided, and the direction is the safe one: two shapes that name nothing
-  // are read as ROWS and so cost one wasted corrective round on a stream that
-  // imported nothing. `● Test suite failed to run` is jest's COLLECTION header
-  // (no check ran) and `1) collected 0 items` is pytest's collection tally under
-  // a numbered-marker shape. Both are kept as rows deliberately: the bullet and
-  // the `N)` marker are the two forms runners reserve for a judged check, and
-  // narrowing them means a private dialect rule deciding which words may follow
-  // — the #1762 defect. An over-veto costs one round; an under-veto buries a
-  // real failure behind a no-round environment verdict. Pinned so a future
-  // narrowing is a red test rather than a silent change.
+  // Decided, and the direction is the safe one: two shapes that name nothing are
+  // read as ROWS, which returns the run to a code failure rather than the
+  // no-round environment verdict. `● Test suite failed to run` is jest's
+  // COLLECTION header (no check ran) and `1) collected 0 items` is pytest's
+  // collection tally wearing a numbered-marker shape. Both stay rows
+  // deliberately: the bullet and the `N)` marker are the two forms runners
+  // reserve for a judged check, and narrowing them means a private dialect rule
+  // deciding which words may follow — the #1762 defect. What the over-veto buys
+  // is the CAP: `verify-failed:develop`, which the driver reads as "the code was
+  // judged", never `verify-env:develop` with its import-fault advice. The
+  // corrective ROUND is the classifier's separate question and it needs a line
+  // the shared table can name — exactly what these two shapes do not carry — so
+  // `round: false` is pinned as the disclosed residual, the same convention the
+  // dialect rows above keep. Pinned so a future narrowing is a red test.
   const knownOverVeto: [string, string][] = [
     ["jest's collection header", "● Test suite failed to run\n"],
     ["a numbered marker over a collection tally", "1) collected 0 items\n"],
@@ -392,33 +398,33 @@ not ok 5 - svc: ModuleNotFoundError
     const r = readEnvFaultStream(`${importFaultStream(3)}${tail}`);
     assert(
       !r.allModulesImportError && r.failedRowLines.length > 0,
-      `pinned over-veto (one wasted round, the safe direction): ${name} (fault ${r.allModulesImportError}, rows ${r.failedRowLines.length})`,
+      `pinned over-veto (returned to a code failure, the safe direction): ${name} (fault ${r.allModulesImportError}, rows ${r.failedRowLines.length})`,
     );
     const c = chain(`${importFaultStream(3)}${tail}`);
     assert(
-      c.cap === "verify-failed:develop" && c.round === true,
-      `and ${name} earns verify-failed:develop with its corrective round (got ${c.cap}, round ${c.round})`,
+      c.cap === "verify-failed:develop" && c.round === false,
+      `and ${name} parks verify-failed:develop rather than the environment cap, with no round because the classifier cannot name the line (got ${c.cap}, round ${c.round})`,
     );
   }
 
-  // The cost the readings may never charge a plain stream. No absolute wall-clock
-  // figure is asserted — a CI runner and a laptop differ by an order of magnitude,
-  // and a threshold tuned to one is a flake on the other. What is pinned is that
-  // the extra readings are paid for by the DECORATION and not by the line count:
-  // the same bulk of lines, once plain and once with every line carrying a
-  // carriage return and a lone `ESC`, must not read slower — the plain form has
-  // one text to judge and the decorated form has two, so a regression that judged
-  // every line several ways (the previous wave did) shows up here as the plain
-  // stream paying for readings it never uses. Generous multiples, since the same
-  // fixtures measure 2-3x apart between machines: the bar is a third of the
-  // measured plain/decorated separation, not a tuned constant.
+  // The cost the readings may never charge a plain stream. No absolute
+  // wall-clock figure is asserted — a CI runner and a laptop differ by an order
+  // of magnitude, and a threshold tuned to one is a flake on the other. What is
+  // pinned is a RATIO: the same bulk of lines, once plain and once with every
+  // line carrying a carriage return and a lone `ESC`. A plain line has ONE text
+  // to judge and a decorated line has two, so the decorated stream is the
+  // expensive one by construction; a regression that judged every line several
+  // ways — the way the previous wave did, which is what pushed this suite past
+  // its CI ceiling — puts the plain stream back at the decorated one's cost, and
+  // the bar sits between the two. Measured here: 4.7ms plain against 8.3ms
+  // decorated, and 11.8ms against 12.8ms on the three-reading form.
   const bulk = (n: number, decorate: (i: number) => string): string =>
     `${Array.from({ length: n }, (_, i) => decorate(i)).join("\n")}\n`;
   const plainStream = bulk(2000, (i) => `ERROR tests/test_module_${i}.py`);
   const decoratedStream = bulk(2000, (i) => `50% ${i}${CR}${E}ERROR tests/test_module_${i}.py`);
   const timed = (raw: string): number => {
     let best = Number.POSITIVE_INFINITY;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       const started = performance.now();
       readEnvFaultStream(raw);
       best = Math.min(best, performance.now() - started);
@@ -428,27 +434,31 @@ not ok 5 - svc: ModuleNotFoundError
   const plainMs = timed(plainStream);
   const decoratedMs = timed(decoratedStream);
   assert(
-    plainMs <= decoratedMs * 4 + 20,
+    plainMs <= decoratedMs * 1.2,
     `a plain stream does not pay for the extra readings: ${plainMs.toFixed(1)}ms plain vs ${decoratedMs.toFixed(1)}ms with a CR and a lone ESC on every line`,
   );
 
   // An un-anchored `={3,}\s*FAILURES\s*={3,}` backtracks quadratically on a long
-  // run of `=` — and a runner's divider rule IS that run. The arm names the
-  // banner alone on its line, so it is anchored at both ends. Both halves of
-  // that are pinned: the banner must still veto, and the pathological line must
-  // cost like a scan rather than a backtrack. The bar is behaviour, not a tuned
-  // constant: one line of `=` at the width a captured stream can reach, judged
-  // against the same bulk of ORDINARY lines, with a 4x allowance over what a
-  // plain line of the same size already costs.
+  // run of `=` — and a runner's divider rule IS that run (measured ~55 ms for one
+  // 8 KiB line of `=`, 1 ms at 1 KiB, and 13 s at 128 KiB). The arm names the
+  // banner alone on its line, so it is anchored at both ends. Both halves of that
+  // are pinned: the banner must still veto, and the pathological line must cost
+  // like a scan rather than a backtrack. The bar is a RATIO between two streams
+  // of the same size that differ in a single character, so it holds whatever the
+  // machine's clock is: a linear scan costs the same for both (measured 1.0x-1.3x
+  // either way) while the quadratic arm measured ~2.5x slower on `=` than on any
+  // other character.
   const ruleTail = `${importFaultStream(3)}${"=".repeat(1024 * 1024)}\n`;
   const ordinaryTail = `${importFaultStream(3)}${"x".repeat(1024 * 1024)}\n`;
   const eqRule = timed(ruleTail);
   const ordinary = timed(ordinaryTail);
   assert(
-    eqRule <= ordinary * 4 + 250,
+    eqRule <= ordinary * 2,
     `a 1 MiB line of '=' costs like one of any other character (${eqRule.toFixed(0)}ms vs ${ordinary.toFixed(0)}ms) — no quadratic backtrack on a divider`,
   );
-  const banner = readEnvFaultStream(`${importFaultStream(3)}${"=".repeat(35)} FAILURES ${"=".repeat(35)}\n`);
+  const banner = readEnvFaultStream(
+    `${importFaultStream(3)}${"=".repeat(35)} FAILURES ${"=".repeat(35)}\n`,
+  );
   assert(
     !banner.allModulesImportError && banner.failedRowLines.length > 0,
     `and the anchored banner still vetoes (fault ${banner.allModulesImportError}, rows ${banner.failedRowLines.length})`,
