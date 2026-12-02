@@ -205,6 +205,13 @@ try {
       captured.find(
         (l) => l.includes("work-driver-explore-reask") && l.includes("got no answer"),
       ) ?? "";
+    // The child's OWN failure line is the second print of the same diagnosis: the
+    // caller that decides what the step does next is the load-bearing one, and the
+    // child's line is the one an operator greps when no consumer ran.
+    const childLine =
+      captured.find(
+        (l) => l.includes("work-driver-explore-reask") && l.includes("answered nothing"),
+      ) ?? "";
     assert(
       asked !== undefined && asked.asked === true && asked.answered === false,
       `(5) the dispatch consumer records a real ask that got nothing (${JSON.stringify(asked)})`,
@@ -226,6 +233,12 @@ try {
     assert(
       line.includes("FATAL explore re-ask died"),
       `(5) and the head of the child's own words survive the clip (${JSON.stringify(line)})`,
+    );
+    assert(
+      childLine.includes("answered nothing") &&
+        childLine.includes("exit=9") &&
+        childLine.includes("line two of the death"),
+      `(5) and the child's own failure line carries the same diagnosis, not only the consumer's (${JSON.stringify(childLine)})`,
     );
   }
 } finally {

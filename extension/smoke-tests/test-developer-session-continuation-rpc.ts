@@ -29,6 +29,7 @@ import {
   spawnDeveloperContinuationChild,
 } from "../src/developer-session-continuation.ts";
 import { FIXER_ROLE } from "../src/lean/step-budget.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { type RpcStubStage, agentEndLine, createRpcStubStage } from "./lib/rpc-eof-stub.ts";
 
@@ -113,6 +114,38 @@ try {
     assert(
       out.ok === false && "reason" in out,
       "(2) and no existing field of the failure arm was replaced",
+    );
+  }
+
+  // ── (2b) THE FAILURE LINE THE WAVE READS CARRIES THE DIAGNOSIS ───────────
+  // The row's fields are worth nothing if no consumer prints them, so the line the
+  // review wave greps when a continuation dies is asserted, not assumed.
+  {
+    const captured: string[] = [];
+    const realWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+      captured.push(chunk.toString());
+      return true;
+    }) as typeof process.stderr.write;
+    try {
+      await withEnv({ PI_ENSEMBLE_DEBUG: "1" }, () =>
+        ask({
+          stderrLines: ["FATAL resumed child died here", "second line"],
+          exitBeforeAnswer: true,
+          exitCode: 8,
+        }),
+      );
+    } finally {
+      process.stderr.write = realWrite;
+    }
+    const line = captured.find((l) => l.includes("developer-session-continuation")) ?? "";
+    assert(
+      line.includes("answered nothing") && line.includes("exit=8") && line.includes("second line"),
+      `(2b) the continuation's failure line carries its reason, exit and stderr (${JSON.stringify(line)})`,
+    );
+    assert(
+      !line.includes("\n\n"),
+      `(2b) and it stays one log line — its newlines are flattened (${JSON.stringify(line)})`,
     );
   }
 
