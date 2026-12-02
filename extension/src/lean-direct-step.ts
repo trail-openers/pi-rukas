@@ -61,6 +61,8 @@ export interface DirectConfig {
 
 /** Why the attempt fell through, in the words the step log and the report carry. */
 export const DIRECT_FELL_EMPTY = "the direct attempt kept no source change";
+/** Appended when the fall-through followed an empty completion that was dispatched once more. */
+export const DIRECT_EMPTY_RETRIED = "an empty completion was retried once";
 export const DIRECT_FELL_NO_HEAD = "the direct attempt left no commit";
 /** The run's build purse was already spent when the step was entered, so it bought nobody. */
 export const DIRECT_FELL_PURSE = "the run's build purse was already spent";
@@ -211,6 +213,7 @@ export async function runDirectAttempt(
   // arming about a child it never armed is how a stop goes unseen.
   let firedOnChild: BudgetFired | undefined;
   let lengthRebought = false;
+  let emptyRetried = false;
   for (let tries = 0; ; tries++) {
     const budget = deps.arm(config.config.buildRow);
     const result = await deps.dispatch(
@@ -242,6 +245,21 @@ export async function runDirectAttempt(
       lengthRebought = true;
       continue;
     }
+    // A child that completed with no text, no tool call and no source change made no decision: it
+    // is a dead dispatch, so the same brief is dispatched once more under the same purse.
+    if (
+      !emptyRetried &&
+      result.ok &&
+      result.text.trim() === "" &&
+      result.toolUses.length === 0 &&
+      (result.observedToolCalls ?? 0) === 0 &&
+      tries < retriesAllowed &&
+      (await changedSource(deps.exec, wt, headBefore, config.config.verify)) === 0
+    ) {
+      trace("lean/direct: child completed empty — dispatching it once more");
+      emptyRetried = true;
+      continue;
+    }
     // A child that died is not a verdict on the work: the fold below keeps what it wrote, and
     // `review` judges the result. A child that died WITHOUT writing anything folds to nothing and
     // falls through, which is the same answer an empty reply gets.
@@ -267,7 +285,13 @@ export async function runDirectAttempt(
   });
 
   if (fold === undefined || fold.files.length === 0)
-    return fell(fold === undefined ? DIRECT_FELL_NO_HEAD : DIRECT_FELL_EMPTY);
+    return fell(
+      fold === undefined
+        ? DIRECT_FELL_NO_HEAD
+        : emptyRetried
+          ? `${DIRECT_FELL_EMPTY} (${DIRECT_EMPTY_RETRIED})`
+          : DIRECT_FELL_EMPTY,
+    );
 
   const head = await deps
     .exec("git", { argv: ["rev-parse", "HEAD"], cwd: wt, timeout: 30_000, maxBuffer: 1024 * 1024 })

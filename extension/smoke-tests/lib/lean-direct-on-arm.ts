@@ -122,8 +122,8 @@ export interface ChildTurn {
   /** Files this turn COMMITTED itself — the state a real seat can also hand the fold, and the one
    *  the fold's reset must undo. */
   committed?: ChildWrites;
-  /** The child answered without writing anything. */
-  emptyAnswer?: boolean;
+  /** The child answered without writing anything; `"blank"`: with no text or tool call either. */
+  emptyAnswer?: boolean | "blank";
   /** The child's final turn's stop reason (`"length"`: cut at its output cap). */
   stopReason?: string;
   /** Git commands the child runs in the tree after its writes (amend, reset, detach). */
@@ -284,6 +284,8 @@ export async function runDirectCase(opts: {
       ) as unknown as DispatchResult;
     if (turn.stopReason !== undefined)
       return { ...childResult(), text: "", stopReason: turn.stopReason } as unknown as DispatchResult;
+    if (turn.emptyAnswer === "blank")
+      return { ...childResult(), text: "", toolUses: [] } as unknown as DispatchResult;
     if (turn.emptyAnswer === true)
       return { ...childResult(), text: "" } as unknown as DispatchResult;
     if (turn.dies !== undefined)
