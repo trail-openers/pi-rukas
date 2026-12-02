@@ -49,14 +49,15 @@ import { trace } from "./trace.ts";
  *  its newlines here, once, rather than three callers inventing three clip lengths. */
 const ONE_SHOT_TRACE_TAIL_CHARS = 200;
 
+/** What a failure row may say about the child it names, and what a failure line may read:
+ *  the two diagnosis fields every one-shot caller carries. */
+export type OneShotFailureFields = { stderrTail?: string; exit?: OneShotChildExit };
+
 /** The diagnosis of a failed one-shot child as it appears on a trace line: the exit the child
  *  reported and the last thing it printed, in that order — of a dying child the last thing it
  *  printed is what names why. A child that reported nothing contributes nothing, so a silent
  *  failure stays the bare reason rather than a row of empty fields. */
-export function oneShotFailureDetail(run: {
-  stderrTail?: string;
-  exit?: OneShotChildExit;
-}): string {
+export function oneShotFailureDetail(run: OneShotFailureFields): string {
   const exit = run.exit;
   const status =
     exit === undefined || (exit.exitCode === undefined && exit.signal === undefined)

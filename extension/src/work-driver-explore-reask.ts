@@ -311,7 +311,7 @@ async function runExploreReaskChild(
   }
   if (text === "") {
     const failure = { ok: false as const, reason: "no-answer" as const, ...detailFields(run) };
-    traceWarnReask(`the child answered nothing${oneShotFailureDetail(failure)} for ${args.cwd}`);
+    traceWarnReask(`the child answered nothing${oneShotFailureDetail(failure)}`);
     return failure;
   }
   return { ok: true, text };

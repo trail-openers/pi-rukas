@@ -3,15 +3,12 @@
  * what happens to the disposable tree while it exists, the other half of the
  * lifetime seam that put its creation and destruction in `review-tree.ts`.
  */
-import { CONTINUATION_SOURCE_TAG } from "../developer-session-continuation.ts";
 import {
   continuationBoundMs,
   continuationPrompt,
   continuationRow,
   fixerWasTruncated,
 } from "../fixer-truncation.ts";
-import { oneShotFailureDetail } from "../rpc-oneshot-child.ts";
-import { traceWarn } from "../trace.ts";
 import type { DispatchResult } from "../types.ts";
 import { normaliseBuild } from "./build-normalise.ts";
 import { throwIfDispatchFailed } from "./dispatch-verdict.ts";
@@ -110,7 +107,7 @@ export async function askTruncatedFixer(
   if (truncated !== true || seam === undefined) return false;
   const transcript = opts.fixer.transcriptPath;
   if (typeof transcript !== "string" || transcript === "") return false;
-  const out = await seam({
+  const outcome = await seam({
     transcriptPath: transcript,
     role: opts.fixer.role,
     cwd: opts.worktree,
@@ -119,17 +116,7 @@ export async function askTruncatedFixer(
     prompt: continuationPrompt(opts.issue, opts.findings),
     ...(opts.workCycleTrust === undefined ? {} : { workCycleTrust: opts.workCycleTrust }),
   });
-  // A failed continuation is billed as a row and the wave reports it as TRIED, so
-  // without this line the wave's log would say a child was asked and never say what
-  // it left behind. The tail and exit are redacted and bounded at the stream
-  // (`rpc-oneshot-child.ts`); the clip and newline flattening are the
-  // shared log-line rule in `rpc-oneshot-child.ts`.
-  if (out.ok !== true) {
-    traceWarn(
-      `${CONTINUATION_SOURCE_TAG}: #${String(opts.issue)} continuation got no answer (${out.reason}${oneShotFailureDetail(out)})`,
-    );
-  }
-  opts.rows.push(continuationRow(out, opts.fixer.role, opts.worktreeRunId));
+  opts.rows.push(continuationRow(outcome, opts.fixer.role, opts.worktreeRunId));
   return true;
 }
 
