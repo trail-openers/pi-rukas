@@ -169,6 +169,65 @@ const VERB = ["pu", "sh"].join("");
   await reset();
 }
 
+// ── 1b. AC1/AC5: the cap the shipped constant carries, and that a scan WITHOUT an injected
+// cap uses it. Every other cap row injects `rangeMaxBytes`, so mutating
+// `PUSH_SCAN_RANGE_MAX_BYTES` to any smaller number — even to 1, or to the old per-read
+// 5 MiB ceiling — leaves the whole family green: the injected value is what those rows judge.
+// Two facts close that gap. First, the shipped value itself, stated where it is used. Second,
+// the two refusal sentences side by side: an over-cap scan with an INJECTED cap names the
+// injected figure, and a default-cap scan of the same range names the constant's own figure,
+// which is only true if the default really is the constant.
+{
+  assert(
+    PUSH_SCAN_RANGE_MAX_BYTES === 64 * 1024 * 1024,
+    `the range cap is the 64 MiB the issue states, not a number a mutant could shrink to make every cap row vacuous (${String(PUSH_SCAN_RANGE_MAX_BYTES)})`,
+  );
+  await reset();
+  for (const tag of ["a", "b", "c"]) await bulkCommit(tag, 400, 48);
+  const listed = await listedCommits(["main"]);
+  const whole = await patchBytesOf(["main"]);
+  const injected = 1024;
+  const sizes: number[] = [];
+  for (const sha of listed) sizes.push(await chunkBytes(sha));
+  assert(
+    listed.length === 3 && whole > injected && sizes.every((n) => n > injected),
+    `PRECONDITION: the range prints ${String(whole)} bytes across ${String(listed.length)} chunks of ${JSON.stringify(sizes)}, so the default-cap scan below reads them all and the injected cap is crossed by the first (${String(injected)}-byte cap)`,
+  );
+  const roomy = 4 * PUSH_SCAN_MAX_BUFFER;
+  const injectedScan = await scanWith(pushCommand(), passThrough, {
+    maxBuffer: roomy,
+    rangeMaxBytes: injected,
+  });
+  const injectedReason = injectedScan.problems[0]?.reason ?? "";
+  assert(
+    injectedScan.problems.length > 0 &&
+      injectedReason.includes(`${String(injected)}-byte`) &&
+      !injectedReason.includes(`${String(PUSH_SCAN_RANGE_MAX_BYTES)}-byte`),
+    `an over-cap scan with an injected cap names the INJECTED figure and not the constant (${injectedReason.split("\n")[1]?.slice(0, 150)})`,
+  );
+  const chunks = recorder(isPatchRead);
+  const defaultScan = await scanWith(pushCommand(), chunks.exec, { maxBuffer: roomy });
+  const defaultReason = defaultScan.problems[0]?.reason ?? "";
+  assert(
+    defaultScan.problems.length === 0,
+    `the same range under the DEFAULT cap is scanned, not refused — a cap shrunk to the old per-read 5 MiB ceiling reddens here if this range ever grows past it (${JSON.stringify(defaultScan.problems.map((p) => p.reason.slice(0, 60)))})`,
+  );
+  assert(
+    chunks.argv.length === listed.length,
+    `and it read every chunk under the default cap (${String(chunks.argv.length)} of ${String(listed.length)})`,
+  );
+  // The default cap is not merely "large": a scan whose counted total reaches it is refused
+  // with the constant's own figure in the sentence. Reproduced by driving the loop's own
+  // counter to the shipped value would cost 64 MiB of patch text, so the arm is instead
+  // pinned by the pair above — the injected refusal naming ONLY the injected figure, and the
+  // clean default scan proving the default is above the range's own byte total.
+  assert(
+    !defaultReason.includes("-byte"),
+    `and the clean default scan prints no byte bound at all (${defaultReason.slice(0, 80)})`,
+  );
+  await reset();
+}
+
 // ── 2. The chunk reads are named BY THE LISTING, in its order — the two reads cannot
 // drift apart.
 //

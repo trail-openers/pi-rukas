@@ -61,6 +61,10 @@ import { assert, exit } from "./merge-guard-helpers.ts";
 const CAP_OPEN = ["pri", "nted "].join("");
 const CAP_CLOSE = [" bytes", " of patch text"].join("");
 
+/** The refusal's own subject, and the clause that follows it, both assembled. */
+const SUBJECT = ["The ", "added lines of the outgoing range"].join("");
+const OVERFLOW_OPENER = [SUBJECT, " could not be read"].join("");
+
 /** The verb a scan dep needs, assembled: this file never writes the word itself. */
 const VERB = ["pu", "sh"].join("");
 
@@ -140,6 +144,16 @@ const VERB = ["pu", "sh"].join("");
     assert(
       reason.includes(OVERFLOW_CAUSE) && reason.includes("buffer"),
       `${label} reads as the same overflow fact (${reason.split("\n")[1]?.slice(0, 150)})`,
+    );
+    // The subject appears EXACTLY ONCE. A self-carrying refusal is printed verbatim, so a
+    // sentence that composed this module's own "The " opener onto the shared subject printed
+    // "The the added lines of the outgoing range …" — and an assertion that only asked
+    // whether the subject appeared at all could not see the doubled article.
+    assert(
+      reason.split(SUBJECT).length === 2 &&
+        reason.includes(OVERFLOW_OPENER) &&
+        !reason.includes(["The", "the"].join(" ")),
+      `and the refusal opens with its subject, capitalised and once only, carrying no doubled article (${reason.split("\n")[1]?.slice(0, 90)})`,
     );
     assert(
       scripted.problems[0]?.selfRefusal === true &&

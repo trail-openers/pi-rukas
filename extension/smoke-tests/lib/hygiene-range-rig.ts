@@ -89,7 +89,7 @@ export const scanOpts = (command: string): { command: string; pushVerb: string }
  * reason.
  */
 export const OVERFLOW_CAUSE = ["the", "output", "of", "the", "read", "overflowed", "its"].join(" ");
-export const RANGE_SUBJECT = ["the", "added", "lines", "of", "the", "outgoing", "range"].join(" ");
+export const RANGE_SUBJECT = ["added", "lines", "of", "the", "outgoing", "range"].join(" ");
 
 /** node's own overflow rejection, on the `execFile` path the push scan takes. */
 export const maxBufferOverflow = (stderr = ""): Error & Record<string, unknown> =>

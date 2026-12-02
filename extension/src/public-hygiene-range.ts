@@ -111,8 +111,8 @@ export const RANGE_PATCH_SUBCOMMAND = "log";
  */
 export const RANGE_PATCH_FLAGS = ["--patch", "--format="] as const;
 
-/** The clause every refusal of this read opens with, exported as DATA. */
-export const RANGE_READ_SUBJECT = "the added lines of the outgoing range";
+/** The clause every refusal opens with, as data; no leading article, which `subject()` adds. */
+export const RANGE_READ_SUBJECT = "added lines of the outgoing range";
 
 /** The location a problem of this read carries — the same surface the scan has always named. */
 const LOCATION = "added lines";
@@ -390,7 +390,7 @@ function chunkFailureRefusal(
     // renderer supplies its usual subject and remedy.
     return {
       location: LOCATION,
-      reason: `the added lines could not be read (${codeOf(err)})`,
+      reason: `the ${RANGE_READ_SUBJECT} could not be read (${codeOf(err)})`,
     };
   }
   const bound = boundOf(err, maxBuffer);
