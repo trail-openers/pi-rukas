@@ -33,7 +33,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../../src/exec.ts";
-import { readPublicDenylist, resetDenylistCacheForTests } from "../../src/public-denylist.ts";
+import {
+  type DenylistRead,
+  readPublicDenylist,
+  resetDenylistCacheForTests,
+} from "../../src/public-denylist.ts";
 import {
   inspectCommand,
   resetPublicHygieneRegistrationForTests,
@@ -144,6 +148,9 @@ export const githubUrl = async (_remote: string): Promise<string> => GIT_URL;
 /** The pinned denylist read every scan and hook in these suites uses. */
 export const scanEnv = (): NodeJS.ProcessEnv =>
   ({ ...gitEnv, PI_ENSEMBLE_PUBLIC_DENYLIST: denylistPath }) as NodeJS.ProcessEnv;
+
+/** The scratch list's path, exported so a row can assert the refusal NAMES it. */
+export const listPath = denylistPath;
 export const denyOf = (): ReturnType<typeof readPublicDenylist> => {
   resetDenylistCacheForTests();
   return readPublicDenylist(scanEnv());
@@ -349,18 +356,28 @@ export const denyOfScan = async () => {
   return readPublicDenylist(scanEnv());
 };
 
-/** The guard's verdict, with the once-per-process caches reset as the guard requires. */
+/**
+ * The guard's verdict, with the once-per-process caches reset as the guard requires.
+ *
+ * `denylistOverride` exists for the one arm a rig cannot produce by writing a file: a
+ * list the guard CANNOT read. An unreadable list is the shape that turns a guard into a
+ * no-op — it has no entries to match, and a guard that read that as "clean" would let
+ * every private term in the range out while reporting success — and the only honest way
+ * to hand it over is as the same typed answer the reader returns.
+ */
 export const inspectWith = (
   command: string,
   exec: ExecFn,
-  extra: { maxBuffer?: number; rangeMaxBytes?: number } = {},
+  extra: { maxBuffer?: number; rangeMaxBytes?: number; denylistOverride?: DenylistRead } = {},
 ) => {
   resetPublicHygieneRegistrationForTests();
   resetDenylistCacheForTests();
-  return inspectCommand(command, repo, exec, () => denyOf(), {
+  const list = extra.denylistOverride ?? denyOf();
+  const { denylistOverride, ...rest } = extra;
+  return inspectCommand(command, repo, exec, () => list, {
     remoteUrl: githubUrl,
-    denylist: denyOf(),
-    ...extra,
+    denylist: list,
+    ...rest,
   });
 };
 
