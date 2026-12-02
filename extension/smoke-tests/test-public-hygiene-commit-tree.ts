@@ -38,16 +38,19 @@ import {
 } from "../src/public-hygiene-guard.ts";
 import {
   COMMIT_TREE_VERB,
+  commitTreeMessageReason,
   isCommitTreeArgv,
 } from "../src/public-hygiene-plumbing.ts";
+import { refusalFor } from "../src/public-hygiene-refusals.ts";
 import { scanPublishSurfaces } from "../src/public-hygiene-scan.ts";
 import {
-  resetVisibilityCacheForTests,
   type VisibilityFn,
+  resetVisibilityCacheForTests,
 } from "../src/public-hygiene-visibility.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { leaks, scratchDenylist, scratchDir } from "./lib/hygiene-denylist-fixture.ts";
+import { between } from "./lib/hygiene-refusal-clause.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
 
 const GIT = ["gi", "t"].join("");
@@ -57,6 +60,11 @@ const MSG = ["-", "m"].join("");
 const FILE = ["-", "F"].join("");
 const AM = ["-a", "m"].join("");
 const PUSH = ["pu", "sh"].join("");
+/** The renderer's body-file advice, assembled so a refusal that prints it is caught. */
+const BODY_FILE = ["--", "body", "-", "file"].join("");
+const FIELD_FILE = ["field", "=", "@", "file"].join("");
+/** The subject this module's own sentence prints, spelled the same way here. */
+const LOCATION_PHRASE = ["commit", "message"].join(" ");
 
 /** A tree object id: the operand that must never be read as the message. */
 const TREE_OID = "0123456789abcdef0123456789abcdef01234567";
@@ -73,7 +81,8 @@ writeFileSync(path.join(dir, "msg.txt"), `deploy to ${TERM} tonight\n`, "utf8");
 writeFileSync(path.join(dir, "clean.txt"), "chore: a perfectly public note\n", "utf8");
 
 /** The plumbing command, built from the same fragments every row uses. */
-const ct = (flags: string): string => `${GIT} ${COMMIT_TREE_VERB} ${TREE_OID} -p ${PARENT} ${flags}`;
+const ct = (flags: string): string =>
+  `${GIT} ${COMMIT_TREE_VERB} ${TREE_OID} -p ${PARENT} ${flags}`;
 
 async function ask(command: string, visibility?: VisibilityFn) {
   resetPublicHygieneRegistrationForTests();
@@ -103,10 +112,16 @@ await withEnv(env, async () => {
     { label: "-m bundled cluster", command: ct(`${AM}${TERM}`) },
     { label: "-F file", command: ct(`${FILE} msg.txt`) },
     { label: "-F glued file", command: ct(`${FILE}msg.txt`) },
-    { label: "--file", command: ct(`--file msg.txt`) },
+    { label: "--file", command: ct("--file msg.txt") },
     { label: "wrapped by sudo", command: `sudo ${ct(`${MSG}${TERM}`)}` },
-    { label: "absolute git path", command: `/usr/bin/${GIT} ${COMMIT_TREE_VERB} ${TREE_OID} -p ${PARENT} ${MSG} ${TERM}` },
-    { label: "git -C <dir>", command: `${GIT} -C ${dir} ${COMMIT_TREE_VERB} ${TREE_OID} -p ${PARENT} ${MSG} ${TERM}` },
+    {
+      label: "absolute git path",
+      command: `/usr/bin/${GIT} ${COMMIT_TREE_VERB} ${TREE_OID} -p ${PARENT} ${MSG} ${TERM}`,
+    },
+    {
+      label: "git -C <dir>",
+      command: `${GIT} -C ${dir} ${COMMIT_TREE_VERB} ${TREE_OID} -p ${PARENT} ${MSG} ${TERM}`,
+    },
   ];
   for (const { label, command } of dirtyForms) {
     const d = await ask(command, PUBLIC);
@@ -138,6 +153,90 @@ await withEnv(env, async () => {
     );
   }
 
+  // The whole-refusal arm, read back as the agent reads it. A denylist MATCH on a
+  // message is decided by the SHARED hit pass (`firstHit()` ->
+  // `publicTextProblem()`), not by this module - the module header names the
+  // suites that police that line - so what is pinned here is the arm this module
+  // does own: a problem that carries its own whole refusal, `selfRefusal`, which
+  // `refusalFor()` prints verbatim. Drop the marking and the renderer wraps the
+  // clause in its own subject and appends the body-file remedy, so the row below
+  // reddens on exactly that mutation. A message refusal's clause is driven through
+  // the shared readers with an operand the guard cannot open at all: that is what
+  // makes the problem arm, and `location: "commit message"` is the one location
+  // whose generic remedy already mentions `-m` and `-F` - so the body-file and
+  // gh-field phrases below can only ever come from the generic arm, never from the
+  // sentence this module prints.
+  //
+  // `between` is used the way the push-source suites use it: an assertion that some
+  // phrase appears somewhere in a refusal proves nothing, because every arm can
+  // print it for an unrelated reason. The fragment between the two phrases this
+  // module owns is the answer, and it is the cause plus the denylist LINE NUMBER.
+  const unreadable = await ask(ct(`${FILE} ${path.join(dir, "no-such-message-file.txt")}`), PUBLIC);
+  assert(
+    blocked(unreadable) && unreadable?.verdict.kind === "unreadable",
+    `the message-file arm of the refusal is reached (got ${unreadable?.verdict?.kind ?? "allow"})`,
+  );
+  const reason = unreadable?.reason ?? "";
+  const printed = between(
+    reason,
+    `The ${LOCATION_PHRASE} of the ${COMMIT_TREE_VERB.toLowerCase()} `,
+    ".",
+  );
+  assert(
+    printed !== "" &&
+      !printed.includes(BODY_FILE) &&
+      !printed.includes(FIELD_FILE) &&
+      !printed.includes(FILE),
+    `the clause this module prints carries no body-file, gh-field or message-file advice (${JSON.stringify(printed)})`,
+  );
+  // The two phrases the generic renderer owns, and the two the commit-message
+  // remedy owns. They are assembled here so the row below can name them: a
+  // commitment this module never printed any of them is what the marking buys, and
+  // the arm that prints them is the arm the marking closes.
+  const GENERIC_ADVICE = [
+    ["--", "body"].join(""),
+    ["fiel", "d="].join(""),
+    ["@", "file"].join(""),
+    ["put the bo", "dy"].join(""),
+  ];
+  for (const advice of [...GENERIC_ADVICE, BODY_FILE, FIELD_FILE]) {
+    assert(
+      !reason.includes(advice),
+      `the printed refusal carries no ${advice} advice, which is what drops selfRefusal prints`,
+    );
+  }
+  assert(
+    !printed.includes("the added lines") && !reason.includes("added lines ("),
+    "a message refusal cites no path and no sha - those belong to an added line",
+  );
+  // The denylist arm of the same sentence, and the one locator it is allowed to
+  // print: the denylist entry's LINE NUMBER, and neither the term nor a path nor a
+  // sha. `denylist line 9` is the row of the scratch list this fixture matches (the
+  // fixture writes its terms one per line, and line 9 of the file is the last).
+  const cited = commitTreeMessageReason("a private-denylist entry matched it", 9);
+  assert(
+    cited.includes("denylist line 9)"),
+    `the match sentence cites the entry's line number (${JSON.stringify(cited.slice(0, 160))})`,
+  );
+  for (const advice of [BODY_FILE, FIELD_FILE, `${FILE} `, `${FILE}=`]) {
+    assert(!cited.includes(advice), `the match sentence carries no ${advice.trim()} advice`);
+  }
+  assert(
+    !cited.includes("the added lines") && !cited.includes("added lines ("),
+    "and cites no path and no sha",
+  );
+  leaks(cited, "the denylist match sentence");
+  // The renderer honours the marking: a problem that owns its refusal comes back
+  // from `refusalFor()` verbatim, which is the only route the guard takes.
+  assert(
+    refusalFor(
+      { location: LOCATION_PHRASE, reason: cited, selfRefusal: true },
+      undefined,
+      undefined,
+    ) === cited,
+    "the guard's renderer prints this module's sentence verbatim",
+  );
+
   // The reader, not just the verdict: the message the guard matched is the message
   // git would write. `-am<term>` publishes `<term>` (getopt hangs the value on the
   // cluster's `m`), and the tree operand is never collected as prose.
@@ -152,10 +251,7 @@ await withEnv(env, async () => {
     !scan.texts.some((t) => t.text.includes(TREE_OID)),
     "the tree operand is never read as the message",
   );
-  assert(
-    !scan.texts.some((t) => t.text.includes(PARENT)),
-    "nor is the -p parent operand",
-  );
+  assert(!scan.texts.some((t) => t.text.includes(PARENT)), "nor is the -p parent operand");
   assert(
     scanPublishSurfaces(ct(`${AM}q${TERM}`), dir).texts.some((t) => t.text === `q${TERM}`),
     "a bundled cluster keeps the letters after m in the message, as getopt parses them",
@@ -173,7 +269,7 @@ await withEnv(env, async () => {
   );
   assert(
     !isCommitTreeArgv([GIT, "log", COMMIT_TREE_VERB]),
-    "a commit-tree that is an operand of another git verb is not the plumbing verb"
+    "a commit-tree that is an operand of another git verb is not the plumbing verb",
   );
   assert(
     !isCommitTreeArgv(["docker", "run", "image", COMMIT_TREE_VERB, MSG, "x"]),
@@ -212,9 +308,12 @@ await withEnv(env, async () => {
   // ─────────────────────────────────────────────────────────────────────────
   const allowed: readonly { label: string; command: string }[] = [
     { label: "clean -m", command: ct(`${MSG} chore-a-perfectly-public-note`) },
-    { label: "clean --message", command: ct(`--message chore-a-perfectly-public-note`) },
+    { label: "clean --message", command: ct("--message chore-a-perfectly-public-note") },
     { label: "clean -F", command: ct(`${FILE} clean.txt`) },
-    { label: "no message flag at all", command: `${GIT} ${COMMIT_TREE_VERB} ${TREE_OID} -p ${PARENT}` },
+    {
+      label: "no message flag at all",
+      command: `${GIT} ${COMMIT_TREE_VERB} ${TREE_OID} -p ${PARENT}`,
+    },
     {
       label: "the driver's own in-process shape",
       command: `${GIT} ${COMMIT_TREE_VERB} ${TREE_OID}^{${TREE}} -p ${PARENT} ${MSG} feat(scope): a public subject`,

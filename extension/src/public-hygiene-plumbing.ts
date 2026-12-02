@@ -40,13 +40,37 @@
  * pass still decides the ordinary verdict (location plus line number), so nothing
  * here changes what a clean or dirty message prints except by making the message
  * reachable at all.
+ *
+ * ## Where the denylist match is DECIDED
+ *
+ * This module matches nothing. It hands the message to the scan's `texts`; the
+ * SHARED hit pass — `firstHit()` in `public-hygiene-hit.ts`, which asks
+ * `publicTextProblem()` in `public-denylist.ts` (whose `matchDenylist()` line is
+ * the one that returns the entry's LINE NUMBER) — decides whether one of the
+ * operator's entries sits in it, and that pass is where a dirty message becomes a
+ * refusal naming a denylist line. What this module decides is only the SHAPE a
+ * plumbing message refusal has: {@link scanCommitTree}'s marking loop is the one
+ * line that turns the shared readers' clauses into this module's whole sentence,
+ * and {@link selfProblem} is the one problem this module raises itself.
+ *
+ * So the rows that go red on a mutation of the shared match line
+ * (`matchDenylist`'s `return { line: entry.line }`) are the shared pass's own
+ * suites, named here rather than re-proved through this verb's renderer:
+ * `test-public-denylist.ts` (its `matchDenylist` rows assert the matched ENTRY'S
+ * LINE NUMBER, and that a clean text matches nothing), `test-public-hygiene-guard.ts`
+ * (the refusal names the denylist line number), `test-public-hygiene-roots.ts` (a
+ * read file whose entry fires is cited as `denylist line 2`) and
+ * `test-public-hygiene-no-leak.ts` (the denylist refusal names its line). Each
+ * prints the denylist LINE NUMBER through that one match line, which is the fact a
+ * mutation of it destroys; a fourth copy here would assert the same line through
+ * one more verb and could not catch anything those four cannot.
  */
 
 import { REUSED_MESSAGE_REASON, namesCommitMessageFlag } from "./public-hygiene-commit-flags.ts";
+import { COMMIT_FLAG_READERS } from "./public-hygiene-commit-message.ts";
 import { commitMessageReuseOf } from "./public-hygiene-commit-reuse.ts";
 import { isAssignment } from "./public-hygiene-operands.ts";
 import type { PublishScan, ScanProblem } from "./public-hygiene-types.ts";
-import { COMMIT_FLAG_READERS } from "./public-hygiene-verbs.ts";
 
 /** The plumbing verb that builds a commit object from a tree, a parent and a message. */
 export const COMMIT_TREE_VERB = ["commit", "-", "tree"].join("");
@@ -161,6 +185,11 @@ export function scanCommitTree(argv: string[], cwd: string, scan: PublishScan): 
   // append body-file advice to it - `gh`'s remedy, which no `commit-tree` has. The
   // problems this verb reports are this module's sentence, so they are marked here,
   // where the shared readers' output becomes this verb's verdict.
+  //
+  // The `=== true` test is the marking itself, and it is what makes the sentence
+  // this verb owns be the one printed: `refusalFor()` reads the flag, and without
+  // it the renderer wraps the clause in its own subject and appends the body-file
+  // remedy, which is the advice this module exists to withhold.
   for (const problem of scan.problems.slice(before)) {
     if (problem.selfRefusal === true) continue;
     problem.reason = commitTreeMessageReason(problem.reason);

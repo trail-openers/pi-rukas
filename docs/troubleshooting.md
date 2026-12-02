@@ -1468,6 +1468,31 @@ substitution are the accepted false positive: they are rare, the remedy is one f
 alternative is a quote model with the holes above. Refusing them also keeps the guard consistent
 with the shape it has always refused, a single-quoted `$(…)`.
 
+### A `git commit-tree -m` / `-F` was refused as a publish the guard could not see
+
+**Symptom:** A plumbing commit — `git commit-tree <tree> -p <parent> -m "…"`, or the same with
+`-F <message-file>` — is blocked with a sentence saying the command looks like a publish but the
+public hygiene guard could not see the publish in it, and advising `--body-file`. The message is
+plain prose and nothing about it is private.
+
+**Cause:** no longer a cause, and worth knowing because the refusal you used to get was the guard
+failing closed on its own blind spot. The commit reader recognised only the plain verb word, and
+git's answer for the plumbing form is `commit-tree`; the raw-text backstop matched the same command
+anyway, so the reader saw no message while the backstop saw a publish. That pair is a refusal by
+design — an unchecked publish is not a clean one — but the command it refused was the one a
+developer actually runs. The plumbing verb is now registered positively in `public-hygiene-plumbing.ts`
+and its message is read through the same flag grammar `git commit` uses (`-m`/`--message`,
+`-F`/`--file`, the glued and the bundled spellings), so a clean message passes and a denylisted one
+is refused on its content.
+
+**Fix:** none needed for a clean message. When the refusal instead names a **denylist line** or
+says the message could not be read, it is this module's own sentence, and it names the verb, the
+cause and the denylist line number — never the term, and never a body file, which the plumbing verb
+has no use for. For the unreadable case the shapes are a message on standard input (`-F -`) or a
+message lifted from another commit (`-c`/`-C`/`--reuse-message`): pass the message with `-m` on the
+command line, or with `-F <message-file>` inside the working directory, and run it again. The tree
+and parent operands are object ids and are never read as the message.
+
 ### A push was refused but the commits look fine
 
 **Cause:** The scan reads the **outgoing range**, and the range comes from the
