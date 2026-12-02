@@ -95,6 +95,8 @@ const STUB_SOURCE = `#!/usr/bin/env node
 const fs = require("node:fs");
 const cfg = JSON.parse(fs.readFileSync(process.env.${RPC_STUB_CONFIG_ENV}, "utf8"));
 const write = (s) => { process.stdout.write(s); };
+let ended = false;
+let answered = false;
 // A filler line is the stub's own shape, not the caller's string: a caller names the
 // volume, and the line stays well-formed JSON because this file builds it. A prefix a
 // caller closed with its own brace was a line nothing could parse, which is the shape

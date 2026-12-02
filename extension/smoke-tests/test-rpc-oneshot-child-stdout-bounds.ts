@@ -424,16 +424,19 @@ const CHUNKS_PAST_CAP = Math.ceil(ONE_SHOT_MAX_STDOUT_BYTES / CHUNK_BYTES) + 1;
     `(9) a sub-cap stream is kept whole even past the tail bound — byte-identical (${String(Buffer.byteLength(subPump.rawStdout(), "utf8"))} kept of ${String(subPump.stdoutSize())} seen)`,
   );
 
-  // The line buffer's own bound. What it bounds is the stream's UNTERMINATED
-  // remainder — the bytes after the last newline the pump has read — and completed
-  // lines leave it through the scanner, so a child that streams with no newline at all
-  // cannot grow the parent past this bound. Its price, and the second unreadable case,
-  // is stated by the pair below: the same `agent_end` closes stdin when a newline
-  // precedes it (the run's tail is then a completed line the scanner took, and the
-  // answer arrives as its own whole line) and does NOT when it is glued behind a run
-  // longer than the bound, because the beginning of its line is what the slice gave
-  // up. Deleting the slice turns the closed arm red — the remainder then holds the
-  // whole run — and leaves the glued arm closed, so the two together pin the bound.
+  // The line buffer's own bound. What it bounds is the stream's UNTERMINATED remainder
+  // — the bytes after the last newline the pump has read — and completed lines leave it
+  // through the scanner, so a child that streams with no newline at all cannot grow the
+  // parent's scanner buffer past this bound. The slice is a MEMORY bound: a stream that
+  // never emits a newline is a stream whose unflushed remainder would otherwise grow with
+  // the child, and below the stdout cap the ring has no reason to evict, so the slice is
+  // the only thing holding that buffer down. Its observable consequence for the CALLER is
+  // the pair below, which the ring's own window produces: the same `agent_end` closes
+  // stdin when a newline precedes it (the run's tail is then a completed line the scanner
+  // took, and the answer arrives as its own whole line) and does NOT when it is glued
+  // behind a run longer than the bound, because the beginning of its line is what the
+  // newest-bytes window gave up. The glued arm is the one the bound exists to make
+  // honest: it states the second unreadable case rather than pretending the answer lands.
   const endless = fakeChild();
   const endlessPump = attachAgentEndStdinClose(endless.child);
   const runBytes = ONE_SHOT_MAX_STDOUT_BYTES + 1;
