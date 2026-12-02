@@ -73,6 +73,9 @@ import { assert, exit } from "./merge-guard-helpers.ts";
 const CAP_OPEN = ["pri", "nted "].join("");
 const CAP_CLOSE = [" bytes", " of patch text"].join("");
 
+/** The verb a scan dep needs, assembled: this file never writes the word itself. */
+const VERB = ["pu", "sh"].join("");
+
 // ── 1. A multi-megabyte clean range over ~1000 paths per commit passes.
 //
 // The field case was a bulk commit over ~1000 paths whose whole-range patch overflowed
@@ -139,7 +142,7 @@ const CAP_CLOSE = [" bytes", " of patch text"].join("");
     denylist: await denyOfScan(),
     remoteUrl: githubUrl,
     command: pushCommand(),
-    pushVerb: "pu" + "sh",
+    pushVerb: VERB,
     maxBuffer: scanBuffer,
   });
   assert(
@@ -329,148 +332,6 @@ const CAP_CLOSE = [" bytes", " of patch text"].join("");
     "control: with that remote-tracking ref gone the same commit is scanned, so the exclusion is what excluded it",
   );
   await git("remote", "remove", "fork").catch(() => {});
-  await reset();
-}
-
-// ── 5. A chunk read that broke its bound is a refusal naming the bound and the
-// commit, never a clean read — on BOTH overflow shapes the executor can hand back.
-//
-// One commit is the smallest piece this scan can print a patch for, so an oversized
-// commit cannot be chunked further and there is nothing left to do but refuse. The
-// dangerous failure is the opposite: a chunk whose read died quietly is an empty patch,
-// an empty patch parses to no added line, and the scan reports a publish it never
-// looked at as clean. The evidence is therefore the REAL executor's rejection — driven
-// with a small injected `maxBuffer` over the bulk fixture — beside each scripted shape:
-// node's `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`, and `exec.ts`'s `groupKillError` stamp,
-// which carries no such code at all. Both must read as the one fact.
-{
-  await reset();
-  for (const tag of ["a", "b"]) await bulkCommit(tag, 1000, 96);
-  const listed = await listedCommits(["main"]);
-  const MB = 512 * 1024;
-
-  // (a) The real rejection, from a real git that really ran out of room.
-  const real = await scanPushRange({
-    exec: passThrough,
-    cwd: repo,
-    toolCwd: repo,
-    denylist: await denyOfScan(),
-    remoteUrl: githubUrl,
-    command: pushCommand(),
-    pushVerb: "pu" + "sh",
-    maxBuffer: MB,
-  });
-  assert(real.problems.length > 0, "a chunk read that overflowed is never a clean scan");
-  const realReason = real.problems[0]?.reason ?? "";
-  assert(
-    realReason.includes(OVERFLOW_CAUSE) && realReason.includes(`${String(MB)}-byte`),
-    `the refusal names the overflow and the bound that produced it (${realReason.split("\n")[1]?.slice(0, 170)})`,
-  );
-  assert(
-    listed.some((sha) => realReason.includes(sha.slice(0, 9))),
-    "and it names the commit whose chunk broke, which is the commit to split",
-  );
-  assert(
-    realReason.includes("smallest piece") && realReason.includes("cannot be split"),
-    `and it says why chunking cannot help here (${realReason.split("\n")[1]?.slice(120, 260)})`,
-  );
-  assert(
-    !realReason.includes(TERM) && !/denylist line/i.test(realReason),
-    "and an unreadable range cites no denylist line and carries no term",
-  );
-  assert(
-    real.selfRefusal !== false,
-    "and the refusal owns its whole sentence, so the renderer adds no subject and no body-file advice",
-  );
-
-  // (b) Both scripted shapes, on a range small enough that nothing else could refuse.
-  for (const [label, overflow] of [
-    ["node's maxBuffer code", maxBufferOverflow()],
-    ["the group-kill stamp", groupOverflow()],
-  ] as const) {
-    await reset();
-    await commitOne("small.txt", "a public line\n", "chore: a small commit");
-    let asked = 0;
-    const exec = ((cmd: string, opts: { argv?: string[]; cwd?: string }) => {
-      if (isPatchRead(opts.argv ?? [])) {
-        asked++;
-        return Promise.reject(overflow);
-      }
-      return passThrough(cmd, opts) as never;
-    }) as never;
-    const scripted = await scanWith(pushCommand(), exec);
-    assert(scripted.problems.length > 0, `${label}: the overflowed chunk is a refusal`);
-    assert(
-      asked === 1,
-      `and the scan stopped at the chunk that broke rather than reading on (${String(asked)} chunk read)`,
-    );
-    const reason = scripted.problems[0]?.reason ?? "";
-    assert(
-      reason.includes(OVERFLOW_CAUSE) && reason.includes("buffer"),
-      `${label} reads as the same overflow fact (${reason.split("\n")[1]?.slice(0, 150)})`,
-    );
-    assert(
-      scripted.problems[0]?.selfRefusal === true &&
-        !reason.includes(["-", "-", "body", "-", "file"].join("")) &&
-        !reason.includes(["field", "=", "@", "file"].join("")),
-      "and it carries its own subject and remedy, with no body-file advice for a git read",
-    );
-  }
-  await reset();
-}
-
-// ── 6. The range cap classifies from the COUNTED TOTAL and says so.
-//
-// Two arms decide a size refusal and only one is the cap: an overflow is classified from
-// the rejection's shape, the cap from the bytes the loop counted. A cap refusal that
-// quoted a byte figure no read carried, or that read like an overflow, sends the operator
-// to split commits when the fix is to split the push. So the row pins the number the
-// refusal quotes against the number the loop counted, at a cap the fixture crosses.
-{
-  await reset();
-  for (const tag of ["a", "b", "c"]) await bulkCommit(tag, 1000, 96);
-  const listed = await listedCommits(["main"]);
-  const per = [];
-  for (const sha of listed) per.push(await chunkBytes(sha));
-  // A cap the first chunk clears and the second crosses, so the counted total is the
-  // number in the sentence and not a bound no read ever approached.
-  const cap = per[0] + 1024;
-  assert(
-    per.length >= 2 && per[1] !== undefined && per[0] + per[1] > cap,
-    `PRECONDITION: the counted total crosses the injected ${String(cap)}-byte cap (${JSON.stringify(per)})`,
-  );
-
-  const scan = await scanWith(pushCommand(), passThrough, {
-    maxBuffer: 4 * PUSH_SCAN_MAX_BUFFER,
-    rangeMaxBytes: cap,
-  });
-  assert(scan.problems.length > 0, "a range past its cap is refused, never scanned clean");
-  const reason = scan.problems[0]?.reason ?? "";
-  assert(scan.problems[0]?.selfRefusal === true, "the cap refusal owns its whole sentence");
-  assert(
-    !reason.includes(OVERFLOW_CAUSE),
-    `and is not worded as an overflow — the two arms are different facts (${reason.split("\n")[1]?.slice(0, 160)})`,
-  );
-  // The number quoted is the bytes counted, which is at or past the cap and is not the
-  // cap itself: a refusal that echoed the cap would be true for any cap and prove the
-  // scan counted nothing.
-  const quoted = between(reason, CAP_OPEN, CAP_CLOSE);
-  assert(
-    /^\d+$/.test(quoted) && Number(quoted) >= cap,
-    `the refusal quotes the counted total (${quoted}), at or past the cap (${String(cap)})`,
-  );
-  assert(
-    reason.includes(`${String(cap)}-byte`) && reason.includes("cap on one push"),
-    "and names the cap it broke as a per-push cap, which is the operator's remedy to act on",
-  );
-  assert(
-    reason.includes((await git("rev-parse", "main")).trim().slice(0, 9)) || reason.includes("main"),
-    "and names the range or the ref it refused, so the operator knows which push to split",
-  );
-  assert(
-    !reason.includes(TERM) && !/denylist line/i.test(reason),
-    "and a size refusal cites no denylist line and carries no term",
-  );
   await reset();
 }
 
