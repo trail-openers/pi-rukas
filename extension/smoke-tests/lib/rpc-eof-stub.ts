@@ -23,7 +23,10 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _resetPiBinaryCache } from "../../src/pi-binary-resolve.ts";
-import { ONE_SHOT_MAX_STDOUT_BYTES, ONE_SHOT_STDOUT_TAIL_BYTES } from "../../src/rpc-oneshot-child.ts";
+import {
+  ONE_SHOT_MAX_STDOUT_BYTES,
+  ONE_SHOT_STDOUT_TAIL_BYTES,
+} from "../../src/rpc-oneshot-child.ts";
 
 /** The `agent_end` carrying one assistant reply — the stream shape every re-ask
  *  reader takes its answer from. */

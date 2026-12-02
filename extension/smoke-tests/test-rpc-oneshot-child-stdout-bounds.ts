@@ -243,10 +243,7 @@ const CHUNKS_PAST_CAP = Math.ceil(ONE_SHOT_MAX_STDOUT_BYTES / CHUNK_BYTES) + 1;
   await drain();
   p.out.write(head);
   await drain();
-  assert(
-    pump2.answered() === false,
-    "(8) precondition: a partial agent_end line is not an answer",
-  );
+  assert(pump2.answered() === false, "(8) precondition: a partial agent_end line is not an answer");
   p.out.write(Buffer.from(line.slice(40), "utf8"));
   await drain();
   assert(
@@ -300,7 +297,7 @@ const CHUNKS_PAST_CAP = Math.ceil(ONE_SHOT_MAX_STDOUT_BYTES / CHUNK_BYTES) + 1;
   const mbPadBytes = ONE_SHOT_MAX_STDOUT_BYTES + 1 - mbLine.length;
   writeChunksOf(mb.out, mbPadBytes, CHUNK_BYTES, 0x6b);
   await drain();
-  mb.out.write(Buffer.from(`\n`, "utf8"));
+  mb.out.write(Buffer.from("\n", "utf8"));
   mb.out.write(mbLine);
   await drain();
   assert(
@@ -399,9 +396,7 @@ const CHUNKS_PAST_CAP = Math.ceil(ONE_SHOT_MAX_STDOUT_BYTES / CHUNK_BYTES) + 1;
   // holds is the newest run of chunks whose total first reaches the bound — never one
   // chunk short of it, which is the off-by-one a `>=` in the evict test gives. Sized by
   // chunk COUNT, so the granularity and not a byte literal is what the assertion reads.
-  const keptChunks = Math.round(
-    Buffer.byteLength(shared.pump.rawStdout(), "utf8") / CHUNK_BYTES,
-  );
+  const keptChunks = Math.round(Buffer.byteLength(shared.pump.rawStdout(), "utf8") / CHUNK_BYTES);
   const boundChunks = ONE_SHOT_STDOUT_TAIL_BYTES / CHUNK_BYTES;
   assert(
     keptChunks === boundChunks || keptChunks === boundChunks + 1,
@@ -489,7 +484,6 @@ const CHUNKS_PAST_CAP = Math.ceil(ONE_SHOT_MAX_STDOUT_BYTES / CHUNK_BYTES) + 1;
     `(9) a final agent_end longer than the retained tail is cut mid-object, so it closes nothing and the caller's bound ends the child (${String(Buffer.byteLength(cut, "utf8"))} kept)`,
   );
 }
-
 
 console.log(
   `\nrpc oneshot child stdout bounds ${failures() === 0 ? "green" : "RED"} (${String(failures())} failing)`,

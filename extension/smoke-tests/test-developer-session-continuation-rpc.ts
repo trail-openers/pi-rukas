@@ -197,7 +197,10 @@ try {
   // ── (4) THE BOUND IS STILL THE BACKSTOP, AND THE GROUP IS STILL KILLED ───
   {
     const t0 = Date.now();
-    const out = await ask({ stdoutLines: [agentEndLine("stalled")], hang: true }, { boundMs: hangBoundMs });
+    const out = await ask(
+      { stdoutLines: [agentEndLine("stalled")], hang: true },
+      { boundMs: hangBoundMs },
+    );
     const took = Date.now() - t0;
     assert(
       out.ok === false && out.reason === "timeout",

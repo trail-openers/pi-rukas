@@ -146,8 +146,11 @@ try {
   // ── (4) THE BOUND IS STILL THE BACKSTOP ───────────────────────────────────
   {
     const t0 = Date.now();
-    const out = await run({ stdoutLines: [agentEndLine(ANSWER)], hang: true }, { boundMs: hangBoundMs });
-      const took = Date.now() - t0;
+    const out = await run(
+      { stdoutLines: [agentEndLine(ANSWER)], hang: true },
+      { boundMs: hangBoundMs },
+    );
+    const took = Date.now() - t0;
     // The reason FIRST: a child that never spawned would also return fast, so the
     // timing arm below only means "the bound ended it" once the row has established
     // this is a timeout and not a spawn failure.
@@ -235,9 +238,7 @@ try {
       `(5) and carries the exit code the child reported (${JSON.stringify(line)})`,
     );
     assert(
-      line.includes("the verdict child died") &&
-        line.includes("tail two") &&
-        line.includes(" | "),
+      line.includes("the verdict child died") && line.includes("tail two") && line.includes(" | "),
       `(5) and the child's own stderr, with its newlines flattened for one log line (${JSON.stringify(line)})`,
     );
     assert(

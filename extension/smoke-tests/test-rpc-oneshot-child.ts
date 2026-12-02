@@ -198,7 +198,6 @@ const { assert, failures } = makeAssert();
   );
 }
 
-
 console.log(
   `\nrpc oneshot child ${failures() === 0 ? "green" : "RED"} (${String(failures())} failing)`,
 );

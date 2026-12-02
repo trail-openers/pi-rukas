@@ -10,7 +10,7 @@
  * out inline could not also stay under the module-size gate (AGENTS §12).
  */
 
-import { PassThrough } from "node:stream";
+import type { PassThrough } from "node:stream";
 import { attachAgentEndStdinClose } from "../../src/rpc-oneshot-child.ts";
 import { drain, fakeChild } from "./rpc-oneshot-child-fixture.ts";
 
@@ -51,7 +51,10 @@ export function writeChunksOf(
  *  the SHAPE of such a stream: the ~4.4 MB of filler a suite of them used to write once
  *  per arm is written once. `fill` adds more for the arms that need a stream positioned
  *  against the cap; the bytes already written stay what they were. */
-export async function pastCapPump(chunkBytes: number, chunksPastCap: number): Promise<{
+export async function pastCapPump(
+  chunkBytes: number,
+  chunksPastCap: number,
+): Promise<{
   child: ReturnType<typeof fakeChild>;
   pump: ReturnType<typeof attachAgentEndStdinClose>;
   /** The newest and oldest filler lines written — the bytes the tail must end at and
