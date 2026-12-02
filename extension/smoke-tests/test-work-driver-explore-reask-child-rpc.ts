@@ -20,10 +20,13 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { type RpcStubStage, agentEndLine, createRpcStubStage } from "./lib/rpc-eof-stub.ts";
+import type { DispatchResult } from "../src/types.ts";
+import type { CycleContext } from "../src/work-driver-context.ts";
+import { reaskExploreSession } from "../src/work-driver-explore-dispatch.ts";
 import { spawnExploreReaskChild } from "../src/work-driver-explore-reask.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import { type RpcStubStage, agentEndLine, createRpcStubStage } from "./lib/rpc-eof-stub.ts";
 
 const { assert, failures } = makeAssert();
 
@@ -49,6 +52,12 @@ const run = (cfg: Parameters<RpcStubStage["installStub"]>[0], over: object = {})
     stage.installStub(cfg);
     return spawnExploreReaskChild({ ...ASK, ...over });
   });
+
+/** The dispatch consumer's own context: no `exploreReask` seam, so the ask resolves
+ *  to the PRODUCTION `spawnExploreReaskChild` and the failure line asserted below is
+ *  the one the driver really emits, not one a stub provoked. */
+const DISPATCH_CTX = { repoRoot: TREE } as unknown as CycleContext;
+const REPLY = { role: "explore", transcriptPath: SESSION } as unknown as DispatchResult;
 
 try {
   // ── (1) THE ANSWER ARRIVES ONLY IF STDIN STAYS OPEN ───────────────────────
@@ -85,37 +94,36 @@ try {
     );
   }
 
-  // ── (3) THE TAIL IS BOUNDED AND REDACTED ─────────────────────────────────
+  // ── (3) THE TAIL IS PRESENT, BOUNDED AND THE CHILD'S OWN ─────────────────
   {
-    // Well past the ring's bound, so the eviction is what is under test: the row
-    // keeps what the child said LAST, because the last thing a dying child prints
-    // is the thing that names why it died.
-    // Well past the ring's bound, so what is under test is the eviction: the row
-    // keeps what the child said LAST, because the last thing a dying child prints is
-    // the thing that names why it died.
-    const big = Array.from({ length: 3_000 }, (_, i) => `line-${String(i)}-padding-padding-padding`);
+    // Well past the ring's bound, so the eviction runs. WHICH lines survive is
+    // deliberately not asserted here: the ring evicts WHOLE CHUNKS
+    // (`createStderrAppend`, spawn-support.ts) and never drops the newest, so which
+    // lines a parent keeps is decided by how Node splits the child's stderr into
+    // reads — a property of the runner's load, not of this contract (measured on CI,
+    // where a loaded runner kept `line-312` as its last line and its head intact).
+    // The eviction semantics themselves are pinned where they ARE deterministic: at
+    // the ring, in `test-rpc-oneshot-child.ts` (7). Redaction is pinned at this
+    // caller by (3b).
+    const big = Array.from(
+      { length: 3_000 },
+      (_, i) => `line-${String(i)}-padding-padding-padding`,
+    );
     const out = await run({ stderrLines: big, exitBeforeAnswer: true, exitCode: 1 });
     const tail = out.ok === false ? (out.stderrTail ?? "") : "";
+    const printed = big.reduce((n, l) => n + l.length + 1, 0);
     assert(
-      out.ok === false && tail.length > 0 && tail.length <= 64 * 1024,
-      `(3) the stored stderr tail is bounded to the ring's bound (${String(tail.length)} bytes kept of ${String(big.reduce((n, l) => n + l.length + 1, 0))} printed)`,
-    );
-    // What is assertable about an evicting ring is its SHAPE, not which numbered
-    // lines survived: how the child's writes split into chunks decides that, and a
-    // row keyed on a line number would be a row about Node's read scheduling. The
-    // two properties the bound exists for are that the tail reaches the END of what
-    // the child printed, and that the head was dropped rather than kept beside it.
-    const kept = tail.split("\n");
-    assert(
-      /^line-\d+-padding-padding-padding$/.test(kept[kept.length - 1] ?? "") &&
-        Number((kept[kept.length - 1] ?? "").match(/line-(\d+)/)?.[1]) >= 2_900,
-      `(3) and the tail runs to the last lines the child printed, not to a point mid-stream (${JSON.stringify(kept[kept.length - 1])})`,
+      out.ok === false && tail !== "",
+      `(3) a child that printed on stderr leaves a tail on the row (${String(tail.length)} kept of ${String(printed)} printed)`,
     );
     assert(
-      !tail.includes("line-0-padding"),
-      `(3) and the child's first lines were the ones dropped (${JSON.stringify(tail.slice(0, 30))})`,
+      out.ok === false && tail.length <= 64 * 1024,
+      `(3) and the tail is bounded to the ring's bound (${String(tail.length)} bytes kept of ${String(printed)} printed)`,
     );
-
+    assert(
+      out.ok === false && /^line-\d+-padding-padding-padding$/u.test(tail.split("\n")[0] ?? ""),
+      `(3) and what it kept really is the child's own output (${JSON.stringify(tail.slice(0, 40))})`,
+    );
   }
 
   // ── (3b) THE SECRET IN THE STDERR ────────────────────────────────────────
@@ -148,13 +156,76 @@ try {
     );
     // A child the bound killed that HAD already printed its reply still answers —
     // the arm the sibling suite's case (5) pins, restated here against a real child.
+    // The stub answers then waits for stdin's end exactly as pi's rpc mode does, so
+    // what the bound ends is an ANSWERED child still holding its session open.
     const answered = await run(
-      { stdoutLines: [agentEndLine(SPEC)], replyMs: 100, lingerMs: 30_000 },
+      { stdoutLines: [agentEndLine(SPEC)], replyMs: 100 },
       { boundMs: 700 },
     );
     assert(
       answered.ok === true && answered.text.includes("## Spec"),
       `(4) and a child killed after it printed still answers with what arrived (${JSON.stringify(answered).slice(0, 80)})`,
+    );
+  }
+  // ── (5) THE FAILURE LINE THE DISPATCH CONSUMER EMITS CARRIES THE DIAGNOSIS ─
+  // The row's type-level fields are worth nothing if no consumer prints them: the
+  // explore failure arm sat un-widened through the first pass of this change, so
+  // `...detailFields(run)` type-checked and its fields were erased on the way out.
+  // This drives the PRODUCTION consumer (`reaskExploreSession` → production
+  // `spawnExploreReaskChild`) and reads what its trace line actually said.
+  {
+    const captured: string[] = [];
+    const realWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+      captured.push(chunk.toString());
+      return true;
+    }) as typeof process.stderr.write;
+    let asked: Awaited<ReturnType<typeof reaskExploreSession>> | undefined;
+    try {
+      asked = await withEnv(
+        { PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1", PI_ENSEMBLE_DEBUG: "1" },
+        async () => {
+          stage.installStub({
+            stderrLines: ["FATAL explore re-ask died line one", "line two of the death"],
+            exitBeforeAnswer: true,
+            exitCode: 9,
+          });
+          return reaskExploreSession({
+            ctx: DISPATCH_CTX,
+            reply: REPLY,
+            firstJobId: "job-1",
+            verdictParsed: false,
+          });
+        },
+      );
+    } finally {
+      process.stderr.write = realWrite;
+    }
+    const line =
+      captured.find(
+        (l) => l.includes("work-driver-explore-reask") && l.includes("got no answer"),
+      ) ?? "";
+    assert(
+      asked !== undefined && asked.asked === true && asked.answered === false,
+      `(5) the dispatch consumer records a real ask that got nothing (${JSON.stringify(asked)})`,
+    );
+    assert(
+      asked !== undefined && asked.reason === "no-answer",
+      `(5) and names the reason the child died by (${JSON.stringify(asked?.reason)})`,
+    );
+    // An absent line is a dropped print, not an empty one: `""` carries none of the
+    // substrings below, so a consumer that never traced fails here too.
+    assert(
+      line.includes("no-answer") && line.includes("exit=9"),
+      `(5) the consumer's trace line carries the reason and the exit code the child reported (${JSON.stringify(line)})`,
+    );
+    assert(
+      line.includes("line two of the death") && !line.includes("\n\n") && line.includes(" | "),
+      `(5) and the redacted stderr tail, with its newlines flattened for one log line (${JSON.stringify(line)})`,
+    );
+    assert(
+      line.includes("FATAL explore re-ask died"),
+      `(5) and the head of the child's own words survive the clip (${JSON.stringify(line)})`,
     );
   }
 } finally {

@@ -36,6 +36,7 @@ import {
   isFinalAgentEndLine,
   runOneShotChild,
 } from "../src/rpc-oneshot-child.ts";
+import { STDERR_TAIL_BYTES, createStderrAppend } from "../src/spawn-support.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -269,6 +270,39 @@ function fakeChild(): {
   assert(
     pump.stdoutSize() > ONE_SHOT_MAX_STDOUT_BYTES && pump.rawStdout() === "",
     `(6) a stream past its cap is drained and dropped (${String(pump.stdoutSize())} seen, ${String(pump.rawStdout().length)} kept)`,
+  );
+}
+
+// ── (7) THE STDERR RING EVICTS OLDEST, WHOLE, AND KEEPS THE NEWEST ─────────
+{
+  // The caller-level suites cannot pin this: which lines a real child's stderr keeps
+  // depends on how Node splits the pipe into reads (`createStderrAppend` evicts whole
+  // chunks and never drops the newest), so a caller row keyed on surviving line
+  // numbers flakes with the runner's load. Fed explicit chunks, the same rule is
+  // fully determined — so it is pinned here, once, at the ring the three one-shot
+  // callers read their `stderrTail` from.
+  const CHUNKS = 100;
+  const CHUNK_BYTES = 1024;
+  const append = createStderrAppend();
+  const chunk = (i: number): string => `${String(i).padStart(4, "0")}`.padEnd(CHUNK_BYTES, "x");
+  for (let i = 0; i < CHUNKS; i += 1) append(chunk(i));
+  const kept = append.toString();
+  const keptChunks = Math.ceil(STDERR_TAIL_BYTES / CHUNK_BYTES);
+  assert(
+    kept.length <= STDERR_TAIL_BYTES,
+    `(7) the tail never passes the bound (${String(kept.length)} kept of ${String(CHUNKS * CHUNK_BYTES)} appended)`,
+  );
+  assert(
+    kept.startsWith(chunk(CHUNKS - keptChunks)) && kept.endsWith(chunk(CHUNKS - 1)),
+    `(7) the ring keeps the NEWEST chunks and runs to the last one written (${JSON.stringify(kept.slice(0, 8))})`,
+  );
+  assert(
+    !kept.includes(chunk(0)) && !kept.includes(chunk(1)),
+    "(7) and the oldest chunks are the ones dropped — a ring that kept the head would report a healthy child's opening lines instead of its death",
+  );
+  assert(
+    kept.length === keptChunks * CHUNK_BYTES,
+    `(7) eviction stops at the newest chunk, which is never dropped even past the bound (${String(kept.length)} kept for a ${String(STDERR_TAIL_BYTES)}-byte bound)`,
   );
 }
 

@@ -52,7 +52,11 @@ import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES, type RoleName } from "./roles.ts";
-import { type OneShotChildExit, runOneShotChild } from "./rpc-oneshot-child.ts";
+import {
+  type OneShotChildExit,
+  oneShotFailureDetail,
+  runOneShotChild,
+} from "./rpc-oneshot-child.ts";
 import { groupSpawnOpts, killProcessTree, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
@@ -384,9 +388,18 @@ async function runContinuationChild(
     trace(`${CONTINUATION_SOURCE_TAG}: child spawn failed (${run.spawnError})`);
     return { ok: false, reason: "spawn-failed", ...detailFields(run) };
   }
-  if (run.timedOut) return { ok: false, reason: "timeout", ...detailFields(run) };
+  if (run.timedOut) {
+    trace(
+      `${CONTINUATION_SOURCE_TAG}: the child hit its ${String(args.boundMs)}ms bound${oneShotFailureDetail(run)}`,
+    );
+    return { ok: false, reason: "timeout", ...detailFields(run) };
+  }
   const text = continuationReplyText(run.rawStdout);
-  if (text === "") return { ok: false, reason: "no-answer", ...detailFields(run) };
+  if (text === "") {
+    const failure = { ok: false as const, reason: "no-answer" as const, ...detailFields(run) };
+    trace(`${CONTINUATION_SOURCE_TAG}: the child answered nothing${oneShotFailureDetail(failure)}`);
+    return failure;
+  }
   // The resumed child's own last turn, read from the same reply the text came
   // from: a continuation that was ITSELF cut at the cap is recorded as one, so the
   // step's row tells the truth even though the one-shot flag means it is never

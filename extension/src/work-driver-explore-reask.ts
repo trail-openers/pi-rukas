@@ -53,7 +53,11 @@ import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES, type RoleName } from "./roles.ts";
-import { type OneShotChildExit, runOneShotChild } from "./rpc-oneshot-child.ts";
+import {
+  type OneShotChildExit,
+  oneShotFailureDetail,
+  runOneShotChild,
+} from "./rpc-oneshot-child.ts";
 import { buildResumedChildEnv } from "./spawn-child-env.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { assertLiveSpawnAllowed } from "./spawn-support.ts";
@@ -90,7 +94,18 @@ export type ExploreReaskFailure = "no-session" | "spawn-failed" | "timeout" | "n
  * short by the bound has nowhere to come from, so a partial reply is not a spec. */
 export type ExploreReaskOutcome =
   | { ok: true; text: string }
-  | { ok: false; reason: ExploreReaskFailure };
+  | {
+      ok: false;
+      reason: ExploreReaskFailure;
+      /** The child's own stderr, bounded and secret-redacted, present only when it printed on
+       *  stderr. A `no-answer` that names no cause is a row nobody can diagnose — which is what
+       *  every explore re-ask failure used to be, because the stream was discarded here. Read
+       *  where it arrives, so no later reader has to remember to redact it. */
+      stderrTail?: string;
+      /** The child's own reported exit code or signal — absent for a child that never started and
+       *  for one the bound killed, which `reason` already names. */
+      exit?: OneShotChildExit;
+    };
 
 /** The seam: asks the re-ask child. Tests inject this; production is {@link spawnExploreReaskChild}. */
 export type ExploreReaskFn = (args: {
@@ -172,8 +187,7 @@ export async function spawnExploreReaskChild(args: {
   } catch (err) {
     traceWarnReask(`the companion is missing: ${err instanceof Error ? err.message : String(err)}`);
     return { ok: false, reason: "spawn-failed" };
-  }
-  // The SAME resolution the explore dispatch itself went through: a re-ask on a
+  } // The SAME resolution the explore dispatch itself went through: a re-ask on a
   // different model would be a second opinion rather than a follow-up.
   const choice = resolveModel(args.role);
   return withOperatorConfigGuard(args.role, async () => {
@@ -290,10 +304,16 @@ async function runExploreReaskChild(
   // stays unreadable here exactly as it would have on a clean exit. Only a child
   // that printed nothing at all fails as a timeout.
   if (run.timedOut && text === "") {
-    traceWarnReask(`the child hit its ${String(args.boundMs)}ms bound without printing a reply`);
+    traceWarnReask(
+      `the child hit its ${String(args.boundMs)}ms bound without printing a reply${oneShotFailureDetail(run)}`,
+    );
     return { ok: false, reason: "timeout", ...detailFields(run) };
   }
-  if (text === "") return { ok: false, reason: "no-answer", ...detailFields(run) };
+  if (text === "") {
+    const failure = { ok: false as const, reason: "no-answer" as const, ...detailFields(run) };
+    traceWarnReask(`the child answered nothing${oneShotFailureDetail(failure)} for ${args.cwd}`);
+    return failure;
+  }
   return { ok: true, text };
 }
 

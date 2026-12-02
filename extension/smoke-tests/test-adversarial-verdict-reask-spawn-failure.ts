@@ -411,9 +411,9 @@ try {
       // Drain stdin without keeping the write end open past the point where the
       // parent decides it is done: reading to EOF and then exiting is what pi's
       // `onInputEnd` -> `shutdown()` does.
-      'cat >/dev/null &',
-      'wait',
-      'exit 0',
+      "cat >/dev/null &",
+      "wait",
+      "exit 0",
     ].join("\n"),
     { mode: 0o755 },
   );

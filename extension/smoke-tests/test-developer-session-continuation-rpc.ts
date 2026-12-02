@@ -28,9 +28,9 @@ import {
   type ContinuationOutcome,
   spawnDeveloperContinuationChild,
 } from "../src/developer-session-continuation.ts";
-import { type RpcStubStage, agentEndLine, createRpcStubStage } from "./lib/rpc-eof-stub.ts";
 import { FIXER_ROLE } from "../src/lean/step-budget.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import { type RpcStubStage, agentEndLine, createRpcStubStage } from "./lib/rpc-eof-stub.ts";
 
 const { assert, failures } = makeAssert();
 

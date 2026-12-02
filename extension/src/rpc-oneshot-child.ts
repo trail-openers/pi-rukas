@@ -43,6 +43,34 @@ import { redactSecrets } from "./secret-patterns.ts";
 import { createStderrAppend } from "./spawn-support.ts";
 import { trace } from "./trace.ts";
 
+/** The bound on the stderr tail ONE TRACE LINE may carry. The run keeps the ring's own bound
+ *  (`spawn-support.ts`'s 64 KiB); a log line is a different surface, and a whole ring of it would
+ *  bury the reason printed beside it — so every one-shot caller clips the tail to this and flattens
+ *  its newlines here, once, rather than three callers inventing three clip lengths. */
+const ONE_SHOT_TRACE_TAIL_CHARS = 200;
+
+/** The diagnosis of a failed one-shot child as it appears on a trace line: the exit the child
+ *  reported and the last thing it printed, in that order — of a dying child the last thing it
+ *  printed is what names why. A child that reported nothing contributes nothing, so a silent
+ *  failure stays the bare reason rather than a row of empty fields. */
+export function oneShotFailureDetail(run: {
+  stderrTail?: string;
+  exit?: OneShotChildExit;
+}): string {
+  const exit = run.exit;
+  const status =
+    exit === undefined || (exit.exitCode === undefined && exit.signal === undefined)
+      ? ""
+      : ` exit=${String(exit.exitCode ?? exit.signal)}`;
+  if (run.stderrTail === undefined) return status;
+  const flat = run.stderrTail.replace(/[\r\n]+/gu, " | ");
+  const clipped =
+    flat.length <= ONE_SHOT_TRACE_TAIL_CHARS
+      ? flat
+      : `${flat.slice(0, ONE_SHOT_TRACE_TAIL_CHARS)}…`;
+  return `${status} stderr=${JSON.stringify(clipped)}`;
+}
+
 /** The child's whole stdout, held to this. A chatty resumed session is the
  *  parent's OOM if it is held without a cap — the reason `spawn.ts` bounds its own
  *  accumulators — and a child that overflows it is a child whose reply the reader

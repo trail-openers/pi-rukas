@@ -73,7 +73,7 @@ process.stdin.on("end", () => {
   ended = true;
   // pi's rpc mode runs shutdown() here — dispose, then exit — and does not wait
   // for the in-flight prompt.
-  if (!cfg.hang && !answered && !cfg.answerOnEof) process.exit(cfg.exitCode);
+  if (!cfg.hang && !answered) process.exit(cfg.exitCode);
 });
 `;
 
@@ -92,11 +92,6 @@ export type StubConfig = {
   exitBeforeAnswer?: boolean;
   /** Never answer and never exit — the child a bound has to end. */
   hang?: boolean;
-  /** Stay alive after stdin ends even though the answer has not printed: the
-   *  shape of a pi still holding an in-flight turn when its parent ends stdin. */
-  answerOnEof?: boolean;
-  /** Linger this long after answering instead of waiting for stdin's end. */
-  lingerMs?: number;
   /** Path the child truncates and then appends its stdin to — the parent's
    *  prompt, verbatim, read back by {@link RpcStubStage.readPrompt}. */
   recordPrompt?: string;
