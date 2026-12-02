@@ -28,7 +28,18 @@
  *   - **the line rule.** `agent_end` means done; an `agent_end` stamped
  *     `willRetry: true` does not — the same reading `spawn.ts` applies through
  *     `willRetryAfter`, restated here because a one-shot child has no caps stack
- *     to apply it for.
+ *     to apply it for. The one rule runs over the whole stream, whether or not the
+ *     stream passed the retained bound: past the cap the bytes stop being kept and
+ *     the line scan does not stop, because the close is what ends an answered child.
+ *
+ * What the run hands back for stdout is the whole stream up to {@link ONE_SHOT_MAX_STDOUT_BYTES}
+ * — the 4 MiB cap, below which the ring evicts nothing — and past that cap a tail of the newest
+ * bytes, bounded by {@link ONE_SHOT_STDOUT_TAIL_BYTES}. Eviction is whole-chunk, so the retained
+ * bytes may exceed that bound by up to one chunk, and a single read larger than it is trimmed to
+ * its newest bound-worth. The bound is sized so one realistic final `agent_end` line survives
+ * whole; a stream whose final `agent_end` is longer than that is cut mid-object, which the
+ * readers (which `JSON.parse` each line and skip what will not parse) answer as no
+ * answer, not as a timeout.
  *
  * What it deliberately does NOT own: the spawn (each caller assembles its own
  * child, with its own argv, env, fence and process group), the kill (each caller
@@ -72,11 +83,26 @@ export function oneShotFailureDetail(run: OneShotFailureFields): string {
   return `${status} stderr=${JSON.stringify(clipped)}`;
 }
 
-/** The child's whole stdout, held to this. A chatty resumed session is the
+/** The child's stdout, held to this. A chatty resumed session is the
  *  parent's OOM if it is held without a cap — the reason `spawn.ts` bounds its own
- *  accumulators — and a child that overflows it is a child whose reply the reader
- *  cannot read anyway, so the row keeps its exit status and its stderr instead. */
+ *  accumulators. Below it the whole stream is retained: the ring does not evict until
+ *  the stream has passed this cap. Past it the stream is still drained and still
+ *  scanned for the closing `agent_end`, and only a tail of the newest bytes — bounded by
+ *  {@link ONE_SHOT_STDOUT_TAIL_BYTES} — stays retained: what a failure row keeps of a
+ *  huge stream is a tail, not the reply. */
 export const ONE_SHOT_MAX_STDOUT_BYTES = 4 * 1024 * 1024;
+
+/** How much of a PAST-CAP stream the pump retains: the newest bytes, whole chunks
+ *  evicted oldest-first, so the kept bytes may exceed the bound by up to one chunk, and
+ *  a single read larger than the bound trimmed to the newest {@link ONE_SHOT_STDOUT_TAIL_BYTES}
+ *  of itself rather than kept whole. Below {@link ONE_SHOT_MAX_STDOUT_BYTES} this bound
+ *  evicts nothing — the whole stream is retained there. It is a separate
+ *  bound from {@link ONE_SHOT_MAX_STDOUT_BYTES} because the two guard different things —
+ *  that one is when the pump stops keeping the stream, this one is how much of it it
+ *  keeps. It is sized so one realistic final `agent_end` line survives whole, since a
+ *  tail that cut that line mid-object is unreadable to the callers' readers and reads
+ *  as no answer. */
+export const ONE_SHOT_STDOUT_TAIL_BYTES = 1024 * 1024;
 
 /** What the parent writes as its single rpc command. */
 function promptLine(prompt: string): string {
@@ -106,8 +132,11 @@ export function isFinalAgentEndLine(line: string): boolean {
  *  arm carries neither — see {@link runOneShotChild}. */
 export type OneShotChildExit = { exitCode?: number; signal?: string };
 
-/** Everything the caller needs once the child is gone. `rawStdout` is the whole
- *  stream, because the caller's own reader decides what an answer is. */
+/** Everything the caller needs once the child is gone. `rawStdout` is the stream the
+ *  caller's own reader decides what an answer is from: the whole stream up to
+ *  {@link ONE_SHOT_MAX_STDOUT_BYTES}, and past that a tail of the newest bytes bounded by
+ *  {@link ONE_SHOT_STDOUT_TAIL_BYTES} (whole-chunk eviction, so it can run over by up to
+ *  one chunk). */
 export type OneShotChildRun = {
   rawStdout: string;
   /** The redacted stderr tail, present only when the child printed on stderr —
@@ -146,17 +175,20 @@ export type OneShotChildEvents = {
 /** The pump: the only reader of the child's stdout and the only closer of its
  *  stdin, apart from the exit/error closes in {@link runOneShotChild}. */
 export function attachAgentEndStdinClose(child: OneShotChildStreams): {
-  /** The accumulated stdout, which is also the overflow signal: past the cap the
-   *  bytes are drained and not kept. */
+  /** The accumulated stdout: every byte the child wrote, counted past the retained
+   *  tail, so it is the overflow signal and not a measure of what is kept. */
   stdoutSize: () => number;
   /** Has this parent seen the answer? The caller's "a reply arrived" fact, and the
    *  only thing that may close stdin as a matter of the protocol. */
   answered: () => boolean;
-  /** The whole stdout kept so far (bounded by {@link ONE_SHOT_MAX_STDOUT_BYTES}). */
+  /** The stdout kept so far: the whole stream below {@link ONE_SHOT_MAX_STDOUT_BYTES},
+   *  and past that a tail of the newest bytes bounded by {@link ONE_SHOT_STDOUT_TAIL_BYTES}
+   *  (whole-chunk eviction, so it can run over by up to one chunk). */
   rawStdout: () => string;
 } {
   const chunks: Buffer[] = [];
   let stdoutSize = 0;
+  let keptSize = 0;
   let overflowed = false;
   let tail = "";
   let answered = false;
@@ -171,18 +203,45 @@ export function attachAgentEndStdinClose(child: OneShotChildStreams): {
   };
   child.stdout?.on("data", (d: Buffer) => {
     stdoutSize += d.length;
-    // Past the cap the stream is still drained — a full pipe stalls the child —
-    // but nothing more is kept, and what WAS kept is dropped rather than left
-    // beside a truncated stream a reader would misread as a whole reply.
+    // Past the cap the stream is still drained — a full pipe stalls the child — and
+    // still scanned line by line: the close on the final `agent_end` is what ends an
+    // answered child, and a pump that stopped scanning here would leave one that had
+    // already answered sitting to the caller's bound. What stops being kept is the
+    // stream's head. A single read bigger than the bound keeps only its newest bytes:
+    // a whole chunk cannot be evicted without emptying the ring, and a ring that never
+    // evicts its newest chunk retains unbounded bytes on a child that writes in blocks.
+    const oversized = d.length > ONE_SHOT_STDOUT_TAIL_BYTES;
+    const kept = oversized ? d.subarray(d.length - ONE_SHOT_STDOUT_TAIL_BYTES) : d;
+    chunks.push(kept);
+    keptSize += kept.length;
     if (stdoutSize > ONE_SHOT_MAX_STDOUT_BYTES && !overflowed) {
       overflowed = true;
-      chunks.length = 0;
-      tail = "";
-      trace("rpc-oneshot-child: the child's stdout passed its cap; its bytes are dropped");
+      trace(
+        "rpc-oneshot-child: the child's stdout passed its cap; a bounded tail of its newest bytes is retained",
+      );
     }
-    if (overflowed) return;
-    chunks.push(d);
+    // The ring starts evicting only once the stream has passed the cap: below it
+    // there is nothing to give up, and a stream the caller can read whole must reach
+    // its reader byte for byte.
+    while (overflowed && keptSize > ONE_SHOT_STDOUT_TAIL_BYTES && chunks.length > 1) {
+      const evicted = chunks.shift();
+      if (evicted !== undefined) keptSize -= evicted.length;
+    }
     tail += d.toString("utf8");
+    // The line buffer is bounded the same way the ring is, and for the same reason
+    // beyond memory: a stream that never emits a newline is a stream whose unflushed
+    // remainder would otherwise grow with the child. What the clip bounds is that
+    // UNTERMINATED remainder — the text after the last newline — measured in UTF-16
+    // code units, not bytes (the ring counts bytes, this buffer counts characters). A
+    // completed line is scanned as soon as its newline arrives, so a long line that is
+    // complete within one read is scanned whole. The clip changes only memory, never
+    // control flow, in the cases this pump can close: it is the memory bound of the
+    // scanner. Two shapes are the honest loss: a final `agent_end` line longer than the
+    // bound, or one glued behind a newline-free run longer than the bound so its start
+    // is clipped out. Either is unreadable, and stdin is then not closed by this pump,
+    // so the child runs to the caller's bound — the answer may still be in the retained
+    // tail for the caller's reader.
+    if (tail.length > ONE_SHOT_STDOUT_TAIL_BYTES) tail = tail.slice(-ONE_SHOT_STDOUT_TAIL_BYTES);
     let nl = tail.indexOf("\n");
     while (nl >= 0) {
       const line = tail.slice(0, nl);

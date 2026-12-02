@@ -32,7 +32,13 @@ import { reaskRoundVerdict } from "../src/adversarial-verdict-reask.ts";
 import { NOOP_TALLY, createReaskSpawnStage } from "./lib/adversarial-reask-spawn-fixtures.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { type RpcStubStage, agentEndLine, createRpcStubStage } from "./lib/rpc-eof-stub.ts";
+import {
+  type RpcStubStage,
+  agentEndLine,
+  createRpcStubStage,
+  fillerBytes,
+  pastCapFiller,
+} from "./lib/rpc-eof-stub.ts";
 
 const { assert, failures } = makeAssert();
 
@@ -54,6 +60,23 @@ const ASK = {
 };
 
 const ANSWER = "VERDICT: ISSUES_FOUND";
+
+/** The volume the past-cap rows hand the stub: derived from the cap itself, so the row
+ *  says what its child really wrote and the bound it is timed against stays the
+ *  convention its sibling rows use (bound/3) rather than a literal that can drift. */
+const OVER_CAP = pastCapFiller();
+const OVER_CAP_BYTES = fillerBytes(OVER_CAP);
+/** The wall clock an ANSWERED past-cap child must finish inside. An unfixed parent
+ *  drains to the row's own bound, which is far above this; a child that never spawned
+ *  would also be fast, which is why each timing arm sits beside an `out.ok` /
+ *  `out.reason` assertion that a spawn failure cannot satisfy. */
+const promptBoundMs = 9_000;
+const promptArmMs = Math.floor(promptBoundMs / 3);
+/** The hung-child rows' bound, and the arm that says the BOUND ended the child rather
+ *  than the suite ending it: well above the bound, so a bound that did not fire (the
+ *  suite's own clock) is what the arm would catch, but reachable by a real bound kill. */
+const hangBoundMs = 700;
+const hangArmMs = 5_000;
 
 const run = (cfg: Parameters<RpcStubStage["installStub"]>[0], over: object = {}) =>
   withEnv({ PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1" }, async () => {
@@ -123,15 +146,25 @@ try {
   // ── (4) THE BOUND IS STILL THE BACKSTOP ───────────────────────────────────
   {
     const t0 = Date.now();
-    const out = await run({ stdoutLines: [agentEndLine(ANSWER)], hang: true }, { boundMs: 700 });
-      const took = Date.now() - t0;
+    const out = await run(
+      { stdoutLines: [agentEndLine(ANSWER)], hang: true },
+      { boundMs: hangBoundMs },
+    );
+    const took = Date.now() - t0;
+    // The reason FIRST: a child that never spawned would also return fast, so the
+    // timing arm below only means "the bound ended it" once the row has established
+    // this is a timeout and not a spawn failure.
     assert(
       out.ok === false && out.reason === "timeout",
       `(4) a child that never answers is ended by the existing bound (${JSON.stringify(out)})`,
     );
     assert(
-      took < 5_000,
-      `(4) and the bound, not the suite, ended it — ${String(took)}ms for a 700ms bound`,
+      out.ok === false && out.reason !== "spawn-failed" && stage.readPrompt() !== "",
+      `(4) precondition: the stub child really ran — it read the re-ask's prompt, so the timing below is a bound and not a spawn that never started (${JSON.stringify(stage.readPrompt().slice(0, 40))})`,
+    );
+    assert(
+      took < hangArmMs,
+      `(4) and the bound, not the suite, ended it — ${String(took)}ms for a ${String(hangBoundMs)}ms bound`,
     );
     assert(
       out.ok === false && out.exit === undefined,
@@ -205,9 +238,7 @@ try {
       `(5) and carries the exit code the child reported (${JSON.stringify(line)})`,
     );
     assert(
-      line.includes("the verdict child died") &&
-        line.includes("tail two") &&
-        line.includes(" | "),
+      line.includes("the verdict child died") && line.includes("tail two") && line.includes(" | "),
       `(5) and the child's own stderr, with its newlines flattened for one log line (${JSON.stringify(line)})`,
     );
     assert(
@@ -217,6 +248,70 @@ try {
     assert(
       !line.includes("\n\n") && line.trimEnd().split("\n").length === 1,
       `(5) and it is still ONE physical log line (${String(line.split("\n").length)} newline-separated parts)`,
+    );
+  }
+  // ── (6) A PAST-CAP CHILD THAT ANSWERS ENDS PROMPTLY ──────────────────────
+  {
+    // The regression this pins: a resumed session's replay passes the parent's stdout
+    // cap, and a pump that stopped reading there never saw the final `agent_end`, never
+    // closed stdin, and billed an ANSWERED child as a bound kill with nothing kept. The
+    // discriminating arm is the wall clock: an unfixed parent waits the whole bound.
+    const t0 = Date.now();
+    const out = await run(
+      {
+        fillerLines: OVER_CAP.lines,
+        fillerWidth: OVER_CAP.width,
+        stdoutLines: [agentEndLine(ANSWER)],
+        replyMs: 100,
+      },
+      { boundMs: promptBoundMs },
+    );
+    const took = Date.now() - t0;
+    // The answer FIRST — the timing below cannot be the only evidence, because a child
+    // that never spawned also returns fast. `ok` true is the fixed behaviour; the
+    // unfixed parent reports a timeout after the whole bound.
+    assert(
+      out.ok === true && out.text.includes(ANSWER),
+      `(6) a child whose answer arrives past the stdout cap still answers, read from the retained tail (wrote ${String(OVER_CAP_BYTES)} bytes of filler) (${JSON.stringify(out).slice(0, 140)})`,
+    );
+    assert(
+      out.ok === true && stage.readPrompt().includes(ASK.prompt),
+      `(6) precondition: the past-cap stub really ran — it read the re-ask's prompt, so the early end below is the pump's close and not a child that never started`,
+    );
+    assert(
+      took < promptArmMs,
+      `(6) and it ended on its own agent_end, not on the ${String(promptBoundMs)}ms bound — ${String(took)}ms, under bound/3`,
+    );
+  }
+
+  // ── (7) THE OVER-CAP CHILD THAT NEVER ANSWERS IS STILL THE BOUND'S ────────
+  {
+    const t0 = Date.now();
+    const out = await run(
+      {
+        fillerLines: OVER_CAP.lines,
+        fillerWidth: OVER_CAP.width,
+        stdoutLines: [agentEndLine(ANSWER)],
+        hang: true,
+      },
+      { boundMs: hangBoundMs },
+    );
+    const took = Date.now() - t0;
+    assert(
+      out.ok === false && out.reason === "timeout",
+      `(7) an over-cap child that never prints a final agent_end is still reported as a timeout (${JSON.stringify(out).slice(0, 140)})`,
+    );
+    assert(
+      out.ok === false && out.reason !== "spawn-failed" && stage.readPrompt() !== "",
+      "(7) precondition: the over-cap child really ran and read its prompt, so the bound below really ended a live child",
+    );
+    assert(
+      out.ok === false && out.exit === undefined,
+      "(7) and it claims no status the killed child never reported",
+    );
+    assert(
+      took < hangArmMs,
+      `(7) and the bound ended it, not the suite — ${String(took)}ms for a ${String(hangBoundMs)}ms bound, so draining past the cap did not stall the read`,
     );
   }
 } finally {
