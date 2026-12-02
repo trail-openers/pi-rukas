@@ -1,0 +1,163 @@
+#!/usr/bin/env bun
+/**
+ * The developer session continuation against a child that exits on stdin's EOF the
+ * way the pinned pi's rpc mode does.
+ *
+ * Sibling of `test-adversarial-verdict-reask-child-rpc.ts` and
+ * `test-work-driver-explore-reask-child-rpc.ts`, and the third of the three
+ * one-shot children that wrote their single rpc prompt and closed stdin on the
+ * same tick. The continuation is the one that costs the most when it dies this way:
+ * the wave has already paid for the first child, and `no-change` is the handback
+ * the step produces when the second one never got its turn.
+ *
+ * `test-lean-review-fixer-bound.ts` drives this function through the `spawn` seam
+ * with a fake that prints its whole stream from a microtask, which is the shape
+ * that hides the defect: a child that has already answered before stdin ends
+ * answers either way. Here the child is a real process whose reply exists only
+ * 300 ms into its turn, so the answer can only arrive if the parent held stdin
+ * open to the `agent_end`. The child is substituted through
+ * `PI_ENSEMBLE_PI_BIN`, so no `pi` is spawned and no token is spent; the
+ * continuation has no live-spawn fence of its own, but `preflightChildGuards` must
+ * find the guard companion, which it does in this checkout.
+ */
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  type ContinuationOutcome,
+  spawnDeveloperContinuationChild,
+} from "../src/developer-session-continuation.ts";
+import { type RpcStubStage, agentEndLine, createRpcStubStage } from "./lib/rpc-eof-stub.ts";
+import { FIXER_ROLE } from "../src/lean/step-budget.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+
+const { assert, failures } = makeAssert();
+
+const stage: RpcStubStage = createRpcStubStage("continuation-rpc");
+const dir = mkdtempSync(path.join(tmpdir(), "continuation-rpc-tree-"));
+const SESSION = path.join(dir, "fixer-session.json");
+writeFileSync(SESSION, '{"type":"user","message":"the fixer read this"}\n');
+const TREE = path.join(dir, "fix-tree");
+mkdirSync(TREE, { recursive: true });
+
+const FENCE = {
+  root: TREE,
+  repo: dir,
+  scratch: path.join(dir, "tmp", "issue-9"),
+};
+
+const baseArgs = (over: object = {}) => ({
+  transcriptPath: SESSION,
+  role: FIXER_ROLE,
+  cwd: TREE,
+  writeFence: { ...FENCE },
+  boundMs: 6_000,
+  prompt: "Your previous turn was cut off — go straight to the edit.",
+  ...over,
+});
+
+/** The real production path: `deps.spawn` is left out, so the child is resolved
+ *  through `getPiInvocation` and lands on the stub. */
+const ask = async (
+  cfg: Parameters<RpcStubStage["installStub"]>[0],
+  over: object = {},
+): Promise<ContinuationOutcome> => {
+  stage.installStub(cfg);
+  return spawnDeveloperContinuationChild(baseArgs(over), {});
+};
+
+try {
+  // ── (1) THE ANSWER ARRIVES ONLY IF STDIN STAYS OPEN ───────────────────────
+  {
+    const out = await ask({
+      stdoutLines: [agentEndLine("edited and committed")],
+      replyMs: 300,
+    });
+    assert(
+      out.ok === true && out.text.includes("edited and committed"),
+      `(1) a resumed child whose reply exists only 300ms into its turn still answers — the wave's continuation is not spent on a child that never ran (${JSON.stringify(out).slice(0, 120)})`,
+    );
+    assert(
+      stage.readPrompt().includes("go straight to the edit"),
+      "(1) and the stub was the child that answered — it read the continuation's own prompt",
+    );
+    assert(
+      out.ok === true && out.ms !== undefined,
+      `(1) and the outcome keeps its own wall clock for the row (${JSON.stringify(out.ok === true ? out.ms : undefined)})`,
+    );
+  }
+
+  // ── (2) A FAILED CONTINUATION LEAVES A DIAGNOSABLE ROW ───────────────────
+  {
+    const out = await ask({
+      stderrLines: ["FATAL provider 503 after 4 attempts"],
+      exitBeforeAnswer: true,
+      exitCode: 7,
+    });
+    assert(
+      out.ok === false && out.reason === "no-answer",
+      `(2) a child that died before answering is still a no-answer with its own reason (${JSON.stringify(out)})`,
+    );
+    assert(
+      out.ok === false && out.stderrTail === "FATAL provider 503 after 4 attempts",
+      `(2) and the row carries the stderr the module used to discard (${JSON.stringify(out.ok === false ? out.stderrTail : undefined)})`,
+    );
+    assert(
+      out.ok === false && out.exit?.exitCode === 7,
+      `(2) and the exit code the child reported (${JSON.stringify(out.ok === false ? out.exit : undefined)})`,
+    );
+    // The row the wave bills is built from this outcome's `ok`/`ms`/`usage`, so an
+    // outcome that gained fields must not have lost one: `reason` is the same
+    // literal a wave's trace and row already read.
+    assert(
+      out.ok === false && "reason" in out,
+      "(2) and no existing field of the failure arm was replaced",
+    );
+  }
+
+  // ── (3) A SIGNAL, AND A SECRET IN THE STDERR ─────────────────────────────
+  {
+    const signalled = await ask({ stderrLines: ["oom"], raiseSignal: "SIGKILL" });
+    assert(
+      signalled.ok === false &&
+        signalled.exit?.signal === "SIGKILL" &&
+        signalled.exit.exitCode === undefined,
+      `(3) a child killed by a signal records the signal and no code (${JSON.stringify(signalled.ok === false ? signalled.exit : undefined)})`,
+    );
+    const leaked = await ask({
+      stderrLines: ["token ghp_aB3dE5fG7hJ9kL1mN2pQ4rS6tU8v_0 accepted"],
+      exitBeforeAnswer: true,
+      exitCode: 1,
+    });
+    const tail = leaked.ok === false ? (leaked.stderrTail ?? "") : "";
+    assert(
+      leaked.ok === false && tail.includes("[REDACTED]") && !tail.includes("ghp_aB3dE5fG"),
+      `(3) and a key-shaped token in that stderr is redacted before the row is stored (${JSON.stringify(tail)})`,
+    );
+  }
+
+  // ── (4) THE BOUND IS STILL THE BACKSTOP, AND THE GROUP IS STILL KILLED ───
+  {
+    const t0 = Date.now();
+    const out = await ask({ stdoutLines: [agentEndLine("stalled")], hang: true }, { boundMs: 700 });
+    const took = Date.now() - t0;
+    assert(
+      out.ok === false && out.reason === "timeout",
+      `(4) a child that never answers is ended by the caller's bound (${JSON.stringify(out)})`,
+    );
+    assert(took < 5_000, `(4) and the bound, not the suite, ended it — ${String(took)}ms`);
+    assert(
+      out.ok === false && out.exit === undefined,
+      "(4) and a killed child's row claims no status the child never reported",
+    );
+  }
+} finally {
+  stage.dispose();
+  rmSync(dir, { recursive: true, force: true });
+}
+
+console.log(
+  `\ncontinuation rpc ${failures() === 0 ? "green" : "RED"} (${String(failures())} failing)`,
+);
+process.exit(failures());

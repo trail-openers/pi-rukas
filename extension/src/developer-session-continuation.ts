@@ -52,6 +52,7 @@ import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES, type RoleName } from "./roles.ts";
+import { type OneShotChildExit, runOneShotChild } from "./rpc-oneshot-child.ts";
 import { groupSpawnOpts, killProcessTree, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
@@ -101,7 +102,18 @@ export type ContinuationOutcome =
        *  the one-shot flag means no wave asks twice. */
       transcriptPath?: string;
     }
-  | { ok: false; reason: ContinuationFailure };
+  | {
+      ok: false;
+      reason: ContinuationFailure;
+      /** The resumed child's own stderr, bounded and secret-redacted, present only
+       *  when it printed on stderr. A `no-answer` that names no cause is a row nobody
+       *  can diagnose — which is how a whole class of continuations died unnoticed —
+       *  and the stream used to be discarded here. */
+      stderrTail?: string;
+      /** The child's own reported exit code or signal — absent for a child that never
+       *  started and for one the bound killed, which `reason` already names. */
+      exit?: OneShotChildExit;
+    };
 
 /** The seam: asks the continuation child. Tests inject this; production is
  *  {@link spawnDeveloperContinuationChild}. */
@@ -336,73 +348,69 @@ async function runContinuationChild(
     registerChild(child, true);
   }
   attachStdinErrorGuard(child.stdin, CONTINUATION_SOURCE_TAG);
-  const stdoutChunks: Buffer[] = [];
-  let stdoutSize = 0;
-  const MAX_STDOUT = 4 * 1024 * 1024;
-  child.stdout?.on("data", (d: Buffer) => {
-    stdoutChunks.push(d);
-    stdoutSize += d.length;
-    while (stdoutSize > MAX_STDOUT && stdoutChunks.length > 1) {
-      const evicted = stdoutChunks.shift();
-      if (evicted) stdoutSize -= evicted.length;
-    }
-  });
-  child.stderr?.on("data", () => {
-    /* discarded — a continuation child's diagnostics change nothing here */
-  });
-  try {
-    child.stdin?.write(`${JSON.stringify({ type: "prompt", message: args.prompt })}\n`);
-    // Closing stdin is the rpc protocol's "no more commands": the child answers this one prompt and
-    // exits, exactly as the first child did.
-    child.stdin?.end();
-  } catch {
-    /* the child may already be gone; the settle below answers for it */
-  }
-
-  const settled = await new Promise<{
-    reason?: string;
-    timedOut: boolean;
-  }>((resolve) => {
+  // ONE prompt, stdin held open, and the close done by the first `agent_end`. The
+  // bound below stays the backstop — this kills nothing, so a hung child that never
+  // answers is still ended by the timer, and its group is still killed as a tree.
+  const run = await runOneShotChild(child, args.prompt, () => {
     let done = false;
-    const finish = (r: { reason?: string; timedOut: boolean }): void => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      // The group, not just the leader — see `spawn-kill.ts`: `child.kill()` signals the leader
-      // alone, and a `bash` grandchild left alive keeps writing into the fix tree this step is about
-      // to fold and delete. The escalation grace is `killProcessTree`'s own.
-      killProcessTree(child);
-      resolve(r);
-    };
-    const timer = setTimeout(() => {
-      // SIGTERM to the whole group first, exactly as the fixer's bound ends its child.
-      killProcessTree(child);
-      finish({ timedOut: true });
-    }, args.boundMs);
-    child.on("exit", () => finish({ timedOut: false }));
-    // A child that never started emits `error` and NEVER `exit`, so a promise listening only for
-    // `exit` would hold the review step for the life of the parent.
-    child.on("error", (err: NodeJS.ErrnoException) =>
-      finish({ reason: err.code ?? String(err), timedOut: false }),
-    );
+    let timer: ReturnType<typeof setTimeout>;
+    return new Promise<{ timedOut: boolean; spawnError?: string }>((resolve) => {
+      const finish = (r: { timedOut: boolean; spawnError?: string }): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        // The group, not just the leader — see `spawn-kill.ts`: `child.kill()`
+        // signals the leader alone, and a `bash` grandchild left alive keeps
+        // writing into the fix tree this step is about to fold and delete. The
+        // escalation grace is `killProcessTree`'s own.
+        killProcessTree(child);
+        resolve(r);
+      };
+      timer = setTimeout(() => {
+        // SIGTERM to the whole group first, exactly as the fixer's bound ends its child.
+        killProcessTree(child);
+        finish({ timedOut: true });
+      }, args.boundMs);
+      child.on("exit", () => finish({ timedOut: false }));
+      // A child that never started emits `error` and NEVER `exit`, so a promise
+      // listening only for `exit` would hold the review step for the life of the
+      // parent.
+      child.on("error", (err: NodeJS.ErrnoException) =>
+        finish({ timedOut: false, spawnError: err.code ?? String(err) }),
+      );
+    });
   });
-  if (settled.reason !== undefined) {
-    trace(`${CONTINUATION_SOURCE_TAG}: child spawn failed (${settled.reason})`);
-    return { ok: false, reason: "spawn-failed" };
+  if (run.spawnError !== undefined) {
+    trace(`${CONTINUATION_SOURCE_TAG}: child spawn failed (${run.spawnError})`);
+    return { ok: false, reason: "spawn-failed", ...detailFields(run) };
   }
-  if (settled.timedOut) return { ok: false, reason: "timeout" };
-  const text = continuationReplyText(Buffer.concat(stdoutChunks).toString("utf8"));
-  if (text === "") return { ok: false, reason: "no-answer" };
-  // The resumed child's own last turn, read from the same reply the text came from: a continuation
-  // that was ITSELF cut at the cap is recorded as one, so the step's row tells the truth even though
-  // the one-shot flag means it is never asked again.
-  const raw = Buffer.concat(stdoutChunks).toString("utf8");
-  const final = lastAgentEndFinalTurn(raw);
+  if (run.timedOut) return { ok: false, reason: "timeout", ...detailFields(run) };
+  const text = continuationReplyText(run.rawStdout);
+  if (text === "") return { ok: false, reason: "no-answer", ...detailFields(run) };
+  // The resumed child's own last turn, read from the same reply the text came
+  // from: a continuation that was ITSELF cut at the cap is recorded as one, so the
+  // step's row tells the truth even though the one-shot flag means it is never
+  // asked again.
+  const final = lastAgentEndFinalTurn(run.rawStdout);
   return {
     ok: true,
     text,
     ...(final.stopReason === undefined ? {} : { stopReason: final.stopReason }),
     ...(final.usage === undefined ? {} : { usage: final.usage }),
     ms: Date.now() - startedAt,
+  };
+}
+
+/** The diagnosis fields of a failed outcome, kept off an outcome that has nothing
+ *  to add: `stderrTail: ""` or `exit: {}` would state a fact the child never gave.
+ *  The failure `reason` strings are exactly what they were, so the wave's row, the
+ *  trace and every existing arm read the same value. */
+function detailFields(run: {
+  stderrTail?: string;
+  exit?: OneShotChildExit;
+}): { stderrTail?: string; exit?: OneShotChildExit } {
+  return {
+    ...(run.stderrTail === undefined ? {} : { stderrTail: run.stderrTail }),
+    ...(run.exit === undefined ? {} : { exit: run.exit }),
   };
 }

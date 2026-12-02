@@ -113,6 +113,31 @@ turn is the shape that runs out of output. To take the re-ask out — every arm 
 build wrote before it existed, reason included — set `PI_ENSEMBLE_LEAN_BUILD_REASK=0`; each cost row
 still records its own final stop reason either way, so the step record keeps showing a cut child.
 
+### Symptom: a re-ask or continuation records `no-answer` with 0 turns and a ~14-second `ms`
+
+**Symptom:** an adversarial round's record carries `verdictFromReask: false` with
+`reaskFailure: "no-answer"`, or a lean build/review-fix wave's continuation cost row carries
+`ok: false` and 0 turns. The parent's trace says only that the child "got no answer", the child's
+`ms` is roughly one Pi startup, and its usage is all zeroes — so it reads like a provider that
+answered nothing rather than a child that was never asked.
+
+**Cause:** the one-shot rpc children (the verdict re-ask, the explore reply re-ask, a developer
+session continuation) each wrote their single `prompt` command and closed the child's stdin on the
+same tick, on the belief that closing stdin is the rpc protocol's "no more commands". Pi's rpc mode
+does not work that way: it starts a `prompt` with `void session.prompt(...)` and returns at once, and
+its `process.stdin.on("end", …)` handler runs its shutdown path — dispose, then exit — without waiting
+for the in-flight prompt. The child therefore died before its first model turn, and its stderr was
+discarded, which is why nothing in the record named the cause.
+
+**Fix:** keep the switch as it is — this was a harness fault, not a provider one. All three children
+now go through one protocol module (`rpc-oneshot-child.ts`) that holds stdin open and ends it on the
+first `agent_end` the child prints, with each child's existing bound still the backstop for one that
+never answers. When a failure row still appears, it now carries the child's own diagnosis beside its
+`reason`: `stderrTail` (the child's last stderr, bounded and secret-redacted) and `exit` (the code or
+signal the child reported, absent for a child the bound killed, which reported nothing). That tail is
+the thing to read — a `FATAL provider … 503` there is a provider question, and a tail naming a
+session file is a dispatch that resumed nothing.
+
 ### Symptom: a lean run hands back with `frozen contract defective: <cmd> fails on frozen file <path>`
 
 **Symptom:** a lean run's `verify` step ends it as `handler error at verify: frozen

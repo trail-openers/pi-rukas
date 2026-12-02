@@ -396,7 +396,27 @@ try {
   const garbage = path.join(dir, "garbage-session.json");
   writeFileSync(garbage, "\u0000\u0000 not json \u0000\n");
   const garbagePi = path.join(dir, "pi-garbage.sh");
-  writeFileSync(garbagePi, '#!/bin/sh\ncat "$1" >/dev/null 2>&1 || true\ncat\n', { mode: 0o755 });
+  // What the case is about is the transcript's bytes, not the stub's patience, so
+  // the stub exits when its own stdin ends and when it is asked to: the second arm
+  // is what makes this the PINNED pi's rpc mode rather than a shell that inherits
+  // whatever pipes its parent left open. `shutdown()` on stdin's EOF is pi's own
+  // behaviour; the TERM trap is only so a case whose parent never settles cannot
+  // hang the suite.
+  writeFileSync(
+    garbagePi,
+    [
+      "#!/bin/sh",
+      `trap 'exit 0' TERM INT`,
+      'cat "$1" >/dev/null 2>&1 || true',
+      // Drain stdin without keeping the write end open past the point where the
+      // parent decides it is done: reading to EOF and then exiting is what pi's
+      // `onInputEnd` -> `shutdown()` does.
+      'cat >/dev/null &',
+      'wait',
+      'exit 0',
+    ].join("\n"),
+    { mode: 0o755 },
+  );
   chmodSync(garbagePi, 0o755);
   let childThrew: string | undefined;
   let childOutcome: ReaskOutcome | undefined;

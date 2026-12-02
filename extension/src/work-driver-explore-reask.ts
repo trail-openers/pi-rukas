@@ -53,6 +53,7 @@ import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES, type RoleName } from "./roles.ts";
+import { type OneShotChildExit, runOneShotChild } from "./rpc-oneshot-child.ts";
 import { buildResumedChildEnv } from "./spawn-child-env.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { assertLiveSpawnAllowed } from "./spawn-support.ts";
@@ -64,7 +65,6 @@ export const EXPLORE_REASK_SOURCE_TAG = "work-driver-explore-reask";
 
 /** An answer costs one short reply; a wedged provider must not hold explore open. */
 const EXPLORE_REASK_BOUND_MS = 180_000;
-
 /**
  * The ONE prompt the re-ask child is given. It names the two artefacts and no
  * verdict VALUE — a prompt that listed `proceed` / `park` would hand a model
@@ -239,69 +239,48 @@ async function runExploreReaskChild(
     env: childEnv,
   });
   attachStdinErrorGuard(child.stdin, EXPLORE_REASK_SOURCE_TAG);
-  const stdoutChunks: Buffer[] = [];
-  let stdoutSize = 0;
-  const MAX_STDOUT = 4 * 1024 * 1024;
-  child.stdout?.on("data", (d: Buffer) => {
-    stdoutChunks.push(d);
-    stdoutSize += d.length;
-    while (stdoutSize > MAX_STDOUT && stdoutChunks.length > 1) {
-      const evicted = stdoutChunks.shift();
-      if (evicted) stdoutSize -= evicted.length;
-    }
-  });
-  child.stderr?.on("data", () => {
-    /* discarded — a re-ask child's diagnostics change nothing here */
-  });
-  try {
-    child.stdin?.write(`${JSON.stringify({ type: "prompt", message: args.prompt })}\n`);
-    // Closing stdin is the rpc protocol's "no more commands": the child answers
-    // this one prompt and exits, exactly as the explore dispatch itself does.
-    child.stdin?.end();
-  } catch {
-    /* the child may already be gone; the settle below answers for it */
-  }
-
-  const settled = await new Promise<{
-    exitCode: number | null;
-    reason?: string;
-    timedOut: boolean;
-  }>((resolve) => {
+  // ONE prompt, stdin held open, and the close done by the first `agent_end` — the
+  // contract pi's rpc mode requires of a parent (it shuts down on stdin's EOF
+  // without waiting for the prompt it started). The bound below stays the backstop.
+  const run = await runOneShotChild(child, args.prompt, () => {
     let done = false;
-    const finish = (r: { exitCode: number | null; reason?: string; timedOut: boolean }): void => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        /* best effort */
-      }
-      resolve(r);
-    };
-    // A child killed by the bound may still have printed its reply, and that
-    // reply is the answer: SIGTERM ends it and the verdict below reads whatever
-    // arrived. Only a child that printed nothing at all fails as a timeout
-    // (`text` is the reader's answer, examined below).
-    const timer = setTimeout(() => {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        /* best effort */
-      }
-      finish({ exitCode: null, timedOut: true });
-    }, args.boundMs);
-    child.on("exit", (code) => finish({ exitCode: code ?? 0, timedOut: false }));
-    // A child that never started emits `error` and NEVER `exit`, so a promise
-    // listening only for `exit` would hold the step for the life of the driver.
-    child.on("error", (err: NodeJS.ErrnoException) =>
-      finish({ exitCode: null, reason: err.code ?? String(err), timedOut: false }),
-    );
+    let timer: ReturnType<typeof setTimeout>;
+    return new Promise<{ timedOut: boolean; spawnError?: string }>((resolve) => {
+      const finish = (r: { timedOut: boolean; spawnError?: string }): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          /* best effort */
+        }
+        resolve(r);
+      };
+      // A child killed by the bound may still have printed its reply, and that
+      // reply is the answer: SIGTERM ends it and the verdict below reads whatever
+      // arrived. Only a child that printed nothing at all fails as a timeout
+      // (`text` is the reader's answer, examined below).
+      timer = setTimeout(() => {
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          /* best effort */
+        }
+        finish({ timedOut: true });
+      }, args.boundMs);
+      child.on("exit", () => finish({ timedOut: false }));
+      // A child that never started emits `error` and NEVER `exit`, so a promise
+      // listening only for `exit` would hold the step for the life of the driver.
+      child.on("error", (err: NodeJS.ErrnoException) =>
+        finish({ timedOut: false, spawnError: err.code ?? String(err) }),
+      );
+    });
   });
-  const text = reaskReplyText(Buffer.concat(stdoutChunks).toString("utf8"));
-  if (settled.reason !== undefined) {
-    traceWarnReask(`the child could not be spawned (${settled.reason})`);
-    return { ok: false, reason: "spawn-failed" };
+  const text = reaskReplyText(run.rawStdout);
+  if (run.spawnError !== undefined) {
+    traceWarnReask(`the child could not be spawned (${run.spawnError})`);
+    return { ok: false, reason: "spawn-failed", ...detailFields(run) };
   }
   // A child the bound killed may well have printed its reply first — the RPC
   // stream reaches the parent before the process does, so the kill lands on a
@@ -310,12 +289,24 @@ async function runExploreReaskChild(
   // reader the first reply went through, so a partial, fenced or prose reply
   // stays unreadable here exactly as it would have on a clean exit. Only a child
   // that printed nothing at all fails as a timeout.
-  if (settled.timedOut && text === "") {
+  if (run.timedOut && text === "") {
     traceWarnReask(`the child hit its ${String(args.boundMs)}ms bound without printing a reply`);
-    return { ok: false, reason: "timeout" };
+    return { ok: false, reason: "timeout", ...detailFields(run) };
   }
-  if (text === "") return { ok: false, reason: "no-answer" };
+  if (text === "") return { ok: false, reason: "no-answer", ...detailFields(run) };
   return { ok: true, text };
+}
+
+/** The diagnosis fields of a failed outcome, kept off an outcome that has nothing
+ *  to add: `stderrTail: ""` or `exit: {}` would state a fact the child never gave. */
+function detailFields(run: {
+  stderrTail?: string;
+  exit?: OneShotChildExit;
+}): { stderrTail?: string; exit?: OneShotChildExit } {
+  return {
+    ...(run.stderrTail === undefined ? {} : { stderrTail: run.stderrTail }),
+    ...(run.exit === undefined ? {} : { exit: run.exit }),
+  };
 }
 
 /** The re-ask child's own temp root: a private dir under the run's temp root. The

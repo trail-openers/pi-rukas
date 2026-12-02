@@ -1,0 +1,261 @@
+/**
+ * The ONE prompt a one-shot rpc child gets: write it, keep stdin open, and end it
+ * on the first `agent_end` the child prints.
+ *
+ * Pi's rpc mode starts a `prompt` with `void session.prompt(...)` and returns at
+ * once, and its `process.stdin.on("end", …)` runs its shutdown path — dispose,
+ * then `process.exit` — without waiting for the in-flight prompt (see
+ * `dist/modes/rpc/rpc-mode.js` of `@earendil-works/pi-coding-agent`). A parent
+ * that ends stdin the moment it has written its one prompt therefore shuts the
+ * child down before its first model turn, and is left recording a no-answer for a
+ * child that never got to answer. The children that do this are the one-shot ones:
+ * the verdict re-ask, the explore re-ask, and a developer session continuation.
+ *
+ * The dispatch path already gets this right (`spawn.ts`, the Done-detection
+ * comment): it writes the kickoff, keeps stdin open, and ends it when the
+ * prompt's `agent_end` arrives. This module is that contract extracted for the
+ * children that have no caps, no steers and no watchdog.
+ *
+ * Three things it owns, so the three callers own none of them:
+ *
+ *   - **the write and the close.** It is the only writer of the handle and the
+ *     only closer; each runs at most once, so a child never sees two prompts and
+ *     never sees a close it did not earn;
+ *   - **what a failure is made of.** A bounded tail of the child's stderr plus its
+ *     exit code or signal, redacted where the stream is read, is what the caller
+ *     puts on its failure row. Without it a `no-answer` is a row that says nothing
+ *     about the child it names.
+ *   - **the line rule.** `agent_end` means done; an `agent_end` stamped
+ *     `willRetry: true` does not — the same reading `spawn.ts` applies through
+ *     `willRetryAfter`, restated here because a one-shot child has no caps stack
+ *     to apply it for.
+ *
+ * What it deliberately does NOT own: the spawn (each caller assembles its own
+ * child, with its own argv, env, fence and process group), the kill (each caller
+ * keeps its own bound and its own kill site, so a hung child is still ended by the
+ * bound that already exists), and the reader (the re-ask readers take the LAST
+ * `agent_end`, because a resumed session replays earlier turns — that rule stays
+ * with the reader that states why).
+ */
+
+import type { ChildProcess } from "node:child_process";
+import { redactSecrets } from "./secret-patterns.ts";
+import { createStderrAppend } from "./spawn-support.ts";
+import { trace } from "./trace.ts";
+
+/** The child's whole stdout, held to this. A chatty resumed session is the
+ *  parent's OOM if it is held without a cap — the reason `spawn.ts` bounds its own
+ *  accumulators — and a child that overflows it is a child whose reply the reader
+ *  cannot read anyway, so the row keeps its exit status and its stderr instead. */
+export const ONE_SHOT_MAX_STDOUT_BYTES = 4 * 1024 * 1024;
+
+/** What the parent writes as its single rpc command. */
+function promptLine(prompt: string): string {
+  return `${JSON.stringify({ type: "prompt", message: prompt })}\n`;
+}
+
+/** Is this the event line that says the child has answered?
+ *
+ * Read defensively: a Pi version that stamps `willRetry` on an `agent_end` is
+ * about to continue the turn in-process, and closing stdin there shuts the retry
+ * down mid-flight. A line that is not JSON, or not an `agent_end`, is not an
+ * answer; an `agent_end` with no `willRetry` bit is.
+ */
+export function isFinalAgentEndLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (trimmed === "" || trimmed.charAt(0) !== "{") return false;
+  try {
+    const event = JSON.parse(trimmed) as { type?: unknown; willRetry?: unknown };
+    return event.type === "agent_end" && event.willRetry !== true;
+  } catch {
+    return false;
+  }
+}
+
+/** A child's exit status as a failure row records it: whichever of the two the
+ *  platform reported. A child the bound killed reported nothing itself, so its
+ *  arm carries neither — see {@link runOneShotChild}. */
+export type OneShotChildExit = { exitCode?: number; signal?: string };
+
+/** Everything the caller needs once the child is gone. `rawStdout` is the whole
+ *  stream, because the caller's own reader decides what an answer is. */
+export type OneShotChildRun = {
+  rawStdout: string;
+  /** The redacted stderr tail, present only when the child printed on stderr —
+   *  a row that reports a silent child must not carry an empty string. */
+  stderrTail?: string;
+  exit?: OneShotChildExit;
+  /** The child's spawn `error` (ENOENT and friends): a child that never started
+   *  emits `error` and NEVER `exit`, so this is the only reason such a child gives
+   *  the caller, and the only thing that keeps a caller from waiting on it. */
+  spawnError?: string;
+  /** The caller's own settle said the bound ended this child. */
+  timedOut: boolean;
+};
+
+/** The settle a caller supplies: it arms the bound, kills the child, and resolves
+ *  when the child is gone. It must listen for `exit` AND `error` — this module arms
+ *  no timer of its own, so a caller that resolved only on `exit` would hang on a
+ *  child that never started. */
+export type OneShotSettle = () => Promise<{ timedOut: boolean }>;
+
+/** The stream trio a pump needs, typed apart from `ChildProcess` so a case can
+ *  drive the line rule with `PassThrough`s. The pump listens to stdout only. */
+export type OneShotChildStreams = {
+  stdout?: NodeJS.ReadableStream | null;
+  stdin?: NodeJS.WritableStream | null;
+  stderr?: NodeJS.ReadableStream | null;
+};
+
+/** What {@link runOneShotChild} reads off the child beyond its streams: Node's
+ *  once-only events. A bundle without them answers with no status, which is the
+ *  same reading a child that never started gives. */
+export type OneShotChildEvents = {
+  on?: (event: string, listener: (...args: never[]) => void) => unknown;
+};
+
+/** The pump: the only reader of the child's stdout and the only closer of its
+ *  stdin, apart from the exit/error closes in {@link runOneShotChild}. */
+export function attachAgentEndStdinClose(child: OneShotChildStreams): {
+  /** The accumulated stdout, which is also the overflow signal: past the cap the
+   *  bytes are drained and not kept. */
+  stdoutSize: () => number;
+  /** Has this parent seen the answer? The caller's "a reply arrived" fact, and the
+   *  only thing that may close stdin as a matter of the protocol. */
+  answered: () => boolean;
+  /** The whole stdout kept so far (bounded by {@link ONE_SHOT_MAX_STDOUT_BYTES}). */
+  rawStdout: () => string;
+} {
+  const chunks: Buffer[] = [];
+  let stdoutSize = 0;
+  let overflowed = false;
+  let tail = "";
+  let answered = false;
+  const closeStdin = (): void => {
+    if (answered) return;
+    answered = true;
+    try {
+      child.stdin?.end();
+    } catch {
+      /* the child is already gone; the caller's settle answers for it */
+    }
+  };
+  child.stdout?.on("data", (d: Buffer) => {
+    stdoutSize += d.length;
+    // Past the cap the stream is still drained — a full pipe stalls the child —
+    // but nothing more is kept, and what WAS kept is dropped rather than left
+    // beside a truncated stream a reader would misread as a whole reply.
+    if (stdoutSize > ONE_SHOT_MAX_STDOUT_BYTES && !overflowed) {
+      overflowed = true;
+      chunks.length = 0;
+      tail = "";
+      trace("rpc-oneshot-child: the child's stdout passed its cap; its bytes are dropped");
+    }
+    if (overflowed) return;
+    chunks.push(d);
+    tail += d.toString("utf8");
+    let nl = tail.indexOf("\n");
+    while (nl >= 0) {
+      const line = tail.slice(0, nl);
+      tail = tail.slice(nl + 1);
+      if (isFinalAgentEndLine(line)) closeStdin();
+      nl = tail.indexOf("\n");
+    }
+  });
+  // A final line with no newline is still the answer: an unbuffered child can write
+  // `agent_end` and exit in one flush.
+  child.stdout?.on("end", () => {
+    if (tail !== "" && isFinalAgentEndLine(tail)) closeStdin();
+  });
+  return {
+    stdoutSize: () => stdoutSize,
+    answered: () => answered,
+    rawStdout: () => Buffer.concat(chunks).toString("utf8"),
+  };
+}
+
+/**
+ * The ONE prompt a one-shot child gets: write it, keep stdin open, and end it on
+ * the first `agent_end` the child prints.
+ *
+ * `settle` is the caller's own bound and kill — this module kills nothing and arms
+ * no timer, so the backstop each child already carries stays the thing that ends a
+ * child that never answers.
+ */
+export async function runOneShotChild(
+  child: ChildProcess,
+  prompt: string,
+  settle: OneShotSettle,
+): Promise<OneShotChildRun> {
+  const pump = attachAgentEndStdinClose(child);
+  const appendStderr = createStderrAppend();
+  child.stderr?.on("data", (d: Buffer | string) => appendStderr(d));
+  const closeUnansweredStdin = (): void => {
+    if (pump.answered() || child.stdin?.writableEnded === true) return;
+    try {
+      child.stdin?.end();
+    } catch {
+      /* the child is already gone */
+    }
+  };
+  // The child's own status, captured from its events rather than read off the
+  // handle after the caller's kill: a `child.kill()` does not rewrite `exitCode` to
+  // the signal the parent sent, and a status the parent invented is a fact about
+  // its own kill, not about the child.
+  let status: { exitCode?: number; signal?: string } | undefined;
+  let spawnError: string | undefined;
+  const events = child as OneShotChildEvents;
+  if (typeof events.on === "function") {
+    const on = events.on.bind(child) as (
+      event: string,
+      listener: (...args: never[]) => void,
+    ) => void;
+    on("exit", (code: unknown, signal: unknown) => {
+      if (spawnError !== undefined) return;
+      status = {
+        ...(code === null || code === undefined ? {} : { exitCode: code as number }),
+        ...(signal === null || signal === undefined ? {} : { signal: signal as string }),
+      };
+      // The child is gone, so its write end has no purpose left. This is the close
+      // for the child that answered without flushing a newline, and for the silent
+      // one: both are ended by their own stdin-EOF shutdown instead of sitting
+      // until the caller's bound. It is never a risk once the process is gone.
+      closeUnansweredStdin();
+    });
+    // A child that never started emits `error` and NEVER `exit`; it also has no
+    // status to report, so an error seen here outvotes any status event.
+    on("error", (err: unknown) => {
+      spawnError =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code ?? err)
+          : String(err);
+      closeUnansweredStdin();
+    });
+  }
+  try {
+    child.stdin?.write(promptLine(prompt));
+  } catch {
+    /* EPIPE fires asynchronously as `error`, which `attachStdinErrorGuard` at each
+       caller already listens for; a write that threw synchronously only means the
+       child is gone, and the settle below answers for it. */
+  }
+  // Deliberately NOT here: `child.stdin?.end()`. Pi's rpc mode shuts down on
+  // stdin's end without waiting for the prompt it started, so closing it now is the
+  // defect this module exists to close.
+  const settled = await settle();
+  closeUnansweredStdin();
+  const stderrTail = redactSecrets(appendStderr.toString()).text.trim();
+  // A bound kill is the one arm that claims no status: the child was still running
+  // when the caller's timer fired, so whatever the handle reports afterwards is the
+  // caller's own SIGTERM/SIGKILL landing, not something the child said.
+  const exit = settled.timedOut || spawnError !== undefined ? undefined : status;
+  return {
+    rawStdout: pump.rawStdout(),
+    ...(stderrTail === "" ? {} : { stderrTail }),
+    ...(exit === undefined || (exit.exitCode === undefined && exit.signal === undefined)
+      ? {}
+      : { exit }),
+    ...(spawnError === undefined ? {} : { spawnError }),
+    timedOut: settled.timedOut,
+  };
+}
