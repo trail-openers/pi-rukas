@@ -37,6 +37,7 @@ import type { DispatchSpec } from "../../src/types.ts";
 import type { DispatchResult } from "../../src/types.ts";
 import { foldCounters } from "./lean-direct-crash.ts";
 import { caseArms, childResult, gateExec, recordingForge } from "./lean-direct-forge.ts";
+import { collapsedReply } from "./lean-direct-forge.ts";
 import { gitExec, headOf, onGitEnv, spawnGit } from "./lean-direct-git.ts";
 import { suiteFile } from "./lean-direct-suite.ts";
 import { SPEC, fakeGhDir, originRepo, withStubForge } from "./lean-seed-fixtures.ts";
@@ -122,8 +123,8 @@ export interface ChildTurn {
   /** Files this turn COMMITTED itself — the state a real seat can also hand the fold, and the one
    *  the fold's reset must undo. */
   committed?: ChildWrites;
-  /** The child answered without writing anything; `"blank"`: with no text or tool call either. */
-  emptyAnswer?: boolean | "blank";
+  /** The child answered without writing anything; a kind is a real reply (`collapsedReply`). */
+  emptyAnswer?: boolean | "thinking" | "text";
   /** The child's final turn's stop reason (`"length"`: cut at its output cap). */
   stopReason?: string;
   /** Git commands the child runs in the tree after its writes (amend, reset, detach). */
@@ -284,8 +285,7 @@ export async function runDirectCase(opts: {
       ) as unknown as DispatchResult;
     if (turn.stopReason !== undefined)
       return { ...childResult(), text: "", stopReason: turn.stopReason } as unknown as DispatchResult;
-    if (turn.emptyAnswer === "blank")
-      return { ...childResult(), text: "", toolUses: [] } as unknown as DispatchResult;
+    if (typeof turn.emptyAnswer === "string") return collapsedReply(turn.emptyAnswer);
     if (turn.emptyAnswer === true)
       return { ...childResult(), text: "" } as unknown as DispatchResult;
     if (turn.dies !== undefined)

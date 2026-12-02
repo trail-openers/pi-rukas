@@ -245,18 +245,21 @@ export async function runDirectAttempt(
       lengthRebought = true;
       continue;
     }
-    // A child that completed with no text, no tool call and no source change made no decision: it
-    // is a dead dispatch, so the same brief is dispatched once more under the same purse.
+    // A child whose reply was thinking only — no text, no tool call (`collapseEvents` marks it
+    // `thinkingOnly`) — and no source change made no decision: it is a dead dispatch, so the same
+    // brief is dispatched once more under the same purse.
     if (
       !emptyRetried &&
       result.ok &&
-      result.text.trim() === "" &&
+      result.thinkingOnly === true &&
       result.toolUses.length === 0 &&
       (result.observedToolCalls ?? 0) === 0 &&
       tries < retriesAllowed &&
       (await changedSource(deps.exec, wt, headBefore, config.config.verify)) === 0
     ) {
-      trace("lean/direct: child completed empty — dispatching it once more");
+      trace(
+        `lean/direct: empty completion (thinking only, stop ${String(result.stopReason)}) — dispatching it once more`,
+      );
       emptyRetried = true;
       continue;
     }
