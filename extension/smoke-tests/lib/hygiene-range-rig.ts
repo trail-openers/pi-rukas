@@ -48,7 +48,12 @@ import type { ExecFn } from "../../src/worktree.ts";
 import { gitTestEnv } from "./git-test-env.ts";
 
 export const TERM = ["example", "private", "host"].join("-");
+/** A second synthetic term, for a row that must tell TWO denylist entries apart. */
+export const TERM_B = ["example", "private", "token"].join("-");
 export const GIT_URL = "https://github.com/example-owner/example-repo.git";
+export const GIT_URL_B = "https://github.com/other-owner/other-repo.git";
+/** The non-target remote's URL, for a row that must tell two remotes apart by URL. */
+export const otherRemoteUrl = async (_remote: string): Promise<string> => GIT_URL_B;
 /** The push verb and the two patch flags, assembled for the same reason as the verb. */
 export const PUSH = verb("pu", "sh");
 export const PATCH_FLAG = ["-", "-", "patch"].join("");
@@ -111,6 +116,23 @@ export const rigRoot = root;
 export const repo = path.join(root, "work");
 const denylistPath = path.join(root, "denylist");
 writeFileSync(denylistPath, `# synthetic terms\n${TERM}\n`, "utf8");
+
+/**
+ * A second scratch denylist, whose DIRTY line holds {@link TERM_B} rather than
+ * {@link TERM} — and, like the rig's own list, a comment line above it so a refusal's
+ * denylist line number is 2 for both and the two lists cannot be told apart by anything
+ * but the entry itself.
+ *
+ * A row that has to prove WHICH entry a refusal cited needs a list whose match is
+ * elsewhere than the first list's match, and it needs to be installed through the
+ * environment rather than by rewriting the rig's file: the guard's git children inherit
+ * `PI_ENSEMBLE_PUBLIC_DENYLIST`, and the scan reads it on every call, so swapping the
+ * file's bytes between awaits makes an earlier scan's verdict disagree with the list it
+ * was actually judged against.
+ */
+const denylistPathB = path.join(root, "denylist-b");
+writeFileSync(denylistPathB, `# synthetic terms\n${TERM_B}\n`, "utf8");
+export const listPathB = denylistPathB;
 
 /** argv git through the production executor, in `cwd`, with the scan's own bounds. */
 export function transport(cwd: string, maxBuffer = PUSH_SCAN_MAX_BUFFER): ExecFn {
@@ -361,6 +383,80 @@ export const scanWith = (
     ...scanOpts(command),
     ...extra,
   });
+
+/**
+ * The same scan against a scratch denylist the caller names, and a remote URL of the
+ * caller's choosing.
+ *
+ * The list goes in through the ENVIRONMENT the guard's own reader is pointed at, not by
+ * handing the scan a pre-fabricated {@link DenylistRead}: the reader's classification of
+ * its own states is part of what this family tests, and an injected value walks past it.
+ */
+export const scanWithList = (
+  command: string,
+  exec: ExecFn,
+  list: string,
+  url: (remote: string) => Promise<string> = githubUrl,
+) => {
+  resetDenylistCacheForTests();
+  const read = (): DenylistRead => readPublicDenylist(scanEnvWith(list));
+  return scanPushRange({
+    exec,
+    cwd: repo,
+    remoteUrl: url,
+    denylist: read(),
+    ...scanOpts(command),
+  });
+};
+
+/** The env with the scan's denylist path pointed at `list`. */
+const scanEnvWith = (list: string): NodeJS.ProcessEnv =>
+  ({ ...gitEnv, PI_ENSEMBLE_PUBLIC_DENYLIST: list }) as NodeJS.ProcessEnv;
+
+/**
+ * The guard's verdict on `command`, judged against the scratch list the caller names.
+ *
+ * This is the row that proves what a REFUSAL cites — path, short sha, denylist line —
+ * because only the guard renders a refusal; `scanPushRange` returns texts and problems
+ * and leaves the sentence to `public-hygiene-guard.ts`.
+ */
+export const inspectWithCommandList = (
+  command: string,
+  exec: ExecFn,
+  list: string,
+  url: (remote: string) => Promise<string> = githubUrl,
+) => {
+  resetPublicHygieneRegistrationForTests();
+  resetDenylistCacheForTests();
+  const read = (): DenylistRead => readPublicDenylist(scanEnvWith(list));
+  return inspectCommand(command, repo, exec, read, {
+    remoteUrl: url,
+    denylist: read(),
+  });
+};
+
+/** The identity reads the scan issued: the tip resolve and the two tree diffs. */
+/**
+ * The identity module's resolve of the DESTINATION's tip.
+ *
+ * `rev-parse --verify --quiet` is also how the push scan resolves each refspec source and
+ * HEAD, so the subcommand alone counts those too — and a row that asserted "the tip was
+ * resolved once per range" on the subcommand alone would fail on a scan that resolved the
+ * tip exactly once. The destination resolve is the only one whose ref is a remote-tracking
+ * ref, and the peeled `^{commit}` suffix is the identity module's own, so the pair pins it.
+ */
+export const isTipRead = (argv: readonly string[]): boolean =>
+  argv[0] === "rev-parse" &&
+  argv[1] === "--verify" &&
+  argv[2] === "--quiet" &&
+  String(argv[3] ?? "").startsWith("refs/remotes/") &&
+  String(argv[3] ?? "").endsWith("^{commit}");
+
+export const isNameOnlyRead = (argv: readonly string[]): boolean =>
+  argv[0] === "diff" && argv.includes("--name-only");
+
+export const isNumstatRead = (argv: readonly string[]): boolean =>
+  argv[0] === "diff" && argv.includes("--numstat");
 
 /**
  * The patch bytes git prints for ONE commit's own diff, under a bound wide enough to

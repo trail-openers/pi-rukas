@@ -1,4 +1,5 @@
 import type { PatchCursor } from "./public-hygiene-range.ts";
+import { WHOLE_TREE_MATCH } from "./public-hygiene-identity.ts";
 /**
  * One patch chunk, read as one commit, attributed through the caller's cursor.
  *
@@ -21,6 +22,22 @@ import type { PatchCursor } from "./public-hygiene-range.ts";
  */
 import type { PublishText } from "./public-hygiene-types.ts";
 
+/**
+ * Is this `+` line's text already on the destination? A line under a path the identity
+ * read positively answered as unchanged — or under ANY path, once it answered that the
+ * commit's whole tree equals the destination's — is re-emitted content, not added text.
+ *
+ * git prints the new-side header as `b/<path>` and the identity read names paths the way
+ * `git diff --name-only` does — without the marker — so both spellings are tested: a
+ * comparison that matched only one of them would excuse every path or none, depending on
+ * which side printed the marker. A line with no path at all is never excused.
+ */
+function lineIsExcused(excused: ReadonlySet<string>, file: string): boolean {
+  if (file === "") return false;
+  if (excused.has(WHOLE_TREE_MATCH)) return true;
+  return excused.has(file) || excused.has(file.replace(/^[ab]\//, ""));
+}
+
 /** The path an added line gets when no file header has been seen yet. */
 const DEFAULT_FILE = "the diff";
 
@@ -40,11 +57,25 @@ function chunkFile(file: string): string {
   return file === "/dev/null" ? DEFAULT_FILE : file.replace(/^[ab]\//, "");
 }
 
+/**
+ * Which added lines of a chunk are text this publish puts in front of the world.
+ *
+ * `excused` is the identity answer for THIS chunk's commit, from
+ * `public-hygiene-identity.ts`: the paths whose content in this commit is byte
+ * identical to the destination's tip. A line under one of those paths is NOT a line
+ * the push adds — git re-emitted content the remote already holds, which is what a
+ * formatter commit plus its revert does to a file it never changed — and reporting it
+ * as an added line refused pushes that publish nothing new (#2763 AC2). A commit with
+ * no answer, or a path not in the answer, is scanned line by line as before: a doubt
+ * never excuses, and the caller passes `undefined` rather than an empty set when it
+ * has no answer at all.
+ */
 export function parseChunk(
   patch: string,
   out: PublishText[],
   cursor: PatchCursor,
   commit: string,
+  excused?: ReadonlySet<string>,
 ): void {
   // THE CHUNK'S OWN COMMIT, at every chunk. `--format=` prints no `commit <sha>` header, so
   // nothing inside a chunk can move the sha; a cursor seeded once and never re-anchored
@@ -70,6 +101,10 @@ export function parseChunk(
     }
     if (line.startsWith("+++") || line.startsWith("---")) continue;
     if (!line.startsWith("+")) continue;
+    // The identity question is asked of the path git NAMED: a line whose file header the
+    // chunk never printed has no path to compare, and a text with no path is a text this
+    // scan cannot excuse.
+    if (excused !== undefined && lineIsExcused(excused, cursor.file)) continue;
     out.push({
       location: `added lines (${cursor.sha}, ${chunkFile(cursor.file)})`,
       text: line.slice(1),

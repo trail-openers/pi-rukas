@@ -84,7 +84,7 @@ import path from "node:path";
 import { parseRemoteUrl } from "./forge-detect.ts";
 import { execGit } from "./git-range.ts";
 import type { DenylistRead } from "./public-denylist.ts";
-import { codeOf } from "./public-hygiene-files.ts";
+import { scanCommits } from "./public-hygiene-commits.ts";
 import type { PushSegment } from "./public-hygiene-push-dir.ts";
 import {
   ONE_PUSH_REASON,
@@ -96,11 +96,6 @@ import {
 } from "./public-hygiene-push-dir.ts";
 import { scanDirectoryProblem } from "./public-hygiene-push-probe.ts";
 import { bounded, directPushTarget, pushRemoteNames } from "./public-hygiene-push-reads.ts";
-import {
-  RANGE_LIST_SUBCOMMAND,
-  RANGE_PATCH_SUBCOMMAND,
-  readRangePatch,
-} from "./public-hygiene-range.ts";
 import { resolveSrcs } from "./public-hygiene-refspecs.ts";
 import { PUSH_SCAN_MAX_BUFFER, PUSH_SCAN_TIMEOUT_MS } from "./public-hygiene-scan.ts";
 import type { PublishText, PushScanResult, ScanProblem } from "./public-hygiene-types.ts";
@@ -266,7 +261,7 @@ export async function scanPushRange(deps: PushScanDeps): Promise<PushScanResult>
       // publishes nothing there.
       return { scanned: false, texts: [], problems: [] };
     }
-    return scanCommits(read, git, remotes);
+    return scanRange(read, git, remotes);
   }
   // No destination in the command: the clone's own remotes answer, so an
   // unreadable list is not a scan (#1820 — it used to fall through as "this clone
@@ -341,7 +336,7 @@ export async function scanPushRange(deps: PushScanDeps): Promise<PushScanResult>
   // push is not this guard's business (issue decision: other hosts are not
   // scanned).
   if (!target) return { scanned: false, texts: [], problems: [] };
-  return scanCommits(read, git, remotes);
+  return scanRange(read, git, remotes);
 }
 
 /**
@@ -357,36 +352,37 @@ export async function scanPushRange(deps: PushScanDeps): Promise<PushScanResult>
  */
 
 /**
- * The commit half of the scan: resolve the command's own refspecs to commits and
- * read their messages and added lines. Identical for a push through a named
- * remote and a push to a URL, because the commits are the clone's either way.
+ * The commit half of the scan — the outgoing messages, the destination's identity, and
+ * the per-commit added-line read — lives in `public-hygiene-commits.ts`. That is the
+ * seam the §12 size cap asks for: `scanPushRange` above owns WHICH repository a push
+ * publishes from and whether that is the public forge, and it hands the commit reader
+ * the answers it must not re-derive — the resolved refspec sources, and the clone's
+ * remote names read exactly once (#1820).
  *
- * `remoteNames` is the list `scanPushRange` read once, not a second read. Its
- * failure is NOT fatal here (#1820): `scanPushRange` already refused when the
- * remotes were unreadable for a NAMED-remote push, so the only way to reach this
- * point with a broken `git remote` is the push-to-URL / `--repo <url>` path, where
- * the command itself carries the destination. An empty anchor list makes the
- * refspec reader find no remote word, which is the documented fail-closed shape
- * (it resolves HEAD and refuses on anything it cannot read). Turning the transport
- * failure into a refusal here would instead refuse every push-to-URL the moment
- * git hiccuped on a call the destination did not need — and a guard that refuses
- * routine work gets switched off.
+ * A remote-list FAILURE is not fatal to the commit reader (#1820): `scanPushRange`
+ * already refused when the remotes were unreadable for a NAMED-remote push, so the only
+ * way to reach it with a broken `git remote` is the push-to-URL / `--repo <url>` path,
+ * where the command itself carries the destination. An empty anchor list makes the
+ * refspec reader find no remote word, which is the documented fail-closed shape (it
+ * resolves HEAD and refuses on anything it cannot read), and it makes the identity read
+ * name no destination — which excuses nothing. Turning the transport failure into a
+ * refusal there instead would refuse every push-to-URL the moment git hiccuped on a call
+ * the destination did not need — and a guard that refuses routine work gets switched off.
  */
-async function scanCommits(
+async function scanRange(
   deps: PushScanDeps,
   git: (args: string[]) => Promise<string>,
   remoteNames: { names: string[]; problem?: string },
 ): Promise<PushScanResult> {
-  const names = remoteNames.names;
   // The commits this push would publish, named by the command itself.
-  const srcs = await resolveSrcs(deps, git, names);
+  const srcs = await resolveSrcs(deps, git, remoteNames.names);
   if (srcs.problem !== undefined) {
     return {
       scanned: false,
       texts: [],
       // `selfRefusal` passes through: a source-resolution problem carries its own
       // refusal (the failing read named, with a push-specific remedy), while the
-      // sentences this module's other reads raise stay clauses for the generic one.
+      // sentences this scan's other reads raise stay clauses for the generic one.
       problems: [{ location: "push", reason: srcs.problem, selfRefusal: srcs.selfRefusal }],
     };
   }
@@ -395,74 +391,7 @@ async function scanCommits(
     // nothing to publish and nothing to refuse.
     return { scanned: true, texts: [], problems: [] };
   }
-  const range = ["--not", "--remotes"];
-  // `--remotes` (every remote-tracking ref) rather than `--remotes=origin`: a
-  // commit already on ANY remote is already published, so re-scanning it would
-  // refuse a push that publishes nothing new.
-  const texts: PublishText[] = [];
-  const problems: ScanProblem[] = [];
-  let log: string;
-  try {
-    log = await git(["log", "--format=%H%x09%B%x1e", ...srcs.commits, ...range]);
-  } catch (err) {
-    return {
-      scanned: true,
-      texts,
-      problems: [
-        { location: "push", reason: `the outgoing commits could not be read (${codeOf(err)})` },
-      ],
-    };
-  }
-  for (const record of log.split("\u001e")) {
-    const tab = record.indexOf("\t");
-    if (tab < 0) continue;
-    const sha = shortSha(record.slice(0, tab));
-    const message = record.slice(tab + 1);
-    // The SAME tier rule as the diff: this module applies the generic set to
-    // nothing it reads out of git, so both halves of a push scan on the private
-    // denylist alone. A commit message is as likely as a fixture to quote an
-    // address or a path it is describing rather than leaking ("fix the resolver
-    // for the 10.0.0.0/8 case"), and the tier split exists precisely so a guard
-    // that refuses such text gets switched off. The inline surfaces a command
-    // carries — a `-m`, a `--body` — stay on both tiers, because there the agent
-    // typed the text it is about to publish.
-    texts.push({ location: `commit message (${sha})`, text: message, generic: false });
-  }
-  // THE ADDED LINES, READ IN PER-COMMIT CHUNKS. One `git log --patch` of the whole
-  // range overflowed its 5 MiB read buffer on a clean range of a few megabytes and was
-  // refused as unreadable, because a touched path costs ~830 bytes of diff header on top
-  // of its content — see `public-hygiene-range.ts` for the arithmetic, the chunking rule,
-  // the range-wide exclusion and the cap. The commit/path attribution cursor lives in
-  // that loop, so a refusal names the right sha and path across chunk boundaries.
-  const read = await readRangePatch(
-    {
-      srcs: srcs.commits,
-      exclusion: range,
-      listSubcommand: RANGE_LIST_SUBCOMMAND,
-      patchSubcommand: RANGE_PATCH_SUBCOMMAND,
-      exec: deps.exec,
-      cwd: deps.cwd,
-      maxBuffer: deps.maxBuffer ?? PUSH_SCAN_MAX_BUFFER,
-      ...(deps.rangeMaxBytes === undefined ? {} : { rangeMaxBytes: deps.rangeMaxBytes }),
-      timeoutMs: deps.timeoutMs ?? PUSH_SCAN_TIMEOUT_MS,
-      denylist: deps.denylist,
-      pushVerb: deps.pushVerb ?? "",
-    },
-    (chunk) => {
-      texts.push(...chunk);
-    },
-  );
-  // A size or read failure of the patch is the scan's own problem: the range is
-  // scanned as far as it got, and the problem says the rest was never read. A refusal
-  // that owns its whole sentence (`selfRefusal`) keeps it; the bare clause stays a
-  // clause for the generic renderer.
-  if (!read.ok) problems.push(read.problem);
-  return { scanned: true, texts, problems };
-}
-
-/** A short SHA for the refusal's location. */
-function shortSha(sha: string): string {
-  return sha.slice(0, 9);
+  return scanCommits(deps, git, srcs, remoteNames.names);
 }
 
 /**

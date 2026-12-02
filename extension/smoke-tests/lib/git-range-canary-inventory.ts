@@ -58,6 +58,25 @@ export const LISTED = [
   // is carried range-wide onto both — a chunk that lost it would re-scan commits that
   // are already public. test-hygiene-push-range-scan.ts asserts on `argv`.
   "public-hygiene-range.ts",
+  // #2763 AC2 — the commit half of the push scan: the outgoing messages, the
+  // destination's identity, and the per-commit added-line read. Every call is
+  // argv-form under the scan's own `timeoutMs`/`maxBuffer`, and the module raises no
+  // git call of its own — both readers it drives (the message `git log` and
+  // `public-hygiene-range.ts`) take the caller's executor. Listed so a future edit
+  // that reaches for an executor directly is checked under the same rule.
+  "public-hygiene-commits.ts",
+  // #2763 AC2 — the identity of an added line, asked of the TARGET REMOTE'S TIP.
+  // Two reads per commit whose tree differs from the tip's (`git diff --no-renames
+  // --name-only` and `--numstat`, both terminated by `--`) plus one `rev-parse
+  // --verify --quiet` for the tip, all argv-form under the scan's own bounds. This is
+  // a TREE DIFF, not a range read, so it carries no `--not --remotes`: the exclusion
+  // answers "which commits are new" and stays entirely in the range reader, while this
+  // module answers "what does this commit change at this path" against one named tip
+  // (the target remote's, resolved per path). The exclusion is therefore not dropped
+  // here — it was never this read's question — and test-hygiene-push-identity.ts
+  // asserts both: the identity argv, and that the exclusion still appears on every
+  // chunk of the same scan.
+  "public-hygiene-identity.ts",
   // #2168 — the push scan's repository probe (`git rev-parse --show-toplevel`)
   // runs in the directory the push itself runs in, so it takes the same argv
   // form and the caller's own `timeout`/`maxBuffer`: it is the first read of the

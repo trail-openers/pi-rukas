@@ -67,6 +67,7 @@
 import type { DenylistRead } from "./public-denylist.ts";
 import { parseChunk } from "./public-hygiene-chunk.ts";
 import { codeOf } from "./public-hygiene-files.ts";
+import type { CommitOid, IdentityAnswer } from "./public-hygiene-identity.ts";
 import {
   LISTING_OVERFLOW_CAUSE,
   carriedGitText,
@@ -141,6 +142,15 @@ export interface RangeFacts {
   denylist?: DenylistRead;
   /** The push's own verb, as data, so the remedy names a command the agent can run. */
   pushVerb?: string;
+  /**
+   * The per-commit identity answers of `public-hygiene-identity.ts`, keyed by the
+   * commit the listing named. The reader APPLIES them and derives nothing: which
+   * remote the push writes to and what its tip holds are questions the scan answers,
+   * because the scan is what reads the command's words and the clone's remotes. A
+   * commit with no entry here is read in full — a missing answer is a doubt, and a
+   * doubt scans.
+   */
+  identity?: ReadonlyMap<CommitOid, IdentityAnswer>;
 }
 
 /** The chunked read's answer: how much was read, or why it was not. */
@@ -211,7 +221,10 @@ export async function readRangePatch(
       return { ok: false, chunks, totalBytes: total, problem: capRefusal(total, cap, facts) };
     }
     const texts: PublishText[] = [];
-    parseChunk(out, texts, cursor, commit);
+    // THE IDENTITY ANSWER FOR THIS COMMIT, if the scan has one. Absent is not "nothing
+    // is excused" and not "everything is": it is "this commit is read in full", which
+    // is what a doubt must mean.
+    parseChunk(out, texts, cursor, commit, facts.identity?.get(commit)?.excusable);
     emit(texts);
   }
   return { ok: true, chunks, totalBytes: total };
