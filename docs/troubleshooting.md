@@ -162,14 +162,21 @@ most often.
 
 **Fix:** the pump now drains and scans past the cap and retains a bounded TAIL of the newest bytes
 (1 MiB, `ONE_SHOT_STDOUT_TAIL_BYTES`), so the `agent_end` that ends an answered child is read
-whatever came before it, and the caller's reader still finds the reply. With `PI_ENSEMBLE_DEBUG=1`
+whatever came before it, and the caller's reader still finds the reply. Below the cap nothing is
+given up: the whole stream is retained there, up to 4 MiB, and only past the cap are the retained
+bytes bounded to about 1 MiB (eviction is whole-chunk, so the kept bytes may run over that bound by
+up to one chunk). With `PI_ENSEMBLE_DEBUG=1`
 the parent logs `rpc-oneshot-child: the child's stdout passed its cap; a bounded tail of its newest
 bytes is retained` once per child — that line beside a full-length bound is this arm. A child that
 overflows the cap and never prints a final `agent_end` is still ended by the bound and still reports
 `timeout` with no exit status, which is the row that keeps the drain from becoming an unbounded read.
-One case remains unreadable by design: a final `agent_end` line longer than the retained tail is cut
-mid-object, and the readers skip lines they cannot parse, so that child reads as `no-answer`, not as
-a timeout — the bound is sized so a realistic final line fits inside it.
+Two cases remain unreadable by design, both at the 1 MiB `ONE_SHOT_STDOUT_TAIL_BYTES` bound: a final
+`agent_end` line longer than the retained tail is cut mid-object, and a final `agent_end` line glued
+behind a newline-free run longer than the bound has its start clipped out of the line buffer before
+its newline ever arrives. The first reads as `no-answer` — the readers skip lines they cannot parse —
+and the second runs to the caller's bound, since the pump never sees the line that would close stdin
+(the answer may still be in the retained tail for the caller's reader). The bound is sized so a
+realistic final line fits inside it.
 
 ### Symptom: a lean run hands back with `frozen contract defective: <cmd> fails on frozen file <path>`
 

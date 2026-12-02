@@ -92,16 +92,16 @@ export const SEAMS_SPAWN_CONFIG: Seam[] = [
       // The pump, separated from the run so a case can hand it PassThrough streams
       // and assert the close without a process.
       attachAgentEndStdinClose:
-        "the stdout pump and its single close; test-rpc-oneshot-child.ts (1)-(2) and (6) pin the line rule, the non-answer, and the past-cap drain with its retained tail, while (8) pins that an agent_end past the cap still closes stdin (in its own chunk, and split across two), that a willRetry stamp past the cap does not, and that the kept bytes stay inside the tail bound",
+        "the stdout pump and its single close; test-rpc-oneshot-child.ts (1)-(2) and (6) pin the line rule, the non-answer, and the past-cap drain with its retained tail, while (8) pins that an agent_end past the cap still closes stdin (in its own chunk, and split across two), that a willRetry stamp past the cap does not, and that below the cap the stream is kept whole while the past-cap kept bytes stay bounded by the tail limit (whole-chunk eviction)",
       // The cap itself, named by no caller outside the module: an unbounded stdout
       // accumulator is the parent's OOM, which is why it is asserted to exist.
       ONE_SHOT_MAX_STDOUT_BYTES:
-        "the bound past which the pump stops keeping the whole stream and keeps only a tail; test-rpc-oneshot-child.ts (6) and (8) pin that stdoutSize() counts every byte the child wrote past it, and that a stream below it reaches the reader byte-identical",
+        "the bound below which the pump keeps the whole stream and past which it keeps only a bounded tail; test-rpc-oneshot-child.ts (6) and (8) pin that stdoutSize() counts every byte the child wrote past it, and that a stream below it reaches the reader byte-identical",
       // How much of a past-cap stream the pump retains. Named by no caller outside the
       // module either, and it is the bound that keeps the tail from growing with the
       // child, so it is asserted rather than assumed.
       ONE_SHOT_STDOUT_TAIL_BYTES:
-        "the newest-bytes bound the pump retains past the cap, whole-chunk evicted and never dropping the newest read; test-rpc-oneshot-child.ts (6) and (8) pin the kept bytes stay at or under it, end at the last byte written, and drop the oldest chunk",
+        "the newest-bytes bound the pump retains PAST the cap (below it the stream is kept whole), whole-chunk evicted and never dropping the newest read; test-rpc-oneshot-child.ts (6) and (8) pin the kept bytes stay bounded by it — whole-chunk eviction holds the bound in whole chunks — end at the last byte written, and drop the oldest chunk",
     },
     canary: { symbol: "runOneShotChild", importer: "adversarial-verdict-reask-child.ts" },
   },
