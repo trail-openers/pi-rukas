@@ -20,6 +20,7 @@
  *
  * Offline: fixtures only, no git, no interpreter.
  */
+import { stripAnsiAndControl } from "../src/dispatch-deck-line.ts";
 import { readEnvFaultStream } from "../src/work-driver-verify-env-fault.ts";
 
 let exit = 0;
@@ -33,16 +34,20 @@ function assert(cond: boolean, msg: string) {
 
 const E = String.fromCharCode(27);
 
-function elapsedMs(fn: () => unknown): number {
-  const t0 = performance.now();
-  fn();
-  return performance.now() - t0;
+function bestOfFiveMs(fn: () => unknown): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const t0 = performance.now();
+    fn();
+    best = Math.min(best, performance.now() - t0);
+  }
+  return best;
 }
 
 /**
  * The strip the cost bar exists to catch: SGR removed by RE-SLICING the string
  * once per escape, which is quadratic in the line. Kept here as the measured
- * reference for the assertion in section 6, and used by nothing else — the
+ * reference for the canary row in section 6, and used by nothing else — the
  * shipped reader is `stripAnsiAndControl`'s single pass.
  */
 function sliceStripEscapes(text: string): string {
@@ -131,19 +136,24 @@ const ROW = "FAILED tests/x.py::test_a - assert 1 == 2";
   );
   assert(e.failedRowLines.length === 0, "a line of nothing but escapes names no row");
 
-  // THE TRAP, measured and not assumed: the shape the bar exists to catch, at
-  // the largest size that keeps this file inside its own 30 s ceiling. The old
-  // strip rebuilt the string once per escape
-  // (`text = text.slice(0, i) + text.slice(j + 1)`), so one escape-dense line
-  // cost its length squared (measured locally: ~51 s at 1.6 MB, which is why the
-  // reference runs at a fifth of that); the shipped scanner is one left-to-right
-  // pass over 5 MB in 15 ms. If the shipped reader ever regresses to the slicing
-  // shape, the escape-dense measurement above stops being meaningfully below this
-  // reference.
-  const quadraticMs = elapsedMs(() => sliceStripEscapes(`${E}[0m`.repeat(80_000)));
+  // THE TRAP, measured and not assumed: the two strips timed on ONE input at the
+  // same n, because a growth ratio across two sizes is a load measurement — over
+  // 88 samples at 25k escapes on this host the quadratic n→2n growth dipped to
+  // 2.35 while the linear one reached 2.62, so the two distributions overlap and
+  // either bar can be tripped by another process while both strips are exactly
+  // as they are. One input and one n leave the ratio depending only on the shape
+  // of each pass: measured 12.9–2556x (min of 70 samples, 8 CPUs pinned to
+  // 100%), and the best of five inside each time keeps a scheduler spike out of
+  // the smaller reading. 25k escapes is where the quadratic pass costs ~200 ms —
+  // measurable at all — while the shipped pass costs ~0.1 ms.
+  const CANARY_N = 25_000;
+  const SAME_INPUT_RATIO_BAR = 5;
+  const canaryInput = `${E}[0m`.repeat(CANARY_N);
+  const quadraticMs = bestOfFiveMs(() => sliceStripEscapes(canaryInput));
+  const shippedMs = bestOfFiveMs(() => stripAnsiAndControl(canaryInput));
   assert(
-    quadraticMs > 10 * (ms3 + 1),
-    `the harness CAN see the quadratic strip it is guarding against: re-slicing once per escape took ${quadraticMs.toFixed(0)} ms on a 320 KB line against the shipped scanner's ${ms3.toFixed(0)} ms on 5 MB, so a fast pass above is an observation and not a blind spot`,
+    quadraticMs > SAME_INPUT_RATIO_BAR * shippedMs,
+    `the harness CAN see the quadratic strip it is guarding against: re-slicing once per escape took ${quadraticMs.toFixed(1)} ms against the shipped single pass's ${shippedMs.toFixed(3)} ms on the SAME 25k-escape line (${(quadraticMs / shippedMs).toFixed(1)}x, bar ${SAME_INPUT_RATIO_BAR}x), so the fast scans above are an observation and not a blind spot`,
   );
 
   // The kept evidence is bounded per LINE as well as in count: a runner that
