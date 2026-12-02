@@ -28,6 +28,7 @@ import {
 } from "./work-driver-gate-hang.ts";
 import { isToolchainUnsoundFailure } from "./work-driver-toolchain-canary.ts";
 import { VERIFY_SUITE_TIMEOUT_ENV, verifyTimeoutMs } from "./work-driver-verify-budget.ts";
+import { isVerifyEnvFaultFailure } from "./work-driver-verify-env-fault.ts";
 
 /**
  * PR17 — bounded wall-clock for the verify command.
@@ -256,6 +257,15 @@ export function isVerifyTimeoutFailure(failure: string): boolean {
  *     (the tier never runs), and because the operator's action — reinstall the
  *     dependencies — is different from every cap below.
  *
+ *   - `verify-env:<step>`, a THIRD refusal beside the two above (#2679): every
+ *     collected module of the consolidated run died on the same import error
+ *     and no test row failed, so the project's command judged nothing — its
+ *     executables resolved outside any environment the cycle owns. Its label
+ *     (`VERIFY_ENV_FAULT_LABEL`) is emitted structurally by the reporter, and
+ *     the arm below sits with the other no-verdict checks for the same reason
+ *     the residue branch does: one real failure among them is a code failure
+ *     and the cap stays `verify-failed`.
+ *
  * One real failure among them is a code failure, so the cap stays verify-failed.
  * The residue branch sits INSIDE the every-no-verdict guard for that reason:
  * a timeout beside a residue decline is still a run that reached no verdict,
@@ -280,9 +290,22 @@ export function verifyCapFor<S extends string>(
   // finding that says every green this cycle reported is void.
   if (failures.some(isToolchainUnsoundFailure)) return "toolchain-unsound";
   const noVerdict = (f: string) =>
-    isHostExhaustionFailure(f) || isVerifyTimeoutFailure(f) || isBuildResidueFailure(f);
+    isHostExhaustionFailure(f) ||
+    isVerifyTimeoutFailure(f) ||
+    isBuildResidueFailure(f) ||
+    isVerifyEnvFaultFailure(f);
   if (!failures.every(noVerdict))
     return baselineRedOnly ? `verify-baseline-red:${step}` : `verify-failed:${step}`;
+  // #2679 — every collected module failed to import and no test row ran: the
+  // command ran and judged nothing. It leads the other no-verdict arms inside
+  // the guard because it is the one entry that says the COMMAND executed — a
+  // host that could not fork never started it, and a killed run reached its
+  // bound — so the diagnosis an operator can act on is the environment the
+  // command resolved, not the pid ceiling or the time bound. It sits after the
+  // toolchain canary (a compiler proven unsound outranks everything) and after
+  // the every-noVerdict guard, so one real failure beside it still reads
+  // `verify-failed` — the same placement rule the residue branch documents.
+  if (failures.some(isVerifyEnvFaultFailure)) return `verify-env:${step}`;
   if (failures.some(isHostExhaustionFailure)) return `verify-env:${step}`;
   // #1324 — a run killed at its bound decided this cap BEFORE anything else
   // can: "the bound was too short" is the actionable diagnosis, and it stays

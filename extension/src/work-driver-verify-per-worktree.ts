@@ -10,6 +10,7 @@
  */
 import path from "node:path";
 import { withVerifySlot } from "./host-resources.ts";
+import { envFaultFailure } from "./work-driver-consolidated-verify-report.ts";
 import type { CycleContext, DriverContext } from "./work-driver-context.ts";
 import { missingDepsFailure } from "./work-driver-deps-gate.ts";
 import { provisionDepsHint } from "./work-driver-deps-hint.ts";
@@ -214,7 +215,19 @@ export async function runPerWorktreeVerify(opts: {
       );
       perWorktreeRecords.push({
         cwd,
-        text: failureText,
+        // #2679 — the same fault the consolidated probe reports, from this run's
+        // own bytes. A worktree whose whole suite failed to import judged nothing
+        // about the change, and an unlabelled entry there would be read as a code
+        // verdict: the cap router would raise `verify-failed:develop` and spend a
+        // corrective developer round on a diff nobody ran. The raw stream is
+        // already on the record for the #2341 veto, so no new read is added.
+        text:
+          envFaultFailure(
+            { interpreter: "PATH" },
+            ran,
+            `${e.stdout ?? ""}\n${e.stderr ?? ""}`,
+            cwd,
+          ) ?? failureText,
         // #2341 — the UNCLIPPED run output the record's tail was cut from, so
         // the `#[should_panic]` veto is asked on bytes the clipping did not
         // edit (the same value `formatExecError` windowed).

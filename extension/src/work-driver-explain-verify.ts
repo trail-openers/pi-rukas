@@ -25,6 +25,7 @@ import {
   isGateHangFailure,
 } from "./work-driver-gate-hang.ts";
 import { BASELINE_RED_MARKER, BASELINE_STALE_BASE_MARKER } from "./work-driver-verify-baseline.ts";
+import { VERIFY_ENV_FAULT_LABEL, isVerifyEnvFaultFailure } from "./work-driver-verify-env-fault.ts";
 import { type CapHitEvent, lastCapHit } from "./workflow-state-cap.ts";
 import type { VerifyEvidenceOrigin } from "./workflow-state-schema-verify.ts";
 import type { WorkEvent, WorkState } from "./workflow-state.ts";
@@ -252,6 +253,16 @@ function buildResidueText(step: string, findings: string, suffix: string): strin
   return `the driver's outcome-verification gate was declined on the ${step} step — the repo root held build output it would have had to mutate:${findings}${suffix}\nThe entries marked ${BUILD_RESIDUE_LABEL} are environment refusals, not defects in the change: the named paths are untracked and git-ignored, so they are a tool's output, not source. The gate refuses to consolidate while ANY dirt sits in the root, and it cannot tell a tool's output from content, so it stopped. Do NOT inspect the diff first — it was never judged. Keep build output out of the checkout the gate runs in (point it at a directory outside the tree, e.g. CARGO_TARGET_DIR, or gitignore it where it lands), clear what is already there, then re-run the cycle`;
 }
 
+/**
+ * #2679 — the gate ran the project's command and NOTHING was judged: every
+ * collected module died on the same import error and no test row ran. The
+ * recovery is the project's own environment, not the host's pid ceiling and
+ * not the diff, so the sentence names neither.
+ */
+function importFaultText(step: string, findings: string): string {
+  return `the driver's outcome-verification gate judged nothing on the ${step} step — the project's verify command imported nothing:${findings}\nThe entry marked ${VERIFY_ENV_FAULT_LABEL} is an environment fault, not a defect in the change: every collected module failed the same import and no test row ran, so the command resolved an interpreter or package path outside the tree the cycle owns (a stale provisioning symlink, or a system interpreter off PATH whose shebang names another minor version). The driver names the environment IT resolved the run with — the command runs under a shell, so the driver never observes the interpreter the shell exec'd. Sync the environment the project's lockfile pins in the worktree (provisioning owns that; the gate never installs), then re-run the cycle. Do NOT inspect the diff first — it was never judged`;
+}
+
 /** The failures recorded for `step`, else the cap-hit's own evidence. */
 function recordedFailures(cap: Cap, state: WorkState, step: string): readonly string[] {
   const evidence = state.pipelineState.verifyEvidence;
@@ -283,6 +294,14 @@ export function explainNoVerdictCap(cap: Cap, state: WorkState): string | undefi
       // explainer routes on the same field. Reading prose here would print the
       // fork advice (pid limits, RLIMIT_NPROC) for a park whose cause was
       // cargo's `target/`, which is the whole point of the cap split.
+      //
+      // #2679 — a THIRD refusal shares this family: the command ran and
+      // imported nothing. Its label is driver-emitted (never an operator path),
+      // so matching it here is safe where the residue route reads the structured
+      // flag — that flag belongs to the residue decline and cannot describe this
+      // run. Printing fork advice for it would send an operator to `ulimit` for
+      // a project environment that was never synced.
+      if (failures.some(isVerifyEnvFaultFailure)) return importFaultText(step, bullets(failures));
       if (ev?.step === step && ev.buildResidueOnly === true)
         return buildResidueText(step, bullets(failures), suffix);
       return hostExhaustionText(step, bullets(failures), suffix);

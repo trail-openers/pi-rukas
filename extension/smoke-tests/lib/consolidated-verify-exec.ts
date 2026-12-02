@@ -19,7 +19,11 @@ import { gitTestEnv } from "./git-test-env.ts";
 
 const execFileP = promisify(execFile);
 
-/** A counted verify invocation: where the project's command ran. */
+/**
+ * A counted verify invocation: where the project's command ran. The counter
+ * lives in the executor, not the filesystem, so a counted run cannot disturb
+ * the tree being hashed.
+ */
 export type Runs = Array<{ cwd: string }>;
 
 /**

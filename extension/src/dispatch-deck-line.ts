@@ -46,8 +46,28 @@ const CODE_ESC = 0x1b;
 const CODE_CSI_C1 = 0x9b;
 const CODE_BEL = 0x07;
 
-/** Drop ANSI escape sequences and stray C0/C1 control characters. */
-function stripAnsiAndControl(text: string): string {
+/**
+ * Drop ANSI escape sequences and stray C0/C1 control characters from ONE line.
+ *
+ * Exported for the other reader of untrusted runner output that must judge the
+ * bytes rather than their decoration (`work-driver-verify-env-fault.ts`): a
+ * classifier that reads a line starting with an escape sees a different line
+ * than the operator did, and the two readers of the same stream must not
+ * disagree about what a row is. The contract a judgement-making caller relies
+ * on: it is ONE left-to-right pass (no repeated slicing, so a line dense in
+ * escapes costs its length and not its length squared), it recognises CSI to
+ * ANY final byte in 0x40–0x7e (not only SGR `m`), OSC terminated by BEL or
+ * `ESC \`, two-char escapes, and C1 — and it never drops `\n` or `\t`, since
+ * the caller splits lines and may tab-align.
+ *
+ * Two of its behaviours are lossy in a way a judge must not be left alone with,
+ * which is why the caller asks its row question of two more readings of the raw
+ * line as well: a lone `ESC` swallows the character after it, and each escape
+ * skip is capped, so an over-long escape leaves its own body at the head of the
+ * result. It also drops `\r`, so a row a runner printed after a progress
+ * overwrite is fused with the progress text.
+ */
+export function stripAnsiAndControl(text: string): string {
   let out = "";
   // Bounded scan: each escape skip loop runs at most this many chars before
   // giving up — so a runaway payload (no terminator) can't make the scan

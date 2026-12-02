@@ -28,8 +28,11 @@ import type {
   VerifyCommandGateBaseHealth,
 } from "./work-driver-verify-base-health-channels.ts";
 import { developTierTimeouts } from "./work-driver-verify-budget.ts";
+import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
 import { shouldSkipVerifyForFrontendOnly, verifyPytestDisabled } from "./work-driver-verify-cmd.ts";
 import type { VerifyDevelopOutcomeOptions } from "./work-driver-verify-develop-options.ts";
+import { verifyEnvFaultEnabled } from "./work-driver-verify-env-fault-switch.ts";
+import { resolveVerifyEnv } from "./work-driver-verify-env-fault.ts";
 import type { SelectedVerifyPlan } from "./work-driver-verify-select-develop.ts";
 import { runVerifyCommandGate } from "./work-driver-verify-verify-cmd.ts";
 import type { WorkState } from "./workflow-state.ts";
@@ -150,6 +153,22 @@ export async function runDevelopVerifyCommandChain(opts: {
       // `opts.timeout` inside the wrapper handed the fast tier the suite budget;
       // defaulting it inside the gate would widen every caller that never migrated.
       const tiers = await developTierTimeouts(ctx.repoRoot);
+      // #2679 — the environment the project's command runs with, resolved ONCE
+      // per gate call so run1 and the flake re-run exec with the identical
+      // `{cwd, env}` pair. The named source is the first entry of the gate's
+      // own worktree map — the tree the cycle's content came from — and naming
+      // it is load-bearing: a cycle whose command resolved its executables off
+      // PATH alone was judged by an interpreter no worktree owned. A map with
+      // no entry resolves to the base behaviour, never to a guessed tree. The
+      // switch's off arm takes the base's `verifyChildEnv()` bytes untouched.
+      const sourceWorktree =
+        Object.keys(worktrees).length > 0
+          ? worktrees[Object.keys(worktrees)[0] as string]
+          : undefined;
+      const envResolver = () =>
+        verifyEnvFaultEnabled()
+          ? resolveVerifyEnv(verifyChildEnv(), sourceWorktree)
+          : { env: verifyChildEnv(), interpreter: "PATH" };
       await runVerifyCommandGate({
         suiteTierTimeoutMs: tiers.suite,
         // #1324 — `.pi/verify-cmd-fast` runs before every full run of `cmd`.
@@ -193,6 +212,7 @@ export async function runDevelopVerifyCommandChain(opts: {
         ...(walkProcessTree !== undefined ? { walkProcessTree } : {}),
         ...(hangSink !== undefined ? { hangSink } : {}),
         ...(onGateRecorded !== undefined ? { onGateRecorded } : {}),
+        envResolver,
       }).finally(() => plan.finish(options.onSelectedVerify));
     }
   }
