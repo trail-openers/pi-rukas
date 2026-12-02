@@ -39,28 +39,6 @@ function importFaultStream(n = 132): string {
   return `${errs}\n${msgs}\n`;
 }
 
-const runWith = (cmd: string, where = "the CONSOLIDATED tree"): string => {
-  const failures: string[] = [];
-  const cons: ConsolidatedVerifyResult = {
-    status: "failed",
-    detail: "detail",
-    rawFailure: importFaultStream(3),
-  };
-  reportConsolidatedVerifyOutcome(cons, {
-    cmd,
-    failures,
-    notes: [],
-    timeoutMs: 60_000,
-    ctx: { repoRoot: "/repo" },
-    worktrees: { default: "/w/default" },
-    perWorktreeFailuresByWs: {},
-    singlePerWs: undefined,
-    singlePerAssertion: undefined,
-  });
-  return failures[0] ?? "";
-};
-
-
 // ─────────────────────────────────────────────────────────────────────────
 // 7. The fault's published sentence redacts and bounds what it quotes.
 //
