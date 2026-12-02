@@ -46,3 +46,71 @@ export const isNameOnlyRead = (argv: readonly string[]): boolean =>
  */
 export const isNumstatRead = (argv: readonly string[]): boolean =>
   argv[0] === "diff" && argv.includes("--numstat");
+
+/**
+ * The shapes a row uses to make one identity read FAIL, and the selector that says which.
+ *
+ * A rejection has to look like the real thing: node's execFile failure carries `code`,
+ * `killed`, `signal` and the git stderr, and the identity module reads those to tell an
+ * absent repository from a broken read from a wall-clock kill. A plain `new Error()` would
+ * let a row pass that production would classify differently.
+ */
+
+/** Which identity read a sabotaged row means. */
+export type IdentityReadKind = "tip" | "nameOnly" | "numstat";
+
+/** The predicate for one identity read's argv. */
+export function isIdentityRead(kind: IdentityReadKind): (argv: readonly string[]) => boolean {
+  return kind === "tip" ? isTipRead : kind === "nameOnly" ? isNameOnlyRead : isNumstatRead;
+}
+
+/** A rejected read shaped like node's execFile failure for a git that exited `code`. */
+export const gitFailure = (stderr: string, code: number | string = 128) =>
+  Object.assign(new Error(`Command failed: git${String.fromCharCode(10)}${stderr}`), {
+    code,
+    killed: false,
+    signal: null,
+    stdout: "",
+    stderr,
+  });
+
+/** A rejected read shaped like a wall-clock kill of the read. */
+export const killedRead = () =>
+  Object.assign(new Error("Command failed: git"), {
+    code: null,
+    killed: true,
+    signal: "SIGTERM",
+    stdout: "",
+    stderr: "",
+  });
+
+/**
+ * The shapes a row uses to make one identity read FAIL, and the selector that says which.
+ *
+ * A rejection has to look like the real thing: node's execFile failure carries `code`,
+ * `killed`, `signal` and the git stderr, and the identity module reads those to tell an
+ * absent repository from a broken read from a wall-clock kill. A plain `new Error()` would
+ * let a row pass that production would classify differently.
+ */
+
+/** Which identity read a sabotaged row means. */
+export type IdentityReadKind = "tip" | "nameOnly" | "numstat";
+
+/** The predicate for one identity read's argv. */
+export function isIdentityRead(kind: IdentityReadKind): (argv: readonly string[]) => boolean {
+  return kind === "tip" ? isTipRead : kind === "nameOnly" ? isNameOnlyRead : isNumstatRead;
+}
+/**
+ * An executor that rejects every identity read of kind `kind`, and answers the rest through
+ * `forward` — which the caller takes from the rig, so the reads it does not intercept still
+ * run in the directory the SCAN named rather than the rig's clone.
+ */
+export function sabotageReads(
+  kind: IdentityReadKind,
+  rejection: unknown,
+  forward: (cmd: string, opts?: { argv?: string[]; cwd?: string }) => Promise<unknown>,
+): (cmd: string, opts?: { argv?: string[]; cwd?: string }) => Promise<unknown> {
+  const which = isIdentityRead(kind);
+  return (cmd, opts) =>
+    which(opts?.argv ?? []) ? Promise.reject(rejection) : forward(cmd, opts);
+}

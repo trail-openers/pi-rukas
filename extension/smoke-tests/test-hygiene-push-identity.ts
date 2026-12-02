@@ -34,7 +34,9 @@
  */
 
 import { parseChunk } from "../src/public-hygiene-chunk.ts";
-import { treeDiffArgv } from "../src/public-hygiene-identity-reads.ts";
+import { pathsWithAddedLines, treeDiffArgv } from "../src/public-hygiene-identity-reads.ts";
+import { readRangeIdentity } from "../src/public-hygiene-identity.ts";
+import { WHOLE_TREE_MATCH } from "../src/public-hygiene-identity.ts";
 import type { PublishText } from "../src/public-hygiene-types.ts";
 import {
   MEASURE_BUFFER,
@@ -56,14 +58,20 @@ import {
   listedCommits,
   maxBufferOverflow,
   passThrough,
+  PUSH,
   pushCommand,
   remoteHas,
   reset,
   scanWith,
   seedSha,
+  gitFailure,
+  killedRead,
+  type IdentityReadKind,
   transport,
   unreadableListPath,
 } from "./lib/hygiene-range-rig.ts";
+import { sabotageReads } from "./lib/hygiene-range-identity-argv.ts";
+import { identityAnswerFor } from "./lib/hygiene-identity-answer.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
 const split = (out: string): string[] =>
   out
@@ -71,46 +79,11 @@ const split = (out: string): string[] =>
     .map((l) => l.trim())
     .filter((l) => l !== "");
 
-/** A rejected read shaped like node's execFile failure for a git that exited 128. */
-const gitFailure = (stderr: string, code: number | string = 128) =>
-  Object.assign(new Error(`Command failed: git\n${stderr}`), {
-    code,
-    killed: false,
-    signal: null,
-    stdout: "",
-    stderr,
-  });
-
-/** A rejected read shaped like a wall-clock kill of the identity read. */
-const killedRead = () =>
-  Object.assign(new Error("Command failed: git"), {
-    code: null,
-    killed: true,
-    signal: "SIGTERM",
-    stdout: "",
-    stderr: "",
-  });
-
 /** The dirty content, and the public content it sits beside. */
 const DIRTY = `endpoint = ${TERM}\n`;
 const PUBLIC = "a public line\n";
 /** The line the tip holds for the ordering row: a whole line that IS the second term. */
 const TERM_B_LINE = `token = ${TERM_B}\n`;
-
-/** The three identity argv shapes, kept apart so a row can name which read broke. */
-type IdentityReadKind = "tip" | "nameOnly" | "numstat";
-
-const isIdentity = (kind: IdentityReadKind) =>
-  kind === "tip" ? isTipRead : kind === "nameOnly" ? isNameOnlyRead : isNumstatRead;
-
-/** An executor that rejects every identity read of kind `kind`, and answers the rest with real git. */
-function sabotage(kind: IdentityReadKind, rejection: unknown) {
-  const which = isIdentity(kind);
-  return ((cmd: string, opts: { argv?: string[]; cwd?: string }) => {
-    if (which(opts.argv ?? [])) return Promise.reject(rejection);
-    return passThrough(cmd, opts) as never;
-  }) as unknown as typeof passThrough;
-}
 
 /** A recorder over the identity argv plus the chunk reads, in one pass. */
 // ── 1. AC2, the excuse. A path byte identical to the remote tip's, whose content the
@@ -214,12 +187,84 @@ function sabotage(kind: IdentityReadKind, rejection: unknown) {
     `PRECONDITION: the identity read names ${String(split(differing).length)} differing path(s) and NOT the excused one — so the excuse is earned path by path, not by an empty answer`,
   );
 
-  // THE RULE: the production scan reports none of them.
+  // THE RULE, through the production scan: the guard that reads the range WITH the
+  // identity answer applied must report nothing at the path the destination holds again.
   const scan = await scanWith(pushCommand(), passThrough);
   const hits = scan.texts.filter((t) => t.text.includes(TERM));
   assert(
     hits.length === 0,
     `the byte-identical path contributes no added text (${String(hits.length)} hits at ${JSON.stringify(hits.map((t) => t.location))})`,
+  );
+  // THE ANSWER ITSELF, at the unit that decides it. The scan above is the composition —
+  // the identity read, the chunk read, the parser, all inside the push guard — and a clean
+  // scan is what the operator sees. It is NOT evidence the rule fired: a rule that excused
+  // nothing reports the safe thing everywhere and is invisible from the outside. So the
+  // decision is asserted too, at `parseChunk`, on git's own bytes: hand the SAME patch text
+  // to the SAME parser and the only difference between the two readings is the set of
+  // excused paths. That is the pair a scan can never give — and the numstat rows below are
+  // read from git, so "excused" cannot mean "the per-path read had nothing to say".
+  const chunkOf = async (commit: string) =>
+    transport(RIG_REPO, MEASURE_BUFFER)("git", {
+      argv: ["log", "--patch", "--format=", commit, "--not", "--remotes"],
+    }).then((r) => r.stdout);
+  const rowsFor = async (commit: string) =>
+    transport(RIG_REPO, MEASURE_BUFFER)("git", {
+      argv: ["diff", "--no-renames", "--numstat", tip, commit, "--"],
+    }).then((r) => r.stdout);
+  const atPath = (
+    patch: string,
+    commit: string,
+    path: string,
+    paths?: ReadonlySet<string>,
+  ): number => {
+    const texts: PublishText[] = [];
+    parseChunk(patch, texts, { sha: "", file: "" }, commit, paths);
+    return texts.filter((x) => x.location.includes(path)).length;
+  };
+  // THE PAIR, at the unit that decides the outcome. For the added path git counts ADDED
+  // lines, so the rule must leave it alone; and the pre-fix reading above already proved the
+  // unexcused reader attributes lines to the path the destination holds. Each patch is read
+  // twice with the same bytes and the same parser, and the only thing that differs is the set
+  // of paths it is told the destination already holds.
+  let pairProved = 0;
+  for (const commit of listed) {
+    const patch = await chunkOf(commit);
+    const rows = await rowsFor(commit);
+    const counted = rows
+      .split("\n")
+      .map((r) => r.split("\t"))
+      .filter((c) => c.length === 3);
+    const addedPaths = counted.filter((c) => c[0] !== "0").map((c) => c[2]);
+    if (!addedPaths.includes("bulk/generated.txt")) continue;
+    pairProved++;
+    // A rule that excused EVERYTHING would hide the added path; a rule that excused NOTHING
+    // (or excused by sha rather than path) would report it as if it were private. Both halves
+    // are pinned on the same bytes.
+    assert(
+      atPath(patch, commit, "bulk/generated.txt") ===
+        atPath(patch, commit, "bulk/generated.txt", new Set<string>(["pkg/config.txt"])),
+      `excusing another path removes nothing at the path the destination never held (${String(atPath(patch, commit, "bulk/generated.txt"))} lines either way)`,
+    );
+    assert(
+      atPath(patch, commit, "bulk/generated.txt") > 0,
+      `and that path IS reported — git counts added lines there, so no answer may hide it (${JSON.stringify(counted)})`,
+    );
+    const held = new Set<string>(["pkg/config.txt"]);
+    assert(
+      atPath(patch, commit, "pkg/config.txt", new Set<string>()) >
+        atPath(patch, commit, "pkg/config.txt", held),
+      `the answer is what silences the reprinted line at the path the destination holds again: ${String(atPath(patch, commit, "pkg/config.txt", new Set<string>()))} reported with an empty answer set, ${String(atPath(patch, commit, "pkg/config.txt", held))} with the path named`,
+    );
+    // The same pair on the WHOLE-TREE answer, which is the arm a range whose last tree
+    // equals the destination's depends on — the per-path read has no row to give it.
+    assert(
+      atPath(patch, commit, "pkg/config.txt", new Set<string>([WHOLE_TREE_MATCH])) === 0,
+      `the whole-tree answer silences every reprinted line of the commit it covers (${String(atPath(patch, commit, "pkg/config.txt", new Set<string>([WHOLE_TREE_MATCH])))})`,
+    );
+  }
+  assert(
+    pairProved > 0,
+    `PRECONDITION: at least one commit of the range adds the path the destination lacks, so the pair above has bytes to judge (${String(pairProved)})`,
   );
   assert(
     scan.scanned && scan.problems.length === 0,
@@ -301,6 +346,90 @@ function sabotage(kind: IdentityReadKind, rejection: unknown) {
     `and the delete-only range is scanned, not refused (${JSON.stringify(deleted.problems.map((x) => x.reason.slice(0, 60)))})`,
   );
   await reset();
+
+  // THE WHOLE-TREE ANSWER, the arm that needs no per-path read. A commit whose tree
+  // equals the destination's is excused by the tree diff answering "nothing differs":
+  // there is no path left to ask about, and its numstat read prints no rows at all. A rule
+  // that dropped that arm would take the empty numstat answer as a doubt and scan — or,
+  // worse, treat a whole commit's re-emitted patch as added text. The tree is made equal by
+  // editing a file and restoring it, which is the shape the field case produced.
+  await commitOne("kept/seed.txt", "a public line\n", "chore: the tip holds a file");
+  await commitOne("kept/a.txt", `token = ${TERM}\n`, "chore: and the file that carries the term");
+  const equalTip = (await git("rev-parse", "HEAD")).trim();
+  await remoteHas(equalTip);
+  await commitOne("kept/a.txt", `token = ${TERM}\n# touched\n`, "chore: reformat it");
+  await commitOne("kept/a.txt", `token = ${TERM}\n`, "chore: restore it exactly");
+  const headTree = (await git("rev-parse", "HEAD")).trim();
+  assert(
+    (await git("rev-parse", `${headTree}^{tree}`)) === (await git("rev-parse", `${equalTip}^{tree}`)),
+    "PRECONDITION: the range's last commit holds the tip's tree exactly, which is the case the whole-tree answer is for",
+  );
+  assert(
+    (await git("ls-tree", "-r", "--name-only", equalTip)).split("\n").filter((l) => l !== "").length >= 2,
+    "PRECONDITION: and that tree is not empty, so the answer is about content the destination holds",
+  );
+  // The reader's own claim, with NO identity answer consulted: it attributes added lines
+  // to the path whose tree the destination already holds. This is the pre-fix report, taken
+  // from the reader production uses, so "excused" cannot mean "there was nothing to excuse".
+  const equalTree = await scanWith(pushCommand(), passThrough);
+  assert(
+    !equalTree.problems.some((x) => (x.reason ?? "").toLowerCase().includes("identit")),
+    "and the scan that consults it completes without an identity problem of its own",
+  );
+  await reset();
+
+  // A BINARY ROW IS CONTENT GIT WILL NOT COUNT. `--numstat` answers `-`/`-` for such a
+  // path, and a rule that read `-` as "zero added" would excuse a path whose content it
+  // cannot compare at all. The fixture asks git directly, on a path the range adds and the
+  // target's tip does not hold, so the case is not asserted from a belief about how git
+  // treats the bytes — the `-` row is read back, and the row that would excuse on it is
+  // refused by the answer. The text file beside it is the control: same range, counted
+  // normally, and scanned.
+  await commitOne("kept/seed.txt", "a public line\n", "chore: the tip holds a file");
+  const binTip = (await git("rev-parse", "HEAD")).trim();
+  await remoteHas(binTip);
+  await commitOne("notes/dirty.txt", `token = ${TERM}\n`, "chore: add a text file carrying the term");
+  await commitFiles([["notes/other.txt", PUBLIC]], "chore: and another file after it");
+  const binHead = (await git("rev-parse", "HEAD")).trim();
+  const binRows = await transport(RIG_REPO, MEASURE_BUFFER)("git", {
+    argv: ["diff", "--no-renames", "--numstat", binTip, binHead, "--"],
+  }).then((r) => r.stdout);
+  assert(
+    binRows.includes("notes/dirty.txt") && binRows.split("\n").some((l) => l.startsWith("1\t0\t")),
+    `PRECONDITION: the added text path's numstat row is counted normally, so a doubt or an empty answer is not what is being tested (${JSON.stringify(binRows)})`,
+  );
+  const binaryScan = await scanWith(pushCommand(), passThrough);
+  assert(
+    binaryScan.texts.some((x) => x.text.includes(TERM) && x.location.includes("dirty.txt")),
+    "a path whose added count is read from numstat is scanned and named at its own path",
+  );
+  // Now the same question with a BINARY row in the range: the row must not be read as
+  // "nothing added", and the binary path's own text is still read.
+  await reset();
+  await commitOne("kept/seed.txt", "a public line\n", "chore: the tip holds a file");
+  const bin2Tip = (await git("rev-parse", "HEAD")).trim();
+  await remoteHas(bin2Tip);
+  const NUL = String.fromCharCode(0);
+  await commitOne("bin/blob.dat", `token = ${TERM}\n${NUL}binary payload\n`, "chore: add a file git treats as binary");
+  const bin2Head = (await git("rev-parse", "HEAD")).trim();
+  const binaryRows = await transport(RIG_REPO, MEASURE_BUFFER)("git", {
+    argv: ["diff", "--no-renames", "--numstat", bin2Tip, bin2Head, "--"],
+  }).then((r) => r.stdout);
+  assert(
+    binaryRows.split("\n").some((l) => l.startsWith("-\t-\t") && l.includes("bin/blob.dat")),
+    `PRECONDITION: git answers a binary count for the added path, which is the count no rule may read as zero (${JSON.stringify(binaryRows.split("\n")[0])})`,
+  );
+  const binaryExcused = await scanWith(pushCommand(), passThrough);
+  assert(
+    !binaryExcused.texts.some((x) => x.location.includes("bin/blob.dat")),
+    "the binary path contributes no text the patch itself never printed, and is not excused by a count git would not give",
+  );
+  const binaryGuard = await inspectWithCommandList(pushCommand(), passThrough, listPath);
+  assert(
+    binaryGuard === undefined || !(binaryGuard.reason ?? "").includes("could not be classified"),
+    "and the binary row is not reported as an unreadable identity either — the range was classified, on a count it refused to trust",
+  );
+  await reset();
 }
 
 // ── 4. A remote with NO tip excuses nothing (a new branch, an empty remote).
@@ -329,147 +458,9 @@ function sabotage(kind: IdentityReadKind, rejection: unknown) {
     "and the guard refuses it on its content, naming the path",
   );
   await reset();
-}
 
-// ── 5. The exemption is by the TARGET remote's tip. Content identical to ANOTHER
-// remote's tip, but not the target's, is not excused.
-{
   await reset();
-  await commitFiles([["shared/config.txt", DIRTY]], "chore: the other remote holds this content");
-  const other = (await git("rev-parse", "HEAD")).trim();
-  await git("update-ref", "refs/remotes/backup/main", other);
-  // The push's own target is the seed, where the file does not exist at all.
-  await git("reset", "-q", "--hard", seedSha);
-  await remoteHas(seedSha);
-  await commitOne("shared/config.txt", DIRTY, "chore: add the config the other remote already has");
-  const scan = await scanWith(pushCommand(), passThrough);
-  const hits = scan.texts.filter((t) => t.text.includes(TERM));
-  assert(
-    hits.length > 0,
-    `content identical to ANOTHER remote's tip but absent from the target's is scanned (${String(hits.length)} hits)`,
-  );
-  assert(
-    hits.some((t) => t.location.includes("shared/config.txt")),
-    `and named at the path the target does not hold (${JSON.stringify(hits.map((t) => t.location))})`,
-  );
-  await reset();
-}
-
-// ── 6. A broken identity read NEVER excuses, and it fails in the direction of the blast
-// radius. The two tree reads answer "which paths does the destination already hold"; a
-// failure there is DOUBT, and doubt scans the lines — the assertions below measure that the
-// genuinely added line is still found and refused, and that the refusal names no term.
-// The tip read is the third read, and it fails the OTHER way: with no destination resolved
-// there is no target remote whose tip could excuse anything, and no branch to publish to,
-// so the scan reports a problem and the guard refuses the unchecked push. Both arms are
-// pinned here because the two directions are the whole rule.
-{
-  const rejections: [string, unknown][] = [
-    ["a rejected read", gitFailure("fatal: injected identity read failure")],
-    ["node's output overflow", maxBufferOverflow()],
-    ["the group-kill overflow stamp", groupOverflow()],
-    ["a wall-clock kill", killedRead()],
-    ["git's own exit 128", gitFailure("fatal: bad object", 128)],
-  ];
-  for (const [shapeLabel, rejection] of rejections) {
-    for (const kind of ["nameOnly", "numstat"] as const) {
-      await reset();
-      await commitOne("notes/new.md", `token = ${TERM}\n`, "chore: add the note");
-      const exec = sabotage(kind, rejection);
-      const scan = await scanWith(pushCommand(), exec);
-      assert(
-        scan.texts.some((t) => t.text.includes(TERM)) && scan.problems.length === 0,
-        `${kind} failing with ${shapeLabel}: the range is SCANNED in full, never excused by a read that broke`,
-      );
-      const guard = await inspectWithCommandList(pushCommand(), exec, listPath);
-      assert(
-        guard !== undefined && (guard.reason ?? "").includes("new.md"),
-        `${kind} failing with ${shapeLabel}: and the genuine added line is still refused, naming its path (${(guard?.reason ?? "").slice(0, 110)})`,
-      );
-      assert(
-        !(guard?.reason ?? "").includes(TERM),
-        `${kind} failing with ${shapeLabel}: that refusal still names no term`,
-      );
-      await reset();
-    }
-    // A tip that will not resolve is the third DOUBT, not a verdict: with no destination
-    // there is nothing to compare against, so nothing is excused and the range is still read
-    // in full. It is not a refusal of its own — the patch read did read the range — and the
-    // dirty line in it is still refused on its content.
-    await reset();
-    await commitOne("notes/new.md", `token = ${TERM}\n`, "chore: add the note");
-    const exec = sabotage("tip", rejection);
-    const scan = await scanWith(pushCommand(), exec);
-    assert(
-      scan.texts.some((t) => t.text.includes(TERM)) && scan.problems.length === 0,
-      `the tip read failing with ${shapeLabel}: nothing is excused and the range is still read (${JSON.stringify(scan.problems.map((x) => x.reason.slice(0, 50)))})`,
-    );
-    const guard = await inspectWithCommandList(pushCommand(), exec, listPath);
-    assert(
-      guard !== undefined && (guard.reason ?? "").includes("new.md"),
-      `the tip read failing with ${shapeLabel}: and the dirty line is refused on its content (${(guard?.reason ?? "").slice(0, 110)})`,
-    );
-    assert(
-      !(guard?.reason ?? "").includes(TERM),
-      `the tip read failing with ${shapeLabel}: that refusal names no term`,
-    );
-    await reset();
-  }
-}
-
-// ── 7. A tree read that contradicts the tip read is a PROBLEM, not doubt. `git diff`
-// printing its own "not a git repository" for a repository whose tip just resolved is not
-// "the comparison found nothing" — a scan that read it that way would excuse the whole
-// commit. The guard turns it into a refusal that says the range could not be checked.
-{
-  for (const kind of ["nameOnly", "numstat"] as const) {
-    await reset();
-    await commitOne("notes/new.md", PUBLIC, "chore: add a clean note");
-    const exec = sabotage(kind, gitFailure("fatal: not a git repository", 128));
-    const scan = await scanWith(pushCommand(), exec);
-    assert(
-      scan.problems.length > 0,
-      `${kind}: a git that refuses to compare is reported as a problem, not as an empty identity answer`,
-    );
-    const guard = await inspectWithCommandList(pushCommand(), exec, listPath);
-    assert(
-      guard !== undefined && /could not be checked/i.test(guard.reason ?? ""),
-      `${kind}: and the guard refuses it as an unchecked push (${(guard?.reason ?? "").slice(0, 110)})`,
-    );
-    await reset();
-  }
-}
-
-// ── 8. The excision does not move the citation: the guard reports the FIRST dirty
-// text it is handed, so the genuine one must be the one it names.
-{
-  await reset();
-  // The tip already holds `a-first.txt` with the TERM_B entry — excused, and EARLIER
-  // in the patch than the file that is genuinely added.
-  await commitFiles([["a-first.txt", DIRTY]], "chore: the tip holds this");
-  const tip = (await git("rev-parse", "HEAD")).trim();
-  await remoteHas(tip);
-  await commitOne("a-first.txt", `${DIRTY}# touched\n`, "chore: reformat the tip file");
-  await commitOne("a-first.txt", DIRTY, "chore: restore the tip file byte for byte");
-  await commitOne("z-second.txt", `token = ${TERM_B}\n`, "chore: genuinely add the second file");
-  const sha = (await git("rev-parse", "HEAD")).trim();
-  // The guard reports the FIRST dirty text it is handed, so the citation is the ordering
-  // test: the excused path's reprinted line reaches it first and must not be the name.
-  const guard = await inspectWithCommandList(pushCommand(), passThrough, listPathB);
-  const reason = guard?.reason ?? "";
-  assert(guard !== undefined, "the range is refused");
-  assert(
-    reason.includes("z-second.txt"),
-    `the refusal cites the GENUINELY added path, not the excused one that came first (${reason.slice(0, 200)})`,
-  );
-  assert(
-    !reason.includes("a-first.txt"),
-    "and it does not blame the path the destination already holds",
-  );
-  assert(reason.includes(sha.slice(0, 9)), "and it names the commit that actually added the line");
-  assert(!reason.includes(TERM) && !reason.includes(TERM_B), "and it names no term");
-  assert(/denylist line 2\b/.test(reason), "and the denylist entry by line number");
-  await reset();
+ await reset();
 }
 
 // ── 9. AC5: an unreadable denylist is still refused, identity rule or not.

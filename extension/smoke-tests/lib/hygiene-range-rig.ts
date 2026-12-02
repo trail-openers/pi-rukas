@@ -46,7 +46,15 @@ import { scanPushRange } from "../../src/public-hygiene-push.ts";
 import { PUSH_SCAN_MAX_BUFFER, PUSH_SCAN_TIMEOUT_MS } from "../../src/public-hygiene-scan.ts";
 import type { ExecFn } from "../../src/worktree.ts";
 import { gitTestEnv } from "./git-test-env.ts";
-export { isNameOnlyRead, isNumstatRead, isTipRead } from "./hygiene-range-identity-argv.ts";
+export {
+  gitFailure,
+
+  isNameOnlyRead,
+  isNumstatRead,
+  isTipRead,
+  killedRead,
+  type IdentityReadKind,
+} from "./hygiene-range-identity-argv.ts";
 
 export const TERM = ["example", "private", "host"].join("-");
 /** A second synthetic term, for a row that must tell TWO denylist entries apart. */
