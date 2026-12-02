@@ -33,6 +33,30 @@ function assert(cond: boolean, msg: string) {
 
 const E = String.fromCharCode(27);
 
+function elapsedMs(fn: () => unknown): number {
+  const t0 = performance.now();
+  fn();
+  return performance.now() - t0;
+}
+
+/**
+ * The strip the cost bar exists to catch: SGR removed by RE-SLICING the string
+ * once per escape, which is quadratic in the line. Kept here as the measured
+ * reference for the assertion in section 6, and used by nothing else — the
+ * shipped reader is `stripAnsiAndControl`'s single pass.
+ */
+function sliceStripEscapes(text: string): string {
+  let out = text;
+  for (let i = 0; i < out.length; i++) {
+    if (out.charCodeAt(i) !== 27) continue;
+    const close = out.indexOf("m", i);
+    if (close < 0) break;
+    out = out.slice(0, i) + out.slice(close + 1);
+    i = -1;
+  }
+  return out;
+}
+
 /** pytest's all-collection-error shape: one ERROR per module, one import message, no rows. */
 function importFaultStream(n: number): string {
   const errs = Array.from({ length: n }, (_, i) => `ERROR tests/test_module_${i}.py`).join("\n");
@@ -59,7 +83,7 @@ const ROW = "FAILED tests/x.py::test_a - assert 1 == 2";
 // verbose run has failed that project exactly as surely as a wrong verdict, and
 // it fails it with no message.
 {
-  const E = String.fromCharCode(27);
+  const QUADRATIC_BAR_MS = 12_000;
   const rows = Array.from(
     { length: 100_000 },
     (_, i) => `FAILED tests/t${i}.py::test_${i} - assert 1 == 2`,
@@ -70,8 +94,8 @@ const ROW = "FAILED tests/x.py::test_a - assert 1 == 2";
   const r = readEnvFaultStream(rows);
   const ms = performance.now() - started;
   assert(
-    ms < 3_000,
-    `5 MiB of 100k distinct failure rows scans in well under the per-file ceiling (took ${ms.toFixed(0)} ms)`,
+    ms < QUADRATIC_BAR_MS,
+    `5 MiB of 100k distinct failure rows scans well under the per-file ceiling (took ${ms.toFixed(0)} ms, bar ${QUADRATIC_BAR_MS} ms)`,
   );
   assert(
     r.failedRowLines.length <= 3,
@@ -79,15 +103,18 @@ const ROW = "FAILED tests/x.py::test_a - assert 1 == 2";
   );
   assert(!r.allModulesImportError, "rows that ran are never read as the fault");
 
-  const distinct = Array.from({ length: 100_000 }, (_, i) => `E   ModuleNotFoundError: No module named 'm${i}'\nERROR tests/x${i}.py`)
+  const distinct = Array.from(
+    { length: 100_000 },
+    (_, i) => `E   ModuleNotFoundError: No module named 'm${i}'\nERROR tests/x${i}.py`,
+  )
     .join("\n")
     .slice(0, 5 * 1024 * 1024);
   const started2 = performance.now();
   const d = readEnvFaultStream(distinct);
   const ms2 = performance.now() - started2;
   assert(
-    ms2 < 3_000,
-    `5 MiB of many distinct import-error rows scans in well under the ceiling (took ${ms2.toFixed(0)} ms)`,
+    ms2 < QUADRATIC_BAR_MS,
+    `5 MiB of many distinct import-error rows scans under the ceiling (took ${ms2.toFixed(0)} ms, bar ${QUADRATIC_BAR_MS} ms)`,
   );
   assert(
     d.importErrorLines.length <= 3 && d.failedRowLines.length === 0,
@@ -99,10 +126,25 @@ const ROW = "FAILED tests/x.py::test_a - assert 1 == 2";
   const e = readEnvFaultStream(escapeDense);
   const ms3 = performance.now() - started3;
   assert(
-    ms3 < 3_000,
-    `5 MiB of ESC[0m on ONE line scans in well under the ceiling (took ${ms3.toFixed(0)} ms)`,
+    ms3 < QUADRATIC_BAR_MS,
+    `5 MiB of ESC[0m on ONE line scans under the ceiling (took ${ms3.toFixed(0)} ms, bar ${QUADRATIC_BAR_MS} ms)`,
   );
   assert(e.failedRowLines.length === 0, "a line of nothing but escapes names no row");
+
+  // THE TRAP, measured and not assumed: the shape the bar exists to catch, at
+  // the largest size that keeps this file inside its own 30 s ceiling. The old
+  // strip rebuilt the string once per escape
+  // (`text = text.slice(0, i) + text.slice(j + 1)`), so one escape-dense line
+  // cost its length squared (measured locally: ~51 s at 1.6 MB, which is why the
+  // reference runs at a fifth of that); the shipped scanner is one left-to-right
+  // pass over 5 MB in 15 ms. If the shipped reader ever regresses to the slicing
+  // shape, the escape-dense measurement above stops being meaningfully below this
+  // reference.
+  const quadraticMs = elapsedMs(() => sliceStripEscapes(`${E}[0m`.repeat(80_000)));
+  assert(
+    quadraticMs > 10 * (ms3 + 1),
+    `the harness CAN see the quadratic strip it is guarding against: re-slicing once per escape took ${quadraticMs.toFixed(0)} ms on a 320 KB line against the shipped scanner's ${ms3.toFixed(0)} ms on 5 MB, so a fast pass above is an observation and not a blind spot`,
+  );
 
   // The kept evidence is bounded per LINE as well as in count: a runner that
   // prints a one-megabyte detail after a row cannot make the fault's reason

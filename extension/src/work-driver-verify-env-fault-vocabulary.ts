@@ -52,9 +52,21 @@ export function isImportErrorLine(line: string): boolean {
  * left to chance: `not ok 5 - svc: ModuleNotFoundError` and
  * `1) api returns 1: Cannot find module 'y'` are rows, where a bare
  * `ModuleNotFoundError: …` or an `ERROR path::name` collection report is not.
+ *
+ * The marker may be followed by its case name with OR without the separator
+ * (`1) api returns 1:` and `1)api returns 1:`, `● svc › case 1` and
+ * `●svc › case 1`, `not ok 1 - svc` and `notok 1 - svc`): a runner's progress
+ * overwrite can swallow the space between the marker and the case, and the row
+ * is still the row. One optional space keeps the arm honest — a marker then
+ * whitespace-then-nothing (`1)  `) names no case, and a mid-line `notok` is
+ * prose because the whole arm stays `^`-anchored.
  */
 const NAMING_ROW_SHAPE = new RegExp(
-  [String.raw`^\s*not\s+ok\b`, String.raw`^\s*\d+\)\s+\S`, String.raw`^\s*[✕✖✗✘]\s+\S`].join("|"),
+  [String.raw`^\s*not\s*ok\b`, String.raw`^\s*\d+\)\s?\S`, String.raw`^\s*[●✕✖✗✘×]\s?\S`].join("|"),
+  // Case-insensitive for the ONE arm whose letters are words (`not ok` — a
+  // runner may print `NOT OK`); the digit and glyph arms carry no letters, so
+  // the flag costs them nothing and a per-arm split would only duplicate the
+  // alternation.
   "i",
 );
 
@@ -78,7 +90,7 @@ const NAMING_ROW_SHAPE = new RegExp(
  */
 const RUNNER_FAILURE_WORDS = [
   String.raw`\b(?:FAILED|FAIL|failing|failed|failures?)\b`,
-  String.raw`^\s*(?:\d+\)\s|[✕✖✗✘]\s|●\s|not ok\b)`,
+  String.raw`^\s*(?:\d+\)\s?\S|[●✕✖✗✘×]\s?\S|not\s*ok\b)`,
   String.raw`test result: FAILED`,
   String.raw`Failed scenarios`,
   String.raw`^\s*---\s+FAIL:`,

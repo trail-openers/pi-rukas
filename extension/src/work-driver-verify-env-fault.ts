@@ -26,18 +26,26 @@
  *     tally) is a row that ran, and one of those makes the run a normal red.
  *     A line that is itself an import-error line never vetoes — `Failed to
  *     import module x` says the suite imported nothing, not that a check lost.
- *   - **Both predicates read the same de-coloured bytes.** A runner whose
+ *   - **Both predicates read the bytes the operator saw.** A runner whose
  *     output is piped keeps its ANSI sequences, and a `^`-anchored classifier
  *     and a substring test disagree about a line whose first character is an
  *     escape: colour alone turned a real failing row into an environment fault.
- *     The stripping is the SAME one-pass scanner the deck's terminal-safe
- *     rendering uses (`stripAnsiAndControl`), and it strips CSI to any final
- *     byte — cursor moves and erases (`ESC[1A`, `ESC[2K`, `ESC[?25l`) sit in a
- *     piped runner's output too, and an SGR-only strip left the escape in front
- *     of the row. It also drops `\r`, which a runner uses to overwrite a
- *     progress line, so the row question is asked of the raw line as well as
- *     the stripped one: either reading that says "row" is a row, and neither
- *     says "row" for a stream to reach the fault verdict.
+ *     So the row question is asked of the line THREE ways and ANY reading that
+ *     says "row" is a row: the bytes the shared de-colouring scanner produces
+ *     (`stripAnsiAndControl`, the one-pass scanner the deck's terminal-safe
+ *     rendering uses, which strips CSI to any final byte — cursor moves and
+ *     erases (`ESC[1A`, `ESC[2K`, `ESC[?25l`) sit in a piped runner's output
+ *     too, and an SGR-only strip left the escape in front of the row); the
+ *     line's own head, with its leading control characters trimmed and nothing
+ *     else touched; and the raw segment after the line's last `\r`. The two
+ *     extra readings each cover a way the first one can LOSE a row rather than
+ *     invent one: the scanner drops a lone `ESC` together with the character
+ *     after it (so `ESC FAILED …` loses the `F`), and every escape skip is
+ *     capped, so an over-long OSC or CSI leaves its own body at the head of the
+ *     stripped line — either way an anchored predicate sees prose where a row
+ *     was printed. And because the scanner drops `\r`, a runner that overwrites
+ *     its progress line and prints the row after the last one leaves the whole
+ *     stripped line as progress text.
  *   - **"every" is judged on bytes the gate executed** — the run's own raw
  *     stream (`ConsolidatedVerifyResult.rawFailure`, whose bytes are what
  *     `writeConsolidatedVerifyLog` persisted). Never the 800-char attributed
@@ -136,16 +144,35 @@ function boundLine(line: string): string {
 }
 
 /**
- * The whole line, read the way the scanner reads a line: `\r` is the runner's
- * overwrite, so the bytes after the last one are what a terminal showed.
+ * The segment after the line's last `\r`, de-coloured the way the base reading
+ * is: `\r` is the runner's overwrite, so those bytes are what a terminal showed
+ * last.
  *
- * Not the scanner itself — that drops `\r`, and a row that sits behind an
- * overwrite is still the row the operator saw. The row question is asked of the
- * whole line AND of this segment, and a row on either reading is a row.
+ * Taken from the RAW entry, not from the de-coloured line: the shared scanner
+ * drops `\r`, so a stripped line has no carriage return left to split on and a
+ * segment asked of it is just the whole line again — a reading that can never
+ * differ from the one it was meant to add.
  */
-function lastCrSegment(line: string): string {
-  const at = line.lastIndexOf("\r");
-  return at < 0 ? line : line.slice(at + 1);
+function lastCrSegment(entry: string): string {
+  const at = entry.lastIndexOf("\r");
+  return stripAnsiAndControl(at < 0 ? entry : entry.slice(at + 1)).trim();
+}
+
+/** The control characters a runner's decoration is made of, as one character class. */
+const CONTROL_HEAD = new RegExp(
+  `^[${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}-${String.fromCharCode(159)}]+`,
+);
+
+/**
+ * The line's own head, trimmed of the control characters in front of it and
+ * otherwise untouched: no escape bodies removed, no `\r` dropped, nothing
+ * rewritten. The reading the de-coloured one cannot make, because its scanner
+ * consumes the character after a lone `ESC` and gives up on an escape longer
+ * than its skip cap — both leaving an anchored predicate looking at the wrong
+ * head. Trimming is all this reading does, so it cannot turn prose into a row.
+ */
+function controlHeadTrimmed(line: string): string {
+  return line.replace(CONTROL_HEAD, "").trim();
 }
 
 /** What the scan of one raw stream concluded. */
@@ -170,11 +197,12 @@ export interface EnvFaultReading {
  * renderer through `redactThenBound`, so exactly one reader redacts.
  *
  * Cost: one pass, and no kept structure grows with the stream. Every line is
- * judged on its de-coloured bytes AND on the segment after its last `\r` — the
- * shared scanner drops `\r`, and a runner overwrites a progress line with a row
- * after the last one, so the row question is asked both ways and either reading
- * that says "row" is a row (never the other way round: an escape is decoration,
- * so a row can only ever be FOUND by reading the stripped bytes).
+ * judged THREE ways and a row on ANY reading is a row: the de-coloured whole,
+ * the raw head with its leading control characters trimmed, and the raw segment
+ * after the line's last `\r` (see the module header for the ways the first
+ * reading alone loses a row the run printed). A reading can only ever FIND a
+ * row, never invent one the bytes do not carry, so the direction of the error is
+ * a wasted corrective round, never a swallowed failure.
  */
 export function readEnvFaultStream(raw: string): EnvFaultReading {
   const truncated = raw.length > ENV_FAULT_SCAN_MAX;
@@ -198,26 +226,21 @@ export function readEnvFaultStream(raw: string): EnvFaultReading {
   let traceback: FaultTracebackState = "none";
   for (const entry of text.split("\n")) {
     if (entry.length === 0) continue;
-    // De-coloured FIRST, then trimmed: both predicates read the same bytes, so
-    // a line that is a failing row on a terminal is a failing row on a pipe too
-    // — for every escape the scanner knows, not only the SGR family.
+    // De-coloured FIRST, then trimmed: the base reading is the one whose bytes
+    // the kept evidence quotes, so the published line is what the operator saw
+    // rather than its decoration.
     const line = stripAnsiAndControl(entry).trim();
     if (line.length === 0) continue;
-    // Both readings of the line are judged — the de-coloured whole, and the
-    // segment after its last carriage return — and the traceback arm is carried
-    // across the stream by the vocabulary module, which owns the ORDER the
-    // traceback is read in. The CR shape matters because a runner paints its
-    // progress and then the row on the SAME line, after the last `\r`, so the
-    // scanner's reading fuses the two and a `^`-anchored predicate sees progress
-    // text where a verdict was printed. Either reading that says "row" is a row
-    // — never the reverse, since an escape is decoration: the stripped reading
-    // can find a row the raw bytes hid, never invent one the run did not print.
+    // All three readings of the line are judged, and the traceback arm is
+    // carried across the stream by the vocabulary module, which owns the ORDER
+    // the traceback is read in. The raw head and the carriage-return segment are
+    // asked only while no row has been found, and each may still find one the
+    // de-coloured reading lost.
     let judged = judgeFaultStreamLine(line, traceback);
     if (!judged.verdict.row) {
-      const segment = lastCrSegment(line).trim();
-      if (segment.length > 0 && segment !== line) {
-        const again = judgeFaultStreamLine(segment, judged.traceback);
-        if (again.verdict.row) judged = again;
+      for (const reading of [controlHeadTrimmed(entry), lastCrSegment(entry)]) {
+        judged = judgeFaultStreamLine(reading, judged.traceback);
+        if (judged.verdict.row) break;
       }
     }
     const verdict = judged.verdict;

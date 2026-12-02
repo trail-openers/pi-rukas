@@ -58,9 +58,14 @@ const CODE_BEL = 0x07;
  * escapes costs its length and not its length squared), it recognises CSI to
  * ANY final byte in 0x40–0x7e (not only SGR `m`), OSC terminated by BEL or
  * `ESC \`, two-char escapes, and C1 — and it never drops `\n` or `\t`, since
- * the caller splits lines and may tab-align. `\r` IS dropped, which is why the
- * caller that judges a row asks of the raw line as well as the stripped one
- * (a progress overwrite puts the row after the last `\r`).
+ * the caller splits lines and may tab-align.
+ *
+ * Two of its behaviours are lossy in a way a judge must not be left alone with,
+ * which is why the caller asks its row question of two more readings of the raw
+ * line as well: a lone `ESC` swallows the character after it, and each escape
+ * skip is capped, so an over-long escape leaves its own body at the head of the
+ * result. It also drops `\r`, so a row a runner printed after a progress
+ * overwrite is fused with the progress text.
  */
 export function stripAnsiAndControl(text: string): string {
   let out = "";
@@ -115,35 +120,6 @@ export function stripAnsiAndControl(text: string): string {
     }
   }
   return out;
-}
-
-/**
- * One line, terminal-safe, and judged on the bytes a person would have seen.
- *
- * The two consumers of untrusted runner text need the SAME line and cannot keep
- * two rules: the deck renders it (`toTerminalLine`), and the verify fault
- * classifier judges whether it names a failing test
- * (`work-driver-verify-env-fault.ts`) — a line the deck shows as a row and the
- * classifier reads as prose is the same defect either way. pi-tui keeps the
- * escapes it understands for their width, so the stripping has to be the
- * scanner's, applied once.
- *
- * The carriage return is the caller's question, not this function's: a runner
- * overwrites its progress line and puts its verdict after the last `\r`, so the
- * caller that judges a row asks of the LAST segment (what a terminal showed)
- * AND of the whole line, and a row found on either reading is a row. `segments`
- * says how many readings there were, so the caller can ask the second question
- * only when there is a second reading to ask.
- */
-export function judgedLine(text: string): { line: string; segments: number } {
-  return { line: stripAnsiAndControl(text), segments: 1 + countCarriageReturns(text) };
-}
-
-/** How many `\r` a line carries, in one pass (the caller needs the count, not the split). */
-function countCarriageReturns(text: string): number {
-  let n = 0;
-  for (let i = text.indexOf("\r"); i >= 0; i = text.indexOf("\r", i + 1)) n++;
-  return n;
 }
 
 /**

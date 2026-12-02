@@ -234,5 +234,109 @@ not ok 5 - svc: ModuleNotFoundError
   );
 }
 
+// ─────────────────────────────────────────────────────────────────────────
+// 6. The two ways the de-coloured reading LOSES a row the run printed, and the
+//    glued marker forms. Each is asserted through the real chain, so what is
+//    pinned is the cap and the corrective round and not an internal boolean.
+//
+// The direction is the whole reason these block. The scanner consumes a lone
+// `ESC` TOGETHER WITH THE CHARACTER AFTER IT (`ESC FAILED …` loses the `F`), and
+// every escape skip is capped, so an over-long OSC or CSI leaves its own body at
+// the head of the result. Either way the `^`-anchored row predicates see prose
+// where a row was printed, while the substring import test still reads the
+// module name — so one decorated row beside three import errors answered "every
+// collected module failed to import": the no-round environment verdict over a
+// failure the runner printed. The fix asks the row question of the raw head
+// (leading control characters trimmed, nothing else touched) and of the raw
+// segment after the last `\r`, and a row on ANY reading is a row.
+//
+// The carriage-return reading was DEAD before this: the shared scanner drops
+// `\r`, so a segment taken from the stripped line is the stripped line again and
+// the branch could never differ from the reading it was meant to add.
+{
+  const E = String.fromCharCode(27);
+  const CR = String.fromCharCode(13);
+  const ROW = "FAILED tests/x.py::test_a - assert 1 == 2";
+  const overLongOsc = `${E}]8;;http://${"u".repeat(300)}${E}\\${ROW}`;
+  const overLongCsi = `${E}[${"1;".repeat(150)}${ROW}`;
+  const lostRows: [string, string][] = [
+    ["a lone ESC before the row (the strip eats ESC + the F)", `${E}${ROW}\n`],
+    ["three lone ESCs before the row", `${E}${E}${E}${ROW}\n`],
+    ["a progress overwrite then a lone ESC then the row", `progress 50%${CR}${E}${ROW}\n`],
+    ["an over-long OSC hyperlink (300-char URL) before the row", `${overLongOsc}\n`],
+    ["an over-long CSI (300 params) before the row", `${overLongCsi}\n`],
+    ["jest paints progress then its row on the SAME line", `tests 3/10${CR}  ● svc › case 1\n`],
+    ["mocha paints progress then its row on the SAME line", `[ 30%] ${CR}1) api returns 1:\n`],
+    ["TAP paints progress then its row on the SAME line", `3/10${CR}not ok 1 - svc\n`],
+    ["a numbered marker glued to its case name", `1)api returns 1:\n`],
+    ["a bullet marker glued to its case name", `●svc › case 1\n`],
+    ["a cross glyph glued to its case name", `✗svc case 1\n`],
+    ["a not-ok marker glued to its case name", `notok 1 - svc\n`],
+  ];
+  for (const [name, tail] of lostRows) {
+    const stream = `${importFaultStream(3)}${tail}`;
+    const r = readEnvFaultStream(stream);
+    assert(
+      !r.allModulesImportError && r.failedRowLines.length > 0,
+      `a row the de-coloured reading cannot see is still a row: ${name} (fault ${r.allModulesImportError}, rows ${r.failedRowLines.length})`,
+    );
+    const c = chain(stream);
+    // The CAP is the thing this gate owes the cycle — a corrective round rather
+    // than an environment name. Whether the tail extractor then quotes the row it
+    // already recognises is the classifier's own ANSI/glued-form question, and the
+    // round's own eligibility (`perWorktree` assertions) is outside this arm's
+    // verdict, so both are disclosed rather than asserted here — the same
+    // convention the dialect rows above keep.
+    assert(
+      c.cap === "verify-failed:develop",
+      `and ${name} parks verify-failed:develop, not the environment cap (got ${c.cap})`,
+    );
+  }
+
+  // The controls that make the rows above non-vacuous in the OTHER direction:
+  // the extra readings may only ever FIND a row, never invent one, so the
+  // genuine all-collection-error shapes (and the progress/divider lines a
+  // verbose runner prints beside them) must stay the fault.
+  const faultControls: [string, string][] = [
+    ["a bare collection ERROR", "ERROR tests/x.py\n"],
+    ["a bare import-error line", "ModuleNotFoundError: No module named 'x'\n"],
+    ["pytest's interrupted banner", "!!!! Interrupted: 3 errors during collection !!!!\n"],
+    ["pytest's error tally", "3 errors in 0.5s\n"],
+    ["a command-not-found run", "sh: 1: pytest: command not found\n"],
+    ["pytest's === ERRORS === banner", "==================== ERRORS ====================\n"],
+    ["a rule of dashes", "----------------------------------------\n"],
+    ["a progress line with no row behind it", `tests 3/10${CR}[ 30%]\n`],
+    ["a lone ESC with nothing behind it", `${E}${E}${E}\n`],
+    ["an over-long OSC with no row behind it", `${E}]8;;http://${"u".repeat(300)}\n`],
+  ];
+  for (const [name, tail] of faultControls) {
+    const r = readEnvFaultStream(`${importFaultStream(3)}${tail}`);
+    assert(
+      r.allModulesImportError && r.failedRowLines.length === 0,
+      `the extra readings invent no row from: ${name} (fault ${r.allModulesImportError}, rows ${r.failedRowLines.length})`,
+    );
+  }
+  const ctl = chain(`${importFaultStream(3)}tests 3/10${CR}[ 30%]\n`);
+  assert(
+    ctl.cap === "verify-env:develop" && ctl.round === false,
+    `a progress overwrite with no row behind it parks verify-env with no round (got ${ctl.cap}, round ${ctl.round})`,
+  );
+
+  // The naming markers keep their SPACED forms (the shape every runner in the
+  // field family actually prints): widening to the glued form may not trade the
+  // separator case away.
+  for (const [name, tail] of [
+    ["jest's spaced bullet", "  ● svc › case 1\n"],
+    ["mocha's spaced numbered block", "  1) api returns 1:\n"],
+    ["the spaced cross glyph", "✗ svc case 1\n"],
+    ["TAP's spaced not ok", "not ok 1 - svc\n"],
+  ] as [string, string][]) {
+    const r = readEnvFaultStream(`${importFaultStream(3)}${tail}`);
+    assert(
+      !r.allModulesImportError && r.failedRowLines.length > 0,
+      `the spaced marker form is still a row: ${name} (fault ${r.allModulesImportError}, rows ${r.failedRowLines.length})`,
+    );
+  }
+}
 
 process.exit(exit);
