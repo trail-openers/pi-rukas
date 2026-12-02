@@ -86,7 +86,7 @@ const NAMING_ROW_SHAPE = new RegExp(
  * Built from source strings rather than literals because the alternation carries
  * both a leading `^` arm and a bare-word arm, and the repo's regex-literal lint
  * reads `|(` after such an anchor as a mistake; and because the traceback family
- * is read in ORDER ({@link judgeLine}), which one flat alternation cannot express.
+ * is read in ORDER ({@link judgeFaultStreamLine}), which one flat alternation cannot express.
  */
 const RUNNER_FAILURE_WORDS = [
   String.raw`\b(?:FAILED|FAIL|failing|failed|failures?)\b`,
@@ -98,7 +98,14 @@ const RUNNER_FAILURE_WORDS = [
   String.raw`\bAssertionError\b`,
   String.raw`\bpanicked at\b`,
   String.raw`\bexit status [1-9]\d*`,
-  String.raw`={3,}\s*FAILURES\s*={3,}`,
+  // Anchored, and anchored BOTH ends, for two reasons that are not decoration:
+  // an un-anchored `={3,}\s*FAILURES\s*={3,}` backtracks quadratically on a long
+  // run of `=` (measured ~55 ms for one 8 KiB line of `=`, against 1 ms at
+  // 1 KiB), and a runner's divider rule is exactly that run; and pytest prints
+  // the banner alone on its line, so the whole line IS the shape this word
+  // names. The `^\s*`/`\s*$` frame keeps the indented form a verbose runner
+  // prints while costing the pathological line nothing.
+  String.raw`^\s*={3,}\s*FAILURES\s*={3,}\s*$`,
   String.raw`\bexpect\(received\)`,
   String.raw`npm ERR!\s*Test failed`,
   String.raw`\berror: test failed`,

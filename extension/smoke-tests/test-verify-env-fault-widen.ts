@@ -339,4 +339,127 @@ not ok 5 - svc: ModuleNotFoundError
   }
 }
 
+// ───────────────────────────────────────────────────────────────────────
+// 7. The progress overwrite whose row is preceded by a LONE ESC, and the cost
+//    the second reading may never charge a plain stream for.
+//
+// The shape the two extra readings of the previous wave both lost. A runner
+// paints its progress, overwrites with `\r`, prints a bare `ESC` and then the
+// row. The de-coloured reading eats the `ESC` TOGETHER WITH the marker's first
+// character; a head trim stops at that same eaten byte; and a segment taken from
+// the STRIPPED line has no `\r` left to split on, so it is the stripped line
+// again. What sees the marker is the raw segment after the last `\r` with its
+// control bytes DELETED — the `ESC` alone disappears and the marker keeps its
+// first character, which is what every `^`-anchored row predicate reads.
+{
+  const E = String.fromCharCode(27);
+  const CR = String.fromCharCode(13);
+  const lostAfterCr: [string, string][] = [
+    ["a lone ESC then jest's bullet row", `50%${CR}${E}● svc › c1`],
+    ["a lone ESC then mocha's numbered row", `50%${CR}${E}1) api returns 1:`],
+    ["a lone ESC then TAP's not-ok row", `50%${CR}${E}not ok 1 - svc`],
+    ["a lone ESC then a glued cross row", `50%${CR}${E}✗svc c1`],
+  ];
+  for (const [name, tail] of lostAfterCr) {
+    const stream = `${importFaultStream(3)}${tail}\n`;
+    const r = readEnvFaultStream(stream);
+    assert(
+      !r.allModulesImportError && r.failedRowLines.length > 0,
+      `a row behind a progress overwrite and a lone ESC is still a row: ${name} (fault ${r.allModulesImportError}, rows ${r.failedRowLines.length})`,
+    );
+    const c = chain(stream);
+    assert(
+      c.cap === "verify-failed:develop",
+      `and ${name} parks verify-failed:develop, not the environment cap (got ${c.cap})`,
+    );
+  }
+
+  // Decided, and the direction is the safe one: two shapes that name nothing
+  // are read as ROWS and so cost one wasted corrective round on a stream that
+  // imported nothing. `● Test suite failed to run` is jest's COLLECTION header
+  // (no check ran) and `1) collected 0 items` is pytest's collection tally under
+  // a numbered-marker shape. Both are kept as rows deliberately: the bullet and
+  // the `N)` marker are the two forms runners reserve for a judged check, and
+  // narrowing them means a private dialect rule deciding which words may follow
+  // — the #1762 defect. An over-veto costs one round; an under-veto buries a
+  // real failure behind a no-round environment verdict. Pinned so a future
+  // narrowing is a red test rather than a silent change.
+  const knownOverVeto: [string, string][] = [
+    ["jest's collection header", "● Test suite failed to run\n"],
+    ["a numbered marker over a collection tally", "1) collected 0 items\n"],
+  ];
+  for (const [name, tail] of knownOverVeto) {
+    const r = readEnvFaultStream(`${importFaultStream(3)}${tail}`);
+    assert(
+      !r.allModulesImportError && r.failedRowLines.length > 0,
+      `pinned over-veto (one wasted round, the safe direction): ${name} (fault ${r.allModulesImportError}, rows ${r.failedRowLines.length})`,
+    );
+    const c = chain(`${importFaultStream(3)}${tail}`);
+    assert(
+      c.cap === "verify-failed:develop" && c.round === true,
+      `and ${name} earns verify-failed:develop with its corrective round (got ${c.cap}, round ${c.round})`,
+    );
+  }
+
+  // The cost the readings may never charge a plain stream. No absolute wall-clock
+  // figure is asserted — a CI runner and a laptop differ by an order of magnitude,
+  // and a threshold tuned to one is a flake on the other. What is pinned is that
+  // the extra readings are paid for by the DECORATION and not by the line count:
+  // the same bulk of lines, once plain and once with every line carrying a
+  // carriage return and a lone `ESC`, must not read slower — the plain form has
+  // one text to judge and the decorated form has two, so a regression that judged
+  // every line several ways (the previous wave did) shows up here as the plain
+  // stream paying for readings it never uses. Generous multiples, since the same
+  // fixtures measure 2-3x apart between machines: the bar is a third of the
+  // measured plain/decorated separation, not a tuned constant.
+  const bulk = (n: number, decorate: (i: number) => string): string =>
+    `${Array.from({ length: n }, (_, i) => decorate(i)).join("\n")}\n`;
+  const plainStream = bulk(2000, (i) => `ERROR tests/test_module_${i}.py`);
+  const decoratedStream = bulk(2000, (i) => `50% ${i}${CR}${E}ERROR tests/test_module_${i}.py`);
+  const timed = (raw: string): number => {
+    let best = Number.POSITIVE_INFINITY;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const started = performance.now();
+      readEnvFaultStream(raw);
+      best = Math.min(best, performance.now() - started);
+    }
+    return best;
+  };
+  const plainMs = timed(plainStream);
+  const decoratedMs = timed(decoratedStream);
+  assert(
+    plainMs <= decoratedMs * 4 + 20,
+    `a plain stream does not pay for the extra readings: ${plainMs.toFixed(1)}ms plain vs ${decoratedMs.toFixed(1)}ms with a CR and a lone ESC on every line`,
+  );
+
+  // An un-anchored `={3,}\s*FAILURES\s*={3,}` backtracks quadratically on a long
+  // run of `=` — and a runner's divider rule IS that run. The arm names the
+  // banner alone on its line, so it is anchored at both ends. Both halves of
+  // that are pinned: the banner must still veto, and the pathological line must
+  // cost like a scan rather than a backtrack. The bar is behaviour, not a tuned
+  // constant: one line of `=` at the width a captured stream can reach, judged
+  // against the same bulk of ORDINARY lines, with a 4x allowance over what a
+  // plain line of the same size already costs.
+  const ruleTail = `${importFaultStream(3)}${"=".repeat(1024 * 1024)}\n`;
+  const ordinaryTail = `${importFaultStream(3)}${"x".repeat(1024 * 1024)}\n`;
+  const eqRule = timed(ruleTail);
+  const ordinary = timed(ordinaryTail);
+  assert(
+    eqRule <= ordinary * 4 + 250,
+    `a 1 MiB line of '=' costs like one of any other character (${eqRule.toFixed(0)}ms vs ${ordinary.toFixed(0)}ms) — no quadratic backtrack on a divider`,
+  );
+  const banner = readEnvFaultStream(`${importFaultStream(3)}${"=".repeat(35)} FAILURES ${"=".repeat(35)}\n`);
+  assert(
+    !banner.allModulesImportError && banner.failedRowLines.length > 0,
+    `and the anchored banner still vetoes (fault ${banner.allModulesImportError}, rows ${banner.failedRowLines.length})`,
+  );
+  const indentedBanner = readEnvFaultStream(
+    `${importFaultStream(3)}   ${"=".repeat(20)} FAILURES ${"=".repeat(20)}   \n`,
+  );
+  assert(
+    !indentedBanner.allModulesImportError && indentedBanner.failedRowLines.length > 0,
+    `and the indented banner still vetoes (rows ${indentedBanner.failedRowLines.length})`,
+  );
+}
+
 process.exit(exit);
