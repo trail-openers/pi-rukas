@@ -28,6 +28,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnVerdictReaskChild } from "../src/adversarial-verdict-reask-child.ts";
+import { reaskRoundVerdict } from "../src/adversarial-verdict-reask.ts";
+import { NOOP_TALLY, createReaskSpawnStage } from "./lib/adversarial-reask-spawn-fixtures.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { type RpcStubStage, agentEndLine, createRpcStubStage } from "./lib/rpc-eof-stub.ts";
@@ -122,7 +124,7 @@ try {
   {
     const t0 = Date.now();
     const out = await run({ stdoutLines: [agentEndLine(ANSWER)], hang: true }, { boundMs: 700 });
-    const took = Date.now() - t0;
+      const took = Date.now() - t0;
     assert(
       out.ok === false && out.reason === "timeout",
       `(4) a child that never answers is ended by the existing bound (${JSON.stringify(out)})`,
@@ -134,6 +136,87 @@ try {
     assert(
       out.ok === false && out.exit === undefined,
       `(4) and a killed child's row claims no status the child never reported (${JSON.stringify(out.ok === false ? out.exit : undefined)})`,
+    );
+  }
+
+  // ── (5) THE CONSUMER'S FAILURE LINE CARRIES THE DIAGNOSIS ────────────────
+  // The row's type-level fields are worth nothing if no consumer prints them: the
+  // verdict re-ask's own consumer traced only `out.reason` through the first pass
+  // of this change, so a real child's exit and stderr reached no log line. This
+  // drives the PRODUCTION consumer (`reaskRoundVerdict` → production
+  // `spawnVerdictReaskChild`) and reads what its trace line actually said — the
+  // mirror of the explore suite's row (5).
+  {
+    // The session file and reviewed tree the consumer's ask needs come from the
+    // shared spawn stage; the child it runs is the rpc EOF stub below, not the
+    // recording stub of `lib/adversarial-reask-spawn-fixtures.ts` — that one answers
+    // and exits 0, and an ask that answered is not the failure this row is about.
+    const stage2 = createReaskSpawnStage("verdict-rpc-consumer");
+    const eof = createRpcStubStage("verdict-rpc-consumer");
+    const captured: string[] = [];
+    const realWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+      captured.push(chunk.toString());
+      return true;
+    }) as typeof process.stderr.write;
+    let recovered: Awaited<ReturnType<typeof reaskRoundVerdict>>;
+    try {
+      eof.installStub({
+        // Two lines, so the flattened tail is evidence of the flattening, and one
+        // key-shaped token, so the row proves the tail printed is the redacted one.
+        stderrLines: [
+          "FATAL the verdict child died on its provider",
+          "tail two auth failed for sk-ant-api03-ThIsIsAnApiKeyz",
+        ],
+        exitBeforeAnswer: true,
+        exitCode: 7,
+      });
+      recovered = await withEnv(
+        { PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1", PI_ENSEMBLE_DEBUG: "1" },
+        async () =>
+          reaskRoundVerdict(
+            stage2.reviewerRound(),
+            1,
+            NOOP_TALLY,
+            undefined, // no seam: the real child, substituted only by PI_ENSEMBLE_PI_BIN
+            "job-consumer-line",
+            stage2.REVIEW_TREE,
+          ),
+      );
+    } finally {
+      process.stderr.write = realWrite;
+      stage2.dispose();
+      eof.dispose();
+    }
+    const line = captured.find((l) => l.includes("verdict re-ask got no answer")) ?? "";
+    assert(
+      recovered === undefined,
+      `(5) the consumer recorded a real ask that got nothing (${JSON.stringify(recovered)})`,
+    );
+    // An absent line is a dropped print, not an empty one: `""` carries none of the
+    // substrings below, so a consumer that never traced fails here too.
+    assert(
+      line.includes("adversarial: verdict re-ask got no answer (no-answer") &&
+        line.includes(`for ${stage2.SESSION}`),
+      `(5) the consumer's line keeps its prefix, its reason and the transcript path (${JSON.stringify(line)})`,
+    );
+    assert(
+      line.includes("exit=7"),
+      `(5) and carries the exit code the child reported (${JSON.stringify(line)})`,
+    );
+    assert(
+      line.includes("the verdict child died") &&
+        line.includes("tail two") &&
+        line.includes(" | "),
+      `(5) and the child's own stderr, with its newlines flattened for one log line (${JSON.stringify(line)})`,
+    );
+    assert(
+      line.includes("[REDACTED]") && !line.includes("sk-ant-api03-"),
+      `(5) with the key-shaped token in that stderr redacted (${JSON.stringify(line)})`,
+    );
+    assert(
+      !line.includes("\n\n") && line.trimEnd().split("\n").length === 1,
+      `(5) and it is still ONE physical log line (${String(line.split("\n").length)} newline-separated parts)`,
     );
   }
 } finally {

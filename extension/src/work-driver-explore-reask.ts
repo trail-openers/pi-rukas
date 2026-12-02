@@ -187,7 +187,8 @@ export async function spawnExploreReaskChild(args: {
   } catch (err) {
     traceWarnReask(`the companion is missing: ${err instanceof Error ? err.message : String(err)}`);
     return { ok: false, reason: "spawn-failed" };
-  } // The SAME resolution the explore dispatch itself went through: a re-ask on a
+  }
+  // The SAME resolution the explore dispatch itself went through: a re-ask on a
   // different model would be a second opinion rather than a follow-up.
   const choice = resolveModel(args.role);
   return withOperatorConfigGuard(args.role, async () => {

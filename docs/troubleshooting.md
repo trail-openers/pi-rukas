@@ -117,7 +117,8 @@ still records its own final stop reason either way, so the step record keeps sho
 
 **Symptom:** an adversarial round's record carries `verdictFromReask: false` with
 `reaskFailure: "no-answer"`, or a lean build/review-fix wave's continuation cost row carries
-`ok: false` and 0 turns. The parent's trace says only that the child "got no answer", the child's
+`ok: false` and 0 turns. The parent's trace names the reason ("got no answer") but says nothing
+about the child itself, the child's
 `ms` is roughly one Pi startup, and its usage is all zeroes — so it reads like a provider that
 answered nothing rather than a child that was never asked.
 
@@ -134,7 +135,12 @@ now go through one protocol module (`rpc-oneshot-child.ts`) that holds stdin ope
 first `agent_end` the child prints, with each child's existing bound still the backstop for one that
 never answers. When a failure row still appears, it now carries the child's own diagnosis beside its
 `reason`: `stderrTail` (the child's last stderr, bounded and secret-redacted) and `exit` (the code or
-signal the child reported, absent for a child the bound killed, which reported nothing). That tail is
+signal the child reported, absent for a child the bound killed, which reported nothing). All three
+callers print that diagnosis on their own trace line — the verdict re-ask's
+`adversarial: verdict re-ask got no answer (<reason> exit=… stderr=…) for <transcript>`, the explore
+re-ask's `work-driver-explore-reask: the ask got no answer (<reason> exit=… stderr=…) for
+<transcript>`, and the continuation's bound/no-answer line — because it is the consumer's line an
+operator greps, and a field no consumer prints is a field nobody reads. That tail is
 the thing to read — a `FATAL provider … 503` there is a provider question, and a tail naming a
 session file is a dispatch that resumed nothing.
 
