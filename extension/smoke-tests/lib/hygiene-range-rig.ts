@@ -54,8 +54,7 @@ export function verb(...parts: string[]): string {
   return parts.join("");
 }
 
-export const pushCommand = (rest = "origin main"): string =>
-  ["git", PUSH, rest].join(" ").trim();
+export const pushCommand = (rest = "origin main"): string => ["git", PUSH, rest].join(" ").trim();
 export const scanOpts = (command: string): { command: string; pushVerb: string } => ({
   command,
   pushVerb: PUSH,
@@ -71,24 +70,8 @@ export const scanOpts = (command: string): { command: string; pushVerb: string }
  * module imports — the suites re-assemble it rather than import it for the same
  * reason.
  */
-export const OVERFLOW_CAUSE = [
-  "the",
-  "output",
-  "of",
-  "the",
-  "read",
-  "overflowed",
-  "its",
-].join(" ");
-export const RANGE_SUBJECT = [
-  "the",
-  "added",
-  "lines",
-  "of",
-  "the",
-  "outgoing",
-  "range",
-].join(" ");
+export const OVERFLOW_CAUSE = ["the", "output", "of", "the", "read", "overflowed", "its"].join(" ");
+export const RANGE_SUBJECT = ["the", "added", "lines", "of", "the", "outgoing", "range"].join(" ");
 
 /** node's own overflow rejection, on the `execFile` path the push scan takes. */
 export const maxBufferOverflow = (stderr = ""): Error & Record<string, unknown> =>
@@ -260,10 +243,10 @@ export async function bulkCommit(
   for (let i = 0; i < files; i++) {
     batch.push([
       `dir${commitTag}/s${String(i % 10)}/f${String(i)}.txt`,
-      Array.from(
+      `${Array.from(
         { length: lines },
         (_, k) => `line ${String(k)} payload ${String(i)}-${commitTag}`,
-      ).join("\n") + "\n",
+      ).join("\n")}\n`,
     ]);
   }
   await commitFiles(batch, `chore: bulk commit ${commitTag} over many paths`);
@@ -290,7 +273,10 @@ const PUSH_SCAN_RANGE_MAX_BUFFER_MEASURE = 128 * 1024 * 1024;
 /** The listing the scan's own reader would produce: `rangeCommits()` of these srcs. */
 export async function listedCommits(srcs: readonly string[]): Promise<string[]> {
   const out = await git("rev-list", ...srcs, "--not", "--remotes");
-  return out.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  return out
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
 }
 
 /**
@@ -335,6 +321,21 @@ export const scanWith = (
     ...scanOpts(command),
     ...extra,
   });
+
+/**
+ * The patch bytes git prints for ONE commit's own diff, under a bound wide enough to
+ * hold it. A row that measures a chunk has to see all of it: run at the scan's per-read
+ * ceiling, the measurement would reject on the very size the row exists to prove.
+ */
+export async function chunkBytes(commit: string): Promise<number> {
+  const out = await transport(repo, MEASURE_BUFFER)("git", {
+    argv: ["log", PATCH_FLAG, FORMAT_TERMINATOR, commit, "--not", "--remotes"],
+  }).then((r) => r.stdout);
+  return out.length;
+}
+
+/** Room to read a whole range's patch for measurement: above the scan's own cap. */
+export const MEASURE_BUFFER = 256 * 1024 * 1024;
 
 /**
  * The scan's denylist, read the way the guard reads it.

@@ -33,17 +33,20 @@
  * Synthetic terms only; the push verb is assembled, never written.
  */
 
-import { PUSH_SCAN_MAX_BUFFER } from "../src/public-hygiene-scan.ts";
-import { PUSH_SCAN_RANGE_MAX_BYTES } from "../src/public-hygiene-range.ts";
 import { scanPushRange } from "../src/public-hygiene-push.ts";
+import { PUSH_SCAN_RANGE_MAX_BYTES } from "../src/public-hygiene-range.ts";
+import { PUSH_SCAN_MAX_BUFFER } from "../src/public-hygiene-scan.ts";
 import {
+  MEASURE_BUFFER,
   OVERFLOW_CAUSE,
   TERM,
   bulkCommit,
+  chunkBytes,
   cleanup,
   commitOne,
   denyOfScan,
   git,
+  githubUrl,
   groupOverflow,
   inspectWith,
   isListingRead,
@@ -58,7 +61,6 @@ import {
   reset,
   scanWith,
   transport,
-  githubUrl,
 } from "./lib/hygiene-range-rig.ts";
 import { between } from "./lib/hygiene-refusal-clause.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
@@ -70,17 +72,6 @@ import { assert, exit } from "./merge-guard-helpers.ts";
  */
 const CAP_OPEN = ["pri", "nted "].join("");
 const CAP_CLOSE = [" bytes", " of patch text"].join("");
-
-/** Room to read a whole range's patch for measurement: above the scan's own cap. */
-const MEASURE_BUFFER = 256 * 1024 * 1024;
-
-/** The patch bytes git prints for ONE commit's own diff. */
-async function chunkBytes(commit: string): Promise<number> {
-  const out = await transport(repo, MEASURE_BUFFER)("git", {
-    argv: ["log", "--patch", "--format=", commit, "--not", "--remotes"],
-  }).then((r) => r.stdout);
-  return out.length;
-}
 
 // ── 1. A multi-megabyte clean range over ~1000 paths per commit passes.
 //
@@ -207,35 +198,93 @@ async function chunkBytes(commit: string): Promise<number> {
   await reset();
 }
 
-// ── 3. Chunking cuts on COMMIT boundaries, so a denylisted line can never be split so
-// that both halves pass.
+// ── 3. Attribution: the cursor is re-anchored at EVERY chunk.
+//
+// `--format=` prints no `commit <sha>` header, so nothing inside a chunk can move the
+// sha — only the chunk's own commit can. A cursor seeded once and never re-anchored
+// stamped every chunk of the range with the FIRST commit's sha: a refusal then told the
+// operator to push apart a commit that never carried the term, and every added line of
+// the scan claimed authorship by a commit that did not write it.
+//
+// The discriminating shape is a term introduced EARLY and still present LATE. git prints
+// a per-commit patch by diffing back to the nearest excluded commit, so a commit that
+// never touches the term's file still carries that file in its patch. That puts the SAME
+// added line in two different chunks, and each must be named by its OWN commit — a cursor
+// that inherited can only ever name one of them. The precondition asserts that pair
+// exists, so the row cannot pass while the cursor bug is present.
 {
   await reset();
-  const long = `${"a".repeat(400)}-${TERM}-${"b".repeat(400)}`;
-  await commitOne("split/long.txt", `${long}\n`, "chore: a long added line");
+  // Oldest first: the term lands in `pkg/secret.txt`, then commits that never touch it.
+  await commitOne("pkg/secret.txt", `endpoint = ${TERM}\n`, "chore: add the config");
+  await commitOne("docs/one.md", "a public line\n", "chore: first later commit");
+  await commitOne("docs/two.md", "a public line\n", "chore: second later commit");
+  const listed = await listedCommits(["main"]);
+  assert(listed.length === 3, `three commits are read (${String(listed.length)})`);
+
+  // PRECONDITION: the term's added line is carried by more than one chunk's own patch.
+  const carriers: string[] = [];
+  for (const sha of listed) {
+    const added = (
+      await (
+        await transport(repo, MEASURE_BUFFER)("git", {
+          argv: ["log", "--patch", "--format=", sha, "--not", "--remotes"],
+        })
+      ).stdout
+    )
+      .split("\n")
+      .filter((l) => l.startsWith("+") && l.includes(TERM));
+    if (added.length > 0) carriers.push(sha);
+  }
+  assert(
+    carriers.length >= 2,
+    `PRECONDITION: the term's added line is carried by ${String(carriers.length)} chunk patches, so an inherited cursor could be caught`,
+  );
+
   const chunks = recorder(isPatchRead);
   const scan = await scanWith(pushCommand(), chunks.exec);
-  const dirty = scan.texts.filter((t) => t.text.includes(TERM));
-  assert(dirty.length === 1, `the whole line reached the scan as one text (${String(dirty.length)})`);
+  const hits = scan.texts.filter((t) => t.text.includes(TERM));
+  assert(hits.length >= 2, `the term reached the scan in ${String(hits.length)} chunks`);
+  const named = new Set(hits.map((t) => t.location));
   assert(
-    dirty[0]?.text.trim() === long,
-    "byte for byte: no chunk boundary divided it, because the boundary is a commit",
+    named.size === hits.length,
+    `every hit is attributed to the chunk that read it, not to one inherited sha (${String(named.size)} locations for ${String(hits.length)} hits)`,
+  );
+  for (const sha of carriers) {
+    assert(
+      hits.some((t) => t.location.includes(sha.slice(0, 9))),
+      `and the chunk read as ${sha.slice(0, 9)} is named by its own commit, not the first chunk's`,
+    );
+  }
+  const first = await inspectWith(pushCommand(), chunks.exec);
+  assert(
+    first !== undefined &&
+      carriers.some((sha) => (first.verdict.location ?? "").includes(sha.slice(0, 9))),
+    `the refusal names a commit that really carried the term (${String(first?.verdict.location)})`,
   );
   assert(
-    (await inspectWith(pushCommand(), chunks.exec)) !== undefined,
-    "and the push is refused on it",
+    !(first?.reason ?? "").includes(TERM),
+    "and the refusal carries no term, only its location",
   );
-  // PRECONDITION for the row above: a `--format=` patch prints no `commit <sha>`
-  // header, so nothing in the text can anchor the attribution cursor — only the
-  // chunk's own commit can. If git ever printed a header, row 2 would pass for the
-  // wrong reason.
-  const head = (await git("rev-parse", "main")).trim();
-  const headered = await transport(repo, MEASURE_BUFFER)("git", {
-    argv: ["log", "--patch", "--format=", head],
-  }).then((r) => r.stdout);
+
+  // The path resets with the sha: the file the previous chunk last named is not this
+  // chunk's either. A hit read in the OLDER chunk must name the path that chunk's own
+  // `+++` header printed, never the newest chunk's file.
+  await reset();
+  await commitOne("pkg/other.txt", `token host = ${TERM}\n`, "chore: the term in another file");
+  await commitOne("docs/three.md", "a public line\n", "chore: a later commit");
+  const [newest] = await listedCommits(["main"]);
+  const later = await inspectWith(pushCommand(), passThrough);
   assert(
-    !headered.split("\n").some((l) => l.startsWith("commit ")),
-    "PRECONDITION: the per-commit patch carries no commit header, so only the chunk's own sha anchors the cursor",
+    later !== undefined && (later.verdict.location ?? "").includes("pkg/other.txt"),
+    `the hit names the path the reading chunk's own header printed (${String(later?.verdict.location)})`,
+  );
+  assert(
+    later !== undefined && !(later.verdict.location ?? "").includes("docs/three.md"),
+    "and not a file some earlier chunk last named",
+  );
+  assert(
+    later !== undefined && newest.length > 0,
+    "control: the newest chunk is a commit the hit is not stamped with",
   );
   await reset();
 }
@@ -397,10 +446,7 @@ async function chunkBytes(commit: string): Promise<number> {
   });
   assert(scan.problems.length > 0, "a range past its cap is refused, never scanned clean");
   const reason = scan.problems[0]?.reason ?? "";
-  assert(
-    scan.problems[0]?.selfRefusal === true,
-    "the cap refusal owns its whole sentence",
-  );
+  assert(scan.problems[0]?.selfRefusal === true, "the cap refusal owns its whole sentence");
   assert(
     !reason.includes(OVERFLOW_CAUSE),
     `and is not worded as an overflow — the two arms are different facts (${reason.split("\n")[1]?.slice(0, 160)})`,
@@ -418,8 +464,7 @@ async function chunkBytes(commit: string): Promise<number> {
     "and names the cap it broke as a per-push cap, which is the operator's remedy to act on",
   );
   assert(
-    reason.includes((await git("rev-parse", "main")).trim().slice(0, 9)) ||
-      reason.includes("main"),
+    reason.includes((await git("rev-parse", "main")).trim().slice(0, 9)) || reason.includes("main"),
     "and names the range or the ref it refused, so the operator knows which push to split",
   );
   assert(

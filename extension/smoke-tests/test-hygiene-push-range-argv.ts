@@ -34,9 +34,9 @@ import {
   PATCH_FLAG,
   cleanup,
   commitOne,
+  git,
   isListingRead,
   isPatchRead,
-  git,
   listedCommits,
   passThrough,
   pushCommand,
@@ -106,9 +106,7 @@ const carriesExclusion = (argv: readonly string[]): boolean => {
     "and the chunk reads are exactly the listed commits, in the listing's order",
   );
   assert(
-    chunked.argv[0]?.[3] === c &&
-      chunked.argv[1]?.[3] === b &&
-      chunked.argv[2]?.[3] === a,
+    chunked.argv[0]?.[3] === c && chunked.argv[1]?.[3] === b && chunked.argv[2]?.[3] === a,
     "the newest commit is read first, which is `git rev-list`'s own order",
   );
   await reset();
@@ -156,18 +154,21 @@ const carriesExclusion = (argv: readonly string[]): boolean => {
   await commitOne("r3.txt", "a public line\n", "chore: a commit for the bound row");
   await commitOne("r3b.txt", "another public line\n", "chore: a second commit for the bound row");
   const seen: Array<{ argv: string[]; maxBuffer?: number; timeout?: number }> = [];
-  const exec = ((cmd: string, opts: { argv?: string[]; cwd?: string; maxBuffer?: number; timeout?: number }) => {
+  const exec = ((
+    cmd: string,
+    opts: { argv?: string[]; cwd?: string; maxBuffer?: number; timeout?: number },
+  ) => {
     if (isPatchRead(opts.argv ?? [])) {
       seen.push({ argv: [...(opts.argv ?? [])], maxBuffer: opts.maxBuffer, timeout: opts.timeout });
     }
     return passThrough(cmd, opts) as never;
   }) as never;
   const scan = await scanWith(pushCommand(), exec, { maxBuffer: 4096 });
-  assert(scan.scanned && scan.problems.length === 0, "the small range scanned under the tight ceiling");
   assert(
-    seen.length === 2,
-    `two chunks were read, one per listed commit (${String(seen.length)})`,
+    scan.scanned && scan.problems.length === 0,
+    "the small range scanned under the tight ceiling",
   );
+  assert(seen.length === 2, `two chunks were read, one per listed commit (${String(seen.length)})`);
   assert(
     seen.length > 0 && seen.every((s) => s.maxBuffer === 4096),
     `every chunk read carried the caller's ceiling, not the module default (${String(seen[0]?.maxBuffer)})`,
@@ -268,10 +269,7 @@ function silentListing() {
     return passThrough(cmd, opts) as never;
   }) as never;
   const scan = await scanWith(pushCommand(), exec);
-  assert(
-    scan.problems.length > 0,
-    "an overflowing listing is never a clean scan — fail closed",
-  );
+  assert(scan.problems.length > 0, "an overflowing listing is never a clean scan — fail closed");
   const reason = scan.problems[0]?.reason ?? "";
   assert(
     scan.problems[0]?.selfRefusal === true,
