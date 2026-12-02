@@ -144,8 +144,10 @@ const ROW = "FAILED tests/x.py::test_a - assert 1 == 2";
   // as they are. One input and one n leave the ratio depending only on the shape
   // of each pass: measured 12.9–2556x (min of 70 samples, 8 CPUs pinned to
   // 100%), and the best of five inside each time keeps a scheduler spike out of
-  // the smaller reading. 25k escapes is where the quadratic pass costs ~200 ms —
-  // measurable at all — while the shipped pass costs ~0.1 ms.
+  // the smaller reading. 25k escapes is the floor of that gap, not an arbitrary
+  // size: the quadratic pass costs ~200 ms there while the shipped pass costs
+  // ~0.1 ms, and at 3k escapes — where the shipped reader is still under its
+  // resolution — the same ratio has measured 1.36x.
   const CANARY_N = 25_000;
   const SAME_INPUT_RATIO_BAR = 5;
   const canaryInput = `${E}[0m`.repeat(CANARY_N);
