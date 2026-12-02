@@ -84,6 +84,12 @@ export const LISTING_MAX_PAGES = 256;
  * then reddens the row instead of agreeing with a shared constant. This export is the
  * prefix the sentence must carry, so the test can prove its assembled fragment is
  * the module's own words and not a paraphrase.
+ *
+ * The range read shares the phrase: `public-hygiene-range.ts` imports this constant
+ * and builds its cause clause from it, so a reworded prefix reddens BOTH families'
+ * rows from one line, and the two refusals cannot drift onto different words for one
+ * fact. The tests re-assemble the fragment themselves rather than importing it, which
+ * is what keeps a row from agreeing with whatever the module currently says.
  */
 export const LISTING_OVERFLOW_CAUSE = "the output of the read overflowed its ";
 
@@ -120,12 +126,42 @@ export interface ListingReader {
    * arbitrary order.
    */
   ordered: true;
+  /**
+   * The one page read, and the answer's CREDIBILITY with it.
+   *
+   * When given, the reader is asked instead of `git`, and what it returns is what decides
+   * `ListingResult.answered`: a string is an answer, and a `{ credible: false }` is a read
+   * whose process died, exited non-zero, or wrote to standard error. A caller that has to
+   * tell "this range subtracted to nothing" from "the read never happened" — the push scan's
+   * outgoing range, where the first is a clean push and the second must never pass — names
+   * this; callers for whom an empty listing is always a refusal (a category selector that
+   * should have matched refs) omit it and keep the plain string seam.
+   */
+  read?: (args: string[], maxBuffer: number) => Promise<PageAnswer>;
 }
 
-/** {@link listCommits}'s answer: the rows, or why the listing was never read. */
+/** A page's stdout, or the reason that stdout is not an answer git gave. */
+export type PageAnswer = string | { stdout: string; credible: false };
+
+/**
+ * {@link listCommits}'s answer: the rows, or why the listing was never read.
+ *
+ * `answered` is NOT "did git print a non-blank line" alone — it is that, AND the read
+ * completed without the process being killed, exiting non-zero, or writing to standard
+ * error. Those three are the shapes a git that never really ran takes: an unreadable
+ * revision, a page flag the installed git does not accept, a wrapper that reported its
+ * trouble on the error stream and left stdout empty. A caller deciding whether an EMPTY
+ * listing means "this range publishes nothing" has to be able to tell that git spoke, and
+ * a silent stream that carries a failure on the other one is not git speaking — so the
+ * three are carried out of the executor here rather than re-guessed by each caller from a
+ * stdout string it cannot interrogate.
+ *
+ * `answered` is deliberately not `pages > 0`: a page is a request this module made, not an
+ * answer git gave, and a read that produced nothing still consumes a page.
+ */
 export type ListingResult =
-  | { listed: true; rows: string[]; failure?: undefined }
-  | { listed: false; rows: string[]; failure: ListingFailure };
+  | { listed: true; rows: string[]; answered: boolean; pages: number; failure?: undefined }
+  | { listed: false; rows: string[]; answered: boolean; pages: number; failure: ListingFailure };
 
 /**
  * Did a listing answer rows, or did it answer NOTHING AT ALL?
@@ -219,11 +255,18 @@ export async function listCommits(
   const pageBuffer = opts.maxBuffer ?? LISTING_PAGE_MAX_BUFFER;
   const rows: string[] = [];
   let pages = 0;
+  // Did git print a non-blank line on ANY page? That is what separates a listing that ran
+  // and matched nothing from a read that answered nothing, and the difference decides whether
+  // an empty listing is a clean range or a refusal. Rows the accept predicate dropped count:
+  // they are evidence git spoke, whatever it spoke.
+  let answered = false;
   for (;;) {
     if (pages >= maxPages) {
       return {
         listed: false,
         rows,
+        answered,
+        pages,
         failure: {
           reason: listingRefusal({
             listing: reader.prefix.join(" "),
@@ -234,11 +277,16 @@ export async function listCommits(
       };
     }
     let out: string;
+    const pageArgs = [...reader.prefix, `--skip=${pages * pageSize}`, `--max-count=${pageSize}`];
     try {
-      out = await git(
-        [...reader.prefix, `--skip=${pages * pageSize}`, `--max-count=${pageSize}`],
-        pageBuffer,
-      );
+      const answer = reader.read
+        ? await reader.read(pageArgs, pageBuffer)
+        : await git(pageArgs, pageBuffer);
+      out = typeof answer === "string" ? answer : answer.stdout;
+      // A read whose child died, failed, or complained on stderr is NOT an answer, so it
+      // never marks the listing as one — the empty stdout it left behind is then read as the
+      // unreadable listing it is rather than as a range that publishes nothing.
+      if (typeof answer === "string" || answer.credible !== false) answered = true;
     } catch (err) {
       const failure = listingOverflowFailure(err, pageBuffer, {
         listing: reader.prefix.join(" "),
@@ -246,19 +294,21 @@ export async function listCommits(
       return {
         listed: false,
         rows,
+        answered,
+        pages,
         failure: failure ?? { reason: `git ${reader.prefix.join(" ")} could not be listed` },
       };
     }
     pages++;
     const page = splitRows(out);
-    if (page.length === 0) return { listed: true, rows };
+    if (page.length === 0) return { listed: true, rows, answered, pages };
     for (const row of page) if (accept(row)) rows.push(row);
     // A page whose rows the reader does not recognise is NOT the end of the listing:
     // it is a page of something else, and the next page is asked. Stopping here would
     // report "listed and clean, no rows" for a listing that answered in full — the
     // conflation this module exists to break — while the page ceiling above still
     // refuses a source that answers that way forever.
-    if (page.length < pageSize) return { listed: true, rows };
+    if (page.length < pageSize) return { listed: true, rows, answered, pages };
   }
 }
 
@@ -356,12 +406,27 @@ export function listingRefusal(facts: {
 
 /** The one printable fragment of git's standard error, or nothing when it cannot print. */
 function carried(fragment: string, denylist: DenylistRead | undefined): string {
+  return carriedGitText(fragment, denylist);
+}
+
+/**
+ * The one printable fragment of git's OWN text: judged RAW, then redacted, then clipped.
+ *
+ * Shared with the range read (`public-hygiene-range.ts`), because the rule is the same
+ * for every piece of git-authored text the push guard repeats — a listing's stderr and a
+ * patch read's stderr alike. Judged against the operator's entries and the built-in
+ * generic tier RAW first, and only the fragment that SURVIVES the judge is run through
+ * `redactSecrets`, before the 120-character print bound. The order is the whole of it:
+ * redaction replaces a credential with a marker, so a term welded to a credential would
+ * otherwise be tested against text that no longer holds it while the un-redacted bytes
+ * printed. The `unreadable` arm withholds — a list the guard could not read is a list
+ * whose entries it cannot rule out.
+ */
+export function carriedGitText(fragment: string, denylist: DenylistRead | undefined): string {
   const collapsed = fragment.replace(/\s+/g, " ").trim();
   if (collapsed === "") return "";
   const deny = denylist ?? ({ state: "absent" } as DenylistRead);
   if (deny.state === "unreadable") return WITHHELD_NAME;
-  // Judged RAW against the operator's entries and the built-in generic tier, then
-  // redacted, then clipped — see the module header for why no other order is right.
   if (deny.state === "ok" && matchDenylist(deny.entries, collapsed) !== undefined) {
     return WITHHELD_NAME;
   }

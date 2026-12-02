@@ -96,6 +96,11 @@ import {
 } from "./public-hygiene-push-dir.ts";
 import { scanDirectoryProblem } from "./public-hygiene-push-probe.ts";
 import { bounded, directPushTarget, pushRemoteNames } from "./public-hygiene-push-reads.ts";
+import {
+  RANGE_LIST_SUBCOMMAND,
+  RANGE_PATCH_SUBCOMMAND,
+  readRangePatch,
+} from "./public-hygiene-range.ts";
 import { resolveSrcs } from "./public-hygiene-refspecs.ts";
 import { PUSH_SCAN_MAX_BUFFER, PUSH_SCAN_TIMEOUT_MS } from "./public-hygiene-scan.ts";
 import type { PublishText, PushScanResult, ScanProblem } from "./public-hygiene-types.ts";
@@ -129,6 +134,12 @@ export interface PushScanDeps {
   denylist?: DenylistRead;
   timeoutMs?: number;
   maxBuffer?: number;
+  /**
+   * The cap on the TOTAL patch text the range may carry. The shipped value is
+   * `PUSH_SCAN_RANGE_MAX_BYTES`; the seam exists so a row can hand the scan a cap it can
+   * actually reach with a fixture, the way `maxBuffer` does for a single read.
+   */
+  rangeMaxBytes?: number;
   /** Override for `git remote get-url` (tests pin the github.com decision offline). */
   remoteUrl?: (remote: string) => Promise<string>;
   /**
@@ -160,14 +171,13 @@ export interface PushScanDeps {
 export async function scanPushRange(deps: PushScanDeps): Promise<PushScanResult> {
   const timeout = deps.timeoutMs ?? PUSH_SCAN_TIMEOUT_MS;
   const maxBuffer = deps.maxBuffer ?? PUSH_SCAN_MAX_BUFFER;
-  // THE SEGMENT THIS SCAN IS THE SCAN OF, resolved ONCE and carried to every
-  // reader that needs it. `pushGitCwd` answers the LAST segment of a chain, but
-  // `a && b` never reaches `b` once `a` is refused, so a scan that read the last
-  // segment's tree would judge commits that were never going out while the tree
-  // that WAS pushed stayed unread — a fail-OPEN. The segment answers the FIRST push
-  // segment's own directory. It is asked once because a second reading of the same
-  // words is how a push gets refused for the flag one reader saw while the other
-  // reader's directory got scanned (#2168 H1).
+  // THE SEGMENT THIS SCAN IS THE SCAN OF, resolved ONCE and carried to every reader
+  // that needs it. `pushGitCwd` answers the LAST segment of a chain, but `a && b` never
+  // reaches `b` once `a` is refused, so a scan of the last segment's tree would judge
+  // commits that were never going out while the tree that WAS pushed stayed unread — a
+  // fail-OPEN. The segment answers the FIRST push segment's own directory, asked once:
+  // a second reading of the same words is how a push gets refused for the flag one
+  // reader saw while the other reader's directory got scanned (#2168 H1).
   const segment = ownPushSegment(deps);
   const words = pushCommandWords(deps);
   // THE TWO REFUSALS DECIDED BEFORE THE SCAN IS BUILT, from this one stripped
@@ -187,16 +197,15 @@ export async function scanPushRange(deps: PushScanDeps): Promise<PushScanResult>
     return { scanned: false, texts: [], problems: [{ location: "push", reason: unparsable }] };
   }
   const read = { ...deps, cwd: scanDirectory(segment, deps) };
-  // THE ONE DIRECTORY EVERY GIT CALL OF THIS SCAN RUNS IN. `ownPushSegment` resolves
-  // a `git -C <dir>` operand against `deps.toolCwd ?? deps.cwd`, absolutely, and
-  // that answer is carried here rather than re-derived: the probe, the `git` closure
-  // that runs the remote list and both `git log`s, and the source resolution in
-  // `resolveSrcs` are four readers of one operand, and a second reader of the
-  // command's `-C` is how the scan ends up asking git in the clone the push does not
-  // publish from (#2168, and the relative-operand shape of #2316). `scanDirectory`
-  // is where the four agree, so the invariant is established once and the assertion
-  // in `test-public-hygiene-push-cwd.ts` — that every recorded git call carried the
-  // absolute resolved directory — is a property of this line, not of luck.
+  // THE ONE DIRECTORY EVERY GIT CALL OF THIS SCAN RUNS IN. `ownPushSegment` resolves a
+  // `git -C <dir>` operand against `deps.toolCwd ?? deps.cwd`, absolutely, and that
+  // answer is carried here rather than re-derived: the probe, the `git` closure, and the
+  // source resolution in `resolveSrcs` are readers of one operand, and a second reader of
+  // the command's `-C` is how the scan ends up asking git in the clone the push does not
+  // publish from (#2168, and the relative-operand shape of #2316). `scanDirectory` is
+  // where they agree, so the invariant is established once and the assertion that every
+  // recorded git call carried the absolute resolved directory is a property of this line,
+  // not of luck.
   const git = (args: string[]) => execGit(read.exec, read.cwd, args, { timeout, maxBuffer });
   // Is there a repository at all to read here, and is the command's own way of
   // naming one admissible? Refuse on the directory BEFORE asking git anything
@@ -215,29 +224,23 @@ export async function scanPushRange(deps: PushScanDeps): Promise<PushScanResult>
   if (dirProblem !== undefined) {
     return { scanned: false, texts: [], problems: [{ location: "push", reason: dirProblem }] };
   }
-  // "This clone has no remote" and "git could not be asked" are DIFFERENT facts
-  // and must not share a sentence — they send the agent to different things to
-  // fix. A `.catch(() => undefined)` collapsed both, so a git that never
-  // returned reported itself as a clone with no remote. `pushRemoteNames` below
-  // owns that discrimination now: it returns the names git named, or the reason it
-  // could not ask, and never reports a failed read as an empty clone.
+  // "This clone has no remote" and "git could not be asked" are DIFFERENT facts and
+  // must not share a sentence — they send the agent to different things to fix. A
+  // `.catch(() => undefined)` collapsed both, so a git that never returned reported
+  // itself as a clone with no remote. `pushRemoteNames` owns that discrimination now: it
+  // returns the names git named, or the reason it could not ask, and never reports a
+  // failed read as an empty clone. The whole scan carries a wall clock of its own and
+  // this read is where it is armed — `exec` is a caller-supplied seam, and an executor
+  // that ignores the `timeout` it is handed would otherwise hang the `tool_call` hook
+  // forever, which is a guard an operator switches off.
   //
-  // The whole scan carries a wall clock of its own, and `pushRemoteNames` is
-  // where it is armed: `exec` is a seam the caller supplies, and an executor that
-  // ignores the `timeout` it is handed would otherwise hang the `tool_call` hook
-  // forever — a hung guard is a guard an operator switches off. Every later call
-  // is bounded by the same number handed straight to git.
-  //
-  // The clone's remote names, read ONCE for the whole scan. Both readers that
-  // decide a destination need them — the direct (command-carried) one below and
-  // the refspec anchor in `scanCommits` — and a second `git remote` that could
-  // answer where the first could not is a second chance to guess (#1820).
-  //
-  // The direct reader is asked FIRST, and a failure to list the remotes is not
-  // fatal to it: `git push https://host/o/r.git main` carries its own destination
-  // and needs nothing from the clone. A failure IS fatal to everything downstream
-  // that has to fall back on the clone, and `pushRemoteNames` reports it as a
-  // problem rather than as a clone with no remotes.
+  // The clone's remote names, read ONCE for the whole scan: both readers that decide a
+  // destination need them (the direct one below, and the refspec anchor in
+  // `scanCommits`), and a second `git remote` that could answer where the first could
+  // not is a second chance to guess (#1820). The direct reader is asked FIRST and a
+  // failure to list the remotes is not fatal to it — a push that carries a URL
+  // needs nothing from the clone — while a failure IS fatal to everything that has to
+  // fall back on the clone, which `pushRemoteNames` reports as a problem.
   const remotes = await pushRemoteNames(read, git);
   const names = new Set(remotes.names);
   // The push-to-URL form: `git push https://host/o/r.git main` carries the
@@ -399,7 +402,6 @@ async function scanCommits(
   const texts: PublishText[] = [];
   const problems: ScanProblem[] = [];
   let log: string;
-  let patch: string;
   try {
     log = await git(["log", "--format=%H%x09%B%x1e", ...srcs.commits, ...range]);
   } catch (err) {
@@ -426,37 +428,35 @@ async function scanCommits(
     // typed the text it is about to publish.
     texts.push({ location: `commit message (${sha})`, text: message, generic: false });
   }
-  try {
-    patch = await git(["log", "--patch", "--format=", ...srcs.commits, ...range]);
-  } catch (err) {
-    problems.push({
-      location: "push",
-      reason: `the added lines could not be read (${codeOf(err)})`,
-    });
-    return { scanned: true, texts, problems };
-  }
-  // The ADDED lines of the whole outgoing range, attributed to the commit that
-  // introduced them so the refusal can name a path and a short sha.
-  let file = "the diff";
-  let sha = "";
-  for (const line of patch.split("\n")) {
-    if (line.startsWith("commit ")) {
-      sha = shortSha(line.slice(7).trim());
-      continue;
-    }
-    const hunk = /^\+\+\+ (?:a\/)?(.*)$/.exec(line);
-    if (hunk?.[1] !== undefined && hunk[1] !== "/dev/null") {
-      file = hunk[1];
-      continue;
-    }
-    if (line.startsWith("+++") || line.startsWith("---")) continue;
-    if (!line.startsWith("+")) continue;
-    texts.push({
-      location: `added lines (${sha}, ${file})`,
-      text: line.slice(1),
-      generic: false,
-    });
-  }
+  // THE ADDED LINES, READ IN PER-COMMIT CHUNKS. One `git log --patch` of the whole
+  // range overflowed its 5 MiB read buffer on a clean range of a few megabytes and was
+  // refused as unreadable, because a touched path costs ~830 bytes of diff header on top
+  // of its content — see `public-hygiene-range.ts` for the arithmetic, the chunking rule,
+  // the range-wide exclusion and the cap. The commit/path attribution cursor lives in
+  // that loop, so a refusal names the right sha and path across chunk boundaries.
+  const read = await readRangePatch(
+    {
+      srcs: srcs.commits,
+      exclusion: range,
+      listSubcommand: RANGE_LIST_SUBCOMMAND,
+      patchSubcommand: RANGE_PATCH_SUBCOMMAND,
+      exec: deps.exec,
+      cwd: deps.cwd,
+      maxBuffer: deps.maxBuffer ?? PUSH_SCAN_MAX_BUFFER,
+      ...(deps.rangeMaxBytes === undefined ? {} : { rangeMaxBytes: deps.rangeMaxBytes }),
+      timeoutMs: deps.timeoutMs ?? PUSH_SCAN_TIMEOUT_MS,
+      denylist: deps.denylist,
+      pushVerb: deps.pushVerb ?? "",
+    },
+    (chunk) => {
+      texts.push(...chunk);
+    },
+  );
+  // A size or read failure of the patch is the scan's own problem: the range is
+  // scanned as far as it got, and the problem says the rest was never read. A refusal
+  // that owns its whole sentence (`selfRefusal`) keeps it; the bare clause stays a
+  // clause for the generic renderer.
+  if (!read.ok) problems.push(read.problem);
   return { scanned: true, texts, problems };
 }
 

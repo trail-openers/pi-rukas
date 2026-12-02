@@ -51,6 +51,13 @@ export const LISTED = [
   // test-public-hygiene-push.ts asserts on `argv` — including that a git which
   // never returns is a refusal rather than a hang or a pass.
   "public-hygiene-push.ts",
+  // #2763 — the push scan's outgoing-patch read, chunked by commit. Its listing
+  // (`git rev-list <srcs> --not --remotes`, paged) and every chunk
+  // (`git log --patch --format= --not --remotes <commit>`) go through the caller's
+  // argv-form executor under the scan's own `timeoutMs`/`maxBuffer`, and the exclusion
+  // is carried range-wide onto both — a chunk that lost it would re-scan commits that
+  // are already public. test-hygiene-push-range-scan.ts asserts on `argv`.
+  "public-hygiene-range.ts",
   // #2168 — the push scan's repository probe (`git rev-parse --show-toplevel`)
   // runs in the directory the push itself runs in, so it takes the same argv
   // form and the caller's own `timeout`/`maxBuffer`: it is the first read of the
