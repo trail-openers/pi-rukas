@@ -144,6 +144,33 @@ operator greps, and a field no consumer prints is a field nobody reads. That tai
 the thing to read — a `FATAL provider … 503` there is a provider question, and a tail naming a
 session file is a dispatch that resumed nothing.
 
+### Symptom: a re-ask or continuation runs its FULL bound and keeps no stdout at all
+
+**Symptom:** one of the one-shot children — the verdict re-ask, the explore reply re-ask, a
+developer session continuation — consumes its whole bound (minutes, not the ~14 seconds a child
+that never got its turn costs), then reports `reason: "timeout"` with 0 bytes of stdout kept. The
+child had already answered: its final `agent_end` is in the stream, and nothing read it.
+
+**Cause:** the shared one-shot protocol module bounds the stdout it accumulates
+(`rpc-oneshot-child.ts`, a 4 MiB cap — a chatty resumed session held whole is the parent's OOM).
+Past that cap the pump used to drop what it had kept and return before scanning the chunk, so it
+stopped seeing lines entirely: the final `agent_end` never closed stdin, the child stayed open on
+the belief its parent would end it, and the caller's bound was the only thing left to end it. Each
+tool result of a resumed session is replayed in several rpc events, so a continuation passes the cap
+after roughly a quarter of its own unique tool output — which is why it hit the continuation path
+most often.
+
+**Fix:** the pump now drains and scans past the cap and retains a bounded TAIL of the newest bytes
+(1 MiB, `ONE_SHOT_STDOUT_TAIL_BYTES`), so the `agent_end` that ends an answered child is read
+whatever came before it, and the caller's reader still finds the reply. With `PI_ENSEMBLE_DEBUG=1`
+the parent logs `rpc-oneshot-child: the child's stdout passed its cap; a bounded tail of its newest
+bytes is retained` once per child — that line beside a full-length bound is this arm. A child that
+overflows the cap and never prints a final `agent_end` is still ended by the bound and still reports
+`timeout` with no exit status, which is the row that keeps the drain from becoming an unbounded read.
+One case remains unreadable by design: a final `agent_end` line longer than the retained tail is cut
+mid-object, and the readers skip lines they cannot parse, so that child reads as `no-answer`, not as
+a timeout — the bound is sized so a realistic final line fits inside it.
+
 ### Symptom: a lean run hands back with `frozen contract defective: <cmd> fails on frozen file <path>`
 
 **Symptom:** a lean run's `verify` step ends it as `handler error at verify: frozen

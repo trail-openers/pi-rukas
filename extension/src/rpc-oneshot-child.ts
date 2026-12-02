@@ -202,9 +202,7 @@ export function attachAgentEndStdinClose(child: OneShotChildStreams): {
     // a whole chunk cannot be evicted without emptying the ring, and a ring that never
     // evicts its newest chunk retains unbounded bytes on a child that writes in blocks.
     const oversized = d.length > ONE_SHOT_STDOUT_TAIL_BYTES;
-    const kept = oversized
-      ? d.subarray(d.length - ONE_SHOT_STDOUT_TAIL_BYTES)
-      : d;
+    const kept = oversized ? d.subarray(d.length - ONE_SHOT_STDOUT_TAIL_BYTES) : d;
     chunks.push(kept);
     keptSize += kept.length;
     if (stdoutSize > ONE_SHOT_MAX_STDOUT_BYTES && !overflowed) {
