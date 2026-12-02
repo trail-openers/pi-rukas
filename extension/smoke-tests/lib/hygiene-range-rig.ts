@@ -392,25 +392,21 @@ export const denyOfScan = async () => {
 /**
  * The guard's verdict, with the once-per-process caches reset as the guard requires.
  *
- * `denylistOverride` exists for the one arm a rig cannot produce by writing a file: a
- * list the guard CANNOT read. An unreadable list is the shape that turns a guard into a
- * no-op — it has no entries to match, and a guard that read that as "clean" would let
- * every private term in the range out while reporting success — and the only honest way
- * to hand it over is as the same typed answer the reader returns.
+ * A row that wants a particular DENYLIST STATE uses {@link inspectWithList} rather than
+ * an injected value here: the reader's classification of its own states is part of what
+ * the suites test, and a pre-fabricated answer walks past it.
  */
 export const inspectWith = (
   command: string,
   exec: ExecFn,
-  extra: { maxBuffer?: number; rangeMaxBytes?: number; denylistOverride?: DenylistRead } = {},
+  extra: { maxBuffer?: number; rangeMaxBytes?: number } = {},
 ) => {
   resetPublicHygieneRegistrationForTests();
   resetDenylistCacheForTests();
-  const list = extra.denylistOverride ?? denyOf();
-  const { denylistOverride, ...rest } = extra;
-  return inspectCommand(command, repo, exec, () => list, {
+  return inspectCommand(command, repo, exec, () => denyOf(), {
     remoteUrl: githubUrl,
-    denylist: list,
-    ...rest,
+    denylist: denyOf(),
+    ...extra,
   });
 };
 
