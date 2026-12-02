@@ -26,7 +26,14 @@ import { reaskExploreSession } from "../src/work-driver-explore-dispatch.ts";
 import { spawnExploreReaskChild } from "../src/work-driver-explore-reask.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { type RpcStubStage, agentEndLine, createRpcStubStage } from "./lib/rpc-eof-stub.ts";
+import {
+  type RpcStubStage,
+  agentEndLine,
+  createRpcStubStage,
+  fillerBytes,
+  pastCapFiller,
+  subBoundFiller,
+} from "./lib/rpc-eof-stub.ts";
 
 const { assert, failures } = makeAssert();
 
@@ -103,7 +110,7 @@ try {
     // reads — a property of the runner's load, not of this contract (measured on CI,
     // where a loaded runner kept `line-312` as its last line and its head intact).
     // The eviction semantics themselves are pinned where they ARE deterministic: at
-    // the ring, in `test-rpc-oneshot-child.ts` (7). Redaction is pinned at this
+    // the ring, in `test-rpc-oneshot-child-stdout-bounds.ts` (7). Redaction is pinned at this
     // caller by (3b).
     const big = Array.from(
       { length: 3_000 },
@@ -239,6 +246,44 @@ try {
         childLine.includes("exit=9") &&
         childLine.includes("line two of the death"),
       `(5) and the child's own failure line carries the same diagnosis, not only the consumer's (${JSON.stringify(childLine)})`,
+    );
+  }
+  // ── (6) THE OVER-CAP CHILD THAT NEVER ANSWERS IS STILL THE BOUND'S ───────
+  {
+    // The arm a naive "keep scanning past the cap" fix silently turns into an
+    // unbounded read: a past-cap child that never prints a final `agent_end` must
+    // still be ended by the bound, still report a timeout, and still claim no status.
+    // (The answered arm is NOT pinned here — this caller answers with whatever arrived
+    // on a timed-out run, so it cannot tell a fixed pump from an unfixed one; the
+    // verdict-reask and continuation suites carry those rows.)
+    const OVER_CAP = pastCapFiller();
+    const OVER_CAP_BYTES = fillerBytes(OVER_CAP);
+    const t0 = Date.now();
+    const out = await run(
+      {
+        fillerLines: OVER_CAP.lines,
+        fillerWidth: OVER_CAP.width,
+        stdoutLines: [agentEndLine(SPEC)],
+        hang: true,
+      },
+      { boundMs: 700 },
+    );
+    const took = Date.now() - t0;
+    assert(
+      out.ok === false && out.reason === "timeout",
+      `(6) an over-cap child that never answers is ended by the existing bound (wrote ${String(OVER_CAP_BYTES)} bytes of filler) (${JSON.stringify(out).slice(0, 140)})`,
+    );
+    assert(
+      out.ok === false && out.reason !== "spawn-failed" && stage.readPrompt() !== "",
+      "(6) precondition: the over-cap child really ran and read its prompt, so the bound below really ended a live child and not a spawn that never started",
+    );
+    assert(
+      out.ok === false && out.exit === undefined,
+      "(6) and a killed child's row claims no status the child never reported",
+    );
+    assert(
+      took < 5_000,
+      `(6) and the bound ended it, not the suite — ${String(took)}ms for a 700ms bound`,
     );
   }
 } finally {
