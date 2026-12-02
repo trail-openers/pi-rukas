@@ -255,7 +255,7 @@ await withEnv({ ...gitEnv, PI_ENSEMBLE_PUBLIC_DENYLIST: list }, async () => {
     const execFn = ((cmd: string, opts: Record<string, unknown> = {}) => {
       const argv = (opts.argv as string[] | undefined) ?? [];
       calls.push({ argv, timeout: opts.timeout as number | undefined, cwd: opts.cwd as string });
-      if (kills.next > 0 && argv[0] === "rev-parse" && argv[1] === "--verify") {
+      if (kills.next > 0 && isSourceRead(argv)) {
         kills.next -= 1;
         return Promise.reject(
           Object.assign(new Error("Command failed: git"), {
@@ -304,8 +304,17 @@ await withEnv({ ...gitEnv, PI_ENSEMBLE_PUBLIC_DENYLIST: list }, async () => {
       }
       return undefined;
     };
-    const sourceReads = (): number =>
-      calls.filter((c) => c.argv[0] === "rev-parse" && c.argv[1] === "--verify").length;
+    // A read of the pushed branch's OWN ref, and no other: `rev-parse --verify --quiet` is
+    // also how the identity module resolves the destination's tip (#2763) and how the probe
+    // finds the repository, so a counter keyed on the subcommand pair alone counted three
+    // reads where the row's claim is one read plus its retry. The operand is the test that
+    // separates them, and the assertion under it gives the count teeth by comparing the
+    // retry's argv to the killed read's byte for byte.
+    const isSourceRead = (argv: readonly string[]): boolean =>
+      argv[0] === `rev-parse` &&
+      argv[1] === `--verify` &&
+      String(argv[3] ?? ``).startsWith(`to-branch`);
+    const sourceReads = (): number => calls.filter((c) => isSourceRead(c.argv)).length;
 
     // The control on the retry row: the same clean push is ALLOWED when nothing is
     // killed, so the refusal below is the killed read and not the branch.
@@ -324,7 +333,7 @@ await withEnv({ ...gitEnv, PI_ENSEMBLE_PUBLIC_DENYLIST: list }, async () => {
     kills.next = 1;
     calls.length = 0;
     const retried = await ask(command);
-    const asked = calls.filter((c) => c.argv[0] === "rev-parse" && c.argv[1] === "--verify");
+    const asked = calls.filter((c) => isSourceRead(c.argv));
     assert(
       retried === undefined,
       `one killed source read is RETRIED and the valid push is allowed (${retried?.reason?.slice(0, 90)})`,

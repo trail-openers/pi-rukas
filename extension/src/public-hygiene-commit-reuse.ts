@@ -86,18 +86,31 @@ function usesReuseCommitFlag(w: string): boolean {
  * verb may reappear later as an operand (`git commit -C commit -m hello`) and the
  * last such word is not the verb.
  */
-function argvAfterCommitVerb(argv: readonly string[]): string[] | undefined {
+function argvAfterVerb(argv: readonly string[], verb: string): string[] | undefined {
   const words = publishArgv(argv);
   if (!isGitProgramWord(words[0])) return undefined;
   const at = gitVerbAt(words);
-  if (at === undefined || at.verb !== "commit") return undefined;
+  if (at === undefined || at.verb !== verb) return undefined;
   return words.slice(at.index + 1);
 }
 
-export function commitMessageReuse(argv: readonly string[]): boolean {
-  // Only the words AFTER the verb belong to `git commit`. Before it sit git's own
-  // globals, whose `-C`/`-c` are a directory and a config pair, not reuse flags.
-  const words = argvAfterCommitVerb(argv);
+/**
+ * The reuse question asked of one named verb's own words.
+ *
+ * `commit` is the verb the guard has always asked about; the plumbing verb that
+ * writes a commit object is a second caller with the same question and the same
+ * fail-closed answer. The verb is a parameter rather than a second copy of this
+ * reader because the two verbs must not be able to drift on what reuse means —
+ * and the word has to be a parameter and not a test on `at.verb !== "commit"`,
+ * because the unreadable answer for an argv whose verb is neither is REUSE, and a
+ * reader that asked the commit question of the plumbing verb's words would refuse
+ * every driver-shaped call: its `-p <commit>` parent sits in the same position git
+ * reads a reuse flag in.
+ */
+export function commitMessageReuseOf(argv: readonly string[], verb: string): boolean {
+  // Only the words AFTER the verb belong to it. Before it sit git's own globals,
+  // whose `-C`/`-c` are a directory and a config pair, not reuse flags.
+  const words = argvAfterVerb(argv, verb);
   if (words === undefined) return true;
   for (const w of words) {
     // `--reuse-message=<ref>` / `--squash=<ref>` are reuse; `--no-edit` and
@@ -124,3 +137,8 @@ export function commitMessageReuse(argv: readonly string[]): boolean {
  * re-exported here so a caller that asks the question can name the answer.
  */
 export { REUSED_MESSAGE_REASON };
+
+/** The commit question, asked of `git commit`'s own words. */
+export function commitMessageReuse(argv: readonly string[]): boolean {
+  return commitMessageReuseOf(argv, "commit");
+}
