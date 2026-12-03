@@ -14,6 +14,7 @@ import { isFullCommitSha } from "../commit-sha.ts";
 import { directCertificateField } from "../lean-direct-certificate.ts";
 import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
+import { unpreparedFields } from "../lean-unprepared.ts";
 import { validatedRepairFields } from "../oracle-repair-fields.ts";
 import { preservedOutcomeField } from "../preserved-record.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
@@ -159,6 +160,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // `baseSha` would anchor a diff, a config read and a verify verdict to a commit the
   // run never seeded.
   baseSha: "ready",
+  notConfigured: "ready",
   verifiedHead: "verify",
   // Both recorded by the `direct` step alone.
   directVerify: "direct",
@@ -448,5 +450,6 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...preservedOutcomeField(oc),
     ...derivedSpecOutcomeFields(oc),
     ...refusalFields(oc),
+    ...unpreparedFields(oc),
   };
 }

@@ -78,6 +78,7 @@ import {
 } from "./lean-direct-proof-review-tree.ts";
 import { proveWithRunner } from "./lean-direct-proof-runner.ts";
 import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
+import { runConfig } from "./lean-unprepared.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -153,9 +154,10 @@ export async function directProofReview(
   const branch = specifyBranch(ctx.run.branch, issue);
   const base = ctx.run.baseSha;
   await assertReviewEntry({ repoRoot, branch, base, exec: deps.exec });
-  const config = await deps.loadConfig(repoRoot, base).catch((err: unknown) => {
+  const read = await deps.loadConfig(repoRoot, base).catch((err: unknown) => {
     throw new ReviewInfraError(`could not load the project config: ${(err as Error).message}`);
   });
+  const config = runConfig(ctx.steps, read);
   const issueBody = await deps.fetchIssueBody(repoRoot, issue).catch((err: unknown) => {
     throw new ReviewInfraError(`could not read the issue: ${(err as Error).message}`);
   });

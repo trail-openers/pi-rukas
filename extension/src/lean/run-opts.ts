@@ -7,11 +7,13 @@
  * the entry point it would only grow that file.
  */
 import type { CallerMerge } from "../lean-caller-merge.ts";
+import type { Unprepared } from "../lean-unprepared.ts";
 import type { SpecIntake } from "./spec-intake-switch.ts";
 
 export type LeanRunOpts = {
   headless?: boolean;
   callerMerge?: CallerMerge;
+  unprepared?: Unprepared;
   specIntake?: SpecIntake;
   /**
    * Run the whole run without the project-test roster, the way the release before it ran: `ready`

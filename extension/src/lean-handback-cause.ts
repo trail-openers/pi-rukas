@@ -107,6 +107,8 @@ export function erroredReviewFindings(green: Step | undefined): HandbackFindings
  */
 export function endedBy(steps: Step[]): string | undefined {
   const ended = newestDecidedWorkStep(steps);
+  // An unprepared run whose direct step kept nothing: that step's own words are the whole cause.
+  if (ended?.outcome?.kind === "no-runner") return ended.outcome.reason;
   if (ended?.state !== "review" || ended.outcome?.kind !== "error") return undefined;
   if (steps.some((s) => s.state === "handback" || s.state === "decline")) return undefined;
   const reason = ended.outcome.message ?? ended.outcome.reason;

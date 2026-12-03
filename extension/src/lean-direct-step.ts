@@ -84,6 +84,8 @@ export interface DirectCtx {
     baseSha: string;
     /** The host deadline, or `undefined`; it clamps the head's gate (`lean-direct-gate-wall.ts`). */
     deadlineMs: number | undefined;
+    /** The run is unprepared: its gate runs nothing (`lean-unprepared.ts`). */
+    notConfigured?: boolean;
   };
   /** The run's clock, the deadline's reference. */
   now: () => number;

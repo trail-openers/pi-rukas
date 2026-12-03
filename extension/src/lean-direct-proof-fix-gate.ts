@@ -18,6 +18,7 @@
 import { gateWasCut } from "./lean-direct-gate-wall.ts";
 import type { RoundCtx } from "./lean-direct-proof-fix-round.ts";
 import { type DirectVerify, directVerifyOutcome } from "./lean-direct-verify.ts";
+import { isUnprepared } from "./lean-unprepared.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import { ROSTER_NAMES_CAP } from "./lean/state-outcome-maps.ts";
 import { baselineExcuse } from "./lean/verify-baseline-excuse.ts";
@@ -92,6 +93,7 @@ export async function gateAt(r: RoundCtx): Promise<GateRead> {
     branch: r.ctx.run.branch,
     baseSha: r.ctx.run.baseSha,
     deadlineMs: r.ctx.run.deadlineMs,
+    notConfigured: isUnprepared(r.ctx.steps),
   };
   const derived = r.ctx.run.derivedSpec;
   const wt = specifyWorktreePath(r.ctx.repoRoot, r.ctx.issue);

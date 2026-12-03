@@ -83,7 +83,14 @@ export interface RunLeanOpts {
   seed?: Partial<
     Pick<
       LeanRun,
-      "version" | "models" | "baseSha" | "branch" | "oracleRepair" | "directFirst" | "callerMerge"
+      | "version"
+      | "models"
+      | "baseSha"
+      | "branch"
+      | "oracleRepair"
+      | "directFirst"
+      | "callerMerge"
+      | "unprepared"
     >
   >;
   /** Safety net for a table that loops on a bug of its own. Never a feature. */
@@ -140,6 +147,7 @@ function newRun(opts: RunLeanOpts): LeanRun {
     ...(opts.seed?.oracleRepair === true ? { oracleRepair: true } : {}),
     ...(opts.seed?.directFirst === true ? { directFirst: true } : {}),
     callerMerge: opts.seed?.callerMerge,
+    unprepared: opts.seed?.unprepared,
   });
 }
 

@@ -18,6 +18,7 @@ import { execp } from "../exec.ts";
 import { directHandlerEntry, directStamps } from "../lean-direct-wiring.ts";
 import { bindRefusal } from "../lean-refusal.ts";
 import { startsFresh } from "../lean-refused-tree.ts";
+import { type UnpreparedRun, refusedSetup } from "../lean-unprepared.ts";
 import { repairDeps } from "../oracle-repair-wiring.ts";
 import { spawnSpecialist } from "../spawn.ts";
 import type { DispatchSpec } from "../types.ts";
@@ -71,13 +72,11 @@ interface ReadyFacts {
    * own gate — so a record carries a derived spec only because a `ready` validated it.
    */
   derived?: DerivedSpec;
+  /** The base has no verify settings and the run goes on as a draft (`lean-unprepared.ts`). */
+  notConfigured?: true;
 }
 
-/**
- * What `ready` needs from the outside world, all of it injectable.
- *
- * The seam is these fields, so a case drives the step itself and never a stub of it.
- */
+/** What `ready` needs from the outside world: the seam a case drives the step itself through. */
 export interface ReadyDeps {
   /** The issue body, as the forge answers it. */
   fetchBody: (repoRoot: string, issue: number) => Promise<string>;
@@ -98,6 +97,7 @@ export interface ReadyDeps {
     spec: PiSpec,
     model: string,
     guards?: DerivedSpec["guards"],
+    notConfigured?: boolean,
   ) => Promise<void>;
 }
 
@@ -142,11 +142,12 @@ export function readyDeps(headless: boolean): ReadyDeps {
 export async function readyOutcome(
   repoRoot: string,
   issue: number,
-  base: Pick<LeanSeed, "baseSha" | "why" | "infra"> & {
-    specIntake?: SpecIntake;
-    /** See {@link LeanRunOpts.noRoster} (`run-opts.ts`): the run-start roster rule is skipped. */
-    noRoster?: boolean;
-  },
+  base: Pick<LeanSeed, "baseSha" | "why" | "infra"> &
+    UnpreparedRun & {
+      specIntake?: SpecIntake;
+      /** See {@link LeanRunOpts.noRoster} (`run-opts.ts`): the run-start roster rule is skipped. */
+      noRoster?: boolean;
+    },
   deps: ReadyDeps = readyDeps(false),
 ): Promise<{ kind: "ok" | "fail" | "infra" | "setup" | "no-spec"; facts: ReadyFacts }> {
   const d = deps;
@@ -190,7 +191,8 @@ export async function readyOutcome(
   const proof = await proveBaseSha(repoRoot, baseSha);
   if (!proof.ok) return { kind: "fail", facts: { failedRules: [proof.rule] } };
   // The repository's setup, before the issue is read and before any child is billed.
-  const setup = await readySetup(() => d.loadConfig(repoRoot, baseSha), base.noRoster === true);
+  const load = () => d.loadConfig(repoRoot, baseSha);
+  const setup = await readySetup(load, base.noRoster === true, base);
   if ("rule" in setup) return { kind: "setup", facts: { failedRules: [setup.rule] } };
   let body: string;
   try {
@@ -238,6 +240,7 @@ export async function readyOutcome(
       baseSha,
       failedRules: [],
       ...(contract.derived === undefined ? {} : { derived: contract.derived }),
+      ...(setup.notConfigured ? { notConfigured: true } : {}),
       ...rowsFacts,
     },
   };
@@ -288,17 +291,12 @@ export function specifyDeps(headless: boolean): SpecifyDeps {
  * `command-post-publish.ts`. A state the table routes that had no handler would end the run
  * handed-back with "no handler", so the two files together are checked exhaustively.
  *
- * The step's own `posted`/`reason` on the host channel are stamped by the caller, not left to the
- * step: see `handlers.handback` below.
- *
- * `headless` is the run's mode, threaded from `runWorkLean` to the dispatching deps builders. It
- * is NOT remembered anywhere: two lean runs in one process each carry their own, so a headless
- * run cannot lend its trust stamp to an interactive one that follows it.
+ * `headless` is the run's mode, threaded from `runWorkLean` to the dispatching deps builders and not
+ * remembered: a headless run cannot lend its trust stamp to an interactive one that follows it.
  *
  * `seedWhy` is the seed's reason for having no base, used only to word `ready`'s refusal — see
- * `leanSeed`. `seedInfra` says that reason came from a git INFRASTRUCTURE fault rather than an
- * absent mainline, and with it `ready` hands the run back instead of posting the not-ready
- * comment. Both are read from the seed the run was given.
+ * `leanSeed`. `seedInfra` says that reason was a git INFRASTRUCTURE fault, not an absent mainline, so
+ * `ready` hands the run back instead of posting the not-ready comment.
  *
  * On `PI_ENSEMBLE_HANDOFF_CHANNEL=host` neither reporting step posts: the host owns that channel.
  * The body each step would have sent stays on the step's record, and
@@ -334,6 +332,8 @@ export function phase1Handlers(
       issue,
       {
         baseSha: ctx.run.baseSha,
+        unprepared: ctx.run.unprepared,
+        directFirst: ctx.run.directFirst,
         ...(seedWhy ? { why: seedWhy } : {}),
         ...(seedInfra ? { infra: true } : {}),
         ...(opts.specIntake ? { specIntake: opts.specIntake } : {}),
@@ -357,7 +357,7 @@ export function phase1Handlers(
       if (facts.derived !== undefined && handoffChannel() !== "host") {
         try {
           const { spec, model, guards } = facts.derived;
-          await d.post(repoRoot, issue, spec, model, guards);
+          await d.post(repoRoot, issue, spec, model, guards, facts.notConfigured);
         } catch (err) {
           traceDerive(issue, "unposted", (err as Error).message);
         }
@@ -371,6 +371,7 @@ export function phase1Handlers(
           ? {}
           : { baseSha: facts.baseSha }),
         ...(facts.derived === undefined ? {} : { derivedSpec: facts.derived }),
+        ...(facts.notConfigured ? { notConfigured: true } : {}),
         ...rowsField(facts),
       };
     }
@@ -415,11 +416,9 @@ function summarize(result: RunLeanResult, issue: number): string {
 
 /**
  * Run `/work-lean <issue>` to a terminal state and return the summary line.
- * The command handler prints it; a test calls this directly.
  *
- * `headless` says which run this is: the headless CLI's verb passes `true`, so its children carry
- * the /work-cycle trust stamp that the headless permission path would otherwise deny every tool
- * call on. The interactive command passes nothing.
+ * `headless` says which run this is: the headless verb passes `true`, so its children carry the
+ * /work-cycle trust stamp their tool calls need there. The interactive command passes nothing.
  *
  * The run is seeded with the mainline sha (`leanSeed`) so the steps that read `ctx.run.baseSha`
  * have a base. The seed lands only on a NEW run: `runLean` ignores it when a state file exists,
@@ -443,7 +442,12 @@ export async function runWorkLean(
     repoRoot,
     issue,
     handlers: handlersFor(repoRoot, issue, opts, seed),
-    seed: { ...seed, ...directStamps(), callerMerge: opts.callerMerge },
+    seed: {
+      ...seed,
+      ...directStamps(),
+      callerMerge: opts.callerMerge,
+      unprepared: opts.unprepared,
+    },
     // The flag travels as a VALUE (`flagBudgetMs` mints the brand from the verb's parsed
     // minutes), never as an env write: one run's `--timeout` must not become the deadline of every
     // later dispatch this process makes.
@@ -451,14 +455,14 @@ export async function runWorkLean(
       ? {}
       : { budgetMs: flagBudgetMs(opts.timeoutMs) as CycleBudgetMs }),
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),
-    isStale: (run) => startsFresh(repoRoot, run, () => fetchIssueBody(repoRoot, issue)),
+    isStale: async (run) =>
+      (opts.unprepared !== undefined && refusedSetup(run)) ||
+      startsFresh(repoRoot, run, () => fetchIssueBody(repoRoot, issue)),
   });
   return { summary: summarize(result, issue), result };
 }
 
-/**
- * The handler set one run is driven with: the phase-1 handlers plus the seed that run was given.
- */
+/** The handler set one run is driven with: the phase-1 handlers plus the seed that run was given. */
 export function handlersFor(
   repoRoot: string,
   issue: number,
@@ -472,10 +476,7 @@ export function handlersFor(
   });
 }
 
-/**
- * Register `/work-lean <issue>`. The argument is a single issue number, and nothing
- * else: the engine is one issue per run.
- */
+/** Register `/work-lean <issue>`: a single issue number and nothing else, one issue per run. */
 export function registerWorkLeanCommand(pi: ExtensionAPI): void {
   pi.registerCommand("work-lean", {
     description: "<issue> — run the lean /work engine (pi-spec v1 contract).",

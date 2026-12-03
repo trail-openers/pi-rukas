@@ -291,6 +291,8 @@ and exit codes: [headless.md](headless.md). What follows is the shape of it.
 the working tree — so a run is not judged by bytes it wrote itself. **Absent
 is a setup refusal**: the loader still reads it as defaults, but the defaults
 name no `verify.test`, so `ready` refuses the run (`failure.kind: "setup"`).
+`work-lean --unprepared draft` is the way around it that needs no file
+([below](#a-repository-with-no-verify-settings)).
 `PI_ENSEMBLE_LEAN_DETECT_VERIFY=1` (default off) detects a pytest or a
 `package.json` test-script runner at the base commit for a repository with
 neither `.pi/work.json` nor `.pi/verify-cmd`, and so **bypasses the setup
@@ -1070,6 +1072,27 @@ newest green verdict, else the last error; then the review fix wave's
 `Pre-fix head:` and range when one was recorded, the frozen tests (max 20),
 `Branch:` and `PR:` (or "no PR yet"). A comment that could not be posted is
 recorded; it never changes the verdict.
+
+## A repository with no verify settings
+
+`work-lean <issue> --unprepared draft` runs lean where the base commit states no test command at all: no
+`verify.fast`, `full`, `test` or `roster` in `.pi/work.json`, and no `.pi/verify-cmd`
+(`extension/src/lean-unprepared.ts`). The default, `refuse`, is the setup refusal. It is a flag of the headless
+verb only, and it is stored when the run is created, so a resume keeps it.
+
+- `ready` says on stderr that lean will run no project test command, and records `notConfigured`. Every later
+  step reads that record, so a detection switched on later changes nothing.
+- The run is `direct`, `publish`, `review`, `handback`. The driver runs no project test command. The builder is a
+  model in the worktree and may run the project's tests itself; the proof review runs only its own checks.
+- It ends as a **draft** at exit 10, whatever `--merge`, `autoMerge` or the prose says. The PR and the report
+  say: "Not verified locally. Lean did not wait for the project's CI. Review checks, if any, are listed
+  separately." The result carries `localVerification: "not-configured"`.
+- When `direct` keeps no source change the run hands back with one comment. `specify` is not tried: it has no
+  runner to prove a test red with.
+- Still a setup refusal: an invalid `.pi/work.json`, a base that states some test commands but not a usable
+  `verify.test`, and `PI_ENSEMBLE_LEAN_DIRECT_FIRST=0` or `PI_ENSEMBLE_LEAN_DIRECT_REVIEW=0`.
+- A record that holds only the setup refusal gives way to a run started with `--unprepared draft`.
+- `.pi/lean-state/` is added to the clone's `.git/info/exclude`, so `git status` stays clean.
 
 ## Who may say that a run merges
 
