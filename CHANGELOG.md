@@ -8,6 +8,13 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.7](https://github.com/trail-openers/pi-rukas/compare/v0.16.6...v0.16.7) (2026-12-03)
+
+
+### Bug Fixes
+
+* **spawn:** keep tool calls from every segment of a retried dispatch ([#2788](https://github.com/trail-openers/pi-rukas/issues/2788)) ([42aedb6](https://github.com/trail-openers/pi-rukas/commit/42aedb60ca0b2739d632870d1db85249fa14edee))
+
 ## [0.16.6](https://github.com/trail-openers/pi-rukas/compare/v0.16.5...v0.16.6) (2026-12-02)
 
 
