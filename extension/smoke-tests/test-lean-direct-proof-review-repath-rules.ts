@@ -145,7 +145,7 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
     r.outcome?.kind === "done" &&
       /reaskPaths=1 repathed=1/.test(reason) &&
       /proof fix: rounds=1 accepted=1 fixed=1/.test(reason) &&
-      r.children === 2,
+      r.children === 3,
     `(Q4) the re-pathed blocking finding is fixed (${r.children}: ${reason || r.threw?.message})`,
   );
 }

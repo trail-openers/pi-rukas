@@ -44,6 +44,17 @@ export function directGateReserveMs(deadlineMs: number | undefined, now: number)
   return REVIEW_DEADLINE_RESERVE_MS + Math.max(0, Math.floor(above / 2));
 }
 
+/** The end of every {@link GateClock.why}, so a reader of a recorded reason can tell a cut gate. */
+const CUT = "was reached before this leg could finish";
+
+/**
+ * Whether the gate's clock cut or refused a leg, read off the recorded reason: once the clock is spent
+ * the gate's LAST leg is refused by it too, and the reason's clip keeps the tail.
+ */
+export function gateWasCut(reason: string): boolean {
+  return reason.endsWith(CUT);
+}
+
 /** What the gate's legs may still spend, and why a leg was cut. */
 export interface GateClock {
   left: () => number;
@@ -82,7 +93,7 @@ export function gateClock(
     left: () => Math.min(wallLeft(), deadlineLeft()),
     why: () =>
       deadlineLeft() <= wallLeft()
-        ? `the cycle deadline, less the handoff allowance${reserveMs > 0 ? " and the room kept for publish and the review" : ""}, was reached before this leg could finish`
-        : `the direct gate's wall of ${String(wallMs)} ms was reached before this leg could finish`,
+        ? `the cycle deadline, less the handoff allowance${reserveMs > 0 ? " and the room kept for publish and the review" : ""}, ${CUT}`
+        : `the direct gate's wall of ${String(wallMs)} ms ${CUT}`,
   };
 }

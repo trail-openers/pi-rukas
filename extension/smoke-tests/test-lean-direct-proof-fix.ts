@@ -11,8 +11,10 @@
  *  - (X7) the docs row and the headless flag exist;
  *  - (X8) a HIGH red at the base too is disclosed and never blocks: alone, no fixer runs and the
  *    record is the disclose-only bytes; beside a regression, the fixer is not briefed with it;
- *  - (X9) a round that puts a file the delivered head changed back to its base bytes is rejected and
- *    the first head kept, though every blocking check is green: the whole change, or one file of it;
+ *  - (X9) a round that puts the whole change back to its base bytes is rejected and the first head
+ *    kept, though every blocking check is green (restoring a file the issue never needed is accepted:
+ *    `test-lean-direct-proof-witness.ts`, P4);
+ *  - (X19) a MEDIUM or LOW regression, and a HIGH whose base run proves nothing, never block;
  *  - (X18) a round that turns a check its fixer disputed green undid what the issue asked: rejected.
  */
 import { readFileSync } from "node:fs";
@@ -90,7 +92,7 @@ const N = { "proof-checks/n.sh": NEW_BEHAVIOUR_CHECK };
   );
   assert(
     reason.includes(
-      `proof fix: rounds=1 accepted=1 fixed=1 disputed=0 remaining=0 gate=green→green delivered=${origin}; REMAINING: none`,
+      `proof fix: rounds=1 accepted=1 fixed=1 disputed=0 remaining=0 gate=green→green delivered=${origin}; REMAINING: none; WITNESS (same model, may be narrow): proof-witness/w.sh holds (proof-witness/w.sh)`,
     ),
     `(X1) the reason states the loop, the gate and the full delivered sha (${reason})`,
   );
@@ -103,14 +105,14 @@ const N = { "proof-checks/n.sh": NEW_BEHAVIOUR_CHECK };
     { key: "7:review:0", state: "review", startedAt: 3, ...(r.outcome && { outcome: r.outcome }) },
   ]);
   assert(
-    /^review's proof fix: rounds=1 accepted=1 .*REMAINING: none; the head stays a draft because/.test(
+    /^review's proof fix: rounds=1 accepted=1 .*REMAINING: none; WITNESS [^;]*; the head stays a draft because/.test(
       cause ?? "",
     ),
     `(X1) the handback's cause opens with the loop and the remaining findings (${cause})`,
   );
-  const fixer = r.briefs[1];
+  const fixer = r.briefs[2];
   assert(
-    r.children === 2 &&
+    r.children === 3 &&
       fixer?.cwd === r.wt &&
       /proof-checks\/b\.sh/.test(fixer?.prompt ?? "") &&
       /sh proof-checks\/b\.sh/.test(fixer?.prompt ?? "") &&
@@ -121,12 +123,15 @@ const N = { "proof-checks/n.sh": NEW_BEHAVIOUR_CHECK };
   const brief = fixer?.prompt ?? "";
   assert(
     /may be wrong/.test(brief) &&
-      /each passes at the base commit/.test(brief) &&
-      !/fails at the base/.test(brief) &&
+      /the one run at the base commit [0-9a-f]{40} passed/.test(brief) &&
+      /That is all the runs prove/.test(brief) &&
+      !/so the change made for this issue broke|the change broke something/.test(brief) &&
+      !/still differs from the base|back to its base content/.test(brief) &&
       /Weigh the issue first/.test(brief) &&
-      /back to its base content/.test(brief) &&
+      /putting that back is a right repair/.test(brief) &&
+      !/The round before this one/.test(brief) &&
       brief.includes(`git diff ${r.baseSha}`),
-    `(X1) the brief says the checks pass at the base, the issue is weighed first, and a revert is no fix (${brief})`,
+    `(X1) the brief says only what the runs prove, the issue is weighed first, and no padding is asked for (${brief})`,
   );
   const extra = (opts[0] as { extraArgs?: readonly string[] } | undefined)?.extraArgs ?? [];
   assert(
@@ -134,18 +139,21 @@ const N = { "proof-checks/n.sh": NEW_BEHAVIOUR_CHECK };
     `(X1) the fixer runs with --no-skills (${extra.join(" ")})`,
   );
   assert(
-    r.outcome?.dispatches?.map((d) => d.role).join(",") === "proof-reviewer,developer",
+    r.outcome?.dispatches?.map((d) => d.role).join(",") ===
+      "proof-reviewer,proof-witness,developer",
     `(X1) the fixer's row is billed (${r.outcome?.dispatches?.map((d) => d.role).join(",")})`,
   );
   assert(r.leftovers.length === 0, `(X1) no scratch tree is left (${r.leftovers.join(",")})`);
 }
 
-// (X2) a dispute that quotes the issue leaves the head and discloses (X2c: another of
-// the issue's sentences); one that does not quote it, is refused.
+// (X2) a dispute that quotes the issue leaves the head and discloses (X2c: another of the issue's
+// sentences; X2d, X2e: part of one, or parts of two, refused); one that does not quote it, is refused.
 for (const [tag, sentence, honoured] of [
   ["X2a", "Make add() add its two numbers.", true],
   ["X2b", "Make add() subtract its two numbers.", false],
   ["X2c", "The value of a must stay 1 for every caller.", true],
+  ["X2d", "must stay 1 for every caller", false],
+  ["X2e", "its two numbers. The value of a", false],
 ] as const) {
   const r = await direct(
     children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [
@@ -164,10 +172,10 @@ for (const [tag, sentence, honoured] of [
   );
   assert(
     honoured
-      ? /disputed=1 remaining=0/.test(reason) &&
-          new RegExp(`DISPUTED: proof-checks/b\\.sh \\| ${sentence.replace(/[()]/g, "\\$&")}`).test(
-            reason,
-          )
+      ? /fixed=0 disputed=1 remaining=0/.test(reason) &&
+          new RegExp(
+            `DISPUTED: HIGH add subtracts \\(proof-checks/b\\.sh\\) \\| ${sentence.replace(/[()]/g, "\\$&")}`,
+          ).test(reason)
       : /disputed=0 remaining=1/.test(reason) && /REMAINING: HIGH add subtracts/.test(reason),
     `(${tag}) the dispute is ${honoured ? "honoured and disclosed" : "refused"} (${reason})`,
   );
@@ -254,8 +262,8 @@ const disclosed = (head: string, rows: string, counts: string) =>
   );
   const reason = r.outcome?.reason ?? "";
   assert(
-    r.children === 2 &&
-      !/proof-checks\/n\.sh/.test(r.briefs[1]?.prompt ?? "") &&
+    r.children === 3 &&
+      !/proof-checks\/n\.sh/.test(r.briefs[2]?.prompt ?? "") &&
       /rounds=1 accepted=1 fixed=1 disputed=0 remaining=0/.test(reason) &&
       /HIGH red at base too: add is new/.test(reason),
     `(X8) only the regression is fixed; the red-at-base HIGH is disclosed (${r.children}: ${reason || r.threw?.message})`,
@@ -263,31 +271,17 @@ const disclosed = (head: string, rows: string, counts: string) =>
 }
 
 // (X9) a revert turns every blocking check green and is still rejected: the first head is kept.
-for (const [tag, files, revert] of [
-  [
-    "X9a the whole change",
-    "a\\.ts, feature\\.ts",
-    (wt: string) => {
-      git(wt, "rm", "-q", "feature.ts");
-      put(wt, "a.ts", "export const a = 1;\n");
-      put(wt, "other.ts", "export const other = 1;\n");
-    },
-  ],
-  [
-    "X9b one file of it",
-    "a\\.ts",
-    (wt: string) => {
-      put(wt, "feature.ts", ADD);
-      put(wt, "a.ts", "export const a = 1;\n");
-    },
-  ],
-] as const) {
+{
+  const revert = (wt: string) => {
+    git(wt, "rm", "-q", "feature.ts");
+    put(wt, "a.ts", "export const a = 1;\n");
+    put(wt, "other.ts", "export const other = 1;\n");
+    return "reverted";
+  };
   const r = await direct(
     children(reviewer({ ...A, ...B }, `${A_FINDING}\n${B_FINDING}\nREVIEW: DONE`), [
-      (wt) => {
-        revert(wt);
-        return "reverted";
-      },
+      revert,
+      revert,
     ]),
     undefined,
     deps,
@@ -300,11 +294,48 @@ for (const [tag, files, revert] of [
     r.outcome?.kind === "done" &&
       r.sameHead &&
       r.sameTree &&
-      /rounds=1 accepted=0 fixed=0 disputed=0 remaining=2/.test(reason) &&
-      new RegExp(
-        `round 1 rejected: files the delivered head changed are back to their base content: ${files}[;]`,
-      ).test(reason),
-    `(${tag}) a revert is not progress (${reason || r.threw?.message})`,
+      /rounds=2 accepted=0 fixed=0 disputed=0 remaining=2/.test(reason) &&
+      /round 1 rejected: a witness of the requested behaviour turned red/.test(reason),
+    `(X9) a revert is not progress (${reason || r.threw?.message})`,
+  );
+}
+
+// (X19) what never blocks: a MEDIUM or LOW regression, and a HIGH red at the head whose base run could
+// not be read. No witness child and no fixer is bought.
+for (const [tag, severity, check] of [
+  ["MEDIUM", "MEDIUM", REGRESSION_CHECK],
+  ["LOW", "LOW", REGRESSION_CHECK],
+  [
+    "unreadable base",
+    "HIGH",
+    'if grep -q "a = 1" a.ts; then echo boom; exit 3; fi\necho "AssertionError: x"; exit 1\n',
+  ],
+] as const) {
+  const r = await direct(
+    children(
+      reviewer(
+        { "proof-checks/a.sh": check },
+        `${A_FINDING.replace("HIGH", severity)}\nREVIEW: DONE`,
+      ),
+      [
+        (wt) => {
+          put(wt, "a.ts", KEEP_A);
+          return "fixed a";
+        },
+      ],
+    ),
+    undefined,
+    deps,
+    () => {},
+    () => {},
+    ON,
+  );
+  assert(
+    r.children === 1 &&
+      r.sameHead &&
+      r.outcome?.kind === "done" &&
+      !/proof fix:/.test(r.outcome.reason ?? ""),
+    `(X19 ${tag}) never blocks (${r.children}: ${r.outcome?.reason ?? r.threw?.message})`,
   );
 }
 

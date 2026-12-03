@@ -1,6 +1,6 @@
 /**
  * lean-direct-proof-review — on a direct-only run, `review` is ONE test-grounded reviewer whose
- * checks the driver runs, disclose-only.
+ * checks the driver runs. The review itself only discloses; what it proves may go to a fix loop.
  *
  * pi-ab-bench c45: on direct heads the adversarial pass plus six lenses (7 children on a clean pass,
  * up to ~20 when it blocked) read text only, never ran code, cost 22-89% of a cell's wall at ~5x

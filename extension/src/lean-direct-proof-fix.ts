@@ -3,51 +3,55 @@
  * check red at the head and green at the base, both run by the driver) are fixed in a loop bounded by
  * progress, never by minutes (#2751).
  *
- * The proof review (`lean-direct-proof-review.ts`) is disclose-only. With
+ * The proof review (`lean-direct-proof-review.ts`) itself only discloses. With
  * `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX` on (the shipped default), once it completes:
  *
  *  1. The BLOCKING set is every HIGH or CRITICAL finding whose check is red on an assertion in every
  *     run at the head and GREEN at the base. A finding red at the base too, or unproven, is disclosed
  *     and never blocks. An empty set runs nothing, and the step's record is the disclose-only bytes.
  *     Such a check may assert old behaviour the issue asked to change, and undoing the change would
- *     turn it green: 4 answers the first, the revert rule of 5 the second.
+ *     turn it green: the dispute of 5 answers the first, the witness of 3 the second.
  *  2. Every reviewer check that is GREEN at the head before round 1 (unproven findings included) is a
  *     GUARD, re-run each round with the proven checks.
- *  3. A ROUND is one fixer child in the run's worktree at the newest accepted head, with the check
- *     files laid in it, briefed with the issue and the blocking checks
- *     (`lean-direct-proof-fix-prompt.ts`), bracketed by the same ref snapshot the reviewer is: a
- *     moved ref ends the step as `review incomplete`. Its tree is folded by the direct step's
- *     source-only rule with every check path protected, so check and test files never ship.
- *  4. The brief has the fixer weigh the issue first. A `DISPUTE: <check> | <issue sentence>` line
- *     quoting the issue takes that finding out of the blocking set; it is disclosed, and a round that
- *     turns a disputed check green undid what was disputed and is rejected.
- *  5. The round is ACCEPTED only on progress (`lean-direct-proof-fix-round.ts`): every file the
- *     delivered head changed still differs from the base (`revertProblem`, which states what it
- *     cannot see), at least one blocking check is green in every re-run, every check green at the
- *     last accepted head is still green, no disputed check is green, and the direct gate
- *     re-run at the new head passes `gateProblem`. Only then is the head pushed, unforced, through
- *     the network-git wrapper. Otherwise the worktree goes back to the last accepted head and the
- *     loop ends.
- *  6. Each round shrinks the set or ends the loop, so it is bounded by the number of findings. The
- *     step's own clock and budget plumbing still stop it: the clock is read before each round and by
- *     every check run, and each fixer is armed from the review step's row.
+ *  3. A WITNESS is a check of the behaviour the issue asks for, red on an assertion at the base and
+ *     green in every run at the head (`lean-direct-proof-witness.ts`, which states its limits). An
+ *     independent child writes them before round 1; a guard that meets the definition counts. With none
+ *     the head is not moved: no round runs and the blocking findings lead the summary as UNFIXED.
+ *  4. A ROUND is one fixer child in the run's worktree at the newest accepted head, with the
+ *     reviewer's check files laid in it (never the witness child's), briefed with the issue, the
+ *     blocking checks and why the round before did not count (`lean-direct-proof-fix-prompt.ts`),
+ *     bracketed by the same ref snapshot the reviewer is: a moved ref ends the step as `review
+ *     incomplete`. Its tree is folded by the direct step's source-only rule with every check path
+ *     protected, so check and test files never ship.
+ *  5. The brief has the fixer weigh the issue first. A `DISPUTE: <check> | <issue sentence>` line
+ *     quoting one complete sentence of the issue takes that finding out of the blocking set; it is
+ *     listed as disputed, never counted as fixed, and a round, this one or a later one, that turns a
+ *     disputed check green undid what was disputed and is rejected.
+ *  6. The round is ACCEPTED only on progress: every witness is still green in every re-run, at least
+ *     one blocking check is, every check green at the last accepted head still is, no disputed check
+ *     is, and the direct gate re-run at the new head passes `gateProblem`
+ *     (`lean-direct-proof-fix-gate.ts`). Only then is the head pushed, unforced, through the
+ *     network-git wrapper. Otherwise the worktree goes back to the last accepted head and the reason
+ *     goes to the next fixer.
+ *  7. A dispute that takes a finding out is progress too. The loop ends when the set is empty or on the
+ *     second round in a row without progress, so it is bounded by the number of findings. The step's
+ *     own clock and budget plumbing still stop it: the clock is read before each child and by every
+ *     check run, and each child is armed from the review step's row. A fixer that could not be started
+ *     is no round: it ends the loop with that reason.
  *
  * The step stays `done` and the run still ends at `handback` as a draft, which reads origin's head:
  * the newest accepted one. The reason opens with the loop's counts, the gate's before/after, origin's
- * delivered sha and the REMAINING findings.
+ * delivered sha and the REMAINING findings, then the disputed ones, the witnesses and each rejection.
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
-import { proofFixPrompt, readDisputes } from "./lean-direct-proof-fix-prompt.ts";
+import { type GateRead, gateAt, gateProblem } from "./lean-direct-proof-fix-gate.ts";
+import { type Dispute, proofFixPrompt, readDisputes } from "./lean-direct-proof-fix-prompt.ts";
 import {
-  type GateRead,
   type RoundCtx,
   foldRound,
-  gateAt,
-  gateProblem,
   originHead,
   passClock,
   pushBranch,
-  revertProblem,
   statesAt,
 } from "./lean-direct-proof-fix-round.ts";
 import {
@@ -57,6 +61,7 @@ import {
   type ProofVerdict,
 } from "./lean-direct-proof-review-checks.ts";
 import { layChecks, refsMoved, refsSnapshot } from "./lean-direct-proof-review-tree.ts";
+import { findWitnesses } from "./lean-direct-proof-witness.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { resetWorktreeToBase } from "./lean/specify-reset.ts";
@@ -77,6 +82,9 @@ export function leanDirectProofFixEnabled(): boolean {
 type Judged = { finding: ProofFinding; verdict: ProofVerdict };
 
 const BLOCKING_SEVERITIES: readonly string[] = ["CRITICAL", "HIGH"];
+
+/** How many rounds in a row may make no progress before the loop ends. */
+const MAX_IDLE = 2;
 
 /** A proven check: red on an assertion at the head every run, and asked at the base. */
 const isProven = (j: Judged): boolean => j.verdict.proven && j.verdict.regression !== undefined;
@@ -112,7 +120,7 @@ export interface ProofFixResult {
 }
 
 /**
- * Run the loop. A round's own failure ends the loop with its reason disclosed; only a moved ref is
+ * Run the loop. A round's own failure is a rejection with its reason disclosed; only a moved ref is
  * returned as `incomplete`, which the review turns into `review incomplete`.
  */
 export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
@@ -125,11 +133,12 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
   let gate = i.gate;
   let rejectedGate: string | undefined;
   const green = new Set<string>();
-  const disputes: { check: string; sentence: string }[] = [];
+  const disputes: (Dispute & { finding: string })[] = [];
   const notes: string[] = [];
   let rounds = 0;
   let accepted = 0;
   let incomplete: string | undefined;
+  const row = (f: ProofFinding) => neutraliseEvidence(`${f.severity} ${f.claim} (${f.check})`);
 
   /** The worktree at `current`, clean and provisioned, with the checks laid when asked. */
   const putBack = async (lay: boolean): Promise<string | undefined> => {
@@ -142,10 +151,6 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     } catch (err) {
       return `the run's worktree could not be put at ${current.slice(0, 12)}: ${(err as Error).message}`;
     }
-  };
-  const reject = async (why: string): Promise<void> => {
-    const left = await putBack(false);
-    notes.push(`round ${String(rounds)} rejected: ${why}${left === undefined ? "" : `; ${left}`}`);
   };
 
   // The guards: the unproven checks (at most `PROOF_MAX_FINDINGS`, CRITICAL first) that run green at
@@ -161,22 +166,30 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     notes.push(`the loop did not run: the guards could not be read: ${before}`);
   else for (const [check, s] of before) if (s.state === "green") green.add(check);
   const guards = runnable.filter((f) => green.has(f.check));
-  const tracked = [...i.judged.filter(isProven).map((j) => j.finding), ...guards];
+  const witnesses = typeof before === "string" ? undefined : await findWitnesses(i, guards);
+  incomplete = witnesses?.incomplete;
+  const found = witnesses?.found ?? [];
+  for (const f of found) green.add(f.check);
+  // The witness checks are laid in the scratch tree and protected in the fold, never put before a fixer.
+  const judging = { ...i, checks: new Map([...i.checks, ...(witnesses?.checks ?? [])]) };
+  const tracked = [...found, ...guards, ...i.judged.filter(isProven).map((j) => j.finding)];
 
-  while (blocking.length > 0 && typeof before !== "string") {
-    // Asked before a fixer is bought: the step's stop, and whether a check pass could start at all. A
-    // round whose checks cannot run cannot be accepted, so it buys nobody.
-    const stop = i.stopped() ?? passClock(i).stop();
-    if (stop !== undefined) {
-      notes.push(`stopped before round ${String(rounds + 1)}: ${stop}`);
-      break;
-    }
-    rounds++;
-    const unready = await putBack(true);
-    if (unready !== undefined) {
-      notes.push(`round ${String(rounds)} not run: ${unready}`);
-      break;
-    }
+  // A gate that was red is read once more here: the direct step's record keeps no test ids, and a round
+  // over a red gate is judged by them. A reading that is not red again leaves the record's strict rule.
+  if (found.length > 0 && incomplete === undefined && gate?.verdict === "red" && !i.stopped()) {
+    const read = (await putBack(false)) === undefined ? await gateAt(i) : undefined;
+    if (read?.verdict === "red" && read.cut !== true && read.ids !== undefined)
+      gate = { ...gate, ids: read.ids };
+  }
+
+  /** Why a fixer could not be started: no round, and the loop's end. */
+  let unstarted: string | undefined;
+
+  /**
+   * One fixer and its judgement: why the round was rejected, or `undefined` when its head was accepted or
+   * when a dispute was all it brought. A moved ref sets `incomplete`, a dispatch that threw `unstarted`.
+   */
+  const playRound = async (previous: string | undefined): Promise<string | undefined> => {
     const budget = i.arm();
     const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
     const refsBefore = await refsSnapshot(deps, repoRoot, issue);
@@ -192,6 +205,7 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
             worktree: wt,
             baseSha: ctx.run.baseSha,
             blocking,
+            ...(previous === undefined ? {} : { previous }),
           }),
         },
         {
@@ -202,9 +216,10 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
         },
       );
     } catch (err) {
-      await reject(`the fixer could not be started: ${(err as Error)?.message ?? String(err)}`);
-      break;
+      unstarted = (err as Error)?.message ?? String(err);
+      return undefined;
     }
+    rounds++;
     i.rows.push(dispatchUsageRow(result));
     // The same bracket the reviewer gets: a ref the fixer moved is the step's incomplete, not a round.
     // The run's own branch and worktree HEAD are the fold's to judge (it squashes a child's commits
@@ -214,94 +229,106 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
       othersOf(await refsSnapshot(deps, repoRoot, issue), branch),
       branch,
     );
-    if (incomplete !== undefined) {
-      await reject(incomplete);
-      break;
-    }
+    if (incomplete !== undefined) return incomplete;
     const fired = budget.fired(result);
-    if (fired !== undefined) {
-      await reject(budgetSentence("review", fired));
-      break;
+    if (fired !== undefined) return budgetSentence("review", fired);
+    if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
+      return `the fixer failed (${result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`})`;
+    const read = readDisputes(result.text ?? "", blocking, i.issueBody);
+    for (const d of read.honoured) {
+      const of = blocking.filter((f) => f.check === d.check);
+      disputes.push({ ...d, finding: of.map(row).join(" + ") });
     }
-    if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined) {
-      await reject(
-        `the fixer failed (${result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`})`,
-      );
-      break;
-    }
-    const disputed = readDisputes(result.text ?? "", blocking, i.issueBody);
-    disputes.push(...disputed);
-    blocking = blocking.filter((f) => !disputed.some((d) => d.check === f.check));
+    blocking = blocking.filter((f) => !read.honoured.some((d) => d.check === f.check));
+    const also = read.refused.map((w) => `; ${w}`).join("");
 
-    const newHead = await foldRound(i, wt, current, rounds);
+    const newHead = await foldRound(judging, wt, current, rounds);
     if (typeof newHead !== "string") {
-      if (blocking.length > 0 || newHead.why !== "")
-        await reject(newHead.why || "no source change");
-      else await putBack(false);
-      break;
+      if (newHead.why !== "") return `${newHead.why}${also}`;
+      return read.honoured.length > 0 ? undefined : `no source change${also}`;
     }
-    const reverted = await revertProblem(i, wt, i.head, newHead);
-    if (reverted !== undefined) {
-      await reject(reverted);
-      break;
-    }
-    const states = await statesAt(i, newHead, tracked, rounds);
-    if (typeof states === "string") {
-      await reject(states);
-      break;
-    }
-    if (!blocking.some((f) => states.get(f.check)?.state === "green")) {
-      await reject("no blocking check turned green");
-      break;
-    }
-    const undone = disputes.filter((d) => states.get(d.check)?.state === "green");
-    if (undone.length > 0) {
-      await reject(`a disputed check turned green: ${undone.map((d) => d.check).join(", ")}`);
-      break;
-    }
-    const broken = [...green].filter((c) => states.get(c)?.state !== "green");
-    if (broken.length > 0) {
-      await reject(`a green check turned red: ${broken.join(", ")}`);
-      break;
-    }
+    const states = await statesAt(judging, newHead, tracked, rounds);
+    if (typeof states === "string") return states;
+    const isGreen = (check: string): boolean => states.get(check)?.state === "green";
+    const undone = found.filter((f) => !isGreen(f.check));
+    if (undone.length > 0)
+      return `a witness of the requested behaviour turned red: ${undone.map((f) => `${f.check} (${f.claim})`).join(", ")}${also}`;
+    if (!blocking.some((f) => isGreen(f.check))) return `no blocking check turned green${also}`;
+    const against = disputes.filter((d) => isGreen(d.check)).map((d) => d.check);
+    if (against.length > 0) return `a disputed check turned green: ${against.join(", ")}`;
+    const broken = [...green].filter((c) => !isGreen(c));
+    if (broken.length > 0) return `a green check turned red: ${broken.join(", ")}${also}`;
     // The engine reads the deadline only between steps: a gate is not started past the step's stop.
     const gateStop = i.stopped();
-    if (gateStop !== undefined) {
-      await reject(`stopped before its gate: ${gateStop}`);
-      break;
-    }
+    if (gateStop !== undefined) return `stopped before its gate: ${gateStop}`;
     const after = await gateAt(i);
-    const gateWhy = gateProblem(gate, after);
-    if (gateWhy !== undefined) {
+    const why = gateProblem(gate, after) ?? (await pushBranch(i, wt));
+    if (why !== undefined) {
       rejectedGate = after.verdict;
-      await reject(gateWhy);
-      break;
-    }
-    const unpushed = await pushBranch(i, wt);
-    if (unpushed !== undefined) {
-      rejectedGate = after.verdict;
-      await reject(unpushed);
-      break;
+      return why;
     }
     current = newHead;
     accepted++;
     gate = after;
     for (const [check, s] of states) if (s.state === "green") green.add(check);
     blocking = blocking.filter((f) => !green.has(f.check));
-  }
+    return undefined;
+  };
 
+  // A round makes progress when its head was accepted or a dispute took a finding out of the set. One
+  // round without progress hands its reason to the next fixer; the second in a row ends the loop.
+  let idle = 0;
+  let previous: string | undefined;
+  while (blocking.length > 0 && found.length > 0 && incomplete === undefined && idle < MAX_IDLE) {
+    // Asked before a fixer is bought: the step's stop, and whether a check pass could start at all. A
+    // round whose checks cannot run cannot be accepted, so it buys nobody.
+    const stop = i.stopped() ?? passClock(i).stop();
+    if (stop !== undefined) {
+      notes.push(`stopped before round ${String(rounds + 1)}: ${stop}`);
+      break;
+    }
+    const unready = await putBack(true);
+    if (unready !== undefined) {
+      notes.push(`round ${String(rounds + 1)} not run: ${unready}`);
+      break;
+    }
+    const left = blocking.length;
+    previous = await playRound(previous);
+    if (unstarted !== undefined) {
+      notes.push(`the loop ended: the fixer was not started: ${unstarted}`);
+      break;
+    }
+    if (previous !== undefined) {
+      const unput = await putBack(false);
+      notes.push(
+        `round ${String(rounds)} rejected: ${previous}${unput === undefined ? "" : `; ${unput}`}`,
+      );
+    }
+    idle = blocking.length < left ? 0 : idle + 1;
+  }
+  // A dispute-only last round, or a fixer that never started, leaves the check files in the tree.
+  if ((rounds > 0 && previous === undefined) || unstarted !== undefined) await putBack(false);
+
+  // A disputed check is never in `green`: the round that would turn it green is rejected.
   const fixed = initial.filter((f) => green.has(f.check)).length;
-  const row = (f: ProofFinding) => neutraliseEvidence(`${f.severity} ${f.claim} (${f.check})`);
   const remaining = blocking.length === 0 ? "none" : blocking.map(row).join(" / ");
   const disputedText =
     disputes.length === 0
       ? ""
-      : `; DISPUTED: ${disputes.map((d) => neutraliseEvidence(`${d.check} | ${d.sentence}`)).join(" / ")}`;
+      : `; DISPUTED: ${disputes.map((d) => `${d.finding} | ${neutraliseEvidence(d.sentence)}`).join(" / ")}`;
+  const witnessText =
+    found.length === 0
+      ? ""
+      : `; WITNESS (same model, may be narrow): ${found.map((f) => neutraliseEvidence(`${f.claim} (${f.check})`)).join(" / ")}`;
   const noteText = notes.length === 0 ? "" : `; ${notes.map(neutraliseEvidence).join("; ")}`;
+  const unfixed =
+    witnesses === undefined || found.length > 0 || incomplete !== undefined
+      ? ""
+      : `UNFIXED, no witness of the requested behaviour so the head was not moved: ${remaining} (why: ${neutraliseEvidence(witnesses.why)}); `;
   // The gate of the DELIVERED head; a rejected round's reading is reported beside it.
   const gateText = `${i.gate?.verdict ?? "absent"}→${gate?.verdict ?? "absent"}${rejectedGate === undefined ? "" : ` rejectedGate=${rejectedGate}`}`;
   const delivered = await originHead(i, wt);
-  const summary = `proof fix: rounds=${String(rounds)} accepted=${String(accepted)} fixed=${String(fixed)} disputed=${String(disputes.length)} remaining=${String(blocking.length)} gate=${gateText} delivered=${delivered}; REMAINING: ${remaining}${disputedText}${noteText}`;
+  const summary = `proof fix: ${unfixed}rounds=${String(rounds)} accepted=${String(accepted)} fixed=${String(fixed)} disputed=${String(disputes.length)} remaining=${String(blocking.length)} gate=${gateText} delivered=${delivered}; REMAINING: ${remaining}${disputedText}${witnessText}${noteText}`;
   return incomplete === undefined ? { summary } : { summary, incomplete };
 }
 

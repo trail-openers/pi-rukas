@@ -3,6 +3,7 @@
  * (#2751): the reviewer first, then each fixer in turn, on the proof-review fixture's run.
  */
 import type { BuildDispatch } from "../../src/lean/build-types.ts";
+import { put } from "./lean-build-fixture.ts";
 import { type DispatchSpec, git, result } from "./lean-review-fixtures.ts";
 
 /** The fix loop on, the roster off so the direct gate grades the fixture's tiers. */
@@ -31,18 +32,41 @@ export const G_FINDING = "FINDING: LOW | proof-checks/g.sh | sh proof-checks/g.s
 type DispatchOpts = Parameters<BuildDispatch>[1];
 type Child = (spec: DispatchSpec, o?: DispatchOpts) => Promise<ReturnType<typeof result>>;
 
-/** The reviewer first, then each fixer in turn; a fixer past the list replies with nothing. */
+/** Red at the base (no `feature.ts`) and green at the head: the behaviour `ISSUE` asks for, narrowly. */
+export const HAS_ADD =
+  'grep -qs "export const add" feature.ts || { echo "AssertionError: no add()"; exit 1; }\n';
+
+/** A stub witness child: writes `checks` into the scratch tree and names each in the finding grammar. */
+export function witness(checks: Record<string, string>): (wt: string) => string {
+  return (wt) => {
+    for (const [name, body] of Object.entries(checks)) put(wt, name, body);
+    const line = (n: string) => `FINDING: HIGH | ${n} | sh ${n} | ${n} holds`;
+    return [...Object.keys(checks).map(line), "REVIEW: DONE"].join("\n");
+  };
+}
+
+export const isWitnessBrief = (spec: DispatchSpec): boolean =>
+  /^You write witness checks/.test(spec.prompt ?? "");
+
+/**
+ * The reviewer first, then the witness child (each of `witnesses` in turn), then each fixer in turn; a
+ * fixer or a witness child past its list replies with nothing.
+ */
 export function children(
   review: Child,
   fixers: ((wt: string) => string)[],
   seen: (DispatchOpts | undefined)[] = [],
+  witnesses: ((wt: string) => string)[] = [witness({ "proof-witness/w.sh": HAS_ADD })],
 ): Child {
   let n = 0;
+  let w = 0;
   return async (spec, o) => {
-    if (/-proof-/.test(spec.cwd as string)) return review(spec, o);
+    const cwd = spec.cwd as string;
+    if (isWitnessBrief(spec))
+      return result({ role: "developer", text: witnesses[w++]?.(cwd) ?? "" });
+    if (/-proof-/.test(cwd)) return review(spec, o);
     seen.push(o);
-    const fix = fixers[n++];
-    return result({ role: "developer", text: fix === undefined ? "" : fix(spec.cwd as string) });
+    return result({ role: "developer", text: fixers[n++]?.(cwd) ?? "" });
   };
 }
 

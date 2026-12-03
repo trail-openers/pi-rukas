@@ -77,10 +77,11 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   flag("LEAN_DIRECT_LENGTH_REBUY", true),
   // After the direct proof review (LEAN_DIRECT_PROOF_REVIEW below), its proven HIGH/CRITICAL
   // regressions (red at the head, green at the base) are fixed (red at the base too is disclosed) in
-  // a loop bounded by progress: one fixer per round in the run's worktree, a round kept only when a
-  // blocking check turns green, no changed file is back at its base content, no green check or guard
-  // turns red and the direct gate is no worse; a `DISPUTE:` quoting the issue takes a
-  // finding out. `0` is the disclose-only review. The reader is `leanDirectProofFixEnabled` in
+  // a loop bounded by progress: a witness child first writes checks of the behaviour the issue asks for
+  // (red at the base, green at the head; with none the head is not moved), then one fixer per round in
+  // the run's worktree, a round kept only when a blocking check turns green, no witness, green check or
+  // guard turns red and the direct gate is no worse; a `DISPUTE:` quoting one complete sentence of the
+  // issue takes a finding out. The second round in a row without progress ends it. `0` is the disclose-only review. The reader is `leanDirectProofFixEnabled` in
   // lean-direct-proof-fix.ts.
   flag("LEAN_DIRECT_PROOF_FIX", true),
   // A direct-only run's review is ONE reviewer that writes a check per finding in a scratch tree; the
