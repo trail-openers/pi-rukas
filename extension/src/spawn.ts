@@ -299,7 +299,6 @@ async function spawnSpecialistInner(
   // tool-inactivity bound applies to the silence; when it is empty the
   // model-silence bound applies — exactly one budget is armed at any poll.
   const inFlightTools = new InFlightTools();
-  // #2782 — the calls of every segment, not just the last one's (spawn-segments.ts).
   const segments = createDispatchSegments();
   // #1567 — what counts as progress, per spawn (child-progress.ts).
   const childProgress = new ChildProgress();
@@ -348,7 +347,6 @@ async function spawnSpecialistInner(
       ...(reviewBounds.skillRead ? { skillRead: reviewBounds.skillRead } : {}),
     }),
     onLine: (res) => {
-      // #2782 — the accumulator folds every segment, the retrying ones included.
       if (res.agentEnd) lastAgentEnd = segments.observe(res.agentEnd);
       if (res.assistantMessageEnd) lastAssistantMessageEnd = res.assistantMessageEnd;
       // #1827 — the reviewer bounds see every non-echo line. The guard is
