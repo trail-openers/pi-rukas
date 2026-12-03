@@ -299,6 +299,7 @@ async function spawnSpecialistInner(
   // tool-inactivity bound applies to the silence; when it is empty the
   // model-silence bound applies — exactly one budget is armed at any poll.
   const inFlightTools = new InFlightTools();
+  const segments = createDispatchSegments();
   // #1567 — what counts as progress, per spawn (child-progress.ts).
   const childProgress = new ChildProgress();
   // #1827 — the two reviewer bounds (skill re-read cap, post-verdict stop),
@@ -323,7 +324,6 @@ async function spawnSpecialistInner(
   // #1827 — the pump and its bounds live in spawn-inflight.ts: spawn.ts sits at
   // the §12 size cap, and a bound that throws must not cost a live child its
   // whole event stream, so the try/catch is inside the pump rather than here.
-  const segments = createDispatchSegments();
   const stdoutPump = attachStdoutLinePump({
     child,
     handler: createStdoutLineHandler({
