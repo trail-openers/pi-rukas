@@ -5045,6 +5045,18 @@ Source: `extension/src/lean-handback-cause.ts`, `extension/src/lean-errored-revi
 `test-lean-review-incomplete-head-resume.ts` and
 `test-lean-review-incomplete-head-off-arm.ts`.
 
+### Symptom: `work-lean` hands back with `land refused: the review …` and a draft PR
+
+**Symptom:** a `work-lean` run with `autoMerge: true` and green CI ends `handed-back` (exit 10), and the
+PR is a draft. The reason starts with `land refused: the review` or `land refused: no review step`.
+
+**Cause:** no review of this run finished on the head that would have been merged, or one left a
+blocking finding on it. The reason says which. `the review judged X, not Y` is the CI fix round: its
+commit is verified and green, and no review read it.
+
+**Fix:** review the PR yourself and merge it, or start the issue again. No environment variable makes
+lean merge it. See "A landing needs a completed review" in [lean.md](lean.md).
+
 ### Symptom: `work-lean` hands back at once with `failure.kind: "setup"`
 
 **Symptom:** a `work-lean` run ends `handed-back` (exit 10) after one `ready` step, posts nothing on

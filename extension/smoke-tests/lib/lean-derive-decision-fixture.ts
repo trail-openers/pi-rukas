@@ -15,6 +15,7 @@ import type { LeanHandlers } from "../../src/lean/engine.ts";
 import { runLean } from "../../src/lean/engine.ts";
 import { setLeanCommentPoster } from "../../src/lean/io.ts";
 import { withEnv } from "./env-scope.ts";
+import { gitEnv } from "./lean-build-git.ts";
 import { tempGitRepo, worktreeCommit } from "./lean-spec-intake-fixtures.ts";
 
 const BODY = [
@@ -49,7 +50,8 @@ export async function driveDerive(
   writeFileSync(denylist, `${forge?.denylist ?? ""}\n`);
   const slug = forge?.isPrivate === true ? "acme/hidden" : "acme/open";
   if (forge !== undefined) {
-    spawnSync("git", ["-C", dir, "remote", "add", "origin", `https://github.com/${slug}.git`]);
+    const remote = ["remote", "add", "origin", `https://github.com/${slug}.git`];
+    spawnSync("git", remote, { cwd: dir, env: gitEnv() });
     writeFileSync(
       path.join(aux, "gh"),
       [
