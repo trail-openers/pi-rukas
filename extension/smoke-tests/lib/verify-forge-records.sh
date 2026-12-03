@@ -432,3 +432,31 @@ forge_read_note() {
     "${#names[@]}" "$(printf '%s\n' "${shown[@]}" | paste -sd ',' - | sed 's/,/, /g')"
   return 0
 }
+
+# The `index<TAB>path` map `forge_read_note` reads back, built once after collection
+# from the pool's own `JOB_TESTS`. The loop calls this right after `pool_collect` and
+# hands the result to `forge_print_read_note` after the replay: the record half holds
+# the per-job tallies and the replay holds the test paths, and only their pairing says
+# WHICH test made the reads, so the pairing is built here where the note can reach it.
+# It is a function rather than lines in the loop body because the loop sits at the
+# AGENTS.md §12 cap and this is the record half's own naming concern.
+FORGE_READ_MAP=""
+forge_build_read_map() {
+  local total="$1" i
+  FORGE_READ_MAP=""
+  for ((i = 0; i < total; i++)); do
+    FORGE_READ_MAP="${FORGE_READ_MAP:+$FORGE_READ_MAP
+}$i	${JOB_TESTS[$i]}"
+  done
+}
+
+# The loop's one call site for the note: it prints `forge_read_note` over this half's
+# own map, if the map was built. The gate's records and the map live in this file, so
+# the loop does not have to carry the map's name across the replay — and a run whose
+# gate armed nothing has no map and gets no note, which is the same answer
+# `forge_read_note` gives for an empty record set: a disclosure, never a verdict.
+forge_print_read_note() {
+  local run_dir="$1"
+  [ -n "$FORGE_READ_MAP" ] || return 0
+  forge_read_note "$run_dir" "$FORGE_READ_MAP"
+}

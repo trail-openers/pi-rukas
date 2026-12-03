@@ -182,7 +182,7 @@ chmod 700 "$RUN_DIR" 2>/dev/null || true
 # The three names are the whole gate's read path — the arming half dot-sources the
 # record half, so a record file that failed to load would leave the loop counting
 # nothing and calling that cleanliness.
-for _forge_fn in forge_violations_for forge_job_log_path record_forge_calls forge_violated forge_job_verdict forge_violation_report forge_read_note; do
+for _forge_fn in forge_violations_for forge_job_log_path record_forge_calls forge_violated forge_job_verdict forge_violation_report forge_read_note forge_build_read_map forge_print_read_note; do
   if [ "$(type -t "$_forge_fn")" != function ]; then
     echo "error: verify-loop: lib/verify-forge-isolation.sh did not define $_forge_fn — the forge gate is broken; refusing to run" >&2
     exit 2
@@ -191,42 +191,12 @@ done
 unset _forge_fn
 
 
-# #1017 — forbid live spawns in every offline test. Any offline test that
-# reaches the real spawn path (spawnSpecialist) fails loudly in ~5s with the
-# FORBID_LIVE_SPAWN error naming the role and the injection point, instead of
-# silently burning real model tokens and stalling the suite. Live tests
-# (*-live.ts) are skipped before this matters, and a test that needs a (fake)
-# child sets PI_ENSEMBLE_ALLOW_LIVE_SPAWN=1 locally. The canary
-# (test-verify-loop.ts case 8 + fixture-spawn-env.ts) proves this export
-# reaches the child env.
-export PI_ENSEMBLE_FORBID_LIVE_SPAWN=1
-
-# #1043 — the /plan investigation cache lives under the git common dir, which a
-# worktree resolves to the main clone's .git. An offline test that never installs
-# a git-state stub must not write into the real clone's pi-plan-cache, so the
-# real lookup is off here. A test that wants the cache installs a stub
-# (newPlanCache) — the explicit enable; the canary in test-plan-investigation-cache.ts
-# proves this export disables the real lookup.
-export PI_ENSEMBLE_PLAN_CACHE=0
-
-# #1069 — the per-clone review ledger lives under the git common dir, and a
-# worktree's common dir resolves to the main clone's .git. Every test that
-# calls a ledger writer seam (runLensReview / runAdversarialLoop /
-# appendLedgerEntry / writeLensLedgerEntry / writeAdversarialLedgerEntry /
-# finishLensReview) must self-isolate via ONE of:
-#   - an explicit `PI_ENSEMBLE_REVIEW_LEDGER_FILE=<abs-temp>` set at the top
-#     of the test file (honouring an already-set value, e.g. an operator's),
-#   - a temp git repo as the write cwd (the writer keys its file on the
-#     common dir of the CWD it is given, so the write lands in the temp dir),
-#   - a mocked `appendLedgerEntry` (the file mocks the seam before importing
-#     the lens modules, so the real writer never runs).
-# `test-ledger-isolation.ts` enforces this statically: it scans every
-# `smoke-tests/test-*.ts` and fails naming any file that calls a seam without
-# an isolation marker. The gate does NOT export the override globally — the
-# ledger tests (test-review-ledger*.ts, test-review-ledger-973.ts) use temp
-# repos and their writer must write to the temp repo's git dir, not a shared
-# env-var path.
-
+# #1017 / #1043 / #1069 — the offline-suite environment (the live-spawn forbid, the
+# plan-cache switch, and the review-ledger isolation doctrine) lives in
+# verify-offline-env.sh so each file stays under the §12 500-line cap. Sourced here,
+# before the watchdog, pool and reporter halves load, because the ordering is the
+# behaviour: whatever is exported there is what a test child sees.
+. "$(dirname "${BASH_SOURCE[0]}")/verify-offline-env.sh"
 
 # #1365 — the watchdog half (#1014: the per-test bound, the descendant-tree
 # kill, and the timeout marker) lives in verify-kill.sh so each file stays under
@@ -402,18 +372,14 @@ names=()
 # are joined to `names` below so the summary, the tally and the report count them.
 pool_collect "$RUN_DIR" -- "$@"
 total=${#JOB_TESTS[@]}
-# The `index<TAB>path` map the read note reads back, built once after collection from
-# the pool's own array. The record half holds the per-job tallies and the replay holds
-# the paths, and only their pairing says WHICH test made the reads — so the map is
-# handed down rather than re-derived inside the note, which cannot reach a name it
-# never collected. Kept out of the replay loop itself because that loop reads
-# `JOB_TESTS` for its own purposes and the note must not depend on the order those
-# reads happen in.
-FORGE_READ_MAP=""
-for ((i = 0; i < total; i++)); do
-  FORGE_READ_MAP="${FORGE_READ_MAP:+$FORGE_READ_MAP
-}$i	${JOB_TESTS[$i]}"
-done
+# The `index<TAB>path` map the read note reads back, built once after collection by
+# the records half from the pool's own array. The record half holds the per-job
+# tallies and the replay holds the paths, and only their pairing says WHICH test made
+# the reads — so the map is built where the note lives rather than re-derived inside
+# it, which cannot reach a name it never collected. Kept out of the replay loop itself
+# because that loop reads `JOB_TESTS` for its own purposes and the note must not
+# depend on the order those reads happen in.
+forge_build_read_map "$total"
 trap 'interrupt_now 130' INT
 trap 'interrupt_now 143' TERM
 run_pool "$VERIFY_TEST_JOBS"
@@ -495,14 +461,13 @@ done
 forge_gate_verdict
 
 # #2787 — the read tally. One note line, on stdout, after the replay and before the
-# reporting half, naming the tests whose calls the shim refused as reads. It is here
-# rather than in `report_results` because the reporter's stdout contract is pinned
+# reporting half, naming the tests whose calls the shim refused as reads — printed by
+# the records half, which owns the note and the map above. It is here rather than in
+# `report_results` because the reporter's stdout contract is pinned
 # (digest mode prints exactly `P: <n>  F: 0` on an all-pass run, and normal mode
 # prints nothing), and a disclosure that belongs to the GATE travels with the gate:
 # a run whose gate armed nothing gets no note, because it recorded nothing.
-if [ "$(type -t forge_read_note 2>/dev/null)" = function ]; then
-  forge_read_note "$RUN_DIR" "$FORGE_READ_MAP"
-fi
+forge_print_read_note "$RUN_DIR"
 
 # The ceiling verdict and the `TIME <seconds> <file>` lines are emitted by
 # emit_run_timings, in verify-timing.sh — the half that owns both records, and
