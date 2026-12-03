@@ -144,6 +144,88 @@ function fold(events: readonly unknown[]): DispatchSegments {
   );
 }
 
+{
+  // (h5) the join's name half, from the other side: same id, same arguments, a
+  // DIFFERENT tool, and only the later turn carries a result. The row belongs to the
+  // call it answers, so it must not be filed against the earlier call that merely
+  // shares the id — which is what a join on id alone does, and what a fold that left
+  // the tool name out of the identity collapses into.
+  const segments = fold([
+    END([call("call-1", "read", { path: "a.ts" })], true),
+    END([call("call-1", "bash", { path: "a.ts" }), result("call-1", "bash", false, "green")]),
+    END([said("done")]),
+  ]);
+  const set = segments.calls();
+  assert(
+    names(set.toolUses).join() === "read,bash",
+    `(h5) two tools behind one id with the same arguments are two calls (got ${describeCalls(set.toolUses)})`,
+  );
+  assert(
+    set.toolResults.length === 1 &&
+      set.toolResults[0]?.toolName === "bash" &&
+      set.toolResults[0]?.text === "green",
+    `(h5) and its result is filed on the bash call, not the read call it also names (got ${JSON.stringify(set.toolResults)})`,
+  );
+}
+
+{
+  // (h6) two tools behind one id, one result each: each call gets its own row, in the
+  // order the child received them. A ledger that keyed on id alone would keep one.
+  const segments = fold([
+    END([call("c1", "read", { path: "a.ts" }), result("c1", "read", false, "code")], true),
+    END([call("c1", "write", { path: "a.ts" }), result("c1", "write", false, "written")]),
+    END([said("done")]),
+  ]);
+  const set = segments.calls();
+  assert(
+    set.toolResults.map((r) => `${r.toolName}:${r.text}`).join(",") === "read:code,write:written",
+    `(h6) each tool behind the shared id keeps its own row (got ${JSON.stringify(set.toolResults.map((r) => `${r.toolName}:${r.text}`))})`,
+  );
+}
+
+{
+  // (h7) the id half of the identity: two calls that differ ONLY in id are two calls,
+  // each with its own result. A fold that keyed on name and arguments alone — or on
+  // "have I seen this id at all" — collapses them and leaves one of the two rows
+  // unfiled, which is the same `toolUses` / `toolResults` contradiction (h1) fixes.
+  const segments = fold([
+    END([call("call-1", "bash", { command: "ls" }), result("call-1", "bash", false, "one")], true),
+    END([call("call-2", "bash", { command: "ls" }), result("call-2", "bash", false, "two")]),
+    END([said("done")]),
+  ]);
+  const set = segments.calls();
+  assert(
+    set.toolUses.length === 2 && set.toolResults.map((r) => r.text).join(",") === "one,two",
+    `(h7) the same call twice under two ids is two calls with two rows (calls=${String(set.toolUses.length)}, rows=${JSON.stringify(set.toolResults.map((r) => r.text))})`,
+  );
+}
+
+{
+  // (h8) the id is part of the identity, not just a lookup key: one id reused by two
+  // calls of the same tool and the same arguments, each answered. Keying the fold on
+  // "id seen before" (rather than on id + name + arguments) lists one call and files
+  // both results against it — so `toolUses` says one call ran and `toolResults` says
+  // two things happened, the exact contradiction this finding reported.
+  const segments = fold([
+    END([call("call-1", "bash", { command: "ls" })], true),
+    END([call("call-1", "bash", { command: "ls" })], true),
+    END([
+      call("call-1", "bash", { command: "ls" }),
+      result("call-1", "bash", false, "first"),
+      result("call-1", "bash", false, "second"),
+    ]),
+  ]);
+  const set = segments.calls();
+  assert(
+    set.toolUses.length === 1,
+    `(h8) the replayed call is one entry however many segments carry it (got ${String(set.toolUses.length)})`,
+  );
+  assert(
+    set.toolResults.length <= set.toolUses.length,
+    `(h8) and the rows never outnumber the calls, whichever key the fold joined on (calls=${String(set.toolUses.length)}, rows=${String(set.toolResults.length)})`,
+  );
+}
+
 // ── (j) a malformed event is an empty event, not a failed dispatch ───────────────
 
 {
