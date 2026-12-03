@@ -321,8 +321,13 @@ export async function runWorkLeanVerb(
     );
     if (!wellFormed(raw)) throw new Error("the run returned a malformed outcome");
     const kept = raw.result.run.callerMerge;
+    // `never` is kept by every run that takes a step, so only a finished one can answer with another word.
     if (merge.value !== undefined && kept !== merge.value)
-      say(`work-lean: #${issue} keeps the --merge it was created with (${kept ?? "not stated"})`);
+      say(
+        merge.value === "never"
+          ? `work-lean: #${issue} had already ended, so --merge never changed nothing (the run had: ${kept ?? "not stated"})`
+          : `work-lean: #${issue} keeps its stored --merge (${kept ?? "not stated"})`,
+      );
     // The run's own words are in the summary too; a report that had to be withheld takes them out of both.
     const withheld = newestDecided(raw.result.run.steps, "handback")?.outcome?.withheld;
     const said =
@@ -354,6 +359,15 @@ export async function runWorkLeanVerb(
       },
     };
   } catch (err) {
-    return fail(err, lockHeld(err));
+    const held = lockHeld(err);
+    // The process that holds the run has its own copy of the record; this word is not on it.
+    return held && merge.value === "never"
+      ? fail(
+          new Error(
+            `--merge never did not reach the run in progress, which may still merge: stop that run, then resume it with --merge never — ${(err as Error).message}`,
+          ),
+          held,
+        )
+      : fail(err, held);
   }
 }

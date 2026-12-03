@@ -76,7 +76,7 @@ import { prStateOf, prUrlOf, publishedHeadOf, reviewCompleteOf } from "./work-le
 /** `preFixHead`: the full head the newest `review` fix wave started from, saved by the review step before its
  * fixer ran (`holdPreFixHead`, `lean/review-log.ts`); absent when no review recorded one. Lean-only,
  * so it is typed here rather than on the shared `IssueResult`. `mergePermission`: the caller's `--merge`
- * as stored at creation and, once `land` answered, its sentence naming the source; absent on a run that
+ * as the record holds it and, once `land` answered, its sentence naming the source; absent on a run that
  * stated nothing and never reached `land`. */
 type LeanOnly = { preFixHead?: string; mergePermission?: { caller: string; land?: string } };
 

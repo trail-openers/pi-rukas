@@ -16,6 +16,7 @@
  * it can call the forge itself; a host that needs a boundary there runs lean in its own container.
  */
 import { CHILD_ROLE_ENV } from "./child-role-env.ts";
+import { traceWarn } from "./trace.ts";
 
 export type CallerMerge = "allowed" | "never";
 const VALUES: readonly string[] = ["allowed", "never"];
@@ -71,6 +72,25 @@ export async function asLeanRun<T>(fn: () => Promise<T>): Promise<T> {
     if (before === undefined) Reflect.deleteProperty(process.env, LEAN_RUN_ENV);
     else process.env[LEAN_RUN_ENV] = before;
   }
+}
+
+/**
+ * The word given at a resume. `never` wins over whatever the run was created with: it is on the record, then
+ * said, before any step runs, and a write that fails throws, so the run stops. Nothing else changes the
+ * record: a resume may take the permission away and never give it.
+ */
+export function lowerCallerMerge<R extends { issue: number; callerMerge?: CallerMerge }>(
+  run: R,
+  said: CallerMerge | undefined,
+  save: (run: R) => void,
+): R {
+  if (said !== "never" || run.callerMerge === "never") return run;
+  const lowered: R = { ...run, callerMerge: "never" };
+  save(lowered);
+  traceWarn(
+    `lean #${String(run.issue)}: resumed with --merge never (was ${run.callerMerge ?? "not stated"}); this run does not merge`,
+  );
+  return lowered;
 }
 
 /** The record's own field: kept when well-formed, no key when not stated, refused otherwise. */

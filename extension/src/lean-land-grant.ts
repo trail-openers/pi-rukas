@@ -1,7 +1,7 @@
 /**
  * lean-land-grant — may this run merge, and which paths a person merges anyway (#2676).
  *
- * Three sources, read at the run's base commit or stored when the run was created, never from the branch:
+ * Three sources, read at the run's base commit or on the run record, never from the branch:
  *
  *   1. the caller (`lean-caller-merge.ts`), from the run record;
  *   2. `.pi/work.json` `autoMerge`: true is yes, false is no, no key or no file says nothing;
@@ -15,7 +15,7 @@
  * A grant permits the merge and nothing more: the review, CI, head and author checks in `lean/land.ts`
  * still apply, and {@link landPathHold} holds a change to the rules themselves for a person.
  */
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { isFullCommitSha } from "./commit-sha.ts";
 import { execp } from "./exec.ts";
@@ -66,7 +66,8 @@ async function git(cwd: string, argv: string[]): Promise<string> {
     return (await execp("git", opts)).stdout;
   } catch (err) {
     // Not git's own words: they name this host's paths.
-    throw new Error(`git ${argv[0]} failed (exit ${String((err as { code?: unknown }).code)})`);
+    const { code } = err as { code?: unknown };
+    throw Object.assign(new Error(`git ${argv[0]} failed (exit ${String(code)})`), { code });
   }
 }
 
@@ -108,6 +109,20 @@ async function doctrineAtBase(repoRoot: string, base: string): Promise<DoctrineD
   return docs;
 }
 
+/** "; project prose not consulted" when a root document stands at the base; a read that fails claims nothing. */
+async function proseUnread(repoRoot: string, base: string): Promise<string> {
+  const argv = ["ls-tree", "-z", "--full-tree", base, "--", ...DOCTRINE_FILES];
+  const rows = isFullCommitSha(base) ? await git(repoRoot, argv).catch(() => "") : "";
+  return / blob /.test(rows) ? "; project prose not consulted" : "";
+}
+
+/** Is there a `.git`, of any kind, in this directory or above it? */
+function underGit(dir: string): boolean {
+  if (lstatSync(path.join(dir, ".git"), { throwIfNoEntry: false }) !== undefined) return true;
+  const up = path.dirname(dir);
+  return up !== dir && underGit(up);
+}
+
 /** Did the repository ship this run's record? Then the stored grant is the project's word, not a caller's. */
 async function recordIsTracked({ repoRoot, issue }: Ctx): Promise<boolean> {
   let file: string;
@@ -118,17 +133,29 @@ async function recordIsTracked({ repoRoot, issue }: Ctx): Promise<boolean> {
     throw err;
   }
   // Asked where the file really is, so a linked directory or a submodule answers for itself.
-  return (await git(path.dirname(file), ["ls-files", "-z", "--", path.basename(file)])) !== "";
+  const dir = path.dirname(file);
+  try {
+    return (await git(dir, ["ls-files", "-z", "--", path.basename(file)])) !== "";
+  } catch (err) {
+    // 128 is git's answer for "no repository" and for a broken one; only the first has no `.git` above it.
+    if ((err as { code?: unknown }).code === 128 && !underGit(dir)) return false;
+    throw err;
+  }
 }
 
 async function decide(ctx: Ctx, deps: Pick<LandDeps, "loadConfig" | "judge">): Promise<Grant> {
   const { repoRoot, issue, run } = ctx;
   const caller: CallerMerge | undefined = run.callerMerge;
   let protectedPaths: readonly string[] = [];
-  const no = (why: string): Grant => ({ ok: false, why, protectedPaths });
+  // What to do comes first: the result clips the end of a long sentence, and quoted prose can be long.
+  const no = (why: string, next = ""): Grant => ({
+    ok: false,
+    why: `a person merges this run's PR${next}: ${why}`,
+    protectedPaths,
+  });
   const yes = (why: string): Grant => ({ ok: true, why, protectedPaths });
   const base = run.baseSha.slice(0, 12);
-  if (caller === "never") return no("the caller started this run with --merge never");
+  if (caller === "never") return no("the caller said --merge never");
   let config: LandConfig;
   try {
     config = await deps.loadConfig(repoRoot, run.baseSha);
@@ -143,7 +170,9 @@ async function decide(ctx: Ctx, deps: Pick<LandDeps, "loadConfig" | "judge">): P
   if (caller === "allowed") {
     try {
       if (!(await recordIsTracked(ctx)))
-        return yes("the caller started this run with --merge allowed");
+        return yes(
+          `the caller started this run with --merge allowed${await proseUnread(repoRoot, run.baseSha)}`,
+        );
     } catch (err) {
       return no(
         `whether the repository ships this run record could not be read (${await published(repoRoot, messageOf(err))})`,
@@ -151,7 +180,10 @@ async function decide(ctx: Ctx, deps: Pick<LandDeps, "loadConfig" | "judge">): P
     }
     return no("the repository ships this run record, so the grant in it is not a caller's");
   }
-  if (config.autoMerge === true) return yes(`${WORK_CONFIG_FILE} at ${base} sets autoMerge: true`);
+  if (config.autoMerge === true)
+    return yes(
+      `${WORK_CONFIG_FILE} at ${base} sets autoMerge: true${await proseUnread(repoRoot, run.baseSha)}`,
+    );
   let docs: DoctrineDoc[];
   try {
     docs = await doctrineAtBase(repoRoot, run.baseSha);
@@ -160,12 +192,13 @@ async function decide(ctx: Ctx, deps: Pick<LandDeps, "loadConfig" | "judge">): P
       `the project's documents at the run's base could not be read (${await published(repoRoot, messageOf(err))})`,
     );
   }
-  const how = `start the run with --merge allowed, or set autoMerge: true in ${WORK_CONFIG_FILE}`;
-  if (docs.length === 0) return no(`nothing states that this run may merge; ${how}`);
+  // This run keeps its answer, so the option is named for a new run only.
+  const how = ` (a new run may merge if started with --merge allowed, or with autoMerge: true in ${WORK_CONFIG_FILE} at its base)`;
+  if (docs.length === 0) return no("nothing states that this run may merge", how);
   const asked = { repoRoot, issues: [issue] };
   const verdict = await askPolicy(deps.judge(repoRoot), MERGE_POLICY_QUESTION, docs, asked);
   const said = await published(repoRoot, verdict.reason);
-  return verdict.permitted ? yes(said) : no(`${said}; ${how}`);
+  return verdict.permitted ? yes(said) : no(said, how);
 }
 
 /** The permission, with the sentence that names its source. Never throws: a failure is a "no". */

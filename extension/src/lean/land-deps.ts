@@ -48,7 +48,7 @@ export interface LandDeps {
   /** Every path the PR's own commits touch, over the pinned head. */
   changedPaths: (root: string, branch: string, head: string) => Promise<ProtectedMergeRead>;
   /**
-   * The merge-author gate: is the PR's author in `.pi/merge-authors` at the run's base commit? Production is
+   * The merge-author gate: is the PR's author in `.pi/merge-authors`, when the base has one? Production is
    * the shared gate the driver's `merged` step and the merge guard also call, so no path drifts on what the
    * allowlist means.
    */

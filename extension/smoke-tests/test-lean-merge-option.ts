@@ -10,6 +10,7 @@ import { execp } from "../src/exec.ts";
 import { forgeReadChildEnv } from "../src/child-forge-env.ts";
 import { runWorkLeanVerb } from "../src/headless/work-lean.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import { LeanLockError } from "../src/lean/lock.ts";
 import { createRun } from "../src/lean/state.ts";
 
 const { assert, failures } = makeAssert();
@@ -17,22 +18,24 @@ const ENV = "PI_ENSEMBLE_LEAN_MERGE";
 const MARK = "PI_ENSEMBLE_LEAN_RUN";
 const CLEAN = [ENV, MARK, "PI_ENSEMBLE_ROLE", "PI_ENSEMBLE_SUBAGENT_MODE"];
 
-async function verb(argv: string[], env: Record<string, string> = {}) {
+async function verb(argv: string[], env: Record<string, string> = {}, kept?: "allowed" | "never", held = false) {
   const before = Object.fromEntries(CLEAN.map((k) => [k, process.env[k]]));
   for (const k of CLEAN) delete process.env[k];
   Object.assign(process.env, env);
   const calls: Record<string, unknown>[] = [];
+  const said: string[] = [];
   let childEnv = "";
   try {
-    const ctx = { repoRoot: "/nonexistent", host: { sendUserMessage: () => undefined } } as never;
+    const ctx = { repoRoot: "/nonexistent", host: { sendUserMessage: (t: string) => void said.push(t) } } as never;
     const out = await runWorkLeanVerb(argv, ctx, async (_root, _issue, opts) => {
       calls.push({ ...opts });
       childEnv = (await execp("env", { argv: [] })).stdout;
-      const run = createRun({ issue: 7, version: "t", models: {}, baseSha: "", branch: "" });
+      if (held) throw new LeanLockError("run already in progress (x) for issue 7");
+      const run = createRun({ issue: 7, version: "t", models: {}, baseSha: "", branch: "", callerMerge: kept });
       const done = { ...run, state: "handed-back" as const, result: { code: 10, reason: "done" } };
       return { summary: "done", result: { run: done, code: 10, state: "handed-back" as const } };
     });
-    return { out, calls, childEnv, markLeft: process.env[MARK] };
+    return { out, calls, said: said.join("\n"), childEnv, markLeft: process.env[MARK] };
   } finally {
     for (const [k, v] of Object.entries(before))
       if (v === undefined) delete process.env[k];
@@ -89,6 +92,30 @@ for (const [argv, env] of [
 for (const argv of [["7"], ["7", "--merge", "never"]]) {
   const { out } = await verb(argv, { [MARK]: "1" });
   assert(out.exitCode === 10, `${argv.join(" ")} inside a run: no grant, so it is not refused`);
+}
+
+// ── a word this call could not act on is said, not dropped ─────────────────
+for (const [word, kept, want] of [
+  ["never", "allowed", /had already ended.*--merge never changed nothing.*allowed/],
+  ["never", undefined, /had already ended.*--merge never changed nothing.*not stated/],
+  ["allowed", "never", /keeps its stored --merge \(never\)/],
+  ["allowed", undefined, /keeps its stored --merge \(not stated\)/],
+] as ["allowed" | "never", "allowed" | "never" | undefined, RegExp][]) {
+  const { said } = await verb(["7", "--merge", word], {}, kept);
+  assert(want.test(said), `--merge ${word} over a run that kept ${String(kept)}: the host is told (${said})`);
+}
+for (const [argv, told] of [
+  [["7", "--merge", "never"], true],
+  [["7", "--merge", "allowed"], false],
+  [["7"], false],
+] as [string[], boolean][]) {
+  const { out, said } = await verb(argv, {}, undefined, true);
+  const message = (out.doc.error as { message?: string } | undefined)?.message ?? "";
+  const re = /--merge never did not reach the run in progress.*stop that run/;
+  assert(
+    out.exitCode === 40 && re.test(message) === told && re.test(said) === told && /in progress \(x\)/.test(message),
+    `${argv.join(" ")} while another process holds the run: exit 40, told ${String(told)} (${message})`,
+  );
 }
 
 // ── every model child, whichever session spawns it ─────────────────────────

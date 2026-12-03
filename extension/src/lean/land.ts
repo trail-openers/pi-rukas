@@ -15,12 +15,10 @@
  *      evidence (`gatherMergeEvidence`) reports the head the CI verdict was read
  *      at, from the same read as `mergeStateStatus`; it must equal the newest
  *      decided `verify`'s `verifiedHead`. Anything else → `refused`, naming both.
- *   3. **May this author's PR be landed at all?** The PR's author must be
- *      listed in `.pi/merge-authors` at the run's `baseSha` — the same gate file,
- *      the same base commit, and the same shared function (`heldForMergeAuthor`,
- *      via `deps.checkAuthor`) the `/work` driver's `merged` step and the merge
- *      guard call. An allowlist that is absent, unreadable or empty, and an
- *      author the forge did not report, all → `refused`. No override reaches it:
+ *   3. **May this author's PR be landed at all?** Asked when `.pi/merge-authors` exists at the run's
+ *      `baseSha`; absent, every author passes. The same shared function (`heldForMergeAuthor`, via
+ *      `deps.checkAuthor`) the `/work` driver and the merge guard call. An author it does not list or the
+ *      forge did not report, and a list that is unreadable or empty → `refused`. No override reaches it:
  *      a grant says that landing is permitted, not that this person's PR may be landed.
  *
  *   4. **Did a review finish on that head?** `landReviewRefusal` (`lean-land-review.ts`), asked once the

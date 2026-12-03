@@ -6,14 +6,17 @@
  * with a complete review and a green CI, so the permission is the one thing that differs and "did it
  * merge" is read off the forge. The judge is a stub that counts its calls: no model is called.
  */
-import { rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { landGrant } from "../src/lean-land-grant.ts";
 import { landDeps } from "../src/lean/land-deps.ts";
 import { landOutcome } from "../src/lean/land.ts";
 import { leanIssueResult } from "../src/headless/work-lean-result.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import { reviewOutcome } from "../src/lean/review.ts";
 import { runWorkLean } from "../src/lean/command.ts";
-import { type Outcome, loadRun, saveRun } from "../src/lean/state.ts";
+import { type Outcome, createRun, loadRun, saveRun } from "../src/lean/state.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import { type LandRig, cleanupRigs, landRig, walk } from "./lib/lean-land-review-rig.ts";
@@ -91,14 +94,16 @@ const md = (text: string) => ({ "AGENTS.md": `# Rules\n\n${text}\n` });
 const rows: Row[] = [
   // ── the caller, with no project file at all ────────────────────────────────
   ["no project file, --merge allowed", { workJson: null, caller: "allowed" }, true, 0, /caller.*--merge allowed/],
-  ["no project file, nothing stated", { workJson: null }, false, 0, /--merge allowed/],
+  ["no project file, nothing stated", { workJson: null }, false, 0, /a new run may merge if started with --merge allowed.*nothing states/],
   ["work.json silent, --merge allowed", { caller: "allowed" }, true, 0, /--merge allowed/],
+  ["--merge allowed, AGENTS.md is not asked", { caller: "allowed", base: md(NO), judge: forbidding }, true, 0, /--merge allowed; project prose not consulted/],
+  ["--merge allowed, CLAUDE.md is not asked", { caller: "allowed", base: { "CLAUDE.md": `${NO}\n` }, judge: forbidding }, true, 0, /--merge allowed; project prose not consulted/],
   ["--merge never beats autoMerge true", { caller: "never", workJson: json({ autoMerge: true }) }, false, 0, /--merge never/],
   ["--merge never beats granting prose", { caller: "never", base: md(YES), judge: granting }, false, 0, /--merge never/],
   ["--merge allowed, autoMerge false", { caller: "allowed", workJson: json({ autoMerge: false }) }, false, 0, /autoMerge: false/],
   // ── .pi/work.json ──────────────────────────────────────────────────────────
   ["autoMerge true", { workJson: json({ autoMerge: true }) }, true, 0, /autoMerge: true/],
-  ["autoMerge true, forbidding prose is not asked", { workJson: json({ autoMerge: true }), base: md(NO), judge: forbidding }, true, 0, /autoMerge: true/],
+  ["autoMerge true, forbidding prose is not asked", { workJson: json({ autoMerge: true }), base: md(NO), judge: forbidding }, true, 0, /autoMerge: true; project prose not consulted/],
   ["autoMerge false beats granting prose", { workJson: json({ autoMerge: false }), base: md(YES), judge: granting }, false, 0, /autoMerge: false/],
   ["invalid work.json, --merge allowed", { caller: "allowed", workJson: json({ autoMerge: "yes" }) }, false, 0, /could not be read/],
   ["unparsable work.json", { workJson: "{" }, false, 0, /could not be read/],
@@ -137,12 +142,23 @@ for (const forge of ["github", "gitlab"] as Forge[])
         doc.mergePermission?.caller === (c.caller ?? "not stated"),
       `${label}: the result names the source and the caller's value (${JSON.stringify(doc.mergePermission)})`,
     );
+    const unasked = asked === 0 && ("AGENTS.md" in (c.base ?? {}) || "CLAUDE.md" in (c.base ?? {}));
     if (lands) {
+      assert(
+        /prose not consulted/.test(land?.reason ?? "") === unasked,
+        `${label}: "prose not consulted" exactly when a document stood there unread (${land?.reason})`,
+      );
       assert(
         r.state === "landed" && f.mergedAt === git(rig.origin, "rev-parse", `refs/heads/${BRANCH}`),
         `${label}: landed, pinned to the reviewed head (${r.state})`,
       );
     } else {
+      const told = [land?.reason, doc.mergePermission?.land, doc.failure?.message, said];
+      assert(
+        /author/.test(name) ||
+          told.every((t) => /a person merges/.test(t ?? "") && !/start the run/.test(t ?? "")),
+        `${label}: the record, the result and the comment say a person merges this PR (${JSON.stringify(told)})`,
+      );
       assert(
         r.code === 10 && !f.draft && (why.test(said) || /author/.test(name)) && why.test(doc.failure?.message ?? ""),
         `${label}: handed back as a ready PR, the comment and the result say why (${r.code} ${f.draft} ${said.slice(0, 300)})`,
@@ -213,36 +229,36 @@ for (const c of [{}, { base: md("Be nice."), judge: says({ verdict: "unstated" }
   assert(!f.merged && r.code === 10, `PI_ENSEMBLE_MERGE_AUTHORITY=0: nothing merged (${walk(r.run)})`);
 }
 
-// ── a resume keeps the value the run was created with ──────────────────────
-for (const [first, second, lands] of [
-  ["allowed", undefined, true],
-  ["allowed", "never", true],
-  ["never", "allowed", false],
-  [undefined, "allowed", false],
-] as [Caller | undefined, Caller | undefined, boolean][]) {
-  const { rig } = await rigFor("github", {});
-  const land = rig.handlers.land;
-  rig.handlers.land = () => {
-    throw Object.assign(new Error("killed"), { killed: true });
-  };
-  await rig.drive(first === undefined ? {} : { callerMerge: first });
-  const { result: _stamp, ...rest } = rig.stored();
-  saveRun(rig.repoRoot, {
-    ...rest,
-    state: "land",
-    steps: rest.steps.map((s) =>
-      s.state === "land" ? { key: s.key, state: s.state, startedAt: s.startedAt } : s,
-    ),
-  });
-  rig.handlers.land = land as NonNullable<typeof land>;
-  const r = await rig.drive(second === undefined ? {} : { callerMerge: second });
-  assert(
-    rig.forge.read().merged === lands &&
-      (r.run as unknown as { callerMerge?: string }).callerMerge === first &&
-      (rig.stored() as unknown as { callerMerge?: string }).callerMerge === first,
-    `resume, created ${String(first)}, resumed ${String(second)}: the stored value decides (${walk(r.run)})`,
-  );
-}
+// ── a resume may lower the stored value and never raises it ────────────────
+for (const [first, second, kept, lands] of [
+  ["allowed", undefined, "allowed", true],
+  ["allowed", "never", "never", false],
+  ["never", undefined, "never", false],
+  ["never", "allowed", "never", false],
+  [undefined, "allowed", undefined, false],
+  [undefined, "never", "never", false],
+] as [Caller | undefined, Caller | undefined, Caller | undefined, boolean][])
+  // A process that died inside `land`, and one that died after `ci` and before `land`.
+  for (const died of ["in land", "before land"]) {
+    const { rig } = await rigFor("github", first === undefined && second === "never" ? { workJson: json({ autoMerge: true }) } : {});
+    const land = rig.handlers.land;
+    rig.handlers.land = () => {
+      throw Object.assign(new Error("killed"), { killed: true });
+    };
+    await rig.drive(first === undefined ? {} : { callerMerge: first });
+    const { result: _stamp, ...rest } = rig.stored();
+    const before = rest.steps.filter((s) => s.state !== "land" && s.state !== "handback");
+    const pending = rest.steps
+      .filter((s) => s.state === "land")
+      .map((s) => ({ key: s.key, state: s.state, startedAt: s.startedAt }));
+    saveRun(rig.repoRoot, { ...rest, state: "land", steps: died === "in land" ? [...before, ...pending] : before });
+    rig.handlers.land = land as NonNullable<typeof land>;
+    const r = await rig.drive(second === undefined ? {} : { callerMerge: second });
+    assert(
+      rig.forge.read().merged === lands && r.run.callerMerge === kept && rig.stored().callerMerge === kept,
+      `resume, died ${died}, created ${String(first)}, resumed ${String(second)}: ${String(kept)} decides (${walk(r.run)} ${String(r.run.callerMerge)})`,
+    );
+  }
 {
   const { rig } = await rigFor("github", {});
   await rig.drive({ callerMerge: "never" });
@@ -277,6 +293,49 @@ for (const caller of ["allowed", "never", undefined] as (Caller | undefined)[]) 
   const why = r.run.steps.find((s) => s.state === "land")?.outcome?.reason ?? "";
   assert(!f.merged && /run record/.test(why), `a tracked run record: the stored grant is refused (${why})`);
 }
+
+// ── where the record lies: outside every repository it is not tracked, a git that fails is no answer ──
+const elsewhere: string[] = [];
+const movedTo = (prepare: (dir: string) => void) => (rig: LandRig) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "lean-state-elsewhere-"));
+  elsewhere.push(dir);
+  renameSync(`${rig.repoRoot}/.pi/lean-state`, `${dir}/state`);
+  symlinkSync(`${dir}/state`, `${rig.repoRoot}/.pi/lean-state`);
+  prepare(dir);
+};
+for (const [name, prepare, lands] of [
+  ["outside every repository", () => undefined, true],
+  ["in another repository, untracked", (dir) => void git(dir, "init", "-q"), true],
+  ["in another repository, tracked", (dir) => void (git(dir, "init", "-q"), git(dir, "add", "-f", "state/7.json")), false],
+  ["under a broken .git", (dir) => writeFileSync(`${dir}/.git`, "gitdir: /nonexistent\n"), false],
+  ["in a repository with a broken index", (dir) => void (git(dir, "init", "-q"), writeFileSync(`${dir}/.git/index`, "x")), false],
+] as [string, (dir: string) => void, boolean][]) {
+  const { f, r } = await drive("github", { caller: "allowed", before: movedTo(prepare) });
+  const why = r.run.steps.find((s) => s.state === "land")?.outcome?.reason ?? "";
+  assert(f.merged === lands, `state directory ${name}: lands ${String(lands)} (${why})`);
+}
+
+// ── the two reads, asked of the grant itself ───────────────────────────────
+{
+  const dir = mkdtempSync(path.join(tmpdir(), "lean-state-elsewhere-"));
+  elsewhere.push(dir);
+  const run = createRun({ issue: 7, version: "t", models: {}, baseSha: "a".repeat(40), branch: BRANCH, callerMerge: "allowed" });
+  const deps = { loadConfig: async () => ({}), judge: () => Promise.reject(new Error("not asked")) } as never;
+  const noBase = await landGrant({ repoRoot: dir, issue: 7, run }, deps);
+  assert(
+    noBase.ok && !/prose/.test(noBase.why),
+    `an existence read that fails stops nothing and claims nothing (${noBase.why})`,
+  );
+  saveRun(dir, run);
+  mkdirSync(`${dir}/bin`);
+  writeFileSync(`${dir}/bin/git`, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const PATH = process.env.PATH;
+  process.env.PATH = `${dir}/bin:${PATH}`;
+  const failing = await landGrant({ repoRoot: dir, issue: 7, run }, deps);
+  process.env.PATH = PATH;
+  assert(!failing.ok && /could not be read/.test(failing.why), `a git that fails otherwise refuses (${failing.why})`);
+}
+for (const dir of elsewhere) rmSync(dir, { recursive: true, force: true });
 
 // ── quoted repository text is inert and checked before it is published ─────
 {

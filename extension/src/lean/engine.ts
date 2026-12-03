@@ -10,6 +10,7 @@
  * `error-outcome.ts`.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { lowerCallerMerge } from "../lean-caller-merge.ts";
 import { reportErroredReview } from "../lean-errored-review-report.ts";
 import { handlerErrorReason } from "../lean-handler-error-reason.ts";
 import { trace } from "../trace.ts";
@@ -78,7 +79,7 @@ export interface RunLeanOpts {
   handlers: LeanHandlers;
   /** Injected clock; the engine's only clock. */
   now?: () => number;
-  /** Fields a brand-new run starts with; ignored when a state file exists. */
+  /** Fields a brand-new run starts with; of a resumed one only `callerMerge: "never"` counts. */
   seed?: Partial<
     Pick<
       LeanRun,
@@ -350,6 +351,7 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
         if (refusal !== undefined) throw new LeanStateError(refusal);
         return { run, code: run.result.code, state: run.state };
       }
+      run = lowerCallerMerge(run, opts.seed?.callerMerge, drive.save);
       if (run.state === "land" && !landEarned(run))
         // The fold reached `land` through `next()`, the edge check, not the arrival check.
         return ended(drive, run, "handed-back", landRefusal(run));
