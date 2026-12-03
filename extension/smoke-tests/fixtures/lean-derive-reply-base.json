@@ -181,5 +181,83 @@
       "text": "",
       "parsed": null
     }
+  ],
+  "besideDecision": [
+    {
+      "text": "```pi-spec v1\n{\"problem\":\"p\",\"criteria\":[{\"id\":\"AC1\",\"text\":\"x returns 1\",\"verify\":\"test\"}],\"size\":\"S\"}\n```\nDECISION: none",
+      "got": {
+        "spec": {
+          "problem": "p",
+          "criteria": [
+            {
+              "id": "AC1",
+              "text": "x returns 1",
+              "verify": "test"
+            }
+          ],
+          "size": "S"
+        }
+      }
+    },
+    {
+      "text": "**DECISION:** one reading is clearly the likely one.\n```pi-spec v1\n{\"problem\":\"p\",\"criteria\":[{\"id\":\"AC1\",\"text\":\"x returns 1\",\"verify\":\"test\"}],\"size\":\"S\"}\n```",
+      "got": {
+        "spec": {
+          "problem": "p",
+          "criteria": [
+            {
+              "id": "AC1",
+              "text": "x returns 1",
+              "verify": "test"
+            }
+          ],
+          "size": "S"
+        }
+      }
+    },
+    {
+      "text": "```pi-spec v1\n{\"problem\":\"p\",\"criteria\":[{\"id\":\"AC1\",\"text\":\"x returns 1\",\"verify\":\"test\"}],\"size\":\"S\"}\n```\nDECISION:\nQ: which?\n> It should retry twice.",
+      "got": {
+        "spec": {
+          "problem": "p",
+          "criteria": [
+            {
+              "id": "AC1",
+              "text": "x returns 1",
+              "verify": "test"
+            }
+          ],
+          "size": "S"
+        }
+      }
+    },
+    {
+      "text": "DECISION:\nQ: which?\n> It should retry twice.\n```pi-spec v1\n{\"problem\":\"p\",\"criteria\":[{\"id\":\"AC1\",\"text\":\"x returns 1\",\"verify\":\"test\"}],\"size\":\"S\"}\n```",
+      "got": {
+        "spec": {
+          "problem": "p",
+          "criteria": [
+            {
+              "id": "AC1",
+              "text": "x returns 1",
+              "verify": "test"
+            }
+          ],
+          "size": "S"
+        }
+      }
+    },
+    {
+      "text": "DECISION:\nQ: which?\n> It should retry twice.\n```pi-spec v1\n{nope\n```",
+      "got": {
+        "error": "the spec-derive child returned no parsable pi-spec v1 block"
+      }
+    },
+    {
+      "text": "DECISION: which rows?",
+      "got": {
+        "error": "the spec-derive child returned no parsable pi-spec v1 block"
+      }
+    }
   ]
 }
