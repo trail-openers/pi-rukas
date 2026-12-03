@@ -6,14 +6,14 @@
  * line with one to three questions says the issue leaves something open whose answer changes what is
  * built ({@link parseDecisionReply}); the run then ends not-ready with those questions. Each question must
  * quote one sentence of the issue, which keeps a child from asking about something nobody wrote. A reply
- * that breaks a rule of the second shape is refused rather than read as the first: a contract next to an
- * open question is a guess.
+ * with the opener of a spec block is always read as the first shape, whatever else it says.
  */
+import { inert, plain, visibleText } from "./lean-derive-inert.ts";
 import { GUARD_MAX, type Guard, isRegressionGuard } from "./lean/derive-guards.ts";
 import { type PiSpec, SPEC_INFO, fencedBlocks, normalizeProse, parsePiSpec } from "./lean/spec.ts";
 import type { Step } from "./lean/state.ts";
 import { fenceText, oneLine } from "./lean/text-fence.ts";
-import { criterionText, neutraliseFenceRuns, piSpecFromBullets, sizeOf } from "./pi-spec-map.ts";
+import { clip, criterionText, piSpecFromBullets, sizeOf } from "./pi-spec-map.ts";
 
 /** The most criteria the deriving child may return: the count at which the mapper
  * still calls the change `M`. NOT the mapper's embedding cap (12) and not to be
@@ -40,6 +40,10 @@ const DECISION_MAX = 3;
  * and `failure.message` to 500, so three questions at this bound are whole in both. */
 const QUESTION_MAX = 160;
 
+/** How much of a quoted sentence is posted. With {@link DECISION_MAX} and {@link QUESTION_MAX} it holds the
+ * comment under 2,000 characters, where the forge's limit is 65,536. */
+const QUOTE_MAX = 300;
+
 /** The `reason` on the `ready` step of a run that ended on a DECISION reply, and the headless
  * `failure.kind` it is projected to. */
 export const NEEDS_DECISION = "needs-decision";
@@ -62,10 +66,7 @@ export const DECISION_BRIEF = [
   "> <the sentence>",
 ].join("\n");
 
-/** A line that opens a DECISION reply, however the child decorated it. */
-const DECISION_LINE = /^[ \t>#*_]*DECISION\b[*_]*:/m;
-
-/** The opener of a spec block, closed or not: a truncated one beside a question is still both shapes. */
+/** The opener of a spec block, closed or not. A reply that has one is a spec reply. */
 const SPEC_OPENER = /^[ \t]*(?:`{3,}|~{3,})[ \t]*pi-spec\b/m;
 
 const LIST_MARK = /^\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\[[ xX]\]\s+)?/;
@@ -73,7 +74,7 @@ const LIST_MARK = /^\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\[[ xX]\]\s+)?/;
 /** One sentence as it is compared: layout, outer quotes and the closing mark do not count. Every repeat is
  * bounded, so an issue of nothing but dots stays cheap to read. */
 function sentenceKey(s: string): string {
-  return normalizeProse(s)
+  return plain(s)
     .replace(/^["“']{1,3}|["”']{1,3}$/g, "")
     .replace(/[.!?:;]{1,3}$/, "");
 }
@@ -86,7 +87,7 @@ function issueSentences(body: string): Set<string> {
   const units: string[] = [];
   let paragraph = "";
   let lines = "";
-  for (const line of [...body.split(/\r?\n/), ""]) {
+  for (const line of [...visibleText(body).split(/\r?\n/), ""]) {
     const text = line.replace(LIST_MARK, "");
     const heading = /^\s*#{1,6}\s/.test(text);
     if (text.trim() === "" || heading || text !== line.trimStart()) {
@@ -113,40 +114,39 @@ function issueSentences(body: string): Set<string> {
   );
 }
 
-/** Untrusted text on its way into an issue comment: no fence and no HTML comment can open in it. */
-function inert(s: string): string {
-  return neutraliseFenceRuns(normalizeProse(s)).replace(/<!--/g, "<!- -");
-}
-
 /**
  * The reply as a request for a decision: one rule per question (the question, then its quote on a line of
- * its own), `refused` with the cause when the reply tries that shape and breaks it, or `undefined` when it
- * does not try. `body` is the issue body the quotes are looked up in.
+ * its own, both {@link inert}), `refused` with the cause when the reply tries that shape and breaks it, or
+ * `undefined` when it does not try: it has no bare `DECISION:` line, or it has a spec block's opener. `body`
+ * is the issue body the quotes are looked up in, as a reader sees it.
  */
 export function parseDecisionReply(
   text: string,
   body: string,
 ): { rules: string[] } | { refused: string } | undefined {
-  if (text.length > REPLY_MAX_CHARS || !DECISION_LINE.test(text)) return undefined;
-  if (SPEC_OPENER.test(text)) return { refused: "it has both a pi-spec block and a DECISION" };
+  if (text.length > REPLY_MAX_CHARS || SPEC_OPENER.test(text)) return undefined;
   const lines = text.split(/\r?\n/).map((l) => l.trim());
   const at = lines.indexOf("DECISION:");
-  if (at < 0) return { refused: "the DECISION: line carries other text" };
+  if (at < 0) return undefined;
   const rest = lines.slice(at + 1).filter((l) => l !== "");
   const sentences = issueSentences(body);
   const rules: string[] = [];
   for (let i = 0; i < rest.length; i += 2) {
     const asked = /^Q:(.*)$/.exec(rest[i] ?? "")?.[1];
-    if (asked === undefined) return { refused: `unexpected line ${oneLine(rest[i] ?? "", 80)}` };
+    if (asked === undefined)
+      return { refused: `unexpected line ${clip(inert(rest[i] ?? ""), 80)}` };
     const question = inert(asked);
     if (question === "") return { refused: "an empty question" };
     if (oneLine(question, text.length * 2).length > QUESTION_MAX)
       return { refused: `a question longer than ${String(QUESTION_MAX)} characters` };
-    const quote = /^>(.*)$/.exec(rest[i + 1] ?? "")?.[1];
-    if (quote === undefined) return { refused: "a question with no quote on the next line" };
-    if (!sentences.has(sentenceKey(quote.replace(LIST_MARK, ""))))
-      return { refused: `a quote that is not a sentence of the issue: ${oneLine(quote, 80)}` };
-    rules.push(`${question}\n  > ${inert(quote)}`);
+    const quoted = /^>(.*)$/.exec(rest[i + 1] ?? "")?.[1];
+    if (quoted === undefined) return { refused: "a question with no quote on the next line" };
+    const quote = visibleText(quoted).replace(LIST_MARK, "");
+    if (!sentences.has(sentenceKey(quote)))
+      return { refused: `a quote that is not a sentence of the issue: ${clip(inert(quote), 80)}` };
+    const shown = inert(quote);
+    const cut = shown.length > QUOTE_MAX ? `${clip(shown, QUOTE_MAX)}… (clipped)` : shown;
+    rules.push(`${question}\n  > ${cut}`);
   }
   if (rules.length === 0) return { refused: "no question" };
   if (rules.length > DECISION_MAX)

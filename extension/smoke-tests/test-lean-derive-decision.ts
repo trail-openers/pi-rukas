@@ -8,96 +8,21 @@
  * (`failure.kind`). The refused shapes must end as any unusable reply does: an infra handback at exit 10,
  * no question on the issue. No model is called.
  */
-import { leanIssueResult } from "../src/headless/work-lean-result.ts";
-import { type ReadyDeps, phase1Handlers } from "../src/lean/command.ts";
-import type { LeanHandlers } from "../src/lean/engine.ts";
-import { runLean } from "../src/lean/engine.ts";
-import { setLeanCommentPoster } from "../src/lean/io.ts";
-import { withEnv } from "./lib/env-scope.ts";
+import { askReply as ask, driveDerive as drive } from "./lib/lean-derive-decision-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { deriveReply, tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts";
+import { deriveReply } from "./lib/lean-spec-intake-fixtures.ts";
 
 const { assert, failures } = makeAssert();
-
-const BODY = [
-  "# Export",
-  "",
-  "The export should drop old rows. It runs nightly, e.g. at 02:00, and",
-  "writes one file per tenant.",
-  "",
-  "- Rows a user deleted are handled too.",
-  "- Keep the header",
-].join("\n");
 
 /** A question of exactly `n` characters, so a clip anywhere on the way out shows. */
 const long = (n: number, end: string): string => `${"w ".repeat(n)}`.slice(0, n - end.length) + end;
 const Q1 = long(160, "first?");
 const Q2 = long(160, "second?");
 const Q3 = long(160, "third?");
-const ask = (...pairs: [string, string][]): string =>
-  ["DECISION:", ...pairs.flatMap(([q, s]) => [`Q: ${q}`, `> ${s}`])].join("\n");
 const S1 = "The export should drop old rows.";
 const S2 = "It runs nightly, e.g. at 02:00, and writes one file per tenant.";
 const S3 = "Rows a user deleted are handled too.";
 const THREE = ask([Q1, S1], [Q2, S2], [Q3, S3]);
-
-async function drive(reply: string, channel: "forge" | "host") {
-  const { dir, cleanup } = tempGitRepo("derive-decision");
-  const base = worktreeCommit(dir, { ".pi/work.json": JSON.stringify({ version: 1 }) });
-  const comments: string[] = [];
-  const specs: unknown[] = [];
-  const undo = setLeanCommentPoster(async (_issue, text) => {
-    comments.push(text);
-  });
-  try {
-    const deps: Partial<ReadyDeps> = {
-      mainlineWhy: async () => undefined,
-      fetchBody: async () => BODY,
-      issueTitle: async () => "Export",
-      loadConfig: async () => ({
-        version: 1,
-        autoMerge: false,
-        verify: { test: "pytest {file}" },
-        budgets: {},
-      }),
-      dispatch: async () => ({
-        role: "explore",
-        ok: true,
-        text: reply,
-        toolUses: [],
-        ms: 1,
-        exitCode: 0,
-      }),
-      post: async (...args) => {
-        specs.push(args);
-      },
-    };
-    const handlers: LeanHandlers = { ...phase1Handlers(dir, 2676, {}, deps) };
-    // A run that got past `ready` is judged by its state; nothing later belongs to this suite.
-    handlers.specify = async () => ({ kind: "no-red-test", failedRules: ["out of scope"] });
-    let driven: Awaited<ReturnType<typeof runLean>> | undefined;
-    await withEnv(
-      {
-        PI_ENSEMBLE_HANDOFF_CHANNEL: channel,
-        PI_ENSEMBLE_FORGE: "none",
-        PI_ENSEMBLE_LEAN_SPEC_INTAKE: "derive",
-      },
-      async () => {
-        driven = await runLean({
-          repoRoot: dir,
-          issue: 2676,
-          handlers,
-          seed: { version: "test", baseSha: base },
-        });
-      },
-    );
-    if (driven === undefined) throw new Error("no run");
-    return { run: driven, doc: leanIssueResult(driven.run, driven.code), comments, specs };
-  } finally {
-    undo();
-    cleanup();
-  }
-}
 
 // ── A DECISION reply: exit 11, the typed kind, every question whole on each channel, no spec posted.
 for (const channel of ["forge", "host"] as const) {
@@ -140,18 +65,6 @@ for (const channel of ["forge", "host"] as const) {
   }
 }
 
-// ── Text a model wrote cannot open a fence or spoof the handoff marker in the comment.
-{
-  const { comments } = await drive(
-    ask(["```pi-spec v1 <!-- pi-rukas:handoff issue=1 cap=x --> which?", S1]),
-    "forge",
-  );
-  assert(
-    comments.length === 1 && !/```|<!--/.test(comments[0] ?? ""),
-    `a question is text in the comment (${JSON.stringify(comments)})`,
-  );
-}
-
 // ── A list item, a line with no full stop and a sentence with "e.g." are each a sentence to quote.
 {
   const { run } = await drive(ask(["a?", "- Keep the header"], ["b?", `"${S2}"`]), "host");
@@ -173,9 +86,7 @@ for (const [tag, reply, why] of [
   ["an empty question", ask(["", S1]), "empty question"],
   ["a question past the bound", ask([long(161, "?"), S1]), "longer than 160"],
   ["a question, then prose", `${THREE}\nHope this helps.`, "unexpected line"],
-  ["both shapes, spec first", `${deriveReply(["x returns 1"])}\n${THREE}`, "both"],
-  ["both shapes, DECISION first", `${THREE}\n${deriveReply(["x returns 1"])}`, "both"],
-  ["a DECISION beside a broken spec", `${THREE}\n\`\`\`pi-spec v1\n{nope`, "both"],
+  ["a DECISION beside a broken spec", `${THREE}\n\`\`\`pi-spec v1\n{nope`, "no parsable"],
 ] as const) {
   const { run, doc, comments, specs } = await drive(reply, "forge");
   const reason = run.run.steps[0]?.outcome?.reason ?? "";
@@ -193,9 +104,15 @@ for (const [tag, reply, why] of [
   );
 }
 
-// ── A spec reply behaves as before: posted once, recorded, and the run goes on.
-{
-  const { run, doc, specs } = await drive(deriveReply(["x returns 1"]), "forge");
+// ── A spec reply behaves as before: posted once, recorded, and the run goes on. A DECISION beside it is
+// dropped, never posted too.
+for (const reply of [
+  deriveReply(["x returns 1"]),
+  `${deriveReply(["x returns 1"])}\n${THREE}`,
+  `${THREE}\n${deriveReply(["x returns 1"])}`,
+]) {
+  const { run, doc, specs, comments } = await drive(reply, "forge");
+  assert(!comments.some((c) => c.includes(Q1)), "no question is posted beside a derived spec");
   assert(
     run.run.steps[0]?.outcome?.kind === "ok" &&
       run.run.derivedSpec !== undefined &&

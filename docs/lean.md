@@ -219,8 +219,13 @@ an authored one is worth:
   quoting one sentence of the issue body. The run ends not-ready (exit 11, headless
   `failure.kind: "needs-decision"`) with the questions on the reporting channel and no
   derived spec. A quote that is not a sentence of the body, a fourth question, an empty
-  one, one over 160 characters, or a reply that also carries a spec block is an unusable
-  reply, so it hands back like any other. Source: `lean-derive-reply.ts`.
+  one or one over 160 characters is an unusable reply, so it hands back like any other. A
+  reply with a spec block is a spec reply, and a question beside it is dropped. Questions and
+  quotes are posted as inert text: mentions, references, links, HTML and invisible characters
+  are replaced by look-alikes or removed, and a quote holds only what the rendered issue
+  shows, at most 300 characters of it. The reply has no switch of its own: `require` (the
+  default) never reaches it, because it derives nothing, and `derive` always allows it.
+  Source: `lean-derive-reply.ts`, `lean-derive-inert.ts`.
 - **A sentence that only asks existing checks to keep passing is a guard, not a
   criterion.** It is green on the base, so a red test for it cannot exist. Derive sets
   such sentences beside the criteria (`derivedSpec.guards`), `specify` never asks a
