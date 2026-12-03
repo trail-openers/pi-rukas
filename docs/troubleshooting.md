@@ -5065,9 +5065,10 @@ lean merge it. See "A landing needs a completed review" in [lean.md](lean.md).
 exists could not be read; or the change touches a path a person merges (root `AGENTS.md` / `CLAUDE.md`,
 `.github/`, `.pi/`, `CODEOWNERS`, `agents.json`, or a `lean.protectedPaths` entry).
 
-**Fix:** merge the PR yourself. For the next runs, start them with `work-lean <issue> --merge allowed`, or
-commit `autoMerge: true`. A resume keeps the value its run was created with. See "Who may say that a run
-merges" in [lean.md](lean.md).
+**Fix:** merge the PR yourself. Starting the same issue again replays this ending and does not merge it.
+For new runs, start them with `work-lean <issue> --merge allowed`, or commit `autoMerge: true` first. A
+resume can only lower the permission: `--merge never` counts, `--merge allowed` does not. See
+"Who may say that a run merges" in [lean.md](lean.md).
 
 ### Symptom: `work-lean` hands back at once with `failure.kind: "setup"`
 

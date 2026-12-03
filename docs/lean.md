@@ -727,7 +727,8 @@ lock (`.pi/lean-state/<issue>.json.lock`) is held, and says whether the holder i
 it started or one it did not; for an issue whose state file already records a
 finished run it replies with that outcome and starts nothing. It has no merge
 parameter, and `PI_ENSEMBLE_LEAN_MERGE` is not read here: the project's own
-permission at the run's base decides.
+permission at the run's base decides, unless the record it resumes already holds
+a `--merge` word the headless verb stored.
 Killing the job with `dispatch_kill` lets the step already running finish, then
 stops the run at the next step boundary the way the cycle deadline does: it ends
 `handed-back` with a reason naming `job killed at <state>`, the reporting steps
@@ -1076,21 +1077,29 @@ recorded; it never changes the verdict.
 
 1. **The caller.** `work-lean <issue> --merge allowed|never`, or `PI_ENSEMBLE_LEAN_MERGE` for a host that
    cannot pass a flag. No project file is needed. The value is stored on the run record when the run is
-   created, and a resume keeps it.
+   created. A resume with `never` replaces it: the record is written and stderr says so before any step
+   runs, and a write that fails stops the run. A resume never raises it: `allowed` given then changes
+   nothing. While another process holds the run, the call is
+   refused (exit 40) and that run goes on with the word it has: stop it, then resume with `never`. A run
+   that had already ended is replayed as it stands.
 2. **`.pi/work.json` `autoMerge`** at the run's base. `true` is yes, `false` is no, no key or no file says
    nothing.
 3. **The project's prose** in root `AGENTS.md` / `CLAUDE.md` at the run's base, read by the judge `/work`
    uses. It is asked only when 1 and 2 say nothing and such a file exists. A yes needs a quote the driver
    finds in the file; a judge that fails, times out or finds no rule is no permission.
 
-`--merge never` and `autoMerge: false` always win, and a prose "forbidden" is a no. Prose is not read when 1
-or 2 already answered, so `--merge allowed` is the caller overriding what the prose says. A source that
-exists and cannot be read refuses; an absent one is not a refusal. Nothing stated is no merge, and the
-reason names the option that would allow it. The sentence is on the `land` step, in the trace, on the
-handback comment and in the result (`issues[].mergePermission`). Text quoted from the repository is made
-inert first, and withheld when the public-text check refuses it.
+`--merge never` on the run record and `autoMerge: false` at the base win over every yes, and a prose
+"forbidden" is a no when it is asked. Prose is not read when 1 or 2 already answered, so `--merge allowed`
+is the caller overriding what the prose says. A source that exists and cannot be read refuses; an absent one
+is not a refusal. Nothing stated is no merge, and the reason names the option for a new run: this run's PR
+is for a person to merge. A new run is one with no run record in the checkout, or whose refused ticket has
+changed since. When 1 or 2 granted the merge and a root document stands at the base, the sentence ends
+"project prose not consulted". The sentence is on the `land` step, in the trace, on the handback comment and
+in the result (`issues[].mergePermission`). Text quoted from the repository is made inert first, and
+withheld when the public-text check refuses it.
 
-A permission skips no other check: the review, CI, head and author rules below still apply. **A person
+A permission skips no other check: the review, CI and head rules below still apply, and the
+merge-author rule where `.pi/merge-authors` exists at the base (without that file every author passes). **A person
 merges any change that touches** root `AGENTS.md` or `CLAUDE.md`, a protected path (`.github/`, `.pi/`,
 `CODEOWNERS`, `agents.json`) or a path in `lean.protectedPaths`, whatever the permission. The PR stays ready.
 
@@ -1101,7 +1110,8 @@ forge login the merge uses. Nothing in the checkout, the issue or a child can se
   every model child's environment is built without it, and no prompt carries it;
 - while a run lasts, its environment carries `PI_ENSEMBLE_LEAN_RUN`. A `work-lean` that finds it, or the
   marks of a model child, refuses `--merge allowed` (exit 40);
-- a run record that git tracks is the repository's word, so a stored `allowed` in one is refused.
+- a run record that git tracks is the repository's word, so a stored `allowed` in one is refused. A state
+  directory outside every repository is not tracked; a git that cannot answer refuses.
 
 This is a rule, not a sandbox: a process with the same user's rights can clear a variable or edit an
 untracked record, as it can use the forge login directly. A host that needs a boundary runs lean in its
@@ -1142,10 +1152,11 @@ review keeps the `review-incomplete` cap. Pinned by
   throw. `land` merges nothing a completed pass did not read, and a pass still has to clear `ci` and the `land` grant to merge — a cleared
   review is not by itself a mergeable run, and a run that never earns the merge
   leaves the PR and a handback.
-- **`land` takes the merge grant from `.pi/work.json`, not from `AGENTS.md`.**
-  `/work` resolves its merge authority from the project's doctrine at the cycle's
-  base sha plus executed forge evidence (#380 / #407); lean's `land` asks the
-  forge for its evidence but reads the grant from the config alone.
+- **`land` does not read the PR's target branch or whether it comes from another
+  repository.** It pins the merge to the verified head of the open PR on the run's
+  own branch.
+- **The permission is read at the run's base.** An `autoMerge: false` committed
+  after the run started is not seen by that run.
 - **The old `/work` driver is a separate program.** `extension/src/work-driver.ts`
   with state at `.pi/work-state/<issue>.json`; lean is
   `extension/src/lean/` with state at `.pi/lean-state/<issue>.json`. Neither
