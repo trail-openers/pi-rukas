@@ -14,12 +14,13 @@
  */
 import { execp } from "../exec.ts";
 import { DECISION_NEXT, decisionQuestions } from "../lean-derive-reply.ts";
+import { notReadyBody, refusalMarker, refusalNext } from "../lean-refusal.ts";
 import { handoffChannel } from "../work-driver-handoff-channel.ts";
 import type { HandlerCtx, LeanHandlers } from "./engine.ts";
 import { rewindToVerified } from "./handback-rewind.ts";
 import type { Rewind } from "./handback-rewind.ts";
 import { handbackOutcome } from "./handback.ts";
-import { postHandback, postNotReady } from "./io.ts";
+import { postAttention, postHandback, postNotReady } from "./io.ts";
 import { REPORT_FAILED_KIND } from "./machine.ts";
 import type { Outcome, Step } from "./state.ts";
 import { oneLine } from "./text-fence.ts";
@@ -69,30 +70,50 @@ export function reportHandlers(repoRoot: string, issue: number): LeanHandlers {
   const noPost = async (): Promise<void> => {
     /* the host delivers the body from the result */
   };
+  // Beside the comment, never after it: the report's own wall must not grow by the label's calls.
+  const asking = async (ctx: HandlerCtx): Promise<Pick<Outcome, "attention">> => {
+    const attention = await postAttention(repoRoot, issue, ctx.steps);
+    return attention === undefined ? {} : { attention };
+  };
   return {
-    handback: (ctx: HandlerCtx) =>
-      handoffChannel() === "host"
-        ? handbackOutcome(ctx, noPost, rewindFor(ctx)).then(stampHost)
-        : handbackOutcome(ctx, postHandback, rewindFor(ctx)),
+    handback: async (ctx: HandlerCtx) => {
+      if (handoffChannel() === "host")
+        return stampHost(await handbackOutcome(ctx, noPost, rewindFor(ctx)));
+      const [outcome, asked] = await Promise.all([
+        handbackOutcome(ctx, postHandback, rewindFor(ctx)),
+        asking(ctx),
+      ]);
+      return { ...outcome, ...asked };
+    },
     decline: async (ctx: HandlerCtx) => {
       // From the log, not from a closure: see `failedRulesFromLog`.
       const rules = failedRulesFromLog(ctx.steps);
+      // Questions keep their own comment: no marker, no report of their own, no label.
+      const questions = decisionQuestions(ctx.steps) !== undefined;
+      const marker = questions ? undefined : refusalMarker(issue, ctx.steps);
+      const next = questions ? DECISION_NEXT : refusalNext(ctx.steps);
       if (handoffChannel() === "host") {
         // `done`, so the run still ends `not-ready` at exit 11. The rules ARE the report the host posts, and
         // the stamped pair is what the result's `handoff.body` is built from.
+        const bounded = rules.map((rule) => oneLine(rule, DECLINE_RULE_MAX_CHARS));
         return stampHost({
           kind: "done",
-          reason: oneLine(
-            rules.map((rule) => oneLine(rule, DECLINE_RULE_MAX_CHARS)).join("; "),
-            DECLINE_BODY_MAX_CHARS,
-          ),
+          reason: oneLine(bounded.join("; "), DECLINE_BODY_MAX_CHARS),
+          ...(questions ? {} : { report: notReadyBody(issue, bounded, next, marker) }),
         });
       }
+      const asked = questions ? {} : asking(ctx);
+      const body = notReadyBody(issue, rules, next, marker);
       try {
-        const asked = decisionQuestions(ctx.steps) !== undefined;
-        await postNotReady(repoRoot, issue, rules, asked ? DECISION_NEXT : undefined);
+        await postNotReady(repoRoot, issue, body, marker);
         // The comment reached the forge — the typed claim `leanHandoff` reads.
-        return { kind: "done", posted: true, channel: "forge" as const };
+        return {
+          kind: "done",
+          posted: true,
+          channel: "forge" as const,
+          ...(questions ? {} : { reason: "not-ready comment posted", report: body }),
+          ...(await asked),
+        };
       } catch (err) {
         // NOT `done`: the step log memoizes a completed step forever, so a swallowed throw here would read as
         // "the comment was posted" when it meant "the network dropped". `report-failed` records the attempt
@@ -102,6 +123,7 @@ export function reportHandlers(repoRoot: string, issue: number): LeanHandlers {
           posted: false,
           channel: "forge" as const,
           reason: `comment not posted: ${(err as Error).message}`,
+          ...(await asked),
         };
       }
     },

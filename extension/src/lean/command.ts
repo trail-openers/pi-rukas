@@ -3,22 +3,20 @@
  *
  * Every state the machine routes has a real handler here, and a handler may return only
  * the kinds `machine.ts` lists for its state — `test-lean-machine.ts` fails on any pair
- * the table does not cover. A handler that invented a kind would end the run on the
- * misleading line `no transition for <state> + "…"`, which blames the machine for a bug
- * in the handler.
+ * the table does not cover.
  *
  * `ready` does three deterministic things, in this order:
  *   1. prove the run's base is a commit;
  *   2. judge the repository's setup at that base (`ready-setup.ts`) — a `setup`
  *      verdict, which ends the run handed-back and posts nothing;
  *   3. fetch the issue body, decide its contract, and judge `readiness` on it.
- * A failure at 1 or 3 is a `fail` outcome, and the `decline` step posts one issue
- * comment naming the rules that failed before the run ends `not-ready`. One comment
- * per run, because the step log guarantees the step that posted it never runs twice.
+ * A failure at 1 or 3 goes through `decline`, which names the failed rules in one issue
+ * comment before the run ends `not-ready`; `lean-refusal.ts` keeps it one per ticket text.
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { execp } from "../exec.ts";
 import { directHandlerEntry, directStamps } from "../lean-direct-wiring.ts";
+import { bindRefusal, refusalIsStale } from "../lean-refusal.ts";
 import { repairDeps } from "../oracle-repair-wiring.ts";
 import { spawnSpecialist } from "../spawn.ts";
 import type { DispatchSpec } from "../types.ts";
@@ -31,7 +29,7 @@ import { challengeDeps, challengeOutcome } from "./challenge.ts";
 import { leanChildOpts } from "./child-opts.ts";
 import { ciLandHandlers, publishHandler } from "./command-post-publish.ts";
 import { type Budget, type WorkConfig, loadWorkConfig } from "./config.ts";
-import { type LeanHandlers, type RunLeanResult, runLean } from "./engine.ts";
+import { type HandlerCtx, type LeanHandlers, type RunLeanResult, runLean } from "./engine.ts";
 import { fetchIssueBody, mainlineSha, postDerivedSpec } from "./io.ts";
 import { type LeanRunOpts, readySetup } from "./ready-setup.ts";
 import { repairOutcome } from "./repair.ts";
@@ -45,6 +43,7 @@ import { contractOf } from "./spec-intake.ts";
 import { NO_BLOCK_RULE, type PiSpec, readiness } from "./spec.ts";
 import { type SpecifyDeps, specifyOutcome } from "./specify.ts";
 import type { DerivedSpec } from "./state-derived-spec.ts";
+import type { Outcome } from "./state.ts";
 import type { BudgetArms, BudgetOpts, DispatchUsageRow } from "./step-budget.ts";
 import { oneLine } from "./text-fence.ts";
 import { verifyDeps } from "./verify-deps.ts";
@@ -76,9 +75,7 @@ interface ReadyFacts {
 /**
  * What `ready` needs from the outside world, all of it injectable.
  *
- * The step makes five outside calls. A case that wants to drive the posting rule,
- * the derived-record rule or the refusal wording has to answer them, and a case that
- * replaces the whole `ready` handler is judging its own stub instead of the step. So
+ * A case that replaces the whole `ready` handler judges its own stub instead of the step, so
  * the seam is these fields, all required on the interface, optional at the call site.
  */
 export interface ReadyDeps {
@@ -139,8 +136,8 @@ export function readyDeps(headless: boolean): ReadyDeps {
  * merely had a locked index would tell the operator to fix something that is not broken.
  * The third kind, `infra`, is the intake's: a derivation that failed, which is not the
  * author's fault, so the machine routes it to `handback` rather than `decline`. The fourth,
- * `setup`, is the repository's (`ready-setup.ts`); the fifth, `no-spec`, is an issue with no block
- * and none derived, which a host runs another driver on. Neither posts anything at all.
+ * `setup`, is the repository's (`ready-setup.ts`) and posts nothing; the fifth, `no-spec`, is an issue
+ * with no block and none derived, which `decline` reports.
  */
 export async function readyOutcome(
   repoRoot: string,
@@ -331,7 +328,7 @@ export function phase1Handlers(
     facts.dispatches === undefined || facts.dispatches.length === 0
       ? {}
       : { dispatches: facts.dispatches };
-  handlers.ready = async (ctx) => {
+  const ready = async (ctx: HandlerCtx, fetchBody: ReadyDeps["fetchBody"]): Promise<Outcome> => {
     const { kind, facts } = await readyOutcome(
       repoRoot,
       issue,
@@ -342,7 +339,7 @@ export function phase1Handlers(
         ...(opts.specIntake ? { specIntake: opts.specIntake } : {}),
         ...(opts.noRoster === true ? { noRoster: true } : {}),
       },
-      d,
+      { ...d, fetchBody },
     );
     // Only the verdict and the rules go on the record. `spec` and `config` stay out:
     // the step log is the durable record of what a run DECIDED, and a parsed document
@@ -382,8 +379,12 @@ export function phase1Handlers(
     const reason = facts.reason === undefined ? {} : { reason: facts.reason };
     return { kind, ...reason, failedRules: facts.failedRules, ...rowsField(facts) };
   };
+  handlers.ready = (ctx) => bindRefusal(d.fetchBody, (fetchBody) => ready(ctx, fetchBody));
   handlers.direct = directHandlerEntry(headless, repoRoot, issue);
-  handlers.specify = (ctx) => specifyOutcome(ctx, specifyDeps(headless));
+  handlers.specify = (ctx) =>
+    bindRefusal(fetchIssueBody, (fetchBody) =>
+      specifyOutcome(ctx, { ...specifyDeps(headless), fetchIssueBody: fetchBody }),
+    );
   handlers.build = (ctx) => buildOutcome(ctx, buildDeps(headless), headless);
   handlers.repair = (ctx) =>
     repairOutcome(ctx, repairDeps(headless, repoRoot, issue, ctx), headless);
@@ -449,6 +450,7 @@ export async function runWorkLean(
       ? {}
       : { budgetMs: flagBudgetMs(opts.timeoutMs) as CycleBudgetMs }),
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+    isStale: (run) => refusalIsStale(run, () => fetchIssueBody(repoRoot, issue)),
   });
   return { summary: summarize(result, issue), result };
 }

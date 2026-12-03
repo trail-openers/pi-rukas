@@ -1,5 +1,6 @@
 import type { DirectReviewFields } from "../lean-direct-certificate.ts";
 import type { DirectVerifyRecord } from "../lean-direct-fields.ts";
+import type { RefusalFields } from "../lean-refusal-fields.ts";
 import type { RepairRecord } from "../oracle-repair-fields.ts";
 import type { EvidenceLine } from "../oracle-repair-record.ts";
 /**
@@ -21,7 +22,7 @@ import type { DispatchUsageRow } from "./step-budget.ts";
  * index signature: a handler that adds a scratch field is a compile error, which
  * is what keeps the durable log a record of verdicts an operator reads.
  */
-export interface Outcome extends DirectReviewFields {
+export interface Outcome extends DirectReviewFields, RefusalFields {
   kind: string;
   reason?: string;
   message?: string;
@@ -70,7 +71,7 @@ export interface Outcome extends DirectReviewFields {
   draft?: boolean;
   /** `handback`/`decline` only: whether the comment reached the forge. The step never throws either way, so this is the ONLY record of a failed post; absent is read as NOT delivered. */
   posted?: boolean;
-  /** `handback` only: the comment the step built, recorded BEFORE the post was attempted, so a run that could not post still reports what it tried to say. Untrusted text: every reader redacts before publishing. */
+  /** `handback`/`decline` only: the comment the step built, recorded BEFORE the post was attempted, so a run that could not post still reports what it tried to say. Untrusted text: every reader redacts before publishing. */
   report?: string;
   /** `handback`/`decline` only: the CHANNEL this reporting step acted on — the step's own record, never `PI_ENSEMBLE_HANDOFF_CHANNEL` re-read at projection time, which is what keeps a host's document from contradicting a post the step already made. Absent is read as `"forge"`. */
   channel?: HandoffChannel;

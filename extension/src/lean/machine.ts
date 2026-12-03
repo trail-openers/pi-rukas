@@ -22,7 +22,7 @@ export const OUTCOME_KINDS = {
   // in `derive` intake mode the contract comes from a model call, and a call that
   // died, timed out or came back unparsable is a retryable handback — not a
   // comment on the issue telling someone their ticket is unready. `setup` (the repository's fault,
-  // `ready-setup.ts`) and `no-spec` (no block, none derived) end the run unreported: nothing is posted.
+  // `ready-setup.ts`) ends the run unreported; `no-spec` (no block, none derived) is reported.
   ready: ["ok", "fail", "infra", "setup", "no-spec"],
   direct: ["delivered", "fell-through"],
   // `red-test-gap` is specify's own child failing to prove a criterion red: the run's failure, so a
@@ -114,8 +114,8 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
           // is not at fault, and a host falls back on `failure.kind: "setup"`.
           return to(run, "handed-back");
         case "no-spec":
-          // Refused (exit 11) unreported: a host runs another driver on the issue, so nothing is posted.
-          return to(run, "not-ready");
+          // A ticket lean will not take, said on the ticket: nobody watches a headless run.
+          return to(run, "decline");
       }
       break;
 

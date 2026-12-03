@@ -22,9 +22,11 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "@sinclair/typebox";
 import { setJobIssues } from "./async-jobs-registry.ts";
 import { startJob } from "./async-jobs.ts";
+import { refusalIsStale } from "./lean-refusal.ts";
 import { runWorkLean } from "./lean/command.ts";
 import { MINUTE_MS } from "./lean/deadline.ts";
 import { engineFacts } from "./lean/engine-facts.ts";
+import { fetchIssueBody } from "./lean/io.ts";
 import { lockHolder } from "./lean/lock.ts";
 import { verifiedPosition } from "./lean/resume.ts";
 import { SPEC_INTAKE_VALUES, type SpecIntake } from "./lean/spec-intake-switch.ts";
@@ -105,13 +107,19 @@ export function registerLeanTool(pi: ExtensionAPI, run: RunLean = runWorkLean): 
         );
       // A finished run is answered from its record, judged as the engine judges it: the stamped
       // result is a cache, so it counts only when the step log replays to it. Anything else
-      // (unreadable, inconsistent, unearned) is launched, and the engine's refusal is the steer.
+      // (unreadable, inconsistent, unearned) is launched, and the engine's refusal is the steer. So is a
+      // refusal whose ticket changed since: the engine judges it again.
       const file = leanStateFile(repoRoot, issue);
       let finished: { state: string; result: { code: number; reason: string } } | undefined;
       try {
         const run = loadRun(repoRoot, issue);
         const state = run?.result && verifiedPosition(file, run).state;
-        if (run?.result && state && !engineFacts.stampedResultRefusal(file, state, run))
+        if (
+          run?.result &&
+          state &&
+          !engineFacts.stampedResultRefusal(file, state, run) &&
+          !(await refusalIsStale(run, () => fetchIssueBody(repoRoot, issue)))
+        )
           finished = { state, result: run.result };
       } catch {
         finished = undefined;

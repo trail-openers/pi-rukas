@@ -240,8 +240,8 @@ assert(
   "ready setup → handed-back (no reporting step, nothing posted)",
 );
 assert(
-  next(run("ready"), { kind: "no-spec" }).state === "not-ready",
-  "ready no-spec → not-ready (no reporting step, nothing posted)",
+  next(run("ready"), { kind: "no-spec" }).state === "decline",
+  "ready no-spec → decline (the refusal is reported)",
 );
 assert(next(run("specify"), { kind: "ok" }).state === "build", "specify ok → build");
 assert(

@@ -259,7 +259,7 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
             ? // `ready` refused the repository's setup: the one kind a host falls back on.
               "setup"
             : kind === "no-spec"
-              ? // The issue carries no block: a host runs another driver on it.
+              ? // The issue carries no block: the plan driver writes one.
                 "no-spec"
               : kind === "error"
                 ? // A handler threw: the engine recorded its message and handed back.

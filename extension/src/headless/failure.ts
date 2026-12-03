@@ -54,8 +54,8 @@ export const FAILURE_KINDS = [
    *  issue cause; the key a host falls back to another driver on. */
   "setup",
   /** `work-lean` only: the ISSUE carries no `pi-spec v1` block and the run derived none, refused at
-   *  `ready` before any model was called. The run ends `not-ready` at exit 11; the key a host runs
-   *  another driver on for an issue lean will not take. */
+   *  `ready` before any model was called. The run ends `not-ready` at exit 11; lean takes a
+   *  finished ticket, and the plan driver writes one. */
   "no-spec",
   /** `work-lean` only: the run derives its contract and the ISSUE leaves open something whose answer changes
    *  what is built. Ends `not-ready` at exit 11; `message` is the questions, for a person to answer. */

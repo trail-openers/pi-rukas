@@ -10,10 +10,13 @@
 import { execp } from "../exec.ts";
 import type { Forge } from "../forge.ts";
 import { issueSpecOrThrow, withApprovedSpec } from "../issue-spec.ts";
+import type { AttentionOutcome } from "../lean-refusal-fields.ts";
+import { alreadySaid, askForAttention } from "../lean-refusal.ts";
 import { detectMainline } from "../mainline.ts";
 import { resolveCycleForge } from "../work-driver-forge-ctx.ts";
 import type { Guard } from "./derive-guards.ts";
 import { type PiSpec, renderPiSpec } from "./spec.ts";
+import type { Step } from "./state.ts";
 import { oneLine } from "./text-fence.ts";
 
 /**
@@ -173,33 +176,44 @@ export function setLeanCommentPoster(
  * forge a temp repo does not have (two network probes would sit in front of it).
  * `what` names the comment in the refusal, since a run with no adapter has to say
  * which of its promises it could not keep. */
-async function deliverComment(repoRoot: string, issue: number, body: string, what: string) {
+async function deliverComment(
+  repoRoot: string,
+  issue: number,
+  body: string,
+  what: string,
+  marker?: string,
+) {
   if (commentPoster !== undefined) return commentPoster(issue, body);
   const forge = await forgeFor(repoRoot);
   if (!forge) throw new Error(`no forge adapter: cannot post the ${what} comment`);
+  // One comment per marker: an earlier run, maybe in another container, already said this.
+  if (marker !== undefined && (await alreadySaid(forge, issue, marker))) return;
   await forge.issueComment(issue, body);
 }
 
+/** `needs-human-attention` for a run that ended on a person. With no forge, or a seam that takes the
+ * comment instead of one, nothing is labelled and nothing is recorded. */
+export async function postAttention(
+  repoRoot: string,
+  issue: number,
+  steps: Step[],
+): Promise<AttentionOutcome | undefined> {
+  if (commentPoster !== undefined) return undefined;
+  const forge = await forgeFor(repoRoot);
+  return forge && askForAttention(forge, issue, steps);
+}
+
 /**
- * Post one comment listing the failed rules. Throws so the caller can report it: a run that could not tell the
- * operator why it refused is a worse failure than one that says so in the summary line.
+ * Post the not-ready comment. Throws so the caller can report it: a run that could not tell the operator why
+ * it refused is a worse failure than one that says so in the summary line.
  */
 export async function postNotReady(
   repoRoot: string,
   issue: number,
-  failedRules: string[],
-  next = "Fix the `pi-spec v1` block, or run /plan to regenerate it, then start the run again.",
+  body: string,
+  marker?: string,
 ): Promise<void> {
-  const body = [
-    `work-lean: issue #${issue} is not ready to build from.`,
-    "",
-    ...(failedRules.length > 0
-      ? failedRules.map((r) => `- ${r}`)
-      : ["- no failed rule was recorded"]),
-    "",
-    next,
-  ].join("\n");
-  return deliverComment(repoRoot, issue, body, "not-ready");
+  return deliverComment(repoRoot, issue, body, "not-ready", marker);
 }
 
 /**

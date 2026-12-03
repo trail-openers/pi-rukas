@@ -98,6 +98,8 @@ export interface RunLeanOpts {
    * already running finishes first: the engine never cuts a step mid-way.
    */
   signal?: AbortSignal;
+  /** Asked of a finished record, under the lock: `true` drops it and starts fresh (`lean-refusal.ts`). */
+  isStale?: (run: LeanRun) => Promise<boolean>;
 }
 
 export interface RunLeanResult {
@@ -321,7 +323,8 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
   const release = acquireLock(opts.repoRoot, opts.issue);
   try {
     const file = leanStateFile(opts.repoRoot, opts.issue);
-    const loaded = loadRun(opts.repoRoot, opts.issue);
+    const found = loadRun(opts.repoRoot, opts.issue);
+    const loaded = found !== undefined && (await opts.isStale?.(found)) ? undefined : found;
     // The drive carries the deadline once, so every boundary reads one value.
     const drive: Drive = {
       repoRoot: opts.repoRoot,

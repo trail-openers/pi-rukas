@@ -13,6 +13,7 @@
 import { isFullCommitSha } from "../commit-sha.ts";
 import { directCertificateField } from "../lean-direct-certificate.ts";
 import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
+import { refusalFields } from "../lean-refusal-fields.ts";
 import { validatedRepairFields } from "../oracle-repair-fields.ts";
 import { preservedOutcomeField } from "../preserved-record.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
@@ -142,9 +143,11 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // The two steps that REPORT how a run ended are the only ones that may claim a comment
   // reached the forge.
   posted: REPORTING_STATES,
-  // Only `handback` may carry the comment it built: a gate that stamped one would put
-  // a child's prose on the record as the run's own closing statement.
-  report: "handback",
+  // Only they may carry the comment they built: a gate that stamped one would put a child's
+  // prose on the record as the run's own closing statement.
+  report: REPORTING_STATES,
+  attention: REPORTING_STATES,
+  refusedText: ["ready", "specify"],
   // The only steps that may name the channel they reported on.
   channel: REPORTING_STATES,
   dispatches: DISPATCH_STATES,
@@ -443,5 +446,6 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     // through the contract's own reader rather than carrying the file's shape.
     ...preservedOutcomeField(oc),
     ...derivedSpecOutcomeFields(oc),
+    ...refusalFields(oc),
   };
 }

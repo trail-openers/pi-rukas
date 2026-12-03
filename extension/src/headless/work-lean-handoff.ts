@@ -25,10 +25,9 @@
  *     failed (`handback`'s own reason says which of the two happened); the channel
  *     is read from the record, not from `PI_ENSEMBLE_HANDOFF_CHANNEL` again, so
  *     the projection and the step cannot disagree;
- *   - `labelApplied` is false on every path — lean has no label step, so `true`
- *     would be a claim the run has no step to make (and `labelSkipped:
- *     "host-channel"` is set only on the host channel, where a false label is the
- *     contract rather than an outage);
+ *   - `labelApplied` is the reporting step's own `attention` record, and only
+ *     `applied` is true; a closed issue is owed no label (`labelSkipped:
+ *     "issue-closed"`), and the host channel applies none by contract (`"host-channel"`);
  *   - no `handoffBodyPath`: nothing in `lean/` writes a report file, and
  *     `handoffOf` turns one into `bodyFile` — a path a person would open to find
  *     no file there.
@@ -53,7 +52,6 @@
  */
 
 import { redactClip } from "../decision-log.ts";
-import { decisionQuestions } from "../lean-derive-reply.ts";
 import { type Outcome, type Step, newestDecided } from "../lean/state.ts";
 import type { LeanRun } from "../lean/state.ts";
 import { handoffMarker } from "../work-driver-handoff-channel.ts";
@@ -67,9 +65,9 @@ import { type HandoffResult, handoffOf } from "./result.ts";
  * a cut cannot leave a fragment no pattern recognises. */
 const TEXT_MAX = 500;
 
-/** The bound for a run that ended on questions: the `decline` step already holds its line to 1000, and a
- * question cut on the way to the person who must answer it is worse than a longer body. */
-const QUESTIONS_MAX = 1100;
+/** The bound for a refused run's report: the `decline` step already holds its line to 1000, and a rule or a
+ * question cut on the way to the person who must act on it is worse than a longer body. */
+const DECLINE_MAX = 1100;
 
 /** The gap between the marker line and the reason. */
 const BODY_GAP = "\n\n";
@@ -140,12 +138,17 @@ export function leanHandoff(run: LeanRun, cap: HeadlessCap | undefined): Handoff
   // is the one that carries the public-hygiene check — a projection that published
   // the host arm unredacted would hand the host the bytes the forge was about to
   // refuse.
-  const max = decisionQuestions(run.steps) === undefined ? TEXT_MAX : QUESTIONS_MAX;
+  const max = reported?.state === "decline" ? DECLINE_MAX : TEXT_MAX;
+  const attention = reported?.outcome?.attention;
+  const label = {
+    labelApplied: attention === "applied",
+    ...(attention === "issue-closed" ? { labelSkipped: attention } : {}),
+  };
   const clip = Math.max(0, max - marker.length - BODY_GAP.length);
   if (!posted && !host) {
     // Nothing reached the forge: no delivery provenance and no text —
     // `HandoffResult`'s own not-delivered pair.
-    return { channel: "forge", marker, labelApplied: false, bodyError: "not-recorded" };
+    return { channel: "forge", marker, ...label, bodyError: "not-recorded" };
   }
   const event = makeHandoffEmittedEvent({
     at,
@@ -156,8 +159,7 @@ export function leanHandoff(run: LeanRun, cap: HeadlessCap | undefined): Handoff
     // Lean posts through no driver seam that returns a URL, so there is no
     // comment address to record — only whether the post happened.
     commentUrl: undefined,
-    // Lean has no label step, so it never claims one — posted or not.
-    labelApplied: false,
+    ...label,
     handoffBodyPath: "",
     // The text the forge took, redacted then clipped to the room the body has
     // left (`redactClip` scrubs BEFORE it clips, so a cut cannot leave a
