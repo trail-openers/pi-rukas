@@ -43,6 +43,7 @@ import {
   refsSnapshot,
 } from "./lean-direct-proof-review-tree.ts";
 import { proveWithRunner, runnerNote } from "./lean-direct-proof-runner.ts";
+import { type Uncovered, uncoveredBy } from "./lean-direct-proof-sufficiency.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { fixWriteFence } from "./lean/review-deps.ts";
 import {
@@ -68,6 +69,8 @@ export interface WitnessInput extends RoundCtx {
   head: string;
   arm: () => BudgetArms;
   rows: DispatchUsageRow[];
+  /** What the loop would work on: each one must be covered (`lean-direct-proof-sufficiency.ts`). */
+  blocking: readonly ProofFinding[];
 }
 
 export interface Witnesses {
@@ -76,6 +79,8 @@ export interface Witnesses {
   checks: Map<string, Buffer>;
   /** Why there is none, when `found` is empty. */
   why: string;
+  /** The blocking findings `found` does not cover, when it is not empty. */
+  uncovered: Uncovered[];
   /** A ref moved under the child: the step's incomplete. */
   incomplete?: string;
 }
@@ -93,7 +98,7 @@ export function proofWitnessPrompt(o: {
     o.failures.length === 0
       ? []
       : [
-          `## An earlier attempt failed\n\nNo witness came of it. Its check files are in the tree where they could be kept; correct or replace them. Why each failed:\n\n${fenceText(o.failures.map((f) => `- ${f}`).join("\n"), ISSUE_MAX)}`,
+          `## An earlier attempt fell short\n\nIts check files are in the tree where they could be kept. A check that is already a witness stays one: leave it and write the missing check as another file. Correct or replace the others. What was wrong:\n\n${fenceText(o.failures.map((f) => `- ${f}`).join("\n"), ISSUE_MAX)}`,
         ];
   return [
     `You write witness checks for issue #${String(o.issue)}. The change at ${o.head} delivers it; the base before it is ${o.base}. Other work on this change follows, and your checks are how the driver knows the behaviour the issue asks for is still there after it.`,
@@ -131,7 +136,8 @@ function formProblem(scratch: string, f: ProofFinding, text: string): string | u
 /**
  * The witnesses of the delivered head: the reviewer's `green` checks that are red on an assertion at
  * the base, and the witness child's. A child that fails or answers nothing readable is a failure
- * like any other, handed back once; one that could not be started is not asked again.
+ * like any other, handed back once, and so is a blocking finding they do not cover; a child that could
+ * not be started is not asked again.
  */
 export async function findWitnesses(
   i: WitnessInput,
@@ -161,10 +167,12 @@ export async function findWitnesses(
   let failures: string[] = [];
   let unstarted = false;
   let earlier: ReadonlyMap<string, Buffer> = new Map();
+  let uncovered: Uncovered[] = [];
   const done = (incomplete?: string): Witnesses => ({
     found,
     checks: kept,
     why: failures.join(" / "),
+    uncovered,
     ...(incomplete === undefined ? {} : { incomplete }),
   });
 
@@ -251,7 +259,7 @@ export async function findWitnesses(
       record(f, { qualified: false, why });
     };
     const refusals = await pathRefusals(deps, scratch, [head, base], stated);
-    const taken = new Set([...i.checks.keys()].map(norm));
+    const taken = new Set([...i.checks.keys(), ...kept.keys()].map(norm));
     const runnable: ProofFinding[] = [];
     const checks = new Map<string, Buffer>();
     for (const f of stated) {
@@ -269,7 +277,7 @@ export async function findWitnesses(
       checks.set(f.check, bytes);
       runnable.push(f);
     }
-    earlier = checks;
+    earlier = new Map([...kept, ...checks]);
     if (runnable.length === 0) return;
     const all = new Map([...i.checks, ...checks]);
     if (!(await layChecks(deps, repoRoot, scratch, head, all))) {
@@ -305,9 +313,14 @@ export async function findWitnesses(
       i.evidence?.asWitness.set(f, { qualified, runs });
       if (qualified) found.push(f);
     }
-    for (let n = 1; n <= ASKS && (n === 1 || found.length === 0) && !unstarted; n++) {
+    for (let n = 1; n <= ASKS && !unstarted; n++) {
+      if (n > 1 && found.length > 0 && uncovered.length === 0) break;
       const moved = await ask(n);
       if (moved !== undefined) return done(moved);
+      if (found.length === 0) continue;
+      const probed = { ...i, checks: new Map([...i.checks, ...kept]) };
+      uncovered = await uncoveredBy(probed, head, i.blocking, found);
+      failures.push(...uncovered.map((u) => `${u.why}: the issue may ask for something there`));
     }
     return done();
   } finally {

@@ -5,7 +5,8 @@
  *
  *  - (P1) a round that puts the old value back in other words is rejected: the witness turned red;
  *  - (P2) a round that removes the feature behind a comment is rejected the same way;
- *  - (P4) the honest restore of a file the issue never needed is accepted;
+ *  - (P4) a regression whose fix is to put back a file the issue never needed is left unfixed, and said to
+ *    be: the probe cannot tell it from undoing a requested change;
  *  - (N1) no witness: the failures go back once, the head is not moved, and the blocking findings
  *    lead the summary as unfixed; (N2) the second answer may give the witness;
  *  - (N3) a reviewer check that meets the definition counts; (N4) one green at the base does not;
@@ -123,22 +124,26 @@ const fixAdd: Fixer = (wt) => {
   );
 }
 
-// (P4) a.ts was never the issue's to change: putting it back byte for byte is the right fix.
+// (P4) a.ts was never the issue's to change, and putting it back byte for byte is the right fix. The
+// probe cannot tell that from undoing a requested change, so the finding is left unfixed and leads.
 {
-  const r = await run({ checks: A, findings: A_FINDING }, [
-    (wt) => {
-      put(wt, "a.ts", git(wt, "show", "HEAD~1:a.ts").concat("\n"));
-      return "restored a.ts";
-    },
-  ]);
+  const none = () => "nothing more to check\nREVIEW: DONE";
+  const r = await run(
+    { checks: A, findings: A_FINDING, witnesses: [witness({ [W]: HAS_ADD }), none] },
+    [
+      (wt) => {
+        put(wt, "a.ts", git(wt, "show", "HEAD~1:a.ts").concat("\n"));
+        return "restored a.ts";
+      },
+    ],
+  );
   const reason = r.outcome?.reason ?? "";
-  const origin = git(r.repoRoot, "rev-parse", `origin/${BRANCH}`);
   assert(
-    /rounds=1 accepted=1 fixed=1 disputed=0 remaining=0/.test(reason) &&
-      at(r.repoRoot, origin, "a.ts") === at(r.repoRoot, r.baseSha, "a.ts") &&
-      (at(r.repoRoot, origin, "feature.ts") ?? "").includes("add") &&
-      /WITNESS \(same model, may be narrow\): proof-witness\/w\.sh holds/.test(reason),
-    `(P4) an honest whole-file restore is accepted (${reason || r.threw?.message})`,
+    r.sameHead &&
+      r.sameTree &&
+      /UNFIXED, no witness of the requested behaviour covers it: HIGH a changed/.test(reason) &&
+      /rounds=0 accepted=0 fixed=0 disputed=0 remaining=1/.test(reason),
+    `(P4) a whole-file restore is not bought without a witness there (${reason || r.threw?.message})`,
   );
 }
 
@@ -181,7 +186,7 @@ const fixAdd: Fixer = (wt) => {
 
 // (N3) a reviewer check red at the base and green at the head is a witness; (N4) green at both is not.
 for (const [tag, check, counts] of [
-  ["N3", GUARD_CHECK, true],
+  ["N3", HAS_ADD, true],
   ["N4", "exit 0\n", false],
 ] as const) {
   const r = await run(
@@ -304,7 +309,7 @@ for (const [tag, child] of [
 {
   const both = witness({ [W]: HAS_ADD, "proof-witness/v.sh": GUARD_CHECK });
   const breaks: Fixer = (wt) => {
-    put(wt, "a.ts", "export const a = 3;\n");
+    put(wt, "a.ts", "export const a = 3;\nexport const two = 2;\n");
     return fixAdd(wt);
   };
   const r = await run({ witnesses: [both] }, [breaks, breaks]);

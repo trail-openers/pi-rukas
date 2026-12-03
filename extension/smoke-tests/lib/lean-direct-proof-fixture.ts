@@ -52,7 +52,7 @@ export function reviewer(checks: Record<string, string>, reply: string, over = {
   };
 }
 
-/** The head's change: `feature.ts` is new, and `a.ts`, which the base had, now says 2. */
+/** The head's change: `feature.ts` is new, and `a.ts`, which the base had, now says 2 and has `two`. */
 export const DEFECT = "export const add = (a: number, b: number) => a - b;\n";
 /** Red at the head and green at the base: a real regression of `a.ts`. */
 export const REGRESSION_CHECK =
@@ -65,10 +65,9 @@ export const NEW_BEHAVIOUR_CHECK =
   'grep -qs "a + b" feature.ts || { echo "AssertionError: add() subtracts"; exit 1; }\n';
 
 /**
- * A project suite that is green at every commit. #2657 retired the switch that took the roster out, and
- * a project with no suite grades `unknown`, so a row about another leg needs one. A row asks for it with
- * the retired `PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0"`, which is this fixture's marker only and never
- * reaches the environment. A row whose config names a `roster` of its own keeps it.
+ * A project suite that is green at every commit. The direct gate always runs the project's roster, and
+ * grades a project without one `unknown`, so a row about anything else needs a suite. A row whose config
+ * names a `roster` of its own keeps it, and a row about a project without one passes `suite: "none"`.
  */
 const GREEN_SUITE = {
   testDir: "green-suite",
@@ -90,10 +89,12 @@ export async function direct(
   onCtx: (ctx: ReturnType<typeof ctxFor>) => void = () => {},
   /** More env for the step; by default the fix loop is off, so these rows are #2741's arm. */
   env2: Record<string, string | undefined> = { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" },
+  /** What runs the review step; an engine row drives the whole run around it. */
+  step: typeof runStep = runStep,
+  suite: "green" | "none" = "green",
 ) {
   const { repoRoot } = makeRepo();
-  const { PI_ENSEMBLE_LEAN_PROJECT_ROSTER: marker, ...env3 } = env2;
-  const green = marker === "0";
+  const green = suite === "green";
   if (green) {
     put(repoRoot, "green-suite/a_test.sh", "true\n");
     put(
@@ -110,7 +111,7 @@ export async function direct(
   const baseSha = git(repoRoot, "rev-parse", "HEAD");
   await setup({ repoRoot, baseSha, branch: BRANCH, feature: DEFECT });
   const wt = path.join(repoRoot, ".worktrees", "lean-7");
-  put(wt, "a.ts", "export const a = 2;\n");
+  put(wt, "a.ts", "export const a = 2;\nexport const two = 2;\n");
   git(wt, "commit", "-qam", "feat: a is 2");
   git(wt, "push", "-q", "origin", `refs/heads/${BRANCH}`);
   const head = git(wt, "rev-parse", "HEAD");
@@ -141,7 +142,7 @@ export async function direct(
     {
       PI_ENSEMBLE_LEAN_DIRECT_REVIEW: undefined,
       PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: env,
-      ...env3,
+      ...env2,
     },
     () => {
       const stubs = depsWith({
@@ -160,7 +161,7 @@ export async function direct(
         },
         ...over,
       });
-      return runStep(
+      return step(
         ctx,
         green ? { ...stubs, loadConfig: withGreenSuite(stubs.loadConfig) } : stubs,
       );
