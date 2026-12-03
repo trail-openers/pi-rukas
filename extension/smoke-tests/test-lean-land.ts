@@ -107,6 +107,9 @@ async function run(
 				throw new Error("branch protection refused it");
 		},
 		stateAfter: async () => (c.after === undefined ? "MERGED" : c.after),
+		toDraft: async () => {},
+		// The grant is autoMerge in these cases: a judge call would be a fault of the case.
+		judge: () => () => Promise.reject(new Error("this case asks no policy judge")),
 		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
 		loadConfig: async () => {
 			if (c.configFails === true)
