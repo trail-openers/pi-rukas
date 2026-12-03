@@ -15,11 +15,13 @@
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { execp } from "../exec.ts";
+import { bringsSetup } from "../lean-caller-verify-args.ts";
+import { withCallerCommands } from "../lean-caller-verify-run.ts";
 import { directHandlerEntry, directStamps } from "../lean-direct-wiring.ts";
 import { withoutRule } from "../lean-public-words.ts";
 import { bindRefusal } from "../lean-refusal.ts";
 import { startsFresh } from "../lean-refused-tree.ts";
-import { type UnpreparedRun, refusedSetup } from "../lean-unprepared.ts";
+import type { UnpreparedRun } from "../lean-unprepared.ts";
 import { repairDeps } from "../oracle-repair-wiring.ts";
 import { spawnSpecialist } from "../spawn.ts";
 import type { DispatchSpec } from "../types.ts";
@@ -404,7 +406,7 @@ export function phase1Handlers(
   // The two steps that REPORT how the run ended live in `lean/report-handlers.ts`: the only
   // handlers that read the host channel, claim `posted`, or send text outside the process.
   Object.assign(handlers, reportHandlers(repoRoot, issue));
-  return handlers;
+  return withCallerCommands(handlers);
 }
 
 /** The one-line summary the command prints. */
@@ -437,16 +439,12 @@ export async function runWorkLean(
   opts: LeanRunOpts & { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<{ summary: string; result: RunLeanResult }> {
   const seed = await leanSeed(repoRoot);
+  const { callerMerge, unprepared, callerVerify } = opts;
   const result = await runLean({
     repoRoot,
     issue,
     handlers: handlersFor(repoRoot, issue, opts, seed),
-    seed: {
-      ...seed,
-      ...directStamps(),
-      callerMerge: opts.callerMerge,
-      unprepared: opts.unprepared,
-    },
+    seed: { ...seed, ...directStamps(), callerMerge, unprepared, callerVerify },
     // The flag travels as a VALUE (`flagBudgetMs` mints the brand from the verb's parsed
     // minutes), never as an env write: one run's `--timeout` must not become the deadline of every
     // later dispatch this process makes.
@@ -455,8 +453,7 @@ export async function runWorkLean(
       : { budgetMs: flagBudgetMs(opts.timeoutMs) as CycleBudgetMs }),
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),
     isStale: async (run) =>
-      (opts.unprepared !== undefined && refusedSetup(run)) ||
-      startsFresh(repoRoot, run, () => fetchIssueBody(repoRoot, issue)),
+      bringsSetup(opts, run) || startsFresh(repoRoot, run, () => fetchIssueBody(repoRoot, issue)),
   });
   return { summary: summarize(result, issue), result };
 }

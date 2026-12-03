@@ -17,6 +17,7 @@
  * The frozen tests inside the probe are the exemption's boundary: a base that passes them has no pre-existing
  * red anywhere, and excusing the tier over that would delete the run's only contract check.
  */
+import { callerTierAtBase } from "../lean-caller-verify.ts";
 import { trace, traceWarn } from "../trace.ts";
 import { verifyChildEnv, verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import { linkShareableDeps, looksLikeMissingDeps } from "../worktree-provision.ts";
@@ -203,6 +204,8 @@ export async function probeTierAtBase(opts: {
     trace(`lean/verify: baseline probe — running \`${cmd}\` at base ${baseSha.slice(0, 12)}`);
     const ran = await tierCode(exec, cmd, abs, timeoutMs);
     const verdict = classifyBaseRun(ran, contractEstablished);
+    const caller = callerTierAtBase(cmd, verdict.status);
+    if (caller !== undefined) return caller;
     const e = ran as { stdout?: string; stderr?: string } | undefined;
     const stream = [e?.stdout, e?.stderr].filter((s) => typeof s === "string").join("\n");
     return stream === "" ? verdict : { ...verdict, stream };

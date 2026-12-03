@@ -27,6 +27,10 @@ export const CALLER_MERGE_ENV = "PI_ENSEMBLE_LEAN_MERGE";
 /** Set by the verb for as long as its run lasts; never a host's to set. */
 const LEAN_RUN_ENV = "PI_ENSEMBLE_LEAN_RUN";
 
+/** Is this process part of a run: its own process, or a model child of one? */
+export const insideRun = (env: NodeJS.ProcessEnv): boolean =>
+  Boolean(env[LEAN_RUN_ENV] || env[CHILD_ROLE_ENV] || env.PI_ENSEMBLE_SUBAGENT_MODE === "1");
+
 /** Drop the variable from an environment a child will get. */
 export function withoutCallerMerge(env: NodeJS.ProcessEnv): void {
   Reflect.deleteProperty(env, CALLER_MERGE_ENV);
@@ -55,7 +59,7 @@ export function takeCallerMerge(
   }
   if (said.length === 0) return {};
   if (said.includes("never")) return { value: "never" };
-  if (env[LEAN_RUN_ENV] || env[CHILD_ROLE_ENV] || env.PI_ENSEMBLE_SUBAGENT_MODE === "1")
+  if (insideRun(env))
     return {
       error: "--merge allowed is refused inside a run: only the person or host starting it",
     };

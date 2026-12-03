@@ -11,6 +11,7 @@
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import { lowerCallerMerge } from "../lean-caller-merge.ts";
+import { startedCaller } from "../lean-caller-verify-args.ts";
 import { reportErroredReview } from "../lean-errored-review-report.ts";
 import { handlerErrorReason } from "../lean-handler-error-reason.ts";
 import { trace } from "../trace.ts";
@@ -91,6 +92,7 @@ export interface RunLeanOpts {
       | "directFirst"
       | "callerMerge"
       | "unprepared"
+      | "callerVerify"
     >
   >;
   /** Safety net for a table that loops on a bug of its own. Never a feature. */
@@ -148,6 +150,7 @@ function newRun(opts: RunLeanOpts): LeanRun {
     ...(opts.seed?.directFirst === true ? { directFirst: true } : {}),
     callerMerge: opts.seed?.callerMerge,
     unprepared: opts.seed?.unprepared,
+    callerVerify: opts.seed?.callerVerify,
   });
 }
 
@@ -360,6 +363,7 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
         return { run, code: run.result.code, state: run.state };
       }
       run = lowerCallerMerge(run, opts.seed?.callerMerge, drive.save);
+      run = startedCaller(run, opts.seed);
       if (run.state === "land" && !landEarned(run))
         // The fold reached `land` through `next()`, the edge check, not the arrival check.
         return ended(drive, run, "handed-back", landRefusal(run));
