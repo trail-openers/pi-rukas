@@ -14,6 +14,8 @@ import {
   attributionEnv,
   attributionRun,
   degradedMutant,
+  halfCopyDir,
+  loopIn,
   resetCallerSync,
   sharedLogMutant,
 } from "./forge-isolation-attribution.ts";
@@ -24,12 +26,88 @@ import {
   ISOLATION,
   RECORDS,
   SCRIPT,
+  SHIMS,
   baseEnvironment,
   envProbeFixture,
   harnessBin,
+  harnessCalls,
+  mutate,
   runLoop,
+  shapeFixture,
 } from "./forge-isolation-harness.ts";
 import { forgeLogPath } from "./forge-log-path.ts";
+
+/**
+ * The shapes the shim must treat as READS: refused, logged as `FORGE-READ`, and NOT
+ * counted against the test. Every one is a call CI showed the offline suite making
+ * (run 47152802003: `gh view` 58 tests, `gh list` 23, the REST form of `gh api`
+ * about 25) and every one is a call that cannot post anything.
+ */
+export const READ_SHAPES: string[][] = [
+  ["gh", "issue", "view", "7"],
+  ["gh", "pr", "view", "12", "--comments"],
+  ["gh", "pr", "checks"],
+  ["gh", "issue", "list", "--state", "open"],
+  ["gh", "release", "list"],
+  ["gh", "label", "list"],
+  ["gh", "run", "list"],
+  ["gh", "run", "view", "47152802003"],
+  ["gh", "repo", "view"],
+  ["gh", "api", "repos/o/r/issues/1"],
+  ["gh", "api", "repos/o/r/pulls/3/reviews"],
+  ["glab", "mr", "view", "4"],
+  ["glab", "issue", "list"],
+];
+
+/**
+ * The shapes the shim must keep FAILING as `FORGE-CALL`: every write the gate exists
+ * to stop, every flag that can turn an otherwise-read `api` into a mutation, the two
+ * paths the gate's own self-check probes, and an unknown verb nobody vouched for.
+ */
+export const WRITE_SHAPES: string[][] = [
+  ["gh", "pr", "create", "--title", "t"],
+  ["gh", "issue", "comment", "1", "--body", "x"],
+  ["gh", "pr", "edit", "1", "--title", "t"],
+  ["gh", "issue", "edit", "1", "--title", "t"],
+  ["gh", "api", "-X", "POST", "repos/o/r/issues/1/comments"],
+  ["gh", "api", "repos/o/r/issues/1/comments", "-f", "body=x"],
+  ["gh", "api", "--method", "DELETE", "repos/o/r"],
+  ["gh", "api", "graphql"],
+  ["gh", "api", "user"],
+  ["glab", "mr", "note", "4", "-m", "x"],
+  ["glab", "issue", "close", "9"],
+  ["gh", "frob", "thing"],
+];
+
+/** The note line the loop prints once, when any test made refused read-only calls. */
+export const NOTE_PREFIX = "note: ";
+
+/**
+ * The classification mutant of the SHIM half, built from a copy directory holding
+ * every library half under its real name.
+ *
+ * It is the mutation the read/write case is observed red on: it classifies EVERY call
+ * as a read, so the gate counts nothing and never fails. The write fixtures must be
+ * red under it; if they stay green, the read/write case proves nothing.
+ *
+ * The line it flips is the one place the shim decides a call's kind, and `mutate`
+ * refuses an anchor that does not match exactly once — so a shim that stopped
+ * classifying is a build error here, not a quietly unmutated copy.
+ */
+export function shimMutant(tag: "all-as-read"): { dir: string; loop: string } {
+  const shims = mutate(
+    SHIMS,
+    [
+      [
+        '  _forge_argv_is_read "$_forge_cli" "$@" && _forge_kind=READ',
+        '  _forge_argv_is_read "$_forge_cli" "$@" || _forge_kind=READ # MUTANT: everything is a read',
+      ],
+    ],
+    tag,
+  );
+  const copy = halfCopyDir(shims, "verify-forge-shims.sh");
+  return { dir: copy.dir, loop: loopIn(copy.dir) };
+}
 
 /**
  * The credential names the gate claims to strip, read from the gate ITSELF: the
@@ -364,6 +442,193 @@ export async function attributionCases(
     assert(
       (control.status ?? -1) === 0,
       `case 14: the same fixture under the shipped gate passes (status ${control.status}) — so case 14's failure is the degradation's doing, not the fixture's`,
+    );
+  }
+
+  // ──── 15. a refused READ is not a failure; the note line names the test that made it
+  //
+  // CI's run 47152802003 flagged 110 test files FORGE-CALL on calls that could not
+  // post anything — `gh issue view`, `gh pr list`, the REST form of `gh api` — and the
+  // suite passed only because the shim refuses everything anyway. The gate cannot tell
+  // a read from a write, so a green suite could not say whether the boundary had been
+  // crossed or merely touched. This case asks for both halves of the answer at once:
+  // the run is GREEN (a read is hermeticity debt, not a violation), and the run SAYS
+  // which tests accumulated that debt. An absent note line here is not a pass — it is
+  // a gate that stopped recording what it refused.
+  {
+    const readFixture = shapeFixture("makes-reads", READ_SHAPES);
+    const r = runLoop([readFixture, CLEAN_FIXTURE]);
+    const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    assert(
+      (r.status ?? -1) === 0,
+      `case 15: a test that made ONLY read-shaped forge calls passes (status ${r.status}, out ${JSON.stringify(out.slice(0, 240))})`,
+    );
+    assert(
+      !/FORGE-CALL/.test(out),
+      `case 15: a read is never reported as a violation (${JSON.stringify(out.match(/FORGE-CALL[^\n]*/g) ?? "(none)")})`,
+    );
+    assert(
+      !out.includes("FAILED: "),
+      `case 15: no test is named as a failure (${JSON.stringify(out.split("\n").filter((l) => l.startsWith("FAILED:")))})`,
+    );
+    // Every read the fixture attempted is refused by the loop's shim rather than
+    // served by anything further down PATH — classification may change the verdict,
+    // never what executes.
+    const refused = (out.match(/=> 97/g) ?? []).length;
+    assert(
+      refused === READ_SHAPES.length,
+      `case 15: all ${READ_SHAPES.length} read shapes were REFUSED with exit 97 (saw ${refused}) — a classified read that reached a real CLI is the exposure this gate exists to close`,
+    );
+    assert(
+      harnessCalls() === "",
+      `case 15: nothing fell through to the harness shim (log: ${JSON.stringify(harnessCalls().slice(0, 200))})`,
+    );
+    const note = (out.split("\n").find((l) => l.startsWith(NOTE_PREFIX)) ?? "").trim();
+    assert(
+      /^note: \d+ test\(s\) made refused read-only forge calls \(hermeticity debt, not a failure\): .*/.test(
+        note,
+      ),
+      `case 15: the run prints ONE note line tallying read-only calls (${JSON.stringify(note || "(no note line)")})`,
+    );
+    assert(
+      note.includes("makes-reads.ts"),
+      `case 15: the note line names the test that made the reads (${JSON.stringify(note)})`,
+    );
+    assert(
+      !note.includes("clean.ts"),
+      `case 15: a test that touched no forge is not tallied in the note (${JSON.stringify(note)})`,
+    );
+    assert(
+      (out.match(/note: \d+ test\(s\) made refused read-only/g) ?? []).length === 1,
+      `case 15: exactly one note line for the whole run (${JSON.stringify(out.match(/note:[^\n]*/g) ?? "(none)")})`,
+    );
+    // The debt itself has to be in the job's own log, not only in the summary, or a
+    // reader cannot tell `gh issue view` from forty of them. The attribution rig's
+    // `--job-log-dir` is what keeps the log past the loop's EXIT trap.
+    const pair = await attributionRun(SCRIPT, attributionEnv(), false, [
+      readFixture,
+      CLEAN_FIXTURE,
+    ]);
+    const readLogs = pair.logs.filter((l) => l.text.includes("FORGE-READ "));
+    // The bytes a read costs are the same instrument that decided a violation before
+    // classification, so a read that left NO record at all would make the note line
+    // above a print statement nobody could cross-check. Per-shape counts are judged
+    // from the count, never from one line of text: the loop keeps only the first
+    // distinct lines of a log for the failure report, and this is the log itself.
+    assert(
+      readLogs.length === 1,
+      `case 15: exactly one job's log carries FORGE-READ lines (${JSON.stringify(pair.logs.map((l) => [l.index, l.bytes]))})`,
+    );
+    assert(
+      readLogs[0] !== undefined &&
+        (readLogs[0].text.match(/FORGE-READ /g) ?? []).length === READ_SHAPES.length,
+      `case 15: every read shape is logged in the job's own log (${JSON.stringify([readLogs[0]?.bytes ?? "(no log)", readLogs[0]?.text.slice(0, 160) ?? ""])})`,
+    );
+    assert(
+      pair.logs.every((l) => !l.text.includes("FORGE-CALL ")),
+      `case 15: no read was logged as a violation (${JSON.stringify(pair.logs.map((l) => l.text.slice(0, 120)))})`,
+    );
+  }
+
+  // ──── 15m. the same run when the shim classifies EVERYTHING as a read
+  //
+  // The red half of case 15, and the only proof that the note line and the green
+  // verdict above mean anything: flip the classifier and a write must still be a
+  // write. Under the mutant the WRITE fixtures are green for the wrong reason, so
+  // this case asserts the opposite — every write shape FAILS, and names itself.
+  {
+    const mutant = shimMutant("all-as-read");
+    assert(
+      existsSync(path.join(mutant.dir, "verify-forge-shims.sh")) &&
+        readFileSync(path.join(mutant.dir, "verify-forge-shims.sh"), "utf8") !==
+          readFileSync(SHIMS, "utf8"),
+      "M6: the classification mutant differs from the shipped shim half (a mis-anchored mutation would leave it identical)",
+    );
+    const writeFixture = shapeFixture("makes-writes", WRITE_SHAPES);
+    const r = runLoop([writeFixture], mutant.loop);
+    const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    assert(
+      (r.status ?? -1) === 0,
+      `M6: under a shim that calls everything a read the write fixture PASSES (status ${r.status}) — case 15's green is the classifier's doing, not the fixture's`,
+    );
+    assert(
+      !/FORGE-CALL/.test(out),
+      `M6: the mutant prints no FORGE-CALL failure for writes (${JSON.stringify(out.match(/FORGE-CALL[^\n]*/g) ?? "(none)")})`,
+    );
+    // And the shipped gate under the SAME fixture is red, so the difference between
+    // the two runs is the classifier and nothing else.
+    const shipped = runLoop([writeFixture]);
+    const shippedOut = `${shipped.stdout ?? ""}${shipped.stderr ?? ""}`;
+    assert(
+      (shipped.status ?? -1) !== 0,
+      `case 15w: under the shipped gate the same write fixture FAILS (status ${shipped.status}) — a write is still a violation after classification exists`,
+    );
+    assert(
+      shippedOut.includes("FAILED: ") && shippedOut.includes("makes-writes.ts"),
+      `case 15w: the failing write fixture is named (${JSON.stringify(shippedOut.split("\n").filter((l) => l.startsWith("FAILED:")).slice(0, 3))})`,
+    );
+    // Each write shape on its own fails the run and names the CLI and the verb, so a
+    // reader can tell `gh pr create` from `gh api -X POST` without opening the log.
+    for (const shape of WRITE_SHAPES) {
+      const one = runLoop([shapeFixture(`writes-${shape.join("-")}`, [shape])]);
+      const oneOut = `${one.stdout ?? ""}${one.stderr ?? ""}`;
+      assert(
+        (one.status ?? -1) !== 0,
+        `case 15w: '${shape.join(" ")}' fails the run (status ${one.status}, out ${JSON.stringify(oneOut.slice(0, 200))})`,
+      );
+      assert(
+        new RegExp(`FORGE-CALL ${shape[0]} ${shape[1]}( ${shape[2]})?`).test(oneOut),
+        `case 15w: '${shape.join(" ")}' is named as a FORGE-CALL with its CLI and verb (${JSON.stringify(oneOut.match(/FORGE-CALL[^\n]*/g) ?? "(none)")})`,
+      );
+    }
+    // A read and a write in ONE job: the write owns the verdict, and the read is
+    // still tallied. A gate that failed the job and dropped the reads, or counted
+    // them and let the write through, would both be wrong here.
+    const both = shapeFixture("mixes-read-and-write", [
+      READ_SHAPES[0] ?? ["gh", "issue", "view", "1"],
+      WRITE_SHAPES[0] ?? ["gh", "pr", "create"],
+    ]);
+    const mixed = runLoop([both]);
+    const mixedOut = `${mixed.stdout ?? ""}${mixed.stderr ?? ""}`;
+    assert(
+      (mixed.status ?? -1) !== 0,
+      `case 15x: one write in a job that also read FAILS the run (status ${mixed.status})`,
+    );
+    assert(
+      (mixedOut.match(/note: \d+ test\(s\) made refused read-only/g) ?? []).length === 1 &&
+        mixedOut.includes("mixes-read-and-write.ts"),
+      `case 15x: the reads of a failing job are still tallied in the note (${JSON.stringify(mixedOut.match(/note:[^\n]*/g) ?? "(none)")})`,
+    );
+  }
+
+  // ──── 15n. the note line is capped, and a run with no reads prints nothing
+  {
+    // The cap is a readability contract, not a cosmetic one: CI's 110 read files
+    // would otherwise print one unbounded line into an 800-char tail window.
+    const many: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      many.push(shapeFixture(`reader-${i}`, [["gh", "issue", "view", String(i)]]));
+    }
+    const r = runLoop(many);
+    const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    const note = (out.split("\n").find((l) => l.startsWith(NOTE_PREFIX)) ?? "").trim();
+    assert(
+      (r.status ?? -1) === 0 && note !== "",
+      `case 15n: twelve read-only tests pass and print the note (status ${r.status}, note ${JSON.stringify(note.slice(0, 160))})`,
+    );
+    const listed = note.slice(note.indexOf("): ") + 3).split(", ").filter(Boolean);
+    const last = listed[listed.length - 1] ?? "";
+    assert(
+      listed.length === 10 &&
+        /^reader-\d+\.ts$/.test(listed[0] ?? "") &&
+        /\.\.\.$|^reader-9\.ts\.?$/.test(last),
+      `case 15n: the note names at most the first 10 readers of twelve (${JSON.stringify(listed)})`,
+    );
+    const clean = runLoop([CLEAN_FIXTURE]);
+    const cleanOut = `${clean.stdout ?? ""}${clean.stderr ?? ""}`;
+    assert(
+      (clean.status ?? -1) === 0 && !cleanOut.includes(NOTE_PREFIX),
+      `case 15n: a run where nothing read prints NO note line (${JSON.stringify(cleanOut.match(/note:[^\n]*/g) ?? "(none)")})`,
     );
   }
 }

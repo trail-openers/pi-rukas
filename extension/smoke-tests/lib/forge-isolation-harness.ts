@@ -430,6 +430,34 @@ export const CFG_PROBE_FIXTURE = fixture(
 /** A test that does nothing forge-shaped at all — the control in case 8. */
 export const CLEAN_FIXTURE = fixture("clean", 'console.log("clean");\n');
 
+/**
+ * A fixture that runs one argv shape per listed CLI call and reports each exit code.
+ *
+ * The read/write classification cases need a fixture that makes SEVERAL calls in one
+ * job: the classification is the shim's act, and a single call per fixture cannot say
+ * whether one refused shape was tallied as a read while another failed the run. The
+ * argv is passed in rather than written here so the cases name the shapes they judge
+ * — a fixture that carried its own list would let the two drift apart.
+ *
+ * The calls run through the loop's own refusing shim: `env` here is the child's
+ * environment unchanged, so the PATH prefix the gate armed is what answers. Nothing
+ * in this file forwards to a real CLI, and the harness shim behind it never does.
+ */
+export function shapeFixture(name: string, calls: string[][]): string {
+  return fixture(
+    name,
+    [
+      'import { spawnSync } from "node:child_process";',
+      `const CALLS: string[][] = ${JSON.stringify(calls)};`,
+      "for (const argv of CALLS) {",
+      "  const r = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8' });",
+      "  console.log('CALL ' + argv.join(' ') + ' => ' + r.status);",
+      "}",
+      "",
+    ].join("\n"),
+  );
+}
+
 // ─────────────────────────────────────────────────────────── the run drivers
 //
 // Every case in the canary starts by running something, and these three

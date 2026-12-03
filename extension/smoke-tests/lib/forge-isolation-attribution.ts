@@ -95,6 +95,11 @@ export async function attributionRun(
    * necessarily empty — the records went with the run dir — and a case that passed
    * this flag must judge the loop's stream, never a log. */
   noOverride = false,
+  /** The pair to run, in admission order. The default is the blocking caller and a
+   * clean bystander, which is what every attribution case needs; the read/write case
+   * runs two plain fixtures and only wants the driver's handshake and log-dir
+   * machinery, not the blocking fixture. */
+  files: string[] = [CALLER_THEN_BLOCK_FIXTURE, CLEAN_FIXTURE],
 ): Promise<{ status: number | null; stdout: string; stderr: string; logs: ViolationLog[] }> {
   resetCallerSync();
   // The records outlive the run: the loop's own per-run dir is gone by the time this
@@ -105,8 +110,8 @@ export async function attributionRun(
   // the innocent job first, the pre-fix code charged IT its neighbour's bytes and
   // this case could never be red.
   const argv = noOverride
-    ? [loop, CALLER_THEN_BLOCK_FIXTURE, CLEAN_FIXTURE]
-    : [loop, "--job-log-dir", logDir, CALLER_THEN_BLOCK_FIXTURE, CLEAN_FIXTURE];
+    ? [loop, ...files]
+    : [loop, "--job-log-dir", logDir, ...files];
   const child = spawn("bash", argv, {
     cwd: path.join(import.meta.dirname, ".."),
     env: env ?? attributionEnv(),
