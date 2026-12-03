@@ -656,7 +656,7 @@ the step runs for hours. Two numbers, both visible in the step log (an ungated
 | Number | Where it comes from |
 |---|---|
 | the step bound | `budgets.review.minutes` — the SAME row the children are armed from. No separate knob. |
-| the deadline reserve | `PI_ENSEMBLE_HANDOFF_TIMEOUT_MS` (the handoff allowance) **+ `REVIEW_DEADLINE_RESERVE_MS` = 15 min** held for publish, ci and land. |
+| the deadline reserve | `PI_ENSEMBLE_HANDOFF_TIMEOUT_MS` (the handoff allowance) **+ `REVIEW_DEADLINE_RESERVE_MS` = 15 min** held for publish, ci and land. A direct-only run's proof review, which none of those steps follows, keeps the allowance and the 30 s a child needs (`lean-direct-proof-clock.ts`). |
 
 The step asks its clock **before each dispatch**, and once more **before the single retry of an
 incomplete re-review** — the reading taken before the fixer ran is not live by then: spent, it

@@ -187,6 +187,7 @@ export async function askReviewerOnce(
           ms: elapsed,
           exitCode: null,
           killCause: "child-bound",
+          killBudgetMs: boundMs,
         })
       : undefined;
   const why = fired === undefined ? outcome.reason : budgetSentence("review", fired);

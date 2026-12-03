@@ -42,6 +42,7 @@
  * `"0"`, the record is the disclose-only one above.
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
+import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
 import {
@@ -76,11 +77,9 @@ import {
 } from "./lean-direct-proof-review-tree.ts";
 import { proveWithRunner } from "./lean-direct-proof-runner.ts";
 import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
-import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
-import { stepBound } from "./lean/review-bound.ts";
 import { fixWriteFence } from "./lean/review-deps.ts";
 import { assertReviewEntry } from "./lean/review-entry.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
@@ -159,7 +158,8 @@ export async function directProofReview(
   });
   const rows: DispatchUsageRow[] = [];
   const head = await reviewedHead(deps, repoRoot, branch, rows);
-  const minutes = budgetFor(config, "review")?.minutes ?? 0;
+  // This route's own stop: the handoff allowance, with no room for steps that do not follow it.
+  const { stopped, arm, ended } = directProofClock(ctx, budgetFor(config, "review"));
   let judged: Judged[] = [];
   let total = 0;
   let reaskTag = "";
@@ -204,21 +204,13 @@ export async function directProofReview(
   // The engine's error route, RETURNED rather than thrown so the record keeps a reason and the rows.
   const incomplete = (why: string): Outcome => ({
     kind: "error",
-    message: `review incomplete: ${why}`,
-    reason: `review incomplete: ${why}; ${telemetry(judged, total)}${tail()}`,
+    message: `review incomplete: ${why}${ended()}`,
+    reason: `review incomplete: ${why}${ended()}; ${telemetry(judged, total)}${tail()}`,
     ...cost(),
   });
-  const stopped = (): string | undefined => {
-    const stop = stepBound(ctx, minutes, ctx.now());
-    return stop.live ? (stop.reason ?? "the review step's clock stopped it") : undefined;
-  };
   const early = stopped();
   if (early !== undefined) return incomplete(early);
 
-  const budget = armsStepBudget(
-    budgetFor(config, "review"),
-    stepDispatchArms(ctx, minutes * 60_000, "review"),
-  );
   const before = await refsSnapshot(deps, repoRoot, issue);
   const moved = async (): Promise<string | undefined> =>
     refsMoved(before, await refsSnapshot(deps, repoRoot, issue), branch);
@@ -233,10 +225,14 @@ export async function directProofReview(
       throw new ReviewInfraError(`could not make the proof review's scratch tree at ${head}`, rows);
     checkEnv = proofCheckEnv();
     const env = checkEnv.env;
-    const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
     const directVerify = [...ctx.steps]
       .reverse()
       .find((s) => s.state === "direct" && s.outcome?.kind === "delivered")?.outcome?.directVerify;
+    // Asked and armed as the child is sent: the snapshot and the scratch tree took their own time.
+    const late = stopped();
+    if (late !== undefined) return incomplete(late);
+    const budget = arm();
+    const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
     let result: Awaited<ReturnType<ReviewDeps["dispatch"]>>;
     try {
       result = await deps.dispatch(
@@ -282,10 +278,7 @@ export async function directProofReview(
       reviewer: result,
       cwd: scratch,
       writeFence: fixWriteFence(scratch, repoRoot, issue),
-      budget: armsStepBudget(
-        budgetFor(config, "review"),
-        stepDispatchArms(ctx, minutes * 60_000, "review"),
-      ),
+      budget: arm(),
       role: PROOF_REVIEWER_ROLE,
       rows,
       ...leanChildOpts(deps.headless),
@@ -451,7 +444,8 @@ export async function directProofReview(
       leanDirectProofFixEnabled() && blockingOf(judged).length > 0
         ? await proofFixLoop({
             ctx,
-            deps,
+            // The loop reads the stop before it readies the worktree; this reads it as a fixer is sent.
+            deps: { ...deps, dispatch: unlessStopped(stopped, deps.dispatch) },
             config,
             issueBody,
             branch,
@@ -461,11 +455,7 @@ export async function directProofReview(
             judged,
             env,
             stopped,
-            arm: () =>
-              armsStepBudget(
-                budgetFor(config, "review"),
-                stepDispatchArms(ctx, minutes * 60_000, "review"),
-              ),
+            arm,
             rows,
             gate: directVerify,
             evidence,
@@ -474,7 +464,7 @@ export async function directProofReview(
     if (fix?.incomplete !== undefined) return incomplete(`${fix.incomplete}; ${fix.summary}`);
     return {
       kind: "done",
-      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? "disclose-only:" : `${fix.summary};`} ${telemetry(judged, total)}${tail()}`,
+      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? `disclose-only${ended()}:` : `${fix.summary}${ended()};`} ${telemetry(judged, total)}${tail()}`,
       ...cost(),
     };
   } finally {
