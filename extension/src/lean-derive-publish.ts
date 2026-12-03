@@ -9,9 +9,11 @@
  */
 import { execp } from "./exec.ts";
 import { plain, visibleText } from "./lean-derive-inert.ts";
+import { WITHHELD } from "./lean-public-words.ts";
 import { publicTextProblem, readPublicDenylist } from "./public-denylist.ts";
 import { PublicHygieneError } from "./public-hygiene-config.ts";
 import { redactSecrets } from "./secret-patterns.ts";
+import { trace } from "./trace.ts";
 import { forgePublishCheck } from "./work-driver-commit-hygiene.ts";
 
 /** The reply in each spelling a reader could be shown: as written, without the characters nobody sees, and
@@ -23,7 +25,7 @@ function spellings(reply: string): string {
     .join("\n");
 }
 
-/** The rule that fired, never what it matched: this goes to the run's record and the operator's channel. */
+/** The rule that fired, never what it matched. For the trace only: a stranger may have written the text. */
 function ruleOf(text: string): string {
   const hit = publicTextProblem(text, readPublicDenylist());
   if (hit?.kind === "denylist") return `private denylist line ${String(hit.line)}`;
@@ -31,12 +33,12 @@ function ruleOf(text: string): string {
   return hit === undefined ? "public-hygiene check" : "unreadable private denylist";
 }
 
-/** `text` as the adapter's own check would let it go to this run's forge, or why it may not go. A check that
- * could not run refuses. */
+/** `text` as the adapter's own check would let it go to this run's forge, or `undefined`: it may not go. A
+ * check that could not run refuses. */
 export async function checkedForPublish(
   repoRoot: string,
   text: string,
-): Promise<{ text: string; rewritten: boolean } | { problem: string }> {
+): Promise<{ text: string; rewritten: boolean } | undefined> {
   try {
     const { forgeFor } = await import("./lean/io.ts");
     const forge = await forgeFor(repoRoot);
@@ -48,22 +50,18 @@ export async function checkedForPublish(
         : { target: { owner: forge.owner, repo: forge.repo, host: forge.host } }),
     });
   } catch (err) {
-    return {
-      problem:
-        err instanceof PublicHygieneError
-          ? `it holds text that may not be public (${ruleOf(text)})`
-          : "the public-hygiene check could not run",
-    };
+    const why = err instanceof PublicHygieneError ? ruleOf(text) : "the check could not run";
+    trace(`lean: public text withheld: ${why}`);
+    return undefined;
   }
 }
 
-/** Why the reply may not be published, naming the rule and never the term, or `undefined` when it may. */
+/** {@link WITHHELD} when the reply may not be published, `undefined` when it may. */
 export async function replyPublishProblem(
   repoRoot: string,
   reply: string,
 ): Promise<string | undefined> {
   const checked = await checkedForPublish(repoRoot, spellings(reply));
-  if ("problem" in checked) return checked.problem;
-  // The adapter would post this host's own paths rewritten; the two other sinks would not.
-  return checked.rewritten ? "it holds a path of this host (home-path)" : undefined;
+  // A path of this host is refused, not rewritten: where a `~` comes back, a stranger has found the home.
+  return checked === undefined || checked.rewritten ? WITHHELD : undefined;
 }

@@ -1,7 +1,8 @@
 /**
  * headless/work-lean-result — the schema-5 projection of ONE lean run
  * (#1920 slice B). Pure: reads a `LeanRun` and its exit code, never writes,
- * never shells out.
+ * never shells out. Every text of the run is shown through `publicWords` before anything is
+ * clipped: a host may post any field.
  *
  * `work-lean` used to answer a host with its own document (`subcommand`,
  * `issue`, `exitCode`, `state`, `summary`, `steps`, `prUrl`). A host that
@@ -46,6 +47,7 @@
 
 import { redactClip } from "../decision-log.ts";
 import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
+import { eachText, publicWords } from "../lean-public-words.ts";
 import { RED_TEST_GAP } from "../lean/specify-attempt.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
 import {
@@ -284,7 +286,7 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
     };
   }
   const withheld = newestDecided(steps, "handback")?.outcome?.withheld;
-  if (withheld !== undefined) failure.message = `the run's own words are withheld: ${withheld}`;
+  if (withheld !== undefined) failure.message = withheld;
   failure.step = LEAN_FAILURE_STEP;
   const role = blamed?.role ?? lastRole(steps);
   if (role !== undefined) failure.role = role;
@@ -378,8 +380,11 @@ function resultUsageOf(steps: Step[]): ResultUsage {
  * from the run's own record; a field with no lean counterpart is absent rather
  * than guessed — which is why there is no `prNumber` (the lean forge adapter
  * returns a URL, not a number) and no `parkReason` (no lean step records one).
+ *
+ * `repoRoot` is what `<repo>` stands for; without it only the home directory is rewritten.
  */
-export function leanIssueResult(run: LeanRun, code: number): IssueResult {
+export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): IssueResult {
+  const run = eachText(raw, (text) => publicWords(text, repoRoot));
   const steps = run.steps;
   const prUrl = prUrlOf(steps);
   const status = leanStatus(run, code);
@@ -476,12 +481,13 @@ export function leanIssueResult(run: LeanRun, code: number): IssueResult {
 export function leanResultDocument(
   run: LeanRun,
   code: number,
+  repoRoot?: string,
 ): { exitCode: number; doc: Record<string, unknown> } {
   return {
     exitCode: code,
     doc: {
       schemaVersion: RESULT_SCHEMA_VERSION,
-      issues: [leanIssueResult(run, code)],
+      issues: [leanIssueResult(run, code, repoRoot)],
     },
   };
 }

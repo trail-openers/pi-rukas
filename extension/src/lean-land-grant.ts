@@ -52,12 +52,10 @@ type Ctx = Pick<HandlerCtx, "repoRoot" | "issue" | "run">;
 
 const messageOf = (err: unknown): string => (err as Error)?.message ?? String(err);
 
-/** Text the project wrote, as the run may record and publish it: inert, or withheld with the rule named. */
+/** Text the project wrote, as the run may record and publish it: inert, or the one sentence of a withheld text. */
 async function published(repoRoot: string, text: string): Promise<string> {
   const problem = await replyPublishProblem(repoRoot, text);
-  return problem === undefined
-    ? flattenAndClip(inert(text), PROSE_MAX)
-    : `(text withheld: ${problem})`;
+  return problem === undefined ? flattenAndClip(inert(text), PROSE_MAX) : `(${problem})`;
 }
 
 async function git(cwd: string, argv: string[]): Promise<string> {

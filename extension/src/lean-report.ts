@@ -6,7 +6,7 @@
  * already says it (both `posted: true`, told apart by `reason`), or it did not arrive and why.
  */
 import { checkedForPublish } from "./lean-derive-publish.ts";
-import { DECISION_NEXT, decisionQuestions } from "./lean-derive-reply.ts";
+import { WITHHELD, eachText, publicWords, withoutRule } from "./lean-public-words.ts";
 import { handbackMarker, notReadyBody, refusalMarker, refusalNext } from "./lean-refusal.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { Rewind } from "./lean/handback-rewind.ts";
@@ -56,26 +56,38 @@ async function asking(
   return attention === undefined ? {} : { attention };
 }
 
-/** The refusal's parts, from the log. Questions keep their own comment: no marker, no report, no label. */
+/** The refusal's parts, from the log. */
 function refusalParts(issue: number, steps: Step[]) {
-  const questions = decisionQuestions(steps) !== undefined;
   return {
-    questions,
     rules: failedRulesFromLog(steps),
-    marker: questions ? undefined : refusalMarker(issue, steps),
-    next: questions ? DECISION_NEXT : refusalNext(steps),
+    marker: refusalMarker(issue, steps),
+    next: refusalNext(steps),
   };
 }
 
 /** `done`, so the run still ends `not-ready` at exit 11. The host posts `report`; `reason` is its rules. */
 export function hostDecline(issue: number, steps: Step[]): Outcome {
-  const { questions, rules, marker, next } = refusalParts(issue, steps);
+  const { rules, marker, next } = refusalParts(issue, steps);
   const bounded = rules.map((rule) => oneLine(rule, DECLINE_RULE_MAX_CHARS));
   return {
     kind: "done",
     reason: oneLine(bounded.join("; "), DECLINE_BODY_MAX_CHARS),
-    ...(questions ? {} : { report: `${marker}\n${notReadyBody(issue, bounded, next)}` }),
+    report: `${marker}\n${notReadyBody(issue, bounded, next)}`,
   };
+}
+
+/** Deliver what `say` makes of the report's own words, or of {@link WITHHELD} when the adapter refused them.
+ * The marker is taken from what is said: a digest of withheld words would let a reader test a guess. */
+async function deliver(
+  own: string,
+  say: (words: string) => Promise<"posted" | "found">,
+): Promise<{ how: "posted" | "found"; withheld?: string }> {
+  try {
+    return { how: await say(own) };
+  } catch (err) {
+    if (!(err instanceof PublicHygieneError)) throw err;
+    return { how: await say(WITHHELD), withheld: WITHHELD };
+  }
 }
 
 export async function forgeDecline(
@@ -83,18 +95,20 @@ export async function forgeDecline(
   issue: number,
   steps: Step[],
 ): Promise<Outcome> {
-  const { questions, rules, marker, next } = refusalParts(issue, steps);
-  const asked = questions ? {} : asking(repoRoot, issue, steps);
-  const body = notReadyBody(issue, rules, next);
+  const { rules, marker, next } = refusalParts(issue, steps);
+  const asked = asking(repoRoot, issue, steps);
+  const own = notReadyBody(issue, rules, next);
   try {
-    const how = await deliverComment(repoRoot, issue, body, "not-ready", marker);
+    const { how, withheld } = await deliver(own, (words) => {
+      const body = words === own ? own : notReadyBody(issue, [words], next);
+      return deliverComment(repoRoot, issue, body, "not-ready", marker);
+    });
     return {
       kind: "done",
       posted: true,
       channel: "forge",
-      ...(questions
-        ? {}
-        : { reason: how === "found" ? FOUND : "not-ready comment posted", report: body }),
+      reason: how === "found" ? FOUND : "not-ready comment posted",
+      report: withheld === undefined ? own : notReadyBody(issue, [withheld], next),
       ...(await asked),
     };
   } catch (err) {
@@ -112,13 +126,21 @@ export async function forgeDecline(
 }
 
 /** What stands in for a report whose own words may not be published. */
-function withheldReport(issue: number, problem: string): string {
+function withheldReport(issue: number): string {
   return [
     `work-lean: issue #${String(issue)} is handed back.`,
     "",
-    `The report is withheld: ${problem}. The text is in the run's own step reports, on the machine that ran it: \`.pi/lean-state/${String(issue)}.json\`.`,
+    `${WITHHELD.charAt(0).toUpperCase()}${WITHHELD.slice(1)}.`,
+    "",
+    `The operator finds the run's record on the machine that ran it: \`.pi/lean-state/${String(issue)}.json\`.`,
   ].join("\n");
 }
+
+/** The steps as a report may quote them: a step that was refused by the public-text check names no rule. */
+const quotable = (ctx: HandlerCtx): HandlerCtx => ({
+  ...ctx,
+  steps: eachText(ctx.steps, withoutRule),
+});
 
 /** The comment opens with a marker over the ticket text and the report, so a fresh container that ends the
  * same way does not say it twice. */
@@ -129,21 +151,17 @@ export async function forgeHandback(
   rewind: RewindTo,
 ): Promise<Outcome> {
   const reads = startHandbackReads(repoRoot, issue);
-  const sent: { how?: "posted" | "found"; withheld?: string } = {};
+  let sent: { how?: "posted" | "found"; withheld?: string } = {};
   const post = async (root: string, n: number, body: string): Promise<void> => {
-    const marker = handbackMarker(issue, ctx.steps, body, await reads?.text);
-    try {
-      sent.how = await deliverComment(root, n, body, "handback", marker, reads?.earlier);
-    } catch (err) {
-      if (!(err instanceof PublicHygieneError)) throw err;
-      const checked = await checkedForPublish(root, body);
-      sent.withheld = "problem" in checked ? checked.problem : "the forge refused its text";
-      const notice = withheldReport(issue, sent.withheld);
-      sent.how = await deliverComment(root, n, notice, "handback", marker, reads?.earlier);
-    }
+    const text = await reads?.text;
+    sent = await deliver(body, (words) => {
+      const said = words === body ? body : withheldReport(issue);
+      const marker = handbackMarker(issue, ctx.steps, publicWords(said, root), text);
+      return deliverComment(root, n, said, "handback", marker, reads?.earlier);
+    });
   };
   const [outcome, asked] = await Promise.all([
-    handbackOutcome(ctx, post, rewind),
+    handbackOutcome(quotable(ctx), post, rewind),
     asking(repoRoot, issue, ctx.steps),
   ]);
   return {
@@ -162,7 +180,7 @@ export async function hostHandback(
   rewind: RewindTo,
 ): Promise<Outcome> {
   const outcome = await handbackOutcome(
-    ctx,
+    quotable(ctx),
     async () => {
       /* the host delivers the body from the result */
     },
@@ -170,11 +188,7 @@ export async function hostHandback(
   );
   if (outcome.report === undefined) return outcome;
   const checked = await checkedForPublish(repoRoot, outcome.report);
-  return "problem" in checked
-    ? {
-        ...outcome,
-        report: withheldReport(issue, checked.problem),
-        withheld: checked.problem,
-      }
+  return checked === undefined
+    ? { ...outcome, report: withheldReport(issue), withheld: WITHHELD }
     : { ...outcome, report: checked.text };
 }

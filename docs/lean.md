@@ -222,8 +222,9 @@ an authored one is worth:
   quotes are posted as inert text: mentions, references, links, HTML and invisible characters
   are replaced by look-alikes or removed, and a quote holds only what the rendered issue
   shows, at most 300 characters of it. Before that, the whole reply goes through the
-  public-hygiene check for the issue's repository; a hit refuses the reply (exit 10) and
-  names the rule, never the term. The reply has no switch of its own: `require` (the
+  public-hygiene check for the issue's repository; a hit refuses the reply (exit 10) with
+  one sentence that names neither the rule nor the term. The comment is one per ticket text,
+  with the label of every other refusal, and an edited issue body starts a fresh run. The reply has no switch of its own: `require` (the
   default) never reaches it, because it derives nothing, and `derive` always allows it.
   Source: `lean-derive-reply.ts`, `lean-derive-inert.ts`,
   `lean-derive-publish.ts`.

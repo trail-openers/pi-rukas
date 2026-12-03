@@ -16,6 +16,7 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { execp } from "../exec.ts";
 import { directHandlerEntry, directStamps } from "../lean-direct-wiring.ts";
+import { withoutRule } from "../lean-public-words.ts";
 import { bindRefusal } from "../lean-refusal.ts";
 import { startsFresh } from "../lean-refused-tree.ts";
 import { repairDeps } from "../oracle-repair-wiring.ts";
@@ -359,7 +360,7 @@ export function phase1Handlers(
           const { spec, model, guards } = facts.derived;
           await d.post(repoRoot, issue, spec, model, guards);
         } catch (err) {
-          traceDerive(issue, "unposted", (err as Error).message);
+          traceDerive(issue, "unposted", withoutRule((err as Error).message));
         }
       }
       return {
