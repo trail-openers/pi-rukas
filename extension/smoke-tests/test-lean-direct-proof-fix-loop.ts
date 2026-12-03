@@ -1,33 +1,22 @@
 /**
- * smoke-tests/test-lean-direct-proof-fix-loop — how the proof-fix loop goes on and ends (#2751), what
- * a dispute must quote, and what a gate that was already red may accept.
+ * smoke-tests/test-lean-direct-proof-fix-loop — how the proof-fix loop goes on and ends (#2751), and
+ * what a dispute must quote. The siblings `-cut` and `-red-gate` hold what the round's gate decides.
  *
  *  - (P3) a dispute quoting four words across two sentences is refused (`D` has the whole rule);
  *  - (P5) a dispute-only round is progress: the loop goes on to the other finding, and the disputed one
  *    is listed as disputed, not fixed; a later round that turns it green is rejected (P5b);
  *  - (L1) a rejected round's reason is handed to the next fixer, whose round is accepted; (L2) so is a
  *    refused dispute's; (L3) progress between two rejections starts the count again;
- *  - (R1) a round that takes a red gate from two failing tests to one is accepted, also when
- *    `verify.full` is the roster's own suite; (R2) a new failing test is rejected; (R3) without ids,
- *    or with another tier newly red, the strict rule holds and the reason says so;
- *  - (C) a round whose gate the clock or a wall cut is rejected whatever the verdict before, though an
- *    `unknown` with another cause is accepted;
  *  - (S) a child that never started is no round and no idle round: it ends the loop with its reason;
  *  - (K) findings on one check file with different commands are each run: one fixed does not fix the
  *    other, and a green one does not stand for a red one;
  *  - (M1) a decorated dispute is read, and a near miss is refused with a reason;
  *  - (D) `readDisputes`: one complete sentence or list item, four words or more;
- *  - (G) `gateProblem` over ids.
  */
-import { gateProblem } from "../src/lean-direct-proof-fix-gate.ts";
 import { readDisputes } from "../src/lean-direct-proof-fix-prompt.ts";
-import type { WorkConfig } from "../src/lean/config.ts";
-import { defaultConfig } from "../src/lean/config.ts";
 import { renderPiSpec } from "../src/lean/spec.ts";
-import { put } from "./lib/lean-build-fixture.ts";
 import {
   ADD,
-  A_FINDING,
   B_FINDING,
   ISSUE,
   KEEP_A,
@@ -35,36 +24,12 @@ import {
   children,
   isWitnessBrief,
 } from "./lib/lean-direct-proof-fix-fixture.ts";
-import {
-  REGRESSION_CHECK,
-  SUBTRACT_CHECK,
-  direct,
-  reviewer,
-} from "./lib/lean-direct-proof-fixture.ts";
+import { REGRESSION_CHECK, SUBTRACT_CHECK, direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { BRANCH, cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
+import { B, DISPUTE_B, type Fixer, edit, both } from "./lib/lean-direct-proof-fix-loop-rig.ts";
 
 const { assert, failures } = makeAssert();
-const A = { "proof-checks/a.sh": REGRESSION_CHECK };
-const B = { "proof-checks/b.sh": SUBTRACT_CHECK };
-const DISPUTE_B = "DISPUTE: proof-checks/b.sh | Make add() add its two numbers.";
-type Fixer = (wt: string) => string;
-const edit =
-  (files: Record<string, string>, say = "edited"): Fixer =>
-  (wt) => {
-    for (const [name, body] of Object.entries(files)) put(wt, name, body);
-    return say;
-  };
-
-const both = (fixers: Fixer[], over: Parameters<typeof direct>[2] = {}) =>
-  direct(
-    children(reviewer({ ...A, ...B }, `${A_FINDING}\n${B_FINDING}\nREVIEW: DONE`), fixers),
-    undefined,
-    { fetchIssueBody: async () => ISSUE, ...over },
-    () => {},
-    () => {},
-    ON,
-  );
 
 // (P5) round 1 only disputes b; round 2 fixes a.
 {
@@ -188,50 +153,6 @@ for (const [tag, before, rounds] of [
   );
 }
 
-// (C) the gate's wall cuts it: at once, or its roster run mid-way (killed on a timeout the wall set, so
-// the gate's own words name no wall).
-for (const prior of ["unknown", "red", undefined] as const)
-  for (const [how, wall, full] of [
-    ["at once", "1", "true"],
-    ["roster run killed", "4000", "true"],
-  ] as const) {
-    const r = await direct(
-      children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [edit({ "feature.ts": ADD })]),
-      undefined,
-      {
-        fetchIssueBody: async () => ISSUE,
-        loadConfig: async () => ({
-          ...defaultConfig(),
-          verify: {
-            full,
-            testDir: "tests",
-            testGlob: "*.test.ts",
-            roster: "tail -f {report} /dev/null",
-          },
-        }),
-      },
-      () => {},
-      (ctx) => {
-        const d = ctx.steps.find((s) => s.state === "direct");
-        if (d?.outcome?.kind !== "delivered") return;
-        if (prior === undefined)
-          d.outcome = { kind: "delivered", directHead: d.outcome.directHead };
-        else d.outcome.directVerify = { verdict: prior, reason: "an earlier reading" };
-      },
-      {
-        ...ON,
-        PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: wall,
-      },
-    );
-    const reason = r.outcome?.reason ?? "";
-    assert(
-      r.sameHead &&
-        /accepted=0 /.test(reason) &&
-        /round 1 rejected: the direct gate was cut by the clock or a wall/.test(reason),
-      `(C ${String(prior)}, ${how}) a cut gate is no reading (${reason || r.threw?.message})`,
-    );
-  }
-
 // (K) one file, two commands.
 {
   const M = "proof-checks/m.sh";
@@ -268,94 +189,6 @@ for (const prior of ["unknown", "red", undefined] as const)
   assert(
     guarded.sameHead && /fixed=0 disputed=0 remaining=1/.test(guarded.outcome?.reason ?? ""),
     `(K) a green command does not stand for a red one (${guarded.outcome?.reason ?? guarded.threw?.message})`,
-  );
-}
-
-// ── The gate that was already red ───────────────────────────────────────────────
-/** Runs tests/*_test.sh; writes a JUnit report when asked for one, as pytest does. */
-const RUNNER = `R=""; for a in "$@"; do case "$a" in --junitxml=*) R="\${a#--junitxml=}";; esac; done
-out="<testsuite>"; bad=0
-for f in tests/*_test.sh; do n=$(basename "$f"); if sh "$f" >/dev/null 2>&1; then out="$out<testcase name=\\"$n\\"/>"; else bad=1; echo "FAILED $n"; out="$out<testcase name=\\"$n\\"><failure/></testcase>"; fi; done
-[ -z "$R" ] || printf "%s</testsuite>" "$out" > "$R"
-exit $bad
-`;
-const SUITE = {
-  test: "sh {file}",
-  testDir: "tests",
-  testGlob: "*_test.sh",
-  roster: "sh run.sh --junitxml={report} {dir}",
-};
-
-/** a and b are red at the head (both green at the base), c is green at both. */
-const redGate = (verify: Partial<WorkConfig["verify"]>, fixers: Fixer[]) =>
-  direct(
-    children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), fixers),
-    undefined,
-    {
-      fetchIssueBody: async () => ISSUE,
-      loadConfig: async () => ({ ...defaultConfig(), verify: { ...SUITE, ...verify } }),
-    },
-    (repoRoot) => {
-      put(repoRoot, "run.sh", RUNNER);
-      put(repoRoot, "tests/a_test.sh", 'grep -q "a = 1" a.ts\n');
-      put(repoRoot, "tests/b_test.sh", '! grep -qs "a - b" feature.ts\n');
-      put(repoRoot, "tests/c_test.sh", "! grep -qs LINT feature.ts && [ ! -e c.ts ]\n");
-      git(repoRoot, "add", "-A");
-      git(repoRoot, "commit", "-q", "-m", "test: a suite");
-      git(repoRoot, "push", "-q", "origin", "main");
-    },
-    (ctx) => {
-      const d = ctx.steps.find((s) => s.state === "direct");
-      if (d?.outcome?.kind === "delivered")
-        d.outcome.directVerify = { verdict: "red", reason: "project roster: two tests fail" };
-    },
-    ON,
-  );
-const fixB = edit({ "feature.ts": ADD });
-const newRed = edit({ "feature.ts": ADD, "c.ts": "export {};\n" });
-const strict = /red → red for another reason; without test ids to compare, only the same reason/;
-
-for (const [tag, verify, fixer, want] of [
-  ["R1 two to one", {}, fixB, /accepted=1 fixed=1 .*gate=red→red/],
-  ["R1 full is the suite", { full: "sh run.sh" }, fixB, /accepted=1 fixed=1/],
-  [
-    "R2 a new failing test",
-    {},
-    newRed,
-    /accepted=0 .*red → red with a new failure: [^;]*c_test\.sh/,
-  ],
-  ["R3 another tier newly red", { fast: "! grep -q 'a + b' feature.ts" }, fixB, strict],
-  // The roster writes no report, so it is refused and the red tier has no test ids to compare.
-  [
-    "R3 no roster",
-    { full: "sh run.sh", roster: "true {report} {dir}" },
-    fixB,
-    strict,
-  ],
-] as const) {
-  const r = await redGate(verify, [fixer, fixer]);
-  assert(
-    want.test(r.outcome?.reason ?? "") && (/accepted=1/.test(String(want)) || r.sameHead),
-    `(${tag}) (${r.outcome?.reason ?? r.threw?.message})`,
-  );
-}
-
-// (G) the rule itself.
-{
-  const red = (reason: string, failed: string[], criteria: string[] = []) =>
-    ({ verdict: "red", reason, ids: { failed, criteria } }) as const;
-  const was = red("x", ["a", "b"], ["AC1"]);
-  assert(
-    gateProblem(was, red("y", ["b"], ["AC1"])) === undefined &&
-      /new failure: c/.test(gateProblem(was, red("y", ["c"], ["AC1"])) ?? "") &&
-      /new failure: AC1/.test(gateProblem(was, red("y", ["b"])) ?? "") &&
-      strict.test(gateProblem(was, { verdict: "red", reason: "y" }) ?? "") &&
-      strict.test(gateProblem({ verdict: "red", reason: "x" }, red("y", [])) ?? "") &&
-      gateProblem({ verdict: "red", reason: "x" }, { verdict: "red", reason: "x" }) === undefined &&
-      /green → red/.test(gateProblem({ verdict: "green", reason: "" }, red("y", [])) ?? "") &&
-      /was cut/.test(gateProblem(was, { ...was, cut: true }) ?? "") &&
-      /absent → unknown/.test(gateProblem(undefined, { verdict: "unknown", reason: "x" }) ?? ""),
-    "(G) red → red is judged by its ids, and strictly without them",
   );
 }
 

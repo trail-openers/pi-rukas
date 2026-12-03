@@ -4,8 +4,7 @@
  *
  *   (H1a) the direct gate is clamped to the host deadline: a gate on a near deadline is cut to
  *         `unknown` with the deadline named, and the head still ships;
- *   (H1c) #2760: a slow suite near the deadline leaves the proof review its room — the gate is cut
- *         first, and the review runs (not "review incomplete … reserve"), so the head ships reviewed;
+ *   (H1c) is `test-lean-guessed-walls-review-room.ts`;
  *   (H1d) the gate's reserve is derived: the review reserve plus half the room above the review's line;
  *   (H1b) the proof-fix loop asks the step's stop before it starts a round's gate;
  *   (M1)  a bound at or past 2^31 ms arms no timer (node would fire it at about 1 ms);
@@ -31,7 +30,6 @@ import {
 import type { DispatchResult } from "../src/types.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { put } from "./lib/lean-build-fixture.ts";
-import { slowGateRun } from "./lib/lean-direct-gate-share-fixture.ts";
 import { ON_NOW, runDirectCase } from "./lib/lean-direct-on-arm.ts";
 import { ISSUE, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
 import { direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
@@ -110,38 +108,6 @@ const tmp = mkdtempSync(path.join(tmpdir(), "lean-walls-guards-"));
   assert(
     delivered !== "" && remote.includes(delivered),
     `(H1a) origin carries the delivered head ${delivered.slice(0, 12)}`,
-  );
-}
-
-// ── (H1c) #2760: a slow suite near the deadline still lets the proof review run ──
-// 40 s of room above the review's own stop line, the clock anchored after the repo is built. The suite
-// sleeps far past that. A gate that may run to the review's stop line takes all of it and the proof
-// review opens inside its reserve; a gate that keeps the review its share is cut first, publish
-// pushes, and the one proof reviewer is dispatched.
-{
-  const r = await slowGateRun({
-    verify: { ...PROJECT_SUITE, fast: "sleep 120; ./run-all.sh" },
-    room: 40_000,
-  });
-  assert(
-    r.direct?.kind === "delivered" && r.direct.directVerify?.verdict === "unknown",
-    `(H1c) the direct head was delivered with its gate cut (got ${JSON.stringify(r.direct?.directVerify)})`,
-  );
-  assert(
-    r.publish !== undefined && r.publish.kind !== "error",
-    `(H1c) publish ran (got ${JSON.stringify(r.publish ?? null).slice(0, 200)})`,
-  );
-  const said = `${r.review?.reason ?? ""} ${r.review?.message ?? ""}`;
-  assert(
-    r.review?.kind === "done" && !/review incomplete|reserve/.test(said),
-    `(H1c) the proof review ran, not stopped inside its reserve (got ${r.review?.kind}: ${said.slice(0, 300)})`,
-  );
-  assert(r.reviewers === 1, `(H1c) the one proof reviewer was dispatched (${String(r.reviewers)})`);
-  assert(
-    r.delivered !== "" &&
-      /^direct proof review at /.test(r.review?.reason ?? "") &&
-      (r.review?.reason ?? "").includes(r.delivered.slice(0, 12)),
-    `(H1c) the head that shipped is the head the review judged (${r.delivered.slice(0, 12)})`,
   );
 }
 
