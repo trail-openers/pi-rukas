@@ -892,6 +892,31 @@ visit, keyed `<issue>:<state>:<n>`, outcome stamped in when the step settles)
 and `state`/`counters` are a cache that `resume.ts` re-derives rather than
 trusts. Read it when you want to know what a run actually decided.
 
+**The shadow certificate.** On a direct-only run the `review` step's outcome also carries
+`directCertificate`: whether this head would be allowed to land without a person, and every
+reason why not. It is a record and nothing else. No step, route, PR call or report reads it,
+the PR stays a draft and the run ends at `handback` whatever it says. Absent means no
+certificate: the review threw, or the record was edited or written under another rule, in
+which case loading the run drops it and changes nothing else.
+
+| Field | What it says |
+|---|---|
+| `certified.unprovenWithholds` / `certified.unprovenDisclosed` | the answer when an unproven HIGH or CRITICAL finding withholds the merge, and when it is only disclosed |
+| `withheldOnlyByUnproven` | withheld, and an unproven HIGH or CRITICAL finding is the only cause |
+| `causes` | every reason it is withheld, empty on a certified head; the closed list is `CERTIFICATE_CAUSES` in `lean-direct-certificate.ts` |
+| `head`, `shas`, `shasEqual` | the delivered head, and the seven commits that have to be one: `direct`, `gate`, `reviewed`, `published`, `origin`, `worktree`, `pr`. `null` is a commit nobody read |
+| `gate` | the gate reading: `from` the `direct` step or the `fix-loop`, the `head` it was taken at, the verdict, whether the clock cut it, seconds per leg, and the suite's numbers. The direct step's reading is evidence about the direct head only, so a head the fix loop moved carries the loop's own |
+| `criteria` | each `command` criterion as `passed`, `not-run` or `unrecorded`, and how many are `manual` or `test` |
+| `review` | completeness, the HIGH/CRITICAL regressions left, unfixed and disputed, the unproven HIGH/CRITICAL findings, the refused checks, and the witnesses (`null`: nobody was asked for one) |
+| `autoMerge`, `authorAllowed`, `gateFiles` | the grant at the base, the merge author, and the gate files `base..head` touches |
+
+`shas.pr` and `authorAllowed` are always `null`: reading them takes a forge call this step does
+not make. The project's CI runs after `review`, so it is not in the record, and a certified
+head is one that would still have to pass it. A `test` criterion is counted and not held
+against the head, because the direct route freezes no test for it. To count heads offline, take
+each run's newest `review` step on a run whose `direct` step `delivered` and no `verify` decided;
+one without the field counts as not certified.
+
 **The verified handback.** A `review` step whose fix wave pushed is the one edge in
 the table that puts bytes on origin's branch that no gate has certified: the run is
 then routed back through `verify`, and if anything stops it before that step runs —

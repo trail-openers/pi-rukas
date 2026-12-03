@@ -1,3 +1,4 @@
+import type { DirectCertificate } from "../lean-direct-certificate.ts";
 import type { DirectVerifyRecord } from "../lean-direct-fields.ts";
 import type { RepairRecord } from "../oracle-repair-fields.ts";
 import type { EvidenceLine } from "../oracle-repair-record.ts";
@@ -79,6 +80,8 @@ export interface Outcome {
   preFixHead?: string;
   /** `review` only: what the step judged — a per-round tally by the four published severities, and the full head each fix wave pushed. Neither is recoverable from the clipped prose reason. Validated and rebuilt on load (`state-outcome-gates.ts`). */
   review?: ReviewRecord;
+  /** `review` only, on a direct-only run: the SHADOW certificate, which no step reads (`lean-direct-certificate.ts`). */
+  directCertificate?: DirectCertificate;
   /** `verify`/`ci` only, on a RED step: the failing tier(s) and the criterion ids the failing checks answer for — the two things a triaging host asks that the clipped first-failure `reason` cannot say. Absent on a green, and on a red whose gate could not name them. */
   red?: RedRecord;
   /** `handback` only: the head origin's branch holds once this step finished — the verified one it moved back to, or the unverified one it left standing. Without it a run whose `fixed` review pushed and never re-verified reports a head no gate certified. Absent means nothing was moved and no head needed naming. */

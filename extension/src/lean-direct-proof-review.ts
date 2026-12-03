@@ -42,6 +42,7 @@
  * `"0"`, the record is the disclose-only one above.
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
+import type { ProofFacts } from "./lean-direct-certificate-read.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
@@ -138,11 +139,13 @@ function disclosure(judged: readonly Judged[]): string {
 
 /**
  * The review step on a direct-only run with the switch on, or `undefined` for every other run, which
- * `review.ts` then reviews as before.
+ * the caller then reviews as before. `facts` is filled on the way for the shadow certificate, and read
+ * by nothing here.
  */
 export async function directProofReview(
   ctx: HandlerCtx,
   deps: ReviewDeps,
+  facts: ProofFacts = {},
 ): Promise<Outcome | undefined> {
   if (!leanDirectProofReviewEnabled() || !leanDirectReviewEnabled() || !isDirectOnlyRun(ctx.steps))
     return undefined;
@@ -158,6 +161,7 @@ export async function directProofReview(
   });
   const rows: DispatchUsageRow[] = [];
   const head = await reviewedHead(deps, repoRoot, branch, rows);
+  Object.assign(facts, { head, issueBody, autoMerge: config.autoMerge });
   // This route's own stop: the handoff allowance, with no room for steps that do not follow it.
   const { stopped, arm, ended } = directProofClock(ctx, budgetFor(config, "review"));
   let judged: Judged[] = [];
@@ -212,8 +216,12 @@ export async function directProofReview(
   if (early !== undefined) return incomplete(early);
 
   const before = await refsSnapshot(deps, repoRoot, issue);
-  const moved = async (): Promise<string | undefined> =>
-    refsMoved(before, await refsSnapshot(deps, repoRoot, issue), branch);
+  facts.origin = before.get(`origin refs/heads/${branch}`);
+  const moved = async (): Promise<string | undefined> => {
+    const why = refsMoved(before, await refsSnapshot(deps, repoRoot, issue), branch);
+    if (why !== undefined) facts.refMoved = true;
+    return why;
+  };
   stamp = ctx.now();
   await sweepScratch(deps, repoRoot, issue, stamp);
   const scratch = worktreePath(repoRoot, `lean-${String(issue)}-proof-${String(stamp)}`);
@@ -377,7 +385,11 @@ export async function directProofReview(
     const refused = (f: ProofFinding): ProofVerdict => {
       const miss = paths.get(f)?.miss;
       const why = refusals.get(f)?.why ?? "";
-      return { proven: false, why: miss === undefined ? why : `${why}; not re-pathed: ${miss}` };
+      return {
+        proven: false,
+        refused: true,
+        why: miss === undefined ? why : `${why}; not re-pathed: ${miss}`,
+      };
     };
     unjudged = undefined;
     if (!(await layChecks(deps, repoRoot, scratch, head, checks)))
@@ -410,10 +422,10 @@ export async function directProofReview(
           refusal?.rule === "tracked" || (refusal !== undefined && i < PROOF_MAX_FINDINGS)
             ? refused(finding)
             : i < PROOF_MAX_FINDINGS && commandNamesRoot(scratch, finding.command)
-              ? { proven: false, why: ROOTED_COMMAND }
+              ? { proven: false, refused: true, why: ROOTED_COMMAND }
               : i < PROOF_MAX_FINDINGS &&
                   commandNamesRoot(scratch, checks.get(finding.check)?.toString("utf8") ?? "")
-                ? { proven: false, why: ROOTED_CHECK }
+                ? { proven: false, refused: true, why: ROOTED_CHECK }
                 : i < PROOF_MAX_FINDINGS
                   ? await proveWithRunner(finding, config.verify.test, runs, () =>
                       proveFinding(scratch, finding, { env, clock, runs }),
@@ -426,6 +438,7 @@ export async function directProofReview(
         if (verdict.proven && verdict.stopped === undefined && verdict.regression === undefined)
           verdict = await atBaseOf(finding);
         judged = [...judged, { finding, verdict }];
+        facts.judged = judged;
         if (verdict.stopped !== undefined) {
           stop = verdict.stopped;
           break;
@@ -461,7 +474,10 @@ export async function directProofReview(
             evidence,
           })
         : undefined;
+    facts.fix = fix?.facts;
+    if (fix?.incomplete !== undefined) facts.refMoved = true; // the only thing the loop calls incomplete
     if (fix?.incomplete !== undefined) return incomplete(`${fix.incomplete}; ${fix.summary}`);
+    facts.complete = true;
     return {
       kind: "done",
       reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? `disclose-only${ended()}:` : `${fix.summary}${ended()};`} ${telemetry(judged, total)}${tail()}`,

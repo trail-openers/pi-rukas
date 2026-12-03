@@ -94,14 +94,15 @@ const MAX_IDLE = 2;
 /** A proven check: red on an assertion at the head every run, and asked at the base. */
 const isProven = (j: Judged): boolean => j.verdict.proven && j.verdict.regression !== undefined;
 
+/** Whether a finding is one that can block at all. */
+export const isBlockingSeverity = (f: ProofFinding): boolean =>
+  BLOCKING_SEVERITIES.includes(f.severity);
+
 /** The findings that block: HIGH or above, red at the head and green at the base. */
 export function blockingOf(judged: readonly Judged[]): ProofFinding[] {
   return judged
     .filter(
-      (j) =>
-        j.verdict.proven &&
-        j.verdict.regression === true &&
-        BLOCKING_SEVERITIES.includes(j.finding.severity),
+      (j) => j.verdict.proven && j.verdict.regression === true && isBlockingSeverity(j.finding),
     )
     .map((j) => j.finding);
 }
@@ -118,9 +119,25 @@ export interface ProofFixInput extends RoundCtx {
   gate: GateRead | undefined;
 }
 
-/** The loop's summary line, and — when a ref moved under the fixer — why the step is incomplete. */
+/** What the loop's summary line counts, as values: the shadow certificate reads these. */
+export interface ProofFixFacts {
+  /** The newest accepted head, or the one the loop started from. */
+  head: string;
+  /** The gate's reading of `head`, when a round moved it. */
+  gate?: GateRead;
+  remaining: number;
+  /** Of `remaining`, those no witness of the requested behaviour covers. */
+  unfixed: number;
+  disputed: number;
+  witnesses: number;
+  /** Origin's head as the loop ended, or `"unread"`. */
+  origin: string;
+}
+
+/** The loop's summary line, its facts, and — when a ref moved under the fixer — why the step is incomplete. */
 export interface ProofFixResult {
   summary: string;
+  facts: ProofFixFacts;
   incomplete?: string;
 }
 
@@ -375,7 +392,16 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
   const gateText = `${i.gate?.verdict ?? "absent"}→${gate?.verdict ?? "absent"}${rejectedGate === undefined ? "" : ` rejectedGate=${rejectedGate}`}`;
   const delivered = await originHead(i, wt);
   const summary = `proof fix: ${unfixed}rounds=${String(rounds)} accepted=${String(accepted)} fixed=${String(fixed)} disputed=${String(disputes.length)} remaining=${String(left.length)} gate=${gateText} delivered=${delivered}; REMAINING: ${remaining}${disputedText}${witnessText}${noteText}`;
-  return incomplete === undefined ? { summary } : { summary, incomplete };
+  const facts: ProofFixFacts = {
+    head: current,
+    ...(current === i.head || gate === undefined ? {} : { gate }),
+    remaining: left.length,
+    unfixed: found.length === 0 ? left.length : uncovered.length,
+    disputed: disputes.reduce((n, d) => n + d.findings.length, 0),
+    witnesses: found.length,
+    origin: delivered,
+  };
+  return incomplete === undefined ? { summary, facts } : { summary, facts, incomplete };
 }
 
 /** Where `git stash` writes, in every worktree of the repo. */

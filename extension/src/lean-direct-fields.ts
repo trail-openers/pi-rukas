@@ -71,7 +71,7 @@ function isSatisfiedBy(value: unknown): value is "identical" | "covering" {
 }
 
 /** A map of leg name to the seconds it took. */
-function isSeconds(value: unknown): value is Record<string, number> {
+export function isSeconds(value: unknown): value is Record<string, number> {
   return (
     typeof value === "object" &&
     value !== null &&
@@ -79,6 +79,40 @@ function isSeconds(value: unknown): value is Record<string, number> {
     Object.values(value).every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0)
   );
 }
+
+/** The project suite behind the gate's verdict, as numbers: what the shadow certificate reads. */
+export interface DirectRoster {
+  /** The head run's true total of tests. */
+  total: number;
+  /** How many of them failed, up to the roster's own name cap; a green with some is red at base too. */
+  failed: number;
+  /** How many edited test files' base versions fail against the head code. */
+  baseVersionRed: number;
+  /** The pre-existing test files this run edited whose base version passed. */
+  editedFiles: string[];
+}
+
+/** A list's length, or the number a record already holds in its place; nothing recorded is 0. */
+const countOf = (v: unknown): unknown => (Array.isArray(v) ? v.length : (v ?? 0));
+const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+
+/**
+ * The gate's roster as {@link DirectRoster}, from the full record the gate built or from this compact
+ * one read back. Anything else is `undefined`, which is dropped and never refuses a load: no step reads
+ * it, and a missing roster can only withhold the certificate.
+ */
+export function directRoster(value: unknown): DirectRoster | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const v = value as Record<string, unknown>;
+  const [total, failed, baseVersionRed] = [v.total, countOf(v.failed), countOf(v.baseVersionRed)];
+  const edited = v.editedFiles ?? [];
+  if (!isCount(total) || !isCount(failed) || !isCount(baseVersionRed)) return undefined;
+  if (!Array.isArray(edited) || !edited.every((f) => typeof f === "string")) return undefined;
+  return { total, failed, baseVersionRed, editedFiles: edited.slice(0, EDITED_FILES_MAX) };
+}
+
+/** How many edited test files the compact roster names. */
+const EDITED_FILES_MAX = 50;
 
 /** A direct head is a full commit oid or nothing. */
 export function isDirectHead(value: unknown): value is string {
@@ -88,6 +122,8 @@ export function isDirectHead(value: unknown): value is string {
 /** The direct gate's telemetry, rebuilt from the fields its rules admitted. */
 export function buildDirectVerify(value: unknown): DirectVerifyRecord {
   const v = value as Record<string, unknown>;
+  // The gate hands over its full roster; the record keeps the compact one.
+  const roster = directRoster(v.roster ?? v.projectRoster);
   return {
     verdict: v.verdict as DirectVerifyRecord["verdict"],
     ...(typeof v.verifiedHead === "string" ? { verifiedHead: v.verifiedHead } : {}),
@@ -102,6 +138,8 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
     ...(v.commandNotRunnable === undefined
       ? {}
       : { commandNotRunnable: validatedCommandNotRunnable(v.commandNotRunnable) }),
+    ...(roster === undefined ? {} : { roster }),
+    ...(v.wallCut === true ? { wallCut: true } : {}),
   };
 }
 
@@ -117,6 +155,8 @@ export interface DirectVerifyMeasures {
   fullSatisfiedBy?: "identical" | "covering";
   /** The roster ran no base suite, because its head run failed nothing. Absent without a roster. */
   baseSkipped?: boolean;
+  /** The gate's clock cut or refused a leg. */
+  wallCut?: true;
 }
 
 /** The direct gate's telemetry, as the record holds it. */
@@ -132,4 +172,6 @@ export interface DirectVerifyRecord extends DirectVerifyMeasures {
   commandCriteria?: Record<string, string>;
   /** Why each `command` criterion did not run, by id. */
   commandNotRunnable?: Record<string, string>;
+  /** The project suite the gate ran, when it built one. */
+  roster?: DirectRoster;
 }

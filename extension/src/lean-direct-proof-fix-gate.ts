@@ -32,7 +32,18 @@ export interface GateIds {
 }
 
 /** The gate as the loop compares it: the verdict, the legs' words, and its ids when it has them. */
-export type GateRead = Pick<DirectVerify, "verdict" | "reason" | "redAtHead"> & {
+export type GateRead = Pick<
+  DirectVerify,
+  | "verdict"
+  | "reason"
+  | "redAtHead"
+  | "verifiedHead"
+  | "legSeconds"
+  | "projectRoster"
+  | "commandCriteria"
+  | "commandNotRunnable"
+  | "wallCut"
+> & {
   ids?: GateIds;
   /** The clock or a wall refused a leg, or ended a run on its timeout. */
   cut?: boolean;

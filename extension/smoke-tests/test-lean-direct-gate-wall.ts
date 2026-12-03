@@ -42,6 +42,7 @@ async function gate(
   const { oc, ms } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "1000" });
   assert.equal(oc?.kind, "delivered", "the head is delivered whatever the gate says");
   assert.equal(oc?.directVerify?.verdict, "unknown", "a cut leg is a refusal to grade");
+  assert.equal(oc?.directVerify?.wallCut, true, "the record says the clock cut it, as a value");
   assert.match(String(oc?.directVerify?.reason), /wall/, "the reason names the wall");
   assert.ok(ms < 15_000, `the gate stopped near its wall, not after the 20 s suite (took ${ms} ms)`);
   console.log("  ✓ a wall shorter than the suite cuts the gate to unknown and keeps the head");
@@ -71,6 +72,7 @@ async function gate(
   const fast = { ...PROJECT_SUITE, fast: "sleep 4; ./run-all.sh" };
   const { oc } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "0" }, fast);
   assert.equal(oc?.directVerify?.verdict, "green", "without a wall the suite runs and grades");
+  assert.equal(oc?.directVerify?.wallCut, undefined, "and nothing says it was cut");
   console.log("  ✓ \"0\" restores the unbounded gate");
 }
 

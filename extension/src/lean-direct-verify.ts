@@ -208,6 +208,7 @@ export async function directVerifyOutcome(
             baseSkipped: roster.baseSkipped === true,
           }),
       ...(fullSatisfiedBy === undefined ? {} : { fullSatisfiedBy }),
+      ...(cut ? { wallCut: true as const } : {}),
     };
     if (!cut) return result;
     await deps

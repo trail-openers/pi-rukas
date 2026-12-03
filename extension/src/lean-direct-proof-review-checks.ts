@@ -55,6 +55,8 @@ export interface ProofVerdict {
   stopped?: string;
   /** Over the cap: never run, so never judged (#2758 records it as not run). */
   notRun?: true;
+  /** The driver would not run it: its path or its command is against the rules. */
+  refused?: true;
   why: string;
 }
 

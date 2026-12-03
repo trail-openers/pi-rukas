@@ -66,7 +66,7 @@
  * run's cause would read `no transition for review + "budget"`.
  */
 import { truncatedFixerOutputTokens } from "../fixer-truncation.ts";
-import { directProofReview } from "../lean-direct-proof-review.ts";
+import { certifiedReview } from "../lean-direct-certificate-read.ts";
 import {
   isDirectOnlyRun,
   leanDirectReviewEnabled,
@@ -134,7 +134,7 @@ export const FIX_BOUND_MS = 20 * 60_000;
  */
 export async function reviewOutcome(ctx: HandlerCtx, deps: ReviewDeps): Promise<Outcome> {
   const lost: { owed?: string } = {};
-  const pass = (await directProofReview(ctx, deps)) ?? (await reviewPass(ctx, deps, lost));
+  const pass = await certifiedReview(ctx, deps, () => reviewPass(ctx, deps, lost));
   const note = postFailureNote(lost.owed ?? "");
   return note === "" || pass.reason === undefined
     ? pass

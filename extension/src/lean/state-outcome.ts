@@ -11,14 +11,14 @@
  * wrong shape is a record that reads as evidence and never matches.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
-import { type DirectVerifyRecord, buildDirectVerify, isDirectHead } from "../lean-direct-fields.ts";
+import { directCertificateField } from "../lean-direct-certificate.ts";
+import { buildDirectVerify, isDirectHead } from "../lean-direct-fields.ts";
 import { validatedRepairFields } from "../oracle-repair-fields.ts";
 import { preservedOutcomeField } from "../preserved-record.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
 import { normaliseRelPath, pathProblem } from "./specify-path.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
-import { validatedDispatches, validatedReviewBound } from "./state-dispatches.ts";
-import { isCount } from "./state-dispatches.ts";
+import { isCount, validatedDispatches, validatedReviewBound } from "./state-dispatches.ts";
 import { buildRedRecord, buildReviewRecord } from "./state-outcome-gates.ts";
 import {
   validatedBlockedBy,
@@ -67,9 +67,6 @@ export function frozenKeyProblem(key: string): string | undefined {
   if (normaliseRelPath(key) !== key) return "path is not in normalised git-relative form";
   return pathProblem(key);
 }
-
-/** A full commit sha, the form `verify` records as the tree it judged. */
-const SHA1_HEX = /^[0-9a-f]{40}$/;
 
 /**
  * A publish step's PR URL: https text, no whitespace, bounded in length.
@@ -311,7 +308,7 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // mistyped sha is refused rather than carried. The `typeof` test comes first because a
   // number or object has no business reaching a regex.
   if (oc.verifiedHead !== undefined) {
-    if (typeof oc.verifiedHead !== "string" || !SHA1_HEX.test(oc.verifiedHead))
+    if (typeof oc.verifiedHead !== "string" || !isFullCommitSha(oc.verifiedHead))
       return "outcome verifiedHead must be a 40-hex commit sha";
   }
   // Matched to `verifiedHead` for EQUALITY by the result's `prState`, so it takes that
@@ -336,7 +333,7 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     const problem = rule(field === "repair" || field === "preserved" ? oc : oc[field]);
     if (problem !== undefined) return problem;
   }
-  if (oc.headBefore !== undefined && !SHA1_HEX.test(String(oc.headBefore)))
+  if (oc.headBefore !== undefined && !isFullCommitSha(String(oc.headBefore)))
     return "outcome headBefore must be a full commit sha";
   if (oc.directHead !== undefined && !isDirectHead(oc.directHead))
     return "outcome directHead must be a 40-hex commit sha";
@@ -401,9 +398,7 @@ export function buildOutcome(oc: Record<string, unknown>): Outcome {
       ? {}
       : { commandNotRunnable: validatedCommandNotRunnable(oc.commandNotRunnable) }),
     ...(oc.blockedBy === undefined ? {} : { blockedBy: validatedBlockedBy(oc.blockedBy) }),
-    ...(typeof oc.headBefore === "string" && isFullCommitSha(oc.headBefore)
-      ? { headBefore: oc.headBefore }
-      : {}),
+    ...(isDirectHead(oc.headBefore) ? { headBefore: oc.headBefore } : {}),
     ...validatedRepairFields(oc),
     ...(oc.preexistingFailures === undefined
       ? {}
@@ -431,6 +426,7 @@ export function buildOutcome(oc: Record<string, unknown>): Outcome {
     ...(isDirectHead(oc.directHead) ? { directHead: oc.directHead } : {}),
     ...(oc.review === undefined ? {} : { review: buildReviewRecord(oc.review) }),
     ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
+    ...directCertificateField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...(isBudgetLimit(oc.limit) ? { limit: oc.limit } : {}),
     ...(isCount(oc.value) ? { value: oc.value as number } : {}),
