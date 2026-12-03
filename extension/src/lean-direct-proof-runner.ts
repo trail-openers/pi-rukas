@@ -32,29 +32,43 @@ export function runnerNote(template: string | undefined, file: string): string {
     : ` This project runs one test file with \`${renderTestCommand(runner, file)}\`. The command in your finding must be exactly the command you ran, including any env or PATH prefix.`;
 }
 
+/** More than one simple command, or a redirection: its output cannot say which program did not start. */
+const NOT_ONE_COMMAND = /[;&|<>()`\n]/;
+/** The interpreter's line for a `-m` module it does not have. */
+const NO_MODULE = /^(?:[^:\n]*\/)?(?:python|pypy)[\w.-]*: No module named ([\w.]+)$/;
+/** The line of the shell (never of a script it ran) or of `env` for a program it could not execute;
+ *  one `env` adds a hint about shebang lines. */
+const NOT_EXECUTED =
+  /^(?:(?:\S*\/)?(?:sh|bash|dash|ash|zsh|ksh): (?:(?:line )?\d+: )?|(?:\S*\/)?env: )['‘]?([^:\n]+?)['’]?: (?:command not found|not found|Permission denied|No such file or directory)(?:\nenv: use -\[v\]S[^\n]*)?$/;
+
 /**
- * Whether a run ended because its runner could not start: exit 126 or 127, or exit 1 whose ONLY output
- * is the interpreter's launcher line for a module `command` runs with `-m`
- * (`/usr/bin/python: No module named pytest`). A runner that started says more than that line, so an
- * import error raised inside the check is never read as one.
+ * Whether a run ended because its runner could not start. `command` is one simple command, and the
+ * run's ONLY output is the launcher's own line about a program that command names: exit 126 or 127
+ * with the shell's could-not-execute line, or exit 1 with the interpreter's for the module of the
+ * first `-m`. A runner that started says something else, or exits otherwise, so neither an import
+ * error nor a missing tool inside the check is read as one.
  */
 export function runnerCouldNotStart(command: string, exit: number | null, output: string): boolean {
-  if (exit === 126 || exit === 127) return true;
-  const line = /^[^:\n]+: No module named ([\w.]+)$/.exec(output.trim());
+  if (NOT_ONE_COMMAND.test(command)) return false;
+  const said = output.trim();
+  if (exit === 126 || exit === 127) {
+    const program = NOT_EXECUTED.exec(said)?.[1];
+    const words = command.split(/\s+/).map((w) => w.replace(/^['"]|['"]$/g, ""));
+    return program !== undefined && words.includes(program);
+  }
+  const module = NO_MODULE.exec(said)?.[1];
   return (
-    exit === 1 &&
-    line !== null &&
-    [...command.matchAll(/(?:^|\s)-m\s*([\w.]+)/g)].some((m) => m[1] === line[1])
+    exit === 1 && module !== undefined && /(?:^|\s)-m\s*([\w.]+)/.exec(command)?.[1] === module
   );
 }
 
-/** `file` as one shell word: a check's command is a shell string. */
-const shellWord = (file: string): string =>
-  /^[\w@%+=:,./-]+$/.test(file) ? file : `'${file.replaceAll("'", "'\\''")}'`;
+/** A word of the shell string a check's command is. */
+const shellWord = (word: string): string => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word}'`);
 
 /**
  * `prove` the finding by the reviewer's command, and once more by the project's runner when the one
- * run in `runs` (the evidence `prove` records into) could not start its runner.
+ * run in `runs` (the evidence `prove` records into) could not start its runner. The template is
+ * quoted word by word, so the shell reads it as the argv form every other use of it is.
  */
 export async function proveWithRunner(
   finding: ProofFinding,
@@ -71,7 +85,16 @@ export async function proveWithRunner(
     !runnerCouldNotStart(finding.command, first.exit, first.tail)
   )
     return own;
-  const command = renderTestCommand(runner, shellWord(finding.check));
+  if (finding.check.includes("'") || finding.check.startsWith("-"))
+    return {
+      ...own,
+      why: `${own.why}; not run with the project's runner: its path holds a quote or opens with a dash`,
+    };
+  const command = runner
+    .split(/\s+/)
+    .filter((w) => w !== "")
+    .map((w) => shellWord(renderTestCommand(w, finding.check)))
+    .join(" ");
   if (command === finding.command) return own;
   finding.reviewerCommand = finding.command;
   finding.command = command;
