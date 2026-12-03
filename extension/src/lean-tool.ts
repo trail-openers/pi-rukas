@@ -9,8 +9,8 @@
  *
  * It adds no policy. The trust mode is the session's (`headless: !ctx.hasUI`, as
  * `start_work_driver` passes it), so a tool-launched run is gated exactly as `/work-lean` from the
- * same session. There is no merge parameter: `land` reads `.pi/work.json` `autoMerge` at the
- * run's base, and nothing an LLM writes reaches it. `specIntake` travels as a value into this
+ * same session. There is no merge parameter: the project's own permission at the run's base decides
+ * (`lean-land-grant.ts`), and nothing an LLM writes reaches it. `specIntake` travels as a value into this
  * run's resolver and never touches `process.env`, which would arm every later run in the host.
  *
  * Three answers come back without a launch: a lock this tool's own run holds, a lock some other

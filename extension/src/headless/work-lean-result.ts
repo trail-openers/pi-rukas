@@ -47,7 +47,13 @@
 import { redactClip } from "../decision-log.ts";
 import { RED_TEST_GAP } from "../lean/specify-attempt.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
-import { type LeanRun, type Outcome, REPORT_STATES, type Step } from "../lean/state.ts";
+import {
+  type LeanRun,
+  type Outcome,
+  REPORT_STATES,
+  type Step,
+  newestDecided,
+} from "../lean/state.ts";
 import { budgetSentence, budgetTrio } from "../lean/step-budget.ts";
 import type { DispatchUsageRow } from "../lean/step-budget.ts";
 import { leanUsage } from "../lean/usage-sum.ts";
@@ -66,10 +72,12 @@ import { leanGates, reviewBoundSentence } from "./work-lean-gates.ts";
 import { leanHandoff } from "./work-lean-handoff.ts";
 import { prStateOf, prUrlOf, publishedHeadOf, reviewCompleteOf } from "./work-lean-pr.ts";
 
-/** The full head the newest `review` fix wave started from, saved by the review step before its
+/** `preFixHead`: the full head the newest `review` fix wave started from, saved by the review step before its
  * fixer ran (`holdPreFixHead`, `lean/review-log.ts`); absent when no review recorded one. Lean-only,
- * so it is typed here rather than on the shared `IssueResult`. */
-type LeanOnly = { preFixHead?: string };
+ * so it is typed here rather than on the shared `IssueResult`. `mergePermission`: the caller's `--merge`
+ * as stored at creation and, once `land` answered, its sentence naming the source; absent on a run that
+ * stated nothing and never reached `land`. */
+type LeanOnly = { preFixHead?: string; mergePermission?: { caller: string; land?: string } };
 
 /** What `work` reports for a finished PR waiting on a person (#1675's vocabulary). */
 const AWAITING = "awaiting-human-merge";
@@ -395,6 +403,12 @@ export function leanIssueResult(run: LeanRun, code: number): IssueResult {
     prState,
   };
   if (cap !== undefined) result.cap = cap;
+  const land = newestDecided(steps, "land")?.outcome?.reason;
+  if (run.callerMerge !== undefined || land !== undefined)
+    result.mergePermission = {
+      caller: run.callerMerge ?? "not stated",
+      ...(land === undefined ? {} : { land: redactClip(land, TEXT_MAX) }),
+    };
   // R3: A review that stopped at its clock still hands back 10 with a ready PR, so
   // nothing else in this projection says "some lanes were never judged" — and a host
   // deciding whether to merge reads this document, not stderr. Read off the step log

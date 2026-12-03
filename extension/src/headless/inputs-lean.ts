@@ -128,6 +128,10 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // is `leanPreVerifySharePercent` in lean/pre-verify-share-switch.ts; the bound it feeds — the
   // no-dispatch stop on `specify`'s retry and the `challenge` skip with its recorded reason — is
   // lean/pre-verify-share.ts. It never cuts a child already running.
+  // The caller's word on whether this `work-lean` run may merge, for a host that cannot pass `--merge`. Unset
+  // is "not stated". The verb takes it out of its environment before anything starts. The reader is
+  // `takeCallerMerge` in lean-caller-merge.ts.
+  input("LEAN_MERGE", "enum", null, "cycle", { values: ["allowed", "never"] }),
   // A blocked build report the driver PROVED buys ONE blind specify-adversary round to correct the frozen
   // test before the run hands back. `0` restores the handback byte for byte. The reader is
   // `leanOracleRepairEnabled` in lean-oracle-repair-switch.ts, read once at run creation.
@@ -175,6 +179,9 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // label-only comparison byte for byte. The reader is `leanRosterTierLocationEnabled` in
   // lean/project-roster-switch.ts; the rule is lean/verify-roster.ts.
   flag("LEAN_ROSTER_TIER_LOCATION", true),
+  // Set by the `work-lean` verb for as long as its run lasts, never by a host: a verb that finds it refuses
+  // `--merge allowed` (lean-caller-merge.ts).
+  flag("LEAN_RUN", false, "internal"),
   // Where a lean run's contract comes from when its issue carries no `pi-spec v1`
   // block: `require` (the default) declines, exactly as every run before this knob
   // existed; `derive` sends the prose to one bounded read-only child, which returns

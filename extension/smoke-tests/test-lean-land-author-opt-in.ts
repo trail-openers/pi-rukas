@@ -97,6 +97,7 @@ async function landWithRepo(
       calls.push(call);
     },
     stateAfter: async () => "MERGED",
+    changedPaths: async () => ({ ok: true, paths: ["src/a.ts"] }),
     loadConfig: async () => ({ autoMerge: true }),
   } satisfies Partial<LandDeps>;
   const deps: LandDeps = opts.production

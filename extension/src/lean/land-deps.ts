@@ -10,12 +10,15 @@
  * from an evidence read saying `ok` plus a merge read back as `MERGED`.
  */
 import { execp } from "../exec.ts";
+import { type LandConfig, landConfig } from "../lean-land-grant.ts";
 import { mergeSubjectFor } from "../lean-merge-subject.ts";
 import type { AuthorRead } from "../merge-author-allowlist.ts";
 import { type MergeAuthorDecision, heldForMergeAuthor } from "../merge-guard-author.ts";
+import { type ProtectedMergeRead, mergeDeclaredGateFileChanges } from "../merge-protected-paths.ts";
 import type { MergeEvidence } from "../work-driver-merge-evidence.ts";
 import { gatherMergeEvidence } from "../work-driver-merge-evidence.ts";
-import { loadWorkConfig } from "./config.ts";
+import { type PolicyJudgeFn, judgePolicy } from "../work-driver-policy.ts";
+import { leanChildOpts } from "./child-opts.ts";
 import { forgeFor } from "./io.ts";
 import { reusedDraftState } from "./publish-draft.ts";
 
@@ -39,7 +42,11 @@ export interface LandDeps {
   stateAfter: (repoRoot: string, prNumber: number) => PromiseLike<string | undefined>;
   /** Put the PR back to draft and read that back; throws when the forge does not say it is one. */
   toDraft: (repoRoot: string, prNumber: number) => PromiseLike<void>;
-  loadConfig: (repoRoot: string, baseSha: string) => Promise<{ autoMerge: boolean }>;
+  loadConfig: (repoRoot: string, baseSha: string) => Promise<LandConfig>;
+  /** The child that reads the project's prose; asked only when nothing else states the permission. */
+  judge: (repoRoot: string) => PolicyJudgeFn;
+  /** Every path the PR's own commits touch, over the pinned head. */
+  changedPaths: (root: string, branch: string, head: string) => Promise<ProtectedMergeRead>;
   /**
    * The merge-author gate: is the PR's author in `.pi/merge-authors` at the run's base commit? Production is
    * the shared gate the driver's `merged` step and the merge guard also call, so no path drifts on what the
@@ -60,7 +67,7 @@ export interface LandDeps {
 }
 
 /** Production wiring: the real evidence gatherer and the real adapter. */
-export function landDeps(): LandDeps {
+export function landDeps(headless = false): LandDeps {
   const adapter = async (repoRoot: string) => forgeFor(repoRoot);
   return {
     // The forge this seam already resolves for every other operation, named on the evidence read rather than
@@ -89,7 +96,9 @@ export function landDeps(): LandDeps {
       if (f === undefined) throw new Error("no forge adapter for this clone");
       await reusedDraftState(f, await f.prView(prNumber), true);
     },
-    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
+    loadConfig: landConfig,
+    judge: (repoRoot) => judgePolicy(repoRoot, { processGroup: true, ...leanChildOpts(headless) }),
+    changedPaths: (root, branch, head) => mergeDeclaredGateFileChanges(execp, root, branch, head),
     // The shared gate on this process's executor: reads the allowlist at the run's base sha, so a run cannot
     // land its own PR by widening the file it is judged by.
     checkAuthor: (repoRoot, baseSha, author) =>

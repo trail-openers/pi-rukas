@@ -105,6 +105,7 @@ async function run(
 				throw new Error("branch protection refused it");
 		},
 		stateAfter: async () => (c.after === undefined ? "MERGED" : c.after),
+		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"] }),
 		loadConfig: async () => {
 			if (c.configFails === true)
 				throw new Error("git show .pi/work.json: unable to read");
@@ -327,6 +328,7 @@ async function run(
 		},
 		merge: async () => {},
 		stateAfter: async () => "MERGED",
+		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"] }),
 		loadConfig: async () => ({ autoMerge: true }),
 		checkAuthor: async () => ({
 			ok: false,
@@ -370,6 +372,7 @@ async function run(
 		openPr: async () => 42,
 		merge: async () => {},
 		stateAfter: async () => "MERGED",
+		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"] }),
 		loadConfig: async () => ({ autoMerge: true }),
 		checkAuthor: async (_repo: string, base: string, author: AuthorRead) => {
 			seenBase = base;

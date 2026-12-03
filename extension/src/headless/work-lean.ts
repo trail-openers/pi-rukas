@@ -3,7 +3,7 @@
  * run of the lean /work engine (`runWorkLean`) on the headless DriverHost, so a
  * host that drives `work` can drive the lean pipeline the same way.
  *
- *   work-lean <issue> [--json]
+ *   work-lean <issue> [--json] [--merge <allowed|never>]
  *
  * The verb adds no policy of its own: it parses one positional issue number,
  * calls the same entry point the `/work-lean` command calls, and reports the
@@ -30,6 +30,7 @@
  *       collides again.
  */
 
+import { type CallerMerge, asLeanRun, takeCallerMerge } from "../lean-caller-merge.ts";
 import { runWorkLean } from "../lean/command.ts";
 // The single-line rules for everything this verb prints, in one module: see its
 // header for why the bounds live there and are re-exported from here.
@@ -66,9 +67,12 @@ import { leanResultDocument } from "./work-lean-result.ts";
  * value, because the parser must not read the next token as positional for a
  * flag that has none.
  */
-export const WORK_LEAN_FLAGS = ["--json", "--spec-intake", "--timeout"] as const;
+export const WORK_LEAN_FLAGS = ["--json", "--merge", "--spec-intake", "--timeout"] as const;
 /** The flags that take one value. Published beside the bools for `--capabilities`. */
-export const WORK_LEAN_VALUE_FLAGS = ["--spec-intake", "--timeout"] as const;
+export const WORK_LEAN_VALUE_FLAGS = ["--merge", "--spec-intake", "--timeout"] as const;
+
+const USAGE =
+  "usage: work-lean <issue> [--json] [--timeout <minutes>] [--spec-intake <require|derive>] [--merge <allowed|never>]";
 
 /** What a run is described by once its document is built. */
 export interface LeanRunOutcome {
@@ -80,7 +84,7 @@ export interface LeanRunOutcome {
 export type RunLean = (
   repoRoot: string,
   issue: number,
-  opts?: { headless?: boolean; timeoutMs?: number },
+  opts?: { headless?: boolean; timeoutMs?: number; callerMerge?: CallerMerge },
 ) => Promise<LeanRunOutcome>;
 
 /**
@@ -191,17 +195,14 @@ export async function runWorkLeanVerb(
     bool: [...WORK_LEAN_FLAGS],
     value: [...WORK_LEAN_VALUE_FLAGS],
   });
+  const merge = takeCallerMerge(argv, "error" in p ? undefined : p.value.get("--merge"));
   if ("error" in p) return badArguments(p.error);
   if (p.positional.length !== 1 || !/^\d+$/.test(p.positional[0] as string)) {
-    return badArguments(
-      "usage: work-lean <issue> [--json] [--timeout <minutes>] [--spec-intake <require|derive>]",
-    );
+    return badArguments(USAGE);
   }
   const issue = Number.parseInt(p.positional[0] as string, 10);
   if (!Number.isInteger(issue) || issue <= 0) {
-    return badArguments(
-      "usage: work-lean <issue> [--json] [--timeout <minutes>] [--spec-intake <require|derive>]",
-    );
+    return badArguments(USAGE);
   }
   // `--timeout <minutes>` means the same number to both engines, so it is
   // refused with the same words `work`'s parser uses and reaches the engine as
@@ -215,6 +216,8 @@ export async function runWorkLeanVerb(
     }
     timeoutMs = minutes * MINUTE_MS;
   }
+  // Before anything starts, and before the next flag writes to the environment.
+  if ("error" in merge) return badArguments(merge.error);
   // `--spec-intake <mode>` overrides both the env and the committed
   // `lean.specIntake` for THIS run: it is the host's word on whether a prose
   // ticket may be derived into a contract, and a host driving one issue at a
@@ -309,8 +312,17 @@ export async function runWorkLeanVerb(
     // rather than marked on the process: an interactive `/work-lean` in the
     // same host stays unstamped, and so does a second headless run that does
     // not ask for it.
-    const raw = await run(ctx.repoRoot, issue, { headless: true, timeoutMs });
+    const raw = await asLeanRun(() =>
+      run(ctx.repoRoot, issue, {
+        headless: true,
+        timeoutMs,
+        ...(merge.value === undefined ? {} : { callerMerge: merge.value }),
+      }),
+    );
     if (!wellFormed(raw)) throw new Error("the run returned a malformed outcome");
+    const kept = raw.result.run.callerMerge;
+    if (merge.value !== undefined && kept !== merge.value)
+      say(`work-lean: #${issue} keeps the --merge it was created with (${kept ?? "not stated"})`);
     const summary = oneLine(clip(raw.summary), MESSAGE_MAX);
     say(`work-lean: ${summary}`);
     // #1920 slice B — the success path is a schema-5 `ResultDocument`: one

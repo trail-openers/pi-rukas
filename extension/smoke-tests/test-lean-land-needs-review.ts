@@ -367,6 +367,7 @@ for (const value of ["1", "0"]) {
       { repoRoot: rig.repoRoot, issue: 7, run: { ...base, steps }, steps, stepKey: "7:land:0", now: () => 1 },
       {
         ...landDeps(),
+        changedPaths: async () => ({ ok: true, paths: ["src/a.ts"] }),
         loadConfig: async () => ({ autoMerge: true }),
         openPr: async () => 42,
         evidence: async () => {

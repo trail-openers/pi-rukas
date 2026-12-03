@@ -10,14 +10,14 @@ pi-rukas-headless plan --resume <session> (--answer <file> | --retry | --confirm
 pi-rukas-headless research <topic> [--tier quick|standard|deep|adoption] [--context <text>] [--json]
 pi-rukas-headless agents-md <create|update|check> [root] [file] [--deep] [--json]
 pi-rukas-headless lens-review [--base <ref> --head <ref>] [--since <ref>] [--full] [--context <text>] [--pr <n>] [--json]
-pi-rukas-headless work-lean <issue> [--timeout <minutes>] [--spec-intake <require|derive>] [--json]
+pi-rukas-headless work-lean <issue> [--timeout <minutes>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--json]
 pi-rukas-headless wiki --raw <dir> --out <dir> [--full] [--json]
 pi-rukas-headless --capabilities
 ```
 
 - **`work`** — runs one or more work cycles, writes NDJSON v1 progress to stderr, and exits with a code derived from the state file.
 - **`plan`, `research`, `agents-md`, `lens-review`** — run the compiled /plan and /research pipelines, the agents-md verbs and the six-pass review once, on the same headless host. See [Subcommands](#subcommands).
-- **`work-lean`** — runs one issue through the lean engine's phase-1 pipeline once and exits with the code that run's own step log stamped. `--spec-intake require|derive` overrides, for this run only, both `PI_ENSEMBLE_LEAN_SPEC_INTAKE` and the repo's committed `lean.specIntake`: `derive` lets an issue with no `pi-spec v1` block in by deriving one; `require` is the shipped default and behaves as every run before the knob did. An invalid value is a bad-arguments refusal (exit 40), never a fallback. See [lean.md → Spec intake](lean.md#spec-intake). A repository whose setup cannot run lean (no usable `.pi/work.json`, no `verify.test`, a roster with no report) ends at exit 10 with `issues[].failure.kind: "setup"` before any model call, posting nothing — the signal a host falls back on ([The `failure` object](#the-failure-object)). An issue with no `pi-spec v1` block that the run did not derive one for declines `not-ready` at exit 11 with `issues[].failure.kind: "no-spec"`, the key a host runs another driver on for that issue. See [Subcommands](#subcommands).
+- **`work-lean`** — runs one issue through the lean engine's phase-1 pipeline once and exits with the code that run's own step log stamped. `--spec-intake require|derive` overrides, for this run only, both `PI_ENSEMBLE_LEAN_SPEC_INTAKE` and the repo's committed `lean.specIntake`: `derive` lets an issue with no `pi-spec v1` block in by deriving one; `require` is the shipped default and behaves as every run before the knob did. An invalid value is a bad-arguments refusal (exit 40), never a fallback. See [lean.md → Spec intake](lean.md#spec-intake). `--merge allowed|never` is the caller's word on whether this run may merge and needs no project file; unset is "not stated", another value is exit 40. See [lean.md → Who may say that a run merges](lean.md#who-may-say-that-a-run-merges). A repository whose setup cannot run lean (no usable `.pi/work.json`, no `verify.test`, a roster with no report) ends at exit 10 with `issues[].failure.kind: "setup"` before any model call, posting nothing — the signal a host falls back on ([The `failure` object](#the-failure-object)). An issue with no `pi-spec v1` block that the run did not derive one for declines `not-ready` at exit 11 with `issues[].failure.kind: "no-spec"`, the key a host runs another driver on for that issue. See [Subcommands](#subcommands).
 - **`wiki`** — brings a product wiki in `--out` up to date with the code in the working directory and the sources in `--raw`. See [Subcommands](#subcommands).
 - **`--capabilities`** — prints one versioned JSON object describing what *this* build supports and exits 0. It starts no cycle, reads no project repository, and makes no network call.
 
@@ -182,6 +182,7 @@ With `--json`, stdout carries exactly one JSON document:
 | `issues[].failedStep` | when the cycle did not merge and started a step | The step it stopped in: the step a `<template>:<step>` cap names (`verify-failed:`, `verify-timeout:`, `verify-env:`, `verify-baseline-red:`, `pr-not-open:`, `step-failed:`, `driver-crash:`), else the last step started before the cap, else the last step started. It names where the cycle stopped, not necessarily a failure: for `awaiting-human-merge` it is the last step the cycle ran (e.g. `ci`). |
 | `issues[].branch`, `prNumber`, `prUrl` | when known | `prUrl` is present only when unambiguous: the PR URL the driver recorded (its handoff comment on the PR), else one built from the project's git remote when there is exactly one remote, the forge is GitHub or GitLab, and the web address is certain (an `http(s)` remote, or ssh to github.com / gitlab.com, or ssh to the host the project names in `.pi/forge` — the host is taken from there and the remote's ssh port is never used as the web port; GitLab subgroups and explicit https ports are kept). A remote whose host nothing declares (an ssh alias, for instance) leaves it ambiguous even when `.pi/forge` names some other host. The depth bound is the remote parser's, not this field's: this address is built from the remote's raw path, so a project nested past the depth the parser accepts still gets its URL while the forge and target seams that go through the parser read no repository. Otherwise only `prNumber` is set. |
 | `issues[].usage` | when a state existed | Tokens, cost and turns summed over every dispatch the cycle recorded (`dispatch-completed`, `dispatch-failed` and `dispatch-failed-provider` events), and the dispatch count. It covers the current cycle only: `--restart` discards the state, so earlier cycles' cost is not included. `usage.byRole` (#1368, added in this release) holds the same seven numbers per dispatch `role` (the `role` on the `dispatch-*` events, e.g. `developer`, `adversarial`), summed over the same dispatches, failed ones included, so its rows add up to the total. `toolCalls` and `toolErrors` (`features.usageTools`) count the tool calls the cycle's children started, a codemode script's nested calls included, each once, and those that ended in an error; both are summed the same way. A child with no usage report never ran and adds none. When any counted dispatch has no tool counts (a result rebuilt from disk), the field is absent in that row and in the total: unknown, never a low number. `cost` is the provider's billed figure where Pi (1.5 or later) reports one and the catalog estimate otherwise; `costFromProvider` (`features.usageCostFromProvider`) is `false` when any counted dispatch's cost was an estimate, `true` when every dispatch that carries Pi's mark was billed, and absent when none carries one (Pi before 1.5). A dispatch with no mark (a zero-cost row, or one recorded before the field) neither confirms nor denies. |
+| `issues[].mergePermission` | `work-lean` only: the caller stated `--merge`, or `land` answered | `caller` is `allowed`, `never` or `not stated`, as stored when the run was created; `land` is the landing's sentence, which names the source that granted or refused. |
 | `issues[].driver` | when an engine ran (`features.usageTools`) | `classic` for `work`, `lean` for `work-lean`. Absent on `not-started` and on a refused start. |
 | `issues[].resumable` | always | `true` when running `work <issue>` again **without** `--restart` continues this cycle (it was interrupted, or stopped while running). Always `false` on a refusal (exit 40: another live process owns the cycle, so a re-run is refused again until it ends) and when `PI_ENSEMBLE_RESUME=0`. A terminal cycle needs `--restart` for a fresh one. |
 | `issues[].continuedPr` | when a `--continue-pr` cycle reached the branch step | The PR it continued (#1468): `number`, `headRefName`, `startHeadSha` (the PR head when the run started) and `mainlineSha` (the mainline commit merged into it). See [`--continue-pr` for hosts](#--continue-pr-for-hosts). |
@@ -373,10 +374,10 @@ cycle starts (exit 40, `error.code: "bad-arguments"`):
 
 | Refused | Why |
 |---|---|
-| `--merge` (and `--auto-merge`, `--allow-unreviewed`) | `--merge` is the one `AuthoritySource` that bypasses the policy judge. A flag an agent can pass is a flag an agent can pass, so a host that could set it could grant its own cycle permission to merge. Merge authority comes from the project's `AGENTS.md` read at the cycle's **base commit** (#406) and is citation-verified by the judge (#407) — nothing on the command line replaces either. |
+| `work --merge` (and `--auto-merge`, `--allow-unreviewed`) | `--merge` is the one `AuthoritySource` that bypasses the policy judge. A flag an agent can pass is a flag an agent can pass, so a host that could set it could grant its own cycle permission to merge. Merge authority comes from the project's `AGENTS.md` read at the cycle's **base commit** (#406) and is citation-verified by the judge (#407) — nothing on the command line replaces either. `work-lean --merge allowed\|never` is the exception, for the lean engine only: it is refused inside a run, so a child cannot grant one ([lean.md](lean.md#who-may-say-that-a-run-merges)). |
 | `--sandboxed` | Would claim a trust mode the sandbox image never granted. Trust is an **environment** fact, not a request: `.devcontainer/Dockerfile` bakes `PI_ENSEMBLE_SANDBOX_MODE=1` into the image, and a caller outside that image gets children that fail closed (hard deny on any `ask`-class tool — see [children fail closed](#children-fail-closed-outside-the-sandbox)). A flag that sets the same variable would let any caller declare itself sandboxed. |
 
-`--capabilities` publishes no `--sandboxed` or `--merge` input for the same
+`--capabilities` publishes no `--sandboxed` input and no `--merge` for `work`, for the same
 reason: an unknown name means "not supported", and a host failing closed on it
 is the intended outcome. `PI_ENSEMBLE_SANDBOX_MODE` **is** listed — as scope
 `sandbox`, which the sandbox wrapper and the image set and a host must not.
@@ -470,7 +471,7 @@ deny`).
 back to the allowlist: it suppresses the cycle stamp, so /work children run the
 strict path. `pi-rukas-headless --capabilities` reports the mode a run uses in
 `permissions.workCycles` (`trust` or `strict`), read when the answer is built.
-It is not a CLI flag; `--merge` and `--sandboxed` are still refused (#1025).
+It is not a CLI flag; `work` still refuses `--merge` and `--sandboxed` (#1025).
 
 ## Handoff channel
 
@@ -654,7 +655,7 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
     "research": { "flags": ["--tier", "--context", "--json"] },
     "agents-md": { "flags": ["--deep", "--json"] },
     "lens-review": { "flags": ["--base", "--head", "--since", "--full", "--context", "--pr", "--json"] },
-    "work-lean": { "flags": ["--json", "--timeout"] },
+    "work-lean": { "flags": ["--json", "--merge", "--spec-intake", "--timeout"] },
     "wiki": { "flags": ["--raw", "--out", "--full", "--json"] }
   },
   "inputs": [                  // every PI_ENSEMBLE_* input this build or its wrapper reads
