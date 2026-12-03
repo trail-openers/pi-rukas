@@ -18,6 +18,8 @@
  *     green in every run at the head (`lean-direct-proof-witness.ts`, which states its limits). An
  *     independent child writes them before round 1; a guard that meets the definition counts. With none
  *     the head is not moved: no round runs and the blocking findings lead the summary as UNFIXED.
+ *     A finding the witnesses do not COVER (`lean-direct-proof-sufficiency.ts`) has none: it stays out
+ *     of the loop, leads the summary as UNFIXED, and a round that turns its check green is rejected.
  *  4. A ROUND is one fixer child in the run's worktree at the newest accepted head, with the
  *     reviewer's check files laid in it (never the witness child's), briefed with the issue, the
  *     blocking checks and why the round before did not count (`lean-direct-proof-fix-prompt.ts`),
@@ -25,9 +27,9 @@
  *     incomplete`. Its tree is folded by the direct step's source-only rule with every check path
  *     protected, so check and test files never ship.
  *  5. The brief has the fixer weigh the issue first. A `DISPUTE: <check> | <issue sentence>` line
- *     quoting one complete sentence of the issue takes that finding out of the blocking set; it is
- *     listed as disputed, never counted as fixed, and a round, this one or a later one, that turns a
- *     disputed check green undid what was disputed and is rejected.
+ *     quoting one complete sentence of the issue takes that finding, by file and command, out of the
+ *     blocking set; it is listed as disputed, never counted as fixed, and a round, this one or a later
+ *     one, that turns a disputed check green undid what was disputed and is rejected.
  *  6. The round is ACCEPTED only on progress: every witness is still green in every re-run, at least
  *     one blocking check is, every check green at the last accepted head still is, no disputed check
  *     is, and the direct gate re-run at the new head passes `gateProblem`
@@ -57,6 +59,7 @@ import {
   statesAt,
 } from "./lean-direct-proof-fix-round.ts";
 import {
+  type CheckState,
   PROOF_MAX_FINDINGS,
   PROOF_SEVERITIES,
   type ProofFinding,
@@ -157,10 +160,12 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
 
   // The guards: the unproven checks (at most `PROOF_MAX_FINDINGS`, CRITICAL first) that run green at
   // the head before any fixer touches it. A reading the clock cut runs no round at all.
+  const provenKeys = new Set(i.judged.filter(isProven).map((j) => keyOf(j.finding)));
   const runnable = i.judged
     .filter((j) => !isProven(j) && i.checks.has(j.finding.check))
     .map((j) => j.finding)
-    .filter((f) => f.command.includes(f.check))
+    // A check the review proved red is not its own guard when a second statement of it ran green.
+    .filter((f) => f.command.includes(f.check) && !provenKeys.has(keyOf(f)))
     .sort((a, b) => PROOF_SEVERITIES.indexOf(a.severity) - PROOF_SEVERITIES.indexOf(b.severity))
     .slice(0, PROOF_MAX_FINDINGS);
   const before = runnable.length === 0 ? new Map() : await statesAt(i, current, runnable, 0);
@@ -169,9 +174,15 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
   else
     for (const f of runnable) if (before.get(keyOf(f))?.state === "green") green.set(keyOf(f), f);
   const guards = runnable.filter((f) => green.has(keyOf(f)));
-  const witnesses = typeof before === "string" ? undefined : await findWitnesses(i, guards);
+  const witnesses =
+    typeof before === "string" ? undefined : await findWitnesses({ ...i, blocking }, guards);
   incomplete = witnesses?.incomplete;
   const found = witnesses?.found ?? [];
+  // What the witnesses do not cover is not worked on, and no round may turn it green on the way.
+  const uncovered = found.length === 0 ? [] : (witnesses?.uncovered ?? []);
+  const isUncovered = (f: ProofFinding): boolean =>
+    uncovered.some((u) => keyOf(u.finding) === keyOf(f));
+  blocking = blocking.filter((f) => !isUncovered(f));
   for (const f of found) green.set(keyOf(f), f);
   // The witness checks are laid in the scratch tree and protected in the fold, never put before a fixer.
   const judging = { ...i, checks: new Map([...i.checks, ...(witnesses?.checks ?? [])]) };
@@ -179,7 +190,13 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
 
   // A gate that was red is read once more here: the direct step's record keeps no test ids, and a round
   // over a red gate is judged by them. A reading that is not red again leaves the record's strict rule.
-  if (found.length > 0 && incomplete === undefined && gate?.verdict === "red" && !i.stopped()) {
+  if (
+    found.length > 0 &&
+    blocking.length > 0 &&
+    incomplete === undefined &&
+    gate?.verdict === "red" &&
+    !i.stopped()
+  ) {
     const read = (await putBack(false)) === undefined ? await gateAt(i) : undefined;
     if (read?.verdict === "red" && read.cut !== true && read.ids !== undefined)
       gate = { ...gate, ids: read.ids };
@@ -187,6 +204,10 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
 
   /** Why a fixer could not be started: no round, and the loop's end. */
   let unstarted: string | undefined;
+  /** The readings of the last accepted head, once there is one. */
+  let last: ReadonlyMap<string, CheckState> | undefined;
+  /** The witnesses that rejected the newest round, when they did. */
+  let blockedBy = "";
 
   /**
    * One fixer and its judgement: why the round was rejected, or `undefined` when its head was accepted or
@@ -210,6 +231,14 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
             baseSha: ctx.run.baseSha,
             blocking,
             ...(previous === undefined ? {} : { previous }),
+            ...(last === undefined
+              ? {}
+              : {
+                  since: {
+                    head: i.head,
+                    reading: (f: ProofFinding) => last?.get(keyOf(f))?.why ?? "not run",
+                  },
+                }),
           }),
         },
         {
@@ -224,24 +253,26 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
       return undefined;
     }
     rounds++;
+    blockedBy = "";
     i.rows.push(dispatchUsageRow(result));
     // The same bracket the reviewer gets: a ref the fixer moved is the step's incomplete, not a round.
     // The run's own branch and worktree HEAD are the fold's to judge (it squashes a child's commits
     // and refuses a HEAD that left the round's head); any other ref, or origin, is not a round's.
-    incomplete = refsMoved(
-      othersOf(refsBefore, branch),
-      othersOf(await refsSnapshot(deps, repoRoot, issue), branch),
-      branch,
-    );
-    if (incomplete !== undefined) return incomplete;
+    const refsAfter = await refsSnapshot(deps, repoRoot, issue);
+    incomplete = refsMoved(othersOf(refsBefore, branch), othersOf(refsAfter, branch), branch);
+    if (incomplete !== undefined) {
+      if (refsBefore.get(STASH) !== refsAfter.get(STASH))
+        incomplete = `the fixer ran git stash: ${incomplete}`;
+      return incomplete;
+    }
     const fired = budget.fired(result);
     if (fired !== undefined) return budgetSentence("review", fired);
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
       return `the fixer failed (${result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`})`;
     const read = readDisputes(result.text ?? "", blocking, i.issueBody);
     for (const d of read.honoured)
-      disputes.push({ ...d, findings: blocking.filter((f) => f.check === d.check) });
-    blocking = blocking.filter((f) => !read.honoured.some((d) => d.check === f.check));
+      disputes.push({ ...d, findings: blocking.filter((f) => keyOf(f) === keyOf(d)) });
+    blocking = blocking.filter((f) => !read.honoured.some((d) => keyOf(d) === keyOf(f)));
     const also = read.refused.map((w) => `; ${w}`).join("");
 
     const newHead = await foldRound(judging, wt, current, rounds);
@@ -253,11 +284,16 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     if (typeof states === "string") return states;
     const isGreen = (f: ProofFinding): boolean => states.get(keyOf(f))?.state === "green";
     const undone = found.filter((f) => !isGreen(f));
-    if (undone.length > 0)
-      return `a witness of the requested behaviour turned red: ${undone.map((f) => `${f.check} (${f.claim})`).join(", ")}${also}`;
+    if (undone.length > 0) {
+      blockedBy = undone.map((f) => `${f.check} (${f.claim})`).join(", ");
+      return `a witness of the requested behaviour turned red: ${blockedBy}${also}`;
+    }
     if (!blocking.some(isGreen)) return `no blocking check turned green${also}`;
     const against = disputes.filter((d) => d.findings.some(isGreen)).map((d) => d.check);
     if (against.length > 0) return `a disputed check turned green: ${against.join(", ")}`;
+    const undoneToo = uncovered.filter((u) => isGreen(u.finding)).map((u) => u.finding.check);
+    if (undoneToo.length > 0)
+      return `a check no witness covers turned green: ${undoneToo.join(", ")}${also}`;
     const broken = [...green.values()].filter((f) => !isGreen(f)).map((f) => f.check);
     if (broken.length > 0) return `a green check turned red: ${broken.join(", ")}${also}`;
     // The engine reads the deadline only between steps: a gate is not started past the step's stop.
@@ -272,6 +308,7 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     current = newHead;
     accepted++;
     gate = after;
+    last = states;
     for (const f of tracked) if (isGreen(f)) green.set(keyOf(f), f);
     blocking = blocking.filter((f) => !green.has(keyOf(f)));
     return undefined;
@@ -308,12 +345,17 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     }
     idle = blocking.length < left ? 0 : idle + 1;
   }
+  if (idle === MAX_IDLE)
+    notes.push(
+      `the loop ended: two rounds in a row made no progress${blockedBy === "" ? "" : `; the last was blocked by the witness ${blockedBy}`}`,
+    );
   // A dispute-only last round, or a fixer that never started, leaves the check files in the tree.
   if ((rounds > 0 && previous === undefined) || unstarted !== undefined) await putBack(false);
 
   // A disputed check is never in `green`: the round that would turn it green is rejected.
   const fixed = initial.filter((f) => green.has(keyOf(f))).length;
-  const remaining = blocking.length === 0 ? "none" : blocking.map(row).join(" / ");
+  const left = [...uncovered.map((u) => u.finding), ...blocking];
+  const remaining = left.length === 0 ? "none" : left.map(row).join(" / ");
   const disputedText =
     disputes.length === 0
       ? ""
@@ -324,15 +366,20 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
       : `; WITNESS (same model, may be narrow): ${found.map((f) => neutraliseEvidence(`${f.claim} (${f.check})`)).join(" / ")}`;
   const noteText = notes.length === 0 ? "" : `; ${notes.map(neutraliseEvidence).join("; ")}`;
   const unfixed =
-    witnesses === undefined || found.length > 0 || incomplete !== undefined
-      ? ""
-      : `UNFIXED, no witness of the requested behaviour so the head was not moved: ${remaining} (why: ${neutraliseEvidence(witnesses.why)}); `;
+    uncovered.length > 0
+      ? `UNFIXED, no witness of the requested behaviour covers it: ${uncovered.map((u) => `${row(u.finding)} (why: ${neutraliseEvidence(u.why)})`).join(" / ")}; `
+      : witnesses === undefined || found.length > 0 || incomplete !== undefined
+        ? ""
+        : `UNFIXED, no witness of the requested behaviour so the head was not moved: ${remaining} (why: ${neutraliseEvidence(witnesses.why)}); `;
   // The gate of the DELIVERED head; a rejected round's reading is reported beside it.
   const gateText = `${i.gate?.verdict ?? "absent"}→${gate?.verdict ?? "absent"}${rejectedGate === undefined ? "" : ` rejectedGate=${rejectedGate}`}`;
   const delivered = await originHead(i, wt);
-  const summary = `proof fix: ${unfixed}rounds=${String(rounds)} accepted=${String(accepted)} fixed=${String(fixed)} disputed=${String(disputes.length)} remaining=${String(blocking.length)} gate=${gateText} delivered=${delivered}; REMAINING: ${remaining}${disputedText}${witnessText}${noteText}`;
+  const summary = `proof fix: ${unfixed}rounds=${String(rounds)} accepted=${String(accepted)} fixed=${String(fixed)} disputed=${String(disputes.length)} remaining=${String(left.length)} gate=${gateText} delivered=${delivered}; REMAINING: ${remaining}${disputedText}${witnessText}${noteText}`;
   return incomplete === undefined ? { summary } : { summary, incomplete };
 }
+
+/** Where `git stash` writes, in every worktree of the repo. */
+const STASH = "local refs/stash";
 
 /** A ref snapshot without the run's own local branch and worktree HEAD. */
 function othersOf(snap: ReadonlyMap<string, string>, branch: string): Map<string, string> {

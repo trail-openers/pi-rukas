@@ -72,7 +72,8 @@ export async function foldRound(
 }
 
 /** What a reading is kept by: a check file run with another command is another check. */
-export const keyOf = (f: ProofFinding): string => `${f.check}\0${f.command}`;
+export const keyOf = (f: Pick<ProofFinding, "check" | "command">): string =>
+  `${f.check}\0${f.command}`;
 
 /**
  * Each finding's check state at `head`, run in the scratch tree with only the checks laid; one entry
