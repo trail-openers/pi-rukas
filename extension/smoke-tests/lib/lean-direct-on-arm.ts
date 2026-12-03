@@ -171,6 +171,8 @@ export async function runDirectCase(opts: {
   baseTierGreen?: boolean;
   /** Files the harness itself puts on the base commit so the project has a suite to break. */
   suiteFiles?: string[];
+  /** Text the issue carries beside its spec block. */
+  issueProse?: string;
   /** Drive `review` through this handler instead of the scripted verdict (a real review step). */
   review?: LeanHandlers["review"];
 }): Promise<DirectCaseRun> {
@@ -468,7 +470,7 @@ export async function runDirectCase(opts: {
     delete prior.result;
     writeFileSync(statePath, JSON.stringify(prior, null, 2));
   }
-  const result = await withStubForge(fakeGhDir(ON_SPEC_BODY), () =>
+  const result = await withStubForge(fakeGhDir(ON_SPEC_BODY + (opts.issueProse ?? "")), () =>
     runLean({
       repoRoot: repo.repoRoot,
       issue: ON_ISSUE,
