@@ -12,28 +12,7 @@
 import { execp } from "../exec.ts";
 import { loadWorkConfig } from "./config.ts";
 import { fetchIssueBody } from "./io.ts";
-import type { ProjectRosterOutcome } from "./verify-roster.ts";
 import type { VerifyExec, VerifyRosterConfig, VerifyTiers } from "./verify-types.ts";
-
-/**
- * The project-test roster's builder, as `verify` calls it. Declared here rather than taken as
- * `typeof buildProjectRoster`: this module is on `build`'s import path, and a value-shaped type
- * reference to the roster module drags its whole runtime graph onto the develop driver's static
- * closure — which the dispatch-site audit then audits as driver-reachable.
- */
-export type BuildProjectRoster = (opts: {
-  exec: VerifyExec;
-  repoRoot: string;
-  wt: string;
-  baseSha: string;
-  issue: number;
-  timeoutMs: number;
-  config: VerifyRosterConfig;
-  /** The project's `verify.full` tier, verbatim, for the roster's full-tier skip. */
-  fullTier?: string;
-  /** The run's frozen acceptance tests — never part of the pre-existing set. */
-  frozen: Record<string, string>;
-}) => Promise<ProjectRosterOutcome>;
 
 /**
  * What `verify` reaches outside itself.
@@ -60,12 +39,11 @@ export interface VerifyDeps {
    */
   fetchIssueBody: (repoRoot: string, issue: number) => Promise<string>;
   /**
-   * The project-test roster, or `undefined` to run the step without one: no enumeration, no suite
-   * run, no roster on the record, and none of the roster's hand-backs. Production never supplies it
-   * — the real builder is that arm — and the pre-roster smoke cases do, so the release that had no
-   * roster stays pinned after the lever that switched it was retired.
+   * Run the step without the project-test roster: no enumeration, no suite run, no roster on the record,
+   * and none of the roster's hand-backs. Test-only, for the cases that pin the release before the roster.
+   * An opt-out, so deps that say nothing about the roster run it.
    */
-  buildRoster?: BuildProjectRoster;
+  skipRoster?: true;
 }
 
 /** The step log's newest red reason is pasted into a prompt; that bounds it. */

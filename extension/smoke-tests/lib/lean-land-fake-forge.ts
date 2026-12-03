@@ -1,0 +1,116 @@
+/**
+ * lib/lean-land-fake-forge — one fake forge behind BOTH command-line clients.
+ *
+ * The production forge adapter runs `gh` or `glab`. This module writes both names into a directory
+ * a case puts first on PATH, answering from one JSON state file: one PR/MR on the lean branch, whose
+ * head is read live from the case's own bare origin, whose draft state and merged state the write
+ * commands change. Every argv is recorded, so a case asserts what the run did to the forge and not
+ * what it says it did. Any command this stub does not know exits 1 by name: an unexpected call is a
+ * failed case, never a silent answer. Nothing here opens a socket.
+ */
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { LEAN_FIXTURE_AUTHOR } from "./lean-gh-payloads.ts";
+
+export interface FakeForgeState {
+  origin: string;
+  branch: string;
+  issueBody: string;
+  opened: boolean;
+  draft: boolean;
+  merged: boolean;
+  /** The draft write answers an error, so the PR stays ready. */
+  draftFails?: boolean;
+  /** Fields the PR/MR row answers differently; `null` leaves the field out. */
+  row?: Record<string, unknown>;
+  /** The head a merge was pinned to, as the command carried it. */
+  mergedAt?: string;
+  /** The description the PR/MR was created with. */
+  prBody?: string;
+  comments: string[];
+  calls: string[][];
+}
+
+const SCRIPT = String.raw`
+const fs = require("node:fs");
+const cp = require("node:child_process");
+const path = require("node:path");
+const file = path.join(__dirname, "state.json");
+const cli = path.basename(process.argv[1]);
+const a = process.argv.slice(2);
+require(${JSON.stringify(path.join(import.meta.dirname, "fake-forge-lock.cjs"))}).holdForge(file);
+const s = JSON.parse(fs.readFileSync(file, "utf8"));
+s.calls.push([cli, ...a]);
+const save = () => fs.writeFileSync(file, JSON.stringify(s));
+const out = (v) => { save(); process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); process.exit(0); };
+const fail = (m) => { save(); process.stderr.write(m); process.exit(1); };
+const head = () => cp.execFileSync("git", ["--git-dir", s.origin, "rev-parse", "refs/heads/" + s.branch], { encoding: "utf8" }).trim();
+const has = (f) => a.includes(f);
+const val = (f) => a[a.indexOf(f) + 1];
+const body = () => fs.readFileSync(val("--body-file"), "utf8");
+const at = "2026-01-01T00:00:00Z";
+const AUTHOR = ${JSON.stringify(LEAN_FIXTURE_AUTHOR)};
+const over = (r) => {
+  for (const [k, v] of Object.entries(s.row || {})) if (v === null) delete r[k]; else r[k] = v;
+  return r;
+};
+// The thread holds nothing this account wrote before the run.
+const NONE = { nodes: [], pageInfo: { hasPreviousPage: false, startCursor: null } };
+if (a[1] === "graphql")
+  out({ data: cli === "gh" ? { repository: { issue: { comments: NONE } } } : { currentUser: { username: AUTHOR }, project: { issue: { notes: NONE } } } });
+if (cli === "gh") {
+  const url = "https://github.com/o/r/pull/42";
+  const pr = () => over({ number: 42, title: "t", body: "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head(), isCrossRepository: false });
+  const k = a[0] + " " + a[1];
+  if (k === "issue view") out({ number: 7, title: "fix: the work", body: s.issueBody, state: "OPEN", url: "https://github.com/o/r/issues/7", createdAt: at, updatedAt: at, labels: [], author: { login: AUTHOR }, comments: [] });
+  if (k === "pr list") out(s.opened && !s.merged ? [pr()] : []);
+  if (k === "pr create") { s.prBody = body(); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
+  // As gh does: only the fields the command names.
+  if (k === "pr view") { const row = pr(); out(Object.fromEntries(val("--json").split(",").filter((f) => f in row).map((f) => [f, row[f]]))); }
+  if (k === "pr checks") out([{ name: "ci", state: "SUCCESS", bucket: "pass" }]);
+  if (k === "pr merge") { s.merged = true; s.mergedAt = val("--match-head-commit"); out(""); }
+  if (k === "pr ready" && has("--undo")) { if (s.draftFails) fail("draft refused"); s.draft = true; out(""); }
+  if (k === "issue comment" || k === "pr comment") { s.comments.push(body()); out("https://github.com/o/r/issues/7#issuecomment-1\n"); }
+} else {
+  const url = "https://gitlab.com/o/r/-/merge_requests/42";
+  const mr = () => over({ iid: 42, id: 4200, source_project_id: 9, target_project_id: 9, title: "t", description: "", state: s.merged ? "merged" : "opened", web_url: url, source_branch: s.branch, target_branch: "main", author: { username: AUTHOR }, draft: s.draft, work_in_progress: s.draft, labels: [], created_at: at, updated_at: at, merge_status: "can_be_merged", detailed_merge_status: s.draft ? "draft_status" : "mergeable", has_conflicts: false, blocking_discussions_resolved: true, approvals_left: 0, sha: head(), diff_refs: { head_sha: head() }, head_pipeline: { id: 5001, sha: head(), status: "success" } });
+  const k = a[0] + " " + a[1];
+  if (k === "issue view") out({ iid: 7, title: "fix: the work", description: s.issueBody, state: "opened", web_url: "https://gitlab.com/o/r/-/issues/7", created_at: at, updated_at: at, labels: [], author: { username: AUTHOR } });
+  if (k === "mr list") out(s.opened && !s.merged ? [mr()] : []);
+  if (k === "mr create") { s.prBody = val("-d"); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
+  if (k === "mr view") out(mr());
+  if (k === "mr merge") { s.merged = true; s.mergedAt = val("--sha"); out(""); }
+  if (k === "mr update" && has("--draft")) { if (s.draftFails) fail("draft refused"); s.draft = true; out(""); }
+  if (a[0] === "api" && has("POST") && /notes$/.test(a.at(-1))) {
+    const i = a.findIndex((x) => x.startsWith("body="));
+    const v = a[i].slice("body=".length);
+    const reads = a[i - 1] === "-F" || a[i - 1] === "--field";
+    s.comments.push(reads && v.startsWith("@") ? fs.readFileSync(v.slice(1), "utf8") : v);
+    out({ id: 1 });
+  }
+  if (a[0] === "api") {
+    const e = a.find((x) => x.startsWith("/") || x.startsWith("projects")) || "";
+    if (/merge_requests\/42$/.test(e)) out(mr());
+    if (/merge_requests\/42\/pipelines/.test(e)) out([{ id: 5001, sha: head(), status: "success" }]);
+    if (/pipelines\/5001$/.test(e)) out({ id: 5001, sha: head(), status: "success" });
+    if (/pipelines\/5001\/jobs/.test(e)) out([{ name: "ci", status: "success", allow_failure: false }]);
+  }
+}
+fail("fake forge: unknown command " + cli + " " + a.join(" "));
+`;
+
+/** Write the two clients and their state into `dir`, and hand back the state's reader and writer. */
+export function writeFakeForge(
+  dir: string,
+  init: Pick<FakeForgeState, "origin" | "branch" | "issueBody"> & Partial<FakeForgeState>,
+): { read: () => FakeForgeState; patch: (over: Partial<FakeForgeState>) => void } {
+  const file = path.join(dir, "state.json");
+  const read = (): FakeForgeState => JSON.parse(readFileSync(file, "utf8")) as FakeForgeState;
+  const write = (s: FakeForgeState): void => writeFileSync(file, JSON.stringify(s));
+  write({ opened: false, draft: false, merged: false, comments: [], calls: [], ...init });
+  for (const name of ["gh", "glab"]) {
+    writeFileSync(path.join(dir, name), `#!/usr/bin/env node\n${SCRIPT}`);
+    chmodSync(path.join(dir, name), 0o755);
+  }
+  return { read, patch: (over) => write({ ...read(), ...over }) };
+}
