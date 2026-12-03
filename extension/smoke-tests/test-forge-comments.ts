@@ -139,7 +139,7 @@ async function main() {
       },
     ];
     const { fn } = mkExec({
-      'glab api "/projects/:id/issues/42/notes"': { stdout: JSON.stringify(notes) },
+      'glab api "/projects/:id/issues/42/notes?per_page=100"': { stdout: JSON.stringify(notes) },
       'glab api "/projects/:id/merge_requests/17/notes"': { stdout: JSON.stringify(notes) },
       "glab api --method POST": {
         stdout: JSON.stringify({

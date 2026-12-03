@@ -90,22 +90,24 @@ export function issueCreateCmd(
   return `glab issue create -t ${shq(title)} -d ${shq(`@${bodyFile}`)}${labelFlags_}`;
 }
 
+/** GitLab: `--field` reads the file behind `@`; `-f` would post the path as the comment. */
 export function issueCommentCmd(forge: ForgeType, number: number, bodyFile: string): string {
   if (forge === "github") return `gh issue comment ${number} --body-file ${shq(bodyFile)}`;
-  return `glab api --method POST --header "Content-Type: application/json" -f "body=@${bodyFile}" /projects/:id/issues/${number}/notes`;
+  return `glab api --method POST --header "Content-Type: application/json" --field "body=@${bodyFile}" /projects/:id/issues/${number}/notes`;
 }
 
 /**
  * List an issue's comments. GitHub: `gh issue view N --json comments` (the
  * `comments` field is a `gh issue view` GraphQL field — each row carries
  * `id`, `body`, `html_url`, `created_at`). GitLab: the issue's `notes`
- * endpoint. Both are single unchained reads (#408 recovery-command rule —
+ * endpoint, newest first, at the API's largest page (its default is 20, system
+ * notes included). Both are single unchained reads (#408 recovery-command rule —
  * the #775 in-process handoff fallback's idempotency check runs on this seam
  * and must not prompt the permission matcher).
  */
 export function issueCommentsCmd(forge: ForgeType, number: number): string {
   if (forge === "github") return `gh issue view ${number} --json comments`;
-  return `glab api "/projects/:id/issues/${number}/notes" --output json`;
+  return `glab api "/projects/:id/issues/${number}/notes?per_page=100" --output json`;
 }
 
 /**
