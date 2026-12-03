@@ -36,6 +36,7 @@ import { capKillAttribution } from "./spawn-caps.ts";
 import { applyChildBound } from "./spawn-child-bound.ts";
 import { buildChildEnv } from "./spawn-child-env.ts";
 import { collapseEvents } from "./spawn-collapse-events.ts";
+import { collapseDispatch, createDispatchSegments } from "./spawn-segments.ts";
 import { installExitKillSeam, startExitWait } from "./spawn-exit-await-session.ts";
 
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
@@ -299,6 +300,8 @@ async function spawnSpecialistInner(
   // tool-inactivity bound applies to the silence; when it is empty the
   // model-silence bound applies — exactly one budget is armed at any poll.
   const inFlightTools = new InFlightTools();
+  // #2782 — the calls of every segment, not just the last one's (spawn-segments.ts).
+  const segments = createDispatchSegments();
   // #1567 — what counts as progress, per spawn (child-progress.ts).
   const childProgress = new ChildProgress();
   // #1827 — the two reviewer bounds (skill re-read cap, post-verdict stop),
@@ -346,7 +349,8 @@ async function spawnSpecialistInner(
       ...(reviewBounds.skillRead ? { skillRead: reviewBounds.skillRead } : {}),
     }),
     onLine: (res) => {
-      if (res.agentEnd) lastAgentEnd = res.agentEnd;
+      // #2782 — the accumulator folds every segment, the retrying ones included.
+      if (res.agentEnd) segments.observe((lastAgentEnd = res.agentEnd));
       if (res.assistantMessageEnd) lastAssistantMessageEnd = res.assistantMessageEnd;
       // #1827 — the reviewer bounds see every non-echo line. The guard is
       // inside the pump, which is the only caller of the handler; a bound that
@@ -440,8 +444,8 @@ async function spawnSpecialistInner(
 
   const stderr = appendStderr.toString();
   const ms = Date.now() - start;
-  const result = collapseEvents(
-    lastAgentEnd,
+  const result = collapseDispatch(
+    segments,
     lastAssistantMessageEnd,
     spec.role,
     ms,
