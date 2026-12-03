@@ -73,6 +73,13 @@ function assertHeld(label: string, rig: LandRig, r: Awaited<ReturnType<LandRig["
   assert(!f.merged, `${label}: nothing merged (${walk(r.run)})`);
   assert(r.state === "handed-back" && r.code === 10, `${label}: handed back at exit 10 (${r.state})`);
   assert(f.draft, `${label}: the forge holds the PR as a draft`);
+  let kept: string;
+  try {
+    kept = String(rig.stored().steps.find((s) => s.state === "land")?.outcome?.draft);
+  } catch (err) {
+    kept = String(err);
+  }
+  assert(kept === "true", `${label}: the held record loads again, with its draft state (${kept})`);
   const said = f.comments.at(-1) ?? "";
   assert(why.test(said), `${label}: the comment names the cause (${said.slice(0, 260)})`);
   const doc = leanIssueResult(r.run, r.code);
