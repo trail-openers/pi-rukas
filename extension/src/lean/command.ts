@@ -16,7 +16,8 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { execp } from "../exec.ts";
 import { directHandlerEntry, directStamps } from "../lean-direct-wiring.ts";
-import { bindRefusal, refusalIsStale } from "../lean-refusal.ts";
+import { bindRefusal } from "../lean-refusal.ts";
+import { startsFresh } from "../lean-refused-tree.ts";
 import { repairDeps } from "../oracle-repair-wiring.ts";
 import { spawnSpecialist } from "../spawn.ts";
 import type { DispatchSpec } from "../types.ts";
@@ -75,8 +76,7 @@ interface ReadyFacts {
 /**
  * What `ready` needs from the outside world, all of it injectable.
  *
- * A case that replaces the whole `ready` handler judges its own stub instead of the step, so
- * the seam is these fields, all required on the interface, optional at the call site.
+ * The seam is these fields, so a case drives the step itself and never a stub of it.
  */
 export interface ReadyDeps {
   /** The issue body, as the forge answers it. */
@@ -379,10 +379,11 @@ export function phase1Handlers(
     const reason = facts.reason === undefined ? {} : { reason: facts.reason };
     return { kind, ...reason, failedRules: facts.failedRules, ...rowsField(facts) };
   };
-  handlers.ready = (ctx) => bindRefusal(d.fetchBody, (fetchBody) => ready(ctx, fetchBody));
+  handlers.ready = (ctx) =>
+    bindRefusal(repoRoot, d.fetchBody, (fetchBody) => ready(ctx, fetchBody));
   handlers.direct = directHandlerEntry(headless, repoRoot, issue);
   handlers.specify = (ctx) =>
-    bindRefusal(fetchIssueBody, (fetchBody) =>
+    bindRefusal(repoRoot, fetchIssueBody, (fetchBody) =>
       specifyOutcome(ctx, { ...specifyDeps(headless), fetchIssueBody: fetchBody }),
     );
   handlers.build = (ctx) => buildOutcome(ctx, buildDeps(headless), headless);
@@ -450,14 +451,13 @@ export async function runWorkLean(
       ? {}
       : { budgetMs: flagBudgetMs(opts.timeoutMs) as CycleBudgetMs }),
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),
-    isStale: (run) => refusalIsStale(run, () => fetchIssueBody(repoRoot, issue)),
+    isStale: (run) => startsFresh(repoRoot, run, () => fetchIssueBody(repoRoot, issue)),
   });
   return { summary: summarize(result, issue), result };
 }
 
 /**
  * The handler set one run is driven with: the phase-1 handlers plus the seed that run was given.
- * Extracted from `runWorkLean` so the seed → handler thread is testable on its own.
  */
 export function handlersFor(
   repoRoot: string,

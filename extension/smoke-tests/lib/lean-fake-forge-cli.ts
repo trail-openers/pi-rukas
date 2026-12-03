@@ -6,14 +6,20 @@
  * outlives a run and a repository clone: what a fresh container finds on the forge is what the last one
  * left. Every call is logged; one it does not know exits 9, so a new production call is seen.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const file = process.env.FAKE_FORGE as string;
 const argv = process.argv.slice(2);
 const line = argv.join(" ");
 const f = JSON.parse(readFileSync(file, "utf8"));
-const save = (): void => writeFileSync(file, JSON.stringify(f));
+const save = (): void => {
+  const text = JSON.stringify(f);
+  // Read back: a write here was seen to leave a tail of NUL bytes under load, and the state is the test.
+  do writeFileSync(`${file}.next`, text);
+  while (readFileSync(`${file}.next`, "utf8") !== text);
+  renameSync(`${file}.next`, file);
+};
 const die = (code: number, why: string): never => {
   console.error(why);
   process.exit(code);
@@ -78,7 +84,10 @@ if (/^(issue|pr|mr) view \d+/.test(line)) {
     if (f.failComments) die(1, "HTTP 502: comments unreadable");
     console.log(
       JSON.stringify({
-        comments: f.comments.map((body: string, i: number) => ({ id: String(i), body })),
+        comments: [
+          ...f.foreign.map((body: string) => ({ body, viewerDidAuthor: false })),
+          ...f.comments.map((body: string) => ({ body, viewerDidAuthor: true })),
+        ],
       }),
     );
   } else view(argv[0] === "issue" ? "issue" : "pr");
@@ -86,11 +95,13 @@ if (/^(issue|pr|mr) view \d+/.test(line)) {
 else if (/^(issue|pr) edit \d+ --add-label /.test(line))
   addLabel(argv[argv.length - 1] as string, argv[0] as string);
 else if (line.startsWith("label create ")) console.log("true");
-else if (argv[0] === "api" && argv[1]?.startsWith("repos/")) console.log("true");
+else if (argv[0] === "api" && argv[1]?.startsWith("repos/")) console.log(String(!f.public));
+else if (line === "api user") console.log(JSON.stringify({ username: "bot" }));
 else if (argv[0] === "api" && line.includes("/notes") && line.includes("POST")) post();
 else if (argv[0] === "api" && line.includes("/notes")) {
   if (f.failComments) die(1, "HTTP 502: comments unreadable");
-  console.log(JSON.stringify(f.comments.map((body: string, id: number) => ({ id, body }))));
+  const by = (username: string) => (body: string) => ({ body, author: { username } });
+  console.log(JSON.stringify([...f.foreign.map(by("eve")), ...f.comments.map(by("bot"))]));
 } else if (argv[0] === "api" && line.includes("/labels")) console.log("{}");
 else if (argv[0] === "api" && line.includes("add_labels="))
   addLabel(

@@ -1,5 +1,5 @@
 /**
- * lean-derive-publish — may the words of a DECISION reply be published at all?
+ * lean-derive-publish — may the words of a DECISION reply, or of a ticket a refusal quotes, be published?
  *
  * The forge adapter checks the comment it posts, but by then `inert` has replaced the very characters many
  * private terms are made of, so the check would read text the operator's list does not know. And nothing
@@ -31,28 +31,39 @@ function ruleOf(text: string): string {
   return hit === undefined ? "public-hygiene check" : "unreadable private denylist";
 }
 
-/** Why the reply may not be published, naming the rule and never the term, or `undefined` when it may. A
- * check that could not run refuses. */
-export async function replyPublishProblem(
+/** `text` as the adapter's own check would let it go to this run's forge, or why it may not go. A check that
+ * could not run refuses. */
+export async function checkedForPublish(
   repoRoot: string,
-  reply: string,
-): Promise<string | undefined> {
-  const text = spellings(reply);
+  text: string,
+): Promise<{ text: string; rewritten: boolean } | { problem: string }> {
   try {
     const { forgeFor } = await import("./lean/io.ts");
     const forge = await forgeFor(repoRoot);
-    const { rewritten } = await forgePublishCheck("issue comment", text, "gh issue comment", {
+    return await forgePublishCheck("issue comment", text, "gh issue comment", {
       cwd: repoRoot,
       exec: execp,
       ...(forge === undefined || forge.owner === "" || forge.repo === ""
         ? {}
         : { target: { owner: forge.owner, repo: forge.repo, host: forge.host } }),
     });
-    // The adapter would post this host's own paths rewritten; the two other sinks would not.
-    return rewritten ? "it holds a path of this host (home-path)" : undefined;
   } catch (err) {
-    return err instanceof PublicHygieneError
-      ? `it holds text that may not be public (${ruleOf(text)})`
-      : "the public-hygiene check could not run";
+    return {
+      problem:
+        err instanceof PublicHygieneError
+          ? `it holds text that may not be public (${ruleOf(text)})`
+          : "the public-hygiene check could not run",
+    };
   }
+}
+
+/** Why the reply may not be published, naming the rule and never the term, or `undefined` when it may. */
+export async function replyPublishProblem(
+  repoRoot: string,
+  reply: string,
+): Promise<string | undefined> {
+  const checked = await checkedForPublish(repoRoot, spellings(reply));
+  if ("problem" in checked) return checked.problem;
+  // The adapter would post this host's own paths rewritten; the two other sinks would not.
+  return checked.rewritten ? "it holds a path of this host (home-path)" : undefined;
 }

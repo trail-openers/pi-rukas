@@ -12,6 +12,9 @@ export interface RefusalFields {
   refusedText?: string;
   /** `handback`/`decline` only, on the forge channel: whether the attention label arrived. */
   attention?: AttentionOutcome;
+  /** `handback` only: why the run's own words may not be published. The comment or the host's body says this
+   * in their place, and so does `failure.message`. */
+  withheld?: string;
 }
 
 const isDigest = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
@@ -20,6 +23,8 @@ const isAttention = (v: unknown): v is AttentionOutcome => ATTENTION_OUTCOMES.so
 export const REFUSAL_RULES = {
   refusedText: (v: unknown) =>
     isDigest(v) ? undefined : "outcome refusedText must be a 64-hex sha256",
+  withheld: (v: unknown) =>
+    typeof v === "string" ? undefined : "outcome withheld must be a string",
   attention: (v: unknown) =>
     isAttention(v)
       ? undefined
@@ -31,5 +36,6 @@ export function refusalFields(oc: Record<string, unknown>): RefusalFields {
   return {
     ...(isDigest(oc.refusedText) ? { refusedText: oc.refusedText } : {}),
     ...(isAttention(oc.attention) ? { attention: oc.attention } : {}),
+    ...(typeof oc.withheld === "string" ? { withheld: oc.withheld } : {}),
   };
 }

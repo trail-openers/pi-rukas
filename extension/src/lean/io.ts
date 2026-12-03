@@ -175,20 +175,35 @@ export function setLeanCommentPoster(
  * The seam is consulted BEFORE `forgeFor` so a recorded count cannot depend on a
  * forge a temp repo does not have (two network probes would sit in front of it).
  * `what` names the comment in the refusal, since a run with no adapter has to say
- * which of its promises it could not keep. */
-async function deliverComment(
+ * which of its promises it could not keep. `marker` is for a comment that must not repeat: it
+ * opens the post, and `found` means an earlier run, maybe in another container, said it. */
+export async function deliverComment(
   repoRoot: string,
   issue: number,
   body: string,
   what: string,
   marker?: string,
-) {
-  if (commentPoster !== undefined) return commentPoster(issue, body);
+  earlier?: Promise<string[]>,
+): Promise<"posted" | "found"> {
+  if (commentPoster !== undefined) {
+    await commentPoster(issue, body);
+    return "posted";
+  }
   const forge = await forgeFor(repoRoot);
   if (!forge) throw new Error(`no forge adapter: cannot post the ${what} comment`);
-  // One comment per marker: an earlier run, maybe in another container, already said this.
-  if (marker !== undefined && (await alreadySaid(forge, issue, marker))) return;
-  await forge.issueComment(issue, body);
+  if (marker !== undefined && (await alreadySaid(forge, issue, marker, earlier))) return "found";
+  await forge.issueComment(issue, marker === undefined ? body : `${marker}\n${body}`);
+  return "posted";
+}
+
+/** The two forge reads a handback's marker needs, started before its rewind so they cost the report's wall
+ * nothing. `undefined` when a seam takes the comment: nothing is then asked of a forge. */
+export function startHandbackReads(repoRoot: string, issue: number) {
+  if (commentPoster !== undefined) return undefined;
+  const earlier = forgeFor(repoRoot).then((forge) => forge?.ownIssueComments(issue) ?? []);
+  // A failed read is reported where it is awaited.
+  earlier.catch(() => undefined);
+  return { earlier, text: fetchIssueBody(repoRoot, issue).catch(() => undefined) };
 }
 
 /** `needs-human-attention` for a run that ended on a person. With no forge, or a seam that takes the
@@ -201,28 +216,6 @@ export async function postAttention(
   if (commentPoster !== undefined) return undefined;
   const forge = await forgeFor(repoRoot);
   return forge && askForAttention(forge, issue, steps);
-}
-
-/**
- * Post the not-ready comment. Throws so the caller can report it: a run that could not tell the operator why
- * it refused is a worse failure than one that says so in the summary line.
- */
-export async function postNotReady(
-  repoRoot: string,
-  issue: number,
-  body: string,
-  marker?: string,
-): Promise<void> {
-  return deliverComment(repoRoot, issue, body, "not-ready", marker);
-}
-
-/**
- * Post the handback comment: what the run still needs. The same adapter and the same public-text check
- * `postNotReady` goes through. It throws so the caller can record that nobody was told; `handback` is the
- * caller, and it never lets that throw end the run.
- */
-export async function postHandback(repoRoot: string, issue: number, body: string): Promise<void> {
-  return deliverComment(repoRoot, issue, body, "handback");
 }
 
 /**
@@ -257,5 +250,5 @@ export async function postDerivedSpec(
           ...guards.map((g) => `- ${g.text}`),
         ]),
   ].join("\n");
-  return deliverComment(repoRoot, issue, body, "derived-spec");
+  await deliverComment(repoRoot, issue, body, "derived-spec");
 }

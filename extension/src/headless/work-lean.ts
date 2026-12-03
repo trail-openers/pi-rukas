@@ -311,7 +311,13 @@ export async function runWorkLeanVerb(
     // not ask for it.
     const raw = await run(ctx.repoRoot, issue, { headless: true, timeoutMs });
     if (!wellFormed(raw)) throw new Error("the run returned a malformed outcome");
-    const summary = oneLine(clip(raw.summary), MESSAGE_MAX);
+    // The run's own words are in the summary too; a report that had to be withheld takes them out of both.
+    const withheld = newestDecided(raw.result.run.steps, "handback")?.outcome?.withheld;
+    const said =
+      withheld === undefined
+        ? raw.summary
+        : `work-lean #${issue}: ${raw.result.state} (exit ${raw.result.code}) — report withheld: ${withheld}`;
+    const summary = oneLine(clip(said), MESSAGE_MAX);
     say(`work-lean: ${summary}`);
     // #1920 slice B — the success path is a schema-5 `ResultDocument`: one
     // issue, with `status`, `cap`, `failure`, `branch`, `prUrl`, `prState` and

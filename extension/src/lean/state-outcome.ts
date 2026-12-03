@@ -147,6 +147,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // prose on the record as the run's own closing statement.
   report: REPORTING_STATES,
   attention: REPORTING_STATES,
+  withheld: "handback",
   refusedText: ["ready", "specify"],
   // The only steps that may name the channel they reported on.
   channel: REPORTING_STATES,

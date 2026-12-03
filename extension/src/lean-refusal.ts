@@ -8,6 +8,10 @@
  * a changed one. The comment opens with a marker holding the same digest, so a run with no record (a
  * fresh container) finds it on the forge and does not post again.
  *
+ * The words of the ticket reach the record in one place, {@link bindRefusal}: judged by the public-hygiene
+ * check as written, then made inert. The comment, the host's body, `failure.message` and the summary are
+ * all read from that record.
+ *
  * A run that ended on questions ({@link decisionQuestions}) is outside both: it keeps its own comment and
  * its record replays until a person removes it.
  */
@@ -15,6 +19,7 @@ import { createHash } from "node:crypto";
 import { parsePrNumberFromResponse } from "./forge-mapping.ts";
 import type { Forge } from "./forge.ts";
 import { inert } from "./lean-derive-inert.ts";
+import { replyPublishProblem } from "./lean-derive-publish.ts";
 import { NEEDS_DECISION, decisionQuestions } from "./lean-derive-reply.ts";
 import type { AttentionOutcome } from "./lean-refusal-fields.ts";
 import { validPrUrl } from "./lean/state-outcome.ts";
@@ -25,6 +30,7 @@ import {
   type Step,
   newestDecided,
 } from "./lean/state.ts";
+import { clip } from "./pi-spec-map.ts";
 import { PI_SPEC_OMISSION_PREFIX } from "./plan-pi-spec.ts";
 import { trace } from "./trace.ts";
 import { applyAttentionLabel } from "./work-driver-handoff-post.ts";
@@ -37,10 +43,11 @@ const BEFORE_REFUSAL: readonly LeanState[] = ["ready", "direct", "specify", "dec
 
 type FetchBody = (repoRoot: string, issue: number) => Promise<string>;
 
-/** One digest per ticket text: line endings, trailing blanks and the final newline are layout. */
-function textDigest(body: string): string {
+/** One digest per ticket text. CRLF, trailing blanks and the final newline are layout; a lone CR is not,
+ * because the parser does not end a line there. */
+export function textDigest(body: string): string {
   const text = body
-    .replace(/\r\n?/g, "\n")
+    .replace(/\r\n/g, "\n")
     .replace(/[ \t]+$/gm, "")
     .trimEnd();
   return createHash("sha256").update(text).digest("hex");
@@ -51,12 +58,13 @@ function textDigest(body: string): string {
  * A refusal raised before any read (no base, an unreadable issue) gets none: it judged no text.
  */
 export async function bindRefusal(
+  repoRoot: string,
   fetchBody: FetchBody,
   step: (fetchBody: FetchBody) => Promise<Outcome>,
 ): Promise<Outcome> {
   const read: string[] = [];
-  const outcome = await step(async (repoRoot, issue) => {
-    const body = await fetchBody(repoRoot, issue);
+  const outcome = await step(async (root, issue) => {
+    const body = await fetchBody(root, issue);
     read.push(body);
     return body;
   });
@@ -64,20 +72,49 @@ export async function bindRefusal(
   if (body === undefined || !REFUSALS.includes(outcome.kind) || outcome.reason === NEEDS_DECISION)
     return outcome;
   const omitted = outcome.kind === "no-spec" ? omissionLine(body) : undefined;
+  const rules: Quote[] = (outcome.failedRules ?? []).map((text) => ({ text, from: SPEC_BLOCK }));
+  if (omitted !== undefined) rules.push({ text: omitted, from: OMISSION });
   return {
     ...outcome,
     refusedText: textDigest(body),
-    ...(omitted === undefined ? {} : { failedRules: [...(outcome.failedRules ?? []), omitted] }),
+    failedRules: await publicRules(repoRoot, rules),
   };
 }
 
-/** The plan driver's own account of why it filed this ticket without a block, as one inert line. */
+/** One line of a refusal, and the section of the ticket whose words it may hold. */
+interface Quote {
+  text: string;
+  from: string;
+}
+const SPEC_BLOCK = "the ticket's `pi-spec v1` block";
+const OMISSION = "the ticket's `pi-spec block omitted` line";
+
+/** How much of one quoted line is kept. */
+const QUOTE_MAX = 400;
+
+/** The lines as they may be published: the original is judged first, and one that fails gives way to the
+ * rule that fired and the section that holds the text. */
+async function publicRules(repoRoot: string, lines: Quote[]): Promise<string[]> {
+  const clean =
+    (await replyPublishProblem(repoRoot, lines.map((l) => l.text).join("\n"))) === undefined;
+  const out: string[] = [];
+  for (const { text, from } of lines) {
+    const problem = clean ? undefined : await replyPublishProblem(repoRoot, text);
+    out.push(
+      problem === undefined
+        ? clip(inert(text), QUOTE_MAX)
+        : `a rule that quotes ${from} is withheld: ${problem}`,
+    );
+  }
+  return [...new Set(out)];
+}
+
+/** The plan driver's own account of why it filed this ticket without a block. */
 function omissionLine(body: string): string | undefined {
   const line = body.split(/\r?\n/).find((l) => l.startsWith(PI_SPEC_OMISSION_PREFIX));
-  const why = line?.slice(PI_SPEC_OMISSION_PREFIX.length, PI_SPEC_OMISSION_PREFIX.length + 200);
-  return why === undefined || why.trim() === ""
+  return line === undefined || line.slice(PI_SPEC_OMISSION_PREFIX.length).trim() === ""
     ? undefined
-    : `${PI_SPEC_OMISSION_PREFIX} ${inert(why)}`;
+    : line;
 }
 
 /** The newest step that refused the ticket. */
@@ -85,20 +122,42 @@ function refusing(steps: readonly Step[]): Outcome | undefined {
   return [...steps].reverse().find((s) => REFUSALS.includes(s.outcome?.kind ?? ""))?.outcome;
 }
 
-/** The comment's first line. `text=none` is the refusal that judged no text. */
-export function refusalMarker(issue: number, steps: readonly Step[]): string {
-  return `<!-- pi-rukas:not-ready issue=${String(issue)} text=${refusing(steps)?.refusedText ?? "none"} -->`;
+/** Sha256 of a cause with what varies between two runs of it taken out: temp paths, commits, and
+ * numbers that stand alone (`AC1` keeps its own). */
+function causeDigest(cause: string): string {
+  const stable = cause
+    .replace(/\S*\/(?:tmp|var)\/\S*/g, "/")
+    .replace(/\b[0-9a-f]{7,64}\b/g, "")
+    .replace(/(?<!\w)\d+(?:\.\d+)?(?:m?s)?\b/g, "");
+  return createHash("sha256").update(stable).digest("hex").slice(0, 12);
 }
 
-/** The not-ready comment: the failed rules, then what a person does next; `marker` opens it. */
-export function notReadyBody(
+/** The comment's first line, made of the issue number and digests only. A refusal that judged no text is
+ * told from another one by its cause. */
+export function refusalMarker(issue: number, steps: readonly Step[]): string {
+  const refused = refusing(steps);
+  const text =
+    refused?.refusedText ?? `none cause=${causeDigest((refused?.failedRules ?? []).join("\n"))}`;
+  return `<!-- pi-rukas:not-ready issue=${String(issue)} text=${text} -->`;
+}
+
+/** A handback's first line: the ticket text it ran on, and the report with its PR. `body` is the text now. */
+export function handbackMarker(
   issue: number,
-  rules: string[],
-  next: string,
-  marker?: string,
+  steps: Step[],
+  report: string,
+  body: string | undefined,
 ): string {
+  const pr = validPrUrl(newestDecided(steps, "publish")?.outcome?.prUrl);
+  const at = pr === undefined ? "" : ` pr=${String(parsePrNumberFromResponse(pr)?.number ?? "")}`;
+  const text = body === undefined ? "none" : textDigest(body);
+  return `<!-- pi-rukas:handed-back issue=${String(issue)} text=${text} cause=${causeDigest(report)}${at} -->`;
+}
+
+/** The not-ready comment: the failed rules, then what a person does next. Its marker is added where it is
+ * delivered. */
+export function notReadyBody(issue: number, rules: string[], next: string): string {
   return [
-    ...(marker === undefined ? [] : [marker]),
     `work-lean: issue #${issue} is not ready to build from.`,
     "",
     ...rules.map((r) => `- ${r}`),
@@ -159,7 +218,16 @@ export async function askForAttention(
   return done.every(Boolean) ? "applied" : "failed";
 }
 
-/** Does the forge already hold the comment this marker opens? Throws when it cannot be asked. */
-export async function alreadySaid(forge: Forge, issue: number, marker: string): Promise<boolean> {
-  return (await forge.issueComments(issue)).some((c) => (c.body ?? "").includes(marker));
+/** Does the forge already hold the comment this marker opens: the whole first line of one this account
+ * wrote? Throws when it cannot be asked. */
+export async function alreadySaid(
+  forge: Forge,
+  issue: number,
+  marker: string,
+  earlier: Promise<string[]> = forge.ownIssueComments(issue),
+): Promise<boolean> {
+  const own = await earlier.catch((err: unknown) => {
+    throw new Error(`the earlier comments could not be read: ${(err as Error).message}`);
+  });
+  return own.some((body) => body.split(/\r?\n/, 1)[0] === marker);
 }

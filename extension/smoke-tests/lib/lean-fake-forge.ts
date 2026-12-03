@@ -22,7 +22,11 @@ export type ForgeName = "github" | "gitlab";
 export interface ForgeState {
   body: string;
   closed?: boolean;
+  /** What this login posted, and what somebody else did. */
   comments: string[];
+  foreign: string[];
+  /** The repository is public, so the public-hygiene check judges what is posted. */
+  public?: boolean;
   labels: Record<string, string[]>;
   calls: string[];
   failComment?: boolean;
@@ -41,10 +45,11 @@ export interface FakeForge {
   cleanup: () => void;
 }
 
-export function fakeForge(name: ForgeName, body: string): FakeForge {
+export function fakeForge(name: ForgeName, body: string, denylist = ""): FakeForge {
   const dir = mkdtempSync(path.join(tmpdir(), "lean-fake-forge-"));
   const file = path.join(dir, "forge.json");
   const cli = path.join(import.meta.dirname, "lean-fake-forge-cli.ts");
+  writeFileSync(path.join(dir, "denylist"), `${denylist}\n`);
   for (const bin of ["gh", "glab"]) {
     const at = path.join(dir, bin);
     writeFileSync(
@@ -61,14 +66,21 @@ exit $code
     chmodSync(at, 0o755);
   }
   const read = (): ForgeState => JSON.parse(readFileSync(file, "utf8")) as ForgeState;
-  const set = (over: Partial<ForgeState>): void =>
-    writeFileSync(file, JSON.stringify({ ...read(), ...over }));
-  writeFileSync(file, JSON.stringify({ body, comments: [], labels: {}, calls: [] }));
+  // Read back, for the reason the CLI's own `save` gives.
+  const write = (state: ForgeState): void => {
+    const text = JSON.stringify(state);
+    do writeFileSync(file, text);
+    while (readFileSync(file, "utf8") !== text);
+  };
+  const set = (over: Partial<ForgeState>): void => write({ ...read(), ...over });
+  write({ body, comments: [], foreign: [], labels: {}, calls: [] });
   return {
     name,
     env: {
       PATH: `${dir}:${process.env.PATH ?? ""}`,
       PI_ENSEMBLE_FORGE: undefined,
+      // Never the operator's own list.
+      PI_ENSEMBLE_PUBLIC_DENYLIST: path.join(dir, "denylist"),
       PI_ENSEMBLE_HANDOFF_CHANNEL: "forge",
       PI_ENSEMBLE_LEAN_SPEC_INTAKE: "require",
       // The direct attempt dispatches a child; no case here may start one.

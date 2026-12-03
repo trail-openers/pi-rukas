@@ -48,7 +48,13 @@ import { redactClip } from "../decision-log.ts";
 import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
 import { RED_TEST_GAP } from "../lean/specify-attempt.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
-import { type LeanRun, type Outcome, REPORT_STATES, type Step } from "../lean/state.ts";
+import {
+  type LeanRun,
+  type Outcome,
+  REPORT_STATES,
+  type Step,
+  newestDecided,
+} from "../lean/state.ts";
 import { budgetSentence, budgetTrio } from "../lean/step-budget.ts";
 import type { DispatchUsageRow } from "../lean/step-budget.ts";
 import { leanUsage } from "../lean/usage-sum.ts";
@@ -275,6 +281,8 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
       message: redactClip(message, TEXT_MAX),
     };
   }
+  const withheld = newestDecided(steps, "handback")?.outcome?.withheld;
+  if (withheld !== undefined) failure.message = `the run's own words are withheld: ${withheld}`;
   failure.step = LEAN_FAILURE_STEP;
   const role = blamed?.role ?? lastRole(steps);
   if (role !== undefined) failure.role = role;
