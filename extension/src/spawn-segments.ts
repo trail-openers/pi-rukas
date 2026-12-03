@@ -115,10 +115,7 @@ function callIdentity(id: string, name: string, argsJson: string): string {
  * string nor the size rides on the entry: the block stays the child's own object, as
  * it does in the single-segment path.
  */
-function argumentSize(
-  args: unknown,
-  reportedBytes: unknown,
-): { json?: string; bytes: number } {
+function argumentSize(args: unknown, reportedBytes: unknown): { json?: string; bytes: number } {
   const reported = typeof reportedBytes === "number" && reportedBytes > 0 ? reportedBytes : 0;
   if (args === undefined) return { bytes: reported };
   try {
@@ -266,8 +263,7 @@ export function createDispatchSegments(): DispatchSegments {
       traced = true;
       truncated = true;
       traceWarn(
-        `spawn: segment accumulator reached its retention budget at ${String(kept.length)} ` +
-          `call(s); result marked toolUsesTruncated`,
+        `spawn: segment accumulator reached its retention budget at ${String(kept.length)} call(s); result marked toolUsesTruncated`,
       );
     }
     return false;
@@ -338,7 +334,7 @@ export function createDispatchSegments(): DispatchSegments {
           if (!block || block.type !== "toolCall") continue;
           // Sized once for the retention budget; the serialisation is computed once for
           // the identity and kept on neither the entry nor the budget.
-          const size = argumentSize(block.arguments, block.argumentsBytes);          // A call pi gave no id, or arguments JSON cannot express, cannot be
+          const size = argumentSize(block.arguments, block.argumentsBytes); // A call pi gave no id, or arguments JSON cannot express, cannot be
           // identified, so it rides as itself rather than merging with an unrelated
           // id-less call. It still costs the budget: this is a channel a pathological
           // stream can fill, and an unbounded one would defeat the cap it sits under.
