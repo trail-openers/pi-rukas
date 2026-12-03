@@ -15,6 +15,7 @@
  *  - (S) a child that never started is no round and no idle round: it ends the loop with its reason;
  *  - (K) findings on one check file with different commands are each run: one fixed does not fix the
  *    other, and a green one does not stand for a red one;
+ *  - (M1) a decorated dispute is read, and a near miss is refused with a reason;
  *  - (D) `readDisputes`: one complete sentence or list item, four words or more;
  *  - (G) `gateProblem` over ids.
  */
@@ -350,7 +351,7 @@ for (const [tag, verify, fixer, want, env] of [
       gateProblem({ verdict: "red", reason: "x" }, { verdict: "red", reason: "x" }) === undefined &&
       /green → red/.test(gateProblem({ verdict: "green", reason: "" }, red("y", [])) ?? "") &&
       /was cut/.test(gateProblem(was, { ...was, cut: true }) ?? "") &&
-      gateProblem(undefined, { verdict: "unknown", reason: "no roster" }) === undefined,
+      /absent → unknown/.test(gateProblem(undefined, { verdict: "unknown", reason: "x" }) ?? ""),
     "(G) red → red is judged by its ids, and strictly without them",
   );
 }
@@ -405,7 +406,42 @@ for (const [tag, verify, fixer, want, env] of [
     );
   }
   const other = readDisputes("DISPUTE: x.sh | Fix the sum for floats.", [f], body);
-  assert(other.honoured.length + other.refused.length === 0, "(D) a check that does not block");
+  assert(
+    other.honoured.length === 0 && /no blocking check has that path/.test(other.refused.join()),
+    "(D) a check that does not block is refused, and said to be",
+  );
+  // (M1) the dress of a dispute is read through; what only looks like one is refused, never dropped.
+  const q = "Fix the sum for floats.";
+  for (const line of [
+    `- DISPUTE: c.sh | ${q}`,
+    `**DISPUTE:** \`c.sh\` | ${q}`,
+    `1. **DISPUTE: c.sh | ${q}**`,
+    `Dispute: ./c.sh | "${q}"`,
+    `DISPUTE: c.sh|${q}`,
+    `DISPUTE c.sh | ${q}`,
+    `> \`DISPUTE: c.sh | ${q}\``,
+    `DISPUTE: c.sh | sh c.sh | ${q}`,
+    `DISPUTE: c.sh | \`sh c.sh\` | ${q}`,
+  ]) {
+    const d = readDisputes(line, [f], body);
+    assert(
+      d.honoured.length === 1 && d.honoured[0]?.check === "c.sh" && d.refused.length === 0,
+      `(M1) honoured: ${line} (${d.refused.join()})`,
+    );
+  }
+  for (const line of [
+    `DISPUTE: c.sh: ${q}`,
+    "DISPUTE:",
+    `I dispute c.sh, because the issue says: ${q}`,
+    `DISPUTE: c.sh | sh other.sh | ${q}`,
+  ]) {
+    const d = readDisputes(line, [f], body);
+    assert(d.honoured.length === 0 && d.refused.length === 1, `(M1) refused, and told: ${line}`);
+  }
+  assert(
+    readDisputes("The indisputable fix is in. No dispute.", [f], body).refused.length === 0,
+    "(M1) prose that names no check is no dispute",
+  );
 }
 
 cleanupRoots();

@@ -8,6 +8,10 @@
  * that does not run the roster's own suite (a linter, a type check) prints no ids, so it makes them
  * unavailable. Without ids the rule is strict, the very same reason, and the rejection says so.
  *
+ * The gate excuses a tier that is red at the base too by its colour. With roster ids that is enough; a
+ * gate without them cannot see a new failure under such a tier, so its reading, green or not, rejects
+ * the round unless the two outputs compare line for line.
+ *
  * A gate that its clock or a wall cut read nothing the round can be judged by, so such a round is
  * rejected whatever the verdict before was.
  */
@@ -16,6 +20,7 @@ import type { RoundCtx } from "./lean-direct-proof-fix-round.ts";
 import { type DirectVerify, directVerifyOutcome } from "./lean-direct-verify.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import { ROSTER_NAMES_CAP } from "./lean/state-outcome-maps.ts";
+import { baselineExcuse } from "./lean/verify-baseline-excuse.ts";
 import { renderRosterCommand } from "./lean/verify-roster-command.ts";
 import { tiersOf } from "./lean/verify-steps.ts";
 import { fullTierSatisfiedBy } from "./lean/verify-suite-command.ts";
@@ -31,41 +36,43 @@ export type GateRead = Pick<DirectVerify, "verdict" | "reason" | "redAtHead"> & 
   ids?: GateIds;
   /** The clock or a wall refused a leg, or ended a run on its timeout. */
   cut?: boolean;
+  /** Why a new failure cannot be told from an old one: a tier red at the base too, without ids. */
+  unjudged?: string;
 };
 
 /**
- * Why the gate's reading of the new head rejects the round, or `undefined`. Red rejects unless the
- * head was already red and either the reason is the very same or both readings have ids and no
- * failing test is new; a green head must stay green; an `unknown` that saw the suite red at the head
- * (`redAtHead`, its base probe cut or unusable) rejects unless the head was already red; a reading
- * that is not green and was cut by the clock or a wall always rejects; any other
- * `unknown` (or no reading before) is accepted, and the caller records it.
+ * Why the gate's reading of the new head rejects the round, or `undefined`. It is accepted when it is
+ * green, when it is red over a head already red and (ids first) no failing test is new or, without ids
+ * on both sides, the reason is the very same, and when it is `unknown` over an `unknown` with the very
+ * same reason. An `unknown` over any other reading, or over none, is a worse one: it says less. Always
+ * rejected: a reading that could not judge the round (`unjudged`), one that is not green and was cut
+ * by the clock or a wall, and an `unknown` that saw the suite red at the head (`redAtHead`).
  */
 export function gateProblem(before: GateRead | undefined, after: GateRead): string | undefined {
-  const was = before?.verdict ?? "absent";
-  const cut = after.cut === true && after.verdict !== "green";
-  if (after.verdict === "red" && !cut) {
-    if (before?.verdict !== "red") return `the direct gate went ${was} → red`;
-    if (before.reason === after.reason) return undefined;
-    if (before.ids === undefined || after.ids === undefined)
-      return "the direct gate went red → red for another reason; without test ids to compare, only the same reason passes";
-    const known = new Set(before.ids.failed);
-    const passed = new Set(after.ids.criteria);
-    const fresh = [
-      ...after.ids.failed.filter((id) => !known.has(id)),
-      ...before.ids.criteria.filter((id) => !passed.has(id)),
-    ];
-    return fresh.length === 0
+  const went = `${before?.verdict ?? "absent"} → ${after.verdict}`;
+  if (after.unjudged !== undefined)
+    return `the direct gate cannot judge the round: ${after.unjudged} (${went})`;
+  if (after.verdict === "green") return undefined;
+  if (before?.verdict === "green") return `the direct gate went ${went}`;
+  if (after.redAtHead === true && before?.verdict !== "red")
+    return `the direct gate went ${went} with the suite red at the head`;
+  if (after.cut === true)
+    return `the direct gate was cut by the clock or a wall, so it did not judge the round (${went})`;
+  if (before === undefined || before.verdict !== after.verdict)
+    return `the direct gate went ${went}`;
+  if (before.ids === undefined || after.ids === undefined)
+    return before.reason === after.reason
       ? undefined
-      : `the direct gate went red → red with a new failure: ${fresh.slice(0, 10).join(", ")}`;
-  }
-  if (before?.verdict === "green" && after.verdict !== "green")
-    return `the direct gate went green → ${after.verdict}`;
-  if (after.verdict === "unknown" && after.redAtHead === true && before?.verdict !== "red")
-    return `the direct gate went ${was} → unknown with the suite red at the head`;
-  return cut
-    ? `the direct gate was cut by the clock or a wall, so it did not judge the round (${was} → ${after.verdict})`
-    : undefined;
+      : `the direct gate went ${went} for another reason; without test ids to compare, only the same reason passes`;
+  const known = new Set(before.ids.failed);
+  const passed = new Set(after.ids.criteria);
+  const fresh = [
+    ...after.ids.failed.filter((id) => !known.has(id)),
+    ...before.ids.criteria.filter((id) => !passed.has(id)),
+  ];
+  return fresh.length === 0
+    ? undefined
+    : `the direct gate went ${went} with a new failure: ${fresh.slice(0, 10).join(", ")}`;
 }
 
 /** The direct gate at the run worktree's head, never a throw. */
@@ -77,15 +84,17 @@ export async function gateAt(r: RoundCtx): Promise<GateRead> {
   };
   const derived = r.ctx.run.derivedSpec;
   const wt = specifyWorktreePath(r.ctx.repoRoot, r.ctx.issue);
-  // Which shell commands failed in the run's worktree, and which in another tree (the base probe).
-  const redHere = new Set<string>();
-  const redElsewhere = new Set<string>();
+  // What each shell command that failed printed, in the run's worktree and in the base probe's tree.
+  const redHere = new Map<string, Red>();
+  const redElsewhere = new Map<string, Red>();
   // A run ended on its timeout: the wall may have set it, and the gate's words then name no wall.
   let timedOut = false;
   const exec: RoundCtx["deps"]["exec"] = (cmd, o) =>
     r.deps.exec(cmd, o).catch((err: unknown) => {
-      if (o?.argv === undefined) (o?.cwd === wt ? redHere : redElsewhere).add(cmd);
-      timedOut = timedOut || (err as { timedOutKill?: boolean })?.timedOutKill === true;
+      const e = err as { stdout?: string; stderr?: string; timedOutKill?: boolean };
+      const red = { cwd: String(o?.cwd), out: `${e?.stdout ?? ""}\n${e?.stderr ?? ""}` };
+      if (o?.argv === undefined) (o?.cwd === wt ? redHere : redElsewhere).set(cmd, red);
+      timedOut = timedOut || e?.timedOutKill === true;
       throw err;
     });
   const read = await directVerifyOutcome(
@@ -107,11 +116,54 @@ export async function gateAt(r: RoundCtx): Promise<GateRead> {
       ("reason" in suite || !fullTierSatisfiedBy(cmd, suite, { failed: [] }, wt)),
   );
   const failed = read.projectRoster?.failed;
-  const base = timedOut || gateWasCut(read.reason) ? { ...read, cut: true } : read;
-  return failed === undefined ||
-    failed.length >= ROSTER_NAMES_CAP ||
-    unnamed ||
-    read.redAtHead === true
+  const named = failed !== undefined && failed.length < ROSTER_NAMES_CAP;
+  // A tier whose base run gave no colour was refused, not excused: `redAtHead` says it.
+  const unjudged =
+    named || read.redAtHead === true
+      ? undefined
+      : tiersOf(r.config.verify, undefined)
+          .map(([name, cmd]) =>
+            excuseProblem(name, cmd, r.ctx.run.baseSha, redHere.get(cmd), redElsewhere.get(cmd)),
+          )
+          .find((why) => why !== undefined);
+  const base: GateRead = {
+    ...read,
+    ...(timedOut || gateWasCut(read.reason) ? { cut: true } : {}),
+    ...(unjudged === undefined ? {} : { unjudged }),
+  };
+  return !named || unnamed || read.redAtHead === true
     ? base
     : { ...base, ids: { failed, criteria: Object.keys(read.commandCriteria ?? {}) } };
+}
+
+/** One failed command: where it ran and what it printed. */
+type Red = { cwd: string; out: string };
+
+/**
+ * Why a tier red at the head AND at the base, which the gate excuses by colour alone, leaves a new
+ * failure unseen: the hardened gate's own comparison (`baselineExcuse`) admits the head's output only
+ * when the base printed every line of it. `undefined` when it does, or when the tier was not red twice.
+ */
+function excuseProblem(
+  tierName: string,
+  cmd: string,
+  baseSha: string,
+  here: Red | undefined,
+  there: Red | undefined,
+): string | undefined {
+  if (here === undefined || there === undefined) return undefined;
+  const excuse = baselineExcuse({
+    tierName,
+    cmd,
+    baseSha,
+    probe: { status: "red" },
+    headStream: here.out,
+    baseStream: there.out,
+    headRoot: here.cwd,
+    probeRoot: there.cwd,
+  });
+  if (excuse.kind === "excused") return undefined;
+  const known = new Set(there.out.split("\n").map((l) => l.trim()));
+  const fresh = here.out.split("\n").find((l) => !known.has(l.trim()));
+  return `verify.${tierName} is red at the base too and no test ids tell its failures apart: ${fresh === undefined ? "its output names no failure that can be compared" : `the base did not print "${fresh.trim().slice(0, 80)}"`}`;
 }

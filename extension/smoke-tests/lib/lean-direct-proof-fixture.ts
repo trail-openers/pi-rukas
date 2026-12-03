@@ -52,7 +52,7 @@ export function reviewer(checks: Record<string, string>, reply: string, over = {
   };
 }
 
-/** The head's change: `feature.ts` is new, and `a.ts`, which the base had, now says 2. */
+/** The head's change: `feature.ts` is new, and `a.ts`, which the base had, now says 2 and has `two`. */
 export const DEFECT = "export const add = (a: number, b: number) => a - b;\n";
 /** Red at the head and green at the base: a real regression of `a.ts`. */
 export const REGRESSION_CHECK =
@@ -72,6 +72,8 @@ export async function direct(
   onCtx: (ctx: ReturnType<typeof ctxFor>) => void = () => {},
   /** More env for the step; by default the fix loop is off, so these rows are #2741's arm. */
   env2: Record<string, string | undefined> = { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" },
+  /** What runs the review step; an engine row drives the whole run around it. */
+  step: typeof runStep = runStep,
 ) {
   const { repoRoot } = makeRepo();
   arrange(repoRoot);
@@ -79,7 +81,7 @@ export async function direct(
   const baseSha = git(repoRoot, "rev-parse", "HEAD");
   await setup({ repoRoot, baseSha, branch: BRANCH, feature: DEFECT });
   const wt = path.join(repoRoot, ".worktrees", "lean-7");
-  put(wt, "a.ts", "export const a = 2;\n");
+  put(wt, "a.ts", "export const a = 2;\nexport const two = 2;\n");
   git(wt, "commit", "-qam", "feat: a is 2");
   git(wt, "push", "-q", "origin", `refs/heads/${BRANCH}`);
   const head = git(wt, "rev-parse", "HEAD");
@@ -113,7 +115,7 @@ export async function direct(
       ...env2,
     },
     () =>
-      runStep(
+      step(
         ctx,
         depsWith({
           adversarial: async () => {

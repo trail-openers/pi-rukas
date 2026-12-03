@@ -20,7 +20,7 @@ export const GUARD_CHECK =
 /** The forward fix of `SUBTRACT_CHECK`. */
 export const ADD = "export const add = (a: number, b: number) => a + b;\n";
 
-/** A forward fix of `REGRESSION_CHECK`: a is 1 again, and `a.ts` still differs from the base. */
+/** A forward fix of `REGRESSION_CHECK`: a is 1 again, and `a.ts` keeps the change's `two`. */
 export const KEEP_A = "export const a = 1;\nexport const two = 2;\n";
 
 export const A_FINDING = "FINDING: HIGH | proof-checks/a.sh | sh proof-checks/a.sh | a changed";
@@ -35,6 +35,9 @@ type Child = (spec: DispatchSpec, o?: DispatchOpts) => Promise<ReturnType<typeof
 /** Red at the base (no `feature.ts`) and green at the head: the behaviour `ISSUE` asks for, narrowly. */
 export const HAS_ADD =
   'grep -qs "export const add" feature.ts || { echo "AssertionError: no add()"; exit 1; }\n';
+
+/** The same for `a.ts`: the change's `two`, which putting the file back at its base removes. */
+export const HAS_TWO = 'grep -q "two = 2" a.ts || { echo "AssertionError: no two"; exit 1; }\n';
 
 /** A stub witness child: writes `checks` into the scratch tree and names each in the finding grammar. */
 export function witness(checks: Record<string, string>): (wt: string) => string {
@@ -56,7 +59,7 @@ export function children(
   review: Child,
   fixers: ((wt: string) => string)[],
   seen: (DispatchOpts | undefined)[] = [],
-  witnesses: ((wt: string) => string)[] = [witness({ "proof-witness/w.sh": HAS_ADD })],
+  witnesses: ((wt: string) => string)[] = [witness({ "proof-witness/w.sh": `${HAS_TWO}${HAS_ADD}` })],
 ): Child {
   let n = 0;
   let w = 0;

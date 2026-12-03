@@ -12,8 +12,7 @@
  *  - (X8) a HIGH red at the base too is disclosed and never blocks: alone, no fixer runs and the
  *    record is the disclose-only bytes; beside a regression, the fixer is not briefed with it;
  *  - (X9) a round that puts the whole change back to its base bytes is rejected and the first head
- *    kept, though every blocking check is green (restoring a file the issue never needed is accepted:
- *    `test-lean-direct-proof-witness.ts`, P4);
+ *    kept, though every blocking check is green (one file put back: `test-lean-direct-proof-fix-judge.ts`, H2);
  *  - (X19) a MEDIUM or LOW regression, and a HIGH whose base run proves nothing, never block;
  *  - (X18) a round that turns a check its fixer disputed green undid what the issue asked: rejected.
  */

@@ -4,7 +4,7 @@
  *  - (X3) a round that turns an earlier green check red is rejected; round 1's head ships;
  *  - (X4) a round the direct gate grades red over a green head is rejected and the head restored;
  *  - (X5) two rounds in a row that turn no blocking check green end the loop with the head restored;
- *  - (X10) an `unknown` gate before and after is accepted, and recorded on the reason;
+ *  - (X10) an `unknown` gate before and after is accepted only for the very same reason;
  *  - (X11) a reviewer check that was GREEN at the head (an unproven finding) is a guard: a round that
  *    turns it red is rejected;
  *  - (X12) red before and red after for another reason is rejected;
@@ -72,7 +72,7 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
         (wt) => {
           round1 = git(wt, "rev-parse", "HEAD");
           put(wt, "feature.ts", ADD);
-          put(wt, "a.ts", "export const a = 3;\n");
+          put(wt, "a.ts", "export const a = 3;\nexport const two = 2;\n");
           return "fixed add";
         },
       ],
@@ -151,20 +151,31 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
   assert(!existsSync(path.join(r.wt, "other.ts")), "(X5) the rejected round's bytes are gone");
 }
 
-// (X10) unknown before and after is accepted, and the reason records it.
-{
+// (X10) unknown before and after is accepted only when the gate says the very same thing.
+for (const [reason10, accepted] of [
+  [
+    "direct verify (telemetry only): project roster: the project configured no verify.testDir (or verify.testDirs) + verify.testGlob pair, so the pre-existing test files this gate must run cannot be listed",
+    true,
+  ],
+  ["no roster", false],
+] as const) {
   const r = await direct(
     children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [fixAdd()]),
     undefined,
     deps,
     () => {},
-    recordGate("unknown", "no roster") as never,
+    recordGate("unknown", reason10) as never,
     { ...ON, PI_ENSEMBLE_LEAN_PROJECT_ROSTER: undefined },
   );
   const reason = r.outcome?.reason ?? "";
   assert(
-    r.outcome?.kind === "done" && /accepted=1 .*gate=unknown→unknown/.test(reason),
-    `(X10) unknown -> unknown is accepted and recorded (${reason || r.threw?.message})`,
+    accepted
+      ? r.outcome?.kind === "done" && /accepted=1 .*gate=unknown→unknown/.test(reason)
+      : r.sameHead &&
+          /round 1 rejected: the direct gate went unknown → unknown for another reason/.test(
+            reason,
+          ),
+    `(X10) unknown -> ${accepted ? "the same" : "another"} unknown (${reason || r.threw?.message})`,
   );
 }
 
@@ -183,7 +194,7 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
       [
         (wt) => {
           put(wt, "feature.ts", ADD);
-          put(wt, "a.ts", "export const a = 3;\n");
+          put(wt, "a.ts", "export const a = 3;\nexport const two = 2;\n");
           return "fixed add, moved a";
         },
       ],
@@ -290,7 +301,7 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
     children(reviewer({ ...greens, ...B }, `${B_FINDING}\n${lines.join("\n")}\nREVIEW: DONE`), [
       (wt) => {
         put(wt, "feature.ts", ADD);
-        put(wt, "a.ts", "export const a = 3;\n");
+        put(wt, "a.ts", "export const a = 3;\nexport const two = 2;\n");
         return "fixed add, moved a";
       },
     ]),
