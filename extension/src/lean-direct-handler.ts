@@ -94,7 +94,8 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
         deadlineMs: ctx.run.deadlineMs,
       },
     },
-    deps,
+    // The issue text: `problem` can be one clipped sentence, and the proof reviewer judges by the whole.
+    { ...deps, issueBody: body },
     wt,
     headBefore,
     spec,
