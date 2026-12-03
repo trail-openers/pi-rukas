@@ -147,6 +147,26 @@ unset PI_ENSEMBLE_SLOW_NOTICE PI_ENSEMBLE_SLOW_NOTICE_MS PI_ENSEMBLE_SLOW_NOTICE
 # escape hatch does not cover) moved to that file with the code.
 . "$(dirname "${BASH_SOURCE[0]}")/verify-git-env.sh"
 
+# #2787 — the forge-isolation half (empty `GH_CONFIG_DIR`/`GLAB_CONFIG_DIR`, the
+# forge token names unset, and a PATH prefix carrying refusing `gh`/`glab` shims)
+# lives in verify-forge-isolation.sh so each file stays under the §12 500-line cap.
+# Sourced here — after the git-isolation block, before the export block and before
+# any test runs — because the ordering is the behaviour: a test's `gh` call reads
+# whatever is exported by the time the pool starts it. The full argument (why an
+# empty config dir is not enough, why the shim answers availability probes, and why
+# the violation check is the loop's and never the test's) moved to that file with
+# the code. Same hard name check as the other halves: a half that loads without its
+# functions would leave the loop reporting "no test touched a forge" without ever
+# having looked, which is the exact silent pass this gate exists to remove.
+. "$(dirname "${BASH_SOURCE[0]}")/verify-forge-isolation.sh"
+for _forge_fn in forge_violations_for; do
+  if [ "$(type -t "$_forge_fn")" != function ]; then
+    echo "error: verify-loop: lib/verify-forge-isolation.sh did not define $_forge_fn — the forge gate is broken; refusing to run" >&2
+    exit 2
+  fi
+done
+unset _forge_fn
+
 # #1017 — forbid live spawns in every offline test. Any offline test that
 # reaches the real spawn path (spawnSpecialist) fails loudly in ~5s with the
 # FORBID_LIVE_SPAWN error naming the role and the injection point, instead of
@@ -375,6 +395,7 @@ _extra_cleanup() {
   # three lines above — the EXIT trap's last status IS the shell's exit status,
   # so a cleanup that can fail must not be the thing that decides the verdict.
   if [ -n "${_git_iso:-}" ]; then rm -rf "$_git_iso" || :; fi
+  if [ -n "${_forge_iso:-}" ]; then rm -rf "$_forge_iso" || :; fi
   if [ -n "${_fixture_tmp:-}" ]; then rm -rf "$_fixture_tmp" || :; fi
 }
 trap '_extra_cleanup' EXIT
@@ -409,6 +430,23 @@ for ((i = 0; i < total; i++)); do
   timed_out=0
   if [ -f "$RUN_DIR/$i.timeout" ]; then timed_out=1; fi
   record_job_timing "$i" "$rc" "$timed_out"
+  # #2787 — did THIS test reach a forge? The check is taken here, in the parent, and
+  # before the verdict branch below: the shim's exit code is not the record (a test
+  # that wraps a forge read in try/catch — normal, honest test code — returns 0 and
+  # would pass), and a single shared log inspected only at the end could not say
+  # WHICH test called. `record_forge_calls` moves the log's bytes for this job into
+  # `$RUN_DIR/<i>.forgecalls` and resets the log, so each job's count is its own.
+  record_forge_calls "$i" "$RUN_DIR"
+  forge_calls="$(forge_violations_for "$i" "$RUN_DIR")"
+  # A non-empty violation log fails the test whatever it exited with. The `✗`
+  # line goes to the capture so the digest mode, the #827 tail echo and
+  # extractSpecificAssertion all surface it; the `✗ FORGE-CALL` line names the test
+  # and the shim on the loop's own stream. The TIME line is still printed — a test
+  # that both called a forge and sat over the ceiling must report both.
+  if [ -n "$forge_calls" ] && [ "$forge_calls" != "0" ]; then
+    printf '✗ FORGE-CALL: %s reached a real forge CLI through the offline suite'"'"'s refusing shim\n' "$t" >>"$cap"
+    rc=1
+  fi
   if [ "$rc" -eq 0 ]; then
     if [ "$DIGEST" -eq 0 ]; then
       cat "$cap"
@@ -422,6 +460,12 @@ for ((i = 0; i < total; i++)); do
         echo "FAILED: $t (timed out after ${VERIFY_TEST_TIMEOUT_S}s)"
       else
         echo "FAILED: $t"
+      fi
+      if [ -n "${forge_calls:-}" ] && [ "$forge_calls" != "0" ]; then
+        # Named on the loop's own stream, not only in the capture: the shim's stderr
+        # belongs to the test and a test that swallowed it can drop the line, while
+        # this line is what tells a reader WHY an otherwise-green-looking test failed.
+        echo "✗ FORGE-CALL $t — the offline suite's refusing shim logged ${forge_calls} forge call(s) (see smoke-tests/lib/verify-forge-isolation.sh)"
       fi
       cat "$cap"
     fi
