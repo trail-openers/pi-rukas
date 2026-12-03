@@ -8,7 +8,7 @@
  *      and end on the reason;
  *  (3) any of the four changed discards it — aborted, its scratch tree gone, its row billed,
  *      `earlyDiscarded=<why>` — and reviews serially as today;
- *  (4) a ref publish does not move, or another sha on the branch, makes the claimed review incomplete;
+ *  (4) a ref publish does not move, or another sha on the branch, discards it and reviews serially;
  *  (5) one early reviewer per run, and only with at least 4 cores.
  */
 import { endEarlyReview } from "../src/lean-direct-early-review.ts";
@@ -76,6 +76,12 @@ for (const env of [undefined, "0"]) {
     `(2) the claimed reviewer is billed once (${r.rows.join()})`,
   );
   assert(r.leftovers.length === 0, `(2) no scratch tree is left (${r.leftovers.join()})`);
+  assert(
+    r.sidecar.length === 1 &&
+      r.sidecar[0]?.fate === "claimed" &&
+      (r.sidecar[0]?.row as { role?: string } | undefined)?.role === "proof-reviewer",
+    `(2) the claim is recorded with its cost row (${JSON.stringify(r.sidecar)})`,
+  );
 }
 
 // (3) each of the four identities changed: discarded and reviewed serially.
@@ -140,25 +146,26 @@ for (const [tag, over, why] of discards) {
   );
 }
 
-// (4) a ref publish does not move, or another sha on the branch: the claimed review is incomplete.
-const moves: [string, (r: { repoRoot: string; wt: string }) => void, RegExp][] = [
-  ["stray ref", ({ repoRoot }) => git(repoRoot, "branch", "stray"), /a ref of the run repo moved/],
+// (4) a ref publish did not move, or another sha on the run's branch: the early reply is dropped and the
+//     review starts fresh, as it would have without the early start.
+const moves: [string, (r: { repoRoot: string; wt: string }) => void][] = [
+  ["stray ref", ({ repoRoot }) => git(repoRoot, "branch", "stray")],
   // The run's branch and tree go to a sha publish never pushed; origin still gets the head.
   [
     "branch sha",
     ({ wt }) => git(wt, "commit", "-q", "--allow-empty", "-m", "a sha publish never pushed"),
-    /the head moved/,
   ],
 ];
-for (const [tag, move, shape] of moves) {
+for (const [tag, move] of moves) {
   const r = await earlyRow({ env: "1", early: reviewer({}, CLEAN), between: move });
   assert(
-    r.outcome?.kind === "error" && /review incomplete/.test(r.reason) && shape.test(r.reason),
-    `(4 ${tag}) incomplete, naming what moved (${r.outcome?.kind}: ${r.reason})`,
+    r.reason.includes(" earlyDiscarded=refs") && r.serialBriefs.length === 1,
+    `(4 ${tag}) discarded and reviewed serially (${r.outcome?.kind}: ${r.reason})`,
   );
   assert(
-    r.serialBriefs.length === 0 && r.earlyBriefs.length === 1,
-    `(4 ${tag}) the claimed reviewer is the only child (${r.earlyBriefs.length}/${r.serialBriefs.length})`,
+    r.rows.filter((x) => x === "proof-reviewer").length === 2 &&
+      r.sidecar.some((l) => l.fate === "discarded" && l.why === "refs" && l.row !== undefined),
+    `(4 ${tag}) the dropped child is billed and recorded (${r.rows.join()} ${JSON.stringify(r.sidecar)})`,
   );
 }
 

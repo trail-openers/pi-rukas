@@ -14,15 +14,16 @@ import { existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
-import { startEarlyReview } from "../src/lean-direct-early-review.ts";
+import { __setHostBudget, hostBudget } from "../src/host-resources.ts";
+import { earlyReviewRecord, startEarlyReview } from "../src/lean-direct-early-review.ts";
 import { loadWorkConfig } from "../src/lean/config.ts";
 import { reviewOutcome } from "../src/lean/review.ts";
 import type { Step } from "../src/lean/state.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { put } from "./lib/lean-build-fixture.ts";
-import { held } from "./lib/lean-direct-early-fixture.ts";
+import { held, sidecarOf } from "./lib/lean-direct-early-fixture.ts";
 import { gitExec } from "./lib/lean-direct-git.ts";
-import { ON_NOW, ON_SPEC_BODY, runDirectCase } from "./lib/lean-direct-on-arm.ts";
+import { ON_ISSUE, ON_NOW, ON_SPEC_BODY, runDirectCase } from "./lib/lean-direct-on-arm.ts";
 import { PROJECT_SUITE, SOURCE_WRITE, suiteFilesOf } from "./lib/lean-direct-rows.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { type ReviewDeps, cleanupRoots, depsWith, result } from "./lib/lean-review-fixtures.ts";
@@ -38,6 +39,8 @@ async function run(o: {
   /** Held before each of the gate's own (non-git) commands. */
   gate?: Gate;
   review?: (go: () => Promise<unknown>) => Promise<unknown>;
+  /** The production wiring: the direct handler's own `startEarly`, with its own reviewer deps. */
+  production?: true;
 }) {
   let t = ON_NOW;
   let serial = 0;
@@ -60,6 +63,9 @@ async function run(o: {
       PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: undefined,
       PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0",
       PI_ENSEMBLE_LEAN_DIRECT_EARLY_REVIEW: "1",
+      // The production reviewer's spawn is refused before any process starts.
+      PI_ENSEMBLE_FORBID_LIVE_SPAWN: "1",
+      PI_ENSEMBLE_ALLOW_LIVE_SPAWN: undefined,
     },
     () =>
       runDirectCase({
@@ -76,9 +82,15 @@ async function run(o: {
         },
         suiteFiles: suiteFilesOf("tests/retry_test.ts"),
         now: () => ++t,
-        early: (ctx) => (head, body) => {
-          startEarlyReview(ctx, { ...deps, dispatch: o.reviewer }, head, body ?? "", 8);
-        },
+        ...(o.production === true
+          ? {}
+          : {
+              early:
+                (ctx: Parameters<typeof startEarlyReview>[0]) => (head: string, body?: string) =>
+                  earlyReviewRecord(
+                    startEarlyReview(ctx, { ...deps, dispatch: o.reviewer }, head, body ?? "", 8),
+                  ),
+            }),
         review: (ctx) => {
           const go = () => reviewOutcome(ctx, deps);
           return (o.review ?? go)(go) as ReturnType<typeof go>;
@@ -174,6 +186,11 @@ const windowOf = (reason: string): [number, number] | undefined => {
       w[1] <= d.endedAt,
     `(7) the reviewer's start and end sit inside the direct step's window (${JSON.stringify(w)} in ${d?.startedAt}..${d?.endedAt})`,
   );
+  const early = d?.outcome?.directVerify?.earlyReview;
+  assert(
+    early?.bought === true && w !== undefined && early.startedAt === w[0],
+    `(7) the direct step records the purchase and its start (${JSON.stringify(early)})`,
+  );
   assert(
     checkedBeforeReview === false && existsSync(marker),
     "(7) the driver ran the claimed reviewer's check, and not before the direct step ended",
@@ -196,6 +213,44 @@ const windowOf = (reason: string): [number, number] | undefined => {
   assert(child.aborted(), "(8) the unclaimed early reviewer is aborted when the run ends");
   assert(r.scratch().length === 0, `(8) its scratch tree is gone (${r.scratch().join()})`);
   assert(r.ran.result.state === "handed-back", `(8) the run ended (${r.ran.result.state})`);
+  const end = sidecarOf(r.ran.repoRoot, ON_ISSUE);
+  assert(
+    end.length === 1 &&
+      end[0]?.fate === "aborted" &&
+      end[0]?.why === "unclaimed at review:error" &&
+      (end[0]?.row as { role?: string } | undefined)?.role === "proof-reviewer",
+    `(8) its end is recorded with its cost row and the step the run ended at (${JSON.stringify(end)})`,
+  );
+}
+
+// (9) the production wiring: the direct handler's own start, its own reviewer deps. The child is refused
+//     at spawn, so the review's claim reaches the child's failure only once head, base, issue body and
+//     config were the review's own: `failed`, never `head`, `base`, `issue-body` or `config`.
+{
+  const saved = hostBudget();
+  __setHostBudget({ ...saved, cpus: 8 });
+  try {
+    const r = await run({
+      production: true,
+      reviewer: async () => result({ role: "developer", text: "REVIEW: DONE" }),
+    });
+    const early = r.direct?.outcome?.directVerify?.earlyReview;
+    assert(
+      early?.bought === true,
+      `(9) the production direct step bought the reviewer (${JSON.stringify(early)})`,
+    );
+    assert(
+      r.reason.includes(" earlyDiscarded=failed") && r.serial === 1,
+      `(9) same head, base, body and config; its failure falls back to one serial review (${r.reason})`,
+    );
+    const end = sidecarOf(r.ran.repoRoot, ON_ISSUE);
+    assert(
+      end[0]?.fate === "discarded" && end[0]?.why === "failed",
+      `(9) the discard is recorded (${JSON.stringify(end)})`,
+    );
+  } finally {
+    __setHostBudget(saved);
+  }
 }
 
 cleanupRoots();
