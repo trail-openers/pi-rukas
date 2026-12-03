@@ -14,7 +14,13 @@ import {
   boundedPaths,
   certify,
 } from "./lean-direct-certificate.ts";
-import { type DirectVerifyRecord, buildDirectVerify, isDirectHead } from "./lean-direct-fields.ts";
+import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
+import {
+  type DirectVerifyRecord,
+  buildDirectVerify,
+  directVerifyProblem,
+  isDirectHead,
+} from "./lean-direct-fields.ts";
 import { type ProofFixFacts, blockingOf, isBlockingSeverity } from "./lean-direct-proof-fix.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
@@ -47,6 +53,16 @@ const isGateFile = (rel: string): boolean =>
   isProtectedPath(rel) || isDoctrineProsePath(rel) || /(^|\/)\.gitmodules$/i.test(rel);
 
 const shaOrNull = (v: unknown): string | null => (isDirectHead(v) ? v : null);
+
+/**
+ * A gate's in-memory record as a save and a load would give it back, so a certificate made in the run is
+ * the one made from the run's file. What the loader refuses is `"unreadable"`, and none of it is carried.
+ */
+function recordOf(raw: unknown): DirectVerifyRecord | "unreadable" | undefined {
+  if (raw === undefined) return undefined;
+  const saved: unknown = JSON.parse(JSON.stringify(raw));
+  return directVerifyProblem(saved) === undefined ? buildDirectVerify(saved) : "unreadable";
+}
 
 /**
  * The `review` step of any run: the proof review, or `ordinary` where that one does not apply. On a
@@ -84,8 +100,8 @@ export async function gatherCertificate(
   // The direct record is about the direct head alone. Once an accepted round moved the head, only the
   // loop's own reading is about these bytes, and without one there is none.
   const moved = fix !== undefined && fix.head !== facts.head;
-  const own = fix?.gate === undefined ? undefined : buildDirectVerify(fix.gate);
-  const gate = moved ? own : direct?.directVerify;
+  const read = recordOf(moved ? fix.gate : direct?.directVerify);
+  const gate = read === "unreadable" ? undefined : read;
   const git = (cwd: string, argv: string[]) => gitQuiet(deps.exec, cwd, argv);
   const worktree = await git(specifyWorktreePath(repoRoot, issue), ["rev-parse", "HEAD"]);
   const range = ["diff", "--name-only", "--no-renames", "-z", ctx.run.baseSha, head ?? ""];
@@ -97,8 +113,9 @@ export async function gatherCertificate(
     gate: {
       from: moved ? "fix-loop" : "direct",
       head: shaOrNull(gate?.verifiedHead),
-      verdict: gate?.verdict ?? "absent",
+      verdict: read === "unreadable" ? read : (gate?.verdict ?? "absent"),
       cut: gate?.wallCut === true || fix?.gate?.cut === true,
+      certifySwitchedOff: !leanDirectCertifyEnabled(),
       legSeconds: gate?.legSeconds ?? null,
       roster: gate?.roster ?? null,
     },

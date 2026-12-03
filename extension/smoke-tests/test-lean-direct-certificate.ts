@@ -4,11 +4,13 @@
  *  - (C) a clean direct head is certified under both answers to the open question about unproven
  *    findings, and the record survives its own round trip through the state loader;
  *  - (W) every cause that keeps a draft has a row: one fact changed, exactly that cause listed;
- *  - (B) a gate record counts only at the head it names, and the direct one only at the direct head;
+ *  - (B) a gate record counts only at the head it names, which is the one `shas.gate` names, and the
+ *    direct one only at the direct head;
  *  - (Z) a green gate with no leg behind it, or with no test, is no certificate;
  *  - (Q) `withheldOnlyByUnproven` is true for an unproven HIGH/CRITICAL alone, and for nothing else;
  *  - (L) an edited, older, reordered or garbage record is dropped on load, the load never fails, and the
- *    rest of the outcome is untouched; a certificate on a step that is not `review` is dropped too;
+ *    rest of the outcome is untouched; a certificate on a step that is not `review` is dropped too, and
+ *    so is one whose roster is not the compact form the rule reads;
  *  - (D) the direct gate's record keeps the roster's numbers and the clock's cut, an older record loads
  *    without them, and a garbage roster is dropped.
  */
@@ -34,6 +36,7 @@ const CLEAN: CertificateFacts = {
     head: H,
     verdict: "green",
     cut: false,
+    certifySwitchedOff: false,
     legSeconds: { roster: 1.5 },
     roster: { total: 12, failed: 0, baseVersionRed: 0, editedFiles: [] },
   },
@@ -64,6 +67,8 @@ const withReview = (over: Partial<CertificateFacts["review"]>) => ({
 });
 const withRoster = (over: object) =>
   withGate({ roster: { total: 12, failed: 0, baseVersionRed: 0, editedFiles: [], ...over } });
+/** A record the types forbid: the roster as a hand-edited file could hold it. */
+const arrayRoster = (over: object) => withRoster(JSON.parse(JSON.stringify(over)));
 const withCommands = (commands: Record<string, "passed" | "not-run" | "unrecorded">) => ({
   ...CLEAN,
   criteria: { commands, manual: 0, test: 0 },
@@ -80,7 +85,7 @@ const withCommands = (commands: Record<string, "passed" | "not-run" | "unrecorde
   const all = certify({ ...CLEAN, shas: { ...CLEAN.shas, pr: H } });
   assert(all.shasEqual === true, "(C) seven equal shas are equal");
   const oc = { kind: "done", reason: "r", directCertificate: c };
-  const loaded = buildOutcome(JSON.parse(JSON.stringify(oc)));
+  const loaded = buildOutcome(JSON.parse(JSON.stringify(oc)), "review");
   assert(outcomeProblem({ ...oc }, "review") === undefined, "(C) the loader accepts the outcome");
   assert(
     JSON.stringify(loaded) === JSON.stringify(oc),
@@ -93,6 +98,12 @@ const ROWS: [string, CertificateFacts, CertificateCause][] = [
   ["the gate is absent", withGate({ verdict: "absent" }), "gate-absent"],
   ["the gate is red", withGate({ verdict: "red" }), "gate-red"],
   ["the gate is unknown", withGate({ verdict: "unknown" }), "gate-unknown"],
+  ["the gate's record is unreadable", withGate({ verdict: "unreadable" }), "gate-unreadable"],
+  [
+    "the direct gate may not certify",
+    withGate({ certifySwitchedOff: true }),
+    "certify-switched-off",
+  ],
   ["the clock cut the gate", withGate({ cut: true }), "gate-cut"],
   ["the gate read another head", withGate({ head: OTHER }), "gate-not-at-head"],
   ["the roster is missing", withGate({ roster: null }), "roster-missing"],
@@ -133,8 +144,8 @@ const ROWS: [string, CertificateFacts, CertificateCause][] = [
   ["the range is unread", { ...CLEAN, gateFiles: null }, "touched-files-unread"],
   ["a gate file is touched", { ...CLEAN, gateFiles: [".pi/work.json"] }, "touches-gate-file"],
 ];
-// `direct` has a row of its own (B): the direct gate's record is bound to it as well.
-for (const sha of Object.keys(CLEAN.shas).filter((s) => s !== "direct"))
+// `direct` and `gate` have rows of their own (B): the gate's record is bound to them as well.
+for (const sha of Object.keys(CLEAN.shas).filter((s) => s !== "direct" && s !== "gate"))
   ROWS.push([`${sha} differs`, { ...CLEAN, shas: { ...CLEAN.shas, [sha]: OTHER } }, "shas-differ"]);
 for (const [what, facts, cause] of ROWS) {
   const c = certify(facts);
@@ -147,7 +158,7 @@ for (const [what, facts, cause] of ROWS) {
       c.certified.unprovenDisclosed === c.withheldOnlyByUnproven,
     `(Q) ${what}: withheldOnlyByUnproven is ${String(c.withheldOnlyByUnproven)}`,
   );
-  const back = directCertificateField({ kind: "error", directCertificate: c });
+  const back = directCertificateField({ kind: "error", directCertificate: c }, "review");
   assert(JSON.stringify(back.directCertificate) === JSON.stringify(c), `(W) ${what}: loads back`);
 }
 for (const cause of CERTIFICATE_CAUSES)
@@ -168,6 +179,18 @@ for (const cause of CERTIFICATE_CAUSES)
       "shas-differ",
     "(B) the loop's reading at its final head is about that head",
   );
+  for (const [what, facts, causes] of [
+    ["no head", withGate({ head: null }), "gate-not-at-head"],
+    [
+      "another head",
+      { ...CLEAN, shas: { ...CLEAN.shas, gate: OTHER } },
+      "gate-not-at-head,shas-differ",
+    ],
+  ] as const)
+    assert(
+      certify(facts).causes.join() === causes,
+      `(B) a reading at ${what} is not the one shas.gate names (${certify(facts).causes.join()})`,
+    );
 }
 
 // (Z) a green with nothing under it.
@@ -215,6 +238,16 @@ for (const [what, facts] of [
     ["an empty object", {}],
     ["null parts", { gate: null, review: null, shas: null, criteria: null, head: null }],
     ["a garbage roster", edit((o) => Object.assign(o.gate, { roster: "many" }))],
+    ["a roster in its array form", certify(arrayRoster({ failed: ["x"], editedFiles: ["a.py"] }))],
+    [
+      "a base test version red in its array form",
+      certify(arrayRoster({ baseVersionRed: ["a.py"] })),
+    ],
+    [
+      "a roster without its counts",
+      certify(withGate({ roster: JSON.parse('{"total":12,"editedFiles":[]}') })),
+    ],
+    ["a roster with a key of its own", certify(arrayRoster({ note: "ok" }))],
     ["garbage seconds", edit((o) => Object.assign(o.gate, { legSeconds: { roster: "1" } }))],
     ["garbage paths", edit((o) => Object.assign(o, { gateFiles: [{}] }))],
   ];
@@ -225,19 +258,32 @@ for (const [what, facts] of [
       `(L) ${what}: the load is not refused`,
     );
     assert(
-      JSON.stringify(buildOutcome(oc)) === JSON.stringify({ kind: "done", reason: "r" }),
+      JSON.stringify(buildOutcome(oc, "review")) === JSON.stringify({ kind: "done", reason: "r" }),
       `(L) ${what}: dropped, and nothing else moves`,
     );
   }
-  for (const kind of ["green", "ok", "delivered"])
+  for (const kind of ["done", "fixed", "error"]) {
+    const oc = { kind, directCertificate: certify(CLEAN) };
+    for (const state of ["direct", "verify", "publish", "ci", "land", "handback"] as const)
+      assert(
+        outcomeProblem({ ...oc }, state) === undefined &&
+          !("directCertificate" in buildOutcome(oc, state)),
+        `(L) a certificate copied onto a ${state} step's ${kind} is dropped, and the load is not refused`,
+      );
     assert(
-      !("directCertificate" in buildOutcome({ kind, directCertificate: certify(CLEAN) })),
-      `(L) a certificate on a ${kind} outcome is dropped`,
+      "directCertificate" in buildOutcome(oc, "review"),
+      `(L) a review step's ${kind} keeps it`,
     );
+  }
 }
 
 // (D) what the direct gate's record keeps.
 {
+  // What a `NaN` is on disk: unread, never "nothing recorded".
+  const NULLS = [{ failed: null }, { baseVersionRed: null }, { editedFiles: null }].map((o) => ({
+    total: 1,
+    ...o,
+  }));
   const old = { verdict: "green", verifiedHead: H, reason: "r" };
   const kept = buildDirectVerify({
     ...old,
@@ -265,7 +311,16 @@ for (const [what, facts] of [
     JSON.stringify(buildDirectVerify(old)) === JSON.stringify(old),
     "(D) an older record is rebuilt without them",
   );
-  for (const roster of ["x", 3, {}, { total: -1 }, { total: 1, editedFiles: [1] }, [1], null])
+  for (const roster of [
+    "x",
+    3,
+    {},
+    { total: -1 },
+    { total: 1, editedFiles: [1] },
+    [1],
+    null,
+    ...NULLS,
+  ])
     assert(
       directVerifyProblem({ ...old, roster }) === undefined &&
         buildDirectVerify({ ...old, roster }).roster === undefined,

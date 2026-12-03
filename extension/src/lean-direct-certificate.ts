@@ -18,15 +18,18 @@
  */
 import { createHash } from "node:crypto";
 import { type DirectRoster, directRoster, isDirectHead, isSeconds } from "./lean-direct-fields.ts";
+import type { LeanState } from "./lean/state.ts";
 
 /** Raised whenever the rule or the shape changes, so an older record is not read as a newer one's. */
-const SCHEMA = 1;
+const SCHEMA = 2;
 
 /** Every reason a head gets no certificate, in the order `causes` lists them. */
 export const CERTIFICATE_CAUSES = [
   "gate-absent",
   "gate-red",
   "gate-unknown",
+  "gate-unreadable",
+  "certify-switched-off",
   "gate-cut",
   "gate-not-at-head",
   "roster-missing",
@@ -50,7 +53,7 @@ export const CERTIFICATE_CAUSES = [
 ] as const;
 export type CertificateCause = (typeof CERTIFICATE_CAUSES)[number];
 
-const VERDICTS = ["green", "red", "unknown", "absent"] as const;
+const VERDICTS = ["green", "red", "unknown", "absent", "unreadable"] as const;
 const GATES = ["direct", "fix-loop"] as const;
 const COMMAND_RESULTS = ["passed", "not-run", "unrecorded"] as const;
 /** The seven commits that must be one commit, and the one no step of this route reads. */
@@ -68,13 +71,15 @@ export interface CertificateFacts {
   /**
    * The gate's reading and the commit it was taken at: the `direct` step's record, or, once the fix loop
    * moved the head, the loop's own reading of the head it ended on. The first is never evidence about a
-   * moved head.
+   * moved head. `unreadable` is a record the state loader would refuse: nothing else of it is carried.
+   * `certifySwitchedOff`: `PI_ENSEMBLE_LEAN_DIRECT_CERTIFY` was `0`, so no direct green certifies a head.
    */
   gate: {
     from: (typeof GATES)[number];
     head: string | null;
     verdict: (typeof VERDICTS)[number];
     cut: boolean;
+    certifySwitchedOff: boolean;
     legSeconds: Record<string, number> | null;
     roster: DirectRoster | null;
   };
@@ -126,11 +131,14 @@ function holds(f: CertificateFacts): Record<CertificateCause, boolean> {
     "gate-absent": gate.verdict === "absent",
     "gate-red": gate.verdict === "red",
     "gate-unknown": gate.verdict === "unknown",
+    "gate-unreadable": gate.verdict === "unreadable",
+    "certify-switched-off": gate.certifySwitchedOff,
     "gate-cut": gate.cut,
     "gate-not-at-head":
-      gate.head !== null &&
-      f.head !== null &&
-      (gate.head !== f.head || (gate.from === "direct" && gate.head !== shas.direct)),
+      gate.head !== shas.gate ||
+      (gate.head !== null &&
+        f.head !== null &&
+        (gate.head !== f.head || (gate.from === "direct" && gate.head !== shas.direct))),
     // A green no test stands behind is no green: the same line `land` draws for a `verify`.
     "roster-missing": roster === null || roster.total < 1,
     "roster-land-rule":
@@ -195,6 +203,7 @@ function hasFacts(v: Raw): v is Raw & CertificateFacts {
     GATES.some((one) => one === gate.from) &&
     isShaOrNull(gate.head) &&
     typeof gate.cut === "boolean" &&
+    typeof gate.certifySwitchedOff === "boolean" &&
     (gate.legSeconds === null || isSeconds(gate.legSeconds)) &&
     (gate.roster === null || directRoster(gate.roster) !== undefined) &&
     (criteria === null ||
@@ -222,7 +231,9 @@ export function loadedCertificate(value: unknown): DirectCertificate | undefined
   const { head, gate, criteria, review, autoMerge, authorAllowed, gateFiles, shas } = value;
   const rebuilt = certify({
     head,
-    gate,
+    // The rule compares the roster's numbers, so it is given the compact form alone: a list in a
+    // number's place compares as nothing failed.
+    gate: { ...gate, roster: directRoster(gate.roster) ?? null },
     criteria,
     review,
     autoMerge,
@@ -233,11 +244,20 @@ export function loadedCertificate(value: unknown): DirectCertificate | undefined
   return JSON.stringify(rebuilt) === JSON.stringify(value) ? rebuilt : undefined;
 }
 
-/** The kinds a `review` step ends on; a certificate on another step's outcome is dropped like garbage. */
+/** The kinds a `review` step ends on; a certificate on any other kind is dropped like garbage. */
 const REVIEW_KINDS: readonly unknown[] = ["done", "fixed", "error"];
 
-/** The outcome field, for the record's rebuilder: the certificate when it stands, else nothing. */
-export function directCertificateField(oc: Raw): { directCertificate?: DirectCertificate } {
-  const held = REVIEW_KINDS.includes(oc.kind) ? loadedCertificate(oc.directCertificate) : undefined;
+/**
+ * The outcome field, for the record's rebuilder: the certificate when it stands on a `review` step, else
+ * nothing. A copy of a valid one on another step is dropped.
+ */
+export function directCertificateField(
+  oc: Raw,
+  state: LeanState | undefined,
+): { directCertificate?: DirectCertificate } {
+  const held =
+    state === "review" && REVIEW_KINDS.includes(oc.kind)
+      ? loadedCertificate(oc.directCertificate)
+      : undefined;
   return held === undefined ? {} : { directCertificate: held };
 }

@@ -1,7 +1,7 @@
 /**
  * lean-direct-certify-switch — the ONE reader of the lever that decides whether the direct
  * attempt's own green certifies the head it delivered. The rule it gates lives in
- * `lean-certified-head.ts`; off, only a `verify` green certifies, byte for byte as the release
+ * `lean-certified-head.ts`; off, only a `verify` green certifies, as in the release
  * before the direct mode certified. Only the literal `"0"` takes it off, read at CALL time.
  */
 

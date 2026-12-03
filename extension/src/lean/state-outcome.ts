@@ -377,7 +377,7 @@ export function progressProblem(
  * whole claim is that a caller can trust every field it reads, and an `as Outcome` would
  * carry an unvalidated field through as if it had been checked.
  */
-export function buildOutcome(oc: Record<string, unknown>): Outcome {
+export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Outcome {
   const tests = oc.tests as Record<string, string[]> | undefined;
   return {
     kind: oc.kind as string,
@@ -426,7 +426,7 @@ export function buildOutcome(oc: Record<string, unknown>): Outcome {
     ...(isDirectHead(oc.directHead) ? { directHead: oc.directHead } : {}),
     ...(oc.review === undefined ? {} : { review: buildReviewRecord(oc.review) }),
     ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
-    ...directCertificateField(oc),
+    ...directCertificateField(oc, state),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...(isBudgetLimit(oc.limit) ? { limit: oc.limit } : {}),
     ...(isCount(oc.value) ? { value: oc.value as number } : {}),

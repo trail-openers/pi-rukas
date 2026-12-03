@@ -348,7 +348,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
       state: st.state as LeanState,
       startedAt,
       ...(typeof st.endedAt === "number" ? { endedAt: st.endedAt } : {}),
-      ...(oc === undefined ? {} : { outcome: buildOutcome(oc) }),
+      ...(oc === undefined ? {} : { outcome: buildOutcome(oc, st.state as LeanState) }),
       ...(pg === undefined ? {} : { progress: progressOf(pg) }),
     });
   }

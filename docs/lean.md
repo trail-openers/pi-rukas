@@ -896,8 +896,8 @@ trusts. Read it when you want to know what a run actually decided.
 `directCertificate`: whether this head would be allowed to land without a person, and every
 reason why not. It is a record and nothing else. No step, route, PR call or report reads it,
 the PR stays a draft and the run ends at `handback` whatever it says. Absent means no
-certificate: the review threw, or the record was edited or written under another rule, in
-which case loading the run drops it and changes nothing else.
+certificate: the review threw, or the record was edited, written under another rule or copied
+onto a step that is not `review`, in which case loading the run drops it and changes nothing else.
 
 | Field | What it says |
 |---|---|
@@ -905,7 +905,7 @@ which case loading the run drops it and changes nothing else.
 | `withheldOnlyByUnproven` | withheld, and an unproven HIGH or CRITICAL finding is the only cause |
 | `causes` | every reason it is withheld, empty on a certified head; the closed list is `CERTIFICATE_CAUSES` in `lean-direct-certificate.ts` |
 | `head`, `shas`, `shasEqual` | the delivered head, and the seven commits that have to be one: `direct`, `gate`, `reviewed`, `published`, `origin`, `worktree`, `pr`. `null` is a commit nobody read |
-| `gate` | the gate reading: `from` the `direct` step or the `fix-loop`, the `head` it was taken at, the verdict, whether the clock cut it, seconds per leg, and the suite's numbers. The direct step's reading is evidence about the direct head only, so a head the fix loop moved carries the loop's own |
+| `gate` | the gate reading: `from` the `direct` step or the `fix-loop`, the `head` it was taken at, the verdict (`unreadable`: a record the state loader would refuse), whether the clock cut it, whether `PI_ENSEMBLE_LEAN_DIRECT_CERTIFY=0` kept it from certifying (`certifySwitchedOff`), seconds per leg, and the suite's numbers. The direct step's reading is evidence about the direct head only, so a head the fix loop moved carries the loop's own |
 | `criteria` | each `command` criterion as `passed`, `not-run` or `unrecorded`, and how many are `manual` or `test` |
 | `review` | completeness, the HIGH/CRITICAL regressions left, unfixed and disputed, the unproven HIGH/CRITICAL findings, the refused checks, and the witnesses (`null`: nobody was asked for one) |
 | `autoMerge`, `authorAllowed`, `gateFiles` | the grant at the base, the merge author, and the gate files `base..head` touches |

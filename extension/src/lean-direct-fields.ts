@@ -92,8 +92,11 @@ export interface DirectRoster {
   editedFiles: string[];
 }
 
-/** A list's length, or the number a record already holds in its place; nothing recorded is 0. */
-const countOf = (v: unknown): unknown => (Array.isArray(v) ? v.length : (v ?? 0));
+/**
+ * A list's length, or the number a record already holds in its place; nothing recorded is 0. A `null` is
+ * something recorded (a `NaN`, on disk), so it is not 0.
+ */
+const countOf = (v: unknown): unknown => (Array.isArray(v) ? v.length : v === undefined ? 0 : v);
 const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 
 /**
@@ -105,7 +108,7 @@ export function directRoster(value: unknown): DirectRoster | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const v = value as Record<string, unknown>;
   const [total, failed, baseVersionRed] = [v.total, countOf(v.failed), countOf(v.baseVersionRed)];
-  const edited = v.editedFiles ?? [];
+  const edited = v.editedFiles === undefined ? [] : v.editedFiles;
   if (!isCount(total) || !isCount(failed) || !isCount(baseVersionRed)) return undefined;
   if (!Array.isArray(edited) || !edited.every((f) => typeof f === "string")) return undefined;
   return { total, failed, baseVersionRed, editedFiles: edited.slice(0, EDITED_FILES_MAX) };
@@ -139,7 +142,8 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
       ? {}
       : { commandNotRunnable: validatedCommandNotRunnable(v.commandNotRunnable) }),
     ...(roster === undefined ? {} : { roster }),
-    ...(v.wallCut === true ? { wallCut: true } : {}),
+    // A flag nobody can read is a cut: it can only withhold the certificate.
+    ...(v.wallCut === undefined || v.wallCut === false ? {} : { wallCut: true }),
   };
 }
 

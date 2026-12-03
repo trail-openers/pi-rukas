@@ -54,7 +54,7 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   flag("LEAN_DETECT_VERIFY", false),
   // Whether the direct attempt's OWN green certifies the head it delivered — the rule lives in
   // lean-certified-head.ts, which `review`'s acceptance table, its entry guard and `publish`'s push
-  // all read. `0` puts the release before the direct mode certified back byte for byte: only a
+  // all read. `0` puts the rule of the release before the direct mode certified back: only a
   // `verify` green certifies, so a direct-delivered head cannot reach review or publish on the
   // direct gate's word alone. Read at CALL time. The reader is `leanDirectCertifyEnabled` in
   // lean-direct-certify-switch.ts.
