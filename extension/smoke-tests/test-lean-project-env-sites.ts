@@ -97,6 +97,7 @@ put(
     '  ls -a "$GH_CONFIG_DIR" "$GLAB_CONFIG_DIR" 2>/dev/null',
     "  git status --porcelain >/dev/null 2>&1 && echo GIT-STATUS-OK",
     "  git log -1 --format=%H >/dev/null 2>&1 && echo GIT-LOG-OK",
+    '  echo "IDENT=$(git config user.name)"',
     '  t=$(mktemp -d) && git -C "$t" init -q && git -C "$t" commit -q --allow-empty -m x && echo GIT-COMMIT-OK',
     '  cat "${XDG_CACHE_HOME:-$HOME/.cache}/faketool/marker" 2>/dev/null',
     '} > "$out" 2>&1',
@@ -124,6 +125,9 @@ const FAKE: Record<string, string> = {
   OAUTH_TOKEN: `${SECRET}-7`,
   CI_JOB_TOKEN: `${SECRET}-8`,
   GIT_CONFIG_SYSTEM: sysConfig,
+  // The parent's own global config, named outright: a host (or a test runner) may point git's global
+  // config away from HOME, and the identity is read where git reads it.
+  GIT_CONFIG_GLOBAL: path.join(realHome, ".gitconfig"),
   GIT_CONFIG_COUNT: "1",
   GIT_CONFIG_KEY_0: "http.extraheader",
   GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${SECRET}-header`,
@@ -218,11 +222,13 @@ function judge(tag: string, opts: { strict?: boolean } = {}): void {
   assert(seen.includes("CACHE-OK"), `${tag}: a toolchain cache under the real home is found`);
   assert(seen.includes("GIT-STATUS-OK"), `${tag}: git status works`);
   assert(seen.includes("GIT-LOG-OK"), `${tag}: git log works`);
-  if (opts.strict !== true)
+  if (opts.strict !== true) {
+    assert(seen.includes("IDENT=Fake Operator"), `${tag}: the parent's git identity is carried`);
     assert(
       seen.includes("GIT-COMMIT-OK"),
       `${tag}: git commits in a repository of the command's own`,
     );
+  }
 }
 
 // ── the project's verify tiers, its base re-run and its freeze check ───────────────────────────────
