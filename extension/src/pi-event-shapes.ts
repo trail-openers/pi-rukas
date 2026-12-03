@@ -244,6 +244,14 @@ export interface PiContentBlock {
   id?: string;
   name?: string;
   arguments?: unknown;
+  /**
+   * Pi's record of how large `arguments` was when it dropped the value for size
+   * (`nested-tool-calls`, pi-ai's `NestedToolCalls`): the size of content the child
+   * asked for, where `arguments` itself is absent. The segment accumulator charges
+   * that size to its retention budget, so a stream of dropped-argument calls cannot
+   * reach the byte ceiling by carrying nothing.
+   */
+  argumentsBytes?: unknown;
 }
 export interface PiUsage {
   input?: number;
