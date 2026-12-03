@@ -24,12 +24,13 @@ import { commandLeg } from "./lean-direct-command.ts";
  * ordinary step's refusal is replaced by this module's answer. Nothing here turns a judgement into
  * a throw. Every refusal the hardened gates produce — a roster that could not be built or read, a
  * roster that came back red, a base probe it calls unusable, a tier that could not start or
- * overflowed its bound, an unreadable command leg — is recorded with its named reason and the
- * verdict becomes `unknown`. A verdict of `unknown` is disclosure, never a build round, never a
+ * overflowed its bound, an unreadable command leg, a roster in which no test passed at head — is
+ * recorded with its named reason and the verdict becomes `unknown`. A verdict of `unknown` is disclosure, never a build round, never a
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
 import { DIRECT_VERIFY_REASON_CAP, type DirectVerifyMeasures } from "./lean-direct-fields.ts";
 import { gateClock } from "./lean-direct-gate-wall.ts";
+import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
 import { UNPREPARED_GATE } from "./lean-unprepared.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
@@ -262,7 +263,12 @@ export async function directVerifyOutcome(
     }));
     if (built.status === "roster") {
       roster = built.record;
-      legs.push({ name: "project roster", kind: "pass" });
+      // Every head test failed and the base excused each one: no test judged the head.
+      legs.push(
+        passedNothing(roster.passed)
+          ? refused("project roster", ROSTER_NO_PASS)
+          : { name: "project roster", kind: "pass" },
+      );
     } else if (built.status === "red") {
       if (built.record !== undefined) roster = built.record;
       legs.push({ name: "project roster", kind: "judged", reason: built.reason });

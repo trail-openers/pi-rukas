@@ -19,6 +19,7 @@
 import { isFullCommitSha } from "./commit-sha.ts";
 import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import type { DirectVerifyRecord } from "./lean-direct-fields.ts";
+import { directVerdictOf } from "./lean-roster-no-pass.ts";
 import type { Step } from "./lean/state.ts";
 import { newestDecided } from "./lean/state.ts";
 
@@ -74,7 +75,8 @@ function directCertification(
   record: DirectVerifyRecord | undefined,
   head: string | undefined,
 ): Certification | undefined {
-  if (record?.verdict !== "green") return undefined;
+  // A record written before the gate refused it: a green no passing test stands behind is none.
+  if (record === undefined || directVerdictOf(record) !== "green") return undefined;
   if (typeof head !== "string" || !isFullCommitSha(head)) return undefined;
   return { head, certifier: "direct", ...reasonOf(record.reason), ...commandsOf(record) };
 }
