@@ -590,6 +590,10 @@ What a GitLab cycle supports, and what is GitHub-only by construction:
 
 A refused check fails **open**: the cycle proceeds and says so in the trace (`PI_ENSEMBLE_DEBUG=1`), because a lookup that cannot answer must not halt work. A step that cannot be run at all (opening the cycle's PR with no forge named) halts with its own named reason.
 
+## Forge credentials and `work-lean`'s project commands
+
+The forge login a host gives `work-lean` (`GH_TOKEN`, `GITLAB_TOKEN`, a `gh`/`glab` config root, an SSH agent) is the driver's, for its own forge calls and pushes. The repository's and the caller's commands — tests, roster, preflight, `.pi/worktree-setup` — run without it, under a home of lean's own with the toolchain caches pointed back at the real one ([What a project command can see](lean.md#what-a-project-command-can-see)). A suite that needs a private registry gets its credential from a variable the host sets for that tool (`NPM_CONFIG_USERCONFIG`, `PIP_CONFIG_FILE`, `PIP_INDEX_URL`, …), never from the forge login. This is a guardrail, not a sandbox: a host running untrusted repositories runs lean in one. The old `work` driver is unchanged.
+
 ## Approved spec for hosts
 
 A host that approved an issue against a spec hands that spec to `work` or `work-lean` in the same directory and `manifest.json` that carry the issue's images (`PI_ENSEMBLE_EXTRA_IMAGE_DIRS`, manifest version 1):

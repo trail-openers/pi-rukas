@@ -1,3 +1,4 @@
+import { projectCommandEnv } from "../lean-project-env.ts";
 /**
  * lean/verify-steps — the three things the verify step EXECUTES, and the boundary between
  * "the code failed" and "the machine could not answer".
@@ -18,7 +19,6 @@
  *     their own process group (`killGroup`) so a timeout kills the tree a build spawns, under a wall clock.
  */
 import { guardCompilerIntegrity, packageDirFor } from "../work-driver-toolchain-canary.ts";
-import { verifyChildEnv } from "../work-driver-verify-cmd.ts";
 import { neverStarted, runTestFile, wasKilled } from "./specify-proof.ts";
 import { type VerifyExec, VerifyInfraError, type VerifyTiers } from "./verify-types.ts";
 
@@ -81,6 +81,7 @@ async function canaryReason(
     cwd,
     where: `the lean verify step in ${cwd}`,
     run: exec,
+    env: projectCommandEnv(),
   });
   return guarded?.failure;
 }
@@ -197,7 +198,7 @@ export async function runTier(
     timeout: timeoutMs,
     maxBuffer: 16 * 1024 * 1024,
     killGroup: true,
-    env: verifyChildEnv(),
+    env: projectCommandEnv(),
   }).catch((err: unknown) => ({ __err: err }) as never);
   const err = (ran as { __err?: unknown })?.__err;
   if (err === undefined) return { kind: "pass" };

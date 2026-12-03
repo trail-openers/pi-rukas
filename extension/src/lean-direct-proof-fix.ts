@@ -68,6 +68,7 @@ import {
 import { layChecks, refsMoved, refsSnapshot } from "./lean-direct-proof-review-tree.ts";
 import { findWitnesses } from "./lean-direct-proof-witness.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
+import { provisionWorktree } from "./lean-project-provision.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
@@ -77,7 +78,6 @@ import {
   budgetSentence,
   dispatchUsageRow,
 } from "./lean/step-budget.ts";
-import { provisionWorktree } from "./worktree-provision.ts";
 
 /** Whether a direct-only run's proven HIGH/CRITICAL findings are fixed. Only `"0"` turns it off. */
 export function leanDirectProofFixEnabled(): boolean {

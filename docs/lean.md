@@ -1148,6 +1148,77 @@ shell, the other two commands do not (`extension/src/lean-caller-verify.ts`).
 A command is run as a committed one is, with the same environment, and may be quoted to a model child and in a
 report: put no secret in it.
 
+## What a project command can see
+
+The commands lean runs from the repository or the caller — the `verify` tiers, `ci`'s full tier, the roster,
+per-file and frozen-test runs, the runner preflight, `verify.format`, `verify.freezeCheck`, the compiler canary,
+the oracle repair and blocked-build runs, `.pi/worktree-setup`, the direct gate's legs and the caller's commands —
+run with one environment (`extension/src/lean-project-env.ts`). `test-lean-project-env-sites.ts` runs each
+of these places with a fake login in the driver's environment and fails if the command sees any of it;
+`test-lean-project-env-guard.ts` lists every executor call in `src/lean/`, `src/lean-*.ts` and
+`src/oracle-repair-*.ts` and fails on one it does not list. The guard cannot see a shared module outside those
+files, nor a command run through a function it does not name. The environment is the driver's own minus the
+ways to the operator's forge login that a tool finds on its own:
+
+- **Gone:** the forge tokens (`GH_TOKEN`, `GITHUB_TOKEN`, `GITLAB_TOKEN`, their enterprise and access-token
+  forms, `OAUTH_TOKEN`, `CI_JOB_TOKEN`), the SSH agent (`SSH_AUTH_SOCK`), askpass helpers, git config injected
+  through the environment (`GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`, `GIT_CONFIG_PARAMETERS`), and the driver's knobs.
+- **Reset:** git reads `credential.helper` and `http.extraheader` as empty after every config file. The helper
+  reset empties every helper, URL-scoped ones included, so a helper in the system config, an included file or
+  the clone's `.git/config` does not answer. The header reset empties only headers that are not scoped to a
+  URL: a header under `http.<url>.extraheader` (the form CI checkouts write) survives it, so lean also resets
+  `http.https://github.com/.extraheader` and `http.https://gitlab.com/.extraheader`; a URL-scoped header for
+  any other host or path still reaches that URL.
+- **Redirected:** `GH_CONFIG_DIR` and `GLAB_CONFIG_DIR` are an empty directory; `HOME`, `XDG_CONFIG_HOME` and
+  git's global config are a directory of lean's own whose `.gitconfig` holds only your `user.name`,
+  `user.email`, `init.defaultBranch` and `safe.directory`, so `~/.git-credentials`, `~/.netrc`, `~/.config/gh`
+  and a credential helper there are not where a tool looks. Git over SSH is refused (`GIT_SSH_COMMAND=false`,
+  which also overrides a `core.sshCommand`).
+- **Kept:** `PATH`, `TMPDIR`, the locale, proxies and every other variable. Toolchain caches stay warm: the
+  locations that default to your home (`XDG_CACHE_HOME`, `XDG_DATA_HOME`, `PYTHONUSERBASE`, `npm_config_cache`,
+  `BUN_INSTALL_CACHE_DIR`, `CARGO_HOME`, `RUSTUP_HOME`, `GOPATH`, `GRADLE_USER_HOME`, and the version managers'
+  `PYENV_ROOT`, `RBENV_ROOT`, `ASDF_DATA_DIR`, `VOLTA_HOME`, `NVM_DIR`) point back at it unless you set them.
+  Settings kept only in your home (`~/.tool-versions`, `~/.config/mise`, `~/.m2/settings.xml`) are not seen: put
+  them in the repository or name them by variable. Caches that no variable moves (`~/.m2/repository`,
+  `~/.nuget/packages`, `~/.ivy2`) are cold: the first run fills a cache under lean's home, which is removed at
+  exit. The identity is read with `git config --global`, so a `user.name` kept in a file the global config
+  includes is carried only as git reads it there. Git works on the repository itself, and a suite can commit
+  in a repository of its own.
+
+The home is made once per process under the temp root, named with the process id, and removed at exit; a home
+that cannot be removed (a command left a read-only directory in it), or one of a killed process, stays on disk
+and does not change the exit code. The next start removes up to 16 such homes whose process is gone from this
+pid namespace; one it cannot remove does not count. A process in another pid namespace that shares the same
+`TMPDIR` looks gone and can lose its home: give such a process a `TMPDIR` of its own.
+
+A suite that needs a credential — a private package registry, a private git dependency — no longer finds it in
+`~/.npmrc`, `~/.pypirc`, `~/.netrc`, `~/.docker` or a credential helper. Point the tool at its file by a
+variable (`NPM_CONFIG_USERCONFIG`, `PIP_CONFIG_FILE`, `DOCKER_CONFIG`) or give the credential by one it reads
+(`PIP_INDEX_URL`, `UV_INDEX_URL`, `CARGO_REGISTRIES_<NAME>_TOKEN`); those pass through. Or install the
+dependencies before the run. A proof review check runs in its own stricter environment (an allow-list, a
+throwaway home and `TMPDIR`, no git transport) and takes the toolchain locations and the git resets from this one.
+
+**What it changes in a gate's verdict.** Before this environment, the direct gate's `command` leg ran with an
+empty environment and every other seat with the driver's whole one less its knobs. Now:
+
+- the direct `command` leg finds a runner that is only on `PATH` (it was declined as not runnable and now passes
+  or fails), and a check that needs `LANG`, `HOME` or `TMPDIR` can pass where it failed;
+- per-file, frozen, preflight and format runs and `ci`'s full tier no longer see `PI_ENSEMBLE_*` knobs or the
+  real `HOME`; the verify tiers and the oracle repair runs already ran without the knobs and now also run
+  without the real `HOME`;
+- proof checks gain `PYTHONUSERBASE`, the cache roots and the version-manager roots, so a check that needed
+  user site-packages or a warm cache can now run;
+- a suite that read a forge token, a credential helper or a file under the real `HOME` (other than the
+  toolchain roots) fails or behaves as on a machine without them.
+
+**What it does not stop.** It is a guardrail against a test that uses the login by accident, not a boundary.
+A command can still read a file under the account's home by its path (`~/.config/gh/hosts.yml`, `~/.ssh/id_*`;
+`ssh` itself reads keys from the account, not `$HOME`), the cargo and gradle credential files under the
+cache roots it is pointed at (`credentials.toml`, `gradle.properties`), the session keyring over DBus, and a
+Docker socket it can reach. Tokens in variables this list does not name (`NPM_TOKEN`, cloud keys) pass. The
+model's own child agents run their shells outside this environment. The compiler canary caches its verdict
+by the compiler's identity, not by the environment it ran in. Untrusted repositories belong in a sandbox.
+
 ## Who may say that a run merges
 
 `land` asks three sources, in this order (`landGrant`, `extension/src/lean-land-grant.ts`):
