@@ -53,6 +53,7 @@
  */
 
 import { redactClip } from "../decision-log.ts";
+import { decisionQuestions } from "../lean-derive-reply.ts";
 import { type Outcome, type Step, newestDecided } from "../lean/state.ts";
 import type { LeanRun } from "../lean/state.ts";
 import { handoffMarker } from "../work-driver-handoff-channel.ts";
@@ -65,6 +66,10 @@ import { type HandoffResult, handoffOf } from "./result.ts";
  * bound and seam as `headless/failure.ts`: redaction happens BEFORE the clip, so
  * a cut cannot leave a fragment no pattern recognises. */
 const TEXT_MAX = 500;
+
+/** The bound for a run that ended on questions: the `decline` step already holds its line to 1000, and a
+ * question cut on the way to the person who must answer it is worse than a longer body. */
+const QUESTIONS_MAX = 1100;
 
 /** The gap between the marker line and the reason. */
 const BODY_GAP = "\n\n";
@@ -135,7 +140,8 @@ export function leanHandoff(run: LeanRun, cap: HeadlessCap | undefined): Handoff
   // is the one that carries the public-hygiene check — a projection that published
   // the host arm unredacted would hand the host the bytes the forge was about to
   // refuse.
-  const clip = Math.max(0, TEXT_MAX - marker.length - BODY_GAP.length);
+  const max = decisionQuestions(run.steps) === undefined ? TEXT_MAX : QUESTIONS_MAX;
+  const clip = Math.max(0, max - marker.length - BODY_GAP.length);
   if (!posted && !host) {
     // Nothing reached the forge: no delivery provenance and no text —
     // `HandoffResult`'s own not-delivered pair.

@@ -57,6 +57,9 @@ export const FAILURE_KINDS = [
    *  `ready` before any model was called. The run ends `not-ready` at exit 11; the key a host runs
    *  another driver on for an issue lean will not take. */
   "no-spec",
+  /** `work-lean` only: the run derives its contract and the ISSUE leaves open something whose answer changes
+   *  what is built. Ends `not-ready` at exit 11; `message` is the questions, for a person to answer. */
+  "needs-decision",
   /** `work-lean` only: `specify`'s own child proved no test red for a criterion, so the run handed back
    *  (exit 10) rather than refusing the spec. `message` is the gap rules. */
   "red-test-gap",

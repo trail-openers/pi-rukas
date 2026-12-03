@@ -188,6 +188,7 @@ export async function postNotReady(
   repoRoot: string,
   issue: number,
   failedRules: string[],
+  next = "Fix the `pi-spec v1` block, or run /plan to regenerate it, then start the run again.",
 ): Promise<void> {
   const body = [
     `work-lean: issue #${issue} is not ready to build from.`,
@@ -196,7 +197,7 @@ export async function postNotReady(
       ? failedRules.map((r) => `- ${r}`)
       : ["- no failed rule was recorded"]),
     "",
-    "Fix the `pi-spec v1` block, or run /plan to regenerate it, then start the run again.",
+    next,
   ].join("\n");
   return deliverComment(repoRoot, issue, body, "not-ready");
 }

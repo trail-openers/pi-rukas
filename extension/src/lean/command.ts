@@ -60,6 +60,8 @@ interface ReadyFacts {
   spec?: PiSpec;
   baseSha?: string;
   failedRules: string[];
+  /** `NEEDS_DECISION` when the rules are the deriving child's questions. */
+  reason?: string;
   /** A derivation FAILED: the issue was not at fault, the model call was, so the
    * handler routes to `handback` rather than `decline` and the run stays retryable.
    */
@@ -219,7 +221,8 @@ export async function readyOutcome(
       kind:
         contract.infra === true ? "infra" : contract.rule === NO_BLOCK_RULE ? "no-spec" : "fail",
       facts: {
-        failedRules: [contract.rule],
+        failedRules: contract.questions ?? [contract.rule],
+        ...(contract.questions === undefined ? {} : { reason: contract.rule }),
         ...(contract.infra === true ? { infra: true } : {}),
         ...rowsFacts,
       },
@@ -376,7 +379,8 @@ export function phase1Handlers(
     }
     if (facts.infra === true)
       return { kind: "infra", reason: facts.failedRules.join("; "), ...rowsField(facts) };
-    return { kind, failedRules: facts.failedRules, ...rowsField(facts) };
+    const reason = facts.reason === undefined ? {} : { reason: facts.reason };
+    return { kind, ...reason, failedRules: facts.failedRules, ...rowsField(facts) };
   };
   handlers.direct = directHandlerEntry(headless, repoRoot, issue);
   handlers.specify = (ctx) => specifyOutcome(ctx, specifyDeps(headless));

@@ -13,6 +13,7 @@
  * are the LAST thing a run does, and a host can move `PI_ENSEMBLE_HANDOFF_CHANNEL` between the two.
  */
 import { execp } from "../exec.ts";
+import { DECISION_NEXT, decisionQuestions } from "../lean-derive-reply.ts";
 import { handoffChannel } from "../work-driver-handoff-channel.ts";
 import type { HandlerCtx, LeanHandlers } from "./engine.ts";
 import { rewindToVerified } from "./handback-rewind.ts";
@@ -88,7 +89,8 @@ export function reportHandlers(repoRoot: string, issue: number): LeanHandlers {
         });
       }
       try {
-        await postNotReady(repoRoot, issue, rules);
+        const asked = decisionQuestions(ctx.steps) !== undefined;
+        await postNotReady(repoRoot, issue, rules, asked ? DECISION_NEXT : undefined);
         // The comment reached the forge — the typed claim `leanHandoff` reads.
         return { kind: "done", posted: true, channel: "forge" as const };
       } catch (err) {

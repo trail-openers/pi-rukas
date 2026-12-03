@@ -214,6 +214,13 @@ an authored one is worth:
   cause (`ready`'s `infra` verdict, exit 10) rather than posting "your ticket is not
   ready" on an issue that did nothing wrong — which is also what keeps the run
   retryable.
+- **The child may ask instead of guessing.** When the issue leaves open something whose
+  answer changes what is built, the reply is a `DECISION:` line and 1 to 3 questions, each
+  quoting one sentence of the issue body. The run ends not-ready (exit 11, headless
+  `failure.kind: "needs-decision"`) with the questions on the reporting channel and no
+  derived spec. A quote that is not a sentence of the body, a fourth question, an empty
+  one, one over 160 characters, or a reply that also carries a spec block is an unusable
+  reply, so it hands back like any other. Source: `lean-derive-reply.ts`.
 - **A sentence that only asks existing checks to keep passing is a guard, not a
   criterion.** It is green on the base, so a red test for it cannot exist. Derive sets
   such sentences beside the criteria (`derivedSpec.guards`), `specify` never asks a
@@ -849,7 +856,7 @@ refuse the image rather than guess.
 |---|---|
 | 0 | `landed` |
 | 10 | `handed-back` — a setup refusal at `ready` included (`failure.kind: "setup"`), and a criterion `specify`'s own child could not prove red (`failure.kind: "red-test-gap"`) |
-| 11 | `not-ready` — the issue's spec was refused, before or apart from any specify child's attempt |
+| 11 | `not-ready` — the issue's spec was refused, before or apart from any specify child's attempt, or the issue needs a decision first (`failure.kind: "needs-decision"`) |
 | 30 | the run threw, with `error.code: "crash"` |
 | 40 | bad arguments, or a live run already holds this issue's lock (`error.code: "refused"`) |
 
