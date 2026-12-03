@@ -8,47 +8,29 @@
  * file proves that gate catches a real call, in the only way a gate can be
  * proven: by watching it fire.
  *
- * Four fixture tests, written into a TEMP dir (never into smoke-tests/, so a
- * fixture that calls the real `gh` is never a file a later glob collects):
+ * The fixtures are written into a TEMP dir (never into smoke-tests/, so a fixture
+ * that calls the real `gh` is never a file a later glob collects): a child that
+ * calls `gh api user` through child_process (the shape that posted handoff
+ * comments on public issues of this repository); one that only probes
+ * `gh --version` (the probe a dozen offline tests make, which must keep working);
+ * one that puts its OWN fake `gh` first on PATH and calls it (the supported way to
+ * exercise forge code, which the loop's prefix must not break); and one that
+ * reports the forge credential variables it can still see. The cases at the end of
+ * this file re-run those fixtures through the shipped loop and through one mutant
+ * of it, to ask whether each lever of the gate is doing the work its case claims —
+ * a gate never observed failing proves nothing (AGENTS.md §6). The mutants, each
+ * deleted in its own copy: the violation check (M1), the shim generator (M2), the
+ * token/config export block (M3) and the isolation marker (`markerMutant()`, judged
+ * in case 10; its rig lives in `lib/forge-isolation-marker-rig.ts`).
  *
- *   1. a child that calls `gh api user` through child_process — the shape that
- *      posted handoff comments on public issues of this repository;
- *   2. a child that only probes `gh --version` — the availability probe a dozen
- *      offline tests make, which must keep working;
- *   3. a child that puts its OWN fake `gh` first on PATH and calls it — the
- *      supported way for a test to exercise forge code, which the loop's prefix
- *      must not break;
- *   4. a child that reports the forge credential variables it can still see.
- *
- * Case 1 is run twice: once through the shipped loop, and once through a copy
- * with one line of the gate deleted. The pair is what makes case 1 mean
- * something — without it, a green case 1 is indistinguishable from a loop that
- * never looked, and a gate never observed failing proves nothing (AGENTS.md §6).
- *
- * The three mutants answer three different questions, and all three stay safe
- * only because of the harness this file builds around every run (`baseEnv`): a
- * whitelist-scrubbed environment with no credential of any kind, and a
- * second, independent refusing `gh` on PATH standing BEHIND the loop's shim.
- * Whatever a mutant removes, that last shim answers the call — it never
- * forwards, so nothing leaves the host.
- *
- *   M1  the violation check deleted      → case 1 passes when it must fail.
- *         The loop's shim still refused; only the loop's decision is gone.
- *   M2  the shim generator deleted       → case 1 passes, and the call reaches
- *         the HARNESS shim. The harness records what it refused on its own
- *         stdout, which the fixture echoes: `HARNESS-CALL` visible in the
- *         output is the observation that no loop shim stood in front of the
- *         real CLI. With the shipped loop the same fixture prints
- *         `REFUSED [verify-loop #2787]` instead — the loop's shim answered, and
- *         the harness was never asked.
- *   M3  the token/config export block deleted → case 4 still passes, but the
- *         child can see the host's tokens and real config dirs.
- *
- * The scrub is a whitelist on purpose. A deny-list of token names to delete
- * would leak the next credential a CI image starts exporting; a whitelist of
- * names to keep leaks whatever the host adds, and the harness shim covers the
- * residual (no token means no authenticated call). `PATH` is the one exception,
- * and only so the harness shim can be injected before the loop runs.
+ * Each mutant stays safe only because of the environment the harness builds
+ * around every run (`baseEnv`): a scrubbed environment with no credential of any
+ * kind, and a second, independent refusing `gh` on PATH behind the loop's shim —
+ * whatever a mutant removes, that last shim answers and never forwards, so nothing
+ * leaves the host. The scrub is a whitelist on purpose: a deny-list of token names
+ * would leak the next credential a CI image starts exporting, and a whitelist
+ * leaks whatever the host adds — the harness shim covers the residual. `PATH` is
+ * the one pass-through, and only so the harness shim can be injected first.
  */
 
 import { spawnSync } from "node:child_process";
@@ -76,6 +58,7 @@ import {
   runIsolation,
   runLoop,
 } from "./lib/forge-isolation-harness.ts";
+import { markerGateResult, markerMutant } from "./lib/forge-isolation-marker-rig.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -94,10 +77,7 @@ const baseEnv = baseEnvironment();
  * them makes drift between gate and probe impossible — the probe used to carry
  * its own list, which proved only that eight names this file had chosen did not
  * leak, not that the gate's do. An empty or unparseable answer fails loudly here
- * rather than turning every credential assertion below into a vacuous one. The
- * shapes are exercised through concrete instances rather than asserted as
- * shapes: a probe that checked the pattern itself would be testing its own copy,
- * not the gate's.
+ * rather than turning every credential assertion below into a vacuous one.
  */
 function watchlist(): string[] {
   const src = readFileSync(ISOLATION, "utf8");
@@ -114,8 +94,12 @@ function watchlist(): string[] {
   );
   return [...names, ...shaped, "CANARY_SENTINEL_CONFIG_DIR"];
 }
-
 const ENV_PROBE_FIXTURE = envProbeFixture(watchlist());
+
+// The marker mutant is BUILT here, in the same phase as the others: the
+// shim-generator mutant below deletes the block that writes the shims, so a marker
+// copy built after it would have no shims at all. The case itself is 10.
+const MARKER_MUTANT = markerMutant();
 
 const LOOP_MUTANT = mutate(
   SCRIPT,
@@ -446,6 +430,30 @@ const ISO_MUTANT = mutate(
   );
 }
 
+// ─────────── 10. the marker gate fires, and only the marker is the lever
+{
+  const m = markerGateResult(MARKER_MUTANT);
+  assert(
+    m.greenStatus === 0 && m.greenPassed === true,
+    `case 10: under the shipped loop a guarded CLI-spawner runs (status ${JSON.stringify(m.greenStatus)}, out ${JSON.stringify(m.greenOut)})`,
+  );
+  assert(
+    m.redStatus !== 0,
+    `M4: with the marker export deleted the guarded test does NOT run (status ${JSON.stringify(m.redStatus)}, out ${JSON.stringify(m.redOut)})`,
+  );
+  assert(
+    m.redRefused === true,
+    `M4: the refusal names the test and the missing marker (${JSON.stringify(m.redOut)})`,
+  );
+  assert(m.redRan === false, "M4: the fixture never reached the code behind the guard");
+  // The lever is the marker alone: the shims this mutant kept still answer a
+  // call, so a refusal here cannot be a broken-gate artefact.
+  assert(
+    m.shimsKept === true,
+    "M4: the marker mutant keeps the refusing shims, so the failure is attributable to the marker",
+  );
+}
+
 // ─────────────── 9. every token name the gate documents is really stripped
 {
   // The gate's token list is finite, so it is asserted by name rather than by
@@ -485,14 +493,7 @@ const ISO_MUTANT = mutate(
 }
 
 console.log(exit === 0 ? "\nAll #2787 forge-isolation checks passed." : "\nFAILED");
-
-// Mutants are executable code written beside the real libraries, because that
-// is the only place the loop can find the siblings it sources. They are removed
-// explicitly rather than left for the scratch sweep: `rm -rf "$root"` would not
-// have touched them, and unlike the temp root they sit inside the repository,
-// where a stray `verify-loop.sh.mutant-*` in lib/ is a second runner waiting to
-// be picked up by a glob. The harness tracks every path it wrote, so the list
-// cannot go stale as mutants are added or renamed.
+// Why the mutants are removed explicitly: documented on `cleanupScratch`.
 cleanupScratch();
 
 process.exit(exit);

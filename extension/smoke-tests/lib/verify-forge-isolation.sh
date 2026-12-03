@@ -55,6 +55,16 @@
 # Sourced, never executed: no `set -u` here (verify-loop.sh sets it), and every
 # name is defined before use in the sourcing order.
 
+# The marker a test that spawns the real headless CLI asks for (#2787, exported
+# below only after the shims self-check, and read by
+# smoke-tests/lib/require-forge-isolation.ts). It is deleted FIRST because it is
+# this run's STATEMENT about the boundary this run armed, and never inherited: a
+# marker from an ambient shell, or from an outer loop when a test runs the loop as
+# a fixture (what the forge canary does for every one of its cases), would let a
+# child believe a boundary exists that nobody armed. A statement the run does not
+# have to make is a statement that can be false.
+unset VERIFY_LOOP_FORGE_ISOLATED
+
 # Credential names stripped from every test child, by NAME SHAPE rather than by
 # an enumerated list. `test-verify-loop-forge-isolation.ts` fails if a child can
 # still see one, and the same list is what the shim's refusal is designed to be
