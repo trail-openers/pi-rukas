@@ -3,9 +3,7 @@
  *
  * `shimMutant` is the mutation the read/write classification case (15m) is observed red
  * on: it flips the one line where the shim decides a call's kind. The cases that consume
- * it live in `forge-isolation-classification-cases.ts`; the rig sits beside them and the
- * whole group moved out of `forge-isolation-attribution-cases.ts` under the AGENTS.md
- * §12 line cap.
+ * it live in `forge-isolation-classification-cases.ts`, which this rig sits beside.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync } from "node:fs";

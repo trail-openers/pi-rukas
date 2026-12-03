@@ -1,16 +1,24 @@
+#!/usr/bin/env bun
 /**
- * Issue #2787 — the READ/WRITE CLASSIFICATION cases of the forge-isolation canary:
- * what the shim counts as a violation versus a refused read, and the note line that
- * tallies the latter.
+ * Issue #2787 — the READ/WRITE CLASSIFICATION cases of the forge-isolation canary: what
+ * the shim counts as a violation versus a refused read, and the note line that tallies
+ * the latter.
  *
- * Split from `forge-isolation-attribution-cases.ts` along the case-group seam: those
- * judge WHICH job a violation record belongs to, these judge WHETHER a call is a
- * violation at all. Same judgement as every case there, same `assert`, run through
- * `verify-loop.sh` so the pool and the replay are the shipped ones. The shapes come
- * from `forge-isolation-shapes.ts`, the mutant rig from
- * `forge-isolation-classification-rig.ts`, and the fixtures, driver and shared mutants
- * from `forge-isolation-attribution.ts` / `forge-isolation-harness.ts`.
+ * Split along the case-family seam — these judge WHETHER a call is a violation at all,
+ * where the attribution file judges WHICH job a record belongs to — so each file stays
+ * under the AGENTS.md §12 line cap. Same judgement as every case in the original canary,
+ * same `assert`, run through `verify-loop.sh` so the pool and the replay are the shipped
+ * ones. The shapes come from `forge-isolation-shapes.ts`, the mutant rig from
+ * `forge-isolation-classification-rig.ts`, and the fixtures and driver from
+ * `forge-isolation-harness.ts` / `forge-isolation-attribution.ts`.
+ *
+ * The groups are exported as BUILDERS, not run at import, and every scratch name carries
+ * this process's tag (pid + file tag) so concurrent canary files cannot collide.
+ *
+ * Nothing here decides whether the suite passes: `assert` is the caller's, and so is its
+ * exit code.
  */
+
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -27,7 +35,10 @@ import {
 } from "./forge-isolation-harness.ts";
 import { NOTE_PREFIX, READ_SHAPES, WRITE_SHAPES } from "./forge-isolation-shapes.ts";
 
-export async function classificationCases(
+/**
+ * Case 15 — a refused READ is not a failure, and the note line names the test that made it.
+ */
+export async function classificationReadCases(
   assert: (cond: boolean, msg: string) => void,
 ): Promise<void> {
   // ──── 15. a refused READ is not a failure; the note line names the test that made it
@@ -114,7 +125,22 @@ export async function classificationCases(
       `case 15: no read was logged as a violation (${JSON.stringify(pair.logs.map((l) => l.text.slice(0, 120)))})`,
     );
   }
+}
 
+/**
+ * Cases 15m and 15w — the same run when the shim classifies everything as a read, and the shipped gate on the same write fixtures.
+ */
+/**
+ * Cases 15m and the first half of 15w — the same run when the shim classifies EVERYTHING as
+ * a read, and the shipped gate on the one fixture the mutant let through.
+ *
+ * The red half of case 15, and the only proof that the note line and the green verdict mean
+ * anything: flip the classifier and a write must still be a write. Under the mutant the
+ * gate degrades itself rather than vouching for everything, so the positive evidence comes
+ * from a shim generated from the mutant's own halves and the negative evidence from the
+ * run that names no offender — while the shipped gate on the same fixture is red.
+ */
+export function classificationMutantCases(assert: (cond: boolean, msg: string) => void): void {
   // ──── 15m. the same run when the shim classifies EVERYTHING as a read
   //
   // The red half of case 15, and the only proof that the note line and the green
@@ -223,6 +249,23 @@ export async function classificationCases(
       `M6: the mutant's own shim records a write as a read (first log line ${JSON.stringify(probeLine)}) — if it does not, the mutation never took effect and the green run above means nothing`,
     );
     rmSync(probeLog, { force: true });
+  }
+}
+
+/**
+ * Cases 15w and 15x — the shipped gate on every write shape, and a job that read and wrote.
+ *
+ * Classification must not soften the verdict: each write shape on its own fails the run and
+ * names its CLI and verb, and one write in a job that also read owns the verdict while its
+ * reads stay tallied in the note. Kept apart from the mutant group because the per-shape
+ * loop is the slowest thing the classification family does, and the ceiling is per test
+ * file — the mutant and the shipped writes are separate claims about one classifier.
+ */
+export function classificationShippedWriteCases(
+  assert: (cond: boolean, msg: string) => void,
+): void {
+  {
+    const writeFixture = shapeFixture("makes-writes", WRITE_SHAPES);
     // And the shipped gate under the SAME fixture is red, so the difference between
     // the two runs is the classifier and nothing else.
     const shipped = runLoop([writeFixture]);
@@ -279,7 +322,12 @@ export async function classificationCases(
       `case 15x: the reads of a failing job are still tallied in the note (${JSON.stringify(mixedOut.match(/note:[^\n]*/g) ?? "(none)")})`,
     );
   }
+}
 
+/**
+ * Case 15n — the note line is capped, and a run with no reads prints nothing.
+ */
+export function classificationNoteCases(assert: (cond: boolean, msg: string) => void): void {
   // ──── 15n. the note line is capped, and a run with no reads prints nothing
   {
     // The cap is a readability contract, not a cosmetic one: CI's 110 read files

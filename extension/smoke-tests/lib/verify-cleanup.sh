@@ -80,7 +80,9 @@ _extra_cleanup() {
 # dir allocated without the trap registered is a dir no exit path ever removes, and
 # the trap firing before the dirs exist cleans nothing. Split for the §12 line cap;
 # the loop calls this once, after its usage check, before it sources the halves that
-# write into RUN_DIR.
+# write into RUN_DIR. The INT/TERM trap is NOT installed here: the loop arms its
+# signal half above the first source, because a signal that arrives before this line
+# must still leave a verdict rather than a shell killed by the default disposition.
 #
 # #1606 — the fixture dir exists because dozens of tests mkdtemp under tmpdir()
 # with no cleanup and a watchdog SIGKILL defeats any in-process hook; ~40 prefixes
@@ -89,8 +91,15 @@ _extra_cleanup() {
 # macOS's ~49-char TMPDIR leaves little of sun_path's 104. Nested runs nest, which
 # is fine. RUN_DIR is 0700 because it holds every job's captured output.
 run_scratch_dirs() {
-  RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/verify-loop.XXXXXX")" || exit 2
-  chmod 700 "$RUN_DIR" 2>/dev/null || true
+  # The loop allocates RUN_DIR at the top of the file — it must exist before the
+  # forge-isolation half is sourced, because that half is handed the directory as an
+  # argument. Re-allocating here would replace the name and orphan the directory the
+  # EXIT trap no longer knows about: the leak test (test-fixture-tmp-cleanup.ts) reads
+  # the leftover as TMPDIR never being cleaned. So an already-allocated dir is kept.
+  if [ -z "${RUN_DIR:-}" ]; then
+    RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/verify-loop.XXXXXX")" || exit 2
+    chmod 700 "$RUN_DIR" 2>/dev/null || true
+  fi
   _fixture_tmp="$(mktemp -d "${TMPDIR:-/tmp}/vl.XXXXXX" 2>/dev/null)" || _fixture_tmp=""
   if [ -n "$_fixture_tmp" ]; then export TMPDIR="$_fixture_tmp"; fi
   _extra_captures=()

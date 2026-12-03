@@ -92,6 +92,29 @@
 
 set -u
 
+# #2787 / #1606 — the signal and cleanup halves are sourced HERE, above the rest of the
+# loop's own work, with both traps armed on the source lines. `trap` only RECORDS a name,
+# so a handler can be installed before the halves that define anything exist; what it
+# must never be is installed AFTER them. The loop now sources eight halves, each one
+# forked work (`mktemp`, `command -v`, `sha256sum`, subshell `$(dirname …)`), so a signal
+# really does land in that window: case 5 of test-verify-loop-parallel.ts pins
+# `exit 143 with no signal`, and a loop killed by the default disposition reports
+# `code null, signal SIGTERM` — an absent verdict, which a gate must never read as
+# anything. Both halves load here so their functions exist when their trap fires. Why the
+# EXIT trap moved out of `run_scratch_dirs`: verify-cleanup.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/verify-cleanup.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/verify-signal.sh"
+trap '_verify_early_interrupt 130' INT
+trap '_verify_early_interrupt 143' TERM
+trap '_extra_cleanup' EXIT
+for _signal_fn in _verify_early_interrupt _extra_cleanup; do
+  if [ "$(type -t "$_signal_fn")" != function ]; then
+    echo "error: verify-loop: the signal/cleanup halves did not define $_signal_fn — an early signal or an early exit leaves the run's temp state behind; refusing to run" >&2
+    exit 2
+  fi
+done
+unset _signal_fn
+
 # Fixed locale for the whole file. Every digit and range test in this script
 # and in verify-pool.sh is written `[0-9]`, and bash's `=~` matches that class
 # through the C library under the active collation — so under a UTF-8 locale
@@ -126,15 +149,14 @@ unset GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 unset PI_ENSEMBLE_SLOW_NOTICE PI_ENSEMBLE_SLOW_NOTICE_MS PI_ENSEMBLE_SLOW_NOTICE_TURNS \
   PI_ENSEMBLE_SLOW_NOTICE_TOKENS PI_ENSEMBLE_AUTO_STEER
 
-# #1404 — VERIFY_REPORT_FILE is deliberately NOT scrubbed here. It is the path
-# the loop itself writes its out-of-band verdict to at the end of the run, so an
-# early `unset` in this file would silently produce no report at all — and "no
-# report" is the unattributable shape, not a passing one. The scrub a test must
-# not see the path is done at the one place a test is started: the `bun run` in
-# verify-kill.sh's run_test_with_timeout runs under `env -u VERIFY_REPORT_FILE`,
-# which removes the variable from the CHILD's environment and leaves the
-# parent's copy intact for the final write. Every test descendant goes through
-# that spawn, so nothing a test forks can inherit it either.
+# #1404 — VERIFY_REPORT_FILE is deliberately NOT scrubbed here: it is the path the loop
+# itself writes its out-of-band verdict to at the end of the run, so an early `unset`
+# would silently produce no report at all — and "no report" is the unattributable shape,
+# not a passing one. The scrub a test must not see the path happens at the one place a
+# test is started (`env -u VERIFY_REPORT_FILE` around the `bun run` in verify-kill.sh's
+# run_test_with_timeout), which removes it from the CHILD's environment and leaves the
+# parent's copy intact for the final write. Every test descendant goes through that
+# spawn, so nothing a test forks can inherit it either.
 
 # #1145 — the git-isolation half (the isolated `HOME`, `XDG_CONFIG_HOME`,
 # `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM` exports, the escape-hatch
@@ -150,14 +172,10 @@ unset PI_ENSEMBLE_SLOW_NOTICE PI_ENSEMBLE_SLOW_NOTICE_MS PI_ENSEMBLE_SLOW_NOTICE
 # #2787 — the forge-isolation half, and the per-job violation logs its children
 # write. The isolation half allocates its own 0700 dir for the config dirs and the
 # shims; the logs go in this run's capture directory, so RUN_DIR is allocated here,
-# before either half is sourced, and handed down as an argument.
+# before either half is sourced, and handed down as an argument. The EXIT trap at the top
+# of this file removes it; `_extra_cleanup` guards on `${RUN_DIR:-}`.
 RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/verify-loop.XXXXXX")" || exit 2
 chmod 700 "$RUN_DIR" 2>/dev/null || true
-
-# The cleanup half: `_extra_cleanup`, which the EXIT trap and the interrupt path
-# both reach. Sourced before either is wired, because `trap` only records a name
-# and the #1365 name check below has to see a real function.
-. "$(dirname "${BASH_SOURCE[0]}")/verify-cleanup.sh"
 
 # #2787 — the forge-isolation half. Sourced here, after the git-isolation block,
 # before the export block and before any test runs, because the ordering IS the
@@ -218,11 +236,11 @@ unset _kill_fn
 . "$(dirname "${BASH_SOURCE[0]}")/verify-pool.sh"
 
 
-# #1365 — the reporting half (summary, digest, #827 echo) lives in
-# verify-report.sh so each file stays under the §12 500-line cap. Sourced
-# unconditionally: `report_results` below is the only exit path for a run that
-# collected tests, so a missing half would otherwise surface as "the suite
-# printed nothing and exited 0". The same named check the pool gets.
+# #1365 — the reporting half (summary, digest, #827 echo) lives in verify-report.sh so
+# each file stays under the §12 500-line cap. Sourced unconditionally: `report_results`
+# below is the only exit path for a run that collected tests, so a missing half would
+# otherwise surface as "the suite printed nothing and exited 0". The named check the pool
+# and watchdog halves get is paired with the reporter's own names below.
 . "$(dirname "${BASH_SOURCE[0]}")/verify-report.sh"
 # #2787 — the degraded-gate verdict, checked by name beside the reporter's own
 # functions: a missing half would let a run whose gate never armed report the pass
@@ -236,22 +254,18 @@ for _verify_fn in report_results emit_tally forge_gate_verdict; do
 done
 unset _verify_fn
 
-# #1404 — the out-of-band verdict channel (lib/verify-report-file.sh). When the
-# caller sets VERIFY_REPORT_FILE to an absolute path, the loop writes its own
-# verdict there — one failing test path per line plus a `FAILED-TESTS: <n>`
-# trailer — AFTER every test has finished, and scrubs the variable from every
-# test child's environment (`env -u` in verify-kill.sh's run_test_with_timeout)
-# so a test cannot learn the path. The commit-pr baseline probe reads failing
-# names ONLY from that file, never from the stream: the stream's `FAILED:`
-# markers are an ordinary string a test can print, and a test that prints the
-# whole triad the loop prints (per-file marker + count-matched summary + a
-# non-zero `P:/F:` tally) is indistinguishable from the loop's own verdict —
-# which is how a green base came to excuse a change-caused failure and the
-# cycle pushed. See that file's header for the contract and the write
-# discipline. Same hard name check as the other halves: a missing half here
-# would leave the driver reading a stream it must not read, which is the bug
-# this exists to close, so `write_verify_report` is not optional when the
-# reporter is loaded.
+# #1404 — the out-of-band verdict channel (lib/verify-report-file.sh): when the caller
+# sets VERIFY_REPORT_FILE to an absolute path, the loop writes its own verdict there —
+# one failing test path per line plus a `FAILED-TESTS: <n>` trailer — AFTER every test
+# has finished, and scrubs the variable from every test child's environment so a test
+# cannot learn the path. The commit-pr baseline probe reads failing names ONLY from that
+# file, never from the stream: the stream's `FAILED:` markers are an ordinary string a
+# test can print, and a test that prints the whole triad the loop prints (per-file
+# marker + count-matched summary + a non-zero `P:/F:` tally) is indistinguishable from
+# the loop's own verdict — which is how a green base came to excuse a change-caused
+# failure and the cycle pushed. See that file's header for the contract and the write
+# discipline. Same hard name check as the other halves: a missing half here would leave
+# the driver reading a stream it must not read.
 . "$(dirname "${BASH_SOURCE[0]}")/verify-report-file.sh"
 for _report_fn in write_verify_report; do
   if [ "$(type -t "$_report_fn")" != function ]; then
@@ -261,23 +275,21 @@ for _report_fn in write_verify_report; do
 done
 unset _report_fn
 
-# The channel is opt-in, and only in the shape it was designed for. A relative
-# path would resolve against whatever cwd the gate runs in, so the report could land
-# anywhere in the tree — an unattributable outcome beats a stray write. An unusable
-# value is announced, dropped, and the run proceeds: what the offline suite and CI
-# run in.
+# The channel is opt-in, and only in the shape it was designed for: a relative path
+# would resolve against whatever cwd the gate runs in, so the report could land anywhere
+# in the tree — an unattributable outcome beats a stray write. An unusable value is
+# announced, dropped, and the run proceeds: what the offline suite and CI run in.
 if [ -n "${VERIFY_REPORT_FILE:-}" ] && [ "${VERIFY_REPORT_FILE#/}" = "$VERIFY_REPORT_FILE" ]; then
   echo "warn: verify-loop: VERIFY_REPORT_FILE must be an absolute path; got '${VERIFY_REPORT_FILE}', ignoring the out-of-band report" >&2
   VERIFY_REPORT_FILE=""
 fi
 
-# The source above is not optional and not best-effort: a missing, truncated or
-# stale verify-pool.sh surfaces as command-not-found and the tests would still be
-# reported as passing. Each name is checked and the failure named, so a broken pool
-# is a hard stop rather than a suite whose verdict nobody earned. `collect_tree` is
-# the descendant walk both the watchdog and the interrupt handler depend on; without
-# it a hung test's top process dies, its tree is orphaned, and the timeout still
-# reports correctly.
+# The source above is not optional and not best-effort: a missing, truncated or stale
+# verify-pool.sh surfaces as command-not-found and the tests would still be reported as
+# passing, so each name is checked and the failure named. `collect_tree` is the
+# descendant walk both the watchdog and the interrupt handler depend on; without it a
+# hung test's top process dies, its tree is orphaned, and the timeout still reports
+# correctly.
 for _pool_fn in pool_collect run_pool interrupt_now collect_tree start_job; do
   if [ "$(type -t "$_pool_fn")" != function ]; then
     echo "error: verify-loop: lib/verify-pool.sh did not define $_pool_fn — the test pool is broken; refusing to run" >&2
@@ -286,41 +298,38 @@ for _pool_fn in pool_collect run_pool interrupt_now collect_tree start_job; do
 done
 unset _pool_fn
 
-# pgrep powers the descendant kill; without it only the top-level test
-# process would be killed (descendants orphaned). Warn, do not fail.
+# pgrep powers the descendant kill; without it only the top-level test process would be
+# killed (descendants orphaned). Warn, do not fail.
 if ! command -v pgrep >/dev/null 2>&1; then
   echo "warn: verify-loop: pgrep not found — on timeout only the top-level test process will be killed (descendants may be orphaned)" >&2
 fi
 
-# --- #1028 — parse the --digest flag, and the host-sizing flag.
+# --- #1028 — parse the --digest flag, and the host-sizing flag. Both parse BEFORE the
+# usage check so a bare flag with no files is still a usage error. `--digest` stays
+# position-pinned (test-ci-verify-digest.ts pins that argv shape); the other flag is
+# accepted anywhere, which is what lets a gate carry it either side of the test glob
+# (test-verify-loop-jobs-from-host.ts case 4). A flag is never a test path: each
+# recognised word is `shift`ed out of "$@", so the pool only collects real paths and
+# `pool_collect`'s `--` guard stays intact.
 #
-# Both parse BEFORE the usage check so a bare flag with no files is still a usage
-# error. `--digest` stays position-pinned (test-ci-verify-digest.ts pins that argv
-# shape); the other flag is accepted anywhere, which is what lets a gate carry it
-# either side of the test glob (test-verify-loop-jobs-from-host.ts case 4). A flag is
-# never a test path: each recognised word is `shift`ed out of "$@", so the pool only
-# collects real paths and `pool_collect`'s `--` guard stays intact.
-#
-# An unrecognised dash-leading word is a usage error too, not a test path: a typo'd
-# flag that fell through the `*` arm was collected and reported "no such file", a run
-# whose real tests never got the flag's behaviour. `--` itself still reaches the pool's
-# own guard, so the documented `-- <files>` shape is unaffected.
+# An unrecognised dash-leading word is a usage error too, not a test path: a typo'd flag
+# that fell through the `*` arm was collected and reported "no such file", a run whose
+# real tests never got the flag's behaviour. `--` itself still reaches the pool's own
+# guard, so the documented `-- <files>` shape is unaffected.
 DIGEST=0
 if [ "$#" -gt 0 ] && [ "$1" = "--digest" ]; then
   DIGEST=1
   shift
 fi
-# #1365 follow-up — --jobs-from-host: size the pool from the host CPU count when
-# the caller did not name a number. Opt-in, and this repo's own develop gate
-# (.pi/verify-cmd) passes it: the host-derived width
-# (max(2, min(16, cpus - 2)), see host_job_count) keeps that gate inside
-# PI_ENSEMBLE_VERIFY_TIMEOUT_MS. CI names its width outright in the step's
-# PI_ENSEMBLE_VERIFY_TEST_JOBS environment value, because ubuntu-latest's 4 vCPUs
-# are below host_job_count's first larger width. The flag lives on the script
+# #1365 follow-up — --jobs-from-host: size the pool from the host CPU count when the
+# caller did not name a number. Opt-in, and this repo's own develop gate
+# (.pi/verify-cmd) passes it: the host-derived width (max(2, min(16, cpus - 2)), see
+# host_job_count) keeps that gate inside PI_ENSEMBLE_VERIFY_TIMEOUT_MS. CI names its
+# width outright in the step's PI_ENSEMBLE_VERIFY_TEST_JOBS value, because ubuntu-latest
+# has 4 vCPUs, below host_job_count's first larger width. The flag lives on the script
 # rather than inline in .pi/verify-cmd for the reason recorded there and in
 # docs/configuration.md (the accept guard's A5 arm, #1125, since retired to a path
-# tripwire), so the spelling is kept because it works, not because a guard requires
-# it.
+# tripwire), so the spelling is kept because it works, not because a guard requires it.
 VERIFY_JOBS_FROM_HOST=0
 _args=()
 while [ "$#" -gt 0 ]; do
@@ -350,35 +359,35 @@ if [ "$#" -eq 0 ]; then
   exit 2
 fi
 
-# The run's two private temp dirs and the one EXIT trap that removes everything on
-# every exit path (see verify-cleanup.sh for what it removes and the `|| :`
-# discipline that keeps a failed rm from flipping the verdict). #1365: the per-test
-# capture is the whole $RUN_DIR.
+# The run's fixture temp dir and the re-allocation of the per-run capture dir; the EXIT
+# trap that removes everything was armed at the top of this file (verify-cleanup.sh
+# covers what it removes and the `|| :` discipline that keeps a failed rm from flipping
+# the verdict). #1365: the per-test capture is the whole $RUN_DIR.
 run_scratch_dirs
 
-# The interrupt path (interrupt_now, lib/verify-tree.sh) calls `_extra_cleanup` too,
-# and the pool used to reach it through a silent `type -t` probe — so a rename made
-# Ctrl-C look clean while the run's temp state stayed on disk. Hard name check.
+# The interrupt path (interrupt_now, lib/verify-tree.sh) calls `_extra_cleanup` too, and
+# the pool used to reach it through a silent `type -t` probe — so a rename made Ctrl-C
+# look clean while the temp state stayed on disk.
 if [ "$(type -t _extra_cleanup)" != function ]; then
   echo "error: verify-loop: _extra_cleanup is missing — the interrupt path cannot clean the run's temp state; refusing to run" >&2
   exit 2
 fi
 
 names=()
-# #1365: collect the tests, run them, then replay each job's result in argument
-# order. RUN_DIR is passed explicitly so the pool never depends on an ambient temp
-# name; the INT/TERM traps sit between collect and drain so a Ctrl-C during the drain
-# reaches `interrupt_now` and reaps every job's tree. #2449 — the ceiling's offenders
-# are joined to `names` below so the summary, the tally and the report count them.
+# #1365: collect the tests, run them, then replay each job's result in argument order.
+# RUN_DIR is passed explicitly so the pool never depends on an ambient temp name. The
+# INT/TERM traps are re-installed here with the real teardown (`interrupt_now`,
+# verify-tree.sh), replacing the early half armed at the top of this file — that one only
+# refuses to die; what is added here is the tree reap for jobs the pool has started.
+# #2449 — the ceiling's offenders are joined to `names` below so the summary, tally and
+# report count them.
 pool_collect "$RUN_DIR" -- "$@"
 total=${#JOB_TESTS[@]}
-# The `index<TAB>path` map the read note reads back, built once after collection by
-# the records half from the pool's own array. The record half holds the per-job
-# tallies and the replay holds the paths, and only their pairing says WHICH test made
-# the reads — so the map is built where the note lives rather than re-derived inside
-# it, which cannot reach a name it never collected. Kept out of the replay loop itself
-# because that loop reads `JOB_TESTS` for its own purposes and the note must not
-# depend on the order those reads happen in.
+# The `index<TAB>path` map the read note reads back, built once after collection by the
+# records half from the pool's own array: the record half holds the per-job tallies and
+# the replay holds the paths, and only their pairing says WHICH test made the reads. Kept
+# out of the replay loop because that loop reads `JOB_TESTS` for its own purposes and the
+# note must not depend on the order those reads happen in.
 forge_build_read_map "$total"
 trap 'interrupt_now 130' INT
 trap 'interrupt_now 143' TERM
@@ -395,16 +404,15 @@ for ((i = 0; i < total; i++)); do
   timed_out=0
   if [ -f "$RUN_DIR/$i.timeout" ]; then timed_out=1; fi
   record_job_timing "$i" "$local_job_rc" "$timed_out"
-  # #2787 — the forge verdict for this job, in the half that owns the record. It
-  # counts the BYTES of this job's own log (never a log shared between jobs), keeps
-  # the named calls, prints the self-explaining lines into the capture, and hands
-  # back the exit code the branch below reads — which is `$local_job_rc` unchanged
-  # when the record is clean, so a test that failed its own assertion is never
-  # reported as passing. The verdict is the RECORD's and not the shim's exit code,
-  # because a test that wraps a forge read in try/catch — normal, honest test code —
-  # returns 0 and would otherwise pass. THE ONLY CALL of the recorder: it removes the
-  # job's log as it counts, so a second call would read an absent file and report the
-  # clean answer for a job that had just been charged.
+  # #2787 — the forge verdict for this job, in the half that owns the record. It counts
+  # the BYTES of this job's own log (never a log shared between jobs), keeps the named
+  # calls, prints the self-explaining lines into the capture, and hands back the exit
+  # code the branch below reads — which is `$local_job_rc` unchanged when the record is
+  # clean, so a test that failed its own assertion is never reported as passing. The
+  # verdict is the RECORD's and not the shim's exit code, because a test that wraps a
+  # forge read in try/catch — normal, honest test code — returns 0 and would otherwise
+  # pass. THE ONLY CALL of the recorder: it removes the job's log as it counts, so a
+  # second call would report the clean answer for a job just charged.
   if [ "$(type -t forge_job_verdict 2>/dev/null)" = function ]; then
     forge_job_verdict "$i" "$RUN_DIR" "${JOB_VLOG[$i]:-}" "$cap" "$t" "$local_job_rc"
     local_job_rc=$?
@@ -425,12 +433,12 @@ for ((i = 0; i < total; i++)); do
       fi
       if forge_violated "$i" "$RUN_DIR"; then
         # Named on the loop's own stream, not only in the capture: the shim's stderr
-        # belongs to the test and a test that swallowed it can drop the line, while
-        # this line is what tells a reader WHY an otherwise-green-looking test failed.
-        # The count is BYTES and the named calls ride with it — the half that owns
-        # the record prints both, so a reader can tell one `gh pr create` from forty
-        # `gh pr view`s, which is the difference between a fixture that scripted the
-        # wrong thing and one that posted to a real repository.
+        # belongs to the test and a test that swallowed it can drop the line, while this
+        # line is what tells a reader WHY an otherwise-green-looking test failed. The
+        # count is BYTES and the named calls ride with it — the half that owns the record
+        # prints both, so a reader can tell one `gh pr create` from forty `gh pr view`s,
+        # which is the difference between a fixture that scripted the wrong thing and one
+        # that posted to a real repository.
         forge_violation_report "$i" "$RUN_DIR" "$t" "${JOB_VLOG[$i]:-}"
       fi
       cat "$cap"
@@ -441,12 +449,12 @@ for ((i = 0; i < total; i++)); do
   # path below — the old `|| exit 2` in ${TMPDIR:-/tmp} threw away a finished verdict.
   capfile="$(mktemp "$RUN_DIR/keep-$i.out.XXXXXX" 2>/dev/null)"
     if [ -z "$capfile" ] || ! cp "$cap" "$capfile"; then
-      # Could not keep a copy — degrade gracefully: the test has already failed
-      # and its output was printed above, so a missing echo is a cosmetic gap in
-      # the tail, not a new failure. Do NOT register the capfile, so the echo loop
-      # below skips it. The placeholder keeps names/_extra_captures index-aligned
-      # for the digest, and `|| true` around the echo's `grep -F -- "✗" ""` swallows
-      # the invalid-file-name error an empty entry would otherwise raise.
+      # Could not keep a copy — degrade gracefully: the test has already failed and its
+      # output was printed above, so a missing echo is a cosmetic gap in the tail, not a
+      # new failure. Do NOT register the capfile, so the echo loop below skips it. The
+      # placeholder keeps names/_extra_captures index-aligned for the digest, and
+      # `|| true` around the echo's `grep -F -- "✗" ""` swallows the invalid-file-name
+      # error an empty entry would otherwise raise.
       echo "warn: verify-loop: could not capture output of $t for the tail echo; its ✗ lines will be absent from the summary tail" >&2
       [ -n "$capfile" ] && rm -f "$capfile"
       _extra_captures+=("")
@@ -463,25 +471,26 @@ forge_gate_verdict
 # #2787 — the read tally. One note line, on stdout, after the replay and before the
 # reporting half, naming the tests whose calls the shim refused as reads — printed by
 # the records half, which owns the note and the map above. It is here rather than in
-# `report_results` because the reporter's stdout contract is pinned
-# (digest mode prints exactly `P: <n>  F: 0` on an all-pass run, and normal mode
-# prints nothing), and a disclosure that belongs to the GATE travels with the gate:
-# a run whose gate armed nothing gets no note, because it recorded nothing.
+# `report_results` because the reporter's stdout contract is pinned (digest mode prints
+# exactly `P: <n>  F: 0` on an all-pass run, and normal mode prints nothing), and a
+# disclosure that belongs to the GATE travels with the gate: a run whose gate armed
+# nothing gets no note, because it recorded nothing.
 forge_print_read_note "$RUN_DIR"
 
 # The ceiling verdict and the `TIME <seconds> <file>` lines are emitted by
-# emit_run_timings, in verify-timing.sh — the half that owns both records, and
-# where the rule that they run only after the replay is documented.
+# emit_run_timings, in verify-timing.sh — the half that owns both records, and where the
+# rule that they run only after the replay is documented.
 emit_run_timings
 
-# Nothing ran (every argument was skipped): refuse rather than pass vacuously.
+# Nothing ran (every argument was a skipped live test): refuse rather than pass
+# vacuously.
 if [ "$total" -eq 0 ]; then
   echo "verify-loop: no tests ran" >&2
   exit 3
 fi
 
-# The pass/fail tally line and the whole reporting half live in
-# verify-report.sh (sourced above) — see that file for the digest/echo contract,
-# the 800-char tail-window rationale, and the #1365 check that the failure names
-# and the captured outputs are still index-aligned before anything is reported.
+# The pass/fail tally line and the whole reporting half live in verify-report.sh
+# (sourced above) — see that file for the digest/echo contract, the 800-char tail-window
+# rationale, and the #1365 check that the failure names and the captured outputs are
+# still index-aligned before anything is reported.
 report_results "$total"

@@ -18,7 +18,27 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const CLASSIFY = path.join(import.meta.dirname, "verify-forge-classify.sh");
-const OUT = path.join(import.meta.dirname, "verify-forge-classify.mutant-all-as-read.sh");
+/**
+ * Where a generated classifier lands. Named with the calling process's scratch tag
+ * (pid + per-file tag) rather than one fixed name: the canary is several `test-*.ts`
+ * files and the loop runs them CONCURRENTLY, so two processes building the same
+ * classifier at one path would each truncate it, and whichever wrote second would be
+ * read by the first — a mutant observing a file it never built.
+ *
+ * It sits in `lib/` beside the shipped `verify-forge-classify.sh` because the shim
+ * half dot-sources the classifier from its own directory, and `halfCopyDir` fills
+ * that directory from this one; a copy under a temp dir is never found. So the name
+ * is the only thing that separates concurrent generators, and it is the reason the
+ * sweep in `cleanupScratch()` matches the artefact shapes by suffix-tag rather than
+ * by a bare glob.
+ */
+function outPath(tag: string): string {
+  if (!/^[A-Za-z0-9_-]+$/.test(tag)) {
+    console.error(`mutant generator: unsafe scratch tag ${JSON.stringify(tag)}`);
+    process.exit(2);
+  }
+  return path.join(import.meta.dirname, `verify-forge-classify.mutant-all-as-read.${tag}.sh`);
+}
 
 // Runnable two ways, and the second one is what keeps the file honest. Invoked
 // directly it builds, parses and PROBES the mutant, then exits non-zero on a mutant
@@ -28,11 +48,12 @@ const OUT = path.join(import.meta.dirname, "verify-forge-classify.mutant-all-as-
 // syntax error — the shim would then take the fallback, classify NOTHING as a read,
 // and the case meant to catch an unclassified write would be observing the shipped
 // gate while claiming to observe a mutant. Green, and judging nothing.
-export function buildClassifierMutant(): string {
-  return generate();
+export function buildClassifierMutant(tag: string): string {
+  return generate(tag);
 }
 
-function generate(): string {
+function generate(tag: string): string {
+  const OUT = outPath(tag);
   const src = readFileSync(CLASSIFY, "utf8");
   // The decision point, anchored on its first two lines: the function header and the
   // CLI-name guard that opens the cascade. Replacing just this pair short-circuits every
@@ -83,5 +104,10 @@ function generate(): string {
 }
 
 if (process.argv[1] === import.meta.filename) {
-  console.log(generate());
+  const tag = process.argv[2] ?? "";
+  if (!tag) {
+    console.error("usage: forge-classify-mutant.ts <scratch tag for the output name>");
+    process.exit(2);
+  }
+  console.log(generate(tag));
 }

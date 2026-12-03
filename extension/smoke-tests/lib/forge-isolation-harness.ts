@@ -1,12 +1,13 @@
 /**
  * Issue #2787 — the rig that makes the forge-isolation canary safe to run.
  *
- * `test-verify-loop-forge-isolation.ts` proves that `lib/verify-forge-isolation.sh`
- * catches a real `gh`/`glab` call, and it proves it by MAKING real call
- * attempts. That is only safe because of what this module builds around every
- * run, so the two files are one mechanism split along a size seam (AGENTS.md
- * §12), not two mechanisms. The canary holds the cases; this holds the
- * environment the cases are run in, the fixtures they run, and the mutants.
+ * The `test-verify-loop-forge-isolation*.ts` family proves that
+ * `lib/verify-forge-isolation.sh` catches a real `gh`/`glab` call, and it proves it by
+ * MAKING real call attempts. That is only safe because of what this module builds around
+ * every run, so the two are one mechanism split along a size seam (AGENTS.md §12), not
+ * two mechanisms. The canary files hold the cases; this holds the environment the cases
+ * are run in, the fixtures they run, and the mutants. The family is split because the
+ * loop times and ceilings one test FILE per process.
  *
  * Three things make a canary that invokes `gh` safe on a host that has a real,
  * authenticated `gh`:
@@ -87,11 +88,20 @@ export const CLASSIFY = path.join(import.meta.dirname, "verify-forge-classify.sh
  * shipped rule. Generated rather than committed so it cannot drift from the file it
  * mutates, and self-checked (it parses, and it answers READ for a write) before any
  * case reads it.
+ *
+ * The generated file is named with this process's scratch tag — the generator refuses
+ * an untagged name — because concurrent canary files building one shared classifier
+ * would each truncate the other's file. The tag is threaded through here so the
+ * builder, not the caller, owns the naming rule.
  */
 export function buildClassifierMutant(): string {
   const out = spawnSync(
     process.execPath,
-    ["--experimental-strip-types", path.join(import.meta.dirname, "forge-classify-mutant.ts")],
+    [
+      "--experimental-strip-types",
+      path.join(import.meta.dirname, "forge-classify-mutant.ts"),
+      scratchTag(),
+    ],
     { encoding: "utf8" },
   );
   const file = (out.stdout ?? "").trim().split("\n").pop() ?? "";
@@ -100,6 +110,7 @@ export function buildClassifierMutant(): string {
       `classifier mutant could not be built: ${out.status} ${(out.stderr ?? "").slice(0, 300)}`,
     );
   }
+  scratchFiles.push(file);
   return file;
 }
 /** The job pool, which is where each child is handed its own log name. */
@@ -142,6 +153,37 @@ for (const cli of ["gh", "glab"]) {
   );
 }
 writeFileSync(path.join(ownFakeBin, "gh"), "#!/bin/sh\necho FAKE-OK\n", { mode: 0o755 });
+
+let fileTag = "canary";
+/**
+ * The per-file tag `scratchTag()` appends to every scratch name this process writes.
+ * Each canary file calls it once, at import, with a value naming itself (`core`,
+ * `classify`, …). The default keeps a file that forgot to say apart as the shared
+ * one, so an omission degrades to the pre-split shape rather than silently sharing a
+ * name with another file's mutants.
+ */
+export function setCanaryTag(tag: string): void {
+  fileTag = tag;
+}
+/** The tag `scratchTag()` will use — read by the collision case, never assigned by it. */
+export function canaryTag(): string {
+  return fileTag;
+}
+/**
+ * The uniqueness tag for every scratch artefact THIS process writes.
+ *
+ * The canary is split across several `test-*.ts` files and the loop runs test files
+ * CONCURRENTLY, one process each. Mutants are executable code written next to the
+ * real libraries, where the loop resolves them by `dirname BASH_SOURCE`, so they
+ * cannot move to a temp dir (see `mutate`); the only thing that can separate two
+ * processes writing the same shape is the name itself. The pid is the part that
+ * cannot collide — no two live processes share a pid — and the per-file tag names
+ * which canary file built the artefact, so a stray file is attributable and the
+ * collision argument does not rest on pid reuse alone.
+ */
+export function scratchTag(): string {
+  return `${process.pid}-${canaryTag()}`;
+}
 
 /**
  * The environment every loop run gets: the ambient one minus every credential
@@ -269,7 +311,7 @@ export function mutate(target: string, replacements: [string, string][], tag: st
     }
     out = out.replace(from, to);
   }
-  const outPath = `${target}.mutant-${tag}`;
+  const outPath = `${target}.mutant-${tag}-${scratchTag()}`;
   writeFileSync(outPath, out, { mode: 0o755 });
   scratchFiles.push(outPath);
   return outPath;
@@ -284,7 +326,7 @@ export function mutate(target: string, replacements: [string, string][], tag: st
  * to `bun`.
  */
 export function isoRunner(mutant: string): string {
-  const p = `${mutant}.iso-runner`;
+  const p = `${mutant}.iso-runner-${scratchTag()}`;
   writeFileSync(
     p,
     ["#!/usr/bin/env bash", "set -u", `. "${mutant}"`, 'bun run "$@"', ""].join("\n"),
@@ -300,6 +342,10 @@ export function isoRunner(mutant: string): string {
  * execute, and only the loop runs tests. Passing the shipped isolation file
  * means the only thing under test is whether the loop carries the export
  * through to the child.
+ *
+ * The name carries `path.basename(isolation)` — which for a mutant isolation half
+ * already carries that mutant's own tag — plus `scratchTag()`, so two canary files
+ * redirecting the loop at differently-named halves can never land on one path.
  */
 export function loopSourcing(isolation: string): string {
   const src = readFileSync(SCRIPT, "utf8");
@@ -307,7 +353,7 @@ export function loopSourcing(isolation: string): string {
   if (src.split(needle).length - 1 !== 1) {
     throw new Error("could not find the loop's isolation source line to redirect it");
   }
-  const outPath = `${SCRIPT}.sources-${path.basename(isolation)}`;
+  const outPath = `${SCRIPT}.sources-${path.basename(isolation)}-${scratchTag()}`;
   writeFileSync(outPath, src.replace(needle, `. "${isolation}"`), { mode: 0o755 });
   scratchFiles.push(outPath);
   return outPath;
@@ -321,7 +367,7 @@ export function loopSourcing(isolation: string): string {
  * by a glob, and unlike the temp root it is inside the repository.
  */
 export function cleanupScratch(): void {
-  for (const p of scratchFiles) {
+  for (const p of new Set(scratchFiles)) {
     try {
       rmSync(p);
     } catch {
@@ -335,7 +381,16 @@ export function cleanupScratch(): void {
   // are named by a shape, not remembered by a path, precisely because the registry is
   // the thing that failed. Only the three known mutant artefact shapes are matched, and
   // only inside this directory; a shipped library is never one of them.
-  const shapes = /\.(mutant-[^.]*|iso-runner|sources-[^.]*)\.?[^/]*$/;
+  // Every scratch shape ENDS in this process's own tag — `scratchTag()`, pid plus
+  // per-file tag — so the sweep deletes only names this process could have written
+  // (the optional `-` covers the classifier mutant, whose tag follows a `.`).
+  // The canary files run CONCURRENTLY in one pool: an untagged sweep of every
+  // `*.mutant-*` in `lib/` would delete a sibling file's mutants while it was still
+  // running them. Only the three known artefact shapes are matched, and only inside
+  // this directory; a shipped library is never one of them.
+  const shapes = new RegExp(
+    `\\.(mutant-[^.]*|iso-runner|sources-[^.]*)\\.?[^"]*-?${scratchTag()}\\.?[^"]*$`,
+  );
   for (const name of readdirSync(import.meta.dirname)) {
     if (!shapes.test(name)) continue;
     try {

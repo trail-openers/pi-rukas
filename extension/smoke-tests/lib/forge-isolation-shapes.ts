@@ -1,10 +1,11 @@
 /**
  * Issue #2787 — the forge-call shapes the read/write classification cases are built
- * from, and the credential names those cases strip, kept out of
- * `forge-isolation-attribution-cases.ts` under the AGENTS.md §12 line cap.
+ * from, and the credential names those cases strip, kept out of the case-group module
+ * under the AGENTS.md §12 line cap.
  *
  * Data and one derivation, no judgement: every assertion that consumes these lives in
- * the case modules, which import them by name.
+ * the `forge-isolation-*-cases.ts` modules, which import them by name. `watchlist` takes the
+ * calling file's `assert` so the vacuity row is charged to the file that ran the probe.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";

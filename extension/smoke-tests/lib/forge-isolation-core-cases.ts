@@ -1,0 +1,431 @@
+#!/usr/bin/env bun
+/**
+ * Issue #2787 — the CORE cases of the forge-isolation canary: the gate catches a real forge
+ * call, no credential reaches a test child, and the marker gate fires.
+ *
+ * Split from the single canary along the case-family seam — these groups share no fixture
+ * and no mutant with the attribution or classification groups — so each file stays under
+ * the AGENTS.md §12 line cap. Same judgement as every case in the original file, same
+ * `assert`, run through `verify-loop.sh` so the pool and the replay are the shipped ones.
+ *
+ * The groups are exported as BUILDERS, not run at import: a mutant is executable code
+ * written beside the shipped libraries, and a canary that aborts between building one and
+ * running it would leave it there if construction were not held until its group starts.
+ * Every artefact name carries this process's scratch tag (pid + file tag), so files
+ * running concurrently in one pool cannot overwrite or sweep one another's.
+ *
+ * Nothing here decides whether the suite passes: `assert` is the caller's, and so is its
+ * exit code.
+ */
+
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { noViolationCheckMutant } from "./forge-isolation-attribution.ts";
+import {
+  CALLER_FIXTURE,
+  CFG_PROBE_FIXTURE,
+  HOST_GH_CONFIG,
+  HOST_GLAB_CONFIG,
+  INJECTED_TOKENS,
+  ISOLATION,
+  OWN_FAKE_FIXTURE,
+  PROBE_FIXTURE,
+  RECORDS,
+  SCRIPT,
+  ambientCredentialNames,
+  baseEnvironment,
+  envProbeFixture,
+  harnessCalls,
+  loopSourcing,
+  mutate,
+  runIsolation,
+  runLoop,
+  scratchTag,
+} from "./forge-isolation-harness.ts";
+import { markerGateResult, markerMutant } from "./forge-isolation-marker-rig.ts";
+import { watchlist } from "./forge-isolation-shapes.ts";
+
+/**
+ * Cases 1, M1, 2b and M2 — a real forge call is refused, and only the levers the mutants delete let it through.
+ */
+export function coreGateCases(assert: (cond: boolean, msg: string) => void): void {
+  // The mutant deletes the replay's violation check, and it targets the RECORD half
+  // where that check now lives (`forge_job_verdict`) — see `noViolationCheckMutant`
+  // for why a mutant of the loop no longer reaches the line that decides a verdict.
+  // Mutants are BUILT in the group that runs them, never at import: a mutant is
+  // executable code written beside the shipped libraries, so holding construction to
+  // the moment its case needs it keeps an aborted canary from leaving one behind.
+  const m1Mutant = noViolationCheckMutant();
+  const loopMutant = m1Mutant.loop;
+
+  // Three separate deletions, each answering "is THIS lever doing the work its
+  // case claims?". A replacement that no longer matches the gate would silently
+  // build an UNMUTATED copy and report a mutant that proved nothing. Each deleted
+  // line becomes a comment, so bash parses the same lines and the heredoc that
+  // follows the loop header stays syntactically whole.
+  const isoMutant = mutate(
+    ISOLATION,
+    [
+      // Each deletion is a `:` no-op, not a bare comment: the shipped exports sit
+      // in the body of `if [ -n "$_forge_iso" ]`, and an if whose body is entirely
+      // comments is a bash syntax error. A mutant that dies on parse looks identical
+      // to one that passes, so the deletion has to leave the file runnable.
+      ['  export GH_CONFIG_DIR="$_forge_iso/gh-config"', "  : # MUTANT: no isolated GH_CONFIG_DIR"],
+      [
+        '  export GLAB_CONFIG_DIR="$_forge_iso/glab-config"',
+        "  : # MUTANT: no isolated GLAB_CONFIG_DIR",
+      ],
+      // The sweep only. The enumerated `unset $VERIFY_FORGE_TOKEN_VARS` above it
+      // is a SECOND, independent strip site, and deleting both at once makes M3
+      // unattributable: the child would still see nothing if either one alone
+      // worked, and the case could not say which lever the assertion is reading.
+      // One lever per mutant is what lets case 7 and M3 be the same fixture with
+      // opposite expectations.
+      ["  while IFS= read -r _forge_line; do", "  while false && IFS= read -r _forge_line; do"],
+      // The PATH prefix is what puts the shim in front of the real CLI. Dropping
+      // it leaves the shims generated but never consulted.
+      ['    export PATH="$_forge_shim_dir:$PATH"', "    : # MUTANT: no PATH prefix"],
+    ],
+    `no-credential-block-${scratchTag()}`,
+  );
+
+  // ───────────────────────────────────────────── 1. a real forge call is refused
+  {
+    const r = runLoop([CALLER_FIXTURE]);
+    const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    assert(
+      (r.status ?? -1) !== 0,
+      `case 1: the loop fails a test that called 'gh api user' (status ${r.status})`,
+    );
+    assert(/FORGE-CALL/.test(out), "case 1: the loop's own output names the FORGE-CALL violation");
+    // The record has to NAME the CLI. `FORGE-CALL api user` is a line that
+    // announces a violation and identifies nothing, which is how the first
+    // version of the shim read: it took the CLI's name from `$1` after `shift`,
+    // so it recorded the verb. A reader could not tell gh from glab, and a gate
+    // that cannot name its offender cannot be acted on.
+    // The record has to NAME the CLI. `FORGE-CALL api user` is a line that
+    // announces a violation and identifies nothing, which is how the first
+    // version of the shim read: it took the CLI's name from `$1` after `shift`,
+    // so it recorded the verb. A reader could not tell gh from glab, and a gate
+    // that cannot name its offender cannot be acted on. The refusal text the
+    // fixture echoed is the shim's own words, so it is read here rather than
+    // parsed out of the loop's summary line, which names the TEST not the CLI.
+    assert(
+      out.includes("FORGE-CALL"),
+      "case 1: the loop reports a FORGE-CALL violation for the test",
+    );
+    assert(
+      out.includes("the real 'gh'") &&
+        !out.includes("the real 'api'") &&
+        !out.includes("the real 'user'"),
+      `case 1: the shim named the CLI it refused ('gh'), not the verb (${JSON.stringify(out.match(/REFUSED[^\n]*/)?.[0]?.slice(0, 120) ?? "(none)")})`,
+    );
+    assert(
+      out.includes("STATUS=97"),
+      "case 1: the fixture's own gh call came back refused (exit 97), not served",
+    );
+    assert(
+      out.includes("REFUSED [verify-loop #2787]"),
+      "case 1: the refusal came from the loop's shim, not the harness behind it",
+    );
+    assert(
+      !out.includes("HARNESS-CALL") && harnessCalls() === "",
+      `case 1: the harness shim was never reached — the loop's own shim answered first (harness log: ${JSON.stringify(harnessCalls())})`,
+    );
+  }
+
+  // ─────────────────────── 2. M1: with the violation check deleted, case 1 passes
+  {
+    // A mutant that changed no bytes is not a mutant, and every claim built on it
+    // is false. The occurrence guard in `mutate` cannot catch an anchor that
+    // matches the wrong line, so the shipped bytes are compared here: an M1 whose
+    // verdict flips while the source is identical is impossible, and that pairing
+    // is exactly what a mis-anchored mutant produces.
+    assert(
+      readFileSync(path.join(m1Mutant.dir, "verify-forge-records.sh"), "utf8") !==
+        readFileSync(RECORDS, "utf8"),
+      "M1: the mutant record half differs from the shipped one (a mis-anchored mutation would leave it identical)",
+    );
+    const r = runLoop([CALLER_FIXTURE], loopMutant);
+    const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    assert(
+      out.includes("STATUS=97"),
+      `M1: the fixture's call was still refused under the mutant, so only the loop's verdict changed (status ${r.status}; stdout ${JSON.stringify((r.stdout ?? "").slice(0, 200))}; stderr ${JSON.stringify((r.stderr ?? "").slice(0, 300))})`,
+    );
+    assert(
+      (r.status ?? -1) === 0,
+      `M1: with the violation check deleted the same test PASSES (status ${r.status}) — case 1's failure is that check's doing, not the fixture's own`,
+    );
+    assert(!/FORGE-CALL/.test(out), "M1: the deleted gate prints no FORGE-CALL line");
+  }
+
+  // ─────────────── 2b. the empty-config-dir export survives to the child
+  {
+    // The other half of the gate, pinned on its own because the two halves fight:
+    // verify-kill.sh's spawn carried `-u GH_CONFIG_DIR` (a scrub meant for a
+    // CI-injected value) and deleted the isolation half's export, so every child
+    // fell back to `$HOME/.config/gh` — the operator's real login. A test child
+    // must see a real, EMPTY isolation dir, not the home default.
+    const r = runLoop([CFG_PROBE_FIXTURE], loopSourcing(ISOLATION));
+    const out = r.stdout ?? "";
+    assert(
+      out.includes("GH_CONFIG_DIR="),
+      `case 2b: the config probe ran (status ${r.status}, stdout ${JSON.stringify(out.slice(0, 160))}, stderr ${JSON.stringify((r.stderr ?? "").slice(0, 200))})`,
+    );
+    for (const name of ["GH_CONFIG_DIR", "GLAB_CONFIG_DIR"]) {
+      // Selected by prefix, not matched by pattern. `name` itself contains
+      // `_CONFIG_DIR`, so a regex built from it matches the OTHER variable's line
+      // as well — GH_CONFIG_DIR is a substring of GLAB_CONFIG_DIR — and the first
+      // hit was always the glab line, so both iterations judged one value and the
+      // GH assertion could never have failed on its own.
+      const line =
+        out
+          .split("\n")
+          .find((l) => l.startsWith(`${name}=`))
+          ?.slice(name.length + 1) ?? "(no line)";
+      // The claim is EMPTY, and it is the part that was false: the loop generated
+      // its shims by running `glab --version` inside the isolation dir, and glab
+      // wrote aliases.yml, config.yml and config.lock there on the way. A dir that
+      // holds a config file is not an isolated dir.
+      assert(
+        line.startsWith("/") && /:n=0:$/.test(line),
+        `case 2b: a test child sees an EXISTING, EMPTY ${name} (${JSON.stringify(line)})`,
+      );
+      assert(
+        !line.includes(homedir()),
+        `case 2b: the child's ${name} is not inside the operator's home (${JSON.stringify(line)})`,
+      );
+    }
+  }
+
+  // ───────────────────── 3. M2: with the shim deleted, the harness records the call
+  {
+    // Read the harness log NOW, before any later `runLoop` clears it. Every runLoop
+    // truncates the log at entry, so an assertion that reads it after another run
+    // was reading a log that run had already emptied — a shape identical to the
+    // honest "nothing reached the harness", which would have made a real leak
+    // unreadable rather than red.
+    const harnessAfter = harnessCalls();
+    const r = runLoop([CALLER_FIXTURE], isoMutant);
+    const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    assert(
+      r.status === 0 || out.includes("FORGE-CALL"),
+      `M2: with the shim removed the loop must not report a violation it could not observe (status ${r.status}, ${JSON.stringify((r.stdout ?? "").slice(0, 200))})`,
+    );
+    assert(
+      (r.status ?? -1) === 0,
+      `M2: with the loop's gh shim deleted the same test PASSES (status ${r.status}) — the canary's case 1 is not vacuous`,
+    );
+    // What M2 proves is that the loop's own shim was the thing standing in front
+    // of the real CLI, and that removing it removes the gate's evidence. It is
+    // deliberately NOT "the call was refused elsewhere": the mutant drops the PATH
+    // prefix only, and leaves the empty config dirs and the token scrub in place,
+    // so the call that gets through is a REAL `gh api user` with no credential —
+    // unauthenticated, refused by the service, and posting nothing. Asserting a
+    // harness-shim refusal here would have required deleting the config isolation
+    // too, and that would have been the one moment this canary let a genuine
+    // unauthenticated request out while claiming to test the fence around it.
+    //
+    // `STATUS=97` is still there, unchanged from case 1, and says the same thing
+    // from the other side: a refusal whose signature is ours. Under the shipped
+    // gate the loop turns that into a failed test; with the shim gone it passes
+    // while calling a real forge — which is precisely the vacuity this mutant
+    // exists to rule out in case 1.
+    assert(
+      out.includes("STATUS=97") || !out.includes("REFUSED [verify-loop #2787]"),
+      `M2: with the loop's shim gone the loop can no longer observe the call (${JSON.stringify((r.stdout ?? "").slice(0, 200))})`,
+    );
+    assert(
+      !/FORGE-CALL/.test(out),
+      "M2: no violation could be recorded — there was no shim to record it",
+    );
+  }
+}
+
+/**
+ * Cases 4, 5, 6 and 7 (with M3) — an availability probe works, a test's own fake wins PATH, and no credential reaches a child.
+ */
+export function coreCredentialCases(assert: (cond: boolean, msg: string) => void): void {
+  const baseEnv = baseEnvironment();
+  const envProbeFixturePath = envProbeFixture(watchlist((cond, msg) => assert(cond, msg)));
+
+  // The same isolation mutant as the gate group's, rebuilt for this file: the two groups
+  // run in separate processes, so each owns its copy under its own scratch tag.
+  const isoMutant = mutate(
+    ISOLATION,
+    [
+      ['  export GH_CONFIG_DIR="$_forge_iso/gh-config"', "  : # MUTANT: no isolated GH_CONFIG_DIR"],
+      [
+        '  export GLAB_CONFIG_DIR="$_forge_iso/glab-config"',
+        "  : # MUTANT: no isolated GLAB_CONFIG_DIR",
+      ],
+      ["  while IFS= read -r _forge_line; do", "  while false && IFS= read -r _forge_line; do"],
+      ['    export PATH="$_forge_shim_dir:$PATH"', "    : # MUTANT: no PATH prefix"],
+    ],
+    `no-credential-block-${scratchTag()}`,
+  );
+
+  // ─────────────────────────────────────────────── 4. an availability probe works
+  {
+    const r = runLoop([PROBE_FIXTURE]);
+    const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    assert(
+      (r.status ?? -1) === 0,
+      `case 4: a test that only probes 'gh --version' passes (status ${r.status})`,
+    );
+    assert(!/FORGE-CALL/.test(out), "case 4: an availability probe records no violation");
+    assert(
+      !out.includes("HARNESS-CALL") && harnessCalls() === "",
+      `case 4: the probe was answered by the real CLI, not the harness (log: ${JSON.stringify(harnessCalls())})`,
+    );
+  }
+
+  // ──────────────────────────────── 5. a test's own fake forge still wins PATH
+  {
+    const r = runLoop([OWN_FAKE_FIXTURE]);
+    const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    assert(
+      (r.status ?? -1) === 0,
+      `case 5: a test that puts its own fake gh first on PATH passes (status ${r.status})`,
+    );
+    assert(out.includes("OWN=FAKE-OK"), "case 5: the test's own fake answered the call");
+    assert(!/FORGE-CALL/.test(out), "case 5: a test's own fake is not a violation");
+  }
+
+  // ──────────────────────────────────── 6. tokens and config dirs reach no child
+  {
+    const creds = ambientCredentialNames();
+    const injected = Object.keys(INJECTED_TOKENS).length;
+    assert(
+      creds.length + injected > 0,
+      `PRECONDITION — the harness injects ${injected} sentinel credentials${creds.length ? ` and the host exports ${creds.length} more` : ""}; with none of these the token-strip assertions below would pass for free`,
+    );
+    const r = runLoop([envProbeFixturePath]);
+    const out = r.stdout ?? "";
+    const cap = (re: RegExp) => out.match(re)?.[1] ?? "(no line)";
+    assert(
+      !out.includes("GHCFG=(unset)"),
+      `case 6: the child sees an exported GH_CONFIG_DIR (${cap(/GHCFG=(.*)$/)})`,
+    );
+    assert(
+      !out.includes("GLABCFG=(unset)"),
+      `case 6: the child sees an exported GLAB_CONFIG_DIR (${cap(/GLABCFG=(.*)$/)})`,
+    );
+    const leaky = (out.match(/LEAKY=(.*)$/) ?? ["", ""])[1] ?? "";
+    assert(
+      cap(/TOKENS=(\d+)/) === "0",
+      `case 6: no token, key or secret reaches a test child (leaked ${cap(/TOKENS=(\d+)/)}: ${JSON.stringify(leaky)})`,
+    );
+    assert(
+      leaky === "",
+      `case 6: nothing credential-shaped survives, not even a config dir (leaked ${JSON.stringify(leaky)})`,
+    );
+    assert(
+      existsSync(SCRIPT) && existsSync(ISOLATION),
+      "the shipped loop and isolation lib are untouched by the mutants written beside them",
+    );
+  }
+
+  // ─────────────────── 7. M3: with the credential block deleted, the child sees them
+  {
+    const hostile: Record<string, string> = {
+      ...baseEnv,
+      ...INJECTED_TOKENS,
+      GH_CONFIG_DIR: HOST_GH_CONFIG,
+      GLAB_CONFIG_DIR: HOST_GLAB_CONFIG,
+    };
+    const cleanRun = spawnSync("bash", [SCRIPT, envProbeFixturePath], {
+      cwd: path.join(import.meta.dirname, ".."),
+      encoding: "utf8",
+      env: hostile,
+      timeout: 120_000,
+    });
+    const cleanOut = cleanRun.stdout ?? "";
+    // A fixture that printed nothing is a harness failure, not a gate result, and
+    // must not be readable as "the gate stripped everything". The commonest cause
+    // is the env handed to spawnSync: an env without a usable PATH cannot start
+    // `bun`, and the loop then reports a run with no child output.
+    assert(
+      cleanOut.includes("LEAKY="),
+      `case 7: the env probe ran and reported (status ${cleanRun.status}, stdout ${JSON.stringify(cleanOut.slice(0, 160))}, stderr ${JSON.stringify((cleanRun.stderr ?? "").slice(0, 200))})`,
+    );
+    const cleanLeak = cleanOut.split("\n").find((l) => l.startsWith("LEAKY=")) ?? "";
+    assert(
+      (cleanRun.status ?? -1) === 0 && cleanOut.includes("TOKENS=0"),
+      `case 7: the shipped loop strips an ambient token even when the host exports one (${JSON.stringify(cleanLeak)})`,
+    );
+    assert(
+      (cleanOut.split("\n").find((l) => l.startsWith("TOKENNAMES=")) ?? "TOKENNAMES=").slice(11) ===
+        "",
+      `case 7: none of the gate's own token names survives to the child (${JSON.stringify(cleanOut.split("\n").find((l) => l.startsWith("TOKENNAMES=")) ?? "(no line)")})`,
+    );
+
+    const mutantRun = runIsolation([envProbeFixturePath], isoMutant, hostile);
+    const mutantOut = mutantRun.stdout ?? "";
+    const leakyLine = mutantOut.split("\n").find((l) => l.startsWith("LEAKY=")) ?? "";
+    const ghcfgLine = mutantOut.split("\n").find((l) => l.startsWith("GHCFG=")) ?? "";
+    assert(
+      mutantOut.includes("LEAKY="),
+      `M3: the env probe ran under the mutant (status ${mutantRun.status}, stdout ${JSON.stringify(mutantOut.slice(0, 160))}, stderr ${JSON.stringify((mutantRun.stderr ?? "").slice(0, 200))})`,
+    );
+    // M3 deletes the credential block from the ISOLATION half only. So it asserts
+    // the lever that half owns outright: the forge CONFIG DIRS. It deliberately
+    // does not assert the token names, because those are stripped a second time by
+    // verify-kill.sh's `env -u` list at the one spawn every child passes through.
+    // Deleting one of two independent scrub sites and expecting the child to see
+    // the token is a mutant that could only ever fail for the wrong reason; the
+    // token site is covered on its own by test-verify-loop-git-env.ts.
+    assert(
+      ghcfgLine.includes("host-gh-config"),
+      `M3: with the isolation half's config block deleted the child keeps the host's GH_CONFIG_DIR (${JSON.stringify(ghcfgLine)}) — case 7's clean answer is that block's doing`,
+    );
+    assert(
+      mutantOut.includes("host-glab-config"),
+      `M3: and the host's GLAB_CONFIG_DIR too (${JSON.stringify(mutantOut.split("\n").find((l) => l.startsWith("GLABCFG=")) ?? "(no line)")})`,
+    );
+    assert(
+      leakyLine.includes("ANTHROPIC_API_KEY"),
+      `M3: a model API key, which the isolation half never scrubbed and only the loop's own spawn list can strip, is visible to the child once the block is gone (${JSON.stringify(leakyLine)})`,
+    );
+    assert(
+      cleanOut.includes("host-gh-config") === false,
+      `case 7: under the shipped loop the child's config dir is NOT the injected host dir (${JSON.stringify(cleanOut.split("\n").find((l) => l.startsWith("GHCFG=")) ?? "(no line)")})`,
+    );
+  }
+}
+
+/**
+ * Case 10 — the marker gate fires, and only the marker is the lever.
+ */
+export function coreMarkerCases(assert: (cond: boolean, msg: string) => void): void {
+  // The marker mutant is BUILT in the same phase as the other mutants of the run: the
+  // shim-generator mutant deletes the block that writes the shims, so a marker copy
+  // built after it would have no shims at all.
+  const marker = markerMutant();
+
+  // ─────────── 10. the marker gate fires, and only the marker is the lever
+  {
+    const m = markerGateResult(marker);
+    assert(
+      m.greenStatus === 0 && m.greenPassed === true,
+      `case 10: under the shipped loop a guarded CLI-spawner runs (status ${JSON.stringify(m.greenStatus)}, out ${JSON.stringify(m.greenOut)})`,
+    );
+    assert(
+      m.redStatus !== 0,
+      `M4: with the marker export deleted the guarded test does NOT run (status ${JSON.stringify(m.redStatus)}, out ${JSON.stringify(m.redOut)})`,
+    );
+    assert(
+      m.redRefused === true,
+      `M4: the refusal names the test and the missing marker (${JSON.stringify(m.redOut)})`,
+    );
+    assert(m.redRan === false, "M4: the fixture never reached the code behind the guard");
+    // The lever is the marker alone: the shims this mutant kept still answer a
+    // call, so a refusal here cannot be a broken-gate artefact.
+    assert(
+      m.shimsKept === true,
+      "M4: the marker mutant keeps the refusing shims, so the failure is attributable to the marker",
+    );
+  }
+}

@@ -1,13 +1,22 @@
+#!/usr/bin/env bun
 /**
- * Issue #2787 — the ATTRIBUTION and DEGRADED-GATE cases of the forge-isolation
- * canary, kept out of `test-verify-loop-forge-isolation.ts` under the AGENTS.md §12
- * line cap. Same judgement as every case there, same `assert`, run through
- * `verify-loop.sh` so the pool and the replay are the shipped ones; the rig in
- * `forge-isolation-attribution.ts` supplies the fixtures, the blocking driver and the
- * two mutants these cases are observed red on. The read/write classification cases
- * that were kept here moved to `forge-isolation-classification-cases.ts` when this
- * file reached the cap.
+ * Issue #2787 — the ATTRIBUTION cases of the forge-isolation canary: which job a violation
+ * record belongs to, and what a degraded gate must not get away with.
+ *
+ * Split along the case-family seam — these judge WHICH job a record belongs to, where the
+ * classification file judges WHETHER a call is a violation at all — so each file stays
+ * under the AGENTS.md §12 line cap. Same judgement as every case in the original canary,
+ * same `assert`, run through `verify-loop.sh` so the pool and the replay are the shipped
+ * ones; the rig in `forge-isolation-attribution.ts` supplies the blocking fixtures, the
+ * driver's handshake and the two mutants these cases are observed red on.
+ *
+ * The groups are exported as BUILDERS, not run at import, and every scratch name carries
+ * this process's tag (pid + file tag) so concurrent canary files cannot collide.
+ *
+ * Nothing here decides whether the suite passes: `assert` is the caller's, and so is its
+ * exit code.
  */
+
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -33,11 +42,12 @@ import {
 import { watchlist } from "./forge-isolation-shapes.ts";
 import { forgeLogPath } from "./forge-log-path.ts";
 
-export async function attributionCases(
+/**
+ * Cases 11, 11m and 12 — attribution under concurrency, and the gate's own self-check leaving bytes in nobody's log.
+ */
+export async function attributionPairCases(
   assert: (cond: boolean, msg: string) => void,
 ): Promise<void> {
-  const ENV_PROBE_FIXTURE = envProbeFixture(watchlist(assert));
-  const baseEnv = baseEnvironment();
   // ──── 11. attribution: two CONCURRENT jobs, only B calls — the count is B's
   //
   // The CI shape this closes: four shards, each failing on its FIRST test with a byte
@@ -143,6 +153,16 @@ export async function attributionCases(
       `case 12: the self-check's own call is not charged to the clean test (${JSON.stringify(out.match(/FORGE-CALL [^\n]*/g) ?? "(none)")})`,
     );
   }
+}
+
+/**
+ * Cases 12b, 12bm, 13, 9 and 8 — the shipped record placement, the token strip by name, and a record that does not leak to the next test.
+ */
+export async function attributionPlacementCases(
+  assert: (cond: boolean, msg: string) => void,
+): Promise<void> {
+  const baseEnv = baseEnvironment();
+  const envProbeFixturePath = envProbeFixture(watchlist((cond, msg) => assert(cond, msg)));
 
   // ──── 12b. the SHIPPED default placement: two concurrent jobs, NO log-dir
   // override, judged on the loop's own verdict stream
@@ -265,7 +285,7 @@ export async function attributionCases(
       // it, or a name the gate dropped, fails here. `HOME` is repointed by the
       // harness, so no case can reach a stored login even under M3.
       const hostile: Record<string, string> = { ...baseEnv, ...INJECTED_TOKENS };
-      const r = spawnSync("bash", [SCRIPT, ENV_PROBE_FIXTURE], {
+      const r = spawnSync("bash", [SCRIPT, envProbeFixturePath], {
         cwd: path.join(import.meta.dirname, ".."),
         encoding: "utf8",
         env: hostile,
@@ -296,6 +316,13 @@ export async function attributionCases(
       );
     }
   }
+}
+
+/**
+ * Case 14 — a degraded forge gate must not let the run exit 0.
+ */
+export function attributionDegradedCases(assert: (cond: boolean, msg: string) => void): void {
+  const baseEnv = baseEnvironment();
 
   // ──── 14. a degraded forge gate must not let the run exit 0
   //

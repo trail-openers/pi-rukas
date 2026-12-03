@@ -139,7 +139,7 @@ try {
 // forge-isolation half of the loop EXPORTS an empty one for every child, and a
 // scrub here would delete the gate's own export and drop the child back onto
 // the operator's real `~/.config/gh`. The name belongs to the isolation half,
-// which is canaried by test-verify-loop-forge-isolation.ts.
+// which is canaried by test-verify-loop-forge-isolation-credentials.ts.
 {
   const AMBIENT_NAMES = [
     "GIT_AUTHOR_NAME",

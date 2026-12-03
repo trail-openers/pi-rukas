@@ -49,6 +49,7 @@ import {
   fixture,
   mutate,
   root,
+  scratchTag,
   sourcedHalves,
 } from "./forge-isolation-harness.ts";
 
@@ -61,10 +62,20 @@ export function resetCallerSync(): void {
   for (const f of [callerSyncFiles.ready, callerSyncFiles.go]) rmSync(f, { force: true });
 }
 
-/** Files the blocking caller synchronises on, so the driver can create the go-ahead. */
+/**
+ * The files the blocking caller synchronises on, so the driver can create the go-ahead.
+ *
+ * Named with this process's scratch tag (pid + per-file tag) because the canary files run
+ * CONCURRENTLY in one pool and every one of them imports this rig: the handshake is a pair
+ * of files in the shared scratch root, so an untagged pair gave two processes one READY and
+ * one GO. A sibling's `resetCallerSync()` deleted the sentinel this run was waiting on and
+ * its driver released the caller for a neighbour's fixture, which serialised the pair — the
+ * exact shape the handshake exists to prevent, arriving as a 90-second wait instead of an
+ * overlap. The tag is what makes each process's handshake its own.
+ */
 export const callerSyncFiles = {
-  ready: path.join(root, "caller-ready"),
-  go: path.join(root, "caller-go"),
+  ready: path.join(root, `caller-ready-${scratchTag()}`),
+  go: path.join(root, `caller-go-${scratchTag()}`),
 };
 
 export interface ViolationLog {
@@ -126,11 +137,19 @@ export async function attributionRun(
   const done = new Promise<number | null>((resolve) => {
     child.on("close", (code) => resolve(code));
   });
+  // The handshake is waited on only when the pair actually holds a blocking caller. The
+  // read/write classification case runs two plain fixtures through this driver for the
+  // log-dir machinery alone, and an unconditional wait made it pay the full 90-second
+  // bound for a READY sentinel that fixture was never written to create — a slow case
+  // whose delay was the rig's, not the gate's. Waiting on the pair the caller built, and
+  // stopping as soon as the run has closed, keeps the bound a failure signal rather than
+  // a per-case cost.
+  const blocking = files.includes(CALLER_THEN_BLOCK_FIXTURE);
   const deadline = Date.now() + 90_000;
-  while (!existsSync(callerSyncFiles.ready) && Date.now() < deadline) {
+  while (blocking && !existsSync(callerSyncFiles.ready) && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 25));
   }
-  if (existsSync(callerSyncFiles.ready)) writeFileSync(callerSyncFiles.go, "");
+  if (blocking && existsSync(callerSyncFiles.ready)) writeFileSync(callerSyncFiles.go, "");
   const status = await done;
   const logs = readJobLogs(logDir);
   resetCallerSync();
@@ -212,8 +231,8 @@ export const CALLER_THEN_BLOCK_FIXTURE = fixture(
   [
     'import { spawnSync } from "node:child_process";',
     'import { existsSync, writeFileSync } from "node:fs";',
-    `const READY = ${JSON.stringify(path.join(root, "caller-ready"))};`,
-    `const GO = ${JSON.stringify(path.join(root, "caller-go"))};`,
+    `const READY = ${JSON.stringify(callerSyncFiles.ready)};`,
+    `const GO = ${JSON.stringify(callerSyncFiles.go)};`,
     'const r = spawnSync("gh", ["api", "user"], { encoding: "utf8" });',
     "writeFileSync(READY, String(r.status));",
     "const deadline = Date.now() + 60_000;",
