@@ -2,6 +2,19 @@
 /**
  * #1866 — the SUPERVISED runner child runs `main()`, and both tiers answer.
  *
+ * #2787 — THE RUN IS HERMETIC, AND THIS FILE CANNOT ESCAPE IT. Two developers
+ * on that issue ran this file from their own shells — outside the verify loop —
+ * and the run reached the real forge and posted handoff comments on public
+ * issues of this repository. So this file now imports `requireForgeIsolation`
+ * ABOVE its other imports: without the loop's isolation marker this process
+ * exits 2 at the first line of code, before a temp dir, before a spawn, before
+ * anything. The rest of the hermetic construction is below `run()` and is not
+ * optional either: the child's `PI_ENSEMBLE_FORGE` is `none`, the cwd is a temp
+ * git repo of its own with no remote and no `.pi/forge`, and the verify loop's
+ * refusing `gh`/`glab` shim fronts PATH. Three independent reasons a run has no
+ * forge to reach, and no invented flag or environment variable among them — each
+ * mechanism below is read in the production source it names.
+ *
  * `cli.ts` used to gate its entry block on
  * `process.env[SUPERVISED_ENV] !== "1"`. The supervisor re-spawns that same file
  * with `SUPERVISED_ENV=1` as the process that OWNS the run, so the child never
@@ -24,16 +37,60 @@
  * in-process, or (c) asserts only that A document exists, which the supervisor's
  * own crash projection satisfies. This test spawns the REAL `cli.ts`, which is
  * the only shape that exercises the entry guard and the real text-mode stream.
+ *
+ * WHY THE RUN TERMINATES, AND WHY THAT IS THE ASSERTION. The supervised child
+ * reaches `main()`, and the driver's entry gate `refuseAttentionLabelled`
+ * (work-driver-state-guards.ts:40) cannot read the `needs-human-attention`
+ * label: with no forge, `checkAttentionLabel` returns `checked: false`
+ * (work-driver-attention.ts:125) and issues no `gh` call, so the cycle takes the
+ * no-forge path and stops at the step boundary the headless runner enforces
+ * (src/headless/run.ts:230 `planGroups` → `groupIssues`, the fork of #1579's
+ * hang). So the shape asserted below is ONE document — from the runner, never
+ * the supervisor's crash projection — with the issue in it, an exit code the
+ * process agrees with, and in text mode the `pi-rukas-headless: #N` summary
+ * ahead of it. A run that printed nothing and exited 0 is the #1866 symptom and
+ * fails.
+ *
+ * The run cannot reach a forge by CONSTRUCTION, and this file states how rather
+ * than trusting one guard: `PI_ENSEMBLE_FORGE=none` in the child (the exact-value
+ * short-circuit, src/forge-off.ts:33) makes every driver forge resolver —
+ * `resolveCycleForge` (src/work-driver-forge-ctx.ts:90), the handoff's
+ * `handoffForge` (src/work-driver-handoff-forge.ts:11) and the attention gate's
+ * `attentionForge` (src/work-driver-attention.ts:43) — return `undefined`, and
+ * `deliverHandoff` posts nothing without a forge
+ * (src/work-driver-handoff-deliver.ts:105). On top of that the temp repo has no
+ * remote and no `.pi/forge`, so detection lands on `unknown` even if the env
+ * read were bypassed, and the verify loop's refusing `gh`/`glab` shim
+ * (lib/verify-forge-isolation.sh) answers any call that got past both.
+ *
+ * WHY THE RESULT MUST NOT DEPEND ON `dist/`. The verdict below is read from the
+ * document only; it never reads `dist/prompts/` (which `src/roles.ts:7` resolves
+ * at import time) and never dispatches a specialist, which is the only path that
+ * reads those files. The traced difference behind the issue's 53 s versus
+ * 300–420 s is recorded here rather than in a new doc: with `dist/` built, the
+ * real `dispatchCore` reaches `spawnSpecialist` (`src/spawn.ts:112`,
+ * `await fs.readFile(role.promptFile, "utf8")`), reads the built role prompt and
+ * starts a real Pi child, which then has to be spawned, run and torn down
+ * against the loop's 300 s watchdog; with `dist/` absent that same read rejects
+ * and the step fails in seconds. So a run that can dispatch is a run that can
+ * reach a forge — which is why the three no-forge reasons above are the design
+ * and not an accident. This test's own assertions, though, read the document
+ * alone: they hold whether or not `dist/` exists.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+// ABOVE every src import: with no isolation marker this process stops here
+// (#2787). The import is the whole gate — there is no flag to pass.
+import { requireForgeIsolation } from "./lib/require-forge-isolation.ts";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { SUPERVISED_ENV } from "../src/headless/supervise.ts";
+
+requireForgeIsolation("test-headless-supervised-child.ts");
 
 let exit = 0;
 function assert(cond: boolean, msg: string, extra?: unknown) {
@@ -47,6 +104,66 @@ function assert(cond: boolean, msg: string, extra?: unknown) {
 const here = dirname(fileURLToPath(import.meta.url));
 const cliPath = join(here, "..", "src", "headless", "cli.ts");
 
+/** The git identity every commit of the scratch repo carries, stated literally. */
+const GIT_IDENTITY = {
+  GIT_AUTHOR_NAME: "headless-sup-child",
+  GIT_AUTHOR_EMAIL: "headless-sup-child@invalid",
+  GIT_COMMITTER_NAME: "headless-sup-child",
+  GIT_COMMITTER_EMAIL: "headless-sup-child@invalid",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+};
+
+/**
+ * A throwaway directory that IS its own git repository, with NO remote and no
+ * `.pi/forge`.
+ *
+ * `resolveRepoRoot` (src/work-entry.ts:78) falls back to `process.cwd()` when
+ * `git rev-parse --show-toplevel` fails — it does not refuse. Before this
+ * function existed the test handed the child a plain `mkdtemp` directory, and a
+ * directory under `/tmp` is not inside a repository, so the child resolved the
+ * repo root to… whatever the process could reach, which is how a "temp dir" run
+ * ended up pointed at a real clone. A temp dir that is a real repository of its
+ * own is the answer: `--show-toplevel` succeeds, the root IS the temp dir, and
+ * there is nothing above it to fall back to.
+ *
+ * `git init` runs with a literal, fully built `env:` — not a mutation of
+ * `process.env`. On this host bun drops ambient identity variables for
+ * synchronous spawns, so an identity set on the parent is invisible to the git
+ * child and the init/commit fails for a reason this row did not intend.
+ *
+ * No `origin`, and no upstream: `detectForge` (src/forge-detect.ts:360) reads
+ * `PI_ENSEMBLE_FORGE` first, then `.pi/forge`, then `origin` → `upstream` → the
+ * first remote, and every failure lands on `unknown` — never a guess. With no
+ * remote and no config, and with `allowProbe: false` on the driver's own
+ * detection (src/work-driver-forge-ctx.ts:94), the answer is `unknown`, which
+ * `resolveCycleForge` turns into `undefined` — the no-forge path. The child's
+ * `PI_ENSEMBLE_FORGE=none` makes the same answer arrive one step earlier.
+ */
+function makeScratchRepo(dir: string): void {
+  // A literal, fully built `env:` on every git spawn: bun drops `process.env`
+  // mutations for synchronous spawns on this host, so an identity assigned to
+  // the parent would be invisible to git and the init would fail for a reason
+  // this row did not intend (the same rule the suite's other git fixtures
+  // follow, e.g. lib/lean-direct-verb-repo.ts).
+  const env: Record<string, string> = { ...process.env, ...GIT_IDENTITY };
+  const runGit = (args: string[]): void => {
+    const r = spawnSync("git", args, { cwd: dir, encoding: "utf8", env });
+    if (r.status !== 0) {
+      throw new Error(`git ${args.join(" ")} failed in ${dir}: ${(r.stderr ?? "").trim()}`);
+    }
+  };
+  // `-b main` so the tree is not named `master` on a host whose default branch
+  // differs: the run's own branch step reads the mainline name, and a fixture
+  // whose branch name depends on the machine is the #1145 failure class.
+  runGit(["init", "-q", "-b", "main"]);
+  // One commit, so `rev-parse HEAD` answers for the scratch repo: the headless
+  // build probe (src/headless/build.ts:89) reports a commit only for a root that
+  // IS its own checkout, and the document's `buildCommit` is part of what the
+  // host reads.
+  runGit(["commit", "-q", "--allow-empty", "-m", "base"]);
+}
+
 /** Run the real CLI as a real process, with a real pipe on stdout. */
 function run(
   args: string[],
@@ -56,7 +173,9 @@ function run(
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [cliPath, ...args], {
       cwd,
-      env: { ...process.env, ...env },
+      // The child's forge is off BY NAME, and the temp repo has no remote to
+      // detect anyway; the loop's refusing shim is the backstop under both.
+      env: { ...process.env, PI_ENSEMBLE_FORGE: "none", ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -92,11 +211,14 @@ type Doc = {
   error?: { code?: string; message?: string };
 };
 
+// One temp repo for the whole file: the cases differ only in argv and env, and
+// one repo means one `git init` and one teardown.
 const repo = await mkdtemp(join(tmpdir(), "headless-sup-child-"));
+makeScratchRepo(repo);
 try {
   // ── 1. THE REGRESSION ITSELF: the supervised child reaches main().
-  // Spawned exactly the way `superviseWork` spawns it — same env, same argv
-  // shape (`bun cli.ts work N --json`), stdout a pipe. Before Fix A it printed
+  // Spawned exactly the way `superviseWork` spawns it — same env shape
+  // (`bun cli.ts work N --json`), stdout a pipe. Before Fix A it printed
   // nothing and exited 0.
   {
     const out = await run(["work", "1900", "--json"], repo, { [SUPERVISED_ENV]: "1" });

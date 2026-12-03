@@ -42,6 +42,23 @@ emit_tally() {
 report_results() {
   local total="$1" name sep summary budget emitted cap capfile line i in_block
 
+  # #1365 — `names` and `_extra_captures` are index-aligned (both pushed once per
+  # failing test, in order; the digest below reads them by shared index). A
+  # mismatch would attach one test's ✗ lines to another's marker and read as a
+  # real assertion failure, so it fails loudly rather than reporting. (An EMPTY
+  # placeholder from a cp failure is still paired; a LENGTH mismatch is the bug.)
+  #
+  # Checked here, at the top of the one function that consumes the pairing, and
+  # not in the loop just before the call. The check has to run BEFORE anything is
+  # printed or the verdict handed out — `report_results` exits, so a guard in the
+  # caller after this call would be unreachable, and one placed after the digest
+  # would have reported a mispaired tail already. Owning the guard is another
+  # reason the pairing lives in this half rather than in verify-loop.sh.
+  if [ "${#names[@]}" -ne "${#_extra_captures[@]}" ]; then
+    echo "error: verify-loop: internal error — ${#names[@]} failure names against ${#_extra_captures[@]} captured outputs; the summary tail is unreliable" >&2
+    exit 1
+  fi
+
   # #1404 — the out-of-band verdict is written on EVERY exit path below, and
   # only once the run is over. Each path calls `write_verify_report` immediately
   # before its `exit`, because the exit paths are three and their `names` state
