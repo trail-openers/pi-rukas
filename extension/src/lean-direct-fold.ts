@@ -34,8 +34,10 @@ const SELF_TEST_SUPPORT = /^conftest\.py$|\.snap$|\.cy\.[^/]+$/i;
 
 /** Prose. `.txt` is absent: it is as often test data as a document. */
 const PROSE = /\.(mdx?|markdown|rst|adoc|asciidoc|org)$/i;
-/** Where a document lives: the repository root, or under a top-level documentation directory. */
-const DOC_PLACE = /^([^/]+|(docs?|documentation|adrs?|rfcs?)\/.+)$/i;
+/** Where a document lives: the repository root, or under a documentation directory at any depth that
+ *  no `spec(s)/` directory holds. `.github/` is absent: the fold's protected paths revert it. */
+const DOC_PLACE =
+  /^([^/]+|((?!specs?\/)[^/]+\/)*(docs?|documentation|adrs?|rfcs?|architecture\/decisions)\/.+)$/i;
 /** A directory of tests, or of the data tests read. */
 const TEST_DATA_DIR =
   /(^|[/._-])(tests?|doctests?|testdata|testcases?|e2e|fixtures?|snapshots?|goldens?|cassettes?)([._-][^/]*)?\//i;
