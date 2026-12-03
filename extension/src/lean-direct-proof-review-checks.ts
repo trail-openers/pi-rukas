@@ -362,9 +362,9 @@ function runTimeout(timeoutMs: number | undefined): number {
 function notAnAssertion(run: CheckRun, command: string): string | undefined {
   if (run.timedOut) return "timed out or was killed";
   if (run.code === 0) return "passed";
-  if (run.code === null) return "could not run the command";
   if (runnerCouldNotStart(command, run.code, run.output))
     return "failed: the runner could not start";
+  if (run.code === null || run.code === 126 || run.code === 127) return "could not run the command";
   if (NOT_REACHED.test(run.output)) return "failed on a collection, import or setup error";
   if (!ASSERTION.test(run.output)) return "failed without an assertion failure";
   return undefined;

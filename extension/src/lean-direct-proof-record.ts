@@ -197,19 +197,22 @@ export function proofRecordLines(i: ProofRecordInput): string[] {
 
 /**
  * Write the records and return the reason's token: ` checks=<path>`, ` checksUnwritten=<path>
- * (<why>)` when the write failed, or `""` when the reviewer stated no finding. Never throws.
+ * (<why>)` when the write failed, or `""` when the reviewer stated no finding; either path token is
+ * followed by ` runnerFallback=N` when the project's runner replaced N commands. Never throws.
  */
 export function writeProofRecords(i: ProofRecordInput): string {
   if (i.findings.length === 0) return "";
   const file = proofRecordFile(i.repoRoot, i.issue, i.stamp);
   const rel = path.relative(i.repoRoot, file);
+  const replaced = i.findings.filter((f) => f.reviewerCommand !== undefined).length;
+  const count = replaced === 0 ? "" : ` runnerFallback=${String(replaced)}`;
   try {
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, `${proofRecordLines(i).join("\n")}\n`);
-    return ` checks=${rel}`;
+    return ` checks=${rel}${count}`;
   } catch (err) {
     const e = err as NodeJS.ErrnoException;
     const why = (e?.code ?? String(e?.message ?? err)).replace(/[()\n]/g, " ").slice(0, 120);
-    return ` checksUnwritten=${rel} (${why})`;
+    return ` checksUnwritten=${rel} (${why})${count}`;
   }
 }

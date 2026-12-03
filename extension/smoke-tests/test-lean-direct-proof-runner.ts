@@ -10,12 +10,17 @@
  *  - (F5) a command that starts is never replaced, and one the fallback cannot start either says so;
  *  - (F6) the fix loop's brief and its rounds use the replaced command;
  *  - (F7) after a re-ask the replaced finding is still recorded as the first reply's own;
+ *  - (F8) a runner that started, whatever the command's exit code says, is never replaced, and its
+ *    reason is not "the runner could not start"; each launcher message that is one, is;
+ *  - (F9) a check path the runner cannot be handed as a plain word is refused with that reason; the
+ *    template is read word by word, as its argv form is, so the path always reaches the program;
  *  - (P1) the brief and the path re-ask show the project's rendered runner; without one, or with one
  *    the finding grammar cannot carry, the brief is the one it was.
  */
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { runnerCouldNotStart } from "../src/lean-direct-proof-runner.ts";
 import { defaultConfig } from "../src/lean/config.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import { ADD, ISSUE, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
@@ -82,6 +87,7 @@ const CHECKS = { [CHECK]: REGRESSION_CHECK };
     r.outcome?.kind === "done" && /proven=1 provenRegression=1/.test(reason),
     `(F1) a check whose runner could not start is judged with the project's runner (${reason})`,
   );
+  assert(/ runnerFallback=1\b/.test(reason), `(F1) the reason counts the fallbacks (${reason})`);
   assert(py.calls() === 1, `(F1) the reviewer's own command goes first, once (${py.calls()})`);
   assert(
     rec?.command === BARE && rec.commandUsed === `sh ${CHECK}` && rec.runnerFallback === true,
@@ -148,7 +154,8 @@ for (const test of [undefined, "sh {file} | cat", "sh"]) {
   assert(
     /provenRegression=1/.test(own.reason) &&
       own.rec?.runnerFallback === false &&
-      own.rec.headRuns.length === 3,
+      own.rec.headRuns.length === 3 &&
+      !/runnerFallback=/.test(own.reason),
     `(F5) a command that starts is never replaced (${own.reason})`,
   );
   const py = stubPython("f5", NO_PYTEST);
@@ -204,6 +211,112 @@ for (const test of [undefined, "sh {file} | cat", "sh"]) {
   assert(
     s.asks.length === 1 && rec?.runnerFallback === true && rec.reask === false,
     `(F7) the replaced command does not make the finding the re-ask's (${JSON.stringify(rec)})`,
+  );
+}
+
+// (F8) the runner started: the exit code alone, or a later command's message, proves no launcher failure.
+{
+  const red = 'echo "AssertionError: x is wrong"; exit 1\n';
+  const inner = 'echo "AssertionError: x is wrong"\nnosuchtool_zz\n';
+  const silent = "nosuchtool_zz\n";
+  for (const [tag, body, command] of [
+    ["cleanup", red, `sh ${CHECK}; nosuchcleanup_zz`],
+    ["inner tool", inner, `sh ${CHECK}`],
+    ["silent inner tool", silent, `sh ${CHECK}`],
+    ["silenced check", red, `sh ${CHECK} >/dev/null; nosuchcleanup_zz`],
+    ["bare 127", "exit 127\n", `sh ${CHECK}`],
+    ["bare 126", "exit 126\n", `sh ${CHECK}`],
+  ] as const) {
+    const { rec } = await run({ [CHECK]: body }, finding(command), withRunner("sh {file}"), {
+      PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0",
+    });
+    assert(
+      rec?.runnerFallback === false &&
+        rec.headRuns.length === 1 &&
+        /could not run the command/.test(rec.why) &&
+        !/the runner could not start/.test(rec.why),
+      `(F8 ${tag}) the check started, so nothing is replaced (${rec?.commandUsed}: ${rec?.why})`,
+    );
+  }
+  const PY = `python -m pytest -q ${CHECK}`;
+  const line = "/usr/bin/python3: No module named pytest";
+  const rows: [boolean, string, number | null, string][] = [
+    [true, PY, 1, line],
+    [true, `env PATH=/x:/usr/bin ${PY}`, 1, `\n${line}\n`],
+    [true, `pytest ${CHECK}`, 127, "sh: 1: pytest: not found"],
+    [true, `pytest ${CHECK}`, 127, "/bin/sh: line 1: pytest: command not found"],
+    [true, `env pytest ${CHECK}`, 127, "env: 'pytest': No such file or directory"],
+    [true, `./run ${CHECK}`, 126, "/bin/sh: 1: ./run: Permission denied"],
+    [false, PY, 2, line],
+    [false, PY, 0, line],
+    [false, PY, null, line],
+    [false, PY, 1, "ImportError: No module named pytest"],
+    [
+      false,
+      `${PY} >/dev/null 2>&1; python -m coverage report`,
+      1,
+      line.replace("pytest", "coverage"),
+    ],
+    [false, `python -m pytest -m coverage ${CHECK}`, 1, line.replace("pytest", "coverage")],
+    [false, `pytest ${CHECK}`, 1, "sh: 1: pytest: not found"],
+    [false, `pytest ${CHECK}`, 127, "AssertionError: x\nsh: 1: pytest: not found"],
+    [false, `pytest ${CHECK}`, 127, "sh: 1: tool: not found"],
+    [false, `sh ${CHECK}`, 127, `${CHECK}: 3: sh: not found`],
+    [false, `pytest ${CHECK}`, 127, ""],
+  ];
+  for (const [want, command, exit, output] of rows)
+    assert(
+      runnerCouldNotStart(command, exit, output) === want,
+      `(F8) ${want ? "a" : "no"} launcher failure: exit ${exit} of ${command}: ${JSON.stringify(output)}`,
+    );
+}
+
+// (F8) exit 126: a program that is there and cannot be executed falls back.
+{
+  const { r, rec } = await run(CHECKS, finding(`/etc/passwd ${CHECK}`), withRunner("sh {file}"), {
+    PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0",
+  });
+  assert(
+    rec?.headRuns[0]?.exit === 126 && rec.runnerFallback === true && rec.verdict === "regression",
+    `(F8) exit 126 falls back (${r.outcome?.reason})`,
+  );
+}
+
+// (F9) the path the project's runner is handed.
+for (const [file, quoted] of [
+  ["proof-checks/a'b.sh", `"proof-checks/a'b.sh"`],
+  ["-proof.sh", "-proof.sh"],
+] as const) {
+  const { rec } = await run(
+    { [file]: REGRESSION_CHECK },
+    `FINDING: LOW | ${file} | no-such-runner-2751 ${quoted} | a changed`,
+    withRunner("sh {file}"),
+    { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" },
+  );
+  assert(
+    rec?.runnerFallback === false &&
+      /the runner could not start; not run with the project's runner: its path/.test(rec.why),
+    `(F9 ${file}) the fallback is refused, and says why (${rec?.why})`,
+  );
+}
+{
+  // Red unless it is handed a file: as a shell string, `#` would drop the path.
+  const bin = path.join(tmp, "f9");
+  put(
+    bin,
+    "needs-file",
+    '#!/bin/sh\n[ $# -eq 2 ] || { echo "AssertionError: no file"; exit 1; }\n',
+  );
+  chmodSync(path.join(bin, "needs-file"), 0o755);
+  const { rec } = await run(
+    CHECKS,
+    finding(`no-such-runner-2751 ${CHECK}`),
+    withRunner("needs-file # {file}"),
+    { PATH: `${bin}:${process.env.PATH ?? ""}`, PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" },
+  );
+  assert(
+    rec?.runnerFallback === true && rec.verdict === "unproven" && rec.headRuns[1]?.exit === 0,
+    `(F9) the template's words reach the program as they are (${rec?.commandUsed}: ${rec?.why})`,
   );
 }
 
