@@ -21,6 +21,8 @@
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import { type CallerMerge, callerMergeField } from "../lean-caller-merge.ts";
+import { callerVerifyField } from "../lean-caller-verify-args.ts";
+import type { CallerVerify } from "../lean-caller-verify.ts";
 import { type Unprepared, unpreparedField } from "../lean-unprepared.ts";
 import { assertDeadline } from "./deadline-record.ts";
 import { type DerivedSpec, assertDerivedSpec } from "./state-derived-spec.ts";
@@ -184,6 +186,8 @@ export interface LeanRun {
   callerMerge?: CallerMerge;
   /** `--unprepared draft`, stored the same way. Absent is `refuse`. */
   unprepared?: Unprepared;
+  /** The caller's test commands, stored the same way (`lean-caller-verify.ts`). */
+  callerVerify?: CallerVerify;
 }
 
 export const INITIAL_COUNTERS: RunCounters = {
@@ -221,7 +225,9 @@ export function nextAttempt(run: LeanRun, state: LeanState): number {
 
 export function createRun(
   init: Pick<LeanRun, "issue" | "version" | "models" | "baseSha" | "branch"> &
-    Partial<Pick<LeanRun, "oracleRepair" | "directFirst" | "callerMerge" | "unprepared">>,
+    Partial<
+      Pick<LeanRun, "oracleRepair" | "directFirst" | "callerMerge" | "unprepared" | "callerVerify">
+    >,
 ): LeanRun {
   return {
     schema: SCHEMA_VERSION,
@@ -238,6 +244,7 @@ export function createRun(
     ...(init.directFirst === true ? { directFirst: true } : {}),
     ...(init.callerMerge === undefined ? {} : { callerMerge: init.callerMerge }),
     ...(init.unprepared === undefined ? {} : { unprepared: init.unprepared }),
+    ...(init.callerVerify === undefined ? {} : { callerVerify: init.callerVerify }),
   };
 }
 
@@ -391,6 +398,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     ...(r.directFirst === undefined ? {} : { directFirst: r.directFirst as boolean }),
     ...callerMergeField(r.callerMerge, bad),
     ...unpreparedField(r.unprepared, bad),
+    ...callerVerifyField(r.callerVerify, bad),
   };
 }
 

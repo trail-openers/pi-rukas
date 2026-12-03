@@ -13,6 +13,7 @@
  * at load.
  */
 import type { execp } from "../exec.ts";
+import { withCallerVerify } from "../lean-caller-verify.ts";
 import { detectVerify, leanDetectVerifyEnabled } from "./config-detect.ts";
 import { validateTestDir, validateTestGlob } from "./config-test-location.ts";
 import { DERIVE_DEFAULT_BUDGET } from "./derive-budget.ts";
@@ -280,7 +281,7 @@ function checkBudget(where: string, v: unknown): string | undefined {
 }
 
 /** The whole schema. Returns the reason the file is invalid, or undefined. */
-function validate(obj: unknown): string | undefined {
+export function validate(obj: unknown): string | undefined {
   if (typeof obj !== "object" || obj === null || Array.isArray(obj))
     return ".pi/work.json must be a JSON object";
   const o = obj as Record<string, unknown>;
@@ -426,10 +427,10 @@ async function gitShow(
 }
 
 /**
- * Load the run's config from the base commit. `baseSha` is required rather than "current": every read in the
+ * Read the committed config at the base commit. `baseSha` is required rather than "current": every read in the
  * run is against that one commit, so config, doctrine and code all describe the same tree.
  */
-export async function loadWorkConfig(
+async function committedConfig(
   exec: ConfigExec,
   repoRoot: string,
   baseSha: string,
@@ -487,3 +488,9 @@ export async function loadWorkConfig(
         }),
   };
 }
+
+/** Load the run's config: the committed one, the caller's commands in its gaps (`lean-caller-verify.ts`). */
+export const loadWorkConfig: typeof committedConfig = async (exec, repoRoot, baseSha) =>
+  withCallerVerify(await committedConfig(exec, repoRoot, baseSha), async () =>
+    firstLine((await gitShow(exec, repoRoot, `${baseSha}:.pi/verify-cmd`)) ?? ""),
+  );

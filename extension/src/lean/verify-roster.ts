@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { idleCallerSuite } from "../lean-caller-verify.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import { runHookProvisioning } from "../worktree-provision-hook.ts";
 import { WORKTREE_SETUP_HOOK, linkShareableDeps } from "../worktree-provision.ts";
@@ -246,6 +247,8 @@ export async function buildProjectRoster(opts: {
       `project tests now fail that the base run never ran: ${clip(unexplained)} — the base roster cannot show these were already broken, so this run owns them`,
     );
 
+  const idle = idleCallerSuite(config, head.passed);
+  if (idle !== undefined) return none(idle);
   const edited = await editedTestFiles(exec, wt, baseSha, preexisting);
   if (edited === undefined)
     return none("could not tell which pre-existing test files this run edited");
