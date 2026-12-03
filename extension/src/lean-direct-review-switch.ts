@@ -60,15 +60,22 @@ const directHeadOf = (steps: readonly Step[]): string | undefined =>
   newestDecided([...steps], "direct")?.outcome?.directHead;
 
 /**
- * Where `review` left the branch when that is not the direct head, or `undefined`: the head the proof
- * review saved, or the one an ordinary fix wave pushed, which a `fixed` review may not have named.
+ * Where the branch is when that is not the direct head, or `undefined`. `onOrigin` is the head origin
+ * answered with, and it decides: what the run recorded is then read only for the gate reading of that very
+ * head. Without it the record decides: the head the proof review saved, or the one an ordinary fix wave
+ * pushed, which a `fixed` review may not have named.
  */
-function movedOf(steps: readonly Step[]): Partial<DirectMoved> | undefined {
+function movedOf(steps: readonly Step[], onOrigin?: string): Partial<DirectMoved> | undefined {
   const oc = newestDecided([...steps], "review")?.outcome;
+  const direct = directHeadOf(steps);
   const wave = oc?.review?.waves.at(-1)?.head;
-  const moved = oc?.directMoved ?? (wave === undefined ? undefined : { head: wave });
-  if (moved === undefined) return oc?.kind === "fixed" ? {} : undefined;
-  return moved.head === directHeadOf(steps) ? undefined : moved;
+  const saved = oc?.directMoved ?? (wave === undefined ? undefined : { head: wave });
+  if (onOrigin !== undefined && direct !== undefined) {
+    if (onOrigin === direct) return undefined;
+    return saved?.head === onOrigin ? saved : { head: onOrigin };
+  }
+  if (saved === undefined) return oc?.kind === "fixed" ? {} : undefined;
+  return saved.head === direct ? undefined : saved;
 }
 
 /** The newest head this run's record names for a direct-only run's branch. */
@@ -79,27 +86,31 @@ export const directRunHead = (steps: readonly Step[]): string | undefined =>
  * Why no head of a direct-only run is verified: the handback's own words for the head it records. The
  * direct gate read the direct head alone, so its green is told only while that is the head.
  */
-export function directUnverifiedReason(steps: readonly Step[]): string {
-  const unjudged = "no `verify` step judged this head";
-  const moved = movedOf(steps);
+export function directUnverifiedReason(steps: readonly Step[], onOrigin?: string): string {
+  const route = "that route has no frozen contract";
+  const unjudged = "no `verify` step judged";
+  const moved = movedOf(steps, onOrigin);
   if (moved === undefined)
-    return `this head came from the direct step, and that route has no frozen contract: ${directGreenOf([...steps]) ?? unjudged}`;
+    return `this head came from the direct step, and ${route}: ${directGreenOf([...steps]) ?? `${unjudged} this head`}`;
   const name = (sha: string | undefined): string =>
     sha === undefined ? "" : ` \`${sha.slice(0, 12)}\``;
-  const it = moved.head === undefined ? " it" : name(moved.head);
-  const gate = !leanDirectCertifyEnabled()
+  const direct = `the direct step's head${name(directHeadOf(steps))}`;
+  const gates = leanDirectCertifyEnabled();
+  if (moved.head === undefined)
+    return `the fix's head was not recorded, so where origin was not read ${direct} stands in for it, and ${route}: ${unjudged} the fix${gates ? "; no gate of this run read the fix" : ""}`;
+  const gate = !gates
     ? ""
     : moved.gate === undefined
-      ? `; no gate of this run read${it}`
-      : `; the fix loop's own gate read${it} as ${moved.gate}`;
-  return `this head came after the direct step's head${name(directHeadOf(steps))}, and that route has no frozen contract: ${unjudged}${gate}`;
+      ? `; no gate of this run read${name(moved.head)}`
+      : `; the fix loop's own gate read${name(moved.head)} as ${moved.gate}`;
+  return `this head is not ${direct}, and ${route}: ${unjudged} this head${gate}`;
 }
 
 /**
  * The cause a direct-only run's handback states after review decided: the verdict, and why the head
  * is a draft instead of landed. An errored review keeps the causes the log already gives.
  */
-export function directReviewCause(steps: readonly Step[]): string | undefined {
+export function directReviewCause(steps: readonly Step[], onOrigin?: string): string | undefined {
   if (!leanDirectReviewEnabled() || !isDirectOnlyRun(steps)) return undefined;
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const kind = review?.outcome?.kind;
@@ -108,10 +119,10 @@ export function directReviewCause(steps: readonly Step[]): string | undefined {
     review?.outcome?.reason ?? "",
   )?.[1];
   if (kind === "done" && fix !== undefined)
-    return `review's ${fix}; the head stays a draft because ${directUnverifiedReason(steps)}`;
+    return `review's ${fix}; the head stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
   if (kind === "done")
-    return `review approved the ${movedOf(steps) === undefined ? "direct head" : "head"}; it stays a draft because ${directUnverifiedReason(steps)}`;
+    return `${movedOf(steps, onOrigin) === undefined ? "review approved the direct head; it" : "review ended done; the shipped head"} stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
   if (kind === "fixed")
-    return `review fixed findings on the direct head and pushed the fix; it stays a draft because ${directUnverifiedReason(steps)}`;
+    return `review fixed findings on the direct head and pushed the fix; it stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
   return undefined;
 }

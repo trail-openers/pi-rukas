@@ -920,7 +920,9 @@ one without the field counts as not certified.
 **The moved head.** On a direct-only run the `review` step also saves `directMoved` when the branch is
 no longer at the direct head: the `head` it moved to, and `gate`, the fix loop's own reading, when
 it was taken at that head. The handback reads it, so it never tells the direct gate's green as one
-about a head that gate did not read.
+about a head that gate did not read. Where origin was read, origin's head decides, and the recorded
+reading counts only for that very head. **Rollback:** a run that died mid-review after a move cannot be
+resumed by a binary older than this field; that binary refuses to load the run.
 
 **The verified handback.** A `review` step whose fix wave pushed is the one edge in
 the table that puts bytes on origin's branch that no gate has certified: the run is

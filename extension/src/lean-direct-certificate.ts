@@ -207,12 +207,17 @@ const isShaOrNull = (v: unknown): v is string | null => v === null || isDirectHe
 export const boundedPaths = (paths: readonly string[]): string[] =>
   paths.slice(0, PATHS_MAX).map((p) => p.slice(0, PATH_MAX_CHARS));
 
+/** How many keys each part has. Each is checked by name, so one more is a key the rule never wrote. */
+const KEYS = { gate: 7, criteria: 3, review: REVIEW_FLAGS.length + REVIEW_COUNTS.length + 1 };
+const hasKeys = (v: Raw, n: number): boolean => Object.keys(v).length === n;
+
 /** Is every fact of a loaded record the shape `certify` reads? */
 function hasFacts(v: Raw): v is Raw & CertificateFacts {
   const { gate, criteria, review, gateFiles, shas } = v;
   return (
     isShaOrNull(v.head) &&
     isMap(gate) &&
+    hasKeys(gate, KEYS.gate) &&
     VERDICTS.some((one) => one === gate.verdict) &&
     GATES.some((one) => one === gate.from) &&
     isShaOrNull(gate.head) &&
@@ -222,11 +227,13 @@ function hasFacts(v: Raw): v is Raw & CertificateFacts {
     (gate.roster === null || directRoster(gate.roster) !== undefined) &&
     (criteria === null ||
       (isMap(criteria) &&
+        hasKeys(criteria, KEYS.criteria) &&
         isMap(criteria.commands) &&
         Object.values(criteria.commands).every((r) => COMMAND_RESULTS.some((one) => one === r)) &&
         isCount(criteria.manual) &&
         isCount(criteria.test))) &&
     isMap(review) &&
+    hasKeys(review, KEYS.review) &&
     REVIEW_FLAGS.every((k) => typeof review[k] === "boolean") &&
     REVIEW_COUNTS.every((k) => isCount(review[k])) &&
     (review.witnesses === null || isCount(review.witnesses)) &&
@@ -235,6 +242,7 @@ function hasFacts(v: Raw): v is Raw & CertificateFacts {
     (gateFiles === null ||
       (Array.isArray(gateFiles) && gateFiles.every((p) => typeof p === "string"))) &&
     isMap(shas) &&
+    hasKeys(shas, SHAS.length) &&
     SHAS.every((k) => isShaOrNull(shas[k]))
   );
 }

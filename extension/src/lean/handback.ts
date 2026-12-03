@@ -109,14 +109,14 @@ function gapCause(steps: Step[]): string | undefined {
  * Why the run is ending, in the record's own words. The order is the order of USEFULNESS, not
  * recency: what the run's own gate complained about is what a developer can act on.
  */
-export function neededFromLog(steps: Step[]): string {
+export function neededFromLog(steps: Step[], onOrigin?: string): string {
   const reason =
     repairCause(steps) ??
     blockedCause(steps) ??
     gapCause(steps) ??
     budgetCause(steps) ??
     exhaustedCause(steps) ??
-    directReviewCause(steps) ??
+    directReviewCause(steps, onOrigin) ??
     endedBy(steps) ??
     newestReason(steps, "verify", "red") ??
     newestReason(steps, "ci", "red") ??
@@ -320,15 +320,15 @@ export async function handbackOutcome(
     // draft-publish arm takes none: nothing moved, and origin is never asked.
     let moved: Rewind | undefined;
     let originHead: string | undefined;
+    let onOrigin: string | undefined;
     if (heads.applies && heads.shippedHead === undefined) {
-      moved =
-        heads.verifiedHead === undefined
-          ? // `NO_HEAD`'s `reason` describes a push that did not run; this answers why the shipped head
-            // was never certified.
-            { ...NO_HEAD, noHeadReason: heads.reason }
-          : await rewind(heads.verifiedHead);
+      moved = heads.verifiedHead === undefined ? undefined : await rewind(heads.verifiedHead);
       // Read AFTER the rewind, so it is origin's post-move value.
-      originHead = (await readOrigin(ctx)) ?? heads.fallbackHead;
+      onOrigin = await readOrigin(ctx);
+      originHead = onOrigin ?? heads.fallbackHead;
+      // `NO_HEAD`'s `reason` describes a push that did not run; this answers why the head origin holds
+      // was never certified.
+      moved ??= { ...NO_HEAD, noHeadReason: handbackHeads(ctx.steps, onOrigin).reason };
     }
     // The draft-publish arm's facts are the run's own publish record, so an unreadable origin cannot swallow
     // the line that says the head is unverified.
@@ -337,7 +337,7 @@ export async function handbackOutcome(
       : headFacts(moved ?? NO_HEAD, originHead);
     const { render, ...record } = facts;
     body = handbackBody(ctx.issue, {
-      needed: neededFromLog(ctx.steps),
+      needed: neededFromLog(ctx.steps, onOrigin),
       frozen: frozenList(ctx.steps),
       branch: ctx.run.branch,
       ...(prUrl === undefined ? {} : { prUrl }),

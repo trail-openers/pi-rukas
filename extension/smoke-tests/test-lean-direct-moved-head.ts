@@ -6,6 +6,10 @@
  *  - (M) after an accepted fix round from X to Y the handback never claims the green at X for the shipped
  *    head: it gives the loop's own reading of Y and names X as the direct step's head alone;
  *  - (T) the same when the step throws after the round, and (P) when it starts on a head already past X;
+ *  - origin's own answer decides, whatever was recorded: (S) the reviewer pushed the branch, (D) origin
+ *    moved after a done review, (E) an ordinary review erred after its fix wave began, (R) a push was
+ *    reported failed and origin took it, (N) a recorded Y with origin at Z or back at X;
+ *  - (B) a fix nobody recorded the head of, with origin unreadable, is not told as the direct head;
  *  - (W) an ordinary fix wave's head has no reading, and no reading is claimed for it;
  *  - (O) with `PI_ENSEMBLE_LEAN_DIRECT_CERTIFY=0` no gate reading is quoted;
  *  - (F) with origin unreadable the recorded head is the moved one, not the direct head;
@@ -22,7 +26,7 @@ import { acceptanceComment } from "../src/lean/review-acceptance.ts";
 import { reviewOutcome } from "../src/lean/review.ts";
 import { renderPiSpec } from "../src/lean/spec.ts";
 import { buildOutcome, outcomeProblem } from "../src/lean/state-outcome.ts";
-import { type LeanRun, type Outcome, type Step, loadRun } from "../src/lean/state.ts";
+import { type LeanRun, type Outcome, type Step, createRun, loadRun } from "../src/lean/state.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import { ADD, B_FINDING, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
@@ -37,16 +41,29 @@ const body = `Make add() add.\n\n${renderPiSpec({
   size: "S",
 })}\n`;
 
+/** Another head on origin's run branch, pushed by somebody the run did not ask. */
+function pushOther(wt: string): void {
+  git(wt, "commit", "-q", "--allow-empty", "-m", "chore: another head");
+  git(wt, "push", "-q", "origin", `refs/heads/${BRANCH}`);
+}
+/** When `pushOther` runs, or that the fix round's push lands and is reported failed. */
+type More = "in-review" | "after-review" | "push-reported-failed";
+
 /** The whole run around a review of a delivered direct head; the handback's comment and the saved run. */
-async function whole(c: { fix: boolean; throws?: boolean; ahead?: boolean }) {
+async function whole(c: { fix: boolean; throws?: boolean; ahead?: boolean; more?: More }) {
   let posted = "";
   let run: LeanRun | undefined;
+  const review = reviewer(
+    c.fix ? { "proof-checks/b.sh": SUBTRACT_CHECK } : {},
+    [...(c.fix ? [B_FINDING] : []), "REVIEW: DONE"].join("\n"),
+  );
   const r = await direct(
     children(
-      reviewer(
-        c.fix ? { "proof-checks/b.sh": SUBTRACT_CHECK } : {},
-        [...(c.fix ? [B_FINDING] : []), "REVIEW: DONE"].join("\n"),
-      ),
+      async (spec) => {
+        if (c.more === "in-review")
+          pushOther(String(spec.cwd).replace(/\/\.worktrees\/.*/, "/.worktrees/lean-7"));
+        return review(spec);
+      },
       [
         (wt) => {
           put(wt, "feature.ts", ADD);
@@ -71,7 +88,14 @@ async function whole(c: { fix: boolean; throws?: boolean; ahead?: boolean }) {
       git(wt, "push", "-q", "origin", `refs/heads/${BRANCH}`);
     },
     ON,
-    async (ctx, deps) => {
+    async (ctx, given) => {
+      const exec: typeof given.exec = async (cmd, o) => {
+        const done = await given.exec(cmd, o);
+        if (c.more === "push-reported-failed" && o?.argv?.includes("push"))
+          throw new Error("the connection was lost after the push");
+        return done;
+      };
+      const deps = { ...given, exec };
       const of = (state: string) => async (): Promise<Outcome> => {
         const o = ctx.steps.find((s) => s.state === state)?.outcome;
         if (o === undefined) throw new Error(`no ${state} step`);
@@ -88,6 +112,7 @@ async function whole(c: { fix: boolean; throws?: boolean; ahead?: boolean }) {
           publish: of("publish"),
           review: async (h) => {
             const oc = await reviewOutcome(h, deps);
+            if (c.more === "after-review") pushOther(`${ctx.repoRoot}/.worktrees/lean-7`);
             if (c.throws === true) throw new Error("the step died after its round");
             return oc;
           },
@@ -114,6 +139,10 @@ for (const [tag, c, reading] of [
   ["M", { fix: true }, true],
   ["T", { fix: true, throws: true }, true],
   ["P", { fix: false, ahead: true }, false],
+  ["S", { fix: false, more: "in-review" }, false],
+  ["D", { fix: false, more: "after-review" }, false],
+  ["R", { fix: true, more: "push-reported-failed" }, true],
+  ["N fixed, then Z", { fix: true, more: "after-review" }, false],
 ] as const) {
   const { x, y, posted, steps } = await whole(c);
   assert(x !== y && posted.includes(`Shipped head: \`${y}\` (NOT verified)`), `(${tag}) Y ships`);
@@ -122,7 +151,7 @@ for (const [tag, c, reading] of [
     `(${tag}) no green at X, and no verdict about X, is told of the shipped head (${posted})`,
   );
   assert(
-    posted.includes(`after the direct step's head \`${short(x)}\``),
+    posted.includes(`not the direct step's head \`${short(x)}\``),
     `(${tag}) X is named as the direct step's head (${posted})`,
   );
   assert(
@@ -171,7 +200,7 @@ for (const [tag, c, reading] of [
   });
   for (const [what, steps, named] of [
     ["with its head", waved, `no gate of this run read \`${short(Y)}\``],
-    ["without one", log({ kind: "fixed" }), "no gate of this run read it"],
+    ["without one", log({ kind: "fixed" }), "no gate of this run read the fix"],
   ] as const) {
     const cause = directReviewCause(steps) ?? "";
     assert(
@@ -180,6 +209,43 @@ for (const [tag, c, reading] of [
     );
   }
   assert(handbackHeads(waved).fallbackHead === Y, "(W) the wave's head is the one to record");
+
+  /** The handback's comment over `outcome` with origin's branch at `origin`. */
+  const told = async (outcome: Outcome, origin: string | undefined): Promise<string> => {
+    let posted = "";
+    const steps = log(outcome);
+    const run = createRun({ issue: 7, version: "t", models: {}, baseSha: X, branch: BRANCH });
+    await handbackOutcome(
+      { repoRoot: "/nonexistent", issue: 7, run, steps, stepKey: "7:handback:0", now: () => 1 },
+      async (_r, _i, b) => {
+        posted = b;
+      },
+      undefined,
+      async () => origin,
+    );
+    return posted;
+  };
+  const Z = "c".repeat(40);
+  const unread = `no gate of this run read \`${short(Z)}\``;
+  const erred = await told({ kind: "error", message: "a lens threw", preFixHead: X }, Z);
+  assert(erred.includes(unread) && !erred.includes("green at"), `(E) Z has no reading (${erred})`);
+  const moved: Outcome = { kind: "done", directMoved: { head: Y, gate: "green" } };
+  const atZ = await told(moved, Z);
+  assert(atZ.includes(unread) && !/as green|green at/.test(atZ), `(N) origin at Z (${atZ})`);
+  const atX = await told(moved, X);
+  assert(
+    atX.includes(directGreenAt(X)) && !atX.includes(short(Y)),
+    `(N) origin back at X is the direct head (${atX})`,
+  );
+  const atY = await told(moved, Y);
+  assert(atY.includes(`gate read \`${short(Y)}\` as green`), `(N) origin at Y (${atY})`);
+  const blind = await told({ kind: "fixed" }, undefined);
+  assert(
+    blind.includes("the fix's head was not recorded") &&
+      blind.includes(`the direct step's head \`${short(X)}\` stands in for it`) &&
+      !/this head|green at/.test(blind),
+    `(B) the direct head is told as a stand-in (${blind})`,
+  );
 
   const oc = { kind: "done", directMoved: { head: Y, gate: "green" } };
   assert(

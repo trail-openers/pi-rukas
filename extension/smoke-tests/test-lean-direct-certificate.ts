@@ -220,6 +220,7 @@ for (const [what, facts] of [
     f(copy);
     return copy;
   };
+  const note = { note: "ok" };
   const bad: [string, unknown][] = [
     ["causes emptied", edit((o) => Object.assign(o, { causes: [] }))],
     ["certified set", edit((o) => Object.assign(o.certified, { unprovenWithholds: true }))],
@@ -248,6 +249,13 @@ for (const [what, facts] of [
       certify(withGate({ roster: JSON.parse('{"total":12,"editedFiles":[]}') })),
     ],
     ["a roster with a key of its own", certify(arrayRoster({ note: "ok" }))],
+    ["an unknown key in gate", certify(withGate(note))],
+    ["an unknown key in review", certify(withReview(note))],
+    ["an unknown key in shas", certify({ ...CLEAN, shas: { ...CLEAN.shas, ...note } })],
+    [
+      "an unknown key in criteria",
+      certify({ ...CLEAN, criteria: { commands: {}, manual: 0, test: 0, ...note } }),
+    ],
     ["garbage seconds", edit((o) => Object.assign(o.gate, { legSeconds: { roster: "1" } }))],
     ["garbage paths", edit((o) => Object.assign(o, { gateFiles: [{}] }))],
   ];

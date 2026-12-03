@@ -76,7 +76,7 @@ function newestDecidedThrough(
  * neither a `fixed` review, an errored review over a certified head, nor a draft publish gets
  * `{applies: false}` with no reason.
  */
-export function handbackHeads(steps: Step[]): HandbackFindings {
+export function handbackHeads(steps: Step[], onOrigin?: string): HandbackFindings {
   const newest = newestDecidedWorkStep(steps);
   if (newest?.outcome === undefined) return { applies: false };
   // The draft-publish arm: `build + exhausted` published this head and no green of this run covers it, so
@@ -104,7 +104,7 @@ export function handbackHeads(steps: Step[]): HandbackFindings {
       ? { applies: false }
       : {
           applies: true,
-          reason: directUnverifiedReason(steps),
+          reason: directUnverifiedReason(steps, onOrigin),
           fallbackHead: directRunHead(steps),
         };
   if (newest.outcome.kind === "error") {

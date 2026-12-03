@@ -317,15 +317,23 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     const gateStop = i.stopped();
     if (gateStop !== undefined) return `stopped before its gate: ${gateStop}`;
     const after = await gateAt(i);
-    const why = gateProblem(gate, after) ?? (await pushBranch(i, wt));
+    const rejected = gateProblem(gate, after);
+    const unpushed = rejected === undefined ? await pushBranch(i, wt) : undefined;
+    // Saved as the push lands, so a step that dies later still says the head is not the direct one. A
+    // push can be reported failed and have landed: the round is rejected, and origin is at its head.
+    if (
+      rejected === undefined &&
+      (unpushed === undefined || (await originHead(i, wt)) === newHead)
+    ) {
+      const gateRead = after.verifiedHead === newHead ? { gate: after.verdict } : {};
+      ctx.noteProgress?.({ directMoved: { head: newHead, ...gateRead } });
+    }
+    const why = rejected ?? unpushed;
     if (why !== undefined) {
       rejectedGate = after.verdict;
       return why;
     }
     current = newHead;
-    // Saved as the push lands, so a step that dies later still says the head is not the direct one.
-    const gateRead = after.verifiedHead === newHead ? { gate: after.verdict } : {};
-    ctx.noteProgress?.({ directMoved: { head: newHead, ...gateRead } });
     accepted++;
     gate = after;
     last = states;
