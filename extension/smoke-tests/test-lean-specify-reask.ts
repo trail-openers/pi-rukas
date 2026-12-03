@@ -9,8 +9,8 @@
  *   (2) the re-asked child still does not submit: the specify gap for exactly those ids, two dispatches;
  *   (3) a child that submitted every test criterion is never re-asked;
  *   (4) the re-ask is bounded by the step's budget: a re-ask past the turns ceiling is a budget stop;
- *   (5) `PI_ENSEMBLE_LEAN_SPECIFY_REASK=0` is the record captured from v0.15.1, field by field, with no
- *       session id minted (with `PI_ENSEMBLE_LEAN_SPECIFY_GAP_HANDBACK=0`, since v0.15.1 declined a gap);
+ *   (5) the re-ask arm is the record captured from v0.15.1, field by field, with no
+ *       session id minted;
  *   (6) an attempt the boundary refuses a row of takes the refusal retry, and the retry is never
  *       re-asked: two dispatches;
  *   (7) an attempt with an unreadable call is not re-asked;
@@ -24,7 +24,6 @@ import path from "node:path";
 import { DEFAULT_BUDGETS } from "../src/lean/config.ts";
 import { reaskMissing, reaskPrompt } from "../src/lean/specify-reask.ts";
 import type { DispatchResult } from "../src/types.ts";
-import { withEnv } from "./lib/env-scope.ts";
 import { ROOTS, submit } from "./lib/lean-specify-fixture.ts";
 import {
   IDS,
@@ -141,9 +140,12 @@ const marked = (reason: string | undefined): boolean =>
   assert(r.outcome?.dispatches?.length === 2, "(4) both children are billed");
 }
 
-// ── (5) the switch off is the record captured from v0.15.1 ──────────────────
-const off = { PI_ENSEMBLE_LEAN_SPECIFY_REASK: "0", PI_ENSEMBLE_LEAN_SPECIFY_GAP_HANDBACK: "0" };
-await withEnv(off, async () => {
+// ── (5) the retired lever is ignored: the shipped arm is the only arm ────────
+{
+  // #2657 retired the lever, so nothing reads an env value any more and pinning one here would
+  // only exercise a dead off-arm. What is graded is the shipped arm on its own: the record
+  // captured from the release whose behaviour the two switches together used to restore, which
+  // is the bytes the on arm has to keep — and the re-ask the off arm used to skip.
   const golden = JSON.parse(
     readFileSync(
       path.resolve(import.meta.dirname, "fixtures/lean-state/specify-reask-off-v0.15.1.json"),
@@ -157,9 +159,12 @@ await withEnv(off, async () => {
       `(5) ${k} is v0.15.1's (got ${JSON.stringify(got[k])}, want ${JSON.stringify(golden[k])})`,
     );
   const runIds: (string | undefined)[] = [];
-  await runPartial(36, { runIds });
-  assert(runIds.length === 1 && runIds[0] === undefined, "(5) no session id is handed to spawn");
-});
+  const r = await runPartial(36, { runIds });
+  assert(
+    r.dispatched === 2 && runIds[0] !== undefined && runIds[1] === runIds[0],
+    `(5) the retired lever is ignored: still re-asked, once, on the same session (${String(r.dispatched)} dispatches, ${JSON.stringify(runIds)})`,
+  );
+}
 
 // ── (6) a refused row takes the refusal retry, and the retry is never re-asked ─
 {

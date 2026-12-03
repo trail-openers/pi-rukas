@@ -67,8 +67,6 @@ export const GOLDEN_CHANGED_SETS: readonly (readonly string[])[] = [
   ["src/000-not-a-real-module.ts"],
   ["smoke-tests/test-work-driver-verify-select.ts"],
   ["src/work-driver-verify-shared.ts"],
-  
-  
   [],
 ];
 

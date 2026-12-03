@@ -32,22 +32,18 @@ import { leanStepDeadlineBoundEnabled } from "../../src/lean-step-deadline-bound
 // byte-identity by test-lean-build-reask-off-arm.ts.
 import { leanBuildReaskEnabled } from "../../src/build-reask.ts";
 import { leanDirectFirstEnabled } from "../../src/lean-direct-first-switch.ts";
-import {
-  leanProjectRosterEnabled,
-  leanRosterTierLocationEnabled,
-} from "../../src/lean/project-roster-switch.ts";
+import { leanRosterTierLocationEnabled } from "../../src/lean/project-roster-switch.ts";
 import { leanRosterBaseSetupEnabled } from "../../src/lean/roster-base-setup-switch.ts";
 import { leanDetectVerifyEnabled } from "../../src/lean/config-detect.ts";
-import { leanFullTierOperandEnabled } from "../../src/lean/full-tier-operand-switch.ts";
 import { leanPreVerifySharePercent } from "../../src/lean/pre-verify-share-switch.ts";
+import { leanFullTierOperandEnabled } from "../../src/lean/full-tier-operand-switch.ts";
 import { leanPreflightProbeContainEnabled } from "../../src/lean/preflight-probe-switch.ts";
-import { leanPrefixHeadEnabled } from "../../src/lean/review-log.ts";
-import { leanRunnerPreflightEnabled } from "../../src/lean/runner-preflight-switch.ts";
-import { leanSpecifyGapHandbackEnabled } from "../../src/lean/specify-gap-switch.ts";
 import { leanSpecifyPreservesEnabled } from "../../src/lean-specify-preserves-switch.ts";
 import { leanOracleRepairEnabled } from "../../src/lean-oracle-repair-switch.ts";
 import { leanBuildBlockedSingleClaimEnabled } from "../../src/lean-blocked-single-claim-switch.ts";
-import { leanSpecifyReaskEnabled } from "../../src/lean/specify-reask.ts";
+// #2644 — the bound on ONE model request inside a lean step; the reader sits at `src/`'s top level
+// because the lever is spawn policy, not engine state.
+import { leanRequestStallEnabled } from "../../src/request-stall-policy.ts";
 import { claimScanEnabled, evidenceSupplyEnabled } from "../../src/lens-evidence.ts";
 import { lensLargeDiffEnabled } from "../../src/lens-large-diff-switch.ts";
 import { lensIncompleteForcesFull } from "../../src/lens-review-incomplete-switch.ts";
@@ -58,7 +54,6 @@ import { pendingShutdownBoundMs } from "../../src/pending-jobs-signal.ts";
 import { planCacheTtlMs } from "../../src/plan-investigation-cache.ts";
 // #2644 — the bound on ONE model request inside a lean step; the reader sits at `src/`'s top level
 // because the lever is spawn policy, not engine state.
-import { leanRequestStallEnabled } from "../../src/request-stall-policy.ts";
 import { leanReviewIncompleteHeadEnabled } from "../../src/lean-review-incomplete-head-switch.ts";
 import {
   developerBashBoundSeconds,
@@ -119,6 +114,7 @@ import { stepNoticeThresholdMs } from "../../src/work-driver-step-notice.ts";
 import { timeoutFlagPrecedenceEnabled } from "../../src/work-driver-timeout-flag-precedence-switch.ts";
 import { verifyTimeoutMs } from "../../src/work-driver-verify-budget.ts";
 import { verifyPytestDisabled } from "../../src/work-driver-verify-cmd.ts";
+import { verifyEnvFaultEnabled } from "../../src/work-driver-verify-env-fault-switch.ts";
 import { verifyCommandCriteriaEnabled } from "../../src/work-driver-verify-develop-command-criteria.ts";
 import { testDeleteTolerance } from "../../src/work-driver-verify-develop-helpers.ts";
 import {
@@ -212,17 +208,8 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   // gate's LIVE loop (env deleted) pins "unset means on". (#2439 retired the probe's
   // COLLECTABLE switch, keeping its default: `preflight-probe-switch.ts`.)
   ["PI_ENSEMBLE_LEAN_PREFLIGHT_PROBE_CONTAIN", leanPreflightProbeContainEnabled],
-  // The lean review seats' spec split. The reader is `v !== "0"`, so the LIVE
-  // assertion in the gate (env deleted) pins "unset means on".
-  ["PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT", leanRunnerPreflightEnabled],
-  // The specify re-ask for unsubmitted criteria; its arms are pinned by test-lean-specify-reask.ts.
-  ["PI_ENSEMBLE_LEAN_SPECIFY_REASK", leanSpecifyReaskEnabled],
   // Default OFF: the reader is `v === "1"`, so the LIVE loop pins "unset means off".
   ["PI_ENSEMBLE_LEAN_DETECT_VERIFY", leanDetectVerifyEnabled],
-  // The specify gap's handback. The reader is `v !== "0"`, so the gate's LIVE loop (env
-  // deleted) pins "unset means on"; the truth table, docs row and both arms' goldens are
-  // pinned by test-lean-specify-gap-handback.ts.
-  ["PI_ENSEMBLE_LEAN_SPECIFY_GAP_HANDBACK", leanSpecifyGapHandbackEnabled],
   // The specify preservation declaration: its default is pinned here, its truth table, its off-arm
   // byte-identity and its docs row by `test-lean-specify-preserves.ts`.
   ["PI_ENSEMBLE_LEAN_SPECIFY_PRESERVES", leanSpecifyPreservesEnabled],
@@ -236,15 +223,10 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   // The truncated-fixer continuation: its default is pinned here, its truth table by
   // `test-lean-review-fix-reask-pure.ts` and its off arm by
   // `test-lean-review-fixer-truncation-off-arm.ts`.
-  // #2428 — `verify` judges the project's own pre-existing tests. The reader is
-  // `v !== "0"`, so the gate's LIVE loop (env deleted) pins "unset means on"; the truth
-  // table, the off arm's bytes and the docs row are pinned by
-  // test-AC5-project-roster-switch.ts and test-AC7-project-roster-docs.ts.
   // The pre-verify share: its default is pinned here, its truth table, its inert arms and its
   // docs row by `test-lean-pre-verify-share-switch.ts`.
   ["PI_ENSEMBLE_LEAN_PRE_VERIFY_SHARE", leanPreVerifySharePercent],
   ["PI_ENSEMBLE_LEAN_DIRECT_FIRST", leanDirectFirstEnabled],
-  ["PI_ENSEMBLE_LEAN_PROJECT_ROSTER", leanProjectRosterEnabled],
   ["PI_ENSEMBLE_LEAN_ROSTER_BASE_SETUP", leanRosterBaseSetupEnabled],
   ["PI_ENSEMBLE_LEAN_ROSTER_TIER_LOCATION", leanRosterTierLocationEnabled],
   ["PI_ENSEMBLE_LEAN_FIXER_TRUNCATION_REASK", leanFixerTruncationReaskEnabled],
@@ -253,9 +235,6 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   // deleted) pins "unset means on"; the arms, the off-arm golden and the docs row are pinned by
   // test-2633-full-tier-relative-operand.ts.
   ["PI_ENSEMBLE_LEAN_FULL_TIER_OPERAND", leanFullTierOperandEnabled],
-  // #2199 — the review fix wave's saved pre-fix head; truth table and off arm in
-  // test-lean-prefix-head.ts.
-  ["PI_ENSEMBLE_LEAN_PREFIX_HEAD", leanPrefixHeadEnabled],
   // #2644 — the hung-request lever. The reader is `v !== "0"`, so the gate's LIVE loop (env deleted)
   // pins "unset means on"; the truth table, the docs row and the off arm are pinned by
   // test-lean-request-stall-switch.ts and test-lean-request-stall-off-arm.ts.
@@ -335,6 +314,10 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   // the LIVE loop's deleted env pins "unset means on"; the truth table and the off
   // arm's byte-identity are pinned by test-verify-select-changed-paths-off-arm.ts.
   ["PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS", () => changedPathRulesEnabled()],
+  // #2679 — the verify environment-fault arm. Same reader shape (`!== "0"`), so
+  // the LIVE loop's deleted env pins "unset means on"; the truth table, the docs
+  // row and the off arm's byte-identity are pinned by test-verify-env-fault-switch.ts.
+  ["PI_ENSEMBLE_VERIFY_ENV_FAULT", verifyEnvFaultEnabled],
 ];
 
 /** The switch that would override a dimension's own default is cleared too. */

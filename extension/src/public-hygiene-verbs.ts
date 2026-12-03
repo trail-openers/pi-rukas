@@ -11,12 +11,8 @@
  * collected texts would report no surface for a publish that plainly carries one.
  */
 
-import {
-  REUSED_MESSAGE_REASON,
-  STDIN_MESSAGE_REASON,
-  commitCluster,
-  namesCommitMessageFlag,
-} from "./public-hygiene-commit-flags.ts";
+import { REUSED_MESSAGE_REASON, namesCommitMessageFlag } from "./public-hygiene-commit-flags.ts";
+import { COMMIT_FLAG_READERS } from "./public-hygiene-commit-message.ts";
 import { commitMessageReuse } from "./public-hygiene-commit-reuse.ts";
 import { apiFileOperand, readPublishFile } from "./public-hygiene-files.ts";
 import { GH_PUBLISH_FLAGS, ghFlagKey } from "./public-hygiene-gh-flags.ts";
@@ -58,10 +54,6 @@ const API_PUBLIC_PATH =
 const API_FIELD_FLAGS = new Set(["-f", "-F", "--field", "--raw-field"]);
 const API_FIELD_FILE_FLAGS = new Set(["-F", "--raw-field"]);
 const API_WRITE_METHODS = new Set(["POST", "PATCH", "PUT"]);
-
-/** git commit flags whose value is the message. */
-const COMMIT_MESSAGE_FLAGS = new Set(["-m", "--message"]);
-const COMMIT_MESSAGE_FILE_FLAGS = new Set(["-F", "--file"]);
 
 /**
  * Is `argv` a `gh <noun> <publish-verb> …`? Returns the noun, or undefined.
@@ -375,79 +367,7 @@ export function scanGitCommit(argv: string[], cwd: string, scan: PublishScan): v
     scan.problems.push({ location: "commit message", reason: REUSED_MESSAGE_REASON });
     return;
   }
-  for (let i = 0; i < argv.length; i++) {
-    const w = argv[i] ?? "";
-    const cluster = commitCluster(w);
-    if (cluster !== undefined) {
-      scan.textSurfaceNamed = true;
-      // A cluster carrying a reuse letter (`-ac HEAD`, `-qc HEAD`, `-amc`) takes
-      // its message from ANOTHER commit, so the tail is not prose and no text this
-      // guard can read is in the command — the same refusal as a bare `-c`/`-C`,
-      // asked BEFORE the file/text branches so a bundled `-amc` is never read as
-      // a message of `c`.
-      if (cluster.reuses === true) {
-        scan.problems.push({ location: "commit message", reason: REUSED_MESSAGE_REASON });
-        continue;
-      }
-      // A bundled cluster (`-am`, `-qmx`, `-aF<file>`, `-F=x.md`) carries its
-      // value in the rest of the word after the last `m`/`F`, or in the next word
-      // when that tail is empty. Everything after the letter belongs to the VALUE
-      // — with at most one `=` consumed as getopt's argument separator — which is
-      // why `-amq SECRET` publishes `q SECRET` and `-F=x.md` opens `x.md`.
-      if (cluster.kind === "commit message file") {
-        const file = cluster.tail === "" ? (argv[i + 1] ?? "") : cluster.tail;
-        if (cluster.tail === "") i++;
-        if (file === "-") {
-          scan.problems.push({ location: "commit message", reason: STDIN_MESSAGE_REASON });
-          continue;
-        }
-        const read = readPublishFile(file, cwd, "commit message");
-        if (read.problem) scan.problems.push(read.problem);
-        else if (read.text !== undefined)
-          scan.texts.push({ location: "commit message", text: read.text, generic: true });
-        continue;
-      }
-      if (cluster.tail !== "") {
-        if (cluster.tail === "-") {
-          scan.problems.push({ location: "commit message", reason: STDIN_TEXT_REASON });
-          continue;
-        }
-        scan.texts.push({ location: "commit message", text: cluster.tail, generic: true });
-        continue;
-      }
-      const next = argv[i + 1];
-      if (next === "-")
-        scan.problems.push({ location: "commit message", reason: STDIN_TEXT_REASON });
-      else if (next !== undefined)
-        scan.texts.push({ location: "commit message", text: next, generic: true });
-      i++;
-      continue;
-    }
-    for (const flag of COMMIT_MESSAGE_FLAGS) {
-      // Same reader as the gh text flags: `-msecret` carries the message in the
-      // flag word, and reading the NEXT word instead scanned a one-word commit
-      // message as nothing while the term sat in `-msecret` itself.
-      const v = textFlagValue(argv, i, flag);
-      if (v !== undefined) {
-        scan.textSurfaceNamed = true;
-        // `-m -` / `-m=-`: git reads the message from standard input, so the
-        // literal `-` is no message at all and scanning it would be a pass.
-        if (v.value === "-")
-          scan.problems.push({ location: "commit message", reason: STDIN_TEXT_REASON });
-        else scan.texts.push({ location: "commit message", text: v.value, generic: true });
-        i += v.used;
-      }
-    }
-    for (const flag of COMMIT_MESSAGE_FILE_FLAGS) {
-      if (w !== flag && !w.startsWith(`${flag}=`)) continue;
-      scan.textSurfaceNamed = true;
-      const v = valueAfter(argv, i);
-      if (!v) continue;
-      const read = readPublishFile(v.value, cwd, "commit message");
-      if (read.problem) scan.problems.push(read.problem);
-      else if (read.text !== undefined)
-        scan.texts.push({ location: "commit message", text: read.text, generic: true });
-      i += v.used;
-    }
+  for (const part of COMMIT_FLAG_READERS) {
+    part(argv, cwd, scan);
   }
 }

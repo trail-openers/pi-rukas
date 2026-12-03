@@ -255,8 +255,8 @@ back rather than declining the issue at exit 11. A spec that fails readiness is 
 **Fix:** read the dropped-file reasons. A test that exited 0 on the base either asserts too little or
 describes behaviour the base already has; if the criterion already holds, the issue is done or its
 criterion needs restating; otherwise remove the finished run's `.pi/lean-state/<issue>.json` (a
-finished record answers a second run with its stamped result) and re-run.
-`PI_ENSEMBLE_LEAN_SPECIFY_GAP_HANDBACK=0` restores the exit-11 decline for a host that keys on it.
+finished record answers a second run with its stamped result) and re-run. The gap has no lever: it
+hands back, and a `no-red-test` decline at exit 11 means the spec itself failed readiness.
 
 ### Symptom: a red-test-gap handback names a criterion that was meant to keep holding
 
@@ -354,10 +354,9 @@ and `test-lean-nested-submit-steps.ts` (the pin).
 `the test runner could not run a test file: <the rendered verify.test command> — <the runner's first
 lines>`, with no adversary dispatched and no test frozen. The sibling shape of the same hand-back is
 `the worktree's submodules could not be initialised in <worktree>: git submodule update --init
---recursive — …`. Both are exit **10**, and both are one switch: `PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT=0`
-restores v0.14.71, which ran no probe and no submodule initialisation at all — the same run then ends
-on the red proof's gap: a handback at exit 10 (`failure.kind: "red-test-gap"`), or, with
-`PI_ENSEMBLE_LEAN_SPECIFY_GAP_HANDBACK=0` as well, `not-ready` at exit 11 with the ordinary decline.
+--recursive — …`. Both are exit **10** and both are unconditional: the probe and the reset's submodule
+pass shipped on, and the lever that could take them out was retired with #2657, so a run cannot be
+moved back onto the red proof's gap.
 
 **Cause:** the step asked the project's own runner one question before paying an adversary — *can you
 run a test file at all?* — and the runner could not. It is handed an EMPTY test file (removed again on
@@ -379,10 +378,9 @@ and the reason was the probe's own name rather than anything about the project's
 inside `verify.testDir` (checked against the project's own `testGlob` so the runner can never collect
 the probe as one of its tests), and an exit 4 there is read as *the runner rejected the probe file* —
 recorded on the step's reason and the run goes on to the adversary, since the bench answered and this
-step's filename is what did not. **On an older release the workaround is
-`PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT=0`**, which runs no probe at all: the run is then judged by the red
-proof alone and ends on its gap (`red-test-gap`, exit 10; the exit-11 decline with
-`PI_ENSEMBLE_LEAN_SPECIFY_GAP_HANDBACK=0` too) rather than on the preflight's hand-back.
+step's filename is what did not. **On an older release the workaround was
+`PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT=0`**, which ran no probe at all; #2657 retired it, so on the
+shipped build the probe is unconditional and the runner itself has to be made able to run a test file.
 `PI_ENSEMBLE_LEAN_PREFLIGHT_PROBE_CONTAIN=0` restores only the probe parent's containment check; the
 Python probe's name and its exit-4 reading have no lever — they are the behaviour. Before this check existed, none of those printed anything naming the file, so the red
 proof graded the run "unclear", `specify` declined with `criterion ACn has no red test`, and the issue
@@ -431,19 +429,18 @@ A missing `verify.test` is NOT this hand-back: `ready` refuses it first, as a se
 ([`failure.kind: "setup"`](#symptom-work-lean-hands-back-at-once-with-failurekind-setup)).
 Note also that the probe is not the only place this step can hand back on the environment: a base
 whose submodules cannot be populated fails earlier, in the worktree preparation that runs
-before it. Both are `PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT=0` away, and that switch is the OUTER
-gate — with it at `0` no lean reset asks git to populate a submodule at all (not specify's, not
-`build`'s fold, not the review fix round's), so the run looks as if it never had a submodule pass.
-With the gate open the run is seeded from the superproject, so an un-populated submodule is a
-DISCLOSURE naming the path, not a hand-back. A runner that dies on
-the probe-shaped file is graded by the red proof alone, exactly as v0.14.71 graded it.
+before it. Both gates are always on — every lean reset asks git to populate the submodules its
+own `clean -fdx` de-populated (specify's, `build`'s fold, and the review fix round's), and every
+`specify` pays the probe. The run is seeded from the superproject, so an un-populated submodule is
+a DISCLOSURE naming the path, not a hand-back. A runner that dies on
+the probe-shaped file is graded by the red proof alone.
 
 ### Symptom: a derived lean run stops on `criterion ACn has no red test; … exited 0 on base` for a "still passes" line
 
 **Cause:** the derived contract made a ticket line that only asks existing checks to keep passing
 ("the existing checks and the build still pass") into a criterion of its own. Such a line is green
 on the base, so no red test for it can exist, and `specify` ends the run on that gap (a handback at
-exit 10, or the exit-11 decline with `PI_ENSEMBLE_LEAN_SPECIFY_GAP_HANDBACK=0`).
+exit 10).
 
 **Fix (shipped):** derive sets such lines aside as regression guards, which the run's full verify
 tier enforces at `ci` — so the project needs a full tier (`verify.full` or `.pi/verify-cmd`). A wording the guard rule does not recognise
@@ -1536,6 +1533,31 @@ substitution are the accepted false positive: they are rare, the remedy is one f
 alternative is a quote model with the holes above. Refusing them also keeps the guard consistent
 with the shape it has always refused, a single-quoted `$(…)`.
 
+### A `git commit-tree -m` / `-F` was refused as a publish the guard could not see
+
+**Symptom:** A plumbing commit — `git commit-tree <tree> -p <parent> -m "…"`, or the same with
+`-F <message-file>` — is blocked with a sentence saying the command looks like a publish but the
+public hygiene guard could not see the publish in it, and advising `--body-file`. The message is
+plain prose and nothing about it is private.
+
+**Cause:** no longer a cause, and worth knowing because the refusal you used to get was the guard
+failing closed on its own blind spot. The commit reader recognised only the plain verb word, and
+git's answer for the plumbing form is `commit-tree`; the raw-text backstop matched the same command
+anyway, so the reader saw no message while the backstop saw a publish. That pair is a refusal by
+design — an unchecked publish is not a clean one — but the command it refused was the one a
+developer actually runs. The plumbing verb is now registered positively in `public-hygiene-plumbing.ts`
+and its message is read through the same flag grammar `git commit` uses (`-m`/`--message`,
+`-F`/`--file`, the glued and the bundled spellings), so a clean message passes and a denylisted one
+is refused on its content.
+
+**Fix:** none needed for a clean message. When the refusal instead names a **denylist line** or
+says the message could not be read, it is this module's own sentence, and it names the verb, the
+cause and the denylist line number — never the term, and never a body file, which the plumbing verb
+has no use for. For the unreadable case the shapes are a message on standard input (`-F -`) or a
+message lifted from another commit (`-c`/`-C`/`--reuse-message`): pass the message with `-m` on the
+command line, or with `-F <message-file>` inside the working directory, and run it again. The tree
+and parent operands are object ids and are never read as the message.
+
 ### A push was refused but the commits look fine
 
 **Cause:** The scan reads the **outgoing range**, and the range comes from the
@@ -1550,7 +1572,23 @@ history minus everything already on a remote-tracking ref: `git log <srcs> --not
 already public). `--all`/`--branches`/`--mirror` and `--tags` are listed by
 category. A `-d`/`--delete` push, or a refspec with an empty source, publishes no
 commits and is scanned clean. A source that does not resolve is a refusal, never
-a clean range. Non-github.com remotes are not push-scanned (a private remote is
+a clean range, and the refusal names the read that failed: `git rev-parse --verify
+--quiet <src>^{commit}`, the source it was asked about, the directory it ran in, and
+git's exit — with git's own verdict stated plainly on each side of the divide
+(`git says the ref is absent` for an exit git reserves for a missing ref, `git could
+not be asked` for any other non-zero exit, for a read a harness killed, and for the
+exit-0-with-no-object-id case a shim or a wrapper produces, where the refusal also
+says in words that there was no non-zero exit and prints what git printed instead).
+Before that sentence existed every failed read collapsed into one shared clause, so
+the agent had no subcommand, source, directory or exit to act on. Four things it
+never does: it never repeats the shared sentence's subject (the read is the subject of
+its own clause), it never names a source or a directory the operator's denylist
+matches (it prints `a name withheld by the private denylist` instead of the term), it
+never uses the body-file remedy that belongs to a publish text, and it never decides
+what git meant by reading git's prose — under `--quiet` an absent ref exits 1 with an
+empty stderr, the same stderr a probe outside any repository leaves, so the divide
+above is drawn from the EXIT SHAPE and nothing here greps for `Needed a single
+revision`. Non-github.com remotes are not push-scanned (a private remote is
 not the public forge).
 
 **The remote may be a URL, and then the URL is the target.** `git push
@@ -1586,9 +1624,13 @@ read it used to look like.
 **Fix:** `git log --format=%B <srcs> --not --remotes` and read the messages; the
 refusal names the short sha and the path, so `git show <sha>` finds the line.
 Amend or rebase the offending commit and push again. If the refusal instead says
-the range *could not be read*, the cause is git (an unreadable remote URL, a hung
-`git log`) and the fix is to make that read work — a range nobody read is not a
-clean range.
+the range *could not be read*, the cause is the read it names, and the sentence
+carries the fact to act on: for a push source, `git says the ref is absent` means
+the refspec names a ref this clone does not have (`git <verb> --dry-run` and
+`git log -1 <source>` confirm it, and the directory printed is the one git was
+asked in — check it against your `-C`); `git could not be asked` means git itself
+failed (a non-repository directory, a dubious ownership, a killed or hung git) and
+the fix is to make that read work. A range nobody read is not a clean range.
 
 ### `bin/pre-push-hygiene.sh` does nothing on a human push
 
@@ -2461,7 +2503,7 @@ Every cap id the driver can record has exactly one row in this table (`extension
 | `review-incomplete` | At least one lens gave no verdict, so the six-pass review is incomplete: the diff was not fully reviewed, which is not a rejection. The cap's evidence names each such lane and why — failed its retries, stopped by a cap, returned silence, or `not reviewed` because it gave no verdict within its run bound (`PI_ENSEMBLE_LENS_BOUND_MS`, 30 min, shortened so a round never runs past the review-loop budget, then ended `PI_ENSEMBLE_CHILD_BOUND_GRACE_MS` later and not retried, [#1564](https://github.com/trail-openers/pi-rukas/issues/1564)). The cycle hands off: a draft PR is not marked ready, and nothing is merged. `work-lean` raises the same cap (not `awaiting-human-merge`) for a `ready` PR whose newest `review` step left a lane unjudged or died without recording one — there `issues[].reviewComplete` is `false` and `gates.review.kind` says which of the two happened. | Re-run `/work N` (or `/work-lean N`); read the lane's lens dispatch via `/runs` if it recurs. |
 | `token-budget` | A subagent crossed the cumulative token budget you armed for its role (`PI_ENSEMBLE_TOKEN_BUDGET_<ROLE>`) — a cost cap, not a provider fault, and no role has a built-in budget. See "Lens lanes report findings then get killed after a few minutes", which owns the why and the sizing. | Unset the variable (the default). Only size a ceiling deliberately — that section says what the number counts and where it has to sit. |
 | `verify-baseline-red:<step>` | The verify command already fails at the cycle's base commit, in the same way. See "`verify-baseline-red:<step>`: the gate was already red at the base commit". | Fix the base first. |
-| `verify-env:<step>` | The system refused to start a process, so the gate never ran. See "What `verify-failed:<step>` means, and the caps that split from it". | Free the host's resources, then re-run. |
+| `verify-env:<step>` | The verify gate reached no verdict on the change. Two shapes raise it: the system refused to start a process, so the command never ran (`[host-resource-exhaustion]`), or the command ran and imported nothing — every collected module died on the same import error and no test row failed (`[verify-env-fault]`), so nothing about the change was judged. See "What `verify-failed:<step>` means, and the caps that split from it". | For the fork shape: free the host's resources, then re-run. For the import-fault shape: sync the environment the project's lockfile pins in the worktree (provisioning owns that; the gate never installs), then re-run — do not read the diff first, it was never judged. |
 | `verify-failed:<step>` | The verify gate ran and judged the change red. See "Outcome-verification gates — `verify-failed:<step>` cap-hits". | Read the per-check evidence in the handoff and fix the code. |
 | `verify-timeout:<step>` | The verify command hit its time bound and reached no verdict. See "`verify-timeout:<step>`: the gate did not finish". | As that section says. |
 | `toolchain-unsound` | #1879 — the pinned type-checker accepted a file with a known type error (`TS2322` never printed), so every green typecheck this cycle reported means nothing. NOT a verdict on the code: the compiler was the failure. See "A green typecheck meant nothing: `toolchain-unsound`". | Reinstall dependencies (`bun install --frozen-lockfile --force` in the package directory), then re-run `/work N --restart`. `PI_ENSEMBLE_TOOLCHAIN_CANARY=0` skips the check and the notes then say so. |
@@ -3796,7 +3838,7 @@ After the `develop` step (when every branch claims success) and after the `commi
 | Cap | Meaning | Before #1349 |
 |---|---|---|
 | `verify-timeout:<step>` | Every failure is a verify run killed at its bound. | (#1324) `verify-failed:<step>` |
-| `verify-env:<step>` | The system refused to start a process (`[host-resource-exhaustion]`). Every failure is that or a timeout. | `verify-failed:<step>` |
+| `verify-env:<step>` | Every failure is a run that reached no verdict: the system refused to start a process (`[host-resource-exhaustion]`), or the command ran and imported nothing (`[verify-env-fault]` — every collected module died on the same import error, no test row failed). Every failure is one of those, or a timeout. | `verify-failed:<step>` |
 | `verify-baseline-red:<step>` | The base-commit probe found the verify command red without the change (`[baseline-red]`) for the same verify command the probe re-ran. | `verify-failed:<step>` |
 | `pr-not-open:<step>` | The cycle's PR was merged or closed when the step started: the commit-pr re-entry refusal, or the PR-gone park. | `verify-failed:<step>` |
 | `fix-pass-park` | The adversarial fix pass parked on its own check (scope fence, no-op pass, comment retention, a read that failed closed). | `verify-failed:develop` |
@@ -4937,7 +4979,7 @@ project already does for its `test.xml`): the step demands a clean tree afterwar
 otherwise report its own scratch bytes as a tier leaving the worktree dirty.
 
 For a project that genuinely has no runnable pre-existing suite, the lever is
-`PI_ENSEMBLE_LEAN_PROJECT_ROSTER=0`: no project test runs, no roster is required, and the land gate
+no project test runs, no roster is required, and the land gate
 asks only the verdict kinds it asked before this gate existed. It is the whole arm in one knob —
 there is no way to keep the roster's red and drop its hand-back, which is deliberate: a gate whose
 refusal is optional is a gate that reports green on the tests it skipped.
@@ -4971,7 +5013,7 @@ merge cap is not offered on a head land refuses.
 
 Source: `extension/src/lean/verify-roster.ts` (enumeration, both runs, the report parser, the
 base-version runs), `extension/src/lean/verify.ts` (the hand-backs), `extension/src/lean/engine-facts.ts`
-(the land gate), `extension/src/lean/project-roster-switch.ts` (the lever); pinned by
+(the land gate); pinned by
 `extension/smoke-tests/test-AC1-project-roster-handback.ts` and friends.
 
 ### Symptom: a green verified head comes back after a review error

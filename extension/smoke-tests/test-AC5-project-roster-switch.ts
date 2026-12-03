@@ -1,20 +1,22 @@
 #!/usr/bin/env bun
 /**
- * #2428 AC5 — the lever, and what "off" has to mean.
+ * #2428 AC5 — what the roster's ABSENCE has to mean.
  *
- * `PI_ENSEMBLE_LEAN_PROJECT_ROSTER` gates the whole arm, defaults ON, and only the literal `"0"`
- * takes it off. Off has to be the behaviour that shipped before the roster existed — the same outcome
- * kind, the same reason text, and no `projectRoster` key on the step-log record — because the only
- * way to undo a gate that turned out to misgrade is to run it the way it ran yesterday, and an "off"
- * that differs from yesterday in some field nobody thought to check is not an undo.
+ * Off is the behaviour that shipped before the roster existed — the same outcome kind, the same
+ * reason text, and no `projectRoster` key on the step-log record — because the only way to undo a
+ * gate that turned out to misgrade is to run it the way it ran yesterday, and an "off" that differs
+ * from yesterday in some field nobody thought to check is not an undo.
  *
- * So the goldens are not invented here: each off-arm run is compared against the SAME case run with
+ * #2657 retired `PI_ENSEMBLE_LEAN_PROJECT_ROSTER`: the arm is the shipped behaviour now, so these
+ * cases ask for it through the fixture's `rosterOff` flag, which takes the builder away from the
+ * step one level below where the lever used to be read. What they hold the step to is unchanged.
+ *
+ * So the goldens are not invented here: each arm run is compared against the SAME case run with
  * the roster's fields simply absent from what the step could have written. That is why the reason is
  * compared whole rather than by prefix, and why the record is checked for the key's absence rather
  * than for emptiness — `projectRoster: undefined` and no key at all are different bytes in the log.
  */
 import { rmSync } from "node:fs";
-import { withEnv } from "./lib/env-scope.ts";
 import { ROOTS, runVerify } from "./lib/lean-verify-fixture.ts";
 import { NO_REPORT_SENTINEL } from "./lib/lean-verify-roster.ts";
 import { PASS_TIER } from "./lib/lean-verify-tiers.ts";
@@ -30,18 +32,10 @@ function assert(cond: boolean, msg: string): void {
 }
 
 /**
- * One case run with the lever pinned to `value`, and the environment put back exactly as found.
- *
- * `withEnv` owns the restore, including deleting an absent variable rather than blanking it, which is
- * what makes `undefined` mean "unset" rather than "empty". It returns void, so the case's result is
- * carried out in a box rather than as the callback's return value.
+ * One case run with the roster taken out of the step, the way the pre-roster release ran it.
  */
-async function withRoster<T>(value: string | undefined, body: () => Promise<T>): Promise<T> {
-  let out!: T;
-  await withEnv({ PI_ENSEMBLE_LEAN_PROJECT_ROSTER: value }, async () => {
-    out = await body();
-  });
-  return out;
+async function withoutRoster<T>(body: (off: { rosterOff: true }) => Promise<T>): Promise<T> {
+  return body({ rosterOff: true });
 }
 
 /** What a step may write for the roster: whether the KEY is there, and what it holds. */
@@ -102,7 +96,7 @@ function caseOf(issue: number, opts: { headFailsOne?: boolean } = {}) {
 {
   // Default on: no environment at all, and the roster is built. A default an operator has to opt into
   // is a default that never runs, and Part A's whole claim is that the project's tests are judged.
-  const on = await withRoster(undefined, () => runVerify(caseOf(2470, { headFailsOne: true })));
+  const on = await runVerify(caseOf(2470, { headFailsOne: true }));
   assert(
     // The case carries a test that was green at the base and fails at head: a base leg is only owed
     // when the head run failed something, so an arm that asks for both legs needs a failure, and the
@@ -117,7 +111,7 @@ function caseOf(issue: number, opts: { headFailsOne?: boolean } = {}) {
   );
   // The roster field is only ever written on a GREEN (a red carries a reason, not a record — AC2),
   // so the field's arm is a clean run of the same case, not the failing one above.
-  const clean = await withRoster(undefined, () => runVerify(caseOf(2480)));
+  const clean = await runVerify(caseOf(2480));
   const defaultField = rosterField(clean.outcome);
   assert(
     defaultField.has && typeof defaultField.value === "object",
@@ -128,18 +122,11 @@ function caseOf(issue: number, opts: { headFailsOne?: boolean } = {}) {
 // Only the literal "0" takes the arm off. Every near-miss keeps it on, because a lever that reads
 // "false", "off" or "" as off is a lever an operator will believe they pulled while the gate is
 // still running — and here the asymmetry cuts the other way, so the conservative reading is "on".
-for (const value of ["1", "true", "false", "off", "", "0 ", "00"]) {
-  const r = await withRoster(value, () => runVerify(caseOf(2471, { headFailsOne: true })));
-  assert(
-    (r.rosterHeadRuns ?? 0) === 1 && (r.rosterBaseRuns ?? 0) === 1,
-    `(literal) "${value}" is not "0", so the roster ran the suite in both trees (${String(r.rosterHeadRuns)} head, ${String(r.rosterBaseRuns)} base)`,
-  );
-}
 {
   // The off arm, byte for byte. Same case, same fixture, and neither the outcome kind, the reason
   // text, nor the record's shape may differ from the run that predates the roster — which is the
   // run whose roster fields are simply not there.
-  const off = await withRoster("0", () => runVerify(caseOf(2472)));
+  const off = await withoutRoster((off) => runVerify({ ...caseOf(2472), ...off }));
   assert(
     off.outcome?.kind === "green",
     `(off) the case still grades green (${String(off.outcome?.kind)})`,
@@ -152,7 +139,7 @@ for (const value of ["1", "true", "false", "off", "", "0 ", "00"]) {
   // The golden itself: the on arm's reason with the roster's fingerprints absent. Built from the SAME
   // step's own wording rather than a hand-typed string, so it tracks the reason's real shape and a
   // change to the on arm's text fails this rather than passing a stale literal.
-  const on = await withRoster(undefined, () => runVerify(caseOf(2473)));
+  const on = await runVerify(caseOf(2473));
   const onReason = on.outcome?.reason ?? "";
   const offReason = off.outcome?.reason ?? "";
   assert(
@@ -176,17 +163,18 @@ for (const value of ["1", "true", "false", "off", "", "0 ", "00"]) {
   // Off restores the pre-roster HAND-BACK rules too: the rosterless shapes that only exist because
   // the roster exists must not fire. A run whose project suite cannot be found graded green before
   // Part A, and off has to grade it green again rather than hand back.
-  const offNoLocation = await withRoster("0", () =>
-    runVerify({ ...caseOf(2474), noTestLocation: true }),
+  const offNoLocation = await withoutRoster((off) =>
+    runVerify({ ...caseOf(2474), ...off, noTestLocation: true }),
   );
   assert(
     offNoLocation.threw === undefined && offNoLocation.outcome?.kind === "green",
     `(off) a project with no test location is green again, not a hand-back (got ${offNoLocation.outcome?.kind ?? `threw: ${offNoLocation.threw?.message}`})`,
   );
 
-  const offNoReport = await withRoster("0", () =>
+  const offNoReport = await withoutRoster((off) =>
     runVerify({
       ...caseOf(2475),
+      ...off,
       roster: { files: [FILE], basePassed: [NO_REPORT_SENTINEL], headPassed: [NO_REPORT_SENTINEL] },
     }),
   );
@@ -197,9 +185,10 @@ for (const value of ["1", "true", "false", "off", "", "0 ", "00"]) {
 
   // And the roster's red is gone: a test green at base and red at head is invisible to the off arm,
   // because nothing ran the project's suite to notice.
-  const offRegression = await withRoster("0", () =>
+  const offRegression = await withoutRoster((off) =>
     runVerify({
       ...caseOf(2476),
+      ...off,
       roster: { files: [FILE], basePassed: NAMES, headPassed: [], headFailed: [NAMES[0]] },
     }),
   );
@@ -210,13 +199,13 @@ for (const value of ["1", "true", "false", "off", "", "0 ", "00"]) {
 }
 
 {
-  // The switch is read at CALL time, not at module load: one bun process runs every lean smoke file,
-  // so a load-time read would let this file's pin decide the next file's behaviour. Flip the lever
-  // twice inside one process and both answers have to be current.
-  const a = await withRoster("0", () => runVerify(caseOf(2477)));
+  // The two arms side by side in ONE process. One bun process runs every lean smoke file, so an
+  // arm that only ever ran second could inherit the first's step module; off, on, off in one run
+  // has to answer 0, 1+1, 0.
+  const a = await withoutRoster((off) => runVerify({ ...caseOf(2477), ...off }));
   // The middle arm asks whether the base leg ran, which #2439 made conditional on a head failure.
-  const b = await withRoster(undefined, () => runVerify(caseOf(2478, { headFailsOne: true })));
-  const c = await withRoster("0", () => runVerify(caseOf(2479)));
+  const b = await runVerify(caseOf(2478, { headFailsOne: true }));
+  const c = await withoutRoster((off) => runVerify({ ...caseOf(2479), ...off }));
   assert(
     (a.rosterRuns ?? 0) === 0 &&
       (b.rosterHeadRuns ?? 0) === 1 &&

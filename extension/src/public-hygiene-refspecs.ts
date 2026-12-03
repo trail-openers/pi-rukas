@@ -37,9 +37,11 @@
  * inferring the range from HEAD instead of from the command.
  */
 
-import { readCommitOid } from "./git-oid-read.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
+import { type ListingReader, listCommits } from "./public-hygiene-listing.ts";
+import { pushSourceRefusal } from "./public-hygiene-push-source.ts";
 import type { PushScanDeps } from "./public-hygiene-push.ts";
+import { readCommitOidOnceMore } from "./public-hygiene-read-retry.ts";
 import { looksLikeRemoteUrl, pushOptionGluedValue } from "./public-hygiene-remote.ts";
 import { PUSH_SCAN_MAX_BUFFER, PUSH_SCAN_TIMEOUT_MS } from "./public-hygiene-scan.ts";
 import { isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
@@ -167,6 +169,12 @@ export function pushRefspecs(
 export interface ResolvedSrcs {
   commits: string[];
   problem?: string;
+  /**
+   * `problem` is a complete refusal rather than a clause, so the renderer prints it
+   * verbatim: the source-resolution sentence names the failing read and carries a
+   * push-specific remedy, neither of which the generic unreadable refusal supplies.
+   */
+  selfRefusal?: boolean;
 }
 
 /**
@@ -175,10 +183,10 @@ export interface ResolvedSrcs {
  * Each source is stripped of a leading `+` (the force flag) and of its `:dst`
  * half; an empty source is a branch deletion, which publishes no commits and is
  * skipped. Resolution is `rev-parse --verify --quiet <src>^{commit}` in argv
- * form (the revision suffix is appended here rather than taken from the text it
- * is asked about, so a source cannot grow a `--` into the git argv); anything
- * that does not print a commit object id is refused, so a typo, a ref that is
- * not there and a git that could not be asked all stop the push rather than
+ * form (the revision suffix is appended by the shared read rather than taken from
+ * the text it is asked about, so a source cannot grow a `--` into the git argv);
+ * anything that does not print a commit object id is refused, so a typo, a ref that
+ * is not there and a git that could not be asked all stop the push rather than
  * reporting a range nobody resolved.
  */
 export async function resolveSrcs(
@@ -242,16 +250,24 @@ export async function resolveSrcs(
     const deleted: string[] = [];
     for (const sel of [parsed.branches ? "--branches" : "", parsed.tags ? "--tags" : ""]) {
       if (sel === "") continue;
-      try {
-        const out = await git(["rev-list", sel]);
-        for (const line of out.split("\n")) {
-          const sha = line.trim();
-          if (/^[0-9a-f]{40,64}$/.test(sha)) deleted.push(sha);
-        }
-      } catch {
-        return { commits: [], problem: "the push sources could not be listed" };
+      // The per-selector read under `--delete` is the same category listing the
+      // selector arm below makes, and it fails the same way: one `rev-list` of
+      // every commit a category names, at the scan's own buffer. Read in pages and
+      // refused by name when a page still overflows (#2763 AC4).
+      const listed = await listCommits(pageGit(git), readerFor(sel), isCommitLine);
+      if (!listed.listed) {
+        return {
+          commits: [],
+          problem: listed.failure.reason,
+          selfRefusal: listed.failure.selfRefusal,
+        };
       }
+      deleted.push(...listed.rows);
     }
+    // Empty here is NOT "the category publishes nothing": under `--delete` the
+    // scan already decided to read the category, and a listing that answered no
+    // commit at all is a listing it never read. Fail closed, as this arm always did
+    // — the difference is the sentence now names the cause.
     if (deleted.length === 0) {
       return { commits: [], problem: "the push sources could not be listed" };
     }
@@ -272,30 +288,63 @@ export async function resolveSrcs(
       src,
       "a push source could not be resolved to a commit",
     );
-    if (resolved.problem !== undefined) return { commits: [], problem: resolved.problem };
+    if (resolved.problem !== undefined)
+      return {
+        commits: [],
+        problem: resolved.problem,
+        selfRefusal: resolved.selfRefusal,
+      };
     commits.push(...resolved.commits);
   }
-  if (selectors.length > 0) {
-    // `--all`/`--tags` name refs by category, so the category is listed rather
-    // than each ref resolved: `rev-list` accepts the selector directly.
-    try {
-      const out = await git(["rev-list", ...selectors]);
-      let listed = 0;
-      for (const line of out.split("\n")) {
-        const sha = line.trim();
-        if (/^[0-9a-f]{40,64}$/.test(sha)) {
-          commits.push(sha);
-          listed++;
-        }
-      }
-      if (listed === 0) {
-        return { commits: [], problem: "the push sources could not be listed" };
-      }
-    } catch {
-      return { commits: [], problem: "the push sources could not be listed" };
+  for (const sel of selectors) {
+    // `--all`/`--tags` name refs by category, so the category is listed rather than
+    // each ref resolved: `rev-list` accepts the selector directly. The listing is
+    // read in bounded pages so a clone with thousands of refs does not breach the
+    // one-read buffer, and an overflowing page is a refusal naming the overflow
+    // rather than the bare "could not be listed" a bound breach used to share with a
+    // hang (#2763 AC4).
+    const listed = await listCommits(pageGit(git), readerFor(sel), isCommitLine);
+    if (!listed.listed) {
+      return {
+        commits: [],
+        problem: listed.failure.reason,
+        selfRefusal: listed.failure.selfRefusal,
+      };
     }
+    // A category selector is the one listing git may honestly answer with nothing:
+    // a clone with no local branches (or no tags) has no commits of that category,
+    // and `--not --remotes` in the caller then subtracts the whole range away. That
+    // is "listed and clean", and it is scanned — it is NOT the empty answer of a
+    // read that failed, which `listCommits` already reported as a failure above.
+    commits.push(...listed.rows);
   }
   return { commits };
+}
+
+/** A `rev-list` row is a commit object id and nothing else. */
+function isCommitLine(row: string): boolean {
+  return /^[0-9a-f]{40,64}$/.test(row);
+}
+
+/** The pageable reader for one category selector (`--branches`, `--tags`). */
+function readerFor(selector: string): ListingReader {
+  return { prefix: ["rev-list", selector], ordered: true };
+}
+
+/**
+ * The scan's git call, widened to the page read's signature.
+ *
+ * The scan's own `git` closure carries one buffer for every read it makes; a page
+ * needs the listing module's own page bound, which is the number the overflow
+ * refusal quotes. The scan's buffer stays what it is for the range reads.
+ */
+function pageGit(
+  git: (args: string[]) => Promise<string>,
+): (args: string[], maxBuffer: number) => Promise<string> {
+  // The scan's closure carries one bound for every read it makes; the page bound is
+  // the listing module's own and is what its refusal quotes, so it is dropped here
+  // rather than threaded through four call sites for a number no page can reach.
+  return (args) => git(args);
 }
 
 /** The left half of a refspec, force flag stripped; "" for a deletion. */
@@ -305,10 +354,39 @@ export function refspecSource(refspec: string): string {
 }
 
 /**
- * Resolve one source to a commit sha, or the generic refusal to print. The
- * refusal never quotes the source: it is agent-authored text and a bad source
- * name can itself carry a private term. The shared read appends the peel suffix
- * and refuses a leading dash, so a source cannot grow a `--` into the git argv.
+ * The subcommand of the source-resolution read. Its FLAGS are not restated here:
+ * they come off the read that ran (`OidGitAnswer.flags`), so a sentence can only
+ * ever name a command the scan actually issued. Restating them here is what let
+ * the refusal print `--verify` on a call that also carried `--quiet`.
+ */
+const SOURCE_SUBCOMMAND = "rev-parse";
+
+/**
+ * The refusal is composed from the read's own facts (subcommand, source, directory,
+ * git's exit) by `public-hygiene-push-source.ts`, which is also where the leak rule
+ * lives: the source is agent-authored text and a bad source name can itself be the
+ * private term. Both arms go through it and both mark themselves `selfRefusal`,
+ * including HEAD: the standing sentence (`problem`) still opens the refusal, so the
+ * clause the no-refspec shape has always raised is still there, and `HEAD` is named
+ * as the source because it is the revision the read really was asked for. Marking
+ * only the typed-source arm left HEAD to the generic renderer, which prefixes
+ * `The <location> ` and appended a `--body-file` tail to a sentence about a ref —
+ * "The push the commits to be pushed could not be resolved."
+ *
+ * `--quiet` IS passed, and it is load-bearing twice over. `git-range.ts`'s
+ * `refResolves` names it as the only evidence a caller has that a read was made at
+ * all, and dropping it is not a wording choice: it moves the revision from `argv[3]`
+ * to `argv[2]`, and the H8 pin in `test-public-hygiene-push-cwd.ts` reads `argv[3]`
+ * to prove a quoted source with a space reached git whole. The peel suffix, the
+ * accept predicate and every other part of the argv are as they were, and the
+ * leading-dash injection guard is `git-oid-read.ts`'s.
+ *
+ * What `--quiet` costs is git's wording on an absent ref in a readable clone (it
+ * exits 1 with an empty stderr rather than 128 with `fatal: Needed a single
+ * revision`), and the sentence does not need that wording: it reports the EXIT, which
+ * separates the two facts it is built to separate without reading prose. 128 itself
+ * is classed as "git could not be asked", not as an absent ref — it is git's generic
+ * fatal exit and the broken-clone complaints live in it.
  */
 async function resolveOne(
   deps: PushScanDeps,
@@ -317,15 +395,33 @@ async function resolveOne(
   src: string,
   problem: string,
 ): Promise<ResolvedSrcs> {
-  const read = await readCommitOid(deps.exec, deps.cwd, src, {
+  // The read of #2762: on a loaded host this call is occasionally killed by its own
+  // bound, and the sentence below printed that as a missing ref. One retry of a
+  // wall-clock kill, and only of one, is what the operator used to do by hand.
+  const read = await readCommitOidOnceMore(deps.exec, deps.cwd, src, {
     peel: "commit",
     quiet: true,
     accept: (sha) => /^[0-9a-f]{40,64}$/.test(sha),
     timeoutMs: timeout,
     maxBuffer,
   });
-  if (!read.ok) return { commits: [], problem };
-  return { commits: [read.oid] };
+  if (read.ok) return { commits: [read.oid] };
+  return {
+    commits: [],
+    selfRefusal: true,
+    problem: pushSourceRefusal(
+      {
+        subcommand: SOURCE_SUBCOMMAND,
+        flags: read.git?.flags ?? ["--verify"],
+        pushVerb: deps.pushVerb ?? "",
+        source: src,
+        cwd: deps.cwd,
+        denylist: deps.denylist,
+        standing: problem,
+      },
+      read,
+    ),
+  };
 }
 
 /**

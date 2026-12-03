@@ -4,10 +4,7 @@ import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import { runHookProvisioning } from "../worktree-provision-hook.ts";
 import { WORKTREE_SETUP_HOOK, linkShareableDeps } from "../worktree-provision.ts";
 import { testLocationOf } from "./config-test-location.ts";
-import {
-  leanProjectRosterEnabled,
-  leanRosterTierLocationEnabled,
-} from "./project-roster-switch.ts";
+import { leanRosterTierLocationEnabled } from "./project-roster-switch.ts";
 import { leanRosterBaseSetupEnabled } from "./roster-base-setup-switch.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
 import type { PreexistingTierRecord, ProjectRosterRecord } from "./state-outcome-maps.ts";
@@ -32,7 +29,7 @@ import { fullTierSatisfiedBy } from "./verify-suite-command.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
 /** The three answers to "what did the project's suite do?". `none` is never read as a colour. */
-type ProjectRosterOutcome =
+export type ProjectRosterOutcome =
   | { status: "roster"; record: ProjectRosterRecord }
   | { status: "red"; reason: string; record?: ProjectRosterRecord }
   | { status: "none"; reason: string };
@@ -360,7 +357,6 @@ export function arbitrateTierWithRoster(opts: {
   baseSha: string;
   cmd: string;
 }): RosterArbitration {
-  if (!leanProjectRosterEnabled()) return { kind: "uninvolved" };
   const roster = opts.roster;
   if (roster === undefined) return { kind: "uninvolved" };
   if (opts.headFailed.length === 0) return { kind: "uninvolved" };

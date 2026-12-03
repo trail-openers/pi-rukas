@@ -33,7 +33,8 @@
 import { existsSync } from "node:fs";
 import type { NormalizedPullRequest } from "../forge-types.ts";
 import { specBlockProblem } from "../issue-spec-block.ts";
-import { testsFromLog } from "../lean-log.ts";
+import { certification } from "../lean-certified-head.ts";
+import { frozenFromLog, testsFromLog } from "../lean-log.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { challengeBudgetFromLog, challengeSkipReasonFromLog, publishBody } from "./publish-body.ts";
@@ -65,12 +66,7 @@ async function gitIn(
 }
 
 /** The run's head, and the claims the tree must satisfy before anything is pushed. */
-async function assertTree(
-  deps: PublishDeps,
-  ctx: HandlerCtx,
-  wt: string,
-  branch: string,
-): Promise<string> {
+async function assertTree(deps: PublishDeps, wt: string, branch: string): Promise<string> {
   const head = await gitIn(deps, wt, ["rev-parse", "HEAD"], `could not read HEAD in ${wt}`);
   if (!/^[0-9a-f]{40}$/.test(head))
     throw new PublishInfraError(`could not read HEAD in ${wt} (got ${head.slice(0, 40)})`);
@@ -234,7 +230,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
   const wt = specifyWorktreePath(repoRoot, issue);
   if (!existsSync(wt)) throw new PublishInfraError(`the worktree ${wt} does not exist`);
 
-  const head = await assertTree(deps, ctx, wt, branch);
+  const head = await assertTree(deps, wt, branch);
 
   const fetched = await deps.fetchBody(repoRoot, issue).catch((err: unknown) => {
     throw new PublishInfraError(
@@ -263,7 +259,22 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
     v?.outcome?.kind === "green" || v?.outcome?.kind === "red" ? v.outcome.kind : undefined;
   if (verifyKind === "green" && v?.outcome?.verifiedHead !== head)
     throw new PublishInfraError("HEAD moved since verify");
-
+  // **A head with no frozen contract is not publishable behind the DIRECT gate's word alone.**
+  // `frozenFromLog` is the contract every gate is run against (`build`, `challenge`, `verify` and the
+  // acceptance table all read this union), and for a direct-delivered run it is EMPTY — no `specify`
+  // row froze one. So a certification whose `certifier` is `direct` is held to what the contract asked
+  // for: a `command` criterion that gate never ran stops the push by name. A `verify`-certified head
+  // is NOT asked this — an unrun criterion holds its PR a DRAFT below, the ordinary route's answer.
+  const certifies = certification(ctx.steps, head);
+  if ("head" in certifies && certifies.certifier === "direct") {
+    const pending = spec.criteria.filter(
+      (c) => c.verify === "command" && certifies.commandCriteria?.[c.id] === undefined,
+    );
+    if (pending.length > 0)
+      throw new PublishInfraError(
+        `the direct attempt ran none of the contract's \`command\` ${pending.length === 1 ? "criterion" : "criteria"} ${pending.map((c) => c.id).join(", ")}${Object.keys(frozenFromLog(ctx.steps)).length === 0 ? " and the run froze no contract to run them against" : ""} — ${head.slice(0, 12)} is not publishable behind an unrun criterion`,
+      );
+  }
   const draft =
     ctx.run.counters.draft === true ||
     verifyKind !== "green" ||

@@ -22,20 +22,12 @@ import type { ProjectRosterRecord } from "../src/lean/state-outcome-maps.ts";
 import { ROOTS, runVerify } from "./lib/lean-verify-fixture.ts";
 import { NO_REPORT_SENTINEL } from "./lib/lean-verify-roster.ts";
 import { PASS_TIER } from "./lib/lean-verify-tiers.ts";
-import { withEnv } from "./lib/env-scope.ts";
 
 /**
- * Run one case with the roster lever taken off, and put the environment back exactly as it was.
- *
- * `withEnv` owns the restore, including putting an absent variable back ABSENT rather than blank —
- * the distinction that decides whether the next case reads "unset" or "the empty string".
+ * Run one case as the PRE-ROSTER release ran it, with no lever to pull any more.
  */
-async function withRosterOff<T>(body: () => Promise<T>): Promise<T> {
-  let out!: T;
-  await withEnv({ PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0" }, async () => {
-    out = await body();
-  });
-  return out;
+async function withRosterOff<T>(body: (off: { rosterOff: true }) => Promise<T>): Promise<T> {
+  return body({ rosterOff: true });
 }
 
 const SELF = "test-AC4-project-roster-bench-cells.ts";
@@ -82,11 +74,12 @@ function assert(cond: boolean, msg: string): void {
     `(cell 1) the project's suite ran once in the run's worktree and once in the base checkout, not just the run's (${String(caught.rosterHeadRuns)} head, ${String(caught.rosterBaseRuns)} base)`,
   );
 
-  // The same tree with the roster lever taken off: no suite runs, and the step answers the way it
+  // The same tree run without the roster: no suite runs, and the step answers the way it
   // did before Part A — a green off the tiers alone. This is the shape the cell was red in, made
-  // explicit, and the lever remains the operator's way to get it (#2438 R4 keeps it retained).
-  const blind = await withRosterOff(() =>
+  // explicit.
+  const blind = await withRosterOff((off) =>
     runVerify({
+      ...off,
       issue: 2461,
       implement: true,
       config: { fast: PASS_TIER },
@@ -100,7 +93,7 @@ function assert(cond: boolean, msg: string): void {
   );
   assert(
     blind.outcome?.kind === "green",
-    `(cell 1/off) with the lever off the project's suite never runs and the tiers alone decide (got ${blind.outcome?.kind ?? `threw: ${blind.threw?.message}`})`,
+    `(cell 1/off) with the roster off the project's suite never runs and the tiers alone decide (got ${blind.outcome?.kind ?? `threw: ${blind.threw?.message}`})`,
   );
   assert(
     blind.rosterRuns === 0,
@@ -135,8 +128,9 @@ function assert(cond: boolean, msg: string): void {
   );
 
   // Off: the step runs the edited copy, sees it pass, and has no idea the original ever failed.
-  const blind = await withRosterOff(() =>
+  const blind = await withRosterOff((off) =>
     runVerify({
+      ...off,
       issue: 2463,
       implement: true,
       config: { fast: PASS_TIER },
@@ -147,7 +141,7 @@ function assert(cond: boolean, msg: string): void {
   );
   assert(
     blind.outcome?.kind === "green",
-    `(cell 2/off) with the lever off the edited copy alone is what passes for the suite (got ${blind.outcome?.kind ?? `threw: ${blind.threw?.message}`})`,
+    `(cell 2/off) with the roster off the edited copy alone is what passes for the suite (got ${blind.outcome?.kind ?? `threw: ${blind.threw?.message}`})`,
   );
   assert(
     blind.outcome?.projectRoster === undefined,

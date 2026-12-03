@@ -6,6 +6,7 @@
 import { capStep as capToStep } from "./headless/caps.ts";
 import { ownerIsGone, selfIdentity } from "./process-liveness.ts";
 import { isHostExhaustionFailure } from "./work-driver-exec-error.ts";
+import { isVerifyEnvFaultFailure } from "./work-driver-verify-env-fault.ts";
 import { deferredLeftoverPath, deferredLeftoverStep } from "./work-queue-parks.ts";
 import type { WorkState } from "./workflow-state.ts";
 
@@ -30,6 +31,13 @@ export const HOST_EXHAUSTION_SUFFIX = "host-resource-exhaustion";
 
 /** #1421 — the suffix for a gate declined by git-ignored build output. */
 export const BUILD_RESIDUE_SUFFIX = "build-residue";
+
+/**
+ * #2679 — the suffix for a gate whose command imported nothing. Carried on the
+ * reason because `humanActionFor` matches there: without it an environment
+ * fault gets the "inspect the diff" advice for a diff that was never judged.
+ */
+export const VERIFY_ENV_FAULT_SUFFIX = "import-fault";
 
 /**
  * #1101 — queue-raised park reasons, recognised here as well as in
@@ -182,6 +190,14 @@ export function parkReason(state: WorkState | undefined): {
       state.pipelineState.verifyEvidence?.buildResidueOnly === true
     ) {
       suffix = `:${BUILD_RESIDUE_SUFFIX}`;
+    } else if (
+      // #2679 — read the label the reporter emitted, not a substring an
+      // operator-authored path could carry: only a failure string the gate
+      // wrote contains it, and the fault is a run that judged nothing.
+      cap.cap.startsWith("verify-") &&
+      state.pipelineState.verifyEvidence?.failures.some(isVerifyEnvFaultFailure)
+    ) {
+      suffix = `:${VERIFY_ENV_FAULT_SUFFIX}`;
     }
     return { reason: `cap ${cap.cap}${suffix}`, failedStep: step };
   }

@@ -12,7 +12,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { commandsOnClock } from "../src/lean-direct-verify.ts";
+import { commandsOnClock } from "../src/lean-direct-command.ts";
 import { defaultConfig } from "../src/lean/config.ts";
 import { renderPiSpec } from "../src/lean/spec.ts";
 import { TEST_TIMEOUT_MS } from "../src/lean/specify-proof.ts";

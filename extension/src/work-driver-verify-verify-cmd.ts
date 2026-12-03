@@ -21,6 +21,7 @@ import type { BaselineRedEstablished } from "./work-driver-verify-aggregate.ts";
 import type { VerifyCommandGateBaseHealth } from "./work-driver-verify-base-health-channels.ts";
 import { runConsolidatedLeg } from "./work-driver-verify-consolidated-run.ts";
 import { verifyTimeoutMs } from "./work-driver-verify-develop-helpers.ts";
+import type { ResolvedVerifyEnv } from "./work-driver-verify-env-fault.ts";
 import { recordConsolidatedGateVerdict } from "./work-driver-verify-gate-record.ts";
 import {
   type GatePass,
@@ -93,6 +94,15 @@ export type VerifyCommandGateOpts = {
    * so a caller that ignores this callback loses memoisation, never correctness.
    */
   onGateRecorded?: GateRecorded;
+  /**
+   * #2679 — the environment the project's verify command runs with, resolved
+   * by the develop gate (which owns the worktree map) ONCE per call and
+   * threaded to the consolidated probe, so run1 and the flake re-run exec with
+   * the identical `{cwd, env}` pair. Absent = the driver's scrubbed child env
+   * with executables resolved from `PATH` — the base behaviour, and what the
+   * switch's off arm must still produce.
+   */
+  envResolver?: () => ResolvedVerifyEnv;
   /**
    * #814 — structured fence violations recorded by the scope gate earlier
    * in this same develop verify (the gate runs BEFORE the consolidated
@@ -189,6 +199,7 @@ async function runVerifyCommandGateBody(
     onConsolidatedVerifySkipped,
     onGateRecorded,
     onBuildResidueOnly,
+    envResolver,
     baseHealthChannels, // #1765 r2 — the one channel (see the leaf)
     fastTierTimeoutMs: fastTimeoutMs,
     suiteTimeoutKnob,
@@ -344,6 +355,10 @@ async function runVerifyCommandGateBody(
     changedWorktrees,
     ...(workstreamBaseShas !== undefined ? { workstreamBaseShas } : {}),
     ...(walkProcessTree !== undefined ? { walkProcessTree } : {}),
+    // #2679 — forwarded, not re-resolved here: this layer has no business
+    // naming an environment, and a second resolution would be a second
+    // opinion about which tree the command's executables came from.
+    ...(envResolver !== undefined ? { envResolver } : {}),
     perWorktreeVerifyFailures,
     perWorktreeVerifyRaws,
     notes,

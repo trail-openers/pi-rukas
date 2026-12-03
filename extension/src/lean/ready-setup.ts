@@ -11,10 +11,18 @@
  * or sets no `verify.test`, the per-file runner every acceptance test is proved red through; or the
  * roster cannot get a report from it (`rosterStartProblem`). Any other throw from the read is not a
  * setup answer and propagates: the engine hands back on it as the crash it is.
+ *
+ * `skipRosterRule` asks the second question of a run that has no roster at all, so a runner that
+ * writes no JUnit report starts: the pre-roster goldens drive such a run, and a step that builds no
+ * roster has no report to demand of the project's runner.
  */
 import { LeanConfigError, type WorkConfig } from "./config.ts";
 import { oneLine } from "./text-fence.ts";
 import { rosterStartProblem } from "./verify-roster-command.ts";
+
+// Re-exported so `command.ts` routes the option through the module that enforces its `ready` half,
+// and the type has one declaration site.
+export type { LeanRunOpts } from "./run-opts.ts";
 
 /** The rule for a base whose config names no per-file runner, absent file included. */
 export const NO_TEST_RUNNER_RULE =
@@ -23,6 +31,7 @@ export const NO_TEST_RUNNER_RULE =
 /** The run's config at its base, or the rule naming why the repository cannot run lean. */
 export async function readySetup(
   load: () => Promise<WorkConfig>,
+  skipRosterRule = false,
 ): Promise<{ config: WorkConfig } | { rule: string }> {
   let config: WorkConfig;
   try {
@@ -33,6 +42,7 @@ export async function readySetup(
   }
   const why = config.detection === undefined ? "" : `; ${config.detection}`;
   if (config.verify.test === undefined) return { rule: `${NO_TEST_RUNNER_RULE}${why}` };
+  if (skipRosterRule) return { config };
   const roster = rosterStartProblem(config.verify);
   return roster === undefined ? { config } : { rule: `${roster}${why}` };
 }

@@ -354,3 +354,5 @@ The authoritative set is §1. One-offs: `./install.sh` (install), `cd extension 
 
 *For human contributors: see [CONTRIBUTING.md](CONTRIBUTING.md) for the human-targeted workflow (dev setup, commit conventions, supply-chain notes).*
 *For Pi compatibility: see [CONTRIBUTING.md § Pi compatibility](CONTRIBUTING.md#pi-compatibility).*
+
+tehas: the gate, the standard, the wiki: `.tehas/README.md`.

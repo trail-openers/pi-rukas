@@ -166,7 +166,15 @@ const repository = originRepo({
   // outside it is source the fold keeps, a file inside it is a test the fold reverts.
   workJson: {
     version: 1,
-    verify: { fast: "true", test: "sh {file}", testDir: E2E_TEST_DIR, testGlob: E2E_TEST_GLOB },
+    verify: {
+      fast: "true",
+      test: "sh {file}",
+      // The roster is unconditional (#2657 retired its switch), so a shell runner that writes no JUnit
+      // report has to name the command that does -- exactly what the run-start rule asks for.
+      roster: "sh roster.sh {report}",
+      testDir: E2E_TEST_DIR,
+      testGlob: E2E_TEST_GLOB,
+    },
   },
   // The file the seat implements exists AT the base, unimplemented: the fold diffs the tree against
   // that commit, so a seat that rewrites a tracked path is the shape the fold is built to keep.

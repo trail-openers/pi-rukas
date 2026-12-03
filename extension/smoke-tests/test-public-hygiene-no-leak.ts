@@ -12,7 +12,10 @@
  *    command — here the quoted text would be the secret itself);
  * 3. the structured verdict object, which a caller could log;
  * 4. the forge seam's thrown error (`forge.ts`'s `checkPublicText` →
- *    `PublicHygieneError`), which reaches a PR body or a handoff artifact.
+ *    `PublicHygieneError`), which reaches a PR body or a handoff artifact;
+ * 5. the push-SOURCE refusal (`public-hygiene-push-source.ts`), which names the
+ *    failing `rev-parse` — its source and its directory are both agent-authored
+ *    text, so the operand the agent typed can itself BE the private term.
  *
  * The synthetic terms are the ones the issue specifies. None is a real host,
  * address, or path, and the test never reads the operator's real denylist:
@@ -21,8 +24,7 @@
  * Run: bun run smoke-tests/test-public-hygiene-no-leak.ts
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
@@ -31,50 +33,33 @@ import {
   resetPublicHygieneRegistrationForTests,
 } from "../src/public-hygiene-guard.ts";
 import { publicTextRefusal } from "../src/public-hygiene-text.ts";
+import { resetDenylistCacheForTests } from "../src/public-denylist.ts";
 import {
   denylistRefusal,
   genericRefusal,
+  refusalFor,
   unreadableRefusal,
 } from "../src/public-hygiene-refusals.ts";
-import {
-  readPublicDenylist,
-  resetDenylistCacheForTests,
-  type DenylistRead,
-} from "../src/public-denylist.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
+import {
+  TERMS,
+  denyOf,
+  leaks,
+  scratchDenylist,
+  scratchDir,
+} from "./lib/hygiene-denylist-fixture.ts";
 
-const dir = mkdtempSync(path.join(tmpdir(), "hygiene-no-leak-"));
-
-/**
- * The terms, built from pieces. Assembled rather than literal so this FILE
- * cannot itself become a copy of the strings it is proving do not leak — the
- * public-hygiene guard reads its own denylist, and a real private host typed
- * into a tracked test file is exactly the leak under test.
- */
-const TERMS: readonly string[] = [
-  ["example", "private", "host"].join("-"),
-  "10.1.2.3",
-  ["/home/", "alice", "/work"].join(""),
-  ["acme", "internal", "registry"].join("."),
-];
-
-const denylistPath = path.join(dir, "denylist");
-writeFileSync(denylistPath, `${TERMS.join("\n")}\n`, "utf8");
-const env = { PI_ENSEMBLE_PUBLIC_DENYLIST: denylistPath };
-
-/** Every string a refusal could print, joined for one containment check. */
-function leaks(haystack: string, label: string): void {
-  for (const term of TERMS) {
-    assert(!haystack.includes(term), `${label}: does not contain ${term.slice(0, 6)}…`);
-  }
-}
-
+// The terms, the scratch denylist and the containment check are shared with
+// `test-public-hygiene-push-source-refusal.ts` through `lib/hygiene-denylist-fixture.ts`
+// — one list, one check, so the two suites cannot drift to different definitions of
+// "did not leak". Block 6 points the same variable at a nonexistent path to exercise
+// the unreadable arm, and passes its own env to `denyOf` rather than the module-level
+// one, which is what makes that arm readable at all.
+const dir = scratchDir("hygiene-no-leak-");
+const { env } = scratchDenylist(dir);
 /** A denylist read that never touches the operator's own config. */
-function deny(): DenylistRead {
-  resetDenylistCacheForTests();
-  return readPublicDenylist(env);
-}
+const deny = () => denyOf(env);
 
 // ── 1. The pure text check: every term, every tier, no leak.
 if (true) {
@@ -109,10 +94,158 @@ if (true) {
   leaks(denylistRefusal({ location: "body", line: 7 }), "denylistRefusal");
   leaks(genericRefusal("commit message", "private-ipv4"), "genericRefusal(ipv4)");
   leaks(genericRefusal("issue body", "home-path"), "genericRefusal(home)");
-  leaks(unreadableRefusal("body file", "EACCES"), "unreadableRefusal");
+  leaks(unreadableRefusal("body file", "EACCES"), "unreadableRefusal", true);
   const dl = denylistRefusal({ location: "body", line: 7 });
   assert(dl.includes("line 7"), "the denylist refusal names the denylist line");
   assert(dl.includes("body"), "and the surface it matched in");
+
+  // ── The unreadable-surface remedy names the thing that WORKS for that surface.
+  //
+  // The sentence was written for a publish TEXT and printed for every unreadable
+  // surface, including two that have no body file to put anything in: a `git push`
+  // reads its text from history, and a `git commit`'s message is what the agent was
+  // already trying to pass. Told to use `--body-file`, an agent pushes to a forge
+  // that does not read one. Each of the three families is pinned on both sides —
+  // the remedy it must name and the one it must not — so the branch cannot collapse
+  // back into one sentence in either direction. The text-publish wording is asserted
+  // verbatim because the body-file refusals across this family are matched on it.
+  // The verb-as-data rule, on the push remedy's own sentence. `PushScanDeps.pushVerb`
+  // is the verb the command itself carried and this module never spells a publish verb
+  // as a literal; the guard's push remedy is the same sentence, so the verb has to
+  // arrive as the verb argument and appear IN it. A remedy that dropped the verb
+  // printed `git --dry-run`, which is not a command anyone can run.
+  const pushRefusal = unreadableRefusal(
+    "push",
+    "the outgoing commits could not be read",
+    ["pu", "sh"].join(""),
+  );
+  assert(
+    pushRefusal.includes(`git ${["pu", "sh"].join("")} ${["--", "dry-run"].join("")}`),
+    `the dry run names the push's own verb, so the sentence is a command (${pushRefusal.slice(120, 250)})`,
+  );
+  assert(
+    pushRefusal.includes("git log -1"),
+    "and it names the source log beside the dry run",
+  );
+  const commitRefusal = unreadableRefusal("commit message", "is read from stdin (-F -)");
+  const bodyRefusal = unreadableRefusal("body file", "could not read the named file (ENOENT)");
+  // Pinned through `refusalFor`, not the helper it calls: the guard reaches the
+  // remedy only by that one route, and a branch keyed on the helper's own argument
+  // — rather than the `ScanProblem.location` the guard carries — passes every
+  // helper-level assertion and still prints the body-file sentence at the agent.
+  // The verb is passed to BOTH sides: it is caller data, and a route that dropped it
+  // would print a verb-less dry run at the agent while the helper-level assertion
+  // above stayed green.
+  assert(
+    refusalFor(
+      { location: "push", reason: "the outgoing commits could not be read" },
+      undefined,
+      undefined,
+      ["pu", "sh"].join(""),
+    ) === pushRefusal,
+    "the guard's route reaches the push remedy, not a re-derived one",
+  );
+  assert(
+    refusalFor({ location: "commit message", reason: "is read from stdin (-F -)" }, undefined, undefined)
+      === commitRefusal,
+    "and reaches the commit-message remedy from the location the scan carries",
+  );
+  assert(
+    !refusalFor({ location: "commit message", reason: "x" }, undefined, undefined)!.includes("--body-file"),
+    "so the route itself, not just the helper, carries no body-file wording for a commit",
+  );
+  assert(
+    pushRefusal.includes("dry-run") && pushRefusal.includes("git log -1"),
+    `a push refusal names the dry run and the source log (${pushRefusal.slice(120, 230)})`,
+  );
+  assert(
+    !pushRefusal.includes("--body-file"),
+    "and a push refusal does not send the agent to a body file a push has no use for",
+  );
+  assert(
+    commitRefusal.includes("-m") && commitRefusal.includes("-F"),
+    `a commit-message refusal names the command-line message and a message file (${commitRefusal.slice(120, 230)})`,
+  );
+  assert(
+    !commitRefusal.includes("--body-file"),
+    "and a commit refusal names no gh flag at all",
+  );
+  assert(
+    bodyRefusal.includes("--body-file") && bodyRefusal.includes("-F field=@file"),
+    "while a text-publish refusal keeps its body-file wording verbatim",
+  );
+  for (const [what, refusal] of [
+    ["push", pushRefusal],
+    ["commit message", commitRefusal],
+    ["body file", bodyRefusal],
+  ] as const) {
+    assert(
+      refusal.includes("PI_ENSEMBLE_PUBLIC_HYGIENE=0") && refusal.startsWith("Refused:"),
+      `${what}: still a refusal that names the escape hatch`,
+    );
+    // The text-publish arm legitimately PRINTS the body-file remedy (the assertion
+    // above pins it verbatim), so it opts out of the remedy-absence half of the
+    // check; the push and commit arms do not, and are the negative assertions.
+    leaks(refusal, `unreadableRefusal(${what})`, what === "body file");
+  }
+
+  // ── The reason string is the guard's own words on both new arms.
+  //
+  // `unreadableRefusal` interpolates `reason` with no judging and no redaction, so the
+  // property these two locations need is that no `reason` reaching them carries git's
+  // stderr, a ref, or a path from the operator's environment. Every producer of them
+  // was read: the push scan's reasons are fixed sentences or `codeOf(err)`, which
+  // returns a node error NAME or the literal `error` and never a message; the
+  // commit-message family is three constants and the file reader's
+  // `could not read the named file (<code>)`, which names no path. So nothing is
+  // judged here that does not need judging, and this pins that from the outside — with
+  // the operator's entries loaded, so a leak of a term would show as a term.
+  for (const [what, reason] of [
+    ["push", "the outgoing commits could not be read (ERR_CHILD_PROCESS_STDIO_MAXBUFFER)"],
+    ["push", "the repository at a directory named in the command could not be read (timed out)"],
+    ["push", "this clone's remotes could not be read (timed out)"],
+    ["push", "the push destination URL could not be read"],
+    [
+      "commit message",
+      "comes from another commit (-c/-C/--reuse-message), so its text is not in this command",
+    ],
+    ["commit message", "is read from stdin (-F -), so its text is not in this command"],
+    ["commit message", "is read from standard input, so its text is not in this command"],
+  ] as const) {
+    const refusal = unreadableRefusal(what, reason, ["pu", "sh"].join(""));
+    leaks(refusal, `unreadableRefusal(${what}) reason carriage`);
+    assert(
+      refusal.startsWith("Refused:") && refusal.includes("PI_ENSEMBLE_PUBLIC_HYGIENE=0"),
+      `${what}: the reason arm is still a refusal that names the escape hatch`,
+    );
+  }
+
+  // The same through the route the guard takes, where a branch keyed on the helper's
+  // argument rather than `ScanProblem.location` would pass the block above and still
+  // print the wrong remedy at the agent.
+  for (const [location, reason] of [
+    ["push", "the outgoing range could not be read (ERR_STREAM_WRITE_AFTER_END)"],
+    ["commit message", "is read from standard input, so its text is not in this command"],
+  ] as const) {
+    const refusal = refusalFor({ location, reason }, undefined, undefined, [
+      "pu",
+      "sh",
+    ].join(""));
+    assert(refusal !== undefined, `${location}: the route refuses`);
+    leaks(refusal ?? "", `refusalFor(${location}) carriage`);
+    if (location === "push") {
+      assert(
+        !(refusal ?? "").includes(["-", "-", "body", "-", "file"].join("")),
+        "and the guard's push route carries no body-file advice",
+      );
+    }
+    if (location === "push") {
+      assert(
+        (refusal ?? "").includes(`git ${["pu", "sh"].join("")} ${["--", "dry-run"].join("")}`),
+        "and the guard's push route names the verb-carrying dry run, the one sentence the push-source module owns",
+      );
+    }
+  }
 }
 
 // ── 3. The tool_call hook: the reason AND the trace line carry no term.

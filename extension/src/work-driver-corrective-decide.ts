@@ -23,6 +23,7 @@ import { plainVerifyFailure } from "./work-develop-verify-failure.ts";
 import { isBuildResidueFailure } from "./work-driver-dirty-root-classify.ts";
 import { isHostExhaustionFailure } from "./work-driver-exec-error.ts";
 import { isVerifyTimeoutFailure } from "./work-driver-verify-develop-helpers.ts";
+import { isVerifyEnvFaultFailure } from "./work-driver-verify-env-fault.ts";
 import { failureEvidence } from "./work-driver-verify-record.ts";
 import type { verifyStepOutcome } from "./work-driver-verify.ts";
 import type { WorkEvent } from "./workflow-state.ts";
@@ -116,12 +117,21 @@ export function decideCorrectiveRound(
   if (gate.failures.some((f) => !run.failures.includes(f)))
     return no("a failure outside the verify command (scope, protected path, ratchet) is recorded");
   // A run that reached no verdict gets no round, even beside a real failure.
+  // #2679 — the environment fault belongs on this list: a developer dispatched
+  // at a tree whose command could not import anything repairs nothing, and the
+  // sync belongs to provisioning, not to a round.
   if (
     gate.failures.some(
-      (f) => isVerifyTimeoutFailure(f) || isHostExhaustionFailure(f) || isBuildResidueFailure(f),
+      (f) =>
+        isVerifyTimeoutFailure(f) ||
+        isHostExhaustionFailure(f) ||
+        isBuildResidueFailure(f) ||
+        isVerifyEnvFaultFailure(f),
     )
   )
-    return no("a run killed at its bound or refused by the host reached no verdict");
+    return no(
+      "a run killed at its bound, refused by the host, or one that imported nothing reached no verdict",
+    );
 
   const worktrees = input.worktrees;
   const records = run.perWorktree;

@@ -70,6 +70,42 @@ export type OidReadFailure = {
 };
 
 /**
+ * What git itself answered to a failed read, for a caller whose sentence has to
+ * distinguish "git says that ref is not there" from "git could not be asked".
+ *
+ * `problem` is the read's own sentence and quotes git verbatim, so a refusal that
+ * prints it must judge it against the denylist first. These fields are the raw
+ * evidence instead: the exit, whether the harness terminated the process, and the
+ * stderr, which is where git's wording lives. A caller with no such question keeps
+ * reading `problem` alone.
+ */
+export type OidGitAnswer = {
+  /**
+   * The flags the read actually issued, in the order git saw them (`["--verify",
+   * "--quiet"]`). Carried because the caller's sentence and its traces name the
+   * read as it ran: a sentence that printed `--verify` while the call carried
+   * `--quiet` too would describe a read that did not happen, and the argv is the
+   * only thing that tells "git was asked and refused" from "git was never asked".
+   */
+  flags: string[];
+  /** git's own exit code, or null when the executor reported none. */
+  code: number | null;
+  killed?: unknown;
+  signal?: unknown;
+  stderr: string;
+  /**
+   * What git printed on STDOUT, which is the only thing the accept-predicate arm
+   * has to report. On that arm git exited 0 and its stdout failed `accept`, so the
+   * stdout IS the finding — a shim's echoed flag, a warning where an id belongs —
+   * and a caller that could not quote it could only say git printed "nothing",
+   * which is the bare sentence the refusal exists to replace. Empty elsewhere:
+   * every non-zero arm answered on stderr, and the read keeps no stdout for a
+   * process that failed.
+   */
+  stdout: string;
+};
+
+/**
  * `git rev-parse [--verify] [--quiet] <ref>[^{peel}]` → the object id git printed.
  *
  * `ok` carries the trimmed stdout, which has passed `accept`. `refused` means
@@ -98,6 +134,8 @@ export type OidRead =
       problem: string;
       /** The executor's rejection, when the read failed before git answered. */
       cause?: unknown;
+      /** Git's own answer, present exactly when a process ran and returned one. */
+      git?: OidGitAnswer;
     };
 
 export async function readCommitOid(
@@ -108,12 +146,8 @@ export async function readCommitOid(
 ): Promise<OidRead> {
   const bad = leadingDashProblem(ref);
   if (bad) return { ok: false, kind: "refused", problem: bad };
-  const argv = [
-    "rev-parse",
-    "--verify",
-    ...(opts.quiet ? ["--quiet"] : []),
-    opts.peel ? `${ref}^{${opts.peel}}` : ref,
-  ];
+  const flags = ["--verify", ...(opts.quiet ? ["--quiet"] : [])];
+  const argv = ["rev-parse", ...flags, opts.peel ? `${ref}^{${opts.peel}}` : ref];
   let stdout = "";
   try {
     const out = await exec("git", {
@@ -141,6 +175,14 @@ export async function readCommitOid(
       kind: "odd-output",
       problem: `git ${argv.join(" ")} failed: ${text.trim() || (typeof e?.message === "string" ? e.message : String(err))}`,
       cause: err,
+      git: {
+        flags,
+        code: typeof e?.code === "number" ? e.code : null,
+        killed: e?.killed,
+        signal: e?.signal,
+        stderr: text,
+        stdout: "",
+      },
     };
   }
   const oid = stdout.trim();
@@ -149,6 +191,12 @@ export async function readCommitOid(
       ok: false,
       kind: "odd-output",
       problem: `printed ${JSON.stringify(oid.slice(0, 40))}, not an object id`,
+      // Exit 0 with nothing that reads as an object id: stdout is the only stream
+      // git answered on and the only evidence there is, so it goes through verbatim
+      // (the caller judges it — a shim may print a path or a host in its warning).
+      // The raw exit goes through too, since this arm's whole meaning is that git
+      // exited 0 and there was no non-zero exit to report.
+      git: { flags, code: 0, killed: false, signal: null, stderr: "", stdout: oid },
     };
   }
   return { ok: true, oid };

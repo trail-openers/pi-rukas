@@ -210,6 +210,25 @@ const NON_CODE_ROWS = [`.${"gitignore"}`, `.${"dockerignore"}`, `.${"editorconfi
   );
 }
 
+// --- a changed DATA file the graph cannot walk keeps the closed-table refusal --
+// A golden fixture under `smoke-tests/fixtures/` is data a test reads by name, not a
+// module: no import edge reaches it and no literal rule may answer for it. The exact-namer
+// rule keys on the nameable-path whitelist, which deliberately excludes this directory, and
+// widening that whitelist would move the always-run set — a different question than this
+// table answers. So the sound verdict is the table's own refusal of a path it cannot place,
+// with the full suite, and this row is what keeps a later "improvement" from quietly
+// selecting a subset of the tests that read a fixture.
+{
+  const data = `smoke-tests/${"fixtures"}/golden.json`;
+  write(data, '{"answer":1}\n');
+  const r = sel([data]);
+  assert(
+    r.mode === "full" && r.fallbackReason === `outside-graph:${data}`,
+    `a changed data file under smoke-tests/ keeps the outside-graph refusal rather than guessing its readers (got ${r.mode}/${r.fallbackReason ?? "-"})`,
+  );
+  rmSync(path.join(ext, data), { force: true });
+}
+
 // --- an empty selection is never "run nothing" ------------------------------
 {
   const r = sel(["docs/troubleshooting.md"]);

@@ -92,11 +92,17 @@ const onDocument = (p: Record<string, unknown>): boolean =>
  */
 const documentClean = (doc: string, secret: string): boolean =>
   doc.includes("[REDACTED]") && !doc.includes(secret);
-const disclosed = (posts: Posts): boolean =>
-  posts.length === 1 &&
-  posts[0]?.pr === 42 &&
-  /adversarial re-review/.test(posts[0]?.body ?? "") &&
-  (posts[0]?.body.match(/^-/gm) ?? []).length <= 8;
+// The bound's own disclosure, judged among whatever else the step posted. A pushed fix wave
+// also posts its fix-range comment, so the count this case makes is of the disclosures that
+// name an unjudged lane, not of every comment the step owns.
+const disclosed = (posts: Posts): boolean => {
+  const bound = posts.filter((p) => /adversarial re-review/.test(p.body));
+  return (
+    bound.length === 1 &&
+    bound[0]?.pr === 42 &&
+    (bound[0]?.body.match(/^-/gm) ?? []).length <= 8
+  );
+};
 // A review past its budget while the RUN's clock stands still: the field shape that
 // starved publish, ci and land, and the between-steps exemption the bound closes.
 const runNow = () => 60 * MIN;
@@ -142,8 +148,6 @@ const pastItsBudget = () => runNow() + 61 * MIN;
   // #2660), pair (pre-1), fixer (pre-fix), re-review (pre-re-review), and thereafter.
   const times = [0, 0, 0, 0, 24 * MIN, 24 * MIN];
   let tick = 0;
-  // The fix range's own comment is `test-lean-prefix-head.ts`'s; this case counts the bound's.
-  process.env.PI_ENSEMBLE_LEAN_PREFIX_HEAD = "0";
   const { outcome, threw } = await runStep(
     ctxWithPr(repoRoot, baseSha, BRANCH, {
       startedAt: 0,
@@ -152,7 +156,6 @@ const pastItsBudget = () => runNow() + 61 * MIN;
     }),
     waveDeps(fixerThatCommits("bound-fix"), 20, posts),
   );
-  delete process.env.PI_ENSEMBLE_LEAN_PREFIX_HEAD;
   const rec = outcome?.reviewBound;
   assert(
     threw === undefined &&

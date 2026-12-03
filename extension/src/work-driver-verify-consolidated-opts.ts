@@ -30,6 +30,7 @@ import type {
 import { sharesAssertion } from "./work-driver-consolidation-classify.ts";
 import type { HangProcess } from "./work-driver-gate-hang.ts";
 import type { FenceViolationRecord } from "./work-driver-scope-fence.ts";
+import type { ResolvedVerifyEnv } from "./work-driver-verify-env-fault.ts";
 import type { AlreadyVerifiedTree } from "./work-driver-verify-tree.ts";
 
 /** Everything the options literal is assembled from, all resolved by the gate. */
@@ -58,6 +59,13 @@ export interface ConsolidatedOptsInput {
     processes: HangProcess[];
     treeUnavailable?: string;
   };
+  /**
+   * #2679 — the environment the project command runs with, resolved by the
+   * caller (which owns the worktree map) once per gate call so run1 and the
+   * flake re-run exec with the same `{cwd, env}`. Absent = `verifyChildEnv()`
+   * and `PATH` resolution, the base behaviour.
+   */
+  envResolver?: () => ResolvedVerifyEnv;
   /** The two-phase flake-retry gate, computed by the caller (#782/#807/#826). */
   retry: ConsolidatedVerifyOpts["retry"];
   /** Unused here; carried so the caller's spread stays a single object. */
@@ -144,6 +152,7 @@ export function buildConsolidatedVerifyOpts(input: ConsolidatedOptsInput): Conso
     alreadyVerifiedTree,
     dirtyRootExempt,
     walkProcessTree,
+    envResolver,
     retry,
   } = input;
   return {
@@ -174,6 +183,11 @@ export function buildConsolidatedVerifyOpts(input: ConsolidatedOptsInput): Conso
     // silently fell back to the real `ps` and the report described whatever
     // else was on the host.
     ...(walkProcessTree !== undefined ? { walkProcessTree } : {}),
+    // #2679 — spread, not set to undefined: a caller that resolved no
+    // environment must leave the field ABSENT so the probe keeps the base's
+    // `verifyChildEnv()` bytes rather than calling a resolver that answers
+    // something else.
+    ...(envResolver !== undefined ? { envResolver } : {}),
     retry,
   };
 }

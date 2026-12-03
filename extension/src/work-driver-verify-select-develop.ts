@@ -15,6 +15,7 @@
  * never reaches the attribution (a typecheck is not a test to attribute).
  */
 
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { CycleContext } from "./work-driver-context.ts";
@@ -27,6 +28,7 @@ import {
   type SelectedVerifyRecord,
   withSelectedAttribution,
 } from "./work-driver-verify-select-exec.ts";
+import { type VerifyTree, groupPathsByTree } from "./work-driver-verify-select-tree.ts";
 import { selectVerifyTests, selectedVerifyCommand } from "./work-driver-verify-select.ts";
 import { isOfflineTest } from "./work-driver-verify-shared.ts";
 import type { VerifySelectArgs } from "./workflow-state-events-verify-select.ts";
@@ -85,6 +87,37 @@ function extensionRelativeOf(repoRelative: string): string {
   return repoRelative.startsWith("extension/")
     ? repoRelative.slice("extension/".length)
     : repoRelative;
+}
+
+/**
+ * One develop round's worth of selections, merged into the answer the plan acts on.
+ *
+ * A cycle's changed files live in more than one tree — a workstream's new test is in its
+ * worktree, a shared module is in the checkout — so the round is the UNION of what each tree
+ * selects, exactly as the round is the union of the trees' changes. The merge is over names,
+ * never over verdicts: one tree's fallback is the round's fallback, because a tree that cannot
+ * account for its own file says nothing about the rest of the diff and the sound answer is the
+ * whole suite.
+ *
+ * `alwaysRun` is the FIRST tree's: every candidate of a cycle is a checkout of the same
+ * repository, so the computed reader set is the same list whichever tree it was read from —
+ * and the tree it is read from is the one holding the change, which is the tree the selected
+ * command has to name tests from.
+ */
+function mergeSelections(
+  selections: readonly ReturnType<typeof selectVerifyTests>[],
+): ReturnType<typeof selectVerifyTests> {
+  const full = selections.find((s) => s.mode === "full");
+  if (full !== undefined) {
+    return {
+      mode: "full",
+      tests: [],
+      alwaysRun: full.alwaysRun,
+      fallbackReason: full.fallbackReason,
+    };
+  }
+  const tests = [...new Set(selections.flatMap((s) => s.tests))].sort();
+  return { mode: "selected", tests, alwaysRun: selections[0]?.alwaysRun ?? [] };
 }
 
 /**
@@ -150,10 +183,28 @@ export async function planDevelopVerify(
   }
   let selection: ReturnType<typeof selectVerifyTests>;
   try {
-    selection = selectVerifyTests(
-      path.join(repoRoot, "extension"),
-      touchedPaths.map(extensionRelativeOf),
-    );
+    // Each changed path is read from the tree that HOLDS it — a worktree ahead of the
+    // checkout, since a worktree's copy is the one this round judges — and the round is the
+    // union of those per-tree selections. A path no tree holds goes to the checkout, whose
+    // node check is what refuses it by name: that is a deleted test, and a selection must
+    // never name a file the tree it read does not have (see `work-driver-verify-select-tree`).
+    const candidates: VerifyTree[] = [
+      ...[...new Set(Object.values(worktrees))].map((root) => ({
+        root,
+        extensionDir: path.join(root, "extension"),
+      })),
+      { root: repoRoot, extensionDir: path.join(repoRoot, "extension") },
+    ];
+    const byTree = groupPathsByTree(candidates, touchedPaths, repoRoot, (file) => existsSync(file));
+    // Existence is the READ tree's own verdict: a path no candidate holds goes to the
+    // checkout, where the selector's `graph.nodes.has` check refuses it by name and the whole
+    // round falls back. That refusal is what keeps a deleted test out of the command, and it is
+    // the walk's own filter (`isOfflineTest(n) && graph.nodes.has(n)`) that enforces it — a
+    // second existence test here would only disagree with the walk rather than add a guarantee.
+    const selections = candidates
+      .filter((tree) => byTree.has(tree.root))
+      .map((tree) => selectVerifyTests(tree.extensionDir, byTree.get(tree.root) ?? []));
+    selection = mergeSelections(selections);
   } catch (err) {
     const reason = `uncomputable-graph: ${(err as Error).message?.slice(0, 120)}`;
     return fullPlan(`verify selection fell back to the full suite (${reason})`, {

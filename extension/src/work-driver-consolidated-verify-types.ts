@@ -11,6 +11,7 @@
 
 import type { ConsolidatedVerifyRetryDecision } from "./work-driver-consolidated-verify.ts";
 import type { DirtReason } from "./work-driver-dirty-root-classify.ts";
+import type { ResolvedVerifyEnv } from "./work-driver-verify-env-fault.ts";
 import type { AlreadyVerifiedTree } from "./work-driver-verify-tree.ts";
 import type { GatePass } from "./workflow-state-schema-gate-reuse.ts";
 
@@ -74,6 +75,15 @@ export interface ConsolidatedVerifyOpts {
    * Read failure on either side means no skip (fail closed toward running).
    */
   alreadyVerifiedTree?: AlreadyVerifiedTree;
+  /**
+   * #2679 — the environment the project's verify command runs with, and what
+   * the driver resolved its executables from. Resolved by the caller (it owns
+   * the worktree map) and computed ONCE per gate call, so the first run and
+   * the flake re-run exec with the identical `{cwd, env}` pair. Absent = the
+   * driver's scrubbed child env with executables resolved from `PATH` — the
+   * base behaviour, which is what the switch's off arm must still produce.
+   */
+  envResolver?: () => ResolvedVerifyEnv;
   retry?: {
     canRetry: boolean;
     onRecover: (evidenceTail?: string) => void;
@@ -141,6 +151,23 @@ export type ConsolidatedVerifyResult =
        * log path / restore claim back out of `detail` prose.
        */
       rawFailure?: string;
+      /**
+       * #2679 — what the driver resolved the run's executables from: the
+       * source worktree's own `bin`, or `PATH`. LABELLED as the driver's
+       * resolution by the renderer that prints it — the command runs under a
+       * shell, so the driver never observes the interpreter it exec'd, and a
+       * reason that claimed an observed interpreter path would be a claim
+       * about bytes the run never printed.
+       */
+      interpreter?: string;
+      /**
+       * #2679 — a path the resolved environment points at that does not exist
+       * here: the `.venv` interpreter's (or the project test runner's) shebang
+       * named a tree that is gone. Reported in the fault's own sentence rather
+       * than used silently, because a link into a deleted worktree is the one
+       * environment fault the operator can fix without rebuilding anything.
+       */
+      staleInterpreter?: string;
       /**
        * True when the run that ended the run was KILLED at `timeoutMs`
        * rather than exiting non-zero. Its stream stops wherever the kill

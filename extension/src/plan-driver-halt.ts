@@ -17,6 +17,7 @@
  */
 import type { AngleFindings } from "./plan-draft.ts";
 import type { FilingFailure } from "./plan-filing.ts";
+import { angleDelivered } from "./plan-findings.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import { PLAN_REPORTER_PATH } from "./plan-investigate.ts";
 import {
@@ -183,7 +184,10 @@ export function allAnglesFailedHalt(args: {
   timings: () => PlanPhaseTiming[];
 }): PlanResult | undefined {
   const { type, descriptor, findings, priorContext, failedAngles, dryRun } = args;
-  const withItems = findings.filter((f) => f.toolUses.length > 0).length;
+  // Decided on the barrier's DELIVERY record, not the post-filter item arrays —
+  // see `angleDelivered` (plan-findings.ts) for the three non-delivering shapes
+  // it recognises and why an emptied-but-delivered angle is not one of them.
+  const withItems = findings.filter(angleDelivered).length;
   if (findings.length === 0 || withItems > 0) return undefined;
   trace(
     `plan-driver: ALL ${findings.length} angles produced zero structured items (prose-only or schema-invalid calls) — halting, no spec filed`,

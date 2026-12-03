@@ -33,6 +33,7 @@ import {
   relatedExcludingSource,
 } from "./plan-duplicate-self.ts";
 import { traceDuplicateRisk } from "./plan-duplicate-trace.ts";
+import { angleFailure, killedAtDispatchBound } from "./plan-findings.ts";
 import { applyNeverClaimFilter } from "./plan-never-claim.ts";
 import { forbiddenPhrasesBlock } from "./plan-prior-context.ts";
 import type { PlanType } from "./plan-types.ts";
@@ -80,6 +81,11 @@ export const PLAN_EXTRA_ARGS: string[] = ["--no-skills", "--extension", PLAN_REP
  * whose whole output is one verdict line.
  */
 export const PLAN_MARKER_CHILD_ARGS: string[] = ["--no-skills"];
+
+// #2703 — the angle's failure ladder (and its literals) live in the leaf that
+// owns the angle's record, `plan-findings.ts`; re-exported so the driver and the
+// render sites keep naming this module for the degraded wording.
+export { PLAN_DEGRADED_FAILURE, PLAN_KILLED_FAILURE } from "./plan-findings.ts";
 
 export interface DuplicateRisk {
   /** The four levels the risk child's marker admits; the parser's own default is `medium`. */
@@ -279,6 +285,9 @@ export async function runInvestigation(
         text: "",
         toolUses: [] as PlanItemKind[],
         failure: msg,
+        // Nothing was dispatched, so nothing delivered: the guard reads this
+        // record, not the item array the post-filter may later empty.
+        delivered: false as const,
       }));
       return { findings: failed, neverClaimDisclosure: [] };
     }
@@ -355,36 +364,46 @@ export async function runInvestigation(
         },
       ).then((r) => {
         const toolUses = r.toolUses; // #633: DispatchResult declares toolUses: unknown[] (non-optional)
+        const items = extractPlanItems(toolUses, a.name);
         // #893 — raw count of report_plan_item toolUses (schema-valid or not),
         // distinct from the post-extraction count. Zero raw calls means the
         // child never called the reporter at all (possibly never loaded);
         // >0 with zero valid items means the calls were schema-invalid.
-        const rawCalls = toolUses.filter((tu) => {
-          if (!tu || typeof tu !== "object") return false;
-          return (tu as { name?: string }).name === "report_plan_item";
-        }).length;
-        // Structured-first (D8, fail-closed): an angle is "ok" only when the
-        // dispatch succeeded AND it produced at least one structured item.
-        const ok = r.ok && !r.errorStop && toolUses.length > 0;
+        const rawCalls = toolUses.filter(
+          (tu) =>
+            !!tu && typeof tu === "object" && (tu as { name?: string }).name === "report_plan_item",
+        ).length;
+        // Structured-first (D8, fail-closed, #2703): an angle is "ok" only when
+        // the dispatch succeeded AND it DELIVERED at least one schema-valid
+        // item. The verdict used to key on `toolUses.length > 0` — the RAW call
+        // count — so a child that fired reporter calls that all failed the
+        // schema rode the dispatch's own `ok` into an ok:true finding with zero
+        // items, and the one arm below that could name it never ran. Raw-call
+        // presence is a diagnostic (it separates "reporter missing" from "child
+        // was dumb"), never a verdict.
+        const ok = r.ok && !r.errorStop && items.length > 0;
         // Disclosure (vipune fixture run, C3/C5): a failed angle used to
         // vanish silently from the drafted body and the result. The failure
         // reason travels on the finding so both render sites can show the
-        // hole (a timed-out child exits 143 under the timeout above).
-        const failure = ok
-          ? undefined
-          : !r.ok
-            ? `dispatch failed or timed out (exit ${r.exitCode ?? "?"}${r.exitCode === 143 ? " — killed at the dispatch bound" : ""})`
-            : r.errorStop
-              ? "provider error mid-stream"
-              : rawCalls === 0
-                ? "0 report_plan_item calls — reporter may not have loaded (check pi version / --extension)"
-                : "returned no structured items (prose only)";
+        // hole (a timed-out child exits 143 under the timeout above). The
+        // ladder itself is `angleFailure` in plan-findings.ts.
+        // A kill is not a delivery judgement (#2703 AC2): the child's zero item
+        // count is an artefact of the kill, so the delivery group — which would
+        // record `delivered: false` — is written on the degraded shape only.
+        // Computed ONCE and handed to the ladder too, so the wording and the
+        // marker cannot drift apart (`killedAtDispatchBound`, plan-findings.ts).
+        const killedAtBound = killedAtDispatchBound(r);
+        const failure = angleFailure(r, { ok, rawCalls, killedAtBound });
         return {
           name: a.name,
           ok,
           text: r.text,
-          toolUses: extractPlanItems(toolUses, a.name),
+          toolUses: items,
           failure,
+          // The delivery group is written on the degraded shape only (AC4):
+          // an ok angle — and every other failure shape — keeps the pre-#2703
+          // two-field-plus-failure bytes, so an old cache entry stays a hit.
+          ...(ok || killedAtBound || rawCalls === 0 ? {} : { delivered: false as const }),
         };
       }),
     ),

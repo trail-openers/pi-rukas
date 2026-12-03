@@ -396,7 +396,8 @@ if (verified && pins.codingAgent) {
 // expected superset covers what is found — so a NEW unreviewed version claim
 // fails the gate instead of drifting (the structural reason the #787
 // contradiction survived two minors). Fixtures under smoke-tests/fixtures are
-// canary inputs, not claims, and are excluded.
+// canary inputs, not claims, and are excluded; so is .tehas/, the project
+// wiki tehas writes: a record of versions read, not a claim of support.
 
 {
   const verifiedV = parseVerifiedLine(compat)?.version ?? "";
@@ -411,6 +412,7 @@ if (verified && pins.codingAgent) {
   for (const f of allFiles) {
     const rel = path.relative(REPO_ROOT, f);
     if (rel.includes(`${path.sep}fixtures${path.sep}`)) continue;
+    if (rel.startsWith(`.tehas${path.sep}`)) continue;
     const text = read(rel);
     const literals = piVersionLiterals(text);
     if (literals.length === 0) continue;

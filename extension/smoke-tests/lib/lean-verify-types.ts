@@ -315,6 +315,12 @@ export interface VerifyOpts extends ProbeShapeOpts {
    */
   noTestLocation?: boolean;
   /**
+   * Run the step as the PRE-ROSTER release ran it: no project suite, no roster on the record, and
+   * none of the roster's hand-backs. A case still declares the inventory it wants the step to have
+   * had, so the assertion is that the step never looked at it.
+   */
+  rosterOff?: boolean;
+  /**
    * The `verify.roster` report command the case configures, verbatim. Absent means the fixture's
    * own derived runner (`sh {file} --junitxml={report} {dir}`), whose script writes the JUnit report
    * the gate reads back.

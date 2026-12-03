@@ -246,6 +246,12 @@ await remoteHas(baseSha);
 /** Return the tree to the seeded state, with the remote refs to match. */
 export async function reset(): Promise<void> {
   await git("reset", "-q", "--hard", baseSha);
+  // And the worktree is CLEANED back to the seed. A hard reset alone leaves files earlier
+  // blocks wrote still sitting in the tree — bulk fixtures of a thousand files each — where
+  // the next block's `git add -A` sweeps them into ITS commit. Every block's commit count,
+  // measured byte count and chunk count then describe a range nobody built, and the rows
+  // disagree with each other in ways no single block can explain.
+  await git("clean", "-qfd");
   await remoteHas(baseSha);
 }
 

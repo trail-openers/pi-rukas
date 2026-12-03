@@ -91,6 +91,63 @@ for (const spelling of [
   );
 }
 
+// ── 1b. A RELATIVE `-C` operand is resolved against the TOOL cwd, and the probe
+// runs there (#2762, the 2316 shape).
+//
+// Every `-C` row in this family passes an absolute operand, so nothing ever handed
+// the gate a relative one. `ownPushSegment` resolves a relative operand against
+// `deps.toolCwd ?? deps.cwd` and hands back an absolute path; the gate then derives
+// its own `dir` from that segment and hands it to `execGit` unmodified. A relative
+// operand reaching that call runs the probe wherever the PROCESS sits rather than
+// where the agent's `-C` said, and the scan answers a question about a clone the
+// push does not publish from — reported as a directory it never named.
+{
+  const command = `git -C .worktrees/issue-9 ${PUSH} origin main`;
+  const asked: { argv: string[]; cwd: string | undefined }[] = [];
+  const recording: ExecFn = (_cmd, opts) => {
+    asked.push({ argv: opts?.argv ?? [], cwd: opts?.cwd });
+    return Promise.resolve({ stdout: "/session/.worktrees/issue-9\n" } as never);
+  };
+  const problem = await ask(depsOf(command, "/elsewhere"), recording);
+  assert(
+    problem === undefined,
+    `a relative \`-C\` operand naming a real repository is not refused (${String(problem)})`,
+  );
+  assert(
+    asked.length === 1 &&
+      asked[0]?.argv[0] === "rev-parse" &&
+      asked[0]?.argv[1] === "--show-toplevel",
+    `and the gate asked git its one directory question (${JSON.stringify(asked[0]?.argv)})`,
+  );
+  assert(
+    asked[0]?.cwd === "/session/.worktrees/issue-9",
+    `the probe ran in the operand resolved against the TOOL cwd, not the scan's cwd or a relative path (${JSON.stringify(asked[0]?.cwd)})`,
+  );
+  // The other direction, and the one an agent can act on: an operand that is no
+  // repository is refused with the basename, and is never scanned as a timed-out
+  // read or resolved somewhere else that happens to be a repository.
+  const missing: { argv: string[]; cwd: string | undefined }[] = [];
+  const noRepo: ExecFn = (_cmd, opts) => {
+    missing.push({ argv: opts?.argv ?? [], cwd: opts?.cwd });
+    return Promise.reject(Object.assign(new Error("not a repo"), { code: 128 }));
+  };
+  const bad = await ask(depsOf(`git -C .worktrees/nope ${PUSH} origin main`, "/elsewhere"), noRepo);
+  assert(
+    // The sentence names the operand only when the scan was handed a denylist to
+    // judge it against (`describeDir`'s `absent` arm names no directory at all),
+    // so what this gate can promise without one is the KIND of problem — the
+    // directory, not some other read that happened to fail.
+    bad !== undefined &&
+      bad.includes("could not be read") &&
+      !/timed out|remotes could not be read/.test(bad),
+    `a relative \`-C\` operand that is no repository is refused as the DIRECTORY problem it is (${String(bad)})`,
+  );
+  assert(
+    missing[0]?.cwd === "/session/.worktrees/nope",
+    `and the probe was asked in the resolved directory it could not read (${JSON.stringify(missing[0]?.cwd)})`,
+  );
+}
+
 // ── 2. One segment per scan, carried through (H1's second half).
 //
 // `ownPushSegment` is the single answer the scan reuses: the refused check, the

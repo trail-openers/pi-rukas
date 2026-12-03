@@ -19,8 +19,13 @@ import {
 /** The extension directory these rows select on — the real checkout, one level up. */
 export const extensionDir = path.resolve(import.meta.dirname, "..", "..");
 
-/** The classes the selector answers differently: literal namers, a TS helper, a src
- * module, configuration, a path the table cannot place, and the empty set. */
+/** The classes the selector answers differently: literal namers, a TS helper, a src module,
+ * configuration, a path the table cannot place, and the empty set. A test file the change ADDS is
+ * deliberately absent: judging it needs a tree that HOLDS the file, and a row here would plant one
+ * into the same `smoke-tests/` every other row reads — unsafe while the pool runs a sibling suite
+ * against that tree. `test-verify-select-added-test-arm.ts` judges that shape on a tree it owns.
+ * Rows 0-1 and 2-3 are read by the two classified halves and rows 4-5 by the unclassified one, so
+ * each file pays only its own directory-side reads. */
 export const AGREEMENT_ROWS: readonly (readonly string[])[] = [
   ["docs/troubleshooting.md"],
   ["smoke-tests/lib/adversarial-reviewer-harness.ts"],

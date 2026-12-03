@@ -109,6 +109,9 @@ export function verbRepo(dir: string, identity: GitIdentity): { baseSha: string 
       verify: {
         fast: "true",
         test: VERB_RUNNER,
+        // The roster is unconditional (#2657 retired its switch), so a shell runner that writes no JUnit
+        // report has to name the command that does -- exactly what the run-start rule asks for.
+        roster: "sh roster.sh {report}",
         testDir: VERB_TEST_DIR,
         testGlob: VERB_TEST_GLOB,
       },

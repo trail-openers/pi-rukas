@@ -7,9 +7,10 @@
  *
  * - `git push`: the remote being pushed, resolved from the segment's own clone
  *   (the directory the push actually runs in, `-C` and all);
- * - `git commit -m`: the `origin` remote of the segment's repo — a commit becomes
+ * - `git commit -m` (and the plumbing verb that writes the same commit object from
+ *   a tree): the `origin` remote of the segment's repo — a commit becomes
  *   public text when it is pushed, so the remote it would go to is the right one
- *   to ask about, and `origin` is what a push with no refspec writes to;
+ *   to ask about, and `origin` is what a push with no refspec writes to.
  * - `gh issue|pr|release|api` writes: the `-R`/`--repo` flag, else the
  *   `repos/OWNER/REPO` path of a `gh api` endpoint, else the cwd repo's origin;
  * - the driver's forge seam: the forge's own `owner/repo` slug, which the caller
@@ -26,6 +27,7 @@
 import path from "node:path";
 import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
 import { parseRemoteUrl } from "./forge-detect.ts";
+import { COMMIT_TREE_VERB } from "./public-hygiene-plumbing.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
 import { parsePushUrlTarget, pushRemoteName } from "./public-hygiene-remote.ts";
 import type { RepoTarget } from "./public-hygiene-visibility.ts";
@@ -450,7 +452,14 @@ export async function resolveCommandTarget(
       const words = gitWords(words0);
       if (words === undefined) continue;
       const verb = gitVerb(words);
-      if (verb === "commit") {
+      // A commit becomes public text when it is pushed, so the remote it would go
+      // to is the right one to ask about — for the plain verb AND for the plumbing
+      // verb that writes the same object. Declining the plumbing verb here left the
+      // command with no target, which the guard reads as "no positive private
+      // answer, so check": a denylisted plumbing message in a PRIVATE repo was
+      // refused while the identical plain commit was excused. Same object, same
+      // remote, same answer.
+      if (verb === "commit" || verb === COMMIT_TREE_VERB) {
         const t = await ask("origin", segmentCwd(words, cwd));
         if (isRepoTarget(t)) return t;
         last = t;
