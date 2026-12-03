@@ -65,6 +65,16 @@
 # have to make is a statement that can be false.
 unset VERIFY_LOOP_FORGE_ISOLATED
 
+# The violation log follows the same rule as the marker (#2787). The generator
+# below points FORGE_VIOLATION_LOG at this run's own file, but it must not START
+# from an inherited one: when a test runs the loop as a fixture — the forge canary
+# spawns `runLoop` for every case — the nested loop's self-check and refusal lines
+# would otherwise append to the OUTER log and be charged to whichever job the
+# parent records next, so a suite that touched no forge reports an offender it
+# never ran. Deleting it first makes this run's log this run's own; a nested run
+# inherits nothing and writes only what its own children called.
+unset FORGE_VIOLATION_LOG
+
 # Credential names stripped from every test child, by NAME SHAPE rather than by
 # an enumerated list. `test-verify-loop-forge-isolation.ts` fails if a child can
 # still see one, and the same list is what the shim's refusal is designed to be
