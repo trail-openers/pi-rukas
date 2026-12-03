@@ -163,6 +163,53 @@ const ALIAS = new RegExp(
   "m",
 );
 
+/** One file's calls and its own problems: read once per distinct content, however many shapes reuse it. */
+interface FileScan {
+  calls: { key: string; text: string }[];
+  problems: string[];
+}
+const scans = new Map<string, FileScan>();
+
+function scanFile(file: string, src: string): FileScan {
+  const cached = scans.get(`${file}\0${src}`);
+  if (cached !== undefined) return cached;
+  const calls: FileScan["calls"] = [];
+  const out: string[] = [];
+  for (const m of src.matchAll(CALL)) {
+    const recv = m[1] ?? m[3];
+    const name = m[2] ?? m[4] ?? "";
+    if (name === "run" && recv === undefined) continue;
+    if (name === "exec" && recv !== undefined && m[3] === undefined && isRegex(src, recv)) continue;
+    const text = callText(src, m.index ?? 0);
+    const a = args(text);
+    if (/^"(?:git|gh|glab)"$/.test(a[0] ?? "")) continue;
+    calls.push({
+      key: `${file}|${recv === undefined ? "" : `${recv}.`}${name}(${a[0] ?? ""}`,
+      text,
+    });
+  }
+  if (ALIAS.test(src)) out.push(`${file}: holds an executor under another name`);
+  if (/\bBun\s*\.\s*\$|import\s*\{[^}]*\$[^}]*\}\s*from\s*"bun"/.test(src))
+    out.push(`${file}: runs a command through Bun's shell`);
+  if (/alias\.[\w.-]+=!/.test(src))
+    out.push(`${file}: defines a git alias that runs a shell command`);
+  for (const m of src.matchAll(/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*"([^"]+)"/g)) {
+    const names = (m[1] ?? "").split(",").map((n) => n.trim().replace(/^type\s+/, ""));
+    if (names.includes("verifyChildEnv")) out.push(`${file}: imports verifyChildEnv`);
+    if (/\/worktree(?:-provision(?:-hook)?)?\.ts$/.test(m[2] ?? ""))
+      for (const n of names.filter((x) =>
+        ["provisionWorktree", "runHookProvisioning", "worktreeCreate"].includes(x),
+      ))
+        out.push(`${file}: imports ${n} from ${m[2]}, not lean-project-provision.ts`);
+  }
+  if (/\benv:\s*(?:process\.env\b|\{\s*\})/.test(src))
+    out.push(`${file}: hands a command the raw or an empty env`);
+  out.push(...routeProblems(file, src));
+  const scan = { calls, problems: out };
+  scans.set(`${file}\0${src}`, scan);
+  return scan;
+}
+
 /** What in lean's sources runs repository or caller text outside the project env. */
 function guardProblems(sources: ReadonlyMap<string, string>, listed = LISTED): string[] {
   const out: string[] = [];
@@ -170,16 +217,8 @@ function guardProblems(sources: ReadonlyMap<string, string>, listed = LISTED): s
   for (const [file, call, kind] of listed)
     left.set(`${file}|${call}`, [...(left.get(`${file}|${call}`) ?? []), kind]);
   for (const [file, src] of sources) {
-    for (const m of src.matchAll(CALL)) {
-      const recv = m[1] ?? m[3];
-      const name = m[2] ?? m[4] ?? "";
-      if (name === "run" && recv === undefined) continue;
-      if (name === "exec" && recv !== undefined && m[3] === undefined && isRegex(src, recv))
-        continue;
-      const text = callText(src, m.index ?? 0);
-      const a = args(text);
-      if (/^"(?:git|gh|glab)"$/.test(a[0] ?? "")) continue;
-      const key = `${file}|${recv === undefined ? "" : `${recv}.`}${name}(${a[0] ?? ""}`;
+    const scan = scanFile(file, src);
+    for (const { key, text } of scan.calls) {
       const kind = left.get(key)?.shift();
       if (kind === undefined)
         out.push(`${file}: an unlisted executor call: ${text.split("\n")[0]}`);
@@ -188,23 +227,7 @@ function guardProblems(sources: ReadonlyMap<string, string>, listed = LISTED): s
         if (problem !== undefined) out.push(problem);
       }
     }
-    if (ALIAS.test(src)) out.push(`${file}: holds an executor under another name`);
-    if (/\bBun\s*\.\s*\$|import\s*\{[^}]*\$[^}]*\}\s*from\s*"bun"/.test(src))
-      out.push(`${file}: runs a command through Bun's shell`);
-    if (/alias\.[\w.-]+=!/.test(src))
-      out.push(`${file}: defines a git alias that runs a shell command`);
-    for (const m of src.matchAll(/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*"([^"]+)"/g)) {
-      const names = (m[1] ?? "").split(",").map((n) => n.trim().replace(/^type\s+/, ""));
-      if (names.includes("verifyChildEnv")) out.push(`${file}: imports verifyChildEnv`);
-      if (/\/worktree(?:-provision(?:-hook)?)?\.ts$/.test(m[2] ?? ""))
-        for (const n of names.filter((x) =>
-          ["provisionWorktree", "runHookProvisioning", "worktreeCreate"].includes(x),
-        ))
-          out.push(`${file}: imports ${n} from ${m[2]}, not lean-project-provision.ts`);
-    }
-    if (/\benv:\s*(?:process\.env\b|\{\s*\})/.test(src))
-      out.push(`${file}: hands a command the raw or an empty env`);
-    out.push(...routeProblems(file, src));
+    out.push(...scan.problems);
   }
   for (const [key, kinds] of left)
     if (kinds.length > 0) out.push(`${key}: listed, but no such call`);
