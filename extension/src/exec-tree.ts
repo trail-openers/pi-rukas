@@ -18,8 +18,13 @@ export interface ExecTreeOpts {
   timeout?: number;
   /** Default 10 MiB — a test suite can legitimately exceed the old 1 MiB. */
   maxBuffer?: number;
-  /** False for argv-form callers (execFile semantics, no shell). */
-  shell?: boolean;
+  /**
+   * The shell the argv-less form runs under; absent, the platform default. The
+   * driver's ExecFn type declares this as a string and this executor is the one
+   * that actually runs it, so the two must agree: a narrower type here makes
+   * every execp-as-ExecFn seam in the driver fail to check.
+   */
+  shell?: string;
   /**
    * argv form: the executable runs directly with these arguments and `cmd` is
    * the label used in error messages only. Same process-group discipline.
@@ -138,14 +143,29 @@ function killGroup(child: ChildProcess, signal: NodeJS.Signals): void {
  * `total()` counts every byte the child wrote — kept, evicted or clipped — so an
  * omitted middle is a number a caller can quote rather than a silence.
  */
-export type StreamBound = ReturnType<typeof createStreamBound>;
+export interface StreamBound {
+  /** Feed one decoded chunk from the child's stream. */
+  push(d: string): void;
+  /** True once a chunk left the copy past the bound it was built with. */
+  overflowed(): boolean;
+  /** Every byte the child wrote, kept or dropped. */
+  total(): number;
+  /** What the ring holds now — what `text()` renders. */
+  keptBytes(): number;
+  /** The head the copy still holds: its front, at most the head budget. */
+  headBytes(): number;
+  /** What the caller never sees: the middle that was dropped, once there is one. */
+  omitted(): number;
+  /** The retained bytes: the head, then the newest chunks that still fit. */
+  text(): string;
+}
 
 export function createStreamBound(
   limit: number,
   headBytes: number,
   tailBytes: number,
   observed?: (b: StreamBound) => void,
-) {
+): StreamBound {
   const chunks: string[] = [];
   /** Everything the ring holds right now. */
   let kept = 0;
@@ -246,6 +266,8 @@ export function execTree(
     const child = spawn(cmd, argv ?? [], {
       cwd: opts.cwd,
       env: opts.env,
+      // The argv form runs the executable with no shell at all; otherwise the named
+      // shell runs the command string, and an unnamed one gets the platform default.
       shell: argv ? false : (opts.shell ?? true),
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
