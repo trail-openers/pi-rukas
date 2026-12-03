@@ -426,6 +426,9 @@ export async function specifyOutcome(ctx: HandlerCtx, deps: SpecifyDeps): Promis
     allRows.push(attempt.dispatched);
     attempts += 1;
   }
+  // The provider's fault is not the ticket's: no verdict about it, and nothing bound to its text.
+  if (attempt.providerFault !== undefined)
+    throw new SpecifyInfraError(String(attempt.outcome.reason), allRows.flat());
   let final = attempts > 1 ? afterRetry(attempt.outcome) : attempt.outcome;
   // The tree's own caveat, on whatever verdict the step records. The preparation knows
   // a submodule could not be supplied and the outcome otherwise would not: a `no-red-test`

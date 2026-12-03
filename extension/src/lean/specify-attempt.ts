@@ -57,7 +57,7 @@ import { SUBMIT_TESTS_REPORTER_PATH } from "./submit-tests-reporter.ts";
  * The specify outcome kind for a gap the step's own child left: the run failed to write a falsifiable
  * test, or the criterion already holds on the base, and neither is a fault of the issue's spec. The
  * refusals raised before any child is dispatched (a spec that fails readiness, no `verify.test` runner)
- * and a provider fault on the final attempt are `no-red-test`.
+ * are `no-red-test`; a provider fault on the final attempt is the step's throw.
  */
 export const RED_TEST_GAP = "red-test-gap";
 
