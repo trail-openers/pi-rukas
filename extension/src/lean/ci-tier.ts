@@ -8,6 +8,7 @@
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import { ghJsonUnsupportedReason } from "../gh-json-unsupported.ts";
+import { projectCommandEnv } from "../lean-project-env.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import type { CiDeps } from "./ci-deps.ts";
 import { ghReads } from "./ci-deps.ts";
@@ -48,7 +49,13 @@ export async function tierFailure(
   timeoutMs: number,
 ): Promise<{ reason: string; stream: string; ran: unknown } | undefined> {
   const ran = await deps
-    .exec(cmd, { cwd: wt, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, killGroup: true })
+    .exec(cmd, {
+      cwd: wt,
+      timeout: timeoutMs,
+      maxBuffer: 16 * 1024 * 1024,
+      killGroup: true,
+      env: projectCommandEnv(),
+    })
     .then((r) => ({ err: undefined as unknown, out: r }))
     .catch((err: unknown) => ({ err, out: undefined as unknown }));
   if (ran.err === undefined) return undefined;

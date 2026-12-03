@@ -42,8 +42,8 @@
  */
 import { existsSync } from "node:fs";
 import { frozenFromLog, testsFromLog } from "../lean-log.ts";
+import { projectCommandEnv } from "../lean-project-env.ts";
 import { trace } from "../trace.ts";
-import { verifyChildEnv } from "../work-driver-verify-cmd.ts";
 import { failureLines } from "../work-driver-verify-failures.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
 import { porcelain } from "./build-git.ts";
@@ -350,7 +350,7 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
     ctx.run.baseSha,
     deps.exec,
     deps.timeoutMs,
-    verifyChildEnv(),
+    projectCommandEnv(),
   );
 
   const failed = firstFailure(

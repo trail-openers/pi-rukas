@@ -17,6 +17,7 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { FORGE_CONFIG_DIR_VARS } from "./child-forge-env.ts";
 import { execp } from "./exec.ts";
 import { type ProofRunRecord, runRecord } from "./lean-direct-proof-record.ts";
 import {
@@ -25,6 +26,7 @@ import {
   unmatchedStatements,
 } from "./lean-direct-proof-review-normalise.ts";
 import { runnerCouldNotStart } from "./lean-direct-proof-runner.ts";
+import { GIT_RESETS, gitConfigEnv, toolchainHomeEnv } from "./lean-project-env.ts";
 
 export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
 export type ProofSeverity = (typeof PROOF_SEVERITIES)[number];
@@ -236,6 +238,10 @@ export function proofCheckEnv(): { env: NodeJS.ProcessEnv; dispose: () => void }
   }
   const tmp = path.join(root, "tmp");
   mkdirSync(tmp);
+  // The toolchain caches stay where a warm suite finds them, and the forge CLIs get an empty config root.
+  Object.assign(env, toolchainHomeEnv());
+  mkdirSync(path.join(root, "forge"));
+  for (const name of FORGE_CONFIG_DIR_VARS) env[name] = path.join(root, "forge");
   Object.assign(env, {
     HOME: root,
     TMPDIR: tmp,
@@ -243,9 +249,7 @@ export function proofCheckEnv(): { env: NodeJS.ProcessEnv; dispose: () => void }
     GIT_SSH_COMMAND: "false",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "protocol.allow",
-    GIT_CONFIG_VALUE_0: "never",
+    ...gitConfigEnv([["protocol.allow", "never"], ...GIT_RESETS]),
   });
   return { env, dispose: () => rmSync(root, { recursive: true, force: true }) };
 }

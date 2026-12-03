@@ -1,3 +1,4 @@
+import { projectCommandEnv } from "./lean-project-env.ts";
 /**
  * oracle-repair-judge — the mechanical gate a repaired frozen test must pass before it may replace the
  * contract.
@@ -27,7 +28,6 @@ import type { BuildExec } from "./lean/build-types.ts";
 import { runTestFile, sha256 } from "./lean/specify-proof.ts";
 import { writeCaptured } from "./lean/specify-reset.ts";
 import { type LoopBudget, runFrozen } from "./oracle-repair-prove.ts";
-import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
 
 /** The case the driver watched fail at the base, and the facts a reader needs to audit the acceptance. */
 export interface AcceptedReplacement {
@@ -163,8 +163,8 @@ async function judgeOne(
       ? await runTestFile(opts.exec, {
           ...run,
           limits: {
-            env: verifyChildEnv(),
             ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
+            env: projectCommandEnv(),
           },
         })
       : await runFrozen(opts.exec, run, opts.budget);

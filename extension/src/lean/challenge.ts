@@ -35,6 +35,7 @@ import path from "node:path";
 import { execp } from "../exec.ts";
 import { frozenFromLog, testsFromLog } from "../lean-log.ts";
 import { noteClause } from "../lean-preserved-notes.ts";
+import { provisionWorktree } from "../lean-project-provision.ts";
 import {
   armsStepBudget,
   stepBoundOf,
@@ -45,7 +46,6 @@ import { spawnSpecialist } from "../spawn.ts";
 import { traceWarn } from "../trace.ts";
 import type { DispatchSpec } from "../types.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
-import { provisionWorktree } from "../worktree-provision.ts";
 import type { ExecFn } from "../worktree.ts";
 import type { WriteFence } from "../write-fence-contract.ts";
 import { headSha } from "./build-git.ts";
