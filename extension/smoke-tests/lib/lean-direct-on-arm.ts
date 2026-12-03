@@ -175,6 +175,7 @@ export async function runDirectCase(opts: {
   issueProse?: string;
   /** Drive `review` through this handler instead of the scripted verdict (a real review step). */
   review?: LeanHandlers["review"];
+  early?: (ctx: Parameters<NonNullable<LeanHandlers["direct"]>>[0]) => DirectStepDeps["startEarly"];
 }): Promise<DirectCaseRun> {
   // A resume drives the SAME repository the first visit built: a second temp repo would be a second
   // run, not a resume, and nothing about the log's position would be observable.
@@ -207,8 +208,7 @@ export async function runDirectCase(opts: {
               }),
         })
       : opts.resumeFrom.repository;
-  // A resume drives the SAME repository the first visit built, and the handle rides on the result
-  // so the case that ends the chain can tear it down (`dispose`).
+  // A resume drives the SAME repository; the handle rides on the result for `dispose`.
   const repo = repository;
   const prompts: string[] = [];
   const created: { title: string; head: string; body: string }[] = [];
@@ -227,8 +227,7 @@ export async function runDirectCase(opts: {
     spawnGit(wt, "reset", "--hard", "main");
     spawnGit(wt, "clean", "-qfdx");
   }
-  // The worktree starts as the base commit and CLEAN. A case's child writes into it; a fixture
-  // file left untracked here would be captured by the fold and read as the child's work.
+  // The worktree starts at the base and CLEAN: a fixture file left here would read as the child's.
 
   let childTurns = 0;
   // A scripted green's roster names the suite this case seeded, never a suite the run never had.
@@ -426,6 +425,7 @@ export async function runDirectCase(opts: {
               } as unknown as DirectStepDeps["verifyDeps"],
             }),
         arm: caseArms(opts.childStop) as DirectStepDeps["arm"],
+        ...(opts.early === undefined ? {} : { startEarly: opts.early(ctx) }),
         buildAttempts: opts.buildAttempts ?? 0,
         maxBuildAttempts: opts.maxChildren ?? 3,
       }),

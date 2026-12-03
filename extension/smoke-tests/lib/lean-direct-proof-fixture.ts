@@ -74,7 +74,7 @@ const GREEN_SUITE = {
   testGlob: "*_test.sh",
   roster: "sh green-suite/run.sh {report} {dir}",
 };
-const withGreenSuite =
+export const withGreenSuite =
   (load: ReviewDeps["loadConfig"]): ReviewDeps["loadConfig"] =>
   async (root, base) => {
     const c = await load(root, base);
