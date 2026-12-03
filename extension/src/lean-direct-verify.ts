@@ -12,7 +12,11 @@ import { execp } from "./exec.ts";
  *   1. the tree is the run's, at a real commit, and clean;
  *   2. the toolchain canary, before any tier may be trusted as green;
  *   3. the project's own pre-existing tests — the roster and its base arm;
- *   4. the project tiers, fast then full, with one HEAD re-run and one base probe behind a red;
+ *   4. the project tiers, fast then full, with one HEAD re-run and one base probe behind a red; `full`
+ *      is not run when the roster's head run exited 0, failed nothing and either was the same command
+ *      or ran the tier's own runner over the whole tree. The second is a DIFFERENT command: a `full`
+ *      over one directory could be red alone (a coverage floor, test order) where the whole tree is
+ *      green. The record and the reason say which of the two applied;
  *   5. the spec's `command` criteria, last, on the tree the tiers left.
  *
  * There is no frozen leg and no frozen-integrity leg: with no frozen map both are vacuous, and the
@@ -23,7 +27,7 @@ import { execp } from "./exec.ts";
  * verdict becomes `unknown`. A verdict of `unknown` is disclosure, never a build round, never a
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
-import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
+import { DIRECT_VERIFY_REASON_CAP, type DirectVerifyMeasures } from "./lean-direct-fields.ts";
 import { gateClock } from "./lean-direct-gate-wall.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
@@ -48,13 +52,14 @@ import {
 } from "./lean/verify-commands.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
+import { renderRosterCommand } from "./lean/verify-roster-command.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
 import { TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
 import { trace } from "./trace.ts";
 
 /** What the direct head's gate observed. Every field is disclosure: none of it routes. */
-export interface DirectVerify {
+export interface DirectVerify extends DirectVerifyMeasures {
   /** `green` when every leg that ran passed; `red` when a leg judged the work and failed it;
    *  `unknown` when the only answer on offer was a refusal to grade. */
   verdict: "green" | "red" | "unknown";
@@ -192,7 +197,27 @@ export async function directVerifyOutcome(
     const why = clock.why();
     return refused(name, also === undefined ? why : `${why}; ${also}`);
   };
-  const answer = async (result: DirectVerify): Promise<DirectVerify> => {
+  // Seconds per leg that started: opening a leg closes the one before it.
+  const legSeconds: Record<string, number> = {};
+  let open: { name: string; at: number } | undefined;
+  const mark = (name?: string): void => {
+    if (open !== undefined)
+      legSeconds[open.name] = Math.max(0, Math.round((Date.now() - open.at) / 10) / 100);
+    open = name === undefined ? undefined : { name, at: Date.now() };
+  };
+  const answer = async (verdict: DirectVerify): Promise<DirectVerify> => {
+    mark();
+    const result: DirectVerify = {
+      ...verdict,
+      legSeconds,
+      ...(roster === undefined
+        ? {}
+        : {
+            fullSatisfied: fullSatisfiedBy !== undefined,
+            baseSkipped: roster.baseSkipped === true,
+          }),
+      ...(fullSatisfiedBy === undefined ? {} : { fullSatisfiedBy }),
+    };
     if (!cut) return result;
     await deps
       .exec("git", { argv: ["reset", "-q", "--hard", head], cwd: wt, timeout: 60_000 })
@@ -218,8 +243,10 @@ export async function directVerifyOutcome(
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
   // and neither can cost the head.
   let roster: ProjectRosterRecord | undefined;
+  let fullSatisfiedBy: DirectVerifyMeasures["fullSatisfiedBy"];
   if (leanProjectRosterEnabled() && left() <= 0) legs.push(wallLeg("project roster"));
   else if (leanProjectRosterEnabled()) {
+    mark("roster");
     const built = await buildProjectRoster({
       exec: deps.exec,
       repoRoot,
@@ -247,10 +274,19 @@ export async function directVerifyOutcome(
   }
 
   for (const [name, cmd] of tiers) {
+    // Only a green roster run answers for `full`. Failures equal to the base's do not: the
+    // roster covers the whole tree and `full` may name one directory of it, so the two can differ.
+    if (name === "full" && roster?.fullSatisfied === true) {
+      fullSatisfiedBy = sameCommand(cmd, renderRosterCommand(config.verify, wt))
+        ? "identical"
+        : "covering";
+      continue;
+    }
     if (left() <= 0) {
       legs.push(wallLeg(`verify.${name}`));
       continue;
     }
+    mark(name);
     const one = await runTier(name, cmd, wt, deps.exec, bounded()).catch((err: unknown) => ({
       kind: "infra" as const,
       reason: (err as Error)?.message ?? String(err),
@@ -308,6 +344,7 @@ export async function directVerifyOutcome(
     else legs.push({ name: `verify.${name}`, kind: "pass" });
   }
 
+  if (left() > 0) mark("commands");
   const specCriteria =
     left() <= 0
       ? undefined
@@ -333,7 +370,7 @@ export async function directVerifyOutcome(
       return answer({
         verdict: verdictOf(legs),
         verifiedHead: head,
-        reason: directReason(reasonOf(legs, head)),
+        reason: directReason(reasonOf(legs, head, fullSatisfiedBy)),
         ...(roster === undefined ? {} : { projectRoster: roster }),
         ...(redAtHead ? { redAtHead: true as const } : {}),
         ...(Object.keys(commands.executed).length === 0
@@ -353,7 +390,7 @@ export async function directVerifyOutcome(
   return answer({
     verdict: verdictOf(legs),
     verifiedHead: head,
-    reason: directReason(reasonOf(legs, head)),
+    reason: directReason(reasonOf(legs, head, fullSatisfiedBy)),
     ...(roster === undefined ? {} : { projectRoster: roster }),
     ...(redAtHead ? { redAtHead: true as const } : {}),
   });
@@ -405,15 +442,28 @@ function verdictOf(legs: Leg[]): DirectVerify["verdict"] {
   return legs.some((l) => l.kind === "refused") ? "unknown" : "green";
 }
 
-/** The legs' own words, each named by the leg that spoke. */
-function reasonOf(legs: Leg[], head: string): string {
+/** Are the tier's words exactly the argv the roster ran? */
+function sameCommand(tier: string, ran: ReturnType<typeof renderRosterCommand>): boolean {
+  return "bin" in ran && tier.trim().split(/\s+/).join(" ") === [ran.bin, ...ran.args].join(" ");
+}
+
+/** What the reason says, first so no clip cuts it, when `verify.full` was not run. */
+const FULL_SKIPPED = {
+  identical: "verify.full was not run: the roster's green head run was the same command; ",
+  covering:
+    "verify.full was not run: the roster's green head run, a different command over the whole tree, covered its tests; ",
+};
+
+/** The legs' own words, each named by the leg that spoke, after the skip of `full` if there was one. */
+function reasonOf(legs: Leg[], head: string, skipped?: keyof typeof FULL_SKIPPED): string {
+  const note = skipped === undefined ? "" : FULL_SKIPPED[skipped];
   const said = legs
     .filter((l) => l.kind !== "pass")
     .map((l) => `${l.name}: ${l.reason}`)
     .join(" | ");
   return said === ""
-    ? `direct verify (telemetry only): no frozen contract, and every leg that ran passed at ${head}`
-    : `direct verify (telemetry only): ${said}`;
+    ? `direct verify (telemetry only): ${note}no frozen contract, and every leg that ran passed at ${head}`
+    : `direct verify (telemetry only): ${note}${said}`;
 }
 
 /** The direct gate's dependencies in production form: the same wiring `verifyDeps()` builds. */

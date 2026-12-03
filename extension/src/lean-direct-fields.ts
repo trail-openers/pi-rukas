@@ -38,7 +38,28 @@ export function directVerifyProblem(value: unknown): string | undefined {
     return `outcome directVerify.reason must be at most ${String(DIRECT_VERIFY_REASON_CAP)} characters`;
   if (v.verdict !== "unknown" && v.verifiedHead === undefined)
     return "outcome directVerify must name the commit it judged on a green or a red";
+  for (const flag of ["fullSatisfied", "baseSkipped"])
+    if (v[flag] !== undefined && typeof v[flag] !== "boolean")
+      return `outcome directVerify.${flag} must be a boolean`;
+  if (v.fullSatisfiedBy !== undefined && !isSatisfiedBy(v.fullSatisfiedBy))
+    return "outcome directVerify.fullSatisfiedBy must be identical or covering";
+  if (v.legSeconds !== undefined && !isSeconds(v.legSeconds))
+    return "outcome directVerify.legSeconds must map leg names to non-negative seconds";
   return undefined;
+}
+
+function isSatisfiedBy(value: unknown): value is "identical" | "covering" {
+  return value === "identical" || value === "covering";
+}
+
+/** A map of leg name to the seconds it took. */
+function isSeconds(value: unknown): value is Record<string, number> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.values(value).every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0)
+  );
 }
 
 /** A direct head is a full commit oid or nothing. */
@@ -53,11 +74,29 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
     verdict: v.verdict as DirectVerifyRecord["verdict"],
     ...(typeof v.verifiedHead === "string" ? { verifiedHead: v.verifiedHead } : {}),
     reason: v.reason as string,
+    ...(isSeconds(v.legSeconds) ? { legSeconds: { ...v.legSeconds } } : {}),
+    ...(typeof v.fullSatisfied === "boolean" ? { fullSatisfied: v.fullSatisfied } : {}),
+    ...(isSatisfiedBy(v.fullSatisfiedBy) ? { fullSatisfiedBy: v.fullSatisfiedBy } : {}),
+    ...(typeof v.baseSkipped === "boolean" ? { baseSkipped: v.baseSkipped } : {}),
   };
 }
 
+/** What the gate cost and which suite runs it did not repeat. Absent on a gate that ran no leg. */
+export interface DirectVerifyMeasures {
+  /** Wall seconds per leg that started (`roster`, `fast`, `full`, `commands`), its re-runs and base
+   *  runs included. A leg that did not run has no entry. */
+  legSeconds?: Record<string, number>;
+  /** `verify.full` was not run: the roster's green head run answered for it. Absent without a roster. */
+  fullSatisfied?: boolean;
+  /** How: `identical` is the same words; `covering` is the tier's runner over the whole tree, a
+   *  different command, so a `full` over one directory of it was never observed on its own. */
+  fullSatisfiedBy?: "identical" | "covering";
+  /** The roster ran no base suite, because its head run failed nothing. Absent without a roster. */
+  baseSkipped?: boolean;
+}
+
 /** The direct gate's telemetry, as the record holds it. */
-export interface DirectVerifyRecord {
+export interface DirectVerifyRecord extends DirectVerifyMeasures {
   verdict: "green" | "red" | "unknown";
   /** The commit the legs ran at, when the tree could be read at all. */
   verifiedHead?: string;
