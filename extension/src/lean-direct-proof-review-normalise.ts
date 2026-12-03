@@ -10,13 +10,14 @@
  * unreadable and goes to the one re-ask.
  *
  * A repaired line is used only when the strict grammar then reads it, and a heading is skipped only
- * over at least one such finding, so no repair turns a reply clean. `statesFinding` makes a reply
- * with no finding in grammar unreadable when a line has one of the SHAPES below. It reads shapes, not
- * meaning: a defect told in plain prose ("I found one high severity defect") is not seen, as before.
+ * over at least one such finding, or over an exact "none" with no finding in grammar.
+ * `statesFinding` makes a reply unreadable when a line has one of the SHAPES below, beside a grammar
+ * finding too, unless the line restates one exactly (`unmatchedStatements`). It reads shapes, not
+ * meaning: an unlabelled `Regression: x` or "this change drops data" is not seen.
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
 
-/** What the repair did to a reply, and the heading it skipped, as written. */
+/** What the repair did to a reply, and the lines it skipped, as written. */
 export interface ProofNormalised {
   kinds: ("bold" | "case" | "heading")[];
   skipped: string[];
@@ -29,7 +30,7 @@ const cased = (...words: string[]): string =>
 const LEVELS = ["critical", "high", "medium", "low"];
 const END = "(?![A-Za-z0-9]|-[A-Za-z0-9])";
 const UPPER = `(?:CRITICAL|HIGH|MEDIUM|LOW)${END}`;
-const LEVEL = `(?:${cased(...LEVELS, "blocker")}|P[0-4])`;
+const LEVEL = `(?:${cased(...LEVELS, "blocker")}|P[0-4]|(?:Sev|SEV)[- ]?[0-4])`;
 const KIND = `(?:${cased("defect", "issue", "bug", "problem")})`;
 /** What makes a leading severity a label and not a word of a sentence: a colon, a table bar, a spaced
  *  dash, closing emphasis or bracket, or the end of the line. `Low risk` and `High-level` have none. */
@@ -43,20 +44,79 @@ const LED = new RegExp(
 const KIND_LED = new RegExp(
   `^[\\W\\d_]*${KIND}s?(?![A-Za-z])[\\W\\d_]*(?:${UPPER}|(?<=[([])${LEVEL}${END})`,
 );
-/** A label anywhere in the line: `(HIGH)`, `[HIGH severity]`, `Severity: high`. */
+/** A label anywhere in the line: `(HIGH)`, `[HIGH severity]`, `Severity: high`, `Also, HIGH: x`. */
 const TAG = new RegExp(
-  `[([]${UPPER}(?:[ -](?:${cased("severity", "priority")}))?[)\\]]|(?:${cased("severity")})[*_]*\\s*[:=|][*_\\s]*${LEVEL}${END}`,
+  `[([]${UPPER}(?:[ -](?:${cased("severity", "priority")}))?[)\\]]|(?:${cased("severity")})[*_]*\\s*[:=|][*_\\s]*${LEVEL}${END}|\\s${UPPER}[*_]*:`,
 );
-/** Decided: a leading severity whose WHOLE value is none, 0 or n/a (`HIGH: none`) truthfully states
- *  that there is no finding. One more word (`HIGH: none of the inputs ...`) and it states one. */
-const NONE = /^[\W_]*(?:none|0|n\/a)[\W_]*$/i;
+/** `Major defect: x`, `Severe bug 2 - x`, `Regression 1: x`. Unnumbered `Regression:` heads ordinary
+ *  prose ("Regression: the suite passes"), so it is not read. */
+const GRADED = new RegExp(
+  `^[\\W\\d_]*(?:(?:${cased("major", "minor", "severe", "serious")}) ${KIND}s?(?: #?\\d+)?|(?:${cased("regression", "defect")}) #?\\d+)${LABEL}`,
+);
+const COUNT = "(?:an?|one|two|three|four|five|six|[1-9]\\d*)";
+/** `I found one high severity defect`, `One finding, which I could not turn into a check`. */
+const TOLD = new RegExp(
+  `\\bI found ${COUNT} (?:critical|high|medium|low)(?:[ -](?:severity|priority))? (?:defect|issue|bug|problem|finding|regression)s?\\b|^[\\W_]*${COUNT} findings?,? (?:which|that|I) (?:I )?(?:could not|couldn't|cannot|can't) (?:be )?(?:turn|prove|check|write|reproduce)`,
+  "i",
+);
 
-/** Whether a line has one of the shapes above that state a finding outside the grammar. */
+/** The whole of a value that denies a finding: none, 0, n/a, nothing (to report), no defects found. */
+const NIL =
+  "(?:none(?: found)?|0|n/a|nothing(?: found| to report)?|no (?:findings?|defects?|issues?|bugs?|problems?)(?: found| to report)?)";
+const NONE = new RegExp(`^[\\W_]*${NIL}[\\W_]*$`, "i");
+const TALLY = new RegExp(
+  `^[\\W_]*${NIL}(?:[\\s,;.|]+(?:${LEVELS.join("|")})[*_]*:[*_\\s]*${NIL})*[\\W_]*$`,
+  "i",
+);
+/** One plain clause from its first word to its last: no comma, colon or subordinate to hide in. */
+const FOUND_NOTHING =
+  /^[-*\s]*I (?:checked|read|reviewed|ran|tested|inspected) (?:(?!\b(?:which|that|but|because|where|is|are|was|were)\b)[^.,;:!?])* and found (?:nothing|no (?:findings?|defects?|issues?|bugs?|problems?))\.?$/i;
+
+/** `Issue #7 (high priority) is delivered correctly.`: the issue under review, and nothing else. */
+const ISSUE_DONE = new RegExp(
+  `^[-*\\s]*Issue #?\\d+ [([]${LEVEL} priority[)\\]] is (?:delivered|done|fixed|implemented|resolved)(?: (?:correctly|fully|as asked))?\\.?$`,
+);
+
+/**
+ * Whether a line has one of the shapes above that state a finding outside the grammar. A denial
+ * counts only when it is the WHOLE value (`HIGH: none`, `CRITICAL: none, HIGH: 0`) or the whole line:
+ * one more word (`HIGH: none of the inputs ...`) and the line states a finding.
+ */
 export function statesFinding(line: string): boolean {
-  const led = LED.exec(line);
-  if (led !== null && NONE.test(line.slice(led[0].length))) return false;
-  return led !== null || KIND_LED.test(line) || TAG.test(line);
+  const led = LED.exec(line) ?? GRADED.exec(line);
+  if (led !== null && TALLY.test(line.slice(led[0].length))) return false;
+  if (FOUND_NOTHING.test(line) || ISSUE_DONE.test(line)) return false;
+  return led !== null || [KIND_LED, TAG, TOLD].some((shape) => shape.test(line));
 }
+
+/** Text compared as a claim: no emphasis or backticks, one space, no closing full stop. */
+const plain = (text: string): string =>
+  text.replace(/[*`]/g, "").replace(/\s+/g, " ").trim().replace(/[.|]$/, "").trim();
+const RESTATED = new RegExp(
+  `^[^A-Za-z]*(?:${KIND}[^A-Za-z]*)?(critical|high|medium|low)[)\\]]?\\s*(?:[:|—–]|-\\s)?\\s*(.*)$`,
+  "i",
+);
+
+/**
+ * The lines that state a finding no grammar finding holds. A line is held only by an exact
+ * restatement: the same severity, and nothing after it but the finding's own claim.
+ */
+export function unmatchedStatements(
+  lines: readonly string[],
+  findings: readonly { severity: string; claim: string }[],
+): string[] {
+  return lines.filter((line) => {
+    if (!statesFinding(line)) return false;
+    const m = RESTATED.exec(plain(line));
+    return !findings.some(
+      (f) => m?.[1]?.toUpperCase() === f.severity && plain(m?.[2] ?? "") === plain(f.claim),
+    );
+  });
+}
+
+/** The severity a stated line names first, or `LOW` for a shape that names none of the four. */
+export const statedSeverity = (line: string): string =>
+  (HAS_SEVERITY.exec(line)?.[0] ?? "LOW").toUpperCase();
 
 const HAS_SEVERITY = new RegExp(`(?<![A-Za-z0-9])(?:${LEVELS.join("|")})(?![a-z0-9])`, "i");
 /** Beside a heading the bar is lower: any capital severity, or any severity before a colon. */
@@ -86,6 +146,22 @@ function isHeading(line: string): boolean {
   if (/^Findings:?$/.test(text)) return true;
   const closed = text.endsWith(":") || text !== line;
   return closed && /^Findings(?:\s*\((?:(?!\)\s*:).)*\)|,[^:]+):?$/.test(text);
+}
+
+/**
+ * Where a truthful "no findings" section stands, as `[first line, lines]`: `Findings: none`, or a
+ * skippable heading whose next non-blank line is an exact "none".
+ */
+function deniedSection(lines: readonly string[]): [number, number] | undefined {
+  const at = lines.findIndex((l) => /^[#*\s]*findings\b/i.test(l));
+  if (at < 0) return undefined;
+  const line = lines[at] as string;
+  const value = /^[#*\s]*findings[*\s]*:(.*)$/i.exec(line)?.[1];
+  if (value !== undefined && NONE.test(value)) return [at, 1];
+  const next = lines.findIndex((l, i) => i > at && l !== "");
+  return isHeading(line) && next > 0 && NONE.test(lines[next] as string)
+    ? [at, next - at + 1]
+    : undefined;
 }
 
 /**
@@ -130,6 +206,11 @@ export function normaliseProofLines(
   if (at >= 0 && coversOnlyFindings(lines, at, reads, done)) {
     kinds.add("heading");
     skipped.push(...lines.splice(at, 1));
+  }
+  const denied = lines.some(reads) ? undefined : deniedSection(lines);
+  if (denied !== undefined) {
+    kinds.add("heading");
+    skipped.push(...lines.splice(...denied).filter((l) => l !== ""));
   }
   if (kinds.size === 0) return { lines };
   const order = ["bold", "case", "heading"] as const;

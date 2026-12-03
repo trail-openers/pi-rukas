@@ -163,7 +163,7 @@ export async function directProofReview(
   let judged: Judged[] = [];
   let total = 0;
   let reaskTag = "";
-  // What reading each reply normalised, and the heading it skipped: disclosed on every arm.
+  // What reading each reply normalised, and the lines it skipped: disclosed on every arm.
   const normalised: (ProofNormalised | undefined)[] = [];
   // #2758: the evidence the record is written from, and the reason's token naming it.
   const evidence = new ProofEvidence();
@@ -292,7 +292,7 @@ export async function directProofReview(
       // Until a readable answer replaces them, the first reply's grammar-valid findings are what the
       // record holds: stated, and never run.
       const first = proofReplyEvidence(result.text ?? "");
-      normalised.push(first.normalised);
+      normalised.push(first.normalised, { kinds: [], skipped: first.stated });
       stated = first.valid.map((f) => treeRelative(scratch, f));
       unjudged = { verdict: "not-checked", why: "review incomplete before checks ran" };
       // The check files the reviewer wrote, read by the same rule the run uses (untracked, inside

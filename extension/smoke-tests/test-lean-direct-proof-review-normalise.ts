@@ -174,11 +174,11 @@ for (const [tag, body, n, kinds, skipped] of read) {
   assert(e.valid.length === n && e.shaped === n, `(N) ${tag}: the evidence reads the same lines`);
 }
 {
-  // A reply the strict grammar reads is untouched, even when its prose repeats severities.
-  const r = parseProofReply(done(`- HIGH: x\n- HIGH: x again\n- LOW: y\n${V}`));
+  // Ordinary prose beside a strictly read finding changes nothing.
+  const r = parseProofReply(done(`Low risk otherwise.\n- the cache is cleared\n${V}`));
   assert(
     r.ok && r.findings.length === 1 && r.normalised === undefined,
-    `(N) the prose guard applies only to a skipped heading (${JSON.stringify(r)})`,
+    `(N) ordinary prose beside a finding is untouched (${JSON.stringify(r)})`,
   );
 }
 
@@ -189,7 +189,6 @@ const unread: [string, string][] = [
   ["bold singular beside a finding", `${bold("Finding 1: parser drops X")}\n${V}`],
   ["singular beside a finding", `Finding 1: X:\n${V}`],
   ["a bare singular", `Finding:\n${V}`],
-  ["none", "Findings: none"],
   ["none beside a finding", `Findings: none\n${V}`],
   ["a heading alone", "Findings:"],
   ["a bold heading alone", bold("Findings")],

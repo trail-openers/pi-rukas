@@ -22,7 +22,7 @@ import { type ProofRunRecord, runRecord } from "./lean-direct-proof-record.ts";
 import {
   type ProofNormalised,
   normaliseProofLines,
-  statesFinding,
+  unmatchedStatements,
 } from "./lean-direct-proof-review-normalise.ts";
 import { runnerCouldNotStart } from "./lean-direct-proof-runner.ts";
 
@@ -91,8 +91,8 @@ const FINDING_TABLE_ROW = /^\s*\|.*finding/i;
 /**
  * Read the reviewer's reply. Strict: the last non-empty line is `REVIEW: DONE`, and every line that
  * looks like a finding must match the grammar exactly once the closed set of formatting repairs is
- * applied (`lean-direct-proof-review-normalise.ts`), or the reply is unreadable. So is a reply with
- * no finding in grammar and a line in one of the shapes `statesFinding` knows.
+ * applied (`lean-direct-proof-review-normalise.ts`), or the reply is unreadable. So is a reply with a
+ * line that states a finding in a shape `statesFinding` knows and restates none in grammar exactly.
  */
 export function parseProofReply(text: string): ProofReply {
   const raw = text.split("\n").map((l) => l.trim());
@@ -107,11 +107,17 @@ export function parseProofReply(text: string): ProofReply {
       return { ok: false, why: `an unreadable finding line: ${line.slice(0, 160)}` };
     findings.push(finding);
   }
-  const prose = findings.length === 0 ? lines.find(statesFinding) : undefined;
+  const [prose] = statedOutside(lines, findings);
   if (prose !== undefined)
     return { ok: false, why: `a finding stated outside the grammar: ${prose.slice(0, 160)}` };
   return { ok: true, findings, ...(normalised === undefined ? {} : { normalised }) };
 }
+
+const statedOutside = (lines: readonly string[], findings: readonly ProofFinding[]): string[] =>
+  unmatchedStatements(
+    lines.filter((l) => !shapedLikeFinding(l)),
+    findings,
+  );
 
 const inGrammar = (line: string): boolean => readFindingLine(line) !== undefined;
 
@@ -134,12 +140,13 @@ function readFindingLine(line: string): ProofFinding | undefined {
  * What a reply carried, whatever else made it unreadable (#2757): how many lines were SHAPED like a
  * finding, and which of them were grammar-valid. A re-ask is held to this evidence, so a re-asked
  * answer can never silently drop or downgrade what the first reply already wrote in grammar. The
- * lines are the ones `parseProofReply` reads; with none in grammar, a finding stated in prose counts
- * as shaped, so an answer of no findings cannot stand over it.
+ * lines are the ones `parseProofReply` reads. `stated` holds each finding stated in prose and not
+ * restated in grammar; it counts as shaped, and the re-ask must answer for it.
  */
 export function proofReplyEvidence(text: string): {
   shaped: number;
   valid: ProofFinding[];
+  stated: string[];
   normalised?: ProofNormalised;
 } {
   let shaped = 0;
@@ -152,9 +159,9 @@ export function proofReplyEvidence(text: string): {
     const finding = readFindingLine(line);
     if (finding !== undefined) valid.push(finding);
   }
-  if (valid.length === 0)
-    shaped += lines.filter((l) => !shapedLikeFinding(l) && statesFinding(l)).length;
-  return { shaped, valid, ...(normalised === undefined ? {} : { normalised }) };
+  const stated = statedOutside(lines, valid);
+  shaped += stated.length;
+  return { shaped, valid, stated, ...(normalised === undefined ? {} : { normalised }) };
 }
 
 /** Output that says the check FAILED ON AN ASSERTION: the only red that can prove anything. */

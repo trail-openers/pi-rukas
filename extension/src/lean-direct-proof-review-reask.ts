@@ -42,7 +42,7 @@ import {
   proofReplyEvidence,
   treeRelative,
 } from "./lean-direct-proof-review-checks.ts";
-import type { ProofNormalised } from "./lean-direct-proof-review-normalise.ts";
+import { type ProofNormalised, statedSeverity } from "./lean-direct-proof-review-normalise.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { type BudgetArms, type DispatchUsageRow, budgetSentence } from "./lean/step-budget.ts";
 import { adversarialChildBoundMs } from "./review-bounds.ts";
@@ -110,7 +110,16 @@ function heldTo(
     left.splice(pick, 1);
   }
   const named = new Set(first.valid.map((f) => norm(f.check)));
-  return { findings: [...first.valid, ...answer.filter((g) => !named.has(norm(g.check)))] };
+  const findings = [...first.valid, ...answer.filter((g) => !named.has(norm(g.check)))];
+  // Every finding the first reply stated in prose needs one of its own among those that will RUN, at
+  // a severity no lower: an answer dropped above for its check path answers for nothing.
+  const ranks = findings.map(rank).sort((x, y) => x - y);
+  const stated = first.stated
+    .map((l) => (PROOF_SEVERITIES as readonly string[]).indexOf(statedSeverity(l)))
+    .sort((x, y) => x - y);
+  return stated.some((s, i) => (ranks[i] ?? PROOF_SEVERITIES.length) > s)
+    ? { short: `it did not answer for ${String(stated.length)} finding(s) stated in prose` }
+    : { findings };
 }
 
 /** What one re-ask needs: the reviewer's result (its session), where and how it may run. */
