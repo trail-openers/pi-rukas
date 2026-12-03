@@ -37,6 +37,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { attributionCases } from "./lib/forge-isolation-attribution-cases.ts";
+import {
+  attributionEnv,
+  attributionRun,
+  degradedMutant,
+  sharedLogMutant,
+} from "./lib/forge-isolation-attribution.ts";
 import {
   CALLER_FIXTURE,
   CFG_PROBE_FIXTURE,
@@ -53,19 +60,13 @@ import {
   baseEnvironment,
   cleanupScratch,
   envProbeFixture,
-  harnessCalls,
   harnessBin,
+  harnessCalls,
   loopSourcing,
   mutate,
   runIsolation,
   runLoop,
 } from "./lib/forge-isolation-harness.ts";
-import {
-  attributionRun,
-  attributionEnv,
-  degradedMutant,
-  sharedLogMutant,
-} from "./lib/forge-isolation-attribution.ts";
 import { markerGateResult, markerMutant } from "./lib/forge-isolation-marker-rig.ts";
 
 let exit = 0;
@@ -136,13 +137,10 @@ const ISO_MUTANT = mutate(
     // in the body of `if [ -n "$_forge_iso" ]`, and an if whose body is entirely
     // comments is a bash syntax error. A mutant that dies on parse looks identical
     // to one that passes, so the deletion has to leave the file runnable.
-    [
-      '  export GH_CONFIG_DIR="$_forge_iso/gh-config"',
-      '  : # MUTANT: no isolated GH_CONFIG_DIR',
-    ],
+    ['  export GH_CONFIG_DIR="$_forge_iso/gh-config"', "  : # MUTANT: no isolated GH_CONFIG_DIR"],
     [
       '  export GLAB_CONFIG_DIR="$_forge_iso/glab-config"',
-      '  : # MUTANT: no isolated GLAB_CONFIG_DIR',
+      "  : # MUTANT: no isolated GLAB_CONFIG_DIR",
     ],
     // The sweep only. The enumerated `unset $VERIFY_FORGE_TOKEN_VARS` above it
     // is a SECOND, independent strip site, and deleting both at once makes M3
@@ -150,18 +148,13 @@ const ISO_MUTANT = mutate(
     // worked, and the case could not say which lever the assertion is reading.
     // One lever per mutant is what lets case 7 and M3 be the same fixture with
     // opposite expectations.
-    [
-      "  while IFS= read -r _forge_line; do",
-      '  while false && IFS= read -r _forge_line; do',
-    ],
+    ["  while IFS= read -r _forge_line; do", "  while false && IFS= read -r _forge_line; do"],
     // The PATH prefix is what puts the shim in front of the real CLI. Dropping
     // it leaves the shims generated but never consulted.
     ['    export PATH="$_forge_shim_dir:$PATH"', "    : # MUTANT: no PATH prefix"],
   ],
   "no-credential-block",
 );
-
-
 
 // ───────────────────────────────────────────── 1. a real forge call is refused
 {
@@ -171,10 +164,7 @@ const ISO_MUTANT = mutate(
     (r.status ?? -1) !== 0,
     `case 1: the loop fails a test that called 'gh api user' (status ${r.status})`,
   );
-  assert(
-    /FORGE-CALL/.test(out),
-    "case 1: the loop's own output names the FORGE-CALL violation",
-  );
+  assert(/FORGE-CALL/.test(out), "case 1: the loop's own output names the FORGE-CALL violation");
   // The record has to NAME the CLI. `FORGE-CALL api user` is a line that
   // announces a violation and identifies nothing, which is how the first
   // version of the shim read: it took the CLI's name from `$1` after `shift`,
@@ -192,7 +182,9 @@ const ISO_MUTANT = mutate(
     "case 1: the loop reports a FORGE-CALL violation for the test",
   );
   assert(
-    out.includes("the real 'gh'") && !out.includes("the real 'api'") && !out.includes("the real 'user'"),
+    out.includes("the real 'gh'") &&
+      !out.includes("the real 'api'") &&
+      !out.includes("the real 'user'"),
     `case 1: the shim named the CLI it refused ('gh'), not the verb (${JSON.stringify(out.match(/REFUSED[^\n]*/)?.[0]?.slice(0, 120) ?? "(none)")})`,
   );
   assert(
@@ -253,8 +245,10 @@ const ISO_MUTANT = mutate(
     // hit was always the glab line, so both iterations judged one value and the
     // GH assertion could never have failed on its own.
     const line =
-      out.split("\n").find((l) => l.startsWith(`${name}=`))?.slice(name.length + 1) ??
-      "(no line)";
+      out
+        .split("\n")
+        .find((l) => l.startsWith(`${name}=`))
+        ?.slice(name.length + 1) ?? "(no line)";
     // The claim is EMPTY, and it is the part that was false: the loop generated
     // its shims by running `glab --version` inside the isolation dir, and glab
     // wrote aliases.yml, config.yml and config.lock there on the way. A dir that
@@ -307,7 +301,10 @@ const ISO_MUTANT = mutate(
     out.includes("STATUS=97") || !out.includes("REFUSED [verify-loop #2787]"),
     `M2: with the loop's shim gone the loop can no longer observe the call (${JSON.stringify((r.stdout ?? "").slice(0, 200))})`,
   );
-  assert(!/FORGE-CALL/.test(out), "M2: no violation could be recorded — there was no shim to record it");
+  assert(
+    !/FORGE-CALL/.test(out),
+    "M2: no violation could be recorded — there was no shim to record it",
+  );
 }
 
 // ─────────────────────────────────────────────── 4. an availability probe works
@@ -461,203 +458,12 @@ const ISO_MUTANT = mutate(
     "M4: the marker mutant keeps the refusing shims, so the failure is attributable to the marker",
   );
 }
-// ──── 11. attribution: two CONCURRENT jobs, only B calls — the count is B's
+// ──── 11-14. attribution, self-check hygiene and the degraded gate
 //
-// The CI shape this closes: four shards, each failing on its FIRST test with a byte
-// count that test never produced, because the whole shard's violations sat in one
-// shared log and the replay charged them to whichever slot drained first. Sequential
-// fixtures cannot show that — case 8's offender finishes and its log is read before
-// the next job starts, so even a shared log attributes correctly there. A's bytes
-// have to still be in the log when B is charged for them, so A blocks after its own
-// call and B runs beside it, released by the rig only once A's call is on record.
-{
-  const r = await attributionRun();
-  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-  const failed = out
-    .split("\n")
-    .filter((l) => l.startsWith("FAILED:"))
-    .join(" ");
-  assert(
-    out.includes("BLOCKED_CALLED=97"),
-    `case 11: the caller called the forge and then blocked, so the clean job ran alongside it (out ${JSON.stringify(out.slice(0, 260))}) — without that line the two jobs never overlapped and the case judged nothing`,
-  );
-  assert(
-    (r.status ?? -1) !== 0,
-    `case 11: the run fails when one of two concurrent jobs called the forge (status ${r.status})`,
-  );
-  assert(
-    failed.includes("calls-then-blocks.ts"),
-    `case 11: the offending job is named (${JSON.stringify(failed)})`,
-  );
-  assert(
-    !failed.includes("clean.ts"),
-    `case 11: the innocent concurrent job is NOT named — a shared log charges it for the other job's bytes (${JSON.stringify(failed)})`,
-  );
-  const charged = out.match(/FORGE-CALL \S+ — [^\n]*/g) ?? [];
-  assert(
-    charged.length === 1 &&
-      /calls-then-blocks\.ts — .* [1-9][0-9]* forge call\(s\)/.test(charged[0] ?? ""),
-    `case 11: exactly one job is charged, and the byte count belongs to the caller alone (${JSON.stringify(charged)})`,
-  );
-}
-
-// ──── 11m. the same run under a shared-log mutant: the innocent job IS charged
-//
-// The red-on-a-mutant half of case 11, because a gate never observed failing proves
-// nothing (AGENTS.md §6). The mutant restores the pre-fix shape — one log per run,
-// counted for every job — and then the innocent job MUST be the one the loop names.
-// If it stays silent under the mutant, case 11 proved nothing.
-{
-  const shared = sharedLogMutant();
-  const r = await attributionRun(shared, attributionEnv());
-  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-  const charged = (out.match(/FORGE-CALL \S+ — [^\n]*/g) ?? []).filter((l) =>
-    l.includes("clean.ts"),
-  );
-  assert(
-    out.includes("BLOCKED_CALLED=97"),
-    `M5: the two jobs overlapped under the mutant too (out ${JSON.stringify(out.slice(0, 200))})`,
-  );
-  assert(
-    (r.status ?? -1) !== 0,
-    `M5: the shared-log mutant still fails the run (status ${r.status}) — it mutates attribution, not the gate`,
-  );
-  assert(
-    charged.length > 0,
-    `M5: under one shared violation log the innocent concurrent job IS charged for the other's bytes (${JSON.stringify(out.match(/FORGE-CALL [^\n]*/g) ?? "(none)")}) — if this stays green, case 11 proves nothing`,
-  );
-}
-
-// ──── 12. the gate's own self-check leaves bytes in nobody's log
-//
-// The gate verifies its shims by calling `gh api user` through them, and that call
-// is a real refusal the shim records. Unless the per-job names are cleared BEFORE
-// the self-check, the first job the replay charges owns bytes it never wrote — the
-// second half of the CI failure, where a test that touched nothing failed with a
-// 3-4 digit byte count. Judged on the log files themselves, not on the loop's
-// summary: the summary is equally empty when the gate recorded nothing at all, which
-// is the shape every case here has to be able to tell apart.
-{
-  const r = await attributionRun();
-  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-  const offender = r.logs.find((l) => l.index === 0);
-  const innocent = r.logs.find((l) => l.index === 1);
-  assert(
-    out.includes("BLOCKED_CALLED=97"),
-    `case 12: the two jobs overlapped (out ${JSON.stringify(out.slice(0, 200))}) — without the overlap this case judges a sequential run`,
-  );
-  assert(
-    offender !== undefined && /FORGE-CALL gh api/.test(offender.text),
-    `case 12: the caller's OWN log names the CLI and the verb it called (${JSON.stringify(r.logs.map((l) => [l.index, l.bytes]))}) — a gate whose per-job log stays empty can name no offender`,
-  );
-  assert(
-    innocent === undefined,
-    `case 12: the job that touched no forge has NO log at all — its index is absent, not created-and-zero-filled by the gate's self-check (${JSON.stringify(r.logs.map((l) => [l.index, l.bytes]))})`,
-  );
-  assert(
-    !/FORGE-CALL .*clean\.ts —/.test(out),
-    `case 12: the self-check's own call is not charged to the clean test (${JSON.stringify(out.match(/FORGE-CALL [^\n]*/g) ?? "(none)")})`,
-  );
-}
-
-// ──── 13. a clean job run first, straight after the gate's self-check, passes
-{
-  const r = runLoop([CLEAN_FIXTURE]);
-  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-  assert(
-    (r.status ?? -1) === 0,
-    `case 13: a clean test run first after the gate's self-check passes (status ${r.status}, out ${JSON.stringify(out.slice(0, 240))})`,
-  );
-  assert(
-    !/FORGE-CALL/.test(out),
-    `case 13: the self-check's own call is nowhere in the verdict (${JSON.stringify(out.match(/FORGE-CALL [^\n]*/g) ?? "(none)")})`,
-  );
-  // The cases above judge log files by name. If the arming half and the record half
-  // ever stop agreeing on that name, every one of them silently reads an empty set
-  // and reports success — so the pairing is asserted, not assumed.
-  assert(
-    readFileSync(RECORDS, "utf8").includes(".violations'") &&
-      readFileSync(ISOLATION, "utf8").includes('FORGE_JOB_LOG_GLOB="$FORGE_JOB_LOG_PREFIX"'),
-    "case 13: the record half and the arming half still name the same per-job log",
-  );
-}
-
-// ──── 14. a degraded forge gate must not let the run exit 0
-//
-// The gate arms itself on one path out of many. On every other one — no temp dir, a
-// failed mkdir, a shim that refused its own probe or answered `api user`, a PATH
-// prefix that never went on — it printed one warn and let the tests' own verdict
-// stand, so the rest of the offline suite went green with a real, logged-in `gh`
-// reachable. The verdict-level failure is the fix, and the mutant is the cheapest
-// honest proof of it: delete the PATH line and the run must still fail.
-{
-  // The arm needs a real `gh` reachable, or "the gate is off" and "there was nothing
-  // to guard" are the same observation. baseEnv puts the harness's refusing gh first
-  // on PATH; this drops that entry so the host's real CLI is what a run without the
-  // gate's prefix would find.
-  const realPath = (baseEnv.PATH ?? "")
-    .split(":")
-    .filter((d) => d && d !== harnessBin)
-    .filter((d) => existsSync(path.join(d, "gh")))
-    .join(":");
-  assert(
-    realPath.length > 0,
-    "PRECONDITION — case 14 needs a real gh on PATH, so a degraded gate has something to fail closed about",
-  );
-  const env = { ...baseEnv, PATH: realPath };
-  const degradedRun = runLoop([CLEAN_FIXTURE], degradedMutant(), env);
-  const degradedOut = `${degradedRun.stdout ?? ""}${degradedRun.stderr ?? ""}`;
-  assert(
-    (degradedRun.status ?? -1) !== 0,
-    `case 14: a run whose forge gate never armed the PATH prefix FAILS (status ${degradedRun.status}) — the offline suite must not report a pass with a real gh reachable (${JSON.stringify(degradedOut.slice(0, 260))})`,
-  );
-  assert(
-    degradedOut.includes("FORGE-GATE"),
-    `case 14: the degradation is named in the verdict, not merely warned (${JSON.stringify(degradedOut.slice(0, 260))})`,
-  );
-  const control = runLoop([CLEAN_FIXTURE], SCRIPT, env);
-  assert(
-    (control.status ?? -1) === 0,
-    `case 14: the same fixture under the shipped gate passes (status ${control.status}) — so case 14's failure is the degradation's doing, not the fixture's`,
-  );
-}
-// ─────── 9. every token name the gate documents is really stripped
-{
-  // The gate's token list is finite, so it is asserted by name rather than by
-  // shape: a name added to VERIFY_FORGE_TOKEN_VARS without the scrub following
-  // it, or a name the gate dropped, fails here. `HOME` is repointed by the
-  // harness, so no case can reach a stored login even under M3.
-  const hostile: Record<string, string> = { ...baseEnv, ...INJECTED_TOKENS };
-  const r = spawnSync("bash", [SCRIPT, ENV_PROBE_FIXTURE], {
-    cwd: path.join(import.meta.dirname, ".."),
-    encoding: "utf8",
-    env: hostile,
-    timeout: 120_000,
-  });
-  const out = r.stdout ?? "";
-  assert(
-    out.includes("LEAKY="),
-    `case 9: the env probe ran and reported (status ${r.status}, stdout ${JSON.stringify(out.slice(0, 160))}, stderr ${JSON.stringify((r.stderr ?? "").slice(0, 200))})`,
-  );
-  assert(
-    !out.includes(homedir()),
-    "case 9: no child reports a forge config dir inside the operator's real home",
-  );
-}
-
-// ──────── 8. a violation record does not leak to the test that ran after it
-{
-  const r = runLoop([CALLER_FIXTURE, CLEAN_FIXTURE]);
-  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-  const offenders = out
-    .split("\n")
-    .filter((l) => l.startsWith("FAILED:"))
-    .join(" ");
-  assert(
-    offenders.includes("calls-forge.ts") && !offenders.includes("clean.ts"),
-    `case 8: only the offending test is named, not the one that ran after it (${JSON.stringify(offenders)})`,
-  );
-}
+// These four cases run two jobs through the shipped pool, read the per-job
+// violation records afterwards and drive the shared-log and degraded-gate
+// mutants, so they live in their own module with their rig under the §12 cap.
+await attributionCases(assert);
 
 console.log(exit === 0 ? "\nAll #2787 forge-isolation checks passed." : "\nFAILED");
 // Why the mutants are removed explicitly: documented on `cleanupScratch`.

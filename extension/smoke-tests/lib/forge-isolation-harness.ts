@@ -196,11 +196,7 @@ const scratchFiles: string[] = [];
  * deleted-check loop was really running whichever mutant was built last, and
  * reported a verdict describing a different build than its own name.
  */
-export function mutate(
-  target: string,
-  replacements: [string, string][],
-  tag: string,
-): string {
+export function mutate(target: string, replacements: [string, string][], tag: string): string {
   const src = readFileSync(target, "utf8");
   let out = src;
   for (const [from, to] of replacements) {
@@ -237,7 +233,7 @@ export function isoRunner(mutant: string): string {
   const p = `${mutant}.iso-runner`;
   writeFileSync(
     p,
-    ['#!/usr/bin/env bash', 'set -u', `. "${mutant}"`, 'bun run "$@"', ''].join("\n"),
+    ["#!/usr/bin/env bash", "set -u", `. "${mutant}"`, 'bun run "$@"', ""].join("\n"),
     { mode: 0o755 },
   );
   scratchFiles.push(p);
@@ -357,7 +353,7 @@ export function envProbeFixture(watchlist: string[]): string {
   return fixture(
     "env-probe",
     [
-      "const TOKEN_WATCHLIST = " + JSON.stringify(watchlist) + ";",
+      `const TOKEN_WATCHLIST = ${JSON.stringify(watchlist)};`,
       "const names = Object.keys(process.env).filter(",
       // Each credential shape is its own alternative rather than a nested one.
       // An earlier version had `TOKEN|API_KEY|SECRET|...` and called the run
@@ -418,11 +414,7 @@ export const CLEAN_FIXTURE = fixture("clean", 'console.log("clean");\n');
 // name — which is exactly what the M3 case does, deliberately, with sentinels.
 
 /** Runs the loop (or a mutated copy of it) over the given fixture files. */
-export function runLoop(
-  files: string[],
-  loop: string = SCRIPT,
-  env?: Record<string, string>,
-) {
+export function runLoop(files: string[], loop: string = SCRIPT, env?: Record<string, string>) {
   clearHarnessLog();
   return spawnSync("bash", [loop, ...files], {
     cwd: path.join(import.meta.dirname, ".."),
@@ -437,10 +429,6 @@ export function runLoop(
  * Only sound for a mutant that keeps the loop's other structure intact — see
  * `isoRunner` for why the library needs a driver at all.
  */
-export function runIsolation(
-  files: string[],
-  isolation: string,
-  env?: Record<string, string>,
-) {
+export function runIsolation(files: string[], isolation: string, env?: Record<string, string>) {
   return runLoop(files, isoRunner(isolation), env);
 }

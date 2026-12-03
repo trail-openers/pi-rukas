@@ -61,8 +61,28 @@ record_forge_calls() {
   # `$_forge_shared_log` is the mutant seam: unset in the shipped gate, it names one
   # file for the whole run in the canary's shared-log mutant, so the pre-fix shape is
   # restored by a single assignment rather than by rewriting this function — and the
-  # attribution case can be observed failing on it.
-  if [ -n "${_forge_shared_log:-}" ]; then log="$_forge_shared_log"; fi
+  # attribution case can be observed failing on it. The file must SURVIVE the count:
+  # the whole defect is that a shared log is read once and the rest of the run's jobs
+  # then see nothing, so the per-job clear below is skipped for it as the shipped
+  # code skipped its truncation for the next job.
+  #
+  # `$_forge_forces_shared` is the second half of the same canary mutant: the shipped
+  # recorder counts only the log it was handed, so pointing the CHILDREN at one shared
+  # file is not enough — the parent would still count each job's own (empty) name and
+  # the pre-fix shape would go unobserved. The mutant sets both, and the pre-fix
+  # charge-the-whole-shard-to-whichever-slot-drained-first behaviour is what the
+  # attribution case then has to be able to fail on.
+  if [ -n "${_forge_forces_shared:-}" ]; then log="$_forge_shared_log"; fi
+  if [ -n "${_forge_shared_log:-}" ]; then
+    size=0
+    if [ -f "$_forge_shared_log" ]; then
+      size=$(wc -c <"$_forge_shared_log" 2>/dev/null)
+    fi
+    case "$size" in ''|*[!0-9]*) size=0 ;; esac
+    if ! : >"$run_dir/$idx.forgecalls" 2>/dev/null; then return 0; fi
+    printf '%s\n' "$size" >"$run_dir/$idx.forgecalls" 2>/dev/null || return 0
+    return 0
+  fi
   if [ -z "$log" ]; then return 0; fi
   if [ -f "$log" ]; then
     size=$(wc -c <"$log" 2>/dev/null)
@@ -70,7 +90,14 @@ record_forge_calls() {
   case "$size" in ''|*[!0-9]*) size=0 ;; esac
   if ! : >"$run_dir/$idx.forgecalls" 2>/dev/null; then return 0; fi
   printf '%s\n' "$size" >"$run_dir/$idx.forgecalls" 2>/dev/null || return 0
-  rm -f "$log" 2>/dev/null || true
+  # The job's own log is removed so a reused index can never inherit another job's
+  # bytes — unless the caller named the log directory outright. `FORGE_JOB_LOG_DIR`
+  # exists for the one reader that runs AFTER the loop's EXIT trap has taken the run
+  # dir (and with it every `.forgecalls` record) away: the attribution canary. That
+  # caller cannot read the record the loop made, so it re-reads the source log by
+  # job index, and a recorder that deleted it left it nothing but empty files — which
+  # reads as "this job called nothing", the exact silent pass this half removes.
+  [ -n "${FORGE_JOB_LOG_DIR:-}" ] || rm -f "$log" 2>/dev/null || true
   return 0
 }
 

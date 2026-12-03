@@ -87,7 +87,13 @@ export async function attributionRun(
   env?: Record<string, string>,
 ): Promise<{ status: number | null; stdout: string; stderr: string; logs: ViolationLog[] }> {
   resetCallerSync();
+  // The records outlive the run: the loop's own per-run dir is gone by the time this
+  // process can read it, so the run is told to write its per-job logs here instead.
   const logDir = mkdtempSync(path.join(root, "joblogs-"));
+  // `clean.ts` LAST: the innocent job is the one a shared log mis-charges, and the
+  // pre-fix replay charged the whole shard to whichever slot was reached FIRST. With
+  // the innocent job first, the pre-fix code charged IT its neighbour's bytes and
+  // this case could never be red.
   const child = spawn("bash", [loop, CALLER_THEN_BLOCK_FIXTURE, CLEAN_FIXTURE], {
     cwd: path.join(import.meta.dirname, ".."),
     env: { ...(env ?? attributionEnv()), FORGE_JOB_LOG_DIR: logDir },
@@ -213,8 +219,10 @@ const LOOP_HALVES = [
   "verify-cleanup.sh",
   "verify-forge-isolation.sh",
   "verify-forge-records.sh",
+  "verify-forge-verdict.sh",
   "verify-kill.sh",
   "verify-pool.sh",
+  "verify-pool-width.sh",
   "verify-timing.sh",
   "verify-timing-ceiling.sh",
   "verify-tree.sh",
@@ -228,16 +236,43 @@ const LOOP_HALVES = [
  * `mutant`. Returns the file to run. The copies are siblings of each other, which is
  * the only arrangement under which `dirname BASH_SOURCE` resolves.
  */
-export function halfCopyDir(mutant: string, mutantName: string): { dir: string; run: string } {
-  const dir = mkdtempSync(path.join(root, "halfcopy-"));
+export function halfCopyDir(
+  mutant: string,
+  mutantName: string,
+  extraMutants: [string, string][] = [],
+): { dir: string; run: string } {
+  const tmp = mkdtempSync(path.join(root, "halfcopy-"));
+  // A child directory rather than the temp root itself, so the run's temp tree holds
+  // exactly one `verify-loop.sh`. The attribution canary scans this scratch root for
+  // the violation logs a run left behind; a second loop file in it would make the
+  // fixture it launches ambiguous.
+  const dir = path.join(tmp, "lib");
+  mkdirSync(dir, { recursive: true });
   const libDir = path.dirname(SCRIPT);
   for (const half of LOOP_HALVES) {
-    const from = path.join(libDir, half);
-    writeFileSync(path.join(dir, half), readFileSync(from, "utf8"), { mode: 0o755 });
+    writeFileSync(path.join(dir, half), readFileSync(path.join(libDir, half), "utf8"), {
+      mode: 0o755,
+    });
+  }
+  // Last, so the mutants win: the pristine copies above are the siblings the loop
+  // needs to exist at all, not the files under test. Every mutated half has to be
+  // placed here explicitly — copying a pristine half and then only the primary mutant
+  // silently un-mutated the secondary half, and the mutant under test reported the
+  // shipped behaviour while claiming to be the pre-fix one.
+  for (const [mutated, name] of extraMutants) {
+    writeFileSync(path.join(dir, name), readFileSync(mutated, "utf8"), { mode: 0o755 });
   }
   const run = path.join(dir, mutantName);
   writeFileSync(run, readFileSync(mutant, "utf8"), { mode: 0o755 });
   return { dir, run };
+}
+
+/** The shipped loop, copied into `dir` so it dot-sources its siblings from there. */
+export function loopIn(dir: string): string {
+  const libDir = path.dirname(SCRIPT);
+  const to = path.join(dir, "verify-loop.sh");
+  writeFileSync(to, readFileSync(path.join(libDir, "verify-loop.sh"), "utf8"), { mode: 0o755 });
+  return to;
 }
 
 /**
@@ -251,8 +286,8 @@ export function halfCopyDir(mutant: string, mutantName: string): { dir: string; 
  * the export. So the mutation is spread across the two files the mechanism lives in,
  * and the case using it asserts the innocent concurrent job gets named.
  */
-export function sharedLogMutant(): { dir: string; run: string } {
-  mutate(
+export function sharedLogMutant(): { dir: string; run: string; loop: string } {
+  const records = mutate(
     RECORDS,
     [
       // One name for every job index...
@@ -260,12 +295,19 @@ export function sharedLogMutant(): { dir: string; run: string } {
         `  printf '%s/%s.%s.violations' "$_forge_log_dir" "$FORGE_JOB_LOG_PREFIX" "$idx"`,
         `  printf '%s/%s.shared.violations' "$_forge_log_dir" "$FORGE_JOB_LOG_PREFIX"`,
       ],
-      // ...and the recorder pointed at the run's single log, which is the seam the
-      // shipped function already consults. A per-job clear is left in place: it would
-      // otherwise hide the mutation from the very next job.
+      // ...and the recorder counting the run's single log for EVERY job: the two
+      // names the recorder already consults, set at SOURCE time on an executable line
+      // of the record half. Two placements were tried and are wrong: inside
+      // `forge_job_log_path`, because the pool calls that function in a command
+      // substitution so the assignment dies in the subshell and the parent still
+      // counts each job's own file; and immediately before the function definition,
+      // because the insert then lands inside the comment block that precedes it and
+      // runs never at all — a mutant that reports the shipped behaviour while claiming
+      // to be the pre-fix one, which is the passing-mutant shape this rig exists to
+      // refuse.
       [
-        '  local idx="$1" run_dir="$2" log="$3" size=0',
-        '  local idx="$1" run_dir="$2" log="$_forge_shared_log" size=0',
+        'forge_job_log_path() {\n  local idx="$1"',
+        'forge_job_log_path() {\n  local idx="$1"\n  _forge_shared_log="${_forge_log_dir}/${FORGE_JOB_LOG_PREFIX}.shared.violations"\n  _forge_forces_shared=1',
       ],
     ],
     "shared-log",
@@ -282,8 +324,11 @@ export function sharedLogMutant(): { dir: string; run: string } {
     "shared-log-pool",
   );
   // The pool runs as `verify-pool.sh`: the loop dot-sources that name, so the mutant
-  // has to carry it. The mutated record half sits beside it under its own name.
-  return halfCopyDir(pool, "verify-pool.sh");
+  // has to carry it. The mutated record half sits beside it under its OWN name — and
+  // has to be handed to the copy explicitly, because `verify-forge-records.sh` is one
+  // of the pristine siblings and would otherwise be written back over the mutant.
+  const copy = halfCopyDir(pool, "verify-pool.sh", [[records, "verify-forge-records.sh"]]);
+  return { ...copy, loop: loopIn(copy.dir) };
 }
 
 /**
@@ -292,18 +337,19 @@ export function sharedLogMutant(): { dir: string; run: string } {
  * suite pass with a real, logged-in `gh` in front of it. The case that uses it
  * asserts the RUN fails, not merely warns.
  */
-export function degradedMutant(): { dir: string; run: string } {
+export function degradedMutant(): { dir: string; run: string; loop: string } {
   const iso = mutate(
     ISOLATION,
     [
       [
         '    export PATH="$_forge_shim_dir:$PATH"',
-        "    : # MUTANT: gate degraded, the PATH prefix was never armed",
+        '    : # MUTANT: gate degraded, the PATH prefix was never armed\n    VERIFY_FORGE_GATE_DEGRADED="MUTANT: shims built but never armed"',
       ],
     ],
     "degraded",
   );
   // The loop itself is copied too, so the run is the shipped loop against a degraded
   // gate — nothing about the verdict half of the mechanism is under test here.
-  return halfCopyDir(iso, "verify-forge-isolation.sh");
+  const copy = halfCopyDir(iso, "verify-forge-isolation.sh");
+  return { ...copy, loop: loopIn(copy.dir) };
 }
