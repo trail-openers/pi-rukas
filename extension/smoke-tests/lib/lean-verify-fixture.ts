@@ -109,7 +109,6 @@ export {
   commitFrozenFiles,
 } from "./lean-verify-bytes.ts";
 import { ROSTER_REPORT_FILE } from "../../src/lean/verify-roster-command.ts";
-import { buildProjectRoster } from "../../src/lean/verify-roster.ts";
 import {
   NAMING_RUNNER_FILE,
   NAMING_RUNNER_SCRIPT,
@@ -284,9 +283,9 @@ export async function runVerify(opts: VerifyOpts): Promise<VerifyRun> {
     // carries no `pi-spec` block is the ordinary "the spec asked for nothing"
     // shape, so the tier runs no criteria and the case judges only what it asked.
     fetchIssueBody: async () => opts.specBody ?? "",
-    // The pre-roster arm: a case that asks for it gets a step with no builder at all, which is the
-    // shape of the release that had no roster. Every other case runs the real builder.
-    ...(opts.rosterOff === true ? {} : { buildRoster: buildProjectRoster }),
+    // The pre-roster arm: a case that asks for it gets a step that skips the roster, which is the shape
+    // of the release that had none. Every other case runs it, as production does.
+    ...(opts.rosterOff === true ? { skipRoster: true as const } : {}),
     ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
   };
   try {
