@@ -335,15 +335,20 @@ async function main(): Promise<void> {
   // ── 7. stdout wins the naming when both streams flood ──
   //
   // The stream in the message and the count it describes come off ONE pump, so the
-  // sentence cannot name a stream whose bytes it is not quoting. The bound is the
-  // drain's own: a run has to be past head + tail before any middle is elided at all
-  // (see case 1), so this is the only shape in which an elision is nameable.
+  // sentence cannot name a stream whose bytes it is not quoting.
   {
     const bound = OVERFLOW_HEAD_BYTES + OVERFLOW_TAIL_BYTES;
     const size = 120_000;
+    const rounds = 30;
+    // Each round writes the same number of characters to BOTH streams, so the two
+    // pump totals are the child's own `rounds` and `rounds - 1` — the last chunk can
+    // still be in the pipe when a child that exits straight from its timer is reaped,
+    // and only the child knows how many rounds it printed. Both streams are past
+    // head + tail, so both have a middle to give up and stdout's is the one the
+    // rejection names: the only shape in which an elision is nameable (see case 1).
     const cmd =
       `node -e 'let n=0;const t=setInterval(()=>{process.stdout.write("x".repeat(${size}));` +
-      `process.stderr.write("e".repeat(${size}));if(++n===30){clearInterval(t);process.exit(1)}},1)'`;
+      `process.stderr.write("e".repeat(${size}));if(++n===${rounds}){clearInterval(t);process.exit(1)}},1)'`;
     const r = await run(cmd, { maxBuffer: bound, drain: true });
     assert(r.err !== undefined, "7: the two-stream flood that exits 1 rejects");
     assert(
@@ -355,11 +360,12 @@ async function main(): Promise<void> {
     assert(
       out !== undefined &&
         err !== undefined &&
-        out.total() === err.total() &&
-        out.total() > bound &&
+        out.total() === rounds * size &&
+        err.total() >= (rounds - 1) * size &&
+        err.total() <= rounds * size &&
         out.omitted() > 0 &&
         err.omitted() > 0,
-      `7: both pumps flooded their own stream (${out?.total()} / ${err?.total()}, omitted ${out?.omitted()} / ${err?.omitted()})`,
+      `7: both pumps flooded their own stream (${rounds} rounds of ${size} written; stdout ${out?.total()} omitted ${out?.omitted()}, stderr ${err?.total()} omitted ${err?.omitted()})`,
     );
   }
 }
