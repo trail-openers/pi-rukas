@@ -1,7 +1,7 @@
 /**
  * smoke-tests/test-lean-direct-empty-retry — a direct child that completed empty is asked once more.
  *
- * pi-ab-bench c56 (fromager): the direct developer returned `ok`, one turn, a thinking block and
+ * bench c56 (fromager): the direct developer returned `ok`, one turn, a thinking block and
  * nothing else — no text, no tool call, no write — and the run fell through to the spec route. The
  * empty turns here go through the real `collapseEvents`, which marks such a reply `thinkingOnly`. An
  * empty completion is a dead dispatch, not a decision that nothing needs changing, so the step

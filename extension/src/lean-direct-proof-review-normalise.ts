@@ -2,7 +2,7 @@
  * lean-direct-proof-review-normalise — the narrow formatting repair in front of the proof reply's
  * strict grammar, and the closed set of prose shapes that state a finding without writing one.
  *
- * pi-ab-bench c56-c58: 11 of 30 reviews were lost to formatting alone (8 `Findings` headings, a
+ * bench c56-c58: 11 of 30 reviews were lost to formatting alone (8 `Findings` headings, a
  * lower-case severity, a bold-wrapped set, a missing done line); 27 of the 30 left a session, and
  * those 27 are what the offline replay reads. The repair is closed: bold around a WHOLE finding
  * line, the case of a KNOWN severity, and ONE plural `Findings` heading with nothing but findings the

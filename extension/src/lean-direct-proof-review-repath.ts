@@ -3,7 +3,7 @@
  * refused (tracked at the head or the base, missing, outside the tree) is re-asked once, on the
  * reviewer's own session, to be written as a new untracked file.
  *
- * pi-ab-bench c55: in 2 of 3 readable reviews every HIGH finding was lost to where its check sat
+ * bench c55: in 2 of 3 readable reviews every HIGH finding was lost to where its check sat
  * (an absolute path; an edited tracked test), not to what its runs showed. The re-ask is the #2757
  * seam (`askReviewerOnce`) and is held to the first reply the same way: what it may change is only
  * the refused findings' check path and command. Each answer line is matched to a refused finding by

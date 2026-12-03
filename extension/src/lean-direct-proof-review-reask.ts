@@ -2,7 +2,7 @@
  * lean-direct-proof-review-reask — #2757: when the proof reviewer's reply is unreadable, ask it ONCE
  * more, on its own session, for the finding lines and the done line alone.
  *
- * pi-ab-bench c55 (conan): a reviewer that worked for 918 s put its findings under the heading
+ * bench c55 (conan): a reviewer that worked for 918 s put its findings under the heading
  * `Findings (all red at base too - ...):`, which the strict grammar reads as a malformed finding
  * line, and the whole review was lost to formatting. The grammar stays strict — a dropped finding
  * must never read as a clean review — so the answer goes through the SAME `parseProofReply`.
