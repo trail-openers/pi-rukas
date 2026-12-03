@@ -21,6 +21,8 @@
  *                        was added by #1533 so the merge pin and the CI verdict
  *                        come from ONE read; it is a supported `pr view` field
  *                        (verified against gh 2.102.0 on this host).
+ *                        `baseRefName` and `isCrossRepository` are listed by
+ *                        `gh pr view --help` of gh 2.104.0.
  *
  * The GitLab side of the fix (the MR API call and the open-pipeline jobs
  * call) is a bare `glab api` GET that takes no field list at all, which is
@@ -77,6 +79,8 @@ const GH_PR_CHECKS_FIELDS = new Set([
  * requested by the SAME read for the same reason: who opened the PR is judged at
  * the moment its CI verdict was read, and a second `gh pr view` would be a second
  * moment in which the PR could have been reassigned.
+ *
+ * `baseRefName` and `isCrossRepository` are read for lean's landing, at that same moment.
  */
 const GH_PR_VIEW_EVIDENCE_FIELDS = new Set([
 	"mergeStateStatus",
@@ -84,6 +88,8 @@ const GH_PR_VIEW_EVIDENCE_FIELDS = new Set([
 	"state",
 	"headRefOid",
 	"author",
+	"baseRefName",
+	"isCrossRepository",
 ]);
 
 function requestedFields(cmd: string, flag: string): string[] {
@@ -115,7 +121,7 @@ function requestedFields(cmd: string, flag: string): string[] {
 	const fields = requestedFields(cmd, "--json");
 	assert(
 		cmd ===
-			"gh pr view 17 --json mergeStateStatus,mergeable,state,headRefOid,author",
+			"gh pr view 17 --json mergeStateStatus,mergeable,state,headRefOid,author,baseRefName,isCrossRepository",
 		`exact argv: ${cmd}`,
 	);
 	assert(

@@ -10,10 +10,14 @@
 import { execp } from "../exec.ts";
 import type { Forge } from "../forge.ts";
 import { issueSpecOrThrow, withApprovedSpec } from "../issue-spec.ts";
+import type { AttentionOutcome } from "../lean-refusal-fields.ts";
+import { alreadySaid, askForAttention, publicLines } from "../lean-refusal.ts";
+import { UNPREPARED_GUARDS } from "../lean-unprepared.ts";
 import { detectMainline } from "../mainline.ts";
 import { resolveCycleForge } from "../work-driver-forge-ctx.ts";
 import type { Guard } from "./derive-guards.ts";
 import { type PiSpec, renderPiSpec } from "./spec.ts";
+import type { Step } from "./state.ts";
 import { oneLine } from "./text-fence.ts";
 
 /**
@@ -172,42 +176,47 @@ export function setLeanCommentPoster(
  * The seam is consulted BEFORE `forgeFor` so a recorded count cannot depend on a
  * forge a temp repo does not have (two network probes would sit in front of it).
  * `what` names the comment in the refusal, since a run with no adapter has to say
- * which of its promises it could not keep. */
-async function deliverComment(repoRoot: string, issue: number, body: string, what: string) {
-  if (commentPoster !== undefined) return commentPoster(issue, body);
-  const forge = await forgeFor(repoRoot);
-  if (!forge) throw new Error(`no forge adapter: cannot post the ${what} comment`);
-  await forge.issueComment(issue, body);
-}
-
-/**
- * Post one comment listing the failed rules. Throws so the caller can report it: a run that could not tell the
- * operator why it refused is a worse failure than one that says so in the summary line.
- */
-export async function postNotReady(
+ * which of its promises it could not keep. `marker` is for a comment that must not repeat: it
+ * opens the post, and `found` means an earlier run, maybe in another container, said it. */
+export async function deliverComment(
   repoRoot: string,
   issue: number,
-  failedRules: string[],
-): Promise<void> {
-  const body = [
-    `work-lean: issue #${issue} is not ready to build from.`,
-    "",
-    ...(failedRules.length > 0
-      ? failedRules.map((r) => `- ${r}`)
-      : ["- no failed rule was recorded"]),
-    "",
-    "Fix the `pi-spec v1` block, or run /plan to regenerate it, then start the run again.",
-  ].join("\n");
-  return deliverComment(repoRoot, issue, body, "not-ready");
+  body: string,
+  what: string,
+  marker?: string,
+  earlier?: Promise<string[]>,
+): Promise<"posted" | "found"> {
+  if (commentPoster !== undefined) {
+    await commentPoster(issue, body);
+    return "posted";
+  }
+  const forge = await forgeFor(repoRoot);
+  if (!forge) throw new Error(`no forge adapter: cannot post the ${what} comment`);
+  if (marker !== undefined && (await alreadySaid(forge, issue, marker, earlier))) return "found";
+  await forge.issueComment(issue, marker === undefined ? body : `${marker}\n${body}`);
+  return "posted";
 }
 
-/**
- * Post the handback comment: what the run still needs. The same adapter and the same public-text check
- * `postNotReady` goes through. It throws so the caller can record that nobody was told; `handback` is the
- * caller, and it never lets that throw end the run.
- */
-export async function postHandback(repoRoot: string, issue: number, body: string): Promise<void> {
-  return deliverComment(repoRoot, issue, body, "handback");
+/** The two forge reads a handback's marker needs, started before its rewind so they cost the report's wall
+ * nothing. `undefined` when a seam takes the comment: nothing is then asked of a forge. */
+export function startHandbackReads(repoRoot: string, issue: number) {
+  if (commentPoster !== undefined) return undefined;
+  const earlier = forgeFor(repoRoot).then((forge) => forge?.ownIssueComments(issue) ?? []);
+  // A failed read is reported where it is awaited.
+  earlier.catch(() => undefined);
+  return { earlier, text: fetchIssueBody(repoRoot, issue).catch(() => undefined) };
+}
+
+/** `needs-human-attention` for a run that ended on a person. With no forge, or a seam that takes the
+ * comment instead of one, nothing is labelled and nothing is recorded. */
+export async function postAttention(
+  repoRoot: string,
+  issue: number,
+  steps: Step[],
+): Promise<AttentionOutcome | undefined> {
+  if (commentPoster !== undefined) return undefined;
+  const forge = await forgeFor(repoRoot);
+  return forge && askForAttention(forge, issue, steps);
 }
 
 /**
@@ -223,7 +232,10 @@ export async function postDerivedSpec(
   spec: PiSpec,
   model: string,
   guards: Guard[] = [],
+  notConfigured = false,
 ): Promise<void> {
+  const texts = guards.map((g) => g.text);
+  const shown = await publicLines(repoRoot, texts);
   const body = [
     `work-lean: issue #${issue} carried no \`pi-spec v1\` block, so this run derived one and is building to it.`,
     "",
@@ -238,9 +250,11 @@ export async function postDerivedSpec(
       ? []
       : [
           "",
-          "Regression guards — no red test; each is enforced by the run's full verify tier (`verify.full` in `.pi/work.json`, or the committed `.pi/verify-cmd`), which ci runs before the run can land:",
-          ...guards.map((g) => `- ${g.text}`),
+          notConfigured
+            ? UNPREPARED_GUARDS
+            : "Regression guards — no red test; each is enforced by the run's full verify tier (`verify.full` in `.pi/work.json`, or the committed `.pi/verify-cmd`), which ci runs before the run can land:",
+          ...shown.map((text) => `- ${text}`),
         ]),
   ].join("\n");
-  return deliverComment(repoRoot, issue, body, "derived-spec");
+  await deliverComment(repoRoot, issue, body, "derived-spec");
 }

@@ -5,11 +5,11 @@
  * `command.ts` owns the command registration, the `ready` verdict and the phase-1
  * handler wiring; this file owns the two post-publish steps' wiring.
  */
+import { primeMergeSubject } from "../lean-merge-subject.ts";
 import { ciDeps } from "./ci-deps.ts";
 import { ciOutcome } from "./ci.ts";
 import type { HandlerCtx, LeanHandlers } from "./engine.ts";
 import { landDeps } from "./land-deps.ts";
-import { primeMergeSubject } from "./land-deps.ts";
 import { landOutcome } from "./land.ts";
 import { publishDeps } from "./publish-deps.ts";
 import { publishOutcome } from "./publish.ts";
@@ -29,11 +29,15 @@ import { publishOutcome } from "./publish.ts";
  * `prMergeSubjectFlag` renders as NO `--subject` flag — the forge's own default,
  * never a blank subject.
  */
-export function ciLandHandlers(repoRoot: string, issue: number): Pick<LeanHandlers, "ci" | "land"> {
+export function ciLandHandlers(
+  repoRoot: string,
+  issue: number,
+  headless = false,
+): Pick<LeanHandlers, "ci" | "land"> {
   void primeMergeSubject(repoRoot, issue).catch(() => undefined);
   return {
     ci: (ctx: HandlerCtx) => ciOutcome(ctx, ciDeps()),
-    land: (ctx: HandlerCtx) => landOutcome(ctx, landDeps()),
+    land: (ctx: HandlerCtx) => landOutcome(ctx, landDeps(headless)),
   };
 }
 

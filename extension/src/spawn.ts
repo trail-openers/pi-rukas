@@ -21,7 +21,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { preflightChildGuards } from "./child-guards.ts";
 import { ChildProgress } from "./child-progress.ts";
-import { clampToCycleDeadline } from "./cycle-deadline-clock.ts";
 import { withHostSpawnSlot } from "./host-spawn-slots.ts";
 import { type ResolvedModelChoice, resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
@@ -54,7 +53,7 @@ import { withSpawnSlot } from "./spawn-semaphore.ts";
 // The two spawn-level KILLING timers owned by neither the caps session nor the run
 // bound (§12 size cap). A child is ended from outside by four owners: these two,
 // the inactivity poll (spawn-inflight.ts), the caps (spawn-caps.ts), the bound.
-import { attachAbortKill, createWallClockBackstop } from "./spawn-supervision.ts";
+import { attachAbortKill, createWallClockBackstop, spawnWallClockMs } from "./spawn-supervision.ts";
 import {
   assertLiveSpawnAllowed,
   attachStderrTail,
@@ -64,7 +63,6 @@ import {
   createStderrAppend,
   makeRunId,
   reconcileObservedCounts,
-  spawnBackstopMs,
   transcriptPathFor,
   willRetryAfter,
   writeRolePromptFile,
@@ -354,8 +352,8 @@ async function spawnSpecialistInner(
     },
   });
   attachStderrTail(child.stderr, appendStderr);
-  // #1593 — never past what the cycle's deadline leaves (cycle-deadline-clock.ts).
-  const bound = clampToCycleDeadline(opts.timeoutMs ?? spawnBackstopMs(), Date.now());
+  // #1593/#2759 — the caller's or operator's wall, never past the cycle's deadline.
+  const bound = spawnWallClockMs(opts.timeoutMs, Date.now());
   const timeoutMs = bound.timeoutMs;
   const stopWallClockBackstop = createWallClockBackstop({
     child,

@@ -129,6 +129,8 @@ export function prStateOf(steps: Step[], draftCounter: boolean): IssueResult["pr
   if (publish === undefined || prUrlOf(steps) === undefined) return "none";
   // The forge's own answer, or the run's own counter: either needs no second opinion.
   if (draftCounter || publish.outcome?.draft === true) return "draft";
+  // `land` put the PR back to draft over a head no review finished on, and read the forge to say so.
+  if (newestDecided(steps, "land")?.outcome?.draft === true) return "draft";
   // `ready` is the only claim needing every half of its evidence: the forge said
   // the PR is not a draft, the gate went green, and that green was about the head
   // publish pushed. Anything else is `draft`, the safe side: a host told `ready`

@@ -175,7 +175,8 @@ const DIFF_AUTHORED =
 {
   const bounded = row({ text: "partial review", killCause: "child-bound", thinkingOnly: true }, 1);
   assert(
-    (bounded.parseError ?? "").includes("lens bound"),
+    // #2759 — with no lens knob set the row names the bound that applied, not the unset knob.
+    /\d+-min (lens )?bound/.test(bounded.parseError ?? ""),
     `(5) a bound-ended lane still names its bound (got: ${String(bounded.parseError)})`,
   );
   assert(

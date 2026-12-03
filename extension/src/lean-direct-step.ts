@@ -1,6 +1,7 @@
 import path from "node:path";
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
 import { normaliseDirectBuild } from "./lean-direct-fold.ts";
+import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
 import { LENGTH_REBUY_NOTE, leanDirectLengthRebuyEnabled } from "./lean-direct-length-rebuy.ts";
 import { directPrompt } from "./lean-direct-prompt.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
@@ -35,6 +36,7 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
 import { changedSet } from "./lean/build-git.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
+import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import {
   type BudgetArms,
@@ -60,6 +62,8 @@ export interface DirectConfig {
 
 /** Why the attempt fell through, in the words the step log and the report carry. */
 export const DIRECT_FELL_EMPTY = "the direct attempt kept no source change";
+/** Appended when the fall-through followed an empty completion that was dispatched once more. */
+export const DIRECT_EMPTY_RETRIED = "an empty completion was retried once";
 export const DIRECT_FELL_NO_HEAD = "the direct attempt left no commit";
 /** The run's build purse was already spent when the step was entered, so it bought nobody. */
 export const DIRECT_FELL_PURSE = "the run's build purse was already spent";
@@ -79,7 +83,13 @@ export interface DirectCtx {
   run: {
     branch: string;
     baseSha: string;
+    /** The host deadline, or `undefined`; it clamps the head's gate (`lean-direct-gate-wall.ts`). */
+    deadlineMs: number | undefined;
+    /** The run is unprepared: its gate runs nothing (`lean-unprepared.ts`). */
+    notConfigured?: boolean;
   };
+  /** The run's clock, the deadline's reference. */
+  now: () => number;
 }
 
 /** The step's outside calls; production wires them from the engine's own seams. */
@@ -206,6 +216,7 @@ export async function runDirectAttempt(
   // arming about a child it never armed is how a stop goes unseen.
   let firedOnChild: BudgetFired | undefined;
   let lengthRebought = false;
+  let emptyRetried = false;
   for (let tries = 0; ; tries++) {
     const budget = deps.arm(config.config.buildRow);
     const result = await deps.dispatch(
@@ -237,6 +248,24 @@ export async function runDirectAttempt(
       lengthRebought = true;
       continue;
     }
+    // A child whose reply was thinking only — no text, no tool call (`collapseEvents` marks it
+    // `thinkingOnly`) — and no source change made no decision: it is a dead dispatch, so the same
+    // brief is dispatched once more under the same purse.
+    if (
+      !emptyRetried &&
+      result.ok &&
+      result.thinkingOnly === true &&
+      result.toolUses.length === 0 &&
+      (result.observedToolCalls ?? 0) === 0 &&
+      tries < retriesAllowed &&
+      (await changedSource(deps.exec, wt, headBefore, config.config.verify)) === 0
+    ) {
+      trace(
+        `lean/direct: empty completion (thinking only, stop ${String(result.stopReason)}) — dispatching it once more`,
+      );
+      emptyRetried = true;
+      continue;
+    }
     // A child that died is not a verdict on the work: the fold below keeps what it wrote, and
     // `review` judges the result. A child that died WITHOUT writing anything folds to nothing and
     // falls through, which is the same answer an empty reply gets.
@@ -256,13 +285,24 @@ export async function runDirectAttempt(
     ...(config.config.protectedPaths === undefined
       ? {}
       : { protected: config.config.protectedPaths }),
-  }).catch((err: unknown) => {
+  }).catch(async (err: unknown) => {
     trace(`lean/direct: the fold could not account for the tree (${(err as Error).message})`);
+    // `specify` starts from this commit too, but it reads the ticket first. A refusal there would leave the
+    // child's own commits on the branch, and a later start refuses over work no remote has.
+    await resetWorktreeToBase(deps.exec, wt, headBefore, ctx.run.branch).catch((e: unknown) => {
+      trace(`lean/direct: the tree could not be put back (${(e as Error).message})`);
+    });
     return undefined;
   });
 
   if (fold === undefined || fold.files.length === 0)
-    return fell(fold === undefined ? DIRECT_FELL_NO_HEAD : DIRECT_FELL_EMPTY);
+    return fell(
+      fold === undefined
+        ? DIRECT_FELL_NO_HEAD
+        : emptyRetried
+          ? `${DIRECT_FELL_EMPTY} (${DIRECT_EMPTY_RETRIED})`
+          : DIRECT_FELL_EMPTY,
+    );
 
   const head = await deps
     .exec("git", { argv: ["rev-parse", "HEAD"], cwd: wt, timeout: 30_000, maxBuffer: 1024 * 1024 })
@@ -275,7 +315,13 @@ export async function runDirectAttempt(
   // red at the base is worth a reviewer's eyes and costs the run no builder round.
   let verify: DirectVerify;
   try {
-    verify = await directVerifyOutcome(ctx, deps.verifyDeps ?? directVerifyDeps());
+    // The review reserve plus half the room above the review's stop line rides on top of the
+    // allowance (#2760): a gate the deadline cuts still leaves publish and the proof review room to
+    // run, so the head ships reviewed.
+    verify = await directVerifyOutcome(
+      { ...ctx, reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()) },
+      deps.verifyDeps ?? directVerifyDeps(),
+    );
   } catch (err) {
     verify = {
       verdict: "unknown",

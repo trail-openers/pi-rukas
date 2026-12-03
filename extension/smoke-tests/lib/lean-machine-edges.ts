@@ -16,7 +16,7 @@
 import type { LeanState } from "../../src/lean/state.ts";
 
 /** The only (state + outcome) pairs that may reach the reporting state. */
-export const DECLINE_SOURCES = new Set(["ready+fail", "specify+no-red-test"]);
+export const DECLINE_SOURCES = new Set(["ready+fail", "ready+no-spec", "specify+no-red-test"]);
 
 /**
  * (state, kind) pairs the table must NOT have a rule for.

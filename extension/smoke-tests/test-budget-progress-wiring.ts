@@ -38,6 +38,7 @@ import {
 import { registerDispatchTools } from "../src/dispatch.ts";
 import { childBoundGraceMs, childBoundSchedule } from "../src/spawn-child-bound.ts";
 import { spawnBackstopMs } from "../src/spawn-support.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import { setupSpawnGuard } from "./test-helpers.ts";
 
 // Nothing in this suite may reach a real child: acceptance is pinned at the
@@ -78,7 +79,6 @@ const SRC = join(import.meta.dirname, "..", "src");
     ["maxTurns", 1.5, parseMaxTurns],
     ["maxTurns", "20", parseMaxTurns],
     ["maxMinutes", 0, parseMaxMinutes],
-    ["maxMinutes", maxMinutesLimit() + 1, parseMaxMinutes],
     ["maxMinutes", -1, parseMaxMinutes],
     ["maxMinutes", "60", parseMaxMinutes],
   ];
@@ -90,18 +90,30 @@ const SRC = join(import.meta.dirname, "..", "src");
       message = (err as Error).message;
     }
     assert(
-      message.startsWith(name) && message.includes("between 1 and"),
+      message.startsWith(name) && /between 1 and|at least 1/.test(message),
       `${name} ${JSON.stringify(value)} refused with the range in the message (${message || "DID NOT THROW"})`,
     );
   }
   eq(parseMaxTurns(1), 1, "maxTurns 1 (the floor) is accepted");
   eq(parseMaxTurns(MAX_TURNS_LIMIT), MAX_TURNS_LIMIT, "maxTurns at its ceiling is accepted");
   eq(parseMaxMinutes(1), 60_000, "maxMinutes 1 (the floor) becomes one minute of childBoundMs");
-  eq(
-    parseMaxMinutes(maxMinutesLimit()),
-    maxMinutesLimit() * 60_000,
-    "maxMinutes at its ceiling is accepted — the ceiling is derived from the backstop, so a bound that could never end the child is the ONLY thing past it",
-  );
+  // #2759 — the ceiling exists only under an operator's spawn backstop (no 2 h default).
+  eq(maxMinutesLimit(), undefined, "with no spawn backstop, maxMinutes has no ceiling");
+  await withEnv({ PI_ENSEMBLE_SPAWN_TIMEOUT_MS: String(2 * 60 * 60_000) }, async () => {
+    const limit = maxMinutesLimit() ?? 0;
+    eq(
+      parseMaxMinutes(limit),
+      limit * 60_000,
+      "maxMinutes at an operator backstop's ceiling is accepted — the ceiling is derived from the backstop",
+    );
+    let message = "";
+    try {
+      parseMaxMinutes(limit + 1);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    assert(message.includes("between 1 and"), `one past that ceiling is refused (${message})`);
+  });
 }
 
 // The parsers refusing is not enough: the refusal must come out of `execute`,
@@ -158,18 +170,17 @@ const SRC = join(import.meta.dirname, "..", "src");
   for (const [key, value] of [
     ["maxTurns", MAX_TURNS_LIMIT + 1],
     ["maxMinutes", 1.5],
-    ["maxMinutes", maxMinutesLimit() + 1],
   ] as const) {
     const single = await refusal("dispatch_specialist", { ...ok, [key]: value });
     assert(
-      single.includes(key) && single.includes("between 1 and"),
+      single.includes(key) && /between 1 and|at least 1/.test(single),
       `dispatch_specialist refuses ${key} ${JSON.stringify(value)} through execute (${single || "RETURNED"})`,
     );
     const batch = await refusal("dispatch_parallel", {
       specs: [ok, { ...ok, [key]: value }],
     });
     assert(
-      batch.includes(key) && batch.includes("between 1 and"),
+      batch.includes(key) && /between 1 and|at least 1/.test(batch),
       `dispatch_parallel refuses a batch carrying ${key} ${JSON.stringify(value)} through execute (${batch || "RETURNED"})`,
     );
   }

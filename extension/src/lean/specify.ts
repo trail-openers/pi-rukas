@@ -42,7 +42,7 @@ import { testsFromLog } from "../lean-log.ts";
  * to is the only difference. Everything outside the pure parts is injected, so the
  * test drives a real temp git repo through the same seams production uses.
  */
-import { stepDispatchArms } from "../lean-step-bound.ts";
+import { rearmingDispatchArms } from "../lean-step-bound.ts";
 import { traceWarn } from "../trace.ts";
 import type { DispatchResult, DispatchSpec } from "../types.ts";
 import { guardCompilerIntegrity, packageDirFor } from "../work-driver-toolchain-canary.ts";
@@ -364,8 +364,8 @@ export async function specifyOutcome(ctx: HandlerCtx, deps: SpecifyDeps): Promis
     ...(testLocation === undefined ? {} : { testLocation }),
     wanted,
     frozenByCriterion,
-    // #2660 — both levers from one read of the step log.
-    ...stepDispatchArms(ctx, (budgetFor(config, "specify")?.minutes ?? 0) * 60_000, "specify"),
+    // #2660 — both levers; the bound re-armed at each dispatch (#2753).
+    ...rearmingDispatchArms(ctx, (budgetFor(config, "specify")?.minutes ?? 0) * 60_000, "specify"),
   };
   // The first attempt is final unless it dropped a submitted row or ended
   // without submitting at all: both are things the child can fix by being told,
@@ -426,6 +426,9 @@ export async function specifyOutcome(ctx: HandlerCtx, deps: SpecifyDeps): Promis
     allRows.push(attempt.dispatched);
     attempts += 1;
   }
+  // The provider's fault is not the ticket's: no verdict about it, and nothing bound to its text.
+  if (attempt.providerFault !== undefined)
+    throw new SpecifyInfraError(String(attempt.outcome.reason), allRows.flat());
   let final = attempts > 1 ? afterRetry(attempt.outcome) : attempt.outcome;
   // The tree's own caveat, on whatever verdict the step records. The preparation knows
   // a submodule could not be supplied and the outcome otherwise would not: a `no-red-test`

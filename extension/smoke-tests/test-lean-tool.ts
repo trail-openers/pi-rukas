@@ -19,6 +19,7 @@ import { acquireLock, lockHolder } from "../src/lean/lock.ts";
 import { resolveSpecIntake } from "../src/lean/spec-intake-switch.ts";
 import { loadRun, saveRun } from "../src/lean/state.ts";
 import { withEnv } from "./lib/env-scope.ts";
+import { fakeForge } from "./lib/lean-fake-forge.ts";
 import { tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts";
 import { jobSteerInbox, makeJobDeliverer, waitForJobReport } from "./plan-test-stubs.ts";
 
@@ -172,6 +173,29 @@ try {
     "a recorded result is answered, not relaunched",
   );
   check(calls.length === before, "…and the engine is not called");
+
+  // ── A refused ticket that changed since is judged again; one that cannot be read is answered.
+  const refusedText = "0".repeat(64);
+  await runLean({
+    repoRoot: repo,
+    issue: 11,
+    handlers: {
+      ready: async () => ({ kind: "no-spec", failedRules: ["no pi-spec v1 block"], refusedText }),
+      decline: async () => ({ kind: "done" }),
+    },
+  });
+  const unread = await withEnv({ PI_ENSEMBLE_FORGE: "none", PATH: "/nonexistent" }, () =>
+    call({ issue: 11 }),
+  );
+  check(unread.details.started === false, "a refusal whose ticket cannot be read is answered");
+  const forge = fakeForge("github", "other text");
+  spawnSync("git", ["-C", repo, "remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+  const changed = await withEnv(forge.env, () => call({ issue: 11 }));
+  check(changed.details.started === true, "a refusal whose ticket changed is launched");
+  settle?.resolve({ summary: "s", result: { state: "not-ready" } } as never);
+  await waitForJobReport(String(changed.details.jobId));
+  spawnSync("git", ["-C", repo, "remote", "remove", "origin"]);
+  forge.cleanup();
 
   // ── A record whose stamp its own log does not give is the engine's to refuse, so the tool
   // launches it rather than repeating the claim: a wrong exit code, and a snapshot state the

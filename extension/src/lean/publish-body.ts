@@ -15,6 +15,7 @@
  * Every line is emitted unconditionally except where stated: a reader must tell "not
  * run" apart from "not applicable".
  */
+import { UNPREPARED_SENTENCE } from "../lean-unprepared.ts";
 import { preservedLine } from "../preserved-disclose.ts";
 import type { SpecSource } from "./spec-for.ts";
 import type { PiSpec } from "./spec.ts";
@@ -60,6 +61,8 @@ export interface PublishBodyInput {
   verifyKind: "green" | "red" | undefined;
   /** The 40-hex commit the green verdict was decided about. */
   verifiedHead?: string;
+  /** What the direct gate says of the head when no `verify` judged it (`directGreenAt`). */
+  directGreen?: string;
   /** The gate's own reason, verbatim, fenced. */
   verifyReason?: string;
   /**
@@ -89,6 +92,8 @@ export interface PublishBodyInput {
   challengeBudget?: { limit: "minutes" | "turns" | "tokens" | "stall"; value: number };
   /** The pre-verify bound's reason, when the log carries a `skipped` outcome — nothing was paid for, so the line says the round was never bought, not that it stopped at a ceiling. */
   challengeSkipped?: string;
+  /** The run is unprepared: the sentence under "Verification" says so. */
+  notConfigured?: boolean;
   draft: boolean;
   version: string;
   models: Record<string, string>;
@@ -246,8 +251,9 @@ export function publishBody(o: PublishBodyInput): string {
     );
   lines.push("", "## Verification");
   lines.push(
-    `- head: ${o.verifiedHead === undefined ? "not verified (draft)" : `\`${o.verifiedHead}\``}`,
+    `- head: ${o.verifiedHead === undefined ? `not verified (draft)${o.directGreen === undefined ? "" : `: ${o.directGreen}`}` : `\`${o.verifiedHead}\``}`,
   );
+  if (o.notConfigured === true) lines.push(`- ${UNPREPARED_SENTENCE}`);
   if (o.verifyReason !== undefined && o.verifyReason !== "") {
     // Deliberately SHORTER than the record's own bound (`RED_REASON_CLIP` in
     // `verify.ts`, 4096): the record keeps the tail `build`'s re-entry prompt

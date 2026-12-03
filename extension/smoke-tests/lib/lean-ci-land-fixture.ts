@@ -242,6 +242,21 @@ export function ciLandLog(
       outcome: { kind: "ok", prUrl: PR_URL, publishedHead: head },
     });
 
+  // The review `land` merges on: complete, on the head the verify step records (#2795).
+  steps.push({
+    key: `${String(issue)}:review:0`,
+    state: "review",
+    startedAt: 4,
+    outcome: {
+      kind: "done",
+      review: {
+        rounds: [{ CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 }],
+        waves: [],
+        judged: { head: opts.verifiedHead ?? head, blocking: 0 },
+      },
+    },
+  });
+
   const run0 = createRun({
     issue,
     version: "test",

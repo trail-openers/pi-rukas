@@ -61,9 +61,9 @@ export function mapGhIssueLabel(raw: unknown): NormalizedLabel {
   };
 }
 
-/** glab label rows: `{name, color, description}` (snake_case; no numeric id in `labels` field). */
+/** glab label rows: an issue or MR lists bare names; a label listing gives `{name, color, description}`. */
 export function mapGlIssueLabel(raw: unknown): NormalizedLabel {
-  const o = raw as Record<string, unknown>;
+  const o = (typeof raw === "string" ? { name: raw } : raw) as Record<string, unknown>;
   return {
     name: str(o.name) ?? "",
     id: num(o.id) ?? num(o.iid),

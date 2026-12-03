@@ -195,8 +195,8 @@ export function glabFlagCanaries(
   // that no row ever emitted: it is literally the member this data shipped with, and
   // the one that turned the gate red on 1.89.0 for a call that worked there.
   const stale = mutatedFlagData(
-    `  api: new Set(["-X", "--method", "-H", "--header", "-f", "--raw-field", "--output"]),`,
-    `  api: new Set(["-X", "--method", "-H", "--header", "-f", "--raw-field", "--output", "--form"]),`,
+    `  api: new Set(["-X", "--method", "-H", "--header", "-f", "--raw-field", "--field", "--output"]),`,
+    `  api: new Set(["-X", "--method", "-H", "--header", "-f", "--raw-field", "--field", "--output", "--form"]),`,
     assert,
   );
   const staleRows = stale ? pinEqualsEmitted(entries, stale, opts) : ["<mutation failed>"];

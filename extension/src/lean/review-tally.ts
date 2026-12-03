@@ -13,6 +13,7 @@
  * lose its verdict over how many rounds it ran. Read copies are clones, so a host
  * that mutates what it was given cannot reach the running tally.
  */
+import { type ReviewJudged, judgedField } from "../lean-review-judged.ts";
 import type { LensRound } from "./review-args.ts";
 import type { ReviewBoundRecord } from "./review-bound.ts";
 import {
@@ -31,8 +32,8 @@ export interface ReviewTally {
   noteRound: (round: LensRound) => void;
   /** Record the head the one fix wave pushed, at the record's own cap. */
   noteWave: (wave: "full" | "fix", pushed: string) => void;
-  /** Record what the pass the step RETURNS on accepted; an earlier pass's grant is never kept. */
-  noteAccepted: (accepted: readonly TestEditAcceptance[] | undefined) => void;
+  /** Record what the pass the step RETURNS on accepted and judged; an earlier pass's is never kept. */
+  notePass: (accepted: readonly TestEditAcceptance[] | undefined, judged?: ReviewJudged) => void;
   /** Attach what the step judged to one exit's outcome. Every exit takes it — pass,
    * wave, or stopped mid-wave — so a stopped arm still says what it judged rather than
    * losing the rounds it paid for. With nothing judged the `review` key is absent
@@ -45,6 +46,7 @@ export function reviewTally(): ReviewTally {
   const rounds: ReviewRoundCounts[] = [];
   const waves: { wave: "full" | "fix"; head: string }[] = [];
   let accepted: readonly TestEditAcceptance[] = [];
+  let judged: ReviewJudged | undefined;
   return {
     noteRound: (round) => {
       if (rounds.length < ROUNDS_MAX)
@@ -53,8 +55,9 @@ export function reviewTally(): ReviewTally {
     noteWave: (wave, pushed) => {
       if (waves.length < WAVES_MAX) waves.push({ wave, head: pushed });
     },
-    noteAccepted: (granted) => {
+    notePass: (granted, read) => {
       accepted = granted ?? [];
+      judged = read;
     },
     attach: (pass, extra = {}) => {
       const review: ReviewRecord | undefined =
@@ -64,6 +67,7 @@ export function reviewTally(): ReviewTally {
               rounds: rounds.map((r) => ({ ...r })),
               waves: waves.map((w) => ({ ...w })),
               ...(accepted.length === 0 ? {} : { accepted: accepted.map((a) => ({ ...a })) }),
+              ...judgedField(judged),
             };
       return {
         ...pass,

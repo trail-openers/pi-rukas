@@ -64,8 +64,13 @@ import {
   renameSourcePaths,
 } from "./work-driver-protected-paths-read.ts";
 
-/** The verdict of a protected-path read: the paths, or the reason none could be named. */
-export type ProtectedMergeRead = { ok: true; paths: string[] } | { ok: false; unreadable: string };
+/**
+ * The verdict of a protected-path read: the paths, or the reason none could be named. `mainline` is the branch
+ * the paths were compared with, which lean's landing holds the PR's target branch against.
+ */
+export type ProtectedMergeRead =
+  | { ok: true; paths: string[]; mainline?: string }
+  | { ok: false; unreadable: string };
 
 /**
  * A git answer that is one object id and nothing else: two commits are the same
@@ -182,7 +187,9 @@ async function committedDiff(
 }
 
 /** Resolved refs for one merge decision: the two OIDs to diff, or the reason none. */
-type MergeRefs = { ok: true; headOid: string; baseOid: string } | { ok: false; unreadable: string };
+type MergeRefs =
+  | { ok: true; headOid: string; baseOid: string; mainline: string }
+  | { ok: false; unreadable: string };
 
 /**
  * Bring the two refs this read is over into the caller's tree through the
@@ -216,7 +223,8 @@ async function fetchMergeRefs(
     // The head is resolved only when the caller has no OID of its own: reading
     // a ref the caller already pinned is a second chance for it to have moved.
     const head = headOid ?? (await revParse(exec, cwd, `${remote}/${headBranch}`));
-    return { ok: true, headOid: head, baseOid: await revParse(exec, cwd, `${remote}/${mainline}`) };
+    const baseOid = await revParse(exec, cwd, `${remote}/${mainline}`);
+    return { ok: true, headOid: head, baseOid, mainline };
   } catch (err) {
     return { ok: false, unreadable: errText(err) };
   }
@@ -239,7 +247,8 @@ export async function mergeDeclaredGateFileChanges(
 ): Promise<ProtectedMergeRead> {
   const refs = await mergeRefsForBranch(exec, cwd, headBranch, headOid);
   if (!refs.ok) return refs;
-  return committedChangedPaths(exec, cwd, refs.headOid, refs.baseOid);
+  const read = await committedChangedPaths(exec, cwd, refs.headOid, refs.baseOid);
+  return read.ok ? { ...read, mainline: refs.mainline } : read;
 }
 
 /**

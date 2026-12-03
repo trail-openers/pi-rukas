@@ -19,6 +19,7 @@ import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import type { RunningState } from "./progress.ts";
 import { adversarialChildBoundMs, isReviewerRole } from "./review-bounds.ts";
 import { type OnSlowCallback, feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
+import { tighterBound } from "./spawn-child-bound.ts";
 import { spawnSpecialist } from "./spawn.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -171,10 +172,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
             ? {
                 // #1978 — a budget may only TIGHTEN the wall clock, never lengthen
                 // it: the operator's knob stays the single source of the default.
-                childBoundMs: Math.min(
-                  budgetChildBoundMs ?? Number.POSITIVE_INFINITY,
-                  adversarialChildBoundMs(),
-                ),
+                childBoundMs: tighterBound(budgetChildBoundMs, adversarialChildBoundMs()),
                 // #2660 — the grace beside the bound; see `adversarial-reviewer-grace.ts` for
                 // why a bound the deadline clamped may not arrive without it. In ms, so
                 // `childBoundSchedule` still clamps `bound + grace` against the cycle clock once.

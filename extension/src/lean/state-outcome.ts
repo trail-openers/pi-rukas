@@ -11,14 +11,16 @@
  * wrong shape is a record that reads as evidence and never matches.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
-import { type DirectVerifyRecord, buildDirectVerify, isDirectHead } from "../lean-direct-fields.ts";
+import { directCertificateField } from "../lean-direct-certificate.ts";
+import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
+import { refusalFields } from "../lean-refusal-fields.ts";
+import { unpreparedFields } from "../lean-unprepared.ts";
 import { validatedRepairFields } from "../oracle-repair-fields.ts";
 import { preservedOutcomeField } from "../preserved-record.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
 import { normaliseRelPath, pathProblem } from "./specify-path.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
-import { validatedDispatches, validatedReviewBound } from "./state-dispatches.ts";
-import { isCount } from "./state-dispatches.ts";
+import { isCount, validatedDispatches, validatedReviewBound } from "./state-dispatches.ts";
 import { buildRedRecord, buildReviewRecord } from "./state-outcome-gates.ts";
 import {
   validatedBlockedBy,
@@ -67,9 +69,6 @@ export function frozenKeyProblem(key: string): string | undefined {
   if (normaliseRelPath(key) !== key) return "path is not in normalised git-relative form";
   return pathProblem(key);
 }
-
-/** A full commit sha, the form `verify` records as the tree it judged. */
-const SHA1_HEX = /^[0-9a-f]{40}$/;
 
 /**
  * A publish step's PR URL: https text, no whitespace, bounded in length.
@@ -141,13 +140,16 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   prUrl: "publish", // Publish's own record of what it pushed; elsewhere it claims a commit that
   // step never shipped.
   publishedHead: "publish",
-  draft: "publish",
+  draft: ["publish", "land"], // `land` put a head no review finished on back to draft.
   // The two steps that REPORT how a run ended are the only ones that may claim a comment
   // reached the forge.
   posted: REPORTING_STATES,
-  // Only `handback` may carry the comment it built: a gate that stamped one would put
-  // a child's prose on the record as the run's own closing statement.
-  report: "handback",
+  // Only they may carry the comment they built: a gate that stamped one would put a child's
+  // prose on the record as the run's own closing statement.
+  report: REPORTING_STATES,
+  attention: REPORTING_STATES,
+  withheld: "handback",
+  refusedText: ["ready", "specify"],
   // The only steps that may name the channel they reported on.
   channel: REPORTING_STATES,
   dispatches: DISPATCH_STATES,
@@ -158,10 +160,12 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // `baseSha` would anchor a diff, a config read and a verify verdict to a commit the
   // run never seeded.
   baseSha: "ready",
+  notConfigured: "ready",
   verifiedHead: "verify",
   // Both recorded by the `direct` step alone.
   directVerify: "direct",
   directHead: "direct",
+  directMoved: "review",
   commandCriteria: "verify",
   commandNotRunnable: "verify",
   preserved: "specify",
@@ -311,7 +315,7 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // mistyped sha is refused rather than carried. The `typeof` test comes first because a
   // number or object has no business reaching a regex.
   if (oc.verifiedHead !== undefined) {
-    if (typeof oc.verifiedHead !== "string" || !SHA1_HEX.test(oc.verifiedHead))
+    if (typeof oc.verifiedHead !== "string" || !isFullCommitSha(oc.verifiedHead))
       return "outcome verifiedHead must be a 40-hex commit sha";
   }
   // Matched to `verifiedHead` for EQUALITY by the result's `prState`, so it takes that
@@ -336,7 +340,7 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     const problem = rule(field === "repair" || field === "preserved" ? oc : oc[field]);
     if (problem !== undefined) return problem;
   }
-  if (oc.headBefore !== undefined && !SHA1_HEX.test(String(oc.headBefore)))
+  if (oc.headBefore !== undefined && !isFullCommitSha(String(oc.headBefore)))
     return "outcome headBefore must be a full commit sha";
   if (oc.directHead !== undefined && !isDirectHead(oc.directHead))
     return "outcome directHead must be a 40-hex commit sha";
@@ -380,7 +384,7 @@ export function progressProblem(
  * whole claim is that a caller can trust every field it reads, and an `as Outcome` would
  * carry an unvalidated field through as if it had been checked.
  */
-export function buildOutcome(oc: Record<string, unknown>): Outcome {
+export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Outcome {
   const tests = oc.tests as Record<string, string[]> | undefined;
   return {
     kind: oc.kind as string,
@@ -401,9 +405,7 @@ export function buildOutcome(oc: Record<string, unknown>): Outcome {
       ? {}
       : { commandNotRunnable: validatedCommandNotRunnable(oc.commandNotRunnable) }),
     ...(oc.blockedBy === undefined ? {} : { blockedBy: validatedBlockedBy(oc.blockedBy) }),
-    ...(typeof oc.headBefore === "string" && isFullCommitSha(oc.headBefore)
-      ? { headBefore: oc.headBefore }
-      : {}),
+    ...(isDirectHead(oc.headBefore) ? { headBefore: oc.headBefore } : {}),
     ...validatedRepairFields(oc),
     ...(oc.preexistingFailures === undefined
       ? {}
@@ -431,6 +433,8 @@ export function buildOutcome(oc: Record<string, unknown>): Outcome {
     ...(isDirectHead(oc.directHead) ? { directHead: oc.directHead } : {}),
     ...(oc.review === undefined ? {} : { review: buildReviewRecord(oc.review) }),
     ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
+    ...directCertificateField(oc, state),
+    ...directMovedField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...(isBudgetLimit(oc.limit) ? { limit: oc.limit } : {}),
     ...(isCount(oc.value) ? { value: oc.value as number } : {}),
@@ -445,5 +449,7 @@ export function buildOutcome(oc: Record<string, unknown>): Outcome {
     // through the contract's own reader rather than carrying the file's shape.
     ...preservedOutcomeField(oc),
     ...derivedSpecOutcomeFields(oc),
+    ...refusalFields(oc),
+    ...unpreparedFields(oc),
   };
 }

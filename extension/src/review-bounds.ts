@@ -133,30 +133,20 @@ export function reviewSkillReadCap(): number {
   return n;
 }
 
-/** The adversarial reviewer's own run bound (a lens child's is 30 min). */
-const DEFAULT_ADVERSARIAL_BOUND_MS = 30 * 60_000;
-/** Four hours: past the 2-h spawn backstop, so a knob cannot ask for a bound
- *  this child could never live long enough to reach. */
-const MAX_ADVERSARIAL_BOUND_MS = 4 * 60 * 60_000;
-
-export function adversarialChildBoundMs(): number {
+/** An operator's adversarial reviewer bound (`PI_ENSEMBLE_ADVERSARIAL_BOUND_MS`), or
+ *  none: absent is no bound (#2759 retired the 30-minute guess and the 4-hour ceiling
+ *  that only existed to stay past the retired 2-hour spawn backstop). A hung reviewer
+ *  is ended by the silence detectors. */
+export function adversarialChildBoundMs(): number | undefined {
   const raw = process.env.PI_ENSEMBLE_ADVERSARIAL_BOUND_MS;
   // An unset or EMPTY knob is the operator saying "default", not garbage: the
   // same rule `reviewSkillReadCap` applies, so `=""` is never a warning.
   const text = raw?.trim() ?? "";
-  if (text === "") return DEFAULT_ADVERSARIAL_BOUND_MS;
+  if (text === "") return undefined;
   const n = Number(text);
   if (!Number.isFinite(n) || n <= 0) {
-    traceWarn(
-      `PI_ENSEMBLE_ADVERSARIAL_BOUND_MS="${raw}" is not a positive number — using ${DEFAULT_ADVERSARIAL_BOUND_MS}`,
-    );
-    return DEFAULT_ADVERSARIAL_BOUND_MS;
-  }
-  if (n > MAX_ADVERSARIAL_BOUND_MS) {
-    traceWarn(
-      `PI_ENSEMBLE_ADVERSARIAL_BOUND_MS=${n} exceeds the ${MAX_ADVERSARIAL_BOUND_MS}ms ceiling — using ${MAX_ADVERSARIAL_BOUND_MS}`,
-    );
-    return MAX_ADVERSARIAL_BOUND_MS;
+    traceWarn(`PI_ENSEMBLE_ADVERSARIAL_BOUND_MS="${raw}" is not a positive number — no bound`);
+    return undefined;
   }
   return n;
 }

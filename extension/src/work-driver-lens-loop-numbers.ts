@@ -12,7 +12,7 @@
  * module; that is its whole purpose.
  */
 
-import { childBoundGraceMs, lensChildBoundMs } from "./spawn-child-bound.ts";
+import { childBoundGraceMs, lensChildBoundMs, tighterBound } from "./spawn-child-bound.ts";
 import { LENS_REVIEW_MIN_USEFUL_MS } from "./work-driver-deadline.ts";
 import type { WorkState } from "./workflow-state.ts";
 
@@ -58,13 +58,16 @@ export function remainingFromClock(
 }
 
 /**
- * #1242 / #1564 — each lens child's run bound: its own (30 min), shortened so
- * the wrap-up steer lands a grace before the loop budget expires and the kill
- * at it. A round that crosses the cap ends there, its unfinished lanes
- * not-reviewed, instead of every lens running on past it.
+ * #1242 / #1564 — each lens child's run bound: an operator's own (none by
+ * default since #2759), shortened so the wrap-up steer lands a grace before the
+ * loop budget expires and the kill at it. A round that crosses the cap ends
+ * there, its unfinished lanes not-reviewed, instead of every lens running on
+ * past it. No knob and no loop budget is no bound.
  */
-export function lensRoundChildBoundFromRemaining(remaining: number | undefined): number {
+export function lensRoundChildBoundFromRemaining(
+  remaining: number | undefined,
+): number | undefined {
   const own = lensChildBoundMs();
   if (remaining === undefined) return own;
-  return Math.min(own, Math.max(MIN_FIX_DISPATCH_MS, remaining - childBoundGraceMs()));
+  return tighterBound(own, Math.max(MIN_FIX_DISPATCH_MS, remaining - childBoundGraceMs()));
 }

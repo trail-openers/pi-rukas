@@ -44,7 +44,7 @@ export interface StepStop {
 
 /// Where the review step stands against its two levers, right now — asked at every
 /// dispatch point, since a bound read once would bound only the first child.
-/// The budget's minutes are read verbatim; 0 means the operator disabled it.
+/// The budget's minutes are read verbatim; 0 or absent is no step wall (#2753).
 export function stepBound(ctx: HandlerCtx, budgetMinutes: number, now: number): StepStop {
   const minutes = Math.max(0, budgetMinutes);
   // The newest review entry is this attempt's own, so a handler driven outside the

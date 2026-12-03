@@ -54,7 +54,7 @@ function assert(cond: boolean, msg: string): void {
 }
 
 function ok(over: Partial<MergeEvidence> = {}): MergeEvidence {
-	return { ok: true, failing: [], inconclusive: [], ...over };
+	return { ok: true, failing: [], inconclusive: [], baseBranch: "main", crossRepository: false, ...over };
 }
 
 interface Drive {
@@ -112,6 +112,7 @@ async function drive(
 		// the gate's own suite, test-merge-author-allowlist.ts, and the driver arms in
 		// test-work-driver-merged-gate-files.ts.
 		checkAuthor: async () => ({ ok: true }),
+		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
 		loadConfig: async () => {
 			d.grantsRead++;
 			if (opts.configThrows === true)
@@ -335,7 +336,8 @@ async function drive(
 
 // ── (l10) the squash subject is the whole issue title, never cut ──────
 {
-	const { landDeps, primeMergeSubject } = await import("../src/lean/land-deps.ts");
+	const { landDeps } = await import("../src/lean/land-deps.ts");
+	const { primeMergeSubject } = await import("../src/lean-merge-subject.ts");
 	const title =
 		"fix(work): the lean squash subject keeps every word of a title longer than sixty-four characters";
 	const github = async () => ({
