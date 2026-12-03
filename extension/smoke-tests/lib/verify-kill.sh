@@ -211,15 +211,11 @@ run_test_with_timeout() {
   # tree red. `test-verify-loop-git-env.ts` fails naming any name removed here.
   # PI_ENSEMBLE_SMOKE_HOST_GIT=1 still means host git CONFIG only, not these.
   #
-  # `GH_CONFIG_DIR` is NOT in this list, and #2787 is why. It used to be: this
-  # scrub was written to drop a CI-injected token's config dir, and `unset` is
-  # the right tool for an ambient value. The forge-isolation half exports its own
-  # EMPTY `GH_CONFIG_DIR` for the same purpose, and an `env -u` here deleted that
-  # one too — so every test child fell back to `$HOME/.config/gh`, which is the
-  # operator's real login, and the empty-config-dir half of the gate did nothing
-  # at all. The variable now has exactly one writer, the isolation half, which
-  # also announces the case where it could not allocate and therefore leaves the
-  # name unset. What this spawn must not do is undo the one export that isolates.
+  # `GH_CONFIG_DIR` is NOT in this list, and #2787 is why. It used to be, and
+  # deleting the isolation half's EMPTY export sent every child back to
+  # `$HOME/.config/gh` — the operator's real login — so the empty-config-dir half
+  # of the gate did nothing. That name now has exactly one writer, the isolation
+  # half; this spawn must not undo the one export that isolates.
   env -u VERIFY_REPORT_FILE \
     -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_AUTHOR_DATE \
     -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL -u GIT_COMMITTER_DATE \

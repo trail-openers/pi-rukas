@@ -147,18 +147,21 @@ unset PI_ENSEMBLE_SLOW_NOTICE PI_ENSEMBLE_SLOW_NOTICE_MS PI_ENSEMBLE_SLOW_NOTICE
 # escape hatch does not cover) moved to that file with the code.
 . "$(dirname "${BASH_SOURCE[0]}")/verify-git-env.sh"
 
-# #2787 — the forge-isolation half (empty `GH_CONFIG_DIR`/`GLAB_CONFIG_DIR`, the
-# forge token names unset, and a PATH prefix carrying refusing `gh`/`glab` shims)
-# lives in verify-forge-isolation.sh so each file stays under the §12 500-line cap.
-# Sourced here — after the git-isolation block, before the export block and before
-# any test runs — because the ordering is the behaviour: a test's `gh` call reads
-# whatever is exported by the time the pool starts it. The full argument (why an
-# empty config dir is not enough, why the shim answers availability probes, and why
-# the violation check is the loop's and never the test's) moved to that file with
-# the code. Same hard name check as the other halves: a half that loads without its
+# The cleanup half: `_extra_cleanup`, which the EXIT trap and the interrupt path
+# both reach. Sourced before either is wired, because `trap` only records a name
+# and the #1365 name check below has to see a real function.
+. "$(dirname "${BASH_SOURCE[0]}")/verify-cleanup.sh"
+
+# #2787 — the forge-isolation half. Sourced here, after the git-isolation block,
+# before the export block and before any test runs, because the ordering IS the
+# behaviour: a test's `gh` call reads whatever is exported by the time the pool
+# starts it. Why the empty config dir is not enough, why the shim answers
+# availability probes, and why the violation check is the loop's and never the
+# test's, all moved to that file with the code.
+. "$(dirname "${BASH_SOURCE[0]}")/verify-forge-isolation.sh"
+# Same hard name check as the other halves: a half that loads without its
 # functions would leave the loop reporting "no test touched a forge" without ever
 # having looked, which is the exact silent pass this gate exists to remove.
-. "$(dirname "${BASH_SOURCE[0]}")/verify-forge-isolation.sh"
 for _forge_fn in forge_violations_for; do
   if [ "$(type -t "$_forge_fn")" != function ]; then
     echo "error: verify-loop: lib/verify-forge-isolation.sh did not define $_forge_fn — the forge gate is broken; refusing to run" >&2
@@ -377,27 +380,10 @@ if [ -n "$_fixture_tmp" ]; then export TMPDIR="$_fixture_tmp"; fi
 # operator-supplied override was honoured).
 # #1365: the per-test capture is now the whole $RUN_DIR, removed as one unit.
 _extra_captures=()
-# #1365 — each statement ends in `|| :`, and that is the load-bearing part.
-# bash takes the EXIT trap's final status as the shell's when the trap does not
-# call `exit` itself, so one non-zero command in the cleanup turns `exit 1` into
-# exit 0: the suite reports a FAILURE and the gate passes. `rm -f` is close to
-# unconditional, but ${_extra_captures[*]} is UNQUOTED (word-splitting is
-# wanted), so an unreadable RUN_DIR or a root-owned ledger temp can reach the
-# tail and decide the verdict.
-_extra_cleanup() {
-  rm -f ${_extra_captures[*]:-} || :
-  if [ -n "$RUN_DIR" ]; then rm -rf "$RUN_DIR" || :; fi
-  if [ -n "${_ledger_tmp_dir:-}" ]; then rm -rf "${_ledger_tmp_dir}" || :; fi
-  # #1145 round 3 — the git-isolation temp dir exported at the top of this file
-  # (`HOME`, `XDG_CONFIG_HOME`, an empty `GIT_CONFIG_GLOBAL`) was never removed:
-  # every gate run left a 0700 directory in TMPDIR for the life of the machine,
-  # and a suite re-run in a loop accumulates them. Same `|| :` discipline as the
-  # three lines above — the EXIT trap's last status IS the shell's exit status,
-  # so a cleanup that can fail must not be the thing that decides the verdict.
-  if [ -n "${_git_iso:-}" ]; then rm -rf "$_git_iso" || :; fi
-  if [ -n "${_forge_iso:-}" ]; then rm -rf "$_forge_iso" || :; fi
-  if [ -n "${_fixture_tmp:-}" ]; then rm -rf "$_fixture_tmp" || :; fi
-}
+# The cleanup half lives in verify-cleanup.sh, sourced with the other halves. It
+# defines `_extra_cleanup`, which the EXIT trap and the interrupt path below both
+# reach; the `|| :` discipline that keeps a failed rm from flipping the verdict is
+# documented there.
 trap '_extra_cleanup' EXIT
 
 # #1365 — the interrupt path (interrupt_now, now in lib/verify-tree.sh) calls
@@ -430,19 +416,16 @@ for ((i = 0; i < total; i++)); do
   timed_out=0
   if [ -f "$RUN_DIR/$i.timeout" ]; then timed_out=1; fi
   record_job_timing "$i" "$rc" "$timed_out"
-  # #2787 — did THIS test reach a forge? The check is taken here, in the parent, and
-  # before the verdict branch below: the shim's exit code is not the record (a test
-  # that wraps a forge read in try/catch — normal, honest test code — returns 0 and
-  # would pass), and a single shared log inspected only at the end could not say
-  # WHICH test called. `record_forge_calls` moves the log's bytes for this job into
-  # `$RUN_DIR/<i>.forgecalls` and resets the log, so each job's count is its own.
+  # #2787 — did THIS test reach a forge? The verdict below is driven by the
+  # violation record, not the shim's exit code: a test that wraps a forge read in
+  # try/catch — normal, honest test code — returns 0 and would pass. The check
+  # must therefore sit in the parent, and before the verdict branch.
   record_forge_calls "$i" "$RUN_DIR"
   forge_calls="$(forge_violations_for "$i" "$RUN_DIR")"
-  # A non-empty violation log fails the test whatever it exited with. The `✗`
+  # A non-empty violation log fails the test whatever it exited with, and the `✗`
   # line goes to the capture so the digest mode, the #827 tail echo and
-  # extractSpecificAssertion all surface it; the `✗ FORGE-CALL` line names the test
-  # and the shim on the loop's own stream. The TIME line is still printed — a test
-  # that both called a forge and sat over the ceiling must report both.
+  # extractSpecificAssertion all surface it. The TIME line is still printed — a
+  # test that both called a forge and sat over the ceiling must report both.
   if [ -n "$forge_calls" ] && [ "$forge_calls" != "0" ]; then
     printf '✗ FORGE-CALL: %s reached a real forge CLI through the offline suite'"'"'s refusing shim\n' "$t" >>"$cap"
     rc=1
@@ -469,30 +452,22 @@ for ((i = 0; i < total; i++)); do
       fi
       cat "$cap"
     fi
-    # #827 — keep this test's capture so its `✗` lines can be repeated
-    # after the summary (below); removed on exit with $RUN_DIR. Also used
-    # by #1028 digest mode to emit ✗ lines + indented detail.
-    # #1365: the source of this copy is the job's own capture, not $CAPTURE.
-    #
-    # #1365 fix round: the copy lives INSIDE $RUN_DIR (this run's private 0700
-    # directory) and a mktemp failure degrades to the empty-placeholder path
-    # instead of `exit 2`. The old shape allocated in ${TMPDIR:-/tmp} with
-    # `|| exit 2`, after every test had already run and been printed — so one
-    # failure of a scratch-file allocation threw away a finished run's verdict
-    # and reported the usage error (2) where the caller expected 0 or 1.
-    capfile="$(mktemp "$RUN_DIR/keep-$i.out.XXXXXX" 2>/dev/null)"
+  # #827 — keep this test's capture so its `✗` lines can be repeated after the
+  # summary and emitted in #1028 digest mode; removed on exit with $RUN_DIR.
+  # #1365: the copy lives INSIDE $RUN_DIR, this run's private 0700 directory, and
+  # a failure degrades to the empty-placeholder path below — the old shape's
+  # `|| exit 2` in ${TMPDIR:-/tmp} threw away a finished run's verdict and
+  # reported the usage error (2) where the caller expected 0 or 1.
+  capfile="$(mktemp "$RUN_DIR/keep-$i.out.XXXXXX" 2>/dev/null)"
     if [ -z "$capfile" ] || ! cp "$cap" "$capfile"; then
       # Could not keep a copy — degrade gracefully: the test has already failed
-      # and its per-test output was printed above, so a missing echo is a
-      # cosmetic gap in the tail, not a new failure. Do NOT register the
-      # capfile, so the echo loop below skips it.
+      # and its output was printed above, so a missing echo is a cosmetic gap in
+      # the tail, not a new failure. Do NOT register the capfile, so the echo loop
+      # below skips it. The placeholder keeps names/_extra_captures index-aligned
+      # for the digest, and `|| true` around the echo's `grep -F -- "✗" ""` swallows
+      # the invalid-file-name error an empty entry would otherwise raise.
       echo "warn: verify-loop: could not capture output of $t for the tail echo; its ✗ lines will be absent from the summary tail" >&2
       [ -n "$capfile" ] && rm -f "$capfile"
-      # Push a placeholder so the digest loop's names/_extra_captures index
-      # pairing stays aligned; the digest emits the FAILED: marker with no
-      # detail for this test. An empty entry makes the #827 echo loop's
-      # `grep -F -- "✗" ""` error out on an invalid file name; `|| true`
-      # swallows that error, so an empty entry simply yields no lines.
       _extra_captures+=("")
     else
       _extra_captures+=("$capfile")
@@ -500,21 +475,10 @@ for ((i = 0; i < total; i++)); do
   fi
 done
 
-# #2449 — the per-file timing ceiling's verdict, once the record is complete. An
-# offender joins `names` (summary, tally and out-of-band report count it) paired with
-# the empty capture the digest branch and the #827 echo expect — a file that passed
-# but sat over the ceiling fails a run that would have exited 0. Emitter in timing.sh.
-while IFS= read -r _offender; do
-  [ -n "$_offender" ] || continue
-  names+=("$_offender")
-  _extra_captures+=("")
-done < <(timing_ceiling_offenders)
-
-# #1878 — the `TIME <seconds> <file>` lines, one per test, in argument order, after
-# the replay rather than inside it: that loop's ordering is load-bearing for two
-# consumers (the `FAILED:` markers and the names/_extra_captures pairing) and a block
-# after it disturbs neither. Normal mode only — the digest's stdout is pinned.
-if [ "$DIGEST" -eq 0 ]; then emit_timing_lines; fi
+# The ceiling verdict and the `TIME <seconds> <file>` lines are emitted by
+# emit_run_timings, in verify-timing.sh — the half that owns both records, and
+# where the rule that they run only after the replay is documented.
+emit_run_timings
 
 # Nothing ran (every argument was skipped): refuse rather than pass vacuously.
 if [ "$total" -eq 0 ]; then
@@ -523,22 +487,7 @@ if [ "$total" -eq 0 ]; then
 fi
 
 # The pass/fail tally line and the whole reporting half live in
-# verify-report.sh (sourced above) — see that file for the digest/echo
-# contract and the 800-char tail-window rationale.
-#
-# #1365 — `names` and `_extra_captures` are index-aligned (both pushed once per
-# failing test, in order; the digest reads them by shared index in
-# verify-report.sh). A mismatch would attach one test's ✗ lines to another's
-# marker and read as a real assertion failure, so it fails loudly rather than
-# reporting. (An EMPTY placeholder from a cp failure is still paired; a LENGTH
-# mismatch is the bug.)
-#
-# The check runs BEFORE `report_results`, which exits: after that call it is
-# unreachable, so a mispaired digest would already have been printed and the
-# run's verdict handed out before the mismatch was noticed.
-if [ "${#names[@]}" -ne "${#_extra_captures[@]}" ]; then
-  echo "error: verify-loop: internal error — ${#names[@]} failure names against ${#_extra_captures[@]} captured outputs; the summary tail is unreliable" >&2
-  exit 1
-fi
-
+# verify-report.sh (sourced above) — see that file for the digest/echo contract,
+# the 800-char tail-window rationale, and the #1365 check that the failure names
+# and the captured outputs are still index-aligned before anything is reported.
 report_results "$total"

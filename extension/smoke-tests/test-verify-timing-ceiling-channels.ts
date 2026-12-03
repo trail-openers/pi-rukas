@@ -348,12 +348,19 @@ function assert(cond: boolean, msg: string): void {
   // and stops with 2 naming the file. Measured on a COPIED lib dir with the half deleted
   // — a real broken install, and the only shape where a missing file is the whole input.
   //
-  // The copy is the NINE files the loop actually sources, not the 3 MB `lib/` directory:
-  // `verify-loop.sh` and the seven halves it and its children dot-source (verify-git-env,
+  // The copy is the TEN files the loop actually sources, not the 3 MB `lib/` directory:
+  // `verify-loop.sh` and the eight halves it and its children dot-source (verify-git-env,
   // verify-kill, verify-pool, verify-timing, verify-timing-ceiling, verify-tree,
-  // verify-report, verify-report-file), each resolved through `BASH_SOURCE` and so still
-  // found in the copy. The rest of `lib/` is other tests' harnesses — no source reaches
-  // them, and copying them only made the case pay for 3 MB of files it never reads.
+  // verify-report, verify-report-file, and the forge-isolation half #2787 added), each
+  // resolved through `BASH_SOURCE` and so still found in the copy. The rest of `lib/` is
+  // other tests' harnesses — no source reaches them, and copying them only made the case
+  // pay for 3 MB of files it never reads.
+  //
+  // This roster is a contract with `verify-loop.sh`, not a convenience list: when the
+  // loop gains a sourced half, a copy that omits it dies at the source line with "No such
+  // file or directory" and every case below reports the wrong failure. The loop's own
+  // refusal to run without `forge_violations_for` is what turns that omission into a loud
+  // stop rather than a silently unforge-isolated run.
   const LOOP_HALVES = [
     "verify-loop.sh",
     "verify-git-env.sh",
@@ -364,6 +371,8 @@ function assert(cond: boolean, msg: string): void {
     "verify-tree.sh",
     "verify-report.sh",
     "verify-report-file.sh",
+    "verify-forge-isolation.sh",
+    "verify-cleanup.sh",
   ];
   const mkCopy = (mutate: (ceil: string) => void): string => {
     const dir = mkdtempDirSync(path.join(tmpdir(), "pi-2465-half-"));

@@ -169,7 +169,7 @@ POOL_RUNNING=0
 # Hard name check, not a silent gap: a half that failed to load would surface as
 # command-not-found only in the replay step, after every test had run — which reads
 # as a suite whose times nobody took.
-for _timing_fn in timing_start timing_finish record_job_timing emit_timing_lines emit_timing_summary; do
+for _timing_fn in timing_start timing_finish record_job_timing emit_timing_lines emit_timing_summary emit_ceiling_verdict emit_run_timings; do
   if [ "$(type -t "$_timing_fn")" != function ]; then
     echo "error: verify-loop: lib/verify-timing.sh did not define $_timing_fn — the per-test timing is broken; refusing to run" >&2
     exit 2
