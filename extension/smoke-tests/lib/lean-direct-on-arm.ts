@@ -400,8 +400,7 @@ export async function runDirectCase(opts: {
                 ...((opts.telemetry as Record<string, unknown>) ?? {}),
                 ...(opts.baseTierGreen !== true
                   ? {}
-                  : { exec: gateExec(opts.telemetry as { exec: never }) },
-                ),
+                  : { exec: gateExec(opts.telemetry as { exec: never }) }),
               } as unknown as DirectStepDeps["verifyDeps"],
             }),
         ...(opts.telemetryGate === undefined || opts.telemetry !== undefined
