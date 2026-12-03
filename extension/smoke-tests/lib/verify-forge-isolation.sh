@@ -59,7 +59,22 @@
 # fails if a child can still see one, and the same list is what the shim's
 # refusal is designed to be the last line of defence against — the two must not
 # drift apart.
-VERIFY_FORGE_TOKEN_VARS="GH_TOKEN GITHUB_TOKEN GLAB_TOKEN GITLAB_TOKEN GH_ENTERPRISE_TOKEN GITLAB_ACCESS_TOKEN"
+#
+# The model API keys are on this list because the OFFLINE suite must not spend
+# tokens, and a child that reached a model would be both the most expensive and
+# the least visible way for that to happen. verify-kill.sh's `env -u` carries the
+# forge names but no model keys, so before this line an ambient ANTHROPIC_API_KEY
+# reached every test child — caught here by the canary's own watchlist probe, not
+# by inspection. A forge credential and a model credential are the same class of
+# thing to this gate: something in the environment that lets a test child act as
+# the operator on a service outside the repository.
+VERIFY_FORGE_TOKEN_VARS="GH_TOKEN GITHUB_TOKEN GLAB_TOKEN GITLAB_TOKEN GH_ENTERPRISE_TOKEN GITLAB_ACCESS_TOKEN ANTHROPIC_API_KEY OPENAI_API_KEY"
+
+# Credential-shaped variable NAMES beyond the ones stripped above, in the form
+# the canary's probe reports them. Kept beside the strip list so the two cannot
+# drift: a name added to the strip list without its shape being proved, or the
+# reverse, leaves one of them unasserted.
+VERIFY_FORGE_WATCHLIST="GH_TOKEN GITHUB_TOKEN GLAB_TOKEN GITLAB_TOKEN GH_ENTERPRISE_TOKEN GITLAB_ACCESS_TOKEN ANTHROPIC_API_KEY OPENAI_API_KEY"
 
 # Echo the first executable named $2 found on the PATH in $1, and nothing if
 # there is none.
