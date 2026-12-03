@@ -64,8 +64,24 @@ async function run(
   return "ok" in r ? { ok: r.ok, pumps } : { err: r.err, pumps };
 }
 
-/** Printable ASCII only, so the pump's counts and the caller's string measure one thing. */
-const printableOnly = /^[\t\n\r\x20-\x7e]+$/;
+/**
+ * Printable ASCII only, so the pump's counts and the caller's string measure one
+ * thing — checked as a code-point range scan rather than a regex over the whole
+ * stream. A quantified regex pinned to `$` on a multi-megabyte string built by the
+ * executor's own ring costs seconds per megabyte here, where the same expression on
+ * an equal-length literal costs milliseconds; a scan over the retained copy says the
+ * same thing at the cost of a pass over the bytes.
+ */
+function printableOnly(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (!(c === 9 || c === 10 || c === 13 || (c >= 32 && c <= 126))) return false;
+  }
+  return true;
+}
+
+/** The retained copy is one repeated character, so head and tail are length checks. */
+const FLOOD_CHAR = "x";
 
 async function main(): Promise<void> {
   // ── 1. a drained run keeps head + tail, names the middle, and resolves on exit 0 ──
@@ -75,9 +91,9 @@ async function main(): Promise<void> {
     // THAT, not merely the trip wire. A run past the trip wire but inside its budgets is
     // quoted whole — case 6 pins that shape.
     const bound = OVERFLOW_HEAD_BYTES + OVERFLOW_TAIL_BYTES;
-    // Six writes, each big enough that one alone overflows the tail ring: the elision
-    // is the same shape a 40-chunk flood produces at a fraction of the characters, and
-    // the case costs milliseconds instead of tens of megabytes of pipe.
+    // Thirty writes of 120 KB: the first fill the head budget and the rest drive the
+    // tail ring's eviction, which is the elision shape the case quotes. Every chunk has
+    // to stay smaller than the head budget, or the head is clipped rather than held.
     const f = floodChunks(120_000, 30, 0);
     const written = f.written;
     assert(written > bound, `1: the fixture really is past the bound (${written} > ${bound})`);
@@ -93,7 +109,7 @@ async function main(): Promise<void> {
     );
     assert(pump.overflowed(), "1: the pump recorded the run crossing its bound");
     assert(
-      printableOnly.test(r.ok?.stdout ?? ""),
+      printableOnly(r.ok?.stdout ?? ""),
       "1: the flood stayed printable ASCII, so the counts and the string agree",
     );
     // The notice is read out of the string the caller RECEIVED, not rebuilt from the
@@ -123,9 +139,19 @@ async function main(): Promise<void> {
         pump.keptBytes() === pump.total() - pump.omitted(),
       `1: the retained copy is the run minus exactly what the notice says was dropped (caller ${text.length} - notice ${notice.length + 2} = ${retained}; ring ${pump.text().length} = kept ${pump.keptBytes()}; total ${pump.total()} - omitted ${pump.omitted()})`,
     );
+    // The head and the tail of the retained copy, read at their own ends rather than
+    // matched over the whole stream (see {@link printableOnly}). The elision marker is
+    // spliced between them, so the copy is cut into its two retained halves and each
+    // end is checked on its own bytes: the front of the head and the back of the tail.
+    const markerAt = text.indexOf(ELISION_TAG);
+    const head = text.slice(0, markerAt < 0 ? text.length : text.lastIndexOf("\n", markerAt));
+    const tail = markerAt < 0 ? text : text.slice(text.indexOf("\n", markerAt) + 1);
     assert(
-      /^x+/.test(text) && /x+$/.test(text),
-      "1: the retained copy carries both the head and the tail",
+      head.startsWith(FLOOD_CHAR.repeat(64)) &&
+        tail.endsWith(FLOOD_CHAR.repeat(64)) &&
+        head.length >= 64 &&
+        tail.length >= 64,
+      `1: the retained copy carries both the head and the tail (head ${head.length} chars of ${FLOOD_CHAR}, tail ${tail.length} chars of ${FLOOD_CHAR})`,
     );
   }
 
