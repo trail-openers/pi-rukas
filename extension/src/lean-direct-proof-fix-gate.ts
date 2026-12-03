@@ -1,3 +1,6 @@
+import { gateWasCut } from "./lean-direct-gate-wall.ts";
+import type { RoundCtx } from "./lean-direct-proof-fix-round.ts";
+import { type DirectVerify, directVerifyOutcome } from "./lean-direct-verify.ts";
 /**
  * lean-direct-proof-fix-gate — the direct gate as a proof-fix round reads it (`lean-direct-proof-fix.ts`,
  * #2751): the gate re-run at a head, and the rule that says whether its reading rejects the round.
@@ -15,9 +18,7 @@
  * A gate that its clock or a wall cut read nothing the round can be judged by, so such a round is
  * rejected whatever the verdict before was.
  */
-import { gateWasCut } from "./lean-direct-gate-wall.ts";
-import type { RoundCtx } from "./lean-direct-proof-fix-round.ts";
-import { type DirectVerify, directVerifyOutcome } from "./lean-direct-verify.ts";
+import { isNoPassReason } from "./lean-roster-no-pass.ts";
 import { isUnprepared } from "./lean-unprepared.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import { ROSTER_NAMES_CAP } from "./lean/state-outcome-maps.ts";
@@ -72,6 +73,10 @@ export function gateProblem(before: GateRead | undefined, after: GateRead): stri
     return `the direct gate was cut by the clock or a wall, so it did not judge the round (${went})`;
   if (before === undefined || before.verdict !== after.verdict)
     return `the direct gate went ${went}`;
+  // Over a no-pass gate the ids see the roster alone: any other leg's new words are a new failure.
+  const noPass = before.verdict === "unknown" && isNoPassReason(before.reason);
+  if (noPass && before.reason !== after.reason)
+    return `the direct gate went ${went} for another reason than its roster's: ${after.reason}`;
   if (before.ids === undefined || after.ids === undefined)
     return before.reason === after.reason
       ? undefined

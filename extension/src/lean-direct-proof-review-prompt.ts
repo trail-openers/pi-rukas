@@ -9,6 +9,7 @@
 import type { DirectVerifyRecord } from "./lean-direct-fields.ts";
 import { REVIEW_DONE } from "./lean-direct-proof-review-checks.ts";
 import { runnerNote, usableRunner } from "./lean-direct-proof-runner.ts";
+import { directVerdictOf } from "./lean-roster-no-pass.ts";
 import { criteriaBlock } from "./lean/spec-blocks.ts";
 import { specFor } from "./lean/spec-for.ts";
 import { renderTestCommand } from "./lean/specify-proof.ts";
@@ -40,7 +41,7 @@ export function proofReviewPrompt(o: {
   const gate =
     o.directVerify === undefined
       ? "The direct step recorded no gate verdict for this head."
-      : `Verdict: **${o.directVerify.verdict}**.\n\n${fenceText(o.directVerify.reason, GATE_MAX)}`;
+      : `Verdict: **${directVerdictOf(o.directVerify)}**.\n\n${fenceText(o.directVerify.reason, GATE_MAX)}`;
   return [
     `You are the one reviewer of a delivered change for issue #${String(o.issue)}. Nothing you claim counts unless a check you write proves it.`,
     contract,
