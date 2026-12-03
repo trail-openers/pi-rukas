@@ -43,7 +43,7 @@
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import type { ProofFacts } from "./lean-direct-certificate-read.ts";
-import { acceptPublish, claimEarlyReview } from "./lean-direct-early-review.ts";
+import { claimEarlyReview } from "./lean-direct-early-review.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
@@ -215,12 +215,16 @@ export async function directProofReview(
   });
   const early = stopped();
   // The reviewer bought beside the direct gate, when it is the one this step would buy (or discarded).
-  const pre = await claimEarlyReview(ctx, { head, issueBody, config }, rows, early);
+  let first: Promise<Map<string, string>> | undefined;
+  const snap = () => {
+    first ??= refsSnapshot(deps, repoRoot, issue);
+    return first;
+  };
+  const pre = await claimEarlyReview(ctx, { head, issueBody, config, branch }, snap, rows, early);
   earlyTag = pre.tag;
   if (early !== undefined) return incomplete(early);
 
-  const now = await refsSnapshot(deps, repoRoot, issue);
-  const before = pre.claimed ? acceptPublish(pre.claimed.before, now, branch, head) : now;
+  const before = await snap();
   facts.origin = before.get(`origin refs/heads/${branch}`);
   const moved = async (): Promise<string | undefined> => {
     const why = refsMoved(before, await refsSnapshot(deps, repoRoot, issue), branch);
@@ -244,25 +248,24 @@ export async function directProofReview(
     // Asked and armed as the child is sent: the snapshot and the scratch tree took their own time.
     const late = pre.claimed ? undefined : stopped();
     if (late !== undefined) return incomplete(late);
-    const { result, fired } =
-      pre.claimed ??
-      (await buyProofReviewer({
-        deps,
-        repoRoot,
-        issue,
-        issueBody,
-        run: ctx.run,
-        base,
-        head,
-        directVerify,
-        testRunner: config.verify.test,
-        scratch,
-        arm,
-        rows,
-      }));
+    const { result, fired } = pre.claimed
+      ? { result: pre.claimed.result, fired: undefined }
+      : await buyProofReviewer({
+          deps,
+          repoRoot,
+          issue,
+          issueBody,
+          run: ctx.run,
+          base,
+          head,
+          directVerify,
+          testRunner: config.verify.test,
+          scratch,
+          arm,
+          rows,
+        });
     rows.push(proofReviewerRow(result));
-    if (fired !== undefined)
-      return incomplete(`${budgetSentence("review", fired)}${pre.claimed?.ended ?? ""}`);
+    if (fired !== undefined) return incomplete(budgetSentence("review", fired));
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
       return incomplete(
         `the proof reviewer failed (${result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`})`,

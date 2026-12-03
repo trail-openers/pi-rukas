@@ -1,3 +1,4 @@
+import { isFullCommitSha } from "./commit-sha.ts";
 /**
  * lean-direct-fields — the record the direct attempt's own gate writes, and its rules.
  *
@@ -14,7 +15,11 @@
  * to `verify`'s own rules for the same fields, so the two gates cannot disagree about what a
  * recorded `command` criterion looks like.
  */
-import { isFullCommitSha } from "./commit-sha.ts";
+import {
+  type EarlyReviewRecord,
+  earlyReviewField,
+  earlyReviewProblem,
+} from "./lean-direct-early-record.ts";
 import {
   commandCriteriaProblem,
   commandNotRunnableProblem,
@@ -53,6 +58,8 @@ export function directVerifyProblem(value: unknown): string | undefined {
     return "outcome directVerify.fullSatisfiedBy must be identical or covering";
   if (v.legSeconds !== undefined && !isSeconds(v.legSeconds))
     return "outcome directVerify.legSeconds must map leg names to non-negative seconds";
+  const early = earlyReviewProblem(v.earlyReview);
+  if (early !== undefined) return early;
   // The same rules the ordinary gate's records are held to, so a hand-edited direct row cannot
   // carry a command map the `verify` loader would have refused.
   for (const [field, rule] of [
@@ -171,6 +178,7 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
     ...(roster === undefined ? {} : { roster }),
     // A flag nobody can read is a cut: it can only withhold the certificate.
     ...(v.wallCut === undefined || v.wallCut === false ? {} : { wallCut: true }),
+    ...earlyReviewField(v.earlyReview),
   };
 }
 
@@ -188,6 +196,8 @@ export interface DirectVerifyMeasures {
   baseSkipped?: boolean;
   /** The gate's clock cut or refused a leg. */
   wallCut?: true;
+  /** Whether the proof reviewer was bought beside this gate (`lean-direct-early-record.ts`). */
+  earlyReview?: EarlyReviewRecord;
 }
 
 /** The direct gate's telemetry, as the record holds it. */

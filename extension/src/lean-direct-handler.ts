@@ -22,7 +22,7 @@
  * purse (`lean-direct-step.ts`).
  */
 import { execp } from "./exec.ts";
-import { startEarlyReview } from "./lean-direct-early-review.ts";
+import { earlyReviewRecord, startEarlyReview } from "./lean-direct-early-review.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
 import { DIRECT_FELL_EMPTY, runDirectAttempt } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
@@ -199,9 +199,8 @@ export function directDeps(
     maxBuildAttempts: MAX_BUILD_ATTEMPTS,
     verifyDeps: directVerifyDeps(),
     // Off unless `PI_ENSEMBLE_LEAN_DIRECT_EARLY_REVIEW=1`; the review step claims or discards it.
-    startEarly: (head, body) => {
-      startEarlyReview(ctx, reviewDeps(headless), head, body ?? "");
-    },
+    startEarly: (head, body) =>
+      earlyReviewRecord(startEarlyReview(ctx, reviewDeps(headless), head, body ?? "")),
     // The config is read ONCE per visit, at the run's base commit: one read arms the child, names
     // the protected globs, quotes the runner and locates the project's tests, so the prompt's rule
     // and the fold's rule cannot disagree about what counts as a test in this project.

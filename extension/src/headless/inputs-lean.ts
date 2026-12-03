@@ -67,10 +67,12 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   flag("LEAN_DIRECT_COMPLETE_FIX", true),
   // Default OFF, on only at `1`: on a direct-only run the one proof reviewer is bought as soon as the
   // direct head exists and runs beside the direct gate; the direct step waits only for the gate. The
-  // review step claims its reply only when head, base, issue body and config are unchanged, and
-  // otherwise aborts it, deletes its scratch tree, bills its row and reviews serially
-  // (`earlyDiscarded=<why>` on the reason). One per run, only with at least 4 cores, no clock of its
-  // own. Off, the record and the reviewer's brief are the serial ones byte for byte. The reader is
+  // review step claims its reply only when head, base, issue body and config are unchanged, no ref
+  // moved but by publish's push, and the child answered within its bounds; otherwise it aborts it,
+  // deletes its scratch tree, bills its row and reviews serially (`earlyDiscarded=<why>`). One per
+  // run, only where the process may use at least 4 cores (a count, not load), no clock of its own.
+  // Recorded on `directVerify.earlyReview` and `.pi/lean-state/<issue>-early-review.jsonl`. Off, the
+  // record and the reviewer's brief are the serial ones byte for byte. The reader is
   // `leanDirectEarlyReviewEnabled` in lean-direct-early-review.ts.
   flag("LEAN_DIRECT_EARLY_REVIEW", false),
   // ONE plain build attempt at the problem statement BEFORE `specify` freezes any test: a seat with
