@@ -1,6 +1,8 @@
 import { directGreenOf } from "./lean-certified-head.ts";
+import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
+import type { DirectMoved } from "./lean-direct-fields.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
-import type { Step } from "./lean/state.ts";
+import { type Step, newestDecided } from "./lean/state.ts";
 /**
  * lean-direct-review-switch — the ONE reader of the switch that lets `review` judge a delivered
  * direct head.
@@ -53,10 +55,44 @@ export function isDirectOnlyRun(steps: readonly Step[]): boolean {
   return delivered && !verified;
 }
 
-/** Why no head of a direct-only run is verified: the handback's own words for the head it records. */
+/** The head the newest decided direct step delivered. */
+const directHeadOf = (steps: readonly Step[]): string | undefined =>
+  newestDecided([...steps], "direct")?.outcome?.directHead;
+
+/**
+ * Where `review` left the branch when that is not the direct head, or `undefined`: the head the proof
+ * review saved, or the one an ordinary fix wave pushed, which a `fixed` review may not have named.
+ */
+function movedOf(steps: readonly Step[]): Partial<DirectMoved> | undefined {
+  const oc = newestDecided([...steps], "review")?.outcome;
+  const wave = oc?.review?.waves.at(-1)?.head;
+  const moved = oc?.directMoved ?? (wave === undefined ? undefined : { head: wave });
+  if (moved === undefined) return oc?.kind === "fixed" ? {} : undefined;
+  return moved.head === directHeadOf(steps) ? undefined : moved;
+}
+
+/** The newest head this run's record names for a direct-only run's branch. */
+export const directRunHead = (steps: readonly Step[]): string | undefined =>
+  movedOf(steps)?.head ?? directHeadOf(steps);
+
+/**
+ * Why no head of a direct-only run is verified: the handback's own words for the head it records. The
+ * direct gate read the direct head alone, so its green is told only while that is the head.
+ */
 export function directUnverifiedReason(steps: readonly Step[]): string {
-  const judged = directGreenOf([...steps]) ?? "no `verify` step judged this head";
-  return `this head came from the direct step, and that route has no frozen contract: ${judged}`;
+  const unjudged = "no `verify` step judged this head";
+  const moved = movedOf(steps);
+  if (moved === undefined)
+    return `this head came from the direct step, and that route has no frozen contract: ${directGreenOf([...steps]) ?? unjudged}`;
+  const name = (sha: string | undefined): string =>
+    sha === undefined ? "" : ` \`${sha.slice(0, 12)}\``;
+  const it = moved.head === undefined ? " it" : name(moved.head);
+  const gate = !leanDirectCertifyEnabled()
+    ? ""
+    : moved.gate === undefined
+      ? `; no gate of this run read${it}`
+      : `; the fix loop's own gate read${it} as ${moved.gate}`;
+  return `this head came after the direct step's head${name(directHeadOf(steps))}, and that route has no frozen contract: ${unjudged}${gate}`;
 }
 
 /**
@@ -74,7 +110,7 @@ export function directReviewCause(steps: readonly Step[]): string | undefined {
   if (kind === "done" && fix !== undefined)
     return `review's ${fix}; the head stays a draft because ${directUnverifiedReason(steps)}`;
   if (kind === "done")
-    return `review approved the direct head; it stays a draft because ${directUnverifiedReason(steps)}`;
+    return `review approved the ${movedOf(steps) === undefined ? "direct head" : "head"}; it stays a draft because ${directUnverifiedReason(steps)}`;
   if (kind === "fixed")
     return `review fixed findings on the direct head and pushed the fix; it stays a draft because ${directUnverifiedReason(steps)}`;
   return undefined;

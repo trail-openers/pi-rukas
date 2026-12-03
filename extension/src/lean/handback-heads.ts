@@ -12,6 +12,7 @@ import { isFullCommitSha } from "../commit-sha.ts";
  * `verify` must be `green` and must name a head.
  */
 import {
+  directRunHead,
   directUnverifiedReason,
   isDirectOnlyRun,
   leanDirectReviewEnabled,
@@ -104,7 +105,7 @@ export function handbackHeads(steps: Step[]): HandbackFindings {
       : {
           applies: true,
           reason: directUnverifiedReason(steps),
-          fallbackHead: directHeadOf(steps, at),
+          fallbackHead: directRunHead(steps),
         };
   if (newest.outcome.kind === "error") {
     const delivered = newestDecidedThrough(steps, "direct", at)?.outcome?.directHead;
@@ -120,10 +121,4 @@ export function handbackHeads(steps: Step[]): HandbackFindings {
     newestDecidedThrough(steps, "verify", at),
     trailing?.outcome === undefined ? trailing : undefined,
   );
-}
-
-/** The newest decided direct step's delivered head at or before `at`, when it names one. */
-function directHeadOf(steps: Step[], at: number): string | undefined {
-  const head = newestDecidedThrough(steps, "direct", at)?.outcome?.directHead;
-  return typeof head === "string" ? head : undefined;
 }

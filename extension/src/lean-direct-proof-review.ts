@@ -87,7 +87,7 @@ import { ReviewInfraError } from "./lean/review-errors.ts";
 import { reviewedHead } from "./lean/review-git.ts";
 import { specifyBranch } from "./lean/specify-tree.ts";
 import { DISPATCHES_MAX_ROWS } from "./lean/state-dispatches.ts";
-import type { Outcome } from "./lean/state.ts";
+import { type Outcome, newestDecided } from "./lean/state.ts";
 import {
   type DispatchUsageRow,
   FIXER_ROLE,
@@ -162,6 +162,10 @@ export async function directProofReview(
   const rows: DispatchUsageRow[] = [];
   const head = await reviewedHead(deps, repoRoot, branch, rows);
   Object.assign(facts, { head, issueBody, autoMerge: config.autoMerge });
+  // A head an earlier attempt of this step pushed, and may have died before saving.
+  const saved = ctx.steps.find((s) => s.key === ctx.stepKey)?.progress?.directMoved?.head;
+  if (head !== (saved ?? newestDecided(ctx.steps, "direct")?.outcome?.directHead))
+    ctx.noteProgress?.({ directMoved: { head } });
   // This route's own stop: the handoff allowance, with no room for steps that do not follow it.
   const { stopped, arm, ended } = directProofClock(ctx, budgetFor(config, "review"));
   let judged: Judged[] = [];

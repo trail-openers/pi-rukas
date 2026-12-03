@@ -17,7 +17,13 @@
  * resuming. The seal finds an edit; it is a plain digest, not a signature.
  */
 import { createHash } from "node:crypto";
-import { type DirectRoster, directRoster, isDirectHead, isSeconds } from "./lean-direct-fields.ts";
+import {
+  type DirectMoved,
+  type DirectRoster,
+  directRoster,
+  isDirectHead,
+  isSeconds,
+} from "./lean-direct-fields.ts";
 import type { LeanState } from "./lean/state.ts";
 
 /** Raised whenever the rule or the shape changes, so an older record is not read as a newer one's. */
@@ -115,6 +121,14 @@ export interface DirectCertificate extends CertificateFacts {
   /** All seven one commit; `null` when those that were read agree and one was not read. */
   shasEqual: boolean | null;
   seal: string;
+}
+
+/** What only a direct-only run's `review` step records on its outcome. */
+export interface DirectReviewFields {
+  /** The SHADOW certificate, which no step reads. */
+  directCertificate?: DirectCertificate;
+  /** The head the branch moved to after the direct step. Absent: it did not move. */
+  directMoved?: DirectMoved;
 }
 
 function shasEqualOf(shas: CertificateFacts["shas"]): boolean | null {

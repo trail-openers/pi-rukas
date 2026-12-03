@@ -12,7 +12,7 @@
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import { directCertificateField } from "../lean-direct-certificate.ts";
-import { buildDirectVerify, isDirectHead } from "../lean-direct-fields.ts";
+import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
 import { validatedRepairFields } from "../oracle-repair-fields.ts";
 import { preservedOutcomeField } from "../preserved-record.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
@@ -159,6 +159,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // Both recorded by the `direct` step alone.
   directVerify: "direct",
   directHead: "direct",
+  directMoved: "review",
   commandCriteria: "verify",
   commandNotRunnable: "verify",
   preserved: "specify",
@@ -427,6 +428,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(oc.review === undefined ? {} : { review: buildReviewRecord(oc.review) }),
     ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
     ...directCertificateField(oc, state),
+    ...directMovedField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...(isBudgetLimit(oc.limit) ? { limit: oc.limit } : {}),
     ...(isCount(oc.value) ? { value: oc.value as number } : {}),

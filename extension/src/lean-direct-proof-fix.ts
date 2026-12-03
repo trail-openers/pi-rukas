@@ -323,6 +323,9 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
       return why;
     }
     current = newHead;
+    // Saved as the push lands, so a step that dies later still says the head is not the direct one.
+    const gateRead = after.verifiedHead === newHead ? { gate: after.verdict } : {};
+    ctx.noteProgress?.({ directMoved: { head: newHead, ...gateRead } });
     accepted++;
     gate = after;
     last = states;

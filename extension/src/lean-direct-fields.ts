@@ -122,6 +122,33 @@ export function isDirectHead(value: unknown): value is string {
   return typeof value === "string" && isFullCommitSha(value);
 }
 
+/**
+ * Where a direct-only run's branch went after the direct step: the `review` step saves it as it happens,
+ * so a throw keeps it, and the handback reads it to know the direct gate's green is not about this head.
+ */
+export interface DirectMoved {
+  head: string;
+  /** The fix loop's own gate reading, when it was taken at `head`. */
+  gate?: DirectVerifyRecord["verdict"];
+}
+
+/** Why a `directMoved` record is not one this run may carry, or `undefined`. */
+export function directMovedProblem(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null) return "outcome directMoved must be an object";
+  const v = value as Record<string, unknown>;
+  if (!isDirectHead(v.head)) return "outcome directMoved.head must be a 40-hex commit sha";
+  if (v.gate !== undefined && !VERDICTS.some((one) => one === v.gate))
+    return `outcome directMoved.gate must be one of ${VERDICTS.join(", ")}`;
+  return undefined;
+}
+
+/** The outcome field, rebuilt from what {@link directMovedProblem} admitted. */
+export function directMovedField(oc: Record<string, unknown>): { directMoved?: DirectMoved } {
+  if (oc.directMoved === undefined) return {};
+  const { head, gate } = oc.directMoved as DirectMoved;
+  return { directMoved: { head, ...(gate === undefined ? {} : { gate }) } };
+}
+
 /** The direct gate's telemetry, rebuilt from the fields its rules admitted. */
 export function buildDirectVerify(value: unknown): DirectVerifyRecord {
   const v = value as Record<string, unknown>;
