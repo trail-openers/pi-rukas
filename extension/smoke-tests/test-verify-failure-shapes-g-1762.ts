@@ -28,7 +28,10 @@ import {
   decideCorrectiveRound,
 } from "../src/work-driver-corrective-decide.ts";
 import { extractSpecificAssertion } from "../src/work-driver-verify-assertion.ts";
-import { formatExecError } from "../src/work-driver-verify-develop-helpers.ts";
+import {
+  VERIFY_GATE_MAX_BUFFER,
+  formatExecError,
+} from "../src/work-driver-verify-develop-helpers.ts";
 import {
   classifyFailureLine,
   isBareFailedMarker,
@@ -185,7 +188,12 @@ function consolidatedGate(raw: string): CorrectiveGateView {
     stdout: EXAMPLE_STREAM,
     stderr: "",
   });
-  const wrapper = formatExecError(ex, "timed out", `verify command \`${CMD}\` failed in ${WT}`);
+  const wrapper = formatExecError(
+    ex,
+    "timed out",
+    `verify command \`${CMD}\` failed in ${WT}`,
+    VERIFY_GATE_MAX_BUFFER,
+  );
   assert(
     wrapper.startsWith(`verify command \`${CMD}\` failed in ${WT}: `),
     `wrapper: the harness sentence is what formatExecError produced (${JSON.stringify(wrapper.slice(0, 60))}…)`,
@@ -245,7 +253,12 @@ function consolidatedGate(raw: string): CorrectiveGateView {
     stdout: tallyLast,
     stderr: "",
   });
-  const wrapper = formatExecError(ex, "timed out", `verify command \`${CMD}\` failed in ${WT}`);
+  const wrapper = formatExecError(
+    ex,
+    "timed out",
+    `verify command \`${CMD}\` failed in ${WT}`,
+    VERIFY_GATE_MAX_BUFFER,
+  );
   assert(
     wrapper.includes("verify command") && wrapper.includes(TALLY_LINE),
     `tally-last: the wrapper keeps its own sentence AND the indented tally (${JSON.stringify(wrapper.slice(0, 70))}…)`,

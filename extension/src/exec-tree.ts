@@ -49,12 +49,17 @@ export interface ExecTreeOpts {
    * head and the newest {@link OVERFLOW_TAIL_BYTES}, whole chunks at a time, and
    * counts every byte the child wrote.
    *
-   * The verdict then comes from the child's own exit: code 0 resolves normally, a
-   * non-zero exit rejects with its REAL code (`killed: false`, `overflow` and
-   * `overflowBytes` set) — never `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`, which is
-   * what made a chatty run indistinguishable from a killed one. A run past the
-   * bound wrote more than this function can quote, so `overflow` says so whatever
-   * the exit code was, and the caller decides what that means for its verdict.
+   * The verdict then comes from the child's own exit: code 0 resolves normally and a
+   * non-zero exit rejects with its REAL code (`killed: false`, `code` the child's,
+   * `outputTruncated` naming what was dropped) — never `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`
+   * and never `overflow`, which are the KILL shape and would report a chatty run as a
+   * killed one. Drain mode deliberately never stamps `overflow`: every consumer of
+   * that field reads it BEFORE the exit code — the lean classifiers
+   * (`lean/verify-steps.ts`, `lean/verify-roster-command.ts`) answer "the output bound
+   * broke it" the moment they see it, and `isTimedOutKill` refuses a timeout reading
+   * for it — so a drained run stamped that way would lose both its verdict and its
+   * hang report. The dropped middle is a fact about how much is QUOTED, and it rides on
+   * {@link ExecTreeError.outputTruncated} instead.
    *
    * The wall-clock path is untouched: a real hang still kills the group and still
    * settles with `timedOutKill: true` and its `treePid`.
@@ -89,11 +94,21 @@ export type ExecTreeError = Error & {
   /** #1427 — which stream exceeded `maxBuffer` when the run was overflow-killed. */
   overflow?: string;
   /**
-   * #2799 — the stream's TRUE byte count when {@link ExecTreeOpts.drainOverflow}
-   * drained it past the bound. The retained copy is the head and the tail with
-   * the middle dropped; this is what was dropped.
+   * #2799 — the stream's TRUE byte count when the run was overflow-KILLED (the
+   * non-drain path), paired with {@link overflow} and set on no other shape.
    */
   overflowBytes?: number;
+  /**
+   * #2799 — what {@link ExecTreeOpts.drainOverflow} dropped from the middle of a
+   * stream, on a run the executor did NOT kill. The only overflow-shaped field a
+   * drained run carries: `overflow`/`overflowBytes` stay reserved for a kill caused
+   * by the bound, because every classifier reads those before the exit code.
+   *
+   * `omitted` counts the units the pump counted — JavaScript string length, i.e.
+   * UTF-16 code units of the decoded stream — which is why every message quoting
+   * it says characters, not bytes.
+   */
+  outputTruncated?: { stream: "stdout" | "stderr"; omitted: number };
   signal?: NodeJS.Signals | null;
   cmd?: string;
   stdout?: string;
@@ -102,14 +117,17 @@ export type ExecTreeError = Error & {
   treePid?: number;
 };
 
-const KILL_GRACE_MS = 3_000;
+/** SIGTERM → SIGKILL grace, matching the child-Pi kill in spawn-caps.ts. */
+const KILL_GRACE_MS = 5_000;
 
+/** Signal the child's whole process group; fall back to the child alone. */
 function killGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   if (child.pid === undefined) return;
   try {
     process.kill(-child.pid, signal);
   } catch {
-    // The group already exited — nothing to kill.
+    // No such group (already gone), or a platform without process groups.
+    child.kill(signal);
   }
 }
 
@@ -120,19 +138,23 @@ function killGroup(child: ChildProcess, signal: NodeJS.Signals): void {
  * The ring is the shape `rpc-oneshot-child.ts`'s stdout pump uses. Three budgets,
  * and only the first is a verdict:
  *
- * - `limit` is the TRIP WIRE. Crossing it is what `overflowed()` reports, which is
- *   the caller's signal that the run wrote more than can be quoted. Nothing is given
- *   up until it is crossed, so a run the caller could read whole reaches it byte for
- *   byte and an omitted count of zero is a stream that was quoted complete.
+ * - `limit` is the TRIP WIRE, and the only bound a non-draining caller's pump answers
+ *   to: it decides `overflowed()`, and `overflowed()` is what kills that caller's
+ *   child. It may sit below the retention budgets — a drained run retains head + tail
+ *   while its trip wire is the smaller bound the gate was given.
  * - `headBytes` bounds the head — the front of the copy, the answer to "what was this
  *   run doing". A chunk that crosses the budget contributes only the bytes up to it.
  * - `tailBytes` bounds what may be held after the head, and the newest bytes are the
  *   ones kept: a gate's failing lines live in the tail.
  *
  * So a drained run retains at most `headBytes + tailBytes` plus the slack of one
- * chunk, and a non-draining caller passes `headBytes == tailBytes == maxBuffer`,
- * which keeps the pre-#2799 shape exactly: everything up to the bound plus one chunk,
- * which is where `exec` stopped counting.
+ * chunk, and a non-draining caller passes `headBytes == tailBytes == maxBuffer`:
+ * everything up to the bound and nothing past it, which is the copy `exec` kept.
+ *
+ * What is GIVEN UP is decided by the retention budgets, not the trip wire: eviction
+ * starts once the copy is past head + tail. Asking `limit` that question would evict
+ * from a drained run whose retained copy still fits inside its own budgets, and the
+ * elision notice would then name a middle as dropped that the caller still holds.
  *
  * Eviction is oldest-first and whole-chunk, because cutting inside a chunk is how a
  * retained tail starts mid-token. The one exception is a chunk bigger than the tail
@@ -150,7 +172,7 @@ export interface StreamBound {
    * Which stream this pump reads, carried so a message about the run can name it
    * without the caller pairing a pump to a label by convention.
    */
-  readonly stream: string;
+  readonly stream: "stdout" | "stderr";
   /** True once a chunk left the copy past the bound it was built with. */
   overflowed(): boolean;
   /** Every byte the child wrote, kept or dropped. */
@@ -166,7 +188,7 @@ export interface StreamBound {
 }
 
 export function createStreamBound(
-  stream: string,
+  stream: "stdout" | "stderr",
   limit: number,
   headBytes: number,
   tailBytes: number,
@@ -175,16 +197,46 @@ export function createStreamBound(
   const chunks: string[] = [];
   /** Everything the ring holds right now. */
   let kept = 0;
-  /** Every byte the child wrote, kept or dropped — what the elision notice quotes. */
+  /** Every character the child wrote, kept or dropped — what the elision notice quotes. */
   let total = 0;
   let overflowed = false;
   /** Bytes given up by eviction, so the head's size can be reported honestly. */
   let givenUp = 0;
+  /** Head and tail budgets differ only for a draining run; see the head fill below. */
+  const draining = headBytes !== tailBytes;
+  /**
+   * How far past the trip wire the run has got, measured on the one quantity that
+   * never shrinks for the shape of caller this pump serves. For a draining pump that is
+   * `total`: the pump whose true size passed the bound is exactly the pump whose elision
+   * notice says a middle was dropped (`omitted()` is `total - kept`), so a ring that
+   * evicted its way back under the bound still reports the flood it described. For a
+   * non-draining pump the copy never grows past the bound at all — it keeps the first
+   * `limit` characters and nothing more — so the only quantity that moves is what the
+   * child wrote. `overflowed()` is this against `limit`, and it is monotone: a trip wire
+   * that could fall back below the bound would un-report a flood it had already stamped
+   * into the caller's stream.
+   */
+  let crossed = 0;
   const push = (incoming: string): void => {
     // Counted from the chunk as the child wrote it, before any clipping below: bytes
     // the ring drops are not fewer bytes WRITTEN, and the elision notice has to
     // quote the run's true size.
     total += incoming.length;
+    // A chunk that lands exactly on the bound is not an overflow: a run that wrote
+    // precisely `maxBuffer` is one the caller can read whole, and killing it — or
+    // telling it that part of its output went unseen — would be the #2799 defect in a
+    // new costume.
+    crossed = Math.max(crossed, draining ? total : kept);
+    if (crossed > limit) overflowed = true;
+    if (!draining && crossed > limit) {
+      // Nothing past the bound is kept, not even the remainder of the chunk that
+      // crossed it: the retained copy stays the first `limit` characters, which is
+      // byte-for-byte what the pre-#2799 executor handed back. (A pump built with the
+      // head and tail budgets equal, as every non-draining caller has them, can only
+      // ever reach this line once the copy is already full, so no eviction below has
+      // given the head up.)
+      if (kept >= headBytes) return;
+    }
     // The head is filled first, to its budget, and only then does the tail start
     // accepting chunks. That ordering is what holds the head at `headBytes` whatever
     // size the chunks arrive in, and why it can be derived rather than tracked: the
@@ -206,19 +258,20 @@ export function createStreamBound(
       }
       chunks.push(d.slice(0, room));
       kept += room;
+      // A caller that did not opt into the drain gets nothing past the bound it was
+      // given — the crossing chunk's remainder is NOT kept as tail. Only a draining run
+      // continues into the tail ring below.
+      if (!draining) return;
       d = d.slice(room);
     }
-    // A chunk bigger than the tail budget keeps only its newest bytes: a whole chunk
-    // cannot be evicted without emptying the ring, and a ring that never evicts its
-    // newest chunk retains unbounded bytes on a child that writes in blocks (the
-    // shape `rpc-oneshot-child.ts`'s stdout pump uses).
+    // What reached this point is the part of the chunk past the head. A chunk bigger
+    // than the tail budget keeps only its newest bytes: a whole chunk cannot be evicted
+    // without emptying the ring, and a ring that never evicts its newest chunk retains
+    // unbounded bytes on a child that writes in blocks (the shape
+    // `rpc-oneshot-child.ts`'s stdout pump uses).
     const retained = d.length > tailBytes ? d.slice(d.length - tailBytes) : d;
     chunks.push(retained);
     kept += retained.length;
-    // A chunk that lands exactly on the bound is not an overflow: a run that wrote
-    // precisely `maxBuffer` is one the caller can read whole, and killing it would be
-    // the #2799 defect in a new costume.
-    if (kept > limit) overflowed = true;
     // Nothing is given up while the copy fits head + tail, so a run the caller could
     // read whole reaches it byte for byte. Past that the oldest bytes go first and
     // the newest are kept: a gate's failing lines live in the tail. Eviction is
@@ -254,12 +307,17 @@ export function createStreamBound(
 }
 /**
  * The one-line notice {@link execTree} splices into an overflow-drained stream,
- * naming how many bytes it dropped. A caller quoting the stream must be able to
+ * naming how many characters it dropped. A caller quoting the stream must be able to
  * say it quoted less than the child wrote; a silent cut is the defect this line
  * exists to make impossible.
+ *
+ * The tag is its own literal and NOT the driver's `[verify-output-overflow]` cap
+ * label: this line sits inside the project's own stream, and a stream that merely
+ * echoed the cap label would otherwise be able to route a cap or suppress a
+ * corrective round it never caused.
  */
-export function overflowMarker(stream: string, omitted: number): string {
-  return `\n[verify-output-overflow] ${stream}: ${omitted} byte(s) omitted between the head and the tail of this stream\n`;
+export function overflowMarker(stream: "stdout" | "stderr", omitted: number): string {
+  return `\n[output elided] ${stream}: ${omitted} character(s) omitted between the head and the tail of this stream\n`;
 }
 
 export function execTree(
@@ -286,12 +344,13 @@ export function execTree(
 
     const drain = opts.drainOverflow === true;
     // A non-draining caller keeps the shape it always had: head and tail budgets both
-    // equal the bound, so the copy holds everything to it plus one chunk, which is
-    // where `exec` stopped counting, and nothing is evicted below that. Its overflow
-    // verdict comes from `overflowed()`, never from the size.
+    // equal the bound, so the copy holds exactly what it wrote up to the bound and the
+    // crossing chunk's remainder is dropped, which is where `exec` stopped counting.
+    // Nothing is evicted below the bound, and its overflow verdict comes from
+    // `overflowed()`, never from the size.
     const headBytes = drain ? OVERFLOW_HEAD_BYTES : maxBuffer;
     const tailBytes = drain ? OVERFLOW_TAIL_BYTES : maxBuffer;
-    const makeBound = (stream: string): StreamBound =>
+    const makeBound = (stream: "stdout" | "stderr"): StreamBound =>
       createStreamBound(stream, maxBuffer, headBytes, tailBytes, opts.observeStreamBound);
     const stdoutBound = makeBound("stdout");
     const stderrBound = makeBound("stderr");
@@ -302,7 +361,7 @@ export function execTree(
     // Drain mode splices the elision notice in where the middle was dropped, so a
     // quoted stream says it is not the whole run. Every other caller gets the
     // bytes it always got, untouched.
-    const drainedText = (b: StreamBound, stream: string): string => {
+    const drainedText = (b: StreamBound, stream: "stdout" | "stderr"): string => {
       const text = b.text();
       if (!drain || !b.overflowed()) return text;
       const omitted = b.omitted();
@@ -316,12 +375,13 @@ export function execTree(
       settled = true;
       if (timer) clearTimeout(timer);
       const code = exited?.code ?? null;
-      // #2799 — a drained overflow is not a no-verdict event: the child ran to its
-      // own exit and the retained head+tail carry what it printed. What the bound
-      // stops is how much is quoted, never whether the run is judged, so the
-      // verdict is the exit code. (A non-drained overflow is still killed, and
-      // `killed` is what refuses that run a verdict.)
-      const overflowing = drain && !killed ? undefined : settledWith();
+      // #2799 — only a KILL caused by the output bound is the overflow shape. A
+      // drained run is never one: the child ran to its own exit and the retained
+      // head+tail carry what it printed, so its verdict is the exit code and the
+      // dropped middle is recorded separately as `outputTruncated` (see
+      // {@link ExecTreeError.outputTruncated} for why stamping `overflow` there
+      // would cost a drained red its verdict and a drained hang its report).
+      const overflowing = killed && !drain ? settledWith() : undefined;
       if (!spawnError && !killed && overflowing === undefined && code === 0) {
         resolve({
           stdout: drainedText(stdoutBound, "stdout"),
@@ -336,8 +396,11 @@ export function execTree(
           : new Error(`Command failed: ${shown}\n${stderrBound.text()}`));
       // #2799 — a drained rejection carries the child's REAL exit code: the run
       // completed, so `ERR_CHILD_PROCESS_STDIO_MAXBUFFER` would report a kill that
-      // never happened and hide the verdict the child reached.
-      if (overflowing !== undefined && !drain) err.code = "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+      // never happened and hide the verdict the child reached. A `killed` run whose
+      // bound is what killed it (`overflowing` set) keeps that code; a `killed` run the
+      // WALL CLOCK stopped is not an overflow, and reports its own status like any
+      // other kill — that is the non-drain shape the base executor had.
+      if (overflowing !== undefined) err.code = "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
       else if (!spawnError) err.code = code;
       err.killed = killed;
       // #1427 — the two kill paths are distinct facts and both are reported:
@@ -350,6 +413,18 @@ export function execTree(
         // sentence below true of the stream whose bytes it quotes.
         err.overflow = overflowing.stream;
         err.overflowBytes = overflowing.total();
+      } else if (drain) {
+        // A drained run's only overflow-shaped fact: which stream was longer than
+        // this function can quote, and how many characters of its middle were
+        // dropped. Not a kill, not a no-verdict event — the exit code above is the
+        // verdict, and this rides alongside it.
+        const truncated = stdoutBound.overflowed()
+          ? stdoutBound
+          : stderrBound.overflowed()
+            ? stderrBound
+            : undefined;
+        if (truncated !== undefined)
+          err.outputTruncated = { stream: truncated.stream, omitted: truncated.omitted() };
       }
       err.signal = exited?.signal ?? null;
       err.cmd = shown;

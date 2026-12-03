@@ -11,6 +11,7 @@
  */
 
 import { OVERFLOW_HEAD_BYTES, OVERFLOW_TAIL_BYTES } from "./exec-tree.ts";
+import { redactThenBound } from "./text-flatten.ts";
 import { trace } from "./trace.ts";
 import { isBuildResidueFailure } from "./work-driver-dirty-root-classify.ts";
 import {
@@ -71,38 +72,89 @@ export const VERIFY_TIMEOUT_LABEL = "[verify-timeout]";
  * time knob for a run that printed too much changes nothing, and reading a
  * chatty suite as a hung one sends the operator looking for a stall that never
  * happened.
+ *
+ * A ROUTING label only. It never sits inside the project's own stream — the in-stream
+ * elision notice is `[output elided]` (`exec-tree.ts`) — precisely so bytes the
+ * project wrote cannot carry the marker the cap router keys on.
  */
 export const VERIFY_OUTPUT_OVERFLOW_LABEL = "[verify-output-overflow]";
 
 /**
- * #2799 — the failure string for a run that wrote more than the executor would
- * keep. Names the stream and the byte limit, because those are the two facts
- * the operator can act on (make the gate quieter, or bound the run elsewhere),
- * and says plainly that what is shown is a head and a tail — the middle was
- * never seen, so the run reached no verdict about the code.
+ * #2799 — the clause every overflow sentence {@link verifyOutputOverflowFailure}
+ * produces carries, and the second thing {@link isVerifyOutputOverflowFailure}
+ * matches. A constant rather than a phrase lifted out of the reason template: the
+ * sentence around it is composed from the command, the stream and the location, and a
+ * substring of those is a thing a later edit could reword out from under the router.
+ */
+export const VERIFY_OUTPUT_OVERFLOW_SENTENCE = "the run reached no verdict about the code";
+
+/**
+ * #2799 — the exact arm `verifyCapFor` takes for an output-bound kill, exported as a
+ * literal the mutant anchors on (the `TOOLCHAIN_UNSOUND_CAP_ARM` precedent): a
+ * hand-typed copy in a test can drift from the source and mutate nothing.
+ */
+export const VERIFY_OUTPUT_OVERFLOW_CAP_ARM =
+  "  if (failures.some(isVerifyOutputOverflowFailure)) return `verify-env:${step}`;\n";
+
+/**
+ * #2799 — the failure string for a run whose output passed the executor's bound.
+ * Names the stream and the bound, because those are the two facts the operator can
+ * act on (make the gate quieter, or bound the run elsewhere), and says plainly that
+ * what is shown is a head and a tail — the middle was never seen, so the run reached
+ * no verdict about the code.
+ *
+ * `omitted` is set when the run was DRAINED past the bound rather than killed by it
+ * (the shape the develop and smoke gates get, #2799): the executor then read the run
+ * to its end, and this line says so and quotes the pump's own count. The unit is
+ * characters throughout, because the pump counts JavaScript string length — UTF-16
+ * code units of the decoded stream — not bytes on the pipe.
  */
 export function verifyOutputOverflowFailure(
   cmd: string,
   where: string,
   stream: string,
-  maxBufferBytes: number,
+  maxBufferChars: number,
+  omitted?: number,
 ): string {
-  return `${VERIFY_OUTPUT_OVERFLOW_LABEL} verify command \`${cmd}\` wrote more than the ${byteText(maxBufferBytes)} output bound allows on ${stream} ${where} — the output was truncated to its head and tail, so the run reached no verdict about the code; raising a time bound will not help, the run was never stopped by the clock`;
-}
-
-/** A byte count as a person reads it: whole MiB, else KiB, else bytes. */
-function byteText(bytes: number): string {
-  if (bytes >= 1024 * 1024 && bytes % (1024 * 1024) === 0) return `${bytes / 1024 / 1024} MiB`;
-  if (bytes >= 1024 && bytes % 1024 === 0) return `${bytes / 1024} KiB`;
-  return `${bytes} bytes`;
+  // The command is the project's own command string, which routinely carries a token
+  // or a userinfo password, and this sentence is published to the handoff and the PR.
+  // Same reader the fork-exhaustion and import-fault arms use for the parts they
+  // publish: redact first, then bound, so the clip cannot cut a token into a form the
+  // screen no longer recognises.
+  const publishedCmd = redactThenBound(cmd, VERIFY_OUTPUT_OVERFLOW_PUBLISHED_MAX).text;
+  const publishedWhere = redactThenBound(where, VERIFY_OUTPUT_OVERFLOW_PUBLISHED_MAX).text;
+  const elision =
+    omitted === undefined
+      ? "the output was truncated to its head and tail"
+      : `${omitted} character(s) of the gate's output were omitted between the head and the tail`;
+  return `${VERIFY_OUTPUT_OVERFLOW_LABEL} verify command \`${publishedCmd}\` wrote more than the ${boundText(maxBufferChars)} output bound allows on ${stream} ${publishedWhere} — ${elision}, so ${VERIFY_OUTPUT_OVERFLOW_SENTENCE}; raising a time bound will not help, the run was never stopped by the clock`;
 }
 
 /**
- * #2799 — the byte ceiling the develop verify gate and the product-smoke gate
- * run under, and the number their overflow sentence names. One home, so the
- * bound a run got and the sentence reporting it crossed cannot disagree; it is
- * the executor's own head-plus-tail retention, which is what a drained run can
- * hold and still name its bound truthfully.
+ * #2799 — how much of a caller-composed part of the overflow sentence is published.
+ * The import-fault arm's bound (`ENV_FAULT_REASON_MAX`), so the two sentences in this
+ * family are published under the same ceiling.
+ */
+const VERIFY_OUTPUT_OVERFLOW_PUBLISHED_MAX = 400;
+
+/**
+ * A count as a person reads it: whole MiB, else KiB, else the plain count with its
+ * unit named. Shares the formatter with the time bound above because both are "the
+ * number this run ran under" and an operator reads them in the same sentence.
+ */
+function countText(count: number): string {
+  if (count >= 1024 * 1024 && count % (1024 * 1024) === 0) return `${count / 1024 / 1024} MiB`;
+  if (count >= 1024 && count % 1024 === 0) return `${count / 1024} KiB`;
+  return `${count} characters`;
+}
+
+/**
+ * #2799 — the character ceiling the develop verify gate and the product-smoke gate
+ * run under, and the number their overflow sentence names. One home, so the bound a
+ * run got and the sentence reporting it crossed cannot disagree; it is the
+ * executor's own head-plus-tail retention, which is what a drained run can hold and
+ * still name its bound truthfully. Characters, as everywhere in this family: the
+ * pump counts string length, not bytes on the pipe.
  */
 export const VERIFY_GATE_MAX_BUFFER = OVERFLOW_HEAD_BYTES + OVERFLOW_TAIL_BYTES;
 
@@ -276,9 +328,24 @@ export function isVerifyTimeoutFailure(failure: string): boolean {
   return failure.includes(VERIFY_TIMEOUT_LABEL);
 }
 
-/** #2799 — a failure string for a run that overflowed its output bound. */
+/**
+ * #2799 — a failure string the driver reported as past its output bound.
+ *
+ * The label ALONE is not enough, for the reason `isVerifyEnvFaultFailure` documents:
+ * this predicate decides whether a develop gate parks `verify-env:develop` (no
+ * corrective round) or `verify-failed:develop` (one round, blamed on the diff), so
+ * project output that merely prints the bracketed tag must not answer it. The two
+ * clauses are the label this file emits and the sentence its formatter writes — a
+ * failure the driver made carries both, and one that only quotes the label carries
+ * neither. The label is also never written into the project's stream (the in-stream
+ * notice is `[output elided]`), so this stays a predicate on the harness's own
+ * composition and never on gate output.
+ */
 export function isVerifyOutputOverflowFailure(failure: string): boolean {
-  return failure.includes(VERIFY_OUTPUT_OVERFLOW_LABEL);
+  return (
+    failure.includes(VERIFY_OUTPUT_OVERFLOW_LABEL) &&
+    failure.includes(VERIFY_OUTPUT_OVERFLOW_SENTENCE)
+  );
 }
 
 /**
@@ -388,20 +455,24 @@ export function verifyCapFor<S extends string>(
 export function formatExecError(
   // #2799 — `overflow` and `timedOutKill` are the two fields that tell a
   // chatty run from a hung one; `killed` alone cannot, because both set it.
+  // `outputTruncated` is the drained shape: the run was not killed, it printed more
+  // than the executor quotes, and its own exit decided the verdict.
   e: Error & {
     stdout?: string;
     stderr?: string;
     killed?: boolean;
     timedOutKill?: boolean;
     overflow?: string;
+    outputTruncated?: { stream: "stdout" | "stderr"; omitted: number };
     /** The command the executor ran — the overflow sentence names it. */
     cmd?: string;
   },
   timeoutMsg: string,
   failMsg: string,
-  // #2799 — the bound the overflow sentence names, so the number is the one
-  // the run actually ran under and not a second constant that can drift.
-  maxBufferBytes = VERIFY_GATE_MAX_BUFFER,
+  // #2799 — the bound the overflow sentence names, REQUIRED: a default here would
+  // let the sentence quote a number the run never ran under. Every caller threads the
+  // bound it actually passed to the executor (the gates pass `VERIFY_GATE_MAX_BUFFER`).
+  maxBufferChars: number,
 ) {
   const { tail, attributed } = extractAttributedTail(`${e.stdout ?? ""}\n${e.stderr ?? ""}`, 1500);
   // The trace is skipped when the window already carries the note of its own
@@ -420,12 +491,23 @@ export function formatExecError(
   // caller that got here on either shape is told which one it got; the
   // `killed`-alone test below would (and did) hand an overflow the timeout
   // sentence and the time knob, accusing a chatty gate of a stall.
-  if (e.overflow !== undefined) {
+  //
+  // The drained shape (`outputTruncated`, no `overflow`) reaches this function the
+  // way any other red does — the child ran to its own exit and its exit decided the
+  // verdict — so the ONLY thing the elision changes here is that the omitted count is
+  // stated explicitly, ahead of the 1500-character tail window, where a consumer that
+  // keeps just the tail still sees it.
+  const truncated = e.overflow === undefined ? e.outputTruncated : undefined;
+  if (e.overflow !== undefined || truncated !== undefined) {
     const msg = verifyOutputOverflowFailure(
       e.cmd ?? "",
       overflowWhere(failMsg),
-      e.overflow,
-      maxBufferBytes,
+      // One of the two is always present on this branch — the guard above admits
+      // nothing else — and the kill shape names its stream, so the drained one is
+      // asked for only when there is no kill to read.
+      e.overflow ?? (truncated as { stream: "stdout" | "stderr" }).stream,
+      maxBufferChars,
+      truncated?.omitted,
     );
     return suffix ? `${msg}\n${suffix}` : msg;
   }

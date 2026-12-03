@@ -21,7 +21,10 @@ import {
 import { decideCorrectiveRound } from "../src/work-driver-corrective-decide.ts";
 import type { CorrectiveGateView } from "../src/work-driver-corrective-decide.ts";
 import { extractAttributedTail } from "../src/work-driver-exec-error.ts";
-import { formatExecError } from "../src/work-driver-verify-develop-helpers.ts";
+import {
+  VERIFY_GATE_MAX_BUFFER,
+  formatExecError,
+} from "../src/work-driver-verify-develop-helpers.ts";
 import {
   FAILURE_LINE_SCAN_MAX,
   classifyFailureLine,
@@ -143,7 +146,12 @@ const LABEL = "[host-resource-exhaustion]";
     stdout: "fork: retry: Resource temporarily unavailable",
     stderr: "",
   });
-  const msg = formatExecError(fork, "timeout", "verify command failed in /w");
+  const msg = formatExecError(
+    fork,
+    "timeout",
+    "verify command failed in /w",
+    VERIFY_GATE_MAX_BUFFER,
+  );
   assert(
     msg.startsWith(LABEL),
     `exhaustion: a fork-failure stream is labelled (got ${msg.slice(0, 60)})`,
@@ -153,7 +161,12 @@ const LABEL = "[host-resource-exhaustion]";
     stdout: `${CHECKS_BLOCK}\npack_release_test.sh: 36 cases, 0 failed\nall checks ok, nothing to fork here`,
     stderr: "",
   });
-  const plain = formatExecError(clean, "timeout", "verify command failed in /w");
+  const plain = formatExecError(
+    clean,
+    "timeout",
+    "verify command failed in /w",
+    VERIFY_GATE_MAX_BUFFER,
+  );
   assert(
     !plain.includes(LABEL),
     `exhaustion: a failing stage that merely prints the phrase is not labelled (got ${plain.slice(0, 80)})`,

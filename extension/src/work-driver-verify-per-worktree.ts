@@ -218,6 +218,9 @@ export async function runPerWorktreeVerify(opts: {
               : TIER_KNOB.fast,
         ),
         `verify command \`${ran}\` failed in ${cwd}${depsHint}`,
+        // #2799 — the bound this run actually ran under, so the overflow sentence
+        // cannot quote a number no command was given.
+        VERIFY_GATE_MAX_BUFFER,
       );
       perWorktreeRecords.push({
         cwd,

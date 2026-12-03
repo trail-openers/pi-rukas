@@ -197,6 +197,12 @@ export async function runSmokeGate(
         stdout?: string;
         stderr?: string;
         killed?: boolean;
+        // #2799 — the drained run's elision, and the kill-by-bound's stream: the
+        // formatter asks both before it decides whether this is a red or a no-verdict
+        // shape, and a field it does not declare here is a field it cannot see.
+        timedOutKill?: boolean;
+        overflow?: string;
+        outputTruncated?: { stream: "stdout" | "stderr"; omitted: number };
       };
       failures.push(
         formatExecError(
@@ -207,6 +213,9 @@ export async function runSmokeGate(
           // actually moves this run.
           `smoke: command \`${smokeCmd}\` exceeded its ${boundText(smokeTimeoutMs)} timeout in ${smokeCwd} (the bound is ${TIER_KNOB.smoke})`,
           `smoke: command \`${smokeCmd}\` failed in ${smokeCwd}`,
+          // #2799 — the bound this run actually ran under (the same constant the
+          // exec above was given), so the sentence cannot quote a stale number.
+          VERIFY_GATE_MAX_BUFFER,
         ),
       );
     }

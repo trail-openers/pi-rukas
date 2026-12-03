@@ -180,6 +180,20 @@ async function main() {
     );
     expect(big?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", "maxBuffer overflow keeps its code");
 
+    // #2799 — the retained copy for a caller that did NOT opt into the drain is
+    // exactly what the base executor kept: the first `maxBuffer` characters and
+    // nothing more. The flood here crosses the bound mid-chunk, which is the shape
+    // that would otherwise append the crossing chunk's remainder as a tail — a copy
+    // one chunk longer than the caller's bound is a copy that caller never had.
+    expect(
+      big?.stdout?.length === 1000,
+      `overflow: the retained copy is exactly maxBuffer characters (${String(big?.stdout?.length)})`,
+    );
+    expect(
+      big?.stdout === undefined || /^x{1000}$/.test(big.stdout),
+      "overflow: the retained copy is the HEAD of the run, not a window of it",
+    );
+
     // ── #1427: an overflow kill is NOT a timeout kill ─────────────────
     // Both kill paths set `killed`, so `killed` cannot be the hang gate: a
     // run that printed too much is reported as hung otherwise, and the cap
