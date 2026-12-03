@@ -226,6 +226,45 @@ function fold(events: readonly unknown[]): DispatchSegments {
   );
 }
 
+{
+  // (h9) a nested (`codemode`) reporter call is not lost by the join. Pi records a
+  // call another tool made on the PARENT's `toolResult`, never as an assistant block,
+  // so the fold cannot see it — `collapseEvents` owns that credit (#2618). The
+  // accumulator replaces `toolUses`, so the nested rows are read off the final
+  // segment through the same helper the single-segment collapse uses: a joined run
+  // and a one-segment run list the same calls.
+  const codemodeTurn = (): PiMessage => ({
+    role: "assistant",
+    stopReason: "toolUse",
+    content: [{ type: "toolCall", id: "cm-1", name: "codemode", arguments: { code: "x" } }],
+  });
+  const codemodeResult = (): PiMessage => ({
+    role: "toolResult",
+    toolCallId: "cm-1",
+    toolName: "codemode",
+    isError: false,
+    content: [{ type: "text", text: "ok" }],
+    nestedCalls: {
+      complete: true,
+      calls: [
+        {
+          id: "cm-1/1",
+          name: "submit_tests",
+          arguments: { tests: [{ name: "t" }] },
+          status: "ok",
+        },
+      ],
+    },
+  });
+  const messages = [codemodeTurn(), codemodeResult(), said("submitted")];
+  const segments = fold([END(messages)]);
+  const set = segments.calls();
+  assert(
+    names(set.toolUses).join() === "codemode,submit_tests",
+    `(h9) the nested reporter call survives the join, after its parent (got ${names(set.toolUses)})`,
+  );
+}
+
 // ── (j) a malformed event is an empty event, not a failed dispatch ───────────────
 
 {
