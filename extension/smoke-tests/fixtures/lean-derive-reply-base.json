@@ -258,6 +258,22 @@
       "got": {
         "error": "the spec-derive child returned no parsable pi-spec v1 block"
       }
+    },
+    {
+      "text": "DECISION:\nQ: which?\n> It should retry twice.\n``` pi-spec v1\n{\"problem\":\"p\",\"criteria\":[{\"id\":\"AC1\",\"text\":\"x returns 1\",\"verify\":\"test\"}],\"size\":\"S\"}\n```",
+      "got": {
+        "spec": {
+          "problem": "p",
+          "criteria": [
+            {
+              "id": "AC1",
+              "text": "x returns 1",
+              "verify": "test"
+            }
+          ],
+          "size": "S"
+        }
+      }
     }
   ]
 }

@@ -66,8 +66,9 @@ export const DECISION_BRIEF = [
   "> <the sentence>",
 ].join("\n");
 
-/** The opener of a spec block, closed or not. A reply that has one is a spec reply. */
-const SPEC_OPENER = /^[ \t]*(?:`{3,}|~{3,})[ \t]*pi-spec\b/m;
+/** The opener of a spec block, closed or not. A reply that has one is a spec reply. The space before the
+ * info string is any the spec parser trims, a no-break space included. */
+const SPEC_OPENER = /^[ \t]*(?:`{3,}|~{3,})[^\S\n]*pi-spec\b/m;
 
 const LIST_MARK = /^\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\[[ xX]\]\s+)?/;
 

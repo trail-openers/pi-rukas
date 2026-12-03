@@ -26,6 +26,7 @@
  * the whole boundary with a stubbed reply and no model is contacted.
  */
 import { execp } from "../exec.ts";
+import { replyPublishProblem } from "../lean-derive-publish.ts";
 import {
   NEEDS_DECISION,
   derivePrompt,
@@ -108,7 +109,12 @@ export interface DeriveOutcome {
 export async function deriveSpec(
   input: { title: string; body: string },
   dispatch: DeriveDispatch,
-  opts: { budget?: Budget; arms?: (b: Budget | undefined) => BudgetArms } = {},
+  opts: {
+    budget?: Budget;
+    arms?: (b: Budget | undefined) => BudgetArms;
+    /** Why a DECISION reply may not be published. Absent, every DECISION reply is refused. */
+    publishProblem?: (reply: string) => Promise<string | undefined>;
+  } = {},
 ): Promise<DeriveOutcome> {
   const arms = (opts.arms ?? armBudget)(opts.budget ?? deriveBudget());
   const spec: DispatchSpec = {
@@ -135,9 +141,15 @@ export async function deriveSpec(
       [row],
     );
   const asked = parseDecisionReply(result.text ?? "", input.body);
-  if (asked !== undefined && "refused" in asked)
-    throw new SpecDeriveError(`the spec-derive child's reply is refused: ${asked.refused}`, [row]);
-  if (asked !== undefined) throw new SpecDeriveError(NEEDS_DECISION, [row], true, asked.rules);
+  if (asked !== undefined) {
+    // Before any of the reply's words are used, the parser's own refusal included: it quotes them.
+    const check = opts.publishProblem ?? (async () => "no public-hygiene check");
+    const why =
+      (await check(result.text ?? "")) ?? ("refused" in asked ? asked.refused : undefined);
+    if (why !== undefined)
+      throw new SpecDeriveError(`the spec-derive child's reply is refused: ${why}`, [row]);
+    if ("rules" in asked) throw new SpecDeriveError(NEEDS_DECISION, [row], true, asked.rules);
+  }
   const derived = parseDerivedBlock(result.text ?? "");
   if (derived === undefined)
     throw new SpecDeriveError("the spec-derive child returned no parsable pi-spec v1 block", [row]);
@@ -172,6 +184,7 @@ export async function deriveSpecForRun(
   const config = await deps.loadConfig(repoRoot, baseSha);
   return deriveSpec({ title, body }, deps.dispatch, {
     budget: deriveBudget(config),
+    publishProblem: (reply) => replyPublishProblem(repoRoot, reply),
     ...(deps.arm === undefined ? {} : { arms: deps.arm }),
   });
 }

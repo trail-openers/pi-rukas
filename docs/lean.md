@@ -221,9 +221,12 @@ an authored one is worth:
   reply with a spec block is a spec reply, and a question beside it is dropped. Questions and
   quotes are posted as inert text: mentions, references, links, HTML and invisible characters
   are replaced by look-alikes or removed, and a quote holds only what the rendered issue
-  shows, at most 300 characters of it. The reply has no switch of its own: `require` (the
+  shows, at most 300 characters of it. Before that, the whole reply goes through the
+  public-hygiene check for the issue's repository; a hit refuses the reply (exit 10) and
+  names the rule, never the term. The reply has no switch of its own: `require` (the
   default) never reaches it, because it derives nothing, and `derive` always allows it.
-  Source: `lean-derive-reply.ts`, `lean-derive-inert.ts`.
+  Source: `lean-derive-reply.ts`, `lean-derive-inert.ts`,
+  `lean-derive-publish.ts`.
 - **A sentence that only asks existing checks to keep passing is a guard, not a
   criterion.** It is green on the base, so a red test for it cannot exist. Derive sets
   such sentences beside the criteria (`derivedSpec.guards`), `specify` never asks a
