@@ -1,17 +1,18 @@
 /**
  * lean-direct-proof-review-normalise — the narrow formatting repair in front of the proof reply's
- * strict grammar, and the lines that state a finding without writing one.
+ * strict grammar, and the closed set of prose shapes that state a finding without writing one.
  *
- * pi-ab-bench c56-c58: 11 of 27 saved reviews were lost to formatting alone (8 `Findings` headings,
- * a lower-case severity, a bold-wrapped set, a missing done line). The repair is closed: bold around
- * a WHOLE finding line, the case of a KNOWN severity, and ONE plural `Findings` heading over
- * findings the grammar reads. Everything else stays as written, so it stays unreadable and goes to
- * the one re-ask.
+ * pi-ab-bench c56-c58: 11 of 30 reviews were lost to formatting alone (8 `Findings` headings, a
+ * lower-case severity, a bold-wrapped set, a missing done line); 27 of the 30 left a session, and
+ * those 27 are what the offline replay reads. The repair is closed: bold around a WHOLE finding
+ * line, the case of a KNOWN severity, and ONE plural `Findings` heading with nothing but findings the
+ * grammar reads under it. Everything else stays as written, so a finding-shaped line stays
+ * unreadable and goes to the one re-ask.
  *
- * The invariant: a finding the grammar cannot read must never turn into a clean review. A repaired
- * line is used only when the strict grammar then reads it, and a heading is skipped only beside at
- * least one such finding. `statesFinding` closes the hole the strict reader had: a severity-led,
- * severity-labelled or `Defect N (SEVERITY)` line is no finding line, and a reply of such lines alone read as clean.
+ * A repaired line is used only when the strict grammar then reads it, and a heading is skipped only
+ * over at least one such finding, so no repair turns a reply clean. `statesFinding` makes a reply
+ * with no finding in grammar unreadable when a line has one of the SHAPES below. It reads shapes, not
+ * meaning: a defect told in plain prose ("I found one high severity defect") is not seen, as before.
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
 
@@ -21,18 +22,47 @@ export interface ProofNormalised {
   skipped: string[];
 }
 
-const SEVERITY = "(?:critical|high|medium|low)(?![a-z0-9])";
-const HAS_SEVERITY = new RegExp(`(?<![a-z0-9])${SEVERITY}`, "i");
-/** Opens with a severity, after any bullet, number, emphasis or table bar. */
-const SEVERITY_LED = new RegExp(`^[\\W\\d_]*${SEVERITY}`, "i");
-/** Carries a severity as a label: `(HIGH)`, `[high]`, `Severity: HIGH`. */
-const SEVERITY_TAG = new RegExp(`[([]\\s*${SEVERITY}\\s*[)\\]]|severity[\\W_]*${SEVERITY}`, "i");
-/** `Defect 1 (HIGH severity)`, `Issue #2 - HIGH`, `Bug: HIGH`. */
-const DEFECT_LED = new RegExp(`^[\\W\\d_]*(?:defect|issue|bug)s?(?![a-z])[^a-z]*${SEVERITY}`, "i");
+/** Each word in the three casings prose uses; the patterns are case-sensitive. */
+const cased = (...words: string[]): string =>
+  words.flatMap((w) => [w, w[0]?.toUpperCase() + w.slice(1), w.toUpperCase()]).join("|");
 
-/** A line that states a finding in prose, outside the grammar. */
-export const statesFinding = (line: string): boolean =>
-  SEVERITY_LED.test(line) || SEVERITY_TAG.test(line) || DEFECT_LED.test(line);
+const LEVELS = ["critical", "high", "medium", "low"];
+const END = "(?![A-Za-z0-9]|-[A-Za-z0-9])";
+const UPPER = `(?:CRITICAL|HIGH|MEDIUM|LOW)${END}`;
+const LEVEL = `(?:${cased(...LEVELS, "blocker")}|P[0-4])`;
+const KIND = `(?:${cased("defect", "issue", "bug", "problem")})`;
+/** What makes a leading severity a label and not a word of a sentence: a colon, a table bar, a spaced
+ *  dash, closing emphasis or bracket, or the end of the line. `Low risk` and `High-level` have none. */
+const LABEL = "(?:[*_`\\])]*\\s*(?:[:|]|[—–]|$)|[*_`\\])]*\\s+-+\\s|[*_`\\])]+(?:\\s|$))";
+/** `HIGH:`, `1. **High** -`, `[HIGH] x`, `| HIGH |`, `HIGH/CRITICAL:`, `High-severity defect 2:`,
+ *  `P0:`, `BLOCKER:`, `Defect 1 - High:`. */
+const LED = new RegExp(
+  `^[\\W\\d_]*(?:${KIND}s?(?![A-Za-z])[\\W\\d_]*)?${LEVEL}(?:\\s*/\\s*${LEVEL})*(?:[ -](?:${cased("severity", "priority")}))?(?: (?:${KIND}|${cased("finding")})s?)?(?: #?\\d+)?${LABEL}`,
+);
+/** `Defect 1 (High, reproduced): x`, `Problem 2 [medium]`, `Bug 3 HIGH, x`. */
+const KIND_LED = new RegExp(
+  `^[\\W\\d_]*${KIND}s?(?![A-Za-z])[\\W\\d_]*(?:${UPPER}|(?<=[([])${LEVEL}${END})`,
+);
+/** A label anywhere in the line: `(HIGH)`, `[HIGH severity]`, `Severity: high`. */
+const TAG = new RegExp(
+  `[([]${UPPER}(?:[ -](?:${cased("severity", "priority")}))?[)\\]]|(?:${cased("severity")})[*_]*\\s*[:=|][*_\\s]*${LEVEL}${END}`,
+);
+/** Decided: a leading severity whose WHOLE value is none, 0 or n/a (`HIGH: none`) truthfully states
+ *  that there is no finding. One more word (`HIGH: none of the inputs ...`) and it states one. */
+const NONE = /^[\W_]*(?:none|0|n\/a)[\W_]*$/i;
+
+/** Whether a line has one of the shapes above that state a finding outside the grammar. */
+export function statesFinding(line: string): boolean {
+  const led = LED.exec(line);
+  if (led !== null && NONE.test(line.slice(led[0].length))) return false;
+  return led !== null || KIND_LED.test(line) || TAG.test(line);
+}
+
+const HAS_SEVERITY = new RegExp(`(?<![A-Za-z0-9])(?:${LEVELS.join("|")})(?![a-z0-9])`, "i");
+/** Beside a heading the bar is lower: any capital severity, or any severity before a colon. */
+const MARKED = new RegExp(
+  `(?<![A-Za-z0-9])(?:(?:CRITICAL|HIGH|MEDIUM|LOW)(?![A-Za-z0-9])|${LEVEL}[*_]*\\s*:)`,
+);
 
 /** `**X**` around the whole line with no other emphasis in reach, else the line itself. */
 function unbold(line: string): string {
@@ -58,26 +88,23 @@ function isHeading(line: string): boolean {
   return closed && /^Findings(?:\s*\((?:(?!\)\s*:).)*\)|,[^:]+):?$/.test(text);
 }
 
-/** A list item, a heading or a table row: one thing the prose around the findings may be stating. */
-const ITEM = /^(?:#+\s|\||[-*+•–—]\s|(?:\*\*)?\(?(?:\d+|[a-z])[.)](?:\s|\*))/i;
-
 /**
- * Whether the prose could hold a finding the grammar lines do not: more stated findings in the whole
- * reply, or more items under the heading, than findings read. With no item, each paragraph is one.
+ * Whether the heading at `at` covers grammar findings and nothing else: under it, to the end of the
+ * reply, only blank lines, finding lines and the done line; above it, no severity-marked line (a finding line is one). No
+ * count is taken: prose that may restate a finding may as well state another one.
  */
-function proseExceeds(
+function coversOnlyFindings(
   lines: readonly string[],
   at: number,
   reads: (line: string) => boolean,
   done: string,
 ): boolean {
-  const prose = (l: string): boolean => l !== "" && l !== done && !reads(l);
-  const valid = lines.filter(reads).length;
-  if (lines.filter((l) => prose(l) && statesFinding(l)).length > valid) return true;
   const under = lines.slice(at + 1);
-  const items = under.filter((l) => prose(l) && ITEM.test(l)).length;
-  const paragraphs = under.filter((l, i) => prose(l) && !prose(under[i - 1] ?? "")).length;
-  return (items > 0 ? items : paragraphs) > valid;
+  return (
+    under.some(reads) &&
+    under.every((l) => l === "" || l === done || reads(l)) &&
+    !lines.slice(0, at).some((l) => MARKED.test(l) || statesFinding(l))
+  );
 }
 
 /**
@@ -100,9 +127,7 @@ export function normaliseProofLines(
   });
   const skipped: string[] = [];
   const at = lines.findIndex(isHeading);
-  const one = at >= 0 && lines.filter(isHeading).length === 1;
-  // Before the first finding: a heading after them may open a section the grammar lines do not cover.
-  if (one && at < lines.findIndex(reads) && !proseExceeds(lines, at, reads, done)) {
+  if (at >= 0 && coversOnlyFindings(lines, at, reads, done)) {
     kinds.add("heading");
     skipped.push(...lines.splice(at, 1));
   }
