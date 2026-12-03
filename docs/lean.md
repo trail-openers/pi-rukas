@@ -1176,7 +1176,7 @@ Three things follow:
 
 Without the grant nothing was going to merge, so the PR is left as it was: a ready PR over an incomplete
 review keeps the `review-incomplete` cap. Pinned by
-`extension/smoke-tests/test-lean-land-needs-review.ts`.
+`extension/smoke-tests/test-lean-land-needs-review.ts` and its `-held`, `-moved` and `-record` siblings.
 
 ## Limits today
 

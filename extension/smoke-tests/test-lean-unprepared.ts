@@ -2,7 +2,7 @@
 /**
  * `--unprepared draft|refuse` (#2676): what the verb parses, who `ready` admits, where the machine sends
  * such a run, and that nothing changes without the option. The runs themselves are in
- * `test-lean-unprepared-run.ts`.
+ * `test-lean-unprepared-run*.ts`.
  */
 import { runWorkLeanVerb } from "../src/headless/work-lean.ts";
 import { directVerifyOutcome } from "../src/lean-direct-verify.ts";

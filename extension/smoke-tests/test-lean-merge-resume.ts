@@ -2,7 +2,7 @@
 /**
  * `--merge never` at a resume (#2676): on the record and said before any step runs, and a write that fails
  * stops the run. The engine is driven directly over a one-step record; the landings themselves are rows of
- * `test-lean-merge-permission.ts`.
+ * `test-lean-merge-permission-resume.ts`.
  */
 import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
