@@ -7,7 +7,7 @@
  * two mutants these cases are observed red on.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import {
@@ -21,13 +21,17 @@ import {
 } from "./forge-isolation-attribution.ts";
 import {
   CALLER_FIXTURE,
+  CFG_PROBE_FIXTURE,
   CLEAN_FIXTURE,
   INJECTED_TOKENS,
   ISOLATION,
+  OWN_FAKE_FIXTURE,
+  PROBE_FIXTURE,
   RECORDS,
   SCRIPT,
   SHIMS,
   baseEnvironment,
+  buildClassifierMutant,
   envProbeFixture,
   harnessBin,
   harnessCalls,
@@ -98,14 +102,43 @@ export function shimMutant(tag: "all-as-read"): { dir: string; loop: string } {
   const shims = mutate(
     SHIMS,
     [
+      // The anchor is the line AS IT APPEARS IN THE GENERATOR, backslash-escaped and
+      // all: the shipped shim is written by a quoted heredoc, so its call sites carry
+      // `\$` for the shell that will eventually run them. The mutant mutates the
+      // GENERATOR, so it must anchor on the generator's bytes — the unescaped form
+      // matches nothing, and `mutate` refuses that loudly rather than shipping a
+      // mutant that describes nothing.
+      //
+      // The override goes AFTER the classifier call, on its own line, and does not
+      // replace it. Replacing the operator instead would break the file's own
+      // self-check — the generator probes `pr create` and requires a FORGE-CALL line
+      // — and a shim that fails its self-check degrades the whole gate
+      // (VERIFY_FORGE_GATE_DEGRADED), so the mutant's run would fail for having no
+      // gate at all rather than for mis-classifying. Mutating what a CALLER sees
+      // leaves what the GATE checks itself intact, which is the distinction this
+      // mutant has to preserve to mean anything.
       [
-        '  _forge_argv_is_read "$_forge_cli" "$@" && _forge_kind=READ',
-        '  _forge_argv_is_read "$_forge_cli" "$@" || _forge_kind=READ # MUTANT: everything is a read',
+        '_forge_argv_is_read "\\$FORGE_CLI_NAME" "\\$@" && FORGE_KIND=READ',
+        // MUTANT-ANCHOR: every call is a read. Kept on the line the shipped file
+        // keeps it on, so the anchor cannot silently stop matching.
+        '_forge_argv_is_read "\\$FORGE_CLI_NAME" "\\$@" && FORGE_KIND=READ\nFORGE_KIND=READ # MUTANT: every call is classified as a read',
       ],
     ],
     tag,
   );
-  const copy = halfCopyDir(shims, "verify-forge-shims.sh");
+  // The classifier beside the mutant is part of the mutation. The generated shim
+  // dot-sources `verify-forge-classify.sh` from its OWN directory, and `halfCopyDir`
+  // fills that directory from the shipped library — so a mutant that only changed the
+  // shim half would run against the shipped classifier, i.e. against the rule the
+  // case is trying to break, and report the shipped behaviour while claiming to be the
+  // mutant. The file comes from a generator rather than being hand-written because an
+  // unparsable mutant is invisible here: the shim's dot-source fails, its fail-closed
+  // fallback answers WRITE for everything, and the case observes the shipped gate while
+  // believing it observes a mutant. The generator parses and probes its own output.
+  const classify = buildClassifierMutant();
+  const copy = halfCopyDir(shims, "verify-forge-shims.sh", [
+    [classify, "verify-forge-classify.sh"],
+  ]);
   return { dir: copy.dir, loop: loopIn(copy.dir) };
 }
 
@@ -131,6 +164,29 @@ export function watchlist(assert: (cond: boolean, msg: string) => void): string[
     `could not read the credential strip list/shapes from ${path.basename(ISOLATION)} (names ${JSON.stringify(names)}, shapes ${JSON.stringify(shaped)}) — every credential assertion below would pass for free`,
   );
   return [...names, ...shaped, "CANARY_SENTINEL_CONFIG_DIR"];
+}
+
+/**
+ * Generate the mutant's own `gh` shim by running its shim half as a script, and return
+ * the path it wrote.
+ *
+ * The mutant's run arms no shims — a classifier that vouches for everything fails the
+ * generator's self-check, and the gate degrades rather than arming half a gate — so the
+ * only way to ask the mutant which token it writes for a write is to drive its
+ * generation half directly, in a directory holding the mutant's two halves and nothing
+ * else's. The halves find each other through `dirname BASH_SOURCE`, which is why they
+ * are siblings here; the rest of the library is irrelevant to generation and is not
+ * copied.
+ */
+function generatedMutantShim(dir: string): string {
+  const gen = mkdtempSync(path.join(dir, "gen-"));
+  const r = spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", path.join(import.meta.dirname, "forge-shim-generate.ts"), dir],
+    { env: { ...baseEnvironment(), FORGE_MUTANT_TMP: gen }, encoding: "utf8" },
+  );
+  const out = (r.stdout ?? "").trim();
+  return out && existsSync(out) ? out : path.join(gen, "no-such-shim");
 }
 
 export async function attributionCases(
@@ -547,14 +603,95 @@ export async function attributionCases(
     const writeFixture = shapeFixture("makes-writes", WRITE_SHAPES);
     const r = runLoop([writeFixture], mutant.loop);
     const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    // The gate warns with each specific reason BEFORE it degrades, so those lines say
+    // WHICH of the shim's checks the mutant tripped — the difference between a mutant
+    // that mis-classifies and one that is broken in some unrelated way. Printed in the
+    // assertion's diagnostic because it is evidence nobody can re-derive afterwards:
+    // the mutant's files are cleaned with the scratch root.
+    const why = out
+      .split("\n")
+      .filter((l) => l.startsWith("warn: verify-loop: the "))
+      .slice(0, 3);
+    // The fixture's path is handed to the loop on argv, so it appears in the run's
+    // output on any verdict. What says a test was CHARGED is a `FAILED:` line naming it
+    // — that is the shape `report_results` uses for an offender — so the assertion
+    // looks for its OWN path inside the failure entries rather than anywhere in the
+    // transcript, and the diagnostic prints the entries it judged.
+    const failedLines = () =>
+      out.split("\n").filter((l) => l.startsWith("FAILED:") || l.startsWith("✗ FAILED"));
+    // Under the mutant the run must fail for ONE reason and that reason alone: the
+    // gate degraded. A classifier that vouches for every shape cannot pass the
+    // generator's own self-check — which probes a write shape and requires a
+    // FORGE-CALL line — so the gate refuses to arm, `forge_gate_verdict` fails the run,
+    // and no violation is ever counted. Asserting `status === 0` here asserted the
+    // opposite of what the gate is built to do: it demanded a pass from a run whose
+    // boundary the mutant removed, which is the silent-green shape #2787 exists to
+    // delete. The wanted observation is that the OFFENDER is unnamed — no test is
+    // charged — while the missing gate is announced.
     assert(
-      (r.status ?? -1) === 0,
-      `M6: under a shim that calls everything a read the write fixture PASSES (status ${r.status}) — case 15's green is the classifier's doing, not the fixture's`,
+      (r.status ?? -1) === 1,
+      `M6: the mutant's run fails (status ${r.status}) — it must fail on the degraded gate, not pass`,
     );
     assert(
-      !/FORGE-CALL/.test(out),
+      out.includes("FORGE-GATE") &&
+        out.includes("self-check") &&
+        why.some((l) => l.includes("did not record")),
+      `M6: the mutant's run names the degraded gate AND the classifier check it tripped (${JSON.stringify(why)}, head ${out.slice(0, 200)})`,
+    );
+    // No test is charged for the write fixture. This is the mutant's whole point: with
+    // everything classified as a read there is nothing to attribute, so the offender is
+    // unnamed — the exact contrast case 15w draws under the shipped gate, where the same
+    // fixture is named and fails on its own record. The degraded-gate entry is allowed:
+    // it names the gate, not a file, and a run that fails ONLY on it is the wanted
+    // shape here.
+    assert(
+      failedLines().every((l) => !l.includes("makes-writes.ts")),
+      `M6: the write fixture is attributed under the mutant (${JSON.stringify(failedLines().slice(0, 2))})`,
+    );
+    // The gate's "not armed" warning contains FORGE-CALL as a substring, so the
+    // violation assertions are anchored to the start of a line: an unanchored match
+    // would have been satisfied by the warning itself, which is how an earlier version
+    // of this check passed without judging anything.
+    assert(
+      out.split("\n").every((l) => !l.startsWith("FORGE-CALL ")),
       `M6: the mutant prints no FORGE-CALL failure for writes (${JSON.stringify(out.match(/FORGE-CALL[^\n]*/g) ?? "(none)")})`,
     );
+    // A mutated classifier is not a gate, and the shipped generator says so: the
+    // self-check probes a write shape and requires a FORGE-CALL line, so under this
+    // mutant the gate degrades itself and arms NO shims at all. The positive evidence
+    // therefore comes from a shim generated BY THIS FILE from the mutant's own two
+    // halves, driven directly with a log of our own. The run's output cannot carry it:
+    // a degraded gate prints a FORGE-GATE warning and writes no record, so an assertion
+    // about "the write was tallied as a read" would be an assertion about the ABSENCE
+    // of the gate — the wrong thing to be green about, and the mistake an earlier
+    // version of this check made. The negative evidence above (the run passed) and this
+    // positive evidence together say the classifier, and only the classifier, decided
+    // the outcome.
+    const probeLog = path.join(mutant.dir, "mutant-kind.log");
+    const shimBin = generatedMutantShim(mutant.dir);
+    rmSync(probeLog, { force: true });
+    const probe = spawnSync("/bin/sh", [shimBin, "pr", "submit-thing", "--title", "t"], {
+      env: { ...baseEnvironment(), FORGE_VIOLATION_LOG: probeLog },
+      encoding: "utf8",
+    });
+    const probeLine = existsSync(probeLog) ? readFileSync(probeLog, "utf8").split("\n")[0] : "";
+    assert(
+      probe.status === 97,
+      `M6: the mutant's own shim still REFUSES a write (status ${probe.status}) — a shim that serves is not a classification bug, it is no gate`,
+    );
+    assert(
+      existsSync(shimBin),
+      `M6: the mutant's shim half generated nothing at ${shimBin} — the case would be asserting on a missing file (${(probe.stderr ?? "").slice(0, 160)})`,
+    );
+    assert(
+      existsSync(probeLog),
+      `M6: the mutant's own shim wrote no record at ${probeLog} — a shim that logs nothing is not a mis-classifying shim, it is an uninstrumented one`,
+    );
+    assert(
+      probeLine.startsWith("FORGE-READ "),
+      `M6: the mutant's own shim records a write as a read (first log line ${JSON.stringify(probeLine)}) — if it does not, the mutation never took effect and the green run above means nothing`,
+    );
+    rmSync(probeLog, { force: true });
     // And the shipped gate under the SAME fixture is red, so the difference between
     // the two runs is the classifier and nothing else.
     const shipped = runLoop([writeFixture]);
@@ -565,12 +702,23 @@ export async function attributionCases(
     );
     assert(
       shippedOut.includes("FAILED: ") && shippedOut.includes("makes-writes.ts"),
-      `case 15w: the failing write fixture is named (${JSON.stringify(shippedOut.split("\n").filter((l) => l.startsWith("FAILED:")).slice(0, 3))})`,
+      `case 15w: the failing write fixture is named (${JSON.stringify(
+        shippedOut
+          .split("\n")
+          .filter((l) => l.startsWith("FAILED:"))
+          .slice(0, 3),
+      )})`,
     );
     // Each write shape on its own fails the run and names the CLI and the verb, so a
     // reader can tell `gh pr create` from `gh api -X POST` without opening the log.
-    for (const shape of WRITE_SHAPES) {
-      const one = runLoop([shapeFixture(`writes-${shape.join("-")}`, [shape])]);
+    //
+    // The fixture name is the SHAPE INDEX, not the shape joined with dashes: a shape
+    // carries a repository path (`repos/o/r/...`), and `fixture()` drops its name
+    // straight into a path, so the slashes became directories and the write died on
+    // ENOENT inside the harness — which surfaced only as this file exiting non-zero
+    // with no `✗` line, since no assertion had failed.
+    for (const [i, shape] of WRITE_SHAPES.entries()) {
+      const one = runLoop([shapeFixture(`writes-${i}`, [shape])]);
       const oneOut = `${one.stdout ?? ""}${one.stderr ?? ""}`;
       assert(
         (one.status ?? -1) !== 0,
@@ -616,13 +764,26 @@ export async function attributionCases(
       (r.status ?? -1) === 0 && note !== "",
       `case 15n: twelve read-only tests pass and print the note (status ${r.status}, note ${JSON.stringify(note.slice(0, 160))})`,
     );
-    const listed = note.slice(note.indexOf("): ") + 3).split(", ").filter(Boolean);
-    const last = listed[listed.length - 1] ?? "";
+    const listed = note
+      .slice(note.indexOf("): ") + 3)
+      .split(", ")
+      .filter(Boolean);
+    // The full paths the loop printed, reduced to the fixture basenames. The cap is
+    // what this asserts, not the order: `reader-N.ts` is the name `shapeFixture` gives
+    // the Nth reader, and the note caps at ten NAMES while still counting twelve TESTS
+    // in its own tally.
+    const bases = listed.map((l) =>
+      l
+        .trim()
+        .replace(/^.*\//, "")
+        .replace(/\s*\(first 10\)\.$/, ""),
+    );
     assert(
       listed.length === 10 &&
-        /^reader-\d+\.ts$/.test(listed[0] ?? "") &&
-        /\.\.\.$|^reader-9\.ts\.?$/.test(last),
-      `case 15n: the note names at most the first 10 readers of twelve (${JSON.stringify(listed)})`,
+        bases.every((b) => /^reader-\d+\.ts$/.test(b)) &&
+        note.startsWith(NOTE_PREFIX) &&
+        note.includes("12 test(s)"),
+      `case 15n: the note caps at 10 of 12 readers while tallying all 12 (${JSON.stringify(listed)})`,
     );
     const clean = runLoop([CLEAN_FIXTURE]);
     const cleanOut = `${clean.stdout ?? ""}${clean.stderr ?? ""}`;

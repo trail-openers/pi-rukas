@@ -109,9 +109,7 @@ export async function attributionRun(
   // pre-fix replay charged the whole shard to whichever slot was reached FIRST. With
   // the innocent job first, the pre-fix code charged IT its neighbour's bytes and
   // this case could never be red.
-  const argv = noOverride
-    ? [loop, ...files]
-    : [loop, "--job-log-dir", logDir, ...files];
+  const argv = noOverride ? [loop, ...files] : [loop, "--job-log-dir", logDir, ...files];
   const child = spawn("bash", argv, {
     cwd: path.join(import.meta.dirname, ".."),
     env: env ?? attributionEnv(),

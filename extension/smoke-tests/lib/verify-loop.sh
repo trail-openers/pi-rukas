@@ -182,7 +182,7 @@ chmod 700 "$RUN_DIR" 2>/dev/null || true
 # The three names are the whole gate's read path — the arming half dot-sources the
 # record half, so a record file that failed to load would leave the loop counting
 # nothing and calling that cleanliness.
-for _forge_fn in forge_violations_for forge_job_log_path record_forge_calls forge_violated forge_job_verdict forge_violation_report; do
+for _forge_fn in forge_violations_for forge_job_log_path record_forge_calls forge_violated forge_job_verdict forge_violation_report forge_read_note; do
   if [ "$(type -t "$_forge_fn")" != function ]; then
     echo "error: verify-loop: lib/verify-forge-isolation.sh did not define $_forge_fn — the forge gate is broken; refusing to run" >&2
     exit 2
@@ -402,6 +402,18 @@ names=()
 # are joined to `names` below so the summary, the tally and the report count them.
 pool_collect "$RUN_DIR" -- "$@"
 total=${#JOB_TESTS[@]}
+# The `index<TAB>path` map the read note reads back, built once after collection from
+# the pool's own array. The record half holds the per-job tallies and the replay holds
+# the paths, and only their pairing says WHICH test made the reads — so the map is
+# handed down rather than re-derived inside the note, which cannot reach a name it
+# never collected. Kept out of the replay loop itself because that loop reads
+# `JOB_TESTS` for its own purposes and the note must not depend on the order those
+# reads happen in.
+FORGE_READ_MAP=""
+for ((i = 0; i < total; i++)); do
+  FORGE_READ_MAP="${FORGE_READ_MAP:+$FORGE_READ_MAP
+}$i	${JOB_TESTS[$i]}"
+done
 trap 'interrupt_now 130' INT
 trap 'interrupt_now 143' TERM
 run_pool "$VERIFY_TEST_JOBS"
@@ -481,6 +493,16 @@ done
 # #2787 — a degraded forge gate fails the RUN rather than warning past it (its own
 # sourced half; shares only `names`/`_extra_captures` with this replay).
 forge_gate_verdict
+
+# #2787 — the read tally. One note line, on stdout, after the replay and before the
+# reporting half, naming the tests whose calls the shim refused as reads. It is here
+# rather than in `report_results` because the reporter's stdout contract is pinned
+# (digest mode prints exactly `P: <n>  F: 0` on an all-pass run, and normal mode
+# prints nothing), and a disclosure that belongs to the GATE travels with the gate:
+# a run whose gate armed nothing gets no note, because it recorded nothing.
+if [ "$(type -t forge_read_note 2>/dev/null)" = function ]; then
+  forge_read_note "$RUN_DIR" "$FORGE_READ_MAP"
+fi
 
 # The ceiling verdict and the `TIME <seconds> <file>` lines are emitted by
 # emit_run_timings, in verify-timing.sh — the half that owns both records, and

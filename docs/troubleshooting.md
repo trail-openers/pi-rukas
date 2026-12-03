@@ -4847,6 +4847,23 @@ When the suite is on the critical path of a **gate** rather than a developer's o
 
 ### A smoke test failed with `FORGE-CALL … logged <N> forge call(s)` and a number it never produced
 
+**Read calls are not failures.** The refusing shim classifies every call it logs, and the
+token it writes decides what a run does with it. A line beginning `FORGE-CALL` is a WRITE
+or an unrecognised shape and fails the run; a line beginning `FORGE-READ` is a call that
+cannot change anything on the forge — `gh issue view`, `gh pr list`, `gh pr checks`,
+`gh pr diff`, `gh release list`, `gh label list`, `gh run view --log`, and a bare
+`gh api <path>` with no `-X`/`-f`/`--input` — and contributes nothing to any count. At
+the end of a run that recorded reads, one `note: <N> test(s) made refused read-only forge
+calls (hermeticity debt, not a failure): …` line names up to ten of them. That note is a
+disclosure, not a verdict: the calls were still REFUSED with exit 97, so a test that
+needed their output got none, and the note is the suite's own record of which tests
+believe they do. `gh api user` and anything under `graphql` are deliberately counted as
+writes — the first because the gate's own self-check probes it and an excused probe would
+silence the only evidence a generated shim is a gate at all, the second because a
+mutation hides in its payload. The allow-list is the reason an unusual shape counts
+against you rather than for you: a verb nobody vouched for is a failing shape until the
+classifier vouches for it (`extension/smoke-tests/lib/verify-forge-classify.sh`).
+
 **Symptom.** In a concurrent run (`PI_ENSEMBLE_VERIFY_TEST_JOBS` above 1, which is CI's 4-per-shard and the shipped default 2), a test fails with a `✗ FORGE-CALL <file> — the offline suite's refusing shim logged <N> forge call(s)` line where `<N>` is a byte count the test never produced — often 3 or 4 digits from a test that made no forge call at all. Run alone (`JOBS=1`) the same file is green, and the *real* offender is elsewhere in the same shard.
 
 **Cause.** The refusing `gh`/`glab` shims the forge-isolation gate generates append one `FORGE-CALL <cli> <verb>` line per call to `FORGE_VIOLATION_LOG`. While that variable named **one file for the whole run**, every job in the pool appended to it and the replay charged its accumulated size to whichever slot drained first — so the count was the shard's, the name was arbitrary, and truncating the log after the first read hid the offender from the rest of the shard. A count could only ever be trusted by the job that wrote it.

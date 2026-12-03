@@ -16,6 +16,20 @@
 # executed: no `set -u` here (verify-loop.sh sets it), and every name is defined
 # before use in the sourcing order.
 
+# Read the two classifier tokens, or supply both. Sourced here as well as by the
+# shim half because the recorder and the classifier must agree on the strings that
+# appear in the log: the recorder greps for them and the shim writes them, and the
+# day the two spellings differ is the day the gate reports every test clean. Read
+# from this file's own directory, never from an inherited value, and defaulted rather
+# than trusted because the recorder's job is the verdict — a missing classifier must
+# not turn a real write into an uncounted line, which is why the fallback is the
+# literal tokens and never an empty string that would match everything.
+if ! . "$(dirname "${BASH_SOURCE[0]}")/verify-forge-classify.sh" 2>/dev/null \
+  || [ -z "${FORGE_READ_TOKEN:-}" ] || [ -z "${FORGE_CALL_TOKEN:-}" ]; then
+  FORGE_READ_TOKEN="FORGE-READ"
+  FORGE_CALL_TOKEN="FORGE-CALL"
+fi
+
 # Where job <idx>'s violation log lives, echoed as a path. Written by the CHILD's
 # own shim and read by `record_forge_calls` after the job finishes.
 #
@@ -57,6 +71,35 @@ forge_job_log_path() {
 # reset — truncating one log after a replay is exactly what charged the first job of
 # a shard for the whole shard's calls, which is the failure mode this half exists to
 # remove.
+# The bytes this job's log holds that are VIOLATIONS, echoed for the verdict. A read
+# line is deliberately NOT counted, so a test that only read is recorded as zero — a
+# real zero, from a record that exists, and not an absent record.
+#
+# Bytes and not lines because that is the instrument this record has always used and
+# the one the attribution cases assert on (the '[1-9][0-9]* byte(s)' pattern); only
+# the SET of counted lines changed when reads arrived, from every line the shim wrote
+# to the lines it wrote as violations.
+#
+# Anchored at the start of a line rather than matching anywhere, so an argument that
+# happened to contain the token could not promote itself into the count — and, on the
+# other side, could not hide a write by mentioning the read token.
+#
+# Defined OUTSIDE `record_forge_calls`, and NOT inside a conditional: this half is
+# sourced once, in the parent, and the isolation half reaches it through
+# `record_forge_calls`. A definition wrapped in `if ! . other-file; then ... fi` is
+# only reached when the source fails — which is exactly the path that never happens,
+# so the function is never defined and every count becomes `command not found` and an
+# empty string. That shape was tried here and the symptom was a suite that reported
+# every test clean. Keep it a top-level definition.
+_forge_violation_bytes() {
+  local log="$1" bytes=0
+  if [ -n "$log" ] && [ -f "$log" ]; then
+    bytes=$(head -n 2000 "$log" 2>/dev/null | grep -E "^$FORGE_CALL_TOKEN " 2>/dev/null | wc -c 2>/dev/null)
+  fi
+  case "$bytes" in '' | *[!0-9]*) bytes=0 ;; esac
+  printf '%s' "$bytes"
+}
+
 record_forge_calls() {
   local idx="$1" run_dir="$2" log="$3" size=0
   if [ -z "$run_dir" ] || [ -z "$idx" ]; then return 0; fi
@@ -95,29 +138,26 @@ record_forge_calls() {
     log="${FORGE_JOB_LOG_DIR_RESOLVED:-$_forge_log_dir}/${FORGE_JOB_LOG_PREFIX}.shared.violations"
   fi
   if [ -n "${_forge_forces_shared:-}" ]; then
-    size=0
-    if [ -f "$log" ]; then
-      size=$(wc -c <"$log" 2>/dev/null)
-    fi
+    size=$(_forge_violation_bytes "$log")
     case "$size" in ''|*[!0-9]*) size=0 ;; esac
     if ! : >"$run_dir/$idx.forgecalls" 2>/dev/null; then return 0; fi
     printf '%s\n' "$size" >"$run_dir/$idx.forgecalls" 2>/dev/null || return 0
     _forge_keep_lines "$log" "$run_dir" "$idx"
+    _forge_keep_reads "$log" "$run_dir" "$idx"
     # The shared log is NOT removed here. That is the defect being reproduced: the
     # pre-fix recorder read one log and the rest of the run's jobs then saw nothing,
     # so a mutant that cleaned up after itself would not reproduce the shape.
     return 0
   fi
   if [ -z "$log" ]; then return 0; fi
-  if [ -f "$log" ]; then
-    size=$(wc -c <"$log" 2>/dev/null)
-  fi
+  size=$(_forge_violation_bytes "$log")
   case "$size" in ''|*[!0-9]*) size=0 ;; esac
   if ! : >"$run_dir/$idx.forgecalls" 2>/dev/null; then return 0; fi
   printf '%s\n' "$size" >"$run_dir/$idx.forgecalls" 2>/dev/null || return 0
   # Read BEFORE the removal below: once the job's log is gone these are the only
   # bytes that say what the job reached.
   _forge_keep_lines "$log" "$run_dir" "$idx"
+  _forge_keep_reads "$log" "$run_dir" "$idx"
   # The job's own log is removed so a reused index can never inherit another job's
   # bytes — unless the caller named the log directory outright. The isolation half
   # records that choice in `FORGE_JOB_LOG_DIR_KEPT` when the run was given
@@ -135,8 +175,15 @@ record_forge_calls() {
   return 0
 }
 
-# Keep the first few `FORGE-CALL` lines of a job's log as the run's own, so the
-# failure line can name the CLI and the verb rather than a byte count alone.
+# Keep the first few violation lines of a job's log as the run's own, so the failure
+# line can name the CLI and the verb rather than a byte count alone.
+#
+# VIOLATIONS ONLY: a job whose log mixes reads and writes must not spend its three
+# report lines on `gh issue view` calls that are not the reason it failed. The
+# pre-classification shim wrote one shape and this filter was a prefix match on it;
+# with reads in the same file, a bare prefix match would have let the reads crowd the
+# writes out of the report entirely — the failure would print its least important
+# lines. The read tally has its own record and its own line.
 #
 # FIRST DISTINCT lines, not first lines: a test that retried one call 40 times
 # would otherwise spend the whole budget repeating itself, while four distinct
@@ -150,8 +197,44 @@ _forge_keep_lines() {
   local log="$1" run_dir="$2" idx="$3"
   [ -n "$log" ] && [ -n "$run_dir" ] && [ -n "$idx" ] || return 0
   [ -f "$log" ] || return 0
-  head -n 200 "$log" 2>/dev/null | sort -u | head -n 3 >"$run_dir/$idx.forgecalls.lines" 2>/dev/null
+  head -n 200 "$log" 2>/dev/null | grep -F -- "$FORGE_CALL_TOKEN " 2>/dev/null \
+    | sort -u | head -n 3 >"$run_dir/$idx.forgecalls.lines" 2>/dev/null
   return 0
+}
+
+# The read tally of one job, as the run's own record: `$run_dir/<idx>.forgereads`.
+#
+# A count, not the lines. The lines would put an issue's text or a repository path
+# into a file the summary reads, and the whole reason the record half keeps three
+# distinct VERBS rather than arguments is that arguments are where a body sits. What
+# a reader needs about a read is only "this test made reads" — which shape, is
+# available in the job's own log while the run lives, and is deliberately not copied
+# into anything the report prints.
+#
+# Best-effort, like the violation lines: the note line is a disclosure, and a run
+# whose disclosure could not be written still has its verdict.
+_forge_keep_reads() {
+  local log="$1" run_dir="$2" idx="$3" n=0
+  [ -n "$log" ] && [ -n "$run_dir" ] && [ -n "$idx" ] || return 0
+  [ -f "$log" ] || return 0
+  n=$(head -n 2000 "$log" 2>/dev/null | grep -c -F -- "$FORGE_READ_TOKEN " 2>/dev/null)
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  [ "$n" -gt 0 ] || return 0
+  printf '%s\n' "$n" >"$run_dir/$idx.forgereads" 2>/dev/null || return 0
+  return 0
+}
+
+# Does this job's record show read-only forge calls? Echoes the count when it does and
+# returns non-zero when it does not — including when the record is ABSENT, which is
+# the same answer as zero for this consumer: the note line is a disclosure, and an
+# absent record simply means nothing was tallied. (The violation count keeps the
+# opposite rule — an absent record there is unattributable, never a pass.)
+forge_reads_for() {
+  local idx="$1" run_dir="$2" f
+  [ -n "$run_dir" ] || return 1
+  f="$run_dir/$idx.forgereads"
+  [ -s "$f" ] || return 1
+  head -n 1 "$f" 2>/dev/null
 }
 
 # The kept lines of one finished test, echoed for the failure line. Returns non-zero
@@ -166,16 +249,22 @@ forge_violation_lines_for() {
   cat "$f" 2>/dev/null
 }
 
-# The first few distinct `FORGE-CALL` lines of a log, joined with `|`, echoed
-# straight from the log path. `forge_job_verdict` reads this while the log still
-# exists — the record file it also writes is per-name, and under the shared-log
-# canary mutant the shipped per-index names are exactly what the mutant does NOT
-# produce, so a report that could only be built from the record would go silent on
-# the shape it exists to catch.
+# The first few distinct VIOLATION lines of a log, joined with `|`, echoed straight
+# from the log path. `forge_job_verdict` reads this while the log still exists — the
+# record file it also writes is per-name, and under the shared-log canary mutant the
+# shipped per-index names are exactly what the mutant does NOT produce, so a report
+# that could only be built from the record would go silent on the shape it exists to
+# catch.
+#
+# Filtered to the violation token, and the filter is what makes the line safe to
+# print: with reads in the same file, an unfiltered `sort -u | head -3` would quite
+# often report three `gh issue view` lines for a job that failed on a `gh pr create`,
+# which is a report that points a reader at the wrong call.
 forge_violation_log_lines() {
   local log="${1:-}"
   [ -n "$log" ] && [ -f "$log" ] || return 0
-  head -n 200 "$log" 2>/dev/null | sort -u | head -n 3 | tr '\n' '|'
+  head -n 200 "$log" 2>/dev/null | grep -E "^$FORGE_CALL_TOKEN " 2>/dev/null \
+    | sort -u | head -n 3 | tr '\n' '|'
 }
 
 # True when this job's record says it reached a forge CLI — a record that EXISTS
@@ -208,6 +297,9 @@ forge_job_verdict() {
   # the bystander, which is exactly the mutant this case has to show failing.
   local lines
   lines="$(forge_violation_log_lines "$log")"
+  # The read tally is taken from the SAME read of the SAME file, so a passing test's
+  # reads are recorded in the branch below that returns without printing anything —
+  # a disclosure has to survive the verdict that did not need it.
   record_forge_calls "$idx" "$run_dir" "$log"
   # `return 0` here would be read by the replay as THIS TEST's exit code, and a test
   # that failed on its own assertion would be reported as passing with its output
@@ -216,14 +308,14 @@ forge_job_verdict() {
   forge_violated "$idx" "$run_dir" || return "$test_rc"
   {
     printf '✗ FORGE-CALL: %s reached a real forge CLI through the offline suite'"'"'s refusing shim\n' "$t"
-    # The count is BYTES — what the shim appended, not how many calls it was — so
-    # the named calls print beside them. Byte-count-alone is the shape that made a
+    # The count is BYTES of the violation lines the shim appended — reads excluded —
+    # so the named calls print beside them. Byte-count-alone is the shape that made a
     # shard fail on a number its first test never earned, with nothing to read.
     # The lines are read from the job's OWN log argument, not from the kept record:
     # under the shared-log canary mutant the record files are per-name artifacts of
     # the shipped shape, and a report that could only be written from them would
     # print nothing for the very mutant the gate is supposed to catch.
-    printf '  %s byte(s) recorded; named calls: %s\n' \
+    printf '  %s byte(s) of writes recorded; named write shapes: %s\n' \
       "$(forge_violations_for "$idx" "$run_dir")" \
       "$lines"
   } >>"$cap" 2>/dev/null
@@ -239,7 +331,7 @@ forge_violation_report() {
   local idx="$1" run_dir="$2" t="$3" log="${4:-}" lines
   lines="$(forge_violation_log_lines "$log")"
   [ -n "$lines" ] || lines="$(forge_violation_lines_for "$idx" "$run_dir" | tr '\n' '|')"
-  echo "✗ FORGE-CALL $t — the offline suite's refusing shim logged $(forge_violations_for "$idx" "$run_dir") byte(s) (see smoke-tests/lib/verify-forge-isolation.sh)"
+  echo "✗ FORGE-CALL $t — the offline suite's refusing shim logged $(forge_violations_for "$idx" "$run_dir") byte(s) of WRITE or unknown-shape forge calls (see smoke-tests/lib/verify-forge-isolation.sh)"
   if [ -n "$lines" ]; then
     # The record is ONE line per call; the kept fallback is joined with `|`. Either
     # way the reader sees the CLI and the verb rather than a bare byte count.
@@ -248,8 +340,11 @@ forge_violation_report() {
     done
   else
     # Absent is not zero, and here it is not silence either: the count decided the
-    # failure and the record could not say what it was about.
-    echo "  (the job's log named no call — the byte count is recorded, what it reached is not)"
+    # failure and the record could not say what it was about. A job whose log held
+    # ONLY reads cannot reach this branch — reads are not counted, so it would not be
+    # reported as a violation at all — which is why this line still means what it
+    # says: something was counted, and its shape is unknown.
+    echo "  (the job's log named no write — the byte count is recorded, what it reached is not)"
   fi
 }
 
@@ -264,4 +359,76 @@ forge_violations_for() {
   f="$run_dir/$idx.forgecalls"
   [ -f "$f" ] || return 1
   head -n 1 "$f" 2>/dev/null
+}
+
+# The ONE note line for a finished run, when any test made refused read-only calls.
+#
+# Why a note and not a failure, and why still printed: a read cannot post anything, so
+# a test that read did not do the thing this gate exists to stop, and 110 offline test
+# files failing on it (CI's run 47152802003) would have made the gate pure noise — a
+# gate that always fails is a gate people route around. But a run that stayed silent
+# about the same 110 files said "no offline test touched a forge", and that is a
+# confident wrong answer. The note keeps the fact in the output and moves the verdict
+# to where it belongs: the writes.
+#
+# Printed once, at the end, on stdout, naming at most ten tests. The cap is not
+# cosmetic: the driver's tail window is 800 chars at its tightest call site and an
+# unbounded list of 110 names would push the run's own summary out of it. "first 10"
+# is said rather than implied, so a reader counting three names does not conclude the
+# run saw three.
+#
+# The count is of TESTS, not calls — the reader's question is how much of the suite
+# carries the debt, and a call count would be dominated by whichever test retried.
+#
+# `names_for` is the replay's own `index<TAB>path` map, passed in rather than
+# re-derived: the record half has the per-job records and the replay has the test
+# paths, and only their pairing says WHICH test made the reads. A record with no
+# pairing prints its index, which is an honest gap rather than a blank.
+forge_read_note() {
+  local run_dir="$1" map="${2:-}" names=() n label f base
+  [ -n "$run_dir" ] || return 0
+  # The records are collected in the order the GLOB expands them, which for numeric
+  # job indexes is lexicographic: `1, 10, 11, 12, 2, …`. The cap below keeps the FIRST
+  # ten, so an unsorted collection would show the first nine jobs plus job 10 and omit
+  # job 9 — an arbitrary ten out of however many there were. `sort -n` on the index
+  # makes the ten kept the ten lowest-indexed, which is the ten a reader would name.
+  local recs=()
+  for f in "$run_dir"/*.forgereads; do
+    [ -f "$f" ] || continue
+    base="${f##*/}"; base="${base%.forgereads}"
+    case "$base" in '' | *[!0-9]*) base="" ;; esac
+    recs+=("$base")
+  done
+  if [ "${#recs[@]}" -gt 0 ]; then
+    # `sort -n` over the collected indexes, then re-derive the file name from each —
+    # never trusting the glob's order again.
+    recs=($(printf '%s\n' "${recs[@]}" | sort -n))
+  fi
+  for base in "${recs[@]}"; do
+    [ -n "$base" ] || continue
+    # The INDEX, not the file name: `forge_reads_for` adds the suffix itself, so
+    # handing it `0.forgereads` asked it for `0.forgereads.forgereads`. That read as
+    # "no record" for every job, the note printed nothing, and the whole disclosure
+    # half looked like it worked because nothing in it ever failed.
+    f="$run_dir/$base.forgereads"
+    [ -f "$f" ] || continue
+    n="$(forge_reads_for "$base" "$run_dir")" || continue
+    [ -n "$n" ] && [ "$n" != "0" ] || continue
+    label="${map:+$(printf '%s\n' "$map" | grep -m1 -F -- "$base"$'\t' | cut -f2-)}"
+    [ -n "$label" ] || label="job $base"
+    names+=("$label")
+  done
+  [ "${#names[@]}" -gt 0 ] || return 0
+  # At most ten names, and the cap said out loud. `paste` would be the short form and
+  # is not used because a test path containing a tab would silently merge two names;
+  # the loop is three lines and cannot.
+  local i=0 shown=()
+  for label in "${names[@]}"; do
+    [ "$i" -lt 10 ] || break
+    shown+=("$label")
+    i=$((i + 1))
+  done
+  printf 'note: %s test(s) made refused read-only forge calls (hermeticity debt, not a failure): %s (first 10).\n' \
+    "${#names[@]}" "$(printf '%s\n' "${shown[@]}" | paste -sd ',' - | sed 's/,/, /g')"
+  return 0
 }
