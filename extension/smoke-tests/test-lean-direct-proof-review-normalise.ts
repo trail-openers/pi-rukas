@@ -10,6 +10,7 @@
  *    reads a reply: the first one, the re-ask's answer and the path re-ask's answer.
  */
 import { parseProofReply, proofReplyEvidence } from "../src/lean-direct-proof-review-checks.ts";
+import { normalisedNote } from "../src/lean-direct-proof-review-normalise.ts";
 import { reaskProofReply } from "../src/lean-direct-proof-review-reask.ts";
 import { REGRESSION_CHECK, direct, invariants, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import {
@@ -44,6 +45,19 @@ for (const line of [
   "**Issue #2 (high)** the parser drops x",
   "- Bug 3 [MEDIUM]: the parser drops x",
   "Bug: HIGH, the parser drops x",
+  "HIGH: none of the inputs is validated",
+  "HIGH - the parser drops x",
+  "Medium — the parser drops x",
+  "**High** the parser drops x",
+  "### HIGH",
+  "[High] the parser drops x",
+  "HIGH/CRITICAL: the parser drops x",
+  "CRITICAL bug 2: the parser drops x",
+  "Problem 1 (HIGH severity): the parser drops x",
+  "Defect 1 (High, reproduced): the parser drops x",
+  "P0: the parser drops x",
+  "[P1] the parser drops x",
+  "1. BLOCKER: the parser drops x",
   "Defect A: the parser drops x (HIGH)",
   "- the parser drops x (HIGH)",
   "- the parser drops x; severity: high",
@@ -59,14 +73,38 @@ for (const text of [
     "I read the change.\n\n- the parser keeps x\n- the cache is cleared\n\nNo defect I can prove.",
   ),
   done("The issue asks for a highlight; nothing here allows a lower bound."),
+  // Ordinary prose that opens with, or holds, a severity word.
+  ...[
+    "High-level summary: the change is correct.",
+    "- Low risk overall, nothing provable.",
+    "Critical paths are covered by the existing tests.",
+    "Medium confidence that nothing is wrong.",
+    "**Low risk** overall.",
+    "Low-risk change: one line.",
+    "High- and low-level callers are unchanged.",
+    "High, medium and low limits are honoured.",
+    "High severity defects were not found.",
+    "Issue 42: high limits are honoured.",
+    "Issue #7: High-level callers are unchanged.",
+    "The loop swaps arr[low] and arr[high] correctly.",
+    "My confidence is good (high).",
+    "Severity: low-level detail is out of scope.",
+    "Blockers were not found; p0: 3 ms is the fastest percentile.",
+    // Decided: a severity whose WHOLE value is none, 0 or n/a states that there is no finding.
+    "HIGH: none",
+    "- **CRITICAL:** None.",
+    "Critical issues: 0",
+    "| HIGH | none |",
+    "P0: n/a",
+  ].map(done),
 ]) {
   const r = parseProofReply(text);
   assert(r.ok && r.findings.length === 0, `(Z) a clean reply stays clean: ${JSON.stringify(text)}`);
   assert(proofReplyEvidence(text).shaped === 0, "(Z) and leaves no evidence");
 }
-// The re-ask cannot answer "no findings" over such a line, done line or not.
-for (const text of [done("HIGH | a.sh | sh a.sh | x"), "Defect 1 (CRITICAL): data loss"]) {
-  const r = await reaskProofReply(
+/** A first reply `text`, re-asked into a bare done line. */
+const reaskedToNone = (text: string) =>
+  reaskProofReply(
     { continueSession: async () => ({ ok: true, text: "REVIEW: DONE", usage: USAGE, ms: 1 }) },
     {
       reviewer: {
@@ -85,7 +123,15 @@ for (const text of [done("HIGH | a.sh | sh a.sh | x"), "Defect 1 (CRITICAL): dat
       rows: [],
     },
   );
+// The re-ask cannot answer "no findings" over a stated one, done line or not.
+for (const text of [done("HIGH | a.sh | sh a.sh | x"), "Defect 1 (CRITICAL): data loss"]) {
+  const r = await reaskedToNone(text);
   assert(!r.ok && /no finding over a first reply/.test(r.why), `(Z) refused: ${text}`);
+}
+// Over ordinary prose that only lost its done line, a truthful "no findings" completes.
+for (const text of ["High-level summary: the change is correct.", "- Low risk overall."]) {
+  const r = await reaskedToNone(text);
+  assert(r.ok && r.findings.length === 0, `(Z) a truthful answer completes: ${text}`);
 }
 
 // (N) what is read, what is said of it, and the same lines in the evidence.
@@ -106,8 +152,8 @@ const read: [string, string, number, string[], string[]][] = [
   ],
   ["comma", `Findings, worst first:\n${V}`, 1, ["heading"], ["Findings, worst first:"]],
   [
-    "a list restating every finding",
-    `Findings:\n1. **HIGH - x is dropped**\ndetail\n\n2. LOW - the cache\n\nBoth ran red.\n\n${V}\n${W}`,
+    "prose above the heading",
+    `I read the high-level design.\n- ran the suite\n\nFindings:\n\n${V}\n\n${W}`,
     2,
     ["heading"],
     ["Findings:"],
@@ -157,17 +203,28 @@ const unread: [string, string][] = [
   ["a numbered heading", `1. Findings:\n${V}`],
   ["a dash heading", `Findings - the cache leaks:\n${V}`],
   ["half-bold heading", `${bold("Findings")} the cache leaks:\n${V}`],
+  ["a heading between findings", `${V}\nFindings:\n${W}`],
   ["two headings", `Findings:\n${V}\nFindings (more):\n${W}`],
   ["a heading after the findings", `${V}\nFindings:\n- the cache leaks`],
-  ["more items than findings", `Findings:\n- the parser drops x\n- the cache leaks\n${V}`],
-  ["an item after the findings", `Findings:\n- the parser drops x\n${V}\n- the cache leaks`],
-  ["more paragraphs than findings", `Findings:\n\nx is dropped.\n\nThe cache leaks.\n\n${V}`],
-  ["more severities than findings", `HIGH: x\nLOW: the cache\n\nFindings:\n${V}`],
-  ["more defects than findings", `Defect 1 (HIGH): x\nDefect 2 (LOW): y\n\nFindings:\n${V}`],
+  ["an unclosed parenthesis heading", `Findings (the cache leaks)\n${V}`],
+  ["an unclosed comma heading", `Findings, the cache leaks\n${V}`],
+  ["an inner colon before a parenthesis", `Findings (one): the cache leaks (b):\n${V}`],
+  // The heading covers grammar findings and nothing else, however many there are.
+  ["an item under the heading", `Findings:\n- auth is bypassed (no check)\n${W}`],
+  ["an item among the findings", `Findings:\n${V}\n- the cache leaks\n${W}`],
+  ["an item after the findings", `Findings:\n${V}\n\n1. the cache leaks`],
+  ["a paragraph under the heading", `Findings:\n\nThe cache leaks.\n\n${V}`],
+  ["a severity above the heading", `1. HIGH: auth is bypassed, no check\n\nFindings:\n${W}`],
+  ["a severity mid-line above", `Also, HIGH: auth is bypassed.\n\nFindings:\n${W}`],
+  ["a lower severity mid-line above", `Also, high: auth is bypassed.\n\nFindings:\n${W}`],
+  ["a severity with no label above", `One HIGH defect has no check.\n\nFindings:\n${W}`],
+  ["a severity after the findings", `Findings:\n${W}\nAlso, HIGH: auth is bypassed.`],
+  ["a defect above the heading", `Defect 1 (High): x\n\nFindings:\n${V}`],
   ["unknown severity", V.replace("HIGH", "severe")],
   ["bold unknown severity", bold(V.replace("HIGH", "Blocker"))],
   ["half-bold", V.replace("FINDING:", "**FINDING:**")],
   ["inner bold", bold(V.replace("the parser", "**the parser**"))],
+  ["an uneven emphasis", `${bold(V)}*`],
   ["triple emphasis", `*${bold(V)}*`],
   ["bold bullet", `- ${bold(V)}`],
   ["bullet", `- ${V}`],
@@ -179,6 +236,22 @@ for (const [tag, body] of unread)
 for (const text of [V, `${V}\n**REVIEW: DONE**`, `${V}\nReview: done`])
   assert(!parseProofReply(text).ok, `(U) the done line stays strict: ${JSON.stringify(text)}`);
 
+// (L) reading is linear in a line's length: each took seconds when the shape test backtracked.
+for (const line of ["*".repeat(100_000), `1.${" ".repeat(100_000)}x`, "(".repeat(100_000)]) {
+  const t0 = performance.now();
+  parseProofReply(done(line));
+  const ms = performance.now() - t0;
+  assert(ms < 2_000, `(L) a 100,000-character line is read in ${ms.toFixed(0)} ms`);
+}
+
+// (D0) the skipped heading is neutralised like every other quoted text.
+{
+  const n = normalisedNote([{ kinds: ["heading"], skipped: ["Findings (<<<x):"] }, undefined]);
+  assert(
+    n.token === " normalised=heading" && n.skipped === "; SKIPPED: Findings (‹‹‹x):",
+    `(D0) ${JSON.stringify(n)}`,
+  );
+}
 // (D1) the c55 heading is read without a re-ask, and the reason says what was skipped.
 {
   const s = seam({ ok: true, text: done(FINDING), usage: USAGE, ms: 9 });
@@ -241,6 +314,17 @@ for (const text of [V, `${V}\n**REVIEW: DONE**`, `${V}\nReview: done`])
       / normalised=bold,case,heading\b/.test(reason) &&
       /; SKIPPED: Findings:; DISCLOSED/.test(reason),
     `(D4) the path re-ask's normalising is disclosed (${reason})`,
+  );
+}
+// (D5) a path re-ask answer that re-paths nothing is not used, so nothing was normalised.
+{
+  const refused = done(FINDING.split(CHECK).join("gone.sh"));
+  const s = seam({ ok: true, text: `Findings:\n${refused}`, usage: USAGE, ms: 9 });
+  const r = await direct(reviewer({}, refused, withSession), undefined, { continueSession: s.fn });
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    /reaskPaths=1 repathed=0/.test(reason) && !/normalised=|SKIPPED/.test(reason),
+    `(D5) an unused answer adds no token (${reason})`,
   );
 }
 

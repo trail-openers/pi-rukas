@@ -83,15 +83,16 @@ const FINDING_LINE =
  * `Finding #1:`, `FINDINGS:`, `FINDING -`, `CRITICAL FINDING |` — or a markdown table row that names
  * one. Such a line must then match the grammar exactly. Prose that mentions a finding mid-sentence
  * is not shaped like one and stays readable.
+ * No two neighbouring repeats can match the same text, so a long line is read in linear time.
  */
-const LOOKS_LIKE_FINDING = /^\W*(\d+[.)]\s*)?\**\s*(critical\s+)?findings?\b/i;
+const LOOKS_LIKE_FINDING = /^\W*(?:\d+[.)]\s*(?:\*+\s*)?)?(?:critical\s+)?findings?\b/i;
 const FINDING_TABLE_ROW = /^\s*\|.*finding/i;
 
 /**
  * Read the reviewer's reply. Strict: the last non-empty line is `REVIEW: DONE`, and every line that
  * looks like a finding must match the grammar exactly once the closed set of formatting repairs is
  * applied (`lean-direct-proof-review-normalise.ts`), or the reply is unreadable. So is a reply with
- * no finding in grammar that states one in prose. A dropped finding would read as a clean review.
+ * no finding in grammar and a line in one of the shapes `statesFinding` knows.
  */
 export function parseProofReply(text: string): ProofReply {
   const raw = text.split("\n").map((l) => l.trim());
