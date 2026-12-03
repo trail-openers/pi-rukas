@@ -327,6 +327,7 @@ async function spawnSpecialistInner(
       start,
       inFlightTools,
       childProgress,
+      observeSegment: segments.observe,
       appendStderr,
       runningState,
       caps,
@@ -344,7 +345,6 @@ async function spawnSpecialistInner(
       ...(reviewBounds.skillRead ? { skillRead: reviewBounds.skillRead } : {}),
     }),
     onLine: (res) => {
-      if (res.agentEnd) lastAgentEnd = segments.observe(res.agentEnd);
       if (res.assistantMessageEnd) lastAssistantMessageEnd = res.assistantMessageEnd;
       // #1827 — the reviewer bounds see every non-echo line. The guard is
       // inside the pump, which is the only caller of the handler; a bound that
