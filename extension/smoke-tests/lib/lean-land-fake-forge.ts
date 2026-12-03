@@ -10,6 +10,7 @@
  */
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { withForge } from "./fake-forge-lock.cjs";
 import { LEAN_FIXTURE_AUTHOR } from "./lean-gh-payloads.ts";
 
 export interface FakeForgeState {
@@ -112,5 +113,7 @@ export function writeFakeForge(
     writeFileSync(path.join(dir, name), `#!/usr/bin/env node\n${SCRIPT}`);
     chmodSync(path.join(dir, name), 0o755);
   }
-  return { read, patch: (over) => write({ ...read(), ...over }) };
+  // Edited under the clients' own lock: a forge read the run did not wait for must not write an
+  // older copy back over the case's edit.
+  return { read, patch: (over) => withForge(file, () => write({ ...read(), ...over })) };
 }

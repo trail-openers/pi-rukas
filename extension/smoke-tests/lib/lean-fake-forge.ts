@@ -13,6 +13,7 @@ import { runWorkLeanVerb } from "../../src/headless/work-lean.ts";
 import { phase1Handlers } from "../../src/lean/command.ts";
 import { type LeanHandlers, runLean } from "../../src/lean/engine.ts";
 import { withEnv } from "./env-scope.ts";
+import { withForge } from "./fake-forge-lock.cjs";
 import { gitTestEnv } from "./git-test-env.ts";
 import { tempGitRepo, worktreeCommit } from "./lean-spec-intake-fixtures.ts";
 
@@ -37,6 +38,8 @@ export interface ForgeState {
   noIssue?: boolean;
   failLabel?: boolean;
   failView?: boolean;
+  /** Every client creates `marker` once it has read the state, then waits `ms` before writing it back. */
+  hold?: { ms: number; marker: string };
 }
 
 export const ISSUE = 7;
@@ -67,7 +70,9 @@ FAKE_FORGE='${file}' FAKE_FORGE_AS=${bin} exec '${process.execPath}' '${cli}' "$
   }
   const read = (): ForgeState => JSON.parse(readFileSync(file, "utf8")) as ForgeState;
   const write = (state: ForgeState): void => writeFileSync(file, JSON.stringify(state));
-  const set = (over: Partial<ForgeState>): void => write({ ...read(), ...over });
+  // Under the clients' own lock: a run may leave a read running past its end.
+  const set = (over: Partial<ForgeState>): void =>
+    withForge(file, () => write({ ...read(), ...over }));
   write({ body, comments: [], foreign: [], labels: {}, calls: [] });
   return {
     name,

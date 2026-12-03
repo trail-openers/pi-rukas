@@ -15,6 +15,11 @@ const argv = process.argv.slice(2);
 const line = argv.join(" ");
 holdForge(file);
 const f = JSON.parse(readFileSync(file, "utf8"));
+// A client a loaded machine has slowed between its read and its write.
+if (f.hold !== undefined) {
+  writeFileSync(f.hold.marker, "");
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, f.hold.ms);
+}
 const save = (): void => {
   writeFileSync(`${file}.next`, JSON.stringify(f));
   renameSync(`${file}.next`, file);
