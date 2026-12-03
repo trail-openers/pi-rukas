@@ -21,16 +21,16 @@ import {
   isHostForkExhaustion,
   pidLimitSnapshot,
 } from "./work-driver-exec-error.ts";
-import {
-  type HangProcess,
-  NO_TREE_CAPTURED,
-  deepestCommands,
-  extractRunningTests,
-  gateHangClause,
-} from "./work-driver-gate-hang.ts";
 import { isToolchainUnsoundFailure } from "./work-driver-toolchain-canary.ts";
-import { VERIFY_SUITE_TIMEOUT_ENV, verifyTimeoutMs } from "./work-driver-verify-budget.ts";
+import { verifyTimeoutMs } from "./work-driver-verify-budget.ts";
 import { isVerifyEnvFaultFailure } from "./work-driver-verify-env-fault.ts";
+import {
+  type KilledGateRun,
+  isTimedOutKill,
+  isVerifyTimeoutFailure,
+  verifyTimeoutFailure,
+} from "./work-driver-verify-timeout-failure.ts";
+import { VERIFY_TIMEOUT_LABEL } from "./work-driver-verify-timeout-label.ts";
 
 /**
  * PR17 — bounded wall-clock for the verify command.
@@ -43,6 +43,20 @@ import { isVerifyEnvFaultFailure } from "./work-driver-verify-env-fault.ts";
  * A second implementation here is the drift the #1509 spec names as the hazard.
  */
 export { verifyTimeoutMs };
+
+// The wall-clock timeout family — its label, its sentence composer, and the readers a
+// gate seam calls — lives in `work-driver-verify-timeout-failure.ts` and
+// `-label.ts` (file-size cap, AGENTS.md §12). Re-exported here because every existing
+// seam, and the test that pins each sentence, imports this module by name.
+export {
+  VERIFY_TIMEOUT_LABEL,
+  boundText,
+  isTimedOutKill,
+  isVerifyTimeoutFailure,
+  type KilledGateRun,
+  verifyHangFailure,
+  verifyTimeoutFailure,
+} from "./work-driver-verify-timeout-failure.ts";
 
 /**
  * #1415 — the bound a develop-pass gate verdict is recorded under, read ONCE
@@ -62,29 +76,32 @@ export function verifyPassTimeoutMs(): number {
   return verifyTimeoutMs();
 }
 
-/** Leads a failure string for a verify run killed at its bound (#1324). */
-export const VERIFY_TIMEOUT_LABEL = "[verify-timeout]";
-
 /**
- * #2799 — leads a failure string for a verify run whose OUTPUT passed the
- * executor's bound. Its own label, and not the timeout one, because the two
- * describe different things and the operator's fix is different: raising a
- * time knob for a run that printed too much changes nothing, and reading a
- * chatty suite as a hung one sends the operator looking for a stall that never
- * happened.
+ * #2799 — leads a failure string for a verify run the executor STOPPED at its output
+ * bound. Its own label, and not the timeout one, because the two describe different
+ * things and the operator's fix is different: raising a time knob for a run that
+ * printed too much changes nothing, and reading a chatty suite as a hung one sends the
+ * operator looking for a stall that never happened.
  *
- * A ROUTING label only. It never sits inside the project's own stream — the in-stream
- * elision notice is `[output elided]` (`exec-tree.ts`) — precisely so bytes the
- * project wrote cannot carry the marker the cap router keys on.
+ * A ROUTING label only, and it belongs to the no-verdict shapes alone. A run the
+ * executor drained to its own exit reached a VERDICT — its exit code — and is reported
+ * as the ordinary red or green that verdict is, with the elision stated in its own
+ * words (see {@link verifyOutputElidedNotice}). Nothing derived from a drained run carries
+ * this label, so nothing derived from one can be routed to a no-verdict cap.
+ *
+ * The label also never sits inside the project's own stream — the in-stream elision
+ * notice is `[output elided]` (`exec-tree.ts`) — precisely so bytes the project wrote
+ * cannot carry the marker the cap router keys on.
  */
 export const VERIFY_OUTPUT_OVERFLOW_LABEL = "[verify-output-overflow]";
 
 /**
- * #2799 — the clause every overflow sentence {@link verifyOutputOverflowFailure}
- * produces carries, and the second thing {@link isVerifyOutputOverflowFailure}
- * matches. A constant rather than a phrase lifted out of the reason template: the
- * sentence around it is composed from the command, the stream and the location, and a
- * substring of those is a thing a later edit could reword out from under the router.
+ * #2799 — the clause every no-verdict overflow sentence
+ * {@link verifyOutputOverflowFailure} produces carries, and the second thing
+ * {@link isVerifyOutputOverflowFailure} matches. A constant rather than a phrase lifted
+ * out of the reason template: the sentence around it is composed from the command, the
+ * stream and the location, and a substring of those is a thing a later edit could reword
+ * out from under the router.
  */
 export const VERIFY_OUTPUT_OVERFLOW_SENTENCE = "the run reached no verdict about the code";
 
@@ -97,24 +114,30 @@ export const VERIFY_OUTPUT_OVERFLOW_CAP_ARM =
   "  if (failures.some(isVerifyOutputOverflowFailure)) return `verify-env:${step}`;\n";
 
 /**
- * #2799 — the failure string for a run whose output passed the executor's bound.
- * Names the stream and the bound, because those are the two facts the operator can
- * act on (make the gate quieter, or bound the run elsewhere), and says plainly that
- * what is shown is a head and a tail — the middle was never seen, so the run reached
- * no verdict about the code.
+ * #2799 — how much of a caller-composed part of an overflow sentence is published.
+ * The import-fault arm's bound (`ENV_FAULT_REASON_MAX`), so the sentences in this
+ * family are published under the same ceiling.
+ */
+const VERIFY_OUTPUT_OVERFLOW_PUBLISHED_MAX = 400;
+
+/**
+ * #2799 — the sentence for a run the executor KILLED at its output bound (the
+ * non-drain shape, and the only shape {@link isVerifyOutputOverflowFailure} answers
+ * to). Names the stream and the bound, because those are the two facts the operator
+ * can act on — make the gate quieter, or bound the run elsewhere — and says plainly
+ * that what is shown is a head and a tail: the middle was never seen, so the run
+ * reached no verdict about the code. That last clause is
+ * {@link VERIFY_OUTPUT_OVERFLOW_SENTENCE}, and it is what routes this failure to a
+ * no-verdict cap rather than `verify-failed`.
  *
- * `omitted` is set when the run was DRAINED past the bound rather than killed by it
- * (the shape the develop and smoke gates get, #2799): the executor then read the run
- * to its end, and this line says so and quotes the pump's own count. The unit is
- * characters throughout, because the pump counts JavaScript string length — UTF-16
- * code units of the decoded stream — not bytes on the pipe.
+ * The bound is stated in characters, because the pump counts JavaScript string length
+ * — UTF-16 code units of the decoded stream — not bytes on the pipe.
  */
 export function verifyOutputOverflowFailure(
   cmd: string,
   where: string,
   stream: string,
   maxBufferChars: number,
-  omitted?: number,
 ): string {
   // The command is the project's own command string, which routinely carries a token
   // or a userinfo password, and this sentence is published to the handoff and the PR.
@@ -123,24 +146,37 @@ export function verifyOutputOverflowFailure(
   // screen no longer recognises.
   const publishedCmd = redactThenBound(cmd, VERIFY_OUTPUT_OVERFLOW_PUBLISHED_MAX).text;
   const publishedWhere = redactThenBound(where, VERIFY_OUTPUT_OVERFLOW_PUBLISHED_MAX).text;
-  const elision =
-    omitted === undefined
-      ? "the output was truncated to its head and tail"
-      : `${omitted} character(s) of the gate's output were omitted between the head and the tail`;
-  return `${VERIFY_OUTPUT_OVERFLOW_LABEL} verify command \`${publishedCmd}\` wrote more than the ${boundText(maxBufferChars)} output bound allows on ${stream} ${publishedWhere} — ${elision}, so ${VERIFY_OUTPUT_OVERFLOW_SENTENCE}; raising a time bound will not help, the run was never stopped by the clock`;
+  return `${VERIFY_OUTPUT_OVERFLOW_LABEL} verify command \`${publishedCmd}\` wrote more than the ${countText(maxBufferChars)} output bound allows on ${stream} ${publishedWhere} — the output was truncated to its head and tail, so ${VERIFY_OUTPUT_OVERFLOW_SENTENCE}; raising a time bound will not help, the run was never stopped by the clock`;
 }
 
 /**
- * #2799 — how much of a caller-composed part of the overflow sentence is published.
- * The import-fault arm's bound (`ENV_FAULT_REASON_MAX`), so the two sentences in this
- * family are published under the same ceiling.
+ * #2799 — the ONE line a drained run's failure text carries about its elision: the
+ * count the pump recorded, in the units the pump counted, with the project's command
+ * named through the same redaction the kill sentence uses.
+ *
+ * This is deliberately NOT {@link verifyOutputOverflowFailure}. A drained run was read
+ * to its own exit and answered with its own exit code, so it reached a VERDICT; the
+ * only thing the bound decided was how much of it is quoted. Uttering the no-verdict
+ * clause over it would route a judged red to `verify-env` and cost the cycle the
+ * corrective round the gate exists to spend.
  */
-const VERIFY_OUTPUT_OVERFLOW_PUBLISHED_MAX = 400;
+export function verifyOutputElidedNotice(cmd: string, omitted: number): string {
+  const publishedCmd = redactThenBound(cmd, VERIFY_OUTPUT_OVERFLOW_PUBLISHED_MAX).text;
+  return `${VERIFY_OUTPUT_ELIDED_LABEL} \`${publishedCmd}\`: ${omitted} character(s) of the gate's output were omitted between the head and the tail — the run was read to its end and judged on its own exit code`;
+}
+
+/**
+ * The tag of {@link verifyOutputElidedNotice}, exported so the test that pins the
+ * wording reads the one the formatter emits. Distinct from the routing label by
+ * design: a drained run's text must be distinguishable from a no-verdict overflow by
+ * the cap router, which reads only the routing label.
+ */
+export const VERIFY_OUTPUT_ELIDED_LABEL = "[output-elided]";
 
 /**
  * A count as a person reads it: whole MiB, else KiB, else the plain count with its
- * unit named. Shares the formatter with the time bound above because both are "the
- * number this run ran under" and an operator reads them in the same sentence.
+ * unit named. Shares its shape with the time bound below because both are "the number
+ * this run ran under" and an operator reads them in the same sentence.
  */
 function countText(count: number): string {
   if (count >= 1024 * 1024 && count % (1024 * 1024) === 0) return `${count / 1024 / 1024} MiB`;
@@ -175,158 +211,6 @@ export const VERIFY_GATE_MAX_BUFFER = OVERFLOW_HEAD_BYTES + OVERFLOW_TAIL_BYTES;
  * that was never declared unattributed.
  */
 export const UNATTRIBUTED_NOTE = "(unattributed — best-effort tail)" as const;
-
-/** The bound as a person reads it: whole minutes, else seconds. */
-export function boundText(ms: number): string {
-  return ms >= 60_000 && ms % 60_000 === 0 ? `${ms / 60_000}-min` : `${Math.round(ms / 1000)}s`;
-}
-
-/**
- * #1324 — the failure string for a verify run killed at its bound. A killed
- * run reached no verdict, so the string names the bound and the knob, never
- * an assertion about the code. `where` completes "exceeded its bound <where>".
- *
- * #1427 — `hang` is what the gate observed about the run it killed: the test
- * names the runner had flagged, the gate's own process tree, and the tail of
- * its output. It is appended as a clause, so the headline still leads with the
- * bound (the `verify-timeout:<step>` cap router and the handoff explainer key on
- * that text), and the operator sees "hung in test X, N process(es) still
- * alive" where earlier cycles could only say "slow".
- *
- * `where` is a string the CALLER composed, so it is the one place a hang report
- * can be attached without threading a structured argument through every gate
- * seam's call site: each site appends the report to its own `where`.
- */
-export function verifyTimeoutFailure(
-  cmd: string,
-  where: string,
-  timeoutMs: number,
-  // #1509 — the knob defaults to the SUITE tier's, because every existing
-  // caller that reaches this function is bounding the full verify command or
-  // the consolidated run of it. A fast- or smoke-tier kill names its own knob
-  // via the explicit argument; guessing the tier from the command string is
-  // the `withFastTier` `cmd !== fullCmd` hazard this avoids.
-  knob = VERIFY_SUITE_TIMEOUT_ENV,
-): string {
-  return `${VERIFY_TIMEOUT_LABEL} verify command \`${cmd}\` exceeded its ${boundText(timeoutMs)} timeout ${where} — the run was killed at the bound (${knob}), so it reached no verdict about the code`;
-}
-
-/**
- * #1427 round 3 — a timeout failure string that ALSO says what hung.
- *
- * The clause goes at the END, after the #1324 sentence, and that position is
- * load-bearing rather than stylistic. `boundFailure`
- * (`work-develop-cap-evidence.ts`) bounds each failure to 800 chars by keeping
- * its TAIL (`extractAttributedTail` → `trimmed.slice(-maxLen)` when there is no
- * `FAILED:` marker, and a timeout string has none). A hang clause spliced into
- * the middle of the sentence therefore pushed the `[verify-timeout]` headline
- * past the 800-char cut in exactly the case the clause exists for — a fan-out
- * whose ten long test names make the clause wide — and the capped failure then
- * read as an ordinary verify failure: `verifyCapFor` keys the
- * `verify-timeout:<step>` cap on that marker, so a killed run was routed to
- * `verify-failed:develop` and the handoff told the operator to look at the diff
- * for a run that reached no verdict at all. Appended last, the marker is always
- * inside the kept tail and the names are what gets clipped — which is the
- * correct trade: the cap is what makes the cycle legible, the names are a bonus.
- */
-export function verifyHangFailure(
-  cmd: string,
-  where: string,
-  timeoutMs: number,
-  run?: KilledGateRun,
-  knob = VERIFY_SUITE_TIMEOUT_ENV,
-): string {
-  const base = verifyTimeoutFailure(cmd, where, timeoutMs, knob);
-  if (run === undefined) return base;
-  return `${base} — ${hangClauseFor(run)}`;
-}
-
-/** The clause half of {@link verifyHangFailure}, composed in one place so the
- *  failure string and the written report cannot describe the kill differently.
- *
- *  #1427 round 4 — this function NEVER walks. The caller captures the tree once,
- *  in the window between the executor's kill and its settle, and hands it in; a
- *  run with no captured tree says so (`no tree was captured`) rather than
- *  forking `ps` on a group that the kill has usually already reaped. A live walk
- *  here was a second snapshot of a dead group — different from the one the
- *  written report describes — paid for on the failure path of a cycle that has
- *  already run out of time. */
-function hangClauseFor(run: KilledGateRun): string {
-  const processes = run.tree?.processes ?? [];
-  // #1427 round 4 — with no rows there is nothing to count, and the clause's
-  // second half carries the reason instead: a walk that collected nothing
-  // reports why it collected nothing, and a caller that captured nothing at all
-  // says `no tree was captured`. Rendering `N process(es) still alive` over an
-  // empty snapshot would claim a live count of zero — the exact false positive
-  // this clause is not allowed to make.
-  const treeUnavailable =
-    run.tree === undefined
-      ? NO_TREE_CAPTURED
-      : (run.tree.treeUnavailable ?? "the walk collected no process rows");
-  return gateHangClause({
-    runningTests: extractRunningTests(run.output),
-    cmd: run.cmd,
-    cwd: run.cwd,
-    timeoutMs: run.timeoutMs,
-    processes,
-    // The processes deeper in the group are the point of the clause in a
-    // failure string: the test name says what hung, the command lines say what
-    // was holding on (in the measured case, a `git remote-http` orphaned by the
-    // test's own already-killed `git pull`). Bounded: two rows, each already
-    // bounded, and the name list itself is bounded by `gateHangClause`, so the
-    // clause cannot outgrow the window that has to carry the headline.
-    ...(processes.length > 0 ? { detail: deepestCommands(processes) } : {}),
-    ...(processes.length === 0 ? { treeUnavailable } : {}),
-  });
-}
-
-/**
- * #1427 — the single hang-report gate for every gate seam: a run gets a report
- * ONLY when the wall clock killed it. `killed` alone is not enough — a run that
- * overflowed `maxBuffer` is killed too, and reporting one as a hang tells the
- * operator the gate stalled when it actually printed too much.
- *
- * `timedOutKill` is the field `execTree` stamps; a test fake or a rethrown
- * fast-tier error that predates it is accepted on the documented shape
- * (`killed` with no `overflow`), which is what those fakes have always carried.
- */
-export function isTimedOutKill(e: {
-  killed?: boolean;
-  timedOutKill?: boolean;
-  overflow?: string;
-}): boolean {
-  if (e.overflow !== undefined) return false;
-  if (e.timedOutKill !== undefined) return e.timedOutKill === true;
-  return e.killed === true;
-}
-
-/**
- * What a gate seam knows about the run it killed, to build a hang report from.
- *
- * #1427 round 4 — `treePid` and `walk` are GONE from this shape. A caller either
- * hands in the tree it captured in its own `catch`, or hands in nothing and the
- * clause says no tree was captured. There is deliberately no way to ask this
- * module to walk: the seam that killed the run is the only place with a chance of
- * seeing the group alive, and a second walk from here is a second, later, worse
- * snapshot of the same kill.
- */
-export interface KilledGateRun {
-  /** The killed run's combined stdout+stderr (the source of the slow-test lines). */
-  output: string;
-  /** The killed run's own command — the fast tier's when that is what hung. */
-  cmd: string;
-  cwd: string;
-  timeoutMs: number;
-  /**
-   * The tree the caller walked at the kill — the ONLY source of process rows for
-   * a clause. Absent = the clause reports that nothing was captured.
-   */
-  tree?: { processes: HangProcess[]; treeUnavailable?: string };
-}
-
-export function isVerifyTimeoutFailure(failure: string): boolean {
-  return failure.includes(VERIFY_TIMEOUT_LABEL);
-}
 
 /**
  * #2799 — a failure string the driver reported as past its output bound.
@@ -491,23 +375,12 @@ export function formatExecError(
   // caller that got here on either shape is told which one it got; the
   // `killed`-alone test below would (and did) hand an overflow the timeout
   // sentence and the time knob, accusing a chatty gate of a stall.
-  //
-  // The drained shape (`outputTruncated`, no `overflow`) reaches this function the
-  // way any other red does — the child ran to its own exit and its exit decided the
-  // verdict — so the ONLY thing the elision changes here is that the omitted count is
-  // stated explicitly, ahead of the 1500-character tail window, where a consumer that
-  // keeps just the tail still sees it.
-  const truncated = e.overflow === undefined ? e.outputTruncated : undefined;
-  if (e.overflow !== undefined || truncated !== undefined) {
+  if (e.overflow !== undefined) {
     const msg = verifyOutputOverflowFailure(
       e.cmd ?? "",
       overflowWhere(failMsg),
-      // One of the two is always present on this branch — the guard above admits
-      // nothing else — and the kill shape names its stream, so the drained one is
-      // asked for only when there is no kill to read.
-      e.overflow ?? (truncated as { stream: "stdout" | "stderr" }).stream,
+      e.overflow,
       maxBufferChars,
-      truncated?.omitted,
     );
     return suffix ? `${msg}\n${suffix}` : msg;
   }
@@ -524,7 +397,16 @@ export function formatExecError(
       pidLimitSnapshot(),
     );
   }
-  return `${failMsg}: ${detail}`;
+  // #2799 — the drained shape lands here: an ordinary red, whose verdict the child's
+  // own exit decided. All the elision changes is that the omitted count is stated, in
+  // its own line, BEFORE the 1500-character tail window — so a consumer that keeps
+  // only the tail of this string still reads it. It is never handed the no-verdict
+  // overflow sentence above, and so never caps `verify-env`.
+  const body = `${failMsg}: ${detail}`;
+  if (e.outputTruncated !== undefined) {
+    return `${verifyOutputElidedNotice(e.cmd ?? "", e.outputTruncated.omitted)}\n${body}`;
+  }
+  return body;
 }
 
 /**

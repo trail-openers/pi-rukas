@@ -204,38 +204,32 @@ export function createStreamBound(
   let givenUp = 0;
   /** Head and tail budgets differ only for a draining run; see the head fill below. */
   const draining = headBytes !== tailBytes;
-  /**
-   * How far past the trip wire the run has got, measured on the one quantity that
-   * never shrinks for the shape of caller this pump serves. For a draining pump that is
-   * `total`: the pump whose true size passed the bound is exactly the pump whose elision
-   * notice says a middle was dropped (`omitted()` is `total - kept`), so a ring that
-   * evicted its way back under the bound still reports the flood it described. For a
-   * non-draining pump the copy never grows past the bound at all — it keeps the first
-   * `limit` characters and nothing more — so the only quantity that moves is what the
-   * child wrote. `overflowed()` is this against `limit`, and it is monotone: a trip wire
-   * that could fall back below the bound would un-report a flood it had already stamped
-   * into the caller's stream.
-   */
-  let crossed = 0;
   const push = (incoming: string): void => {
-    // Counted from the chunk as the child wrote it, before any clipping below: bytes
-    // the ring drops are not fewer bytes WRITTEN, and the elision notice has to
-    // quote the run's true size.
+    // Counted from the chunk as the child wrote it, before any clipping below: what the
+    // ring drops is not less the child WROTE, and both the elision notice and the
+    // overflow sentence quote this number.
     total += incoming.length;
     // A chunk that lands exactly on the bound is not an overflow: a run that wrote
     // precisely `maxBuffer` is one the caller can read whole, and killing it — or
     // telling it that part of its output went unseen — would be the #2799 defect in a
-    // new costume.
-    crossed = Math.max(crossed, draining ? total : kept);
-    if (crossed > limit) overflowed = true;
-    if (!draining && crossed > limit) {
-      // Nothing past the bound is kept, not even the remainder of the chunk that
-      // crossed it: the retained copy stays the first `limit` characters, which is
-      // byte-for-byte what the pre-#2799 executor handed back. (A pump built with the
-      // head and tail budgets equal, as every non-draining caller has them, can only
-      // ever reach this line once the copy is already full, so no eviction below has
-      // given the head up.)
-      if (kept >= headBytes) return;
+    // new costume. So the trip wire asks whether MORE than `limit` has arrived, which
+    // for both shapes is `total`: the copy a caller was promised is bounded by that
+    // bound, so a pump whose ring has stopped growing is not a pump whose run stopped
+    // writing. It is monotone (`>= 0`, and only ever set once): a trip wire that could
+    // fall back below the bound would un-report a flood it had already stamped into the
+    // caller's stream, which is what a draining ring does as eviction gives the middle
+    // up.
+    if (total > limit) overflowed = true;
+    // What the copy may hold. A draining run may hold its head and its tail, which are
+    // the budgets above; a non-draining caller is owed exactly what `exec` handed it and
+    // nothing else — the first `limit` characters, so its ceiling is the bound itself.
+    const ceiling = draining ? headBytes + tailBytes : Math.min(limit, headBytes);
+    if (kept >= ceiling) {
+      // The copy is already at its ceiling: this chunk is counted above and kept nowhere.
+      // This early return is the non-drain contract's whole content — a pump that fell
+      // through here into the tail ring would append the crossing chunk's remainder and
+      // hand the caller a copy LONGER than the bound it was given.
+      return;
     }
     // The head is filled first, to its budget, and only then does the tail start
     // accepting chunks. That ordering is what holds the head at `headBytes` whatever
@@ -250,7 +244,7 @@ export function createStreamBound(
     // trim the copy would keep head + one chunk and every byte of head past the
     // budget would be quoted while the elision notice said it was dropped.
     if (kept < headBytes) {
-      const room = headBytes - kept;
+      const room = Math.min(headBytes, ceiling) - kept;
       if (d.length <= room) {
         chunks.push(d);
         kept += d.length;
@@ -258,17 +252,16 @@ export function createStreamBound(
       }
       chunks.push(d.slice(0, room));
       kept += room;
-      // A caller that did not opt into the drain gets nothing past the bound it was
-      // given — the crossing chunk's remainder is NOT kept as tail. Only a draining run
-      // continues into the tail ring below.
+      // A non-draining caller has nothing left to take — its ceiling is the head's own
+      // budget — so the crossing chunk's remainder is dropped, not kept as tail.
       if (!draining) return;
       d = d.slice(room);
     }
-    // What reached this point is the part of the chunk past the head. A chunk bigger
-    // than the tail budget keeps only its newest bytes: a whole chunk cannot be evicted
-    // without emptying the ring, and a ring that never evicts its newest chunk retains
-    // unbounded bytes on a child that writes in blocks (the shape
-    // `rpc-oneshot-child.ts`'s stdout pump uses).
+    // What reached this point is the part of the chunk past the head, and only a
+    // draining run can get here. A chunk bigger than the tail budget keeps only its
+    // newest bytes: a whole chunk cannot be evicted without emptying the ring, and a
+    // ring that never evicts its newest chunk retains unbounded bytes on a child that
+    // writes in blocks (the shape `rpc-oneshot-child.ts`'s stdout pump uses).
     const retained = d.length > tailBytes ? d.slice(d.length - tailBytes) : d;
     chunks.push(retained);
     kept += retained.length;
@@ -418,13 +411,17 @@ export function execTree(
         // this function can quote, and how many characters of its middle were
         // dropped. Not a kill, not a no-verdict event — the exit code above is the
         // verdict, and this rides alongside it.
-        const truncated = stdoutBound.overflowed()
-          ? stdoutBound
-          : stderrBound.overflowed()
-            ? stderrBound
-            : undefined;
-        if (truncated !== undefined)
-          err.outputTruncated = { stream: truncated.stream, omitted: truncated.omitted() };
+        //
+        // Stamped only when something WAS dropped. A run can cross the trip wire and
+        // still be quoted whole — its copy fits head + tail, so nothing was elided —
+        // and an elision record naming zero is a claim that a middle went unseen in a
+        // stream the caller holds entire.
+        for (const b of [stdoutBound, stderrBound]) {
+          if (b.overflowed() && b.omitted() > 0) {
+            err.outputTruncated = { stream: b.stream, omitted: b.omitted() };
+            break;
+          }
+        }
       }
       err.signal = exited?.signal ?? null;
       err.cmd = shown;
