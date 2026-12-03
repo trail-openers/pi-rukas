@@ -3,7 +3,7 @@
  *
  *  - (X3) a round that turns an earlier green check red is rejected; round 1's head ships;
  *  - (X4) a round the direct gate grades red over a green head is rejected and the head restored;
- *  - (X5) a round that turns no blocking check green ends the loop with the head restored;
+ *  - (X5) two rounds in a row that turn no blocking check green end the loop with the head restored;
  *  - (X10) an `unknown` gate before and after is accepted, and recorded on the reason;
  *  - (X11) a reviewer check that was GREEN at the head (an unproven finding) is a guard: a round that
  *    turns it red is rejected;
@@ -94,7 +94,7 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
     "(X3) the run's worktree is back on round 1's head",
   );
   assert(
-    /rounds=2 accepted=1 fixed=1 disputed=0 remaining=1/.test(reason) &&
+    /rounds=3 accepted=1 fixed=1 disputed=0 remaining=1/.test(reason) &&
       /REMAINING: HIGH add subtracts/.test(reason) &&
       /round 2 rejected: a green check turned red: proof-checks\/a\.sh/.test(reason),
     `(X3) the rejection is disclosed (${reason})`,
@@ -124,16 +124,14 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
   );
 }
 
-// (X5) a round that turns nothing green ends the loop: one fixer, head restored.
+// (X5) two rounds that turn nothing green end the loop: two fixers, the third never runs, head restored.
 {
+  const tries = (wt: string) => {
+    put(wt, "other.ts", "export const other = 1;\n");
+    return "tried";
+  };
   const r = await direct(
-    children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [
-      (wt) => {
-        put(wt, "other.ts", "export const other = 1;\n");
-        return "tried";
-      },
-      fixAdd(),
-    ]),
+    children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [tries, tries, fixAdd()]),
     undefined,
     deps,
     () => {},
@@ -142,12 +140,12 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
   );
   const reason = r.outcome?.reason ?? "";
   assert(
-    r.outcome?.kind === "done" && r.sameHead && r.sameTree && r.children === 2,
-    `(X5) one fixer, the head restored (${r.children}: ${reason || r.threw?.message})`,
+    r.outcome?.kind === "done" && r.sameHead && r.sameTree && r.children === 4,
+    `(X5) two fixers, the head restored (${r.children}: ${reason || r.threw?.message})`,
   );
   assert(
-    /rounds=1 accepted=0/.test(reason) &&
-      /round 1 rejected: no blocking check turned green/.test(reason),
+    /rounds=2 accepted=0/.test(reason) &&
+      /round 1 rejected: no blocking check turned green; round 2 rejected/.test(reason),
     `(X5) the no-progress stop is disclosed (${reason})`,
   );
   assert(!existsSync(path.join(r.wt, "other.ts")), "(X5) the rejected round's bytes are gone");
@@ -175,7 +173,11 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
   const r = await direct(
     children(
       reviewer(
-        { "proof-checks/g.sh": GUARD_CHECK, ...B },
+        {
+          // Green at the base too, so a guard and no witness.
+          "proof-checks/g.sh": '! grep -q "a = 3" a.ts || { echo "AssertionError: a"; exit 1; }\n',
+          ...B,
+        },
         `${G_FINDING}\n${B_FINDING}\nREVIEW: DONE`,
       ),
       [

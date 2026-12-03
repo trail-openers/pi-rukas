@@ -73,8 +73,10 @@ export async function direct(
   /** More env for the step; by default the fix loop is off, so these rows are #2741's arm. */
   env2: Record<string, string | undefined> = { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" },
 ) {
-  const { repoRoot, baseSha } = makeRepo();
+  const { repoRoot } = makeRepo();
   arrange(repoRoot);
+  // Read after `arrange`, so a row can commit files (a suite) to the base.
+  const baseSha = git(repoRoot, "rev-parse", "HEAD");
   await setup({ repoRoot, baseSha, branch: BRANCH, feature: DEFECT });
   const wt = path.join(repoRoot, ".worktrees", "lean-7");
   put(wt, "a.ts", "export const a = 2;\n");
