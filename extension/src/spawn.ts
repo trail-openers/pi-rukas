@@ -35,7 +35,6 @@ import { armChildBounds } from "./spawn-budget-arms.ts";
 import { capKillAttribution } from "./spawn-caps.ts";
 import { applyChildBound } from "./spawn-child-bound.ts";
 import { buildChildEnv } from "./spawn-child-env.ts";
-import { collapseEvents } from "./spawn-collapse-events.ts";
 import { installExitKillSeam, startExitWait } from "./spawn-exit-await-session.ts";
 
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
@@ -46,6 +45,11 @@ import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { planChildPermissions } from "./spawn-permission.ts";
 import { failedByKill, recordKillBudgets, wireReviewBounds } from "./spawn-review-bounds.ts";
 import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
+import {
+  collapseDispatch,
+  createDispatchSegments,
+  createPromptCompletion,
+} from "./spawn-segments.ts";
 import { withSpawnSlot } from "./spawn-semaphore.ts";
 // The two spawn-level KILLING timers owned by neither the caps session nor the run
 // bound (§12 size cap). A child is ended from outside by four owners: these two,
@@ -197,11 +201,12 @@ async function spawnSpecialistInner(
   const start = Date.now();
   // Bounded per-spawn buffers: unbounded `events[]` / `stderr +=` accumulators
   // caused parent OOM at ~3.7GB during long /work cycles (V8 SlowFlatten on the
-  // ConsString tree, blown up by the next regex match). The cost is that this
-  // holds the last agent_end SEGMENT, not the session — Pi emits one per retry
-  // boundary. reconcileObservedCounts restores the true counts from
-  // runningState; see its docstring for what the gap hid. The ring behind
-  // `appendStderr` is spawn-support.ts's `createStderrAppend` (§12 cap).
+  // ConsString tree, blown up by the next regex match). So this holds ONE event: the
+  // last agent_end that is not a retry boundary — Pi emits one per retry boundary, so
+  // the segment in hand is not the dispatch: the text, stop reason and usage are read
+  // off it. The calls of the whole dispatch are `segments` below, folded as they
+  // arrive; the counts are runningState's, restored by reconcileObservedCounts. The
+  // ring behind `appendStderr` is spawn-support.ts's `createStderrAppend` (§12 cap).
   let lastAgentEnd: PiJsonEvent | null = null;
   let lastAssistantMessageEnd: PiJsonEvent | null = null;
   const appendStderr = createStderrAppend();
@@ -232,25 +237,18 @@ async function spawnSpecialistInner(
 
   // Done-detection: in --mode rpc the child stays alive after the prompt's
   // agent_end (waiting for more commands). For our fire-and-forget contract
-  // we close stdin on agent_end — Pi exits cleanly. promptCompleted guards
-  // against double-trigger if Pi emits agent_end more than once for some
-  // reason.
-  let promptCompleted = false;
+  // we close stdin on agent_end — Pi exits cleanly. The flag, its one writer and
+  // its two read seams are `createPromptCompletion`'s (spawn-segments.ts, §12 cap):
+  // a double `agent_end` completes once, and the bound's reap arms off the same flag.
+  const prompt = createPromptCompletion({
+    endStdin: () => child.stdin?.end(),
+    onReported: () => childBound.onReported(), // #1521: reap it if it does not exit
+  });
   // #1827 — one-way flag: a KILLING bound has armed, so the four advisory steer
   // seams (slow notice, turn nudge, child-bound wrap-up, caps steer) stand down.
   // `armBound` also notifies the caller, whose slow watch lives outside spawn.
   const boundArmedState = createBoundArmed(() => opts.onBoundArmed?.());
   const armBound = boundArmedState.arm;
-  const completePrompt = () => {
-    if (promptCompleted) return;
-    promptCompleted = true;
-    childBound.onReported(); // #1521: reap it if it does not exit
-    try {
-      child.stdin?.end();
-    } catch {
-      /* child already gone */
-    }
-  };
 
   // #543 F1/F6 — dispatch caps (loop detector + token budget), and the kill
   // flags the session reads by closure, now live in spawn-watchdog.ts (#1470).
@@ -276,7 +274,7 @@ async function spawnSpecialistInner(
     stdin: child.stdin,
     start,
     boundArmed: boundArmedState.armed,
-    reported: () => promptCompleted,
+    reported: prompt.reported,
     onSteer: opts.onSteer,
   });
   const caps = armCapSession(child, flags, {
@@ -299,6 +297,7 @@ async function spawnSpecialistInner(
   // tool-inactivity bound applies to the silence; when it is empty the
   // model-silence bound applies — exactly one budget is armed at any poll.
   const inFlightTools = new InFlightTools();
+  const segments = createDispatchSegments();
   // #1567 — what counts as progress, per spawn (child-progress.ts).
   const childProgress = new ChildProgress();
   // #1827 — the two reviewer bounds (skill re-read cap, post-verdict stop),
@@ -308,10 +307,10 @@ async function spawnSpecialistInner(
     child,
     role: spec.role,
     opts,
-    completePrompt,
+    completePrompt: prompt.complete,
     armBound,
     boundArmed: boundArmedState.armed, // #1827 — the re-read kill reads this
-    reported: () => promptCompleted,
+    reported: prompt.reported,
     // The post-verdict stop asks this before ending the child: while Pi is
     // mid-retry the segment in hand is about to be REPLAYED, so a stop that
     // closes stdin now throws the reply away rather than preserving it — the
@@ -329,6 +328,7 @@ async function spawnSpecialistInner(
       start,
       inFlightTools,
       childProgress,
+      observeSegment: segments.observe,
       appendStderr,
       runningState,
       caps,
@@ -339,14 +339,13 @@ async function spawnSpecialistInner(
       onRawEvent: opts.onRawEvent,
       onAgentEnd: (parsed) => {
         lastAgentEnd = parsed;
-        if (!willRetryAfter(parsed)) completePrompt();
+        if (!willRetryAfter(parsed)) prompt.complete();
       },
       onAgentSettled: (parsed) => childBound.onSettled(parsed),
       // #1827 — counts reads of the child's own skill file, from the same calls.
       ...(reviewBounds.skillRead ? { skillRead: reviewBounds.skillRead } : {}),
     }),
     onLine: (res) => {
-      if (res.agentEnd) lastAgentEnd = res.agentEnd;
       if (res.assistantMessageEnd) lastAssistantMessageEnd = res.assistantMessageEnd;
       // #1827 — the reviewer bounds see every non-echo line. The guard is
       // inside the pump, which is the only caller of the handler; a bound that
@@ -440,8 +439,8 @@ async function spawnSpecialistInner(
 
   const stderr = appendStderr.toString();
   const ms = Date.now() - start;
-  const result = collapseEvents(
-    lastAgentEnd,
+  const result = collapseDispatch(
+    segments,
     lastAssistantMessageEnd,
     spec.role,
     ms,

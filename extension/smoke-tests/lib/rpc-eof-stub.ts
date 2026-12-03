@@ -13,10 +13,18 @@
  * The stub reproduces exactly that: it reads one JSON line from stdin, waits
  * `replyMs` while the "prompt" is in flight, then prints its answer and an
  * `agent_end`, and it exits the instant stdin ends — at any time, including
- * mid-prompt. A parent that ends stdin at once therefore sees no answer; a
- * parent that keeps it open until the `agent_end` line arrives sees the reply.
+ * mid-prompt. A parent that ends stdin at once therefore sees no answer; a parent
+ * that keeps it open until the `agent_end` line arrives sees the reply.
  *
  * The parent side of the same contract lives in `src/rpc-oneshot-child.ts`.
+ *
+ * #2782 adds the two knobs the retried-request suite needs, both defaulting to
+ * today's behaviour so the three re-ask suites are unaffected: the child may print
+ * its whole stream the moment the prompt arrives instead of after the reply delay
+ * (`printOnPrompt`), and it may stay up when stdin ends instead of exiting
+ * (`exitOnEnd: false`) — the shape of a run whose last segment was a retrying
+ * `agent_end`, where the real child is still mid-retry and the parent's backstop
+ * ends it.
  */
 
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -145,7 +153,11 @@ if (cfg.exitBeforeAnswer) process.exit(cfg.exitCode);
 process.stdin.on("data", (chunk) => {
   if (cfg.recordPrompt) fs.appendFileSync(cfg.recordPrompt, String(chunk));
   if (cfg.hang) return;
-  setTimeout(() => {
+  // A multi-segment stream is printed as soon as the prompt lands, not after a
+  // reply delay: the segments are the child's history, not a reply in flight, and
+  // the parent has to see every one of them before it decides anything.
+  if (cfg.printOnPrompt) printAnswer();
+  else setTimeout(() => {
     // The shutdown already won: pi had exited, so the answer never reaches the
     // parent. Printing it anyway keeps the arm honest about what was written.
     printAnswer();
@@ -154,7 +166,13 @@ process.stdin.on("data", (chunk) => {
 process.stdin.on("end", () => {
   ended = true;
   // pi's rpc mode runs shutdown() here — dispose, then exit — and does not wait
-  // for the in-flight prompt.
+  // for the in-flight prompt. A stream that ended on a retrying agent_end has no
+  // shutdown to run: the real child is still working, so this one stays up and
+  // lets the parent's own bound end it.
+  if (cfg.exitOnEnd === false) {
+    process.stdin.resume();
+    return;
+  }
   if (!cfg.hang && !answered) process.exit(cfg.exitCode);
 });
 `;
@@ -189,6 +207,14 @@ export type StubConfig = {
   /** Path the child truncates and then appends its stdin to — the parent's
    *  prompt, verbatim, read back by {@link RpcStubStage.readPrompt}. */
   recordPrompt?: string;
+  /** Print the stream the moment the prompt arrives, rather than `replyMs` after
+   *  it — for a child whose stdout is a whole segment history (#2782), where the
+   *  delay would make the parent read some segments and not others. */
+  printOnPrompt?: boolean;
+  /** Stay up when stdin ends instead of running pi's shutdown. The child whose
+   *  LAST line was a retrying `agent_end`: pi is mid-retry there, so the real child
+   *  does not exit on EOF and the parent's own backstop is what ends it (#2782). */
+  exitOnEnd?: boolean;
 };
 
 /** The whole stub configuration this module writes for one case. */

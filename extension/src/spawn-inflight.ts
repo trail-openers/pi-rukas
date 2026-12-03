@@ -29,6 +29,7 @@ import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { type RunningState, ingestEvent, recordedDurationMs } from "./progress.ts";
 import type { SkillReadGuard } from "./review-bounds.ts";
 import type { CapSession } from "./spawn-caps.ts";
+import type { DispatchSegments } from "./spawn-segments.ts";
 import { willRetryAfter } from "./spawn-support.ts";
 import { traceWarn } from "./trace.ts";
 
@@ -179,6 +180,13 @@ export function createStdoutLineHandler(opts: {
   onProgress?: (snapshot: RunningState) => void;
   onRawEvent?: (event: PiJsonEvent) => void;
   onAgentEnd: (parsed: PiJsonEvent) => void;
+  /**
+   * #2782 — the dispatch's segment accumulator. Fed EVERY `agent_end`, the retrying
+   * ones included: pi replays a retrying segment, so the last one alone is not the
+   * dispatch's call set. `onAgentEnd` above stays the done-detection seam and keeps
+   * skipping retry boundaries — the two must not be collapsed into one callback.
+   */
+  observeSegment?: DispatchSegments["observe"];
   /** Every `agent_settled`, for the child bound's cancel-vs-done bit. */
   onAgentSettled?: (parsed: PiJsonEvent) => void;
   /**
@@ -204,6 +212,7 @@ export function createStdoutLineHandler(opts: {
     onRawEvent,
     onAgentEnd,
     onAgentSettled,
+    observeSegment,
     skillRead,
   } = opts;
   return (line: string) => {
@@ -273,6 +282,15 @@ export function createStdoutLineHandler(opts: {
     let assistantMessageEnd: PiJsonEvent | null = null;
     if (parsed.type === "agent_end") {
       agentEnd = parsed;
+      // #2782 — the call fold, on the same boundary as every other observer here: an
+      // accumulator that throws is a broken observer, not a broken child, so the
+      // stream keeps flowing and the trace names the fault. The two slots below are
+      // the collapse's own inputs and are filled whatever the fold does.
+      try {
+        observeSegment?.(parsed);
+      } catch (err) {
+        traceWarn(`stdout pump: segment accumulator failed: ${String(err)}`);
+      }
       // Not while the child is retrying — see `willRetryAfter`.
       if (!willRetryAfter(parsed)) onAgentEnd(parsed);
     } else if (parsed.type === "agent_settled") {
