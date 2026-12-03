@@ -8,16 +8,15 @@
  */
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { holdForge } from "./fake-forge-lock.cjs";
 
 const file = process.env.FAKE_FORGE as string;
 const argv = process.argv.slice(2);
 const line = argv.join(" ");
+holdForge(file);
 const f = JSON.parse(readFileSync(file, "utf8"));
 const save = (): void => {
-  const text = JSON.stringify(f);
-  // Read back: a write here was seen to leave a tail of NUL bytes under load, and the state is the test.
-  do writeFileSync(`${file}.next`, text);
-  while (readFileSync(`${file}.next`, "utf8") !== text);
+  writeFileSync(`${file}.next`, JSON.stringify(f));
   renameSync(`${file}.next`, file);
 };
 const die = (code: number, why: string): never => {

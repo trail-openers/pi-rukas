@@ -7,9 +7,9 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { runWorkLeanVerb } from "../../src/headless/work-lean.ts";
-import { leanIssueResult } from "../../src/headless/work-lean-result.ts";
 import type { IssueResult } from "../../src/headless/result.ts";
+import { leanIssueResult } from "../../src/headless/work-lean-result.ts";
+import { runWorkLeanVerb } from "../../src/headless/work-lean.ts";
 import { phase1Handlers } from "../../src/lean/command.ts";
 import { type LeanHandlers, runLean } from "../../src/lean/engine.ts";
 import { withEnv } from "./env-scope.ts";
@@ -54,24 +54,15 @@ export function fakeForge(name: ForgeName, body: string, denylist = ""): FakeFor
     const at = path.join(dir, bin);
     writeFileSync(
       at,
-      // One call at a time: production runs some side by side, and the state is one file.
+      // The CLI itself holds the state file, one call at a time.
       `#!/bin/sh
-until mkdir '${file}.lock' 2>/dev/null; do sleep 0.02; done
-FAKE_FORGE='${file}' FAKE_FORGE_AS=${bin} '${process.execPath}' '${cli}' "$@"
-code=$?
-rmdir '${file}.lock'
-exit $code
+FAKE_FORGE='${file}' FAKE_FORGE_AS=${bin} exec '${process.execPath}' '${cli}' "$@"
 `,
     );
     chmodSync(at, 0o755);
   }
   const read = (): ForgeState => JSON.parse(readFileSync(file, "utf8")) as ForgeState;
-  // Read back, for the reason the CLI's own `save` gives.
-  const write = (state: ForgeState): void => {
-    const text = JSON.stringify(state);
-    do writeFileSync(file, text);
-    while (readFileSync(file, "utf8") !== text);
-  };
+  const write = (state: ForgeState): void => writeFileSync(file, JSON.stringify(state));
   const set = (over: Partial<ForgeState>): void => write({ ...read(), ...over });
   write({ body, comments: [], foreign: [], labels: {}, calls: [] });
   return {

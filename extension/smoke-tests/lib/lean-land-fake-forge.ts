@@ -34,6 +34,7 @@ const path = require("node:path");
 const file = path.join(__dirname, "state.json");
 const cli = path.basename(process.argv[1]);
 const a = process.argv.slice(2);
+require(${JSON.stringify(path.join(import.meta.dirname, "fake-forge-lock.cjs"))}).holdForge(file);
 const s = JSON.parse(fs.readFileSync(file, "utf8"));
 s.calls.push([cli, ...a]);
 const save = () => fs.writeFileSync(file, JSON.stringify(s));
@@ -68,9 +69,15 @@ if (cli === "gh") {
   if (k === "mr merge") { s.merged = true; s.mergedAt = val("--sha"); out(""); }
   if (k === "mr update" && has("--draft")) { if (s.draftFails) fail("draft refused"); s.draft = true; out(""); }
   if (a[0] === "api" && has("POST") && /notes$/.test(a.at(-1))) {
-    s.comments.push(fs.readFileSync(val("-f").replace("body=@", ""), "utf8"));
+    const i = a.findIndex((x) => x.startsWith("body="));
+    const v = a[i].slice("body=".length);
+    const reads = a[i - 1] === "-F" || a[i - 1] === "--field";
+    s.comments.push(reads && v.startsWith("@") ? fs.readFileSync(v.slice(1), "utf8") : v);
     out({ id: 1 });
   }
+  if (a[0] === "api" && a[1] === "user") out({ username: AUTHOR });
+  if (a[0] === "api" && a.some((x) => /notes(\?|$)/.test(x)))
+    out(s.comments.map((c) => ({ body: c, author: { username: AUTHOR } })));
   if (a[0] === "api") {
     const e = a.find((x) => x.startsWith("/") || x.startsWith("projects")) || "";
     if (/merge_requests\/42$/.test(e)) out(mr());
