@@ -5,7 +5,7 @@
  * `engine.ts`'s arrival gate (`landEarned`) refuses an arrival whose newest
  * decided `verify` or `ci` is not green. Neither is restated here — a second
  * copy of that judgement is the bloat this step exists to avoid. What is left is
- * the three things only this step can observe:
+ * the things only this step can observe:
  *
  *   1. **May it merge at all?** `autoMerge`, read from `.pi/work.json` AT the
  *      run's `baseSha` through `loadWorkConfig`. Two refusals, because the two
@@ -27,6 +27,9 @@
  *      `autoMerge` grants that the project permits landing, not that this
  *      person's PR may be landed.
  *
+ *   4. **Did a review finish on that head?** `landReviewRefusal` (`lean-land-review.ts`), asked once the
+ *      grant stands and again right before the merge. A refusal puts the PR back to draft.
+ *
  * The merge goes through the adapter's `prMerge`, which pins to the verified
  * head and refuses an unpinned call, and carries an explicit squash subject
  * (`landDeps()` builds it the way the driver builds its own commit title),
@@ -39,6 +42,7 @@
  * method guess, no fallback).
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { heldForReview, landReviewRefusal } from "../lean-land-review.ts";
 import { authorFromRead, evidenceAuthorRead } from "./../merge-guard-author.ts";
 import type { HandlerCtx } from "./engine.ts";
 import type { LandDeps } from "./land-deps.ts";
@@ -75,6 +79,8 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     );
 
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
+  const unreviewed = landReviewRefusal(ctx.steps, head);
+  if (unreviewed !== undefined) return heldForReview(deps, ctx.repoRoot, branch, unreviewed);
   try {
     const number = await deps.openPr(ctx.repoRoot, branch);
     if (number === undefined) return refuse(`no open PR on ${branch}`);
@@ -109,6 +115,9 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     );
     if (authorGate.ok !== true)
       return refuse(`the merge-author gate refused it — ${authorGate.reason ?? "no reason given"}`);
+    // Asked again of the head the forge answered, with nothing left between the answer and the merge.
+    const late = landReviewRefusal(ctx.steps, prHead);
+    if (late !== undefined) return await heldForReview(deps, ctx.repoRoot, branch, late);
     await deps.merge(ctx.repoRoot, {
       number,
       headOid: head,

@@ -138,7 +138,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   prUrl: "publish", // Publish's own record of what it pushed; elsewhere it claims a commit that
   // step never shipped.
   publishedHead: "publish",
-  draft: "publish",
+  draft: ["publish", "land"], // `land` put a head no review finished on back to draft.
   // The two steps that REPORT how a run ended are the only ones that may claim a comment
   // reached the forge.
   posted: REPORTING_STATES,

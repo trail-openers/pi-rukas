@@ -11,6 +11,7 @@ import { execp } from "../exec.ts";
  */
 import { directReviewCause } from "../lean-direct-review-switch.ts";
 import { endedBy } from "../lean-handback-cause.ts";
+import { landHeldCause } from "../lean-land-review.ts";
 import { frozenFromLog } from "../lean-log.ts";
 import { repairCause } from "../oracle-repair-disclose.ts";
 import { gapCauseLines } from "../preserved-disclose.ts";
@@ -117,6 +118,7 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
     budgetCause(steps) ??
     exhaustedCause(steps) ??
     directReviewCause(steps, onOrigin) ??
+    landHeldCause(steps, newestDecidedWorkStep(steps)) ??
     endedBy(steps) ??
     newestReason(steps, "verify", "red") ??
     newestReason(steps, "ci", "red") ??

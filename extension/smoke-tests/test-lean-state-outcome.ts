@@ -262,7 +262,7 @@ for (const [label, issue, step, expect] of [
       endedAt: CLOCK,
       outcome: { kind: "green", verifiedHead: "b".repeat(40), draft: true },
     },
-    /outcome draft is only recorded by a publish step/,
+    /outcome draft is only recorded by a publish,land step/,
   ],
   [
     // #1920 B — `posted` is the two REPORTING steps' delivery claim, and the headless

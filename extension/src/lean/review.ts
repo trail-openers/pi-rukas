@@ -72,6 +72,7 @@ import {
   leanDirectReviewEnabled,
   reportOnlyStop,
 } from "../lean-direct-review-switch.ts";
+import { judgedBy } from "../lean-land-review.ts";
 import { frozenFromLog } from "../lean-log.ts";
 import { rearmingStepBudget } from "../lean-step-bound.ts";
 import { isCarried } from "../lens-review-types.ts";
@@ -303,7 +304,7 @@ async function reviewPass(
       // no other consumer: with no wave there is no fixer's brief and no re-review, and the
       // residual post is the LENS layer's, which posts nothing on an APPROVED round. So the
       // gate's words ride the reason, neutralised by `disclosureNote`.
-      tally.noteAccepted(gate.accepted);
+      tally.notePass(gate.accepted, judgedBy(head, review, threshold));
       return withRecord(
         cleanPass(
           review,
@@ -467,7 +468,7 @@ async function reviewPass(
       budget,
     });
     if (reGate.stop !== undefined) throw budgetStopped(reGate.stop, rows);
-    tally.noteAccepted(reGate.accepted);
+    tally.notePass(reGate.accepted, judgedBy(head, reReview, threshold));
     // Both the re-review round and the second adversarial pass have run: every lane judged
     // once, so a stop here can only be a disclosure. What the pass disclosed, and each
     // refusal it can still raise, are read by `reviewedPass` off the rounds' own records.

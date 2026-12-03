@@ -66,7 +66,7 @@ export interface Outcome extends DirectReviewFields {
   /** `publish` only: the full 40-hex head it pushed, from the value the push
    *  carried — what the result matches against `verify`'s `verifiedHead`. */
   publishedHead?: string;
-  /** `publish` only: whether the PR handed to the forge was a draft — the typed answer a host cannot read off exit 10 or the reason prose. Recorded from the value passed to `prCreate`/`prDraft`, never recomputed. */
+  /** `publish`, and a `land` that put the PR back: whether the PR handed to the forge was a draft — the typed answer a host cannot read off exit 10 or the reason prose. Recorded from the value passed to `prCreate`/`prDraft`, never recomputed. */
   draft?: boolean;
   /** `handback`/`decline` only: whether the comment reached the forge. The step never throws either way, so this is the ONLY record of a failed post; absent is read as NOT delivered. */
   posted?: boolean;
