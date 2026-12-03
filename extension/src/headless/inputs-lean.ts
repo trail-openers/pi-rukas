@@ -11,9 +11,10 @@
  *
  * The rows live together because they share a reader convention as well as a
  * prefix: each is one exported predicate in `extension/src/lean/`, read at CALL
- * time, whose only off value is the literal `"0"` (`LEAN_DETECT_VERIFY` alone is
- * off by default and on only at `"1"`). A name goes here when its
- * reader lives under `lean/`; the builders are `entry.ts`'s.
+ * time, whose only off value is the literal `"0"` (`LEAN_DETECT_VERIFY` and the
+ * `LEAN_DIRECT_BRIEF_EDGES` experiment are off by default and on only at
+ * `"1"`). A name goes here when its reader lives under `lean/`; the builders are
+ * `entry.ts`'s.
  */
 
 import { type HostInput, flag, input, int, ms } from "./entry.ts";
@@ -52,6 +53,13 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // loader also hands it to classic /work's command-criteria tier. The reader is
   // `leanDetectVerifyEnabled` in lean/config-detect.ts.
   flag("LEAN_DETECT_VERIFY", false),
+  // EXPERIMENT switch, default OFF, on only at `1` so an A/B arm can set it per run: the direct seat's
+  // brief drops "no guards ... for states that cannot occur" for a sentence asking for every case and
+  // error path the issue describes or implies, and leads the issue section with the issue text as the
+  // primary statement and the criteria as its summary. Off is the brief byte for byte
+  // (`smoke-tests/fixtures/lean-direct/direct-prompt-brief-edges-off.txt`). The reader is
+  // `leanDirectBriefEdgesEnabled` in lean-direct-brief-edges-switch.ts, read when the brief is built.
+  flag("LEAN_DIRECT_BRIEF_EDGES", false),
   // Whether the direct attempt's OWN green certifies the head it delivered — the rule lives in
   // lean-certified-head.ts, which `review`'s acceptance table, its entry guard and `publish`'s push
   // all read. `0` puts the rule of the release before the direct mode certified back: only a

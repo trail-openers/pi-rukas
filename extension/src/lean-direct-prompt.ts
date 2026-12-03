@@ -13,6 +13,7 @@
  * test file it writes anyway is reverted, so `specify`'s base stays the run's base commit and the
  * frozen path can still run from it.
  */
+import { leanDirectBriefEdgesEnabled } from "./lean-direct-brief-edges-switch.ts";
 import { leanDirectCompleteFixEnabled } from "./lean-direct-complete-fix-switch.ts";
 import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
 import { leanIssueSection } from "./lean/issue-prose.ts";
@@ -50,6 +51,18 @@ export const DIRECT_PROMPT_LEAD =
 export const DIRECT_ISSUE_LEAD =
   "The issue text below is what the acceptance criteria summarise. Where the criteria are silent it states what to build.";
 
+/** The scope clause the edges experiment takes out, word for word as both contracts carry it. */
+export const DIRECT_NO_GUARDS_SENTENCE =
+  "Change nothing the issue does not ask for: no guards, validation or handling for callers, inputs or states that cannot occur.";
+
+/** What the edges experiment puts in its place: the no-scope-creep sentence stays, the ban goes. */
+export const DIRECT_EDGES_SCOPE_SENTENCE =
+  "Change nothing the issue does not ask for. Handle every case and error path the issue describes or implies, including the edge cases a reviewer would test.";
+
+/** The edges experiment's issue lead: the issue text first, the criteria as its summary. */
+export const DIRECT_EDGES_ISSUE_LEAD =
+  "The issue text below is the primary statement of what is wanted, and the acceptance criteria are its summary. Read the whole issue before you start, and build everything it asks for.";
+
 export interface DirectPromptOpts {
   issue: number;
   spec: PiSpec;
@@ -65,6 +78,8 @@ export interface DirectPromptOpts {
 /** Build the kickoff prompt for the direct-attempt child. */
 export function directPrompt(opts: DirectPromptOpts): string {
   const completeFix = leanDirectCompleteFixEnabled();
+  const edges = leanDirectBriefEdgesEnabled();
+  const contract = completeFix ? DIRECT_COMPLETE_FIX_CONTRACT : DIRECT_SCOPE_CONTRACT;
   const noRunner = completeFix
     ? "No project test runner is configured, so use whatever command runs this repository's tests: its existing ones and your own."
     : "No project test runner is configured, so use whatever command runs this repository's existing tests.";
@@ -75,7 +90,8 @@ export function directPrompt(opts: DirectPromptOpts): string {
     opts.testRunner === undefined || opts.testRunner.trim() === ""
       ? noRunner
       : `The project runs one test file with \`${opts.testRunner}\` — the literal \`${TEST_RUNNER_PLACEHOLDER}\` is replaced by the file's path. ${runnerUse}`;
-  const issueSection = leanIssueSection(opts.issueBody, DIRECT_ISSUE_LEAD, opts.spec.problem);
+  const issueLead = edges ? DIRECT_EDGES_ISSUE_LEAD : DIRECT_ISSUE_LEAD;
+  const issueSection = leanIssueSection(opts.issueBody, issueLead, opts.spec.problem);
   return [
     `${DIRECT_PROMPT_LEAD} Implement it as plainly and as well as you can.`,
     "",
@@ -108,7 +124,7 @@ export function directPrompt(opts: DirectPromptOpts): string {
           ? "Source files: the implementation the criteria ask for, and the fixtures an implementation needs. Delete the test files you wrote to check your fix; any left behind are reverted."
           : "Source files only: the implementation the criteria ask for, and the fixtures an implementation needs.",
         "",
-        completeFix ? DIRECT_COMPLETE_FIX_CONTRACT : DIRECT_SCOPE_CONTRACT,
+        edges ? contract.replace(DIRECT_NO_GUARDS_SENTENCE, DIRECT_EDGES_SCOPE_SENTENCE) : contract,
         "",
         "**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them. **Do not commit**: leave your changes in the working tree, staged or not, and the parent makes the commit.",
         "",
