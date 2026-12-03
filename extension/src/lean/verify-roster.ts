@@ -182,14 +182,11 @@ export async function buildProjectRoster(opts: {
     args: rendered.args,
     report: rendered.report,
     timeoutMs,
-    // The head report is read from the WORKTREE, not from wherever the exec seam landed: the probe
-    // tree is removed before the caller reads anything, and a head report read from it would be a
-    // report read from nothing.
+    // Read from the WORKTREE: the probe tree is removed before the caller reads anything.
     reportCwd: wt,
   });
   if (!head.ran) return none(`at head: ${head.reason}`);
-  // Deduped ONCE: the two red arms below and the roster's own `failed` list all read the head's
-  // failing names, and a stream-order dedupe asked at each site is three chances to answer differently.
+  // Deduped ONCE, so the two red arms below and the roster's own `failed` list cannot disagree.
   const headFailed = dedupe(head.failed);
 
   // THE BASE-LEG SKIP. Both red arms range over `head.failed` — `newlyFailing` ∩ what the base
@@ -224,8 +221,12 @@ export async function buildProjectRoster(opts: {
     // Carried only when the cap actually cut the list: a record naming every file has none to disclose.
     ...(preexisting.length > recordedFiles.length ? { fileCount: preexisting.length } : {}),
     ...(skipBase ? { baseSkipped: true } : {}),
-    // The whole-tree head run covered the project's `verify.full` tier, so the step skipped its suite.
-    ...(fullTierSatisfiedBy(opts.fullTier, rendered, head, wt) ? { fullSatisfied: true } : {}),
+    headExit: head.exitCode,
+    // The head run covered the project's `verify.full` tier AND exited 0: a tier is judged by its exit,
+    // and an accepted report can name no failure beside a non-zero one (a coverage floor).
+    ...(head.exitCode === 0 && fullTierSatisfiedBy(opts.fullTier, rendered, head, wt)
+      ? { fullSatisfied: true }
+      : {}),
   };
   const redWith = (reason: string): ProjectRosterOutcome => ({
     status: "red",

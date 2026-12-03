@@ -52,11 +52,10 @@ import {
 } from "./lean/verify-commands.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
-import { ROSTER_REPORT_FILE, renderRosterCommand } from "./lean/verify-roster-command.ts";
+import { renderRosterCommand } from "./lean/verify-roster-command.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
 import { TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
-import type { VerifyExec } from "./lean/verify-types.ts";
 import { trace } from "./trace.ts";
 
 /** What the direct head's gate observed. Every field is disclosure: none of it routes. */
@@ -244,21 +243,12 @@ export async function directVerifyOutcome(
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
   // and neither can cost the head.
   let roster: ProjectRosterRecord | undefined;
-  // The roster reads its REPORT: a run that exited non-zero with no failing test in it can still be
-  // accepted (a coverage floor). A tier is judged by its exit status, so the skip below asks for that too.
-  let rosterExitedZero = false;
   let fullSatisfiedBy: DirectVerifyMeasures["fullSatisfiedBy"];
-  const rosterExec: VerifyExec = async (cmd, opts) => {
-    const ran = await deps.exec(cmd, opts);
-    if (opts?.cwd === wt && opts.argv?.some((word) => word.endsWith(ROSTER_REPORT_FILE)))
-      rosterExitedZero = ((ran as { code?: unknown } | undefined)?.code ?? 0) === 0;
-    return ran;
-  };
   if (leanProjectRosterEnabled() && left() <= 0) legs.push(wallLeg("project roster"));
   else if (leanProjectRosterEnabled()) {
     mark("roster");
     const built = await buildProjectRoster({
-      exec: rosterExec,
+      exec: deps.exec,
       repoRoot,
       wt,
       baseSha: ctx.run.baseSha,
@@ -286,7 +276,7 @@ export async function directVerifyOutcome(
   for (const [name, cmd] of tiers) {
     // Only a green roster run answers for `full`. Failures equal to the base's do not: the
     // roster covers the whole tree and `full` may name one directory of it, so the two can differ.
-    if (name === "full" && roster?.fullSatisfied === true && rosterExitedZero) {
+    if (name === "full" && roster?.fullSatisfied === true) {
       fullSatisfiedBy = sameCommand(cmd, renderRosterCommand(config.verify, wt))
         ? "identical"
         : "covering";

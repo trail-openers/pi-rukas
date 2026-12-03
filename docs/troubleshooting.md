@@ -5025,7 +5025,9 @@ object](headless.md#the-failure-object)). Source: `extension/src/lean/ready-setu
 **Related symptom — the run pays for its whole suite twice.** The `verify` step skips a configured
 `verify.full` tier only when the tier's words are the roster's own command with the report pair the step
 appended taken back, optionally with one trailing operand naming a directory of the tree the roster
-scanned and the tier runs in (`PI_ENSEMBLE_LEAN_FULL_TIER_OPERAND`, on by default). A tier is run again —
+scanned and the tier runs in (`PI_ENSEMBLE_LEAN_FULL_TIER_OPERAND`, on by default), and the roster's head run
+failed no test and exited 0 (`projectRoster.headExit`): a coverage floor fails the run without failing a test,
+so the tier runs. A tier is run again —
 correctly — when it carries an operand outside that shape: a bare word unrelated to the tree, a tilde path,
 an absolute path, a parent segment, `./tests`, a nested path, or a trailing slash. Name the directory the way
 `verify.testDir` names one (`extension/smoke-tests`, not `./extension/smoke-tests/`), or write it as the tier

@@ -245,8 +245,7 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
    */
   let armTier: string | undefined;
   for (const [name, cmd] of tiers) {
-    // The roster ran this tier's own command at head and failed nothing, so a second run pays a whole
-    // suite for a verdict the record already holds.
+    // The roster's head run covered this tier, failed nothing and exited 0 (`verify-roster.ts`).
     if (name === "full" && roster?.fullSatisfied === true) {
       tierResults.push({ kind: "pass" });
       continue;

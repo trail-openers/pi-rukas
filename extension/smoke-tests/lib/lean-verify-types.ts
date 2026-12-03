@@ -259,6 +259,8 @@ export interface VerifyOpts extends ProbeShapeOpts {
      * missing report as "nothing failed".
      */
     headRunKilled?: boolean;
+    /** The HEAD roster run writes its declared report, prints this and exits 1. */
+    headRunExitsOne?: string;
     /** Make the BASE roster run reject the same way.
      */
     baseRunKilled?: boolean;

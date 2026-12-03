@@ -268,7 +268,9 @@ export interface ProjectRosterRecord {
   fileCount?: number;
   /** No base SUITE ran (head failed no test, so both red arms were empty); owes `baseTotal` 0. */
   baseSkipped?: boolean;
-  /** The `verify.full` tier ran nowhere here: its command is the suite this head run ran, green. */
+  /** The head run's exit; a load drops `fullSatisfied` without a 0 here. Absent on older records. */
+  headExit?: number;
+  /** The `verify.full` tier ran nowhere here: this head run covered it, failed nothing and exited 0. */
   fullSatisfied?: boolean;
   /** Pre-existing files this run edited whose base version PASSED against the head code. */
   editedFiles?: string[];
@@ -347,12 +349,9 @@ export function projectRosterProblem(value: unknown): string | undefined {
   ] as const) {
     // Only `files` must be non-empty: the suite having tests of its own is what makes it a roster.
     // `passed` may legitimately be empty — a project whose suite was entirely red at the base ran
-    // every one of its tests and passed none of them. Requiring a name there would refuse the honest
-    // case and leave only the dishonest one (a report that claims a pass nobody observed).
-    const required = field === "files";
-    const problem = required
-      ? rosterRequiredListProblem(r[field], field, cap)
-      : rosterListProblem(r[field], field, cap);
+    // every one of its tests and passed none: requiring a name would refuse only the honest case.
+    const listProblem = field === "files" ? rosterRequiredListProblem : rosterListProblem;
+    const problem = listProblem(r[field], field, cap);
     if (problem !== undefined) return problem;
   }
   if (!Number.isSafeInteger(r.total) || (r.total as number) < 1)
@@ -370,10 +369,11 @@ export function projectRosterProblem(value: unknown): string | undefined {
     return "outcome projectRoster.baseFailed must be empty when the base leg is skipped";
   const passed = r.passed as string[];
   const failed = r.failed as string[];
+  if (r.headExit !== undefined && !Number.isSafeInteger(r.headExit))
+    return "outcome projectRoster.headExit must be an integer";
   if (r.fullSatisfied !== undefined && typeof r.fullSatisfied !== "boolean")
     return "outcome projectRoster.fullSatisfied must be a boolean";
   if (r.fullSatisfied === true && failed.length > 0)
-    // `fullSatisfied` licenses a tier that ran NOWHERE, so only a run that failed nothing may claim it.
     return "outcome projectRoster.fullSatisfied may only be claimed by a head run that failed nothing";
   if ((r.total as number) < passed.length + failed.length)
     return "outcome projectRoster.total must be at least the number of names it records";
@@ -420,7 +420,8 @@ export function validatedProjectRoster(value: unknown): ProjectRosterRecord | un
     baseTotal: r.baseTotal as number,
     ...(r.fileCount === undefined ? {} : { fileCount: r.fileCount as number }),
     ...(r.baseSkipped === undefined ? {} : { baseSkipped: r.baseSkipped as boolean }),
-    ...(r.fullSatisfied === undefined ? {} : { fullSatisfied: r.fullSatisfied as boolean }),
+    ...(r.headExit === undefined ? {} : { headExit: r.headExit as number }),
+    ...(r.fullSatisfied === true && r.headExit === 0 ? { fullSatisfied: true } : {}),
     ...(r.editedFiles === undefined ? {} : { editedFiles: [...(r.editedFiles as string[])] }),
     ...(r.baseVersionRed === undefined
       ? {}
