@@ -30,6 +30,7 @@ import {
 import type { ProofNormalised } from "./lean-direct-proof-review-normalise.ts";
 import { type ReaskOpts, askReviewerOnce } from "./lean-direct-proof-review-reask.ts";
 import { trackedAt } from "./lean-direct-proof-review-tree.ts";
+import { runnerNote } from "./lean-direct-proof-runner.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 
 /** What the record says of a finding's path (#2758): the rule that refused its first check, whether
@@ -64,13 +65,16 @@ const line = (f: ProofFinding): string =>
   `FINDING: ${f.severity} | ${f.check} | ${f.command} | ${f.claim}`;
 
 /** The re-ask's prompt: the refused findings, each with its rule, and the one way to fix them. */
-export function repathPrompt(refused: readonly (readonly [ProofFinding, PathRefusal])[]): string {
+export function repathPrompt(
+  refused: readonly (readonly [ProofFinding, PathRefusal])[],
+  testRunner?: string,
+): string {
   return [
     "These findings of yours could not be checked because of WHERE their check file is:",
     "",
     ...refused.map(([f, r], i) => `${String(i + 1)}. ${line(f)}\n   refused: ${r.why}`),
     "",
-    "The rule: a check is a NEW file you create now, never an existing file edited, untracked at the head and the base, inside this tree, and named by its path relative to the tree root. Everything else is reset before the checks run.",
+    `The rule: a check is a NEW file you create now, never an existing file edited, untracked at the head and the base, inside this tree, and named by its path relative to the tree root. Everything else is reset before the checks run.${runnerNote(testRunner, "<new check path>")}`,
     "For each finding above, write its check as such a new file (the same defect, the same claim). Then reply with ONLY one finding line per finding above, in the same order and at the same severity, then the done line as the very last line. No other finding, no heading, bullet, bold, backticks, prose or code fence:",
     "",
     "FINDING: <CRITICAL|HIGH|MEDIUM|LOW> | <new check path relative to the tree root> | <command that runs it from the tree root> | <the same claim>",
@@ -132,6 +136,7 @@ export async function repathRefused(
     spent: boolean;
     late: () => string | undefined;
     reask: ReaskOpts;
+    testRunner?: string | undefined;
   },
 ): Promise<RepathOutcome> {
   const notes = new Map<ProofFinding, PathNote>();
@@ -149,7 +154,7 @@ export async function repathRefused(
   const late = o.late();
   if (late !== undefined) return miss(`no re-ask: ${late}`);
   const refused = blocking.map((f) => [f, o.refusals.get(f) as PathRefusal] as const);
-  const asked = await askReviewerOnce(deps, o.reask, repathPrompt(refused));
+  const asked = await askReviewerOnce(deps, o.reask, repathPrompt(refused, o.testRunner));
   const out = { asked: asked.ran ? blocking.length : 0, ran: asked.ran };
   if (!asked.ok) return { ...miss(asked.ran ? asked.why : `no re-ask: ${asked.why}`), ...out };
   const others = o.findings.filter((f) => !blocking.includes(f));

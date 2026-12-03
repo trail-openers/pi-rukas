@@ -24,6 +24,7 @@ import {
   normaliseProofLines,
   statesFinding,
 } from "./lean-direct-proof-review-normalise.ts";
+import { runnerCouldNotStart } from "./lean-direct-proof-runner.ts";
 
 export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
 export type ProofSeverity = (typeof PROOF_SEVERITIES)[number];
@@ -36,6 +37,8 @@ export interface ProofFinding {
   /** The shell command that runs it, from the scratch tree's root. */
   command: string;
   claim: string;
+  /** The reviewer's own command, when the project's runner replaced it (`lean-direct-proof-runner.ts`). */
+  reviewerCommand?: string;
 }
 
 export type ProofReply =
@@ -356,10 +359,12 @@ function runTimeout(timeoutMs: number | undefined): number {
 }
 
 /** Why one red run cannot count as an assertion failure, or `undefined` when it does. */
-function notAnAssertion(run: CheckRun): string | undefined {
+function notAnAssertion(run: CheckRun, command: string): string | undefined {
   if (run.timedOut) return "timed out or was killed";
   if (run.code === 0) return "passed";
-  if (run.code === null || run.code === 126 || run.code === 127) return "could not run the command";
+  if (run.code === null) return "could not run the command";
+  if (runnerCouldNotStart(command, run.code, run.output))
+    return "failed: the runner could not start";
   if (NOT_REACHED.test(run.output)) return "failed on a collection, import or setup error";
   if (!ASSERTION.test(run.output)) return "failed without an assertion failure";
   return undefined;
@@ -397,7 +402,7 @@ export async function proveFinding(
         opts.env ?? own?.env ?? {},
         opts.runs,
       );
-      const why = notAnAssertion(run);
+      const why = notAnAssertion(run, finding.command);
       if (why !== undefined)
         return { proven: false, why: `run ${String(i)} of ${String(PROOF_RUNS)} ${why}` };
     }
@@ -431,7 +436,7 @@ export async function atBase(
   if (stopped !== undefined) return { kind: "stopped", why: stopped };
   const run = await runOnce(root, finding.command, runTimeout(opts.timeoutMs), opts.env, opts.runs);
   if (run.code === 0) return { kind: "green", why: "green at base" };
-  const why = notAnAssertion(run);
+  const why = notAnAssertion(run, finding.command);
   return why === undefined ? { kind: "red", why: "red at base too" } : { kind: "unrunnable", why };
 }
 
@@ -457,7 +462,7 @@ export async function checkState(
     if (stopped !== undefined) return { state: "other", stopped, why: `stopped: ${stopped}` };
     const run = await runOnce(root, finding.command, runTimeout(undefined), opts.env, opts.runs);
     if (run.code === 0) green++;
-    else if (notAnAssertion(run) === undefined) red++;
+    else if (notAnAssertion(run, finding.command) === undefined) red++;
   }
   if (green === PROOF_RUNS) return { state: "green", why: "green in every run" };
   if (red === PROOF_RUNS) return { state: "red", why: "red on an assertion in every run" };

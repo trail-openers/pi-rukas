@@ -12,6 +12,8 @@
  * is read back by the driver. Output tails are clipped at `RUN_TAIL_MAX`, the check text at
  * `CHECK_TEXT_MAX`, always on a character boundary. A finding refused on its check path names the
  * rule (`pathRule`: tracked, missing, outside, absolute) and whether a re-ask re-pathed it (#2761).
+ * `command` is the reviewer's; `commandUsed` is the one the base and every fix round ran, the project's
+ * own runner when `runnerFallback` (then `headRuns` opens with the reviewer's one failed start).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -134,10 +136,13 @@ const NOT_REACHED = {
   why: "not reached: the review stopped before this check ran",
 };
 
+/** The command as the reviewer wrote it, whatever the runs used (`lean-direct-proof-runner.ts`). */
+const stated = (f: ProofFinding): string => f.reviewerCommand ?? f.command;
+
 const same = (a: ProofFinding, b: ProofFinding): boolean =>
   a.severity === b.severity &&
   a.check === b.check &&
-  a.command === b.command &&
+  stated(a) === stated(b) &&
   a.claim === b.claim;
 
 export interface ProofRecordInput {
@@ -171,7 +176,9 @@ export function proofRecordLines(i: ProofRecordInput): string[] {
       base: i.base,
       severity: f.severity,
       check: f.check,
-      command: f.command,
+      command: stated(f),
+      commandUsed: f.command,
+      runnerFallback: f.reviewerCommand !== undefined,
       claim: f.claim,
       reask: i.firstReply !== undefined && !i.firstReply.some((g) => same(f, g)),
       reviewReasked: i.firstReply !== undefined,

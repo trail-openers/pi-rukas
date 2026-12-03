@@ -74,6 +74,7 @@ import {
   sweepScratch,
   trackedAt,
 } from "./lean-direct-proof-review-tree.ts";
+import { proveWithRunner } from "./lean-direct-proof-runner.ts";
 import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
 import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
@@ -242,7 +243,15 @@ export async function directProofReview(
         {
           role: FIXER_ROLE,
           cwd: scratch,
-          prompt: proofReviewPrompt({ issue, issueBody, run: ctx.run, base, head, directVerify }),
+          prompt: proofReviewPrompt({
+            issue,
+            issueBody,
+            run: ctx.run,
+            base,
+            head,
+            directVerify,
+            testRunner: config.verify.test,
+          }),
         },
         {
           childBoundMs: tighterBound(budgetBoundMs, adversarialChildBoundMs()),
@@ -347,6 +356,7 @@ export async function directProofReview(
       spent: reasked,
       late: stopped,
       reask: reaskOpts(),
+      testRunner: config.verify.test,
     });
     const findings = repath.findings;
     paths = repath.notes;
@@ -402,6 +412,7 @@ export async function directProofReview(
     try {
       for (const [i, finding] of findings.entries()) {
         const refusal = refusals.get(finding);
+        const runs = evidence.headRuns(finding);
         let verdict: ProofVerdict =
           refusal?.rule === "tracked" || (refusal !== undefined && i < PROOF_MAX_FINDINGS)
             ? refused(finding)
@@ -411,11 +422,9 @@ export async function directProofReview(
                   commandNamesRoot(scratch, checks.get(finding.check)?.toString("utf8") ?? "")
                 ? { proven: false, why: ROOTED_CHECK }
                 : i < PROOF_MAX_FINDINGS
-                  ? await proveFinding(scratch, finding, {
-                      env,
-                      clock,
-                      runs: evidence.headRuns(finding),
-                    })
+                  ? await proveWithRunner(finding, config.verify.test, runs, () =>
+                      proveFinding(scratch, finding, { env, clock, runs }),
+                    )
                   : {
                       proven: false,
                       notRun: true,

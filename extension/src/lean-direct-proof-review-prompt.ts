@@ -8,13 +8,16 @@
  */
 import type { DirectVerifyRecord } from "./lean-direct-fields.ts";
 import { REVIEW_DONE } from "./lean-direct-proof-review-checks.ts";
+import { runnerNote, usableRunner } from "./lean-direct-proof-runner.ts";
 import { criteriaBlock } from "./lean/spec-blocks.ts";
 import { specFor } from "./lean/spec-for.ts";
+import { renderTestCommand } from "./lean/specify-proof.ts";
 import type { ContractSource } from "./lean/state-derived-spec.ts";
 import { fenceText } from "./lean/text-fence.ts";
 
 const ISSUE_MAX = 12_000;
 const GATE_MAX = 2_000;
+const EXAMPLE_CHECK = "tests/test_proof_empty_input.py";
 
 export function proofReviewPrompt(o: {
   issue: number;
@@ -23,7 +26,13 @@ export function proofReviewPrompt(o: {
   base: string;
   head: string;
   directVerify: DirectVerifyRecord | undefined;
+  /** The project's `verify.test` template, when it has one. */
+  testRunner: string | undefined;
 }): string {
+  const example = renderTestCommand(
+    usableRunner(o.testRunner) ?? "python -m pytest -q {file}",
+    EXAMPLE_CHECK,
+  );
   const read = specFor(o.issueBody, o.run);
   const contract = read.ok
     ? `## Problem\n\n${fenceText(read.spec.problem, ISSUE_MAX)}\n\n## Criteria\n\n${criteriaBlock(read.spec)}`
@@ -43,7 +52,7 @@ export function proofReviewPrompt(o: {
       "",
       "Find the defects in this change that are real: the change does not do what the problem and criteria ask, or it breaks behaviour that worked before. For EACH defect you believe is real, write a check — a test file in this tree, in the project's own test style — that fails at this head because of the defect and would pass once it is fixed.",
       "",
-      'Write each check as a NEW file: never edit an existing file (a test or source file git already tracks is not a check and is refused), and name it in your finding by its path relative to the tree root, not an absolute path. Example: FINDING: HIGH | tests/test_proof_empty_input.py | python -m pytest -q tests/test_proof_empty_input.py | parse("") raises instead of returning []',
+      `Write each check as a NEW file: never edit an existing file (a test or source file git already tracks is not a check and is refused), and name it in your finding by its path relative to the tree root, not an absolute path.${runnerNote(o.testRunner, EXAMPLE_CHECK)} Example: FINDING: HIGH | ${EXAMPLE_CHECK} | ${example} | parse("") raises instead of returning []`,
       "",
       "The driver, not you, then runs each check's command from this tree's root, three times, with a timeout, on the head as committed: the tree is reset and cleaned first, so every file you changed or created other than the check files your findings name is gone, untracked and ignored files included. The command must run the check file you name. A finding counts only when all three runs fail on an assertion; the driver then runs the check once more at the base commit (the start of the range above), and a check that PASSES there is reported as a proven regression, one that fails there too as red at the base. Every finding is reported; none stops the change from shipping. A check that fails to import, collect, compile or set up, times out, or passes, proves nothing and is reported as unproven. Do not edit source files, do not commit, do not push.",
       "",
