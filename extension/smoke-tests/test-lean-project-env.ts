@@ -244,6 +244,49 @@ assert(
 );
 const stuckHome = stuck.stdout.trim();
 assert(existsSync(stuckHome), "the home it could not remove is left on disk");
+// With no identity anywhere in the parent, a project command still reads its repository.
+const plain = path.join(root, "plain");
+const noHome = path.join(root, "no-home");
+mkdirSync(noHome);
+const fixtureEnv = {
+  PATH: base.PATH,
+  HOME: noHome,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+};
+spawnSync("git", ["init", "-q", plain], { env: fixtureEnv });
+spawnSync(
+  "git",
+  [
+    "-C",
+    plain,
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@t",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "x",
+  ],
+  {
+    env: fixtureEnv,
+  },
+);
+const anonymous = child(
+  `const { projectCommandEnv } = await import(${mod}); const { spawnSync } = await import("node:child_process");` +
+    "const env = projectCommandEnv();" +
+    `const s = spawnSync("git", ["status", "--porcelain"], { cwd: ${JSON.stringify(plain)}, env });` +
+    `const l = spawnSync("git", ["log", "-1", "--format=%H"], { cwd: ${JSON.stringify(plain)}, env });` +
+    `const n = spawnSync("git", ["config", "user.name"], { cwd: ${JSON.stringify(plain)}, env, encoding: "utf8" });` +
+    "console.log(JSON.stringify([s.status, l.status, n.stdout.trim()]));",
+  { HOME: noHome, GIT_CONFIG_GLOBAL: "/dev/null" },
+);
+assert(
+  anonymous.stdout.trim() === '[0,0,""]',
+  `with no identity in the parent, git status and log still work and none is invented (${anonymous.stdout.trim()} ${anonymous.stderr.slice(0, 200)})`,
+);
 const clean = child(
   `const { projectCommandEnv } = await import(${mod}); console.log(projectCommandEnv().HOME);`,
 );
