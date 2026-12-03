@@ -105,6 +105,28 @@ VERIFY_FORGE_TOKEN_VARS="GH_TOKEN GITHUB_TOKEN GLAB_TOKEN GITLAB_TOKEN GH_ENTERP
 # needed runtime variable disappears, which is the cost side of the trade.
 VERIFY_FORGE_TOKEN_PATTERNS="TOKEN KEY SECRET PASSWD PASSWORD CREDENTIAL AUTH"
 
+# The name of the per-job violation logs: `<prefix>.<job-index>.violations`, one per
+# job, all of them written into the run's own private directory. The prefix is a
+# knob for the same reason the timing record's path and the out-of-band report's path
+# are: the attribution canary runs the loop as a fixture and has to read the records
+# after the loop's EXIT trap has removed its directory. It is a NAME and nothing more
+# — it decides what the files are called, never whether each job gets its own, so no
+# spelling of it can restore the one-shared-log shape this gate exists to remove.
+# A plain file name (no slash): the directory is the run's, chosen by the loop.
+FORGE_JOB_LOG_PREFIX="${FORGE_JOB_LOG_PREFIX:-violations}"
+case "$FORGE_JOB_LOG_PREFIX" in
+  "" | */* | .* | *" "*)
+    if [ -n "${FORGE_JOB_LOG_PREFIX:-}" ]; then
+      echo "warn: verify-loop: FORGE_JOB_LOG_PREFIX must be a plain file name; got '${FORGE_JOB_LOG_PREFIX}', using 'violations'" >&2
+    fi
+    FORGE_JOB_LOG_PREFIX="violations"
+    ;;
+esac
+# The run's own log records are deleted by the loop as it reads each one; the sweep
+# of this glob at start-up is what makes a nested or interrupted run's leftovers
+# unable to be read as this run's evidence.
+FORGE_JOB_LOG_GLOB="$FORGE_JOB_LOG_PREFIX".*.violations
+
 # True when $1 names a credential by shape. Bash 3.2 safe: no mapfile, no
 # negative array indexing, and the match is a case-glob rather than a regex so
 # the behaviour does not depend on `shopt` state inherited from the caller.
@@ -189,6 +211,13 @@ if [ -n "$_forge_iso" ]; then
 fi
 if [ -z "$_forge_iso" ] || [ -n "$_forge_iso_err" ]; then
   echo "warn: verify-loop: could not allocate the forge-isolation dir${_forge_iso_err:+ ($_forge_iso_err)} — tests run WITHOUT forge isolation and MAY reach a real gh/glab with this host's credential" >&2
+  # A degraded gate is a FAILED gate. Announcing it and carrying on made the verdict
+  # the tests' own, so a run whose boundary was never armed reported every offline
+  # test green with the operator's logged-in `gh` sitting on PATH — the exact
+  # exposure the whole half exists to close, arriving as a pass. `verify-loop.sh`
+  # reads this name before it reports and fails the run; a warn a caller can ignore
+  # is not a gate (AGENTS.md §7: fail in the direction of the blast radius).
+  VERIFY_FORGE_GATE_DEGRADED="the forge-isolation dir could not be allocated (mktemp or mkdir failed)"
   if [ -n "$_forge_iso" ]; then rm -rf "$_forge_iso" 2>/dev/null || :; fi
   _forge_iso=""
   _forge_shim_dir=""
@@ -229,7 +258,47 @@ else
 $(env)
 FORGE_ENV_EOF
   unset _forge_line _forge_name
-  _forge_violations="$_forge_iso/violations.log"
+  # ---------------------------------------------------------------------------
+  # One violation log PER JOB, named by the job index.
+  #
+  # The gate used to keep a single log for the whole run and have the replay step
+  # read then truncate it after each job. That is what made a shard's accumulated
+  # bytes land on whichever slot drained first: four CI shards each failed on their
+  # FIRST test with a byte count (a 3-4 digit number of bytes, not a number of
+  # calls) that test had never produced, the real offender in the shard was
+  # truncated away, and the names in the report meant nothing. A count can only be
+  # trusted by the job that wrote it, so the shim appends to a file named for the
+  # job, and the recorder reads that file and that file alone.
+  #
+  # Where the logs live: `verify-loop.sh` passes its own private per-run directory
+  # (the 0700 dir its EXIT trap removes, the same one every other per-job artefact
+  # lives in) as $1, so there is no second cleanup path to trust. The absolute
+  # FORGE_JOB_LOG_DIR override exists for the one caller that must read the records
+  # AFTER that trap has fired — the attribution canary, which runs the loop as a
+  # fixture and would otherwise be reading a directory that no longer exists. An
+  # override moves the records, it never merges them: each job still gets its own
+  # name. An absolute path only, for the same reason the out-of-band report path is:
+  # a relative one resolves against whatever cwd the gate runs in and leaves records
+  # in the tree.
+  _forge_log_dir="${1:-$_forge_iso}"
+  if [ -n "${FORGE_JOB_LOG_DIR:-}" ]; then
+    case "$FORGE_JOB_LOG_DIR" in
+      /*) _forge_log_dir="$FORGE_JOB_LOG_DIR" ;;
+      *)
+        echo "warn: verify-loop: FORGE_JOB_LOG_DIR must be an absolute path; got '${FORGE_JOB_LOG_DIR}', using the run dir" >&2
+        ;;
+    esac
+  fi
+  mkdir -p "$_forge_log_dir" 2>/dev/null || _forge_log_dir="$_forge_iso"
+  # Cleared BEFORE the self-check below, not after it — the whole second half of the
+  # CI failure. The self-check calls `$_forge_cli api user` through the shim it just
+  # generated, and that is the gate accusing ITSELF: unless the per-job names are
+  # already gone, those bytes belong to whichever job the replay charges first, and
+  # a clean test fails with a byte count it never earned. Removed rather than
+  # truncated, so the shape a job that never called the shim leaves behind is an
+  # ABSENT file — which `forge_violations_for` reads as no record, never as zero.
+  rm -f "$_forge_log_dir"/"$FORGE_JOB_LOG_PREFIX".*.violations 2>/dev/null || true
+  _forge_violations=""
   _forge_shim_dir="$_forge_iso/shims"
   _forge_shim_ok=1
   # The PATH a shim searches for the REAL CLI, taken before this directory goes on
@@ -254,7 +323,13 @@ FORGE_ENV_EOF
   # because the self-check below runs the shim for real.
   export FORGE_SHIM_SAVED_PATH="$PATH"
   export FORGE_SYSTEM_PATH="$_forge_system_path"
-  export FORGE_VIOLATION_LOG="$_forge_violations"
+  # The violation log a shim appends to is deliberately NOT exported here. It is
+  # per-JOB state, so it belongs to one child and is exported for the duration of
+  # that one spawn (see `forge_job_log_path` and verify-pool.sh's start_job).
+  # Exported at run level it would be inherited by every child equally — one shared
+  # log again, which is the bug this ordering exists to remove — and the gate's own
+  # self-check below would append into it. The `unset` at the top of this file
+  # guarantees this run starts from no inherited log.
   unset _forge_rest _forge_ent
   # Generated rather than shipped as fixtures: the shims must be the thing the
   # running loop uses, and a checked-in copy can drift from the generator below
@@ -345,8 +420,6 @@ FORGE_SHIM_EOF
       _forge_shim_ok=0
     fi
     rm -rf "$_probe_cfg" 2>/dev/null || true
-    # The self-check's own refusal must not count against the suite.
-    : >"$_forge_violations" 2>/dev/null || true
   done
   if [ "$_forge_shim_ok" -ne 1 ]; then
     # Half a gate is worse than an announced absence: with a missing shim the
@@ -354,8 +427,18 @@ FORGE_SHIM_EOF
     # report "no test touched a forge" for the CLI whose shim never ran.
     _forge_shim_dir=""
     _forge_violations=""
+    VERIFY_FORGE_GATE_DEGRADED="a generated shim failed its own self-check"
   else
+    # Cleared immediately BEFORE the prefix goes on PATH: every child spawned after
+    # this line can write into the per-job logs, and from here on nothing but a test
+    # may write into them.
+    rm -f "$_forge_log_dir"/"$FORGE_JOB_LOG_PREFIX".*.violations 2>/dev/null || true
     export PATH="$_forge_shim_dir:$PATH"
+    # MUTANT-ANCHOR: the line above is the only place the refusing shims go on PATH.
+    # A copy of this file with it deleted is the degraded gate the canary runs (see
+    # `degradedMutant` in lib/forge-isolation-attribution.ts), and the canary asserts
+    # the RUN fails under it. The anchor names it so the mutation cannot silently
+    # start matching nothing and report a verdict about the shipped file.
     # The marker a test that spawns the real headless CLI asks for before it
     # spawns anything (#2787, smoke-tests/lib/require-forge-isolation.ts). It is
     # exported HERE and nowhere else: after both shims were generated, chmod-ed
@@ -372,37 +455,9 @@ FORGE_SHIM_EOF
 fi
 unset _forge_cli _forge_iso_err _forge_shim_ok _forge_system_path _real_cli _probe_cfg _probe_out _probe_rc
 
-# The violation log for one finished test. Called from verify-loop.sh's replay loop
-# after each job, with the log as the loop saw it at run start ($1) and the capture
-# directory as $2 — the same 0700 per-run directory every other per-job artefact
-# lives in, so the whole run's temp state is still removed as one unit and no second
-# cleanup path has to be trusted to run.
-#
-# Side effects only, and both are the ones the gate needs: the byte count the test
-# appended is written to $2/<idx>.forgecalls, and the log is truncated back to zero
-# so the next job's count is its own. Two jobs sharing one log with no reset would
-# report the first offender's call against every later test, which is a gate that
-# names the wrong file — the failure mode this whole half exists to remove.
-record_forge_calls() {
-  local idx="$1" run_dir="$2" size=0
-  if [ -z "$_forge_violations" ] || [ -z "$run_dir" ]; then return 0; fi
-  if [ -f "$_forge_violations" ]; then size=$(wc -c <"$_forge_violations" 2>/dev/null); fi
-  case "$size" in ''|*[!0-9]*) size=0 ;; esac
-  if ! : >"$run_dir/$idx.forgecalls" 2>/dev/null; then return 0; fi
-  printf '%s\n' "$size" >"$run_dir/$idx.forgecalls" 2>/dev/null || return 0
-  : >"$_forge_violations" 2>/dev/null || true
-  return 0
-}
-
-# Does this test have a violation record? Echoes the recorded count when the file
-# exists (a zero is a real answer and must be distinguishable from "no record"), and
-# returns non-zero when there is none. The caller must not collapse the two: a lost
-# record is the unattributable shape, and a gate that reads it as zero is a gate
-# that passes the very call this exists to catch.
-forge_violations_for() {
-  local idx="$1" run_dir="$2" f
-  [ -n "$run_dir" ] || return 1
-  f="$run_dir/$idx.forgecalls"
-  [ -f "$f" ] || return 1
-  head -n 1 "$f" 2>/dev/null
-}
+# ---------------------------------------------------------------------------
+# The record half: where a job's violation log lives, how its count is read back,
+# and the contract that an ABSENT record is not a zero. Sourced here (and only
+# here) so the two halves stay one gate; split along the §12 line cap the way
+# #2449 split the timing ceiling out of the timing record.
+. "$(dirname "${BASH_SOURCE[0]}")/verify-forge-records.sh"

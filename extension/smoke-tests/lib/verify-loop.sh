@@ -147,6 +147,17 @@ unset PI_ENSEMBLE_SLOW_NOTICE PI_ENSEMBLE_SLOW_NOTICE_MS PI_ENSEMBLE_SLOW_NOTICE
 # escape hatch does not cover) moved to that file with the code.
 . "$(dirname "${BASH_SOURCE[0]}")/verify-git-env.sh"
 
+# #2787 — the forge-isolation half, and the per-job violation logs its children
+# write. The isolation half allocates its own 0700 dir for the config dirs and the
+# shims; the logs go in this run's capture directory instead, so RUN_DIR is
+# allocated up here — before either half is sourced — and handed down as an argument
+# rather than a half reaching for a name its caller has not set yet. A caller that
+# wants the records somewhere it can read after the EXIT trap has removed this
+# directory sets the absolute FORGE_JOB_LOG_DIR; the loop honours it, and the
+# isolation half validates the shape.
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/verify-loop.XXXXXX")" || exit 2
+chmod 700 "$RUN_DIR" 2>/dev/null || true
+
 # The cleanup half: `_extra_cleanup`, which the EXIT trap and the interrupt path
 # both reach. Sourced before either is wired, because `trap` only records a name
 # and the #1365 name check below has to see a real function.
@@ -158,11 +169,20 @@ unset PI_ENSEMBLE_SLOW_NOTICE PI_ENSEMBLE_SLOW_NOTICE_MS PI_ENSEMBLE_SLOW_NOTICE
 # starts it. Why the empty config dir is not enough, why the shim answers
 # availability probes, and why the violation check is the loop's and never the
 # test's, all moved to that file with the code.
-. "$(dirname "${BASH_SOURCE[0]}")/verify-forge-isolation.sh"
+#
+# $1 is where this run's per-job violation logs go: RUN_DIR, so the whole run's temp
+# state — captures, records, logs — is one 0700 directory the EXIT trap removes. A
+# caller that must read the records after that trap has fired (the attribution
+# canary, which runs the loop as a fixture) passes its own scratch directory instead;
+# the argument moves the records, it never merges them.
+. "$(dirname "${BASH_SOURCE[0]}")/verify-forge-isolation.sh" "$RUN_DIR"
 # Same hard name check as the other halves: a half that loads without its
 # functions would leave the loop reporting "no test touched a forge" without ever
 # having looked, which is the exact silent pass this gate exists to remove.
-for _forge_fn in forge_violations_for; do
+# The three names are the whole gate's read path — the arming half dot-sources the
+# record half, so a record file that failed to load would leave the loop counting
+# nothing and calling that cleanliness.
+for _forge_fn in forge_violations_for forge_job_log_path record_forge_calls; do
   if [ "$(type -t "$_forge_fn")" != function ]; then
     echo "error: verify-loop: lib/verify-forge-isolation.sh did not define $_forge_fn — the forge gate is broken; refusing to run" >&2
     exit 2
@@ -356,15 +376,6 @@ if [ "$#" -eq 0 ]; then
   exit 2
 fi
 
-# Single-execution capture (DECISION 3): every test runs exactly once; its
-# output is captured to a temp file that is removed on every exit path.
-# #1365 — one private directory for the whole run instead of a temp file per
-# job. The pool writes $RUN_DIR/<n>.out and $RUN_DIR/<n>.rc into it and the
-# timeout prepend keeps its scratch file there; mktemp -d creates it 0700, so
-# no other user of the host can read a test's output, and cleanup is one
-# recursive removal rather than a list of derived names. The old shape derived
-# `$CAPTURE.<n>` from a single mktemp base, which scattered predictable paths
-# across TMPDIR and needed JOB_FILES to remember them.
 RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/verify-loop.XXXXXX")" || exit 2
 chmod 700 "$RUN_DIR" 2>/dev/null || true
 # #1606 — every test's temp fixtures land in a per-run dir that the trap below
@@ -420,7 +431,11 @@ for ((i = 0; i < total; i++)); do
   # violation record, not the shim's exit code: a test that wraps a forge read in
   # try/catch — normal, honest test code — returns 0 and would pass. The check
   # must therefore sit in the parent, and before the verdict branch.
-  record_forge_calls "$i" "$RUN_DIR"
+  #
+  # The log counted is THIS job's own, named by the pool when the job was collected
+  # (`JOB_VLOG[i]`) — never a log shared between jobs. A shared log is what made a
+  # whole shard's bytes land on whichever slot the replay reached first.
+  record_forge_calls "$i" "$RUN_DIR" "${JOB_VLOG[$i]:-}"
   forge_calls="$(forge_violations_for "$i" "$RUN_DIR")"
   # A non-empty violation log fails the test whatever it exited with, and the `✗`
   # line goes to the capture so the digest mode, the #827 tail echo and
@@ -474,6 +489,34 @@ for ((i = 0; i < total; i++)); do
     fi
   fi
 done
+
+# A degraded forge gate fails the RUN, in the shape every other verdict of this
+# kind takes: one named pseudo-test failure appended to `names`, exactly the way
+# #2449's timing-ceiling offender does (`emit_ceiling_verdict`, just below). That is
+# the seam the system already has for "a file that PASSED still fails the run": the
+# summary, the `P:/F:` tally and the out-of-band report all read `names`, so the
+# degradation cannot be reported as a pass by any consumer, and the empty capture
+# pairs with the digest branch and the #827 echo like any other non-assertion
+# failure.
+#
+# Why the verdict and not an `exit 2` at the source line: an exit there throws away
+# the finished run — the same objection verify-loop.sh records against the old
+# `|| exit 2` in the capture copy — and a suite whose verdict nobody earned is the
+# unattributable shape, not the fail-closed one. The gate is armed before any test
+# runs, so the degradation is known here without waiting on anything, and naming it
+# in the verdict says both "the gate was off" and "here is what the tests did".
+#
+# Deliberately BEFORE the `no tests ran` check: an argument list of nothing but live
+# tests is refused (exit 3) whether or not the gate armed, and a run that collected
+# nothing has no verdict to fail closed about.
+#
+# The warn line from the isolation half is kept verbatim: this adds the verdict, it
+# does not replace the diagnosis.
+if [ -n "${VERIFY_FORGE_GATE_DEGRADED:-}" ]; then
+  echo "✗ FORGE-GATE: forge isolation was not armed (${VERIFY_FORGE_GATE_DEGRADED}) — the offline suite must not report a pass with a real gh/glab reachable"
+  names+=("<forge-gate-degraded: ${VERIFY_FORGE_GATE_DEGRADED}>")
+  _extra_captures+=("")
+fi
 
 # The ceiling verdict and the `TIME <seconds> <file>` lines are emitted by
 # emit_run_timings, in verify-timing.sh — the half that owns both records, and

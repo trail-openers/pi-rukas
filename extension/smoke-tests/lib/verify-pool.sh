@@ -135,6 +135,11 @@ apply_host_jobs() {
 JOB_TESTS=()
 JOB_CAP=()
 JOB_RC=()
+# #2787 — the violation log THIS job's forge shim appends to, one file per job index
+# inside $RUN_DIR. Held in the parallel arrays like every other per-job artefact
+# because the replay reads it by index, and named once at collection so the recorder
+# and the child cannot disagree about where a job's calls were written.
+JOB_VLOG=()
 JOB_PID=()
 JOB_STATE=()
 JOB_EXIT=()
@@ -198,6 +203,7 @@ pool_collect() {
   JOB_TESTS=()
   JOB_CAP=()
   JOB_RC=()
+  JOB_VLOG=()
   JOB_PID=()
   JOB_STATE=()
   JOB_EXIT=()
@@ -216,6 +222,17 @@ pool_collect() {
     JOB_TESTS+=("$t")
     JOB_CAP+=("$run_dir/$n.out")
     JOB_RC+=("$run_dir/$n.rc")
+    # One violation log per job, named from the half that owns the gate. A missing
+    # naming function is a broken install and is NAMED: with no path the child
+    # inherits no log, the recorder has no record, and a real forge call would read
+    # as a test that touched nothing — the silent pass this whole half exists to
+    # remove. Same rule as the timeout marker in mark_timeout.
+    if [ "$(type -t forge_job_log_path 2>/dev/null)" = function ]; then
+      JOB_VLOG+=("$(forge_job_log_path "$n")")
+    else
+      echo "warn: verify-loop: forge_job_log_path is missing — job $n gets no violation log and a real forge call cannot be attributed" >&2
+      JOB_VLOG+=("")
+    fi
     JOB_STATE+=(0)
     JOB_PID+=(0)
     JOB_EXIT+=(0)
@@ -255,6 +272,15 @@ start_job() {
   local i="$1"
   (
     rc=0
+    # The per-job violation log is exported HERE, inside the job's own subshell, so
+    # the name is visible to this child and to nothing else. Exporting it once at run
+    # level would hand every job the same file — which is the shared-log shape that
+    # charged a whole shard's forge calls to the first test the replay reached. The
+    # log names a file this job's shim appends to; the recorder reads it back by
+    # index after the pool drains.
+    if [ -n "${JOB_VLOG[$i]:-}" ]; then
+      export FORGE_VIOLATION_LOG="${JOB_VLOG[$i]}"
+    fi
     run_test_with_timeout "$VERIFY_TEST_TIMEOUT_S" "${JOB_TESTS[$i]}" "${JOB_CAP[$i]}" "$i" "$POOL_RUN_DIR"
     rc=$?
     # The rc file is the ONLY way the poll loop learns this job finished. If

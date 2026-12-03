@@ -36,10 +36,13 @@ _extra_cleanup() {
   # #1145 round 3 — the git-isolation dir exported at the top of the loop (`HOME`,
   # `XDG_CONFIG_HOME`, an empty `GIT_CONFIG_GLOBAL`).
   if [ -n "${_git_iso:-}" ]; then rm -rf "$_git_iso" || :; fi
-  # #2787 — the forge-isolation dir (the empty config dirs, the shims, the
-  # violation log). Its own half also removes it when it declines to install,
-  # which is a different branch: that one is a failed allocation being rolled
-  # back, this one is a normal run finishing.
+  # #2787 — the forge-isolation dir (the empty config dirs and the shims). Its own
+  # half also removes it when it declines to install, which is a different branch:
+  # that one is a failed allocation being rolled back, this one is a normal run
+  # finishing. The per-job violation logs are NOT removed here: they live in RUN_DIR
+  # above (or in the caller's log directory, when one was named), and a cleanup that
+  # deleted them before the replay had read them would turn a real forge call into an
+  # absent record — the shape the gate must never read as a pass.
   if [ -n "${_forge_iso:-}" ]; then rm -rf "$_forge_iso" || :; fi
   if [ -n "${_fixture_tmp:-}" ]; then rm -rf "$_fixture_tmp" || :; fi
 }

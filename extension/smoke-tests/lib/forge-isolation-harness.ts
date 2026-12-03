@@ -36,7 +36,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,6 +46,10 @@ import path from "node:path";
 
 export const SCRIPT = path.join(import.meta.dirname, "verify-loop.sh");
 export const ISOLATION = path.join(import.meta.dirname, "verify-forge-isolation.sh");
+/** The record half of the gate (one violation log per job); mutated by the attribution case. */
+export const RECORDS = path.join(import.meta.dirname, "verify-forge-records.sh");
+/** The job pool, which is where each child is handed its own log name. */
+export const POOL = path.join(import.meta.dirname, "verify-pool.sh");
 
 export const root = mkdtempSync(path.join(tmpdir(), "forge-iso-"));
 /** Where the harness shims record what they were asked to run. */
