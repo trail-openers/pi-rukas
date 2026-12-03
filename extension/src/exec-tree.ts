@@ -146,6 +146,11 @@ function killGroup(child: ChildProcess, signal: NodeJS.Signals): void {
 export interface StreamBound {
   /** Feed one decoded chunk from the child's stream. */
   push(d: string): void;
+  /**
+   * Which stream this pump reads, carried so a message about the run can name it
+   * without the caller pairing a pump to a label by convention.
+   */
+  readonly stream: string;
   /** True once a chunk left the copy past the bound it was built with. */
   overflowed(): boolean;
   /** Every byte the child wrote, kept or dropped. */
@@ -161,6 +166,7 @@ export interface StreamBound {
 }
 
 export function createStreamBound(
+  stream: string,
   limit: number,
   headBytes: number,
   tailBytes: number,
@@ -227,6 +233,7 @@ export function createStreamBound(
     }
   };
   const b: StreamBound = {
+    stream,
     push,
     overflowed: () => overflowed,
     total: () => total,
@@ -284,12 +291,14 @@ export function execTree(
     // verdict comes from `overflowed()`, never from the size.
     const headBytes = drain ? OVERFLOW_HEAD_BYTES : maxBuffer;
     const tailBytes = drain ? OVERFLOW_TAIL_BYTES : maxBuffer;
-    const makeBound = (): StreamBound =>
-      createStreamBound(maxBuffer, headBytes, tailBytes, opts.observeStreamBound);
-    const stdoutBound = makeBound();
-    const stderrBound = makeBound();
-    const settledWith = (): string | undefined =>
-      stdoutBound.overflowed() ? "stdout" : stderrBound.overflowed() ? "stderr" : undefined;
+    const makeBound = (stream: string): StreamBound =>
+      createStreamBound(stream, maxBuffer, headBytes, tailBytes, opts.observeStreamBound);
+    const stdoutBound = makeBound("stdout");
+    const stderrBound = makeBound("stderr");
+    // The stream is named by the pump that overflowed, so the label in a message
+    // and the bytes it describes come from one object and cannot be paired wrong.
+    const settledWith = (): StreamBound | undefined =>
+      stdoutBound.overflowed() ? stdoutBound : stderrBound.overflowed() ? stderrBound : undefined;
     // Drain mode splices the elision notice in where the middle was dropped, so a
     // quoted stream says it is not the whole run. Every other caller gets the
     // bytes it always got, untouched.
@@ -312,8 +321,8 @@ export function execTree(
       // stops is how much is quoted, never whether the run is judged, so the
       // verdict is the exit code. (A non-drained overflow is still killed, and
       // `killed` is what refuses that run a verdict.)
-      const overflow = drain && !killed ? undefined : settledWith();
-      if (!spawnError && !killed && overflow === undefined && code === 0) {
+      const overflowing = drain && !killed ? undefined : settledWith();
+      if (!spawnError && !killed && overflowing === undefined && code === 0) {
         resolve({
           stdout: drainedText(stdoutBound, "stdout"),
           stderr: drainedText(stderrBound, "stderr"),
@@ -322,23 +331,25 @@ export function execTree(
       }
       const err: ExecTreeError =
         spawnError ??
-        (overflow
-          ? new RangeError(`${overflow} maxBuffer length exceeded`)
+        (overflowing
+          ? new RangeError(`${overflowing.stream} maxBuffer length exceeded`)
           : new Error(`Command failed: ${shown}\n${stderrBound.text()}`));
       // #2799 — a drained rejection carries the child's REAL exit code: the run
       // completed, so `ERR_CHILD_PROCESS_STDIO_MAXBUFFER` would report a kill that
       // never happened and hide the verdict the child reached.
-      if (overflow !== undefined && !drain) err.code = "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+      if (overflowing !== undefined && !drain) err.code = "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
       else if (!spawnError) err.code = code;
       err.killed = killed;
       // #1427 — the two kill paths are distinct facts and both are reported:
       // `killed` says the group was signalled, `timedOutKill` says the wall clock
       // (not the output bound) is what signalled it. An oversized-output run is not
       // a hung run.
-      err.timedOutKill = killed && overflow === undefined;
-      if (overflow !== undefined) {
-        err.overflow = overflow;
-        err.overflowBytes = overflow === "stdout" ? stdoutBound.total() : stderrBound.total();
+      err.timedOutKill = killed && overflowing === undefined;
+      if (overflowing !== undefined) {
+        // The name and the count come off the same pump, which is what makes the
+        // sentence below true of the stream whose bytes it quotes.
+        err.overflow = overflowing.stream;
+        err.overflowBytes = overflowing.total();
       }
       err.signal = exited?.signal ?? null;
       err.cmd = shown;
@@ -347,7 +358,7 @@ export function execTree(
       // #1427 — only a run this function KILLED AT ITS TIMEOUT carries the group it
       // killed: an overflow kill gets no tree snapshot, because a report about
       // processes the gate never stalled on is a false claim.
-      if (killed && overflow === undefined) err.treePid = child.pid;
+      if (killed && overflowing === undefined) err.treePid = child.pid;
       reject(err);
     };
 
