@@ -23,7 +23,10 @@ function assert(cond: boolean, msg: string) {
   }
 }
 
-const POOL = path.join(import.meta.dirname, "lib", "verify-pool.sh");
+// The width question moved to its own half (#2787, the AGENTS.md §12 line cap), so this
+// test sources the file that actually defines host_job_count — sourcing the pool for
+// it would now exit 2 at the half's own name check and the sweep would read as zero.
+const POOL = path.join(import.meta.dirname, "lib", "verify-pool-width.sh");
 const tmp = mkdtempSync(path.join(tmpdir(), "verify-cgroup-quota-"));
 const bin = path.join(tmp, "bin");
 mkdirSync(bin);

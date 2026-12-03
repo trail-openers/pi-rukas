@@ -8,6 +8,13 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.8](https://github.com/trail-openers/pi-rukas/compare/v0.16.7...v0.16.8) (2026-12-03)
+
+
+### Bug Fixes
+
+* **lean:** run the project roster in verify again, so the frozen route can land ([#2804](https://github.com/trail-openers/pi-rukas/issues/2804)) ([f4397f4](https://github.com/trail-openers/pi-rukas/commit/f4397f4c811a50771563b21fa9ab6a84568ecb95))
+
 ## [0.16.7](https://github.com/trail-openers/pi-rukas/compare/v0.16.6...v0.16.7) (2026-12-03)
 
 
