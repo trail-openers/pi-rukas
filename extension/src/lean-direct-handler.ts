@@ -22,6 +22,7 @@
  * purse (`lean-direct-step.ts`).
  */
 import { execp } from "./exec.ts";
+import { buildDirectVerify } from "./lean-direct-fields.ts";
 import { runDirectAttempt } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { directVerifyDeps } from "./lean-direct-verify.ts";
@@ -117,15 +118,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
     // The direct gate's reading, recorded on THIS step as disclosure. `verifiedHead` is
     // deliberately NOT set: that field is the land gate's certificate and only `verify` issues it.
-    ...(v === undefined
-      ? {}
-      : {
-          directVerify: {
-            verdict: v.verdict,
-            ...(v.verifiedHead === undefined ? {} : { verifiedHead: v.verifiedHead }),
-            reason: v.reason,
-          },
-        }),
+    ...(v === undefined ? {} : { directVerify: buildDirectVerify(v) }),
   };
 }
 

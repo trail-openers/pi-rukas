@@ -12,7 +12,8 @@ import { execp } from "./exec.ts";
  *   1. the tree is the run's, at a real commit, and clean;
  *   2. the toolchain canary, before any tier may be trusted as green;
  *   3. the project's own pre-existing tests — the roster and its base arm;
- *   4. the project tiers, fast then full, with one HEAD re-run and one base probe behind a red;
+ *   4. the project tiers, fast then full, with one HEAD re-run and one base probe behind a red; `full`
+ *      is not run again when the roster's head run was that suite, exited 0 and failed nothing;
  *   5. the spec's `command` criteria, last, on the tree the tiers left.
  *
  * There is no frozen leg and no frozen-integrity leg: with no frozen map both are vacuous, and the
@@ -23,7 +24,7 @@ import { execp } from "./exec.ts";
  * verdict becomes `unknown`. A verdict of `unknown` is disclosure, never a build round, never a
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
-import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
+import { DIRECT_VERIFY_REASON_CAP, type DirectVerifyMeasures } from "./lean-direct-fields.ts";
 import { gateClock } from "./lean-direct-gate-wall.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
@@ -48,13 +49,15 @@ import {
 } from "./lean/verify-commands.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
+import { ROSTER_REPORT_FILE } from "./lean/verify-roster-command.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
 import { TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
+import type { VerifyExec } from "./lean/verify-types.ts";
 import { trace } from "./trace.ts";
 
 /** What the direct head's gate observed. Every field is disclosure: none of it routes. */
-export interface DirectVerify {
+export interface DirectVerify extends DirectVerifyMeasures {
   /** `green` when every leg that ran passed; `red` when a leg judged the work and failed it;
    *  `unknown` when the only answer on offer was a refusal to grade. */
   verdict: "green" | "red" | "unknown";
@@ -192,7 +195,21 @@ export async function directVerifyOutcome(
     const why = clock.why();
     return refused(name, also === undefined ? why : `${why}; ${also}`);
   };
-  const answer = async (result: DirectVerify): Promise<DirectVerify> => {
+  // Seconds per leg that started: opening a leg closes the one before it.
+  const legSeconds: Record<string, number> = {};
+  let open: { name: string; at: number } | undefined;
+  const mark = (name?: string): void => {
+    if (open !== undefined)
+      legSeconds[open.name] = Math.max(0, Math.round((Date.now() - open.at) / 10) / 100);
+    open = name === undefined ? undefined : { name, at: Date.now() };
+  };
+  const answer = async (verdict: DirectVerify): Promise<DirectVerify> => {
+    mark();
+    const result: DirectVerify = {
+      ...verdict,
+      legSeconds,
+      ...(roster === undefined ? {} : { fullSatisfied, baseSkipped: roster.baseSkipped === true }),
+    };
     if (!cut) return result;
     await deps
       .exec("git", { argv: ["reset", "-q", "--hard", head], cwd: wt, timeout: 60_000 })
@@ -218,10 +235,21 @@ export async function directVerifyOutcome(
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
   // and neither can cost the head.
   let roster: ProjectRosterRecord | undefined;
+  // The roster reads its REPORT: a run that exited non-zero with no failing test in it can still be
+  // accepted (a coverage floor). A tier is judged by its exit status, so the skip below asks for that too.
+  let rosterExitedZero = false;
+  let fullSatisfied = false;
+  const rosterExec: VerifyExec = async (cmd, opts) => {
+    const ran = await deps.exec(cmd, opts);
+    if (opts?.cwd === wt && opts.argv?.some((word) => word.endsWith(ROSTER_REPORT_FILE)))
+      rosterExitedZero = true;
+    return ran;
+  };
   if (leanProjectRosterEnabled() && left() <= 0) legs.push(wallLeg("project roster"));
   else if (leanProjectRosterEnabled()) {
+    mark("roster");
     const built = await buildProjectRoster({
-      exec: deps.exec,
+      exec: rosterExec,
       repoRoot,
       wt,
       baseSha: ctx.run.baseSha,
@@ -247,10 +275,17 @@ export async function directVerifyOutcome(
   }
 
   for (const [name, cmd] of tiers) {
+    // Only a green run of the same suite answers for `full`. Failures equal to the base's do not: the
+    // roster covers the whole tree and `full` may name one directory of it, so the two can differ.
+    if (name === "full" && roster?.fullSatisfied === true && rosterExitedZero) {
+      fullSatisfied = true;
+      continue;
+    }
     if (left() <= 0) {
       legs.push(wallLeg(`verify.${name}`));
       continue;
     }
+    mark(name);
     const one = await runTier(name, cmd, wt, deps.exec, bounded()).catch((err: unknown) => ({
       kind: "infra" as const,
       reason: (err as Error)?.message ?? String(err),
@@ -308,6 +343,7 @@ export async function directVerifyOutcome(
     else legs.push({ name: `verify.${name}`, kind: "pass" });
   }
 
+  if (left() > 0) mark("commands");
   const specCriteria =
     left() <= 0
       ? undefined
