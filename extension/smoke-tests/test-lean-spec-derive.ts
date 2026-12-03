@@ -18,14 +18,12 @@
  * hands in a reply. No model is called here.
  */
 
+import { DERIVE_MAX_CRITERIA, derivePrompt, parseDerivedBlock } from "../src/lean-derive-reply.ts";
 import {
-  DERIVE_MAX_CRITERIA,
   SpecDeriveError,
   type DeriveDeps,
-  derivePrompt,
   deriveSpec,
   deriveSpecForRun,
-  parseDerivedBlock,
 } from "../src/lean/spec-derive.ts";
 import { type SpecSource, specFor, specSource } from "../src/lean/spec-for.ts";
 import type { PiSpec } from "../src/lean/spec.ts";

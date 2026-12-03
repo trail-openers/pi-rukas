@@ -15,7 +15,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { defaultConfig } from "../src/lean/config.ts";
 import { GUARDS_ONLY_RULE, isRegressionGuard } from "../src/lean/derive-guards.ts";
-import { derivePrompt, parseDerivedBlock } from "../src/lean/spec-derive.ts";
+import { derivePrompt, parseDerivedBlock } from "../src/lean-derive-reply.ts";
 import { contractOf } from "../src/lean/spec-intake.ts";
 import { derivedSpecProblem } from "../src/lean/state-derived-spec.ts";
 import type { DerivedSpec } from "../src/lean/state-derived-spec.ts";

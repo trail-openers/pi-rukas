@@ -45,6 +45,7 @@
  */
 
 import { redactClip } from "../decision-log.ts";
+import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
 import { RED_TEST_GAP } from "../lean/specify-attempt.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
 import { type LeanRun, type Outcome, REPORT_STATES, type Step } from "../lean/state.ts";
@@ -179,7 +180,8 @@ function lastRole(steps: Step[]): string | undefined {
  *      those three. A breach the run survived — a `challenge` ceiling the table
  *      carried past on its way to `verify` (#1883) — is older than the newest
  *      working step, so position, not prose, decides;
- *   3. otherwise scan the WHOLE log backwards for the newest step whose own
+ *   3. a `ready` refusal whose rules are the deriving child's questions is `needs-decision`;
+ *   4. otherwise scan the WHOLE log backwards for the newest step whose own
  *      outcome reports a failure and map it: `setup` → `setup` (`ready` refused
  *      the repository), `no-spec` → `no-spec` (`ready` refused an issue with no
  *      `pi-spec v1` block and derived none), `red-test-gap` → `red-test-gap` (`specify`'s own child left a
@@ -189,7 +191,7 @@ function lastRole(steps: Step[]): string | undefined {
  *      `exhausted`/`refused` → `process` (out of rounds, or the forge refused —
  *      neither judges the code, none is transient). Its `message` is the
  *      outcome's own reason or message, or a fallback naming the state and kind;
- *   4. if no such step exists the run said nothing about failing: `undefined`.
+ *   5. if no such step exists the run said nothing about failing: `undefined`.
  *
  * `step` is always `"handoff"` and `role` names the child a host blames — the
  * last row of the step whose ceiling fired on a budget failure, otherwise the
@@ -217,6 +219,7 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
   // different children. Otherwise it is the last child of the newest step that
   // dispatched at all.
   let blamed: DispatchUsageRow | undefined;
+  const questions = decisionQuestions(steps);
   if (worked !== undefined && fired !== undefined) {
     failure = {
       kind: "timeout",
@@ -236,6 +239,9 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
         killCause: "child-bound",
       }).cause;
     }
+  } else if (questions !== undefined) {
+    // The questions without their quotes: three at their bound fit, and the report carries the quotes.
+    failure = { kind: NEEDS_DECISION, message: redactClip(questions.join("; "), TEXT_MAX) };
   } else {
     const step = newestFailureStep(steps);
     if (step === undefined) return undefined;
