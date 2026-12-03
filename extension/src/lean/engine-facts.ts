@@ -4,6 +4,7 @@
  * (`landEarned`, its refusal wording, and the stamp check that re-asks the gate).
  * All are pure reads of the record, sharing `newestDecided` and the report-state exclusion.
  */
+import { UNPREPARED_LAND, isUnprepared } from "../lean-unprepared.ts";
 import { REPORT_FAILED_KIND, exitCodeFor } from "./machine.ts";
 import { unacceptedTestEdits, unacceptedTestEditsRefusal } from "./review-test-accept.ts";
 import { type LeanRun, type LeanState, type Outcome, isTerminal, newestDecided } from "./state.ts";
@@ -66,7 +67,7 @@ export function reasonFor(
  * the gate that holds it.
  */
 function landEarned(run: LeanRun): boolean {
-  if (run.counters.draft) return false;
+  if (run.counters.draft || isUnprepared(run.steps)) return false;
   if (
     newestDecided(run.steps, "verify")?.outcome?.kind !== "green" ||
     newestDecided(run.steps, "ci")?.outcome?.kind !== "green"
@@ -98,6 +99,7 @@ function rosterEarnsLand(outcome: Outcome | undefined): boolean {
 
 /** The reason the record gives for refusing the merge, for the handback line. */
 function landRefusal(run: LeanRun): string {
+  if (isUnprepared(run.steps)) return UNPREPARED_LAND;
   const lastVerify = newestDecided(run.steps, "verify");
   const lastCi = newestDecided(run.steps, "ci");
   // A rosterless green names the roster, not "verify not green": the second sends an operator to

@@ -30,6 +30,7 @@ import { commandLeg } from "./lean-direct-command.ts";
  */
 import { DIRECT_VERIFY_REASON_CAP, type DirectVerifyMeasures } from "./lean-direct-fields.ts";
 import { gateClock } from "./lean-direct-gate-wall.ts";
+import { UNPREPARED_GATE } from "./lean-unprepared.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
 import { loadWorkConfig } from "./lean/config.ts";
@@ -79,6 +80,8 @@ export interface DirectRun {
   deadlineMs: number | undefined;
   /** The derived contract, when the run has one — read by the spec accessor the criteria come from. */
   derivedSpec?: import("./lean/state-derived-spec.ts").DerivedSpec;
+  /** The run is unprepared (`lean-unprepared.ts`): there is nothing to run, and the gate grades nothing. */
+  notConfigured?: boolean;
 }
 
 /** The slice of the run the gate reads: where the repo is, and which commit the run owns. */
@@ -170,6 +173,8 @@ export async function directVerifyOutcome(
   // verdict on the work.
   if (dirty !== "") return refusal(`the worktree ${wt} is not clean: ${dirty.slice(0, 500)}`, head);
 
+  // Before the config is read: what it says by now is not what this run was admitted on.
+  if (ctx.run.notConfigured === true) return refusal(UNPREPARED_GATE, head);
   const config = await deps.loadConfig(repoRoot, ctx.run.baseSha).catch(() => undefined);
   if (config === undefined)
     return refusal("could not load the project config at the run's base", head);

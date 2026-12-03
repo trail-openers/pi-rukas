@@ -13,6 +13,7 @@ import { directReviewCause } from "../lean-direct-review-switch.ts";
 import { endedBy } from "../lean-handback-cause.ts";
 import { landHeldCause } from "../lean-land-review.ts";
 import { frozenFromLog } from "../lean-log.ts";
+import { unpreparedLines } from "../lean-unprepared.ts";
 import { repairCause } from "../oracle-repair-disclose.ts";
 import { gapCauseLines } from "../preserved-disclose.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
@@ -346,6 +347,8 @@ export async function handbackOutcome(
       ...(render ? { heads: facts } : {}),
       fixRange: fixRangeLines(ctx.steps),
     });
+    // First, so no clip of the report cuts it.
+    body = [...unpreparedLines(ctx.steps), body].join("\n");
     await post(ctx.repoRoot, ctx.issue, body);
     // `posted: true` is the only place the claim lives: the kind is `done` either way. `record` is spread
     // LAST and `render` is stripped — the record carries only what `Outcome` declares.

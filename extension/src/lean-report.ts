@@ -8,6 +8,7 @@
 import { checkedForPublish } from "./lean-derive-publish.ts";
 import { DECISION_NEXT, decisionQuestions } from "./lean-derive-reply.ts";
 import { handbackMarker, notReadyBody, refusalMarker, refusalNext } from "./lean-refusal.ts";
+import { unpreparedLines } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { Rewind } from "./lean/handback-rewind.ts";
 import { handbackOutcome } from "./lean/handback.ts";
@@ -112,8 +113,9 @@ export async function forgeDecline(
 }
 
 /** What stands in for a report whose own words may not be published. */
-function withheldReport(issue: number, problem: string): string {
+function withheldReport(issue: number, problem: string, steps: Step[]): string {
   return [
+    ...unpreparedLines(steps),
     `work-lean: issue #${String(issue)} is handed back.`,
     "",
     `The report is withheld: ${problem}. The text is in the run's own step reports, on the machine that ran it: \`.pi/lean-state/${String(issue)}.json\`.`,
@@ -138,7 +140,7 @@ export async function forgeHandback(
       if (!(err instanceof PublicHygieneError)) throw err;
       const checked = await checkedForPublish(root, body);
       sent.withheld = "problem" in checked ? checked.problem : "the forge refused its text";
-      const notice = withheldReport(issue, sent.withheld);
+      const notice = withheldReport(issue, sent.withheld, ctx.steps);
       sent.how = await deliverComment(root, n, notice, "handback", marker, reads?.earlier);
     }
   };
@@ -173,7 +175,7 @@ export async function hostHandback(
   return "problem" in checked
     ? {
         ...outcome,
-        report: withheldReport(issue, checked.problem),
+        report: withheldReport(issue, checked.problem, ctx.steps),
         withheld: checked.problem,
       }
     : { ...outcome, report: checked.text };

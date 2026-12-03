@@ -21,6 +21,7 @@
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import { type CallerMerge, callerMergeField } from "../lean-caller-merge.ts";
+import { type Unprepared, unpreparedField } from "../lean-unprepared.ts";
 import { assertDeadline } from "./deadline-record.ts";
 import { type DerivedSpec, assertDerivedSpec } from "./state-derived-spec.ts";
 // The verdict SHAPE is re-exported so every caller of the record keeps one
@@ -181,6 +182,8 @@ export interface LeanRun {
   directFirst?: boolean;
   /** The caller's `--merge`, stored at creation so a resume cannot change it. Absent is "not stated". */
   callerMerge?: CallerMerge;
+  /** `--unprepared draft`, stored the same way. Absent is `refuse`. */
+  unprepared?: Unprepared;
 }
 
 export const INITIAL_COUNTERS: RunCounters = {
@@ -218,7 +221,7 @@ export function nextAttempt(run: LeanRun, state: LeanState): number {
 
 export function createRun(
   init: Pick<LeanRun, "issue" | "version" | "models" | "baseSha" | "branch"> &
-    Partial<Pick<LeanRun, "oracleRepair" | "directFirst" | "callerMerge">>,
+    Partial<Pick<LeanRun, "oracleRepair" | "directFirst" | "callerMerge" | "unprepared">>,
 ): LeanRun {
   return {
     schema: SCHEMA_VERSION,
@@ -234,6 +237,7 @@ export function createRun(
     ...(init.oracleRepair === true ? { oracleRepair: true } : {}),
     ...(init.directFirst === true ? { directFirst: true } : {}),
     ...(init.callerMerge === undefined ? {} : { callerMerge: init.callerMerge }),
+    ...(init.unprepared === undefined ? {} : { unprepared: init.unprepared }),
   };
 }
 
@@ -386,6 +390,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     ...(r.oracleRepair === undefined ? {} : { oracleRepair: r.oracleRepair as boolean }),
     ...(r.directFirst === undefined ? {} : { directFirst: r.directFirst as boolean }),
     ...callerMergeField(r.callerMerge, bad),
+    ...unpreparedField(r.unprepared, bad),
   };
 }
 

@@ -23,6 +23,8 @@ export interface FakeForgeState {
   draftFails?: boolean;
   /** The head a merge was pinned to, as the command carried it. */
   mergedAt?: string;
+  /** The description the PR/MR was created with. */
+  prBody?: string;
   comments: string[];
   calls: string[][];
 }
@@ -52,7 +54,7 @@ if (cli === "gh") {
   const k = a[0] + " " + a[1];
   if (k === "issue view") out({ number: 7, title: "fix: the work", body: s.issueBody, state: "OPEN", url: "https://github.com/o/r/issues/7", createdAt: at, updatedAt: at, labels: [], author: { login: AUTHOR }, comments: [] });
   if (k === "pr list") out(s.opened && !s.merged ? [pr()] : []);
-  if (k === "pr create") { s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
+  if (k === "pr create") { s.prBody = body(); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
   if (k === "pr view") out(pr());
   if (k === "pr checks") out([{ name: "ci", state: "SUCCESS", bucket: "pass" }]);
   if (k === "pr merge") { s.merged = true; s.mergedAt = val("--match-head-commit"); out(""); }
@@ -64,7 +66,7 @@ if (cli === "gh") {
   const k = a[0] + " " + a[1];
   if (k === "issue view") out({ iid: 7, title: "fix: the work", description: s.issueBody, state: "opened", web_url: "https://gitlab.com/o/r/-/issues/7", created_at: at, updated_at: at, labels: [], author: { username: AUTHOR } });
   if (k === "mr list") out(s.opened && !s.merged ? [mr()] : []);
-  if (k === "mr create") { s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
+  if (k === "mr create") { s.prBody = val("-d"); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
   if (k === "mr view") out(mr());
   if (k === "mr merge") { s.merged = true; s.mergedAt = val("--sha"); out(""); }
   if (k === "mr update" && has("--draft")) { if (s.draftFails) fail("draft refused"); s.draft = true; out(""); }

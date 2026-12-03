@@ -46,6 +46,7 @@
 
 import { redactClip } from "../decision-log.ts";
 import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
+import { UNPREPARED_SENTENCE, isUnprepared } from "../lean-unprepared.ts";
 import { RED_TEST_GAP } from "../lean/specify-attempt.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
 import {
@@ -77,8 +78,14 @@ import { prStateOf, prUrlOf, publishedHeadOf, reviewCompleteOf } from "./work-le
  * fixer ran (`holdPreFixHead`, `lean/review-log.ts`); absent when no review recorded one. Lean-only,
  * so it is typed here rather than on the shared `IssueResult`. `mergePermission`: the caller's `--merge`
  * as stored at creation and, once `land` answered, its sentence naming the source; absent on a run that
- * stated nothing and never reached `land`. */
-type LeanOnly = { preFixHead?: string; mergePermission?: { caller: string; land?: string } };
+ * stated nothing and never reached `land`. `localVerification` and its sentence: only on an unprepared run
+ * (`lean-unprepared.ts`), from what `ready` recorded. */
+type LeanOnly = {
+  preFixHead?: string;
+  mergePermission?: { caller: string; land?: string };
+  localVerification?: "not-configured";
+  localVerificationNote?: string;
+};
 
 /** What `work` reports for a finished PR waiting on a person (#1675's vocabulary). */
 const AWAITING = "awaiting-human-merge";
@@ -138,6 +145,7 @@ function newestFailureStep(steps: Step[]): Step | undefined {
       kind === "refused" ||
       kind === "setup" ||
       kind === "no-spec" ||
+      kind === "no-runner" ||
       kind === RED_TEST_GAP
     )
       return steps[i];
@@ -411,6 +419,10 @@ export function leanIssueResult(run: LeanRun, code: number): IssueResult {
     prState,
   };
   if (cap !== undefined) result.cap = cap;
+  if (isUnprepared(steps)) {
+    result.localVerification = "not-configured";
+    result.localVerificationNote = UNPREPARED_SENTENCE;
+  }
   const land = newestDecided(steps, "land")?.outcome?.reason;
   if (run.callerMerge !== undefined || land !== undefined)
     result.mergePermission = {

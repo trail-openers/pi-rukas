@@ -23,10 +23,11 @@
  */
 import { execp } from "./exec.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
-import { runDirectAttempt } from "./lean-direct-step.ts";
+import { DIRECT_FELL_EMPTY, runDirectAttempt } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { directVerifyDeps } from "./lean-direct-verify.ts";
 import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
+import { isUnprepared, noRunnerReason, runConfig } from "./lean-unprepared.ts";
 import { headSha } from "./lean/build-git.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
@@ -48,7 +49,8 @@ import { assertSafeRef } from "./worktree-loss.ts";
 const MINUTE_MS = 60_000;
 
 /**
- * The `direct` step. Returns `delivered` | `fell-through`; THROWS on infrastructure (an unsafe ref, a
+ * The `direct` step. Returns `delivered` | `fell-through`, which is `no-runner` on an unprepared run
+ * (`lean-unprepared.ts`); THROWS on infrastructure (an unsafe ref, a
  * HEAD git could not name, a tree it could not put at the base) because there is no tree to fall through
  * from. A tree that is simply MISSING is created, not a fault.
  */
@@ -82,6 +84,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     (m) => new Error(m),
   );
 
+  const notConfigured = isUnprepared(ctx.steps);
   const verdict = await runDirectAttempt(
     {
       repoRoot,
@@ -92,6 +95,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
         branch,
         baseSha: ctx.run.baseSha,
         deadlineMs: ctx.run.deadlineMs,
+        notConfigured,
       },
     },
     // The issue text: `problem` can be one clipped sentence, and the proof reviewer judges by the whole.
@@ -103,8 +107,10 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
 
   if (verdict.kind === "fell-through")
     return {
-      kind: "fell-through",
-      reason: verdict.reason,
+      // `specify` proves its tests through a runner this run does not have.
+      ...(notConfigured
+        ? { kind: "no-runner", reason: noRunnerReason(verdict.reason ?? DIRECT_FELL_EMPTY) }
+        : { kind: "fell-through", reason: verdict.reason }),
       ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
     };
 
@@ -194,16 +200,19 @@ export function directDeps(
     // the protected globs, quotes the runner and locates the project's tests, so the prompt's rule
     // and the fold's rule cannot disagree about what counts as a test in this project.
     configure: () =>
-      loadWorkConfig(execp, repoRoot, ctx.run.baseSha).then((c) => ({
-        buildRow: c.budgets.build,
-        ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
-        protectedPaths: protectedPathsOf(c),
-        verify: {
-          ...(c.verify.testDir === undefined ? {} : { testDir: c.verify.testDir }),
-          ...(c.verify.testDirs === undefined ? {} : { testDirs: c.verify.testDirs }),
-          ...(c.verify.testGlob === undefined ? {} : { testGlob: c.verify.testGlob }),
-        },
-      })),
+      loadWorkConfig(execp, repoRoot, ctx.run.baseSha).then((read) => {
+        const c = runConfig(ctx.steps, read);
+        return {
+          buildRow: c.budgets.build,
+          ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
+          protectedPaths: protectedPathsOf(c),
+          verify: {
+            ...(c.verify.testDir === undefined ? {} : { testDir: c.verify.testDir }),
+            ...(c.verify.testDirs === undefined ? {} : { testDirs: c.verify.testDirs }),
+            ...(c.verify.testGlob === undefined ? {} : { testGlob: c.verify.testGlob }),
+          },
+        };
+      }),
     arm: (row) =>
       armsStepBudget(
         row as Budget | undefined,
