@@ -130,7 +130,7 @@ for (const role of ["developer", "ops", "explore"]) {
   const files = (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts"));
   const naming = files.filter((f) => /callerMerge\b/.test(readFileSync(path.join(src, f), "utf8"))).sort();
   const allowed = [
-    "headless/work-lean-result.ts",
+    "headless/work-lean-fields.ts",
     "headless/work-lean.ts",
     "lean-caller-merge.ts",
     "lean-land-grant.ts",

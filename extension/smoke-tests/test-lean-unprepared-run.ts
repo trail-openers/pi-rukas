@@ -210,7 +210,7 @@ for (const channel of ["forge", "host"]) {
   const r = await rig.verb(DRAFT, { PI_ENSEMBLE_HANDOFF_CHANNEL: channel });
   const text = rig.forge.read().comments[0] ?? (r.issue.handoff as { body?: string })?.body ?? "";
   assert(
-    /The report is withheld/.test(text) && text.includes(SENTENCE) && !text.includes("10.20.30.40"),
+    /part of the report was withheld by the public-text check/i.test(text) && text.includes(SENTENCE) && !text.includes("10.20.30.40"),
     `${channel}: a withheld report keeps the sentence (${text})`,
   );
 }

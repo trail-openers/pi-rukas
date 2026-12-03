@@ -300,10 +300,8 @@ export function specifyDeps(headless: boolean): SpecifyDeps {
  * `ready` hands the run back instead of posting the not-ready comment.
  *
  * On `PI_ENSEMBLE_HANDOFF_CHANNEL=host` neither reporting step posts: the host owns that channel.
- * The body each step would have sent stays on the step's record, and
- * `headless/work-lean-result.ts` publishes it in the result's `handoff`. The claim `posted` is
- * false because nothing reached the forge — a host must tell a report it still has to deliver from
- * one the forge took.
+ * The body stays on the step's record and `headless/work-lean-result.ts` publishes it in `handoff`.
+ * `posted` is false because nothing reached the forge: the host still has to deliver the report.
  */
 export function phase1Handlers(
   repoRoot: string,
