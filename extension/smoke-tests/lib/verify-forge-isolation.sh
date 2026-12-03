@@ -336,6 +336,18 @@ FORGE_SHIM_EOF
     _forge_violations=""
   else
     export PATH="$_forge_shim_dir:$PATH"
+    # The marker a test that spawns the real headless CLI asks for before it
+    # spawns anything (#2787, smoke-tests/lib/require-forge-isolation.ts). It is
+    # exported HERE and nowhere else: after both shims were generated, chmod-ed
+    # and actually exercised, and never on any of the degraded paths above
+    # (no temp dir, no subdirs, a shim that refused its own probe or answered
+    # `api user`). A test that refuses to run without it is the wanted behaviour
+    # on every one of those paths, because each of them is a run in which a real
+    # gh/glab is reachable.
+    #
+    # The value is checked for `=1`, not mere presence, so the contract is a
+    # statement and not a name somebody could set to an empty string.
+    export VERIFY_LOOP_FORGE_ISOLATED=1
   fi
 fi
 unset _forge_cli _forge_iso_err _forge_shim_ok _forge_system_path _real_cli _probe_cfg _probe_out _probe_rc
