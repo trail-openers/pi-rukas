@@ -11,7 +11,7 @@ import { execp } from "../exec.ts";
 import type { Forge } from "../forge.ts";
 import { issueSpecOrThrow, withApprovedSpec } from "../issue-spec.ts";
 import type { AttentionOutcome } from "../lean-refusal-fields.ts";
-import { alreadySaid, askForAttention } from "../lean-refusal.ts";
+import { alreadySaid, askForAttention, publicLines } from "../lean-refusal.ts";
 import { UNPREPARED_GUARDS } from "../lean-unprepared.ts";
 import { detectMainline } from "../mainline.ts";
 import { resolveCycleForge } from "../work-driver-forge-ctx.ts";
@@ -234,6 +234,8 @@ export async function postDerivedSpec(
   guards: Guard[] = [],
   notConfigured = false,
 ): Promise<void> {
+  const texts = guards.map((g) => g.text);
+  const shown = await publicLines(repoRoot, texts);
   const body = [
     `work-lean: issue #${issue} carried no \`pi-spec v1\` block, so this run derived one and is building to it.`,
     "",
@@ -251,7 +253,7 @@ export async function postDerivedSpec(
           notConfigured
             ? UNPREPARED_GUARDS
             : "Regression guards — no red test; each is enforced by the run's full verify tier (`verify.full` in `.pi/work.json`, or the committed `.pi/verify-cmd`), which ci runs before the run can land:",
-          ...guards.map((g) => `- ${g.text}`),
+          ...shown.map((text) => `- ${text}`),
         ]),
   ].join("\n");
   await deliverComment(repoRoot, issue, body, "derived-spec");

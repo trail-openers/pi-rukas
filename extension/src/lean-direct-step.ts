@@ -36,6 +36,7 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
 import { changedSet } from "./lean/build-git.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
+import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import {
   type BudgetArms,
@@ -284,8 +285,13 @@ export async function runDirectAttempt(
     ...(config.config.protectedPaths === undefined
       ? {}
       : { protected: config.config.protectedPaths }),
-  }).catch((err: unknown) => {
+  }).catch(async (err: unknown) => {
     trace(`lean/direct: the fold could not account for the tree (${(err as Error).message})`);
+    // `specify` starts from this commit too, but it reads the ticket first. A refusal there would leave the
+    // child's own commits on the branch, and a later start refuses over work no remote has.
+    await resetWorktreeToBase(deps.exec, wt, headBefore, ctx.run.branch).catch((e: unknown) => {
+      trace(`lean/direct: the tree could not be put back (${(e as Error).message})`);
+    });
     return undefined;
   });
 

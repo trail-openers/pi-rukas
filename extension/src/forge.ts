@@ -19,12 +19,7 @@ import { GH_TERMINAL_CI, GL_TERMINAL_CI, terminalCiFor } from "./forge-ci-termin
 import { ciRun as ciRunImpl, ciWatch as ciWatchImpl } from "./forge-ci.ts";
 import * as cmds from "./forge-commands.ts";
 import type { ForgeArgvCmd } from "./forge-commands.ts";
-import {
-  listIssueComments,
-  listOwnIssueComments,
-  listPrComments,
-  postPrComment,
-} from "./forge-comments.ts";
+import { listIssueComments, listPrComments, postPrComment } from "./forge-comments.ts";
 import type { PublicTextCheck } from "./forge-comments.ts";
 import type { ForgeDetection, ForgeType } from "./forge-detect.ts";
 import { type LabelListResult, labelOps } from "./forge-label-ops.ts";
@@ -50,6 +45,7 @@ import {
   parsePrNumberFromResponse,
 } from "./forge-mapping.ts";
 import { checkGithubReadiness, checkGitlabReadiness, composeGlReadiness } from "./forge-merge.ts";
+import { listOwnIssueComments } from "./forge-own-comments.ts";
 import { createPullRequest } from "./forge-pr-create.ts";
 import { forgePublishTarget } from "./forge-publish-target.ts";
 import { type NormalizedReview, mapReviews } from "./forge-reviews.ts";
@@ -174,7 +170,7 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
   const run = async <T>(
     cmd: string | ForgeArgvCmd,
     map: (stdout: string) => T,
-    extra?: { env?: NodeJS.ProcessEnv },
+    extra?: { env?: NodeJS.ProcessEnv; maxBuffer?: number },
   ): Promise<T> => {
     const { stdout } = await execFn(typeof cmd === "string" ? cmd : cmd.cmd, {
       cwd,
@@ -311,7 +307,7 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
         { forge, run, withBodyFile, checkPublicText: NO_PUBLIC_TEXT_CHECK },
         number,
       ),
-    ownIssueComments: (n) => listOwnIssueComments({ forge, run }, n),
+    ownIssueComments: (n) => listOwnIssueComments({ forge, run, host: det.host, owner, repo }, n),
 
     issueSearch: (query, opts) =>
       run(cmds.issueSearchCmd(forge, query, opts), (stdout) => mapIssueSearchReply(forge, stdout)),

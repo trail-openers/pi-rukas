@@ -36,7 +36,10 @@ async function sinks(reply: string, issue: string): Promise<[string, string][]> 
     .filter((l) => /^(?:- | {2}> )/.test(l))
     .map((l) => l.replace(/^(?:- | {2}> )/, ""))
     .join("\n");
-  const body = (host.doc.handoff?.body ?? "").split("\n\n").slice(1).join("\n\n");
+  const body = (host.doc.handoff?.body ?? "")
+    .split("\n")
+    .filter((l) => l.startsWith("- "))
+    .join("\n");
   return [
     ["forge comment", comment],
     ["failure.message", forge.doc.failure?.message ?? ""],

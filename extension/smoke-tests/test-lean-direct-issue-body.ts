@@ -27,6 +27,10 @@ async function prompt(issueProse?: string): Promise<string> {
 const shown = await prompt(`\n\n## Context\n\n${DETAIL}\n`);
 assert.ok(shown.includes(HEADING), "(1) the brief has the issue section");
 assert.ok(shown.includes(DETAIL), "(1) the issue's own text reaches the builder");
+assert.ok(
+  !/frozen test/i.test(shown.slice(shown.indexOf(HEADING), shown.indexOf("## The acceptance criteria"))),
+  "(1) its lead names no frozen test: this seat has none",
+);
 assert.ok(!/```pi-spec v1/.test(shown), "(1) the spec block is not printed a second time");
 console.log("  ✓ the direct builder is shown the issue text");
 

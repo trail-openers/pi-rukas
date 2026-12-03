@@ -5,35 +5,38 @@
  *
  * Every row goes through the real forge adapter (`forgePublishCheck`) with a real denylist file and a public
  * target, on both handoff channels. The term must be in no sink: the comment, `failure`, the host body, or
- * the run's own record. Nor may the refusal's reason hold it, in either spelling.
+ * the run's own record. Nor may the refusal's reason hold it, in either spelling: it is one sentence, the
+ * same for every row, or a stranger could try out terms against the list.
  */
 import { inert } from "../src/lean-derive-inert.ts";
+import { WITHHELD } from "../src/lean-public-words.ts";
 import { FIXTURE_HOME, askReply, driveDerive } from "./lib/lean-derive-decision-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 const ISSUE = "Old rows should go.";
 
-const ROWS: [entry: string, term: string, rule: string][] = [
-  ["alice@corp.example", "alice@corp.example", "denylist line 2"],
-  ["https://intra.corp.example", "https://intra.corp.example", "denylist line 2"],
-  ["www.intra-corp.example", "www.intra-corp.example", "denylist line 2"],
-  ["cust-4b744f7a9b", "cust-4b744f7a9b", "denylist line 2"],
-  ["[FALCON]", "[FALCON]", "denylist line 2"],
-  ["$FALCON_KEY", "$FALCON_KEY", "denylist line 2"],
-  ["AT&T-falcon", "AT&T-falcon", "denylist line 2"],
-  ["falcon!secret", "falcon!secret", "denylist line 2"],
-  ["~falcon", "~falcon", "denylist line 2"],
-  ["GH-4471", "GH-4471", "denylist line 2"],
-  ["regex:falcon\\s*<\\s*eagle", "falcon < eagle", "denylist line 2"],
-  ["", "/home/alice/rows", "home-path"],
+const ROWS: [entry: string, term: string][] = [
+  ["alice@corp.example", "alice@corp.example"],
+  ["https://intra.corp.example", "https://intra.corp.example"],
+  ["www.intra-corp.example", "www.intra-corp.example"],
+  ["cust-4b744f7a9b", "cust-4b744f7a9b"],
+  ["[FALCON]", "[FALCON]"],
+  ["$FALCON_KEY", "$FALCON_KEY"],
+  ["AT&T-falcon", "AT&T-falcon"],
+  ["falcon!secret", "falcon!secret"],
+  ["~falcon", "~falcon"],
+  ["GH-4471", "GH-4471"],
+  ["regex:falcon\\s*<\\s*eagle", "falcon < eagle"],
+  ["", "/home/alice/rows"],
   // This host's own home: the adapter would rewrite it to `~`, the two other sinks would not.
-  ["", `${FIXTURE_HOME}/rows`, "path of this host (home-path)"],
+  ["", `${FIXTURE_HOME}/rows`],
   // A term split by a character `inert` removes is whole again in what it posts.
-  ["falconbase", "falcon​base", "denylist line 2"],
+  ["falconbase", "falcon​base"],
 ];
 
-for (const [entry, term, rule] of ROWS)
+const reasons = new Set<string>();
+for (const [entry, term] of ROWS)
   for (const channel of ["forge", "host"] as const)
     for (const [where, reply, issue] of [
       ["question", askReply([`${term} or not?`, ISSUE]), ISSUE],
@@ -51,8 +54,8 @@ for (const [entry, term, rule] of ROWS)
         `${JSON.stringify(term)} in a ${where}, ${channel}: refused and in no sink (${String(run.code)})`,
       );
       assert(
-        reason.includes(rule) && !spellings.some((s) => reason.toLowerCase().includes(s)),
-        `…and the reason names the rule, not the term (${reason})`,
+        reason.includes(WITHHELD) && reasons.add(reason).size === 1 && !/line \d|home-path/.test(said),
+        `…and the reason is the one sentence, with no rule in any sink (${[...reasons].join(" | ")})`,
       );
     }
 

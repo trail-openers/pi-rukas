@@ -31,6 +31,7 @@
  */
 
 import { type CallerMerge, asLeanRun, takeCallerMerge } from "../lean-caller-merge.ts";
+import { publicWords } from "../lean-public-words.ts";
 import { type Unprepared, takeUnprepared } from "../lean-unprepared.ts";
 import { runWorkLean } from "../lean/command.ts";
 // The single-line rules for everything this verb prints, in one module: see its
@@ -292,7 +293,9 @@ export async function runWorkLeanVerb(
     // becomes TWO characters there, and its cut appends one "…", hence
     // `MESSAGE_MAX - 1`: `oneLine(x, n)` returns at most n+1 characters, so this
     // is the argument that keeps `doc.error.message` within MESSAGE_MAX.
-    const message = oneLine(clip(reason) || UNKNOWN_CRASH, MESSAGE_MAX - 1);
+    // A host may post this line; the trace below keeps the paths as they are.
+    const shown = publicWords(reason.slice(0, 2 * TRACE_MAX), ctx.repoRoot);
+    const message = oneLine(clip(shown) || UNKNOWN_CRASH, MESSAGE_MAX - 1);
     const exitCode = refused ? EXIT.refused : EXIT.crash;
     // The full error goes to the trace, not just the clipped line the document
     // carries: a crash whose stack is 20 KB is still diagnosable by whoever
@@ -355,13 +358,13 @@ export async function runWorkLeanVerb(
     const created = raw.result.run.unprepared ?? "refuse";
     if (asked !== undefined && asked !== created)
       say(`work-lean: #${issue} keeps the --unprepared it was created with (${created})`);
-    // The run's own words are in the summary too; a report that had to be withheld takes them out of both.
+    // A host may post the summary too. A report that had to be withheld takes the run's words out of both.
     const withheld = newestDecided(raw.result.run.steps, "handback")?.outcome?.withheld;
     const said =
       withheld === undefined
         ? raw.summary
-        : `work-lean #${issue}: ${raw.result.state} (exit ${raw.result.code}) — report withheld: ${withheld}`;
-    const summary = oneLine(clip(said), MESSAGE_MAX);
+        : `work-lean #${issue}: ${raw.result.state} (exit ${raw.result.code}) — ${withheld}`;
+    const summary = oneLine(clip(publicWords(said, ctx.repoRoot)), MESSAGE_MAX);
     say(`work-lean: ${summary}`);
     // #1920 slice B — the success path is a schema-5 `ResultDocument`: one
     // issue, with `status`, `cap`, `failure`, `branch`, `prUrl`, `prState` and
@@ -382,7 +385,7 @@ export async function runWorkLeanVerb(
         // pre-#1920 document carried and a host that read it still finds it.
         // The per-step timings are in `issues[0].steps`.
         steps: raw.result.run.steps.length,
-        ...leanResultDocument(raw.result.run, raw.result.code).doc,
+        ...leanResultDocument(raw.result.run, raw.result.code, ctx.repoRoot).doc,
       },
     };
   } catch (err) {

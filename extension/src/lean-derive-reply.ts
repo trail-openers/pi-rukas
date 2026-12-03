@@ -50,7 +50,7 @@ export const NEEDS_DECISION = "needs-decision";
 
 /** The close of the not-ready comment that carries questions. */
 export const DECISION_NEXT =
-  "Answer in the issue body (the run reads the title and the body, not the comments), then remove this run's `.pi/lean-state/` record and start it again.";
+  "Edit the issue body so that it answers this. Only the title and the body are read, not the comments. The next run on this issue reads the new text.";
 
 /** The brief's last section: the one other reply. */
 export const DECISION_BRIEF = [

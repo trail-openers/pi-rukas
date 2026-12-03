@@ -54,6 +54,10 @@ const over = (r) => {
   for (const [k, v] of Object.entries(s.row || {})) if (v === null) delete r[k]; else r[k] = v;
   return r;
 };
+// The thread holds nothing this account wrote before the run.
+const NONE = { nodes: [], pageInfo: { hasPreviousPage: false, startCursor: null } };
+if (a[1] === "graphql")
+  out({ data: cli === "gh" ? { repository: { issue: { comments: NONE } } } : { currentUser: { username: AUTHOR }, project: { issue: { notes: NONE } } } });
 if (cli === "gh") {
   const url = "https://github.com/o/r/pull/42";
   const pr = () => over({ number: 42, title: "t", body: "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head(), isCrossRepository: false });
@@ -84,9 +88,6 @@ if (cli === "gh") {
     s.comments.push(reads && v.startsWith("@") ? fs.readFileSync(v.slice(1), "utf8") : v);
     out({ id: 1 });
   }
-  if (a[0] === "api" && a[1] === "user") out({ username: AUTHOR });
-  if (a[0] === "api" && a.some((x) => /notes(\?|$)/.test(x)))
-    out(s.comments.map((c) => ({ body: c, author: { username: AUTHOR } })));
   if (a[0] === "api") {
     const e = a.find((x) => x.startsWith("/") || x.startsWith("projects")) || "";
     if (/merge_requests\/42$/.test(e)) out(mr());

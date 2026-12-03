@@ -12,15 +12,16 @@
  * check as written, then made inert. The comment, the host's body, `failure.message` and the summary are
  * all read from that record.
  *
- * A run that ended on questions ({@link decisionQuestions}) is outside both: it keeps its own comment and
- * its record replays until a person removes it.
+ * A run that ended on questions ({@link decisionQuestions}) is one of these refusals, under a marker of its
+ * own: the same ticket text refused under `require` earlier must not silence the questions.
  */
 import { createHash } from "node:crypto";
 import { parsePrNumberFromResponse } from "./forge-mapping.ts";
 import type { Forge } from "./forge.ts";
 import { inert } from "./lean-derive-inert.ts";
-import { replyPublishProblem } from "./lean-derive-publish.ts";
-import { NEEDS_DECISION, decisionQuestions } from "./lean-derive-reply.ts";
+import { checkedForPublish, replyPublishProblem } from "./lean-derive-publish.ts";
+import { DECISION_NEXT, NEEDS_DECISION, decisionQuestions } from "./lean-derive-reply.ts";
+import { WITHHELD } from "./lean-public-words.ts";
 import type { AttentionOutcome } from "./lean-refusal-fields.ts";
 import { validPrUrl } from "./lean/state-outcome.ts";
 import {
@@ -55,7 +56,8 @@ export function textDigest(body: string): string {
 
 /**
  * Run a step that reads the ticket through `fetchBody`, and put the digest of what it read on a refusal.
- * A refusal raised before any read (no base, an unreadable issue) gets none: it judged no text.
+ * A refusal raised before any read (no base, an unreadable issue) gets none: it judged no text. One bad
+ * rule withholds every rule that may quote the ticket ({@link publicLines}).
  */
 export async function bindRefusal(
   repoRoot: string,
@@ -69,44 +71,40 @@ export async function bindRefusal(
     return body;
   });
   const body = read.at(-1);
-  if (body === undefined || !REFUSALS.includes(outcome.kind) || outcome.reason === NEEDS_DECISION)
-    return outcome;
+  if (!REFUSALS.includes(outcome.kind)) return outcome;
+  const rules = outcome.failedRules ?? [];
+  if (body === undefined) return { ...outcome, failedRules: await causeLines(repoRoot, rules) };
+  const refusedText = textDigest(body);
+  // The questions went through the same check, and were made inert, where the reply was read.
+  if (outcome.reason === NEEDS_DECISION) return { ...outcome, refusedText };
+  // "No block" is the driver's own sentence; every other rule may quote the ticket.
+  const own = outcome.kind === "no-spec" ? rules : [];
   const omitted = outcome.kind === "no-spec" ? omissionLine(body) : undefined;
-  const rules: Quote[] = (outcome.failedRules ?? []).map((text) => ({ text, from: SPEC_BLOCK }));
-  if (omitted !== undefined) rules.push({ text: omitted, from: OMISSION });
+  const quoted = outcome.kind === "no-spec" ? (omitted === undefined ? [] : [omitted]) : rules;
   return {
     ...outcome,
-    refusedText: textDigest(body),
-    failedRules: await publicRules(repoRoot, rules),
+    refusedText,
+    failedRules: [...own, ...(await publicLines(repoRoot, quoted))],
   };
 }
-
-/** One line of a refusal, and the section of the ticket whose words it may hold. */
-interface Quote {
-  text: string;
-  from: string;
-}
-const SPEC_BLOCK = "the ticket's `pi-spec v1` block";
-const OMISSION = "the ticket's `pi-spec block omitted` line";
 
 /** How much of one quoted line is kept. */
 const QUOTE_MAX = 400;
 
-/** The lines as they may be published: the original is judged first, and one that fails gives way to the
- * rule that fired and the section that holds the text. */
-async function publicRules(repoRoot: string, lines: Quote[]): Promise<string[]> {
-  const clean =
-    (await replyPublishProblem(repoRoot, lines.map((l) => l.text).join("\n"))) === undefined;
-  const out: string[] = [];
-  for (const { text, from } of lines) {
-    const problem = clean ? undefined : await replyPublishProblem(repoRoot, text);
-    out.push(
-      problem === undefined
-        ? clip(inert(text), QUOTE_MAX)
-        : `a rule that quotes ${from} is withheld: ${problem}`,
-    );
-  }
-  return [...new Set(out)];
+/** Lines that may quote the ticket, as they may be published: the originals are judged together, then made
+ * inert. One that fails takes all of them with it: the ones left standing would say which one it was. */
+export async function publicLines(repoRoot: string, lines: string[]): Promise<string[]> {
+  if (lines.length === 0) return [];
+  const problem = await replyPublishProblem(repoRoot, lines.join("\n"));
+  return problem === undefined
+    ? [...new Set(lines.map((text) => clip(inert(text), QUOTE_MAX)))]
+    : [problem];
+}
+
+/** The cause of a refusal that read no ticket: git's or the forge's words, with this host's paths rewritten. */
+async function causeLines(repoRoot: string, lines: string[]): Promise<string[]> {
+  const checked = await Promise.all(lines.map((text) => checkedForPublish(repoRoot, text)));
+  return checked.some((c) => c === undefined) ? [WITHHELD] : checked.map((c) => c?.text ?? "");
 }
 
 /** The plan driver's own account of why it filed this ticket without a block. */
@@ -138,7 +136,8 @@ export function refusalMarker(issue: number, steps: readonly Step[]): string {
   const refused = refusing(steps);
   const text =
     refused?.refusedText ?? `none cause=${causeDigest((refused?.failedRules ?? []).join("\n"))}`;
-  return `<!-- pi-rukas:not-ready issue=${String(issue)} text=${text} -->`;
+  const kind = decisionQuestions(steps) === undefined ? "not-ready" : NEEDS_DECISION;
+  return `<!-- pi-rukas:${kind} issue=${String(issue)} text=${text} -->`;
 }
 
 /** A handback's first line: the ticket text it ran on, and the report with its PR. `body` is the text now. */
@@ -168,6 +167,7 @@ export function notReadyBody(issue: number, rules: string[], next: string): stri
 
 /** What a person does next, from what was refused. */
 export function refusalNext(steps: readonly Step[]): string {
+  if (decisionQuestions(steps) !== undefined) return DECISION_NEXT;
   const outcome = refusing(steps);
   if (outcome?.kind === "no-spec")
     return "This ticket has no `pi-spec v1` block, so lean does not work on it. Create or regenerate the ticket with the plan driver (`/plan`), then run it again.";
@@ -184,7 +184,6 @@ export function refusalNext(steps: readonly Step[]): string {
 export async function refusalIsStale(run: LeanRun, fetchBody: () => Promise<string>) {
   if (run.state !== "not-ready" || run.result === undefined) return false;
   if (run.steps.some((s) => !BEFORE_REFUSAL.includes(s.state))) return false;
-  if (decisionQuestions(run.steps) !== undefined) return false;
   const was = refusing(run.steps)?.refusedText;
   if (was === undefined) return true;
   try {

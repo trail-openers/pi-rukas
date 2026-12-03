@@ -86,29 +86,6 @@ export async function listIssueComments(
   });
 }
 
-/** The issue's comments the logged-in account wrote itself, as the forge says. A marker counts only there:
- * anybody may write one. A row that does not say who wrote it is somebody else's. */
-export async function listOwnIssueComments(
-  deps: Pick<CommentSeamDeps, "forge" | "run">,
-  number: number,
-): Promise<string[]> {
-  const me =
-    deps.forge === "github"
-      ? undefined
-      : await deps.run("glab api user", (stdout) => asRecord(stdout).username);
-  const own = (row: Record<string, unknown>): boolean =>
-    deps.forge === "github"
-      ? row.viewerDidAuthor === true
-      : typeof me === "string" &&
-        (row.author as Record<string, unknown> | undefined)?.username === me;
-  return deps.run(cmds.issueCommentsCmd(deps.forge, number), (stdout) =>
-    extractCommentRows(deps.forge, stdout)
-      .map((raw) => raw as Record<string, unknown>)
-      .filter(own)
-      .map((row) => (typeof row.body === "string" ? row.body : "")),
-  );
-}
-
 /** List a PR/MR's review comments (notes `gh pr comment N --body-file` creates).
  *  Same shape as `listIssueComments`: GitHub returns `{"comments": [...]}`. */
 export async function listPrComments(

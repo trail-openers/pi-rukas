@@ -35,7 +35,8 @@
  * `body` is the run's OWN record (the marker line, then the reason the step left
  * on the log), never a re-read of a file — #1327's rule — clipped ONCE, after
  * redaction, to the room the composed body has left, because the reason is a
- * child's text and a host prints this document.
+ * child's text and a host prints this document. What is cut is the middle
+ * ({@link bounded}).
  *
  * The channel is read from the STEP, never from the environment: the step that
  * decided whether to post is the record of what happened, so a host reading this
@@ -117,6 +118,31 @@ function bodyText(outcome: Outcome | undefined, host: boolean): string | undefin
   return outcomeText(outcome);
 }
 
+/** A report's own first line: digests and numbers the run made, which no secret pattern may judge. */
+const MARKER_LINE = /^<!-- pi-rukas:[^\n]*-->\n/;
+const CUT = "\n[…]";
+
+/**
+ * `text` in at most `max` characters, redacted. A longer one loses its middle: the marker line stays, or the
+ * next run does not know its own report, and so does the last paragraph, which says what a person does next.
+ */
+function bounded(text: string, max: number): string {
+  const marker = MARKER_LINE.exec(text)?.[0] ?? "";
+  const rest = text.slice(marker.length);
+  const room = Math.max(0, max - marker.length);
+  const last = rest.lastIndexOf("\n\n");
+  if (rest.length <= room || last < 0) return marker + redactClip(rest, room);
+  const end = redactClip(rest.slice(last), Math.floor(room / 2));
+  // A cut inside a code fence closes it, or the end would be read as part of the quoted text.
+  const fence = "\n```";
+  const head = redactClip(
+    rest.slice(0, last),
+    Math.max(0, room - end.length - CUT.length - fence.length),
+  );
+  const open = (head.match(/^```/gm)?.length ?? 0) % 2 === 1;
+  return `${marker}${head}${CUT}${open ? fence : ""}${end}`;
+}
+
 /** The newest decided step of a reporting state — the run's last own words. */
 function reportedStep(steps: Step[]): Step | undefined {
   return newestDecided(steps, "handback") ?? newestDecided(steps, "decline");
@@ -164,7 +190,7 @@ export function leanHandoff(run: LeanRun, cap: HeadlessCap | undefined): Handoff
     // The text the forge took, redacted then clipped to the room the body has
     // left (`redactClip` scrubs BEFORE it clips, so a cut cannot leave a
     // fragment no pattern recognises).
-    body: `${marker}${BODY_GAP}${redactClip(reason, clip)}`,
+    body: `${marker}${BODY_GAP}${bounded(reason, clip)}`,
     // The host channel's delivery fields are a different answer to the same
     // question ("who has this report now"), so one spread per channel rather
     // than a forge event whose provenance is then overwritten.

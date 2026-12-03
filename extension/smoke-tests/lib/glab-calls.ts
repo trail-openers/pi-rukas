@@ -16,6 +16,7 @@
  */
 import * as cmds from "../../src/forge-commands.ts";
 import { mergeEvidenceGlJobsCmd, mergeEvidenceGlPipelinesCmd } from "../../src/forge-commands-gl-evidence.ts";
+import { listOwnIssueComments } from "../../src/forge-own-comments.ts";
 import { CI_WATCH_SHAPES } from "../../src/slow-notice-ci-wait.ts";
 import { expectedNoteBodyFile } from "./glab-flags-pinned.ts";
 
@@ -46,6 +47,22 @@ export function cmdOf(cmd: string | { cmd: string; argv?: string[] }): string {
 }
 
 const OID = "e".repeat(40);
+
+/** The page read of `listOwnIssueComments`, as it reached the executor. Its single-note read has no flag. */
+let ownNotes: string[] = [];
+await listOwnIssueComments(
+  {
+    forge: "gitlab",
+    owner: "o",
+    repo: "r",
+    run: async (cmd, map) => {
+      ownNotes = argvOf(cmd);
+      const notes = { nodes: [], pageInfo: {} };
+      return map(JSON.stringify({ data: { currentUser: {}, project: { issue: { notes } } } }));
+    },
+  },
+  42,
+);
 
 const CALLS: GlabCall[] = [
   { name: "mr view", key: "mr view", argv: argvOf(cmds.prViewCmd("gitlab", 17)) },
@@ -112,6 +129,7 @@ const CALLS: GlabCall[] = [
     key: "api",
     argv: argvOf(cmds.issueCommentCmd("gitlab", 42, "/tmp/c")),
   },
+  { name: "own issue notes (graphql)", key: "api", argv: ownNotes },
   { name: "issue notes (api)", key: "api", argv: argvOf(cmds.issueCommentsCmd("gitlab", 42)) },
   {
     name: "pr comment (api)",

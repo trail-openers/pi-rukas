@@ -58,6 +58,8 @@ export async function driveDerive(
         "#!/bin/sh",
         'case "$*" in',
         `  "api repos/${slug} --jq .private") echo ${String(forge.isPrivate === true)};;`,
+        // This account has said nothing there yet.
+        `  "api graphql"*) echo '{"data":{"repository":{"issue":{"comments":{"nodes":[],"pageInfo":{}}}}}}';;`,
         `  "issue comment"*) cat "$5" > "${posted}"; echo https://github.com/${slug}/issues/1;;`,
         "  *) exit 1;;",
         "esac",
