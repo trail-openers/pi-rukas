@@ -134,6 +134,12 @@ try {
 // hostile value goes into the RUNNER's environment, one name per run, and the
 // child reports whether it sees it. verify-kill.sh's `env -u` list is the one
 // seam every test child passes through; a name dropped from it is named here.
+//
+// GH_CONFIG_DIR is deliberately NOT one of these names, and #2787 is why: the
+// forge-isolation half of the loop EXPORTS an empty one for every child, and a
+// scrub here would delete the gate's own export and drop the child back onto
+// the operator's real `~/.config/gh`. The name belongs to the isolation half,
+// which is canaried by test-verify-loop-forge-isolation.ts.
 {
   const AMBIENT_NAMES = [
     "GIT_AUTHOR_NAME",
@@ -145,8 +151,10 @@ try {
     "GIT_CONFIG_COUNT",
     "GH_TOKEN",
     "GITHUB_TOKEN",
-    "GH_CONFIG_DIR",
     "GITLAB_TOKEN",
+    "GLAB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITLAB_ACCESS_TOKEN",
   ];
   const probeRoot = mkdtempSync(path.join(tmpdir(), "verify-loop-ambient-"));
   const probe = path.join(probeRoot, "ambient-probe.ts");

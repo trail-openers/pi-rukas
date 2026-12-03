@@ -11,7 +11,7 @@
 # The failure this closes is not hypothetical. `test-headless-supervised-child.ts`
 # spawns the real `cli.ts work`, which resolves the forge from the repo's own
 # remote and posts a handoff comment through the caller's `gh` login: runs of the
-# OFFLINE suite posted ten handoff comments on public issues of this repository.
+# OFFLINE suite posted handoff comments on public issues of this repository.
 # The loop is the one choke point every offline test passes through (`.pi/verify-cmd`,
 # CI, and the gate an agent runs by hand all call it), so the boundary belongs here
 # rather than in each test — a rule that lives only in per-test discipline is a rule
@@ -21,7 +21,9 @@
 #
 #   GH_CONFIG_DIR / GLAB_CONFIG_DIR — an EMPTY per-run directory, so neither CLI
 #   finds the operator's stored credential. Exported, not unset: a CLI with no
-#   config dir falls back to the real home, which is exactly the leak.
+#   config dir falls back to the real home, which is exactly the leak. They are
+#   also NOT in verify-kill.sh's `env -u` list, which used to carry GH_CONFIG_DIR
+#   and deleted this export on its way to the child.
 #   GH_TOKEN / GITHUB_TOKEN / GLAB_TOKEN / GITLAB_TOKEN / GH_ENTERPRISE_TOKEN /
 #   GITLAB_ACCESS_TOKEN — unset. A token in the environment is a credential that
 #   needs no config file, and CI exports one for the checkout's own job.
@@ -33,9 +35,10 @@
 # Why the shim answers `--version` / `--help` / `version` itself: a dozen offline
 # tests probe CLI availability (`command -v gh`, `gh --version`) and must keep
 # working, and those calls cannot post anything. Answering them by exec-ing the
-# REAL binary found later on PATH keeps the probe honest — the shim reports the CLI
-# the host actually has, so a test that branches on availability still branches the
-# same way it did before this file existed.
+# REAL binary keeps the probe honest — the shim reports the CLI the host actually
+# has, so a test that branches on availability branches the same way it did before
+# this file existed. The real binary is stamped in at generation time and the
+# result is checked by running the shim, not by trusting a run-time lookup.
 #
 # Why the violation line carries the shim name and the FIRST argument only: the
 # remaining arguments are where a handoff body sits. The whole point of the gate is
@@ -57,6 +60,60 @@
 # refusal is designed to be the last line of defence against — the two must not
 # drift apart.
 VERIFY_FORGE_TOKEN_VARS="GH_TOKEN GITHUB_TOKEN GLAB_TOKEN GITLAB_TOKEN GH_ENTERPRISE_TOKEN GITLAB_ACCESS_TOKEN"
+
+# Echo the first executable named $2 found on the PATH in $1, and nothing if
+# there is none.
+#
+# The search is done by this shell, not by a `which` handed to PATH. Three
+# reasons converged on that: a harness can put a refusing gh/glab earlier on
+# PATH (the canary does, deliberately) and become the answer; `command -v` is a
+# builtin whose environment assignment POSIX makes TEMPORARY, so the usual
+# `PATH=x command -v` form is a silent no-op that searches the outer PATH; and
+# /usr/bin/which is a distro alternatives symlink whose target the host chooses.
+# Testing [ -x ] against each entry of $1 has none of those failure modes, and
+# is portable to the bash 3.2 the rest of this suite holds itself to.
+#
+# Two rejections, both because a stamp that points at a refusal is worse than no
+# stamp: every availability probe in the suite would fail, this file's self-check
+# would then call its own shims broken and install no PATH prefix, and the suite
+# would go green with the gate off. So a candidate must (a) sit outside the
+# suite's own temp dirs and (b) answer --help with exit 0, which a refusing shim
+# cannot fake.
+#
+# No newline trim anywhere: command substitution strips the trailing newline
+# already, and the bash spelling of a trim is a syntax error under the shim's
+# #!/bin/sh (dash exits 2), which would kill every probe that used it.
+_forge_resolve_cli() {
+  local _p="$1" _cli="$2" _dir
+  local IFS=:
+  # The probe candidate runs the CLI's --help, and a forge CLI creates its own
+  # config on first run: running that probe with the ambient GLAB_CONFIG_DIR put
+  # aliases.yml, config.yml and config.lock into whatever dir the caller was
+  # about to hand a test child, which defeats the point of an empty config dir.
+  # So the probe runs against a throwaway of its own, removed on every path out
+  # of this function.
+  local _probe_cfg
+  _probe_cfg="$(mktemp -d "${TMPDIR:-/tmp}/verify-loop-probecfg.XXXXXX" 2>/dev/null)" || _probe_cfg=""
+  if [ -n "$_probe_cfg" ]; then
+    GH_CONFIG_DIR="$_probe_cfg" GLAB_CONFIG_DIR="$_probe_cfg" export GH_CONFIG_DIR GLAB_CONFIG_DIR
+  fi
+  for _dir in $_p; do
+    [ -n "$_dir" ] || continue
+    case "$_dir" in
+      "${TMPDIR:-/tmp}"* | /tmp/* | /var/tmp/*) continue ;;
+    esac
+    case "$_dir" in
+      *"/verify-loop-forgeiso."*/shims | *"/verify-loop."*/shims) continue ;;
+    esac
+    [ -x "$_dir/$_cli" ] || continue
+    "$_dir/$_cli" --help >/dev/null 2>&1 || continue
+    if [ -n "$_probe_cfg" ]; then rm -rf "$_probe_cfg" 2>/dev/null || true; fi
+    printf '%s' "$_dir/$_cli"
+    return 0
+  done
+  if [ -n "$_probe_cfg" ]; then rm -rf "$_probe_cfg" 2>/dev/null || true; fi
+  printf ''
+}
 
 # Allocate the isolation dir. A host with an unwriteable TMPDIR gets no isolation,
 # which is announced rather than silently skipped: a green suite without the gate
@@ -86,37 +143,122 @@ else
   unset $VERIFY_FORGE_TOKEN_VARS
   _forge_violations="$_forge_iso/violations.log"
   _forge_shim_dir="$_forge_iso/shims"
+  _forge_shim_ok=1
+  # The PATH a shim searches for the REAL CLI, taken before this directory goes on
+  # the front of PATH and with every temp-root entry dropped. The real CLIs are
+  # system binaries, and a harness that put a refusing gh/glab earlier on PATH
+  # must not be what an availability probe finds — probing a refusal makes the
+  # probe fail, the self-check then calls the shims broken, no prefix is installed,
+  # and the suite passes with the gate off.
+  _forge_system_path=""
+  _forge_rest="$PATH"
+  while [ -n "$_forge_rest" ]; do
+    _forge_ent="${_forge_rest%%:*}"
+    if [ "$_forge_ent" = "$_forge_rest" ]; then _forge_rest=""; else _forge_rest="${_forge_rest#*:}"; fi
+    case "$_forge_ent" in
+      "" | "${TMPDIR:-/tmp}"* | /tmp/* | /var/tmp/*) continue ;;
+    esac
+    [ -d "$_forge_ent" ] || continue
+    case ":$_forge_system_path:" in *":$_forge_ent:"*) continue ;; esac
+    _forge_system_path="${_forge_system_path:+$_forge_system_path:}$_forge_ent"
+  done
+  # The names a generated shim reads are exported BEFORE the shim is written,
+  # because the self-check below runs the shim for real.
+  export FORGE_SHIM_SAVED_PATH="$PATH"
+  export FORGE_SYSTEM_PATH="$_forge_system_path"
+  export FORGE_VIOLATION_LOG="$_forge_violations"
+  unset _forge_rest _forge_ent
   # Generated rather than shipped as fixtures: the shims must be the thing the
   # running loop uses, and a checked-in copy can drift from the generator below
   # without either side failing.
-  _forge_shim_ok=1
   for _forge_cli in gh glab; do
-    cat >"$_forge_shim_dir/$_forge_cli" <<'FORGE_SHIM_EOF'
+    # The CLI's name and its real path are stamped in as literals at generation
+    # time. Both were read from argv in the first version and both were wrong:
+    # `name=$1` before a `shift` records the VERB, so the log said
+    # `FORGE-CALL api user` and named nothing; and the run-time probe lookup
+    # resolved through a PATH that still began with the shim's own directory, so
+    # `gh --version` re-entered the shim and was logged as a violation. A stamp
+    # the self-check below exercises is checkable; an in-shim lookup is not.
+    _real_cli="$(_forge_resolve_cli "$_forge_system_path" "$_forge_cli")"
+    cat >"$_forge_shim_dir/$_forge_cli" <<FORGE_SHIM_EOF
 #!/bin/sh
 # Generated by smoke-tests/lib/verify-forge-isolation.sh (#2787). Refusing
 # stand-in for the forge CLI inside the offline smoke suite: an availability
 # probe is answered by the real binary, anything else is recorded and refused.
 # Do not edit here — edit the generator.
-name=$1
-shift
-case "$1" in
+FORGE_CLI_NAME=$_forge_cli
+FORGE_REAL_CLI=$_real_cli
+case "\${1:-}" in
   --version|--help|version|-V|-h)
-    real=$(env PATH="$FORGE_SHIM_SAVED_PATH" command -v "$name" 2>/dev/null)
-    if [ -n "$real" ]; then exec "$real" "$@"; fi
-    echo "$name: offline smoke suite has no forge CLI on this host" >&2
+    # A stamp that is not executable, or that points back into a shim directory,
+    # is no stamp: exec-ing it would answer a probe with a refusal, which the
+    # loop would then log as a violation the test never made.
+    case "\$FORGE_REAL_CLI" in
+      "" | *"/verify-loop-forgeiso."*/shims/* | *"/verify-loop."*/shims/*) FORGE_REAL_CLI="" ;;
+    esac
+    if [ -n "\$FORGE_REAL_CLI" ] && [ ! -x "\$FORGE_REAL_CLI" ]; then FORGE_REAL_CLI=""; fi
+    if [ -n "\$FORGE_REAL_CLI" ]; then exec "\$FORGE_REAL_CLI" "\$@"; fi
+    # No stamp (typically a host without the CLI): a probe cannot be answered,
+    # and that is reported honestly rather than answered with a refusal the
+    # suite would read as a violation.
+    echo "\$FORGE_CLI_NAME: offline smoke suite has no forge CLI on this host" >&2
     exit 127
     ;;
 esac
-if [ -n "${FORGE_VIOLATION_LOG:-}" ]; then
-  printf 'FORGE-CALL %s %s\n' "$name" "${1:-}" >>"$FORGE_VIOLATION_LOG" 2>/dev/null
+if [ -n "\${FORGE_VIOLATION_LOG:-}" ]; then
+  printf 'FORGE-CALL %s %s\n' "\$FORGE_CLI_NAME" "\${2:-}" >>"\$FORGE_VIOLATION_LOG" 2>/dev/null
 fi
-printf '%s\n' "REFUSED [verify-loop #2787]: an offline smoke test invoked the real '$name' (verb: ${1:-<none>}). The offline suite runs with no forge credential and must never reach a real repository. Inject a fake gh/glab on PATH, or PI_ENSEMBLE_FORGE=none." >&2
+printf '%s\n' "REFUSED [verify-loop #2787]: an offline smoke test invoked the real '\$FORGE_CLI_NAME' (verb: \${2:-<none>}). The offline suite runs with no forge credential and must never reach a real repository. Inject a fake '\$FORGE_CLI_NAME' earlier on PATH, or PI_ENSEMBLE_FORGE=none." >&2
 exit 97
 FORGE_SHIM_EOF
+    # The stamps are asserted rather than trusted. `name=$FORGE_CLI_NAME` read
+    # like an assignment and silently resolved to the EMPTY environment — POSIX
+    # makes an assignment preceding a command temporary — so every shim answered
+    # as the empty CLI and a violation named nothing.
+    if ! grep -q "^FORGE_CLI_NAME=$_forge_cli\$" "$_forge_shim_dir/$_forge_cli"; then
+      echo "warn: verify-loop: the $_forge_cli shim's name stamp is wrong — a violation would name nothing" >&2
+      _forge_shim_ok=0
+    fi
+    if ! grep -q "^FORGE_REAL_CLI=" "$_forge_shim_dir/$_forge_cli"; then
+      echo "warn: verify-loop: the $_forge_cli shim has no real-path stamp line — an availability probe could not be answered" >&2
+      _forge_shim_ok=0
+    fi
     if ! chmod 755 "$_forge_shim_dir/$_forge_cli" 2>/dev/null; then
       echo "warn: verify-loop: could not make the $_forge_cli shim executable — a test could reach a real $_forge_cli" >&2
       _forge_shim_ok=0
+      continue
     fi
+    # A shim must survive its own probe before it is shipped, judged against what
+    # a WORKING shim does rather than a bare exit code. A CLI the host lacks
+    # honestly answers 127, and that is not a broken gate. A shim that answers a
+    # probe with the refusal text IS broken: that is the recursion shape, and
+    # every probe in the suite would land in the violation log. Runs AFTER the
+    # chmod — a not-yet-executable shim answers 126, which is not a diagnosis.
+    #
+    # The probe runs with the CLI's config dir pointed at a SIBLING throwaway,
+    # not the isolation dir the child gets: glab writes aliases.yml, config.yml
+    # and config.lock on first run, so probing inside the isolation dir put three
+    # files into the directory whose whole claim is that it is empty.
+    _probe_cfg="$_forge_iso/probe-config"
+    mkdir -p "$_probe_cfg" 2>/dev/null || true
+    _probe_out="$(env GH_CONFIG_DIR="$_probe_cfg" GLAB_CONFIG_DIR="$_probe_cfg" "$_forge_shim_dir/$_forge_cli" --version 2>&1)"
+    _probe_rc=$?
+    if printf '%s' "$_probe_out" | grep -q 'REFUSED [[]verify-loop'; then
+      echo "warn: verify-loop: the $_forge_cli shim refused its own '--version' probe — availability probes would fail and be logged as violations" >&2
+      _forge_shim_ok=0
+    elif [ "$_probe_rc" -ne 0 ] && [ "$_probe_rc" -ne 127 ]; then
+      echo "warn: verify-loop: the $_forge_cli shim failed its '--version' probe with rc $_probe_rc — availability probes would fail" >&2
+      _forge_shim_ok=0
+    fi
+    # And a non-probe must be refused: a shim that answers everything is no gate
+    # at all, and the probe check alone cannot tell the two apart.
+    if env GH_CONFIG_DIR="$_probe_cfg" GLAB_CONFIG_DIR="$_probe_cfg" "$_forge_shim_dir/$_forge_cli" api user >/dev/null 2>&1; then
+      echo "warn: verify-loop: the $_forge_cli shim did NOT refuse '$_forge_cli api user' — it is not a gate" >&2
+      _forge_shim_ok=0
+    fi
+    rm -rf "$_probe_cfg" 2>/dev/null || true
+    # The self-check's own refusal must not count against the suite.
+    : >"$_forge_violations" 2>/dev/null || true
   done
   if [ "$_forge_shim_ok" -ne 1 ]; then
     # Half a gate is worse than an announced absence: with a missing shim the
@@ -125,15 +267,10 @@ FORGE_SHIM_EOF
     _forge_shim_dir=""
     _forge_violations=""
   else
-    # The shims resolve the REAL CLI through this copy of PATH taken before the
-    # prefix went on, so a probe cannot resolve to the shim and recurse. The
-    # prefix is prepounced on the copy, not stripped from PATH after the export.
-    export FORGE_SHIM_SAVED_PATH="$PATH"
     export PATH="$_forge_shim_dir:$PATH"
-    export FORGE_VIOLATION_LOG="$_forge_violations"
   fi
 fi
-unset _forge_cli _forge_iso_err _forge_shim_ok
+unset _forge_cli _forge_iso_err _forge_shim_ok _forge_system_path _real_cli _probe_cfg _probe_out _probe_rc
 
 # The violation log for one finished test. Called from verify-loop.sh's replay loop
 # after each job, with the log as the loop saw it at run start ($1) and the capture
