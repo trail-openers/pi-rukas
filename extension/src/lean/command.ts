@@ -388,8 +388,8 @@ export function phase1Handlers(
     verifyOutcome(ctx, {
       ...verifyDeps(),
       // The pre-roster arm of the specify goldens: the release they record had no project-test
-      // roster at all, so the step gets no builder. Production never sets the flag.
-      ...(opts.noRoster === true ? { buildRoster: undefined } : {}),
+      // roster at all, so the step skips it. Production never sets the flag.
+      ...(opts.noRoster === true ? { skipRoster: true } : {}),
     });
   // The two post-publish steps, in the same one-line shape as the ones above: the step body is
   // the algorithm and `<step>Deps()` is the production wiring.

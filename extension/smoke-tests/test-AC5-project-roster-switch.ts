@@ -8,7 +8,7 @@
  * from yesterday in some field nobody thought to check is not an undo.
  *
  * #2657 retired `PI_ENSEMBLE_LEAN_PROJECT_ROSTER`: the arm is the shipped behaviour now, so these
- * cases ask for it through the fixture's `rosterOff` flag, which takes the builder away from the
+ * cases ask for it through the fixture's `rosterOff` flag, which sets `skipRoster` on the
  * step one level below where the lever used to be read. What they hold the step to is unchanged.
  *
  * So the goldens are not invented here: each arm run is compared against the SAME case run with

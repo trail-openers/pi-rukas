@@ -3,7 +3,7 @@
  *
  * Its own leaf because the two `noRoster` seams sit on opposite sides of a file at the per-file
  * size cap: `command.ts` declares the option and routes it, while the `ready` rule it relaxes lives
- * in `ready-setup.ts` and the roster builder it withdraws lives in `verify-deps.ts`. Kept beside
+ * in `ready-setup.ts` and the roster it skips is run by `verify.ts`. Kept beside
  * the entry point it would only grow that file.
  */
 import type { SpecIntake } from "./spec-intake-switch.ts";
