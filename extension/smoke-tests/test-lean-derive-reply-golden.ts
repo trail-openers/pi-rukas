@@ -37,7 +37,7 @@ for (const [i, { text, parsed }] of golden.replies.entries())
 
 // A reply with a spec opener, or with no bare `DECISION:` line, derives exactly as the base did: the same
 // contract, or the same error.
-assert(golden.besideDecision.length === 6, "the golden holds its six replies that only mention DECISION");
+assert(golden.besideDecision.length === 7, "the golden holds its seven replies that only mention DECISION");
 for (const { text, got } of golden.besideDecision) {
   let now: unknown;
   try {
