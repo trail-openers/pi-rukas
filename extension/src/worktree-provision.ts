@@ -299,6 +299,8 @@ export async function provisionWorktree(
   execFn: ExecFn,
   repoRoot: string,
   worktreeAbs: string,
+  /** The env the project's hook runs with; absent, the driver's own. Lean passes its project env. */
+  hookEnv?: NodeJS.ProcessEnv,
 ): Promise<ProvisionResult> {
   // Built here, next to the read: `test-headless-inputs.ts` recognises a
   // `.pi/<file>` as read only when a join of its const sits within two lines of
@@ -330,6 +332,7 @@ export async function provisionWorktree(
       repoRoot,
       worktreeAbs,
       path.join(repoRoot, WORKTREE_SETUP_HOOK),
+      hookEnv,
     );
   }
 

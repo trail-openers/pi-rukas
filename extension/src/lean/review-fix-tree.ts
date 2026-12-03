@@ -1,3 +1,4 @@
+import { provisionWorktree } from "../lean-project-provision.ts";
 /**
  * lean/review-fix-tree — the fixer's own worktree: named for one round of one run, created detached,
  * provisioned, and proven clean before the child is paid.
@@ -7,7 +8,6 @@
  * existence — decides whether a fix may be paid for.
  */
 import { traceWarn } from "../trace.ts";
-import { provisionWorktree } from "../worktree-provision.ts";
 import type { HandlerCtx } from "./engine.ts";
 import type { ReviewWave } from "./review-args.ts";
 import { type FixArm, fixTreeName, removeWorktree } from "./review-tree.ts";

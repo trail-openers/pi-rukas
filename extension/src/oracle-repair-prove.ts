@@ -1,3 +1,4 @@
+import { projectCommandEnv } from "./lean-project-env.ts";
 /**
  * oracle-repair-prove — did the driver watch a named frozen test fail? The re-run a blocked report is honoured
  * on and the answer a repair round is bought with. `lean/build-blocked.ts` turns the child's calls into a
@@ -19,7 +20,6 @@ import {
 import { RECORD_MAX_ENTRIES, RECORD_REASON_MAX_CHARS } from "./lean/state-outcome-maps.ts";
 import { frozenKeyProblem } from "./lean/state-outcome.ts";
 import { trace, traceWarn } from "./trace.ts";
-import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
 
 /** What the gate decided, and the sentence the caller traces when it refused. */
 export type BlockedVerdict =
@@ -154,7 +154,7 @@ export async function runFrozen(
  * so a caller that bounds a runner cannot forget the env, or the other way round.
  */
 export function runLimits(budget: { left(): number }): TestRunLimits {
-  return { timeoutMs: Math.min(TEST_TIMEOUT_MS, budget.left()), env: verifyChildEnv() };
+  return { timeoutMs: Math.min(TEST_TIMEOUT_MS, budget.left()), env: projectCommandEnv() };
 }
 
 /** The verdict of a run the budget took: nothing may be read into it, so it is `infra`. */

@@ -10,11 +10,11 @@
  * so a test drives the whole round against a real temp repo with no model in the loop.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { provisionWorktree } from "../lean-project-provision.ts";
 import { traceWarn } from "../trace.ts";
 import { cycleChildOpts } from "../work-cycle-trust.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
-import { provisionWorktree } from "../worktree-provision.ts";
 import { frozenMatches } from "./build-git.ts";
 import type { HandlerCtx } from "./engine.ts";
 import type { ReviewWave } from "./review-args.ts";

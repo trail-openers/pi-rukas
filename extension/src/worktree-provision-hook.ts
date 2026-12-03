@@ -170,6 +170,7 @@ export async function runHookProvisioning(
   repoRoot: string,
   worktreeAbs: string,
   hook: string,
+  hookEnv?: NodeJS.ProcessEnv,
 ): Promise<ProvisionResult> {
   // #765 — precondition: the project expects deps (manifest present) but
   // no source tree is non-empty (fork-A: fresh clone). The hook's
@@ -232,6 +233,7 @@ export async function runHookProvisioning(
       await execFn(`sh ${JSON.stringify(hook)}`, {
         cwd: worktreeAbs,
         maxBuffer: 1024 * 1024,
+        ...(hookEnv === undefined ? {} : { env: hookEnv }),
       });
     } catch (err) {
       // The hook's OWN rejection: it ran and the process exited non-zero. Record

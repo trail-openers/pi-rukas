@@ -11,11 +11,11 @@
 import { mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { checkPathProblem } from "./lean-direct-proof-review-checks.ts";
+import { provisionWorktree } from "./lean-project-provision.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { gitQuiet } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import { traceWarn } from "./trace.ts";
-import { provisionWorktree } from "./worktree-provision.ts";
 import { worktreePath } from "./worktree.ts";
 
 /** Every ref of the run repo, origin's heads, and the run worktree's HEAD: name -> object. */

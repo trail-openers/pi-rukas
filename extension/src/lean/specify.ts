@@ -1,4 +1,5 @@
 import { testsFromLog } from "../lean-log.ts";
+import { projectCommandEnv } from "../lean-project-env.ts";
 /**
  * lean/specify — the step that proves the acceptance tests are red before anybody
  * writes the implementation.
@@ -46,7 +47,6 @@ import { rearmingDispatchArms } from "../lean-step-bound.ts";
 import { traceWarn } from "../trace.ts";
 import type { DispatchResult, DispatchSpec } from "../types.ts";
 import { guardCompilerIntegrity, packageDirFor } from "../work-driver-toolchain-canary.ts";
-import { verifyChildEnv } from "../work-driver-verify-cmd.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
 import type { ExecFn } from "../worktree.ts";
 import type { WriteFence } from "../write-fence-contract.ts";
@@ -157,7 +157,7 @@ function specRules(body: string, run: LeanRun): { spec?: PiSpec; rules: string[]
  * (`packageDirFor`), and the tier runs with the driver's knobs scrubbed. Provisioning
  * trouble is named in the thrown message, never swallowed.
  */
-async function assertBaseHealthy(
+export async function assertBaseHealthy(
   exec: ExecFn,
   wt: string,
   config: WorkConfig,
@@ -172,6 +172,7 @@ async function assertBaseHealthy(
     cwd: packageDirFor(fast, wt),
     where: wt,
     run: exec,
+    env: projectCommandEnv(),
   });
   if (guard?.failure !== undefined)
     throw new SpecifyInfraError(`base unhealthy: ${guard.failure}${note}`);
@@ -182,7 +183,7 @@ async function assertBaseHealthy(
     cwd: wt,
     timeout: 30 * 60_000,
     maxBuffer: 8 * 1024 * 1024,
-    env: verifyChildEnv(),
+    env: projectCommandEnv(),
   }).catch((err: unknown) => ({ __err: err }) as never);
   if ((ran as { __err?: unknown })?.__err !== undefined) {
     const e = (ran as { __err?: { stderr?: string; message?: string } }).__err;
