@@ -66,6 +66,9 @@ async function main() {
   });
   await check("prCommentCmd (gitlab) uses glab api POST to the MR notes endpoint", () => {
     const cmd = forgeCommands.prCommentCmd("gitlab", 17, "/tmp/b");
+    // `-f` sends the text as it stands, so the note would be the file's path.
+    if (!cmd.includes('--field "body=@/tmp/b"'))
+      throw new Error(`body is not read from the file: ${cmd}`);
     assert(cmd.includes("--method POST"), `got ${cmd}`);
     assert(cmd.includes("/projects/:id/merge_requests/17/notes"), `got ${cmd}`);
     assert(!/[&&;|]/.test(cmd), `unchained invariant: ${cmd}`);

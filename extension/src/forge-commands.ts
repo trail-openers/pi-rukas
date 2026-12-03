@@ -134,7 +134,7 @@ export function prCommentsCmd(forge: ForgeType, number: number): string {
  */
 export function prCommentCmd(forge: ForgeType, number: number, bodyFile: string): string {
   if (forge === "github") return `gh pr comment ${number} --body-file ${shq(bodyFile)}`;
-  return `glab api --method POST --header "Content-Type: application/json" -f "body=@${bodyFile}" /projects/:id/merge_requests/${number}/notes`;
+  return `glab api --method POST --header "Content-Type: application/json" --field "body=@${bodyFile}" /projects/:id/merge_requests/${number}/notes`;
 }
 
 export function issueSearchCmd(
