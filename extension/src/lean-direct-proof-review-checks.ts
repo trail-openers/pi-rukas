@@ -447,7 +447,8 @@ export type CheckState = { state: "green" | "red" | "other"; stopped?: string; w
 /**
  * Re-run a proven check `PROOF_RUNS` times in `root` (a fix round's head, checks laid). GREEN only
  * when every run exits 0, RED only when every run fails on an assertion; a mix, a timeout or a broken
- * run is `other` — neither the progress a round needs nor a regression of a green check by itself.
+ * run is `other` — neither the progress a round needs nor a regression of a green check by itself. A
+ * runner that could not start is not asked again (`proveWithRunner` reads that one run).
  */
 export async function checkState(
   root: string,
@@ -462,6 +463,8 @@ export async function checkState(
     const stopped = opts.clock?.stop();
     if (stopped !== undefined) return { state: "other", stopped, why: `stopped: ${stopped}` };
     const run = await runOnce(root, finding.command, runTimeout(undefined), opts.env, opts.runs);
+    if (runnerCouldNotStart(finding.command, run.code, run.output))
+      return { state: "other", why: "the runner could not start" };
     if (run.code === 0) green++;
     else if (notAnAssertion(run, finding.command) === undefined) red++;
   }

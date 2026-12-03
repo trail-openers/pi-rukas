@@ -71,9 +71,12 @@ export async function foldRound(
     : { why: "the fold left no new commit" };
 }
 
+/** What a reading is kept by: a check file run with another command is another check. */
+export const keyOf = (f: ProofFinding): string => `${f.check}\0${f.command}`;
+
 /**
  * Each finding's check state at `head`, run in the scratch tree with only the checks laid; one entry
- * per check path. A string is why the runs could not finish. Each reading is recorded as `round`'s.
+ * per {@link keyOf}. A string is why the runs could not finish. Each reading is recorded as `round`'s.
  */
 export async function statesAt(
   r: RoundCtx,
@@ -90,12 +93,12 @@ export async function statesAt(
   const clock = passClock(r);
   const states = new Map<string, CheckState>();
   for (const f of findings) {
-    if (states.has(f.check)) continue;
+    if (states.has(keyOf(f))) continue;
     const runs: ProofRunRecord[] = [];
     const s = await checkState(r.scratch, f, { env: r.env, clock, runs });
     r.evidence?.round(f, { round, head, state: s.state, why: s.why, runs });
     if (s.stopped !== undefined) return `stopped: ${s.stopped}`;
-    states.set(f.check, s);
+    states.set(keyOf(f), s);
   }
   return states;
 }

@@ -10,7 +10,7 @@
  *  - (R1) a failed re-ask records the first reply's grammar-valid findings as `not-checked`, with
  *    the check text the reviewer wrote; (R2) a tracked path's text is never read;
  *  - (V1) a check red at the head whose base run is unreadable is `proven-base-unrunnable`;
- *  - (F1) two findings on one check keep their own fix-round readings;
+ *  - (F1) two findings on one check with different commands are each run and keep their own readings;
  *  - (L1) a round whose scratch tree cannot be laid is recorded `lay-failed`.
  */
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -220,7 +220,7 @@ function refuseReset(n: number): ReviewDeps["exec"] {
   );
 }
 
-// (F1) two findings on one guard check: the reading belongs to the finding whose command ran.
+// (F1) two findings on one guard check: each command is run, and each reading is its finding's.
 {
   const g1 = "FINDING: LOW | proof-checks/g.sh | sh proof-checks/g.sh | a is 2";
   const g2 = "FINDING: LOW | proof-checks/g.sh | sh proof-checks/g.sh && true | a is still 2";
@@ -250,7 +250,7 @@ function refuseReset(n: number): ReviewDeps["exec"] {
     /accepted=1/.test(r.outcome?.reason ?? "") &&
       first?.fixRounds.map((x) => x.round).join(",") === "0,1" &&
       second?.command === "sh proof-checks/g.sh && true" &&
-      second.fixRounds.length === 0,
+      second.fixRounds.map((x) => x.round).join(",") === "0,1",
     `(F1) fix rounds are kept per finding (${JSON.stringify(recs.map((x) => [x.claim, x.fixRounds.length]))})`,
   );
 }

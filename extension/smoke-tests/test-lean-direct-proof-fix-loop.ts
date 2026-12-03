@@ -2,16 +2,19 @@
  * smoke-tests/test-lean-direct-proof-fix-loop — how the proof-fix loop goes on and ends (#2751), what
  * a dispute must quote, and what a gate that was already red may accept.
  *
- *  - (P3) a dispute-only round is progress: the loop goes on to the other finding, and the disputed one
- *    is listed as disputed, not fixed; a later round that turns it green is rejected (P3b);
+ *  - (P3) a dispute quoting four words across two sentences is refused (`D` has the whole rule);
+ *  - (P5) a dispute-only round is progress: the loop goes on to the other finding, and the disputed one
+ *    is listed as disputed, not fixed; a later round that turns it green is rejected (P5b);
  *  - (L1) a rejected round's reason is handed to the next fixer, whose round is accepted; (L2) so is a
  *    refused dispute's; (L3) progress between two rejections starts the count again;
- *  - (P5) a round that takes a red gate from two failing tests to one is accepted, also when
- *    `verify.full` is the roster's own suite; (P5b) a new failing test is rejected; (P5c) without ids,
+ *  - (R1) a round that takes a red gate from two failing tests to one is accepted, also when
+ *    `verify.full` is the roster's own suite; (R2) a new failing test is rejected; (R3) without ids,
  *    or with another tier newly red, the strict rule holds and the reason says so;
  *  - (C) a round whose gate the clock or a wall cut is rejected whatever the verdict before, though an
  *    `unknown` with another cause is accepted;
  *  - (S) a child that never started is no round and no idle round: it ends the loop with its reason;
+ *  - (K) findings on one check file with different commands are each run: one fixed does not fix the
+ *    other, and a green one does not stand for a red one;
  *  - (D) `readDisputes`: one complete sentence or list item, four words or more;
  *  - (G) `gateProblem` over ids.
  */
@@ -62,7 +65,7 @@ const both = (fixers: Fixer[], over: Parameters<typeof direct>[2] = {}) =>
     ON,
   );
 
-// (P3) round 1 only disputes b; round 2 fixes a.
+// (P5) round 1 only disputes b; round 2 fixes a.
 {
   const r = await both([() => DISPUTE_B, edit({ "a.ts": KEEP_A })]);
   const reason = r.outcome?.reason ?? "";
@@ -75,11 +78,11 @@ const both = (fixers: Fixer[], over: Parameters<typeof direct>[2] = {}) =>
       !/proof-checks\/b\.sh/.test(second) &&
       git(r.wt, "rev-parse", "HEAD") === git(r.repoRoot, "rev-parse", `origin/${BRANCH}`) &&
       git(r.wt, "status", "--porcelain") === "",
-    `(P3) a dispute-only round does not end the loop (${reason || r.threw?.message})`,
+    `(P5) a dispute-only round does not end the loop (${reason || r.threw?.message})`,
   );
 }
 
-// (P3b) b is disputed in round 1; round 2 does not repeat the dispute, fixes a and turns b green.
+// (P5b) b is disputed in round 1; round 2 does not repeat the dispute, fixes a and turns b green.
 {
   const breaks = edit({ "a.ts": KEEP_A, "feature.ts": ADD });
   const r = await both([() => DISPUTE_B, breaks, breaks]);
@@ -89,7 +92,7 @@ const both = (fixers: Fixer[], over: Parameters<typeof direct>[2] = {}) =>
       r.sameTree &&
       /rounds=3 accepted=0 fixed=0 disputed=1 remaining=1/.test(reason) &&
       /round 2 rejected: a disputed check turned green: proof-checks\/b\.sh/.test(reason),
-    `(P3b) an earlier round's dispute still holds (${reason || r.threw?.message})`,
+    `(P5b) an earlier round's dispute still holds (${reason || r.threw?.message})`,
   );
 }
 
@@ -111,7 +114,7 @@ const both = (fixers: Fixer[], over: Parameters<typeof direct>[2] = {}) =>
   );
 }
 
-// (L2) a refused dispute is told, so the next fixer can quote the issue properly.
+// (P3, L2) a fragment across two sentences is no quote, and a refused dispute is told, so the next fixer can quote the issue properly.
 {
   const r = await both([() => "DISPUTE: proof-checks/b.sh | add its two numbers. The value"]);
   const second = r.briefs.filter((b) => b.cwd === r.wt)[1]?.prompt ?? "";
@@ -119,7 +122,7 @@ const both = (fixers: Fixer[], over: Parameters<typeof direct>[2] = {}) =>
     /no source change; the dispute of proof-checks\/b\.sh was refused: its quote is not one complete sentence/.test(
       second,
     ) && /rounds=2 accepted=0/.test(r.outcome?.reason ?? ""),
-    `(L2) a refused dispute is explained (${second.slice(0, 200)}; ${r.outcome?.reason})`,
+    `(P3, L2) a refused dispute is explained (${second.slice(0, 200)}; ${r.outcome?.reason})`,
   );
 }
 
@@ -229,6 +232,45 @@ for (const prior of ["unknown", "red", undefined] as const)
     );
   }
 
+// (K) one file, two commands.
+{
+  const M = "proof-checks/m.sh";
+  const file = `case $1 in a) ${REGRESSION_CHECK.trim()} ;; b) ${SUBTRACT_CHECK.trim()} ;; esac\n`;
+  const line = (sev: string, arg: string) =>
+    `FINDING: ${sev} | ${M} | sh ${M} ${arg} | ${arg} broke`;
+  const one = (lines: string[], fixers: Fixer[]) =>
+    direct(
+      children(reviewer({ [M]: file }, `${lines.join("\n")}\nREVIEW: DONE`), fixers),
+      undefined,
+      { fetchIssueBody: async () => ISSUE },
+      () => {},
+      () => {},
+      ON,
+    );
+  const half = await one([line("HIGH", "a"), line("HIGH", "b")], [edit({ "a.ts": KEEP_A })]);
+  assert(
+    /accepted=1 fixed=1 disputed=0 remaining=1 /.test(half.outcome?.reason ?? "") &&
+      /REMAINING: HIGH b broke/.test(half.outcome?.reason ?? ""),
+    `(K) the second command is run, not assumed (${half.outcome?.reason ?? half.threw?.message})`,
+  );
+  const all = await one(
+    [line("HIGH", "a"), line("HIGH", "b")],
+    [edit({ "a.ts": KEEP_A }), edit({ "feature.ts": ADD })],
+  );
+  assert(
+    /accepted=2 fixed=2 disputed=0 remaining=0 /.test(all.outcome?.reason ?? ""),
+    `(K) both are fixed once both are green (${all.outcome?.reason ?? all.threw?.message})`,
+  );
+  const guarded = await one(
+    [line("HIGH", "b"), line("LOW", "c")],
+    [edit({ "other.ts": "export {};\n" })],
+  );
+  assert(
+    guarded.sameHead && /fixed=0 disputed=0 remaining=1/.test(guarded.outcome?.reason ?? ""),
+    `(K) a green command does not stand for a red one (${guarded.outcome?.reason ?? guarded.threw?.message})`,
+  );
+}
+
 // ── The gate that was already red ───────────────────────────────────────────────
 /** Runs tests/*_test.sh; writes a JUnit report when asked for one, as pytest does. */
 const RUNNER = `R=""; for a in "$@"; do case "$a" in --junitxml=*) R="\${a#--junitxml=}";; esac; done
@@ -275,17 +317,17 @@ const newRed = edit({ "feature.ts": ADD, "c.ts": "export {};\n" });
 const strict = /red → red for another reason; without test ids to compare, only the same reason/;
 
 for (const [tag, verify, fixer, want, env] of [
-  ["P5 two to one", {}, fixB, /accepted=1 fixed=1 .*gate=red→red/, ROSTER_ON],
-  ["P5 full is the suite", { full: "sh run.sh" }, fixB, /accepted=1 fixed=1/, ROSTER_ON],
+  ["R1 two to one", {}, fixB, /accepted=1 fixed=1 .*gate=red→red/, ROSTER_ON],
+  ["R1 full is the suite", { full: "sh run.sh" }, fixB, /accepted=1 fixed=1/, ROSTER_ON],
   [
-    "P5b a new failing test",
+    "R2 a new failing test",
     {},
     newRed,
     /accepted=0 .*red → red with a new failure: [^;]*c_test\.sh/,
     ROSTER_ON,
   ],
-  ["P5c another tier newly red", { fast: "! grep -q 'a + b' feature.ts" }, fixB, strict, ROSTER_ON],
-  ["P5c no roster", { full: "sh run.sh" }, fixB, strict, ON],
+  ["R3 another tier newly red", { fast: "! grep -q 'a + b' feature.ts" }, fixB, strict, ROSTER_ON],
+  ["R3 no roster", { full: "sh run.sh" }, fixB, strict, ON],
 ] as const) {
   const r = await redGate(verify, [fixer, fixer], env);
   assert(

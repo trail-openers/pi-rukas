@@ -14,6 +14,8 @@
  *    reason is not "the runner could not start"; each launcher message that is one, is;
  *  - (F9) a check path the runner cannot be handed as a plain word is refused with that reason; the
  *    template is read word by word, as its argv form is, so the path always reaches the program;
+ *  - (F10) a witness check falls back like a reviewer's: one command at the head, the base and in every
+ *    round, and the witness brief shows the project's rendered runner;
  *  - (P1) the brief and the path re-ask show the project's rendered runner; without one, or with one
  *    the finding grammar cannot carry, the brief is the one it was.
  */
@@ -23,7 +25,14 @@ import path from "node:path";
 import { runnerCouldNotStart } from "../src/lean-direct-proof-runner.ts";
 import { defaultConfig } from "../src/lean/config.ts";
 import { put } from "./lib/lean-build-fixture.ts";
-import { ADD, ISSUE, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
+import {
+  ADD,
+  HAS_ADD,
+  ISSUE,
+  ON,
+  children,
+  isWitnessBrief,
+} from "./lib/lean-direct-proof-fix-fixture.ts";
 import {
   REGRESSION_CHECK,
   SUBTRACT_CHECK,
@@ -189,9 +198,61 @@ for (const test of [undefined, "sh {file} | cat", "sh"]) {
     `(F6) the round is judged by the replaced command (${reason || r.threw?.message})`,
   );
   assert(
-    (r.briefs[1]?.prompt ?? "").includes(`command: \`sh ${CHECK}\``) &&
+    (r.briefs.find((b) => b.cwd === r.wt)?.prompt ?? "").includes(`command: \`sh ${CHECK}\``) &&
       rec?.fixRounds.some((f) => f.round === 1 && f.state === "green") === true,
     `(F6) the fixer's brief and the round's record use it (${JSON.stringify(rec?.fixRounds)})`,
+  );
+}
+
+// (F10) the witness child states a bare `python -m pytest`.
+{
+  const W = "proof-witness/w.sh";
+  const py = stubPython("f10", NO_PYTEST);
+  const fixed = (wt: string) => {
+    put(wt, "feature.ts", ADD);
+    return "fixed add";
+  };
+  const asked = async (test: string | undefined, command: string) =>
+    direct(
+      children(
+        reviewer({ [CHECK]: SUBTRACT_CHECK }, `${finding(`sh ${CHECK}`, "HIGH")}\nREVIEW: DONE`),
+        [fixed],
+        [],
+        [
+          (wt) => {
+            put(wt, W, HAS_ADD);
+            return `FINDING: HIGH | ${W} | ${command} | add() is there\nREVIEW: DONE`;
+          },
+        ],
+      ),
+      undefined,
+      { fetchIssueBody: async () => ISSUE, ...withRunner(test) },
+      undefined,
+      undefined,
+      { ...ON, PATH: py.env.PATH },
+    );
+  const r = await asked("sh {file}", `python -m pytest -q ${W}`);
+  const rec = records(r.repoRoot).find((x) => x.check === W) as Rec | undefined;
+  const brief = r.briefs.find(isWitnessBrief)?.prompt ?? "";
+  assert(
+    /rounds=1 accepted=1 fixed=1/.test(r.outcome?.reason ?? "") && py.calls() === 1,
+    `(F10) the witness is judged by the project's runner everywhere (${py.calls()}: ${r.outcome?.reason ?? r.threw?.message})`,
+  );
+  assert(
+    rec?.runnerFallback === true &&
+      rec.command === `python -m pytest -q ${W}` &&
+      rec.commandUsed === `sh ${W}` &&
+      rec.headRuns.length === 4 &&
+      rec.baseRun?.exit === 1 &&
+      rec.fixRounds.some((f) => f.round === 1 && f.state === "green"),
+    `(F10) the record holds both commands and the runs (${JSON.stringify(rec)})`,
+  );
+  const bare = (await asked(undefined, `sh ${W}`)).briefs.find(isWitnessBrief)?.prompt ?? "";
+  assert(
+    /runs one test file with `sh [^`]+`/.test(brief) &&
+      /exactly the command you ran/.test(brief) &&
+      !/exactly the command you ran/.test(bare),
+    `(F10) the witness brief shows the rendered runner, and only with one (${brief.slice(0, 80)})`,
   );
 }
 

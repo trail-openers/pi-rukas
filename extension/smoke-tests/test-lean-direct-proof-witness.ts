@@ -13,6 +13,8 @@
  *    reviewer's check path, a command naming the tree, no assertion at the base;
  *  - (N6) the witness child is independent and the fixer never sees its checks;
  *  - (N7) a ref the witness child moves is `review incomplete`;
+ *  - (N9) every witness check is a `kind: "witness"` row of the proof record, after the findings' rows,
+ *    with its runs and whether it qualified; a reviewer check asked as a witness says so on its own row;
  *  - (N8) any witness of several that turns red rejects the round.
  */
 import { existsSync } from "node:fs";
@@ -38,6 +40,7 @@ import {
   direct,
   reviewer,
 } from "./lib/lean-direct-proof-fixture.ts";
+import { type Rec, type Run, records } from "./lib/lean-direct-proof-record-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { BRANCH, cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
 
@@ -311,6 +314,60 @@ for (const [tag, child] of [
         r.outcome?.reason ?? "",
       ),
     `(N8) every witness is re-run (${r.outcome?.reason})`,
+  );
+}
+
+// (N9) the record: one refused, one that did not qualify, then one that did.
+{
+  const r = await run(
+    {
+      checks: { ...B, "proof-checks/g.sh": "exit 0\n" },
+      findings: `${B_FINDING}\n${G_FINDING}`,
+      witnesses: [
+        (wt) =>
+          witness({ "proof-witness/bad.sh": "exit 0\n" })(wt).replace(
+            "REVIEW: DONE",
+            "FINDING: HIGH | a.ts | sh a.ts | tracked\nREVIEW: DONE",
+          ),
+        witness({ [W]: HAS_ADD }),
+      ],
+    },
+    [fixAdd],
+  );
+  const recs = records(r.repoRoot) as (Rec & {
+    kind: string;
+    qualified: boolean | null;
+    witnessBaseRun: Run | null;
+    attempt?: number;
+  })[];
+  const said = recs.map(
+    (x) =>
+      `${x.kind} ${x.severity} ${x.check} ${x.verdict} ${x.qualified} ${x.headRuns.length} ${x.baseRun?.exit}`,
+  );
+  assert(
+    said.join("; ") ===
+      [
+        "finding HIGH proof-checks/b.sh regression null 3 0",
+        "finding LOW proof-checks/g.sh unproven false 1 undefined",
+        "witness WITNESS a.ts no-witness false 0 undefined",
+        "witness WITNESS proof-witness/bad.sh no-witness false 3 0",
+        `witness WITNESS ${W} witness true 3 1`,
+      ].join("; "),
+    `(N9) each check is a row with its runs and verdict (${said.join("; ")})`,
+  );
+  const [, g, tracked, bad, w] = recs;
+  assert(
+    g?.witnessBaseRun?.exit === 0 &&
+      bad?.attempt === 1 &&
+      bad.why === "green at base" &&
+      bad.checkText === "exit 0\n" &&
+      /tracked/.test(tracked?.why ?? "") &&
+      tracked?.checkText === null &&
+      w?.attempt === 2 &&
+      w.checkText === HAS_ADD &&
+      w.fixRounds.map((x) => `${x.round} ${x.state}`).join() === "1 green" &&
+      recs.every((x) => Object.keys(recs[0] ?? {}).every((k) => k in x)),
+    `(N9) with the text, the attempt, the rounds and every key the finding rows have (${JSON.stringify(recs.slice(1))})`,
   );
 }
 

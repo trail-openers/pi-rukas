@@ -230,11 +230,92 @@ for (const [left, starts] of [
     ON,
   );
   assert(
-    f.children === 1 &&
-      /the fixer could not be started: review STEP stopped: cycle deadline/.test(
+    f.children === 2 &&
+      !f.briefs.some((b) => b.cwd === f.wt) &&
+      /the loop ended: the fixer was not started: review STEP stopped: cycle deadline/.test(
         f.outcome?.reason ?? "",
       ),
     `(C3) no fixer is sent past the line (${f.children}: ${f.outcome?.reason})`,
+  );
+  // The witness child is sent after the review's own trees: the line passes while its tree is readied,
+  // or while the refs are read just before it goes out.
+  for (const [when, hit] of [
+    [
+      "its tree",
+      (cwd: string, argv: string[]) => cwd.includes("-proof-") && argv.includes("reset"),
+    ],
+    ["its refs", (_: string, argv: string[]) => argv.includes("ls-remote")],
+  ] as const) {
+    c.left = 9 * MIN;
+    let reviewed = false;
+    const w = await direct(
+      children(async (spec) => {
+        reviewed = true;
+        return reviewer(B, B_REPLY)(spec);
+      }, []),
+      undefined,
+      {
+        fetchIssueBody: async () => ISSUE,
+        // Past the checks' own resets and ref reads: only the witness ask is left to trip it.
+        exec: (() => {
+          let n = 0;
+          return late((cwd, argv) => reviewed && hit(cwd, argv) && ++n === 3);
+        })(),
+      },
+      undefined,
+      c.on,
+      ON,
+    );
+    assert(
+      w.children === 1 &&
+        /UNFIXED, no witness .*the witness child was not started: review STEP stopped: cycle deadline/.test(
+          w.outcome?.reason ?? "",
+        ),
+      `(C3) no witness child is sent past the line, ${when} (${w.children}: ${w.outcome?.reason})`,
+    );
+  }
+}
+
+// (C3) time spent on the refs just before a child goes out is off its bound.
+{
+  const c = handClock(60 * MIN);
+  const bounds: (number | undefined)[] = [];
+  const real = depsWith({}).exec;
+  let reviewed = false;
+  let reads = 0;
+  const kids = children(
+    async (spec) => {
+      reviewed = true;
+      return reviewer(B, B_REPLY)(spec);
+    },
+    [() => ""],
+  );
+  await direct(
+    async (spec, o) => {
+      bounds.push(o?.childBoundMs);
+      return kids(spec, o);
+    },
+    undefined,
+    {
+      fetchIssueBody: async () => ISSUE,
+      exec: ((cmd, o) => {
+        // Reads 1 and 2 are the review's own; 3 is the witness child's, 6 the first fixer's.
+        if (reviewed && (o?.argv ?? []).includes("ls-remote")) {
+          reads++;
+          if (reads === 3) c.left = 30 * MIN;
+          if (reads === 6) c.left = 20 * MIN;
+        }
+        return real(cmd, o);
+      }) as typeof real,
+    },
+    undefined,
+    c.on,
+    ON,
+  );
+  assert(
+    (bounds[1] ?? Number.POSITIVE_INFINITY) <= 12 * MIN &&
+      (bounds[2] ?? Number.POSITIVE_INFINITY) <= 11 * MIN,
+    `(C3) the witness child and the fixer are armed as they are sent (${bounds.join(", ")})`,
   );
 }
 
@@ -309,7 +390,7 @@ for (const [left, starts] of [
   const f = await direct(
     async (spec, o) =>
       /-proof-/.test(spec.cwd as string)
-        ? reviewer(B, B_REPLY)(spec)
+        ? children(reviewer(B, B_REPLY), [])(spec)
         : killed(25 * MIN, o?.childBoundMs),
     undefined,
     {},

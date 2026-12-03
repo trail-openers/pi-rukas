@@ -12,6 +12,10 @@
  * is read back by the driver. Output tails are clipped at `RUN_TAIL_MAX`, the check text at
  * `CHECK_TEXT_MAX`, always on a character boundary. A finding refused on its check path names the
  * rule (`pathRule`: tracked, missing, outside, absolute) and whether a re-ask re-pathed it (#2761).
+ *
+ * `kind` says what a row is. `finding` is the reviewer's; `qualified` there is whether its check, green
+ * at the head, stood as a witness (`null`: never asked), and `witnessBaseRun` the run that said so.
+ * `witness` is a check the witness child stated, after every finding row.
  * `command` is the reviewer's; `commandUsed` is the one the base and every fix round ran, the project's
  * own runner when `runnerFallback` (then `headRuns` opens with the reviewer's one failed start).
  */
@@ -83,11 +87,25 @@ export function runRecord(run: {
   };
 }
 
+/** One check a witness child stated (`lean-direct-proof-witness.ts`), whatever became of it. */
+export interface WitnessRecord {
+  finding: ProofFinding;
+  /** Which of the two asks it came from. */
+  attempt: number;
+  qualified: boolean;
+  why: string;
+  text: Buffer | undefined;
+}
+
 /** What the review and the fix loop collect while they run, by finding (never by check path). */
 export class ProofEvidence {
   readonly head = new Map<ProofFinding, ProofRunRecord[]>();
   readonly base = new Map<ProofFinding, ProofRunRecord[]>();
   readonly rounds = new Map<ProofFinding, ProofRoundRecord[]>();
+  /** The witness child's checks; their head and base runs are in `head` and `base`. */
+  readonly witnesses: WitnessRecord[] = [];
+  /** The reviewer's checks that were green at the head, asked at the base as a witness. */
+  readonly asWitness = new Map<ProofFinding, { qualified: boolean; runs: ProofRunRecord[] }>();
 
   headRuns(f: ProofFinding): ProofRunRecord[] {
     return got(this.head, f);
@@ -164,34 +182,74 @@ export interface ProofRecordInput {
   paths?: ReadonlyMap<ProofFinding, { rule: string; repathed: boolean }>;
 }
 
-/** The records, one line per stated finding. */
+/** The records, one line per stated finding, then one per check a witness child stated. */
 export function proofRecordLines(i: ProofRecordInput): string[] {
-  return i.findings.map((f) => {
-    const verdict = i.judged.find((j) => j.finding === f)?.verdict;
-    const bytes = i.checks.get(f.check);
-    const text = bytes === undefined ? undefined : clipUtf8(bytes, CHECK_TEXT_MAX, "head");
-    return JSON.stringify({
-      issue: i.issue,
-      head: i.head,
-      base: i.base,
-      severity: f.severity,
-      check: f.check,
-      command: stated(f),
-      commandUsed: f.command,
-      runnerFallback: f.reviewerCommand !== undefined,
-      claim: f.claim,
-      reask: i.firstReply !== undefined && !i.firstReply.some((g) => same(f, g)),
-      reviewReasked: i.firstReply !== undefined,
-      pathRule: i.paths?.get(f)?.rule ?? null,
-      repathed: i.paths?.get(f)?.repathed ?? false,
-      verdict: verdict === undefined ? (i.unjudged ?? NOT_REACHED).verdict : verdictWord(verdict),
-      why: verdict?.why ?? (i.unjudged ?? NOT_REACHED).why,
-      headRuns: i.evidence.head.get(f) ?? [],
-      baseRun: i.evidence.base.get(f)?.[0] ?? null,
-      checkText: text?.text ?? null,
-      checkTextTruncated: text?.truncated ?? false,
-      fixRounds: i.evidence.rounds.get(f) ?? [],
-    });
+  return [...i.findings.map((f) => findingLine(i, f)), ...i.evidence.witnesses.map(witnessLine(i))];
+}
+
+/**
+ * A witness row has every key a finding row has, so one reader takes both. Its `severity` is the word
+ * `WITNESS` and its `verdict` is `witness` or `no-witness`, words no finding row holds, so a count of
+ * severities or verdicts written before these rows existed does not take one for a finding.
+ */
+const witnessLine = (i: ProofRecordInput) => (w: WitnessRecord) => {
+  const text = w.text === undefined ? undefined : clipUtf8(w.text, CHECK_TEXT_MAX, "head");
+  return JSON.stringify({
+    kind: "witness",
+    issue: i.issue,
+    head: i.head,
+    base: i.base,
+    severity: "WITNESS",
+    check: w.finding.check,
+    command: stated(w.finding),
+    commandUsed: w.finding.command,
+    runnerFallback: w.finding.reviewerCommand !== undefined,
+    claim: w.finding.claim,
+    reask: false,
+    reviewReasked: i.firstReply !== undefined,
+    pathRule: null,
+    repathed: false,
+    verdict: w.qualified ? "witness" : "no-witness",
+    why: w.why,
+    headRuns: i.evidence.head.get(w.finding) ?? [],
+    baseRun: i.evidence.base.get(w.finding)?.[0] ?? null,
+    checkText: text?.text ?? null,
+    checkTextTruncated: text?.truncated ?? false,
+    fixRounds: i.evidence.rounds.get(w.finding) ?? [],
+    qualified: w.qualified,
+    witnessBaseRun: null,
+    attempt: w.attempt,
+  });
+};
+
+function findingLine(i: ProofRecordInput, f: ProofFinding): string {
+  const verdict = i.judged.find((j) => j.finding === f)?.verdict;
+  const bytes = i.checks.get(f.check);
+  const text = bytes === undefined ? undefined : clipUtf8(bytes, CHECK_TEXT_MAX, "head");
+  return JSON.stringify({
+    kind: "finding",
+    issue: i.issue,
+    head: i.head,
+    base: i.base,
+    severity: f.severity,
+    check: f.check,
+    command: stated(f),
+    commandUsed: f.command,
+    runnerFallback: f.reviewerCommand !== undefined,
+    claim: f.claim,
+    reask: i.firstReply !== undefined && !i.firstReply.some((g) => same(f, g)),
+    reviewReasked: i.firstReply !== undefined,
+    pathRule: i.paths?.get(f)?.rule ?? null,
+    repathed: i.paths?.get(f)?.repathed ?? false,
+    verdict: verdict === undefined ? (i.unjudged ?? NOT_REACHED).verdict : verdictWord(verdict),
+    why: verdict?.why ?? (i.unjudged ?? NOT_REACHED).why,
+    headRuns: i.evidence.head.get(f) ?? [],
+    baseRun: i.evidence.base.get(f)?.[0] ?? null,
+    checkText: text?.text ?? null,
+    checkTextTruncated: text?.truncated ?? false,
+    fixRounds: i.evidence.rounds.get(f) ?? [],
+    qualified: i.evidence.asWitness.get(f)?.qualified ?? null,
+    witnessBaseRun: i.evidence.asWitness.get(f)?.runs[0] ?? null,
   });
 }
 

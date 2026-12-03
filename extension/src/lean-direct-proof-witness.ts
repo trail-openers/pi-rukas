@@ -18,14 +18,17 @@
  * checks are not laid in the fixer's worktree, so it does not write to them; a rejection names them.
  */
 import path from "node:path";
-import { type RoundCtx, passClock, statesAt } from "./lean-direct-proof-fix-round.ts";
+import { type RoundCtx, passClock } from "./lean-direct-proof-fix-round.ts";
+import type { ProofRunRecord, WitnessRecord } from "./lean-direct-proof-record.ts";
 import {
   PROOF_MAX_FINDINGS,
   type ProofFinding,
+  type ProofVerdict,
   REVIEW_DONE,
   ROOTED_CHECK,
   ROOTED_COMMAND,
   atBase,
+  checkState,
   commandNamesRoot,
   parseProofReply,
   treeRelative,
@@ -39,6 +42,7 @@ import {
   refsMoved,
   refsSnapshot,
 } from "./lean-direct-proof-review-tree.ts";
+import { proveWithRunner, runnerNote } from "./lean-direct-proof-runner.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { fixWriteFence } from "./lean/review-deps.ts";
 import {
@@ -82,6 +86,8 @@ export function proofWitnessPrompt(o: {
   base: string;
   head: string;
   failures: readonly string[];
+  /** The project's `verify.test` template, when it has one. */
+  testRunner: string | undefined;
 }): string {
   const again =
     o.failures.length === 0
@@ -99,7 +105,7 @@ export function proofWitnessPrompt(o: {
       "",
       "The driver runs each check itself, with only the named check files laid on a clean tree. A check is a witness only when all three runs at the head pass and the run at the base FAILS ON AN ASSERTION. An import, collection or setup error at the base proves nothing: when the thing under test does not exist there, catch that and assert, so the check fails with an assertion error instead.",
       "",
-      "One file per check, each self-contained, never an existing file. The command must run the check file it names, from the tree's root, with no absolute path. Do not edit source files, do not commit, do not push: nothing else you write is kept. At most six checks, the main behaviour first.",
+      `One file per check, each self-contained, never an existing file. The command must run the check file it names, from the tree's root, with no absolute path to the tree.${runnerNote(o.testRunner, "<check path>")} Do not edit source files, do not commit, do not push: nothing else you write is kept. At most six checks, the main behaviour first.`,
     ].join("\n"),
     ...again,
     [
@@ -141,11 +147,12 @@ export async function findWitnesses(
   const baseProblem = async (
     f: ProofFinding,
     checks: ReadonlyMap<string, Buffer>,
+    runs: ProofRunRecord[],
   ): Promise<string | undefined> => {
     opened = opened || (await openScratch(deps, repoRoot, baseTree, base));
     if (!opened || !(await layChecks(deps, repoRoot, baseTree, base, checks)))
       return "at base: the base tree could not be made";
-    const b = await atBase(baseTree, f, { env: i.env, clock: passClock(i) });
+    const b = await atBase(baseTree, f, { env: i.env, clock: passClock(i), runs });
     return b.kind === "red" ? undefined : b.kind === "green" ? b.why : `at base: ${b.why}`;
   };
 
@@ -162,21 +169,18 @@ export async function findWitnesses(
   });
 
   /** One child's answer, its checks judged; what failed is left in `failures`. */
-  const ask = async (): Promise<string | undefined> => {
+  const ask = async (attempt: number): Promise<string | undefined> => {
     const prior = failures;
     failures = [];
-    const late = i.stopped();
-    if (late !== undefined) {
-      failures = [...prior, `the witness child was not asked: ${late}`];
-      return undefined;
-    }
     if (!(await layChecks(deps, repoRoot, scratch, head, earlier))) {
       failures = ["the scratch tree could not be put at the head"];
       return undefined;
     }
+    const before = await refsSnapshot(deps, repoRoot, issue);
+    // Armed as the child is sent: the tree and the snapshot took their own time. The loop's `dispatch`
+    // reads the review's stop as it sends, and throws past it (`unlessStopped`).
     const budget = i.arm();
     const { childBoundMs, ...arms } = budget.opts;
-    const before = await refsSnapshot(deps, repoRoot, issue);
     let result: Awaited<ReturnType<ReviewDeps["dispatch"]>>;
     try {
       result = await deps.dispatch(
@@ -189,6 +193,7 @@ export async function findWitnesses(
             base,
             head,
             failures: prior,
+            testRunner: i.config.verify.test,
           }),
         },
         {
@@ -199,10 +204,8 @@ export async function findWitnesses(
       );
     } catch (err) {
       unstarted = true;
-      failures = [
-        `the witness child was not started: ${(err as Error)?.message ?? String(err)}`,
-        ...prior,
-      ];
+      const why = (err as Error)?.message ?? String(err);
+      failures = [`the witness child was not started: ${why}`, ...prior];
       return undefined;
     }
     i.rows.push({ ...dispatchUsageRow(result), role: PROOF_WITNESS_ROLE });
@@ -225,7 +228,10 @@ export async function findWitnesses(
       return undefined;
     }
     try {
-      await judge(reply.findings.slice(0, PROOF_MAX_FINDINGS).map((f) => treeRelative(scratch, f)));
+      await judge(
+        reply.findings.slice(0, PROOF_MAX_FINDINGS).map((f) => treeRelative(scratch, f)),
+        attempt,
+      );
     } catch (err) {
       failures.push(`the checks could not be read: ${(err as Error)?.message ?? String(err)}`);
     }
@@ -233,8 +239,17 @@ export async function findWitnesses(
     return movedRef();
   };
 
-  const judge = async (stated: readonly ProofFinding[]): Promise<void> => {
-    const miss = (f: ProofFinding, why: string) => failures.push(`${f.claim} (${f.check}): ${why}`);
+  const judge = async (stated: readonly ProofFinding[], attempt: number): Promise<void> => {
+    const record = (
+      finding: ProofFinding,
+      over: Pick<WitnessRecord, "qualified" | "why">,
+    ): void => {
+      i.evidence?.witnesses.push({ finding, attempt, text: checks.get(finding.check), ...over });
+    };
+    const miss = (f: ProofFinding, why: string): void => {
+      failures.push(`${f.claim} (${f.check}): ${why}`);
+      record(f, { qualified: false, why });
+    };
     const refusals = await pathRefusals(deps, scratch, [head, base], stated);
     const taken = new Set([...i.checks.keys()].map(norm));
     const runnable: ProofFinding[] = [];
@@ -257,28 +272,41 @@ export async function findWitnesses(
     earlier = checks;
     if (runnable.length === 0) return;
     const all = new Map([...i.checks, ...checks]);
-    const states = await statesAt({ ...i, checks: all }, head, runnable, 0);
-    if (typeof states === "string") {
-      failures.push(states);
+    if (!(await layChecks(deps, repoRoot, scratch, head, all))) {
+      for (const f of runnable) miss(f, "the scratch tree could not be put at the head");
       return;
     }
     for (const f of runnable) {
-      const s = states.get(f.check);
-      const why =
-        s?.state === "green" ? await baseProblem(f, all) : `at head: ${s?.why ?? "not run"}`;
+      const own = i.evidence?.headRuns(f) ?? [];
+      // Green in every run is what a witness proves at the head. A command whose runner cannot start is
+      // replaced on the finding itself, so the base and every round run the one that did.
+      const green = async (): Promise<ProofVerdict> => {
+        const s = await checkState(scratch, f, { env: i.env, clock: passClock(i), runs: own });
+        return { proven: s.state === "green", why: s.why };
+      };
+      const at = await proveWithRunner(f, i.config.verify.test, own, green);
+      const why = at.proven
+        ? await baseProblem(f, all, i.evidence?.baseRuns(f) ?? [])
+        : `at head: ${at.why}`;
       if (why !== undefined) {
         miss(f, why);
         continue;
       }
+      record(f, { qualified: true, why: "green at the head, red on an assertion at the base" });
       found.push(f);
       kept.set(f.check, checks.get(f.check) as Buffer);
     }
   };
 
   try {
-    for (const f of green) if ((await baseProblem(f, i.checks)) === undefined) found.push(f);
+    for (const f of green) {
+      const runs: ProofRunRecord[] = [];
+      const qualified = (await baseProblem(f, i.checks, runs)) === undefined;
+      i.evidence?.asWitness.set(f, { qualified, runs });
+      if (qualified) found.push(f);
+    }
     for (let n = 1; n <= ASKS && (n === 1 || found.length === 0) && !unstarted; n++) {
-      const moved = await ask();
+      const moved = await ask(n);
       if (moved !== undefined) return done(moved);
     }
     return done();

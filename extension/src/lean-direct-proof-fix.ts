@@ -12,7 +12,8 @@
  *     Such a check may assert old behaviour the issue asked to change, and undoing the change would
  *     turn it green: the dispute of 5 answers the first, the witness of 3 the second.
  *  2. Every reviewer check that is GREEN at the head before round 1 (unproven findings included) is a
- *     GUARD, re-run each round with the proven checks.
+ *     GUARD, re-run each round with the proven checks. A check is its file AND its command: two
+ *     findings on one file with different commands are run and judged apart.
  *  3. A WITNESS is a check of the behaviour the issue asks for, red on an assertion at the base and
  *     green in every run at the head (`lean-direct-proof-witness.ts`, which states its limits). An
  *     independent child writes them before round 1; a guard that meets the definition counts. With none
@@ -49,6 +50,7 @@ import { type Dispute, proofFixPrompt, readDisputes } from "./lean-direct-proof-
 import {
   type RoundCtx,
   foldRound,
+  keyOf,
   originHead,
   passClock,
   pushBranch,
@@ -132,8 +134,8 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
   let current = i.head;
   let gate = i.gate;
   let rejectedGate: string | undefined;
-  const green = new Set<string>();
-  const disputes: (Dispute & { finding: string })[] = [];
+  const green = new Map<string, ProofFinding>();
+  const disputes: (Dispute & { findings: ProofFinding[] })[] = [];
   const notes: string[] = [];
   let rounds = 0;
   let accepted = 0;
@@ -164,12 +166,13 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
   const before = runnable.length === 0 ? new Map() : await statesAt(i, current, runnable, 0);
   if (typeof before === "string")
     notes.push(`the loop did not run: the guards could not be read: ${before}`);
-  else for (const [check, s] of before) if (s.state === "green") green.add(check);
-  const guards = runnable.filter((f) => green.has(f.check));
+  else
+    for (const f of runnable) if (before.get(keyOf(f))?.state === "green") green.set(keyOf(f), f);
+  const guards = runnable.filter((f) => green.has(keyOf(f)));
   const witnesses = typeof before === "string" ? undefined : await findWitnesses(i, guards);
   incomplete = witnesses?.incomplete;
   const found = witnesses?.found ?? [];
-  for (const f of found) green.add(f.check);
+  for (const f of found) green.set(keyOf(f), f);
   // The witness checks are laid in the scratch tree and protected in the fold, never put before a fixer.
   const judging = { ...i, checks: new Map([...i.checks, ...(witnesses?.checks ?? [])]) };
   const tracked = [...found, ...guards, ...i.judged.filter(isProven).map((j) => j.finding)];
@@ -190,9 +193,10 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
    * when a dispute was all it brought. A moved ref sets `incomplete`, a dispatch that threw `unstarted`.
    */
   const playRound = async (previous: string | undefined): Promise<string | undefined> => {
+    const refsBefore = await refsSnapshot(deps, repoRoot, issue);
+    // Armed as the fixer is sent: the snapshot took its own time.
     const budget = i.arm();
     const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
-    const refsBefore = await refsSnapshot(deps, repoRoot, issue);
     let result: Awaited<ReturnType<ReviewDeps["dispatch"]>>;
     try {
       result = await deps.dispatch(
@@ -235,10 +239,8 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
       return `the fixer failed (${result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`})`;
     const read = readDisputes(result.text ?? "", blocking, i.issueBody);
-    for (const d of read.honoured) {
-      const of = blocking.filter((f) => f.check === d.check);
-      disputes.push({ ...d, finding: of.map(row).join(" + ") });
-    }
+    for (const d of read.honoured)
+      disputes.push({ ...d, findings: blocking.filter((f) => f.check === d.check) });
     blocking = blocking.filter((f) => !read.honoured.some((d) => d.check === f.check));
     const also = read.refused.map((w) => `; ${w}`).join("");
 
@@ -249,14 +251,14 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     }
     const states = await statesAt(judging, newHead, tracked, rounds);
     if (typeof states === "string") return states;
-    const isGreen = (check: string): boolean => states.get(check)?.state === "green";
-    const undone = found.filter((f) => !isGreen(f.check));
+    const isGreen = (f: ProofFinding): boolean => states.get(keyOf(f))?.state === "green";
+    const undone = found.filter((f) => !isGreen(f));
     if (undone.length > 0)
       return `a witness of the requested behaviour turned red: ${undone.map((f) => `${f.check} (${f.claim})`).join(", ")}${also}`;
-    if (!blocking.some((f) => isGreen(f.check))) return `no blocking check turned green${also}`;
-    const against = disputes.filter((d) => isGreen(d.check)).map((d) => d.check);
+    if (!blocking.some(isGreen)) return `no blocking check turned green${also}`;
+    const against = disputes.filter((d) => d.findings.some(isGreen)).map((d) => d.check);
     if (against.length > 0) return `a disputed check turned green: ${against.join(", ")}`;
-    const broken = [...green].filter((c) => !isGreen(c));
+    const broken = [...green.values()].filter((f) => !isGreen(f)).map((f) => f.check);
     if (broken.length > 0) return `a green check turned red: ${broken.join(", ")}${also}`;
     // The engine reads the deadline only between steps: a gate is not started past the step's stop.
     const gateStop = i.stopped();
@@ -270,8 +272,8 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     current = newHead;
     accepted++;
     gate = after;
-    for (const [check, s] of states) if (s.state === "green") green.add(check);
-    blocking = blocking.filter((f) => !green.has(f.check));
+    for (const f of tracked) if (isGreen(f)) green.set(keyOf(f), f);
+    blocking = blocking.filter((f) => !green.has(keyOf(f)));
     return undefined;
   };
 
@@ -310,12 +312,12 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
   if ((rounds > 0 && previous === undefined) || unstarted !== undefined) await putBack(false);
 
   // A disputed check is never in `green`: the round that would turn it green is rejected.
-  const fixed = initial.filter((f) => green.has(f.check)).length;
+  const fixed = initial.filter((f) => green.has(keyOf(f))).length;
   const remaining = blocking.length === 0 ? "none" : blocking.map(row).join(" / ");
   const disputedText =
     disputes.length === 0
       ? ""
-      : `; DISPUTED: ${disputes.map((d) => `${d.finding} | ${neutraliseEvidence(d.sentence)}`).join(" / ")}`;
+      : `; DISPUTED: ${disputes.map((d) => `${d.findings.map(row).join(" + ")} | ${neutraliseEvidence(d.sentence)}`).join(" / ")}`;
   const witnessText =
     found.length === 0
       ? ""
