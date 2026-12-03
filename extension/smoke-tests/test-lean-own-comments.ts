@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 /**
  * Nobody but the account itself decides whether a report is said, and how often: a stranger who writes large
  * or many comments can neither silence it nor make it repeat on every run. Through the real `work-lean`
  * verb, the real adapter and its real output bound, over a forge on disk (`lib/lean-fake-forge.ts`).
  */
 import { type ForgeName, container, fakeForge, scripted, verb } from "./lib/lean-fake-forge.ts";
-import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 const BIG = "x".repeat(64 * 1024);
@@ -18,7 +18,11 @@ for (const name of ["github", "gitlab"] as ForgeName[]) {
     const r = await verb(forge, at.dir);
     at.cleanup();
     const f = forge.read();
-    return { ...r, comments: f.comments.length, reads: f.calls.filter((c) => /graphql|\/notes\/\d/.test(c)) };
+    return {
+      ...r,
+      comments: f.comments.length,
+      reads: f.calls.filter((c) => /graphql|\/notes\/\d/.test(c)),
+    };
   };
 
   // ── Large: nine comments of 64 KB, more than the adapter's output bound together.
@@ -30,7 +34,10 @@ for (const name of ["github", "gitlab"] as ForgeName[]) {
   );
   forge.set({ later: Array(9).fill(BIG) });
   const again = await fresh();
-  assert(again.comments === 1, `${name}, …and nine more after it: not said again (${again.comments})`);
+  assert(
+    again.comments === 1,
+    `${name}, …and nine more after it: not said again (${again.comments})`,
+  );
   assert(
     !again.reads.some((c) => /nodes\{[^}]*\bbody\b/.test(c.replace(/on IssueComment\{body\}/, ""))),
     `${name}, no call asks for a stranger's text`,
@@ -67,8 +74,13 @@ for (const name of ["github", "gitlab"] as ForgeName[]) {
     forge.set({ ...fault, comments: [] });
     const down = await fresh();
     assert(
-      down.comments === 0 && String(down.doc.summary).includes("earlier comments could not be read"),
+      down.comments === 0 &&
+        String(down.doc.summary).includes("earlier comments could not be read"),
       `${name}, an unreadable thread: not said, and why (${String(down.doc.summary)})`,
+    );
+    assert(
+      !/query\(|Command failed/.test(String(down.doc.summary)),
+      `${name}, …in the forge's words, without the query (${String(down.doc.summary)})`,
     );
   }
   forge.cleanup();
@@ -80,7 +92,10 @@ for (const name of ["github", "gitlab"] as ForgeName[]) {
     const at = container(other);
     await scripted(other, at, {
       ready: async () => ({ kind: "ok" }),
-      specify: async () => ({ kind: "red-test-gap", failedRules: ["criterion AC1 has no red test"] }),
+      specify: async () => ({
+        kind: "red-test-gap",
+        failedRules: ["criterion AC1 has no red test"],
+      }),
     });
     at.cleanup();
   }

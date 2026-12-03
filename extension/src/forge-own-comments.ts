@@ -26,7 +26,7 @@ const OWN_BUFFER = 16 * 1024 * 1024;
 const PAGE_INFO = "pageInfo{hasPreviousPage startCursor}";
 const GITHUB_PAGE = `query($owner:String!,$repo:String!,$number:Int!,$before:String){repository(owner:$owner,name:$repo){issue(number:$number){comments(last:${PAGE_SIZE},before:$before){nodes{id viewerDidAuthor} ${PAGE_INFO}}}}}`;
 const GITHUB_BODIES = "query($ids:[ID!]!){nodes(ids:$ids){... on IssueComment{body}}}";
-const GITLAB_PAGE = `query($path:ID!,$iid:String!,$before:String){currentUser{username} project(fullPath:$path){issue(iid:$iid){notes(filter:ONLY_COMMENTS,last:${PAGE_SIZE},before:$before){nodes{id author{username}} ${PAGE_INFO}}}}}`;
+const GITLAB_PAGE = `query($path:ID!,$iid:String!,$before:String){currentUser{username} project(fullPath:$path){issue(iid:$iid){notes(last:${PAGE_SIZE},before:$before){nodes{id author{username}} ${PAGE_INFO}}}}}`;
 
 export interface OwnCommentsDeps {
   forge: ForgeType;

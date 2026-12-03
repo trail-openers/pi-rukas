@@ -226,7 +226,9 @@ export async function alreadySaid(
   earlier: Promise<string[]> = forge.ownIssueComments(issue),
 ): Promise<boolean> {
   const own = await earlier.catch((err: unknown) => {
-    throw new Error(`the earlier comments could not be read: ${(err as Error).message}`);
+    // Without the command: it is a whole query, and the cause behind it would be cut off.
+    const why = (err as Error).message.replace(/Command failed: [^\n]*\n?/, "").trim();
+    throw new Error(`the earlier comments could not be read: ${why || "the forge command failed"}`);
   });
   return own.some((body) => body.split(/\r?\n/, 1)[0] === marker);
 }
