@@ -6,8 +6,7 @@
  * such a file kept nothing and fell through to the classic route, which cannot prove a red test for
  * prose and hands back.
  *
- * The exemption is by PLACE: prose in the repository root or under a top-level documentation
- * directory. A name alone cannot tell a document from test data (`specs/login.md` is a Gauge test).
+ * The exemption is by PLACE: prose in the repository root or under a documentation directory. A name alone cannot tell a document from test data (`specs/login.md` is a Gauge test).
  *
  * Part 1 asks the rule itself. Part 2 drives the real direct step: real git, the real fold and the
  * real gate, with only the model seat replaced by a writer of one file.
@@ -47,6 +46,10 @@ const KEPT = [
   "adrs/0001-test-runner.md",
   "rfc/0001-spec.md",
   "rfcs/0001-spec.md",
+  "packages/a/docs/test-plan.md",
+  "website/docs/test-plan.md",
+  "architecture/decisions/0001-test-strategy.md",
+  "src/docs/audit-spec.md",
   "SPEC.MD",
   "test-plan.md",
 ];
@@ -59,8 +62,15 @@ const REVERTED = [
   "doctests/test-api.rst",
   "tests/audit-spec.md",
   "specs/001-login/spec.md",
-  "src/docs/audit-spec.md",
-  // Test data inside a documentation directory.
+  "specs/docs/audit-spec.md",
+  "packages/a/spec/docs/audit-spec.md",
+  "architecture/test-strategy.md",
+  // `.github/` is a protected path of the fold, so the document rule has no say there.
+  ".github/test-plan.md",
+  // Test data around or inside a documentation directory.
+  "packages/a/tests/docs/audit-spec.md",
+  "packages/a/fixtures/docs/audit-spec.md",
+  "packages/a/docs/fixtures/audit-spec.md",
   "docs/tests/fixtures/audit-spec.md",
   "docs/guide/__snapshots__/audit-spec.md",
   "docs/guide/snapshots/audit-spec.md",
@@ -209,12 +219,12 @@ async function runWriting(
 }
 
 await withEnv({ [SWITCH]: undefined }, async () => {
-  for (const rel of ["docs/audit-spec.md", "docs/test_plan.md", "SPEC.md"]) {
+  for (const rel of ["docs/audit-spec.md", "docs/test_plan.md", "packages/a/docs/test-plan.md", "SPEC.md"]) {
     const got = await runWriting(rel);
     assert(got.kind === "delivered", `(2) a run whose only change is ${rel} delivers (${got.kind})`);
     assert(got.files === rel, `(2) and the head holds exactly that file (${got.files})`);
   }
-  for (const rel of ["tests/x.md", "__tests__/note.md"]) {
+  for (const rel of ["tests/x.md", "__tests__/note.md", "packages/a/docs/fixtures/audit-spec.md"]) {
     const got = await runWriting(rel);
     assert(got.kind === "fell-through", `(2) a run that wrote only ${rel} ships nothing (${got.kind})`);
   }
