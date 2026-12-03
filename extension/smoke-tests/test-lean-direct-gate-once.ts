@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * lean #2751 — the direct gate runs the project's suite ONCE when its roster already ran it.
+ * lean #2751 — the direct gate does not run `verify.full` after a green roster run that covers it.
  *
  * Every row drives the real `direct` step and the real gate over a real repository; only the project's
  * own command is a stub, which COUNTS its runs and answers what the row says. A row therefore states
@@ -12,6 +12,7 @@
  * roster failures do not answer what `full` would).
  */
 import { writeFileSync } from "node:fs";
+import path from "node:path";
 import { buildDirectVerify, directVerifyProblem } from "../src/lean-direct-fields.ts";
 import { execp } from "../src/exec.ts";
 import { loadWorkConfig } from "../src/lean/config.ts";
@@ -35,6 +36,8 @@ function assert(cond: boolean, msg: string): void {
 interface Answer {
   /** Exit status; 0 resolves. */
   code?: number;
+  /** The executor RESOLVES with `code` instead of rejecting. */
+  resolves?: boolean;
   /** The run is killed at its bound. */
   killed?: boolean;
   /** The report's failing tests; `a` and `b` are the suite. `null` writes no report. */
@@ -66,7 +69,7 @@ async function gate(
     const report = argv?.find((w) => w.endsWith(".xml"));
     if (report !== undefined && a.failing !== null)
       writeFileSync(
-        report,
+        path.resolve(cwd, report.replace(/^--junitxml=/, "")),
         `<testsuite>${["a", "b"]
           .map((n) =>
             a.failing?.includes(n)
@@ -79,6 +82,7 @@ async function gate(
     await new Promise((r) => setTimeout(r, 60));
     if (a.killed === true)
       throw Object.assign(new Error("killed"), { killed: true, timedOutKill: true, code: null });
+    if (a.resolves === true) return { code: a.code, stdout: a.out ?? "", stderr: "" };
     if ((a.code ?? 0) !== 0)
       throw Object.assign(new Error("red"), { code: a.code, stdout: a.out ?? "", stderr: "" });
     return { stdout: a.out ?? "", stderr: "" };
@@ -119,7 +123,10 @@ async function gate(
 }
 type Row = Awaited<ReturnType<typeof gate>>;
 
-/** One row: the verdict, the exact runs paid for, and whether the record claims the skip. */
+/** Whether a reason says `full` was not run. */
+const saysSkipped = (r: Row): boolean => String(r.verify.reason).includes("verify.full was not run");
+
+/** One row: the verdict, the exact runs paid for, and whether the record and the reason claim the skip. */
 function check(name: string, r: Row, verdict: string, runs: string, full: boolean | undefined) {
   assert(
     r.verify.verdict === verdict,
@@ -129,6 +136,10 @@ function check(name: string, r: Row, verdict: string, runs: string, full: boolea
   assert(
     r.verify.fullSatisfied === full,
     `(${name}) fullSatisfied ${String(full)} (got ${String(r.verify.fullSatisfied)})`,
+  );
+  assert(
+    saysSkipped(r) === (full === true) && (r.verify.fullSatisfiedBy !== undefined) === (full === true),
+    `(${name}) the reason and fullSatisfiedBy name a skip exactly when there was one`,
   );
 }
 
@@ -148,6 +159,33 @@ function check(name: string, r: Row, verdict: string, runs: string, full: boolea
     r.reloaded.fullSatisfied === true && r.reloaded.baseSkipped === true,
     "(green) fullSatisfied and baseSkipped survive saving and loading the run",
   );
+}
+
+// The record says WHICH skip it was. `pytest -q tests` is not the command the roster ran: a whole-tree
+// run covered it, and the reason says so in those words. Only the same words are `identical`.
+{
+  const covering = await gate({});
+  assert(
+    covering.reloaded.fullSatisfiedBy === "covering" &&
+      String(covering.verify.reason).includes("a different command"),
+    `(covering) (${String(covering.reloaded.fullSatisfiedBy)}: ${String(covering.verify.reason)})`,
+  );
+  const same = "pytest -q --junitxml=.lean-roster-report.xml tests";
+  const identical = await gate({}, { roster: same, full: same });
+  check("identical", identical, "green", "roster@head fast@head", true);
+  assert(
+    identical.reloaded.fullSatisfiedBy === "identical" &&
+      !String(identical.verify.reason).includes("a different command"),
+    `(identical) (${String(identical.reloaded.fullSatisfiedBy)}: ${String(identical.verify.reason)})`,
+  );
+}
+
+// An executor that RESOLVES with a non-zero code did not exit 0 either.
+{
+  const r = await gate({
+    "roster@head": { resolves: true, code: 1, out: "FAILED: coverage 71 is below the 80 floor" },
+  });
+  check("roster resolved 1", r, "green", "roster@head fast@head full@head", false);
 }
 
 // A test that passed at the base and fails at head is red, and the tier still runs.
@@ -235,6 +273,7 @@ for (const [name, a] of [
     { legSeconds: { roster: -1 } },
     { legSeconds: { roster: "1" } },
     { fullSatisfied: "yes" },
+    { fullSatisfiedBy: "same" },
     { baseSkipped: 1 },
   ])
     assert(
