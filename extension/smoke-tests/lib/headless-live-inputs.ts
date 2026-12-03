@@ -31,6 +31,7 @@ import { leanStepDeadlineBoundEnabled } from "../../src/lean-step-deadline-bound
 // test-lean-build-reask-pure.ts, its dispatch arms by test-lean-build-reask.ts and its off-arm
 // byte-identity by test-lean-build-reask-off-arm.ts.
 import { leanBuildReaskEnabled } from "../../src/build-reask.ts";
+import { leanDirectBriefEdgesEnabled } from "../../src/lean-direct-brief-edges-switch.ts";
 import { leanDirectFirstEnabled } from "../../src/lean-direct-first-switch.ts";
 import { leanRosterTierLocationEnabled } from "../../src/lean/project-roster-switch.ts";
 import { leanRosterBaseSetupEnabled } from "../../src/lean/roster-base-setup-switch.ts";
@@ -227,6 +228,9 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   // docs row by `test-lean-pre-verify-share-switch.ts`.
   ["PI_ENSEMBLE_LEAN_PRE_VERIFY_SHARE", leanPreVerifySharePercent],
   ["PI_ENSEMBLE_LEAN_DIRECT_FIRST", leanDirectFirstEnabled],
+  // The direct brief's edges experiment: default OFF (`v === "1"`), so the LIVE loop pins "unset means
+  // off"; its arms, its off-arm golden and its docs row by test-lean-direct-brief-edges.ts.
+  ["PI_ENSEMBLE_LEAN_DIRECT_BRIEF_EDGES", leanDirectBriefEdgesEnabled],
   ["PI_ENSEMBLE_LEAN_ROSTER_BASE_SETUP", leanRosterBaseSetupEnabled],
   ["PI_ENSEMBLE_LEAN_ROSTER_TIER_LOCATION", leanRosterTierLocationEnabled],
   ["PI_ENSEMBLE_LEAN_FIXER_TRUNCATION_REASK", leanFixerTruncationReaskEnabled],
