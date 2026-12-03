@@ -19,7 +19,12 @@ import { GH_TERMINAL_CI, GL_TERMINAL_CI, terminalCiFor } from "./forge-ci-termin
 import { ciRun as ciRunImpl, ciWatch as ciWatchImpl } from "./forge-ci.ts";
 import * as cmds from "./forge-commands.ts";
 import type { ForgeArgvCmd } from "./forge-commands.ts";
-import { listIssueComments, listPrComments, postPrComment } from "./forge-comments.ts";
+import {
+  listIssueComments,
+  listOwnIssueComments,
+  listPrComments,
+  postPrComment,
+} from "./forge-comments.ts";
 import type { PublicTextCheck } from "./forge-comments.ts";
 import type { ForgeDetection, ForgeType } from "./forge-detect.ts";
 import { type LabelListResult, labelOps } from "./forge-label-ops.ts";
@@ -306,6 +311,7 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
         { forge, run, withBodyFile, checkPublicText: NO_PUBLIC_TEXT_CHECK },
         number,
       ),
+    ownIssueComments: (n) => listOwnIssueComments({ forge, run }, n),
 
     issueSearch: (query, opts) =>
       run(cmds.issueSearchCmd(forge, query, opts), (stdout) => mapIssueSearchReply(forge, stdout)),
