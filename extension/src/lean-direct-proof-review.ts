@@ -63,7 +63,6 @@ import {
   treeRelative,
 } from "./lean-direct-proof-review-checks.ts";
 import { type ProofNormalised, normalisedNote } from "./lean-direct-proof-review-normalise.ts";
-import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
 import { type ReaskOpts, reaskProofReply } from "./lean-direct-proof-review-reask.ts";
 import { type PathNote, pathRefusals, repathRefused } from "./lean-direct-proof-review-repath.ts";
 import {
@@ -76,6 +75,11 @@ import {
   sweepScratch,
   trackedAt,
 } from "./lean-direct-proof-review-tree.ts";
+import {
+  PROOF_REVIEWER_ROLE,
+  buyProofReviewer,
+  proofReviewerRow,
+} from "./lean-direct-proof-reviewer.ts";
 import { proveWithRunner } from "./lean-direct-proof-runner.ts";
 import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
 import { runConfig } from "./lean-unprepared.ts";
@@ -89,24 +93,13 @@ import { reviewedHead } from "./lean/review-git.ts";
 import { specifyBranch } from "./lean/specify-tree.ts";
 import { DISPATCHES_MAX_ROWS } from "./lean/state-dispatches.ts";
 import { type Outcome, newestDecided } from "./lean/state.ts";
-import {
-  type DispatchUsageRow,
-  FIXER_ROLE,
-  budgetFor,
-  budgetSentence,
-  dispatchUsageRow,
-} from "./lean/step-budget.ts";
-import { adversarialChildBoundMs } from "./review-bounds.ts";
-import { tighterBound } from "./spawn-child-bound.ts";
+import { type DispatchUsageRow, budgetFor, budgetSentence } from "./lean/step-budget.ts";
 import { worktreePath } from "./worktree.ts";
 
 /** Whether a direct-only run's review is the one proof reviewer. Only `"0"` turns it off. */
 export function leanDirectProofReviewEnabled(): boolean {
   return process.env.PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW !== "0";
 }
-
-/** The label the reviewer's cost row is billed under. */
-export const PROOF_REVIEWER_ROLE = "proof-reviewer";
 
 /** How much of the findings' disclosure one reason line carries. */
 const DISCLOSURE_MAX = 1500;
@@ -245,40 +238,21 @@ export async function directProofReview(
     // Asked and armed as the child is sent: the snapshot and the scratch tree took their own time.
     const late = stopped();
     if (late !== undefined) return incomplete(late);
-    const budget = arm();
-    const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
-    let result: Awaited<ReturnType<ReviewDeps["dispatch"]>>;
-    try {
-      result = await deps.dispatch(
-        {
-          role: FIXER_ROLE,
-          cwd: scratch,
-          prompt: proofReviewPrompt({
-            issue,
-            issueBody,
-            run: ctx.run,
-            base,
-            head,
-            directVerify,
-            testRunner: config.verify.test,
-          }),
-        },
-        {
-          childBoundMs: tighterBound(budgetBoundMs, adversarialChildBoundMs()),
-          writeFence: fixWriteFence(scratch, repoRoot, issue),
-          ...arms,
-        },
-      );
-    } catch (err) {
-      throw new ReviewInfraError(
-        `the proof reviewer could not be started: ${(err as Error)?.message ?? String(err)}`,
-        rows,
-      );
-    }
-    // Billed under its own label: the seat is a developer child so it can write its checks, but a
-    // reader counting fixer rows as "a fix wave ran" must not count this one.
-    rows.push({ ...dispatchUsageRow(result), role: PROOF_REVIEWER_ROLE });
-    const fired = budget.fired(result);
+    const { result, fired } = await buyProofReviewer({
+      deps,
+      repoRoot,
+      issue,
+      issueBody,
+      run: ctx.run,
+      base,
+      head,
+      directVerify,
+      testRunner: config.verify.test,
+      scratch,
+      arm,
+      rows,
+    });
+    rows.push(proofReviewerRow(result));
     if (fired !== undefined) return incomplete(budgetSentence("review", fired));
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
       return incomplete(

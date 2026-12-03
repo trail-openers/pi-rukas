@@ -26,6 +26,8 @@ export function proofReviewPrompt(o: {
   base: string;
   head: string;
   directVerify: DirectVerifyRecord | undefined;
+  /** Bought while the direct gate still runs (`lean-direct-early-review.ts`): it has no verdict yet. */
+  gateRunning?: true;
   /** The project's `verify.test` template, when it has one. */
   testRunner: string | undefined;
 }): string {
@@ -38,9 +40,11 @@ export function proofReviewPrompt(o: {
     ? `## Problem\n\n${fenceText(read.spec.problem, ISSUE_MAX)}\n\n## Criteria\n\n${criteriaBlock(read.spec)}`
     : "## Problem\n\nThe issue below states it; it carries no parsable criteria block.";
   const gate =
-    o.directVerify === undefined
-      ? "The direct step recorded no gate verdict for this head."
-      : `Verdict: **${o.directVerify.verdict}**.\n\n${fenceText(o.directVerify.reason, GATE_MAX)}`;
+    o.gateRunning === true
+      ? "The direct step's gate is still running on this head; its verdict is not known yet."
+      : o.directVerify === undefined
+        ? "The direct step recorded no gate verdict for this head."
+        : `Verdict: **${o.directVerify.verdict}**.\n\n${fenceText(o.directVerify.reason, GATE_MAX)}`;
   return [
     `You are the one reviewer of a delivered change for issue #${String(o.issue)}. Nothing you claim counts unless a check you write proves it.`,
     contract,
