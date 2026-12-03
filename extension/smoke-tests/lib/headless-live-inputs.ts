@@ -31,6 +31,7 @@ import { leanStepDeadlineBoundEnabled } from "../../src/lean-step-deadline-bound
 // test-lean-build-reask-pure.ts, its dispatch arms by test-lean-build-reask.ts and its off-arm
 // byte-identity by test-lean-build-reask-off-arm.ts.
 import { leanBuildReaskEnabled } from "../../src/build-reask.ts";
+import { leanDirectEarlyReviewEnabled } from "../../src/lean-direct-early-review.ts";
 import { leanDirectFirstEnabled } from "../../src/lean-direct-first-switch.ts";
 import { leanRosterTierLocationEnabled } from "../../src/lean/project-roster-switch.ts";
 import { leanRosterBaseSetupEnabled } from "../../src/lean/roster-base-setup-switch.ts";
@@ -210,6 +211,8 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   ["PI_ENSEMBLE_LEAN_PREFLIGHT_PROBE_CONTAIN", leanPreflightProbeContainEnabled],
   // Default OFF: the reader is `v === "1"`, so the LIVE loop pins "unset means off".
   ["PI_ENSEMBLE_LEAN_DETECT_VERIFY", leanDetectVerifyEnabled],
+  // Default OFF (`v === "1"`): the proof reviewer bought beside the direct gate.
+  ["PI_ENSEMBLE_LEAN_DIRECT_EARLY_REVIEW", leanDirectEarlyReviewEnabled],
   // The specify preservation declaration: its default is pinned here, its truth table, its off-arm
   // byte-identity and its docs row by `test-lean-specify-preserves.ts`.
   ["PI_ENSEMBLE_LEAN_SPECIFY_PRESERVES", leanSpecifyPreservesEnabled],

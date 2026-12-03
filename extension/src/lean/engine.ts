@@ -11,6 +11,7 @@
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import { lowerCallerMerge } from "../lean-caller-merge.ts";
+import { endEarlyReview } from "../lean-direct-early-review.ts";
 import { reportErroredReview } from "../lean-errored-review-report.ts";
 import { handlerErrorReason } from "../lean-handler-error-reason.ts";
 import { trace } from "../trace.ts";
@@ -369,6 +370,7 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
     }
     return await driveLoop(drive, opts, run, now, maxSteps);
   } finally {
+    await endEarlyReview(opts.repoRoot, opts.issue); // an unclaimed early proof reviewer
     release();
   }
 }

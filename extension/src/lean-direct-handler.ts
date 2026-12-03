@@ -22,6 +22,7 @@
  * purse (`lean-direct-step.ts`).
  */
 import { execp } from "./exec.ts";
+import { startEarlyReview } from "./lean-direct-early-review.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
 import { DIRECT_FELL_EMPTY, runDirectAttempt } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
@@ -36,6 +37,7 @@ import type { Budget } from "./lean/config.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
+import { reviewDeps } from "./lean/review-deps.ts";
 import { rereadSpec } from "./lean/spec-for.ts";
 import { SpecifyResetError } from "./lean/specify-reset.ts";
 import { ensureSpecifyWorktreeWithProvision, specifyBranch } from "./lean/specify-tree.ts";
@@ -196,6 +198,10 @@ export function directDeps(
     buildAttempts: ctx.run.counters.buildAttempts,
     maxBuildAttempts: MAX_BUILD_ATTEMPTS,
     verifyDeps: directVerifyDeps(),
+    // Off unless `PI_ENSEMBLE_LEAN_DIRECT_EARLY_REVIEW=1`; the review step claims or discards it.
+    startEarly: (head, body) => {
+      startEarlyReview(ctx, reviewDeps(headless), head, body ?? "");
+    },
     // The config is read ONCE per visit, at the run's base commit: one read arms the child, names
     // the protected globs, quotes the runner and locates the project's tests, so the prompt's rule
     // and the fold's rule cannot disagree about what counts as a test in this project.

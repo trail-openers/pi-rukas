@@ -65,6 +65,14 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // byte for byte (`smoke-tests/fixtures/lean-direct/direct-prompt-off-arm.txt`). The reader is
   // `leanDirectCompleteFixEnabled` in lean-direct-complete-fix-switch.ts, read when the brief is built.
   flag("LEAN_DIRECT_COMPLETE_FIX", true),
+  // Default OFF, on only at `1`: on a direct-only run the one proof reviewer is bought as soon as the
+  // direct head exists and runs beside the direct gate; the direct step waits only for the gate. The
+  // review step claims its reply only when head, base, issue body and config are unchanged, and
+  // otherwise aborts it, deletes its scratch tree, bills its row and reviews serially
+  // (`earlyDiscarded=<why>` on the reason). One per run, only with at least 4 cores, no clock of its
+  // own. Off, the record and the reviewer's brief are the serial ones byte for byte. The reader is
+  // `leanDirectEarlyReviewEnabled` in lean-direct-early-review.ts.
+  flag("LEAN_DIRECT_EARLY_REVIEW", false),
   // ONE plain build attempt at the problem statement BEFORE `specify` freezes any test: a seat with
   // no frozen tests and no `report_blocked` valve, folded under a source-only rule, whose own verify
   // pass is recorded as telemetry and never routes. A head it made ships as a draft straight to

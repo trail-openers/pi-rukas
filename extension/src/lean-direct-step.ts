@@ -120,6 +120,8 @@ export interface DirectStepDeps {
   issueBody?: string;
   /** The direct gate's deps; production is `directVerifyDeps()`. */
   verifyDeps?: ReturnType<typeof directVerifyDeps>;
+  /** Buys the proof reviewer at the delivered head, beside the gate (`lean-direct-early-review.ts`). */
+  startEarly?: (head: string, issueBody: string | undefined) => void;
 }
 
 /** The direct seat's write fence: the same three paths the build seat gets. */
@@ -309,6 +311,8 @@ export async function runDirectAttempt(
     .then((r) => (r?.stdout ?? "").trim())
     .catch(() => "");
   if (!/^[0-9a-f]{40}$/.test(head) || head === headBefore) return fell(DIRECT_FELL_NO_HEAD);
+  // The proof reviewer may be bought here, at the head, to run beside the gate; never awaited.
+  deps.startEarly?.(head, deps.issueBody);
 
   // The head's own gate, as telemetry. It never routes, and it never throws at the caller: an
   // infra throw from inside it is recorded as one named refusal, because a head that was already

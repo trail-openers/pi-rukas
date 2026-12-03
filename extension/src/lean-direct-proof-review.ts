@@ -43,6 +43,7 @@
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import type { ProofFacts } from "./lean-direct-certificate-read.ts";
+import { acceptPublish, claimEarlyReview } from "./lean-direct-early-review.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
@@ -166,6 +167,7 @@ export async function directProofReview(
   let judged: Judged[] = [];
   let total = 0;
   let reaskTag = "";
+  let earlyTag = "";
   // What reading each reply normalised, and the lines it skipped: disclosed on every arm.
   const normalised: (ProofNormalised | undefined)[] = [];
   // #2758: the evidence the record is written from, and the reason's token naming it.
@@ -200,7 +202,7 @@ export async function directProofReview(
   };
   const tail = (): string => {
     const note = normalisedNote(normalised);
-    return `${reaskTag}${note.token}${persist()}${note.skipped}${disclosure(judged)}`;
+    return `${reaskTag}${earlyTag}${note.token}${persist()}${note.skipped}${disclosure(judged)}`;
   };
   const cost = (): Partial<Outcome> =>
     rows.length === 0 ? {} : { dispatches: rows.slice(-DISPATCHES_MAX_ROWS) };
@@ -212,23 +214,27 @@ export async function directProofReview(
     ...cost(),
   });
   const early = stopped();
+  // The reviewer bought beside the direct gate, when it is the one this step would buy (or discarded).
+  const pre = await claimEarlyReview(ctx, { head, issueBody, config }, rows, early);
+  earlyTag = pre.tag;
   if (early !== undefined) return incomplete(early);
 
-  const before = await refsSnapshot(deps, repoRoot, issue);
+  const now = await refsSnapshot(deps, repoRoot, issue);
+  const before = pre.claimed ? acceptPublish(pre.claimed.before, now, branch, head) : now;
   facts.origin = before.get(`origin refs/heads/${branch}`);
   const moved = async (): Promise<string | undefined> => {
     const why = refsMoved(before, await refsSnapshot(deps, repoRoot, issue), branch);
     if (why !== undefined) facts.refMoved = true;
     return why;
   };
-  stamp = ctx.now();
+  stamp = pre.claimed?.stamp ?? ctx.now();
   await sweepScratch(deps, repoRoot, issue, stamp);
   const scratch = worktreePath(repoRoot, `lean-${String(issue)}-proof-${String(stamp)}`);
   let checkEnv: ReturnType<typeof proofCheckEnv> | undefined;
   // Everything from the scratch tree's creation on is inside the `try`, so no throw — a temp dir that
   // cannot be made, a git call that dies — leaves the tree behind.
   try {
-    if (!(await openScratch(deps, repoRoot, scratch, head)))
+    if (!pre.claimed && !(await openScratch(deps, repoRoot, scratch, head)))
       throw new ReviewInfraError(`could not make the proof review's scratch tree at ${head}`, rows);
     checkEnv = proofCheckEnv();
     const env = checkEnv.env;
@@ -236,24 +242,27 @@ export async function directProofReview(
       .reverse()
       .find((s) => s.state === "direct" && s.outcome?.kind === "delivered")?.outcome?.directVerify;
     // Asked and armed as the child is sent: the snapshot and the scratch tree took their own time.
-    const late = stopped();
+    const late = pre.claimed ? undefined : stopped();
     if (late !== undefined) return incomplete(late);
-    const { result, fired } = await buyProofReviewer({
-      deps,
-      repoRoot,
-      issue,
-      issueBody,
-      run: ctx.run,
-      base,
-      head,
-      directVerify,
-      testRunner: config.verify.test,
-      scratch,
-      arm,
-      rows,
-    });
+    const { result, fired } =
+      pre.claimed ??
+      (await buyProofReviewer({
+        deps,
+        repoRoot,
+        issue,
+        issueBody,
+        run: ctx.run,
+        base,
+        head,
+        directVerify,
+        testRunner: config.verify.test,
+        scratch,
+        arm,
+        rows,
+      }));
     rows.push(proofReviewerRow(result));
-    if (fired !== undefined) return incomplete(budgetSentence("review", fired));
+    if (fired !== undefined)
+      return incomplete(`${budgetSentence("review", fired)}${pre.claimed?.ended ?? ""}`);
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
       return incomplete(
         `the proof reviewer failed (${result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`})`,
