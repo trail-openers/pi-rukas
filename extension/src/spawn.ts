@@ -201,11 +201,12 @@ async function spawnSpecialistInner(
   const start = Date.now();
   // Bounded per-spawn buffers: unbounded `events[]` / `stderr +=` accumulators
   // caused parent OOM at ~3.7GB during long /work cycles (V8 SlowFlatten on the
-  // ConsString tree, blown up by the next regex match). The cost is that this
-  // holds the last agent_end SEGMENT, not the session — Pi emits one per retry
-  // boundary. reconcileObservedCounts restores the true counts from
-  // runningState; see its docstring for what the gap hid. The ring behind
-  // `appendStderr` is spawn-support.ts's `createStderrAppend` (§12 cap).
+  // ConsString tree, blown up by the next regex match). So this holds ONE event: the
+  // last agent_end that is not a retry boundary — Pi emits one per retry boundary, so
+  // the segment in hand is not the dispatch: the text, stop reason and usage are read
+  // off it. The calls of the whole dispatch are `segments` below, folded as they
+  // arrive; the counts are runningState's, restored by reconcileObservedCounts. The
+  // ring behind `appendStderr` is spawn-support.ts's `createStderrAppend` (§12 cap).
   let lastAgentEnd: PiJsonEvent | null = null;
   let lastAssistantMessageEnd: PiJsonEvent | null = null;
   const appendStderr = createStderrAppend();

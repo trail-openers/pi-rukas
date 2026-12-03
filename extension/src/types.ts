@@ -120,6 +120,14 @@ export interface DispatchResult {
    */
   observedToolCalls?: number;
   /**
+   * #2782 — the cross-segment call fold kept everything its retention budget
+   * allowed and stopped there, so `toolUses` may not list every call the child
+   * made. Absent means the fold never reached its budget, which is the normal
+   * case and the answer "nothing was lost"; a reader that treats a truncated
+   * list as a complete one would report an unrun call as a run one.
+   */
+  toolUsesTruncated?: boolean;
+  /**
    * #1541 review (HIGH) — where the run put its result OUTSIDE the report text,
    * for the delivery-failure stand-in to name. Only a `reportKind: "driver"`
    * work function has one to give: a research run writes an artifact under

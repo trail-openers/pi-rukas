@@ -73,7 +73,10 @@ export const TOOL_RESULT_DETAILS_MAX = 64 * 1024;
  * `unknown` at the transport: this module does not know the echo's shape and the
  * reader narrows it (plan-workstream-schema.ts).
  */
-function carriedDetails(toolName: string, details: unknown): Record<string, unknown> | undefined {
+export function carriedDetails(
+  toolName: string,
+  details: unknown,
+): Record<string, unknown> | undefined {
   if (toolName !== REPORT_WORKSTREAM_TOOL) return undefined;
   if (!isPlainObject(details)) return undefined;
   const echoed = details[RECORDED_ARGS_DETAILS_KEY];
@@ -109,9 +112,11 @@ function carriedDetails(toolName: string, details: unknown): Record<string, unkn
 /**
  * The text of a tool result's blocks, accumulated block by block and stopped at
  * TOOL_RESULT_TEXT_MAX — so a large non-text payload is never joined in full
- * just to be cut down afterwards.
+ * just to be cut down afterwards. Also the shaper for the segment accumulator's
+ * rows (`spawn-segments.ts`), which is what keeps a joined run's rows and a single
+ * segment's rows the same shape (#1652).
  */
-function boundedResultText(blocks: PiContentBlock[]): string {
+export function boundedResultText(blocks: PiContentBlock[]): string {
   let out = "";
   for (const block of blocks) {
     if (typeof block.text !== "string") continue;
@@ -162,7 +167,11 @@ function nestedToolUse(
  * traces nothing, because an all-error batch is a child that did not submit — not
  * a lost record.
  */
-function creditNestedReporterCalls(msg: PiMessage, role: string, toolUses: PiContentBlock[]): void {
+export function creditNestedReporterCalls(
+  msg: PiMessage,
+  role: string,
+  toolUses: PiContentBlock[],
+): void {
   const nested = msg.nestedCalls;
   if (nested === undefined || !Array.isArray(nested.calls)) return;
   const credited: PiContentBlock[] = [];

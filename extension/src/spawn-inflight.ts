@@ -282,7 +282,15 @@ export function createStdoutLineHandler(opts: {
     let assistantMessageEnd: PiJsonEvent | null = null;
     if (parsed.type === "agent_end") {
       agentEnd = parsed;
-      observeSegment?.(parsed);
+      // #2782 — the call fold, on the same boundary as every other observer here: an
+      // accumulator that throws is a broken observer, not a broken child, so the
+      // stream keeps flowing and the trace names the fault. The two slots below are
+      // the collapse's own inputs and are filled whatever the fold does.
+      try {
+        observeSegment?.(parsed);
+      } catch (err) {
+        traceWarn(`stdout pump: segment accumulator failed: ${String(err)}`);
+      }
       // Not while the child is retrying — see `willRetryAfter`.
       if (!willRetryAfter(parsed)) onAgentEnd(parsed);
     } else if (parsed.type === "agent_settled") {
