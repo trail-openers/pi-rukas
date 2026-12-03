@@ -29,11 +29,15 @@ import { publishOutcome } from "./publish.ts";
  * `prMergeSubjectFlag` renders as NO `--subject` flag — the forge's own default,
  * never a blank subject.
  */
-export function ciLandHandlers(repoRoot: string, issue: number): Pick<LeanHandlers, "ci" | "land"> {
+export function ciLandHandlers(
+  repoRoot: string,
+  issue: number,
+  headless = false,
+): Pick<LeanHandlers, "ci" | "land"> {
   void primeMergeSubject(repoRoot, issue).catch(() => undefined);
   return {
     ci: (ctx: HandlerCtx) => ciOutcome(ctx, ciDeps()),
-    land: (ctx: HandlerCtx) => landOutcome(ctx, landDeps()),
+    land: (ctx: HandlerCtx) => landOutcome(ctx, landDeps(headless)),
   };
 }
 

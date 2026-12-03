@@ -35,22 +35,27 @@ export interface LandRig {
   forge: { read: () => FakeForgeState; patch: (over: Partial<FakeForgeState>) => void };
   /** The replaced steps; a case overwrites one before it drives. */
   handlers: LeanHandlers;
-  drive: (seed?: { directFirst?: boolean }) => Promise<{ run: LeanRun; state: string; code: number }>;
+  drive: (seed?: { directFirst?: boolean; callerMerge?: "allowed" | "never" }) => Promise<{ run: LeanRun; state: string; code: number }>;
   stored: () => LeanRun;
 }
 
-/** A repo whose base commit grants (or withholds) `autoMerge`, its work on origin, and the rig. */
+/**
+ * A repo whose base commit grants (or withholds) `autoMerge`, its work on origin, and the rig. `workJson`
+ * replaces that file's text, `null` commits none; `base` adds files to the base commit and `change` to the
+ * run's own branch.
+ */
 export async function landRig(opts: {
   forge: "github" | "gitlab";
   review: (ctx: HandlerCtx, rig: LandRig) => Promise<Outcome>;
   autoMerge?: boolean;
+  workJson?: string | null;
+  base?: Record<string, string>;
+  change?: Record<string, string>;
 }): Promise<LandRig> {
   const { repoRoot, origin } = makeRepo();
-  put(
-    repoRoot,
-    ".pi/work.json",
-    JSON.stringify({ version: 1, autoMerge: opts.autoMerge !== false, verify: { full: "true" } }),
-  );
+  const granted = { version: 1, autoMerge: opts.autoMerge !== false, verify: { full: "true" } };
+  if (opts.workJson !== null) put(repoRoot, ".pi/work.json", opts.workJson ?? JSON.stringify(granted));
+  for (const [file, text] of Object.entries(opts.base ?? {})) put(repoRoot, file, text);
   put(repoRoot, ".gitignore", ".worktrees/\n.pi/lean-state/\n");
   git(repoRoot, "add", "-A");
   git(repoRoot, "commit", "-q", "-m", "chore: the lean config");
@@ -58,6 +63,12 @@ export async function landRig(opts: {
   const baseSha = git(repoRoot, "rev-parse", "HEAD");
   await setup({ repoRoot, baseSha, branch: BRANCH, feature: "export const f = 2;\n" });
   const wt = path.join(repoRoot, ".worktrees", `lean-${String(ISSUE)}`);
+  if (opts.change !== undefined) {
+    for (const [file, text] of Object.entries(opts.change)) put(wt, file, text);
+    git(wt, "add", "-A", "-f");
+    git(wt, "commit", "-q", "-m", "feat: more of the work");
+    git(wt, "push", "-q", "origin", `refs/heads/${BRANCH}`);
+  }
   const bin = mkdtempSync(path.join(tmpdir(), "lean-fake-forge-"));
   DIRS.push(bin);
   const forge = writeFakeForge(bin, {

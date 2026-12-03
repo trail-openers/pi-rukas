@@ -399,7 +399,7 @@ export function phase1Handlers(
     });
   // The two post-publish steps, in the same one-line shape as the ones above: the step body is
   // the algorithm and `<step>Deps()` is the production wiring.
-  Object.assign(handlers, ciLandHandlers(repoRoot, issue), publishHandler(headless));
+  Object.assign(handlers, ciLandHandlers(repoRoot, issue, headless), publishHandler(headless));
   handlers.review = (ctx) => reviewOutcome(ctx, reviewDeps(headless));
   // The two steps that REPORT how the run ended live in `lean/report-handlers.ts`: the only
   // handlers that read the host channel, claim `posted`, or send text outside the process.
@@ -443,7 +443,7 @@ export async function runWorkLean(
     repoRoot,
     issue,
     handlers: handlersFor(repoRoot, issue, opts, seed),
-    seed: { version: seed.version, baseSha: seed.baseSha, ...directStamps() },
+    seed: { ...seed, ...directStamps(), callerMerge: opts.callerMerge },
     // The flag travels as a VALUE (`flagBudgetMs` mints the brand from the verb's parsed
     // minutes), never as an env write: one run's `--timeout` must not become the deadline of every
     // later dispatch this process makes.

@@ -14,6 +14,7 @@
  * answer, or a CRITICAL it introduced, already ended that review as an error. What is left for this rule
  * is a row at the bar that the fix itself introduced, which the step discloses and returns on.
  */
+import { permissionRefusal } from "./lean-land-grant.ts";
 import type { ReviewJudged } from "./lean-review-judged.ts";
 import type { LandDeps } from "./lean/land-deps.ts";
 import { atOrAboveBar } from "./lean/review-waves.ts";
@@ -85,14 +86,15 @@ export async function heldForReview(
 }
 
 /**
- * What the handback comment says when `land` refused a head no completed review covers, or `undefined`
- * for every other ending. A run without the grant is told both facts: each needs its own action.
+ * What the handback comment says when `land` refused a head no completed review covers, or refused for the
+ * merge permission; `undefined` for every other ending. A run without the grant is told both facts: each
+ * needs its own action.
  */
 export function landHeldCause(steps: Step[], newest: Step | undefined): string | undefined {
   if (newest?.state !== "land" || newest.outcome?.kind !== "refused") return undefined;
   const head = newestDecided(steps, "verify")?.outcome?.verifiedHead;
   const why = head === undefined ? undefined : landReviewRefusal(steps, head);
-  if (why === undefined) return undefined;
+  if (why === undefined) return permissionRefusal(newest.outcome.reason);
   const { draft, reason } = newest.outcome;
   return draft === true ? reason : `${why}; ${reason}`;
 }

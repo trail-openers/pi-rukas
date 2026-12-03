@@ -3514,7 +3514,7 @@ A refusal reading **`gh <version> does not accept --json on` `gh pr checks <n> -
 
 At the `ci` step a weaker version of gate 2 applies: **narration cannot promote a status, but executed evidence can demote one.** An ops agent claiming `ci-status: success` gets checked against `gh`; if `gh` disagrees, it becomes a failure. An unreadable `gh` there leaves the claim standing — burning the retry budget on a run that genuinely passed is worse, and the merge gate is the one that has to be right.
 
-Escape hatch: `PI_ENSEMBLE_MERGE_AUTHORITY=0` restores the previous behaviour, where the driver merged whenever an ops child's reply contained the substring `ci-status: success`.
+`PI_ENSEMBLE_MERGE_AUTHORITY=0` is not a way to merge: it skips the gate that also verifies the head, so the cycle parks with "no verified head OID". Lean does not read it.
 
 ### A green PR parks with a head the review did not cover (#1533)
 
@@ -5056,6 +5056,18 @@ commit is verified and green, and no review read it.
 
 **Fix:** review the PR yourself and merge it, or start the issue again. No environment variable makes
 lean merge it. See "A landing needs a completed review" in [lean.md](lean.md).
+
+### Symptom: `work-lean` hands back with `land refused: merge permission: …`
+
+**Symptom:** a reviewed run with green CI ends `handed-back` (exit 10) with a ready PR.
+
+**Cause:** the sentence names it. Nothing stated that the run may merge; a source said no; a source that
+exists could not be read; or the change touches a path a person merges (root `AGENTS.md` / `CLAUDE.md`,
+`.github/`, `.pi/`, `CODEOWNERS`, `agents.json`, or a `lean.protectedPaths` entry).
+
+**Fix:** merge the PR yourself. For the next runs, start them with `work-lean <issue> --merge allowed`, or
+commit `autoMerge: true`. A resume keeps the value its run was created with. See "Who may say that a run
+merges" in [lean.md](lean.md).
 
 ### Symptom: `work-lean` hands back at once with `failure.kind: "setup"`
 

@@ -112,6 +112,7 @@ async function drive(
 		// the gate's own suite, test-merge-author-allowlist.ts, and the driver arms in
 		// test-work-driver-merged-gate-files.ts.
 		checkAuthor: async () => ({ ok: true }),
+		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"] }),
 		loadConfig: async () => {
 			d.grantsRead++;
 			if (opts.configThrows === true)

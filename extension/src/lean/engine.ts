@@ -80,7 +80,10 @@ export interface RunLeanOpts {
   now?: () => number;
   /** Fields a brand-new run starts with; ignored when a state file exists. */
   seed?: Partial<
-    Pick<LeanRun, "version" | "models" | "baseSha" | "branch" | "oracleRepair" | "directFirst">
+    Pick<
+      LeanRun,
+      "version" | "models" | "baseSha" | "branch" | "oracleRepair" | "directFirst" | "callerMerge"
+    >
   >;
   /** Safety net for a table that loops on a bug of its own. Never a feature. */
   maxSteps?: number;
@@ -135,6 +138,7 @@ function newRun(opts: RunLeanOpts): LeanRun {
     branch: opts.seed?.branch ?? "",
     ...(opts.seed?.oracleRepair === true ? { oracleRepair: true } : {}),
     ...(opts.seed?.directFirst === true ? { directFirst: true } : {}),
+    callerMerge: opts.seed?.callerMerge,
   });
 }
 

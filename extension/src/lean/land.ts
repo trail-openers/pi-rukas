@@ -7,13 +7,10 @@
  * copy of that judgement is the bloat this step exists to avoid. What is left is
  * the things only this step can observe:
  *
- *   1. **May it merge at all?** `autoMerge`, read from `.pi/work.json` AT the
- *      run's `baseSha` through `loadWorkConfig`. Two refusals, because the two
- *      causes need different operator actions: `autoMerge` absent or false →
- *      `refused` naming the missing grant; a config that could not be READ →
- *      also `refused`, but naming the unreadable config, since "the project
- *      declined to grant it" and "nobody could tell what it said" send the
- *      operator to different files.
+ *   1. **May it merge at all?** `landGrant` (`lean-land-grant.ts`): the caller, `.pi/work.json` at the run's
+ *      `baseSha`, then the project's prose. A source that could not be READ refuses in its own words, since
+ *      "declined" and "nobody could tell" send the operator to different files. A change to the rules
+ *      themselves is held for a person whatever it answers (`landPathHold`).
  *   2. **Is it merging the head that was verified?** The forge's own merge
  *      evidence (`gatherMergeEvidence`) reports the head the CI verdict was read
  *      at, from the same read as `mergeStateStatus`; it must equal the newest
@@ -24,8 +21,7 @@
  *      via `deps.checkAuthor`) the `/work` driver's `merged` step and the merge
  *      guard call. An allowlist that is absent, unreadable or empty, and an
  *      author the forge did not report, all → `refused`. No override reaches it:
- *      `autoMerge` grants that the project permits landing, not that this
- *      person's PR may be landed.
+ *      a grant says that landing is permitted, not that this person's PR may be landed.
  *
  *   4. **Did a review finish on that head?** `landReviewRefusal` (`lean-land-review.ts`), asked once the
  *      grant stands and again right before the merge. A refusal puts the PR back to draft.
@@ -42,6 +38,7 @@
  * method guess, no fallback).
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { landGrant, landPathHold } from "../lean-land-grant.ts";
 import { heldForReview, landReviewRefusal } from "../lean-land-review.ts";
 import { authorFromRead, evidenceAuthorRead } from "./../merge-guard-author.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -59,24 +56,8 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
   const head = newestVerifiedHead(ctx.steps);
   if (head === undefined) return refuse("no verified head on the step log");
 
-  // Two states, deliberately not collapsed into one `false`: the `.then` arm is
-  // "the config answered" and the `.catch` arm is "the config could not be read".
-  // Folding the second into the first made an unreadable `.pi/work.json` report
-  // itself as a grant the project never made, which is the wrong diagnosis for the
-  // one operator who has to act on it. Both refuse — this step fails closed on
-  // either — but they refuse for different reasons, in different words.
-  const grant = await deps
-    .loadConfig(ctx.repoRoot, ctx.run.baseSha)
-    .then((c) => ({ autoMerge: c.autoMerge === true }))
-    .catch((err: unknown) => ({ why: (err as Error)?.message ?? String(err) }));
-  if ("why" in grant)
-    return refuse(
-      `the project config at the run's base could not be read (${grant.why}) — the merge stays refused because the grant could not be established, which is NOT the same as the project declining to grant it`,
-    );
-  if (grant.autoMerge !== true)
-    return refuse(
-      "autoMerge is not true in .pi/work.json at the run's base (the config was read, and it did not grant the merge)",
-    );
+  const grant = await landGrant(ctx, deps);
+  if (!grant.ok) return refuse(grant.why);
 
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
   const unreviewed = landReviewRefusal(ctx.steps, head);
@@ -115,6 +96,8 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     );
     if (authorGate.ok !== true)
       return refuse(`the merge-author gate refused it — ${authorGate.reason ?? "no reason given"}`);
+    const held = await landPathHold(ctx.repoRoot, branch, head, grant.protectedPaths, deps);
+    if (held !== undefined) return refuse(held);
     // Asked again of the head the forge answered, with nothing left between the answer and the merge.
     const late = landReviewRefusal(ctx.steps, prHead);
     if (late !== undefined) return await heldForReview(deps, ctx.repoRoot, branch, late);
@@ -129,7 +112,7 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
       return refuse(`the PR reports ${String(after)} after the merge, not MERGED`);
     return {
       kind: "merged",
-      reason: `merged PR #${String(number)} at ${head.slice(0, 12)}`,
+      reason: `merged PR #${String(number)} at ${head.slice(0, 12)} — ${grant.why}`,
     };
   } catch (err) {
     return refuse(`the forge refused the pinned merge — ${(err as Error)?.message ?? String(err)}`);

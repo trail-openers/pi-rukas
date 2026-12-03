@@ -20,6 +20,7 @@
  * {@link newestDecided}).
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { type CallerMerge, callerMergeField } from "../lean-caller-merge.ts";
 import { assertDeadline } from "./deadline-record.ts";
 import { type DerivedSpec, assertDerivedSpec } from "./state-derived-spec.ts";
 // The verdict SHAPE is re-exported so every caller of the record keeps one
@@ -178,6 +179,8 @@ export interface LeanRun {
   oracleRepair?: boolean;
   /** The `PI_ENSEMBLE_LEAN_DIRECT_FIRST` reading, stamped at creation so a resume walks the route it began under. Absent is OFF; only `machine.ts` reads it. */
   directFirst?: boolean;
+  /** The caller's `--merge`, stored at creation so a resume cannot change it. Absent is "not stated". */
+  callerMerge?: CallerMerge;
 }
 
 export const INITIAL_COUNTERS: RunCounters = {
@@ -215,7 +218,7 @@ export function nextAttempt(run: LeanRun, state: LeanState): number {
 
 export function createRun(
   init: Pick<LeanRun, "issue" | "version" | "models" | "baseSha" | "branch"> &
-    Partial<Pick<LeanRun, "oracleRepair" | "directFirst">>,
+    Partial<Pick<LeanRun, "oracleRepair" | "directFirst" | "callerMerge">>,
 ): LeanRun {
   return {
     schema: SCHEMA_VERSION,
@@ -230,6 +233,7 @@ export function createRun(
     // Only stamped when ON: no key is a record from before the round or the mode.
     ...(init.oracleRepair === true ? { oracleRepair: true } : {}),
     ...(init.directFirst === true ? { directFirst: true } : {}),
+    ...(init.callerMerge === undefined ? {} : { callerMerge: init.callerMerge }),
   };
 }
 
@@ -381,6 +385,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     ...(r.derivedSpec === undefined ? {} : { derivedSpec: assertDerivedSpec(r.derivedSpec) }),
     ...(r.oracleRepair === undefined ? {} : { oracleRepair: r.oracleRepair as boolean }),
     ...(r.directFirst === undefined ? {} : { directFirst: r.directFirst as boolean }),
+    ...callerMergeField(r.callerMerge, bad),
   };
 }
 
