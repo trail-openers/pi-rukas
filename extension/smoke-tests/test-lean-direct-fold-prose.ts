@@ -93,6 +93,8 @@ const REVERTED_ON = [
   "tests/README.md",
   "__tests__/note.md",
   "docs/tests/fixtures/page.md",
+  // A test-support name is one, a document's place or not.
+  "docs/login.cy.md",
 ];
 for (const arm of [undefined, "0"])
   await withEnv({ [SWITCH]: arm }, async () => {
@@ -148,7 +150,9 @@ async function runWriting(
   rel: string,
   location: Record<string, string> = LOCATION,
   baseFiles: Record<string, string> = {},
-): Promise<{ kind: string; files: string }> {
+  /** What the seat does after it wrote `rel`. */
+  then: (wt: string) => void = () => {},
+): Promise<{ kind: string; files: string; ahead: string }> {
   const repository = originRepo({
     workJson: {
       version: 1,
@@ -194,6 +198,7 @@ async function runWriting(
     ensureTree: (o) => ensureSpecifyWorktreeWithProvision(exec as never, o) as never,
     dispatch: (async (spec) => {
       put(spec.cwd as string, rel, "# Audit\n\nProse.\n");
+      then(spec.cwd as string);
       return {
         role: spec.role,
         ok: true,
@@ -212,7 +217,8 @@ async function runWriting(
       outcome.kind === "delivered"
         ? spawnGit(repoRoot, "diff", "--name-only", base, String(outcome.directHead))
         : "";
-    return { kind: outcome.kind, files };
+    const ahead = spawnGit(repoRoot, "rev-list", "--count", `lean/issue-${String(ISSUE)}`, "--not", base);
+    return { kind: outcome.kind, files, ahead };
   } finally {
     repository.dispose();
   }
@@ -228,6 +234,18 @@ await withEnv({ [SWITCH]: undefined }, async () => {
     const got = await runWriting(rel);
     assert(got.kind === "fell-through", `(2) a run that wrote only ${rel} ships nothing (${got.kind})`);
   }
+  // A seat that rewrites history cannot be folded. Its commits must not outlive the attempt: a ticket that
+  // `specify` then refuses would make the next start refuse too (`lean-refused-tree.ts`).
+  const moved = await runWriting("src/a.ts", LOCATION, {}, (wt) => {
+    spawnGit(wt, "checkout", "-q", "--orphan", "elsewhere");
+    spawnGit(wt, "add", "-A");
+    spawnGit(wt, "commit", "-q", "-m", "mine");
+    spawnGit(wt, "branch", "-f", `lean/issue-${String(ISSUE)}`, "HEAD");
+  });
+  assert(
+    moved.kind === "fell-through" && moved.ahead === "0",
+    `(2) a fall-through leaves no local commit on the run's branch (${moved.kind}, ${moved.ahead})`,
+  );
   // Gauge: an edited and a new executable spec are both tests, whatever their extension.
   for (const rel of ["specs/login.md", "specs/logout.md"]) {
     const got = await runWriting(rel, {}, GAUGE);

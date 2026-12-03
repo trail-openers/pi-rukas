@@ -15,7 +15,7 @@
  */
 import { leanDirectCompleteFixEnabled } from "./lean-direct-complete-fix-switch.ts";
 import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
-import { LEAN_BUILD_ISSUE_LEAD, leanIssueSection } from "./lean/issue-prose.ts";
+import { leanIssueSection } from "./lean/issue-prose.ts";
 import { criteriaBlock, scopeBlock } from "./lean/spec-blocks.ts";
 import type { PiSpec } from "./lean/spec.ts";
 
@@ -46,6 +46,10 @@ export const DIRECT_SELF_TEST_RULE =
 export const DIRECT_PROMPT_LEAD =
   "You are the first attempt at this issue. No acceptance test of this run exists yet and nothing you do is measured against one.";
 
+/** What the issue text is to this seat. The build seat's sentence goes on about frozen tests; here are none. */
+export const DIRECT_ISSUE_LEAD =
+  "The issue text below is what the acceptance criteria summarise. Where the criteria are silent it states what to build.";
+
 export interface DirectPromptOpts {
   issue: number;
   spec: PiSpec;
@@ -71,7 +75,7 @@ export function directPrompt(opts: DirectPromptOpts): string {
     opts.testRunner === undefined || opts.testRunner.trim() === ""
       ? noRunner
       : `The project runs one test file with \`${opts.testRunner}\` — the literal \`${TEST_RUNNER_PLACEHOLDER}\` is replaced by the file's path. ${runnerUse}`;
-  const issueSection = leanIssueSection(opts.issueBody, LEAN_BUILD_ISSUE_LEAD, opts.spec.problem);
+  const issueSection = leanIssueSection(opts.issueBody, DIRECT_ISSUE_LEAD, opts.spec.problem);
   return [
     `${DIRECT_PROMPT_LEAD} Implement it as plainly and as well as you can.`,
     "",
