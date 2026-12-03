@@ -7,11 +7,17 @@
  * on origin. It is published as a DRAFT whose table names the criterion and the gate's own reason.
  * Both rows use real git and a real bare origin (`noPush`: origin has no run branch when the step starts).
  */
-import type { PiSpec } from "../src/lean/spec.ts";
+import { rmSync } from "node:fs";
+import { directGreenAt } from "../src/lean-certified-head.ts";
+import type { HandlerCtx } from "../src/lean/engine.ts";
+import { handbackOutcome } from "../src/lean/handback.ts";
+import { acceptanceComment } from "../src/lean/review-acceptance.ts";
+import { type PiSpec, renderPiSpec } from "../src/lean/spec.ts";
+import type { Step } from "../src/lean/state.ts";
 import { commandLeg } from "../src/lean-direct-command.ts";
 import { buildDirectVerify, directVerifyProblem } from "../src/lean-direct-fields.ts";
 import { ROOTS, defaultSpec, originHead, runPublish } from "./lib/lean-publish-fixture.ts";
-import { rmSync } from "node:fs";
+import { logFor } from "./lib/lean-publish-log.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
@@ -79,6 +85,49 @@ const green = { verdict: "green" as const, reason: "every leg that ran passed" }
     r.body.includes("passed (command; test file unchanged since base)"),
     "(ran) the body tabulates the criterion the direct gate executed",
   );
+}
+
+// A direct green is not a verified head: the PR body, the review's PR comment and the handback all say the
+// same sentence about it, and a direct head without a green is claimed by none of them.
+for (const verdict of ["green", "red"] as const) {
+  const directVerify = { verdict, reason: "the legs' words", commandCriteria: { AC2: "passed" } };
+  const issue = verdict === "green" ? 2678 : 2679;
+  const r = await runPublish({ issue, spec, noPush: true, directVerify });
+  const steps: Step[] = [
+    ...logFor(issue, { directVerify }, r.head),
+    {
+      key: `${String(issue)}:publish:0`,
+      state: "publish",
+      startedAt: 3,
+      outcome: { kind: "ok", publishedHead: r.head },
+    },
+  ];
+  const comment = acceptanceComment(steps, renderPiSpec(spec), r.head);
+  let posted = "";
+  steps.push({
+    key: `${String(issue)}:review:0`,
+    state: "review",
+    startedAt: 4,
+    outcome: { kind: "done", reason: "clean" },
+  });
+  await handbackOutcome(
+    { repoRoot: r.repoRoot, issue, steps, run: { steps }, now: () => 9 } as unknown as HandlerCtx,
+    async (_root, _issue, body) => {
+      posted = body;
+    },
+    async () => ({ shipped: false }),
+    async () => r.head,
+  );
+  const surfaces = { body: r.body, comment, handback: posted };
+  for (const [name, text] of Object.entries(surfaces)) {
+    assert(
+      text !== "" &&
+        text.includes(directGreenAt(r.head)) === (verdict === "green") &&
+        !text.includes("Verified head: `") &&
+        !text.includes("certified head"),
+      `(${verdict}) the ${name} ${verdict === "green" ? "says direct gate green at the head" : "claims no green"} and no verified head (${text.slice(0, 2000)})`,
+    );
+  }
 }
 
 // A refused leg's record stays loadable: 33 command criteria is more than the leg accepts and more than

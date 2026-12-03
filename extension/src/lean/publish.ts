@@ -33,7 +33,7 @@
 import { existsSync } from "node:fs";
 import type { NormalizedPullRequest } from "../forge-types.ts";
 import { specBlockProblem } from "../issue-spec-block.ts";
-import { type CommandRecord, certification } from "../lean-certified-head.ts";
+import { type CommandRecord, certification, directGreenAt } from "../lean-certified-head.ts";
 import { testsFromLog } from "../lean-log.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -330,6 +330,9 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         // read as "this commit passed", so it travels with a green only.
         ...(verifyKind === "green" && v?.outcome?.verifiedHead !== undefined
           ? { verifiedHead: v.outcome.verifiedHead }
+          : {}),
+        ...("head" in certified && certified.certifier === "direct"
+          ? { directGreen: directGreenAt(certified.head) }
           : {}),
         ...(v?.outcome?.reason === undefined ? {} : { verifyReason: v.outcome.reason }),
         ...(commands.commandCriteria === undefined

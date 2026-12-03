@@ -60,6 +60,8 @@ export interface PublishBodyInput {
   verifyKind: "green" | "red" | undefined;
   /** The 40-hex commit the green verdict was decided about. */
   verifiedHead?: string;
+  /** What the direct gate says of the head when no `verify` judged it (`directGreenAt`). */
+  directGreen?: string;
   /** The gate's own reason, verbatim, fenced. */
   verifyReason?: string;
   /**
@@ -246,7 +248,7 @@ export function publishBody(o: PublishBodyInput): string {
     );
   lines.push("", "## Verification");
   lines.push(
-    `- head: ${o.verifiedHead === undefined ? "not verified (draft)" : `\`${o.verifiedHead}\``}`,
+    `- head: ${o.verifiedHead === undefined ? `not verified (draft)${o.directGreen === undefined ? "" : `: ${o.directGreen}`}` : `\`${o.verifiedHead}\``}`,
   );
   if (o.verifyReason !== undefined && o.verifyReason !== "") {
     // Deliberately SHORTER than the record's own bound (`RED_REASON_CLIP` in

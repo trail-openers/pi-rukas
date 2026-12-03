@@ -126,7 +126,23 @@ export const RED_VERIFY_ANCHOR =
 export const NO_GATE_ANCHOR =
   "Verified head: none — no decided green `verify` step of this run named one.";
 export const DIRECT_VERIFY_ANCHOR =
-  "Verified head: none — this run was delivered by the direct attempt, whose own gate named one.";
+  "Verified head: none — no `verify` step judged this run, and its direct gate has no green for this head.";
+
+/**
+ * The one sentence about a head only the direct gate came back green at. A direct green is not a verified
+ * head, so every surface that mentions it (the acceptance table, the PR body, the handback) quotes this.
+ */
+export const directGreenAt = (head: string): string =>
+  `no \`verify\` step judged this head; direct gate green at \`${head.slice(0, HEAD_CLIP)}\``;
+
+/** {@link directGreenAt} for the head the newest direct step delivered, or `undefined` without a green. */
+export function directGreenOf(steps: Step[]): string | undefined {
+  const head = newestDecided(steps, "direct")?.outcome?.directHead;
+  const gate = typeof head === "string" ? certification(steps, head) : undefined;
+  return gate !== undefined && "head" in gate && gate.certifier === "direct"
+    ? directGreenAt(gate.head)
+    : undefined;
+}
 
 /** Head clips to the 12 every lean reason line prints. */
 const HEAD_CLIP = 12;

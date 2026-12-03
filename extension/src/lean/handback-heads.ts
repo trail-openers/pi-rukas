@@ -12,7 +12,7 @@ import { isFullCommitSha } from "../commit-sha.ts";
  * `verify` must be `green` and must name a head.
  */
 import {
-  DIRECT_UNVERIFIED_REASON,
+  directUnverifiedReason,
   isDirectOnlyRun,
   leanDirectReviewEnabled,
 } from "../lean-direct-review-switch.ts";
@@ -101,7 +101,11 @@ export function handbackHeads(steps: Step[]): HandbackFindings {
   if (leanDirectReviewEnabled() && isDirectOnlyRun(steps))
     return newest.outcome.kind === "error" && !leanReviewIncompleteHeadEnabled()
       ? { applies: false }
-      : { applies: true, reason: DIRECT_UNVERIFIED_REASON, fallbackHead: directHeadOf(steps, at) };
+      : {
+          applies: true,
+          reason: directUnverifiedReason(steps),
+          fallbackHead: directHeadOf(steps, at),
+        };
   if (newest.outcome.kind === "error") {
     const delivered = newestDecidedThrough(steps, "direct", at)?.outcome?.directHead;
     if (typeof delivered === "string")

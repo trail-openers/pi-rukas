@@ -1,3 +1,4 @@
+import { directGreenOf } from "./lean-certified-head.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
 import type { Step } from "./lean/state.ts";
 /**
@@ -53,8 +54,10 @@ export function isDirectOnlyRun(steps: readonly Step[]): boolean {
 }
 
 /** Why no head of a direct-only run is verified: the handback's own words for the head it records. */
-export const DIRECT_UNVERIFIED_REASON =
-  "this head came from the direct step, and that route has no frozen contract, so no gate verified it";
+export function directUnverifiedReason(steps: readonly Step[]): string {
+  const judged = directGreenOf([...steps]) ?? "no `verify` step judged this head";
+  return `this head came from the direct step, and that route has no frozen contract: ${judged}`;
+}
 
 /**
  * The cause a direct-only run's handback states after review decided: the verdict, and why the head
@@ -69,10 +72,10 @@ export function directReviewCause(steps: readonly Step[]): string | undefined {
     review?.outcome?.reason ?? "",
   )?.[1];
   if (kind === "done" && fix !== undefined)
-    return `review's ${fix}; the head stays a draft because ${DIRECT_UNVERIFIED_REASON}`;
+    return `review's ${fix}; the head stays a draft because ${directUnverifiedReason(steps)}`;
   if (kind === "done")
-    return `review approved the direct head; it stays a draft because ${DIRECT_UNVERIFIED_REASON}`;
+    return `review approved the direct head; it stays a draft because ${directUnverifiedReason(steps)}`;
   if (kind === "fixed")
-    return `review fixed findings on the direct head and pushed the fix; it stays a draft because ${DIRECT_UNVERIFIED_REASON}`;
+    return `review fixed findings on the direct head and pushed the fix; it stays a draft because ${directUnverifiedReason(steps)}`;
   return undefined;
 }
