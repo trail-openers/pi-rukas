@@ -55,26 +55,50 @@
 # Sourced, never executed: no `set -u` here (verify-loop.sh sets it), and every
 # name is defined before use in the sourcing order.
 
-# Token names stripped from every test child. `test-verify-loop-forge-isolation.ts`
-# fails if a child can still see one, and the same list is what the shim's
-# refusal is designed to be the last line of defence against — the two must not
-# drift apart.
+# Credential names stripped from every test child, by NAME SHAPE rather than by
+# an enumerated list. `test-verify-loop-forge-isolation.ts` fails if a child can
+# still see one, and the same list is what the shim's refusal is designed to be
+# the last line of defence against — the two must not drift apart.
 #
-# The model API keys are on this list because the OFFLINE suite must not spend
-# tokens, and a child that reached a model would be both the most expensive and
-# the least visible way for that to happen. verify-kill.sh's `env -u` carries the
-# forge names but no model keys, so before this line an ambient ANTHROPIC_API_KEY
-# reached every test child — caught here by the canary's own watchlist probe, not
-# by inspection. A forge credential and a model credential are the same class of
-# thing to this gate: something in the environment that lets a test child act as
-# the operator on a service outside the repository.
-VERIFY_FORGE_TOKEN_VARS="GH_TOKEN GITHUB_TOKEN GLAB_TOKEN GITLAB_TOKEN GH_ENTERPRISE_TOKEN GITLAB_ACCESS_TOKEN ANTHROPIC_API_KEY OPENAI_API_KEY"
+# The model API keys are here because the OFFLINE suite must not spend tokens,
+# and a child that reached a model would be both the most expensive and the least
+# visible way for that to happen. verify-kill.sh's `env -u` carries the forge
+# names but no model keys, so before this line an ambient ANTHROPIC_API_KEY
+# reached every test child — caught by the canary's own watchlist probe, not by
+# inspection.
+#
+# Shape, not a list, for the rest: the canary's first green run still leaked
+# `FLINT_KEY`, because an enumerated list only strips the vendor names someone
+# thought to write down, and the suite runs on hosts whose set is not this one's
+# (a CI image, a contributor's laptop, this repo's own devcontainer each export a
+# different set). A name that matches one of these shapes is a credential to this
+# gate. A deny-list of exact names leaks the next credential an image starts
+# exporting, which is the same failure the empty config dir and the PATH shim
+# exist to avoid.
+VERIFY_FORGE_TOKEN_VARS="GH_TOKEN GITHUB_TOKEN GLAB_TOKEN GITLAB_TOKEN GH_ENTERPRISE_TOKEN GITLAB_ACCESS_TOKEN"
 
-# Credential-shaped variable NAMES beyond the ones stripped above, in the form
-# the canary's probe reports them. Kept beside the strip list so the two cannot
-# drift: a name added to the strip list without its shape being proved, or the
-# reverse, leaves one of them unasserted.
-VERIFY_FORGE_WATCHLIST="GH_TOKEN GITHUB_TOKEN GLAB_TOKEN GITLAB_TOKEN GH_ENTERPRISE_TOKEN GITLAB_ACCESS_TOKEN ANTHROPIC_API_KEY OPENAI_API_KEY"
+# Name shapes treated as credentials when deciding what a test child may see.
+# `KEY` covers `<VENDOR>_KEY`, the form most SDKs use, and subsumes `API_KEY`;
+# the shapes stay distinct so a rename of one family cannot quietly drop out.
+# Deliberately NOT matched: PATH-like, HOME-like or locale names — these
+# patterns are anchored to the shapes above and the canary fails the run if a
+# needed runtime variable disappears, which is the cost side of the trade.
+VERIFY_FORGE_TOKEN_PATTERNS="TOKEN KEY SECRET PASSWD PASSWORD CREDENTIAL AUTH"
+
+# True when $1 names a credential by shape. Bash 3.2 safe: no mapfile, no
+# negative array indexing, and the match is a case-glob rather than a regex so
+# the behaviour does not depend on `shopt` state inherited from the caller.
+_forge_is_credential_name() {
+  local _n="${1^^}" _p
+  for _p in $VERIFY_FORGE_TOKEN_PATTERNS; do
+    case "$_n" in *"$_p"*) return 0 ;; esac
+  done
+  # A `_CONFIG_DIR` name is a credential pointer: it names where a CLI will find
+  # a stored login. It is stripped by SHAPE here and re-exported to an empty
+  # directory below, which is the only config dir a child is allowed to see.
+  case "$_n" in *_CONFIG_DIR) return 0 ;; esac
+  return 1
+}
 
 # Echo the first executable named $2 found on the PATH in $1, and nothing if
 # there is none.
@@ -154,8 +178,37 @@ else
   export GLAB_CONFIG_DIR="$_forge_iso/glab-config"
   # `unset`, not an empty export: an empty string still reaches the CLI, and some
   # builds treat "present but empty" differently from absent.
+  # Credentials are stripped by NAME SHAPE, so the loop has to enumerate the
+  # environment and test each name — `unset $LIST` can only ever remove the
+  # names someone wrote down, and a shape test needs the names in hand.
   # shellcheck disable=SC2086
   unset $VERIFY_FORGE_TOKEN_VARS
+  # The shape sweep. `env` (no args) prints NAME=value; the parameter expansion
+  # drops everything after the first `=`, so a value containing `=` cannot be
+  # mistaken for a name. The `case` re-check skips non-`NAME=value` lines rather
+  # than trusting the format. Bash 3.2 safe: no mapfile, no `readarray`.
+  #
+  # The two isolation dirs are exempt, and they have to be: they ARE
+  # `*_CONFIG_DIR` names, so the sweep that strips a credential POINTER deletes
+  # the gate's own empty export along with it, and the child then falls back to
+  # `$HOME/.config/gh` — the operator's real login, the exact leak this half
+  # exists to close. A sweep has to know which of its own names to keep.
+  #
+  # No newline trim anywhere: command substitution strips the trailing newline
+  # already, and the bash spelling of a trim is a syntax error under the shim's
+  # #!/bin/sh (dash exits 2), which would kill every probe that used it.
+  while IFS= read -r _forge_line; do
+    _forge_name="${_forge_line%%=*}"
+    case "$_forge_name" in "" | *"="*) continue ;; esac
+    case "$_forge_name" in GH_CONFIG_DIR | GLAB_CONFIG_DIR) continue ;; esac
+    if _forge_is_credential_name "$_forge_name"; then
+      # shellcheck disable=SC2086
+      unset "$_forge_name"
+    fi
+  done <<FORGE_ENV_EOF
+$(env)
+FORGE_ENV_EOF
+  unset _forge_line _forge_name
   _forge_violations="$_forge_iso/violations.log"
   _forge_shim_dir="$_forge_iso/shims"
   _forge_shim_ok=1

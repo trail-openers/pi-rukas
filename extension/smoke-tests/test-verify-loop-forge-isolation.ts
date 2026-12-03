@@ -69,12 +69,12 @@ import {
   ambientCredentialNames,
   baseEnvironment,
   cleanupScratch,
-  clearHarnessLog,
   envProbeFixture,
   harnessCalls,
-  isoRunner,
   loopSourcing,
   mutate,
+  runIsolation,
+  runLoop,
 } from "./lib/forge-isolation-harness.ts";
 
 let exit = 0;
@@ -89,39 +89,33 @@ function assert(cond: boolean, msg: string) {
 const baseEnv = baseEnvironment();
 
 /**
- * The credential names the shipped gate claims to strip, read from the gate
- * itself. Deriving them makes drift between gate and probe impossible: an empty
- * or unparseable answer fails loudly here rather than turning every credential
- * assertion below into a vacuous one.
+ * The credential names the gate claims to strip, read from the gate itself: the
+ * enumerated forge names plus the shapes any name must match to count. Deriving
+ * them makes drift between gate and probe impossible — the probe used to carry
+ * its own list, which proved only that eight names this file had chosen did not
+ * leak, not that the gate's do. An empty or unparseable answer fails loudly here
+ * rather than turning every credential assertion below into a vacuous one. The
+ * shapes are exercised through concrete instances rather than asserted as
+ * shapes: a probe that checked the pattern itself would be testing its own copy,
+ * not the gate's.
  */
 function watchlist(): string[] {
   const src = readFileSync(ISOLATION, "utf8");
-  const line = src.match(/^VERIFY_FORGE_TOKEN_VARS="([^"]*)"/m)?.[1] ?? "";
-  const names = line.split(/\s+/).filter(Boolean);
+  const listed = src.match(/^VERIFY_FORGE_TOKEN_VARS="([^"]*)"/m)?.[1] ?? "";
+  const shapes = src.match(/^VERIFY_FORGE_TOKEN_PATTERNS="([^"]*)"/m)?.[1] ?? "";
+  const names = listed.split(/\s+/).filter(Boolean);
+  const shaped = shapes
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((s) => `CANARY_SENTINEL_${s}`);
   assert(
-    names.length >= 6,
-    `could not read the credential strip list from ${path.basename(ISOLATION)} (parsed ${JSON.stringify(names)}) — every credential assertion below would pass for free`,
+    names.length >= 6 && shaped.length >= 5,
+    `could not read the credential strip list/shapes from ${path.basename(ISOLATION)} (names ${JSON.stringify(names)}, shapes ${JSON.stringify(shaped)}) — every credential assertion below would pass for free`,
   );
-  return names;
+  return [...names, ...shaped, "CANARY_SENTINEL_CONFIG_DIR"];
 }
 
 const ENV_PROBE_FIXTURE = envProbeFixture(watchlist());
-
-/** Runs the loop (or a mutated copy of it) over the given fixture files. */
-function runLoop(files: string[], loop: string = SCRIPT, env?: Record<string, string>) {
-  clearHarnessLog();
-  return spawnSync("bash", [loop, ...files], {
-    cwd: path.join(import.meta.dirname, ".."),
-    encoding: "utf8",
-    env: env ?? { ...baseEnv },
-    timeout: 120_000,
-  });
-}
-
-/** Runs a fixture under a mutated ISOLATION half, via the sourcing driver. */
-function runIsolation(files: string[], isolation: string, env?: Record<string, string>) {
-  return runLoop(files, isoRunner(isolation), env);
-}
 
 const LOOP_MUTANT = mutate(
   SCRIPT,
@@ -146,17 +140,27 @@ const LOOP_MUTANT = mutate(
 const ISO_MUTANT = mutate(
   ISOLATION,
   [
+    // Each deletion is a `:` no-op, not a bare comment: the shipped exports sit
+    // in the body of `if [ -n "$_forge_iso" ]`, and an if whose body is entirely
+    // comments is a bash syntax error. A mutant that dies on parse looks identical
+    // to one that passes, so the deletion has to leave the file runnable.
     [
       '  export GH_CONFIG_DIR="$_forge_iso/gh-config"',
-      "  # MUTANT: no isolated GH_CONFIG_DIR",
+      '  : # MUTANT: no isolated GH_CONFIG_DIR',
     ],
     [
       '  export GLAB_CONFIG_DIR="$_forge_iso/glab-config"',
-      "  # MUTANT: no isolated GLAB_CONFIG_DIR",
+      '  : # MUTANT: no isolated GLAB_CONFIG_DIR',
     ],
+    // The sweep only. The enumerated `unset $VERIFY_FORGE_TOKEN_VARS` above it
+    // is a SECOND, independent strip site, and deleting both at once makes M3
+    // unattributable: the child would still see nothing if either one alone
+    // worked, and the case could not say which lever the assertion is reading.
+    // One lever per mutant is what lets case 7 and M3 be the same fixture with
+    // opposite expectations.
     [
-      "  unset $VERIFY_FORGE_TOKEN_VARS",
-      "  # MUTANT: no token scrub",
+      "  while IFS= read -r _forge_line; do",
+      '  while false && IFS= read -r _forge_line; do',
     ],
     // The PATH prefix is what puts the shim in front of the real CLI. Dropping
     // it leaves the shims generated but never consulted.

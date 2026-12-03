@@ -30,6 +30,7 @@
  * means no authenticated call. `PATH` is the one exception, and only so the
  * harness shim can be injected before the loop runs.
  */
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -145,6 +146,13 @@ export const INJECTED_TOKENS: Record<string, string> = {
   GITLAB_ACCESS_TOKEN: "sentinel-gitlab-access-token-not-a-real-credential",
   ANTHROPIC_API_KEY: "sentinel-anthropic-key-not-a-real-credential",
   OPENAI_API_KEY: "sentinel-openai-key-not-a-real-credential",
+  // Not a vendor name: a shape probe. The gate's first green run leaked
+  // `FLINT_KEY` while its enumerated list looked complete, because an
+  // SDK-style `<VENDOR>_KEY` was outside every name anyone had written down.
+  // This stands in for the whole family, on every host, without this file
+  // having to know which vendor a given machine exports.
+  CANARY_SENTINEL_KEY: "sentinel-vendor-key-not-a-real-credential",
+  CANARY_SENTINEL_SECRET: "sentinel-secret-not-a-real-credential",
 };
 
 /** The config dirs the harness injects, so M3 has something to leak. */
@@ -345,12 +353,15 @@ export function envProbeFixture(watchlist: string[]): string {
     [
       "const TOKEN_WATCHLIST = " + JSON.stringify(watchlist) + ";",
       "const names = Object.keys(process.env).filter(",
-      // `KEY` is its own alternative, not part of `API_KEY`: the claim this
-      // probe makes is "nothing credential-shaped survived", and a pattern that
-      // matched only the literal `API_KEY` would have called a bare `FOO_SECRET`
-      // or an `X_KEY` clean. Each shape is named on its own so a rename of one
-      // family cannot quietly drop out of the check.
-      "  (k) => /TOKEN|API_KEY|KEY|SECRET|PASSWD|CREDENTIAL/.test(k) || /_CONFIG_DIR$/.test(k),",
+      // Each credential shape is its own alternative rather than a nested one.
+      // An earlier version had `TOKEN|API_KEY|SECRET|...` and called the run
+      // clean while `FLINT_KEY` sat in the child's environment: `API_KEY` only
+      // matches that exact prefix, so a plain `<NAME>_KEY` — the shape most
+      // vendor SDKs actually use — was invisible to a probe whose whole claim is
+      // "nothing credential-shaped survived". `KEY` subsumes `API_KEY`; the
+      // alternatives are kept distinct so a rename of one family cannot quietly
+      // drop out of the check.
+      "  (k) => /TOKEN|KEY|SECRET|PASSWD|PASSWORD|CREDENTIAL|AUTH/.test(k) || /_CONFIG_DIR$/.test(k),",
       ");",
       "console.log('LEAKY=' + names.sort().join(','));",
       "console.log('TOKENS=' + names.filter((n) => !/_CONFIG_DIR$/.test(n)).length);",
@@ -390,3 +401,40 @@ export const CFG_PROBE_FIXTURE = fixture(
 
 /** A test that does nothing forge-shaped at all — the control in case 8. */
 export const CLEAN_FIXTURE = fixture("clean", 'console.log("clean");\n');
+
+// ─────────────────────────────────────────────────────────── the run drivers
+//
+// Every case in the canary starts by running something, and these three
+// functions are the only places that do. They live with the rig rather than in
+// the canary because they are where the safety of a run is decided: `baseEnv` is
+// applied here, so no case can forget it, and a case that wanted to run a
+// fixture with a credential in the environment would have to pass one in by
+// name — which is exactly what the M3 case does, deliberately, with sentinels.
+
+/** Runs the loop (or a mutated copy of it) over the given fixture files. */
+export function runLoop(
+  files: string[],
+  loop: string = SCRIPT,
+  env?: Record<string, string>,
+) {
+  clearHarnessLog();
+  return spawnSync("bash", [loop, ...files], {
+    cwd: path.join(import.meta.dirname, ".."),
+    encoding: "utf8",
+    env: env ?? { ...baseEnvironment() },
+    timeout: 120_000,
+  });
+}
+
+/**
+ * Runs a fixture under a mutated ISOLATION half, via the sourcing driver.
+ * Only sound for a mutant that keeps the loop's other structure intact — see
+ * `isoRunner` for why the library needs a driver at all.
+ */
+export function runIsolation(
+  files: string[],
+  isolation: string,
+  env?: Record<string, string>,
+) {
+  return runLoop(files, isoRunner(isolation), env);
+}
