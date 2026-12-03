@@ -123,3 +123,19 @@ clamp_pool_width() {
   fi
   return 0
 }
+
+# pool_run <run-dir> <test> ... — collect the tests, arm the interrupt handler, and
+# drain the pool. Grouped in one function because the three are one transaction and
+# were a silent hazard when they sat inline in the loop: `run_pool` must be reached
+# only after `pool_collect` has populated the job arrays and AFTER the INT/TERM traps
+# are installed, and an edit that reordered them would let a Ctrl-C during the drain
+# skip `interrupt_now` — a killed job whose tree was never reaped, reported as a
+# timeout. The loop calls this once and then replays the jobs in argument order.
+pool_run() {
+  local run_dir="$1"
+  shift
+  pool_collect "$run_dir" -- "$@"
+  trap 'interrupt_now 130' INT
+  trap 'interrupt_now 143' TERM
+  run_pool "$VERIFY_TEST_JOBS"
+}

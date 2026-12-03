@@ -14,6 +14,7 @@ import {
   attributionEnv,
   attributionRun,
   degradedMutant,
+  resetCallerSync,
   sharedLogMutant,
 } from "./forge-isolation-attribution.ts";
 import {
@@ -28,6 +29,7 @@ import {
   harnessBin,
   runLoop,
 } from "./forge-isolation-harness.ts";
+import { forgeLogPath } from "./forge-log-path.ts";
 
 /**
  * The credential names the gate claims to strip, read from the gate ITSELF: the
@@ -93,8 +95,15 @@ export async function attributionCases(
     const charged = out.match(/FORGE-CALL \S+ — [^\n]*/g) ?? [];
     assert(
       charged.length === 1 &&
-        /calls-then-blocks\.ts — .* [1-9][0-9]* forge call\(s\)/.test(charged[0] ?? ""),
+        /calls-then-blocks\.ts — .* [1-9][0-9]* byte\(s\)/.test(charged[0] ?? ""),
       `case 11: exactly one job is charged, and the byte count belongs to the caller alone (${JSON.stringify(charged)})`,
+    );
+    // The line is only self-explaining if it NAMES what was reached: a byte count
+    // with no verb is the shape a reader cannot act on, and it is the half of the
+    // CI report that told nobody anything.
+    assert(
+      /FORGE-CALL gh \S/.test(out),
+      `case 11: the failure names the CLI and the verb it refused (${JSON.stringify(out.match(/FORGE-CALL[^\n]*/g) ?? "(none)")})`,
     );
   }
 
@@ -157,6 +166,79 @@ export async function attributionCases(
     );
   }
 
+  // ──── 12b. the SHIPPED default placement: two concurrent jobs, NO log-dir
+  // override, judged on the loop's own verdict stream
+  //
+  // Every other attribution case runs the loop with `--job-log-dir`, because it has
+  // to read the records after the run. That is also why the placement the whole
+  // suite actually uses — records inside the loop's own per-run directory — was
+  // never judged under concurrency: with one override shared by every case, a run
+  // that put all its jobs' records in one directory could still attribute
+  // correctly, because the case read what it asked for rather than what the shipped
+  // default produced. This case passes NO override and reads only what the loop
+  // itself printed: the FAILED names and the `✗ FORGE-CALL` line. Red on the
+  // shared-log mutant (M5) for the same reason case 11 is, and it is the case that
+  // a FORGE_JOB_LOG_DIR inherited from the environment would make meaningless —
+  // which is why that variable is unset at entry.
+  {
+    resetCallerSync();
+    // `attributionRun` always names a directory; this case must not, so it drives
+    // the blocking pair directly and leaves the loop's default placement alone.
+    const r = await attributionRun(SCRIPT, attributionEnv(), true);
+    const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    const failed = out
+      .split("\n")
+      .filter((l) => l.startsWith("FAILED:"))
+      .join(" ");
+    assert(
+      out.includes("BLOCKED_CALLED=97"),
+      `case 12b: the caller called and blocked so the bystander ran alongside it (out ${JSON.stringify(out.slice(0, 240))}) — no overlap, no judgement`,
+    );
+    assert(
+      (r.status ?? -1) !== 0,
+      `case 12b: the run fails when one of two concurrent jobs called the forge (status ${r.status})`,
+    );
+    assert(
+      failed.includes("calls-then-blocks.ts"),
+      `case 12b: the offender is named by the shipped default placement (${JSON.stringify(failed)})`,
+    );
+    assert(
+      !failed.includes("clean.ts"),
+      `case 12b: the bystander is NOT named under the shipped default — one directory per run is what makes a count belong to the job that wrote it (${JSON.stringify(failed)})`,
+    );
+    assert(
+      (out.match(/✗ FORGE-CALL \S+ —/g) ?? []).length === 1,
+      `case 12b: exactly one FORGE-CALL line on the loop's own stream (${JSON.stringify(out.match(/FORGE-CALL [^\n]*/g) ?? "(none)")})`,
+    );
+    assert(
+      r.logs.length === 0,
+      `case 12b: with no --job-log-dir the records live in the run dir and are gone with it — the case judges the loop's verdict, never a log it asked for (${JSON.stringify(r.logs.map((l) => [l.index, l.bytes]))})`,
+    );
+  }
+
+  // ──── 12bm. the same no-override run under the shared-log mutant
+  //
+  // The red half of 12b. Under one log shared by every job, the bystander must be
+  // the one the shipped placement charges. A case that never fails is not a gate.
+  {
+    resetCallerSync();
+    const shared = sharedLogMutant();
+    const r = await attributionRun(shared.loop, attributionEnv(), true);
+    const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    assert(
+      out.includes("BLOCKED_CALLED=97"),
+      `M5b: the two jobs overlapped under the mutant too (out ${JSON.stringify(out.slice(0, 200))})`,
+    );
+    assert(
+      (r.status ?? -1) !== 0,
+      `M5b: the shared-log mutant still fails the run under the default placement (status ${r.status})`,
+    );
+    assert(
+      (out.match(/✗ FORGE-CALL \S*clean\.ts —/g) ?? []).length > 0,
+      `M5b: under one shared log the shipped placement charges the bystander (${JSON.stringify(out.match(/FORGE-CALL [^\n]*/g) ?? "(none)")}) — if this stays green, case 12b proves nothing`,
+    );
+  }
+
   // ──── 13. a clean job run first, straight after the gate's self-check, passes
   {
     const r = runLoop([CLEAN_FIXTURE]);
@@ -171,11 +253,32 @@ export async function attributionCases(
     );
     // The cases above judge log files by name. If the arming half and the record half
     // ever stop agreeing on that name, every one of them silently reads an empty set
-    // and reports success — so the pairing is asserted, not assumed.
+    // and reports success — so the pairing is asserted, not assumed. It is asserted
+    // by EXECUTING the naming: `forge_job_log_path 0` is what the pool hands the
+    // child, and the arming half's start-up sweep must delete exactly the files that
+    // name produces. A substring check on two hand-written spellings passed while the
+    // two halves disagreed about where the log went, because the check compared words
+    // and the halves compare paths.
+    const named = forgeLogPath(0);
     assert(
-      readFileSync(RECORDS, "utf8").includes(".violations'") &&
-        readFileSync(ISOLATION, "utf8").includes('FORGE_JOB_LOG_GLOB="$FORGE_JOB_LOG_PREFIX"'),
-      "case 13: the record half and the arming half still name the same per-job log",
+      named !== null && /(^|\/)violations\.0\.violations$/.test(named),
+      `case 13: forge_job_log_path names the per-job log the gate's own prefix shape (got ${JSON.stringify(named)})`,
+    );
+    assert(
+      readFileSync(ISOLATION, "utf8").includes('"$FORGE_JOB_LOG_PREFIX".*.violations'),
+      "case 13: the arming half's start-up sweep globs the same prefix the record half builds names from",
+    );
+    assert(
+      !readFileSync(ISOLATION, "utf8").includes("FORGE_JOB_LOG_GLOB"),
+      "case 13: nothing assigns FORGE_JOB_LOG_GLOB — the sweep that read it is gone, and the start-up clear is written out from the prefix directly",
+    );
+    // The directory the records go to is named on ARGV, never read from the
+    // environment: an inherited value is how a nested run wrote somewhere the outer
+    // run had pointed, and the shipped default placement then went unjudged.
+    assert(
+      readFileSync(ISOLATION, "utf8").includes("unset FORGE_JOB_LOG_DIR") &&
+        !readFileSync(ISOLATION, "utf8").includes("${FORGE_JOB_LOG_DIR:-}"),
+      "case 13: the ambient FORGE_JOB_LOG_DIR is cleared at entry and never read — only --job-log-dir on argv moves the records",
     );
     // ─────── 9. every token name the gate documents is really stripped
     {

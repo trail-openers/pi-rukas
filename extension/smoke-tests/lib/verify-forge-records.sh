@@ -36,6 +36,11 @@
 forge_job_log_path() {
   local idx="$1"
   if [ -z "${_forge_log_dir:-}" ] || [ -z "$idx" ]; then return 1; fi
+  # The pool calls this through a command substitution, so anything the function
+  # sets is lost when it returns. The mutant rig exploits exactly that: it makes
+  # the name a single shared one, and the parent's recorder has to reach the same
+  # file. So the recorder below does NOT rely on a variable this function sets —
+  # it re-derives the name from the run's own prefix and log directory.
   printf '%s/%s.%s.violations' "$_forge_log_dir" "$FORGE_JOB_LOG_PREFIX" "$idx"
 }
 
@@ -79,16 +84,28 @@ record_forge_calls() {
   # nothing else, and the verbs sit in a per-job log the loop removes with the rest
   # of the run dir. The lines are the shim's own record — cli name and first
   # argument — never the arguments after it, which is where a body would sit.
-  if [ -n "${_forge_forces_shared:-}" ]; then log="$_forge_shared_log"; fi
-  if [ -n "${_forge_shared_log:-}" ]; then
+  # The mutant branch. `_forge_forces_shared` is set by the canary's shared-log
+  # mutant on a line of the record half that runs at SOURCE time — in the PARENT,
+  # not inside the pool's command substitution — so by the time this runs the flag
+  # is visible and the shared name is re-derived from the run's own prefix and
+  # directory. Re-deriving rather than reading a variable the naming function set
+  # is the whole trick: that function is called in a subshell, so anything it set
+  # would be gone by now, and the pre-fix shape would go unobserved.
+  if [ -n "${_forge_forces_shared:-}" ]; then
+    log="${FORGE_JOB_LOG_DIR_RESOLVED:-$_forge_log_dir}/${FORGE_JOB_LOG_PREFIX}.shared.violations"
+  fi
+  if [ -n "${_forge_forces_shared:-}" ]; then
     size=0
-    if [ -f "$_forge_shared_log" ]; then
-      size=$(wc -c <"$_forge_shared_log" 2>/dev/null)
+    if [ -f "$log" ]; then
+      size=$(wc -c <"$log" 2>/dev/null)
     fi
     case "$size" in ''|*[!0-9]*) size=0 ;; esac
     if ! : >"$run_dir/$idx.forgecalls" 2>/dev/null; then return 0; fi
     printf '%s\n' "$size" >"$run_dir/$idx.forgecalls" 2>/dev/null || return 0
-    _forge_keep_lines "$_forge_shared_log" "$run_dir" "$idx"
+    _forge_keep_lines "$log" "$run_dir" "$idx"
+    # The shared log is NOT removed here. That is the defect being reproduced: the
+    # pre-fix recorder read one log and the rest of the run's jobs then saw nothing,
+    # so a mutant that cleaned up after itself would not reproduce the shape.
     return 0
   fi
   if [ -z "$log" ]; then return 0; fi
@@ -102,13 +119,19 @@ record_forge_calls() {
   # bytes that say what the job reached.
   _forge_keep_lines "$log" "$run_dir" "$idx"
   # The job's own log is removed so a reused index can never inherit another job's
-  # bytes — unless the caller named the log directory outright. `FORGE_JOB_LOG_DIR`
-  # exists for the one reader that runs AFTER the loop's EXIT trap has taken the run
-  # dir (and with it every `.forgecalls` record) away: the attribution canary. That
-  # caller cannot read the record the loop made, so it re-reads the source log by
-  # job index, and a recorder that deleted it left it nothing but empty files — which
-  # reads as "this job called nothing", the exact silent pass this half removes.
-  [ -n "${FORGE_JOB_LOG_DIR:-}" ] || rm -f "$log" 2>/dev/null || true
+  # bytes — unless the caller named the log directory outright. The isolation half
+  # records that choice in `FORGE_JOB_LOG_DIR_KEPT` when the run was given
+  # `--job-log-dir <path>` on argv, and it is the half's own derived value, never
+  # an inherited one: the caller that runs AFTER the loop's EXIT trap has taken the
+  # run dir (and with it every `.forgecalls` record) away is the attribution
+  # canary, which cannot read the record the loop made, so it re-reads the source
+  # log by job index — and a recorder that deleted it left it nothing but empty
+  # files, which reads as "this job called nothing", the exact silent pass this
+  # half removes. The same reasoning covers a run that was asked to hold a job open
+  # on its caller (`FORGE_JOB_KEEPS_LOG`, from `VERIFY_FORGE_CALLER_SYNC`): a job
+  # that waited on the caller is a job somebody is observing, and the observer reads
+  # the log the child wrote.
+  [ -n "${FORGE_JOB_LOG_DIR_KEPT:-}" ] || [ -n "${FORGE_JOB_KEEPS_LOG:-}" ] || rm -f "$log" 2>/dev/null || true
   return 0
 }
 
@@ -143,6 +166,18 @@ forge_violation_lines_for() {
   cat "$f" 2>/dev/null
 }
 
+# The first few distinct `FORGE-CALL` lines of a log, joined with `|`, echoed
+# straight from the log path. `forge_job_verdict` reads this while the log still
+# exists — the record file it also writes is per-name, and under the shared-log
+# canary mutant the shipped per-index names are exactly what the mutant does NOT
+# produce, so a report that could only be built from the record would go silent on
+# the shape it exists to catch.
+forge_violation_log_lines() {
+  local log="${1:-}"
+  [ -n "$log" ] && [ -f "$log" ] || return 0
+  head -n 200 "$log" 2>/dev/null | sort -u | head -n 3 | tr '\n' '|'
+}
+
 # True when this job's record says it reached a forge CLI — a record that EXISTS
 # and is not zero. An absent record returns non-zero here and is reported by the
 # replay as unattributable, never as a pass; a zero is a real answer that the
@@ -166,17 +201,31 @@ forge_violated() {
 # verdict is the RECORD's, never the shim's exit code, which the test is free to
 # swallow.
 forge_job_verdict() {
-  local idx="$1" run_dir="$2" log="$3" cap="$4" t="$5"
+  local idx="$1" run_dir="$2" log="$3" cap="$4" t="$5" test_rc="${6:-0}"
+  # Read the named calls BEFORE recording: the recorder removes the job's log as it
+  # counts, and under the shared-log canary mutant that removal happens on the FIRST
+  # job's behalf — so a verdict that read the log afterwards would print nothing for
+  # the bystander, which is exactly the mutant this case has to show failing.
+  local lines
+  lines="$(forge_violation_log_lines "$log")"
   record_forge_calls "$idx" "$run_dir" "$log"
-  forge_violated "$idx" "$run_dir" || return 0
+  # `return 0` here would be read by the replay as THIS TEST's exit code, and a test
+  # that failed on its own assertion would be reported as passing with its output
+  # echoed and no `FAILED:` marker: the clean path has to hand back the code the
+  # caller brought in, not a fresh zero. Hence `return "$test_rc"` and never `|| return 0`.
+  forge_violated "$idx" "$run_dir" || return "$test_rc"
   {
     printf '✗ FORGE-CALL: %s reached a real forge CLI through the offline suite'"'"'s refusing shim\n' "$t"
     # The count is BYTES — what the shim appended, not how many calls it was — so
-    # the named calls print beside it. Byte-count-alone is the shape that made a
+    # the named calls print beside them. Byte-count-alone is the shape that made a
     # shard fail on a number its first test never earned, with nothing to read.
+    # The lines are read from the job's OWN log argument, not from the kept record:
+    # under the shared-log canary mutant the record files are per-name artifacts of
+    # the shipped shape, and a report that could only be written from them would
+    # print nothing for the very mutant the gate is supposed to catch.
     printf '  %s byte(s) recorded; named calls: %s\n' \
       "$(forge_violations_for "$idx" "$run_dir")" \
-      "$(forge_violation_lines_for "$idx" "$run_dir" | tr '\n' '|')"
+      "$lines"
   } >>"$cap" 2>/dev/null
   return 1
 }
@@ -187,13 +236,16 @@ forge_job_verdict() {
 # looking test failed, and it names the CLI and the verb because "4182 bytes" is
 # not an answer anyone can act on.
 forge_violation_report() {
-  local idx="$1" run_dir="$2" t="$3" lines
-  lines="$(forge_violation_lines_for "$idx" "$run_dir")"
+  local idx="$1" run_dir="$2" t="$3" log="${4:-}" lines
+  lines="$(forge_violation_log_lines "$log")"
+  [ -n "$lines" ] || lines="$(forge_violation_lines_for "$idx" "$run_dir" | tr '\n' '|')"
   echo "✗ FORGE-CALL $t — the offline suite's refusing shim logged $(forge_violations_for "$idx" "$run_dir") byte(s) (see smoke-tests/lib/verify-forge-isolation.sh)"
   if [ -n "$lines" ]; then
-    while IFS= read -r _fl; do
+    # The record is ONE line per call; the kept fallback is joined with `|`. Either
+    # way the reader sees the CLI and the verb rather than a bare byte count.
+    printf '%s\n' "$lines" | tr '|' '\n' | while IFS= read -r _fl; do
       [ -n "$_fl" ] && echo "  $_fl"
-    done <<<"$lines"
+    done
   else
     # Absent is not zero, and here it is not silence either: the count decided the
     # failure and the record could not say what it was about.

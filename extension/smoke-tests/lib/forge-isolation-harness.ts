@@ -48,6 +48,32 @@ export const SCRIPT = path.join(import.meta.dirname, "verify-loop.sh");
 export const ISOLATION = path.join(import.meta.dirname, "verify-forge-isolation.sh");
 /** The record half of the gate (one violation log per job); mutated by the attribution case. */
 export const RECORDS = path.join(import.meta.dirname, "verify-forge-records.sh");
+
+/**
+ * Every library half a run of `verify-loop.sh` dot-sources, transitively, read out of
+ * the files themselves rather than a hand-written roster. A list is a second source of
+ * truth for what the loop loads: when a half is split out along the §12 line cap, the
+ * list keeps describing the OLD tree, a copied-lib run then dies at a `source` line
+ * with "No such file or directory", and every case built on that copy reports a verdict
+ * describing nothing. Names are resolved the way bash resolves them — by the exact
+ * `. "$(dirname "${BASH_SOURCE[0]}")/NAME"` spelling the halves use.
+ */
+export function sourcedHalves(entry = "verify-loop.sh", seen = new Set<string>()): string[] {
+  if (seen.has(entry)) return [];
+  const abs = path.join(import.meta.dirname, entry);
+  // A name that does not resolve is RETURNED, not skipped: the copy then fails loudly
+  // on a missing file rather than silently running without a half.
+  if (!existsSync(abs)) return [entry];
+  seen.add(entry);
+  const src = readFileSync(abs, "utf8");
+  const out = [entry];
+  const re = /^\s*\.\s+"\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)\/(verify-[a-z0-9-]+\.sh)"/gm;
+  for (const m of src.matchAll(re)) out.push(...sourcedHalves(m[1], seen));
+  return out;
+}
+
+/** The shim half the arming half sources: the generator and self-check of the two refusing CLIs. */
+export const SHIMS = path.join(import.meta.dirname, "verify-forge-shims.sh");
 /** The job pool, which is where each child is handed its own log name. */
 export const POOL = path.join(import.meta.dirname, "verify-pool.sh");
 

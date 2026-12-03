@@ -42,6 +42,7 @@ import {
   attributionEnv,
   attributionRun,
   degradedMutant,
+  noViolationCheckMutant,
   sharedLogMutant,
 } from "./lib/forge-isolation-attribution.ts";
 import {
@@ -110,20 +111,11 @@ const ENV_PROBE_FIXTURE = envProbeFixture(watchlist());
 // copy built after it would have no shims at all. The case itself is 10.
 const MARKER_MUTANT = markerMutant();
 
-const LOOP_MUTANT = mutate(
-  SCRIPT,
-  [
-    // The indentation is the replay loop's own, and it is part of the anchor: an
-    // under-indented anchor matches nothing, `mutate` rejects it, and an earlier
-    // version of this anchor carried two spaces where the loop has four — M1
-    // then reported "the mutant still refuses" for a mutant that changed nothing.
-    [
-      '  if [ -n "$forge_calls" ] && [ "$forge_calls" != "0" ]; then',
-      '  if [ -n "mutant" ] && [ "mutant" != "mutant" ]; then',
-    ],
-  ],
-  "no-violation-check",
-);
+// The mutant deletes the replay's violation check, and it targets the RECORD half
+// where that check now lives (`forge_job_verdict`) — see `noViolationCheckMutant`
+// for why a mutant of the loop no longer reaches the line that decides a verdict.
+const M1_MUTANT = noViolationCheckMutant();
+const LOOP_MUTANT = M1_MUTANT.loop;
 
 // Three separate deletions, each answering "is THIS lever doing the work its
 // case claims?". A replacement that no longer matches the gate would silently
@@ -209,8 +201,9 @@ const ISO_MUTANT = mutate(
   // verdict flips while the source is identical is impossible, and that pairing
   // is exactly what a mis-anchored mutant produces.
   assert(
-    readFileSync(LOOP_MUTANT, "utf8") !== readFileSync(SCRIPT, "utf8"),
-    "M1: the mutant differs from the shipped loop (a mis-anchored mutation would leave it identical)",
+    readFileSync(path.join(M1_MUTANT.dir, "verify-forge-records.sh"), "utf8") !==
+      readFileSync(RECORDS, "utf8"),
+    "M1: the mutant record half differs from the shipped one (a mis-anchored mutation would leave it identical)",
   );
   const r = runLoop([CALLER_FIXTURE], LOOP_MUTANT);
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;

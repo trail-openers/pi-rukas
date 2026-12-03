@@ -26,13 +26,40 @@
 # a suite re-run in a loop accumulates them. `${VAR:+…}` guards the unset case,
 # because a half that allocated nothing must not `rm -rf ""`.
 
-# Removes the run's temp state: the failure captures, RUN_DIR, the ledger temp
-# dir, and the per-run isolation dirs the git and forge halves allocated. Safe to
-# call twice (the interrupt path and the EXIT trap both do).
+# Echo the value of `--job-log-dir <path>` in the arguments it is given, and
+# nothing when the flag is absent (#2787). It lives here, in the half the loop
+# sources FIRST, because the isolation half is sourced with this answer as one of
+# its arguments — a scanner defined by the file that consumes it would not exist
+# yet at the source line. Returns 2 when the flag was given no value, so a typo is
+# a usage error rather than a run that silently kept its records in the run dir.
+forge_parse_job_log_dir() {
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "--job-log-dir" ]; then
+      if [ "$#" -lt 2 ]; then
+        echo "error: verify-loop: --job-log-dir needs a path" >&2
+        return 2
+      fi
+      printf '%s' "$2"
+      return 0
+    fi
+    shift
+  done
+  return 0
+}
+
+# Removes the run's temp state: the failure captures, RUN_DIR, the per-run
+# isolation dirs the git and forge halves allocated, and the per-run fixture tmp
+# dir. Safe to call twice (the interrupt path and the EXIT trap both do).
+#
+# Every name below is one THIS run allocated, and each has exactly one writer. A
+# cleanup that also cleared a name nothing in the run ever set would silently
+# delete whatever an inherited value happened to point at, so the old
+# `_ledger_tmp_dir` row is gone rather than kept as insurance: the ledger scratch
+# dir is created and removed inside `merge-guard-helpers.ts`, and the loop never
+# assigned the shell name.
 _extra_cleanup() {
   rm -f ${_extra_captures[*]:-} || :
   if [ -n "${RUN_DIR:-}" ]; then rm -rf "$RUN_DIR" || :; fi
-  if [ -n "${_ledger_tmp_dir:-}" ]; then rm -rf "${_ledger_tmp_dir}" || :; fi
   # #1145 round 3 — the git-isolation dir exported at the top of the loop (`HOME`,
   # `XDG_CONFIG_HOME`, an empty `GIT_CONFIG_GLOBAL`).
   if [ -n "${_git_iso:-}" ]; then rm -rf "$_git_iso" || :; fi
@@ -45,4 +72,27 @@ _extra_cleanup() {
   # absent record — the shape the gate must never read as a pass.
   if [ -n "${_forge_iso:-}" ]; then rm -rf "$_forge_iso" || :; fi
   if [ -n "${_fixture_tmp:-}" ]; then rm -rf "$_fixture_tmp" || :; fi
+}
+
+# run_scratch_dirs — allocate the run's two private temp dirs and install the EXIT
+# trap that removes them. Grouped with `_extra_cleanup` because the three names
+# (`RUN_DIR`, `_fixture_tmp`, `_extra_captures`) and the trap are one contract: a
+# dir allocated without the trap registered is a dir no exit path ever removes, and
+# the trap firing before the dirs exist cleans nothing. Split for the §12 line cap;
+# the loop calls this once, after its usage check, before it sources the halves that
+# write into RUN_DIR.
+#
+# #1606 — the fixture dir exists because dozens of tests mkdtemp under tmpdir()
+# with no cleanup and a watchdog SIGKILL defeats any in-process hook; ~40 prefixes
+# at one dir per run each exhausted this host's /tmp inodes. It is a SHORT SIBLING
+# of RUN_DIR rather than a child: tests bind unix sockets under tmpdir(), and
+# macOS's ~49-char TMPDIR leaves little of sun_path's 104. Nested runs nest, which
+# is fine. RUN_DIR is 0700 because it holds every job's captured output.
+run_scratch_dirs() {
+  RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/verify-loop.XXXXXX")" || exit 2
+  chmod 700 "$RUN_DIR" 2>/dev/null || true
+  _fixture_tmp="$(mktemp -d "${TMPDIR:-/tmp}/vl.XXXXXX" 2>/dev/null)" || _fixture_tmp=""
+  if [ -n "$_fixture_tmp" ]; then export TMPDIR="$_fixture_tmp"; fi
+  _extra_captures=()
+  trap '_extra_cleanup' EXIT
 }

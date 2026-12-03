@@ -150,8 +150,7 @@ unset PI_ENSEMBLE_SLOW_NOTICE PI_ENSEMBLE_SLOW_NOTICE_MS PI_ENSEMBLE_SLOW_NOTICE
 # #2787 — the forge-isolation half, and the per-job violation logs its children
 # write. The isolation half allocates its own 0700 dir for the config dirs and the
 # shims; the logs go in this run's capture directory, so RUN_DIR is allocated here,
-# before either half is sourced, and handed down as an argument. A caller that needs
-# the records after this dir is removed sets the absolute FORGE_JOB_LOG_DIR.
+# before either half is sourced, and handed down as an argument.
 RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/verify-loop.XXXXXX")" || exit 2
 chmod 700 "$RUN_DIR" 2>/dev/null || true
 
@@ -168,11 +167,15 @@ chmod 700 "$RUN_DIR" 2>/dev/null || true
 # test's, all moved to that file with the code.
 #
 # $1 is where this run's per-job violation logs go: RUN_DIR, so the whole run's temp
-# state — captures, records, logs — is one 0700 directory the EXIT trap removes. A
-# caller that must read the records after that trap has fired (the attribution
-# canary, which runs the loop as a fixture) passes its own scratch directory instead;
-# the argument moves the records, it never merges them.
-. "$(dirname "${BASH_SOURCE[0]}")/verify-forge-isolation.sh" "$RUN_DIR"
+# state — captures, records, logs — is one 0700 directory the EXIT trap removes.
+#
+# $2 is a directory named instead, taken from the loop's OWN argv by the cleanup
+# half's scanner (`forge_parse_job_log_dir`) — the one caller that must read the
+# records after that trap has fired is the attribution canary, which runs the loop as
+# a fixture. A flag and never an environment value: an inherited one would hand every
+# nested run the OUTER run's directory and the shipped default placement under
+# concurrency would never be judged. The argument moves records, it never merges them.
+. "$(dirname "${BASH_SOURCE[0]}")/verify-forge-isolation.sh" "$RUN_DIR" "$(forge_parse_job_log_dir "$@")"
 # Same hard name check as the other halves: a half that loads without its
 # functions would leave the loop reporting "no test touched a forge" without ever
 # having looked, which is the exact silent pass this gate exists to remove.
@@ -298,15 +301,13 @@ if [ -n "${VERIFY_REPORT_FILE:-}" ] && [ "${VERIFY_REPORT_FILE#/}" = "$VERIFY_RE
   VERIFY_REPORT_FILE=""
 fi
 
-# The source above is not optional and not best-effort. If verify-pool.sh is
-# missing, truncated, or a stale copy from before #1365, `set -u` alone will
-# not stop the loop: the missing functions would surface as command-not-found
-# and the tests would still be reported as passing. Each name is checked and
-# the failure is named, so a broken pool is a hard stop rather than a suite
-# whose verdict nobody earned. `collect_tree` is checked too — it is the
-# descendant walk both the watchdog and the interrupt handler depend on, so a
-# pool that loads without it can kill a hung test's top process and orphan the
-# rest of its tree while still reporting the timeout correctly.
+# The source above is not optional and not best-effort: a missing, truncated or
+# stale verify-pool.sh surfaces as command-not-found and the tests would still be
+# reported as passing. Each name is checked and the failure named, so a broken pool
+# is a hard stop rather than a suite whose verdict nobody earned. `collect_tree` is
+# the descendant walk both the watchdog and the interrupt handler depend on; without
+# it a hung test's top process dies, its tree is orphaned, and the timeout still
+# reports correctly.
 for _pool_fn in pool_collect run_pool interrupt_now collect_tree start_job; do
   if [ "$(type -t "$_pool_fn")" != function ]; then
     echo "error: verify-loop: lib/verify-pool.sh did not define $_pool_fn — the test pool is broken; refusing to run" >&2
@@ -355,6 +356,13 @@ _args=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --jobs-from-host) VERIFY_JOBS_FROM_HOST=1 ;;
+    # Consumed by the isolation half, which this file sources with "$@" BEFORE this
+    # loop runs. Shifted out here too because the pool is handed this loop's surviving
+    # argv: a token left behind would be collected as a TEST FILE, and the run would
+    # report a failure named after a directory. Only the FLAG is shifted — the loop's
+    # trailing `shift` drops the value, so `shift 2` would eat the first test too and
+    # the suite would run one test short while still reporting success.
+    --job-log-dir) shift ;;
     --) _args+=("$1") ;;
     --*)
       echo "usage: verify-loop.sh [--digest] [--jobs-from-host] <file> ..." >&2
@@ -372,70 +380,58 @@ if [ "$#" -eq 0 ]; then
   exit 2
 fi
 
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/verify-loop.XXXXXX")" || exit 2
-chmod 700 "$RUN_DIR" 2>/dev/null || true
-# #1606 — every test's temp fixtures land in a per-run dir that the trap below
-# removes. Dozens of tests mkdtemp under tmpdir() without cleanup, and
-# a watchdog SIGKILL defeats any in-process hook; ~40 prefixes at one dir per
-# run each exhausted this host's /tmp inodes. Nested runs nest, which is fine.
-# A short sibling of RUN_DIR rather than a child of it: tests bind unix sockets
-# under tmpdir(), and macOS's ~49-char TMPDIR leaves little of sun_path's 104.
-_fixture_tmp="$(mktemp -d "${TMPDIR:-/tmp}/vl.XXXXXX" 2>/dev/null)" || _fixture_tmp=""
-if [ -n "$_fixture_tmp" ]; then export TMPDIR="$_fixture_tmp"; fi
-# One trap cleans everything on every exit path (see verify-cleanup.sh, sourced with
-# the other halves, for what it removes and the `|| :` discipline that keeps a failed
-# rm from flipping the verdict). #1365: the per-test capture is the whole $RUN_DIR.
-_extra_captures=()
-trap '_extra_cleanup' EXIT
+# The run's two private temp dirs and the one EXIT trap that removes everything on
+# every exit path (see verify-cleanup.sh for what it removes and the `|| :`
+# discipline that keeps a failed rm from flipping the verdict). #1365: the per-test
+# capture is the whole $RUN_DIR.
+run_scratch_dirs
 
-# #1365 — the interrupt path (interrupt_now, lib/verify-tree.sh) calls
-# `_extra_cleanup` for the same reason the EXIT trap just did. The pool used to reach
-# it through a silent `type -t` probe, so a rename made Ctrl-C look clean while the
-# run's temp state stayed on disk. Same hard name check as the pool's own functions.
+# The interrupt path (interrupt_now, lib/verify-tree.sh) calls `_extra_cleanup` too,
+# and the pool used to reach it through a silent `type -t` probe — so a rename made
+# Ctrl-C look clean while the run's temp state stayed on disk. Hard name check.
 if [ "$(type -t _extra_cleanup)" != function ]; then
   echo "error: verify-loop: _extra_cleanup is missing — the interrupt path cannot clean the run's temp state; refusing to run" >&2
   exit 2
 fi
 
 names=()
-# #2449 — the ceiling's offenders, joined to `names` below so the summary, the
-# tally and the out-of-band report all count them (R5: one verdict channel).
-# #1365: collect the tests, run them through the pool, then replay each job's
-# result in argument order. RUN_DIR is passed explicitly so the pool never
-# depends on an ambient temp name.
+# #1365: collect the tests, run them, then replay each job's result in argument
+# order. RUN_DIR is passed explicitly so the pool never depends on an ambient temp
+# name; the INT/TERM traps sit between collect and drain so a Ctrl-C during the drain
+# reaches `interrupt_now` and reaps every job's tree. #2449 — the ceiling's offenders
+# are joined to `names` below so the summary, the tally and the report count them.
 pool_collect "$RUN_DIR" -- "$@"
 total=${#JOB_TESTS[@]}
-# Interrupt: every running job's process tree is killed, and the loop does not
-# return until each tree is reaped (see interrupt_now).
 trap 'interrupt_now 130' INT
 trap 'interrupt_now 143' TERM
 run_pool "$VERIFY_TEST_JOBS"
 for ((i = 0; i < total; i++)); do
   t="${JOB_TESTS[$i]}"
   cap="${JOB_CAP[$i]}"
-  rc="${JOB_EXIT[$i]}"
+  # `local_job_rc`, never `rc`: `run_test_with_timeout` (lib/verify-kill.sh) and
+  # `record_job_timing` (lib/verify-timing.sh) both bind a LOCAL named `rc`, so an
+  # assignment to `rc` here was scoped away by the call below and the replay read a
+  # stale value — a failing test came back 0, echoed its output and exited 0 with no
+  # `FAILED:` marker. One name, one owner.
+  local_job_rc="${JOB_EXIT[$i]}"
   timed_out=0
   if [ -f "$RUN_DIR/$i.timeout" ]; then timed_out=1; fi
-  record_job_timing "$i" "$rc" "$timed_out"
-  # #2787 — did THIS test reach a forge? The verdict below is driven by the
-  # violation record, not the shim's exit code: a test that wraps a forge read in
-  # try/catch — normal, honest test code — returns 0 and would pass. The check
-  # must therefore sit in the parent, and before the verdict branch.
-  #
-  # The log counted is THIS job's own, named by the pool when the job was collected
-  # (`JOB_VLOG[i]`) — never a log shared between jobs. A shared log is what made a
-  # whole shard's bytes land on whichever slot the replay reached first.
-  # The whole forge verdict for this job, in the half that owns the record: it
-  # counts the bytes, keeps the named calls, prints the self-explaining lines and
-  # answers with the exit code the replay branches on. Split out for the §12 line
-  # cap the same way the record itself was. THE ONLY CALL of the recorder: it
-  # removes the job's log as it counts, so a second call would read an absent file
-  # and report the clean answer for a job that had just been charged.
+  record_job_timing "$i" "$local_job_rc" "$timed_out"
+  # #2787 — the forge verdict for this job, in the half that owns the record. It
+  # counts the BYTES of this job's own log (never a log shared between jobs), keeps
+  # the named calls, prints the self-explaining lines into the capture, and hands
+  # back the exit code the branch below reads — which is `$local_job_rc` unchanged
+  # when the record is clean, so a test that failed its own assertion is never
+  # reported as passing. The verdict is the RECORD's and not the shim's exit code,
+  # because a test that wraps a forge read in try/catch — normal, honest test code —
+  # returns 0 and would otherwise pass. THE ONLY CALL of the recorder: it removes the
+  # job's log as it counts, so a second call would read an absent file and report the
+  # clean answer for a job that had just been charged.
   if [ "$(type -t forge_job_verdict 2>/dev/null)" = function ]; then
-    forge_job_verdict "$i" "$RUN_DIR" "${JOB_VLOG[$i]:-}" "$cap" "$t"
-    rc=$?
+    forge_job_verdict "$i" "$RUN_DIR" "${JOB_VLOG[$i]:-}" "$cap" "$t" "$local_job_rc"
+    local_job_rc=$?
   fi
-  if [ "$rc" -eq 0 ]; then
+  if [ "$local_job_rc" -eq 0 ]; then
     if [ "$DIGEST" -eq 0 ]; then
       cat "$cap"
     fi
@@ -457,7 +453,7 @@ for ((i = 0; i < total; i++)); do
         # the record prints both, so a reader can tell one `gh pr create` from forty
         # `gh pr view`s, which is the difference between a fixture that scripted the
         # wrong thing and one that posted to a real repository.
-        forge_violation_report "$i" "$RUN_DIR" "$t"
+        forge_violation_report "$i" "$RUN_DIR" "$t" "${JOB_VLOG[$i]:-}"
       fi
       cat "$cap"
     fi

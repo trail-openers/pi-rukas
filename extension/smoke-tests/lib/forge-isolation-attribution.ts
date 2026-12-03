@@ -17,10 +17,14 @@
  * trap removes that directory before this process can look, so a case that read
  * `$RUN_DIR/<n>.forgecalls` by name would be reading a path that no longer exists —
  * and "no such file" is exactly the shape of "this test called nothing", which is
- * not an answer any case may accept. So the driver passes `FORGE_JOB_LOG_DIR`: an
- * absolute scratch directory for this run's per-job logs. The override moves the
- * records, it never merges them, so a case run through the override still exercises
- * one-log-per-job.
+ * not an answer any case may accept. So the driver passes `--job-log-dir <dir>`: an
+ * absolute scratch directory for this run's per-job logs, named on the loop's ARGV
+ * and never in the environment. An environment value is inherited by every nested
+ * run a fixture spawns, so the canary's own cases would share the OUTER run's
+ * directory — which is how the shipped default placement under concurrency went
+ * unjudged, and how a test of the outer suite had its records written somewhere it
+ * never asked for. The override moves the records, it never merges them, so a case
+ * run through the override still exercises one-log-per-job.
  *
  * Nothing here asserts.
  */
@@ -45,6 +49,7 @@ import {
   fixture,
   mutate,
   root,
+  sourcedHalves,
 } from "./forge-isolation-harness.ts";
 
 /**
@@ -85,6 +90,11 @@ export interface ViolationLog {
 export async function attributionRun(
   loop: string = SCRIPT,
   env?: Record<string, string>,
+  /** Run WITHOUT the `--job-log-dir` override, so the case judges the loop's own
+   * verdict under the placement the whole suite actually uses. `logs` is then
+   * necessarily empty — the records went with the run dir — and a case that passed
+   * this flag must judge the loop's stream, never a log. */
+  noOverride = false,
 ): Promise<{ status: number | null; stdout: string; stderr: string; logs: ViolationLog[] }> {
   resetCallerSync();
   // The records outlive the run: the loop's own per-run dir is gone by the time this
@@ -94,9 +104,12 @@ export async function attributionRun(
   // pre-fix replay charged the whole shard to whichever slot was reached FIRST. With
   // the innocent job first, the pre-fix code charged IT its neighbour's bytes and
   // this case could never be red.
-  const child = spawn("bash", [loop, CALLER_THEN_BLOCK_FIXTURE, CLEAN_FIXTURE], {
+  const argv = noOverride
+    ? [loop, CALLER_THEN_BLOCK_FIXTURE, CLEAN_FIXTURE]
+    : [loop, "--job-log-dir", logDir, CALLER_THEN_BLOCK_FIXTURE, CLEAN_FIXTURE];
+  const child = spawn("bash", argv, {
     cwd: path.join(import.meta.dirname, ".."),
-    env: { ...(env ?? attributionEnv()), FORGE_JOB_LOG_DIR: logDir },
+    env: env ?? attributionEnv(),
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
@@ -128,7 +141,16 @@ export async function attributionRun(
  * naming it is what stops the overlap becoming an accident of host load.
  */
 export function attributionEnv(jobs = 2): Record<string, string> {
-  return { ...baseEnvironment(), PI_ENSEMBLE_VERIFY_TEST_JOBS: String(jobs) };
+  return {
+    ...baseEnvironment(),
+    PI_ENSEMBLE_VERIFY_TEST_JOBS: String(jobs),
+    // The dir the blocking fixtures' handshake files live in, stated to the run so
+    // the gate knows this run's jobs are being observed and keeps their logs. Without
+    // it the recorder deletes a job's log the moment it has counted it, and the case
+    // that reads the log back after the run finds an empty file and concludes the job
+    // called nothing — the silent pass, reconstructed by the observer's own timing.
+    VERIFY_FORGE_CALLER_SYNC_DIR: root,
+  };
 }
 
 /**
@@ -213,23 +235,7 @@ export const CALLER_THEN_BLOCK_FIXTURE = fixture(
  * forge" through its own hard name check, which is a loud stop rather than a silent
  * pass, but still not the mutant under test.
  */
-const LOOP_HALVES = [
-  "verify-loop.sh",
-  "verify-git-env.sh",
-  "verify-cleanup.sh",
-  "verify-forge-isolation.sh",
-  "verify-forge-records.sh",
-  "verify-forge-verdict.sh",
-  "verify-kill.sh",
-  "verify-pool.sh",
-  "verify-pool-width.sh",
-  "verify-timing.sh",
-  "verify-timing-ceiling.sh",
-  "verify-tree.sh",
-  "verify-cgroup.sh",
-  "verify-report.sh",
-  "verify-report-file.sh",
-];
+const LOOP_HALVES = sourcedHalves();
 
 /**
  * A directory carrying a copy of every library half, with the named half replaced by
@@ -276,6 +282,38 @@ export function loopIn(dir: string): string {
 }
 
 /**
+ * The mutant that deletes the replay's violation check, handed back as a RUNNABLE
+ * loop rather than a bare file.
+ *
+ * The check lives in the record half (`forge_job_verdict`) — the loop sits at the
+ * §12 line cap — so a mutant of the LOOP could no longer reach the line that
+ * decides the verdict: it would build a copy that still fails every offender and
+ * report "the mutant passes" for a file that changed nothing about the gate. So
+ * this mutates the half that owns the check and returns the loop that sources it,
+ * from a directory holding every library under its real name. The one changed file
+ * is the one the case is about.
+ */
+export function noViolationCheckMutant(): { dir: string; run: string; loop: string } {
+  const records = mutate(
+    RECORDS,
+    [
+      // The indentation is the record half's own, and it is part of the anchor: an
+      // under-indented anchor matches nothing and `mutate` rejects it.
+      [
+        '  forge_violated "$idx" "$run_dir" || return "$test_rc"',
+        "  false || return 0 # MUTANT: the violation check was deleted",
+      ],
+    ],
+    "no-violation-check",
+  );
+  // The mutated half must be placed AFTER the pristine siblings, or the pristine
+  // `verify-forge-records.sh` is written back over it and the case judges the
+  // shipped gate while calling it a mutant.
+  const copy = halfCopyDir(records, "verify-forge-records.sh");
+  return { ...copy, loop: loopIn(copy.dir) };
+}
+
+/**
  * The shared-log mutant: the recorder reads ONE log for the whole run instead of the
  * job's own. That is the shape that made four CI shards each fail on their first test
  * with a byte count that test never produced.
@@ -295,20 +333,20 @@ export function sharedLogMutant(): { dir: string; run: string; loop: string } {
         `  printf '%s/%s.%s.violations' "$_forge_log_dir" "$FORGE_JOB_LOG_PREFIX" "$idx"`,
         `  printf '%s/%s.shared.violations' "$_forge_log_dir" "$FORGE_JOB_LOG_PREFIX"`,
       ],
-      // ...and the recorder counting the run's single log for EVERY job: the two
-      // names the recorder already consults, set at SOURCE time on an executable line
-      // of the record half. Two placements were tried and are wrong: inside
-      // `forge_job_log_path`, because the pool calls that function in a command
-      // substitution so the assignment dies in the subshell and the parent still
-      // counts each job's own file; and immediately before the function definition,
-      // because the insert then lands inside the comment block that precedes it and
-      // runs never at all — a mutant that reports the shipped behaviour while claiming
-      // to be the pre-fix one, which is the passing-mutant shape this rig exists to
-      // refuse.
-      [
-        'forge_job_log_path() {\n  local idx="$1"',
-        'forge_job_log_path() {\n  local idx="$1"\n  _forge_shared_log="${_forge_log_dir}/${FORGE_JOB_LOG_PREFIX}.shared.violations"\n  _forge_forces_shared=1',
-      ],
+      // The flag is set on a line OUTSIDE the function, at the record half's own
+      // source time, so it lands in the PARENT's environment. The obvious
+      // placement — inside `forge_job_log_path` — is wrong and was tried: the pool
+      // names each job through `JOB_VLOG+=("$(forge_job_log_path "$n")")`, so the
+      // function body runs in a command substitution and any assignment made there
+      // dies with the subshell. The parent's recorder would then still count each
+      // job's own (empty) file and the pre-fix shape would go unobserved: a mutant
+      // that reports the shipped behaviour while claiming to be the pre-fix one is
+      // the passing-mutant shape this rig exists to refuse. It also cannot be
+      // inserted immediately BEFORE the function definition, because the insert then
+      // lands inside the comment block that precedes it and runs never at all. The
+      // anchor is the function's own first executable line, and the flag goes above
+      // it on a line of its own.
+      ["forge_job_log_path() {", "_forge_forces_shared=1\nforge_job_log_path() {"],
     ],
     "shared-log",
   );

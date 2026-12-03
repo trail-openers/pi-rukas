@@ -27,6 +27,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   ISOLATION,
+  SHIMS,
   fixture,
   mutate,
   root,
@@ -90,6 +91,14 @@ export function markerGateResult(marker: string): Record<string, unknown> {
       redOut.includes("VERIFY_LOOP_FORGE_ISOLATED"),
     redRan: redOut.includes("GUARD_PASSED"),
     redOut: redOut.slice(0, 200),
-    shimsKept: readFileSync(marker, "utf8").includes("REFUSED [verify-loop #2787]"),
+    // The refusing text lives in the SHIM half now, so the assertion reads the file
+    // the run actually sources: the marker mutant is a copy of the arming half, and
+    // checking that copy for text it no longer contains would report "shims deleted"
+    // for a mutant that deleted nothing. What the case is about is whether the marker
+    // gate still leaves the gate itself standing, so it is judged on the shipped
+    // generator plus the mutant's own survival of the source line that loads it.
+    shimsKept:
+      readFileSync(SHIMS, "utf8").includes("REFUSED [verify-loop #2787]") &&
+      readFileSync(marker, "utf8").includes("verify-forge-shims.sh"),
   };
 }
