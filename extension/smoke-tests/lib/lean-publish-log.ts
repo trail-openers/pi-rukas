@@ -15,6 +15,7 @@
  * in two readings rather than two that happen to agree.
  */
 
+import { type DirectVerifyRecord, buildDirectVerify } from "../../src/lean-direct-fields.ts";
 import type { PreexistingTierRecord } from "../../src/lean/state-outcome-maps.ts";
 import type { Step } from "../../src/lean/state.ts";
 import { sha } from "./lean-verify-fixture.ts";
@@ -33,9 +34,25 @@ export function logFor(
     /** The criteria the run's specify PRESERVED, recorded on that step as the step records them. */
     preserved?: string[];
     extraSteps?: Step[];
+    /** A direct-delivered run: `ready` and the `direct` row carrying this gate record, nothing else. */
+    directVerify?: Omit<DirectVerifyRecord, "verifiedHead">;
   },
   head: string,
 ): Step[] {
+  if (o.directVerify !== undefined)
+    return [
+      { key: `${issue}:ready:0`, state: "ready", startedAt: 1, outcome: { kind: "ok" } },
+      {
+        key: `${issue}:direct:0`,
+        state: "direct",
+        startedAt: 2,
+        outcome: {
+          kind: "delivered",
+          directHead: head,
+          directVerify: buildDirectVerify({ ...o.directVerify, verifiedHead: head }),
+        },
+      },
+    ];
   const steps: Step[] = [
     { key: `${issue}:ready:0`, state: "ready", startedAt: 1, outcome: { kind: "ok" } },
     // The frozen contract, recorded where the run recorded it: `publish`'s body reads

@@ -33,8 +33,8 @@
 import { existsSync } from "node:fs";
 import type { NormalizedPullRequest } from "../forge-types.ts";
 import { specBlockProblem } from "../issue-spec-block.ts";
-import { certification } from "../lean-certified-head.ts";
-import { frozenFromLog, testsFromLog } from "../lean-log.ts";
+import { type CommandRecord, certification } from "../lean-certified-head.ts";
+import { testsFromLog } from "../lean-log.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { challengeBudgetFromLog, challengeSkipReasonFromLog, publishBody } from "./publish-body.ts";
@@ -259,22 +259,13 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
     v?.outcome?.kind === "green" || v?.outcome?.kind === "red" ? v.outcome.kind : undefined;
   if (verifyKind === "green" && v?.outcome?.verifiedHead !== head)
     throw new PublishInfraError("HEAD moved since verify");
-  // **A head with no frozen contract is not publishable behind the DIRECT gate's word alone.**
-  // `frozenFromLog` is the contract every gate is run against (`build`, `challenge`, `verify` and the
-  // acceptance table all read this union), and for a direct-delivered run it is EMPTY — no `specify`
-  // row froze one. So a certification whose `certifier` is `direct` is held to what the contract asked
-  // for: a `command` criterion that gate never ran stops the push by name. A `verify`-certified head
-  // is NOT asked this — an unrun criterion holds its PR a DRAFT below, the ordinary route's answer.
-  const certifies = certification(ctx.steps, head);
-  if ("head" in certifies && certifies.certifier === "direct") {
-    const pending = spec.criteria.filter(
-      (c) => c.verify === "command" && certifies.commandCriteria?.[c.id] === undefined,
-    );
-    if (pending.length > 0)
-      throw new PublishInfraError(
-        `the direct attempt ran none of the contract's \`command\` ${pending.length === 1 ? "criterion" : "criteria"} ${pending.map((c) => c.id).join(", ")}${Object.keys(frozenFromLog(ctx.steps)).length === 0 ? " and the run froze no contract to run them against" : ""} — ${head.slice(0, 12)} is not publishable behind an unrun criterion`,
-      );
-  }
+  // The `command` maps this head's PR body prints: `verify`'s own record, or — when no `verify` was
+  // decided — the direct gate's, through the one certification rule (`lean-certified-head.ts`). A direct
+  // green that left a criterion unrun PUBLISHES, as a draft whose table names the criterion and why:
+  // refusing here kept a finished head inside the clone. The draft itself is held below, where a head
+  // with no green `verify` never opens ready.
+  const certified = certification(ctx.steps, head);
+  const commands: CommandRecord = v?.outcome ?? ("head" in certified ? certified : {});
   const draft =
     ctx.run.counters.draft === true ||
     verifyKind !== "green" ||
@@ -282,7 +273,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
     // A `command` criterion the gate could not run is a criterion nobody checked,
     // and a ready PR behind an unchecked criterion is the claim this step exists to
     // refuse — so it holds the PR as a draft exactly as a `manual` criterion does.
-    spec.criteria.some((c) => c.verify === "command" && !v?.outcome?.commandCriteria?.[c.id]);
+    spec.criteria.some((c) => c.verify === "command" && !commands.commandCriteria?.[c.id]);
 
   // Read origin, clear the branch against the forge, then push under a lease
   // bound to that read. A move between the read and the push makes the lease
@@ -341,12 +332,12 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
           ? { verifiedHead: v.outcome.verifiedHead }
           : {}),
         ...(v?.outcome?.reason === undefined ? {} : { verifyReason: v.outcome.reason }),
-        ...(v?.outcome?.commandCriteria === undefined
+        ...(commands.commandCriteria === undefined
           ? {}
-          : { commandCriteria: Object.keys(v.outcome.commandCriteria) }),
-        ...(v?.outcome?.commandNotRunnable === undefined
+          : { commandCriteria: Object.keys(commands.commandCriteria) }),
+        ...(commands.commandNotRunnable === undefined
           ? {}
-          : { commandNotRunnable: v.outcome.commandNotRunnable }),
+          : { commandNotRunnable: commands.commandNotRunnable }),
         // The tiers the gate excused over the base commit, from the record — the body
         // renders its disclosure from this and never from the reason prose. BOTH steps
         // that can excuse a tier are read: `ci` excuses the project's FULL tier under

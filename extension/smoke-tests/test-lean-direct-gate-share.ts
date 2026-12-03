@@ -64,6 +64,8 @@ const tmp = mkdtempSync(path.join(tmpdir(), "lean-gate-share-"));
     /command criteria: the cycle deadline/.test(reason),
     `(S1) the command leg was cut, naming the deadline (got ${reason.slice(0, 300)})`,
   );
+  const why = r.direct?.directVerify?.commandNotRunnable?.AC2 ?? "";
+  assert(why !== "", "(S1) the record says why AC2 did not run, so the PR can tabulate it");
   assert(ms < 100_000, `(S1) the criterion did not run out its own budget (${String(ms)} ms)`);
   const said = `${r.review?.reason ?? ""} ${r.review?.message ?? ""}`;
   assert(
