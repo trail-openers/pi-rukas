@@ -52,19 +52,30 @@
  */
 
 import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
-
-const SCRIPT = path.join(import.meta.dirname, "lib", "verify-loop.sh");
-const ISOLATION = path.join(import.meta.dirname, "lib", "verify-forge-isolation.sh");
+import {
+  CALLER_FIXTURE,
+  CFG_PROBE_FIXTURE,
+  CLEAN_FIXTURE,
+  HOST_GH_CONFIG,
+  HOST_GLAB_CONFIG,
+  INJECTED_TOKENS,
+  ISOLATION,
+  OWN_FAKE_FIXTURE,
+  PROBE_FIXTURE,
+  SCRIPT,
+  ambientCredentialNames,
+  baseEnvironment,
+  cleanupScratch,
+  clearHarnessLog,
+  envProbeFixture,
+  harnessCalls,
+  isoRunner,
+  loopSourcing,
+  mutate,
+} from "./lib/forge-isolation-harness.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -75,129 +86,13 @@ function assert(cond: boolean, msg: string) {
   }
 }
 
-const root = mkdtempSync(path.join(tmpdir(), "forge-iso-"));
-/** Where the harness shims record what they were asked to run. */
-const harnessLog = path.join(root, "harness-calls.log");
-/** The harness shims — the last line of defence behind the loop's own shim. */
-const harnessBin = path.join(root, "harness-bin");
-/** A fake `gh` a fixture puts in front of PATH itself. */
-const ownFakeBin = path.join(root, "own-fake-bin");
-
-mkdirSync(harnessBin, { recursive: true });
-mkdirSync(ownFakeBin, { recursive: true });
-// The harness shims BOTH CLIs, and they do two things: refuse, and record that
-// they were reached. The record is the evidence the M2 case reads — with the
-// loop's shim deleted, the call lands here, and a line in this log is what
-// distinguishes "the gate caught it" from "a different shim caught it".
-//
-// Both CLIs, because the loop's OWN startup runs `glab --version` while it
-// generates its shims and that call must not reach the real CLI on a host that
-// happens to have one.
-for (const cli of ["gh", "glab"]) {
-  writeFileSync(
-    path.join(harnessBin, cli),
-    [
-      "#!/bin/sh",
-      "# Last line of defence for test-verify-loop-forge-isolation.ts: refuses the",
-      "# call and appends one line to the harness log, so a caller can tell that",
-      "# THIS shim answered and not the loop's own. Never forwards to a real CLI.",
-      `printf 'HARNESS-CALL ${cli} %s\\n' "$*" >>'${harnessLog}'`,
-      'echo "HARNESS-CALL ${cli} $*"',
-      "echo 'harness shim: refused' >&2",
-      "exit 97",
-      "",
-    ].join("\n"),
-    { mode: 0o755 },
-  );
-}
-writeFileSync(path.join(ownFakeBin, "gh"), "#!/bin/sh\necho FAKE-OK\n", { mode: 0o755 });
-
-/**
- * The environment every loop run gets: the ambient one minus every credential
- * (the same name shapes the gate strips, so the harness and the gate agree),
- * plus the harness shim ahead of the real CLI on PATH.
- *
- * Everything else is passed through rather than whitelisted, because the loop
- * has to start a real `bun`: a whitelist that dropped `BUN_INSTALL` or
- * `XDG_DATA_HOME` makes the runner itself fail, and a canary whose harness is
- * broken is the one shape that must never report green. Dropping credentials
- * by name shape keeps the guarantee that matters — no case below can reach a
- * forge with a host token — without owning the runtime.
- *
- * `HOME` is repointed into this run's temp dir, which is what makes the M3 run
- * safe: a CLI that loses its `GH_CONFIG_DIR` falls back to `$HOME/.config/gh`,
- * so leaving the real home in place would let a mutant read the operator's
- * stored login instead of merely reporting the missing variable.
- */
-function baseEnvironment(): Record<string, string> {
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v === undefined) continue;
-    if (/TOKEN|API_KEY|SECRET|PASSWD|CREDENTIAL/.test(k)) continue;
-    if (/_CONFIG_DIR$/.test(k)) continue;
-    e[k] = v;
-  }
-  e.HOME = root;
-  e.XDG_CONFIG_HOME = path.join(root, "xdg");
-  e.PATH = `${harnessBin}:${e.PATH ?? "/usr/bin:/bin"}`;
-  return e;
-}
-
-/** Every credential-shaped name the host exports — the PRECONDITION's evidence. */
-function ambientCredentialNames(): string[] {
-  return Object.keys(process.env)
-    .filter((k) => /TOKEN|API_KEY|SECRET|PASSWD|CREDENTIAL/.test(k))
-    .sort();
-}
-
 const baseEnv = baseEnvironment();
 
 /**
- * What the harness shims were asked to run since the last clear, and the
- * environment those calls saw. The env line is what makes M3 assertable: the
- * harness shim is the only thing in the chain whose behaviour this file owns
- * outright, so it reports the credential names a child could still see.
- */
-function harnessCalls(): string {
-  return existsSync(harnessLog) ? readFileSync(harnessLog, "utf8").trim() : "";
-}
-function clearHarnessLog(): void {
-  if (existsSync(harnessLog)) {
-    // Truncated, never unlinked: a shared temp root is not this file's to
-    // remove, and truncating says the same thing — the next run starts clean.
-    writeFileSync(harnessLog, "");
-  }
-}
-
-/**
- * A token the harness injects into every run, whether or not the host exports
- * one. Case 6 asserts the child sees none of these, and M3 asserts the child
- * sees all of them — so the pair has a fixed, named payload instead of
- * depending on which credentials this particular host happens to hold. The
- * values are unmistakably fake: no real token, in a log, on any host.
- */
-const INJECTED_TOKENS: Record<string, string> = {
-  GH_TOKEN: "sentinel-gh-token-not-a-real-credential",
-  GITHUB_TOKEN: "sentinel-github-token-not-a-real-credential",
-  GLAB_TOKEN: "sentinel-glab-token-not-a-real-credential",
-  GITLAB_TOKEN: "sentinel-gitlab-token-not-a-real-credential",
-  GH_ENTERPRISE_TOKEN: "sentinel-gh-enterprise-token-not-a-real-credential",
-  GITLAB_ACCESS_TOKEN: "sentinel-gitlab-access-token-not-a-real-credential",
-  ANTHROPIC_API_KEY: "sentinel-anthropic-key-not-a-real-credential",
-  OPENAI_API_KEY: "sentinel-openai-key-not-a-real-credential",
-};
-/** The config dirs the harness injects, so M3 has something to leak. */
-const HOST_GH_CONFIG = path.join(root, "host-gh-config");
-const HOST_GLAB_CONFIG = path.join(root, "host-glab-config");
-
-/**
  * The credential names the shipped gate claims to strip, read from the gate
- * itself. The probe used to hardcode its own list, which meant the canary proved
- * that eight names it had chosen did not leak — not that the names the gate
- * actually strips do not leak. Adding a name to `VERIFY_FORGE_TOKEN_VARS` and
- * forgetting the test, or the reverse, then passed silently. Deriving the list
- * makes that drift impossible: an empty or unparseable answer fails loudly here
- * rather than turning every credential assertion into a vacuous one.
+ * itself. Deriving them makes drift between gate and probe impossible: an empty
+ * or unparseable answer fails loudly here rather than turning every credential
+ * assertion below into a vacuous one.
  */
 function watchlist(): string[] {
   const src = readFileSync(ISOLATION, "utf8");
@@ -210,204 +105,7 @@ function watchlist(): string[] {
   return names;
 }
 
-function fixture(name: string, source: string): string {
-  const f = path.join(root, `${name}.ts`);
-  writeFileSync(f, source);
-  return f;
-}
-
-const CALLER_FIXTURE = fixture(
-  "calls-forge",
-  [
-    'import { spawnSync } from "node:child_process";',
-    'const r = spawnSync("gh", ["api", "user"], { encoding: "utf8" });',
-    'const first = (line: string) => line.split("\\n")[0];',
-    "console.log('STATUS=' + r.status + ' OUT=' + first(r.stdout ?? '') + ' ERR=' + first(r.stderr ?? ''));",
-    "",
-  ].join("\n"),
-);
-
-const PROBE_FIXTURE = fixture(
-  "probes-forge",
-  [
-    'import { spawnSync } from "node:child_process";',
-    'const r = spawnSync("gh", ["--version"], { encoding: "utf8" });',
-    "console.log('PROBE=' + r.status);",
-    // An availability probe must be ANSWERED, and answering it means the real
-    // CLI ran: the real gh prints its version banner. A shim that exits 0 with
-    // nothing, or a probe that silently fell through to the harness, is not a
-    // working probe.
-    "if (!/gh version/.test(r.stdout ?? '')) { console.error('probe not answered by the real CLI: ' + JSON.stringify(r.stdout)); process.exit(1); }",
-    "if (r.status !== 0) { console.error('probe refused'); process.exit(1); }",
-    "",
-  ].join("\n"),
-);
-
-const OWN_FAKE_FIXTURE = fixture(
-  "own-fake-forge",
-  [
-    'import { spawnSync } from "node:child_process";',
-    `const PATH_FAKE = ${JSON.stringify(ownFakeBin)};`,
-    "const env = { ...process.env, PATH: `${PATH_FAKE}:${process.env.PATH}` };",
-    'const r = spawnSync("gh", ["issue", "comment", "1", "--body", "x"], { encoding: "utf8", env });',
-    "if (r.status !== 0) { console.error('own fake refused'); process.exit(1); }",
-    "console.log('OWN=' + (r.stdout ?? '').trim());",
-    "",
-  ].join("\n"),
-);
-
-const ENV_PROBE_FIXTURE = fixture(
-  "env-probe",
-  [
-    "const TOKEN_WATCHLIST = " + JSON.stringify(watchlist()) + ";",
-    "const names = Object.keys(process.env).filter(",
-    // `KEY` is its own alternative, not part of `API_KEY`: the claim this probe
-    // makes is "nothing credential-shaped survived", and a pattern that only
-    // matched the literal `API_KEY` would have called a bare `FOO_SECRET` or an
-    // `X_KEY` clean. Each shape is named on its own so a rename of one family
-    // cannot quietly drop out of the check.
-    "  (k) => /TOKEN|API_KEY|KEY|SECRET|PASSWD|CREDENTIAL/.test(k) || /_CONFIG_DIR$/.test(k),",
-    ");",
-    // Plain concatenation, not template literals: inside this outer string a
-    // backtick-delimited `${x}` is interpolated by THIS file at build time, so
-    // the fixture came out reading undeclared identifiers and printed nothing at
-    // all — which every "(no line)" assertion below then had to catch.
-    "console.log('LEAKY=' + names.sort().join(','));",
-    "console.log('TOKENS=' + names.filter((n) => !/_CONFIG_DIR$/.test(n)).length);",
-    // The gate's own token list, reported back verbatim. An assertion that only
-    // counts leaked credentials cannot tell "none of them leaked" from "that
-    // family was never checked" — it passes for free when the list and the probe
-    // drift apart. Echoing the names that survived lets case 7 assert on the
-    // exact names the gate claims to strip.
-    "console.log('TOKENNAMES=' + TOKEN_WATCHLIST.filter((n) => n in process.env).join(','));",
-    "console.log('GHCFG=' + (process.env.GH_CONFIG_DIR ?? '(unset)'));",
-    "console.log('GLABCFG=' + (process.env.GLAB_CONFIG_DIR ?? '(unset)'));",
-    "",
-  ].join("\n"),
-);
-
-const CLEAN_FIXTURE = fixture("clean", 'console.log("clean");\n');
-
-/**
- * Reports the two forge config dirs and whether each is EMPTY. Empty is the
- * claim: a dir that exists but still holds the operator's `hosts.yml` isolates
- * nothing, so a case that only asserted the variable was set would pass on a
- * gate that exported the real path.
- */
-const CFG_PROBE_FIXTURE = fixture(
-  "cfg-probe",
-  [
-    'import { existsSync, readdirSync } from "node:fs";',
-    "const report = (name: string) => {",
-    "  const dir = process.env[name];",
-    "  if (dir === undefined) return name + '=(unset)';",
-    "  if (!existsSync(dir)) return name + '=MISSING:' + dir;",
-    "  const names = readdirSync(dir);",
-    "  return name + '=' + dir + ':n=' + names.length + ':' + names.join('|');",
-    "};",
-    "console.log(report('GH_CONFIG_DIR'));",
-    "console.log(report('GLAB_CONFIG_DIR'));",
-    "",
-  ].join("\n"),
-);
-
-/** Builds a mutated copy of one gate file next to its unmutated twin. */
-function mutate(target: string, replacements: [string, string][], tag: string): string {
-  const src = readFileSync(target, "utf8");
-  let out = src;
-  for (const [from, to] of replacements) {
-    const hits = src.split(from).length - 1;
-    assert(hits === 1, `mutant source: '${from.slice(0, 48)}…' occurs ${hits}× in ${path.basename(target)}, expected 1`);
-    out = out.replace(from, to);
-  }
-  // The tag names the file. Two mutants of the same source writing to one path
-  // silently overwrote each other, so a case believed to run the deleted-check
-  // loop was really running whichever mutant was built last — a green or red
-  // result that described a different build than its own name.
-  // The mutant must land beside the ORIGINAL, not in the scratch root: the loop
-  // sources its siblings by `dirname ${BASH_SOURCE[0]}`, so a copy in another
-  // directory cannot find verify-git-env.sh or verify-forge-isolation.sh, and
-  // dies at line 148 with "No such file or directory" — which surfaces as a
-  // mutant whose fixture "produced no output", not as a broken build.
-  //
-  // The tag is part of the filename because two mutants of the same source
-  // writing to one path silently overwrote each other: a case believed to run
-  // the deleted-check loop was really running whichever mutant was built last,
-  // and reported a verdict describing a different build than its own name.
-  const outPath = `${target}.mutant-${tag}`;
-  writeFileSync(outPath, out, { mode: 0o755 });
-  return outPath;
-}
-
-const LOOP_MUTANT = mutate(
-  SCRIPT,
-  [
-    // The indentation is the replay loop's own, and it is part of the anchor:
-    // the guard below counts occurrences, so an under-indented anchor would have
-    // matched nothing and been rejected rather than building an UNMUTATED copy.
-    // An earlier version of this anchor carried two spaces where the loop has
-    // four, `mutate` asserted 1 occurrence against a comment line elsewhere, and
-    // M1 reported "the mutant still refuses" for a mutant that changed nothing.
-    [
-      '  if [ -n "$forge_calls" ] && [ "$forge_calls" != "0" ]; then',
-      '  if [ -n "mutant" ] && [ "mutant" != "mutant" ]; then',
-    ],
-  ],
-  "no-violation-check",
-);
-
-// Three separate deletions, each answering "is THIS lever doing the work its
-// case claims?". A replacement that no longer matches the gate would silently
-// build an UNMUTATED copy and report a mutant that proved nothing, which is why
-// `mutate` asserts every anchor occurs exactly once. Each deleted line becomes a
-// comment, so bash parses the same lines and the heredoc that follows the loop
-// header stays syntactically whole.
-const ISO_MUTANT = mutate(
-  ISOLATION,
-  [
-    [
-      '  export GH_CONFIG_DIR="$_forge_iso/gh-config"',
-      "  # MUTANT: no isolated GH_CONFIG_DIR",
-    ],
-    [
-      '  export GLAB_CONFIG_DIR="$_forge_iso/glab-config"',
-      "  # MUTANT: no isolated GLAB_CONFIG_DIR",
-    ],
-    [
-      "  unset $VERIFY_FORGE_TOKEN_VARS",
-      "  # MUTANT: no token scrub",
-    ],
-    // The PATH prefix is what puts the shim in front of the real CLI. Dropping it
-    // leaves the shims generated but never consulted, so a `gh api user` reaches
-    // whatever stands behind them — the harness shim, in these runs.
-    ['    export PATH="$_forge_shim_dir:$PATH"', "    : # MUTANT: no PATH prefix"],
-  ],
-  "no-credential-block",
-);
-
-/**
- * A runner for a mutated copy of the ISOLATION half. That file is a library the
- * loop sources, not a program: running it bare defines the exports, then exits
- * without ever starting a test, and every assertion against its output would
- * read "(no line)" — the shape of a check that cannot fail. So the mutant is
- * sourced by this two-line driver, which reproduces only the loop's `set -u`
- * and the sourcing, and leaves the run to `bun`.
- */
-function isoRunner(mutant: string): string {
-  // Beside the mutant it runs, so the mutant can source its siblings.
-  // The name carries the mutant's OWN basename: the shipped isolation library
-  // has a legal reason to be sourced by a runner too (case 2b drives the loop
-  // through a copy that sources it), and a fixed `.runner` suffix meant the two
-  // collided. The file guard also cannot remove a scratch path it cannot read,
-  // so every artefact this file writes has to be named where it is created.
-  const p = `${mutant}.iso-runner`;
-  writeFileSync(
-    p,
-    ['#!/usr/bin/env bash', 'set -u', `. "${mutant}"`, 'bun run "$@"', ''].join("\n"),
-    { mode: 0o755 },
-  );
-  return p;
-}
+const ENV_PROBE_FIXTURE = envProbeFixture(watchlist());
 
 /** Runs the loop (or a mutated copy of it) over the given fixture files. */
 function runLoop(files: string[], loop: string = SCRIPT, env?: Record<string, string>) {
@@ -425,26 +123,49 @@ function runIsolation(files: string[], isolation: string, env?: Record<string, s
   return runLoop(files, isoRunner(isolation), env);
 }
 
-/**
- * A copy of the LOOP that sources a given isolation file instead of the shipped
- * one. Case 2b needs this shape and not `runIsolation`: the claim is about what
- * a TEST CHILD sees, so a real test must actually run, which only the loop does
- * — sourcing the isolation library alone sets the exports and then exits, so the
- * probe fixture never executes and every assertion reads "(no line)". Case 2b
- * passes the SHIPPED isolation file, so the only thing under test is whether the
- * loop carries the empty-config-dir export through to the child.
- */
-function loopSourcing(isolation: string): string {
-  const src = readFileSync(SCRIPT, "utf8");
-  const needle = '. "$(dirname "${BASH_SOURCE[0]}")/verify-forge-isolation.sh"';
-  assert(
-    src.split(needle).length - 1 === 1,
-    "could not find the loop's isolation source line to redirect it",
-  );
-  const outPath = `${SCRIPT}.sources-${path.basename(isolation)}`;
-  writeFileSync(outPath, src.replace(needle, `. "${isolation}"`), { mode: 0o755 });
-  return outPath;
-}
+const LOOP_MUTANT = mutate(
+  SCRIPT,
+  [
+    // The indentation is the replay loop's own, and it is part of the anchor: an
+    // under-indented anchor matches nothing, `mutate` rejects it, and an earlier
+    // version of this anchor carried two spaces where the loop has four — M1
+    // then reported "the mutant still refuses" for a mutant that changed nothing.
+    [
+      '  if [ -n "$forge_calls" ] && [ "$forge_calls" != "0" ]; then',
+      '  if [ -n "mutant" ] && [ "mutant" != "mutant" ]; then',
+    ],
+  ],
+  "no-violation-check",
+);
+
+// Three separate deletions, each answering "is THIS lever doing the work its
+// case claims?". A replacement that no longer matches the gate would silently
+// build an UNMUTATED copy and report a mutant that proved nothing. Each deleted
+// line becomes a comment, so bash parses the same lines and the heredoc that
+// follows the loop header stays syntactically whole.
+const ISO_MUTANT = mutate(
+  ISOLATION,
+  [
+    [
+      '  export GH_CONFIG_DIR="$_forge_iso/gh-config"',
+      "  # MUTANT: no isolated GH_CONFIG_DIR",
+    ],
+    [
+      '  export GLAB_CONFIG_DIR="$_forge_iso/glab-config"',
+      "  # MUTANT: no isolated GLAB_CONFIG_DIR",
+    ],
+    [
+      "  unset $VERIFY_FORGE_TOKEN_VARS",
+      "  # MUTANT: no token scrub",
+    ],
+    // The PATH prefix is what puts the shim in front of the real CLI. Dropping
+    // it leaves the shims generated but never consulted.
+    ['    export PATH="$_forge_shim_dir:$PATH"', "    : # MUTANT: no PATH prefix"],
+  ],
+  "no-credential-block",
+);
+
+
 
 // ───────────────────────────────────────────── 1. a real forge call is refused
 {
@@ -763,20 +484,11 @@ console.log(exit === 0 ? "\nAll #2787 forge-isolation checks passed." : "\nFAILE
 
 // Mutants are executable code written beside the real libraries, because that
 // is the only place the loop can find the siblings it sources. They are removed
-// here rather than left for the scratch sweep, and the removal is named file by
-// file: `rm -rf "$root"` would not have touched them, and a stray
-// `verify-loop.sh.mutant-*` in lib/ is a second runner waiting to be picked up.
-for (const p of [
-  `${SCRIPT}.mutant-no-violation-check`,
-  `${ISOLATION}.mutant-no-credential-block`,
-  `${ISOLATION}.mutant-no-credential-block.iso-runner`,
-  `${SCRIPT}.sources-${path.basename(ISOLATION)}`,
-]) {
-  try {
-    rmSync(p);
-  } catch {
-    /* never built, or already gone */
-  }
-}
+// explicitly rather than left for the scratch sweep: `rm -rf "$root"` would not
+// have touched them, and unlike the temp root they sit inside the repository,
+// where a stray `verify-loop.sh.mutant-*` in lib/ is a second runner waiting to
+// be picked up by a glob. The harness tracks every path it wrote, so the list
+// cannot go stale as mutants are added or renamed.
+cleanupScratch();
 
 process.exit(exit);
