@@ -148,6 +148,11 @@ for _timing_ceiling_name in timing_ceiling_offenders timing_key; do
 done
 unset _timing_ceiling_name
 
+# The two emitters that append the ceiling verdict and the `TIME` lines to the
+# loop's failure arrays are checked with the rest of this file's function roster,
+# in verify-pool.sh's hard check beside `emit_timing_lines`.
+
+
 # The record lives beside the captures, in the run's private directory. Kept in a
 # variable rather than derived at each call site, so the functions below cannot
 # disagree about which file holds the run's timings.
@@ -333,3 +338,35 @@ EOF
 #
 # So: every print in this file goes to stderr, and a consumer that wants the times
 # reads them where the warnings already go.
+
+# emit_ceiling_verdict — the per-file ceiling's verdict, once the record is
+# complete, appended to the loop's failure arrays.
+#
+# #2449 — an offender joins the loop's `names` (so the summary, the tally and the
+# out-of-band report all count it) paired with the empty capture the digest branch
+# and the #827 echo expect. A file that PASSED but sat over the ceiling therefore
+# fails a run that would otherwise have exited 0: the ceiling is a gate, not a
+# report, and a warning line nobody had to act on was the old behaviour.
+#
+# Runs after the replay loop, not inside it, and that ordering is the contract:
+# the replay's order is load-bearing for two consumers (the `FAILED:` markers and
+# the names/_extra_captures pairing) and a block appended after it disturbs
+# neither. It is also the only correct place — a ceiling row cannot be judged
+# until every job's timing has been recorded.
+emit_ceiling_verdict() {
+  local _offender
+  while IFS= read -r _offender; do
+    [ -n "$_offender" ] || continue
+    names+=("$_offender")
+    _extra_captures+=("")
+  done < <(timing_ceiling_offenders)
+}
+
+# emit_run_timings — the ceiling verdict plus, in normal mode only, the per-test
+# `TIME` lines. Normal mode only because the digest pins its stdout (see the
+# header): the digest's contract is failure detail, and a TIME line there would
+# change what an already-published digest looks like.
+emit_run_timings() {
+  emit_ceiling_verdict
+  if [ "$DIGEST" -eq 0 ]; then emit_timing_lines; fi
+}
