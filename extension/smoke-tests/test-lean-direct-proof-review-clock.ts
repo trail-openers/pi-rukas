@@ -12,6 +12,8 @@
  *  - (C2) a child starts above the line, with its kill outside the allowance, and never at it;
  *  - (C3) the line is read again as the reviewer, and as a fixer, is sent;
  *  - (C4) the classic review still stops at 23 min;
+ *  - (C6) with the caps master switch off the deadline stops nothing, and says nothing;
+ *  - (C7) a re-ask is armed from what the deadline leaves when it is sent, not from the reviewer's arm;
  *  - (C5) a child the deadline ended is named so; one another bound ended is not.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -320,6 +322,43 @@ for (const [left, starts] of [
       /round 1 rejected: review stopped: minutes budget/.test(f.outcome?.reason ?? "") &&
       DEADLINE_CLAUSE.test(f.outcome?.reason ?? ""),
     `(C5) a fixer the deadline ended (${f.outcome?.kind}: ${f.outcome?.reason})`,
+  );
+}
+
+// (C6) PI_ENSEMBLE_DISPATCH_CAPS=0: the review runs, as the classic step does.
+{
+  const r = await direct(reviewer(A, A_REPLY), undefined, {}, undefined, handClock(7 * MIN).on, {
+    ...OFF,
+    PI_ENSEMBLE_DISPATCH_CAPS: "0",
+  });
+  assert(
+    r.children === 1 &&
+      r.outcome?.kind === "done" &&
+      /provenRegression=1/.test(r.outcome.reason ?? ""),
+    `(C6) caps off: the deadline stops nothing (${r.outcome?.reason})`,
+  );
+}
+
+// (C7) the reviewer took 40 of 60 minutes: the re-ask gets what is left outside the allowance.
+{
+  const c = handClock(60 * MIN);
+  const s = seam({ ok: true, text: A_REPLY, usage: USAGE, ms: 9 });
+  const write = reviewer(A, A_REPLY.replace("\nREVIEW: DONE", ""), withSession);
+  const r = await direct(
+    async (spec) => {
+      c.left = 20 * MIN;
+      return write(spec);
+    },
+    undefined,
+    { continueSession: s.fn },
+    undefined,
+    c.on,
+    OFF,
+  );
+  const bound = s.asks[0]?.boundMs ?? Number.POSITIVE_INFINITY;
+  assert(
+    r.outcome?.kind === "done" && bound <= 12 * MIN,
+    `(C7) the re-ask is armed as it is sent (${bound} ms: ${r.outcome?.reason})`,
   );
 }
 
