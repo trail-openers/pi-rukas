@@ -60,6 +60,7 @@ import {
   proveFinding,
   treeRelative,
 } from "./lean-direct-proof-review-checks.ts";
+import { type ProofNormalised, normalisedNote } from "./lean-direct-proof-review-normalise.ts";
 import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
 import { type ReaskOpts, reaskProofReply } from "./lean-direct-proof-review-reask.ts";
 import { type PathNote, pathRefusals, repathRefused } from "./lean-direct-proof-review-repath.ts";
@@ -161,6 +162,8 @@ export async function directProofReview(
   let judged: Judged[] = [];
   let total = 0;
   let reaskTag = "";
+  // What reading each reply normalised, and the heading it skipped: disclosed on every arm.
+  const normalised: (ProofNormalised | undefined)[] = [];
   // #2758: the evidence the record is written from, and the reason's token naming it.
   const evidence = new ProofEvidence();
   let stated: ProofFinding[] = [];
@@ -191,13 +194,17 @@ export async function directProofReview(
     });
     return recordTag;
   };
+  const tail = (): string => {
+    const note = normalisedNote(normalised);
+    return `${reaskTag}${note.token}${persist()}${note.skipped}${disclosure(judged)}`;
+  };
   const cost = (): Partial<Outcome> =>
     rows.length === 0 ? {} : { dispatches: rows.slice(-DISPATCHES_MAX_ROWS) };
   // The engine's error route, RETURNED rather than thrown so the record keeps a reason and the rows.
   const incomplete = (why: string): Outcome => ({
     kind: "error",
     message: `review incomplete: ${why}`,
-    reason: `review incomplete: ${why}; ${telemetry(judged, total)}${reaskTag}${persist()}${disclosure(judged)}`,
+    reason: `review incomplete: ${why}; ${telemetry(judged, total)}${tail()}`,
     ...cost(),
   });
   const stopped = (): string | undefined => {
@@ -282,7 +289,9 @@ export async function directProofReview(
       const unreadable = `the reviewer's reply was unreadable: ${reply.why}`;
       // Until a readable answer replaces them, the first reply's grammar-valid findings are what the
       // record holds: stated, and never run.
-      stated = proofReplyEvidence(result.text ?? "").valid.map((f) => treeRelative(scratch, f));
+      const first = proofReplyEvidence(result.text ?? "");
+      normalised.push(first.normalised);
+      stated = first.valid.map((f) => treeRelative(scratch, f));
       unjudged = { verdict: "not-checked", why: "review incomplete before checks ran" };
       // The check files the reviewer wrote, read by the same rule the run uses (untracked, inside
       // the tree): an unreadable review's checks are the record's most wanted bytes.
@@ -313,6 +322,7 @@ export async function directProofReview(
       reply = again;
       reaskTag = ` reask=true${reaskTag}`;
     }
+    normalised.push(reply.normalised);
     total = reply.findings.length;
     // CRITICAL first, so the cap never skips the most serious findings; a stable sort keeps
     // the reviewer's own order within a severity (after a re-ask, the first reply's verbatim
@@ -340,6 +350,7 @@ export async function directProofReview(
     });
     const findings = repath.findings;
     paths = repath.notes;
+    normalised.push(repath.normalised);
     if (repath.asked > 0) {
       const n = [...repath.notes.values()].filter((p) => p.repathed).length;
       reaskTag += ` reaskPaths=${String(repath.asked)} repathed=${String(n)}`;
@@ -454,7 +465,7 @@ export async function directProofReview(
     if (fix?.incomplete !== undefined) return incomplete(`${fix.incomplete}; ${fix.summary}`);
     return {
       kind: "done",
-      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? "disclose-only:" : `${fix.summary};`} ${telemetry(judged, total)}${reaskTag}${persist()}${disclosure(judged)}`,
+      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? "disclose-only:" : `${fix.summary};`} ${telemetry(judged, total)}${tail()}`,
       ...cost(),
     };
   } finally {

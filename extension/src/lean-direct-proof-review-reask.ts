@@ -42,6 +42,7 @@ import {
   proofReplyEvidence,
   treeRelative,
 } from "./lean-direct-proof-review-checks.ts";
+import type { ProofNormalised } from "./lean-direct-proof-review-normalise.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { type BudgetArms, type DispatchUsageRow, budgetSentence } from "./lean/step-budget.ts";
 import { adversarialChildBoundMs } from "./review-bounds.ts";
@@ -67,7 +68,7 @@ const UNSPAWNED: ReadonlySet<string> = new Set(["no-session", "unverified-role",
 /** The re-ask's answer, or why there is none; `ran` says whether a child was spent on it, and
  *  `firstShaped` how many finding-shaped lines the first reply carried (it rides the reason). */
 export type ProofReaskResult = { firstShaped: number; ran: boolean } & (
-  | { ok: true; findings: ProofFinding[] }
+  | { ok: true; findings: ProofFinding[]; normalised?: ProofNormalised }
   | { ok: false; why: string }
 );
 
@@ -210,6 +211,6 @@ export async function reaskProofReply(
     reply.findings.map((f) => treeRelative(opts.cwd, f)),
   );
   return "findings" in held
-    ? { ...head, ok: true, findings: held.findings }
+    ? { ...reply, ...head, findings: held.findings }
     : { ...head, ok: false, why: `its answer fell short of the first reply: ${held.short}` };
 }

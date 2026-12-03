@@ -11,8 +11,9 @@ import type {
 
 export const CHECK = "proof-checks/add.sh";
 export const FINDING = `FINDING: HIGH | ${CHECK} | sh ${CHECK} | a is no longer 1`;
-/** The c55 conan reply's shape: a heading the parser reads as a malformed finding line. */
-export const HEADED = `I wrote one check.\n\nFindings (all red at base too - gaps in the fix, not proven regressions; base has no validation at all):\n${FINDING}\nREVIEW: DONE`;
+/** The c55 conan reply's shape, with text after the parenthesis: a heading the normaliser will not
+ *  skip, so the parser reads it as a malformed finding line. */
+export const HEADED = `I wrote one check.\n\nFindings (all red at base too - gaps in the fix, not proven regressions; base has no validation at all) and notes:\n${FINDING}\nREVIEW: DONE`;
 export const SESSION = "/sessions/proof-reviewer.jsonl";
 export const USAGE = { input: 11, output: 7, cacheRead: 0, cacheWrite: 0, cost: 0.01, turns: 1 };
 /** What a stub reviewer adds to its result so the step has a session to resume. */

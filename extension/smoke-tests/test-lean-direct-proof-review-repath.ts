@@ -182,7 +182,7 @@ for (const [tag, text, why] of [
 {
   const s = seam({ ok: true, text: `${TRACKED}\nREVIEW: DONE`, usage: USAGE, ms: 9 });
   const r = await direct(
-    reviewer({}, `Findings (a heading):\n${TRACKED}\nREVIEW: DONE`, withSession),
+    reviewer({}, `Findings: a heading:\n${TRACKED}\nREVIEW: DONE`, withSession),
     undefined,
     { continueSession: s.fn },
   );

@@ -19,6 +19,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "./exec.ts";
 import { type ProofRunRecord, runRecord } from "./lean-direct-proof-record.ts";
+import {
+  type ProofNormalised,
+  normaliseProofLines,
+  statesFinding,
+} from "./lean-direct-proof-review-normalise.ts";
 
 export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
 export type ProofSeverity = (typeof PROOF_SEVERITIES)[number];
@@ -33,7 +38,9 @@ export interface ProofFinding {
   claim: string;
 }
 
-export type ProofReply = { ok: true; findings: ProofFinding[] } | { ok: false; why: string };
+export type ProofReply =
+  | { ok: true; findings: ProofFinding[]; normalised?: ProofNormalised }
+  | { ok: false; why: string };
 
 /** What one finding's runs proved, and why not when they did not. */
 export interface ProofVerdict {
@@ -79,13 +86,15 @@ const FINDING_TABLE_ROW = /^\s*\|.*finding/i;
 
 /**
  * Read the reviewer's reply. Strict: the last non-empty line is `REVIEW: DONE`, and every line that
- * looks like a finding (a bullet, bold, backticks, another case) must match the grammar exactly, or
- * the reply is unreadable. A dropped finding would read as a clean review.
+ * looks like a finding must match the grammar exactly once the closed set of formatting repairs is
+ * applied (`lean-direct-proof-review-normalise.ts`), or the reply is unreadable. So is a reply with
+ * no finding in grammar that states one in prose. A dropped finding would read as a clean review.
  */
 export function parseProofReply(text: string): ProofReply {
-  const lines = text.split("\n").map((l) => l.trim());
-  const last = [...lines].reverse().find((l) => l !== "");
+  const raw = text.split("\n").map((l) => l.trim());
+  const last = [...raw].reverse().find((l) => l !== "");
   if (last !== REVIEW_DONE) return { ok: false, why: `the last line is not "${REVIEW_DONE}"` };
+  const { lines, normalised } = normaliseProofLines(raw, inGrammar, REVIEW_DONE);
   const findings: ProofFinding[] = [];
   for (const line of lines) {
     if (!shapedLikeFinding(line)) continue;
@@ -94,8 +103,13 @@ export function parseProofReply(text: string): ProofReply {
       return { ok: false, why: `an unreadable finding line: ${line.slice(0, 160)}` };
     findings.push(finding);
   }
-  return { ok: true, findings };
+  const prose = findings.length === 0 ? lines.find(statesFinding) : undefined;
+  if (prose !== undefined)
+    return { ok: false, why: `a finding stated outside the grammar: ${prose.slice(0, 160)}` };
+  return { ok: true, findings, ...(normalised === undefined ? {} : { normalised }) };
 }
+
+const inGrammar = (line: string): boolean => readFindingLine(line) !== undefined;
 
 const shapedLikeFinding = (line: string): boolean =>
   LOOKS_LIKE_FINDING.test(line) || FINDING_TABLE_ROW.test(line);
@@ -115,18 +129,28 @@ function readFindingLine(line: string): ProofFinding | undefined {
 /**
  * What a reply carried, whatever else made it unreadable (#2757): how many lines were SHAPED like a
  * finding, and which of them were grammar-valid. A re-ask is held to this evidence, so a re-asked
- * answer can never silently drop or downgrade what the first reply already wrote in grammar.
+ * answer can never silently drop or downgrade what the first reply already wrote in grammar. The
+ * lines are the ones `parseProofReply` reads; with none in grammar, a finding stated in prose counts
+ * as shaped, so an answer of no findings cannot stand over it.
  */
-export function proofReplyEvidence(text: string): { shaped: number; valid: ProofFinding[] } {
+export function proofReplyEvidence(text: string): {
+  shaped: number;
+  valid: ProofFinding[];
+  normalised?: ProofNormalised;
+} {
   let shaped = 0;
   const valid: ProofFinding[] = [];
-  for (const line of text.split("\n").map((l) => l.trim())) {
+  const raw = text.split("\n").map((l) => l.trim());
+  const { lines, normalised } = normaliseProofLines(raw, inGrammar, REVIEW_DONE);
+  for (const line of lines) {
     if (!shapedLikeFinding(line)) continue;
     shaped++;
     const finding = readFindingLine(line);
     if (finding !== undefined) valid.push(finding);
   }
-  return { shaped, valid };
+  if (valid.length === 0)
+    shaped += lines.filter((l) => !shapedLikeFinding(l) && statesFinding(l)).length;
+  return { shaped, valid, ...(normalised === undefined ? {} : { normalised }) };
 }
 
 /** Output that says the check FAILED ON AN ASSERTION: the only red that can prove anything. */

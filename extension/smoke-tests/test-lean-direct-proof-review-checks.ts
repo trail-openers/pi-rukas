@@ -107,7 +107,6 @@ const noAssertion = finding("bare.sh", 'echo "something went wrong"; exit 1\n');
     ["P7 bold", "**FINDING:** CRITICAL | a.sh | sh a.sh | broken"],
     ["P8 backticks", "`FINDING: CRITICAL | a.sh | sh a.sh | broken`"],
     ["P9 case", "Finding: CRITICAL | a.sh | sh a.sh | broken"],
-    ["P10 lower severity", "FINDING: critical | a.sh | sh a.sh | broken"],
     ["P11 trailing pipe", "FINDING: HIGH | a.sh | sh a.sh | broken |"],
     ["P12 empty field", "FINDING: HIGH || a.sh | sh a.sh | broken"],
   ];
@@ -115,6 +114,11 @@ const noAssertion = finding("bare.sh", 'echo "something went wrong"; exit 1\n');
     const r = parseProofReply(`${line}\nREVIEW: DONE`);
     assert(!r.ok, `(${tag}) a finding-like line off the grammar is unreadable: ${line}`);
   }
+  const lower = parseProofReply("FINDING: critical | a.sh | sh a.sh | broken\nREVIEW: DONE");
+  assert(
+    lower.ok && lower.findings.length === 1 && lower.findings[0]?.severity === "CRITICAL",
+    `(P10) a known severity in another case is read (${JSON.stringify(lower)})`,
+  );
   const looksLike: [string, string][] = [
     ["P14 numbered", "FINDING 1: CRITICAL | a.sh | sh a.sh | broken"],
     ["P15 hash-numbered", "Finding #1: CRITICAL | a.sh | sh a.sh | broken"],

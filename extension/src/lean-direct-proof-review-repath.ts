@@ -21,11 +21,13 @@ import {
   PROOF_SEVERITIES,
   type PathRefusal,
   type ProofFinding,
+  type ProofReply,
   REVIEW_DONE,
   checkPathRule,
   parseProofReply,
   treeRelative,
 } from "./lean-direct-proof-review-checks.ts";
+import type { ProofNormalised } from "./lean-direct-proof-review-normalise.ts";
 import { type ReaskOpts, askReviewerOnce } from "./lean-direct-proof-review-reask.ts";
 import { trackedAt } from "./lean-direct-proof-review-tree.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -81,12 +83,11 @@ export function repathPrompt(refused: readonly (readonly [ProofFinding, PathRefu
  * was not re-pathed. A wrong count or an unreadable answer re-paths none.
  */
 function readAnswer(
-  text: string,
+  reply: ProofReply,
   cwd: string,
   refused: readonly ProofFinding[],
   others: readonly ProofFinding[],
 ): (ProofFinding | string)[] {
-  const reply = parseProofReply(text);
   if (!reply.ok) return refused.map(() => `its answer was unreadable: ${reply.why}`);
   if (reply.findings.length !== refused.length)
     return refused.map(
@@ -115,6 +116,8 @@ export type RepathOutcome = {
   /** How many findings a re-ask child was asked about (0: no child ran), and whether one ran. */
   asked: number;
   ran: boolean;
+  /** What reading the answer normalised, for the reason. */
+  normalised?: ProofNormalised;
 };
 
 /**
@@ -150,7 +153,8 @@ export async function repathRefused(
   const out = { asked: asked.ran ? blocking.length : 0, ran: asked.ran };
   if (!asked.ok) return { ...miss(asked.ran ? asked.why : `no re-ask: ${asked.why}`), ...out };
   const others = o.findings.filter((f) => !blocking.includes(f));
-  const answers = readAnswer(asked.text, o.reask.cwd, blocking, others);
+  const reply = parseProofReply(asked.text);
+  const answers = readAnswer(reply, o.reask.cwd, blocking, others);
   const swap = new Map<ProofFinding, ProofFinding>();
   blocking.forEach((f, i) => {
     const a = answers[i] as ProofFinding | string;
@@ -162,5 +166,11 @@ export async function repathRefused(
       swap.set(f, a);
     }
   });
-  return { ...out, findings: o.findings.map((f) => swap.get(f) ?? f), notes };
+  const normalised = reply.ok && swap.size > 0 ? reply.normalised : undefined;
+  return {
+    ...out,
+    findings: o.findings.map((f) => swap.get(f) ?? f),
+    notes,
+    ...(normalised === undefined ? {} : { normalised }),
+  };
 }

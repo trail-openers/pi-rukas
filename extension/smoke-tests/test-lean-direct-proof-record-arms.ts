@@ -139,7 +139,7 @@ function refuseReset(n: number): ReviewDeps["exec"] {
 // the check file the reviewer wrote.
 {
   const s = seam({ ok: true, text: "Findings:\n- HIGH: x\nREVIEW: DONE", usage: USAGE, ms: 9 });
-  const first = `Findings (a heading the grammar refuses):\n${FINDING}\nREVIEW: DONE`;
+  const first = `Findings: a heading the grammar refuses:\n${FINDING}\nREVIEW: DONE`;
   const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, first, withSession), undefined, {
     continueSession: s.fn,
   });
@@ -166,7 +166,7 @@ function refuseReset(n: number): ReviewDeps["exec"] {
   const s = seam({ ok: true, text: "Findings:\n- HIGH: x\nREVIEW: DONE", usage: USAGE, ms: 9 });
   const tracked = "FINDING: HIGH | a.ts | sh a.ts | a is a source";
   const r = await direct(
-    reviewer({}, `Findings (a heading):\n${tracked}\nREVIEW: DONE`, withSession),
+    reviewer({}, `Findings: a heading:\n${tracked}\nREVIEW: DONE`, withSession),
     undefined,
     { continueSession: s.fn },
   );
@@ -181,7 +181,7 @@ function refuseReset(n: number): ReviewDeps["exec"] {
 // is best-effort, so the step still returns its incomplete reason instead of throwing.
 {
   const s = seam({ ok: true, text: "Findings:\n- HIGH: x\nREVIEW: DONE", usage: USAGE, ms: 9 });
-  const first = `Findings (a heading the grammar refuses):\n${FINDING}\nREVIEW: DONE`;
+  const first = `Findings: a heading the grammar refuses:\n${FINDING}\nREVIEW: DONE`;
   const writes = reviewer({ [CHECK]: REGRESSION_CHECK }, first, withSession);
   const locked: ReviewDeps["dispatch"] = async (spec) => {
     const out = await writes(spec);

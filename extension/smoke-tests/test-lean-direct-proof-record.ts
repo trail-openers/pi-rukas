@@ -139,7 +139,7 @@ assert(
 // (P3) a re-ask: the first reply's grammar-valid finding is not flagged; the answer's addition is.
 {
   const extra = "FINDING: LOW | proof-checks/g.sh | sh proof-checks/g.sh | a is 2";
-  const first = `Findings (a heading the grammar refuses):\n${FINDING}\nREVIEW: DONE`;
+  const first = `Findings: a heading the grammar refuses:\n${FINDING}\nREVIEW: DONE`;
   const s = seam({ ok: true, text: `${FINDING}\n${extra}\nREVIEW: DONE`, usage: USAGE, ms: 9 });
   const r = await direct(
     reviewer({ [CHECK]: REGRESSION_CHECK, "proof-checks/g.sh": GUARD_CHECK }, first, withSession),
