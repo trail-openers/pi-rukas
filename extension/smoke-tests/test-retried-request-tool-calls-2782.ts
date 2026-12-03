@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * #2782 — a retried child request drops earlier tool calls from the dispatch result.
+ * #2782 — the calls a retried request made are the dispatch's calls.
  *
  * Pi's `runAgentLoopContinue` starts each in-process retry with a NEW message list,
  * so every `agent_end` carries only its own segment, and `spawn.ts` keeps the last of
@@ -12,7 +12,10 @@
  * substituted by `PI_ENSEMBLE_PI_BIN` prints the JSONL lines of one dispatch and
  * behaves about its stdin the way the pinned pi's rpc mode does (`lib/rpc-eof-stub.ts`
  * — the existing rig, so no new one), and the assertions read the `DispatchResult` the
- * spawn built. No pi binary, no model, no token spend.
+ * spawn built. No pi binary, no model, no token spend. The segment shapes come from
+ * `fixtures/segment-events-2782.ts`; the rows about an id reused by another call and
+ * about a malformed event live in the sibling suite
+ * `test-retried-request-call-identity-2782.ts`.
  *
  * The rules this file pins (the issue's decisions):
  *   (a) a call made before a retry is listed, together with the calls after it;
@@ -24,19 +27,17 @@
  *       `JSON.stringify` decides the row;
  *   (d) `text` stays the FINAL segment's text — a verdict line a retry superseded
  *       never becomes the answer;
- *   (e) a call pi re-emits in two consecutive segments' message lists is listed once;
+ *   (e) a call pi re-emits in two consecutive segments' message lists is listed once,
+ *       and a call Pi stamped no id for is not merged with its own re-emission;
  *   (f) a call whose result never arrived is a listed call with no result row — the
- *       shape the collapse already gives a resultless call, not a new one;
+ *       shape the collapse already gives a resultless call, not a new one — and a
+ *       result whose call was never listed is dropped with it;
  *   (g) the counts stay the live path's: `reconcileObservedCounts` agrees with what the
- *       result lists;
- *   (h) a tool-call id reused by a DIFFERENT call is not a merge — providers restart
- *       ids per request, so id+name+arguments is the identity, and two calls that
- *       differ in any of the three are two calls, each with its own result;
- *   (i) the accumulator folds as events arrive and retains nothing beyond its budget:
- *       a pathological stream leaves the retained set at the cap, marks the result
- *       `toolUsesTruncated`, and a normal stream does not carry the key at all;
- *   (j) a malformed `agent_end` is an empty event, not a failed dispatch — the fold
- *       and the pump that calls it both survive it.
+ *       result lists.
+ *
+ * The retention budget and its truncation mark are the sibling suite
+ * `test-retried-request-retention-2782.ts`; the call identity rules and the malformed
+ * events are `test-retried-request-call-identity-2782.ts`.
  *
  * A `willRetry` segment is deliberately NOT a source of calls: pi replays that turn
  * with a new message list, so a call the child was still deciding to make is not one
@@ -48,25 +49,27 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { PiJsonEvent } from "../src/pi-event-shapes.ts";
 import { emptyRunningState, ingestEvent } from "../src/progress.ts";
-import type { PiJsonEvent, PiMessage } from "../src/pi-event-shapes.ts";
 import { collapseEvents } from "../src/spawn-collapse-events.ts";
-import {
-  InFlightTools,
-  createStdoutLineHandler,
-} from "../src/spawn-inflight.ts";
-import { ChildProgress } from "../src/child-progress.ts";
-import {
-  SEGMENT_MAX_BYTES,
-  SEGMENT_MAX_CALLS,
-  collapseDispatch,
-  createDispatchSegments,
-  type DispatchSegments,
-} from "../src/spawn-segments.ts";
+import { collapseDispatch, createDispatchSegments } from "../src/spawn-segments.ts";
 import { reconcileObservedCounts } from "../src/spawn-support.ts";
 import { spawnSpecialist } from "../src/spawn.ts";
+import {
+  END,
+  call,
+  callNoId,
+  canonical,
+  describeCalls,
+  errored,
+  linesOf,
+  names,
+  result,
+  rows,
+  said,
+} from "./fixtures/segment-events-2782.ts";
 import { gitTestEnv } from "./lib/git-test-env.ts";
-import { createRpcStubStage, type StubConfig } from "./lib/rpc-eof-stub.ts";
+import { type StubConfig, createRpcStubStage } from "./lib/rpc-eof-stub.ts";
 
 // The child is the rpc stub, never a Pi process, but the dispatch reaches the real
 // `child_process.spawn` seam the offline suite forbids by default. Restored in the
@@ -106,90 +109,13 @@ async function dispatch(cfg: StubConfig) {
   );
 }
 
-const linesOf = (events: readonly unknown[]): string[] => events.map((e) => JSON.stringify(e));
-
-// ── The shapes Pi emits ─────────────────────────────────────────────────────────
-
-function call(id: string, name: string, args: Record<string, unknown>): PiMessage {
-  return {
-    role: "assistant",
-    model: "test-model",
-    provider: "test",
-    api: "anthropic-messages",
-    stopReason: "toolUse",
-    usage: { input: 10, output: 5 },
-    content: [{ type: "toolCall", id, name, arguments: args }],
-  };
-}
-
-function result(id: string, name: string, isError: boolean, text: string): PiMessage {
-  return {
-    role: "toolResult",
-    toolCallId: id,
-    toolName: name,
-    isError,
-    content: [{ type: "text", text }],
-  };
-}
-
-function said(text: string, stopReason = "end_turn"): PiMessage {
-  return {
-    role: "assistant",
-    model: "test-model",
-    provider: "test",
-    api: "anthropic-messages",
-    stopReason,
-    usage: { input: 2, output: 3 },
-    content: [{ type: "text", text }],
-  };
-}
-
-/** A 429 the way pi-ai's providers record one: a synthetic assistant turn whose stop
- * reason is `error`, whose content is empty, and whose message names the status. */
-function errored(message: string): PiMessage {
-  return {
-    role: "assistant",
-    model: "test-model",
-    provider: "test",
-    stopReason: "error",
-    errorMessage: message,
-    content: [],
-  };
-}
-
-const END = (messages: PiMessage[], willRetry?: boolean): PiJsonEvent => ({
-  type: "agent_end",
-  messages,
-  ...(willRetry === undefined ? {} : { willRetry }),
-});
-
-/** The names on `toolUses`, in order — the shape every reader walks. */
-function names(toolUses: readonly unknown[]): string[] {
-  return toolUses.map((tu) => (tu as { name?: string }).name ?? "");
-}
-
-/** The ids on `toolResults`, in order. */
-function rows(r: { toolResults?: Array<{ toolCallId: string }> }): string {
-  return (r.toolResults ?? []).map((x) => x.toolCallId).join();
-}
-
-/** One `toolUses` entry as the caller identifies it: what it ran, and on what. */
-function describeCalls(toolUses: readonly unknown[]): string {
-  return toolUses
-    .map((tu) => {
-      const b = tu as { name?: string; arguments?: Record<string, unknown> };
-      return `${b.name ?? "?"}(${JSON.stringify(b.arguments ?? {})})`;
-    })
-    .join(", ");
-}
-
 /**
  * The pump, driven the way `spawn.ts` drives it: every `agent_end` reaches the
  * accumulator in arrival order and the last assistant `message_end` the fallback slot.
  * For the rows that judge the collapse alone, with no process involved.
  */
 function pump(events: readonly unknown[]): {
-  segments: DispatchSegments;
+  segments: ReturnType<typeof createDispatchSegments>;
   lastAssistantMessageEnd: PiJsonEvent | null;
 } {
   const segments = createDispatchSegments();
@@ -204,22 +130,6 @@ function pump(events: readonly unknown[]): {
   return { segments, lastAssistantMessageEnd };
 }
 
-/**
- * A JSON value reduced to a canonical string: object keys sorted, so the golden
- * compares on content and not on the order `collapseEvents` happened to build its
- * literal in. Arrays keep their order — `toolUses` order IS a rule this file pins.
- */
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-}
-
 try {
   // ── (a) a call, then a 429 pi retries, then the closing call and the answer ────
 
@@ -227,7 +137,10 @@ try {
     const events = [
       END([call("call-1", "bash", { command: "ls" })], true),
       END([errored("429 too many requests")], true),
-      END([call("call-1", "bash", { command: "ls" }), result("call-1", "bash", false, "a.ts")], true),
+      END(
+        [call("call-1", "bash", { command: "ls" }), result("call-1", "bash", false, "a.ts")],
+        true,
+      ),
       END([call("call-2", "read", { path: "src/a.ts" }), result("call-2", "read", false, "code")]),
       END([said("All green.")]),
     ];
@@ -350,88 +263,20 @@ try {
     // incidental one: an id-LESS call cannot be identified by id, so the only thing
     // that could merge the two copies is a content rule. Deleting the fold's identity
     // check leaves both copies of every replay listed and fails here.
-    const idless = (): PiMessage => ({
-      role: "assistant",
-      model: "test-model",
-      stopReason: "toolUse",
-      usage: { input: 1, output: 1 },
-      content: [{ type: "toolCall", name: "bash", arguments: { command: "ls" } }],
-    });
-    const { segments } = pump([END([idless()], true), END([idless()], true), END([idless()])]);
-    const set = segments.calls();
+    const { segments } = pump([
+      END([callNoId("bash", { command: "ls" })], true),
+      END([callNoId("bash", { command: "ls" })], true),
+      END([callNoId("bash", { command: "ls" })]),
+    ]);
     assert(
-      set.toolUses.length === 3,
-      `(e) an id-less call is unidentifiable, so each copy rides as itself and none merges (got ${String(set.toolUses.length)})`,
+      segments.calls().toolUses.length === 3,
+      `(e) an id-less call is unidentifiable, so each copy rides as itself and none merges (got ${String(segments.calls().toolUses.length)})`,
     );
     const replayed = call("call-1", "bash", { command: "ls" });
     const merged = pump([END([replayed], true), END([replayed], true), END([replayed])]);
     assert(
       merged.segments.calls().toolUses.length === 1,
       `(e) and the same call WITH its id, re-emitted byte-identically, is one entry (got ${String(merged.segments.calls().toolUses.length)})`,
-    );
-  }
-
-  // ── (h) an id reused by a different call is a different call ───────────────────
-  //
-  // Providers restart tool-call ids per request: the `call_1` before a retry and the
-  // `call_1` after it are usually two tools. Collapsing them by id alone drops the
-  // later call from `toolUses` while its `toolResults` row survives — the two lists
-  // then contradict each other, and a lens reader judges the surviving call's
-  // arguments (`lens-unproven-high.ts`, `work-driver-plan-calls.ts`).
-
-  {
-    // (h1) same id, DIFFERENT tool: both listed, each result on its own call.
-    const events = [
-      END([call("call-1", "read", { path: "OTHER.ts" }), result("call-1", "read", false, "other")], true),
-      END([call("call-1", "bash", { command: "make test" }), result("call-1", "bash", false, "green")]),
-      END([said("Both ran.")]),
-    ];
-    const r = await dispatch({ stdoutLines: linesOf(events), printOnPrompt: true });
-    assert(
-      names(r.toolUses).join() === "read,bash",
-      `(h1) an id reused by another tool lists BOTH calls (got ${describeCalls(r.toolUses)})`,
-    );
-    const byCall = (r.toolResults ?? []).map((x) => `${x.toolName}:${x.text}`).join(",");
-    assert(
-      byCall === "read:other,bash:green",
-      `(h1) and each result sits on the call it belongs to (got ${JSON.stringify(byCall)})`,
-    );
-  }
-
-  {
-    // (h2) same id, DIFFERENT arguments: two calls of one tool, two rows.
-    const events = [
-      END([call("call-1", "bash", { command: "ls" }), result("call-1", "bash", false, "a.ts")], true),
-      END([call("call-1", "bash", { command: "make test" }), result("call-1", "bash", false, "green")]),
-      END([said("Both ran.")]),
-    ];
-    const r = await dispatch({ stdoutLines: linesOf(events), printOnPrompt: true });
-    assert(
-      r.toolUses.length === 2 && names(r.toolUses).join() === "bash,bash",
-      `(h2) an id reused with other arguments lists both calls (got ${describeCalls(r.toolUses)})`,
-    );
-    assert(
-      (r.toolResults ?? []).map((x) => x.text).join(",") === "a.ts,green",
-      `(h2) with one row each, in the order the child received them (got ${JSON.stringify((r.toolResults ?? []).map((x) => x.text))})`,
-    );
-  }
-
-  {
-    // (h3) the join's tie-break: two kept calls share id AND name, and the result that
-    // arrives for the SECOND one lands on it, not on the first that was still waiting.
-    const { segments } = pump([
-      END([call("call-1", "bash", { command: "ls" })], true),
-      END([call("call-1", "bash", { command: "make test" }), result("call-1", "bash", false, "green")]),
-    ]);
-    const set = segments.calls();
-    assert(
-      set.toolResults.length === 1 && set.toolResults[0]?.text === "green",
-      `(h3) the lone result joins the newer of the two same-id calls (got ${JSON.stringify(set.toolResults)})`,
-    );
-    // And the first one still reads as a call the child made: listed, no row.
-    assert(
-      set.toolUses.length === 2,
-      `(h3) with the older call still listed as a call without a result (got ${String(set.toolUses.length)})`,
     );
   }
 
@@ -583,166 +428,6 @@ try {
     assert(
       r.toolUses.length === FED_CALLS,
       `(g) and the replay lists the same ${String(FED_CALLS)} call — the pre-retry one (got ${describeCalls(r.toolUses)})`,
-    );
-  }
-
-  // ── (i) the accumulator is bounded, and says so ────────────────────────────────
-
-  {
-    // A pathological stream: 3000 segments, each carrying one 100 KiB argument —
-    // ~300 MB of argument text, past both the byte ceiling and any honest dispatch.
-    // Built in memory here, as the child would print it; nothing beyond what the cap
-    // allows is retained by the accumulator.
-    const SEGMENTS = 3000;
-    const pad = "x".repeat(100 * 1024);
-    const events: PiJsonEvent[] = [];
-    for (let i = 0; i < SEGMENTS; i++) {
-      events.push(
-        END(
-          [
-            call(`call-${i}`, "write", { path: `src/${i}.ts`, content: pad }),
-            result(`call-${i}`, "write", false, "ok"),
-          ],
-          true,
-        ),
-      );
-    }
-    events.push(END([said("Wrote them all.")]));
-
-    const heapBefore = process.memoryUsage().heapUsed;
-    const started = Date.now();
-    const { segments } = pump(events);
-    const set = segments.calls();
-    const elapsedMs = Date.now() - started;
-    const heapGrew = process.memoryUsage().heapUsed - heapBefore;
-
-    assert(
-      set.truncated === true,
-      "(i) a stream past the retention budget is reported as truncated",
-    );
-    assert(
-      set.toolUses.length < SEGMENTS && set.toolUses.length > 0,
-      `(i) the fold stopped at the budget instead of keeping all ${String(SEGMENTS)} (kept ${String(set.toolUses.length)})`,
-    );
-    assert(
-      set.toolUses.length <= SEGMENT_MAX_CALLS,
-      `(i) and never past its call ceiling of ${String(SEGMENT_MAX_CALLS)} (kept ${String(set.toolUses.length)})`,
-    );
-    // The retained bytes are what the budget counts; the fixture itself is the test's
-    // own allocation, so the assertion is on the retained set, not on the process.
-    const retained = set.toolUses.reduce((sum, tu) => {
-      const args = (tu as { arguments?: unknown }).arguments;
-      return sum + (typeof args === "string" ? args.length : JSON.stringify(args ?? "").length);
-    }, 0);
-    assert(
-      retained <= SEGMENT_MAX_BYTES,
-      `(i) retained argument text stays within its ${String(SEGMENT_MAX_BYTES)}-byte ceiling (kept ${String(retained)})`,
-    );
-    assert(
-      set.toolResults.length > 0 && set.toolResults.length <= set.toolUses.length,
-      `(i) rows stay a subset of the listed calls when the budget bites (${String(set.toolResults.length)} rows for ${String(set.toolUses.length)} calls)`,
-    );
-    // Folding 3000 segments is a linear pass over the child's stream; the quadratic
-    // shape this replaces re-read the whole stream at every boundary.
-    assert(
-      elapsedMs < 30_000,
-      `(i) and folding the whole stream took ${String(elapsedMs)}ms, not a re-read per segment`,
-    );
-    // Generous: the fixture's own ~300 MB of strings is this test's allocation and GC
-    // may not have collected it; a retained ~32 MB plus working set must stay well
-    // under a gigabyte, which is where the unbounded shape ran out of room.
-    assert(
-      heapGrew < 1024 * 1024 * 1024,
-      `(i) heap growth for the pathological stream stayed bounded (${String(Math.round(heapGrew / 1024 / 1024))} MB)`,
-    );
-  }
-
-  {
-    // The same stream at a size an honest child reaches: nothing is lost, and the key
-    // is absent — a reader must be able to tell "complete" from "not truncated yet".
-    const events = [
-      END([call("call-1", "bash", { command: "ls" }), result("call-1", "bash", false, "a.ts")], true),
-      END([call("call-2", "read", { path: "a.ts" }), result("call-2", "read", false, "code")]),
-      END([said("Done.")]),
-    ];
-    const { segments } = pump(events);
-    const set = segments.calls();
-    assert(
-      set.truncated === false && set.toolUses.length === 2,
-      `(i) an ordinary stream is complete and unmarked (truncated=${String(set.truncated)}, ${String(set.toolUses.length)} calls)`,
-    );
-  }
-
-  // ── (j) a malformed event is an empty event, not a failed dispatch ─────────────
-
-  {
-    // `messages` is not an array, and `content` is not an array: the fold reads
-    // nothing and throws nothing.
-    const segments = createDispatchSegments();
-    let threw: string | null = null;
-    try {
-      segments.observe({ type: "agent_end", messages: "x" } as unknown as PiJsonEvent);
-      segments.observe({
-        type: "agent_end",
-        messages: [{ role: "assistant", content: "y" } as unknown as PiMessage],
-      } as PiJsonEvent);
-      segments.observe(null as unknown as PiJsonEvent);
-    } catch (err) {
-      threw = String(err);
-    }
-    assert(threw === null, `(j) a malformed agent_end does not throw from the fold (threw ${threw})`);
-    assert(
-      segments.calls().toolUses.length === 0,
-      `(j) and it contributes no call (got ${String(segments.calls().toolUses.length)})`,
-    );
-  }
-
-  {
-    // (j2) and the pump keeps its child: an accumulator that throws on one line must
-    // cost a trace, not the child's whole event stream. Driven through the REAL line
-    // handler, which is where the fold's try/catch lives — so the row is about the
-    // boundary spawn actually runs, not about a copy of it. The fault fires on the
-    // FIRST line; the segment after it still reaches both the fold and the collapse's
-    // own last-segment slot, and the done-detection seam still fires.
-    const faulty = createDispatchSegments();
-    const realObserve = faulty.observe;
-    let seen = 0;
-    let doneCalls = 0;
-    const segments: DispatchSegments = {
-      ...faulty,
-      observe: (event: PiJsonEvent) => {
-        seen += 1;
-        if (seen === 1) throw new Error("deliberate accumulator fault");
-        realObserve(event);
-      },
-    };
-    const handle = createStdoutLineHandler({
-      start: Date.now(),
-      inFlightTools: new InFlightTools(),
-      childProgress: new ChildProgress(),
-      appendStderr: () => undefined,
-      runningState: emptyRunningState("developer"),
-      caps: {} as Parameters<typeof createStdoutLineHandler>[0]["caps"],
-      budgetProgress: {} as Parameters<typeof createStdoutLineHandler>[0]["budgetProgress"],
-      onAgentEnd: () => {
-        doneCalls += 1;
-      },
-      observeSegment: segments.observe,
-    });
-    const first = handle(JSON.stringify(END([call("call-1", "bash", { command: "ls" })], true)));
-    const second = handle(JSON.stringify(END([call("call-2", "read", { path: "a.ts" })])));
-    assert(
-      first.kind === "agent_end" && second.kind === "agent_end",
-      `(j2) a throwing fold does not stop the handler parsing later lines (kinds ${first.kind}/${second.kind})`,
-    );
-    assert(
-      doneCalls === 1,
-      `(j2) and done-detection still sees the non-retrying segment (fired ${String(doneCalls)}x)`,
-    );
-    assert(
-      segments.calls().toolUses.length === 1 &&
-        names(segments.calls().toolUses).join() === "read",
-      `(j2) with only the surviving segment's call folded in (got ${describeCalls(segments.calls().toolUses)})`,
     );
   }
 } finally {
