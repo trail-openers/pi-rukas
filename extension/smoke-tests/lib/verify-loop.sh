@@ -179,7 +179,7 @@ chmod 700 "$RUN_DIR" 2>/dev/null || true
 # The three names are the whole gate's read path — the arming half dot-sources the
 # record half, so a record file that failed to load would leave the loop counting
 # nothing and calling that cleanliness.
-for _forge_fn in forge_violations_for forge_job_log_path record_forge_calls; do
+for _forge_fn in forge_violations_for forge_job_log_path record_forge_calls forge_violated forge_job_verdict forge_violation_report; do
   if [ "$(type -t "$_forge_fn")" != function ]; then
     echo "error: verify-loop: lib/verify-forge-isolation.sh did not define $_forge_fn — the forge gate is broken; refusing to run" >&2
     exit 2
@@ -425,15 +425,15 @@ for ((i = 0; i < total; i++)); do
   # The log counted is THIS job's own, named by the pool when the job was collected
   # (`JOB_VLOG[i]`) — never a log shared between jobs. A shared log is what made a
   # whole shard's bytes land on whichever slot the replay reached first.
-  record_forge_calls "$i" "$RUN_DIR" "${JOB_VLOG[$i]:-}"
-  forge_calls="$(forge_violations_for "$i" "$RUN_DIR")"
-  # A non-empty violation log fails the test whatever it exited with, and the `✗`
-  # line goes to the capture so the digest mode, the #827 tail echo and
-  # extractSpecificAssertion all surface it. The TIME line is still printed — a
-  # test that both called a forge and sat over the ceiling must report both.
-  if [ -n "$forge_calls" ] && [ "$forge_calls" != "0" ]; then
-    printf '✗ FORGE-CALL: %s reached a real forge CLI through the offline suite'"'"'s refusing shim\n' "$t" >>"$cap"
-    rc=1
+  # The whole forge verdict for this job, in the half that owns the record: it
+  # counts the bytes, keeps the named calls, prints the self-explaining lines and
+  # answers with the exit code the replay branches on. Split out for the §12 line
+  # cap the same way the record itself was. THE ONLY CALL of the recorder: it
+  # removes the job's log as it counts, so a second call would read an absent file
+  # and report the clean answer for a job that had just been charged.
+  if [ "$(type -t forge_job_verdict 2>/dev/null)" = function ]; then
+    forge_job_verdict "$i" "$RUN_DIR" "${JOB_VLOG[$i]:-}" "$cap" "$t"
+    rc=$?
   fi
   if [ "$rc" -eq 0 ]; then
     if [ "$DIGEST" -eq 0 ]; then
@@ -449,11 +449,15 @@ for ((i = 0; i < total; i++)); do
       else
         echo "FAILED: $t"
       fi
-      if [ -n "${forge_calls:-}" ] && [ "$forge_calls" != "0" ]; then
+      if forge_violated "$i" "$RUN_DIR"; then
         # Named on the loop's own stream, not only in the capture: the shim's stderr
         # belongs to the test and a test that swallowed it can drop the line, while
         # this line is what tells a reader WHY an otherwise-green-looking test failed.
-        echo "✗ FORGE-CALL $t — the offline suite's refusing shim logged ${forge_calls} forge call(s) (see smoke-tests/lib/verify-forge-isolation.sh)"
+        # The count is BYTES and the named calls ride with it — the half that owns
+        # the record prints both, so a reader can tell one `gh pr create` from forty
+        # `gh pr view`s, which is the difference between a fixture that scripted the
+        # wrong thing and one that posted to a real repository.
+        forge_violation_report "$i" "$RUN_DIR" "$t"
       fi
       cat "$cap"
     fi

@@ -72,6 +72,13 @@ record_forge_calls() {
   # the pre-fix shape would go unobserved. The mutant sets both, and the pre-fix
   # charge-the-whole-shard-to-whichever-slot-drained-first behaviour is what the
   # attribution case then has to be able to fail on.
+  #
+  # The first lines of the log are kept beside the count (#2787). A count alone
+  # failed a test with no way to say WHAT it reached: `✗ FORGE-CALL <test> — logged
+  # N forge call(s)` told a reader that a byte count belonged to this job and
+  # nothing else, and the verbs sit in a per-job log the loop removes with the rest
+  # of the run dir. The lines are the shim's own record — cli name and first
+  # argument — never the arguments after it, which is where a body would sit.
   if [ -n "${_forge_forces_shared:-}" ]; then log="$_forge_shared_log"; fi
   if [ -n "${_forge_shared_log:-}" ]; then
     size=0
@@ -81,6 +88,7 @@ record_forge_calls() {
     case "$size" in ''|*[!0-9]*) size=0 ;; esac
     if ! : >"$run_dir/$idx.forgecalls" 2>/dev/null; then return 0; fi
     printf '%s\n' "$size" >"$run_dir/$idx.forgecalls" 2>/dev/null || return 0
+    _forge_keep_lines "$_forge_shared_log" "$run_dir" "$idx"
     return 0
   fi
   if [ -z "$log" ]; then return 0; fi
@@ -90,6 +98,9 @@ record_forge_calls() {
   case "$size" in ''|*[!0-9]*) size=0 ;; esac
   if ! : >"$run_dir/$idx.forgecalls" 2>/dev/null; then return 0; fi
   printf '%s\n' "$size" >"$run_dir/$idx.forgecalls" 2>/dev/null || return 0
+  # Read BEFORE the removal below: once the job's log is gone these are the only
+  # bytes that say what the job reached.
+  _forge_keep_lines "$log" "$run_dir" "$idx"
   # The job's own log is removed so a reused index can never inherit another job's
   # bytes — unless the caller named the log directory outright. `FORGE_JOB_LOG_DIR`
   # exists for the one reader that runs AFTER the loop's EXIT trap has taken the run
@@ -99,6 +110,95 @@ record_forge_calls() {
   # reads as "this job called nothing", the exact silent pass this half removes.
   [ -n "${FORGE_JOB_LOG_DIR:-}" ] || rm -f "$log" 2>/dev/null || true
   return 0
+}
+
+# Keep the first few `FORGE-CALL` lines of a job's log as the run's own, so the
+# failure line can name the CLI and the verb rather than a byte count alone.
+#
+# FIRST DISTINCT lines, not first lines: a test that retried one call 40 times
+# would otherwise spend the whole budget repeating itself, while four distinct
+# verbs is the answer a reader wants. `sort -u` also puts the record in a stable
+# order, so the same failure prints the same three lines twice.
+#
+# Best-effort by construction: the count above is the verdict, and a record that
+# could not be written changes nothing about it. The file is `$run_dir/<idx>.forgecalls.lines`,
+# beside the count, removed with the run dir as one unit.
+_forge_keep_lines() {
+  local log="$1" run_dir="$2" idx="$3"
+  [ -n "$log" ] && [ -n "$run_dir" ] && [ -n "$idx" ] || return 0
+  [ -f "$log" ] || return 0
+  head -n 200 "$log" 2>/dev/null | sort -u | head -n 3 >"$run_dir/$idx.forgecalls.lines" 2>/dev/null
+  return 0
+}
+
+# The kept lines of one finished test, echoed for the failure line. Returns non-zero
+# when there are none, which is the shape the caller reports as "named nothing"
+# rather than as a pass: an empty answer here never means the job called nothing —
+# the count, not this file, is the verdict.
+forge_violation_lines_for() {
+  local idx="$1" run_dir="$2" f
+  [ -n "$run_dir" ] || return 1
+  f="$run_dir/$idx.forgecalls.lines"
+  [ -s "$f" ] || return 1
+  cat "$f" 2>/dev/null
+}
+
+# True when this job's record says it reached a forge CLI — a record that EXISTS
+# and is not zero. An absent record returns non-zero here and is reported by the
+# replay as unattributable, never as a pass; a zero is a real answer that the
+# shim saw this job and it called nothing.
+forge_violated() {
+  local calls
+  calls="$(forge_violations_for "$1" "$2")" || return 1
+  [ -n "$calls" ] && [ "$calls" != "0" ]
+}
+
+# The forge verdict for one finished test, and the lines that make it readable.
+#
+# Appends the `✗` marker to the job's CAPTURE — so the digest mode, the #827 tail
+# echo and extractSpecificAssertion all surface it exactly as they surface a
+# failing assertion — and prints nothing to stdout, because a passing test's
+# capture is printed whole and a forge line in it must travel with the failure.
+#
+# The exit code is the replay's: 1 when the record shows a call (whatever the test
+# itself exited with — a forge read wrapped in try/catch is honest test code and
+# returns 0), and 0 otherwise. That is the rule the whole half exists for: the
+# verdict is the RECORD's, never the shim's exit code, which the test is free to
+# swallow.
+forge_job_verdict() {
+  local idx="$1" run_dir="$2" log="$3" cap="$4" t="$5"
+  record_forge_calls "$idx" "$run_dir" "$log"
+  forge_violated "$idx" "$run_dir" || return 0
+  {
+    printf '✗ FORGE-CALL: %s reached a real forge CLI through the offline suite'"'"'s refusing shim\n' "$t"
+    # The count is BYTES — what the shim appended, not how many calls it was — so
+    # the named calls print beside it. Byte-count-alone is the shape that made a
+    # shard fail on a number its first test never earned, with nothing to read.
+    printf '  %s byte(s) recorded; named calls: %s\n' \
+      "$(forge_violations_for "$idx" "$run_dir")" \
+      "$(forge_violation_lines_for "$idx" "$run_dir" | tr '\n' '|')"
+  } >>"$cap" 2>/dev/null
+  return 1
+}
+
+# The failure line for a job whose record shows a forge call, on the LOOP's own
+# stream rather than only in the capture. A test that swallows the shim's stderr
+# can drop its own line; this one is what tells a reader WHY an otherwise-green-
+# looking test failed, and it names the CLI and the verb because "4182 bytes" is
+# not an answer anyone can act on.
+forge_violation_report() {
+  local idx="$1" run_dir="$2" t="$3" lines
+  lines="$(forge_violation_lines_for "$idx" "$run_dir")"
+  echo "✗ FORGE-CALL $t — the offline suite's refusing shim logged $(forge_violations_for "$idx" "$run_dir") byte(s) (see smoke-tests/lib/verify-forge-isolation.sh)"
+  if [ -n "$lines" ]; then
+    while IFS= read -r _fl; do
+      [ -n "$_fl" ] && echo "  $_fl"
+    done <<<"$lines"
+  else
+    # Absent is not zero, and here it is not silence either: the count decided the
+    # failure and the record could not say what it was about.
+    echo "  (the job's log named no call — the byte count is recorded, what it reached is not)"
+  fi
 }
 
 # Does this test have a violation record? Echoes the recorded count when the file
