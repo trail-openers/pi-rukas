@@ -45,7 +45,11 @@ import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { planChildPermissions } from "./spawn-permission.ts";
 import { failedByKill, recordKillBudgets, wireReviewBounds } from "./spawn-review-bounds.ts";
 import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
-import { collapseDispatch, createDispatchSegments } from "./spawn-segments.ts";
+import {
+  collapseDispatch,
+  createDispatchSegments,
+  createPromptCompletion,
+} from "./spawn-segments.ts";
 import { withSpawnSlot } from "./spawn-semaphore.ts";
 // The two spawn-level KILLING timers owned by neither the caps session nor the run
 // bound (§12 size cap). A child is ended from outside by four owners: these two,
@@ -232,25 +236,18 @@ async function spawnSpecialistInner(
 
   // Done-detection: in --mode rpc the child stays alive after the prompt's
   // agent_end (waiting for more commands). For our fire-and-forget contract
-  // we close stdin on agent_end — Pi exits cleanly. promptCompleted guards
-  // against double-trigger if Pi emits agent_end more than once for some
-  // reason.
-  let promptCompleted = false;
+  // we close stdin on agent_end — Pi exits cleanly. The flag, its one writer and
+  // its two read seams are `createPromptCompletion`'s (spawn-segments.ts, §12 cap):
+  // a double `agent_end` completes once, and the bound's reap arms off the same flag.
+  const prompt = createPromptCompletion({
+    endStdin: () => child.stdin?.end(),
+    onReported: () => childBound.onReported(), // #1521: reap it if it does not exit
+  });
   // #1827 — one-way flag: a KILLING bound has armed, so the four advisory steer
   // seams (slow notice, turn nudge, child-bound wrap-up, caps steer) stand down.
   // `armBound` also notifies the caller, whose slow watch lives outside spawn.
   const boundArmedState = createBoundArmed(() => opts.onBoundArmed?.());
   const armBound = boundArmedState.arm;
-  const completePrompt = () => {
-    if (promptCompleted) return;
-    promptCompleted = true;
-    childBound.onReported(); // #1521: reap it if it does not exit
-    try {
-      child.stdin?.end();
-    } catch {
-      /* child already gone */
-    }
-  };
 
   // #543 F1/F6 — dispatch caps (loop detector + token budget), and the kill
   // flags the session reads by closure, now live in spawn-watchdog.ts (#1470).
@@ -276,7 +273,7 @@ async function spawnSpecialistInner(
     stdin: child.stdin,
     start,
     boundArmed: boundArmedState.armed,
-    reported: () => promptCompleted,
+    reported: prompt.reported,
     onSteer: opts.onSteer,
   });
   const caps = armCapSession(child, flags, {
@@ -309,10 +306,10 @@ async function spawnSpecialistInner(
     child,
     role: spec.role,
     opts,
-    completePrompt,
+    completePrompt: prompt.complete,
     armBound,
     boundArmed: boundArmedState.armed, // #1827 — the re-read kill reads this
-    reported: () => promptCompleted,
+    reported: prompt.reported,
     // The post-verdict stop asks this before ending the child: while Pi is
     // mid-retry the segment in hand is about to be REPLAYED, so a stop that
     // closes stdin now throws the reply away rather than preserving it — the
@@ -340,7 +337,7 @@ async function spawnSpecialistInner(
       onRawEvent: opts.onRawEvent,
       onAgentEnd: (parsed) => {
         lastAgentEnd = parsed;
-        if (!willRetryAfter(parsed)) completePrompt();
+        if (!willRetryAfter(parsed)) prompt.complete();
       },
       onAgentSettled: (parsed) => childBound.onSettled(parsed),
       // #1827 — counts reads of the child's own skill file, from the same calls.

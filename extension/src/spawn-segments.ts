@@ -182,3 +182,38 @@ export function createDispatchSegments(): DispatchSegments {
     },
   };
 }
+
+/**
+ * One dispatch's done-detection: the one-way flag, the `completePrompt` that
+ * ends stdin on the first `agent_end`, and the two read seams that report it.
+ *
+ * In `--mode rpc` the child stays alive after the prompt's `agent_end` waiting
+ * for more commands, so the fire-and-forget contract closes stdin on the first
+ * one and Pi exits cleanly. The flag guards the double-trigger for a child that
+ * emits `agent_end` more than once. Moved out of `spawn.ts` for the §12 size
+ * cap; `onReported` is a parameter because the bound's reap is armed there.
+ */
+export function createPromptCompletion(opts: {
+  /** Ends the child's stdin; may throw once the child is already gone. */
+  endStdin: () => void;
+  /** Runs on the first completion, whatever else happens (#1521 reaps a bound). */
+  onReported: () => void;
+}): {
+  complete: () => void;
+  reported: () => boolean;
+} {
+  let completed = false;
+  return {
+    complete: () => {
+      if (completed) return;
+      completed = true;
+      opts.onReported();
+      try {
+        opts.endStdin();
+      } catch {
+        /* child already gone */
+      }
+    },
+    reported: () => completed,
+  };
+}
