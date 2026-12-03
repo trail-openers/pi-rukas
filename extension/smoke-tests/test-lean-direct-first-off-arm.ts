@@ -130,7 +130,11 @@ assert.deepEqual(
   Object.keys((captured as DirectFirstGolden).machine.kinds),
   "the registry gained a state beyond `direct`",
 );
-assert.deepEqual([...(kinds.direct ?? [])], ["delivered", "fell-through"], "direct's kinds moved");
+assert.deepEqual(
+  [...(kinds.direct ?? [])],
+  ["delivered", "fell-through", "no-runner"],
+  "direct's kinds moved",
+);
 // `ready + no-spec` is a third intended addition, from #2603: that refusal has a kind of its own
 // so a host can key on it, so `ready` gained the kind while the off arm's bytes did not
 // move (the capture predates it, and the run never reaches the no-spec rule in this drive).
