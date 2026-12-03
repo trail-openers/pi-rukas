@@ -24,6 +24,7 @@ import { ADD, GUARD_CHECK, ISSUE, ON, children } from "./lib/lean-direct-proof-f
 import {
   NEW_BEHAVIOUR_CHECK,
   REGRESSION_CHECK,
+  SUBTRACT_CHECK,
   direct,
   reviewer,
 } from "./lib/lean-direct-proof-fixture.ts";
@@ -193,7 +194,7 @@ assert(
   const r = await direct(
     children(
       reviewer(
-        { "proof-checks/b.sh": NEW_BEHAVIOUR_CHECK, "proof-checks/g.sh": GUARD_CHECK },
+        { "proof-checks/b.sh": SUBTRACT_CHECK, "proof-checks/g.sh": GUARD_CHECK },
         [
           "FINDING: HIGH | proof-checks/b.sh | sh proof-checks/b.sh | add subtracts",
           "FINDING: LOW | proof-checks/g.sh | sh proof-checks/g.sh | a is 2",

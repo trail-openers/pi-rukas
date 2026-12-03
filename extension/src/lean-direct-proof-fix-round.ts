@@ -1,7 +1,8 @@
 /**
  * lean-direct-proof-fix-round — what one proof-fix round does after its fixer answered, and the rules
  * that judge it (`lean-direct-proof-fix.ts`, #2751): the source-only fold, the re-run of every tracked
- * check, the direct gate's rule, and the push and origin read through the network-git wrapper.
+ * check, the revert rule, the direct gate's rule, and the push and origin read through the network-git
+ * wrapper.
  */
 import { normaliseDirectBuild } from "./lean-direct-fold.ts";
 import type { ProofEvidence, ProofRunRecord } from "./lean-direct-proof-record.ts";
@@ -72,6 +73,42 @@ export async function foldRound(
   return /^[0-9a-f]{40}$/.test(head) && head !== headBefore
     ? head
     : { why: "the fold left no new commit" };
+}
+
+/** The paths `head` changes against the run's base, or `undefined` when git cannot say. */
+async function deltaPaths(r: RoundCtx, wt: string, head: string): Promise<string[] | undefined> {
+  const out = await gitQuiet(r.deps.exec, wt, [
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    r.ctx.run.baseSha,
+    head,
+  ]);
+  return out?.stdout.split("\0").filter((p) => p !== "");
+}
+
+/**
+ * Why the round reads as a revert, or `undefined`. A blocking check is green at the base, so putting
+ * the change back turns it green: a round after which a file `delivered` changed has its base content
+ * again (or is absent again) is no fix. It reads whole files: undoing some hunks of a file, or
+ * rewriting the old behaviour in other words, passes here and is left to the guards and the gate.
+ */
+export async function revertProblem(
+  r: RoundCtx,
+  wt: string,
+  delivered: string,
+  newHead: string,
+): Promise<string | undefined> {
+  const was = await deltaPaths(r, wt, delivered);
+  const now = await deltaPaths(r, wt, newHead);
+  if (was === undefined || now === undefined)
+    return "the change against the base could not be read";
+  const kept = new Set(now);
+  const back = was.filter((p) => !kept.has(p));
+  return back.length === 0
+    ? undefined
+    : `files the delivered head changed are back to their base content: ${back.join(", ")}`;
 }
 
 /**

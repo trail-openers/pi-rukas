@@ -1,16 +1,16 @@
 /**
- * lean-direct-proof-fix — on a direct-only run, the proof review's proven HIGH/CRITICAL findings that
- * are red at the head AND at the base are fixed in a loop bounded by progress, never by minutes
- * (#2751).
+ * lean-direct-proof-fix — on a direct-only run, the proof review's proven HIGH/CRITICAL regressions (a
+ * check red at the head and green at the base, both run by the driver) are fixed in a loop bounded by
+ * progress, never by minutes (#2751).
  *
  * The proof review (`lean-direct-proof-review.ts`) is disclose-only. With
  * `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX` on (the shipped default), once it completes:
  *
  *  1. The BLOCKING set is every HIGH or CRITICAL finding whose check is red on an assertion in every
- *     run at the head AND red at the base. Such a check asserts behaviour neither the base nor the
- *     head has, so no revert can satisfy it. A check green at the base (a "regression") cannot be told
- *     from old behaviour the issue asked to change, so it is disclosed and never blocks. An empty set
- *     runs nothing, and the step's record is the disclose-only bytes.
+ *     run at the head and GREEN at the base. A finding red at the base too, or unproven, is disclosed
+ *     and never blocks. An empty set runs nothing, and the step's record is the disclose-only bytes.
+ *     Such a check may assert old behaviour the issue asked to change, and undoing the change would
+ *     turn it green: 4 answers the first, the revert rule of 5 the second.
  *  2. Every reviewer check that is GREEN at the head before round 1 (unproven findings included) is a
  *     GUARD, re-run each round with the proven checks.
  *  3. A ROUND is one fixer child in the run's worktree at the newest accepted head, with the check
@@ -18,13 +18,16 @@
  *     (`lean-direct-proof-fix-prompt.ts`), bracketed by the same ref snapshot the reviewer is: a
  *     moved ref ends the step as `review incomplete`. Its tree is folded by the direct step's
  *     source-only rule with every check path protected, so check and test files never ship.
- *  4. A `DISPUTE: <check> | <issue sentence>` line quoting the issue takes that finding out of the
- *     blocking set; it is disclosed.
- *  5. The round is ACCEPTED only on progress (`lean-direct-proof-fix-round.ts`): at least one blocking
- *     check is green in every re-run, every check green at the last accepted head is still green, and
- *     the direct gate re-run at the new head passes `gateProblem`. Only then is the head pushed,
- *     unforced, through the network-git wrapper. Otherwise the worktree goes back to the last accepted
- *     head and the loop ends.
+ *  4. The brief has the fixer weigh the issue first. A `DISPUTE: <check> | <issue sentence>` line
+ *     quoting the issue takes that finding out of the blocking set; it is disclosed, and a round that
+ *     turns a disputed check green undid what was disputed and is rejected.
+ *  5. The round is ACCEPTED only on progress (`lean-direct-proof-fix-round.ts`): every file the
+ *     delivered head changed still differs from the base (`revertProblem`, which states what it
+ *     cannot see), at least one blocking check is green in every re-run, every check green at the
+ *     last accepted head is still green, no disputed check is green, and the direct gate
+ *     re-run at the new head passes `gateProblem`. Only then is the head pushed, unforced, through
+ *     the network-git wrapper. Otherwise the worktree goes back to the last accepted head and the
+ *     loop ends.
  *  6. Each round shrinks the set or ends the loop, so it is bounded by the number of findings. The
  *     step's own clock and budget plumbing still stop it: the clock is read before each round and by
  *     every check run, and each fixer is armed from the review step's row.
@@ -44,6 +47,7 @@ import {
   originHead,
   passClock,
   pushBranch,
+  revertProblem,
   statesAt,
 } from "./lean-direct-proof-fix-round.ts";
 import {
@@ -77,13 +81,13 @@ const BLOCKING_SEVERITIES: readonly string[] = ["CRITICAL", "HIGH"];
 /** A proven check: red on an assertion at the head every run, and asked at the base. */
 const isProven = (j: Judged): boolean => j.verdict.proven && j.verdict.regression !== undefined;
 
-/** The findings that block: HIGH or above, red at the head and red at the base too. */
+/** The findings that block: HIGH or above, red at the head and green at the base. */
 export function blockingOf(judged: readonly Judged[]): ProofFinding[] {
   return judged
     .filter(
       (j) =>
         j.verdict.proven &&
-        j.verdict.regression === false &&
+        j.verdict.regression === true &&
         BLOCKING_SEVERITIES.includes(j.finding.severity),
     )
     .map((j) => j.finding);
@@ -182,7 +186,13 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
         {
           role: "developer",
           cwd: wt,
-          prompt: proofFixPrompt({ issue, issueBody: i.issueBody, worktree: wt, blocking }),
+          prompt: proofFixPrompt({
+            issue,
+            issueBody: i.issueBody,
+            worktree: wt,
+            baseSha: ctx.run.baseSha,
+            blocking,
+          }),
         },
         {
           childBoundMs: budgetBoundMs,
@@ -230,6 +240,11 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
       else await putBack(false);
       break;
     }
+    const reverted = await revertProblem(i, wt, i.head, newHead);
+    if (reverted !== undefined) {
+      await reject(reverted);
+      break;
+    }
     const states = await statesAt(i, newHead, tracked, rounds);
     if (typeof states === "string") {
       await reject(states);
@@ -237,6 +252,11 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     }
     if (!blocking.some((f) => states.get(f.check)?.state === "green")) {
       await reject("no blocking check turned green");
+      break;
+    }
+    const undone = disputes.filter((d) => states.get(d.check)?.state === "green");
+    if (undone.length > 0) {
+      await reject(`a disputed check turned green: ${undone.map((d) => d.check).join(", ")}`);
       break;
     }
     const broken = [...green].filter((c) => states.get(c)?.state !== "green");

@@ -181,9 +181,9 @@ await withEnv({ PI_ENSEMBLE_HANDOFF_TIMEOUT_MS: "2000" }, async () => {
   const marker = path.join(tmp, "stop");
   const count = path.join(tmp, "green-runs");
   const gateRuns = path.join(tmp, "gate-runs");
-  // Red until fixed; once fixed, its third green run (the round's last re-run) makes the step's stop
-  // live — after the checks and before the gate.
-  const check = `if grep -qs "a + b" feature.ts; then n=$(cat ${count} 2>/dev/null || echo 0); n=$((n+1)); echo $n > ${count}; [ $n -ge 3 ] && touch ${marker}; exit 0; fi; echo "AssertionError: add() subtracts"; exit 1\n`;
+  // Green at the base (no file), red until fixed; once fixed, its third green run (the round's last
+  // re-run) makes the step's stop live — after the checks and before the gate.
+  const check = `[ -e feature.ts ] || exit 0; if grep -qs "a + b" feature.ts; then n=$(cat ${count} 2>/dev/null || echo 0); n=$((n+1)); echo $n > ${count}; [ $n -ge 3 ] && touch ${marker}; exit 0; fi; echo "AssertionError: add() subtracts"; exit 1\n`;
   const deadline = 10 * 3_600_000;
   const r = await direct(
     children(

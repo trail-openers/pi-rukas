@@ -5,9 +5,8 @@
  * Red three times at the head proves only that the check fails there: a check that always fails, or
  * one encoding the reviewer's own misreading, is red at the head too. So a finding red at the head is
  * run once more at the run's base commit. Green there is a proven regression, red there too is
- * `redAtBase`; both are disclosed and neither blocks (the review is disclose-only until the bench has
- * measured `provenRegression` precision). A command that does not run the named
- * check proves nothing.
+ * `redAtBase`. These rows run with the fix loop off (`lean-direct-proof-fix.ts`), so both are
+ * disclosed and neither is fixed. A command that does not run the named check proves nothing.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";

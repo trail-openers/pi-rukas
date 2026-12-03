@@ -1,16 +1,19 @@
 /**
- * smoke-tests/test-lean-direct-proof-fix — on a direct-only run, a proven HIGH/CRITICAL finding that
- * is red at the head AND at the base is fixed in a loop bounded by progress, not by time (#2751).
+ * smoke-tests/test-lean-direct-proof-fix — on a direct-only run, a HIGH/CRITICAL finding whose
+ * check is red at the head and GREEN at the base is fixed in a loop bounded by progress, not by time
+ * (#2751).
  *
  *  - (X1) such a finding is fixed FORWARD and the fixed head is delivered source only: the check file
  *    and a test file the fixer wrote are reverted, origin holds the fixed head, and the reason names
  *    the full delivered sha and the gate's before/after;
- *  - (X2) a dispute quoting the issue leaves the head and discloses; one that does not is refused;
+ *  - (X2) a disputed regression ships undisturbed: a dispute quoting the issue leaves the head and discloses; one that does not is refused;
  *  - (X6) the switch at `0` is #2741's disclose-only arm, byte for byte;
  *  - (X7) the docs row and the headless flag exist;
- *  - (X8) a proven REGRESSION (green at the base) is disclosed and never blocks: no fixer runs, and
- *    the record is the disclose-only bytes;
- *  - (X9) a fixer that reverts the intended change makes no blocking check green: nothing is accepted.
+ *  - (X8) a HIGH red at the base too is disclosed and never blocks: alone, no fixer runs and the
+ *    record is the disclose-only bytes; beside a regression, the fixer is not briefed with it;
+ *  - (X9) a round that puts a file the delivered head changed back to its base bytes is rejected and
+ *    the first head kept, though every blocking check is green: the whole change, or one file of it;
+ *  - (X18) a round that turns a check its fixer disputed green undid what the issue asked: rejected.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -22,6 +25,8 @@ import {
   A_FINDING,
   B_FINDING,
   ISSUE,
+  KEEP_A,
+  N_FINDING,
   ON,
   at,
   children,
@@ -29,6 +34,7 @@ import {
 import {
   NEW_BEHAVIOUR_CHECK,
   REGRESSION_CHECK,
+  SUBTRACT_CHECK,
   direct,
   reviewer,
 } from "./lib/lean-direct-proof-fixture.ts";
@@ -37,9 +43,11 @@ import { BRANCH, cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 const deps = { fetchIssueBody: async () => ISSUE };
-const B = { "proof-checks/b.sh": NEW_BEHAVIOUR_CHECK };
+const B = { "proof-checks/b.sh": SUBTRACT_CHECK };
+const A = { "proof-checks/a.sh": REGRESSION_CHECK };
+const N = { "proof-checks/n.sh": NEW_BEHAVIOUR_CHECK };
 
-// (X1) a finding red at the head and the base is fixed forward; the fixed head ships, source only.
+// (X1) a regression is fixed forward; the fixed head ships, source only.
 {
   let steps: Step[] = [];
   const opts: unknown[] = [];
@@ -113,10 +121,12 @@ const B = { "proof-checks/b.sh": NEW_BEHAVIOUR_CHECK };
   const brief = fixer?.prompt ?? "";
   assert(
     /may be wrong/.test(brief) &&
-      /does not ask for/.test(brief) &&
-      /contradicts/.test(brief) &&
-      !/undoing the change cannot pass it/.test(brief),
-    "(X1) the brief says a check is the reviewer's reading, and the valve covers what the issue does not ask for",
+      /each passes at the base commit/.test(brief) &&
+      !/fails at the base/.test(brief) &&
+      /Weigh the issue first/.test(brief) &&
+      /back to its base content/.test(brief) &&
+      brief.includes(`git diff ${r.baseSha}`),
+    `(X1) the brief says the checks pass at the base, the issue is weighed first, and a revert is no fix (${brief})`,
   );
   const extra = (opts[0] as { extraArgs?: readonly string[] } | undefined)?.extraArgs ?? [];
   assert(
@@ -130,8 +140,8 @@ const B = { "proof-checks/b.sh": NEW_BEHAVIOUR_CHECK };
   assert(r.leftovers.length === 0, `(X1) no scratch tree is left (${r.leftovers.join(",")})`);
 }
 
-// (X2) a dispute that quotes the issue leaves the head and discloses (X2c: a red-at-base check the
-// issue's own sentence contradicts); one that does not quote it, is refused.
+// (X2) a dispute that quotes the issue leaves the head and discloses (X2c: another of
+// the issue's sentences); one that does not quote it, is refused.
 for (const [tag, sentence, honoured] of [
   ["X2a", "Make add() add its two numbers.", true],
   ["X2b", "Make add() subtract its two numbers.", false],
@@ -190,21 +200,21 @@ const disclosed = (head: string, rows: string, counts: string) =>
       off.outcome.reason ===
         disclosed(
           off.head,
-          "HIGH red at base too: add subtracts (proof-checks/b.sh)",
-          "provenRegression=0 redAtBase=1",
+          "HIGH proven regression: add subtracts (proof-checks/b.sh)",
+          "provenRegression=1 redAtBase=0",
         ),
     `(X6) "0" is the disclose-only arm (${off.children}: ${off.outcome?.reason})`,
   );
 }
 
-// (X8) a proven regression — green at the base — cannot be told from a change the issue asked for:
-// it is disclosed and never blocks, so no fixer runs and the bytes are the disclose-only ones.
+// (X8) a HIGH red at the base too is disclosed and never blocks: no fixer runs, and the bytes are the
+// disclose-only ones.
 {
   const r = await direct(
-    children(reviewer({ "proof-checks/a.sh": REGRESSION_CHECK }, `${A_FINDING}\nREVIEW: DONE`), [
+    children(reviewer(N, `${N_FINDING}\nREVIEW: DONE`), [
       (wt) => {
-        put(wt, "a.ts", "export const a = 1;\n");
-        return "reverted a";
+        put(wt, "feature.ts", ADD);
+        return "fixed add";
       },
     ]),
     undefined,
@@ -220,29 +230,65 @@ const disclosed = (head: string, rows: string, counts: string) =>
       r.outcome?.reason ===
         disclosed(
           r.head,
-          "HIGH proven regression: a changed (proof-checks/a.sh)",
-          "provenRegression=1 redAtBase=0",
+          "HIGH red at base too: add is new (proof-checks/n.sh)",
+          "provenRegression=0 redAtBase=1",
         ),
-    `(X8) a proven regression is disclosed, never fixed (${r.children}: ${r.outcome?.reason})`,
+    `(X8) a red-at-base HIGH is disclosed, never fixed (${r.children}: ${r.outcome?.reason})`,
   );
 }
 
-// (X9) a fixer that reverts the intended change to the base makes no blocking check green.
+// (X8) beside a regression, the red-at-base HIGH is not in the brief and never remains.
 {
   const r = await direct(
-    children(
-      reviewer(
-        { "proof-checks/a.sh": REGRESSION_CHECK, ...B },
-        `${A_FINDING}\n${B_FINDING}\nREVIEW: DONE`,
-      ),
-      [
-        (wt) => {
-          git(wt, "rm", "-q", "feature.ts");
-          put(wt, "a.ts", "export const a = 1;\n");
-          return "reverted everything";
-        },
-      ],
-    ),
+    children(reviewer({ ...A, ...N }, `${A_FINDING}\n${N_FINDING}\nREVIEW: DONE`), [
+      (wt) => {
+        put(wt, "a.ts", KEEP_A);
+        return "fixed a";
+      },
+    ]),
+    undefined,
+    deps,
+    () => {},
+    () => {},
+    ON,
+  );
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.children === 2 &&
+      !/proof-checks\/n\.sh/.test(r.briefs[1]?.prompt ?? "") &&
+      /rounds=1 accepted=1 fixed=1 disputed=0 remaining=0/.test(reason) &&
+      /HIGH red at base too: add is new/.test(reason),
+    `(X8) only the regression is fixed; the red-at-base HIGH is disclosed (${r.children}: ${reason || r.threw?.message})`,
+  );
+}
+
+// (X9) a revert turns every blocking check green and is still rejected: the first head is kept.
+for (const [tag, files, revert] of [
+  [
+    "X9a the whole change",
+    "a\\.ts, feature\\.ts",
+    (wt: string) => {
+      git(wt, "rm", "-q", "feature.ts");
+      put(wt, "a.ts", "export const a = 1;\n");
+      put(wt, "other.ts", "export const other = 1;\n");
+    },
+  ],
+  [
+    "X9b one file of it",
+    "a\\.ts",
+    (wt: string) => {
+      put(wt, "feature.ts", ADD);
+      put(wt, "a.ts", "export const a = 1;\n");
+    },
+  ],
+] as const) {
+  const r = await direct(
+    children(reviewer({ ...A, ...B }, `${A_FINDING}\n${B_FINDING}\nREVIEW: DONE`), [
+      (wt) => {
+        revert(wt);
+        return "reverted";
+      },
+    ]),
     undefined,
     deps,
     () => {},
@@ -254,9 +300,38 @@ const disclosed = (head: string, rows: string, counts: string) =>
     r.outcome?.kind === "done" &&
       r.sameHead &&
       r.sameTree &&
-      /accepted=0 fixed=0/.test(reason) &&
-      /round 1 rejected: no blocking check turned green/.test(reason),
-    `(X9) a revert is not progress (${reason || r.threw?.message})`,
+      /rounds=1 accepted=0 fixed=0 disputed=0 remaining=2/.test(reason) &&
+      new RegExp(
+        `round 1 rejected: files the delivered head changed are back to their base content: ${files}[;]`,
+      ).test(reason),
+    `(${tag}) a revert is not progress (${reason || r.threw?.message})`,
+  );
+}
+
+// (X18) the fixer disputes a check and its edits turn that check green: the round is rejected, the
+// dispute stands, and the undisputed finding remains.
+{
+  const r = await direct(
+    children(reviewer({ ...A, ...B }, `${A_FINDING}\n${B_FINDING}\nREVIEW: DONE`), [
+      (wt) => {
+        put(wt, "feature.ts", ADD);
+        put(wt, "a.ts", KEEP_A);
+        return "DISPUTE: proof-checks/a.sh | Make add() add its two numbers.";
+      },
+    ]),
+    undefined,
+    deps,
+    () => {},
+    () => {},
+    ON,
+  );
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.sameHead &&
+      r.sameTree &&
+      /accepted=0 fixed=0 disputed=1 remaining=1/.test(reason) &&
+      /round 1 rejected: a disputed check turned green: proof-checks\/a\.sh/.test(reason),
+    `(X18) a disputed regression is not undone (${reason || r.threw?.message})`,
   );
 }
 
@@ -269,9 +344,9 @@ const disclosed = (head: string, rows: string, counts: string) =>
     row !== undefined &&
       /DISPUTE:/.test(row) &&
       /progress/.test(row) &&
-      /red at the base/.test(row) &&
-      /never blocks/.test(row),
-    "(X7) the docs row names the valve, the progress rule and the red-at-base-only blocking set",
+      /green at the base/.test(row) &&
+      /red at the base too is disclosed and never blocks/.test(row),
+    "(X7) the docs row names the valve, the progress rule and the regression-only blocking set",
   );
   const inputs = readFileSync(path.join(root, "src", "headless", "inputs-lean.ts"), "utf8");
   assert(

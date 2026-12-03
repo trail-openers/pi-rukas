@@ -14,9 +14,9 @@
  *     criteria, the range `base..head` and the direct step's own gate record, and told to write one check per finding and reply in a fixed grammar;
  *  2. the DRIVER running each check (`lean-direct-proof-review-checks.ts`) in that tree, reset to the
  *     head with only the checks laid back on top;
- *  3. a verdict that is DISCLOSE-ONLY: a mechanical check cannot tell a regression from a change the
- *     issue asked for (an "old behaviour" check is green at the base and red at the head either way),
- *     so no finding blocks until the bench has measured `provenRegression` precision. A completed
+ *  3. a verdict that itself only DISCLOSES: a mechanical check cannot tell a regression from a change
+ *     the issue asked for (an "old behaviour" check is green at the base and red at the head either
+ *     way), so a regression is handed to the fix loop below, whose fixer may dispute it. A completed
  *     review is `done` with every finding disclosed on the reason, proven or not, with why; an
  *     unreadable reply, a failed child, a budget or clock stop, or a moved ref is `review
  *     incomplete`, an `error` with a non-empty `reason` — never `done`. An unreadable reply is
@@ -37,7 +37,7 @@
  * on every arm; nothing it holds reaches the branch. Off (`"0"`), `review` runs as before. Only `"0"`
  * turns it off; read when the review step starts.
  *
- * A completed review's proven HIGH/CRITICAL findings then go to the progress-bounded fix loop
+ * A completed review's proven HIGH/CRITICAL regressions then go to the progress-bounded fix loop
  * (`lean-direct-proof-fix.ts`, `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX`); with none, or that switch at
  * `"0"`, the record is the disclose-only one above.
  */
@@ -110,7 +110,7 @@ const DISCLOSURE_MAX = 1500;
 
 type Judged = { finding: ProofFinding; verdict: ProofVerdict };
 
-/** A head-red finding the base run made a regression (disclosed; nothing blocks). */
+/** A head-red finding the base run made a regression. */
 const isRegression = (j: Judged): boolean => j.verdict.proven && j.verdict.regression === true;
 
 /** The record a bench reads off every arm's reason. */
@@ -423,11 +423,9 @@ export async function directProofReview(
     }
     const afterChecks = await moved();
     if (afterChecks !== undefined) return incomplete(afterChecks);
-    // Disclose-only: nothing a mechanical check proves can tell a regression from a change the issue
-    // asked for, so no finding blocks; a stop is incomplete, and what was proven before it rides the
-    // reason either way.
+    // A stop is incomplete and fixes nothing; what was proven before it rides the reason either way.
     if (stop !== undefined) return incomplete(stop);
-    // #2751: proven HIGH/CRITICAL findings are fixed in a progress-bounded loop. Nothing blocking,
+    // #2751: proven HIGH/CRITICAL regressions are fixed in a progress-bounded loop. Nothing blocking,
     // or the switch at "0", is the disclose-only record byte for byte.
     const fix =
       leanDirectProofFixEnabled() && blockingOf(judged).length > 0

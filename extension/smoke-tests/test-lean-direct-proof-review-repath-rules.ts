@@ -5,7 +5,7 @@
  *  - (Q1/Q2) a command that names the scratch tree's absolute path (`cd <root> &&`) is unproven,
  *    for an absolute and a relative check path alike, and with the fix loop on no fixer runs;
  *  - (Q3) a ref that moves during the path re-ask is incomplete and still records the findings;
- *  - (Q4) with the fix loop on, a re-pathed HIGH red at base reaches the fixer as blocking;
+ *  - (Q4) with the fix loop on, a re-pathed HIGH regression reaches the fixer as blocking;
  *  - (Q5-Q7) a CRITICAL, a `missing` and an `outside` refusal are each re-asked and proven;
  *  - (Q8) a re-path onto another finding's path (`./` spelling, or another refused original) and
  *    (Q9) a changed claim are not re-pathed;
@@ -22,6 +22,7 @@ import { ADD, ISSUE, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts
 import {
   NEW_BEHAVIOUR_CHECK,
   REGRESSION_CHECK,
+  SUBTRACT_CHECK,
   direct,
   invariants as holds,
   reviewer,
@@ -118,13 +119,13 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
   );
 }
 
-// (Q4) fix loop ON: a re-pathed HIGH red at base reaches the fixer as blocking.
+// (Q4) fix loop ON: a re-pathed HIGH regression reaches the fixer as blocking.
 {
   const claim = "add subtracts";
   const s = repath(
     `FINDING: HIGH | proof-checks/b.sh | sh proof-checks/b.sh | ${claim}\nREVIEW: DONE`,
     "proof-checks/b.sh",
-    NEW_BEHAVIOUR_CHECK,
+    SUBTRACT_CHECK,
   );
   const r = await direct(
     children(reviewer({}, `FINDING: HIGH | a.ts | sh a.ts | ${claim}\nREVIEW: DONE`, withSession), [

@@ -19,7 +19,7 @@ import { TEST_TIMEOUT_MS } from "../src/lean/specify-proof.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import { slowGateRun } from "./lib/lean-direct-gate-share-fixture.ts";
 import { ISSUE, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
-import { NEW_BEHAVIOUR_CHECK, direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
+import { SUBTRACT_CHECK, direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { PROJECT_SUITE } from "./lib/lean-direct-rows.ts";
 import { BRANCH, cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
 import { SPEC } from "./lib/lean-seed-fixtures.ts";
@@ -85,7 +85,7 @@ const tmp = mkdtempSync(path.join(tmpdir(), "lean-gate-share-"));
   const r = await direct(
     children(
       reviewer(
-        { "proof-checks/b.sh": NEW_BEHAVIOUR_CHECK },
+        { "proof-checks/b.sh": SUBTRACT_CHECK },
         "FINDING: HIGH | proof-checks/b.sh | sh proof-checks/b.sh | add subtracts\nREVIEW: DONE",
       ),
       [

@@ -27,8 +27,8 @@ import {
   children,
 } from "./lib/lean-direct-proof-fix-fixture.ts";
 import {
-  NEW_BEHAVIOUR_CHECK,
   REGRESSION_CHECK,
+  SUBTRACT_CHECK,
   direct,
   reviewer,
 } from "./lib/lean-direct-proof-fixture.ts";
@@ -40,7 +40,7 @@ import { type ReviewDeps, cleanupRoots, stepGitEnv } from "./lib/lean-review-fix
 const { assert, failures } = makeAssert();
 const tmp = mkdtempSync(path.join(tmpdir(), "lean-proof-record-"));
 const deps = { fetchIssueBody: async () => ISSUE };
-const B = { "proof-checks/b.sh": NEW_BEHAVIOUR_CHECK };
+const B = { "proof-checks/b.sh": SUBTRACT_CHECK };
 
 /** A clock that is live once `marker` exists: the cycle deadline is then inside the reserve. */
 function clockAt(marker: string) {

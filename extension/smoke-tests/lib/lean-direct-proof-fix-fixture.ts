@@ -13,18 +13,19 @@ export const ON = {
 export const ISSUE =
   "Make add() add its two numbers.\n\nThe value of a must stay 1 for every caller.\n";
 
-/** Red at the base (no `sub` anywhere) and red at the head: a blocking HIGH. */
-export const SUB_CHECK =
-  'grep -qs "export const sub" feature.ts || { echo "AssertionError: no sub"; exit 1; }\n';
 /** Green at the head (`a.ts` says 2 there): an unproven finding whose check guards the head. */
 export const GUARD_CHECK =
   'grep -q "a = 2" a.ts || { echo "AssertionError: a is not 2"; exit 1; }\n';
-/** The forward fix of `NEW_BEHAVIOUR_CHECK`. */
+/** The forward fix of `SUBTRACT_CHECK`. */
 export const ADD = "export const add = (a: number, b: number) => a + b;\n";
+
+/** A forward fix of `REGRESSION_CHECK`: a is 1 again, and `a.ts` still differs from the base. */
+export const KEEP_A = "export const a = 1;\nexport const two = 2;\n";
 
 export const A_FINDING = "FINDING: HIGH | proof-checks/a.sh | sh proof-checks/a.sh | a changed";
 export const B_FINDING = "FINDING: HIGH | proof-checks/b.sh | sh proof-checks/b.sh | add subtracts";
-export const S_FINDING = "FINDING: HIGH | proof-checks/s.sh | sh proof-checks/s.sh | no sub";
+/** The red-at-base finding: `NEW_BEHAVIOUR_CHECK` laid at `n.sh`. */
+export const N_FINDING = "FINDING: HIGH | proof-checks/n.sh | sh proof-checks/n.sh | add is new";
 export const G_FINDING = "FINDING: LOW | proof-checks/g.sh | sh proof-checks/g.sh | a is 2";
 
 type DispatchOpts = Parameters<BuildDispatch>[1];

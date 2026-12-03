@@ -22,22 +22,27 @@ import { defaultConfig } from "../src/lean/config.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import {
   ADD,
+  A_FINDING,
   B_FINDING,
   GUARD_CHECK,
   G_FINDING,
   ISSUE,
+  KEEP_A,
   ON,
-  SUB_CHECK,
-  S_FINDING,
   children,
 } from "./lib/lean-direct-proof-fix-fixture.ts";
-import { DEFECT, NEW_BEHAVIOUR_CHECK, direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
+import {
+  REGRESSION_CHECK,
+  SUBTRACT_CHECK,
+  direct,
+  reviewer,
+} from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { BRANCH, cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 const deps = { fetchIssueBody: async () => ISSUE };
-const B = { "proof-checks/b.sh": NEW_BEHAVIOUR_CHECK };
+const B = { "proof-checks/b.sh": SUBTRACT_CHECK };
 const fixAdd =
   (extra = "") =>
   (wt: string) => {
@@ -50,23 +55,24 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
   if (d?.outcome !== undefined) d.outcome.directVerify = { verdict, reason };
 };
 
-// (X3) round 1 adds sub; round 2 fixes add but drops sub, so it is rejected: round 1's head ships.
+// (X3) round 1 fixes a; round 2 fixes add but breaks a, so it is rejected: round 1's head ships.
 {
   let round1 = "";
   const r = await direct(
     children(
       reviewer(
-        { "proof-checks/s.sh": SUB_CHECK, ...B },
-        `${S_FINDING}\n${B_FINDING}\nREVIEW: DONE`,
+        { "proof-checks/a.sh": REGRESSION_CHECK, ...B },
+        `${A_FINDING}\n${B_FINDING}\nREVIEW: DONE`,
       ),
       [
         (wt) => {
-          put(wt, "feature.ts", `${DEFECT}export const sub = 1;\n`);
-          return "added sub";
+          put(wt, "a.ts", KEEP_A);
+          return "fixed a";
         },
         (wt) => {
           round1 = git(wt, "rev-parse", "HEAD");
           put(wt, "feature.ts", ADD);
+          put(wt, "a.ts", "export const a = 3;\n");
           return "fixed add";
         },
       ],
@@ -90,7 +96,7 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
   assert(
     /rounds=2 accepted=1 fixed=1 disputed=0 remaining=1/.test(reason) &&
       /REMAINING: HIGH add subtracts/.test(reason) &&
-      /round 2 rejected: a green check turned red: proof-checks\/s\.sh/.test(reason),
+      /round 2 rejected: a green check turned red: proof-checks\/a\.sh/.test(reason),
     `(X3) the rejection is disclosed (${reason})`,
   );
 }
