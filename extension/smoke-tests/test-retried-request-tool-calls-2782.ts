@@ -361,19 +361,18 @@ try {
       JSON.stringify(mine) === JSON.stringify(alone),
       "(c) a dispatch with no retry collapses exactly as the same events through collapseEvents alone",
     );
-    // The golden captured from `origin/main` BEFORE the change, by running this arm
-    // against the unmodified base. It is data under tmp/, not this run's own output:
-    // a change to the single-segment shape has to be a change to the golden too.
-    const goldenPath = process.env.PI_2782_GOLDEN;
-    if (goldenPath === undefined || goldenPath === "") {
-      assert(false, "(c) no golden named — run with PI_2782_GOLDEN=<tmp/issue-2782/golden.json>");
-    } else {
-      const golden = readFileSync(goldenPath, "utf8");
-      assert(
-        JSON.stringify(mine) === JSON.stringify(JSON.parse(golden)),
-        `(c) and matches the golden captured from origin/main before the change (${JSON.stringify(mine).slice(0, 180)})`,
-      );
-    }
+    // The golden is committed data, not this run's own output: it holds the bytes the
+    // unmodified `origin/main` produced for these events, captured by running this arm
+    // against the base before the change. A change to the single-segment shape has to
+    // be a change to the golden too, and a missing fixture is a failure, not a skip.
+    const golden = readFileSync(
+      `${import.meta.dirname}/fixtures/spawn-segments/golden-2782-single-segment.json`,
+      "utf8",
+    );
+    assert(
+      JSON.stringify(mine) === JSON.stringify(JSON.parse(golden)),
+      `(c) and matches the golden captured from origin/main before the change (${JSON.stringify(mine).slice(0, 180)})`,
+    );
   }
 
   // ── (f) a call whose result never arrives keeps the existing shape ─────────────

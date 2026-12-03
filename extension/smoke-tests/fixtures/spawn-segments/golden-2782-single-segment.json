@@ -1,0 +1,52 @@
+{
+  "role": "developer",
+  "ok": true,
+  "text": "Reading it now.\n\nThe file is small.",
+  "toolUses": [
+    {
+      "type": "toolCall",
+      "id": "call-1",
+      "name": "bash",
+      "arguments": {
+        "command": "ls"
+      }
+    },
+    {
+      "type": "toolCall",
+      "id": "call-2",
+      "name": "read",
+      "arguments": {
+        "path": "src/a.ts"
+      }
+    }
+  ],
+  "toolResults": [
+    {
+      "toolCallId": "call-1",
+      "toolName": "bash",
+      "isError": false,
+      "text": "a.ts"
+    },
+    {
+      "toolCallId": "call-2",
+      "toolName": "read",
+      "isError": true,
+      "text": "no such file"
+    }
+  ],
+  "ms": 4200,
+  "exitCode": 0,
+  "usage": {
+    "input": 24,
+    "output": 16,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "cost": 0,
+    "turns": 4
+  },
+  "model": "test-model",
+  "provider": "test",
+  "api": "anthropic-messages",
+  "stopReason": "end_turn",
+  "thinkingOnly": false
+}
