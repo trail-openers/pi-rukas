@@ -112,6 +112,9 @@ async function drive(
 		// the gate's own suite, test-merge-author-allowlist.ts, and the driver arms in
 		// test-work-driver-merged-gate-files.ts.
 		checkAuthor: async () => ({ ok: true }),
+		toDraft: async () => {},
+		// The grant is autoMerge in these cases: a judge call would be a fault of the case.
+		judge: () => () => Promise.reject(new Error("this case asks no policy judge")),
 		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
 		loadConfig: async () => {
 			d.grantsRead++;
