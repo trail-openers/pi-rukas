@@ -64,6 +64,24 @@ export const SUBTRACT_CHECK =
 export const NEW_BEHAVIOUR_CHECK =
   'grep -qs "a + b" feature.ts || { echo "AssertionError: add() subtracts"; exit 1; }\n';
 
+/**
+ * A project suite that is green at every commit. #2657 retired the switch that took the roster out, and
+ * a project with no suite grades `unknown`, so a row about another leg needs one. A row asks for it with
+ * the retired `PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0"`, which is this fixture's marker only and never
+ * reaches the environment. A row whose config names a `roster` of its own keeps it.
+ */
+const GREEN_SUITE = {
+  testDir: "green-suite",
+  testGlob: "*_test.sh",
+  roster: "sh green-suite/run.sh {report} {dir}",
+};
+const withGreenSuite =
+  (load: ReviewDeps["loadConfig"]): ReviewDeps["loadConfig"] =>
+  async (root, base) => {
+    const c = await load(root, base);
+    return c.verify.roster === undefined ? { ...c, verify: { ...c.verify, ...GREEN_SUITE } } : c;
+  };
+
 export async function direct(
   dispatch: ReviewDeps["dispatch"],
   env: string | undefined,
@@ -74,6 +92,19 @@ export async function direct(
   env2: Record<string, string | undefined> = { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" },
 ) {
   const { repoRoot } = makeRepo();
+  const { PI_ENSEMBLE_LEAN_PROJECT_ROSTER: marker, ...env3 } = env2;
+  const green = marker === "0";
+  if (green) {
+    put(repoRoot, "green-suite/a_test.sh", "true\n");
+    put(
+      repoRoot,
+      "green-suite/run.sh",
+      'printf \'<testsuite><testcase classname="a_test" name="a"/></testsuite>\' > "$1"\n',
+    );
+    git(repoRoot, "add", "-A");
+    git(repoRoot, "commit", "-q", "-m", "test: a green suite");
+    git(repoRoot, "push", "-q", "origin", "main");
+  }
   arrange(repoRoot);
   // Read after `arrange`, so a row can commit files (a suite) to the base.
   const baseSha = git(repoRoot, "rev-parse", "HEAD");
@@ -110,28 +141,30 @@ export async function direct(
     {
       PI_ENSEMBLE_LEAN_DIRECT_REVIEW: undefined,
       PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: env,
-      ...env2,
+      ...env3,
     },
-    () =>
-      runStep(
+    () => {
+      const stubs = depsWith({
+        adversarial: async () => {
+          children++;
+          return result({ loopOutcome: "approved" });
+        },
+        lens: async () => {
+          children++;
+          return cleanLensRound();
+        },
+        dispatch: async (spec, o) => {
+          children++;
+          briefs.push(spec);
+          return dispatch(spec, o);
+        },
+        ...over,
+      });
+      return runStep(
         ctx,
-        depsWith({
-          adversarial: async () => {
-            children++;
-            return result({ loopOutcome: "approved" });
-          },
-          lens: async () => {
-            children++;
-            return cleanLensRound();
-          },
-          dispatch: async (spec, o) => {
-            children++;
-            briefs.push(spec);
-            return dispatch(spec, o);
-          },
-          ...over,
-        }),
-      ),
+        green ? { ...stubs, loadConfig: withGreenSuite(stubs.loadConfig) } : stubs,
+      );
+    },
   );
   const leftovers = readdirSync(path.join(repoRoot, ".worktrees")).filter((n) => n !== "lean-7");
   return {

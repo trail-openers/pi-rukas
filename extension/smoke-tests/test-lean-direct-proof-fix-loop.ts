@@ -327,7 +327,14 @@ for (const [tag, verify, fixer, want, env] of [
     ROSTER_ON,
   ],
   ["R3 another tier newly red", { fast: "! grep -q 'a + b' feature.ts" }, fixB, strict, ROSTER_ON],
-  ["R3 no roster", { full: "sh run.sh" }, fixB, strict, ON],
+  // The roster writes no report, so it is refused and the red tier has no test ids to compare.
+  [
+    "R3 no roster",
+    { full: "sh run.sh", roster: "true {report} {dir}" },
+    fixB,
+    strict,
+    ROSTER_ON,
+  ],
 ] as const) {
   const r = await redGate(verify, [fixer, fixer], env);
   assert(
