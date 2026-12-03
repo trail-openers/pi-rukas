@@ -47,6 +47,45 @@ const addLabel = (name: string, target: string): void => {
   save();
   console.log("{}");
 };
+/** Every comment in the order it was written, the newest last: what somebody else wrote before this login's
+ * own, its own, and what somebody else wrote after them. */
+const thread = (): { id: string; body: string; own: boolean }[] =>
+  [
+    ...f.foreign.map((body: string) => ({ body, own: false })),
+    ...f.comments.map((body: string) => ({ body, own: true })),
+    ...(f.later ?? []).map((body: string) => ({ body, own: false })),
+  ].map((c, i) => ({ id: String(i + 1), ...c }));
+/** One GraphQL call: a page of who wrote what, newest last and without a body, or some bodies by id. */
+const graphql = (): void => {
+  if (f.failComments) die(1, "HTTP 502: comments unreadable");
+  const field = (name: string): string | undefined =>
+    argv.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1);
+  if (f.noIssue) {
+    console.log(JSON.stringify({ data: isGh ? { repository: null } : { project: null } }));
+    return;
+  }
+  const ids = argv.filter((a) => a.startsWith("ids[]=")).map((a) => a.slice("ids[]=".length));
+  if (ids.length > 0) {
+    const nodes = ids.map((id) => ({ body: thread().find((c) => c.id === id)?.body }));
+    console.log(JSON.stringify({ data: { nodes } }));
+    return;
+  }
+  const before = thread().slice(0, Number(field("before") ?? f.comments.length + 1e9));
+  const page = before.slice(-100);
+  const pageInfo = {
+    hasPreviousPage: before.length > page.length,
+    startCursor: String(before.length - page.length),
+  };
+  const nodes = page.map(({ id, own }) =>
+    isGh
+      ? { id, viewerDidAuthor: own }
+      : { id: `gid://gitlab/Note/${id}`, author: { username: own ? "bot" : "eve" } },
+  );
+  const data = isGh
+    ? { repository: { issue: { comments: { nodes, pageInfo } } } }
+    : { currentUser: { username: "bot" }, project: { issue: { notes: { nodes, pageInfo } } } };
+  console.log(JSON.stringify({ data }));
+};
 const view = (target: string): void => {
   const labels = f.labels[target] ?? [];
   const at = { createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" };
@@ -83,10 +122,7 @@ if (/^(issue|pr|mr) view \d+/.test(line)) {
     if (f.failComments) die(1, "HTTP 502: comments unreadable");
     console.log(
       JSON.stringify({
-        comments: [
-          ...f.foreign.map((body: string) => ({ body, viewerDidAuthor: false })),
-          ...f.comments.map((body: string) => ({ body, viewerDidAuthor: true })),
-        ],
+        comments: thread().map(({ body, own }) => ({ body, viewerDidAuthor: own })),
       }),
     );
   } else view(argv[0] === "issue" ? "issue" : "pr");
@@ -95,12 +131,18 @@ else if (/^(issue|pr) edit \d+ --add-label /.test(line))
   addLabel(argv[argv.length - 1] as string, argv[0] as string);
 else if (line.startsWith("label create ")) console.log("true");
 else if (argv[0] === "api" && argv[1]?.startsWith("repos/")) console.log(String(!f.public));
+else if (argv[0] === "api" && argv[1] === "graphql") graphql();
 else if (line === "api user") console.log(JSON.stringify({ username: "bot" }));
 else if (argv[0] === "api" && line.includes("/notes") && line.includes("POST")) post();
 else if (argv[0] === "api" && line.includes("/notes")) {
   if (f.failComments) die(1, "HTTP 502: comments unreadable");
-  const by = (username: string) => (body: string) => ({ body, author: { username } });
-  console.log(JSON.stringify([...f.foreign.map(by("eve")), ...f.comments.map(by("bot"))]));
+  const rows = thread().map(({ id, body, own }) => ({
+    id: Number(id),
+    body,
+    author: { username: own ? "bot" : "eve" },
+  }));
+  const one = /\/notes\/(\d+)/.exec(line)?.[1];
+  console.log(JSON.stringify(one === undefined ? rows : rows[Number(one) - 1]));
 } else if (argv[0] === "api" && line.includes("/labels")) console.log("{}");
 else if (argv[0] === "api" && line.includes("add_labels="))
   addLabel(

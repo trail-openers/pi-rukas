@@ -25,12 +25,16 @@ export interface ForgeState {
   /** What this login posted, and what somebody else did. */
   comments: string[];
   foreign: string[];
+  /** Somebody else's, written after this login's own. */
+  later?: string[];
   /** The repository is public, so the public-hygiene check judges what is posted. */
   public?: boolean;
   labels: Record<string, string[]>;
   calls: string[];
   failComment?: boolean;
   failComments?: boolean;
+  /** GraphQL answers, and without the issue. */
+  noIssue?: boolean;
   failLabel?: boolean;
   failView?: boolean;
 }
@@ -130,6 +134,6 @@ export async function scripted(
       handlers: { ...phase1Handlers(at.dir, ISSUE), ...steps },
       seed: { version: "t", baseSha: at.base },
     });
-    return { ...result, issue: leanIssueResult(result.run, result.code) };
+    return { ...result, issue: leanIssueResult(result.run, result.code, at.dir) };
   });
 }

@@ -46,6 +46,10 @@ const val = (f) => a[a.indexOf(f) + 1];
 const body = () => fs.readFileSync(val("--body-file"), "utf8");
 const at = "2026-01-01T00:00:00Z";
 const AUTHOR = ${JSON.stringify(LEAN_FIXTURE_AUTHOR)};
+// The thread holds nothing this account wrote before the run.
+const NONE = { nodes: [], pageInfo: { hasPreviousPage: false, startCursor: null } };
+if (a[1] === "graphql")
+  out({ data: cli === "gh" ? { repository: { issue: { comments: NONE } } } : { currentUser: { username: AUTHOR }, project: { issue: { notes: NONE } } } });
 if (cli === "gh") {
   const url = "https://github.com/o/r/pull/42";
   const pr = () => ({ number: 42, title: "t", body: "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head() });
@@ -75,9 +79,6 @@ if (cli === "gh") {
     s.comments.push(reads && v.startsWith("@") ? fs.readFileSync(v.slice(1), "utf8") : v);
     out({ id: 1 });
   }
-  if (a[0] === "api" && a[1] === "user") out({ username: AUTHOR });
-  if (a[0] === "api" && a.some((x) => /notes(\?|$)/.test(x)))
-    out(s.comments.map((c) => ({ body: c, author: { username: AUTHOR } })));
   if (a[0] === "api") {
     const e = a.find((x) => x.startsWith("/") || x.startsWith("projects")) || "";
     if (/merge_requests\/42$/.test(e)) out(mr());
