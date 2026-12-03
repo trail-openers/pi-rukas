@@ -158,7 +158,7 @@ FORGE_KIND=CALL
 # MUTANT-ANCHOR: the line below is the one place a call's kind is decided. A copy of
 # this file with the short-circuit operator on it flipped to its opposite is the
 # everything-is-a-read mutant the canary runs (shimMutant in
-# lib/forge-isolation-attribution-cases.ts), and the write fixtures are observed
+# lib/forge-isolation-classification-rig.ts), and the write fixtures are observed
 # failing on it. Keep it on one line, so the anchor cannot silently stop matching and
 # report a verdict about the shipped file instead.
 _forge_argv_is_read "\$FORGE_CLI_NAME" "\$@" && FORGE_KIND=READ

@@ -45,6 +45,7 @@ import {
   noViolationCheckMutant,
   sharedLogMutant,
 } from "./lib/forge-isolation-attribution.ts";
+import { classificationCases } from "./lib/forge-isolation-classification-cases.ts";
 import {
   CALLER_FIXTURE,
   CFG_PROBE_FIXTURE,
@@ -457,6 +458,12 @@ const ISO_MUTANT = mutate(
 // violation records afterwards and drive the shared-log and degraded-gate
 // mutants, so they live in their own module with their rig under the §12 cap.
 await attributionCases(assert);
+
+// ──── 15-15n. the read/write classification cases
+//
+// They were kept in the attribution module until it reached the §12 cap; the call
+// order is unchanged, so the canary judges the same cases in the same sequence.
+await classificationCases(assert);
 
 console.log(exit === 0 ? "\nAll #2787 forge-isolation checks passed." : "\nFAILED");
 // Why the mutants are removed explicitly: documented on `cleanupScratch`.
