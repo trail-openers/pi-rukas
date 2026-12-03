@@ -10,6 +10,7 @@
  * (acyclic).
  */
 
+import { OVERFLOW_HEAD_BYTES, OVERFLOW_TAIL_BYTES } from "./exec-tree.ts";
 import { trace } from "./trace.ts";
 import { isBuildResidueFailure } from "./work-driver-dirty-root-classify.ts";
 import {
@@ -62,6 +63,48 @@ export function verifyPassTimeoutMs(): number {
 
 /** Leads a failure string for a verify run killed at its bound (#1324). */
 export const VERIFY_TIMEOUT_LABEL = "[verify-timeout]";
+
+/**
+ * #2799 — leads a failure string for a verify run whose OUTPUT passed the
+ * executor's bound. Its own label, and not the timeout one, because the two
+ * describe different things and the operator's fix is different: raising a
+ * time knob for a run that printed too much changes nothing, and reading a
+ * chatty suite as a hung one sends the operator looking for a stall that never
+ * happened.
+ */
+export const VERIFY_OUTPUT_OVERFLOW_LABEL = "[verify-output-overflow]";
+
+/**
+ * #2799 — the failure string for a run that wrote more than the executor would
+ * keep. Names the stream and the byte limit, because those are the two facts
+ * the operator can act on (make the gate quieter, or bound the run elsewhere),
+ * and says plainly that what is shown is a head and a tail — the middle was
+ * never seen, so the run reached no verdict about the code.
+ */
+export function verifyOutputOverflowFailure(
+  cmd: string,
+  where: string,
+  stream: string,
+  maxBufferBytes: number,
+): string {
+  return `${VERIFY_OUTPUT_OVERFLOW_LABEL} verify command \`${cmd}\` wrote more than the ${byteText(maxBufferBytes)} output bound allows on ${stream} ${where} — the output was truncated to its head and tail, so the run reached no verdict about the code; raising a time bound will not help, the run was never stopped by the clock`;
+}
+
+/** A byte count as a person reads it: whole MiB, else KiB, else bytes. */
+function byteText(bytes: number): string {
+  if (bytes >= 1024 * 1024 && bytes % (1024 * 1024) === 0) return `${bytes / 1024 / 1024} MiB`;
+  if (bytes >= 1024 && bytes % 1024 === 0) return `${bytes / 1024} KiB`;
+  return `${bytes} bytes`;
+}
+
+/**
+ * #2799 — the byte ceiling the develop verify gate and the product-smoke gate
+ * run under, and the number their overflow sentence names. One home, so the
+ * bound a run got and the sentence reporting it crossed cannot disagree; it is
+ * the executor's own head-plus-tail retention, which is what a drained run can
+ * hold and still name its bound truthfully.
+ */
+export const VERIFY_GATE_MAX_BUFFER = OVERFLOW_HEAD_BYTES + OVERFLOW_TAIL_BYTES;
 
 /**
  * The note every caller appends when the evidence window was not anchored, and
@@ -233,6 +276,11 @@ export function isVerifyTimeoutFailure(failure: string): boolean {
   return failure.includes(VERIFY_TIMEOUT_LABEL);
 }
 
+/** #2799 — a failure string for a run that overflowed its output bound. */
+export function isVerifyOutputOverflowFailure(failure: string): boolean {
+  return failure.includes(VERIFY_OUTPUT_OVERFLOW_LABEL);
+}
+
 /**
  * #1324/#1349 — the cap for a failed verify gate. `verify-failed:<step>`
  * means the gate ran and judged the code; the others reached no verdict:
@@ -292,6 +340,7 @@ export function verifyCapFor<S extends string>(
   const noVerdict = (f: string) =>
     isHostExhaustionFailure(f) ||
     isVerifyTimeoutFailure(f) ||
+    isVerifyOutputOverflowFailure(f) ||
     isBuildResidueFailure(f) ||
     isVerifyEnvFaultFailure(f);
   if (!failures.every(noVerdict))
@@ -307,6 +356,15 @@ export function verifyCapFor<S extends string>(
   // `verify-failed` — the same placement rule the residue branch documents.
   if (failures.some(isVerifyEnvFaultFailure)) return `verify-env:${step}`;
   if (failures.some(isHostExhaustionFailure)) return `verify-env:${step}`;
+  // #2799 — a run that printed past its output bound judged nothing either: its
+  // middle was never kept, so no assertion in it was read. It sits with the
+  // other environment refusals rather than beside the timeout arm below — the
+  // actionable diagnosis is the output bound, not the clock, and an operator
+  // sent to `PI_ENSEMBLE_VERIFY_SUITE_TIMEOUT_MS` would raise a number that
+  // changes nothing. Same placement rule as the two arms above it: inside the
+  // every-no-verdict guard, so one real failure beside it still reads
+  // `verify-failed`.
+  if (failures.some(isVerifyOutputOverflowFailure)) return `verify-env:${step}`;
   // #1324 — a run killed at its bound decided this cap BEFORE anything else
   // can: "the bound was too short" is the actionable diagnosis, and it stays
   // actionable whether or not the gate also declined on residue. Checking the
@@ -328,9 +386,22 @@ export function verifyCapFor<S extends string>(
  * never reports an earlier PASSING sub-command's output as the failure.
  */
 export function formatExecError(
-  e: Error & { stdout?: string; stderr?: string; killed?: boolean },
+  // #2799 — `overflow` and `timedOutKill` are the two fields that tell a
+  // chatty run from a hung one; `killed` alone cannot, because both set it.
+  e: Error & {
+    stdout?: string;
+    stderr?: string;
+    killed?: boolean;
+    timedOutKill?: boolean;
+    overflow?: string;
+    /** The command the executor ran — the overflow sentence names it. */
+    cmd?: string;
+  },
   timeoutMsg: string,
   failMsg: string,
+  // #2799 — the bound the overflow sentence names, so the number is the one
+  // the run actually ran under and not a second constant that can drift.
+  maxBufferBytes = VERIFY_GATE_MAX_BUFFER,
 ) {
   const { tail, attributed } = extractAttributedTail(`${e.stdout ?? ""}\n${e.stderr ?? ""}`, 1500);
   // The trace is skipped when the window already carries the note of its own
@@ -344,7 +415,21 @@ export function formatExecError(
       "work-driver: exec error tail is unattributed (the shared failure-line table named no line)",
     );
   const suffix = tail ? (attributed ? tail : `${tail} ${UNATTRIBUTED_NOTE}`) : undefined;
-  if (e.killed) return timeoutMsg;
+  // #2799 — the output bound is asked BEFORE the kill, because an overflow IS a
+  // kill: `killed: true` with `timedOutKill: false` and the stream named. A
+  // caller that got here on either shape is told which one it got; the
+  // `killed`-alone test below would (and did) hand an overflow the timeout
+  // sentence and the time knob, accusing a chatty gate of a stall.
+  if (e.overflow !== undefined) {
+    const msg = verifyOutputOverflowFailure(
+      e.cmd ?? "",
+      overflowWhere(failMsg),
+      e.overflow,
+      maxBufferBytes,
+    );
+    return suffix ? `${msg}\n${suffix}` : msg;
+  }
+  if (isTimedOutKill(e)) return timeoutMsg;
   const detail = suffix ?? e.message?.slice(0, 300) ?? "";
   // A command the host could not fork never ran: say so, rather than
   // reporting "failed" in the same words a real defect gets. Read from the
@@ -358,6 +443,17 @@ export function formatExecError(
     );
   }
   return `${failMsg}: ${detail}`;
+}
+
+/**
+ * #2799 — the location part of an overflow sentence, lifted out of the caller's
+ * own failure message. The caller composed that string, so it is the only place
+ * the cwd the run happened in exists; the formatter invents nothing it was not
+ * handed. Whatever the caller wrote after the command is the location.
+ */
+function overflowWhere(failMsg: string): string {
+  const afterCmd = failMsg.replace(/^[^`]*`[^`]*`/, "").trim();
+  return afterCmd.length > 0 ? afterCmd : "in the worktree";
 }
 
 /** #285 — normalise a scope path like git would spell it. */

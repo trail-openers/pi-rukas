@@ -23,6 +23,7 @@ import { TIER_KNOB } from "./work-driver-verify-budget.ts";
 import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
 import {
   type KilledGateRun,
+  VERIFY_GATE_MAX_BUFFER,
   formatExecError,
   isTimedOutKill,
   verifyHangFailure,
@@ -107,7 +108,12 @@ export async function runPerWorktreeVerify(opts: {
         execFn(cmd, {
           cwd,
           timeout: suiteTimeoutMs,
-          maxBuffer: 4 * 1024 * 1024,
+          maxBuffer: VERIFY_GATE_MAX_BUFFER,
+          // #2799 — this gate judges the project's own suite, and this repo's
+          // offline suite prints ~5.5 M characters. Killing it at the bound
+          // reported a green run as a timeout, so the bound now bounds what is
+          // QUOTED and never the run: the child drains to its own exit.
+          drainOverflow: true,
           // The project's gate never runs with the driver's knobs (#1642).
           env: verifyChildEnv(),
         }),

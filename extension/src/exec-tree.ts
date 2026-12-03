@@ -1,97 +1,238 @@
 /**
- * exec-tree — a shell executor whose timeout reaches the whole process tree.
+ * exec-tree — spawn a shell command in its own process group and kill the WHOLE
+ * group when it has to.
  *
- * `child_process.exec`'s `timeout` signals the SHELL and nothing else. The
- * driver's verify / smoke commands are project gates — a shell that starts a
- * test runner that starts hundreds of children — so a gate killed at its
- * timeout left every descendant running, holding pids and the worktree for
- * the rest of the cycle (measured: `exec("bash -c 'sleep 4 & wait'",
- * {timeout: 500})` rejects at 508 ms with the `sleep` still alive, on node
- * and on bun alike). In a pid-limited container that is how a timed-out gate
- * turns into `fork: Resource temporarily unavailable` for every later step.
- *
- * `execTree` runs the command as the leader of its own process group
- * (`detached`) and signals the GROUP: SIGTERM at the timeout, so git and
- * test runners can drop their lockfiles, then SIGKILL after a grace for
- * whatever ignored it. Node still reaps the leader; the descendants are
- * reaped by whatever init the host has.
- *
- * It resolves and rejects in `promisify(exec)`'s shape — `{stdout, stderr}`,
- * and an Error carrying `code` / `killed` / `signal` / `cmd` / `stdout` /
- * `stderr` — because every caller's failure reporting reads those fields.
- *
- * Out of reach by construction: a descendant that left the group (`setsid`,
- * GNU `timeout` without `--foreground`). The promise still settles — it does
- * not wait on a pipe such a process holds open.
+ * `execFile`/`exec` kill only the direct child. A verify command is a shell
+ * pipeline whose grandchildren (bun test workers, cargo, a hung MCP server
+ * under a stdio transport) keep running, keep holding the pipe open, and can
+ * pin a /work driver forever. This is the one place the driver kills processes,
+ * and it deliberately does NOT scrub the environment — callers decide what the
+ * child sees; it only guarantees the kill reaches the tree.
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
 
-/** SIGTERM → SIGKILL grace, matching the child-Pi kill in spawn-caps.ts. */
-const KILL_GRACE_MS = 5_000;
-
 export interface ExecTreeOpts {
   cwd?: string;
-  timeout?: number;
-  /** Per-stream cap in characters; `exec`'s default. */
-  maxBuffer?: number;
-  shell?: string;
-  /** The child's environment; the parent's when absent (as `exec`). */
   env?: NodeJS.ProcessEnv;
+  timeout?: number;
+  /** Default 10 MiB — a test suite can legitimately exceed the old 1 MiB. */
+  maxBuffer?: number;
+  /** False for argv-form callers (execFile semantics, no shell). */
+  shell?: boolean;
   /**
-   * argv form: `cmd` is the executable and `argv` its arguments, run with no
-   * shell. The driver's `ExecFn` type declares it, so an executor standing
-   * in for one must honour it: a dropped `argv` runs a bare `git`, which
-   * prints usage and exits 1 with an empty stderr (`Command failed: git`).
+   * argv form: the executable runs directly with these arguments and `cmd` is
+   * the label used in error messages only. Same process-group discipline.
    */
   argv?: string[];
   /** Tests shorten the SIGTERM → SIGKILL grace; production omits it. */
   killGraceMs?: number;
+  /**
+   * Tests only: handed the pump for each stream as it is built, so a test can
+   * read the counts the executor actually recorded instead of recomputing them
+   * from its own chunk arithmetic.
+   */
+  observeStreamBound?: (b: StreamBound) => void;
+  /**
+   * #2799 — read past `maxBuffer` instead of killing the child for being chatty.
+   *
+   * OPT-IN, and only the develop verify gate and the product-smoke gate take it:
+   * every other caller (and every test that does not name it) keeps the `exec`
+   * contract byte for byte, overflow kill included. On overflow the child keeps
+   * running and both streams keep being drained — a full pipe stalls a child, so
+   * stopping the read is how a bound turns into a hang — while the pump keeps the
+   * head and the newest {@link OVERFLOW_TAIL_BYTES}, whole chunks at a time, and
+   * counts every byte the child wrote.
+   *
+   * The verdict then comes from the child's own exit: code 0 resolves normally, a
+   * non-zero exit rejects with its REAL code (`killed: false`, `overflow` and
+   * `overflowBytes` set) — never `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`, which is
+   * what made a chatty run indistinguishable from a killed one. A run past the
+   * bound wrote more than this function can quote, so `overflow` says so whatever
+   * the exit code was, and the caller decides what that means for its verdict.
+   *
+   * The wall-clock path is untouched: a real hang still kills the group and still
+   * settles with `timedOutKill: true` and its `treePid`.
+   */
+  drainOverflow?: boolean;
 }
+
+/**
+ * #2799 — the two halves an overflow-drained stream retains. The head answers
+ * "what was this run doing"; the tail answers "how did it end" and is the half a
+ * gate's failing lines live in. The tail is the budget a drained run may keep,
+ * so it also sets the output bound the verify gates pass — see
+ * `VERIFY_GATE_MAX_BUFFER`. It is not a share of a caller's `maxBuffer`:
+ * `maxBuffer` is only the trip wire that decides a run printed too much to quote
+ * whole.
+ */
+export const OVERFLOW_HEAD_BYTES = 256 * 1024;
+export const OVERFLOW_TAIL_BYTES = 3 * 1024 * 1024;
 
 export type ExecTreeError = Error & {
   code?: number | string | null;
   /**
-   * True on EITHER kill path: the wall-clock timeout OR a maxBuffer overflow.
-   * Callers that must tell the two apart read {@link timedOutKill} /
-   * {@link overflow}, not this — an oversized-output run is not a hung run, and
-   * calling one a hang accuses the code of a stall that never happened (#1427).
+   * #1427 — true on EITHER kill path: the wall-clock timeout OR a maxBuffer overflow.
    */
   killed?: boolean;
   /**
-   * #1427 — the run was stopped by the wall-clock `timeout`, not by the output
-   * bound. The ONLY shape a hang report describes: the clause, the report and
-   * the `verify-timeout:<step>` gate all key on this.
+   * #1427 — the group this function killed at its TIMEOUT. Set on the TIMEOUT
+   * kill path only — a maxBuffer overflow is a kill but not a hang, so a report
+   * about processes the gate never stalled on would be a false claim.
    */
   timedOutKill?: boolean;
   /** #1427 — which stream exceeded `maxBuffer` when the run was overflow-killed. */
   overflow?: string;
+  /**
+   * #2799 — the stream's TRUE byte count when {@link ExecTreeOpts.drainOverflow}
+   * drained it past the bound. The retained copy is the head and the tail with
+   * the middle dropped; this is what was dropped.
+   */
+  overflowBytes?: number;
   signal?: NodeJS.Signals | null;
   cmd?: string;
   stdout?: string;
   stderr?: string;
-  /**
-   * #1427 — the pid of the process whose GROUP was killed: the leader this
-   * executor spawned (`detached`), whose pid is also its pgid. A caller that
-   * reports a hang walks the tree under this pid; a caller that killed
-   * something else entirely has no business naming processes.
-   *
-   * Set on the TIMEOUT kill path only — a maxBuffer overflow is a kill but not
-   * a hang, and `treePid` on one would invite a snapshot of processes the gate
-   * never stalled on; a non-zero exit is not a kill at all.
-   */
+  /** #1427 — pid of the killed process group, for the hang report. */
   treePid?: number;
 };
 
-/** Signal the child's whole process group; fall back to the child alone. */
+const KILL_GRACE_MS = 3_000;
+
 function killGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   if (child.pid === undefined) return;
   try {
     process.kill(-child.pid, signal);
   } catch {
-    // No such group (already gone), or a platform without process groups.
-    child.kill(signal);
+    // The group already exited — nothing to kill.
   }
+}
+
+/**
+ * One stream under a bound: everything the child wrote while the copy fit, then the
+ * head and the newest bytes, with the middle dropped whole.
+ *
+ * The ring is the shape `rpc-oneshot-child.ts`'s stdout pump uses. Three budgets,
+ * and only the first is a verdict:
+ *
+ * - `limit` is the TRIP WIRE. Crossing it is what `overflowed()` reports, which is
+ *   the caller's signal that the run wrote more than can be quoted. Nothing is given
+ *   up until it is crossed, so a run the caller could read whole reaches it byte for
+ *   byte and an omitted count of zero is a stream that was quoted complete.
+ * - `headBytes` bounds the head — the front of the copy, the answer to "what was this
+ *   run doing". A chunk that crosses the budget contributes only the bytes up to it.
+ * - `tailBytes` bounds what may be held after the head, and the newest bytes are the
+ *   ones kept: a gate's failing lines live in the tail.
+ *
+ * So a drained run retains at most `headBytes + tailBytes` plus the slack of one
+ * chunk, and a non-draining caller passes `headBytes == tailBytes == maxBuffer`,
+ * which keeps the pre-#2799 shape exactly: everything up to the bound plus one chunk,
+ * which is where `exec` stopped counting.
+ *
+ * Eviction is oldest-first and whole-chunk, because cutting inside a chunk is how a
+ * retained tail starts mid-token. The one exception is a chunk bigger than the tail
+ * budget, which keeps only its newest bytes: a whole chunk cannot be evicted without
+ * emptying the ring, and a ring that never evicts its newest chunk retains unbounded
+ * bytes on a child that writes in blocks.
+ *
+ * `total()` counts every byte the child wrote — kept, evicted or clipped — so an
+ * omitted middle is a number a caller can quote rather than a silence.
+ */
+export type StreamBound = ReturnType<typeof createStreamBound>;
+
+export function createStreamBound(
+  limit: number,
+  headBytes: number,
+  tailBytes: number,
+  observed?: (b: StreamBound) => void,
+) {
+  const chunks: string[] = [];
+  /** Everything the ring holds right now. */
+  let kept = 0;
+  /** Every byte the child wrote, kept or dropped — what the elision notice quotes. */
+  let total = 0;
+  let overflowed = false;
+  /** Bytes given up by eviction, so the head's size can be reported honestly. */
+  let givenUp = 0;
+  const push = (incoming: string): void => {
+    // Counted from the chunk as the child wrote it, before any clipping below: bytes
+    // the ring drops are not fewer bytes WRITTEN, and the elision notice has to
+    // quote the run's true size.
+    total += incoming.length;
+    // The head is filled first, to its budget, and only then does the tail start
+    // accepting chunks. That ordering is what holds the head at `headBytes` whatever
+    // size the chunks arrive in, and why it can be derived rather than tracked: the
+    // head is the front of the copy, and it is given up only once the whole copy is
+    // over budget — so `headBytes()` says what is actually still there, not what was
+    // once accepted.
+    let d = incoming;
+    // The head is trimmed to its budget, not left to sit past it: a chunk that
+    // arrives with room for only some of it contributes exactly that much, so
+    // `headBytes` is a promise about the copy and not a rounding of it. Without the
+    // trim the copy would keep head + one chunk and every byte of head past the
+    // budget would be quoted while the elision notice said it was dropped.
+    if (kept < headBytes) {
+      const room = headBytes - kept;
+      if (d.length <= room) {
+        chunks.push(d);
+        kept += d.length;
+        return;
+      }
+      chunks.push(d.slice(0, room));
+      kept += room;
+      d = d.slice(room);
+    }
+    // A chunk bigger than the tail budget keeps only its newest bytes: a whole chunk
+    // cannot be evicted without emptying the ring, and a ring that never evicts its
+    // newest chunk retains unbounded bytes on a child that writes in blocks (the
+    // shape `rpc-oneshot-child.ts`'s stdout pump uses).
+    const retained = d.length > tailBytes ? d.slice(d.length - tailBytes) : d;
+    chunks.push(retained);
+    kept += retained.length;
+    // A chunk that lands exactly on the bound is not an overflow: a run that wrote
+    // precisely `maxBuffer` is one the caller can read whole, and killing it would be
+    // the #2799 defect in a new costume.
+    if (kept > limit) overflowed = true;
+    // Nothing is given up while the copy fits head + tail, so a run the caller could
+    // read whole reaches it byte for byte. Past that the oldest bytes go first and
+    // the newest are kept: a gate's failing lines live in the tail. Eviction is
+    // whole-chunk — cutting inside a chunk is how a retained tail starts mid-token —
+    // and the floor of one chunk is what stops the loop emptying the ring.
+    while (kept > headBytes + tailBytes && chunks.length > 1) {
+      const oldest = chunks.shift();
+      if (oldest !== undefined) {
+        kept -= oldest.length;
+        givenUp += oldest.length;
+      }
+    }
+  };
+  const b: StreamBound = {
+    push,
+    overflowed: () => overflowed,
+    total: () => total,
+    /** What the ring holds, which `text()` renders — the two must agree. */
+    keptBytes: () => kept,
+    /**
+     * The head the copy still holds: its front, at most `headBytes` — and zero once
+     * eviction has given the head up, which is what `text()` actually carries.
+     */
+    headBytes: () => Math.min(headBytes, Math.max(0, kept - givenUp)),
+    /** What the caller never sees: the middle that was dropped, once there is one. */
+    omitted: () => total - kept,
+    /** The retained bytes: the head, then the newest chunks that still fit. */
+    text: () => chunks.join(""),
+  };
+  observed?.(b);
+  return b;
+}
+/**
+ * The one-line notice {@link execTree} splices into an overflow-drained stream,
+ * naming how many bytes it dropped. A caller quoting the stream must be able to
+ * say it quoted less than the child wrote; a silent cut is the defect this line
+ * exists to make impossible.
+ */
+export function overflowMarker(stream: string, omitted: number): string {
+  return `\n[verify-output-overflow] ${stream}: ${omitted} byte(s) omitted between the head and the tail of this stream\n`;
 }
 
 export function execTree(
@@ -100,7 +241,6 @@ export function execTree(
 ): Promise<{ stdout: string; stderr: string }> {
   const maxBuffer = opts.maxBuffer ?? 1024 * 1024;
   const argv = opts.argv;
-  // What a failure names: the whole command, in either form.
   const shown = argv ? [cmd, ...argv].join(" ") : cmd;
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, argv ?? [], {
@@ -110,51 +250,87 @@ export function execTree(
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    let stdout = "";
-    let stderr = "";
     let killed = false;
-    let overflow: string | undefined;
     let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
+
+    const drain = opts.drainOverflow === true;
+    // A non-draining caller keeps the shape it always had: head and tail budgets both
+    // equal the bound, so the copy holds everything to it plus one chunk, which is
+    // where `exec` stopped counting, and nothing is evicted below that. Its overflow
+    // verdict comes from `overflowed()`, never from the size.
+    const headBytes = drain ? OVERFLOW_HEAD_BYTES : maxBuffer;
+    const tailBytes = drain ? OVERFLOW_TAIL_BYTES : maxBuffer;
+    const makeBound = (): StreamBound =>
+      createStreamBound(maxBuffer, headBytes, tailBytes, opts.observeStreamBound);
+    const stdoutBound = makeBound();
+    const stderrBound = makeBound();
+    const settledWith = (): string | undefined =>
+      stdoutBound.overflowed() ? "stdout" : stderrBound.overflowed() ? "stderr" : undefined;
+    // Drain mode splices the elision notice in where the middle was dropped, so a
+    // quoted stream says it is not the whole run. Every other caller gets the
+    // bytes it always got, untouched.
+    const drainedText = (b: StreamBound, stream: string): string => {
+      const text = b.text();
+      if (!drain || !b.overflowed()) return text;
+      const omitted = b.omitted();
+      if (omitted <= 0) return text;
+      const head = Math.min(b.headBytes(), text.length);
+      return `${text.slice(0, head)}${overflowMarker(stream, omitted)}${text.slice(head)}`;
+    };
 
     const settle = (spawnError?: Error) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
       const code = exited?.code ?? null;
-      if (!spawnError && !killed && !overflow && code === 0) {
-        resolve({ stdout, stderr });
+      // #2799 — a drained overflow is not a no-verdict event: the child ran to its
+      // own exit and the retained head+tail carry what it printed. What the bound
+      // stops is how much is quoted, never whether the run is judged, so the
+      // verdict is the exit code. (A non-drained overflow is still killed, and
+      // `killed` is what refuses that run a verdict.)
+      const overflow = drain && !killed ? undefined : settledWith();
+      if (!spawnError && !killed && overflow === undefined && code === 0) {
+        resolve({
+          stdout: drainedText(stdoutBound, "stdout"),
+          stderr: drainedText(stderrBound, "stderr"),
+        });
         return;
       }
       const err: ExecTreeError =
         spawnError ??
         (overflow
           ? new RangeError(`${overflow} maxBuffer length exceeded`)
-          : new Error(`Command failed: ${shown}\n${stderr}`));
-      if (overflow) err.code = "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+          : new Error(`Command failed: ${shown}\n${stderrBound.text()}`));
+      // #2799 — a drained rejection carries the child's REAL exit code: the run
+      // completed, so `ERR_CHILD_PROCESS_STDIO_MAXBUFFER` would report a kill that
+      // never happened and hide the verdict the child reached.
+      if (overflow !== undefined && !drain) err.code = "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
       else if (!spawnError) err.code = code;
       err.killed = killed;
       // #1427 — the two kill paths are distinct facts and both are reported:
-      // `killed` says the group was signalled, `timedOutKill` says the wall
-      // clock (not the output bound) is what signalled it. An oversized-output
-      // run is not a hung run.
+      // `killed` says the group was signalled, `timedOutKill` says the wall clock
+      // (not the output bound) is what signalled it. An oversized-output run is not
+      // a hung run.
       err.timedOutKill = killed && overflow === undefined;
-      if (overflow !== undefined) err.overflow = overflow;
+      if (overflow !== undefined) {
+        err.overflow = overflow;
+        err.overflowBytes = overflow === "stdout" ? stdoutBound.total() : stderrBound.total();
+      }
       err.signal = exited?.signal ?? null;
       err.cmd = shown;
-      err.stdout = stdout;
-      err.stderr = stderr;
-      // #1427 — only a run this function KILLED AT ITS TIMEOUT carries the
-      // group it killed: an overflow kill gets no tree snapshot, because a
-      // report about processes the gate never stalled on is a false claim.
+      err.stdout = drainedText(stdoutBound, "stdout");
+      err.stderr = drainedText(stderrBound, "stderr");
+      // #1427 — only a run this function KILLED AT ITS TIMEOUT carries the group it
+      // killed: an overflow kill gets no tree snapshot, because a report about
+      // processes the gate never stalled on is a false claim.
       if (killed && overflow === undefined) err.treePid = child.pid;
       reject(err);
     };
 
-    // Stop the whole tree. The promise then settles on the leader's exit
-    // rather than on `close`: a straggler holding the pipe must not hold
-    // the driver.
+    // Stop the whole tree. The promise then settles on the leader's exit rather
+    // than on `close`: a straggler holding the pipe must not hold the driver.
     const stopTree = () => {
       if (killed) return;
       killed = true;
@@ -165,27 +341,24 @@ export function execTree(
 
     child.stdout?.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");
-    child.stdout?.on("data", (d: string) => {
-      if (overflow) return;
-      stdout += d;
-      if (stdout.length > maxBuffer) {
-        stdout = stdout.slice(0, maxBuffer);
-        overflow = "stdout";
-        stopTree();
-      }
-    });
-    child.stderr?.on("data", (d: string) => {
-      if (overflow) return;
-      stderr += d;
-      if (stderr.length > maxBuffer) {
-        stderr = stderr.slice(0, maxBuffer);
-        overflow = "stderr";
-        stopTree();
-      }
-    });
+    child.stdout?.on("data", (d: string) => stdoutBound.push(d));
+    child.stderr?.on("data", (d: string) => stderrBound.push(d));
+    if (!drain) {
+      // The pre-#2799 contract for every caller that does not opt in: crossing the
+      // bound kills the group. In drain mode there is no second listener at all —
+      // the run's own exit is the verdict, and a pipe nobody reads would stall the
+      // child the gate is waiting on.
+      const killOnOverflow = () => {
+        if (!killed && settledWith() !== undefined) stopTree();
+      };
+      child.stdout?.on("data", killOnOverflow);
+      child.stderr?.on("data", killOnOverflow);
+    }
     child.on("error", (err) => settle(err));
     child.on("exit", (code, signal) => {
       exited = { code, signal };
+      // #2799 — a drained run settles on `close`, once both streams have handed over
+      // everything the child wrote; only a kill settles early, on the exit.
       if (killed) settle();
     });
     child.on("close", () => settle());
