@@ -13,7 +13,8 @@
  * it answers yes to `PI_ENSEMBLE_MERGE_AUTHORITY=0`, which grants nothing here.
  *
  * A grant permits the merge and nothing more: the review, CI, head and author checks in `lean/land.ts`
- * still apply, and {@link landPathHold} holds a change to the rules themselves for a person.
+ * still apply, and {@link landHold} holds for a person a change to the rules themselves, and a PR that does not
+ * merge this repository's branch into the mainline.
  */
 import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -31,6 +32,7 @@ import { LOCAL_GIT_TIMEOUT_MS } from "./review-patch-identity.ts";
 import { flattenAndClip } from "./text-flatten.ts";
 import { trace } from "./trace.ts";
 import { isProtectedPath, protectedPathKey } from "./work-driver-doctrine.ts";
+import type { MergeEvidence } from "./work-driver-merge-evidence.ts";
 import {
   DOCTRINE_FILES,
   type DoctrineDoc,
@@ -217,26 +219,65 @@ export async function landGrant(
 const isRootDoctrine = (file: string): boolean =>
   DOCTRINE_FILES.some((f) => f.toLowerCase() === protectedPathKey(file).toLowerCase());
 
+/** Where a root document that is a link at the base leads: a change to that file changes the rules too. */
+async function linkedDoctrine(repoRoot: string, base: string): Promise<string[]> {
+  const read = await Promise.all(DOCTRINE_FILES.map((f) => readAtBase(repoRoot, base, f)));
+  return read.flatMap((doc) => (doc?.link ? [path.posix.normalize(doc.text).toLowerCase()] : []));
+}
+
+/** Why this PR is not a merge of this repository's branch into the mainline, or `undefined`. */
+function targetProblem(ev: MergeEvidence, mainline: string | undefined): string | undefined {
+  if (!ev.baseBranch) return "the forge named no target branch for it";
+  if (ev.baseBranch !== mainline)
+    return `it targets ${ev.baseBranch}, and this run's mainline is ${mainline ?? "not known"}`;
+  if (ev.crossRepository === undefined) return "the forge did not say which repository it is from";
+  return ev.crossRepository ? "it comes from another repository" : undefined;
+}
+
 /**
- * Why a person merges this change whatever was granted, or `undefined`: it touches the documents or the
- * files that define permission, review and verification, or a path the project protects.
+ * Why a person merges this change whatever was granted, or `undefined`: the PR does not merge this
+ * repository's branch into the mainline, or it touches the documents or the files that define permission,
+ * review and verification, or a path the project protects. The mainline is the branch the changed paths
+ * were compared with, so both answers are about one branch.
  */
-export async function landPathHold(
-  repoRoot: string,
+export async function landHold(
+  { repoRoot, run }: Ctx,
   branch: string,
   head: string,
+  ev: MergeEvidence,
   protectedPaths: readonly string[],
   deps: Pick<LandDeps, "changedPaths">,
 ): Promise<string | undefined> {
+  const hold = (why: string): string => {
+    trace(`lean ${branch} land: held, ${why}`);
+    return `${SUBJECT} ${why}`;
+  };
   const read = await deps.changedPaths(repoRoot, branch, head);
+  const target = read.ok ? targetProblem(ev, read.mainline) : undefined;
+  if (target !== undefined)
+    return hold(`a person merges this PR: ${await published(repoRoot, target)}`);
+  let linked: string[];
+  try {
+    linked = await linkedDoctrine(repoRoot, run.baseSha);
+  } catch (err) {
+    return hold(
+      `a person merges this PR: the root documents at the run's base could not be read (${messageOf(err)})`,
+    );
+  }
   const held = read.ok
     ? read.paths.filter(
         (p) =>
           isRootDoctrine(p) ||
+          linked.includes(p.toLowerCase()) ||
           // The second spelling is the protected directory itself, replaced by a file or a link.
           isProtectedPath(p) ||
           isProtectedPath(`${p}/x`) ||
-          protectedPaths.some((glob) => protectedGlobMatches(glob, p)),
+          // In any case, as the two above: here a match holds a merge and reverts nothing.
+          protectedPaths.some(
+            (glob) =>
+              protectedGlobMatches(glob, p) ||
+              protectedGlobMatches(glob.toLowerCase(), p.toLowerCase()),
+          ),
       )
     : [];
   if (read.ok && held.length === 0) return undefined;
@@ -244,11 +285,11 @@ export async function landPathHold(
     repoRoot,
     read.ok ? [...new Set(held)].sort().join(", ") : read.unreadable,
   );
-  const why = read.ok
-    ? `a person merges a change to ${what}, whatever grants the run`
-    : `the paths this change touches could not be read (${what})`;
-  trace(`lean ${branch} land: held, ${why}`);
-  return `${SUBJECT} ${why}`;
+  return hold(
+    read.ok
+      ? `a person merges a change to ${what}, whatever grants the run`
+      : `the paths this change touches could not be read (${what})`,
+  );
 }
 
 /** The landing's own words when the permission is why nothing merged, for the handback comment. */

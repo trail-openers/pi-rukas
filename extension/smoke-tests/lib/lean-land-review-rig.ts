@@ -9,7 +9,7 @@
  * `lean-land-fake-forge.ts`, so "was it merged" is read off the forge.
  */
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { handlersFor } from "../../src/lean/command.ts";
@@ -51,11 +51,14 @@ export async function landRig(opts: {
   workJson?: string | null;
   base?: Record<string, string>;
   change?: Record<string, string>;
+  /** A symbolic link the base commit holds: its path, and where it points. */
+  link?: [string, string];
 }): Promise<LandRig> {
   const { repoRoot, origin } = makeRepo();
   const granted = { version: 1, autoMerge: opts.autoMerge !== false, verify: { full: "true" } };
   if (opts.workJson !== null) put(repoRoot, ".pi/work.json", opts.workJson ?? JSON.stringify(granted));
   for (const [file, text] of Object.entries(opts.base ?? {})) put(repoRoot, file, text);
+  if (opts.link !== undefined) symlinkSync(opts.link[1], path.join(repoRoot, opts.link[0]));
   put(repoRoot, ".gitignore", ".worktrees/\n.pi/lean-state/\n");
   git(repoRoot, "add", "-A");
   git(repoRoot, "commit", "-q", "-m", "chore: the lean config");

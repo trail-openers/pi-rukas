@@ -62,6 +62,8 @@ function evidence(over: Partial<MergeEvidence> = {}): MergeEvidence {
     failing: [],
     inconclusive: [],
     author: LEAN_FIXTURE_AUTHOR,
+    baseBranch: "main",
+    crossRepository: false,
     ...over,
   } as MergeEvidence;
 }
@@ -97,7 +99,7 @@ async function landWithRepo(
       calls.push(call);
     },
     stateAfter: async () => "MERGED",
-    changedPaths: async () => ({ ok: true, paths: ["src/a.ts"] }),
+    changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
     loadConfig: async () => ({ autoMerge: true }),
   } satisfies Partial<LandDeps>;
   const deps: LandDeps = opts.production

@@ -339,13 +339,16 @@ export function prChecksCmd(forge: ForgeType, number: number): string {
  * second `gh pr view` would be a second moment in which the PR could be
  * reassigned. Verified against gh 2.102.0 (`author` is a field of that
  * subcommand; the guard's own identity read already requests it).
+ *
+ * `baseRefName` and `isCrossRepository` ride along for lean's landing alone, for
+ * the same reason. No gate of the old driver decides on them.
  */
 export function mergeEvidenceViewCmd(number: number): string {
   // #1533 — `headRefOid` is requested HERE rather than in a second read: the
   // OID the merge is pinned to must be the OID the CI verdict was observed at,
   // and two reads of a moving PR are two moments, not one. Verified against
   // gh 2.102.0 (`gh pr view <n> --json …,headRefOid` returns it).
-  return `gh pr view ${number} --json mergeStateStatus,mergeable,state,headRefOid,author`;
+  return `gh pr view ${number} --json mergeStateStatus,mergeable,state,headRefOid,author,baseRefName,isCrossRepository`;
 }
 
 /**

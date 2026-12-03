@@ -21,6 +21,8 @@ export interface FakeForgeState {
   merged: boolean;
   /** The draft write answers an error, so the PR stays ready. */
   draftFails?: boolean;
+  /** Fields the PR/MR row answers differently; `null` leaves the field out. */
+  row?: Record<string, unknown>;
   /** The head a merge was pinned to, as the command carried it. */
   mergedAt?: string;
   comments: string[];
@@ -46,21 +48,26 @@ const val = (f) => a[a.indexOf(f) + 1];
 const body = () => fs.readFileSync(val("--body-file"), "utf8");
 const at = "2026-01-01T00:00:00Z";
 const AUTHOR = ${JSON.stringify(LEAN_FIXTURE_AUTHOR)};
+const over = (r) => {
+  for (const [k, v] of Object.entries(s.row || {})) if (v === null) delete r[k]; else r[k] = v;
+  return r;
+};
 if (cli === "gh") {
   const url = "https://github.com/o/r/pull/42";
-  const pr = () => ({ number: 42, title: "t", body: "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head() });
+  const pr = () => over({ number: 42, title: "t", body: "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head(), isCrossRepository: false });
   const k = a[0] + " " + a[1];
   if (k === "issue view") out({ number: 7, title: "fix: the work", body: s.issueBody, state: "OPEN", url: "https://github.com/o/r/issues/7", createdAt: at, updatedAt: at, labels: [], author: { login: AUTHOR }, comments: [] });
   if (k === "pr list") out(s.opened && !s.merged ? [pr()] : []);
   if (k === "pr create") { s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
-  if (k === "pr view") out(pr());
+  // As gh does: only the fields the command names.
+  if (k === "pr view") { const row = pr(); out(Object.fromEntries(val("--json").split(",").filter((f) => f in row).map((f) => [f, row[f]]))); }
   if (k === "pr checks") out([{ name: "ci", state: "SUCCESS", bucket: "pass" }]);
   if (k === "pr merge") { s.merged = true; s.mergedAt = val("--match-head-commit"); out(""); }
   if (k === "pr ready" && has("--undo")) { if (s.draftFails) fail("draft refused"); s.draft = true; out(""); }
   if (k === "issue comment" || k === "pr comment") { s.comments.push(body()); out("https://github.com/o/r/issues/7#issuecomment-1\n"); }
 } else {
   const url = "https://gitlab.com/o/r/-/merge_requests/42";
-  const mr = () => ({ iid: 42, id: 4200, title: "t", description: "", state: s.merged ? "merged" : "opened", web_url: url, source_branch: s.branch, target_branch: "main", author: { username: AUTHOR }, draft: s.draft, work_in_progress: s.draft, labels: [], created_at: at, updated_at: at, merge_status: "can_be_merged", detailed_merge_status: s.draft ? "draft_status" : "mergeable", has_conflicts: false, blocking_discussions_resolved: true, approvals_left: 0, sha: head(), diff_refs: { head_sha: head() }, head_pipeline: { id: 5001, sha: head(), status: "success" } });
+  const mr = () => over({ iid: 42, id: 4200, source_project_id: 9, target_project_id: 9, title: "t", description: "", state: s.merged ? "merged" : "opened", web_url: url, source_branch: s.branch, target_branch: "main", author: { username: AUTHOR }, draft: s.draft, work_in_progress: s.draft, labels: [], created_at: at, updated_at: at, merge_status: "can_be_merged", detailed_merge_status: s.draft ? "draft_status" : "mergeable", has_conflicts: false, blocking_discussions_resolved: true, approvals_left: 0, sha: head(), diff_refs: { head_sha: head() }, head_pipeline: { id: 5001, sha: head(), status: "success" } });
   const k = a[0] + " " + a[1];
   if (k === "issue view") out({ iid: 7, title: "fix: the work", description: s.issueBody, state: "opened", web_url: "https://gitlab.com/o/r/-/issues/7", created_at: at, updated_at: at, labels: [], author: { username: AUTHOR } });
   if (k === "mr list") out(s.opened && !s.merged ? [mr()] : []);
