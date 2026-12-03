@@ -54,7 +54,7 @@ function assert(cond: boolean, msg: string): void {
 }
 
 function ok(over: Partial<MergeEvidence> = {}): MergeEvidence {
-	return { ok: true, failing: [], inconclusive: [], ...over };
+	return { ok: true, failing: [], inconclusive: [], baseBranch: "main", crossRepository: false, ...over };
 }
 
 interface Drive {
@@ -112,7 +112,7 @@ async function drive(
 		// the gate's own suite, test-merge-author-allowlist.ts, and the driver arms in
 		// test-work-driver-merged-gate-files.ts.
 		checkAuthor: async () => ({ ok: true }),
-		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"] }),
+		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
 		loadConfig: async () => {
 			d.grantsRead++;
 			if (opts.configThrows === true)

@@ -453,7 +453,8 @@ or `ready` refuses the run.
   names `a/b` and `a/x/y/b`; an entry with no `/` is a basename matching at any depth,
   so `angular.json` also names `src/angular.json`; a trailing `/` means that
   directory *and everything under it*, so `theme/` names every file beneath it and
-  never a file called `theme`. Matching is case-sensitive, as the built-in rule is.
+  never a file called `theme`. Matching is case-sensitive for the revert; `land` also
+  holds a path that matches in another case, as it does for the built-in list.
   **Validity** — an entry is refused at load with `LeanConfigError`, which quotes
   it: absolute, a `..` or `.` segment, empty or whitespace-padded, a backslash, a
   leading `!`, a doubled slash, or any shell metacharacter or invisible / control /
@@ -1123,8 +1124,16 @@ withheld when the public-text check refuses it.
 
 A permission skips no other check: the review, CI and head rules below still apply, and the
 merge-author rule where `.pi/merge-authors` exists at the base (without that file every author passes). **A person
-merges any change that touches** root `AGENTS.md` or `CLAUDE.md`, a protected path (`.github/`, `.pi/`,
-`CODEOWNERS`, `agents.json`) or a path in `lean.protectedPaths`, whatever the permission. The PR stays ready.
+merges any change that touches** root `AGENTS.md` or `CLAUDE.md`, the file in the repository one of them links
+to at the base, a protected path (`.github/`, `.pi/`, `CODEOWNERS`, `agents.json`) or a path in
+`lean.protectedPaths`, in any case, whatever the permission. The PR stays ready.
+
+**A person also merges a PR whose target branch is not the run's mainline, or that comes from another
+repository.** Both facts come from the forge read that gives the CI verdict and the head; one the forge did
+not answer refuses. The mainline is `resolveMainline` (`mainline.ts`), the branch the changed paths are
+compared with and the one `publish` refuses to push to: `origin/HEAD`, whatever it is called. A fork whose
+PRs merge into itself lands as any other repository does; a PR from a fork into its parent does not.
+The `/work` driver does not ask either question.
 
 **Why the caller's word is safe to honour.** It comes from whoever starts the process, who already holds the
 forge login the merge uses. Nothing in the checkout, the issue or a child can set it:
@@ -1175,9 +1184,13 @@ review keeps the `review-incomplete` cap. Pinned by
   throw. `land` merges nothing a completed pass did not read, and a pass still has to clear `ci` and the `land` grant to merge — a cleared
   review is not by itself a mergeable run, and a run that never earns the merge
   leaves the PR and a handback.
-- **`land` does not read the PR's target branch or whether it comes from another
-  repository.** It pins the merge to the verified head of the open PR on the run's
-  own branch.
+- **A stale `origin/HEAD` refuses the landing.** `land` compares the PR's target
+  branch with the mainline that name gives. After the default branch was renamed or
+  changed on the forge, run `git remote set-head origin --auto`.
+- **`publish` does not choose the PR's target branch.** The forge opens it against its
+  default branch. Where `origin/HEAD` names another branch, a person merges the PR.
+- **A linked rules file is followed one step.** A link behind the linked file, or a
+  linked directory on the way to it, is not followed.
 - **The permission is read at the run's base.** An `autoMerge: false` committed
   after the run started is not seen by that run.
 - **The old `/work` driver is a separate program.** `extension/src/work-driver.ts`

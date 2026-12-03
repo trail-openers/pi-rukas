@@ -10,7 +10,7 @@
  *   1. **May it merge at all?** `landGrant` (`lean-land-grant.ts`): the caller, `.pi/work.json` at the run's
  *      `baseSha`, then the project's prose. A source that could not be READ refuses in its own words, since
  *      "declined" and "nobody could tell" send the operator to different files. A change to the rules
- *      themselves is held for a person whatever it answers (`landPathHold`).
+ *      themselves, or a PR not into the mainline, is held for a person whatever it answers (`landHold`).
  *   2. **Is it merging the head that was verified?** The forge's own merge
  *      evidence (`gatherMergeEvidence`) reports the head the CI verdict was read
  *      at, from the same read as `mergeStateStatus`; it must equal the newest
@@ -36,7 +36,7 @@
  * method guess, no fallback).
  */
 import { isFullCommitSha } from "../commit-sha.ts";
-import { landGrant, landPathHold } from "../lean-land-grant.ts";
+import { landGrant, landHold } from "../lean-land-grant.ts";
 import { heldForReview, landReviewRefusal } from "../lean-land-review.ts";
 import { authorFromRead, evidenceAuthorRead } from "./../merge-guard-author.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -94,7 +94,7 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     );
     if (authorGate.ok !== true)
       return refuse(`the merge-author gate refused it — ${authorGate.reason ?? "no reason given"}`);
-    const held = await landPathHold(ctx.repoRoot, branch, head, grant.protectedPaths, deps);
+    const held = await landHold(ctx, branch, head, ev, grant.protectedPaths, deps);
     if (held !== undefined) return refuse(held);
     // Asked again of the head the forge answered, with nothing left between the answer and the merge.
     const late = landReviewRefusal(ctx.steps, prHead);

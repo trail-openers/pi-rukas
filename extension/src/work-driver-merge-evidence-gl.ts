@@ -76,6 +76,15 @@ function headFields(headOid?: string, headOidError?: string) {
   };
 }
 
+/** The MR's target branch and whether its source is another project, each only when the row says so. */
+function targetFields(raw: Record<string, unknown>) {
+  const { target_branch: baseBranch, source_project_id: from, target_project_id: to } = raw;
+  return {
+    ...(typeof baseBranch === "string" ? { baseBranch } : {}),
+    ...(typeof from === "number" && typeof to === "number" ? { crossRepository: from !== to } : {}),
+  };
+}
+
 /** A refusal that says which read failed, and why, in the operator's words. */
 function toolingRefusal(mrIid: number, what: string, detail: string): MergeEvidence {
   return {
@@ -404,5 +413,6 @@ export async function gatherGitlabMergeEvidence(
     failing: [],
     inconclusive: [],
     ...headFields(headOid, headOidError),
+    ...targetFields(raw),
   };
 }
