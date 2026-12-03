@@ -248,11 +248,19 @@ for (const channel of ["forge", "host"]) {
     `no option: the setup refusal, nothing read or posted (${refused.code} ${refused.walk})`,
   );
   const again = await rig.verb([String(ISSUE)]);
-  assert(again.walk === "ready:setup", "no option, again: the record replays, as today");
+  assert(
+    again.walk === "ready:setup" && JSON.stringify(again.run) === JSON.stringify(refused.run),
+    "no option, again: the same record replays, as today",
+  );
   const draft = await rig.verb(DRAFT);
   assert(
     draft.walk.startsWith("ready:ok direct:delivered") && rig.forge.read().draft,
     `the same issue with --unprepared draft starts fresh (${draft.walk})`,
+  );
+  const twice = await rig.verb(DRAFT);
+  assert(
+    JSON.stringify(twice.run) === JSON.stringify(draft.run),
+    "a finished draft run is not started again by the option",
   );
   const kept = await rig.verb([String(ISSUE), "--unprepared", "refuse"]);
   assert(

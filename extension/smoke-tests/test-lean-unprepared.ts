@@ -6,7 +6,7 @@
  */
 import { runWorkLeanVerb } from "../src/headless/work-lean.ts";
 import { directVerifyOutcome } from "../src/lean-direct-verify.ts";
-import { phase1Handlers } from "../src/lean/command.ts";
+import { type ReadyDeps, phase1Handlers } from "../src/lean/command.ts";
 import { runLean } from "../src/lean/engine.ts";
 import { engineFacts } from "../src/lean/engine-facts.ts";
 import { handbackBody } from "../src/lean/handback.ts";
@@ -19,7 +19,7 @@ import { type LeanRun, type Step, createRun } from "../src/lean/state.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { greenWithRoster } from "./lib/lean-roster-fixture.ts";
-import { tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts";
+import { deriveReply, tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 const SHA = "a".repeat(40);
@@ -69,7 +69,12 @@ await withEnv({ PI_ENSEMBLE_LEAN_UNPREPARED: "draft", PI_ENSEMBLE_UNPREPARED: "d
 });
 
 // ── ready ──────────────────────────────────────────────────────────────────────────────────────────
-async function ready(files: Record<string, string>, seed: Partial<LeanRun>, env: Record<string, string> = {}) {
+async function ready(
+  files: Record<string, string>,
+  seed: Partial<LeanRun>,
+  env: Record<string, string> = {},
+  deps: Partial<ReadyDeps> = {},
+) {
   const { dir, cleanup } = tempGitRepo("unprepared");
   const base = worktreeCommit(dir, { README: "x\n", ...files });
   let fetches = 0;
@@ -79,6 +84,7 @@ async function ready(files: Record<string, string>, seed: Partial<LeanRun>, env:
         fetches++;
         return '```pi-spec v1\n{"problem":"p","criteria":[{"id":"AC1","text":"a","verify":"test"}],"size":"S"}\n```';
       },
+      ...deps,
     });
     handlers.direct = async () => ({ kind: "no-runner", reason: "out of scope" });
     handlers.specify = async () => ({ kind: "budget", reason: "out of scope" });
@@ -114,6 +120,20 @@ const work = (o: object): Record<string, string> => ({ ".pi/work.json": JSON.str
     JSON.stringify(a.step) === JSON.stringify({ kind: "ok" }) && JSON.stringify(b.step) === JSON.stringify(a.step),
     `a configured repository is prepared with or without the option (${JSON.stringify(a.step)})`,
   );
+}
+for (const files of [{}, work({ verify: { test: "pytest {file}" } })]) {
+  // A derived contract is published by `ready`, and the post is told whether a tier will hold its guards.
+  let told: unknown = "not posted";
+  await ready(files, DRAFT, { PI_ENSEMBLE_LEAN_SPEC_INTAKE: "derive" }, {
+    fetchBody: async () => "Make it work. It must say so.",
+    issueTitle: async () => "t",
+    dispatch: async () => ({ role: "explore", ok: true, text: deriveReply(["it works"]), toolUses: [], ms: 1, exitCode: 0 }),
+    post: async (...args) => {
+      told = args[5];
+    },
+  });
+  const want = ".pi/work.json" in files ? undefined : true;
+  assert(told === want, `a derived contract's post is told ${String(want)} (${String(told)})`);
 }
 for (const [label, files, seed, env, says] of [
   ["invalid JSON", { ".pi/work.json": "{nope" }, DRAFT, {}, /unusable.*not valid JSON/],
