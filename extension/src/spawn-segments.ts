@@ -45,8 +45,8 @@
  * not finish.
  */
 
-import { collapseEvents } from "./spawn-collapse-events.ts";
 import type { PiContentBlock, PiJsonEvent, PiMessage } from "./pi-event-shapes.ts";
+import { collapseEvents } from "./spawn-collapse-events.ts";
 import type { DispatchResult } from "./types.ts";
 
 /** One tool result as `DispatchResult.toolResults` carries it (`types.ts`). */
@@ -62,8 +62,10 @@ export interface DispatchCallSet {
 /** The per-spawn accumulator of `collapseEvents`' inputs — the one shape
  * `spawn.ts` holds for the collapse, so its pump hands it every `agent_end`. */
 export interface DispatchSegments {
-  /** Fold one parsed `agent_end` into the dispatch. Idempotent per event. */
-  observe: (event: PiJsonEvent) => void;
+  /** Fold one parsed `agent_end` into the dispatch and hand it back, so the spawn's
+   * own last-segment slot and this accumulator have one writer for the same line and
+   * can never disagree about which segments the dispatch saw. Idempotent per event. */
+  observe: (event: PiJsonEvent) => PiJsonEvent;
   /** The last `agent_end` pi emitted that was not a retry boundary — the source
    * of the final text, the stop reason and the usage the collapse reads. */
   finalAgentEnd: () => PiJsonEvent | null;
@@ -124,7 +126,7 @@ export function createDispatchSegments(): DispatchSegments {
   let final: PiJsonEvent | null = null;
 
   return {
-    observe(event: PiJsonEvent): void {
+    observe(event: PiJsonEvent): PiJsonEvent {
       seen.push(event);
       for (const msg of event.messages ?? []) {
         if (msg.role !== "assistant") continue;
@@ -142,6 +144,7 @@ export function createDispatchSegments(): DispatchSegments {
         }
       }
       if (event.willRetry !== true) final = event;
+      return event;
     },
     finalAgentEnd: () => final,
     /** How many `agent_end` events were folded in. A dispatch with none has no

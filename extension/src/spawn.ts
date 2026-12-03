@@ -35,8 +35,6 @@ import { armChildBounds } from "./spawn-budget-arms.ts";
 import { capKillAttribution } from "./spawn-caps.ts";
 import { applyChildBound } from "./spawn-child-bound.ts";
 import { buildChildEnv } from "./spawn-child-env.ts";
-import { collapseEvents } from "./spawn-collapse-events.ts";
-import { collapseDispatch, createDispatchSegments } from "./spawn-segments.ts";
 import { installExitKillSeam, startExitWait } from "./spawn-exit-await-session.ts";
 
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
@@ -47,6 +45,7 @@ import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { planChildPermissions } from "./spawn-permission.ts";
 import { failedByKill, recordKillBudgets, wireReviewBounds } from "./spawn-review-bounds.ts";
 import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
+import { collapseDispatch, createDispatchSegments } from "./spawn-segments.ts";
 import { withSpawnSlot } from "./spawn-semaphore.ts";
 // The two spawn-level KILLING timers owned by neither the caps session nor the run
 // bound (§12 size cap). A child is ended from outside by four owners: these two,
@@ -350,7 +349,7 @@ async function spawnSpecialistInner(
     }),
     onLine: (res) => {
       // #2782 — the accumulator folds every segment, the retrying ones included.
-      if (res.agentEnd) segments.observe((lastAgentEnd = res.agentEnd));
+      if (res.agentEnd) lastAgentEnd = segments.observe(res.agentEnd);
       if (res.assistantMessageEnd) lastAssistantMessageEnd = res.assistantMessageEnd;
       // #1827 — the reviewer bounds see every non-echo line. The guard is
       // inside the pump, which is the only caller of the handler; a bound that
