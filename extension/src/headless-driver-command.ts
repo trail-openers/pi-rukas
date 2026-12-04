@@ -375,8 +375,7 @@ function runnerArgs(
       !joined &&
       next !== "" &&
       !next.includes(" ") &&
-      (RUNNER_VALUE_FLAGS.has(flag) ||
-        (!next.startsWith("-") && entryAt(at + 1) !== at + 1));
+      (RUNNER_VALUE_FLAGS.has(flag) || (!next.startsWith("-") && entryAt(at + 1) !== at + 1));
     at += takesOperand ? 2 : 1;
   }
   return at;
