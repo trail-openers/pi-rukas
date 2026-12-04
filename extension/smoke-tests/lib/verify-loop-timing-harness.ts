@@ -42,13 +42,11 @@ export const GENERATED = {
    * (test-verify-loop-timing.ts case 2). Distinct names from `many` so a case that
    * leaves one behind cannot change what another case measures. */
   tie: [0, 1, 2, 3, 4].map((i) => `generated-timing-tie-${i}.ts`),
-  /** Unowned: no test file writes these names any more. They were
-   * test-verify-timing-ceiling-channels.ts's sets before #2813 split that file into
-   * per-case-group files, each with a set of its own. The names stay on the roster so
-   * a leftover written by a build from before the split is still attributed to the
-   * timing suite's sweep rather than reported as an unattributed leak — the AC2 and
-   * AC3 sweeps judge the DIRECTORY, and an unlisted name is exactly the shape they
-   * red on. */
+  /** The #2813 split's own sets (`channels*` are the names the pre-split channels file
+   * wrote and no longer does — kept on the roster so a leftover from an older build is
+   * still attributed to this suite rather than judged an unowned leak). The ceiling
+   * that grades these suites is per FILE while the CI shards run files in PARALLEL, so
+   * one case group per file is what keeps each row under the bound. */
   channelsSlow: "generated-timing-channels-slow.ts",
   channelsMany: [0, 1, 2].map((i) => `generated-timing-channels-many-${i}.ts`),
   /** test-verify-timing-ceiling-half.ts's own set (split from the channels file for
@@ -58,17 +56,13 @@ export const GENERATED = {
    * canary's over-bound timer. */
   halfFast: "generated-timing-half-fast.ts",
   halfSlow: "generated-timing-half-slow.ts",
-  /** test-verify-timing-channels-additive.ts's own set (the byte-identity case, split
-   * out of test-verify-timing-ceiling-channels.ts for #2813). The three arms of that
-   * case run the SAME set twice over, so its one name is shared by all of them by
-   * design — it is still a name no other test file writes. */
+  /** test-verify-timing-channels-additive.ts — the one name its three arms share, by
+   * design: the byte-identity claim is two runs of the SAME set. */
   additiveSlow: "generated-timing-additive-slow.ts",
-  /** test-verify-timing-channels-readcount.ts's own set (the read-once case). Three
-   * files so the run carries three over-bound rows. */
+  /** test-verify-timing-channels-readcount.ts — three files, so the run carries three
+   * over-bound rows and the read-once count is not vacuous. */
   readMany: [0, 1, 2].map((i) => `generated-timing-read-many-${i}.ts`),
-  /** test-verify-timing-channels-listwarn.ts's own set — the offender of the four
-   * allow-list arms, generated rather than the committed `fixture-ceiling-over.ts`
-   * because a second file running the committed pair is a second owner of one name. */
+  /** test-verify-timing-channels-listwarn.ts — the offender of its four allow-list arms. */
   listSlow: "generated-timing-list-slow.ts",
 };
 
