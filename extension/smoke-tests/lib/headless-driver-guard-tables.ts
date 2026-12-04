@@ -167,6 +167,51 @@ function runnerFlagRows(): RefuseRow[] {
       rows.push([`sudo ∥ ${label} ∥ ${verb}`, `sudo ${prefix} ${CLI_PATH} ${verb} ${arg}`, verb]);
     }
   }
+  // An UNKNOWN flag with an operand between the runner and the entry file (#2797
+  // review, hole 4). The stepper cannot know such a flag's arity, so a list of
+  // known value flags can never be the bound: it stepped over the flag by one word,
+  // its operand landed in program position, and the entry behind it was never
+  // tested. Every runner, every flag its own CLI really takes plus two flags this
+  // harness invented, and the two-flag form that asks the question twice.
+  const UNKNOWN_FLAG_RUNNERS: Array<[string, string]> = [
+    ["bun", "bun"],
+    ["node", "node"],
+    ["deno run", "deno run"],
+    ["tsx", "tsx"],
+    ["ts-node", "ts-node"],
+  ];
+  const UNKNOWN_OPERAND_FLAGS: Array<[string, string]> = [
+    ["--cwd", "/tmp"],
+    ["--conditions", "dev"],
+    ["--origin", "http://x"],
+    ["--title", "pi"],
+    ["--config", "d.json"],
+    ["--import-map", "m.json"],
+    ["--jsx-factory", "h"],
+    ["--jsx-fragment", "f"],
+    ["--force-unheard-of", "zz"],
+  ];
+  for (const [verb, arg] of [
+    ["work", "5"],
+    ["plan", "4"],
+  ] as const) {
+    for (const [runnerLabel, runner] of UNKNOWN_FLAG_RUNNERS) {
+      for (const [flag, operand] of UNKNOWN_OPERAND_FLAGS) {
+        rows.push([
+          `${runnerLabel} ${flag} ‖ ${verb}`,
+          `${runner} ${flag} ${operand} ${CLI_PATH} ${verb} ${arg}`,
+          verb,
+        ]);
+      }
+      // Two leading unknown flags, each carrying an operand: the first decision
+      // cannot settle the second, so the walk has to make it again.
+      rows.push([
+        `${runnerLabel} two unknown flags ‖ ${verb}`,
+        `${runner} --alpha a --beta b ${CLI_PATH} ${verb} ${arg}`,
+        verb,
+      ]);
+    }
+  }
   return rows;
 }
 
@@ -396,6 +441,23 @@ export const PASSED: Array<[label: string, command: string]> = [
   ["node on the entry, no verb", `node ${CLI_PATH} --capabilities`],
   ["bun on the entry, --help", `bun ${CLI_PATH} --help`],
   ["bun run of the entry with a read flag", `bun run ${CLI_PATH} --capabilities`],
+  // An unknown runner flag keeps its read shape: what follows it is still not a
+  // driver verb. These are the over-refusals the arity guess must not produce —
+  // `bun --cwd /tmp run check` is the repo's own lint command, and reading `--cwd
+  // /tmp` as an operand then `run` as the runner's exec subcommand makes `check` a
+  // verb behind the entry.
+  ["bun --cwd then a runner subcommand", "bun --cwd /tmp run check"],
+  ["bun --cwd then another file", "bun --cwd /tmp extension/src/other.ts"],
+  [
+    "node --title on a cli.ts outside any headless directory",
+    `node --title x extension/src/notheadless/${CLI_FILE} work 5`,
+  ],
+  [
+    "bun on a cli.ts whose parent is not headless/",
+    `bun extension/src/tools/${CLI_FILE} work 5`,
+  ],
+  ["node --check on the entry", `node --check ${CLI_PATH}`],
+  ["bun --conditions on a plain script", "bun --conditions dev extension/src/other.ts"],
 ];
 
 /** Every verb's refusal must name a real route, and `wiki` must name none. */

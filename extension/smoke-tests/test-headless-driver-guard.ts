@@ -212,9 +212,10 @@ for (const [label, command] of PASSED) {
     ([label]) => label.includes(" ‖ ") || label.includes(" ∥ "),
   );
   // 2 verbs × 26 runner spellings × 3 entry spellings = 156, plus the same 52
-  // behind a `sudo`.
+  // behind a `sudo`, plus the unknown-flag product: 2 verbs × 5 runners × (9
+  // operand-carrying flags + the two-flag form) = 100.
   assert(
-    runnerRows.length === 208,
+    runnerRows.length === 308,
     `A7: the runner/flag cross product generated its full cell count (got ${runnerRows.length})`,
   );
   const runnerCells = new Set(runnerRows.map(([label, command]) => `${label}=${command}`));

@@ -177,13 +177,18 @@ const INTERPRETERS = new Set([
 const RUN_SUBCOMMANDS = new Set(["run", "x", "exec", "dlx"]);
 
 /**
- * Runner flags that take a separate operand — a loader, a preload, a config file —
- * so the word after them is the flag's value and never the entry file. The
- * `=`-joined form (`--import=tsx`) is a single word and is handled by the flag test
- * itself, so only these bare spellings consume a following word. A flag outside
- * this list is still skipped (a leading `-` is the one structural fact a guard can
- * rely on); only its operand cannot be identified, which is why the entry test
- * keeps walking rather than giving up.
+ * Runner flags known to take a separate operand — a loader, a preload, a working
+ * directory, a config file — so the word after them is the flag's value and never
+ * the entry file. The `=`-joined form (`--import=tsx`) is a single word and is
+ * handled by the flag test itself, so only these bare spellings are named here.
+ *
+ * This list is EXPLICIT AND CHEAP, NOT THE BOUND. {@link runnerArgs} reaches the
+ * same verdict for a flag it does not name, by looking ahead over the operand a
+ * flag could take; a name here only says the operand is certain, which is what
+ * lets the walk commit to stepping over it. The hole this list used to be is
+ * recorded in the walk's own header: a stepper that trusted nothing but this list
+ * stepped over an unknown flag by ONE word, dropped its operand into program
+ * position, and never tested the entry behind it.
  */
 const RUNNER_VALUE_FLAGS = new Set([
   "--import",
@@ -195,6 +200,14 @@ const RUNNER_VALUE_FLAGS = new Set([
   "-p",
   "--project",
   "--env-file",
+  "--cwd",
+  "--conditions",
+  "--origin",
+  "--title",
+  "--config",
+  "--import-map",
+  "--jsx-factory",
+  "--jsx-fragment",
 ]);
 
 /** The basename of a word, path prefixes allowed, matching the siblings' rule. */
@@ -246,9 +259,12 @@ function argvCall(argv: readonly string[]): HeadlessDriverCall | undefined {
     // Step over the runner's own word list — a further interpreter word (`bun bun
     // …`), its exec subcommand (`bun run …`, `npx …`, `deno run …`) and its flags,
     // including the operand a loader flag takes (`node -r ts-node/register <entry>`,
-    // `bun --preload ./x.ts <entry>`). Without that step, one flag between the
+    // `bun --preload ./x.ts <entry>`) and the operand of a flag the value list does
+    // not name (`bun --cwd /tmp <entry>`). Without that step, one flag between the
     // runner and the entry file hid the call completely.
-    const at = runnerArgs(argv);
+    const at = runnerArgs(argv, (word) =>
+      word.includes(" ") ? undefined : isHeadlessEntryFile(word) ? word : undefined,
+    );
     const entry = argv[at];
     if (entry !== undefined && !entry.includes(" ") && isHeadlessEntryFile(entry)) {
       const verb = verbAt(argv, at);
@@ -291,16 +307,51 @@ const isRunSubcommand = (word: string): boolean =>
 /**
  * The index of the entry file a runner word list is about to execute.
  *
- * A positional walk, not a whitelist of flag names: after the runner word, each
- * further interpreter word (`bun bun …`), each exec subcommand (`run`, `x`,
- * `dlx`) and each flag is consumed — a flag in {@link RUNNER_VALUE_FLAGS} taking
- * its following word as its operand. The walk stops at the first word that could
- * be the program, and the caller still requires it to name the entry file, so an
- * over-eager step costs a MISS of that one shape and never a false refusal. A
- * whitespace-bearing word ends the walk: bash cannot exec it as a program, so no
+ * A positional walk with a lookahead over a flag's operand, not a whitelist of
+ * flag names: after the runner word, each further interpreter word (`bun bun …`),
+ * each exec subcommand (`run`, `x`, `dlx`) and each flag is consumed, and where the
+ * entry sits is decided by {@link entryTest} — the caller's predicate, handed only
+ * words of this list and never used to execute anything.
+ *
+ * The rule for the leading run of flag words is: **the entry is the first word
+ * before the first positional word that is not the operand of a flag.** Asking that
+ * directly, instead of settling each flag as it is met, is what keeps the walk
+ * honest for a flag the value list does not name — the reading in which a flag
+ * takes an operand cannot be settled by looking at the flag alone.
+ *
+ * - {@link RUNNER_VALUE_FLAGS} says a bare flag takes the word after it; the walk
+ *   commits to that operand and steps over it.
+ * - A bare flag outside the list is ambiguous. Its operand is the next word only
+ *   when that word is not itself a flag and is not the entry: `bun --foo a <entry>`
+ *   reads `a` as `--foo`'s operand, `bun --foo <entry>` takes nothing (an unknown
+ *   switch), and `bun --foo --bar <entry>` steps over one flag and defers the next.
+ *   That ordering is what keeps `bun --cwd /tmp run check` a pass: with the operand
+ *   reading tried first, the walker stepped `--cwd /tmp` over, read `run` as the
+ *   runner's exec subcommand, reached `check`, and called it a verb behind the entry
+ *   — an over-refusal of the most routine command in this repo.
+ *
+ * The lookahead is bounded at ONE flag per decision: a runner takes at most one word
+ * per flag, so a decision asks at most `argv[at + 1]` and `argv[at + 2]`. Unbounded
+ * lookahead is unbounded work, and past one flag the walk would re-enter its own
+ * decision instead of making a new one.
+ *
+ * A whitespace-bearing word ends the walk: bash cannot exec it as a program, so no
  * spelling behind it runs the driver.
  */
-function runnerArgs(argv: readonly string[]): number {
+function runnerArgs(
+  argv: readonly string[],
+  entryTest: (word: string) => string | undefined,
+): number {
+  // Where {@link entryTest} accepts a word, or the length of the list when no word
+  // of it is the entry. The walk hands this function words and runs nothing with
+  // them — the entry test is a predicate on a string, nothing more.
+  const entryAt = (from: number): number => {
+    for (let i = from; i < argv.length; i++) {
+      const word = argv[i] ?? "";
+      if (word.includes(" ") || entryTest(word) !== undefined) return i;
+    }
+    return argv.length;
+  };
   let at = 1;
   while (at < argv.length) {
     const word = argv[at] ?? "";
@@ -313,13 +364,20 @@ function runnerArgs(argv: readonly string[]): number {
       at++;
       continue;
     }
-    if (word.startsWith("-")) {
-      const flag = word.split("=")[0] ?? "";
-      const takesOperand = !word.includes("=") && RUNNER_VALUE_FLAGS.has(flag);
-      at += takesOperand ? 2 : 1;
-      continue;
-    }
-    break;
+    if (!word.startsWith("-")) break;
+    if (entryTest(word) !== undefined) break;
+    const flag = word.split("=")[0] ?? "";
+    const joined = word.includes("=");
+    const next = argv[at + 1] ?? "";
+    // A known value flag always takes its operand; an unknown bare flag takes it
+    // only when that word is neither another flag nor the entry itself.
+    const takesOperand =
+      !joined &&
+      next !== "" &&
+      !next.includes(" ") &&
+      (RUNNER_VALUE_FLAGS.has(flag) ||
+        (!next.startsWith("-") && entryAt(at + 1) !== at + 1));
+    at += takesOperand ? 2 : 1;
   }
   return at;
 }
