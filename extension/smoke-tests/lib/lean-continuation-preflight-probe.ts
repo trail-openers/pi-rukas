@@ -51,9 +51,52 @@ let ok = true;
 let reason: string | undefined;
 let preflightNamed = false;
 const unstatable = installUnstatablePath({ target: companion });
+// The kill arm of `test-smoke-tests-never-move-tracked-src.ts` needs to stop this process AT the refusal,
+// the way a timeout or a signal stopped the moving probe inside its window. `stopOn` names a barrier file
+// the canary watches; the probe raises it once the seam has witnessed the tree and waits for the canary
+// to release it. Both waits are bounded, so a canary that dies cannot hang the probe.
+const stopOn = process.env.PI_ENSEMBLE_PREFLIGHT_PROBE_STOP_ON;
+let stoppedAtRefusal = false;
 try {
-  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { mkdtempSync, writeFileSync, readFileSync, existsSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
+  if (stopOn !== undefined && stopOn !== "") {
+    // The refusal the kill arm waits for is the first `statSync` of the companion, and that call belongs
+    // to the module under test — so the probe provokes it here, with the tree still intact, so the seam
+    // records its witness. Then the barrier goes up, the canary takes the witness and kills, and only if
+    // it does not is the seam re-armed for the call under test below. A probe the canary never reached
+    // says so through `stoppedAtRefusal`, and its rows fail rather than passing on tree checks alone.
+    const logFile = process.env.PI_ENSEMBLE_TRACKED_SRC_GUARD_PATH_LOG ?? "";
+    const witnessed = (): boolean => {
+      try {
+        return readFileSync(logFile, "utf8").trim() !== "";
+      } catch {
+        return false;
+      }
+    };
+    const waitUntil = async (until: number, done: () => boolean): Promise<boolean> => {
+      while (Date.now() < until && !done()) {
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      return done();
+    };
+    // Annotated through a local alias rather than an inline `typeof import(…)`: past the line width the
+    // formatter reflows a type argument into a call shape, and bun then reads the file as a syntax error.
+    type Companion = typeof import("../../src/child-guards.ts");
+    const guards = (await import("../../src/child-guards.ts")) as Companion;
+    try {
+      guards.preflightChildGuards();
+    } catch {
+      /* the refusal this arm exists to provoke */
+    }
+    if (await waitUntil(Date.now() + 10_000, witnessed)) {
+      writeFileSync(`${stopOn}.ready`, "at the refusal\n");
+      await waitUntil(Date.now() + 10_000, () => existsSync(stopOn));
+      stoppedAtRefusal = true;
+      // Re-arm for the call under test: the canary has just emptied the log to read this witness back.
+      unstatable.rearm();
+    }
+  }
   const dir = mkdtempSync(join(tmpdir(), "lean-preflight-probe-"));
   const transcriptPath = join(dir, "fixer-session.json");
   writeFileSync(transcriptPath, '{"type":"user","message":"the fixer read this"}\n');
@@ -104,4 +147,6 @@ try {
   unstatable.dispose();
 }
 
-process.stdout.write(`${JSON.stringify({ spawned, ok, reason, preflightNamed, crashed })}\n`);
+process.stdout.write(
+  `${JSON.stringify({ spawned, ok, reason, preflightNamed, crashed, stoppedAtRefusal })}\n`,
+);

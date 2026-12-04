@@ -32,7 +32,7 @@
 
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
-import { GUARD_REFUSAL_TAG, blobOf } from "./lean-tracked-src-guard-paths.ts";
+import { blobOf } from "./lean-tracked-src-guard-paths.ts";
 
 /** Every builtin the seam uses, reached through the CommonJS view so this file holds no static `node:fs`
  *  binding of its own — see the header. */
@@ -41,7 +41,10 @@ type FsBuiltin = {
   appendFileSync: (path: string, data: string) => void;
   existsSync: (path: string) => boolean;
   mkdtempSync: (prefix: string) => string;
-  readFileSync: { (path: string, encoding: "bytes"): Uint8Array; (path: string, encoding: "utf8"): string };
+  readFileSync: {
+    (path: string): Uint8Array;
+    (path: string, encoding: "utf8"): string;
+  };
   readdirSync: (path: string) => string[];
   writeFileSync: (path: string, data: string) => void;
 };
@@ -57,7 +60,11 @@ function fsBuiltin(): FsBuiltin {
 }
 
 /** The two other builtins the seam needs, as plain calls. */
-function helper<C extends string, A extends unknown[], R>(specifier: C, name: string, ...args: A): R {
+function helper<C extends string, A extends unknown[], R>(
+  specifier: C,
+  name: string,
+  ...args: A
+): R {
   const mod = createRequire(import.meta.url)(specifier) as Record<string, (...a: A) => R>;
   return mod[name](...args);
 }
@@ -98,8 +105,6 @@ export type PathGuardRecord = {
 export type UnstatableHandle = {
   /** The path this seam hides — the one the case is about. */
   target: string;
-  /** The line the seam prints on stderr, so a canary can grep a run for the refusal it expects. */
-  refusalLine: string;
   /** Every refusal the seam recorded, oldest first. Empty means the case never reached for the path,
    *  which is a different verdict from "reached for it and was refused" and must not collapse into it. */
   refusals: () => PathGuardRecord[];
@@ -108,31 +113,43 @@ export type UnstatableHandle = {
   /** Stops hiding the path. The trampoline itself stays installed: writing a fresh `fs.statSync` back
    *  would be a second mutation, which is what detaches an already-bound caller. */
   dispose: () => void;
+  /** Arms the seam again after a {@link dispose}, on a fresh log. The kill arm of the canary uses this to
+   *  provoke a witness and then re-hide the path for the call it means to interrupt. */
+  rearm: () => void;
 };
 
 /** The watched tree as three accounts: a listing with blob digests, and git's own words. */
 function witnessTree(dir: string, repo: string): PathWitness {
   const fs = fsBuiltin();
-  let entries: string[] = [];
+  const names = new Set<string>();
   try {
-    const names = new Set(fs.readdirSync(dir).sort().slice(0, ENTRY_BOUND));
-    for (const name of NAMED_ENTRIES) names.add(name);
-    entries = [...names]
-      .sort()
-      .map((name) => `${name}:${blobOf(fs.readFileSync(join(dir, name), "bytes"))}`);
+    for (const name of fs.readdirSync(dir).sort().slice(0, ENTRY_BOUND)) names.add(name);
   } catch (err) {
-    entries = [`unreadable(${(err as NodeJS.ErrnoException).code ?? String(err)})`];
+    names.add(`unreadable(${(err as NodeJS.ErrnoException).code ?? String(err)})`);
   }
-  const git = helper<"node:child_process", [string, string[], { cwd: string; encoding: "utf8" }], { stdout?: string; status: number | null }>(
+  for (const name of NAMED_ENTRIES) names.add(name);
+  // Each entry is digested on its own, so one unreadable name is reported as itself rather than
+  // taking the whole witness down with it.
+  const entries = [...names].sort().map((name) => {
+    try {
+      return `${name}:${blobOf(fs.readFileSync(join(dir, name)))}`;
+    } catch (err) {
+      return `${name}:unreadable(${(err as NodeJS.ErrnoException).code ?? String(err)})`;
+    }
+  });
+  const git = helper<
     "node:child_process",
-    "spawnSync",
-    "git",
-    ["status", "--porcelain", "--", dir],
-    { cwd: repo, encoding: "utf8" },
-  );
+    [string, string[], { cwd: string; encoding: "utf8" }],
+    { stdout?: string; status: number | null }
+  >("node:child_process", "spawnSync", "git", ["status", "--porcelain", "--", dir], {
+    cwd: repo,
+    encoding: "utf8",
+  });
   return {
     watched: relative(repo, dir),
     present: fs.existsSync(dir),
+    // `name:blob` for every name above, digested one at a time so a single unreadable file reports itself
+    // instead of hiding the state of the rest.
     entries: entries.join(",").slice(0, FIELD_BOUND),
     porcelain: (git.stdout ?? "").replace(/\s+/g, " ").trim().slice(0, FIELD_BOUND),
     porcelainStatus: git.status ?? -1,
@@ -141,7 +158,9 @@ function witnessTree(dir: string, repo: string): PathWitness {
 
 /** The ENOENT the real `statSync` would have returned, so the caller's own message stays honest. */
 function enoent(path: string): NodeJS.ErrnoException {
-  const err = new Error(`ENOENT: no such file or directory, stat '${path}'`) as NodeJS.ErrnoException;
+  const err = new Error(
+    `ENOENT: no such file or directory, stat '${path}'`,
+  ) as NodeJS.ErrnoException;
   err.code = "ENOENT";
   err.path = path;
   err.syscall = "stat";
@@ -225,8 +244,7 @@ export function installUnstatablePath(opts: {
 
   const original = fs.statSync;
   const installed =
-    typeof original === "function" &&
-    Object.prototype.hasOwnProperty.call(original, TRAMPOLINE);
+    typeof original === "function" && Object.prototype.hasOwnProperty.call(original, TRAMPOLINE);
   if (!installed) {
     // One installation, refusing nothing until the env names a path. `original.call(fs, …)` keeps the
     // builtin's own receiver, which is the only way a trampolined stat still answers for every path.
@@ -264,7 +282,6 @@ export function installUnstatablePath(opts: {
 
   return {
     target,
-    refusalLine: `${GUARD_REFUSAL_TAG} hid ${target} from statSync`,
     refusals: () => logLines(log).flatMap((line) => readRecord(line) ?? []),
     witness: () => decodeWitness(readRecord(logLines(log)[0] ?? "")?.midRunJson),
     dispose: () => {
@@ -274,6 +291,13 @@ export function installUnstatablePath(opts: {
       else env[PATH_GUARD_LOG_ENV] = savedLog;
       delete env[PATH_GUARD_WATCHED_ENV];
       delete env[PATH_GUARD_REPO_ENV];
+    },
+    rearm: () => {
+      fs.writeFileSync(log, "");
+      env[PATH_GUARD_TARGET_ENV] = target;
+      env[PATH_GUARD_LOG_ENV] = log;
+      env[PATH_GUARD_WATCHED_ENV] = witnessDir;
+      env[PATH_GUARD_REPO_ENV] = repo;
     },
   };
 }
