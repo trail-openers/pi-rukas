@@ -30,6 +30,17 @@
  * file's split for the §12 cap: it is the only channel case that never starts the loop,
  * so it is a seam rather than a scatter.
  *
+ * Why the file still costs about 27 s, and where the floor is. Every arm below needs a
+ * run, a run's cost is the loop's ~1 s boot plus the LONGEST job's own sleep (the
+ * record is a whole-second clock), and no sleep in here can drop: a fixture that must
+ * sit PAST the bound has to clear it by a whole second, so 2 s against 1 s is already the
+ * cheapest pair. The three arms of case 8 alone are 3 boots x a 2 s fixture — the set is
+ * fixed because the byte-identity claim is about two runs of the SAME set. Nothing else
+ * moves the wall clock: pool width (the set's three jobs run together at 3 jobs and the
+ * TOTAL already reads `wall 2  sum 6`), the pool's 0.1 s poll tick, and the watchdog's
+ * poll were each measured against the shipped loop and each changed the run by well under
+ * half a second. The cost is the sleeps, which are the assertions.
+ *
  * Durations sit well past the bound — far enough that a run several times as slow as
  * measured still lands on the right side of the verdict — and they are timers, not spin
  * loops: the loop's clock is bash `SECONDS`, so wall time is all the record needs and a
