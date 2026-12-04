@@ -74,6 +74,9 @@ const HARNESS_NAMES = new Set<string>([
   ...GENERATED.channelsMany,
   GENERATED.halfFast,
   GENERATED.halfSlow,
+  GENERATED.additiveSlow,
+  ...GENERATED.readMany,
+  GENERATED.listSlow,
 ]);
 
 /** Make a file immutable, or report that this host will not do it. `chattr +i` makes
