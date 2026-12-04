@@ -87,9 +87,16 @@ function assert(cond: boolean, msg: string): void {
   // is a constant, which is what lets two runs of it be compared byte for byte.
   const A = writeGenerated(GENERATED.channelsSlow, 2000);
   const set = [A, PASS, FAIL];
+  // The set's three jobs run CONCURRENTLY (`PI_ENSEMBLE_VERIFY_TEST_JOBS`, pinned per
+  // spawn rather than inherited). Pool width changes only the run's WALL time — every
+  // job's own `TIME` row keeps the whole-second span of its own start and stop clocks,
+  // which is what every assertion in the three arms below reads — so the arms compare
+  // the same channels they always did. Width is not a sleep: a fixture that must sit
+  // past the bound still sleeps past it.
+  const JOBS = { PI_ENSEMBLE_VERIFY_TEST_JOBS: "3" };
   try {
-    const base = runLoop(set);
-    const ceiling = runLoop(set, { PI_ENSEMBLE_VERIFY_TIMING_CEILING_S: "30" });
+    const base = runLoop(set, JOBS);
+    const ceiling = runLoop(set, { ...JOBS, PI_ENSEMBLE_VERIFY_TIMING_CEILING_S: "30" });
     assert(
       base.status === 1 && ceiling.status === 1,
       `case 8: both runs report the fixture's own failure (got ${base.status}/${ceiling.status})`,
@@ -108,6 +115,7 @@ function assert(cond: boolean, msg: string): void {
     // one this comparison must match line for line. At 30 s nothing in the set is over
     // the bound, so the two channels are comparable at all.
     const off = runLoop(set, {
+      ...JOBS,
       PI_ENSEMBLE_VERIFY_TIMING_CEILING_S: "30",
       PI_ENSEMBLE_VERIFY_TIMING: "0",
     });
