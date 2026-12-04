@@ -158,9 +158,9 @@ const SHELL_C_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/;
  * 2. the words after the option rejoined into one script, which is the
  *    defence-in-depth reading: with an UNQUOTED operand the shell executes only
  *    the first word and the remainder become parameters, so no verb can reach the
- *    driver that way — a verb-less driver run prints usage and exits refused. The
- *    joined body is asked regardless, since asking it costs nothing and the only
- *    thing it can do is over-refuse a shape that never starts a verb.
+ *    driver that way — such a run names no verb, prints usage, and is refused on
+ *    its own. The joined body is asked anyway: it costs nothing and can only ever
+ *    refuse a shape that starts no verb.
  */
 function shellBodies(words: readonly string[]): string[] {
   const flagAt = words.findIndex((w, i) => i > 0 && SHELL_C_FLAG.test(w));
