@@ -92,6 +92,8 @@ function siblingNames(): string[] {
     ...GENERATED.many,
     ...GENERATED.tie,
     ...GENERATED.channelsMany,
+    GENERATED.halfFast,
+    GENERATED.halfSlow,
   ]);
   return generated().filter((f) => listed.has(f) || (/-2719ac[123]-/.test(f) && !f.includes(TAG)));
 }

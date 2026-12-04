@@ -22,7 +22,9 @@
  *   3. Case 13 — the ceiling's own half is a SEPARATE source file, and a run whose
  *      copied install is missing it must stop with 2 and name the file. The one failure
  *      a reader cannot tell apart from a clean run is the silent ratchet: no `CEILING:`
- *      line, no offender, exit 0, with the knob on and a file past the bound.
+ *      line, no offender, exit 0, with the knob on and a file past the bound. It moved to
+ *      test-verify-timing-ceiling-half.ts for #2813 — its three copied-lib boots were a
+ *      third of this file's wall clock, and a copied-lib run is a seam of its own.
  *
  * Case 12 — the allow-list MATCHER — moved to test-verify-timing-listed.ts with this
  * file's split for the §12 cap: it is the only channel case that never starts the loop,
@@ -39,10 +41,9 @@
  * the ±50% swing that sets the margin.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { sourcedHalves } from "./lib/forge-isolation-harness.ts";
 import {
   CEILING_OVER,
   FAIL,
@@ -293,8 +294,12 @@ function assert(cond: boolean, msg: string): void {
       const warns = r.stderr
         .split("\n")
         .filter((l) => /^warn: verify-loop: timing ceiling is on but/.test(l));
+      // Bind the single warning rather than optional-chaining it into the boolean: the
+      // length guard says there is exactly one row, and the bound row is what has to
+      // name the path this arm handed the loop.
+      const warn = warns[0];
       assert(
-        warns.length === 1 && warns[0]?.includes(list),
+        warns.length === 1 && warn !== undefined && warn.includes(list),
         `case 11: an armed run whose list is ${state} prints ONE warning naming the path (got ${JSON.stringify(warns)})`,
       );
       assert(
@@ -325,118 +330,6 @@ function assert(cond: boolean, msg: string): void {
     }
     try {
       rmSync(unreadableDir, { recursive: true, force: true });
-    } catch {
-      /* a leftover scratch dir is reaped with TMPDIR */
-    }
-  }
-}
-
-// ------------------------- Case 13: a run whose ceiling half is missing cannot be green
-
-{
-  // The ceiling is split into its own half so the record's file stays under the size
-  // cap, and a split is only safe while BOTH halves arrive. Nothing enforced that.
-  // `verify-pool.sh` hard-checks the five RECORD names, but not the ceiling's own, and
-  // `timing_ceiling_offenders` is the one name whose absence is silent: the loop calls
-  // it in a `while … done < <(…)` and a missing function there yields no rows, so a
-  // run with the knob ON, a file past the bound and no ceiling half printed no `CEILING:`
-  // line, named no offender and EXITED 0. The ratchet off while every knob said it was
-  // on — the one verdict a reader cannot tell apart from a run with nothing over the
-  // bound, which is worse than a crash. The case below is the pre-fix behaviour measured
-  // (status 0), and the fix: the source now checks the two ceiling names it depends on
-  // and stops with 2 naming the file. Measured on a COPIED lib dir with the half deleted
-  // — a real broken install, and the only shape where a missing file is the whole input.
-  //
-  // The copy is the TEN files the loop actually sources, not the 3 MB `lib/` directory:
-  // `verify-loop.sh` and the eight halves it and its children dot-source (verify-git-env,
-  // verify-kill, verify-pool, verify-timing, verify-timing-ceiling, verify-tree,
-  // verify-report, verify-report-file, and the forge-isolation half #2787 added), each
-  // resolved through `BASH_SOURCE` and so still found in the copy. The rest of `lib/` is
-  // other tests' harnesses — no source reaches them, and copying them only made the case
-  // pay for 3 MB of files it never reads.
-  //
-  // This roster is a contract with `verify-loop.sh`, not a convenience list: when the
-  // loop gains a sourced half, a copy that omits it dies at the source line with "No such
-  // file or directory" and every case below reports the wrong failure. The loop's own
-  // refusal to run without `forge_violations_for` is what turns that omission into a loud
-  // stop rather than a silently unforge-isolated run.
-  const LOOP_HALVES = sourcedHalves();
-  const mkCopy = (mutate: (ceil: string) => void): string => {
-    const dir = mkdtempDirSync(path.join(tmpdir(), "pi-2465-half-"));
-    const lib = path.join(dir, "lib");
-    for (const half of LOOP_HALVES) {
-      cpSync(path.join(LIB, half), path.join(lib, half));
-    }
-    mutate(path.join(lib, "verify-timing-ceiling.sh"));
-    return dir;
-  };
-  const runCopied = (dir: string) =>
-    spawnSync("bash", [path.join(dir, "lib", "verify-loop.sh"), CEILING_OVER], {
-      cwd: REPO,
-      encoding: "utf8",
-      timeout: 240_000,
-      env: env({
-        // The armed run this is about: the knob on, and the file over the bound, so a
-        // silent ratchet is a run that SHOULD have failed and did not. 2 s against a 1 s
-        // ceiling is 2× the bound — far enough that the whole-second clock cannot round
-        // it down onto the bound, and short enough that this case pays two seconds per
-        // arm rather than eight. Never sub-second: a 0.5 s fixture would land on `0` or
-        // `1` and read as in bounds.
-        PI_ENSEMBLE_VERIFY_TIMING_CEILING_S: "1",
-        FIXTURE_CEILING_MS: "2000",
-        PI_ENSEMBLE_VERIFY_TEST_JOBS: "1",
-      }),
-    });
-  const broken = [
-    ["deleted", (ceil: string) => rmSync(ceil)] as [string, (ceil: string) => void],
-    // The twin that a file-exists check would sail past: the half is THERE, it just
-    // defines nothing (a truncated copy, a botched merge), so the check has to be about
-    // the names, not the path.
-    ["emptied", (ceil: string) => writeFileSync(ceil, "# defines nothing\n")] as [
-      string,
-      (ceil: string) => void,
-    ],
-  ];
-  for (const [state, mutate] of broken) {
-    const dir = mkCopy(mutate);
-    try {
-      const r = runCopied(dir);
-      const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-      assert(
-        r.status === 2 && out.includes("verify-timing-ceiling.sh") && /did not define/.test(out),
-        `case 13: a copied lib whose ceiling half is ${state} stops the run with 2 and names the file (status ${r.status}, stderr ${JSON.stringify((r.stderr ?? "").slice(0, 140))})`,
-      );
-      // The pre-fix shape this closes: with the half missing the loop produced NO
-      // verdict channel at all — no `CEILING:` line and no `FAILED:` marker — so the run
-      // was green on a file sitting past its bound. Asserting the absence here pins that
-      // the stop is what saved the verdict, not that the fixture happened to be fast.
-      assert(
-        !/CEILING:/.test(out) && !/FAILED:/.test(out),
-        `case 13: the broken install produced no verdict at all — no CEILING line, no FAILED marker (status ${r.status})`,
-      );
-    } finally {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-      } catch {
-        /* a leftover scratch dir is reaped with TMPDIR */
-      }
-    }
-  }
-
-  // The witness that this is not a broken copy script: the SAME copy, with the half
-  // intact, runs the real armed loop and fails it on the clock. Without this the two
-  // reds above would be consistent with a copy that never runs at all — the vacuous
-  // green this suite treats as the worst answer.
-  const intact = mkCopy(() => {});
-  try {
-    const r = runCopied(intact);
-    assert(
-      r.status === 1 && ceilingLines(r.stderr).length === 1,
-      `case 13 canary: the same copied lib WITH its ceiling half armed the ratchet and failed the run (status ${r.status}, ceiling lines ${JSON.stringify(ceilingLines(r.stderr))})`,
-    );
-  } finally {
-    try {
-      rmSync(intact, { recursive: true, force: true });
     } catch {
       /* a leftover scratch dir is reaped with TMPDIR */
     }

@@ -47,6 +47,13 @@ export const GENERATED = {
    * name delete each other's input mid-run. */
   channelsSlow: "generated-timing-channels-slow.ts",
   channelsMany: [0, 1, 2].map((i) => `generated-timing-channels-many-${i}.ts`),
+  /** test-verify-timing-ceiling-half.ts's own set (split from the channels file for
+   * #2813). Same rule as above: names no other test file writes, so two files running
+   * in parallel cannot delete each other's input. `halfFast` is the passing file the
+   * copied-lib run collects on its way to the source-time stop; `halfSlow` is the
+   * canary's over-bound timer. */
+  halfFast: "generated-timing-half-fast.ts",
+  halfSlow: "generated-timing-half-slow.ts",
 };
 
 /** The committed ceiling fixtures (the AC1 pair), resolved here so the cases name
