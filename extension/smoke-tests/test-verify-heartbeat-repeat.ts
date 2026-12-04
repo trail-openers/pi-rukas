@@ -295,13 +295,14 @@ try {
 
   // ── 6. A beat never keeps the process alive ────────────────────────────────
   {
-    // A child of this same runtime armed on a NON-unref'd timer of its own stays
-    // alive until it is killed; the same child armed through the real wiring has
-    // nothing to wait for and exits on its own. So the two exit codes separate an
-    // unref'd repeating timer from a ref'd one. This is the one case that cannot
-    // be driven: whether a beat holds the process is a property of the REAL
-    // scheduler, so no injected timer may stand in for it.
+    // A child armed on a NON-unref'd timer of its own stays alive until killed;
+    // the same child armed through the real wiring has nothing to wait for and
+    // exits on its own, so the two exit codes separate an unref'd repeating timer
+    // from a ref'd one. This is the one case that cannot be driven: holding the
+    // process is a property of the REAL scheduler, so no injected timer stands in.
     const script = path.join(root, "unref-child.ts");
+    // Kill point: above the control's hold, below which the unref'd arm exits.
+    const HOLD_MS = 3_000;
     writeFileSync(
       script,
       [
@@ -310,15 +311,17 @@ try {
         `import { initialState } from ${JSON.stringify(path.resolve(import.meta.dirname, "..", "src", "workflow-state.ts"))};`,
         "const ctx = { repoRoot: process.argv[2], issue: 1, emitSink: createEmitSink(() => {}) };",
         'const started = { kind: "verify-started", at: Date.now(), step: "develop", command: "true", target: { kind: "consolidated" } };',
-        "armVerifyHeartbeat({ ctx, state: initialState(1), started, intervalMs: 60000, startedAt: Date.now() });",
-        'if (process.argv[3] === "refd") setTimeout(() => {}, 60000);',
+        `armVerifyHeartbeat({ ctx, state: initialState(1), started, intervalMs: ${INTERVAL}, startedAt: Date.now() });`,
+        // REPEATING, and only needs to outlast the kill point: the row judges
+        // WHETHER a ref'd timer holds the process, not for how long.
+        `if (process.argv[3] === "refd") setInterval(() => {}, ${HOLD_MS / 2});`,
       ].join("\n"),
     );
     const { execFile } = await import("node:child_process");
     const bun = process.execPath;
     const run = (extra: string) =>
       new Promise<number>((resolve) => {
-        const child = execFile(bun, [script, root, extra], { timeout: 20_000 }, () => undefined);
+        const child = execFile(bun, [script, root, extra], { timeout: HOLD_MS }, () => undefined);
         child.on("exit", (code, sig) => resolve(sig === null ? (code ?? -1) : -2));
       });
 
