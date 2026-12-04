@@ -50,6 +50,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { assert, exit } from "./lib/assert-rig.ts";
 import {
   CEILING_OVER,
   PASS,
@@ -57,7 +58,6 @@ import {
   mkdtempDirSync,
   runLoop,
 } from "./lib/verify-loop-timing-harness.ts";
-import { assert, exit } from "./lib/assert-rig.ts";
 
 // ------------------------- Case 9: R5's other half — the out-of-band report file
 

@@ -45,6 +45,7 @@
 import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { assert, exit } from "./lib/assert-rig.ts";
 import {
   GENERATED,
   PASS,
@@ -56,7 +57,6 @@ import {
   writeAllowlist,
   writeGenerated,
 } from "./lib/verify-loop-timing-harness.ts";
-import { assert, exit } from "./lib/assert-rig.ts";
 
 // ------------------------- Case 11: AC2 — an armed run whose list cannot be read says so
 

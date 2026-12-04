@@ -37,6 +37,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { assert, exit } from "./lib/assert-rig.ts";
 import {
   GENERATED,
   ceilingLines,
@@ -47,7 +48,6 @@ import {
   writeAllowlist,
   writeGenerated,
 } from "./lib/verify-loop-timing-harness.ts";
-import { assert, exit } from "./lib/assert-rig.ts";
 
 // ------------------------- Case 10: AC1's cost half — the list is read ONCE per run
 

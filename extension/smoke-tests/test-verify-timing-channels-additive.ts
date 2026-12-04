@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { assert, exit } from "./lib/assert-rig.ts";
 /**
  * Issue #2449 (epic #2424 item 3) / #2813 — the ceiling cannot disturb the verdict
  * CHANNELS. Split from test-verify-timing-ceiling-channels.ts for #2813: the three arms
@@ -46,7 +47,6 @@ import {
   stripTiming,
   writeGenerated,
 } from "./lib/verify-loop-timing-harness.ts";
-import { assert, exit } from "./lib/assert-rig.ts";
 
 // ------------------------- Case 8: the ceiling cannot disturb the verdict channels
 
