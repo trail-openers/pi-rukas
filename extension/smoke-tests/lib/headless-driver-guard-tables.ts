@@ -24,6 +24,78 @@ export const GH = ["g", "h"].join("");
 /** One row of the refuse table: a label, the command, and the verb it must name. */
 export type RefuseRow = [label: string, command: string, verb: string];
 
+/**
+ * How a wrapper is spelled when it sits in front of a shell runner rather than the
+ * driver itself: an operand it still needs (`timeout 5 CMD`, `watch 'CMD'`), and
+ * whether `unwrap` owns the stripped shape. `watch` and `xargs` re-read their own
+ * argument as a command line, so they are asked only in the form this harness
+ * itself uses (`watch 'cmd'`, `echo x | xargs cmd`) — a bare `watch pi-rukas-headless
+ * work 5` puts a space-containing argument in `watch`'s hands and belongs to the
+ * documented residual, not to this cross product.
+ */
+const WRAPPERS: Array<[label: string, prefix: string]> = [
+  ["sudo", "sudo"],
+  ["env", "env"],
+  ["env A=1", "env A=1"],
+  ["timeout", "timeout 5"],
+  ["gtimeout", "gtimeout 5"],
+  ["nohup", "nohup"],
+  ["exec", "exec"],
+  ["command", "command"],
+  ["builtin", "builtin"],
+  ["time", "time"],
+  ["doas", "doas"],
+  ["ionice", "ionice"],
+  ["stdbuf", "stdbuf"],
+  ["watch", "watch"],
+  ["xargs", "xargs"],
+];
+
+/** Shells whose `-c`/`-lc` operand is the script they will execute. */
+const SHELL_FLAGS: Array<[shell: string, flag: string]> = [
+  ["bash", "-c"],
+  ["sh", "-c"],
+  ["zsh", "-c"],
+  ["dash", "-c"],
+  ["ksh", "-c"],
+  ["bash", "-lc"],
+  ["script", "-c"],
+];
+
+/** The two driver fronts a shell body can carry: the bin, and the entry under bun. */
+const BODY_FORMS = (verb: string, arg: string): Array<[string, string]> => [
+  [HEADLESS_BIN, `${HEADLESS_BIN} ${verb} ${arg}`],
+  [CLI_PATH, `bun ${CLI_PATH} ${verb} ${arg}`],
+];
+
+/**
+ * The wrapper / shell-body cross product: every wrapper above, every shell and
+ * command flag above, every body form, for the two verbs whose shells the
+ * adversarial battery covered (#2797 review, hole 1). Generated rather than
+ * hand-written: the whole point of the row set is that no cell of this product
+ * is a special case, and a hand-written list is how the first version missed all
+ * 126 of them. The multiplication itself is asserted in `test-headless-driver-
+ * guard.ts` (A6), where a thrown error fails a row instead of the file.
+ */
+function wrapperBodyRows(): RefuseRow[] {
+  const rows: RefuseRow[] = [];
+  for (const [verb, arg] of [
+    ["work", "5"],
+    ["plan", "4"],
+  ] as const) {
+    for (const [label, prefix] of WRAPPERS) {
+      const quoted = label === "watch" || label === "xargs";
+      for (const [shell, flag] of SHELL_FLAGS) {
+        for (const [form, body] of BODY_FORMS(verb, arg)) {
+          const payload = quoted ? `'${body}'` : body;
+          rows.push([`${label} + ${shell} ${flag} + ${form}`, `${prefix} ${shell} ${flag} ${payload}`, verb]);
+        }
+      }
+    }
+  }
+  return rows;
+}
+
 /** Every driver front, one verb each, behind every wrapper the siblings see through. */
 export const REFUSED: RefuseRow[] = [
   // The bin on PATH — the concrete reproduction vector (.devcontainer links it).
@@ -94,6 +166,21 @@ export const REFUSED: RefuseRow[] = [
   ["nested body (bash -c inside bash -c)", `bash -c "bash -c '${HEADLESS_BIN} work 42'"`, "work"],
   // The git leg of a chain still walks git's globals (the walkers' own rule).
   ["git globals then a driver leg", `git -C . work; ${HEADLESS_BIN} work 42`, "work"],
+  // A wrapper in FRONT of a shell runner: the wrapper-stripped argv still has the
+  // shell head, so the body decoder must see the stripped words. This is the
+  // cross product, not a sample — see `wrapperBodyRows`.
+  ...wrapperBodyRows(),
+  // A chain of wrappers, and a body inside a body behind them.
+  [
+    "sudo env timeout + nested body",
+    `sudo env A=1 timeout 5 bash -c "bash -c '${HEADLESS_BIN} work 5'"`,
+    "work",
+  ],
+  [
+    "nohup xargs + nested body, entry form",
+    `nohup xargs bash -c "bash -c 'bun ${CLI_PATH} plan 4'"`,
+    "plan",
+  ],
 ];
 
 /**
