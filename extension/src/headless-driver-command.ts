@@ -322,8 +322,10 @@ function runnerArgs(argv: readonly string[]): number {
  * driver. The visible scan reads the quote-stripped words (a mention cannot
  * forge a call); the body scan asks the decoded payloads of every shell-runner,
  * which is the only view in which `bash -c 'pi-rukas-headless work 42'` is the
- * program the shell will run. A body is asked through this function itself, so a
- * body inside a body is reached, to `MAX_BODY_DEPTH`.
+ * program the shell will run, and asks each `find -exec` body as the word list
+ * exec receives. Both readers see the SAME stripped lists (see
+ * `headless-driver-bodies.ts`). A body is asked through this function itself, so
+ * a body inside a body is reached, to `MAX_BODY_DEPTH`.
  */
 export function headlessDriverCall(command: string, depth = 0): HeadlessDriverCall | undefined {
   if (!command || depth > MAX_BODY_DEPTH) return undefined;
@@ -333,24 +335,26 @@ export function headlessDriverCall(command: string, depth = 0): HeadlessDriverCa
     if (hit !== undefined) return hit;
   }
   if (depth >= MAX_BODY_DEPTH) return undefined;
-  const hit1 = askArgvs(argvs, depth);
+  const hit1 = shellBodies(argvs, depth);
   if (hit1 !== undefined) return hit1;
   for (const body of execBodies(argvs)) {
-    // The body is a command in its own right, judged with the SAME rules as a
-    // visible simple command — its words are what exec receives, so the `-c`
-    // operand stays one word and the script inside it is decoded one level down.
-    const hit = argvCall(body) ?? askArgvs([body], depth);
+    // A `find -exec` body is judged as the WORD LIST exec receives: `argvCall`
+    // reads it as the simple command it is, and only the script a `-c` inside it
+    // names is re-parsed (its quotes are already gone, so re-parsing the whole
+    // list would split one argument into words — a different, never-executed
+    // command, and a false pass).
+    const hit = argvCall(body) ?? shellBodies([body], depth);
     if (hit !== undefined) return hit;
   }
   return undefined;
 }
 
 /**
- * The body scan of one level: every shell-runner payload of these word lists,
- * asked recursively so a body inside a body is reached, and the head is the word
- * that hands the payload to a shell.
+ * The first script these word lists hand to a shell that runs the driver, asked one
+ * level deeper. Only a shell's payload is re-parsed as a command line; a
+ * `find -exec` body keeps its words (see the caller).
  */
-function askArgvs(
+function shellBodies(
   argvs: readonly (readonly string[])[],
   depth: number,
 ): HeadlessDriverCall | undefined {
