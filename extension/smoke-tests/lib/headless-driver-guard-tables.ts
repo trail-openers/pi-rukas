@@ -247,6 +247,19 @@ export const REFUSED: RefuseRow[] = [
   ["pi-rukas run wiki", `${PI_RUKAS_BIN} run wiki`, "wiki"],
   ["pi-rukas, path spelling", `/usr/local/bin/${PI_RUKAS_BIN} run work 42`, "work"],
   ["pi-rukas, ./ spelling", `./bin/${PI_RUKAS_BIN} run plan 4`, "plan"],
+  // A value flag of the driver's own between `run` and the verb: its operand is
+  // the flag's value and can never be the verb, so the stepper must take both
+  // words and still find the verb behind them.
+  [
+    "pi-rukas run, --answer then the verb",
+    `${PI_RUKAS_BIN} run --answer a.json plan --start`,
+    "plan",
+  ],
+  [
+    "pi-rukas run, --resume then the verb",
+    `${PI_RUKAS_BIN} run --resume abc plan --start`,
+    "plan",
+  ],
   // Behind the wrappers the sibling walkers already see through.
   ["env assignment prefix", `FOO=bar ${HEADLESS_BIN} work 42`, "work"],
   ["env -u then the bin", `env -u PI_ENSEMBLE_ROLE ${HEADLESS_BIN} work 42`, "work"],

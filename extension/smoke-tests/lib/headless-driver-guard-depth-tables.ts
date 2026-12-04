@@ -118,8 +118,6 @@ export const DRIVER_FLAGS = {
     "--deep",
     "--raw",
     "--start",
-    "--resume",
-    "--answer",
     "--retry",
     "--confirm",
   ],
@@ -130,6 +128,8 @@ export const DRIVER_FLAGS = {
     "--context",
     "--reviewed-digest",
     "--issue",
+    "--resume",
+    "--answer",
     "--tier",
     "--base",
     "--head",
@@ -182,8 +182,8 @@ export function flagBeforeVerbRows(): Array<[label: string, command: string, ver
   return rows;
 }
 
-/** How many cells {@link flagBeforeVerbRows} must produce (A7 asserts it). */
-export const FLAG_ROW_COUNT = (12 + 13 + 13 + 1) * 3 + 6 + 3;
+/** How many cells {@link flagBeforeVerbRows} must produce (A10 asserts it). */
+export const FLAG_ROW_COUNT = (10 + 15 + 15 + 1) * 3 + 6 + 3;
 
 /** The reads that stay open whatever follows them: the FIRST word is the read. */
 export const FLAG_PASSES: Array<[label: string, command: string]> = [

@@ -40,12 +40,11 @@ export const READ_FLAGS = new Set(["--capabilities", "--help", "-h"]);
 /**
  * The driver's own operand-taking flags — the words that can never be a verb.
  *
- * DERIVED from the CLI's published flag lists, not hand-copied:
- * `test-headless-driver-guard.ts` asserts this set equals the operand-taking
- * flags of every verb the entry publishes, so a new value flag in the CLI reddens
- * a test row instead of opening a hole in the guard. A flag listed here that is
- * really a switch costs nothing (its operand is then a non-verb word, which is a
- * pass either way); a switch's absence is what hides a call.
+ * Mirrored by hand from the per-verb value specs of the verb modules. A flag
+ * listed here that is really a switch costs nothing (its operand is then a
+ * non-verb word, which is a pass either way); a missed operand costs a pass of
+ * one inert shape, because the CLI takes `argv[0]` as the verb and a stray
+ * operand never becomes one.
  */
 export const CLI_VALUE_FLAGS = new Set([
   "--timeout",
@@ -55,6 +54,8 @@ export const CLI_VALUE_FLAGS = new Set([
   "--context",
   "--reviewed-digest",
   "--issue",
+  "--resume",
+  "--answer",
   "--tier",
   "--base",
   "--head",
