@@ -8,6 +8,18 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.10](https://github.com/trail-openers/pi-rukas/compare/v0.16.9...v0.16.10) (2026-12-04)
+
+
+### Features
+
+* **guard:** refuse a child running the headless driver from its shell ([#2816](https://github.com/trail-openers/pi-rukas/issues/2816)) ([acfa2cd](https://github.com/trail-openers/pi-rukas/commit/acfa2cde6b3e8cfb50e1df3d8e36c6e7a6e6d4b5))
+
+
+### Bug Fixes
+
+* **smoke:** hide the guard companion without moving a tracked file ([#2814](https://github.com/trail-openers/pi-rukas/issues/2814)) ([ed4e15e](https://github.com/trail-openers/pi-rukas/commit/ed4e15e30893525e89e4ca88c5490812345db953))
+
 ## [0.16.9](https://github.com/trail-openers/pi-rukas/compare/v0.16.8...v0.16.9) (2026-12-04)
 
 
