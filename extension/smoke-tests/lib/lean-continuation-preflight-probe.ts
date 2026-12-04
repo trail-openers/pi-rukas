@@ -59,7 +59,7 @@ const unstatable = installUnstatablePath({ target: companion });
 const stopOn = process.env.PI_ENSEMBLE_PREFLIGHT_PROBE_STOP_ON;
 let stoppedAtRefusal = false;
 try {
-  const { mkdtempSync, writeFileSync, readFileSync, existsSync } = await import("node:fs");
+  const { mkdtempSync, writeFileSync, existsSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   if (stopOn !== undefined && stopOn !== "") {
     // The refusal the kill arm waits for is the first `statSync` of the companion, and that call belongs
@@ -67,14 +67,7 @@ try {
     // records its witness. Then the barrier goes up, the canary takes the witness and kills, and only if
     // it does not is the seam re-armed for the call under test below. A probe the canary never reached
     // says so through `stoppedAtRefusal`, and its rows fail rather than passing on tree checks alone.
-    const logFile = process.env.PI_ENSEMBLE_TRACKED_SRC_GUARD_PATH_LOG ?? "";
-    const witnessed = (): boolean => {
-      try {
-        return readFileSync(logFile, "utf8").trim() !== "";
-      } catch {
-        return false;
-      }
-    };
+    const witnessed = (): boolean => unstatable.refusals().length > 0;
     const waitUntil = async (until: number, done: () => boolean): Promise<boolean> => {
       while (Date.now() < until && !done()) {
         await new Promise((r) => setTimeout(r, 5));
