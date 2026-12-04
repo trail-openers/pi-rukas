@@ -84,11 +84,17 @@ function wrapperBodyRows(): RefuseRow[] {
     ["plan", "4"],
   ] as const) {
     for (const [label, prefix] of WRAPPERS) {
-      const quoted = label === "watch" || label === "xargs";
       for (const [shell, flag] of SHELL_FLAGS) {
         for (const [form, body] of BODY_FORMS(verb, arg)) {
-          const payload = quoted ? `'${body}'` : body;
-          rows.push([`${label} + ${shell} ${flag} + ${form}`, `${prefix} ${shell} ${flag} ${payload}`, verb]);
+          // The payload is always a QUOTED run: unquoted, the shell word-splits it
+          // into `$0`/`$1`… and no shell would run it, so the quoted cell IS the
+          // whole of this cross product (#2797 review, hole 1).
+          const payload = `'${body}'`;
+          rows.push([
+            `${label} ⨯ ${shell} ${flag} ⨯ ${form}`,
+            `${prefix} ${shell} ${flag} ${payload}`,
+            verb,
+          ]);
         }
       }
     }

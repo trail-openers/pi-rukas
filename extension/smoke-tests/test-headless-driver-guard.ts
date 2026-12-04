@@ -26,6 +26,7 @@ import {
   type HeadlessDriverCall,
 } from "../src/headless-driver-command.ts";
 import { SUBCOMMANDS } from "../src/headless/cli.ts";
+import { publishCommandLines } from "../src/public-hygiene-command.ts";
 import { assert, exit } from "./lib/assert-rig.ts";
 import {
   CLI_FILE,
@@ -125,6 +126,64 @@ for (const [label, command] of PASSED) {
       `A canary: \`${verb}\` is refused by the predicate (${verb} → ${JSON.stringify(hit?.verb ?? null)})`,
     );
   }
+}
+
+// ============================================================
+// A6. The generated cross product is the size the tables file claims — a row
+//     generator that quietly produced nothing would leave hole 1 unpoliced.
+// ============================================================
+{
+  const generated = REFUSED.filter(([label]) => label.includes(" ⨯ "));
+  // 2 verbs × 15 wrappers × 7 shell/flag pairs × 2 body forms = 420.
+  assert(
+    generated.length === 420,
+    `A6: the wrapper/body cross product generated its full cell count (got ${generated.length})`,
+  );
+  const cells = new Set(generated.map(([label, command]) => `${label}=${command}`));
+  assert(
+    cells.size === generated.length,
+    `A6: no cell of the product is missing (one per verb) (${cells.size} cells / ${generated.length} rows)`,
+  );
+  assert(
+    generated.every(
+      ([label, command]) => label.split(" ⨯ ").length === 3 && /(['"])[^'"]*\1$/.test(command),
+    ),
+    "A6: every generated cell is a wrapper + shell/flag + quoted payload (the only spelling a shell executes)",
+  );
+  // The sibling walker owns the wrapper list the generator draws on: a wrapper
+  // the strip rule does not know would put an unstrippable shape in the table.
+  const strippedBy = (prefix: string): boolean =>
+    publishCommandLines(`${prefix} true`).some((argv) => argv[0] === "true");
+  for (const wrapper of [
+    "sudo",
+    "env",
+    "env A=1",
+    "timeout 5",
+    "gtimeout 5",
+    "nohup",
+    "exec",
+    "command",
+    "builtin",
+    "time",
+    "doas",
+    "ionice",
+    "stdbuf",
+    "watch",
+    "xargs",
+  ]) {
+    assert(
+      strippedBy(wrapper),
+      `A6: \`${wrapper}\` is a wrapper the shared walker strips (it may enter the cross product)`,
+    );
+  }
+  // The shapes the walker does NOT strip are the documented residual, not a
+  // silent gap: a single-word payload handed to `watch`/`xargs` passes because
+  // the segmenter never re-splits it, exactly as the memory-write guard's own
+  // `watch 'vipune delete 1'` row records for the sibling.
+  assert(
+    headlessDriverCall(`watch '${HEADLESS_BIN} work 5'`) === undefined,
+    "A6 residual: a single-word payload held by watch passes (the walker keeps it as one opaque word)",
+  );
 }
 
 console.log(`\nexit ${exit}`);

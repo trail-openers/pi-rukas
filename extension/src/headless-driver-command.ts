@@ -46,10 +46,15 @@
  * forge a call (`echo "pi-rukas-headless work 42"`, a commit message, a PR
  * comment); and because stripping removes what a shell WILL execute, the quoted
  * bodies of a shell-runner (`bash -c '…'`, `sh -c`, `eval`) are decoded and asked
- * separately — `executedBodies`, reused verbatim from `git-push-command.ts`,
- * which is the module that established that split. A body is asked through this
- * function itself, so a body inside a body (`bash -c "bash -c '…'"`) is reached
- * too, bounded by `MAX_BODY_DEPTH`.
+ * separately — through {@link decodedBodies}, which asks the SHELL HEADS that
+ * `unwrap` has already uncovered, the composition the push guard's
+ * `executedBodies` performs. Asking the raw words instead is how every call behind
+ * a wrapper and a `-c` (`sudo bash -c 'pi-rukas-headless work 5'`) passed: the raw
+ * head is `sudo`, so the decoder decided there was no shell here, while the visible
+ * view had stripped `sudo` and seen the shell but never opened its payload — the two
+ * views did not overlap. A body is asked through this function itself, so a body
+ * inside a body (`bash -c "bash -c '…'"`) is reached too, bounded by
+ * `MAX_BODY_DEPTH`.
  *
  * ## Why the head test is positional and the verb test is a word
  *
@@ -73,8 +78,6 @@
  * judged), and it makes no git or network call.
  */
 
-import path from "node:path";
-import { simpleCommands } from "./bash-destructive-write.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
 
 /** The headless runner bin (`bin/pi-rukas-headless`), assembled so no
@@ -174,19 +177,26 @@ function bodyCarryingHead(head: string): boolean {
  * The quoted script bodies this command's shell heads WILL execute, and the
  * words of their heads.
  *
- * `executedBodies` (`git-push-command.ts`) is the decoder the push guard
- * established and this matcher reuses, so one lexer owns the "a quoted run is a
- * script when a shell runner is asking for it, and prose otherwise" rule. The
- * heads are returned with it because that decoder answers *which bodies*, not
- * *which head*: a body must not also be judged by {@link argvCall} — the
- * unquoted `eval pi-rukas-headless work 42` is one word after `eval`, and words
- * after an `eval`/`exec` head belong to the body, not to a command of their own.
+ * The heads come from {@link strippedArgvs} — the same wrapper-stripped view the
+ * visible scan reads — because a wrapper in front of a shell hides the shell word
+ * from a raw scan: `sudo bash -c '…'` has `sudo` as its raw head, and a decoder
+ * that asks the raw words reports no shell here and hands nothing over. Which
+ * quoted run a shell will execute is the rule `git-push-command.ts` established
+ * and this matcher reuses, so one lexer owns the "a quoted run is a script when a
+ * shell runner is asking for it, and prose otherwise" decision. The heads are
+ * returned with it because that decoder answers *which bodies*, not *which head*:
+ * a body must not also be judged by {@link argvCall} — the unquoted
+ * `eval pi-rukas-headless work 42` is one word after `eval`, and words after an
+ * `eval`/`exec` head belong to the body, not to a command of their own.
  * An unpaired quote yields a body and no head, and the body is still asked: the
  * fail-closed side of the same split the push guard documents.
  */
-function decodedBodies(command: string): Array<{ head: string; body: string }> {
+function decodedBodies(argvs: readonly (readonly string[])[]): Array<{
+  head: string;
+  body: string;
+}> {
   const pairs: Array<{ head: string; body: string }> = [];
-  for (const words of simpleCommands(command)) {
+  for (const words of argvs) {
     const head = words[0] ?? "";
     if (head === "" || !bodyCarryingHead(head)) continue;
     if (base(head) === "eval") {
@@ -205,6 +215,22 @@ function decodedBodies(command: string): Array<{ head: string; body: string }> {
     }
   }
   return pairs;
+}
+
+/**
+ * The word lists every scan of this module reads: the simple commands of the
+ * line, with the process wrappers, their option operands, the `oo` prefix and the
+ * `NAME=` assignments gone. One owner for that rule — `publishCommandLines`
+ * (`public-hygiene-command.ts`), which is `simpleCommands` + `unwrap` + the
+ * prefix skip, and re-splits the `env -S` payload as a command line of its own.
+ *
+ * BOTH fronts read this one view on purpose. The visible scan and the body
+ * decoder disagreeing about what the shell's own head word is is the bug this
+ * seam closes: stripped, the head of `sudo bash -c '…'` is `bash`, which is what
+ * bash will actually exec.
+ */
+function strippedArgvs(command: string): string[][] {
+  return publishCommandLines(command);
 }
 
 /** The verdict for one simple command, wrapper- and prefix-stripped already. */
@@ -273,12 +299,13 @@ const RUN_SUBCOMMAND = ["ru", "n"].join("");
  */
 export function headlessDriverCall(command: string, depth = 0): HeadlessDriverCall | undefined {
   if (!command || depth > MAX_BODY_DEPTH) return undefined;
-  for (const argv of publishCommandLines(command)) {
+  const argvs = strippedArgvs(command);
+  for (const argv of argvs) {
     const hit = argvCall(argv);
     if (hit !== undefined) return hit;
   }
   if (depth >= MAX_BODY_DEPTH) return undefined;
-  for (const { head, body } of decodedBodies(command)) {
+  for (const { head, body } of decodedBodies(argvs)) {
     // The body is a command line in its own right, asked recursively so a body
     // inside a body is reached; the head is the word that hands it to a shell.
     if (!bodyCarryingHead(head)) continue;
