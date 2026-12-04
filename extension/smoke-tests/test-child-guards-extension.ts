@@ -169,6 +169,11 @@ const stubExec = async (cmd: string): Promise<{ stdout: string }> => {
     // file sits in the operator's home, so a block that left it out would leave
     // the credential readable exactly where nothing else guards it.
     "registerForgeReadGuard",
+    // #2797 — the headless driver refusal. Same placement reasoning as the hygiene
+    // guard: the modes it must fire in are the defaults, and the act it refuses
+    // posts to the real forge, so a child that got only this block would still be
+    // judged. It is role agnostic on purpose — `ops` runs the driver too.
+    "registerHeadlessDriverGuard",
   ];
   // The companion delegates to the shared block — the single list.
   assert(
