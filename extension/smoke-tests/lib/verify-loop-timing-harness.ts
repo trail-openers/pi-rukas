@@ -42,11 +42,28 @@ export const GENERATED = {
    * (test-verify-loop-timing.ts case 2). Distinct names from `many` so a case that
    * leaves one behind cannot change what another case measures. */
   tie: [0, 1, 2, 3, 4].map((i) => `generated-timing-tie-${i}.ts`),
-  /** test-verify-timing-ceiling-channels.ts's own set. The offline suite runs test
-   * files in parallel and every case deletes what it wrote, so two files sharing a
-   * name delete each other's input mid-run. */
+  /** The #2813 split's own sets (`channels*` are the names the pre-split channels file
+   * wrote and no longer does — kept on the roster so a leftover from an older build is
+   * still attributed to this suite rather than judged an unowned leak). The ceiling
+   * that grades these suites is per FILE while the CI shards run files in PARALLEL, so
+   * one case group per file is what keeps each row under the bound. */
   channelsSlow: "generated-timing-channels-slow.ts",
   channelsMany: [0, 1, 2].map((i) => `generated-timing-channels-many-${i}.ts`),
+  /** test-verify-timing-ceiling-half.ts's own set (split from the channels file for
+   * #2813). Same rule as above: names no other test file writes, so two files running
+   * in parallel cannot delete each other's input. `halfFast` is the passing file the
+   * copied-lib run collects on its way to the source-time stop; `halfSlow` is the
+   * canary's over-bound timer. */
+  halfFast: "generated-timing-half-fast.ts",
+  halfSlow: "generated-timing-half-slow.ts",
+  /** test-verify-timing-channels-additive.ts — the one name its three arms share, by
+   * design: the byte-identity claim is two runs of the SAME set. */
+  additiveSlow: "generated-timing-additive-slow.ts",
+  /** test-verify-timing-channels-readcount.ts — three files, so the run carries three
+   * over-bound rows and the read-once count is not vacuous. */
+  readMany: [0, 1, 2].map((i) => `generated-timing-read-many-${i}.ts`),
+  /** test-verify-timing-channels-listwarn.ts — the offender of its four allow-list arms. */
+  listSlow: "generated-timing-list-slow.ts",
 };
 
 /** The committed ceiling fixtures (the AC1 pair), resolved here so the cases name

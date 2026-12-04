@@ -56,6 +56,11 @@ export const GENERATED_NAMES: string[] = [
   ...GENERATED.many,
   ...GENERATED.tie,
   ...GENERATED.channelsMany,
+  GENERATED.halfFast,
+  GENERATED.halfSlow,
+  GENERATED.additiveSlow,
+  ...GENERATED.readMany,
+  GENERATED.listSlow,
 ];
 
 /** A name the harness never generates but the loop's own acceptance rules admit —
