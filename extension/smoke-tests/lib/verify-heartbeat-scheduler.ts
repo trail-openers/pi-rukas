@@ -87,7 +87,7 @@ export type DrivenArm = {
   beats: () => Promise<Beat[]>;
   /** The whole event log on disk, in file order, after draining. */
   log: () => Promise<WorkEvent[]>;
-  /** Restore `setInterval` / `Date.now`. Idempotent; the driver's `finally` calls it too. */
+  /** Restore `setInterval` / `Date.now`. Idempotent; the caller owns `restore()` and the test file calls it in its `finally`. */
   restore: () => void;
 };
 
@@ -110,8 +110,8 @@ const microtask = () => Promise.resolve();
  * `arm()` is called INSIDE the replacement globals, so the wiring registers on THIS
  * scheduler and cannot reach a real timer. The globals stay up for the arm's whole
  * life (see the module header for why the clock must outlive the arm call);
- * {@link DrivenArm.restore}, or the driver's `finally`, puts the process globals
- * back.
+ * the caller owns {@link DrivenArm.restore} and the test file calls it in its
+ * `finally` — nothing in this harness restores them on its own.
  *
  * `intervalMs: 0` is the off switch and must arm nothing; the scheduler does not
  * specialise it, so `arms() === 0` there is the wiring's own answer.
