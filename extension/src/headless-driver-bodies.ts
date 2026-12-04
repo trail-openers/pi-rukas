@@ -148,19 +148,20 @@ const SHELL_C_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/;
 /**
  * The scripts a shell head runs, in the order the verdict asks them.
  *
- * Without a `-c`-style option the shell reads a file or stdin, which these words
- * are not, so nothing is returned. With one, two readings of the same words come
- * back, per-word first because that is what a quoted operand already is:
+ * No `-c`-style option means the shell reads a file or standard input, so these
+ * words carry no script and none is returned. With the option, the same words are
+ * read twice — per word first, which is what a quoted operand already is:
  *
- * 1. every word after the head that is neither blank nor an option — the operand
- *    is the script, and the quoted runs after it become the shell's positional
- *    parameters, which a `bash -c '…' "$call"` puts on the table just as surely;
- * 2. the words after the option rejoined into one script, which is the
- *    defence-in-depth reading: with an UNQUOTED operand the shell executes only
- *    the first word and the remainder become parameters, so no verb can reach the
- *    driver that way — such a run names no verb, prints usage, and is refused on
- *    its own. The joined body is asked anyway: it costs nothing and can only ever
- *    refuse a shape that starts no verb.
+ * 1. each following word that is neither blank nor an option counts as a script, on
+ *    its own. The operand is the one the shell execs; the quoted runs after it
+ *    become its positional parameters, and `bash -c '…' "$call"` puts a call there
+ *    as readily as in the operand;
+ * 2. the words after the option rejoined into a single script — the reading held for
+ *    safety rather than for faithfulness, because with an UNQUOTED operand the shell
+ *    execs only the first of them and the rest are parameters. So a call cannot
+ *    reach the driver through that route: such a run names no verb, prints usage,
+ *    and is refused for that reason alone. Asking the joined script anyway buys a
+ *    little coverage for nothing, the worst it can do is refuse a call-free shape.
  */
 function shellBodies(words: readonly string[]): string[] {
   const flagAt = words.findIndex((w, i) => i > 0 && SHELL_C_FLAG.test(w));
