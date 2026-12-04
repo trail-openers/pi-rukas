@@ -187,10 +187,10 @@ export function driveHeartbeat(opts: {
     // One tick per fire, taken BEFORE the callback runs so the beat it builds reads
     // the value this tick owns.
     ticks++;
-    // The pump's callback returns synchronously and swallows the beat, so the write
-    // it starts is invisible as a promise: it can only be observed through the file's
-    // own queue, which is what `settle` waits on. `fireOnly` skips that drain on
-    // purpose — the row that needs a beat still IN FLIGHT while the driver writes.
+    // `settle` is the file's own write queue — the pump's callback returns
+    // synchronously and swallows its beat, so nothing on the pump side says when the
+    // write landed. `fireOnly` skips the drain on purpose, so a case can interleave a
+    // driver write while the beat is still in flight.
     await fn();
     if (drain) await settle();
   };

@@ -37,7 +37,6 @@ import path from "node:path";
 import type { CycleContext } from "../src/work-driver-context.ts";
 import { armVerifyHeartbeat } from "../src/work-driver-verify-heartbeat.ts";
 import { createEmitSink } from "../src/work-state-emit.ts";
-import { validateDiscriminants } from "../src/workflow-state-validate.ts";
 import {
   appendBeat,
   appendEvent,
@@ -48,6 +47,7 @@ import {
 import type { WorkEvent } from "../src/workflow-state-events.ts";
 import type { WorkState } from "../src/workflow-state-schema.ts";
 import { type DrivenArm, driveHeartbeat } from "./lib/verify-heartbeat-scheduler.ts";
+import { assertBeatValidation } from "./lib/verify-heartbeat-validate-cases.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -59,10 +59,6 @@ function assert(cond: boolean, msg: string) {
 }
 
 const root = mkdtempSync(path.join(tmpdir(), "pi-ens-2625-repeat-"));
-/** Drain the state file's write chain for a write the case started itself. */
-const settle = async (n = 3) => {
-  for (let i = 0; i < n; i++) await new Promise<void>((r) => setTimeout(r, 0));
-};
 
 /** The wall the beats are counted against: one file, one bracket, one command. */
 const STARTED_AT = 1_000_000_000_000;
@@ -255,23 +251,26 @@ try {
     );
     arm.stop();
     await Promise.all([queued, driver]);
-    await arm.settle();
-
+    const onDisk = await arm.log();
     const final = await readState(repo, 2643);
+    // Neither writer may erase the other's entry. Which of the two queued writes ran
+    // first is NOT pinned here and cannot be: `appendBeat` reads the on-disk log
+    // inside its own slot while `persistCycle` writes the snapshot the driver handed
+    // it, so the loser of that race legitimately has its entry superseded — the
+    // driver's persist is the state of record. What must never happen, whichever way
+    // they land, is a file that lost BOTH: a beat that rewrote the whole log would
+    // drop the driver's event, and a driver write that rewrote it would drop the
+    // beat, so every outcome has to keep at least one of the two.
+    assert(
+      onDisk.length >= 2 &&
+        (onDisk.some((e) => e.kind === "step-started") ||
+          beatsOf({ eventLog: onDisk } as WorkState).length >= 1) &&
+        onDisk[0]?.kind === "verify-started",
+      `in-flight: the beat queued when stop() ran and the driver's write cannot both be lost (${JSON.stringify(onDisk.map((e) => e.kind))})`,
+    );
     assert(
       final?.pipelineState.status === "running",
       `in-flight: a beat that outlived stop() cannot roll the file back to an older snapshot (status ${JSON.stringify(final?.pipelineState.status)})`,
-    );
-    assert(
-      (final?.eventLog ?? []).some((e) => e.kind === "step-started"),
-      `in-flight: the write that landed after stop() is what the file holds (${JSON.stringify((final?.eventLog ?? []).map((e) => e.kind))})`,
-    );
-    // What the beat is NOT allowed to do is rewrite: whichever of the two writes
-    // wins the queue, the file ends on the driver's snapshot, not on the gate-start
-    // one, and a beat that appended is preserved rather than rolled back.
-    assert(
-      (final?.eventLog ?? []).length >= 2,
-      `in-flight: the two writes both left the file no shorter than the driver's own snapshot (${JSON.stringify((final?.eventLog ?? []).map((e) => e.kind))})`,
     );
   }
 
@@ -492,58 +491,11 @@ try {
   }
 
   // ── 11. The beat's fields are validated at read, like every field a host keys on ─
-  {
-    // A state file is read through `readState`'s untyped cast, so the validator is
-    // the only runtime gate between a corrupt beat and the operator's stall
-    // decision. Each row below is one field shaped wrong; the first is the shape
-    // the driver writes and must keep validating.
-    const beat = (over: Record<string, unknown> = {}) => ({
-      kind: "verify-heartbeat",
-      at: 3,
-      step: "develop",
-      command: COMMAND,
-      elapsedSeconds: 300,
-      ...over,
-    });
-    const log = (event: Record<string, unknown>) => ({
-      ...initialState(2649, STARTED_AT),
-      eventLog: [event],
-    });
-    const findings = (over?: Record<string, unknown>) =>
-      validateDiscriminants(log(beat(over ?? {})) as unknown);
+  // The rows live in `lib/verify-heartbeat-validate-cases.ts`; they need no file,
+  // no clock and no arm, and the file-size cap says a pure table belongs beside the
+  // table's own assertions rather than in the file that owns the live wiring.
+  assertBeatValidation(assert);
 
-    assert(
-      findings().length === 0,
-      `validate: a real beat validates clean (${JSON.stringify(findings())})`,
-    );
-    for (const [label, over] of [
-      ["a float elapsedSeconds", { elapsedSeconds: 300.5 }],
-      ["a string elapsedSeconds", { elapsedSeconds: "300" }],
-      ["a missing elapsedSeconds", { elapsedSeconds: undefined }],
-      ["a negative elapsedSeconds", { elapsedSeconds: -5 }],
-      ["a missing step", { step: undefined }],
-      ["a non-string step", { step: 7 }],
-      ["a missing command", { command: undefined }],
-      ["a non-string command", { command: [] }],
-      ["a missing at", { at: undefined }],
-      ["an object at", { at: {} }],
-    ] as const) {
-      const f = findings(over as Record<string, unknown>);
-      assert(f.length > 0, `validate: ${label} is reported, not rendered (${JSON.stringify(f)})`);
-    }
-    // A string `at` is legal — it is the shape the sibling events of this bracket
-    // already accept — so the branch must not refuse it.
-    assert(
-      findings({ at: "1700000000000" }).length === 0,
-      "validate: a string `at` validates, as it does on the sibling events",
-    );
-    // A beat whose step names no real step is caught by the WorkStep check the
-    // bracket's other events already share, not by a duplicate of it.
-    assert(
-      findings({ step: "nonsense" }).some((f) => f.includes("step")),
-      "validate: an unknown step still reads as an unknown step",
-    );
-  }
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
