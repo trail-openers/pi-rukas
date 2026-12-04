@@ -133,7 +133,49 @@ export interface HeadlessDriverCall {
 }
 
 /** The interpreters that can run the TypeScript entry directly. */
-const INTERPRETERS = new Set(["bun", "node", "nodejs", "tsx", "ts-node", "deno"]);
+const INTERPRETERS = new Set([
+  "bun",
+  "node",
+  "nodejs",
+  "tsx",
+  "ts-node",
+  "deno",
+  // The package runners: `npx tsx <entry> …` is the same act as `tsx <entry> …`
+  // with one more word in front, and `bun x` / `pnpm dlx` are its spellings.
+  "npx",
+  "bunx",
+  "pnpm",
+  "yarn",
+]);
+
+/**
+ * A runner subcommand that execs its operand rather than running it itself: `bun
+ * run f`, `bun x f`, `npx f`, `pnpm dlx f`, `deno run f`. The word is consumed and
+ * what follows is judged as the command, exactly as the wrapper bin's `run` is
+ * consumed for `pi-rukas run <verb>`.
+ */
+const RUN_SUBCOMMANDS = new Set(["run", "x", "exec", "dlx"]);
+
+/**
+ * Runner flags that take a separate operand — a loader, a preload, a config file —
+ * so the word after them is the flag's value and never the entry file. The
+ * `=`-joined form (`--import=tsx`) is a single word and is handled by the flag test
+ * itself, so only these bare spellings consume a following word. A flag outside
+ * this list is still skipped (a leading `-` is the one structural fact a guard can
+ * rely on); only its operand cannot be identified, which is why the entry test
+ * keeps walking rather than giving up.
+ */
+const RUNNER_VALUE_FLAGS = new Set([
+  "--import",
+  "-r",
+  "--require",
+  "--loader",
+  "--preload",
+  "--tsconfig",
+  "-p",
+  "--project",
+  "--env-file",
+]);
 
 /** The basename of a word, path prefixes allowed, matching the siblings' rule. */
 const base = (word: string): string => word.slice(word.lastIndexOf("/") + 1);
@@ -246,11 +288,12 @@ function argvCall(argv: readonly string[]): HeadlessDriverCall | undefined {
   // An interpreter arm: `bun <entry> <verb>` — the entry FILE is the program,
   // the interpreter is only what runs it.
   if (INTERPRETERS.has(headWord)) {
-    // Step over a second interpreter word (`bun bun …`, `node node …`): what the
-    // shell execs is the first WORD that is not an interpreter, and each of those
-    // consumed nothing.
-    let at = 1;
-    while (at < argv.length && INTERPRETERS.has(base(argv[at] ?? ""))) at++;
+    // Step over the runner's own word list — a further interpreter word (`bun bun
+    // …`), its exec subcommand (`bun run …`, `npx …`, `deno run …`) and its flags,
+    // including the operand a loader flag takes (`node -r ts-node/register <entry>`,
+    // `bun --preload ./x.ts <entry>`). Without that step, one flag between the
+    // runner and the entry file hid the call completely.
+    const at = runnerArgs(argv);
     const entry = argv[at];
     if (entry !== undefined && !entry.includes(" ") && isHeadlessEntryFile(entry)) {
       const verb = verbAt(argv, at);
@@ -285,6 +328,46 @@ function argvCall(argv: readonly string[]): HeadlessDriverCall | undefined {
 
 /** The wrapper bin's subcommand that execs the headless runner. */
 const RUN_SUBCOMMAND = ["ru", "n"].join("");
+
+/** Whether this word is the runner subcommand under either spelling. */
+const isRunSubcommand = (word: string): boolean =>
+  word === RUN_SUBCOMMAND || RUN_SUBCOMMANDS.has(word);
+
+/**
+ * The index of the entry file a runner word list is about to execute.
+ *
+ * A positional walk, not a whitelist of flag names: after the runner word, each
+ * further interpreter word (`bun bun …`), each exec subcommand (`run`, `x`,
+ * `dlx`) and each flag is consumed — a flag in {@link RUNNER_VALUE_FLAGS} taking
+ * its following word as its operand. The walk stops at the first word that could
+ * be the program, and the caller still requires it to name the entry file, so an
+ * over-eager step costs a MISS of that one shape and never a false refusal. A
+ * whitespace-bearing word ends the walk: bash cannot exec it as a program, so no
+ * spelling behind it runs the driver.
+ */
+function runnerArgs(argv: readonly string[]): number {
+  let at = 1;
+  while (at < argv.length) {
+    const word = argv[at] ?? "";
+    if (word.includes(" ")) break;
+    if (INTERPRETERS.has(base(word))) {
+      at++;
+      continue;
+    }
+    if (isRunSubcommand(word)) {
+      at++;
+      continue;
+    }
+    if (word.startsWith("-")) {
+      const flag = word.split("=")[0] ?? "";
+      const takesOperand = !word.includes("=") && RUNNER_VALUE_FLAGS.has(flag);
+      at += takesOperand ? 2 : 1;
+      continue;
+    }
+    break;
+  }
+  return at;
+}
 
 /**
  * The driver run this command performs — visibly, or inside a script body a

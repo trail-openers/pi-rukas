@@ -133,7 +133,7 @@ for (const [label, command] of PASSED) {
 //     generator that quietly produced nothing would leave hole 1 unpoliced.
 // ============================================================
 {
-  const generated = REFUSED.filter(([label]) => label.includes(" ⨯ "));
+  const generated = REFUSED.filter(([label]) => label.includes(" § "));
   // 2 verbs × 15 wrappers × 7 shell/flag pairs × 2 body forms = 420.
   assert(
     generated.length === 420,
@@ -146,7 +146,7 @@ for (const [label, command] of PASSED) {
   );
   assert(
     generated.every(
-      ([label, command]) => label.split(" ⨯ ").length === 3 && /(['"])[^'"]*\1$/.test(command),
+      ([label, command]) => label.split(" § ").length === 3 && /(['"])[^'"]*\1$/.test(command),
     ),
     "A6: every generated cell is a wrapper + shell/flag + quoted payload (the only spelling a shell executes)",
   );
@@ -184,6 +184,64 @@ for (const [label, command] of PASSED) {
     headlessDriverCall(`watch '${HEADLESS_BIN} work 5'`) === undefined,
     "A6 residual: a single-word payload held by watch passes (the walker keeps it as one opaque word)",
   );
+}
+
+// ============================================================
+// A7. The generated runner/flag cross product (hole 2): its full cell count,
+//     and the rule that a read stays open whatever precedes the entry file.
+// ============================================================
+{
+  const runnerRows = REFUSED.filter(
+    ([label]) => label.includes(" ‖ ") || label.includes(" ∥ "),
+  );
+  // 2 verbs × 26 runner spellings × 3 entry spellings = 156, plus the same 52
+  // behind a `sudo`.
+  assert(
+    runnerRows.length === 208,
+    `A7: the runner/flag cross product generated its full cell count (got ${runnerRows.length})`,
+  );
+  const runnerCells = new Set(runnerRows.map(([label, command]) => `${label}=${command}`));
+  assert(
+    runnerCells.size === runnerRows.length,
+    `A7: no cell of the runner product is missing (${runnerCells.size} cells / ${runnerRows.length} rows)`,
+  );
+  assert(
+    runnerRows.every(([label, command, verb]) => {
+      if (!label.includes(" ‖ ") && !label.includes(" ∥ ")) return false;
+      return command.endsWith(` ${verb} 5`) || command.endsWith(` ${verb} 4`) || command.endsWith(` ${verb}`);
+    }),
+    "A7: every runner cell carries its verb as a word after the entry file",
+  );
+  // driver verb must all pass, which is what keeps the guard from refusing the
+  // project's own verify commands.
+  for (const prefix of [
+    "bun run",
+    "bun x",
+    "npx",
+    "npx --yes tsx",
+    "node --import tsx",
+    "node -r ts-node/register",
+    "deno run --allow-all",
+    "ts-node -T",
+  ]) {
+    for (const read of [`${prefix} ${CLI_PATH} --capabilities`, `${prefix} ${CLI_PATH} --help`, prefix + " " + CLI_PATH]) {
+      assert(
+        headlessDriverCall(read) === undefined,
+        `A7 read: \`${read}\` starts no driver (the step-over must not swallow a read into a verb)`,
+      );
+    }
+  }
+  // An entry path that is not under a `headless/` parent is not the driver entry,
+  // whatever runner spelling stands in front of it.
+  assert(
+    headlessDriverCall(`bun run extension/src/other/${CLI_FILE} work 5`) === undefined,
+    "A7: a cli.ts outside a headless/ parent is not the entry (no over-refusal of any cli.ts)",
+  );
+  // The project's own verify commands, which run under `bun run` and must never
+  // be refused.
+  for (const read of ["bun run smoke-tests/test-headless-inputs.ts", "bun run check", "bun run build"]) {
+    assert(headlessDriverCall(read) === undefined, `A7 read: \`${read}\` is allowed`);
+  }
 }
 
 console.log(`\nexit ${exit}`);

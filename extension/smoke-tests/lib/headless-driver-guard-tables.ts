@@ -19,6 +19,8 @@ export const HEADLESS_BIN = ["pi-rukas", "headless"].join("-");
 export const PI_RUKAS_BIN = "pi-rukas";
 export const CLI_FILE = ["cli", ".", "ts"].join("");
 export const CLI_PATH = ["extension/src/headless/", CLI_FILE].join("");
+/** The directory segment the entry matcher requires in front of `cli.ts`. */
+export const ENTRY_DIR = "headless";
 export const GH = ["g", "h"].join("");
 
 /** One row of the refuse table: a label, the command, and the verb it must name. */
@@ -91,12 +93,78 @@ function wrapperBodyRows(): RefuseRow[] {
           // whole of this cross product (#2797 review, hole 1).
           const payload = `'${body}'`;
           rows.push([
-            `${label} ⨯ ${shell} ${flag} ⨯ ${form}`,
+            `${label} § ${shell} ${flag} § ${form}`,
             `${prefix} ${shell} ${flag} ${payload}`,
             verb,
           ]);
         }
       }
+    }
+  }
+  return rows;
+}
+
+/**
+ * The runner fronts an adversarial battery reached through a runner subcommand or
+ * a loader flag between the interpreter and the entry file (#2797 review, hole
+ * 2). Every runner, every form its own subcommand takes, every flag that swallows
+ * a loader operand, each paired with every driver verb the table covers — so a
+ * flag the matcher fails to step over reddens one row per verb, not one row total.
+ */
+const RUNNER_FORMS: Array<[label: string, prefix: string]> = [
+  ["bun run", "bun run"],
+  ["bun x", "bun x"],
+  ["bunx", "bunx"],
+  ["npx tsx", "npx tsx"],
+  ["npx --yes tsx", "npx --yes tsx"],
+  ["npx", "npx"],
+  ["pnpm dlx", "pnpm dlx"],
+  ["yarn dlx", "yarn dlx"],
+  ["node --import tsx", "node --import tsx"],
+  ["node -r ts-node/register", "node -r ts-node/register"],
+  ["node --loader x", "node --loader x"],
+  ["node --env-file .env", "node --env-file .env"],
+  ["node -p 1", "node -p 1"],
+  ["node --project ts.json", "node --project ts.json"],
+  ["deno run --allow-all", "deno run --allow-all"],
+  ["bun --bun", "bun --bun"],
+  ["bun --preload ./x.ts", "bun --preload ./x.ts"],
+  ["tsx --tsconfig t.json", "tsx --tsconfig t.json"],
+  ["ts-node -T", "ts-node -T"],
+  ["deno run -A", "deno run -A"],
+  // The same flags in their `=`-joined spelling, which is ONE word and takes no
+  // operand of its own.
+  ["node --import=tsx", "node --import=tsx"],
+  ["node --loader=x", "node --loader=x"],
+  ["node -r=ts-node/register", "node -r=ts-node/register"],
+  ["bun --preload=./x.ts", "bun --preload=./x.ts"],
+  ["tsx --tsconfig=t.json", "tsx --tsconfig=t.json"],
+  ["node --env-file=.env", "node --env-file=.env"],
+];
+
+function runnerFlagRows(): RefuseRow[] {
+  const rows: RefuseRow[] = [];
+  for (const [verb, arg] of [
+    ["work", "5"],
+    ["plan", "4"],
+  ] as const) {
+    for (const [label, prefix] of RUNNER_FORMS) {
+      for (const [entry, tag] of [
+        [CLI_PATH, ""],
+        [`/repo/${ENTRY_DIR}/${CLI_FILE}`, " ∥ absolute"],
+        [`./${ENTRY_DIR}/${CLI_FILE}`, " ∥ relative"],
+      ] as const) {
+        rows.push([`${label} ‖ ${verb}${tag}`, `${prefix} ${entry} ${verb} ${arg}`, verb]);
+      }
+    }
+  }
+  // A wrapper in front of the runner is the same act behind two layers.
+  for (const [verb, arg] of [
+    ["work", "5"],
+    ["plan", "4"],
+  ] as const) {
+    for (const [label, prefix] of RUNNER_FORMS) {
+      rows.push([`sudo ∥ ${label} ∥ ${verb}`, `sudo ${prefix} ${CLI_PATH} ${verb} ${arg}`, verb]);
     }
   }
   return rows;
@@ -187,6 +255,10 @@ export const REFUSED: RefuseRow[] = [
     `nohup xargs bash -c "bash -c 'bun ${CLI_PATH} plan 4'"`,
     "plan",
   ],
+  // A runner subcommand or a loader flag between the interpreter and the entry
+  // file: the second front must step over its own word list, not just over a
+  // second interpreter word. The cross product is generated — see `runnerFlagRows`.
+  ...runnerFlagRows(),
 ];
 
 /**
@@ -239,6 +311,23 @@ export const PASSED: Array<[label: string, command: string]> = [
   ["ordinary developer work", "bun run typecheck"],
   ["git work, the ordinary kind", "git worktree list"],
   ["a string arg that merely ends in cli.ts", `echo x${CLI_FILE}`],
+  // Bin names are CASE SENSITIVE, and this is a deliberate choice, not a gap:
+  // the predicate runs in Linux containers and on the operator's Linux host,
+  // where `PI-RUKAS-HEADLESS` is no program on PATH and the entry matcher's
+  // `cli.ts` is the exact word the repo ships. Case-folding the bin or the verb
+  // would refuse commands that start nothing while catching nothing that runs —
+  // the over-refusal direction this guard keeps away from (a guard that refuses
+  // routine work is a guard an operator sets the hatch on). If the predicate ever
+  // runs on a case-insensitive filesystem, this row is the one to revisit.
+  ["an upper-case bin name runs nothing on Linux", `${HEADLESS_BIN.toUpperCase()} WORK 1900`],
+  // Reads through a runner subcommand or a loader flag stay reads: what follows
+  // is not a driver verb.
+  ["bun run of a smoke test", "bun run smoke-tests/test-headless-inputs.ts"],
+  ["bun run check", "bun run check"],
+  ["bun run build", "bun run build"],
+  ["node on the entry, no verb", `node ${CLI_PATH} --capabilities`],
+  ["bun on the entry, --help", `bun ${CLI_PATH} --help`],
+  ["bun run of the entry with a read flag", `bun run ${CLI_PATH} --capabilities`],
 ];
 
 /** Every verb's refusal must name a real route, and `wiki` must name none. */
