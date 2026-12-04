@@ -56,7 +56,7 @@ function assert(cond: boolean, msg: string) {
   }
 }
 
-const root = mkdtempSync(path.join(tmpdir(), "pi-ens-2625-repeat-"));
+const root = mkdtempSync(path.join(tmpdir(), "pi-ens-verify-repeat-"));
 /** The wall the beats are counted against: one file, one bracket, one command. */
 const STARTED_AT = 1_000_000_000_000;
 /** The driven clock's step: one whole second, so `elapsedSeconds` advances by 1. */
