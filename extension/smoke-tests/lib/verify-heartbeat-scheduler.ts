@@ -39,8 +39,8 @@
  * arrive. Only the queue that orders the write can say it has landed.
  */
 
-import { drainStateWrites, readState, type WorkState } from "../../src/workflow-state.ts";
 import type { WorkEvent } from "../../src/workflow-state-events.ts";
+import { type WorkState, drainStateWrites, readState } from "../../src/workflow-state.ts";
 
 /** A `verify-heartbeat` read back off the state file. */
 export type Beat = WorkEvent & { kind: "verify-heartbeat" };
@@ -94,6 +94,11 @@ export type DrivenArm = {
 /** The `verify-heartbeat` entries of a log, in file order. */
 export function beatsOfLog(log: readonly WorkEvent[]): Beat[] {
   return log.filter((e): e is Beat => e.kind === "verify-heartbeat");
+}
+
+/** The beats of one read state, for the cases that read the file themselves. */
+export function beatsOfState(state: WorkState | undefined): Beat[] {
+  return beatsOfLog(state?.eventLog ?? []);
 }
 
 /** One yield of the microtask queue — the drain's "let the next write attach" turn. */
@@ -222,7 +227,10 @@ export function driveHeartbeat(opts: {
     },
     settle,
     beats: async () => beatsOfLog(await settle().then(readLog)),
-    log: async () => (await settle(), await readLog()),
+    log: async () => {
+      await settle();
+      return readLog();
+    },
     restore,
   };
 }

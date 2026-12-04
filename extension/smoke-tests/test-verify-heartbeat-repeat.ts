@@ -21,12 +21,11 @@
  * test hands in (`lib/verify-heartbeat-scheduler.ts`): the wiring registers its
  * own callback on the injected `setInterval`, stamps each beat with the driven
  * clock, and persists through the real `appendBeat` to a real file read back
- * after the fact. What the harness fires, the case counts — every beat count
- * below is an EXACT count of the ticks the case itself fired, at the `at` the
- * case chose, so no row depends on how many real timer ticks a loaded runner
- * squeezes into a window. The one case that cannot be driven is case 6: whether
- * a beat holds the process alive is a property of the real scheduler, so it
- * spawns a child and waits for it.
+ * after the fact. What the harness fires, the case counts — every beat count is
+ * an EXACT count of the ticks the case fired, at the `at` the case chose, so no
+ * row depends on how many real ticks a loaded runner fits in a window. The one
+ * case that cannot be driven is 6: whether a beat holds the process alive is a
+ * property of the real scheduler, so it spawns a child and waits for it.
  *
  * Run: bun smoke-tests/test-verify-heartbeat-repeat.ts
  */
@@ -37,6 +36,7 @@ import path from "node:path";
 import type { CycleContext } from "../src/work-driver-context.ts";
 import { armVerifyHeartbeat } from "../src/work-driver-verify-heartbeat.ts";
 import { createEmitSink } from "../src/work-state-emit.ts";
+import type { WorkState } from "../src/workflow-state-schema.ts";
 import {
   appendBeat,
   appendEvent,
@@ -44,9 +44,7 @@ import {
   persistCycle,
   readState,
 } from "../src/workflow-state.ts";
-import type { WorkEvent } from "../src/workflow-state-events.ts";
-import type { WorkState } from "../src/workflow-state-schema.ts";
-import { type DrivenArm, driveHeartbeat } from "./lib/verify-heartbeat-scheduler.ts";
+import { type DrivenArm, beatsOfState, driveHeartbeat } from "./lib/verify-heartbeat-scheduler.ts";
 import { assertBeatValidation } from "./lib/verify-heartbeat-validate-cases.ts";
 
 let exit = 0;
@@ -59,9 +57,11 @@ function assert(cond: boolean, msg: string) {
 }
 
 const root = mkdtempSync(path.join(tmpdir(), "pi-ens-2625-repeat-"));
-
 /** The wall the beats are counted against: one file, one bracket, one command. */
 const STARTED_AT = 1_000_000_000_000;
+/** The driven clock's step: one whole second, so `elapsedSeconds` advances by 1. */
+const TICK_MS = 1_000;
+const INTERVAL = 60_000;
 const started = {
   kind: "verify-started" as const,
   at: STARTED_AT,
@@ -70,14 +70,6 @@ const started = {
   target: { kind: "consolidated" as const },
 };
 const COMMAND = started.command;
-/** The driven clock's step: one whole second, so `elapsedSeconds` advances by 1. */
-const TICK_MS = 1_000;
-const INTERVAL = 60_000;
-
-const beatsOf = (s: WorkState | undefined) =>
-  (s?.eventLog ?? []).filter((e): e is Extract<WorkEvent, { kind: "verify-heartbeat" }> =>
-    e.kind === "verify-heartbeat",
-  );
 
 function ctxForFile(repo: string, issue: number, signal?: AbortSignal) {
   return {
@@ -109,7 +101,6 @@ async function scenario(
   });
   return { repo, ctx, arm, snapshot };
 }
-
 
 try {
   // ── 1. The wiring REPEATS: the callback it registered is the whole beat ─────
@@ -196,7 +187,7 @@ try {
     // never holds, so every index below comes from this array.
     const onDisk = await arm.log();
     const later = onDisk.find((e) => e.kind === "step-started");
-    const beats = beatsOf({ eventLog: onDisk } as WorkState);
+    const beats = beatsOfState({ eventLog: onDisk } as WorkState);
     assert(
       later !== undefined,
       "append: an event persisted mid-gate is still in the file after the beats",
@@ -224,7 +215,7 @@ try {
     arm.stop();
 
     const onDisk = await arm.log();
-    const beats = beatsOf({ eventLog: onDisk } as WorkState);
+    const beats = beatsOfState({ eventLog: onDisk } as WorkState);
     assert(
       onDisk.length === 1 + beats.length && beats.length === 3,
       `grow: the file holds its start and every beat, each at its own index (${JSON.stringify(onDisk.map((e) => e.kind))})`,
@@ -264,7 +255,7 @@ try {
     assert(
       onDisk.length >= 2 &&
         (onDisk.some((e) => e.kind === "step-started") ||
-          beatsOf({ eventLog: onDisk } as WorkState).length >= 1) &&
+          beatsOfState({ eventLog: onDisk } as WorkState).length >= 1) &&
         onDisk[0]?.kind === "verify-started",
       `in-flight: the beat queued when stop() ran and the driver's write cannot both be lost (${JSON.stringify(onDisk.map((e) => e.kind))})`,
     );
@@ -289,8 +280,8 @@ try {
 
     const final = await readState(repo, 2644);
     assert(
-      beatsOf(final).length === 0,
-      `abort: no beat persists once the cycle's signal has fired, across ${arm.ticks()} ticks (got ${beatsOf(final).length})`,
+      beatsOfState(final).length === 0,
+      `abort: no beat persists once the cycle's signal has fired, across ${arm.ticks()} ticks (got ${beatsOfState(final).length})`,
     );
     assert(
       statusBeforeBeats === "running" && final?.pipelineState.status === "running",
@@ -314,14 +305,13 @@ try {
     writeFileSync(
       script,
       [
-        `import path from "node:path";`,
         `import { armVerifyHeartbeat } from ${JSON.stringify(path.resolve(import.meta.dirname, "..", "src", "work-driver-verify-heartbeat.ts"))};`,
         `import { createEmitSink } from ${JSON.stringify(path.resolve(import.meta.dirname, "..", "src", "work-state-emit.ts"))};`,
         `import { initialState } from ${JSON.stringify(path.resolve(import.meta.dirname, "..", "src", "workflow-state.ts"))};`,
-        `const ctx = { repoRoot: process.argv[2], issue: 1, emitSink: createEmitSink(() => {}) };`,
-        `const started = { kind: "verify-started", at: Date.now(), step: "develop", command: "true", target: { kind: "consolidated" } };`,
-        `armVerifyHeartbeat({ ctx, state: initialState(1), started, intervalMs: 60000, startedAt: Date.now() });`,
-        `if (process.argv[3] === "refd") setTimeout(() => {}, 60000);`,
+        "const ctx = { repoRoot: process.argv[2], issue: 1, emitSink: createEmitSink(() => {}) };",
+        'const started = { kind: "verify-started", at: Date.now(), step: "develop", command: "true", target: { kind: "consolidated" } };',
+        "armVerifyHeartbeat({ ctx, state: initialState(1), started, intervalMs: 60000, startedAt: Date.now() });",
+        'if (process.argv[3] === "refd") setTimeout(() => {}, 60000);',
       ].join("\n"),
     );
     const { execFile } = await import("node:child_process");
@@ -387,7 +377,13 @@ try {
       ac.signal,
       // The beat the pump built BEFORE the signal fired: the same event shape the
       // wiring builds, handed over directly so no timer decides whether it ran.
-      { kind: "verify-heartbeat", at: STARTED_AT + TICK_MS, step: "develop", command: COMMAND, elapsedSeconds: 3 },
+      {
+        kind: "verify-heartbeat",
+        at: STARTED_AT + TICK_MS,
+        step: "develop",
+        command: COMMAND,
+        elapsedSeconds: 3,
+      },
     );
     const final = await inflight;
     assert(
@@ -477,11 +473,14 @@ try {
   // ── 10. The off switch arms no timer at all on the real wiring ─────────────
   {
     const { repo, arm } = await scenario("off", 2647, 0);
-    assert(arm.arms() === 0, `switch at 0: the real wiring arms no repeating timer (${arm.arms()})`);
+    assert(
+      arm.arms() === 0,
+      `switch at 0: the real wiring arms no repeating timer (${arm.arms()})`,
+    );
     await arm.fire();
     arm.stop();
     assert(
-      (beatsOf(await readState(repo, 2647))).length === 0,
+      beatsOfState(await readState(repo, 2647)).length === 0,
       "switch at 0: no beat reaches the state file",
     );
     assert(
@@ -491,11 +490,9 @@ try {
   }
 
   // ── 11. The beat's fields are validated at read, like every field a host keys on ─
-  // The rows live in `lib/verify-heartbeat-validate-cases.ts`; they need no file,
-  // no clock and no arm, and the file-size cap says a pure table belongs beside the
-  // table's own assertions rather than in the file that owns the live wiring.
+  // The rows live in `lib/verify-heartbeat-validate-cases.ts`: pure tables, no
+  // file, clock or arm, so the cap keeps them out of the file that owns the wiring.
   assertBeatValidation(assert);
-
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
