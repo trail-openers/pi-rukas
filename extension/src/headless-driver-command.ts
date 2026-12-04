@@ -203,16 +203,30 @@ function verbAt(argv: readonly string[], k: number): string | undefined {
   return isDriverVerb(next) ? next : undefined;
 }
 
-/** Shell runners whose `-c` operand is the script they will execute. */
-const SHELL_RUNNER = /^(?:ba|z|k|da)?sh$/;
-/** A head whose words are a script body it runs, not a command of its own. */
-const BODY_HEADS = new Set(["eval", "script", "bash", "sh", "zsh", "dash", "ksh"]);
+/**
+ * The programs that hand a word list to a shell to execute: the shells
+ * themselves, `eval`, `script -c`, and `su -c`, which runs its operand through the
+ * target user's shell. `runuser` is `su` without the login shell. Each of these is
+ * a program the walker leaves in the HEAD position — none is in the sibling
+ * `WRAPPERS` set — so their payload survives segmentation as one opaque word that
+ * no reader of the outer command would otherwise look inside.
+ */
+const BODY_HEADS = new Set([
+  "eval",
+  "script",
+  "su",
+  "runuser",
+  "parallel",
+  "bash",
+  "sh",
+  "zsh",
+  "dash",
+  "ksh",
+]);
 
 /** Whether this simple command hands its words to another shell. */
 function bodyCarryingHead(head: string): boolean {
-  const word = base(head);
-  if (word === "eval" || word === "script") return true;
-  return SHELL_RUNNER.test(word);
+  return BODY_HEADS.has(base(head));
 }
 
 /**
@@ -249,6 +263,19 @@ function decodedBodies(argvs: readonly (readonly string[])[]): Array<{
       if (body.trim() !== "") pairs.push({ head, body });
       continue;
     }
+    if (base(head) === "parallel") {
+      // `parallel CMD ::: ARGS…`: everything before the first `:::` (or `::::`)
+      // is the command template it runs per input row, and the arguments after it
+      // are data. One word holds the template once the walker has removed its
+      // quotes, which is why the same reader that handles `watch 'cmd'` covers it.
+      const argsAt = words.findIndex((w, i) => i > 0 && w === ":::" || w === "::::");
+      const body = words
+        .slice(1, argsAt < 0 ? undefined : argsAt)
+        .filter((w) => !w.startsWith("-"))
+        .join(" ");
+      if (body.trim() !== "") pairs.push({ head, body });
+      continue;
+    }
     // A shell's `-c` operand is the script; its other quoted runs are `$0`/`$1`…
     // and can carry the call too, so every word after the head is asked.
     if (!words.some((w, i) => i > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w))) continue;
@@ -257,6 +284,46 @@ function decodedBodies(argvs: readonly (readonly string[])[]): Array<{
     }
   }
   return pairs;
+}
+
+/**
+ * `find` actions that run their argument words as a command, up to a `;` or `+`
+ * terminator. Same set as `FIND_EXEC` in `bash-destructive-write.ts`, which owns
+ * the rule for the memory-write guard: `find … -exec CMD … ;` runs CMD once per
+ * match, so CMD is a command, not an argument.
+ */
+const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+
+/** The words of a `find -exec` action starting at `start`, up to its `;`/`+`. */
+function execBody(argv: readonly string[], start: number): string[] {
+  const end = argv.findIndex((w, i) => i >= start && (w === ";" || w === "+"));
+  return argv.slice(start, end < 0 ? undefined : end);
+}
+
+/**
+ * The extra word lists one simple command contributes beyond its own words.
+ *
+ * `find … -exec CMD … ;` is the case: the walker leaves `find` as the head, so
+ * the visible scan would read a `find` command and the body scan would see no
+ * shell head — and `find . -exec pi-rukas-headless work 5 \;` runs the driver once
+ * per match. The body is handed over as a WORD LIST and not re-joined into a
+ * string: `simpleCommands` already removed the quotes, so a body word holding
+ * spaces IS one shell argument, and flattening the list would turn
+ * `bash -c '…'` back into separate argv words — a miss, since the word-split body
+ * is a DIFFERENT (and never executed) command. {@link askArgvs} judges the list
+ * directly and hands only the script a `-c` names to the recursive level.
+ */
+function execBodies(argvs: readonly (readonly string[])[]): string[][] {
+  const bodies: string[][] = [];
+  for (const words of argvs) {
+    if (words.length === 0 || base(words[0] ?? "") !== "find") continue;
+    for (let i = 0; i < words.length; i++) {
+      if (!FIND_EXEC.has(words[i] ?? "")) continue;
+      const body = execBody(words, i + 1);
+      if (body.length > 0) bodies.push(body);
+    }
+  }
+  return bodies;
 }
 
 /**
@@ -388,9 +455,25 @@ export function headlessDriverCall(command: string, depth = 0): HeadlessDriverCa
     if (hit !== undefined) return hit;
   }
   if (depth >= MAX_BODY_DEPTH) return undefined;
+  const hit1 = askArgvs(argvs, depth);
+  if (hit1 !== undefined) return hit1;
+  for (const body of execBodies(argvs)) {
+    // The body is a command in its own right, judged with the SAME rules as a
+    // visible simple command — its words are what exec receives, so the `-c`
+    // operand stays one word and the script inside it is decoded one level down.
+    const hit = argvCall(body) ?? askArgvs([body], depth);
+    if (hit !== undefined) return hit;
+  }
+  return undefined;
+}
+
+/**
+ * The body scan of one level: every shell-runner payload of these word lists,
+ * asked recursively so a body inside a body is reached, and the head is the word
+ * that hands the payload to a shell.
+ */
+function askArgvs(argvs: readonly (readonly string[])[], depth: number): HeadlessDriverCall | undefined {
   for (const { head, body } of decodedBodies(argvs)) {
-    // The body is a command line in its own right, asked recursively so a body
-    // inside a body is reached; the head is the word that hands it to a shell.
     if (!bodyCarryingHead(head)) continue;
     const hit = headlessDriverCall(body, depth + 1);
     if (hit !== undefined) return hit;

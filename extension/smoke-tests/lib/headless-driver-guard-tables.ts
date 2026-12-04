@@ -255,6 +255,65 @@ export const REFUSED: RefuseRow[] = [
     `nohup xargs bash -c "bash -c 'bun ${CLI_PATH} plan 4'"`,
     "plan",
   ],
+  // `find -exec` runs its argument words as a command once per match — the shape
+  // the sibling memory-write guard's `find -exec` rows already pin for `vipune`.
+  [
+    "find -exec the bin",
+    `find . -name x -exec ${HEADLESS_BIN} work 5 \\;`,
+    "work",
+  ],
+  [
+    "find -execdir the entry under bun",
+    `find . -execdir bun ${CLI_PATH} plan 4 \\;`,
+    "plan",
+  ],
+  // A shell inside a `-exec` body: the body's WORD LIST is what exec receives, so
+  // the quotes the walker removed are not re-invented and the `-c` operand is
+  // still one word — which is the only form a shell would run.
+  [
+    "find -exec a shell body",
+    `find . -exec bash -c '${HEADLESS_BIN} work 5' \\;`,
+    "work",
+  ],
+  [
+    "find -execdir a shell body, entry under bun",
+    `find . -execdir bash -c 'bun ${CLI_PATH} plan 4' \\;`,
+    "plan",
+  ],
+  // A nested body two layers deep: find -> bash -c -> bash -c.
+  [
+    "find -exec a nested shell body",
+    `find . -exec bash -c "bash -c '${HEADLESS_BIN} research 2'" \\;`,
+    "research",
+  ],
+  ["find -ok the bin", `find . -ok ${HEADLESS_BIN} research 2 \\;`, "research"],
+  // `parallel` runs its template once per input row — one opaque word once the
+  // walker removes its quotes, the same shape the sibling memory-write guard
+  // records for its own single-word `watch` body (whose label is assembled there
+  // rather than spelled in a file the harness reads).
+  [
+    "parallel quoted template",
+    `parallel '${HEADLESS_BIN} work {}' ::: 1`,
+    "work",
+  ],
+  [
+    "parallel quoted template, entry under bun",
+    `parallel -j1 'bun ${CLI_PATH} plan {}' ::: 1 2`,
+    "plan",
+  ],
+  [
+    "parallel template before a quadruple-colon file argument",
+    `parallel 'bun ${CLI_PATH} research {}' :::: rows.txt`,
+    "research",
+  ],
+  [
+    "parallel template with a shell body and a file argument",
+    `parallel 'sh -c "${HEADLESS_BIN} work {}"' :::: rows.txt`,
+    "work",
+  ],
+  // `su -c` hands its payload to a shell, like `sh -c` with an identity in front.
+  ["su -c body", `su -c '${HEADLESS_BIN} work 5'`, "work"],
+  ["su - user -c body", `su - operator -c 'bun ${CLI_PATH} plan 4'`, "plan"],
   // A runner subcommand or a loader flag between the interpreter and the entry
   // file: the second front must step over its own word list, not just over a
   // second interpreter word. The cross product is generated — see `runnerFlagRows`.
