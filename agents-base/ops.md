@@ -119,8 +119,11 @@ start a real `/work`, `/plan`, `/research` or `/work-lean` cycle for the repo yo
 they spawn children and post to the real forge — issue comments, PRs, merges. No child runs them,
 and `ops` is refused exactly as a developer is: the harness reads the command text only, so what
 it cannot see passes — a call inside a script file it never opens, a program word the shell builds
-at run time (`X=pi-rukas-headless; $X work 5`), a trap/coproc body, a single-word watch/xargs
-payload, or a call handed to ssh, docker exec or another interpreter's subprocess API. What you do
+`at run time (`X=pi-rukas-headless; $X work 5`), a trap/coproc body, a single-word watch/xargs
+payload, or a call handed to ssh, docker exec or another interpreter's subprocess API. What is NOT
+a hole: a flag before the verb, a wrapper inside a `find -exec` body, and a call nested deeper than
+the guard reads — shell bodies are followed 12 levels and anything past that is refused on its
+words, not missed. What you do
 instead is report to PM, which starts the driver with its own tool (`start_work_driver`,
 `start_plan_driver`, `start_research_driver`, `start_lean_driver`). The one-line form of the rule
 and what it does not cover: [troubleshooting.md](../docs/troubleshooting.md) → "A child's

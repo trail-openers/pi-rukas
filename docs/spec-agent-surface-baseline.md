@@ -64,8 +64,12 @@ by the trust-mode companion `extension/src/child-guards.ts`, so a trust-mode chi
 The headless-driver guard is registered from that same shared block, and from nowhere else: the
 parent path (`registerParentGuards`) does not register it, so the operator's terminal and the PM
 session keep running the driver. Reads of the build (`--capabilities`, `--help`) and prose that
-merely names the driver are not calls and stay open, behind a wrapper or a runner flag alike. The
-residuals are what the predicate cannot see because it reads command strings and never file
+merely names the driver are not calls and stay open, behind a wrapper or a runner flag alike — but
+a driver flag that only *precedes* the verb (`pi-rukas-headless --json work 5`) is still a call,
+and `--capabilities` keeps its exemption whatever follows it only because the entry dispatches it
+before the verb. Shell bodies are followed 12 levels deep, and a call nested past that bound is
+refused on its words rather than missed. The residuals are what the predicate cannot see because it
+reads command strings and never file
 contents or another process: a call hidden in a script file the child wrote; run-time variable
 indirection of the program word; `trap`/`coproc` bodies; a single-word `watch`/`xargs` payload; and a
 call through `ssh`, `docker exec`, a container or another interpreter's subprocess API.

@@ -79,6 +79,7 @@
  */
 
 import { bodyCarryingHead, decodedBodies, execBodies } from "./headless-driver-bodies.ts";
+import { verbAt } from "./headless-driver-verbs.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
 
 /** The headless runner bin (`bin/pi-rukas-headless`), assembled so no
@@ -212,95 +213,6 @@ function isHeadlessEntryFile(word: string | undefined): boolean {
   const parent = segments[segments.length - 2] ?? "";
   return name === ["cli", ".", "ts"].join("") && parent === "headless";
 }
-
-/** Whether the word in verb position is a driver verb, once the program's own
- *  flags have been stepped over (see {@link verbPosition}). */
-function verbAt(argv: readonly string[], k: number): string | undefined {
-  const at = verbPosition(argv, k + 1);
-  if (at === undefined) return undefined;
-  const next = argv[at];
-  // A verb candidate that carries whitespace is a quoted run (the segmenter hands
-  // one back whole), and bash cannot exec it as a program or read it as a verb.
-  // A candidate still carrying QUOTES is a run whose quoting the layer above has
-  // not finished peeling — the beyond-cap scan is the reader for that text, never
-  // a positional verb test that would be guessing at what the shell runs.
-  if (next === undefined || next.includes(" ") || next.includes("'") || next.includes('"')) {
-    return undefined;
-  }
-  return isDriverVerb(next) ? next : undefined;
-}
-
-/** The word position the driver's verb sits in, after the program's own flags.
- *
- *  `pi-rukas-headless --json work 5` starts the work driver exactly as
- *  `pi-rukas-headless work 5 --json` does: `main()` reads `argv[0]` as the verb
- *  only to dispatch, and a caller may put its switches anywhere, so a finder that
- *  stopped at the first `-` refused one spelling and passed the other. Step over
- *  every flag, and a flag in {@link CLI_VALUE_FLAGS} over its operand too — an
- *  unknown flag is skipped as a flag (a leading `-` is the one structural fact a
- *  guard can rely on), so a new switch cannot hide the verb behind itself.
- *
- *  The read flags are the exception, and the exception is what the ENTRY does:
- *  `main()` looks at `argv[0]` and, for `--capabilities`, prints the document and
- *  returns before any repo, network or verb dispatch — so a leading
- *  `--capabilities` means no verb is ever reached, whatever follows it, and the
- *  command stays open. `--help`/`-h` are NOT that exception: the entry has no help
- *  dispatch of its own, so the word behind them is the verb it will dispatch —
- *  `pi-rukas-headless --help plan` is a plan run with a stray flag, and it
- *  refuses. Anywhere but first, even `--capabilities` is just a flag, which is why
- *  `pi-rukas-headless --json --capabilities work` refuses too. */
-function verbPosition(argv: readonly string[], first: number): number | undefined {
-  let at = first;
-  let reads = false;
-  while (at < argv.length) {
-    const word = argv[at] ?? "";
-    if (word === "--") {
-      at++;
-      break;
-    }
-    if (word.startsWith("-")) {
-      if (at === first && word === "--capabilities") reads = true;
-      const flag = word.split("=")[0] ?? "";
-      at += !word.includes("=") && CLI_VALUE_FLAGS.has(flag) ? 2 : 1;
-      continue;
-    }
-    break;
-  }
-  // A leading read flag means the entry answers and exits; a verb behind it is
-  // text the CLI never reaches.
-  return reads ? undefined : at;
-}
-
-/** The switches that name a read rather than a run, for the refusal text and the
- *  tests. Only `--capabilities` dispatches before the verb (see {@link verbPosition});
- *  `--help`/`-h` have no dispatch of their own and take a verb behind them. */
-const READ_FLAGS = new Set(["--capabilities", "--help", "-h"]);
-
-/**
- * The driver's own operand-taking flags — the words that can never be a verb.
- *
- * DERIVED from the CLI's published flag lists, not hand-copied:
- * `test-headless-driver-guard.ts` asserts this set equals the operand-taking
- * flags of every verb the entry publishes, so a new value flag in the CLI reddens
- * a test row instead of opening a hole in the guard. A flag listed here that is
- * really a switch costs nothing (its operand is then a non-verb word, which is a
- * pass either way); a switch's absence is what hides a call.
- */
-const CLI_VALUE_FLAGS = new Set([
-  "--timeout",
-  "--spec-intake",
-  "--file",
-  "--type",
-  "--context",
-  "--reviewed-digest",
-  "--issue",
-  "--tier",
-  "--base",
-  "--head",
-  "--since",
-  "--pr",
-  "--out",
-]);
 
 /**
  * The word lists every scan of this module reads: the simple commands of the
@@ -503,7 +415,6 @@ function beyondCapCall(body: string, depth: number): HeadlessDriverCall | undefi
     beyondDepth: depth,
   };
 }
-
 
 /**
  * The first script these word lists hand to a shell that runs the driver, asked one

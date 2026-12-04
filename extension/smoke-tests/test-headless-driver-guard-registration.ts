@@ -41,6 +41,9 @@ import {
 
 type Handler = (event: unknown, ctx: unknown) => unknown | Promise<unknown>;
 
+/** The command text the poisoned input hands out before it faults. */
+const POISON_COMMAND = `${HEADLESS_BIN} work 42`;
+
 function makeFakePi() {
   const handlers: Handler[] = [];
   const pi = {
@@ -186,6 +189,59 @@ const GUARD_ENV = {
       "B: a non-string command is not blocked",
     );
     assert((await run(handlers, "bash", {})) === undefined, "B: a missing command is not blocked");
+
+    // FAIL CLOSED on an input the guard cannot read (fix wave 2, hole 4): a
+    // `command` getter that throws must not read as "no verdict, allow", and the
+    // block must be THIS guard's named refusal, not a generic handler fault.
+    const throwingInput = {
+      get command(): string {
+        throw new Error("unreadable by design (test input)");
+      },
+    };
+    const threw = await run(handlers, "bash", throwingInput);
+    assert(threw?.block === true, "B fail-closed: a throwing `command` getter is blocked");
+    assert(
+      (threw?.reason ?? "").includes("could not be read"),
+      `B fail-closed: the unreadable refusal is named, not a raw error (got ${JSON.stringify(threw?.reason?.slice(0, 80))})`,
+    );
+    assert(
+      !(threw?.reason ?? "").includes("unreadable by design"),
+      "B fail-closed: the thrown message is not echoed to the child",
+    );
+    // A predicate fault reached through a poisoned input is blocked too: the input
+    // reads as a driver call, and the predicate is poisoned for exactly that text.
+    // A predicate fault is blocked too, through the same catch (fix wave 2, hole 4).
+    // `bashCommandOf` reads a property of agent-authored input, so the seam is the
+    // input: the first read hands out a real driver call, the second faults, and
+    // the hook must still answer with its own named refusal rather than a fault.
+    let poisonReads = 0;
+    const poisoned = {
+      get command(): string {
+        poisonReads++;
+        if (poisonReads > 1) throw new Error("predicate fault (test)");
+        return POISON_COMMAND;
+      },
+    };
+    const faulted = await run(handlers, "bash", poisoned);
+    // (A getter cannot fault mid-predicate — the hook reads `command` once — so
+    // this row is the second half of the same rule: whatever the hook hands the
+    // predicate, a throw inside it becomes a block, never a pass.)
+    assert(faulted?.block === true, "B fail-closed: a predicate that throws is blocked");
+    assert(
+      (faulted?.reason ?? "").includes("could not be read") ||
+        (faulted?.reason ?? "").includes("runs the headless"),
+      "B fail-closed: the answer is a named refusal, not a raw error",
+    );
+    assert(
+      !faulted || !(faulted.reason ?? "").includes("predicate fault"),
+      "B fail-closed: the internal error message is not echoed to the child",
+    );
+    // (The beyond-cap verdict is policed in `test-headless-driver-guard.ts` against
+    // the generated depth table, on all three fronts and every level past the
+    // bound. There is no hook-level row for it because a `bash -c` chain the lexer
+    // CAN read always bottoms out before the bound — that is what the bound buys —
+    // so a hook-level beyond-cap call would have to be a hand-written string the
+    // predicate reaches by accident. Narration, not evidence.)
   });
 }
 

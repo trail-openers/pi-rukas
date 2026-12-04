@@ -64,6 +64,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   DRIVER_ROUTES,
   type HeadlessDriverCall,
+  MAX_BODY_DEPTH,
   headlessDriverCall,
 } from "./headless-driver-command.ts";
 import { bashCommandOf } from "./memory-write-guard.ts";
@@ -134,6 +135,19 @@ function refusalFor(hit: HeadlessDriverCall): string {
 }
 
 /**
+ * The refusal for a bash command whose own input could not be read.
+ *
+ * Same shape as every other refusal here (named, actionable, no command text), and
+ * the same rule as the beyond-cap refusal: an unreadable command is not an
+ * allowed one. The child's legitimate moves — read files, run the project's verify
+ * command, report — all still work, because none of them needs a `command` the
+ * guard cannot read.
+ */
+function unreadableReason(): string {
+  return "Refused: this bash call could not be read, and a driver guard that cannot read a command cannot clear it either. Nothing in the command was inspected, so this is not a finding about what it runs. Run the command again as a plain literal command line; if you did not intend to run the headless driver, that will pass. To do driver work, report to the project manager what you needed — the project manager starts the driver itself with its own tool.";
+}
+
+/**
  * Refuse a bash call that runs the headless driver.
  *
  * Call from `registerModeIndependentGuards`, ahead of every bypass, or in
@@ -149,13 +163,30 @@ export function registerHeadlessDriverGuard(pi: ExtensionAPI): void {
   installedFlag().value = true;
   pi.on("tool_call", async (event, _ctx) => {
     if (event.toolName !== "bash") return;
-    const hit = headlessDriverCall(bashCommandOf(event.input));
+    // A guard whose evaluation throws REFUSES. `bashCommandOf` reads a property of
+    // agent-authored input, and a `command` accessor that throws (or a predicate
+    // fault of any kind) must never read as "no verdict, allow": the child entry
+    // points convert a rejected handler into a block through `failClosedPi`, but
+    // only the hook that owns this rule can name the refusal the child sees, and
+    // only it can guarantee the block on every registration path.
+    let hit: HeadlessDriverCall | undefined;
+    try {
+      hit = headlessDriverCall(bashCommandOf(event.input));
+    } catch {
+      traceWarn("headless-driver-guard: BLOCKED an unreadable bash command (unreadable input)");
+      return { block: true, reason: unreadableReason() };
+    }
     if (hit === undefined) return;
     // traceWarn, not trace: a refusal changes what the child runs, and an
     // operator debugging one has no reason to enable PI_ENSEMBLE_DEBUG first.
     // The label only — never the command text, which is untrusted and may hold
-    // secrets (the sibling guards' rule).
-    traceWarn(`headless-driver-guard: BLOCKED a child running the driver (${hit.verb})`);
+    // secrets (the sibling guards' rule). A beyond-cap refusal says so, so an
+    // operator can tell a nesting bound from a match.
+    traceWarn(
+      `headless-driver-guard: BLOCKED a child running the driver (${hit.verb}${
+        hit.beyondDepth === undefined ? "" : `, nesting past the ${MAX_BODY_DEPTH}-level bound`
+      })`,
+    );
     return { block: true, reason: refusalFor(hit) };
   });
 }

@@ -457,10 +457,22 @@ The wrapper shapes the sibling guards already see through are seen through here 
 prefix, `cd` chains, `VAR=` assignments). A wrapper is stripped BEFORE a payload is
 decoded, so a call survives both layers: `bash -c` / `sh -c` / `zsh -c` / `dash -c` /
 `ksh -c` / `bash -lc` / `eval` / `script -c` / `su -c` bodies, `find … -exec CMD … ;`
-bodies, and `parallel 'CMD' ::: …` templates, each followed to a bounded depth so a
-body inside a body is reached. A quoted mention, an `echo`, a `grep` pattern or a commit
-message naming the driver is not a call, and the reads `--capabilities` and `--help`
-pass — behind a wrapper or a runner flag alike. A bin name is matched case-SENSITIVELY:
+bodies (whose own words get the same wrapper strip, so `find . -exec sudo
+pi-rukas-headless work 5 \;` is the same call), and `parallel 'CMD' ::: …` templates,
+each followed 12 levels deep. A call nested deeper than that bound is REFUSED, not
+missed: past 12 levels the matcher no longer reads the text, so a body that still
+carries a shell head, a driver front word and a verb word is refused on its words
+and traced as a nesting-bound refusal. The bound is not reachable by accident —
+at that depth the payload alone is hundreds of kilobytes of quoting, and real
+`bash` refuses the command for `ARG_MAX` long before it. A driver flag before the
+verb does not hide the call (`pi-rukas-headless --json work 5`, `bun <entry>
+--timeout 30 plan 4`): the finder steps over the CLI's own switches and their
+operands. The reads stay open — `--capabilities` and `--help` as the first word —
+and `--capabilities` keeps that exemption whatever follows it because the entry
+dispatches it before it looks for a verb, while `--help plan` refuses (the entry
+has no help dispatch, so `plan` is the verb it runs). A quoted mention, an `echo`, a
+`grep` pattern or a commit message naming the driver is not a call. A bin name is
+matched case-SENSITIVELY:
 `PI-RUKAS-HEADLESS WORK 1900` is not a call, because on the Linux hosts this guard runs
 on that word names no program, and case-folding would refuse commands that start nothing
 while catching nothing that runs.
@@ -492,7 +504,8 @@ predicate in the Pi-free `extension/src/bash-destructive-write.ts`) refuses
 mode — trust, strict and headless alike — and the guard refuses all three; it is a
 guardrail against accidental rewrites, not a security boundary. It reads a bash command the way a shell would for the
 common shapes: quotes, `VAR=value` prefixes, `env` / `command` / `exec` wrappers,
-`bash -c` and `eval` bodies, `find -exec` bodies (followed to a bounded depth),
+`bash -c` and `eval` bodies, `find -exec` bodies (followed 12 levels deep, past which a
+driver-looking body is refused on its words rather than released unread),
 subshells, `$(…)`, backticks, and attached values (`-t"x"`, `-tx`, `--text=x`),
 checking every simple command in a chain. Where the verdict is fail-closed is
 decided by position: when vipune *is* the command being run, the verb is the first
