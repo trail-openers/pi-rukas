@@ -67,8 +67,9 @@ session keep running the driver. Reads of the build (`--capabilities`, `--help`)
 merely names the driver are not calls and stay open, behind a wrapper or a runner flag alike — but
 a driver flag that only *precedes* the verb (`pi-rukas-headless --json work 5`) is still a call,
 and `--capabilities` keeps its exemption whatever follows it only because the entry dispatches it
-before the verb. Shell bodies are followed 12 levels deep, and a call nested past that bound is
-refused on its words rather than missed. The residuals are what the predicate cannot see because it
+before the verb. Shell bodies are followed 12 levels deep, and a body nest past that
+bound is refused on its words; a call behind a program the guard does not strip (the
+residuals below) is not caught at any depth. The residuals are what the predicate cannot see because it
 reads command strings and never file
 contents or another process: a call hidden in a script file the child wrote; run-time variable
 indirection of the program word; `trap`/`coproc` bodies; a single-word `watch`/`xargs` payload; and a

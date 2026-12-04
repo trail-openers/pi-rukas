@@ -459,10 +459,13 @@ decoded, so a call survives both layers: `bash -c` / `sh -c` / `zsh -c` / `dash 
 `ksh -c` / `bash -lc` / `eval` / `script -c` / `su -c` bodies, `find … -exec CMD … ;`
 bodies (whose own words get the same wrapper strip, so `find . -exec sudo
 pi-rukas-headless work 5 \;` is the same call), and `parallel 'CMD' ::: …` templates,
-each followed 12 levels deep. A call nested deeper than that bound is REFUSED, not
-missed: past 12 levels the matcher no longer reads the text, so a body that still
-carries a shell head, a driver front word and a verb word is refused on its words
-and traced as a nesting-bound refusal. The bound is not reachable by accident —
+each followed 12 levels deep. What happens past that bound is two different claims and
+the docs keep them apart: a body nest past 12 levels of shells is REFUSED, on its words
+— the matcher no longer reads text that deep, so a body still carrying a shell head, a
+driver front word and a verb word is refused and traced as a nesting-bound refusal; but
+a call behind a program the guard does not strip is not caught at ANY depth (the same
+residuals: `ssh host`, `podman exec`, `docker exec`, `kubectl exec`, `nocorrect`, and
+every other word outside the strip list). The bound is not reachable by accident —
 at that depth the payload alone is hundreds of kilobytes of quoting, and real
 `bash` refuses the command for `ARG_MAX` long before it. A driver flag before the
 verb does not hide the call (`pi-rukas-headless --json work 5`, `bun <entry>
