@@ -77,13 +77,14 @@ export function gateFlood(
 
 /**
  * A child that writes exactly `chunks * size` characters to stdout and exits, in
- * `chunks` writes with a pause between them.
+ * `chunks` writes paced by a 1 ms timer.
  *
- * Executor-level cases pass a small `size` rather than flooding multi-megabytes: what
- * they assert is the pump's arithmetic, and that arithmetic does not depend on the size
- * of the run. The product is RETURNED rather than passed in, because a case that
- * derived its own expectation by dividing would be asserting its own rounding and not
- * the child's output.
+ * The pacing is the fixture's purpose, not an accident: it is what makes a child that
+ * prints faster than its bound can be stopped mid-run, which is the shape a wall-clock
+ * case needs. It is also why a case that pins `total()` to the bytes the child wrote
+ * must NOT use this — a timer-paced child can be reaped while its last chunk is still
+ * in the pipe, so the pump comes up short by one fragment with host load. Use
+ * {@link floodSync} for that.
  */
 export function floodChunks(
   size: number,
@@ -94,6 +95,30 @@ export function floodChunks(
     cmd:
       `node -e 'let n=0;const t=setInterval(()=>{process.stdout.write("x".repeat(${size}));` +
       `if(++n===${chunks}){clearInterval(t);process.exit(${code})}},1)'`,
+    written: size * chunks,
+  };
+}
+
+/**
+ * A child that writes exactly `chunks * size` characters to stdout SYNCHRONOUSLY
+ * (`fs.writeSync` on fd 1) and then exits, with no timer anywhere.
+ *
+ * Executor cases that pin a pump's `total()` to the child's own arithmetic need this
+ * shape: the child cannot be reaped ahead of a synchronous write, so the pump receives
+ * every character and `total()` is the number the fixture computed. The middle the
+ * pump gives up is still NOT knowable from here — eviction is whole-chunk and the
+ * kernel hands the pipe over in fragments — so a caller pins the accounting, never
+ * the size of the elided middle.
+ */
+export function floodSync(
+  size: number,
+  chunks: number,
+  code: number,
+): { cmd: string; written: number } {
+  return {
+    cmd:
+      `node -e 'const fs=require("fs");for(let i=0;i<${chunks};i++){fs.writeSync(1,"x".repeat(${size}));}` +
+      `process.exit(${code})'`,
     written: size * chunks,
   };
 }

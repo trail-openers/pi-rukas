@@ -436,6 +436,8 @@ export function execTree(
 
     // Stop the whole tree. The promise then settles on the leader's exit rather
     // than on `close`: a straggler holding the pipe must not hold the driver.
+    // Out of reach by construction: a descendant that left the group (`setsid`,
+    // GNU `timeout` without `--foreground`).
     const stopTree = () => {
       if (killed) return;
       killed = true;

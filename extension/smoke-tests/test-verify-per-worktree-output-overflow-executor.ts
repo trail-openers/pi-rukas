@@ -7,7 +7,10 @@
  * omitted count equal to what the caller did not get — and none of that depends on the
  * size of the run. `observeStreamBound` hands the test the executor's OWN pumps, so a
  * count is read from the object that recorded it rather than re-derived from this
- * file's chunk arithmetic, which the pipe would contradict on another machine.
+ * file's chunk arithmetic, which the pipe would contradict on another machine. The
+ * cases that pin a pump's total therefore write synchronously (`floodSync`): a
+ * timer-paced flood can lose its last chunk to a child that exits before the pipe
+ * drains, and a count that depends on that is a count that flakes.
  *
  * Run:
  *   cd extension && bun smoke-tests/test-verify-per-worktree-output-overflow-executor.ts
@@ -26,6 +29,7 @@ import {
   assert,
   failedCount,
   floodChunks,
+  floodSync,
   scratch,
   tearDown,
 } from "./lib/verify-overflow-harness.ts";
@@ -91,10 +95,12 @@ async function main(): Promise<void> {
     // THAT, not merely the trip wire. A run past the trip wire but inside its budgets is
     // quoted whole — case 6 pins that shape.
     const bound = OVERFLOW_HEAD_BYTES + OVERFLOW_TAIL_BYTES;
-    // Thirty writes of 120 KB: the first fill the head budget and the rest drive the
-    // tail ring's eviction, which is the elision shape the case quotes. Every chunk has
-    // to stay smaller than the head budget, or the head is clipped rather than held.
-    const f = floodChunks(120_000, 30, 0);
+    // Thirty synchronous writes of 120 KB: the first fill the head budget and the rest
+    // drive the tail ring's eviction, which is the elision shape the case quotes. Every
+    // chunk has to stay smaller than the head budget, or the head is clipped rather than
+    // held. The writes are synchronous because this case pins the pump's total to the
+    // child's arithmetic — see {@link floodSync}.
+    const f = floodSync(120_000, 30, 0);
     const written = f.written;
     assert(written > bound, `1: the fixture really is past the bound (${written} > ${bound})`);
     const r = await run(f.cmd, { maxBuffer: bound, drain: true });
@@ -161,7 +167,7 @@ async function main(): Promise<void> {
   // One child, and the assertions are the ring's promises: head at its budget whatever
   // the chunk size, the tail bounded, nothing held past head + tail.
   {
-    const f = floodChunks(120_000, 30, 0);
+    const f = floodSync(120_000, 30, 0);
     const written = f.written;
     assert(
       written > OVERFLOW_HEAD_BYTES + OVERFLOW_TAIL_BYTES,
@@ -200,8 +206,18 @@ async function main(): Promise<void> {
   // read as infrastructure.
   {
     const bound = OVERFLOW_HEAD_BYTES + OVERFLOW_TAIL_BYTES;
-    const f = floodChunks(120_000, 30, 3);
-    assert(f.written > bound, `3: the fixture is past the bound (${f.written})`);
+    // The fixture sits many chunks past head + tail, not just past it. Eviction is
+    // whole-chunk, so whether a middle exists at all is decided by the margin over the
+    // retention budget: a fixture one chunk clear of it has been seen retained WHOLE on
+    // a loaded host — one coalesced pipe read lands the last two chunks as one event,
+    // the ring never passes head + tail, and `outputTruncated` is absent. That is the
+    // verdict of this case (an elided stream must be recorded), so the margin is a
+    // correctness margin, not slack.
+    const f = floodSync(116_929, 40, 3);
+    assert(
+      f.written > bound + 10 * 116_929,
+      `3: the fixture is many chunks past the bound (${f.written} > ${bound})`,
+    );
     const r = await run(f.cmd, { maxBuffer: bound, drain: true });
     assert(r.err !== undefined, "3: a drained run that exits 3 rejects");
     assert(r.err?.code === 3, `3: the rejection carries the child's real exit code (${String(r.err?.code)})`);
@@ -249,6 +265,14 @@ async function main(): Promise<void> {
     // evicting anything, so a five-chunk flood of 600 KB each totals less than the bound
     // on its own and reports no elision at all — and the run finishes before a 40 ms
     // bound expires. Thirty writes of 120 KB outlast that bound and overflow the tail.
+    //
+    // This is the one flood in the file that stays TIMER-PACED (see
+    // {@link floodChunks}): the case asserts the wall clock stopped the child, so the
+    // print has to be slow enough to still be running at 40 ms. Measured: the same
+    // fixture written synchronously clears 3.6 MB inside the bound about a third of the
+    // time on a loaded host and resolves instead of being killed, while the paced form is
+    // killed every run. It is also why no count here is pinned to the child's total —
+    // the whole point is that the run was cut short.
     const f = floodChunks(120_000, 30, 0);
     const r = await run(f.cmd, {
       maxBuffer: bound,
@@ -332,40 +356,86 @@ async function main(): Promise<void> {
     );
   }
 
-  // ── 7. stdout wins the naming when both streams flood ──
+  // ── 7. per-stream elision: stderr alone, then stdout winning the naming ──
   //
-  // The stream in the message and the count it describes come off ONE pump, so the
-  // sentence cannot name a stream whose bytes it is not quoting.
+  // Two shapes of the same contract: the stream in the record and the count it
+  // describes come off ONE pump, so neither can name a stream whose bytes it is not
+  // quoting. Both children write the SAME fixed number of characters to each stream
+  // they flood, so the total each pump must account for is known before the run.
+  //
+  // What the case pins is that accounting, not the size of the elided middle. A
+  // drained pump counts every character it received before any retention, so
+  // `total()` is exact and `kept + omitted` is the run; the middle itself is given up
+  // WHOLE CHUNK, so its size is a whole number of the kernel's pipe fragments and the
+  // same fixed write reaches the pump in different-sized pieces as the pipe drains.
+  // The fixture therefore sits many chunks past head + tail — the count that decides
+  // whether there is a middle at all has to be past every fragment that could be
+  // coalesced into one read, which is why the chunk count here is generous.
   {
     const bound = OVERFLOW_HEAD_BYTES + OVERFLOW_TAIL_BYTES;
-    const size = 120_000;
-    const rounds = 30;
-    // Each round writes the same number of characters to BOTH streams, so the two
-    // pump totals are the child's own `rounds` and `rounds - 1` — the last chunk can
-    // still be in the pipe when a child that exits straight from its timer is reaped,
-    // and only the child knows how many rounds it printed. Both streams are past
-    // head + tail, so both have a middle to give up and stdout's is the one the
-    // rejection names: the only shape in which an elision is nameable (see case 1).
-    const cmd =
-      `node -e 'let n=0;const t=setInterval(()=>{process.stdout.write("x".repeat(${size}));` +
-      `process.stderr.write("e".repeat(${size}));if(++n===${rounds}){clearInterval(t);process.exit(1)}},1)'`;
-    const r = await run(cmd, { maxBuffer: bound, drain: true });
-    assert(r.err !== undefined, "7: the two-stream flood that exits 1 rejects");
+    const size = 116_929;
+    const chunks = 40;
+    // Past the trip wire AND many chunks past the retention budget. Eviction is
+    // whole-chunk, so whether a middle exists at all is decided by the margin over head
+    // + tail: a fixture one chunk clear of it has been seen retained WHOLE on a loaded
+    // host, because one coalesced pipe read lands the last two chunks as a single event
+    // and the ring never passes its budget. The margin is a correctness margin here.
+    const written = floodSync(size, chunks, 1).written;
     assert(
-      r.err?.outputTruncated?.stream === "stdout",
-      `7: stdout is named first, as the executor builds its pumps (${JSON.stringify(r.err?.outputTruncated)})`,
+      written === size * chunks && written > bound + 10 * size,
+      `7: the fixture sits many chunks past head + tail (${written} = ${size} * ${chunks} > ${bound} + ${10 * size})`,
     );
-    const out = r.pumps.find((p) => p.stream === "stdout");
-    const err = r.pumps.find((p) => p.stream === "stderr");
+    // stderr's flood is the same synchronous write on the other descriptor, so both
+    // streams are flooded by identical arithmetic and one `written` covers both.
+    const loop = (fd: number, char: string): string =>
+      `for(let i=0;i<${chunks};i++){fs.writeSync(${fd},"${char}".repeat(${size}));}`;
+    const stderrFlood = `node -e 'const fs=require("fs");${loop(2, "e")}process.exit(1)'`;
+    const bothFlood = `node -e 'const fs=require("fs");${loop(1, "x")}${loop(2, "e")}process.exit(1)'`;
+    // Everything one pump must report for a flooded stream, read against the child's
+    // own total: the whole run counted, the copy inside head + tail, the tail past the
+    // head inside its budget, a middle actually given up, and the two numbers adding
+    // back up to the run. The size of that middle is NOT pinned — it is a whole number
+    // of the kernel's pipe fragments, and the same fixed write reaches the pump in
+    // different-sized pieces as the pipe drains.
+    const pumpAccounted = (b: StreamBound | undefined, total: number): boolean =>
+      b !== undefined &&
+      b.total() === total &&
+      b.keptBytes() <= bound &&
+      b.keptBytes() - b.headBytes() <= OVERFLOW_TAIL_BYTES &&
+      b.omitted() > 0 &&
+      b.keptBytes() + b.omitted() === b.total();
+
+    // 7a. only stderr floods: the record names stderr, and stdout stays whole.
+    const only = await run(stderrFlood, { maxBuffer: bound, drain: true });
+    assert(only.err !== undefined, "7a: the stderr-only flood that exits 1 rejects");
     assert(
-      out !== undefined &&
-        err !== undefined &&
-        out.total() === rounds * size &&
-        err.total() >= (rounds - 1) * size &&
-        err.total() <= rounds * size &&
-        out.omitted() > 0 &&
-        err.omitted() > 0,
-      `7: both pumps flooded their own stream (${rounds} rounds of ${size} written; stdout ${out?.total()} omitted ${out?.omitted()}, stderr ${err?.total()} omitted ${err?.omitted()})`,
+      only.err?.outputTruncated?.stream === "stderr",
+      `7a: a run whose stderr alone flooded records stderr (${JSON.stringify(only.err?.outputTruncated)})`,
+    );
+    const onlyOut = only.pumps.find((p) => p.stream === "stdout");
+    const onlyErr = only.pumps.find((p) => p.stream === "stderr");
+    assert(
+      pumpAccounted(onlyErr, written) &&
+        onlyOut !== undefined &&
+        onlyOut.total() === 0 &&
+        onlyOut.omitted() === 0,
+      `7a: the elision is stderr's own, and stdout has none (${written} written to stderr; stdout ${onlyOut?.total()} omitted ${onlyOut?.omitted()}, stderr ${onlyErr?.total()} kept ${onlyErr?.keptBytes()} omitted ${onlyErr?.omitted()})`,
+    );
+
+    // 7b. both flood: stdout wins the naming, and each pump reports on its own
+    // stream. The child wrote the same fixed total to both, and each pump still
+    // describes only the stream it read.
+    const both = await run(bothFlood, { maxBuffer: bound, drain: true });
+    assert(both.err !== undefined, "7b: the two-stream flood that exits 1 rejects");
+    assert(
+      both.err?.outputTruncated?.stream === "stdout",
+      `7b: stdout is named first, as the executor builds its pumps (${JSON.stringify(both.err?.outputTruncated)})`,
+    );
+    const out = both.pumps.find((p) => p.stream === "stdout");
+    const err = both.pumps.find((p) => p.stream === "stderr");
+    assert(
+      pumpAccounted(out, written) && pumpAccounted(err, written),
+      `7b: both pumps flooded their own stream (${written} written each; stdout ${out?.total()} kept ${out?.keptBytes()} omitted ${out?.omitted()}, stderr ${err?.total()} kept ${err?.keptBytes()} omitted ${err?.omitted()})`,
     );
   }
 }
