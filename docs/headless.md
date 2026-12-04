@@ -433,9 +433,32 @@ multiedit tools, but their bash is not write-fenced.
 
 For every child, in every shape, the boundary is the set of mode-independent guards
 the child-guards companion registers: the destructive-git guard, the issue-creation
-guard, the merge guard, the developer push guard, the destructive vipune write guard,
-and the write fence (which itself applies only where `PI_ENSEMBLE_WRITE_ROOT` is set).
+guard, the merge guard, the developer push guard, the headless-driver guard, the
+destructive vipune write guard, and the write fence (which itself applies only where
+`PI_ENSEMBLE_WRITE_ROOT` is set).
 The protected-path halt, the merge authority and the review ledger run in the driver.
+
+The headless-driver guard (`extension/src/headless-driver-guard.ts`, predicate in the
+Pi-free `extension/src/headless-driver-command.ts`) refuses a child bash call whose
+executed program is the headless driver: `pi-rukas-headless <verb>`, `bun`/`node`/`tsx`/`ts-node`
+on the `headless/cli.ts` entry, or `pi-rukas run <verb>`, for any of the seven published
+verbs (`work`, `plan`, `research`, `work-lean`, `agents-md`, `lens-review`, `wiki`). It is
+refused in every child mode — trust, sandbox, strict and headless alike — and for every
+role, `ops` included: the predicate judges command strings only and reads no environment.
+The wrapper shapes the sibling guards already see through are seen through here too
+(`env`, `env -S`, `timeout`, `nohup`, `sudo`, `xargs`, `nice`, an `oo` prefix, `cd` chains,
+`bash -c` / `sh -c` / `eval` bodies). A quoted mention, an `echo`, a `grep` pattern or a
+commit message naming the driver is not a call, and the reads `--capabilities` and `--help`
+pass. The refusal names the route that stays open for the verb it matched — the project
+manager starts the driver with `start_work_driver`, `start_plan_driver`,
+`start_research_driver`, `start_lean_driver`, `agents_md_run` or `dispatch_lens_review`,
+and `wiki` has no project-manager tool — and quotes the matched span, never a path the
+child typed. The operator's own terminal and the PM session are unaffected: the parent
+registration path does not carry this guard, and the driver's own spawns are exec calls,
+not tool calls, so they cannot reach the hook. `PI_ENSEMBLE_ALLOW_HEADLESS_DRIVER=1`
+makes the hook inert for the whole session. It is a guardrail against a child's own bad
+judgement, not a security boundary: a call hidden in a script file the child wrote passes,
+because the predicate reads command strings and never file contents.
 
 The destructive vipune write guard (`extension/src/memory-write-guard.ts`, with its
 predicate in the Pi-free `extension/src/bash-destructive-write.ts`) refuses

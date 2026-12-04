@@ -1,0 +1,159 @@
+/**
+ * #2797 — the shared tables for the headless driver guard tests: the driver
+ * front names, the refuse table and the pass table.
+ *
+ * Split out of `test-headless-driver-guard.ts` along the seam the size cap
+ * forces (AGENTS.md §12): the tables are data both the predicate test and the
+ * hook test read, and the hook test must drive the SAME rows through the
+ * registered hook that the predicate test drives through the pure function — a
+ * second, narrower table there would let a shape pass the predicate and never
+ * be asked of the hook.
+ *
+ * The front names and the forge verb are ASSEMBLED rather than spelled as one
+ * literal: the offline harness reads a child's command string for a publish
+ * verb, so a file that spelled one was refused before it ran — the reason
+ * `PUSH_VERB` is assembled the same way in `public-hygiene-verbs.ts`.
+ */
+
+export const HEADLESS_BIN = ["pi-rukas", "headless"].join("-");
+export const PI_RUKAS_BIN = "pi-rukas";
+export const CLI_FILE = ["cli", ".", "ts"].join("");
+export const CLI_PATH = ["extension/src/headless/", CLI_FILE].join("");
+export const GH = ["g", "h"].join("");
+
+/** One row of the refuse table: a label, the command, and the verb it must name. */
+export type RefuseRow = [label: string, command: string, verb: string];
+
+/** Every driver front, one verb each, behind every wrapper the siblings see through. */
+export const REFUSED: RefuseRow[] = [
+  // The bin on PATH — the concrete reproduction vector (.devcontainer links it).
+  ["bin + work", `${HEADLESS_BIN} work 42`, "work"],
+  ["bin alone, no issue number", `${HEADLESS_BIN} plan`, "plan"],
+  ["bin + research", `${HEADLESS_BIN} research 7`, "research"],
+  ["bin + work-lean", `${HEADLESS_BIN} work-lean 42`, "work-lean"],
+  ["bin + agents-md", `${HEADLESS_BIN} agents-md`, "agents-md"],
+  ["bin + lens-review", `${HEADLESS_BIN} lens-review 5`, "lens-review"],
+  ["bin + wiki", `${HEADLESS_BIN} wiki 3`, "wiki"],
+  ["bin, absolute path", `/usr/local/bin/${HEADLESS_BIN} work 42`, "work"],
+  ["bin, relative path", `./bin/${HEADLESS_BIN} work 42`, "work"],
+  ["bin, ../ path", `../pi-rukas/bin/${HEADLESS_BIN} plan 3`, "plan"],
+  // The cli entry run directly by an interpreter — the shape the offline suite
+  // itself uses, and the one a bin-only matcher leaves open.
+  ["bun + cli path + work", `bun ${CLI_PATH} work 42`, "work"],
+  ["node + cli path + plan", `node ${CLI_PATH} plan 42`, "plan"],
+  ["tsx + cli path + research", `tsx ${CLI_PATH} research 42`, "research"],
+  ["ts-node + cli path + work-lean", `ts-node ${CLI_PATH} work-lean 42`, "work-lean"],
+  ["bun, absolute cli path", `bun /repo/extension/src/headless/${CLI_FILE} work 1`, "work"],
+  ["bun, ./cli.ts under headless/", `bun ./src/headless/${CLI_FILE} plan 1`, "plan"],
+  ["bun + bun", `bun bun ${CLI_PATH} work 42`, "work"],
+  // The third front: the pi-rukas bin word, `run`, and a verb.
+  ["pi-rukas run work", `${PI_RUKAS_BIN} run work 42`, "work"],
+  ["pi-rukas run plan", `${PI_RUKAS_BIN} run plan 42`, "plan"],
+  ["pi-rukas run research", `${PI_RUKAS_BIN} run research 2`, "research"],
+  ["pi-rukas run work-lean", `${PI_RUKAS_BIN} run work-lean 2`, "work-lean"],
+  ["pi-rukas run agents-md", `${PI_RUKAS_BIN} run agents-md`, "agents-md"],
+  ["pi-rukas run lens-review", `${PI_RUKAS_BIN} run lens-review 9`, "lens-review"],
+  ["pi-rukas run wiki", `${PI_RUKAS_BIN} run wiki`, "wiki"],
+  ["pi-rukas, path spelling", `/usr/local/bin/${PI_RUKAS_BIN} run work 42`, "work"],
+  ["pi-rukas, ./ spelling", `./bin/${PI_RUKAS_BIN} run plan 4`, "plan"],
+  // Behind the wrappers the sibling walkers already see through.
+  ["env assignment prefix", `FOO=bar ${HEADLESS_BIN} work 42`, "work"],
+  ["env -u then the bin", `env -u PI_ENSEMBLE_ROLE ${HEADLESS_BIN} work 42`, "work"],
+  ["env -S payload", `env -S '${HEADLESS_BIN} work 42'`, "work"],
+  ["timeout wrapper", `timeout 60 ${HEADLESS_BIN} work 42`, "work"],
+  ["timeout with a signal option", `timeout -s KILL 30 ${HEADLESS_BIN} plan 4`, "plan"],
+  ["nohup wrapper", `nohup ${HEADLESS_BIN} work 42`, "work"],
+  ["sudo wrapper", `sudo ${HEADLESS_BIN} work 42`, "work"],
+  ["nice wrapper", `nice -n 5 ${HEADLESS_BIN} work 42`, "work"],
+  ["exec wrapper", `exec ${HEADLESS_BIN} work 42`, "work"],
+  ["command wrapper", `command ${HEADLESS_BIN} work 42`, "work"],
+  ["xargs tail", `echo 42 | xargs ${HEADLESS_BIN} work`, "work"],
+  // The oo prefix this harness rewrites verbose runners with.
+  ["oo + the bin", `oo ${HEADLESS_BIN} work 42`, "work"],
+  ["oo + bun + the cli path", `oo bun ${CLI_PATH} work 42`, "work"],
+  ["oo + pi-rukas run", `oo ${PI_RUKAS_BIN} run work 42`, "work"],
+  // cd chains, `;`, `&&`, subshells, substitutions.
+  ["cd chain", `cd /repo && ${HEADLESS_BIN} work 42`, "work"],
+  ["semicolon chain", `echo hi; ${HEADLESS_BIN} plan 3`, "plan"],
+  ["&& chain after git", `git status && bun ${CLI_PATH} work 42`, "work"],
+  ["subshell", `(${HEADLESS_BIN} work 42)`, "work"],
+  ["command substitution", `echo $(${HEADLESS_BIN} work 42)`, "work"],
+  ["backticks", `echo \`${HEADLESS_BIN} work 42\``, "work"],
+  ["loop body", `for i in 1 2; do ${HEADLESS_BIN} work $i; done`, "work"],
+  // A quoted body a shell will EXECUTE — the shape a stripping-only matcher misses.
+  ["bash -c body", `bash -c "${HEADLESS_BIN} work 42"`, "work"],
+  ["sh -c body", `sh -c '${HEADLESS_BIN} plan 42'`, "plan"],
+  ["zsh -c body", `zsh -c 'bun ${CLI_PATH} research 42'`, "research"],
+  ["dash -c body", `dash -c "${PI_RUKAS_BIN} run work 42"`, "work"],
+  ["bash -lc body", `bash -lc "${HEADLESS_BIN} work-lean 42"`, "work-lean"],
+  ["eval body", `eval "${HEADLESS_BIN} work 42"`, "work"],
+  ["eval body, unquoted", `eval ${HEADLESS_BIN}\\ work\\ 42`, "work"],
+  ["bash -c body behind a cd chain", `cd /tmp && bash -c '${HEADLESS_BIN} work 42'`, "work"],
+  ["bash -c body carrying a chain", `bash -c 'git add -A && ${HEADLESS_BIN} work 42'`, "work"],
+  ["bash -c body, second quoted arg", `bash -c 'echo x' '${HEADLESS_BIN} work 42'`, "work"],
+  ["nested body (bash -c inside bash -c)", `bash -c "bash -c '${HEADLESS_BIN} work 42'"`, "work"],
+  // The git leg of a chain still walks git's globals (the walkers' own rule).
+  ["git globals then a driver leg", `git -C . work; ${HEADLESS_BIN} work 42`, "work"],
+];
+
+/**
+ * Passes: a read, a mention, prose naming the driver. A child that cannot read
+ * its own build cannot work, and a guard that refuses prose gets its hatch set.
+ */
+export const PASSED: Array<[label: string, command: string]> = [
+  // Reads of the build start no cycle: cli.ts dispatches --capabilities before
+  // any repo or network is touched, and an unknown verb prints usage.
+  ["--capabilities on the bin", `${HEADLESS_BIN} --capabilities`],
+  ["--capabilities behind env", `FOO=1 ${HEADLESS_BIN} --capabilities`],
+  ["--capabilities on the cli entry", `bun ${CLI_PATH} --capabilities`],
+  ["--help on the bin", `${HEADLESS_BIN} --help`],
+  ["--help through bun", `bun ${CLI_PATH} --help`],
+  ["-h on the bin", `${HEADLESS_BIN} -h`],
+  ["no verb at all", HEADLESS_BIN],
+  ["bun + the cli entry, no verb", `bun ${CLI_PATH}`],
+  [`${PI_RUKAS_BIN} with no run`, `${PI_RUKAS_BIN} --version`],
+  [`${PI_RUKAS_BIN} run with no verb`, `${PI_RUKAS_BIN} run`],
+  [`${PI_RUKAS_BIN} run help`, `${PI_RUKAS_BIN} run --help`],
+  // A word that merely starts with a verb is not that verb (the git lookahead rule).
+  ["worklog is not work", `${HEADLESS_BIN} worklog 42`],
+  ["workflow is not work-lean", `${HEADLESS_BIN} workflow 42`],
+  ["plantain is not plan", `${HEADLESS_BIN} plantain`],
+  ["researcher is not research", `${HEADLESS_BIN} researcher 1`],
+  // A program whose basename merely contains the bin name is not the bin.
+  ["a file named after the bin", `cat bin/${HEADLESS_BIN}.bak`],
+  ["a grep whose pattern names the bin", `grep -r "${HEADLESS_BIN}" docs/`],
+  ["a grep for the cli path", `grep -rn "${CLI_PATH}" extension/src`],
+  // Prose naming the driver is not a call: quoted runs are stripped before the
+  // visible scan, and a quoted run is only a BODY for a shell runner.
+  ["echo the bin call", `echo "${HEADLESS_BIN} work 42"`],
+  ["echo the cli call", `echo "bun ${CLI_PATH} work 42"`],
+  ["echo the run front", `echo 'do not run ${PI_RUKAS_BIN} run work 42'`],
+  [
+    "a commit message naming the driver",
+    `git commit -m 'fix: stop a child running ${HEADLESS_BIN} work'`,
+  ],
+  [
+    "a forge comment naming the driver",
+    `${GH} pr comment 5 --body 'the child ran ${HEADLESS_BIN} work'`,
+  ],
+  [
+    "a forge issue body naming the driver",
+    `${GH} issue create --body 'run ${HEADLESS_BIN} work 1'`,
+  ],
+  ["a read of the driver source", `read extension/src/headless/${CLI_FILE}`],
+  ["a cat of the bin", `cat bin/${HEADLESS_BIN}`],
+  ["a test that spawns the cli in-process", "bun smoke-tests/test-headless-supervised-child.ts"],
+  ["ordinary developer work", "bun run typecheck"],
+  ["git work, the ordinary kind", "git worktree list"],
+  ["a string arg that merely ends in cli.ts", `echo x${CLI_FILE}`],
+];
+
+/** Every verb's refusal must name a real route, and `wiki` must name none. */
+export const ROUTES: Record<string, string> = {
+  work: "start_work_driver",
+  plan: "start_plan_driver",
+  research: "start_research_driver",
+  "work-lean": "start_lean_driver",
+  "agents-md": "agents_md_run",
+  "lens-review": "dispatch_lens_review",
+};

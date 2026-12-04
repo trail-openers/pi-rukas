@@ -48,19 +48,24 @@ Consequence: on the **verdict** side, `--exclude-tools` (`excludeToolsFor()` in
 layers never remove a tool from the active set, they only answer "is this call allowed?".
 
 Ahead of those verdict layers sit the **mode-independent guards**, registered before every
-trust/sandbox short-circuit, so no overlay and no trust level disables them. There are three, and
-the claim "`--exclude-tools` is the only thing running ahead of trust mode" is false:
+trust/sandbox short-circuit, so no overlay and no trust level disables them:
 
 | Guard | Registered by | Decides | Operator escape hatch |
 |---|---|---|---|
 | destructive-git | `registerDestructiveGitGuard()` (`extension/src/permission-subagent-guard.ts`) | may anything destroy work the harness has not captured? | `PI_ENSEMBLE_ALLOW_DESTRUCTIVE_GIT=1` |
 | issue-creation | `registerIssueCreationGuard()` (`extension/src/issue-creation-guard.ts`) | may a subagent open a ticket itself instead of reporting to PM? | `PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_CREATE=1` |
 | merge (#912) | `registerMergeGuard()` (`extension/src/merge-guard.ts`) | may a PR merge without a passing review ledger? | `PI_ENSEMBLE_ALLOW_UNREVIEWED_MERGE=1` |
+| headless-driver guard (#2797) | `registerHeadlessDriverGuard()` (`extension/src/headless-driver-guard.ts`, predicate in `headless-driver-command.ts`) | may a child run the headless driver (work / plan / research / work-lean / agents-md / lens-review / wiki) from its own shell, and post to the real forge? | `PI_ENSEMBLE_ALLOW_HEADLESS_DRIVER=1` |
 
-All three run in one block — `registerModeIndependentGuards()`
+The first three run from one block — `registerModeIndependentGuards()`
 (`extension/src/subagent-guard-guards.ts`) — called both by `registerSubagentGuard()` (strict /
 headless children, before its `PI_ENSEMBLE_SANDBOX_MODE` / `PI_ENSEMBLE_TRUST_MODE` returns) and
 by the trust-mode companion `extension/src/child-guards.ts`, so a trust-mode child is guarded too.
+The headless-driver guard is registered from that same shared block, and from nowhere else: the
+parent path (`registerParentGuards`) does not register it, so the operator's terminal and the PM
+session keep running the driver. Reads of the build (`--capabilities`, `--help`) and prose that
+merely names the driver are not calls and stay open; a call hidden in a script file the child wrote
+passes, because the predicate reads command strings and never file contents.
 What distinguishes `--exclude-tools` from these three is narrower and is the true claim: **each of
 the guards has an operator env-var opt-out; `--exclude-tools` has none.** There is no
 `PI_ENSEMBLE_ALLOW_EXCLUDED_TOOLS` — `excludeToolsFor()` reads only the checked-in

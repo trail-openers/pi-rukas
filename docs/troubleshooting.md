@@ -1347,6 +1347,16 @@ Also outside the rule: a command name that is itself an expansion, `cd -`, `GIT_
 
 **No switch:** nothing disarms this rule. It is a guardrail against a child's own bad judgement, not a security boundary — a script run by path, or a kill assembled at run time inside an interpreter, is outside it; the complete fence is a PID namespace or the sandbox.
 
+### A child's `pi-rukas-headless work …` was refused (#2797)
+
+**Symptom:** A child (any role, any mode) reports a bash call blocked with *"Refused: `<program> <verb>` runs the headless <verb> driver from a child's own shell …"*, naming the project manager's tool for that verb (`start_work_driver`, `start_plan_driver`, `start_research_driver`, `start_lean_driver`, `agents_md_run`, `dispatch_lens_review`; `wiki` names none, because there is no project-manager tool for it). The command ran `pi-rukas-headless <verb> …` (any path spelling), `bun`/`node`/`tsx`/`ts-node` on the `headless/cli.ts` entry, or `pi-rukas run <verb> …` — directly or behind `env` / `env -S` / `timeout` / `nohup` / `sudo` / `xargs` / `nice`, an `oo` prefix, a `cd … &&` chain, or a `bash -c` / `sh -c` / `eval` body.
+
+**Cause:** deliberate. A child has no cycle context and its writes are fenced to its own worktree, so a cycle it starts runs in whatever tree its shell sits in and posts to the real forge. That is not hypothetical: on 2026-12-03 a developer child ran the work driver for an issue number from its shell as a "probe", believing an environment variable would make the run safe (no such variable exists); the cycle completed in the MAIN worktree and posted thirteen false comments, including a handoff, on public issues. The headless-driver guard (`headless-driver-guard.ts`, predicate in the Pi-free `headless-driver-command.ts`) sits in the shared mode-independent block, so it is registered in trust, strict, headless and sandbox children alike, and it is role agnostic — `ops` is judged exactly as a developer is.
+
+**Fix:** do not run the driver from a child. Report in your final message what you needed a driver to do, and let the project manager start it with its own tool (`start_work_driver` / `start_plan_driver` / `start_research_driver` / `start_lean_driver` / `agents_md_run` / `dispatch_lens_review`). Reads of the build stay open — `pi-rukas-headless --capabilities` and `--help` answer without starting anything — and so does anything that merely names the driver (`echo`, a `grep` pattern, a commit message).
+
+**Operator switch:** `PI_ENSEMBLE_ALLOW_HEADLESS_DRIVER=1` in the operator's own shell registers no hook for the session. The driver's own spawns and its supervisor's re-spawn are exec calls, not tool calls, so they never reach the hook, and the parent session (the operator's terminal, the PM) is unaffected: the parent registration path does not carry this guard. Like its siblings it is a guardrail, not a security boundary — a call hidden in a script file the child wrote passes, because the predicate reads command strings and never file contents.
+
 ## Public repository hygiene (#1788)
 
 ### An agent's `gh` / `git commit` / `git push` was refused for "private text"

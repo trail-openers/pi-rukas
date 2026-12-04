@@ -101,6 +101,10 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   flag("ALLOW_DESTRUCTIVE_GIT", false),
   flag("ALLOW_DEVELOPER_PUSH", false),
   flag("ALLOW_DIRECT_ISSUE_CREATE", false),
+  // #2797 — a child's bash call that runs the headless driver is refused by the
+  // mode-independent headless-driver guard; `1` registers no hook, for an
+  // operator who needs a driver started from a helper of their own.
+  flag("ALLOW_HEADLESS_DRIVER", false),
   flag("ALLOW_LIVE_SPAWN", false, "test"),
   flag("ALLOW_UNREVIEWED_MERGE", false),
   list("ALLOWED_ROOTS", ":", null, "sandbox"),
