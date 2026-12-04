@@ -28,11 +28,19 @@
  * Because the refusal happens where the file still is, it can be witnessed: at the instant of the
  * refusal — exactly where the moving probe would have had the file gone — the watched tree is recorded
  * with three independent accounts, and `test-smoke-tests-never-move-tracked-src.ts` reads them back.
+ *
+ * The same rule shapes this file's IMPORTS and not just its calls: the one production module it reaches
+ * is `src/git-env.ts`, for the git location-variable set, and that module imports nothing. The sanctioned
+ * fixture env `lib/git-test-env.ts` is deliberately NOT imported here — it pulls `node:fs` and its whole
+ * `src/` graph into the module tree this file evaluates, and a `node:fs` binding taken there before the
+ * trampoline is installed is precisely the seam that hides nothing while reporting a pass. The witness env
+ * is therefore built literally. See {@link witnessGitEnv}.
  */
 
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
+import { GIT_LOCATION_VARS } from "../../src/git-env.ts";
 import { SEAM_MARKER, blobOf } from "./lean-tracked-src-guard-paths.ts";
 
 /** Every builtin the seam uses, reached through the CommonJS view so this file holds no static `node:fs`
@@ -74,6 +82,23 @@ const ENTRY_BOUND = 8;
 const NAMED_ENTRIES = ["child-guards.ts", "spawn.ts", "index.ts"];
 /** Byte bound on one witness field: a refusal is one line, and the canary reads it whole. */
 const FIELD_BOUND = 2_048;
+/** The env the witness `git status` runs with: the caller's environ with git's repository-location
+ *  variables removed, and the two config doors pointed at nothing. Same four levers as
+ *  `lib/git-test-env.ts`, built literally here rather than imported: a static import of that module
+ *  would drag `src/` and its own `node:fs` bindings into the graph the seam module evaluates, and a
+ *  `node:fs` binding taken before {@link installUnstatablePath} writes the trampoline is exactly the
+ *  seam that hides nothing while reporting a pass. A `GIT_DIR` inherited from a git hook would otherwise
+ *  make the witness read some other repository: clean output from the wrong tree is what every row of the
+ *  canary is trying to rule out, and git exits 0 doing it. */
+function witnessGitEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+  for (const name of GIT_LOCATION_VARS) delete env[name];
+  env.GIT_CONFIG_GLOBAL = "/dev/null";
+  env.GIT_CONFIG_NOSYSTEM = "1";
+  return env;
+}
+
 /** How long the witness may wait on `git status` before it is recorded as a timeout rather than as a
  *  clean tree — a hung git must not read as "nothing moved". Spawns that end this way report
  *  {@link GIT_TIMEOUT_STATUS}, which no clean tree can produce. */
@@ -162,6 +187,7 @@ function witnessTree(dir: string, repo: string): PathWitness {
     encoding: "utf8",
     timeout: GIT_WITNESS_TIMEOUT_MS,
     killSignal: "SIGKILL",
+    env: witnessGitEnv(),
   });
   return {
     watched: relative(repo, dir),
