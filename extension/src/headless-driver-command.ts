@@ -45,16 +45,16 @@
  * Quoted runs are stripped before the visible scan so a mention in prose cannot
  * forge a call (`echo "pi-rukas-headless work 42"`, a commit message, a PR
  * comment); and because stripping removes what a shell WILL execute, the quoted
- * bodies of a shell-runner (`bash -c '…'`, `sh -c`, `eval`) are decoded and asked
- * separately — through {@link decodedBodies}, which asks the SHELL HEADS that
- * `unwrap` has already uncovered, the composition the push guard's
- * `executedBodies` performs. Asking the raw words instead is how every call behind
- * a wrapper and a `-c` (`sudo bash -c 'pi-rukas-headless work 5'`) passed: the raw
- * head is `sudo`, so the decoder decided there was no shell here, while the visible
- * view had stripped `sudo` and seen the shell but never opened its payload — the two
- * views did not overlap. A body is asked through this function itself, so a body
- * inside a body (`bash -c "bash -c '…'"`) is reached too, bounded by
- * `MAX_BODY_DEPTH`.
+ * bodies of a shell-runner (`bash -c '…'`, `sh -c`, `eval`, `su -c`, `parallel
+ * '…'`) are decoded and asked separately, and `find -exec` bodies are asked as the
+ * WORD LISTS exec receives. Both readers live in `headless-driver-bodies.ts` and
+ * both are handed the SAME stripped word lists this scan reads — asking the raw
+ * words instead is how every call behind a wrapper and a `-c`
+ * (`sudo bash -c 'pi-rukas-headless work 5'`) passed: the raw head is `sudo`, so the
+ * decoder decided there was no shell here, while the visible view had stripped
+ * `sudo` and seen the shell but never opened its payload — the two views did not
+ * overlap. A body is asked through this function itself, so a body inside a body
+ * (`bash -c "bash -c '…'"`) is reached too, bounded by `MAX_BODY_DEPTH`.
  *
  * ## Why the head test is positional and the verb test is a word
  *
@@ -78,6 +78,7 @@
  * judged), and it makes no git or network call.
  */
 
+import { bodyCarryingHead, decodedBodies, execBodies } from "./headless-driver-bodies.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
 
 /** The headless runner bin (`bin/pi-rukas-headless`), assembled so no
@@ -201,129 +202,6 @@ function verbAt(argv: readonly string[], k: number): string | undefined {
   // one back whole), and bash cannot exec it as a program or read it as a verb.
   if (next === undefined || next.includes(" ") || next.startsWith("-")) return undefined;
   return isDriverVerb(next) ? next : undefined;
-}
-
-/**
- * The programs that hand a word list to a shell to execute: the shells
- * themselves, `eval`, `script -c`, and `su -c`, which runs its operand through the
- * target user's shell. `runuser` is `su` without the login shell. Each of these is
- * a program the walker leaves in the HEAD position — none is in the sibling
- * `WRAPPERS` set — so their payload survives segmentation as one opaque word that
- * no reader of the outer command would otherwise look inside.
- */
-const BODY_HEADS = new Set([
-  "eval",
-  "script",
-  "su",
-  "runuser",
-  "parallel",
-  "bash",
-  "sh",
-  "zsh",
-  "dash",
-  "ksh",
-]);
-
-/** Whether this simple command hands its words to another shell. */
-function bodyCarryingHead(head: string): boolean {
-  return BODY_HEADS.has(base(head));
-}
-
-/**
- * The quoted script bodies this command's shell heads WILL execute, and the
- * words of their heads.
- *
- * The heads come from {@link strippedArgvs} — the same wrapper-stripped view the
- * visible scan reads — because a wrapper in front of a shell hides the shell word
- * from a raw scan: `sudo bash -c '…'` has `sudo` as its raw head, and a decoder
- * that asks the raw words reports no shell here and hands nothing over. Which
- * quoted run a shell will execute is the rule `git-push-command.ts` established
- * and this matcher reuses, so one lexer owns the "a quoted run is a script when a
- * shell runner is asking for it, and prose otherwise" decision. The heads are
- * returned with it because that decoder answers *which bodies*, not *which head*:
- * a body must not also be judged by {@link argvCall} — the unquoted
- * `eval pi-rukas-headless work 42` is one word after `eval`, and words after an
- * `eval`/`exec` head belong to the body, not to a command of their own.
- * An unpaired quote yields a body and no head, and the body is still asked: the
- * fail-closed side of the same split the push guard documents.
- */
-function decodedBodies(argvs: readonly (readonly string[])[]): Array<{
-  head: string;
-  body: string;
-}> {
-  const pairs: Array<{ head: string; body: string }> = [];
-  for (const words of argvs) {
-    const head = words[0] ?? "";
-    if (head === "" || !bodyCarryingHead(head)) continue;
-    if (base(head) === "eval") {
-      // `eval` takes no flag: everything after it IS the script, quoted or not —
-      // the reading `nestedVerdict` gives the same head in
-      // `bash-destructive-write.ts`, where the sibling guard decodes it.
-      const body = words.slice(1).join(" ");
-      if (body.trim() !== "") pairs.push({ head, body });
-      continue;
-    }
-    if (base(head) === "parallel") {
-      // `parallel CMD ::: ARGS…`: everything before the first `:::` (or `::::`)
-      // is the command template it runs per input row, and the arguments after it
-      // are data. One word holds the template once the walker has removed its
-      // quotes, which is why the same reader that handles `watch 'cmd'` covers it.
-      const argsAt = words.findIndex((w, i) => i > 0 && w === ":::" || w === "::::");
-      const body = words
-        .slice(1, argsAt < 0 ? undefined : argsAt)
-        .filter((w) => !w.startsWith("-"))
-        .join(" ");
-      if (body.trim() !== "") pairs.push({ head, body });
-      continue;
-    }
-    // A shell's `-c` operand is the script; its other quoted runs are `$0`/`$1`…
-    // and can carry the call too, so every word after the head is asked.
-    if (!words.some((w, i) => i > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w))) continue;
-    for (const body of words.slice(1)) {
-      if (body.trim() !== "" && !body.startsWith("-")) pairs.push({ head, body });
-    }
-  }
-  return pairs;
-}
-
-/**
- * `find` actions that run their argument words as a command, up to a `;` or `+`
- * terminator. Same set as `FIND_EXEC` in `bash-destructive-write.ts`, which owns
- * the rule for the memory-write guard: `find … -exec CMD … ;` runs CMD once per
- * match, so CMD is a command, not an argument.
- */
-const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
-
-/** The words of a `find -exec` action starting at `start`, up to its `;`/`+`. */
-function execBody(argv: readonly string[], start: number): string[] {
-  const end = argv.findIndex((w, i) => i >= start && (w === ";" || w === "+"));
-  return argv.slice(start, end < 0 ? undefined : end);
-}
-
-/**
- * The extra word lists one simple command contributes beyond its own words.
- *
- * `find … -exec CMD … ;` is the case: the walker leaves `find` as the head, so
- * the visible scan would read a `find` command and the body scan would see no
- * shell head — and `find . -exec pi-rukas-headless work 5 \;` runs the driver once
- * per match. The body is handed over as a WORD LIST and not re-joined into a
- * string: `simpleCommands` already removed the quotes, so a body word holding
- * spaces IS one shell argument, and flattening the list would turn
- * `bash -c '…'` back into separate argv words — a miss, since the word-split body
- * is a DIFFERENT (and never executed) command. {@link askArgvs} judges the list
- * directly and hands only the script a `-c` names to the recursive level.
- */
-function execBodies(argvs: readonly (readonly string[])[]): string[][] {
-  const bodies: string[][] = [];
-  for (const words of argvs) {
-    if (words.length === 0 || base(words[0] ?? "") !== "find") continue;
-    for (let i = 0; i < words.length; i++) {
-      if (!FIND_EXEC.has(words[i] ?? "")) continue;
-      const body = execBody(words, i + 1);
-      if (body.length > 0) bodies.push(body);
-    }
-  }
-  return bodies;
 }
 
 /**
@@ -472,7 +350,10 @@ export function headlessDriverCall(command: string, depth = 0): HeadlessDriverCa
  * asked recursively so a body inside a body is reached, and the head is the word
  * that hands the payload to a shell.
  */
-function askArgvs(argvs: readonly (readonly string[])[], depth: number): HeadlessDriverCall | undefined {
+function askArgvs(
+  argvs: readonly (readonly string[])[],
+  depth: number,
+): HeadlessDriverCall | undefined {
   for (const { head, body } of decodedBodies(argvs)) {
     if (!bodyCarryingHead(head)) continue;
     const hit = headlessDriverCall(body, depth + 1);

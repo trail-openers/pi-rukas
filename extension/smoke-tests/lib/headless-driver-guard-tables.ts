@@ -370,6 +370,15 @@ export const PASSED: Array<[label: string, command: string]> = [
   ["ordinary developer work", "bun run typecheck"],
   ["git work, the ordinary kind", "git worktree list"],
   ["a string arg that merely ends in cli.ts", `echo x${CLI_FILE}`],
+  // The documented residual, pinned as a PASS so the docs' residual list and this
+  // table cannot disagree: `watch 'cmd'`/`xargs 'cmd'` hand the walker ONE opaque
+  // word, and the segmenter does not re-split a program's own argument — the same
+  // limit the sibling memory-write guard records for its single-word `watch` body.
+  ["watch holds the call as one opaque word", `watch '${HEADLESS_BIN} work 5'`],
+  [
+    "xargs holds the call as one opaque word",
+    `echo 5 | xargs '${HEADLESS_BIN} work 5'`,
+  ],
   // Bin names are CASE SENSITIVE, and this is a deliberate choice, not a gap:
   // the predicate runs in Linux containers and on the operator's Linux host,
   // where `PI-RUKAS-HEADLESS` is no program on PATH and the entry matcher's
