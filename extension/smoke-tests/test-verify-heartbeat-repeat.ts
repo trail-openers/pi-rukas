@@ -24,6 +24,14 @@
  * case that cannot be driven is 6: holding the process is the real scheduler's
  * property, so it spawns a child and waits for it.
  *
+ * The mid-gate writer pair (case 4) lives in `lib/verify-heartbeat-writer-order.ts`
+ * under the §12 cap, and it is split in two on purpose: the same-tick case can only
+ * carry the safety property (neither of two same-tick writers may erase both
+ * entries), and the append contract — the beat adds to what the driver already
+ * persisted — needs the driver's write to land first, which is the one ordering the
+ * file can pin exactly. A row that cannot fail is worse than no row: it reports the
+ * contract as tested while the writer that breaks it stays green.
+ *
  * Run: bun smoke-tests/test-verify-heartbeat-repeat.ts
  */
 
@@ -43,6 +51,7 @@ import {
 } from "../src/workflow-state.ts";
 import { type DrivenArm, beatsOfState, driveHeartbeat } from "./lib/verify-heartbeat-scheduler.ts";
 import { assertBeatValidation } from "./lib/verify-heartbeat-validate-cases.ts";
+import { assertSameTickSafety, assertSettledBeat } from "./lib/verify-heartbeat-writer-order.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -67,6 +76,12 @@ const started = {
   target: { kind: "consolidated" as const },
 };
 const COMMAND = started.command;
+/**
+ * Every arm this file drives, so the `finally` at the bottom can put the process
+ * globals back: each scenario replaces `setInterval` and `Date.now` for its own
+ * life, and a case that throws leaves its arm in place for whoever runs next.
+ */
+const arms: DrivenArm[] = [];
 
 function ctxForFile(repo: string, issue: number, signal?: AbortSignal) {
   return {
@@ -96,6 +111,7 @@ async function scenario(
     tickMs: TICK_MS,
     arm: () => armVerifyHeartbeat({ ctx, state: snapshot, started, intervalMs, startedAt }),
   });
+  arms.push(arm);
   return { repo, ctx, arm, snapshot };
 }
 
@@ -225,41 +241,20 @@ try {
   }
 
   // ── 4. stop() never blocks: an in-flight write lands as an append ──────────
+  // ── 4b. The append contract, on the order that can be pinned exactly ──────
+  // The two rows live in `lib/verify-heartbeat-writer-order.ts`: one same-tick
+  // safety property and one settled contract row, each with why the other cannot
+  // stand in for it. Kept out of this file by the §12 cap, as the validator rows are.
   {
     const { repo, ctx, arm, snapshot } = await scenario("inflight", 2643, INTERVAL);
-    // A beat fires; while its write is still queued the driver persists a later
-    // status, and `stop()` runs at that moment. Nothing here waits: the beat is
-    // started, the driver's write is queued behind it, and the gate closes — the
-    // window in which a beat that outlives `stop()` could write the gate-start
-    // snapshot back over a state it had already moved on from.
-    const queued = arm.fireOnly(1);
-    const driver = persistCycle(
-      ctx,
-      appendEvent(snapshot, started, { kind: "step-started", step: "develop", at: 5_000_001 }),
-    );
+    const c = { repo, issue: 2643, ctx, snapshot, started, arm };
+    await assertSameTickSafety(c, assert);
+  }
+  {
+    const { repo, ctx, arm, snapshot } = await scenario("settled", 2651, INTERVAL);
+    const c = { repo, issue: 2651, ctx, snapshot, started, arm };
+    await assertSettledBeat(c, assert);
     arm.stop();
-    await Promise.all([queued, driver]);
-    const onDisk = await arm.log();
-    const final = await readState(repo, 2643);
-    // Neither writer may erase the other's entry. Which of the two queued writes ran
-    // first is NOT pinned here and cannot be: `appendBeat` reads the on-disk log
-    // inside its own slot while `persistCycle` writes the snapshot the driver handed
-    // it, so the loser of that race legitimately has its entry superseded — the
-    // driver's persist is the state of record. What must never happen, whichever way
-    // they land, is a file that lost BOTH: a beat that rewrote the whole log would
-    // drop the driver's event, and a driver write that rewrote it would drop the
-    // beat, so every outcome has to keep at least one of the two.
-    assert(
-      onDisk.length >= 2 &&
-        (onDisk.some((e) => e.kind === "step-started") ||
-          beatsOfState({ eventLog: onDisk } as WorkState).length >= 1) &&
-        onDisk[0]?.kind === "verify-started",
-      `in-flight: the beat queued when stop() ran and the driver's write cannot both be lost (${JSON.stringify(onDisk.map((e) => e.kind))})`,
-    );
-    assert(
-      final?.pipelineState.status === "running",
-      `in-flight: a beat that outlived stop() cannot roll the file back to an older snapshot (status ${JSON.stringify(final?.pipelineState.status)})`,
-    );
   }
 
   // ── 5. An aborted cycle: no beat writes, and none rewrites `running` back ──
@@ -416,6 +411,7 @@ try {
     });
     for (let i = 0; i < 3; i++) await arm.fire();
     arm.stop();
+    arms.push(arm);
     assert(
       arm.arms() === 1 && (await arm.beats()).length === 0,
       "missing file: the wiring armed and beat, and wrote no file",
@@ -493,6 +489,10 @@ try {
   // file, clock or arm, so the cap keeps them out of the file that owns the wiring.
   assertBeatValidation(assert);
 } finally {
+  // The driven globals go back before anything else: a case that threw mid-arm
+  // would otherwise leave `Date.now` and `setInterval` replaced for the rest of
+  // the process, where the next reporter's own stamp comes from a driven clock.
+  for (const arm of arms) arm.restore();
   rmSync(root, { recursive: true, force: true });
 }
 
