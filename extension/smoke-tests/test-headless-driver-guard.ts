@@ -29,6 +29,22 @@ import { SUBCOMMANDS } from "../src/headless/cli.ts";
 import { publishCommandLines } from "../src/public-hygiene-command.ts";
 import { assert, exit } from "./lib/assert-rig.ts";
 import {
+  beyondCapCommands,
+  DEPTH_ROW_COUNT,
+  depthRows,
+  DRIVER_FLAGS,
+  execWrapperRows,
+  EXEC_WRAPPER_ROW_COUNT,
+  flagBeforeVerbRows,
+  FLAG_ROW_COUNT,
+  FLAG_PASSES,
+  flagSpellings,
+  MAX_BODY_DEPTH,
+  nestedDriverCall,
+  QUOTING_GOLDEN,
+  shellQuote,
+} from "./lib/headless-driver-guard-depth-tables.ts";
+import {
   CLI_FILE,
   CLI_PATH,
   HEADLESS_BIN,
@@ -36,6 +52,7 @@ import {
   PI_RUKAS_BIN,
   REFUSED,
 } from "./lib/headless-driver-guard-tables.ts";
+import { VERB_FLAGS } from "./lib/headless-driver-verb-flags.ts";
 
 // ============================================================
 // A1. Refused — the driver's own fronts, one verb, every wrapper shape.
@@ -241,6 +258,166 @@ for (const [label, command] of PASSED) {
   // be refused.
   for (const read of ["bun run smoke-tests/test-headless-inputs.ts", "bun run check", "bun run build"]) {
     assert(headlessDriverCall(read) === undefined, `A7 read: \`${read}\` is allowed`);
+  }
+}
+
+// ============================================================
+// A8. The depth table (fix wave 2, hole 1): the cap is ONE bound, so refusal is
+//     MONOTONE in nesting depth — every level up to the cap refuses, and past it
+//     the command refuses at the boundary rather than being missed.
+// ============================================================
+{
+  const rows = depthRows();
+  assert(
+    rows.length === DEPTH_ROW_COUNT,
+    `A8: the depth table generated its full cell count (got ${rows.length}, want ${DEPTH_ROW_COUNT})`,
+  );
+  for (const [label, command, expect, verb] of rows) {
+    const hit = headlessDriverCall(command);
+    if (expect === "refuse") {
+      assert(
+        hit?.verb === verb,
+        `A8 refuse: ${label} → refused as \`${verb}\` (got ${JSON.stringify(hit?.verb ?? null)})`,
+      );
+      continue;
+    }
+    // Past the cap the command still refuses, and the refusal still names the
+    // verb the nested text carries. A PASS here is the non-monotone bug.
+    assert(
+      hit !== undefined && hit.verb === verb,
+      `A8 beyond-cap fails closed: ${label} → refused as \`${verb}\` (got ${JSON.stringify(hit?.verb ?? null)})`,
+    );
+  }
+  // The refusal past the cap is the predicate's own beyond-cap verdict, which is
+  // what distinguishes it from an ordinary match: `isHeadlessDriverCall` agrees
+  // with the predicate on every beyond-cap row.
+  for (const [label, command] of beyondCapCommands()) {
+    assert(
+      isHeadlessDriverCall(command) === true,
+      `A8 beyond-cap: ${label} is refused by the boolean form too`,
+    );
+  }
+  // The cap is the number the docs state. A cap nobody can see is a cap nobody
+  // honours, so the beyond-cap set begins exactly at cap+1.
+  const nestedAt = (n: number): string => nestedDriverCall(`${HEADLESS_BIN} work 5`, n, (inner) => `bash -c ${shellQuote(inner)}`);
+  assert(
+    headlessDriverCall(nestedAt(MAX_BODY_DEPTH)) !== undefined,
+    `A8: the innermost legal nesting (N=${MAX_BODY_DEPTH}) is refused by reading the body`,
+  );
+  assert(
+    headlessDriverCall(nestedAt(MAX_BODY_DEPTH + 1)) !== undefined,
+    `A8: one level past the cap (N=${MAX_BODY_DEPTH + 1}) is refused at the boundary`,
+  );
+}
+
+// ============================================================
+// A9. The generator's quoting is balanced: its N=1 and N=2 output, run through
+//     the predicate's OWN tokenizer, equals the hand-written known-good rows
+//     already in the refuse table. A generator that mis-quotes would produce a
+//     string no shell executes, and the depth table would be policing prose.
+// ============================================================
+{
+  const wordsOf = (command: string): string[][] => publishCommandLines(command);
+  const bashStyle = (inner: string): string => `bash -c ${shellQuote(inner)}`;
+  const front = `${HEADLESS_BIN} work 42`;
+  for (const [n, golden] of QUOTING_GOLDEN) {
+    const generated = nestedDriverCall(front, n, bashStyle);
+    assert(
+      JSON.stringify(wordsOf(generated)) === JSON.stringify(wordsOf(golden)),
+      `A9: the generator's N=${n} output tokenizes exactly like the hand-written row (${JSON.stringify(wordsOf(generated))} vs ${JSON.stringify(wordsOf(golden))})`,
+    );
+    assert(
+      JSON.stringify(generated) !== JSON.stringify(golden) || n === 1,
+      `A9: the N=${n} comparison is a real quote-equivalence, not a string copy`,
+    );
+  }
+  // The nested forms the depth table generates at N=2 are the SAME words the
+  // hand-written nested row carries, one level deeper.
+  const twoDeep = nestedDriverCall(`${HEADLESS_BIN} work 42`, 2, bashStyle);
+  assert(
+    headlessDriverCall(twoDeep)?.verb === "work",
+    "A9: a generated two-level body is refused by the same path the hand-written row takes",
+  );
+  // Each style wraps with its own head, so the three styles really are three
+  // reader paths rather than one path asked three times.
+  const heads = ["bash", "eval", "sudo"];
+  for (const style of heads) {
+    const wrapped = nestedDriverCall(
+      front,
+      1,
+      style === "bash"
+        ? bashStyle
+        : style === "eval"
+          ? (inner) => `eval ${shellQuote(inner)}`
+          : (inner) => `sudo ${inner}`,
+    );
+    assert(
+      wrapped.startsWith(`${style} `) || wrapped.startsWith("sudo "),
+      `A9: the \`${style}\` style wraps with its own head (got ${JSON.stringify(wrapped.slice(0, 20))})`,
+    );
+  }
+}
+
+// ============================================================
+// A10. A flag before the verb does not hide the call (fix wave 2, hole 2), and
+//      the CLI's own reads stay open whatever follows them.
+// ============================================================
+{
+  const rows = flagBeforeVerbRows();
+  assert(
+    rows.length === FLAG_ROW_COUNT,
+    `A10: the flag table generated its full cell count (got ${rows.length}, want ${FLAG_ROW_COUNT})`,
+  );
+  for (const [label, command, verb] of rows) {
+    const hit = headlessDriverCall(command);
+    assert(
+      hit?.verb === verb,
+      `A10 refuse: ${label} → refused as \`${verb}\` (got ${JSON.stringify(hit?.verb ?? null)} for ${JSON.stringify(command)})`,
+    );
+  }
+  for (const [label, command] of FLAG_PASSES) {
+    const hit = headlessDriverCall(command);
+    assert(
+      hit === undefined,
+      `A10 pass: ${label} → allowed (got ${JSON.stringify(hit?.span ?? null)})`,
+    );
+  }
+  // The flag list the table covers is the CLI's own: every flag the published
+  // capability contract names for a verb is either stepped over or a boolean.
+  const covered = new Set([...DRIVER_FLAGS.bools, ...DRIVER_FLAGS.values]);
+  for (const [verb, spec] of Object.entries(VERB_FLAGS)) {
+    for (const flag of spec) {
+      assert(
+        covered.has(flag),
+        `A10 canary: \`${flag}\` (published for \`${verb}\`) is in the guard's flag list`,
+      );
+    }
+  }
+  // The spellings generator covers both forms of every operand-taking flag.
+  const spellings = flagSpellings();
+  for (const flag of DRIVER_FLAGS.values) {
+    assert(
+      spellings.some(([, s]) => s === `${flag} 7`) && spellings.some(([, s]) => s === `${flag}=7`),
+      `A10: \`${flag}\` is tested in both its separate-operand and =-joined spellings`,
+    );
+  }
+}
+
+// ============================================================
+// A11. A process wrapper inside a `find -exec` body (fix wave 2, hole 3).
+// ============================================================
+{
+  const rows = execWrapperRows();
+  assert(
+    rows.length === EXEC_WRAPPER_ROW_COUNT,
+    `A11: the -exec wrapper table generated its full cell count (got ${rows.length}, want ${EXEC_WRAPPER_ROW_COUNT})`,
+  );
+  for (const [label, command, verb] of rows) {
+    const hit = headlessDriverCall(command);
+    assert(
+      hit?.verb === verb,
+      `A11 refuse: ${label} → refused as \`${verb}\` (got ${JSON.stringify(hit?.verb ?? null)})`,
+    );
   }
 }
 

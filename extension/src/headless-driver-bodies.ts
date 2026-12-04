@@ -40,6 +40,8 @@
  * which is the question a refusal that quotes a span has to be able to answer.
  */
 
+import { unwrap } from "./bash-destructive-write.ts";
+
 /** The basename of a word, path prefixes allowed, matching the siblings' rule. */
 const base = (word: string): string => word.slice(word.lastIndexOf("/") + 1);
 
@@ -147,6 +149,13 @@ function execAction(argv: readonly string[], start: number): string[] {
  * and the shell decoder sees no shell head — and `find . -exec pi-rukas-headless
  * work 5 \;` runs the driver once per match. Each body is returned whole and never
  * re-joined: its words are exactly what exec receives (see the module header).
+ *
+ * The body's words ARE a command, so they get the same wrapper strip the top-level
+ * scan gives its own: `unwrap` runs on the body before it is handed back, which is
+ * what makes `find . -exec sudo pi-rukas-headless work 5 \;` the same act as the
+ * call without the `sudo`. `unwrap` only strips the LEADING wrappers, which is the
+ * right scope here — an unstripped wrapper keeps its word in the list, and
+ * `argvCall` reads a head that bash would have execed, not one the walker invented.
  */
 export function execBodies(argvs: readonly (readonly string[])[]): string[][] {
   const bodies: string[][] = [];
@@ -155,7 +164,12 @@ export function execBodies(argvs: readonly (readonly string[])[]): string[][] {
     for (let i = 0; i < words.length; i++) {
       if (!FIND_EXEC.has(words[i] ?? "")) continue;
       const body = execAction(words, i + 1);
-      if (body.length > 0) bodies.push(body);
+      if (body.length === 0) continue;
+      const { argv, split } = unwrap(body);
+      // `env -S 'pi-rukas-headless work 5'` inside an exec: the payload is a
+      // command line of its own, so its words are the body (the same reading the
+      // walker gives at the top level).
+      bodies.push(split ?? argv);
     }
   }
   return bodies;

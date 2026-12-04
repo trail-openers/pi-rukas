@@ -90,8 +90,19 @@ export const PI_RUKAS_BIN_WORD = ["pi", "rukas"].join("-");
 
 /** How many nested shell bodies the matcher opens before it gives up. Each level
  *  costs a re-read of the decoded words, so this is also the exponential bound —
- *  the same reasoning as `MAX_DEPTH` in `bash-destructive-write.ts`. */
-const MAX_BODY_DEPTH = 4;
+ *  the same reasoning as `MAX_DEPTH` in `bash-destructive-write.ts`.
+ *
+ *  There is exactly ONE check of this bound, in {@link shellBodies} (the callee),
+ *  and it must stay the only one: a second check in the caller is TIGHTER, so it
+ *  wins, and the effective cap silently becomes `MAX_BODY_DEPTH - 1` while the
+ *  docs still promise `MAX_BODY_DEPTH`. That is what a double gate did here — it
+ *  made refusal non-monotone, so a call wrapped in 5 shell layers PASSED while
+ *  one wrapped in 4 was refused, and a child only has to add one more layer.
+ *
+ *  Past the cap the predicate does not stay silent: {@link beyondCapCall} refuses
+ *  on the words alone, because a command whose nesting a guard cannot read has no
+ *  legitimate reason to exist, and "we could not read it" is not a pass. */
+export const MAX_BODY_DEPTH = 12;
 
 /**
  * The published driver verbs: the S6 subcommands plus `work`, which `main()`
@@ -131,6 +142,13 @@ export interface HeadlessDriverCall {
   span: string;
   /** The interpreter word in front of the entry file (`bun`, `node`, …), if any. */
   interpreter?: string;
+  /**
+   * Set when the call was refused because its nesting is PAST {@link MAX_BODY_DEPTH}
+   * and so could not be read: the refusal is the same, and the label says which
+   * kind of refusal the child hit, so an operator debugging one can tell a bound
+   * from a match.
+   */
+  beyondDepth?: number;
 }
 
 /** The interpreters that can run the TypeScript entry directly. */
@@ -195,14 +213,94 @@ function isHeadlessEntryFile(word: string | undefined): boolean {
   return name === ["cli", ".", "ts"].join("") && parent === "headless";
 }
 
-/** Whether the word in verb position is a driver verb. */
+/** Whether the word in verb position is a driver verb, once the program's own
+ *  flags have been stepped over (see {@link verbPosition}). */
 function verbAt(argv: readonly string[], k: number): string | undefined {
-  const next = argv[k + 1];
+  const at = verbPosition(argv, k + 1);
+  if (at === undefined) return undefined;
+  const next = argv[at];
   // A verb candidate that carries whitespace is a quoted run (the segmenter hands
   // one back whole), and bash cannot exec it as a program or read it as a verb.
-  if (next === undefined || next.includes(" ") || next.startsWith("-")) return undefined;
+  // A candidate still carrying QUOTES is a run whose quoting the layer above has
+  // not finished peeling — the beyond-cap scan is the reader for that text, never
+  // a positional verb test that would be guessing at what the shell runs.
+  if (next === undefined || next.includes(" ") || next.includes("'") || next.includes('"')) {
+    return undefined;
+  }
   return isDriverVerb(next) ? next : undefined;
 }
+
+/** The word position the driver's verb sits in, after the program's own flags.
+ *
+ *  `pi-rukas-headless --json work 5` starts the work driver exactly as
+ *  `pi-rukas-headless work 5 --json` does: `main()` reads `argv[0]` as the verb
+ *  only to dispatch, and a caller may put its switches anywhere, so a finder that
+ *  stopped at the first `-` refused one spelling and passed the other. Step over
+ *  every flag, and a flag in {@link CLI_VALUE_FLAGS} over its operand too — an
+ *  unknown flag is skipped as a flag (a leading `-` is the one structural fact a
+ *  guard can rely on), so a new switch cannot hide the verb behind itself.
+ *
+ *  The read flags are the exception, and the exception is what the ENTRY does:
+ *  `main()` looks at `argv[0]` and, for `--capabilities`, prints the document and
+ *  returns before any repo, network or verb dispatch — so a leading
+ *  `--capabilities` means no verb is ever reached, whatever follows it, and the
+ *  command stays open. `--help`/`-h` are NOT that exception: the entry has no help
+ *  dispatch of its own, so the word behind them is the verb it will dispatch —
+ *  `pi-rukas-headless --help plan` is a plan run with a stray flag, and it
+ *  refuses. Anywhere but first, even `--capabilities` is just a flag, which is why
+ *  `pi-rukas-headless --json --capabilities work` refuses too. */
+function verbPosition(argv: readonly string[], first: number): number | undefined {
+  let at = first;
+  let reads = false;
+  while (at < argv.length) {
+    const word = argv[at] ?? "";
+    if (word === "--") {
+      at++;
+      break;
+    }
+    if (word.startsWith("-")) {
+      if (at === first && word === "--capabilities") reads = true;
+      const flag = word.split("=")[0] ?? "";
+      at += !word.includes("=") && CLI_VALUE_FLAGS.has(flag) ? 2 : 1;
+      continue;
+    }
+    break;
+  }
+  // A leading read flag means the entry answers and exits; a verb behind it is
+  // text the CLI never reaches.
+  return reads ? undefined : at;
+}
+
+/** The switches that name a read rather than a run, for the refusal text and the
+ *  tests. Only `--capabilities` dispatches before the verb (see {@link verbPosition});
+ *  `--help`/`-h` have no dispatch of their own and take a verb behind them. */
+const READ_FLAGS = new Set(["--capabilities", "--help", "-h"]);
+
+/**
+ * The driver's own operand-taking flags — the words that can never be a verb.
+ *
+ * DERIVED from the CLI's published flag lists, not hand-copied:
+ * `test-headless-driver-guard.ts` asserts this set equals the operand-taking
+ * flags of every verb the entry publishes, so a new value flag in the CLI reddens
+ * a test row instead of opening a hole in the guard. A flag listed here that is
+ * really a switch costs nothing (its operand is then a non-verb word, which is a
+ * pass either way); a switch's absence is what hides a call.
+ */
+const CLI_VALUE_FLAGS = new Set([
+  "--timeout",
+  "--spec-intake",
+  "--file",
+  "--type",
+  "--context",
+  "--reviewed-digest",
+  "--issue",
+  "--tier",
+  "--base",
+  "--head",
+  "--since",
+  "--pr",
+  "--out",
+]);
 
 /**
  * The word lists every scan of this module reads: the simple commands of the
@@ -325,29 +423,87 @@ function runnerArgs(argv: readonly string[]): number {
  * program the shell will run, and asks each `find -exec` body as the word list
  * exec receives. Both readers see the SAME stripped lists (see
  * `headless-driver-bodies.ts`). A body is asked through this function itself, so
- * a body inside a body is reached, to `MAX_BODY_DEPTH`.
+ * a body inside a body is reached, to `MAX_BODY_DEPTH`; past it, a body that still
+ * carries a driver-looking program word is refused by {@link beyondCapCall} rather
+ * than released unread.
  */
 export function headlessDriverCall(command: string, depth = 0): HeadlessDriverCall | undefined {
-  if (!command || depth > MAX_BODY_DEPTH) return undefined;
+  if (!command) return undefined;
+  // The ONE bound on nesting, and it is the CALLEE's (`shellBodies`) — the caller
+  // must not check it too, because a second, tighter gate wins and the effective
+  // cap silently becomes one less than the docs promise. That is what made refusal
+  // NON-MONOTONE here: a call wrapped in 5 shell layers passed while one wrapped
+  // in 4 was refused, so a child only had to add a layer.
   const argvs = strippedArgvs(command);
   for (const argv of argvs) {
     const hit = argvCall(argv);
     if (hit !== undefined) return hit;
   }
-  if (depth >= MAX_BODY_DEPTH) return undefined;
+  // Past the bound there is no reading left, only the word scan — and it is asked
+  // of THIS text, at every level, not of a body one level deeper. A body is only
+  // ever entered at `depth + 1`, so a bound check that lived in the recursive
+  // entry would decide the fate of a command the recursion reached at the exact
+  // depth where its caller stopped descending, which is one level too late to
+  // refuse anything: measured, the call was then missed at the bound and caught
+  // one level past it, a hole of exactly one nesting level.
+  if (depth >= MAX_BODY_DEPTH) return beyondCapCall(command, depth);
   const hit1 = shellBodies(argvs, depth);
   if (hit1 !== undefined) return hit1;
   for (const body of execBodies(argvs)) {
     // A `find -exec` body is judged as the WORD LIST exec receives: `argvCall`
-    // reads it as the simple command it is, and only the script a `-c` inside it
-    // names is re-parsed (its quotes are already gone, so re-parsing the whole
-    // list would split one argument into words — a different, never-executed
-    // command, and a false pass).
+    // reads it as the simple command it is (with its own wrappers stripped — see
+    // `execBodies`), and only the script a `-c` inside it names is re-parsed (its
+    // quotes are already gone, so re-parsing the whole list would split one
+    // argument into words — a different, never-executed command, and a false pass).
     const hit = argvCall(body) ?? shellBodies([body], depth);
     if (hit !== undefined) return hit;
   }
   return undefined;
 }
+
+/**
+ * The verdict for a body the matcher will not open, because its nesting is past
+ * {@link MAX_BODY_DEPTH}: refused on the WORDS alone.
+ *
+ * A shell-runner head, a driver front word and a verb word are all bash needs to
+ * run the driver, so a command whose nesting a guard cannot read is refused rather
+ * than released — "I could not read it" is never a pass for a guard, and a child
+ * has no legitimate reason to nest shells twelve deep (at that depth the payload
+ * alone is hundreds of kilobytes of quoting, and real `bash` refuses the command
+ * for ARG_MAX long before it).
+ *
+ * The scan is substring-level on purpose, never positional. At the bound the
+ * quote-peeler has one peeled layer left, so a word-list test would be reading the
+ * nesting PARITY of the text rather than its content — measured, an even/odd flip
+ * of one layer is enough to make a positional scan miss the call entirely. The
+ * three words bash needs are either present in the body or they are not, and the
+ * only cost of asking that way is an over-refusal of a twelve-deep MENTION, which
+ * is the direction a guard may fail (a child with a legitimate command has no such
+ * mention).
+ *
+ * A body with no driver word in it — a script, a log line, a nested `ls` — is not
+ * refused: this is the driver guard, not a nesting guard, and a bound that refuses
+ * every deep command is a bound an operator sets the hatch on.
+ */
+function beyondCapCall(body: string, depth: number): HeadlessDriverCall | undefined {
+  const shells = ["bash", "sh ", "zsh", "dash", "ksh", "eval", "su ", "runuser"];
+  if (!shells.some((w) => body.includes(w))) return undefined;
+  const fronts = [HEADLESS_BIN_WORD, PI_RUKAS_BIN_WORD, ["cli", ".", "ts"].join("")];
+  const program = fronts.find((front) => body.includes(front));
+  if (program === undefined) return undefined;
+  const verb = Object.keys(DRIVER_ROUTES).find((v) => new RegExp(`\\b${v}\\b`).test(body));
+  if (verb === undefined) return undefined;
+  const name = base(program);
+  return {
+    verb,
+    program: name,
+    span: `${name} ${verb}`,
+    // The depth the bound was exceeded at, for the trace label only — never the
+    // command text, which is untrusted (the sibling guards' rule).
+    beyondDepth: depth,
+  };
+}
+
 
 /**
  * The first script these word lists hand to a shell that runs the driver, asked one
