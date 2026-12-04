@@ -32,10 +32,10 @@
  * are counted by reading the real state file back with `readState`.
  *
  * The wait for a beat is `drainStateWrites` — the state file's own per-file write
- * queue — and never a sleep. The pump invokes its registered callback with
- * `void beat().catch(…)`, so nothing on the pump side says when a beat landed, and
+ * queue — and never a sleep. The pump invokes its callback with `void
+ * beat().catch(…)`, so nothing on the pump side says when a beat landed, and
  * polling the file cannot answer either: a write queued a moment ago is not yet
- * attached to the chain, so an idle file is indistinguishable from a beat about to
+ * ATTACHED to the chain, so an idle file is indistinguishable from a beat about to
  * arrive. Only the queue that orders the write can say it has landed.
  */
 

@@ -3,19 +3,16 @@
  * The beat through the REAL wiring, on a driven clock, against a real state file.
  *
  * The pump cases in `test-verify-heartbeat.ts` inject a scheduler that fires
- * whatever callback it is handed, and an `armOnce` harness fires that callback
- * by hand. Neither can see the two facts this file owns, and both were broken:
+ * whatever callback it is handed, and `armOnce` fires that callback by hand.
+ * Neither can see the two facts this file owns, and both were broken:
  *
- *   1. The production wiring mapped the pump's scheduler to `setTimeout` — a
- *      ONE-SHOT timer — while the pump arms it exactly once. A long gate wrote
- *      one beat at the first interval and then nothing, which is the very
+ *   1. The wiring mapped the pump's scheduler to a ONE-SHOT `setTimeout` while the
+ *      pump arms it once: a long gate wrote one beat and then nothing, the very
  *      silence #2625 exists to bound.
- *   2. Each beat persisted the snapshot captured at gate start through
- *      `persistCycle`, which writes the WHOLE state. A beat could roll back
- *      anything persisted after the gate started (events, an `interrupted`
- *      status), and successive beats appended to the same frozen log instead of
- *      the growing one. The sink must be a read-modify-write inside the state
- *      file's own write slot.
+ *   2. Each beat persisted the gate-start snapshot through `persistCycle`, which
+ *      writes the WHOLE state: a beat could roll back anything persisted after
+ *      the gate started, and successive beats appended to one frozen log. The
+ *      sink must be a read-modify-write inside the file's own write slot.
  *
  * So every assertion here runs the real `armVerifyHeartbeat` on a scheduler the
  * test hands in (`lib/verify-heartbeat-scheduler.ts`): the wiring registers its
@@ -24,8 +21,8 @@
  * after the fact. What the harness fires, the case counts — every beat count is
  * an EXACT count of the ticks the case fired, at the `at` the case chose, so no
  * row depends on how many real ticks a loaded runner fits in a window. The one
- * case that cannot be driven is 6: whether a beat holds the process alive is a
- * property of the real scheduler, so it spawns a child and waits for it.
+ * case that cannot be driven is 6: holding the process is the real scheduler's
+ * property, so it spawns a child and waits for it.
  *
  * Run: bun smoke-tests/test-verify-heartbeat-repeat.ts
  */
@@ -301,8 +298,7 @@ try {
     // from a ref'd one. This is the one case that cannot be driven: holding the
     // process is a property of the REAL scheduler, so no injected timer stands in.
     const script = path.join(root, "unref-child.ts");
-    // Kill point: above the control's hold, below which the unref'd arm exits.
-    const HOLD_MS = 3_000;
+    const HOLD_MS = 3_000; // kill point: above the hold, below the arm's exit
     writeFileSync(
       script,
       [
