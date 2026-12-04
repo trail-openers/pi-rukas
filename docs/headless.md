@@ -470,7 +470,10 @@ at that depth the payload alone is hundreds of kilobytes of quoting, and real
 `bash` refuses the command for `ARG_MAX` long before it. A driver flag before the
 verb does not hide the call (`pi-rukas-headless --json work 5`, `bun <entry>
 --timeout 30 plan 4`): the finder steps over the CLI's own switches and their
-operands. The reads stay open — `--capabilities` and `--help` as the first word —
+operands. An unknown runner flag with an operand does not hide it either (`bun --cwd
+/tmp <entry> work 5`, `deno run --config d.json <entry> work 5`): the stepper skips the
+leading run of flag words and steps over at most one operand per flag, so a flag whose
+arity the guard has never heard of cannot drop its operand into program position. The reads stay open — `--capabilities` and `--help` as the first word —
 and `--capabilities` keeps that exemption whatever follows it because the entry
 dispatches it before it looks for a verb, while `--help plan` refuses (the entry
 has no help dispatch, so `plan` is the verb it runs). A quoted mention, an `echo`, a
