@@ -31,17 +31,12 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CHILD_GUARDS_PATH } from "../src/child-guards.ts";
 import {
   PATH_GUARD_LOG_ENV,
   type PathWitness,
   installUnstatablePath,
 } from "./lib/lean-tracked-src-guard-path.ts";
-import {
-  GUARD_REFUSAL_TAG,
-  WATCHED_COMPANION,
-  blobOf,
-} from "./lib/lean-tracked-src-guard-paths.ts";
+import { SEAM_MARKER, WATCHED_COMPANION, blobOf } from "./lib/lean-tracked-src-guard-paths.ts";
 
 /** How long the kill arm waits for the seam's first refusal before giving up and killing anyway. */
 const KILL_DEADLINE_MS = 20_000;
@@ -71,7 +66,7 @@ const committedBlob =
   committed.status === 0 ? committed.stdout.trim() : `unreadable:${String(committed.status)}`;
 
 /** `git status --porcelain` over one path: empty while it sits exactly where the commit left it. */
-function porcelain(path: string): { out: string; status: number } {
+function porcelain(path: string): { out: string; status: number | null } {
   const r = spawnSync("git", ["status", "--porcelain", "--", path], {
     cwd: REPO,
     encoding: "utf8",
@@ -107,6 +102,9 @@ type ProbeRun = {
   report: Record<string, unknown> | null;
   witness: PathWitness | null;
   refusals: number;
+  /** What the probe itself reported about the seam: whether the trampoline was the builtin's `statSync`
+   *  when the run ended. Read through the handle in the child, so a seam that no-oped cannot report a pass. */
+  seamInstalled: boolean | undefined;
   stdout: string;
   stderr: string;
   signal: string | null;
@@ -139,10 +137,20 @@ async function runProbe(opts: { killAtWitness?: boolean } = {}): Promise<ProbeRu
       return "";
     }
   };
+  /** Refusals the seam logged for the companion specifically: a line naming another path (or carrying
+   *  no path at all) is not evidence this case provoked anything. */
   const refusalCount = (): number =>
     readLog()
       .split("\n")
-      .filter((l) => l !== "").length;
+      .filter((l) => l !== "")
+      .filter((l) => {
+        try {
+          const record = JSON.parse(l) as { refusedPath?: unknown };
+          return record.refusedPath === CHILD_GUARDS;
+        } catch {
+          return false;
+        }
+      }).length;
   const firstWitness = (): PathWitness | null => {
     const line = readLog()
       .split("\n")
@@ -151,14 +159,22 @@ async function runProbe(opts: { killAtWitness?: boolean } = {}): Promise<ProbeRu
     try {
       const record = JSON.parse(line) as { midRunJson?: string };
       if (record.midRunJson === undefined) return null;
-      const parsed = JSON.parse(record.midRunJson) as Partial<PathWitness>;
-      if (typeof parsed.present !== "boolean" || typeof parsed.entries !== "string") return null;
+      const parsed = JSON.parse(record.midRunJson) as Record<string, unknown>;
+      if (
+        typeof parsed.watched !== "string" ||
+        typeof parsed.present !== "boolean" ||
+        typeof parsed.entries !== "string" ||
+        typeof parsed.porcelain !== "string" ||
+        typeof parsed.porcelainStatus !== "number"
+      ) {
+        return null;
+      }
       return {
-        watched: parsed.watched ?? "",
+        watched: parsed.watched,
         present: parsed.present,
         entries: parsed.entries,
-        porcelain: parsed.porcelain ?? "",
-        porcelainStatus: parsed.porcelainStatus ?? -1,
+        porcelain: parsed.porcelain,
+        porcelainStatus: parsed.porcelainStatus,
       };
     } catch {
       return null;
@@ -197,12 +213,17 @@ async function runProbe(opts: { killAtWitness?: boolean } = {}): Promise<ProbeRu
     if (opts.killAtWitness === true) releaseProbe(stopBar);
   }, 30_000);
 
+  // The refusal the kill arm stops the probe on is the probe's own: `ready` only goes up once the seam
+  // has logged a refusal OF THE COMPANION, so the barrier and the kill both wait on the evidence read
+  // back through the log handle rather than on 'the log has something in it'.
+  const atRefusal = () => probeIsAtRefusal(stopBar) && refusalCount() > 0;
+
   if (opts.killAtWitness === true) {
     const deadline = Date.now() + KILL_DEADLINE_MS;
     // The probe raises its `ready` file only after the seam has written its witness, so this poll catches
     // it at the refusal — the instant the moving probe had the tracked file gone — rather than after it.
     // SIGKILL is not catchable and the probe's stdout never reaches the pipe.
-    while (Date.now() < deadline && !probeIsAtRefusal(stopBar)) {
+    while (Date.now() < deadline && !atRefusal()) {
       await new Promise((r) => setTimeout(r, 5));
     }
     try {
@@ -219,14 +240,23 @@ async function runProbe(opts: { killAtWitness?: boolean } = {}): Promise<ProbeRu
   // Read the log AFTER the child is reaped but BEFORE the temp dir is anyone's to clean: the killed run's
   // rows ask whether the probe reached the refusal at all, and that answer lives only in the seam's log.
   const refusals = refusalCount();
-  const witness = firstWitness();
+  const atInstant = opts.killAtWitness !== true || (signal === "SIGKILL" && refusals > 0);
+  const witness = atInstant ? firstWitness() : null;
   let report: Record<string, unknown> | null = null;
   try {
     report = JSON.parse(stdout.trim()) as Record<string, unknown>;
   } catch {
     /* left null — the rows name the arm that printed no answer */
   }
-  return { report, witness, refusals, stdout, stderr, signal };
+  return {
+    report,
+    witness,
+    refusals,
+    seamInstalled: typeof report?.seamInstalled === "boolean" ? report.seamInstalled : undefined,
+    stdout,
+    stderr,
+    signal,
+  };
 }
 
 // ── 1. WHILE THE PROBE RUNS, THE TRACKED SOURCE IS STILL THERE ────────────────
@@ -251,6 +281,10 @@ async function runProbe(opts: { killAtWitness?: boolean } = {}): Promise<ProbeRu
   assert(
     run.witness?.porcelain === "" && run.witness?.porcelainStatus === 0,
     `and the watched tree was clean in git's own words, mid-run (${JSON.stringify(run.witness)?.slice(0, 160)})`,
+  );
+  assert(
+    run.seamInstalled === true,
+    `the seam landed on the builtin's own statSync rather than a copy of it, so the refusals above are the fault and not a no-op (${JSON.stringify(run.report)})`,
   );
   assert(
     run.report?.crashed === false,
@@ -314,12 +348,20 @@ async function runProbe(opts: { killAtWitness?: boolean } = {}): Promise<ProbeRu
   const log = join(dir, "guard.jsonl");
   writeFileSync(log, "");
   const arm = join(dir, "arm.ts");
+  // The marker question is asked the way the canary will ask it of the probe: through its own
+  // `createRequire` of the builtin, which is the object the seam writes onto. `Symbol.for` reaches the
+  // one registered symbol the names module owns — a private symbol would be unreadable from here.
   writeFileSync(
     arm,
-    `import { installUnstatablePath } from ${JSON.stringify(join(import.meta.dirname, "lib", "lean-tracked-src-guard-path.ts"))};
+    `import { createRequire } from "node:module";
+import { installUnstatablePath } from ${JSON.stringify(join(import.meta.dirname, "lib", "lean-tracked-src-guard-path.ts"))};
+const marker = ${JSON.stringify(SEAM_MARKER)};
+const hasMarker = () => Object.prototype.hasOwnProperty.call(createRequire(import.meta.url)("node:fs").statSync, Symbol.for(marker));
+const beforeInstall = hasMarker();
 const target = ${JSON.stringify(CHILD_GUARDS)};
 const kept = ${JSON.stringify(kept)};
 const handle = installUnstatablePath({ target, witnessDir: ${JSON.stringify(WATCHED_DIR)}, repo: ${JSON.stringify(REPO)} });
+const installedOnBuiltin = hasMarker();
 const { statSync, existsSync } = await import("node:fs");
 let hidden = false;
 try { statSync(target); } catch { hidden = true; }
@@ -330,11 +372,13 @@ const witness = handle.witness();
 handle.dispose();
 let again = false;
 try { statSync(target); again = true; } catch { again = false; }
-process.stdout.write(JSON.stringify({ hidden, others, onDisk, again, entries: witness?.entries ?? "" }));
+process.stdout.write(JSON.stringify({ beforeInstall, installedOnBuiltin, hidden, others, onDisk, again, entries: witness?.entries ?? "" }));
 `,
   );
   const armed = spawnSync(process.execPath, [arm], { cwd: REPO, encoding: "utf8" });
   let view: {
+    beforeInstall?: boolean;
+    installedOnBuiltin?: boolean;
     hidden?: boolean;
     others?: boolean;
     onDisk?: boolean;
@@ -347,6 +391,14 @@ process.stdout.write(JSON.stringify({ hidden, others, onDisk, again, entries: wi
     /* left as {} — the rows below name the arm that answered nothing */
   }
 
+  assert(
+    view.beforeInstall === false,
+    `the builtin's statSync carries no seam marker before the install (${armed.stderr.slice(0, 120)})`,
+  );
+  assert(
+    view.installedOnBuiltin === true,
+    "and the install landed on the builtin's own statSync before anything else bound it — a seam that patched a copy hides nothing and would pass every row below for the wrong reason",
+  );
   assert(
     view.hidden === true,
     `the seam hides the one path it was given (${armed.stderr.slice(0, 120)})`,
@@ -369,19 +421,19 @@ process.stdout.write(JSON.stringify({ hidden, others, onDisk, again, entries: wi
 // calls that move or remove a file, and required to reach the fault through the seam.
 {
   const source = readFileSync(PROBE, "utf8");
-  for (const forbidden of ["renameSync", '"mv"', "unlinkSync", "rmSync", "rename("]) {
-    assert(
-      !source.includes(forbidden),
-      `the probe contains no ${forbidden} call — the companion is hidden by refusing a stat, never by moving a file`,
+  // One pattern, not five substring includes: a quoting difference (`spawnSync('mv', …)`) is precisely how
+  // the moving shape would come back through a list of literals.
+  const moving =
+    /renameSync|unlinkSync|rmSync|['"]mv['"]|\bmv\s|Bun\.spawn|spawnSync\(\s*['"](?:sh|bash|mv|cp|rm)['"]/.exec(
+      source,
     );
-  }
   assert(
-    source.includes("installUnstatablePath"),
-    "the probe hides the companion through the seam rather than substituting for it",
+    moving === null,
+    `the probe contains no file-moving call — the companion is hidden by refusing a stat, never by moving a file (${String(moving?.[0])})`,
   );
   assert(
-    source.includes(GUARD_REFUSAL_TAG) || source.includes("lean-tracked-src-guard-path.ts"),
-    "and it names the seam it depends on, so the two files cannot drift apart silently",
+    /from "\.\/lean-tracked-src-guard-path\.ts"/.test(source),
+    "and it imports the seam module by name, so the two files cannot drift apart silently",
   );
 }
 

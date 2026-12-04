@@ -11,7 +11,8 @@
  *
  * This is that subprocess's body, and the fault is provoked by REFUSING the stat rather than by moving
  * the file (#2808). The shape here used to be `mv`: rename the tracked `src/child-guards.ts` aside,
- * make the call, rename it back. Both of this file's symptoms came from touching a tracked file, and
+ * make the call, then rename it back. Both of this file's symptoms came from touching a tracked file,
+ * and
  * neither could be fixed by doing it more carefully — a test running beside it in the loop's job pool
  * read ENOENT for the whole window, and a probe killed between the two moves left the working copy
  * broken. `installUnstatablePath` answers the preflight's own `statSync` with the ENOENT it would have
@@ -148,5 +149,13 @@ try {
 }
 
 process.stdout.write(
-  `${JSON.stringify({ spawned, ok, reason, preflightNamed, crashed, stoppedAtRefusal })}\n`,
+  `${JSON.stringify({
+    spawned,
+    ok,
+    reason,
+    preflightNamed,
+    crashed,
+    stoppedAtRefusal,
+    seamInstalled: unstatable.markerInstalled(),
+  })}\n`,
 );

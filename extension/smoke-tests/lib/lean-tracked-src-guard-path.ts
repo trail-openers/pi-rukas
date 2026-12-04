@@ -30,9 +30,10 @@
  * with three independent accounts, and `test-smoke-tests-never-move-tracked-src.ts` reads them back.
  */
 
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
-import { blobOf } from "./lean-tracked-src-guard-paths.ts";
+import { SEAM_MARKER, blobOf } from "./lean-tracked-src-guard-paths.ts";
 
 /** Every builtin the seam uses, reached through the CommonJS view so this file holds no static `node:fs`
  *  binding of its own — see the header. */
@@ -59,14 +60,11 @@ function fsBuiltin(): FsBuiltin {
   return createRequire(import.meta.url)("node:fs") as FsBuiltin;
 }
 
-/** The two other builtins the seam needs, as plain calls. */
-function helper<C extends string, A extends unknown[], R>(
-  specifier: C,
-  name: string,
-  ...args: A
-): R {
-  const mod = createRequire(import.meta.url)(specifier) as Record<string, (...a: A) => R>;
-  return mod[name](...args);
+/** `os.tmpdir()`, reached through the CommonJS view like the `node:fs` builtin above. */
+function tmpdir(): string {
+  const mod = createRequire(import.meta.url)("node:os") as { tmpdir?: unknown };
+  if (typeof mod.tmpdir !== "function") throw new Error("node:os tmpdir unavailable");
+  return (mod.tmpdir as () => string)();
 }
 
 /** How many entries of the watched tree one witness carries — enough to show nothing left. */
@@ -76,6 +74,12 @@ const ENTRY_BOUND = 8;
 const NAMED_ENTRIES = ["child-guards.ts", "spawn.ts", "index.ts"];
 /** Byte bound on one witness field: a refusal is one line, and the canary reads it whole. */
 const FIELD_BOUND = 2_048;
+/** How long the witness may wait on `git status` before it is recorded as a timeout rather than as a
+ *  clean tree — a hung git must not read as "nothing moved". Spawns that end this way report
+ *  {@link GIT_TIMEOUT_STATUS}, which no clean tree can produce. */
+const GIT_WITNESS_TIMEOUT_MS = 20_000;
+/** What a witnessed `git status` records when it was killed for taking too long. */
+const GIT_TIMEOUT_STATUS = -2;
 
 /** The env the trampoline reads: the path to hide, and where to record the refusal. */
 export const PATH_GUARD_TARGET_ENV = "PI_ENSEMBLE_TRACKED_SRC_GUARD_PATH_TARGET";
@@ -101,6 +105,17 @@ export type PathGuardRecord = {
   midRunJson?: string;
 };
 
+/** A log line is a refusal only when it names the path the seam refused; anything else is not a record. */
+function asRecord(value: unknown): PathGuardRecord | null {
+  if (typeof value !== "object" || value === null) return null;
+  const candidate = value as { refusedPath?: unknown; midRunJson?: unknown };
+  if (typeof candidate.refusedPath !== "string") return null;
+  return {
+    refusedPath: candidate.refusedPath,
+    ...(typeof candidate.midRunJson === "string" ? { midRunJson: candidate.midRunJson } : {}),
+  };
+}
+
 /** What {@link installUnstatablePath} set up, and how to take it back down. */
 export type UnstatableHandle = {
   /** The path this seam hides — the one the case is about. */
@@ -110,6 +125,11 @@ export type UnstatableHandle = {
   refusals: () => PathGuardRecord[];
   /** The witness taken at the first refusal, or `null` when there was none. */
   witness: () => PathWitness | null;
+  /** Whether the `statSync` the builtin answers with right now is the one this seam installed — the
+   *  marker read back through {@link fsBuiltin}, not through anything the seam holds. A seam that never
+   *  landed (a `node:fs` binding taken before it, a runtime that handed out a copy) hides nothing and
+   *  would otherwise report a pass. */
+  markerInstalled: () => boolean;
   /** Stops hiding the path. The trampoline itself stays installed: writing a fresh `fs.statSync` back
    *  would be a second mutation, which is what detaches an already-bound caller. */
   dispose: () => void;
@@ -137,13 +157,11 @@ function witnessTree(dir: string, repo: string): PathWitness {
       return `${name}:unreadable(${(err as NodeJS.ErrnoException).code ?? String(err)})`;
     }
   });
-  const git = helper<
-    "node:child_process",
-    [string, string[], { cwd: string; encoding: "utf8" }],
-    { stdout?: string; status: number | null }
-  >("node:child_process", "spawnSync", "git", ["status", "--porcelain", "--", dir], {
+  const git = spawnSync("git", ["status", "--porcelain", "--", dir], {
     cwd: repo,
     encoding: "utf8",
+    timeout: GIT_WITNESS_TIMEOUT_MS,
+    killSignal: "SIGKILL",
   });
   return {
     watched: relative(repo, dir),
@@ -152,7 +170,11 @@ function witnessTree(dir: string, repo: string): PathWitness {
     // instead of hiding the state of the rest.
     entries: entries.join(",").slice(0, FIELD_BOUND),
     porcelain: (git.stdout ?? "").replace(/\s+/g, " ").trim().slice(0, FIELD_BOUND),
-    porcelainStatus: git.status ?? -1,
+    // A spawnSync whose own timeout fired reports itself through `killed` (the node types omit it from
+    // this shape) rather than through a status: recorded as its own status so the canary cannot read a
+    // hung git as the empty output of a clean tree.
+    porcelainStatus:
+      (git as { killed?: boolean }).killed === true ? GIT_TIMEOUT_STATUS : (git.status ?? -1),
   };
 }
 
@@ -168,28 +190,10 @@ function enoent(path: string): NodeJS.ErrnoException {
   return err;
 }
 
-/** Reads one log line; `null` when it is not a record. */
+/** Reads one log line; `null` when it is not a refusal record. */
 function readRecord(line: string): PathGuardRecord | null {
   try {
-    return JSON.parse(line) as PathGuardRecord;
-  } catch {
-    return null;
-  }
-}
-
-/** Decodes a witness; `null` when the record carried none, or the JSON was not a witness. */
-function decodeWitness(midRunJson: string | undefined): PathWitness | null {
-  if (midRunJson === undefined) return null;
-  try {
-    const parsed = JSON.parse(midRunJson) as Partial<PathWitness>;
-    if (typeof parsed.present !== "boolean" || typeof parsed.entries !== "string") return null;
-    return {
-      watched: parsed.watched ?? "",
-      present: parsed.present,
-      entries: parsed.entries,
-      porcelain: parsed.porcelain ?? "",
-      porcelainStatus: parsed.porcelainStatus ?? -1,
-    };
+    return asRecord(JSON.parse(line));
   } catch {
     return null;
   }
@@ -206,10 +210,39 @@ function logLines(log: string): string[] {
   return text.split("\n").filter((line) => line !== "");
 }
 
+/** A witness is a witness only when every field was recorded: a partial record is `null`, never a
+ *  default, because the clean values (empty porcelain, status 0) are exactly what the canary's rows
+ *  pass on — a truncated record must fail them rather than satisfy them. */
+function decodeWitness(midRunJson: string | undefined): PathWitness | null {
+  if (midRunJson === undefined) return null;
+  try {
+    const parsed = JSON.parse(midRunJson) as Record<string, unknown>;
+    if (
+      typeof parsed.watched !== "string" ||
+      typeof parsed.present !== "boolean" ||
+      typeof parsed.entries !== "string" ||
+      typeof parsed.porcelain !== "string" ||
+      typeof parsed.porcelainStatus !== "number"
+    ) {
+      return null;
+    }
+    return {
+      watched: parsed.watched,
+      present: parsed.present,
+      entries: parsed.entries,
+      porcelain: parsed.porcelain,
+      porcelainStatus: parsed.porcelainStatus,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Marks the one `statSync` this seam installed, so a second call beside it reuses it instead of
- *  mutating again — the second mutation is what detaches an already-bound caller. A name would not do:
- *  bun's own `statSync` carries the same name, and trusting it silently un-arms the seam. */
-const TRAMPOLINE = Symbol.for("pi-rukas.lean-tracked-src-guard.trampoline");
+ *  mutating again — the second mutation is what detaches an already-bound caller. The symbol is a
+ *  registered one rather than a module-private `Symbol` because the canary asks the same question from
+ *  another interpreter, and the name it registers is owned by the names module. */
+const TRAMPOLINE = Symbol.for(SEAM_MARKER);
 
 /**
  * Hide one path from `statSync` in this process, and witness the tree at the refusal.
@@ -234,12 +267,7 @@ export function installUnstatablePath(opts: {
   const witnessDir = resolve(opts.witnessDir ?? dirname(target));
   const savedTarget = env[PATH_GUARD_TARGET_ENV];
   const savedLog = env[PATH_GUARD_LOG_ENV];
-  const log =
-    savedLog ??
-    join(
-      fs.mkdtempSync(join(helper<"node:os", [], string>("node:os", "tmpdir"), "lean-unstatable-")),
-      "path.jsonl",
-    );
+  const log = savedLog ?? join(fs.mkdtempSync(join(tmpdir(), "lean-unstatable-")), "path.jsonl");
   fs.writeFileSync(log, "");
 
   const original = fs.statSync;
@@ -284,6 +312,7 @@ export function installUnstatablePath(opts: {
     target,
     refusals: () => logLines(log).flatMap((line) => readRecord(line) ?? []),
     witness: () => decodeWitness(readRecord(logLines(log)[0] ?? "")?.midRunJson),
+    markerInstalled: () => Object.prototype.hasOwnProperty.call(fsBuiltin().statSync, TRAMPOLINE),
     dispose: () => {
       if (savedTarget === undefined) delete env[PATH_GUARD_TARGET_ENV];
       else env[PATH_GUARD_TARGET_ENV] = savedTarget;

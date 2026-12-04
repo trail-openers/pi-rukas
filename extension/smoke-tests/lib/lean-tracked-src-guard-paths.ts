@@ -13,8 +13,11 @@ import { createHash } from "node:crypto";
 /** The tracked file the old probe renamed — what the case's own assertions are about. */
 export const WATCHED_COMPANION = "extension/src/child-guards.ts";
 
-/** What the guard prints when it refuses, and what a canary greps a run's output for. */
-export const GUARD_REFUSAL_TAG = "lean-tracked-src-guard:";
+/** The registered symbol the seam stamps on the `statSync` it installed, named here so the seam, the
+ *  probe and the canary ask about one marker. The canary reads it back off the builtin through its own
+ *  `createRequire` — a private symbol would be unreadable from another interpreter, and a plain
+ *  property name would be satisfiable by anything that set the same name. */
+export const SEAM_MARKER = "pi-rukas.lean-tracked-src-guard.trampoline";
 
 /** The blob of a file's bytes, hashed the way git hashes a blob, so it compares to `git hash-object`. */
 export function blobOf(bytes: Uint8Array): string {
