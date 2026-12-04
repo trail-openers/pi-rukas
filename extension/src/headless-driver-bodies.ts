@@ -97,43 +97,79 @@ export function decodedBodies(argvs: readonly (readonly string[])[]): DecodedBod
     const head = words[0] ?? "";
     if (head === "" || !bodyCarryingHead(head)) continue;
     const program = base(head);
-    if (program === "eval") {
-      // `eval` takes no flag: everything after it IS the script, quoted or not —
-      // the reading `nestedVerdict` gives the same head in
-      // `bash-destructive-write.ts`, where the sibling guard decodes it.
-      const body = words.slice(1).join(" ");
-      if (body.trim() !== "") pairs.push({ head, body });
-      continue;
-    }
-    if (program === "parallel") {
-      // `parallel CMD ::: ARGS…`: everything before the first `:::` (or `::::`) is
-      // the command template it runs per input row; the arguments after it are
-      // data. The walker leaves the template as one word, which is the same shape
-      // the sibling memory-write guard records for a single-word `watch` body.
-      const argsAt = words.findIndex((w, i) => (i > 0 && w === ":::") || w === "::::");
-      const body = words
-        .slice(1, argsAt < 0 ? undefined : argsAt)
-        .filter((w) => !w.startsWith("-"))
-        .join(" ");
-      if (body.trim() !== "") pairs.push({ head, body });
-      continue;
-    }
-    // A shell's `-c` operand is the script; its other quoted runs become
-    // `$0`/`$1`… and can carry the call too, so every word after the head is asked.
-    const flagAt = words.findIndex((w, i) => i > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w));
-    if (flagAt < 0) continue;
-    for (const body of words.slice(1)) {
-      if (body.trim() !== "" && !body.startsWith("-")) pairs.push({ head, body });
-    }
-    // With an UNQUOTED operand the shell runs only the FIRST word after `-c` and
-    // the rest become `$0`/`$1`…, so no verb ever reaches the driver — a verb-less
-    // driver run prints usage and exits refused. The joined reading is refused
-    // anyway: asking all the words as one script costs nothing and only
-    // over-refuses a shape that cannot start a verb.
-    const rest = words.slice(flagAt + 1).filter((w) => w.trim() !== "");
-    if (rest.length > 1) pairs.push({ head, body: rest.join(" ") });
+    // One reader per program kind: each returns the script texts that program will
+    // execute, and this loop only pairs them with the head that handed them over.
+    // Order is the verdict's order — the caller takes the first hit.
+    const bodies =
+      program === "eval"
+        ? evalBody(words)
+        : program === "parallel"
+          ? parallelBody(words)
+          : shellBodies(words);
+    for (const body of bodies) pairs.push({ head, body });
   }
   return pairs;
+}
+
+/**
+ * The script `eval` runs: its whole argument list rejoined.
+ *
+ * `eval` accepts no option, so every word after the head is script text, quoted
+ * or not — the reading `nestedVerdict` gives the same head in
+ * `bash-destructive-write.ts`, where the sibling guard decodes it. No script at
+ * all (empty, or blank words only) returns no body.
+ */
+function evalBody(words: readonly string[]): string[] {
+  const body = words.slice(1).join(" ");
+  return body.trim() === "" ? [] : [body];
+}
+
+/**
+ * The template `parallel` runs once per input row.
+ *
+ * In `parallel CMD ::: ARGS…` everything before the first `:::` (or `::::`) is the
+ * command and everything after it is data, so the reader stops at that divider and
+ * drops option words. The walker leaves the template as one word, which is the same
+ * shape the sibling memory-write guard records for a single-word `watch` body. No
+ * template (only options, or only arguments) returns no body.
+ */
+function parallelBody(words: readonly string[]): string[] {
+  const argsAt = words.findIndex((w, i) => (i > 0 && w === ":::") || w === "::::");
+  const body = words
+    .slice(1, argsAt < 0 ? undefined : argsAt)
+    .filter((w) => !w.startsWith("-"))
+    .join(" ");
+  return body.trim() === "" ? [] : [body];
+}
+
+/** A shell option that takes the following word as its command string (`-c`, `-lc`, `-xuc`). */
+const SHELL_C_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/;
+
+/**
+ * The scripts a shell head runs, in the order the verdict asks them.
+ *
+ * Without a `-c`-style option the shell reads a file or stdin, which these words
+ * are not, so nothing is returned. With one, two readings of the same words come
+ * back, per-word first because that is what a quoted operand already is:
+ *
+ * 1. every word after the head that is neither blank nor an option — the operand
+ *    is the script, and the quoted runs after it become the shell's positional
+ *    parameters, which a `bash -c '…' "$call"` puts on the table just as surely;
+ * 2. the words after the option rejoined into one script, which is the
+ *    defence-in-depth reading: with an UNQUOTED operand the shell executes only
+ *    the first word and the remainder become parameters, so no verb can reach the
+ *    driver that way — a verb-less driver run prints usage and exits refused. The
+ *    joined body is asked regardless, since asking it costs nothing and the only
+ *    thing it can do is over-refuse a shape that never starts a verb.
+ */
+function shellBodies(words: readonly string[]): string[] {
+  const flagAt = words.findIndex((w, i) => i > 0 && SHELL_C_FLAG.test(w));
+  if (flagAt < 0) return [];
+  const script = (word: string): boolean => word.trim() !== "" && !word.startsWith("-");
+  const bodies = words.slice(1).filter(script);
+  const rest = words.slice(flagAt + 1).filter((w) => w.trim() !== "");
+  if (rest.length > 1) bodies.push(rest.join(" "));
+  return bodies;
 }
 
 /**
