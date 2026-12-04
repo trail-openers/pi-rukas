@@ -151,9 +151,11 @@ for (const [label, command] of PASSED) {
 // ============================================================
 {
   const generated = REFUSED.filter(([label]) => label.includes(" § "));
-  // 2 verbs × 15 wrappers × 7 shell/flag pairs × 2 body forms = 420.
+  // 2 verbs × 15 wrappers × 7 shell/flag pairs × 2 body forms = 420, plus the
+  // unquoted-payload product: 2 verbs × 4 wrappers × 6 shell/flag pairs × 3 body
+  // fronts = 144.
   assert(
-    generated.length === 420,
+    generated.length === 564,
     `A6: the wrapper/body cross product generated its full cell count (got ${generated.length})`,
   );
   const cells = new Set(generated.map(([label, command]) => `${label}=${command}`));
@@ -162,10 +164,15 @@ for (const [label, command] of PASSED) {
     `A6: no cell of the product is missing (one per verb) (${cells.size} cells / ${generated.length} rows)`,
   );
   assert(
-    generated.every(
-      ([label, command]) => label.split(" § ").length === 3 && /(['"])[^'"]*\1$/.test(command),
-    ),
-    "A6: every generated cell is a wrapper + shell/flag + quoted payload (the only spelling a shell executes)",
+    generated.every(([label, command]) => {
+      const parts = label.split(" § ");
+      // `unquoted` labels carry one extra segment: the payload front, which is not
+      // a wrapper. A quoted payload is the shape a shell executes; an unquoted one
+      // runs no verb and is refused as the joined reading only.
+      const unquoted = parts[0] === "unquoted";
+      return parts.length === (unquoted ? 4 : 3) && (unquoted || /(['"])[^'"]*\1$/.test(command));
+    }),
+    "A6: every generated cell is a wrapper + shell/flag + payload (quoted, or unquoted and refused as the joined reading)",
   );
   // The sibling walker owns the wrapper list the generator draws on: a wrapper
   // the strip rule does not know would put an unstrippable shape in the table.

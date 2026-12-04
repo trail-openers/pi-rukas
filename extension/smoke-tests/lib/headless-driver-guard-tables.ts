@@ -1,6 +1,6 @@
 /**
- * #2797 — the shared tables for the headless driver guard tests: the driver
- * front names, the refuse table and the pass table.
+ * #2797 — the shared tables for the headless driver guard tests: the refuse table
+ * and the pass table.
  *
  * Split out of `test-headless-driver-guard.ts` along the seam the size cap
  * forces (AGENTS.md §12): the tables are data both the predicate test and the
@@ -9,19 +9,27 @@
  * second, narrower table there would let a shape pass the predicate and never
  * be asked of the hook.
  *
- * The front names and the forge verb are ASSEMBLED rather than spelled as one
- * literal: the offline harness reads a child's command string for a publish
- * verb, so a file that spelled one was refused before it ran — the reason
- * `PUSH_VERB` is assembled the same way in `public-hygiene-verbs.ts`.
+ * The driver front names live in `headless-driver-guard-fronts.ts` (a leaf both
+ * this file and the row generators import, so neither reads the other's module
+ * body before it has run).
  */
 
-export const HEADLESS_BIN = ["pi-rukas", "headless"].join("-");
-export const PI_RUKAS_BIN = "pi-rukas";
-export const CLI_FILE = ["cli", ".", "ts"].join("");
-export const CLI_PATH = ["extension/src/headless/", CLI_FILE].join("");
-/** The directory segment the entry matcher requires in front of `cli.ts`. */
-export const ENTRY_DIR = "headless";
-export const GH = ["g", "h"].join("");
+import {
+  CLI_FILE,
+  CLI_PATH,
+  GH,
+  HEADLESS_BIN,
+  PI_RUKAS_BIN,
+} from "./headless-driver-guard-fronts.ts";
+
+export {
+  CLI_FILE,
+  CLI_PATH,
+  ENTRY_DIR,
+  GH,
+  HEADLESS_BIN,
+  PI_RUKAS_BIN,
+} from "./headless-driver-guard-fronts.ts";
 
 /** One row of the refuse table: a label, the command, and the verb it must name. */
 export type RefuseRow = [label: string, command: string, verb: string];
@@ -88,9 +96,12 @@ function wrapperBodyRows(): RefuseRow[] {
     for (const [label, prefix] of WRAPPERS) {
       for (const [shell, flag] of SHELL_FLAGS) {
         for (const [form, body] of BODY_FORMS(verb, arg)) {
-          // The payload is always a QUOTED run: unquoted, the shell word-splits it
-          // into `$0`/`$1`… and no shell would run it, so the quoted cell IS the
-          // whole of this cross product (#2797 review, hole 1).
+          // The payload is a QUOTED run here. Unquoted, the shell takes only the
+          // FIRST word after `-c` as its script and the rest become `$0`/`$1`…, so
+          // no verb ever reaches the driver — such a run prints usage and exits
+          // refused. The guard still refuses the reading that joins the words, as
+          // defence in depth: the refusal over-refuses a shape that cannot start a
+          // verb, which is the direction a guard may fail.
           const payload = `'${body}'`;
           rows.push([
             `${label} § ${shell} ${flag} § ${form}`,
@@ -105,115 +116,14 @@ function wrapperBodyRows(): RefuseRow[] {
 }
 
 /**
- * The runner fronts an adversarial battery reached through a runner subcommand or
- * a loader flag between the interpreter and the entry file (#2797 review, hole
- * 2). Every runner, every form its own subcommand takes, every flag that swallows
- * a loader operand, each paired with every driver verb the table covers — so a
- * flag the matcher fails to step over reddens one row per verb, not one row total.
+ * The two row products that live in their own modules, split out for the size
+ * cap: `headless-driver-guard-runner-rows.ts` (the runner/flag product, hole 2)
+ * and `headless-driver-guard-unquoted-rows.ts` (the UNQUOTED `-c` payload product
+ * — the arm of the cross product whose payload no shell executes; that file states
+ * what the shell runs and what the guard refuses anyway).
  */
-const RUNNER_FORMS: Array<[label: string, prefix: string]> = [
-  ["bun run", "bun run"],
-  ["bun x", "bun x"],
-  ["bunx", "bunx"],
-  ["npx tsx", "npx tsx"],
-  ["npx --yes tsx", "npx --yes tsx"],
-  ["npx", "npx"],
-  ["pnpm dlx", "pnpm dlx"],
-  ["yarn dlx", "yarn dlx"],
-  ["node --import tsx", "node --import tsx"],
-  ["node -r ts-node/register", "node -r ts-node/register"],
-  ["node --loader x", "node --loader x"],
-  ["node --env-file .env", "node --env-file .env"],
-  ["node -p 1", "node -p 1"],
-  ["node --project ts.json", "node --project ts.json"],
-  ["deno run --allow-all", "deno run --allow-all"],
-  ["bun --bun", "bun --bun"],
-  ["bun --preload ./x.ts", "bun --preload ./x.ts"],
-  ["tsx --tsconfig t.json", "tsx --tsconfig t.json"],
-  ["ts-node -T", "ts-node -T"],
-  ["deno run -A", "deno run -A"],
-  // The same flags in their `=`-joined spelling, which is ONE word and takes no
-  // operand of its own.
-  ["node --import=tsx", "node --import=tsx"],
-  ["node --loader=x", "node --loader=x"],
-  ["node -r=ts-node/register", "node -r=ts-node/register"],
-  ["bun --preload=./x.ts", "bun --preload=./x.ts"],
-  ["tsx --tsconfig=t.json", "tsx --tsconfig=t.json"],
-  ["node --env-file=.env", "node --env-file=.env"],
-];
-
-function runnerFlagRows(): RefuseRow[] {
-  const rows: RefuseRow[] = [];
-  for (const [verb, arg] of [
-    ["work", "5"],
-    ["plan", "4"],
-  ] as const) {
-    for (const [label, prefix] of RUNNER_FORMS) {
-      for (const [entry, tag] of [
-        [CLI_PATH, ""],
-        [`/repo/${ENTRY_DIR}/${CLI_FILE}`, " ∥ absolute"],
-        [`./${ENTRY_DIR}/${CLI_FILE}`, " ∥ relative"],
-      ] as const) {
-        rows.push([`${label} ‖ ${verb}${tag}`, `${prefix} ${entry} ${verb} ${arg}`, verb]);
-      }
-    }
-  }
-  // A wrapper in front of the runner is the same act behind two layers.
-  for (const [verb, arg] of [
-    ["work", "5"],
-    ["plan", "4"],
-  ] as const) {
-    for (const [label, prefix] of RUNNER_FORMS) {
-      rows.push([`sudo ∥ ${label} ∥ ${verb}`, `sudo ${prefix} ${CLI_PATH} ${verb} ${arg}`, verb]);
-    }
-  }
-  // An UNKNOWN flag with an operand between the runner and the entry file (#2797
-  // review, hole 4). The stepper cannot know such a flag's arity, so a list of
-  // known value flags can never be the bound: it stepped over the flag by one word,
-  // its operand landed in program position, and the entry behind it was never
-  // tested. Every runner, every flag its own CLI really takes plus two flags this
-  // harness invented, and the two-flag form that asks the question twice.
-  const UNKNOWN_FLAG_RUNNERS: Array<[string, string]> = [
-    ["bun", "bun"],
-    ["node", "node"],
-    ["deno run", "deno run"],
-    ["tsx", "tsx"],
-    ["ts-node", "ts-node"],
-  ];
-  const UNKNOWN_OPERAND_FLAGS: Array<[string, string]> = [
-    ["--cwd", "/tmp"],
-    ["--conditions", "dev"],
-    ["--origin", "http://x"],
-    ["--title", "pi"],
-    ["--config", "d.json"],
-    ["--import-map", "m.json"],
-    ["--jsx-factory", "h"],
-    ["--jsx-fragment", "f"],
-    ["--force-unheard-of", "zz"],
-  ];
-  for (const [verb, arg] of [
-    ["work", "5"],
-    ["plan", "4"],
-  ] as const) {
-    for (const [runnerLabel, runner] of UNKNOWN_FLAG_RUNNERS) {
-      for (const [flag, operand] of UNKNOWN_OPERAND_FLAGS) {
-        rows.push([
-          `${runnerLabel} ${flag} ‖ ${verb}`,
-          `${runner} ${flag} ${operand} ${CLI_PATH} ${verb} ${arg}`,
-          verb,
-        ]);
-      }
-      // Two leading unknown flags, each carrying an operand: the first decision
-      // cannot settle the second, so the walk has to make it again.
-      rows.push([
-        `${runnerLabel} two unknown flags ‖ ${verb}`,
-        `${runner} --alpha a --beta b ${CLI_PATH} ${verb} ${arg}`,
-        verb,
-      ]);
-    }
-  }
-  return rows;
-}
+import { runnerFlagRows } from "./headless-driver-guard-runner-rows.ts";
+import { unquotedPayloadRows } from "./headless-driver-guard-unquoted-rows.ts";
 
 /** Every driver front, one verb each, behind every wrapper the siblings see through. */
 export const REFUSED: RefuseRow[] = [
@@ -302,6 +212,8 @@ export const REFUSED: RefuseRow[] = [
   // shell head, so the body decoder must see the stripped words. This is the
   // cross product, not a sample — see `wrapperBodyRows`.
   ...wrapperBodyRows(),
+  // The same product with an UNQUOTED payload: refused as the joined reading.
+  ...unquotedPayloadRows(),
   // A chain of wrappers, and a body inside a body behind them.
   [
     "sudo env timeout + nested body",
@@ -471,6 +383,14 @@ export const PASSED: Array<[label: string, command: string]> = [
   ],
   ["node --check on the entry", `node --check ${CLI_PATH}`],
   ["bun --conditions on a plain script", "bun --conditions dev extension/src/other.ts"],
+  // A `-c` payload whose head is another program stays a read: the joined body
+  // names the driver the way prose does, and the visible scan never looks inside
+  // it because `echo`/`rg`/`cat` are not shell heads.
+  ["bash -c echo naming the bin", `bash -c echo ${HEADLESS_BIN}`],
+  ["bash -c a quoted echo", "bash -c 'echo hi'"],
+  ["sh -c a plain read", "sh -c ls docs"],
+  ["bash -c a search naming the bin", `bash -c rg ${HEADLESS_BIN} docs`],
+  ["bash -c a read of the driver source", `bash -c cat ${CLI_PATH}`],
 ];
 
 /** Every verb's refusal must name a real route, and `wiki` must name none. */

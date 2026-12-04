@@ -120,10 +120,18 @@ export function decodedBodies(argvs: readonly (readonly string[])[]): DecodedBod
     }
     // A shell's `-c` operand is the script; its other quoted runs become
     // `$0`/`$1`… and can carry the call too, so every word after the head is asked.
-    if (!words.some((w, i) => i > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w))) continue;
+    const flagAt = words.findIndex((w, i) => i > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w));
+    if (flagAt < 0) continue;
     for (const body of words.slice(1)) {
       if (body.trim() !== "" && !body.startsWith("-")) pairs.push({ head, body });
     }
+    // With an UNQUOTED operand the shell runs only the FIRST word after `-c` and
+    // the rest become `$0`/`$1`…, so no verb ever reaches the driver — a verb-less
+    // driver run prints usage and exits refused. The joined reading is refused
+    // anyway: asking all the words as one script costs nothing and only
+    // over-refuses a shape that cannot start a verb.
+    const rest = words.slice(flagAt + 1).filter((w) => w.trim() !== "");
+    if (rest.length > 1) pairs.push({ head, body: rest.join(" ") });
   }
   return pairs;
 }
