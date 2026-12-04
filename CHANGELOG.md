@@ -8,6 +8,14 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.9](https://github.com/trail-openers/pi-rukas/compare/v0.16.8...v0.16.9) (2026-12-04)
+
+
+### Bug Fixes
+
+* **smoke:** isolate the offline suite from the real forge ([#2798](https://github.com/trail-openers/pi-rukas/issues/2798)) ([9256c82](https://github.com/trail-openers/pi-rukas/commit/9256c823245e7be03f48475e8c384626beb9a138))
+* **verify:** report a chatty gate's output overflow as an overflow, not a timeout ([#2811](https://github.com/trail-openers/pi-rukas/issues/2811)) ([3467de6](https://github.com/trail-openers/pi-rukas/commit/3467de657473f5d378ca71e4dc1d0f061144372f))
+
 ## [0.16.8](https://github.com/trail-openers/pi-rukas/compare/v0.16.7...v0.16.8) (2026-12-03)
 
 
