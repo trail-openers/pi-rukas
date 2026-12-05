@@ -14,7 +14,7 @@ import type { OperatorDirectives } from "./plan-directives.ts";
 import type { AngleFindings } from "./plan-draft.ts";
 import { draftSpec } from "./plan-draft.ts";
 import { haltResult } from "./plan-driver-halt.ts";
-import { piSpecReservation } from "./plan-pi-spec.ts";
+import { PI_SPEC_MAX_CRITERIA, piSpecReservation } from "./plan-pi-spec.ts";
 import { type PlanProvenance, provenanceReservation } from "./plan-provenance.ts";
 import type { PlanPhaseTiming, PlanResult, PlanType } from "./plan-types.ts";
 import { planTitle } from "./plan-types.ts";
@@ -85,9 +85,9 @@ export type Phase3Outcome = { halt: PlanResult } | ({ halt?: undefined } & Phase
  * BODY_BUDGET (a reservation nothing checks is a reservation that drifts).
  *
  * The block's reservation is a CONSTANT derived from the bounds in `piSpecFromDraft`
- * (`PI_SPEC_PROBLEM_MAX_CHARS` title, at most 12 criteria at the criterion bound
- * each) plus the width of the
- * omission line, so it can never under-count whatever the draft says. The earlier
+ * (a title at `PI_SPEC_PROBLEM_MAX_CHARS`, at most `PI_SPEC_MAX_CRITERIA` criteria
+ * at the criterion bound each) plus the width of the omission line, so it can never
+ * under-count whatever the draft says. The earlier
  * version measured a rendered section, which meant a third `draftSpec` call per run
  * and a reservation computed on a render the fitter had thrown away (#1383).
  */
