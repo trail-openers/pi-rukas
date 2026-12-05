@@ -25,6 +25,7 @@
 
 import { constants, accessSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { aotExtensionArgs } from "./child-extension-load.ts";
 import { trace } from "./trace.ts";
 
 export type PiBinSource = "env" | "package" | "path" | "argv";
@@ -258,9 +259,12 @@ export function _resetPiBinaryCache(): void {
  * getPiInvocation in spawn-support.ts, but now backed by the explicit
  * resolution order (argv → env → package → path).
  * No behaviour change for children spawned from an interactive Pi session
- * (source === "argv" → same command + args as before).
+ * (source === "argv" → same command + args as before). Every child invocation
+ * passes through here, so this is where `aot` swaps the `--extension` sources
+ * for their bundles (child-extension-load.ts).
  */
-export function getPiInvocation(args: string[]): { command: string; args: string[] } {
+export function getPiInvocation(sourceArgs: string[]): { command: string; args: string[] } {
+  const args = aotExtensionArgs(sourceArgs);
   const resolved = resolvePiBinarySync();
   reportResolutionWarning(resolved);
   if (resolved.source === "argv" && resolved.script) {

@@ -19,8 +19,10 @@
  * to the repo root (children used to inherit the parent process cwd — a
  * latent wrong-repo hazard for the gh/vipune searches they run).
  */
+import path from "node:path";
 import type { DispatchHost } from "./async-jobs-lifecycle.ts";
 import type { dispatchCore } from "./dispatch.ts";
+import { SRC_DIR } from "./extension-dir.ts";
 import { DESCRIPTOR_DATA_FRAMING, anglePromptsFor } from "./plan-angles.ts";
 import type { AngleFindings, MechanicalInventory, PlanItemKind } from "./plan-draft.ts";
 import { extractPlanItems, renderPriorContext } from "./plan-draft.ts";
@@ -64,7 +66,7 @@ export const PLAN_DISPATCH_TIMEOUT_MS = 30 * 60_000;
  * Companion-extension path for the Phase-2 children (report_plan_item).
  * Follows LENS_REPORTER_PATH / POLICY_REPORTER_PATH exactly.
  */
-export const PLAN_REPORTER_PATH = `${__dirname}/plan-reporter.ts`;
+export const PLAN_REPORTER_PATH = path.join(SRC_DIR, "plan-reporter.ts");
 
 /**
  * The extra args the Phase-2 investigation children run with: no skills

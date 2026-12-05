@@ -16,7 +16,6 @@
  * `--no-extensions` (`buildChildArgs`); never auto-discovered.
  */
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import {
@@ -24,17 +23,14 @@ import {
   blockedClaimToolDescription,
   blockedReasonDescription,
 } from "../blocked-claim-invitation.ts";
+import { SRC_DIR } from "../extension-dir.ts";
 
 /**
  * Where this file lives: the extension's source directory, so `--extension` gets
  * the real path and `statReporterPath` can preflight it before the spawn.
- * `fileURLToPath(import.meta.url)` rather than `__dirname`, which jiti does not
- * define for an ES module.
+ * Named from extension-dir.ts, which also holds when this runs from a bundle.
  */
-export const BLOCKED_REPORTER_PATH = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "build-blocked-reporter.ts",
-);
+export const BLOCKED_REPORTER_PATH = path.join(SRC_DIR, "lean", "build-blocked-reporter.ts");
 
 interface BlockedInput {
   conflicts: Array<{ path: string; reason: string }>;
