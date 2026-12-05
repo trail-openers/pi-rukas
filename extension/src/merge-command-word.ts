@@ -209,6 +209,19 @@ function deniedHead(w: string, rest: readonly string[]): boolean {
  * `ls /usr/bin/ssh merge-notes.md` answer none: the launcher name is an argument
  * with nothing beside it shaped like a command.
  */
+
+/** Whether any word of the segment NAMES a program able to run one of its own words. */
+function hasRunnerWord(words: readonly string[]): boolean {
+  return words.some((w) =>
+    RUNNER_WORDS.has((w.includes("/") ? (w.split("/").pop() ?? w) : w).toLowerCase()),
+  );
+}
+
+/** Whether any word of the segment is a long option whose NAME says its argument is code. */
+function hasLongCodeName(words: readonly string[]): boolean {
+  return words.some((w) => w.startsWith("--") && isLongCodeFlagName(w));
+}
+
 function hasPayloadWord(words: readonly string[], raw: string): boolean {
   for (const w of words) {
     // The two payload shapes are asked of what bash hands the PROGRAM (`argv`), not
@@ -217,7 +230,16 @@ function hasPayloadWord(words: readonly string[], raw: string): boolean {
     // `python3 script.py --why "the merge guard …"` — a file run whose prose spells
     // the word, which #2390 releases.
     if (deniedText(w) || FORGE_CLIS.has(w.toLowerCase())) return true;
-    if (isGluedCodeFlag(w)) return true;
+    // A flag whose payload is GLUED into the same word (`-e"system('…')"`,
+    // `--eval="…"`) is one word the guard never opened, and a payload is only
+    // evidence when something can READ it: the segment must also name a program
+    // able to run one of its own words (`RUNNER_WORDS`) or carry a long code-option
+    // NAME (`--cmd`, `--run`, …). A glued code flag sitting alone in another tool's
+    // own arguments (`vipune add --eval=merge`, `vipune add -c merge`) is that tool's
+    // switch spelled as one word, not a hand-off — reading it as a payload held every
+    // command carrying such a switch anywhere, the over-refusal #2390 exists to
+    // remove.
+    if (isGluedCodeFlag(w) && (hasRunnerWord(words) || hasLongCodeName(words))) return true;
   }
   // A word bash built from more than one token — the lexer gives `gh pr merge 1` as
   // ONE word for a quoted `'gh pr merge 1'` — is the shape a launcher or a runner

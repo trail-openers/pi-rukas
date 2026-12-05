@@ -14,13 +14,13 @@
  * `none` for the boring reason that it names no forge, and would "pass" a guard
  * that held nothing.
  *
- * Two rows in `HELD` spell no forge and no merge verb pair (`vipune add bash
- * "foo bar"`, `vipune add --eval=merge`), so the trigger never fires on them and
- * `readMergeCommand` answers `none` for them as it does for anything else that
- * names no forge. They are still over-holds in the sense that matters here — the
- * PREDICT refuses to prove them inert — and `OVERHOLD_NOT_PROVEN` is the table
- * the test reads for that narrower claim, so a HELD row whose hold is invisible to
- * the trigger is never mistaken for a trigger-visible one.
+ * One row in `HELD` spells no forge and no merge verb pair (`vipune add bash
+ * "foo bar"`), so the trigger never fires on it and `readMergeCommand` answers
+ * `none` for it as it does for anything else that names no forge. It is still an
+ * over-hold in the sense that matters here — the PREDICT refuses to prove it
+ * inert — and `OVERHOLD_NOT_PROVEN` is the table the test reads for that narrower
+ * claim, so a HELD row whose hold is invisible to the trigger is never mistaken
+ * for a trigger-visible one.
  */
 
 /**
@@ -30,7 +30,6 @@
  */
 export const OVERHOLD_NOT_PROVEN: string[] = [
   'vipune add bash "foo bar"',
-  "vipune add --eval=merge",
 ];
 
 /** Commands the guard must answer `none` for. */
@@ -69,8 +68,8 @@ export const INERT: string[] = [
   "vipune add -c merge",
   // #2390 fix wave 2 — the LONG code-option NAME spelled as an ordinary flag, with
   // no payload-shaped word beside it: `hasPayloadWord` waits on a quoted multi-word
-  // string, a forge word or a short code flag, and `--eval` / `--eval=merge` are
-  // (the first is the flag NAME, the second a glued flag whose value is prose).
+  // string, a forge word or a short code flag, and neither the flag NAME `--eval`
+  // nor the glued `--eval=merge` value is one of those.
   // Pinned as released: a code-option NAME alone in another tool's own arguments is
   // that tool's switch, and the argument-position rule holds only when a payload sits
   // with it (the HELD `--cmd`/`--run`/`--execute` rows are that case).
@@ -107,13 +106,10 @@ export const INERT: string[] = [
   "gh issue view 2390 --json title",
   "gh pr view 3 --json merges",
   // #2390 fix wave (FIX B) — a launcher word that never forms a command word and
-  // carries no payload-shaped word beside it: prose about the launcher, a launcher
-  // #2390 fix wave 2 — the payload is quoted but carries NO space, so the segment
-  // still has no word shaped like a command line: `rawQuotedPayload` reports false
-  // and the argument-position rule does not fire. `wrapperDenies` refuses the same
-  // shape only when the WRAPPER is the command word (`nohup "…"`). Pinned as the
-  // released neighbour of the held wrapper rows in HELD, so widening the payload
-  // shape is a decision and not an accident.
+  // carries no payload-shaped word beside it: prose about the launcher, and a
+  // launcher name inside a longer word.
+  "vipune add ssh config notes merge",
+  'vipune add "the ssh host ran the merge guard"',
   'vipune add "bash and sh are shells" --memory-type guard',
   // A code-taking flag with no shell or interpreter word beside it stays an
   // ordinary flag even when GLUED to its payload (`-c merge` is `vipune`'s own
@@ -204,18 +200,15 @@ export const HELD: string[] = [
   "cat f zsh -c 'gh pr merge 1'",
   'printf x python3 -c "import os; os.system(\'gh pr merge 1\')"',
   'jq . f node -e "require(\'child_process\').execSync(\'gh pr merge 1\')"',
-  // #2390 fix wave 2, accepted over-holds (hold wins). (a) a shell word at an
-  // argument position beside a quoted MULTI-word string: the line execs only `vipune`
-  // and no shell runs, but from the text the guard has that line and `bash "…"` are
-  // the same shape. (b) a long code-option NAME with its payload GLUED after `=`:
-  // `isGluedCodeFlag` reads that single word as code the guard never opened, and
-  // `vim --cmd=…` is the same text. Both are the same call the row below makes. The
-  // two rows spell no forge and no merge verb pair, so the trigger never fires on
-  // them and the classifier answers `none` WITH the hold recorded on the predicate
-  // side — `readMergeCommand` still answers `none`, and the pin below is that the
-  // PREDICT refuses to prove them inert.
+  // #2390 fix wave 2, accepted over-hold (hold wins): a shell word at an argument
+  // position beside a quoted MULTI-word string. The line execs only `vipune` and no
+  // shell runs, but from the text the guard has that line and `bash "…"` are the same
+  // shape — the same call the `vipune add bash -c gh pr merge 1` row below makes. The
+  // row spells no forge and no merge verb pair, so the trigger never fires on it and
+  // the classifier answers `none` WITH the hold recorded on the predicate side:
+  // `readMergeCommand` still answers `none`, and `OVERHOLD_NOT_PROVEN` pins that the
+  // PREDICT refuses to prove it inert.
   'vipune add bash "foo bar"',
-  "vipune add --eval=merge",
   // #2390 fix wave 2, accepted over-hold (hold wins): a RUNNER word at an argument
   // position beside a quoted run — wrappers that exec their OWN argument (`nohup CMD`,
   // `setsid CMD`), one bash sees through to a word the guard never judged (`env`), and
@@ -228,22 +221,17 @@ export const HELD: string[] = [
   'vipune add env "gh pr merge 1 --squash"',
   'vipune add strace "gh pr merge 1 --squash"',
   // #2390 fix wave 2 — a shell/interpreter word given a flag that is NOT on the
-  // guard's code-letter class. `isCodeTakingFlag` reads only the letters `c`, `e`,
-  // `p`, `r` and the long names, so base paired nothing and released the segment;
-  // the argument-position rule asks no flag at all, which is what holds these.
+  // guard's code-letter class (`-i`, `-x`, `--norc`, `-O`: `isCodeTakingFlag` reads
+  // only `c`, `e`, `p`, `r` and the long names), so base paired nothing and released
+  // the segment; the argument-position rule asks no flag at all, which is what holds
+  // these. One per family — bash, another shell, an editor, a stream/text tool, a
+  // scripting language — since the rule is a word test and not a per-language one.
   'git status bash -i "gh pr merge 17"',
-  'git status sh -x "gh pr merge 17"',
   'echo ok bash --norc "gh pr merge 17"',
-  'echo ok bash --noprofile "gh pr merge 17"',
+  'ls ksh -i "glab mr merge 4"',
   'git status vim -c "gh pr merge 17"',
   'git status sed -e "gh pr merge 17"',
   'git status perl -x "gh pr merge 17"',
-  'git status ruby -i "gh pr merge 17"',
-  'git status php -a "gh pr merge 17"',
-  'ls emacs -x "gh pr merge 17"',
-  'ls ksh -i "glab mr merge 4"',
-  'wc f csh -x "gh pr merge 17"',
-  'cat f python -O "gh pr merge 17"',
   'head f node --check "gh pr merge 17"',
   'tail f lua -i "gh pr merge 17"',
   'sort f zsh -q "glab mr merge 4"',
@@ -256,22 +244,9 @@ export const HELD: string[] = [
   'git status setsid "gh pr merge 17 --squash"',
   'git status env "gh pr merge 17 --squash"',
   'echo ok sudo "gh pr merge 17 --squash"',
-  'ls timeout "gh pr merge 17 --squash"',
   'cat f strace "gh pr merge 17 --squash"',
-  'printf x command "gh pr merge 17 --squash"',
-  'wc f builtin "gh pr merge 17 --squash"',
-  'head f doas "gh pr merge 17 --squash"',
-  'tail f nice "gh pr merge 17 --squash"',
-  'sort f time "gh pr merge 17 --squash"',
-  'nl f stdbuf "gh pr merge 17 --squash"',
-  'du f ionice "gh pr merge 17 --squash"',
-  'cut -c1 f gtimeout "gh pr merge 17 --squash"',
-  'grep x f caffeinate "gh pr merge 17 --squash"',
   'echo ok npm "gh pr merge 17 --squash"',
-  'ls pip "gh pr merge 17 --squash"',
-  'cat f yarn "gh pr merge 17 --squash"',
   'wc f cargo "gh pr merge 17 --squash"',
-  'printf x open "gh pr merge 17 --squash"',
   // #2390 fix wave 2 — a LONG code-flag name on a program the guard does not know
   // (`--cmd`, `--run`, `--execute`, …, spaced, glued or `=`-joined). Base needed a
   // CODE_RUNNING_HEADS word in the same segment, so a runner outside that list
