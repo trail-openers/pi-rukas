@@ -71,7 +71,6 @@
  */
 
 import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
-import { INERT } from "./merge-inert-write.ts";
 import {
   ARITHMETIC,
   ASSIGNMENT,
@@ -89,6 +88,7 @@ import {
   wordKey,
 } from "./merge-command-classify.ts";
 import {
+  CODE_RUNNING_HEADS,
   CODE_RUNNING_PACKAGE_VERBS,
   CODE_TAKEN_HEADS,
   COMMAND_WORD_ONLY,
@@ -97,10 +97,10 @@ import {
   GH_NON_LANDING_PAIRS,
   INERT_CODE_LETTER_OPTIONS,
   INTERPRETERS,
-  CODE_RUNNING_HEADS,
   LAUNCHING_HEADS,
   PACKAGE_MANAGERS,
 } from "./merge-command-words.ts";
+import { INERT } from "./merge-inert-write.ts";
 
 import { MERGE_COMMAND_SIZE_BOUND } from "./merge-size.ts";
 
@@ -170,11 +170,7 @@ function deniedHead(w: string, rest: readonly string[]): boolean {
 }
 
 /** Whether one word of a command line names something this predicate cannot excuse. */
-function deniedWord(
-  w: string,
-  codeTakenSegment: boolean,
-  codeFlag: boolean,
-): boolean {
+function deniedWord(w: string, codeTakenSegment: boolean, codeFlag: boolean): boolean {
   if (w === "-") return true; // `python3 - <<EOF`, `node -`: code from stdin.
   if (deniedText(w)) return true; // forge CLI, runner, HTTP client, wrapper — in any spelling
   // #2390 fix wave — the whole-segment half of the rule. A segment that carries a
@@ -407,8 +403,7 @@ export function isCommandWordExempt(command: string): boolean {
     // The word bash would EXEC for this segment: a bare word keys to itself, a path
     // to its final segment, because `bin/bash -c '…'` and `/usr/local/bin/bash -c '…'`
     // are the same program as `bash -c '…'`. Every runner test below compares this.
-    const baseOf = (w: string): string =>
-      wordKey(w.includes("/") ? (w.split("/").pop() ?? w) : w);
+    const baseOf = (w: string): string => wordKey(w.includes("/") ? (w.split("/").pop() ?? w) : w);
     const headBase = baseOf(head ?? "");
     // The command word is a shell or interpreter, so the segment's OWN options are
     // code-taking flags and `deniedWord` reads them word by word: `bash -p '…'` is a
@@ -462,9 +457,7 @@ export function isCommandWordExempt(command: string): boolean {
     // segment whose own command word is a shell or interpreter runs code whatever else it
     // carries, its flags read word by word by `deniedWord`.
     const inertName =
-      head !== undefined &&
-      INERT.has(head.toLowerCase()) &&
-      !LAUNCHING_HEADS.has(headBase);
+      head !== undefined && INERT.has(head.toLowerCase()) && !LAUNCHING_HEADS.has(headBase);
     // ── Can a code-taking flag hand a word of this segment to a program? ──────────────
     //
     // THE RUNNER HALF, `hasRunner`: some word names a program able to run code — a shell,

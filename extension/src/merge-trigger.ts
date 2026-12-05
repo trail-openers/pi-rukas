@@ -22,8 +22,8 @@
  */
 
 import { simpleCommands } from "./bash-destructive-write.ts";
-import { CODE_FLAG_SHORT } from "./merge-command-classify.ts";
 import { type HoldReason, gluedShortValue } from "./merge-allowlist.ts";
+import { CODE_FLAG_SHORT } from "./merge-command-classify.ts";
 import {
   BRACE_EXPANSION,
   FORGE_WORD,

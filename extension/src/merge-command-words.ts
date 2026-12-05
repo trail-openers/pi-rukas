@@ -267,6 +267,7 @@ export const LAUNCHING_HEADS = new Set([
  * fail-closed reading: an option the guard knows nothing about is a code flag.
  */
 export const INERT_CODE_LETTER_OPTIONS = new Set([
+  "vipune",
   // #2390 — the memory-write CLI at the centre of the reported false hold: its own
   // `-c` / `--eval`-shaped options are its flags with their values, never code handed
   // to the shell word that happens to sit in its prose arguments.
@@ -469,4 +470,3 @@ export const READ_ONLY_GH = new Set([
  * are one answer.
  */
 export const CODE_RUNNING_HEADS = new Set([...CODE_TAKEN_HEADS, ...LAUNCHING_HEADS]);
-
