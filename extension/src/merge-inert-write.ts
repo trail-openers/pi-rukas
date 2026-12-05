@@ -38,8 +38,8 @@
  */
 
 /** Command words whose execution reaches no forge, whatever their arguments. */
-const TEXT_WRITERS = new Set(["cat", "printf", "echo"]);
-const INERT = new Set([...TEXT_WRITERS, "mkdir", "true"]);
+export const TEXT_WRITERS = new Set(["cat", "printf", "echo"]);
+export const INERT = new Set([...TEXT_WRITERS, "mkdir", "true"]);
 
 /** One simple command of a split command line. */
 export interface Segment {

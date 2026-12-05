@@ -31,6 +31,7 @@
 import type { MergeCommand } from "../src/merge-allowlist.ts";
 import { readMergeCommand } from "../src/merge-allowlist.ts";
 import { isCommandWordExempt } from "../src/merge-command-word.ts";
+import { LAUNCHING_HEADS } from "../src/merge-command-words.ts";
 import { HELD, INERT } from "./lib/merge-inert-command-fixtures.ts";
 import { REFUSED } from "./lib/merge-allowlist-fixtures.ts";
 import {
@@ -79,6 +80,19 @@ assert(
 );
 
 // ------------------------------------------------------------ not a way round the guard
+// The launching heads are a DENY list, so the list itself is pinned: a row whose
+// head is not on it means the table and the vocabulary drifted apart, and a
+// deleted entry would otherwise be invisible to the rows below (each row still
+// holds through some other rule, or it would not be a row).
+for (const cmd of HELD) {
+  const head = (cmd.trim().split(/\s+/)[0] ?? "").toLowerCase();
+  if (!/^(ssh|docker|kubectl|su|tmux|flock|nsenter|chroot)\b/.test(head)) continue;
+  assert(
+    LAUNCHING_HEADS.has(head),
+    `the held launching row \`${cmd.slice(0, 40)}\` names a word on LAUNCHING_HEADS`,
+  );
+}
+
 for (const cmd of HELD) {
   assert(!isCommandWordExempt(cmd), `not exempt: ${JSON.stringify(cmd.slice(0, 70))}`);
   const m = readMergeCommand(cmd);

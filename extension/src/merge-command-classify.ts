@@ -106,6 +106,23 @@ export const CODE_FLAG_LONG = /^--(?:eval|print|command|exec)$/i;
 export const LONG_FLAG_WITH_CODE_WORD = /^--[a-z0-9-]*(?:eval|print|command|exec)$/i;
 
 /**
+ * The bare (extension-free, `/`-free) spelling of the deny sets, as a word
+ * matcher. `deniedText` compares `DENIED_WORDS` / `FORGE_CLIS` on the lowered
+ * word; this is the same comparison expressed once so a caller that must ask the
+ * deny question of a WORD WITHOUT lowering the whole command — the predicate's
+ * whole-segment code-flag rule, which has to tell `vipune add -c merge` from
+ * `vipune add bash -c merge` — asks it of one set rather than a second copy of
+ * the names.
+ */
+export const DENIED_BARE = new RegExp(
+  `^(?:${[...DENIED_WORDS, ...FORGE_CLIS]
+    .filter((w) => !w.includes("/") && !w.includes("\\"))
+    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|")})$`,
+  "i",
+);
+
+/**
  * The comparison key for the FINAL `/`-separated segment of a word — what bash
  * would exec when the command is named by path. Lowercase, with that segment's
  * dotted extension stripped, exactly as `wordKey` treats one segment.
@@ -154,6 +171,7 @@ export function wordKey(w: string): string {
  * denied word glued to a flag letter (`-xargs`, the `--exec` of a false hold).
  */
 export function deniedText(w: string): boolean {
+  if (DENIED_BARE.test(w)) return true; // `gh`, `curl`, `xargs`, … in any case
   const lower = w.toLowerCase();
   if (FORGE_CLIS.has(lower)) return true;
   if (FORGE_PREFIX.test(lower)) return true; // `hubcli`, `ghcli`, `glabx`

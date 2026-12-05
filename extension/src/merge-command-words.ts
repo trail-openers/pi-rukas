@@ -182,6 +182,7 @@ export const INTERPRETERS = new Set([
  * read: a tool outside this list has options the guard knows nothing about, so its
  * `--eval` is prose and its `-c` is its own flag.
  */
+
 export const CODE_TAKEN_HEADS = new Set([
   "sh",
   "bash",
@@ -252,6 +253,7 @@ export const LAUNCHING_HEADS = new Set([
   "pkexec",
   "firejail",
   "bwrap",
+  "watch",
 ]);
 
 /**
@@ -265,6 +267,10 @@ export const LAUNCHING_HEADS = new Set([
  * fail-closed reading: an option the guard knows nothing about is a code flag.
  */
 export const INERT_CODE_LETTER_OPTIONS = new Set([
+  // #2390 — the memory-write CLI at the centre of the reported false hold: its own
+  // `-c` / `--eval`-shaped options are its flags with their values, never code handed
+  // to the shell word that happens to sit in its prose arguments.
+  "vipune",
   "mkdir",
   "rmdir",
   "mktemp",
@@ -450,3 +456,18 @@ export const READ_ONLY_GH = new Set([
   "repo view",
   "extension list",
 ]);
+
+/**
+ * The words naming a program able to RUN a word of the line as code: every shell,
+ * every interpreter, and every launcher that hands its own arguments to a program
+ * (`ssh host CMD`, `docker exec C CMD`, `kubectl exec P -- CMD`, `su USER -c CMD`).
+ * Named apart from `CODE_TAKEN_HEADS` (whose question is whether a segment's FLAGS
+ * may be read) and from `LAUNCHING_HEADS` (whose question is whether a word in
+ * COMMAND position is refused outright), because the question this set answers is
+ * the segment-level one: one of these anywhere in a segment that also hands it code
+ * is that payload's reader, in any position. Comparison is on what bash would EXEC
+ * — the word itself, or a path's final segment — so `/usr/local/bin/bash` and `bash`
+ * are one answer.
+ */
+export const CODE_RUNNING_HEADS = new Set([...CODE_TAKEN_HEADS, ...LAUNCHING_HEADS]);
+
