@@ -565,7 +565,23 @@ export function isCommandWordExempt(command: string): boolean {
     // --squash'` run a shell whose command string is one quoted word no word
     // comparison ever opened, and a text writer's inertness does not un-run it.
     const codeFlagAt = (x: string, i: number): boolean => {
-      if (i <= 0 || i < readableFrom || !codeFlagWord(x)) return false;
+      if (i <= 0 || !codeFlagWord(x)) return false;
+      // THE RULE, in one place: a code-spelled flag hands a word of the line to a
+      // program as code only where the guard reads the options OF THE WORD THE FLAG
+      // BELONGS TO. The owner is the word before it, except at the command position,
+      // where it is the command word itself. The guard reads a tool's options when the
+      // tool is a shell, an interpreter or a launcher (`readsOptionsOf`) and nobody
+      // else's: for any other tool `-c`/`-e`/`-p`/`--print` is its own flag with its
+      // own value, and the word beside it is an argument it never execs. That is the
+      // reported false hold — `vipune add bash -c merge` is vipune's argv of four
+      // words, `-c` vipune's switch — and its held neighbour is the pairing: FIX 1's
+      // `echo ok sh -c 'gh pr merge 1'` and `git status bash -c 'gh pr merge 17
+      // --squash'`, where the flag belongs to a bare SHELL word and the payload is
+      // one quoted word no word comparison ever opened. A head the guard DOES read is
+      // read word by word from the flag after it, so `bash -p '…'` holds on the flag
+      // alone (#2390 R1); a head it cannot read is read from after its own option run
+      // (`readableFrom`), so a tool's own flags never reach the rule at all.
+      if (i < readableFrom) return false;
       // THE HEAD, at the command position: the flag belongs to the command word, and
       // hands code only where the guard reads that tool's options — a shell, an
       // interpreter or a launcher. Asked of the whole segment with no owner, this is
@@ -695,7 +711,15 @@ export function isCommandWordExempt(command: string): boolean {
       // `codeFlagAt` above), and never of a segment whose command word execs nothing
       // (`inertName`). Both are needed: drop the first and `vipune add bash -c merge`
       // is held, drop the second and FIX 1's `echo ok sh -c 'gh pr merge 1'` is freed.
-      if (deniedWord(w, codeTaken, codeRunning && !inertName)) return false;
+      // The word rules are unconditional; the two segment-level halves of `deniedWord`
+      // — a runner word counted as an ordinary word, and the code-taking flags — are
+      // asked only of a segment that hands a word to a program as code (`codeRunning`,
+      // `codeFlagAt` above), and never of a segment whose command word execs nothing
+      // (`inertName`). Both are load-bearing: without the first, `vipune add bash -c
+      // merge` is held; without the second, FIX 1's `echo ok sh -c 'gh pr merge 1'`
+      // is freed. A text writer's inertness does not un-run the shell its arguments
+      // name, because there the flag's owner is the shell, not the writer.
+      if (deniedWord(w, codeTaken, hasCodeFlag && !inertName)) return false;
     }
     if (codeTaken && /<<</.test(words.join(" "))) return false;
     if (deniedPackageVerb(words)) return false;
