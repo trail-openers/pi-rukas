@@ -573,43 +573,22 @@ export function isCommandWordExempt(command: string): boolean {
     // comparison ever opened, and a text writer's inertness does not un-run it.
     const codeFlagAt = (x: string, i: number): boolean => {
       if (i <= 0 || !codeFlagWord(x)) return false;
-      // THE HEAD: an option carried by the command word's own leading run is that
-      // tool's own flag with its own value. The guard does not read the options of a
-      // tool it cannot name, so such a flag never hands anything to a word of the line
-      // — `vipune add -c merge` and `vipune add bash -c merge` carry no code flag at
-      // all (`-c` is vipune's switch, `bash` one of its arguments), which is the
-      // reported false hold. A head the guard DOES read (a shell, interpreter or
-      // launcher) is read word by word, so its own `-c`/`-p` is the hand-off.
-      if (i < readableFrom) return false;
-      // THE RULE, in one place: a code-spelled flag hands a word of the line to a
-      // program as code only where the guard reads the options OF THE WORD THE FLAG
-      // BELONGS TO. The owner is the word before it, except at the command position,
-      // where it is the command word itself. The guard reads a tool's options when the
-      // tool is a shell, an interpreter or a launcher (`readsOptionsOf`) and nobody
-      // else's: for any other tool `-c`/`-e`/`-p`/`--print` is its own flag with its
-      // own value, and the word beside it is an argument it never execs. That is the
-      // reported false hold — `vipune add bash -c merge` is vipune's argv of four
-      // words, `-c` vipune's switch — and its held neighbour is the pairing: FIX 1's
-      // `echo ok sh -c 'gh pr merge 1'` and `git status bash -c 'gh pr merge 17
-      // --squash'`, where the flag belongs to a bare SHELL word and the payload is
-      // one quoted word no word comparison ever opened. A head the guard DOES read is
-      // read word by word from the flag after it, so `bash -p '…'` holds on the flag
-      // alone (#2390 R1); a head it cannot read is read from after its own option run
-      // (`readableFrom`), so a tool's own flags never reach the rule at all.
-      if (i < readableFrom) return false;
-      // THE HEAD, at the command position: the flag belongs to the command word, and
-      // hands code only where the guard reads that tool's options — a shell, an
-      // interpreter or a launcher. Asked of the whole segment with no owner, this is
-      // the reported false hold: `vipune add bash -c merge` carries `-c` as vipune's
-      // own switch, so nothing of the line is handed code and `bash` is argv.
-      // THE PAIRING: at the command position the flag is the head's own (and a shell
-      // or interpreter head takes code, so `bash -c` holds on the flag alone); after
-      // any other word it belongs to THAT word, and hands code only where that word
-      // names a program the guard can read — a bare shell, interpreter or launcher.
-      // This is FIX 1: `echo ok sh -c 'gh pr merge 1'` and `git status bash -c 'gh pr
-      // merge 17'` run a shell whose command string is one quoted word no word
-      // comparison ever opened, and the head's inertness does not un-run it.
+      // THE HEAD: an option in the command word's OWN leading run belongs to that
+      // tool, and the guard reads a tool's options only when the tool is a shell, an
+      // interpreter or a launcher (`readsOptionsOf`). For anything else the
+      // code-spelled option is the tool's own flag with its own value and the words
+      // beside it are its arguments — `vipune add -c merge` and `vipune add bash -c
+      // merge`, the reported false hold, carry no code flag at all. A head the guard
+      // DOES read is read word by word, so its own `-c`/`-p` is the hand-off and
+      // holds on the flag alone (#2390 R1).
       if (i === 1) return codeTaken;
+      if (i < readableFrom) return false;
+      // THE PAIRING: after any other word the flag belongs to THAT word, and hands
+      // code only where that word names a program the guard can read — a bare shell,
+      // interpreter or launcher. This is FIX 1: `echo ok sh -c 'gh pr merge 1'` and
+      // `git status bash -c 'gh pr merge 17'` run a shell whose command string is one
+      // quoted word no word comparison ever opened, and a text writer's inertness
+      // does not un-run it.
       return runnerWord(words[i - 1] ?? "");
     };
     // THE RUNNER HALF: some word of the segment names a program able to run code — a
@@ -734,7 +713,7 @@ export function isCommandWordExempt(command: string): boolean {
       // merge` is held; without the second, FIX 1's `echo ok sh -c 'gh pr merge 1'`
       // is freed. A text writer's inertness does not un-run the shell its arguments
       // name, because there the flag's owner is the shell, not the writer.
-      if (deniedWord(w, codeTaken, hasCodeFlag && !inertName)) return false;
+      if (deniedWord(w, codeTaken, codeRunning && !inertName)) return false;
     }
     if (codeTaken && /<<</.test(words.join(" "))) return false;
     if (deniedPackageVerb(words)) return false;
