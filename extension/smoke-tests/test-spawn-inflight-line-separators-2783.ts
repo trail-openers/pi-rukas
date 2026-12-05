@@ -27,16 +27,34 @@
  *       still delivers its `agent_end` while the unbounded one does not
  *   (5) the pump's own bookkeeping survives the change: line count, the raw-event stream, the
  *       assistant-`message_end` observer, and a non-JSON line counted as life rather than parsed
+ *   (6) a chunk boundary INSIDE a multi-byte character is not a fault: the child writes a line in
+ *       pieces that cut inside a 4-byte emoji, a 3-byte CJK char and each of U+2028/U+0085, and the
+ *       text the handler parsed is byte-identical with no U+FFFD anywhere. This is what a per-chunk
+ *       `chunk.toString("utf8")` costs: each half of a torn character becomes the replacement
+ *       character, and a decoder that carries a partial sequence across reads is the only reader
+ *       that can hand the line over whole.
+ *   (7) a final line with NO trailing newline still reaches the handler, because end-of-stream is
+ *       where an unbuffered child's last event lives
+ *   (8) the handler receives a CRLF line WITHOUT its `\r` — the parse above only proves the JSON
+ *       still parsed, which a `\r` that survived into the line would also have allowed
+ *   (9) a TERMINATED line longer than the bound reaches the handler INTACT: the bound is a memory
+ *       rule on the un-terminated remainder, so it is never a line-length limit for a line the
+ *       child finished. A clip applied before the scan fails this row, because the newest bound-worth
+ *       of the line is what gets handed over.
  *
  * The child is the stub in `fixtures/line-separator-child-2783.ts`: it prints its lines and keeps
  * stdin open until the parent closes it, so "no hang" is the child's own exit rather than the
- * absence of a timeout. No `pi` binary, no model, no network, no forge.
+ * absence of a timeout. Row (6) asks it to write each line in pieces that cut inside a multi-byte
+ * sequence, and row (7) to leave its last line unterminated. No `pi` binary, no model, no network,
+ * no forge.
  */
 
 import type { PiJsonEvent } from "../src/pi-event-shapes.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import { MAX_UNTERMINATED_LINE_CHARS } from "../src/stdout-line-split.ts";
 import {
   SEPARATORS,
+  driveReaderOverPassThrough,
   driveRealChildPump,
   separatorText,
   waitForChildExit,
@@ -209,7 +227,7 @@ for (const [label, text] of [
   // either way), so `exited === false` alone would stay green with the bound deleted. What only the
   // clip produces is a remainder that starts in the MIDDLE of the run — the start of its own line
   // given up — while its tail still carries the `agent_end`.
-  const gluedRun = "p".repeat(1024 * 1024 + 64 * 1024);
+  const gluedRun = "p".repeat(MAX_UNTERMINATED_LINE_CHARS + 64 * 1024);
   const glued = driveRealChildPump([gluedRun + answer]);
   const gluedExited = await waitForChildExit(glued, CHILD_EXIT_MS);
   const gluedTail = glued.lines.at(-1) ?? "";
@@ -222,7 +240,7 @@ for (const [label, text] of [
   // (`endsWith(answer)`), and one that dropped the whole line rather than clipping its head
   // (`startsWith` of the run, and no newline in what it kept).
   assert(
-    gluedTail.length <= 1024 * 1024 &&
+    gluedTail.length <= MAX_UNTERMINATED_LINE_CHARS &&
       gluedTail.length < (gluedRun + answer).length &&
       gluedTail.endsWith(answer) &&
       !gluedTail.includes("\n") &&
@@ -267,6 +285,202 @@ for (const [label, text] of [
   assert(
     exited === true && drive.seenAgentEnd() === true && drive.stdinEnded() === true,
     "(5) the whole three-line stream still ends the dispatch",
+  );
+  drive.stop();
+}
+
+// ── (6) A CHUNK BOUNDARY INSIDE A MULTI-BYTE CHARACTER IS NOT A FAULT ───────
+{
+  // The pump receives its child's stdout as `Buffer` chunks whose boundaries the parent does not
+  // choose: a pipe read ends wherever the kernel's buffer ended, which can be the middle of a
+  // character. A reader that decodes each chunk on its own (`chunk.toString("utf8")`) turns every
+  // such tear into U+FFFD — the character is gone, and an `agent_end` whose text lost a character is
+  // a wrong answer delivered as a right one. A stateful decoder is the only thing that can hand the
+  // line over whole, and the row drives a REAL child that writes in pieces so the boundary is the
+  // stream's, not the test's.
+  //
+  // Every cut below is a BYTE offset that falls inside a multi-byte sequence: the 4-byte emoji, the
+  // 3-byte CJK char, U+2028 (e2 80 a8) and U+0085 (c2 85). The offsets are derived from the encoded
+  // bytes of the line the fixture is given, so the row does not depend on how the file is written.
+  const text = `a\u{1F600}b\u4F60c${SEPARATORS.LS}d${SEPARATORS.NEL}e`;
+  const line = agentEndLine(text);
+  const bytes = Buffer.from(`${line}\n`, "utf8");
+  const byteAt = (needle: string): number => {
+    const at = bytes.indexOf(Buffer.from(needle, "utf8"));
+    if (at < 0) throw new Error(`fixture line does not contain ${JSON.stringify(needle)}`);
+    return at;
+  };
+  const cuts = [
+    byteAt("\u{1F600}") + 1, // inside the 4-byte emoji
+    byteAt("\u4F60") + 2, // inside the 3-byte CJK char
+    byteAt(SEPARATORS.LS) + 1, // inside U+2028 (e2 80 a8)
+    byteAt(SEPARATORS.NEL) + 1, // inside U+0085 (c2 85)
+  ].sort((a, b) => a - b);
+
+  const drive = driveRealChildPump([line], { pieces: [cuts] });
+  const exited = await waitForChildExit(drive, CHILD_EXIT_MS);
+
+  assert(
+    drive.spawnError() === undefined,
+    `(6) the chunked child started (${String(drive.spawnError())}; child stderr ${JSON.stringify(drive.childStderr().slice(0, 80))})`,
+  );
+  assert(
+    exited === true && drive.agentEnds.length === 1,
+    `(6) a line torn across ${String(cuts.length + 1)} writes still completes the dispatch (exited=${String(exited)}, agentEnds=${String(drive.agentEnds.length)})`,
+  );
+  assert(
+    drive.lines.length === 1 &&
+      drive.lines[0] === line &&
+      textOf(drive.agentEnds[0]) === text &&
+      !drive.lines.join("").includes("\uFFFD"),
+    `(6) and the line the handler was handed is BYTE-IDENTICAL to what the child wrote, with no U+FFFD anywhere — the halves of a character split across two reads are carried, not replaced (${JSON.stringify(String(drive.lines[0] ?? "").slice(0, 40))})`,
+  );
+  drive.stop();
+}
+
+// ── (7) A FINAL LINE WITH NO NEWLINE STILL REACHES THE HANDLER ─────────────
+{
+  // An unbuffered child can write its last event and exit in one flush, leaving no `\n` behind it.
+  // That line is still a line the child wrote, and here it is the `agent_end`: a reader that waits
+  // for a terminator that will never arrive leaves the dispatch un-ended with the answer already in
+  // the buffer.
+  const text = `last${SEPARATORS.LS}unterminated`;
+  const drive = driveRealChildPump([agentEndLine(text)], { unterminated: true });
+  const exited = await waitForChildExit(drive, CHILD_EXIT_MS);
+
+  assert(
+    drive.spawnError() === undefined,
+    `(7) the unterminated child started (${String(drive.spawnError())})`,
+  );
+  assert(
+    exited === true && drive.seenAgentEnd() === true && drive.stdinEnded() === true,
+    `(7) a final line with no trailing newline is FLUSHED at end-of-stream, so it ends the dispatch and the child exits on its own (exited=${String(exited)}, seen=${String(drive.seenAgentEnd())}, stdinEnded=${String(drive.stdinEnded())})`,
+  );
+  assert(
+    drive.lines.length === 1 && textOf(drive.agentEnds[0]) === text,
+    `(7) and the flushed line is the whole line, separator intact (${JSON.stringify(String(textOf(drive.agentEnds[0]))).slice(0, 40)})`,
+  );
+  drive.stop();
+}
+
+// ── (8) THE HANDLER GETS THE CRLF LINE WITHOUT ITS `\r` ────────────────────
+{
+  // Row (3) proves a CRLF `agent_end` parses, which a `\r` left at the end of the line would also
+  // have allowed: `JSON.parse` tolerates trailing whitespace. What the contract says is that the
+  // byte immediately before the terminator is part of the terminator, so the handler must be handed
+  // a line that ENDS at the closing brace. Asserted on the raw line, before any parser softened it.
+  const drive = driveRealChildPump([agentEndLine(`crlf${SEPARATORS.NEL}value`) + "\r"]);
+  const exited = await waitForChildExit(drive, CHILD_EXIT_MS);
+
+  assert(
+    exited === true && drive.lines.length === 1,
+    `(8) the CRLF row produced exactly one line (exited=${String(exited)}, lines=${String(drive.lines.length)})`,
+  );
+  assert(
+    drive.lines[0]?.endsWith("}") === true && !drive.lines[0]?.endsWith("\r"),
+    `(8) the line ENDS with the JSON's closing brace and carries no trailing \\r — the byte before \\n is the terminator, not data (${JSON.stringify(String(drive.lines[0] ?? "").slice(-4))})`,
+  );
+  drive.stop();
+}
+
+// ── (9) THE BOUND NEVER CLIPS A LINE THE CHILD TERMINATED ─────────────────
+{
+  // The contract's exact words: completed lines always reach the handler, and only the
+  // un-terminated remainder is clipped. So a line the child FINISHED that is bigger than the bound
+  // must arrive whole — both when it lands in one read and when it arrives across reads, which is
+  // why the clip sits after the scan rather than before it. A clip applied before the scan hands
+  // over the newest bound-worth of a line the child completed: unparseable, and the dispatch sits to
+  // its bound with the answer in the buffer.
+  const text = `big${SEPARATORS.LS}answer`;
+  const answer = agentEndLine(text);
+  const over = Math.floor(MAX_UNTERMINATED_LINE_CHARS * 1.5);
+  const fatLine = `${answer.slice(0, answer.length - 1)}${"e".repeat(over)}}`;
+
+  const oneShot = driveRealChildPump([fatLine]);
+  const oneShotExited = await waitForChildExit(oneShot, CHILD_EXIT_MS);
+  assert(
+    oneShotExited === true &&
+      oneShot.lines.length === 1 &&
+      oneShot.lines[0] === fatLine &&
+      textOf(oneShot.agentEnds[0]) === text,
+    `(9) a TERMINATED line of ${String(fatLine.length)} chars — above the ${String(MAX_UNTERMINATED_LINE_CHARS)}-char bound — reaches the handler INTACT in one read: the bound clips the un-terminated remainder and is never a line-length limit (exited=${String(oneShotExited)}, lines=${String(oneShot.lines.length)}, kept=${String((oneShot.lines[0] ?? "").length)})`,
+  );
+  oneShot.stop();
+
+  // The same line across reads: bytes the scan has not reached yet are still the child's completed
+  // line, so the clip must not have taken any of them either.
+  const mid = Math.floor(fatLine.length / 2);
+  const across = driveRealChildPump([fatLine], { pieces: [[mid]] });
+  const acrossExited = await waitForChildExit(across, CHILD_EXIT_MS);
+  assert(
+    acrossExited === true &&
+      across.lines.length === 1 &&
+      across.lines[0] === fatLine &&
+      textOf(across.agentEnds[0]) === text,
+    `(9) and the same terminated line arrives INTACT when it is torn across two reads — the clip waits for the scan, so half-received bytes are never clipped away (exited=${String(acrossExited)}, kept=${String((across.lines[0] ?? "").length)})`,
+  );
+  across.stop();
+}
+
+// ── (10) `close()` DETACHES AND SILENCES ────────────────────────────────
+{
+  // The spawn's `finally` calls `close` so a child that lingers after `exit` — a grandchild holding
+  // the pipe — cannot keep the reader and its callback alive past the spawn that made them. Two
+  // halves, both observable on a stream this process owns: after `close` the reader is deaf, and it
+  // has left no listeners behind on the stream.
+  const drive = driveReaderOverPassThrough();
+  const first = JSON.stringify({ type: "message_end", message: { role: "assistant" } });
+  drive.stream.write(`${first}\n`);
+  const before = drive.listeners();
+  assert(
+    drive.lines.length === 1 &&
+      drive.lines[0] === first &&
+      before.data === 1 &&
+      before.end === 1,
+    `(10) before close the reader is attached and hears its line (lines=${String(drive.lines.length)}, listeners data=${String(before.data)} end=${String(before.end)})`,
+  );
+
+  drive.close();
+  drive.stream.write(`${JSON.stringify({ type: "message_end", message: { role: "assistant" } })}\n`);
+  const after = drive.listeners();
+  assert(
+    drive.lines.length === 1,
+    `(10) after close the reader is DEAF — a line written on the same stream reaches nobody (lines=${String(drive.lines.length)})`,
+  );
+  assert(
+    after.data === 0 && after.end === 0,
+    `(10) and it left no listeners behind on the stream (data=${String(after.data)}, end=${String(after.end)})`,
+  );
+}
+
+// ── (11) A HELD `\r` AT THE CLIP IS STILL A `\r`, NOT A TERMINATOR ─────────
+{
+  // The clip runs after the scan, on bytes whose terminator has not arrived. The one `\r` the clip
+  // can strand at the head of the window is one the scan will meet again as an ordinary byte, so the
+  // rule has to survive the clip: only the byte immediately before a `\n` is the terminator. A
+  // "simplification" that trimmed a `\r` wherever the clip cut would eat a byte of the child's data
+  // and, worse, decide a terminator before the stream had written one.
+  const run = `${"p".repeat(MAX_UNTERMINATED_LINE_CHARS)}\r\n`;
+  const answer = agentEndLine(`after${SEPARATORS.PS}clip`);
+  // The final byte of the run's terminator is written on its own, so the `\r` is the newest byte of
+  // an over-bound window when the clip next runs.
+  const drive = driveRealChildPump([run, answer], { pieces: [[run.length - 1]] });
+  const exited = await waitForChildExit(drive, CHILD_EXIT_MS);
+
+  assert(
+    drive.spawnError() === undefined,
+    `(11) the clipped child started (${String(drive.spawnError())})`,
+  );
+  assert(
+    exited === true && drive.agentEnds.length === 1,
+    `(11) an agent_end that follows a longer-than-bound run whose terminator arrived in a separate flush still completes the dispatch (exited=${String(exited)}, agentEnds=${String(drive.agentEnds.length)})`,
+  );
+  const first = drive.lines[0] ?? "";
+  assert(
+    first.length <= MAX_UNTERMINATED_LINE_CHARS &&
+      first.startsWith("p") &&
+      !first.endsWith("\r"),
+    `(11) and the clipped line keeps every byte the child wrote except the terminator — what the clip left at the head of the window is data, and only the byte before \\n was a terminator (kept=${String(first.length)}, endsWithCR=${String(first.endsWith("\r"))})`,
   );
   drive.stop();
 }

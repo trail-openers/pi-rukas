@@ -16,11 +16,17 @@
  * `agent_end` and the completion closed stdin — and a wall-clock timeout can never be read as a
  * pass. The case's timer is a backstop that makes the row report the hang, never a verdict.
  *
- * The separators deliberately reach the pipe RAW, which is the whole subject: bun's `readline` also
+ * The lines deliberately reach the pipe RAW, which is the whole subject: bun's `readline` also
  * splits a line on U+2028 (and on U+2029, U+0085), so bytes a JSON string is allowed to contain
  * unescaped tear the child's `agent_end` in two, and a torn line is never an `agent_end`. They
  * travel to the child as a file the case writes rather than as an argument, because argv carries an
  * `E2BIG` ceiling and the padding row needs a megabyte of them.
+ *
+ * `driveChunkedChildPump` is the other half of the honesty: the rows about DECODING (a chunk that
+ * cuts inside a multi-byte character) and about the FLUSH at end-of-stream need a child that writes
+ * its bytes in pieces, and a real process is the only thing that can make a reader see a chunk
+ * boundary at a byte offset it did not choose. `driveReaderOverPassThrough` is for the rows about
+ * the reader's own lifecycle, where no child is the subject and a `PassThrough` is the stream.
  */
 
 import { spawn } from "node:child_process";
@@ -28,6 +34,7 @@ import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import type { BudgetProgressSteer } from "../../src/budget-progress.ts";
 import { ChildProgress } from "../../src/child-progress.ts";
 import type { PiJsonEvent } from "../../src/pi-event-shapes.ts";
@@ -38,6 +45,7 @@ import {
   attachStdoutLinePump,
   createStdoutLineHandler,
 } from "../../src/spawn-inflight.ts";
+import { attachNewlineLineReader } from "../../src/stdout-line-split.ts";
 import { willRetryAfter } from "../../src/spawn-support.ts";
 
 /** The three separators the case drives, each named for the character it is. */
@@ -104,6 +112,11 @@ export interface PumpDrive {
   spawnError: () => string | undefined;
   /** The child's exit code once it is gone, `null` while it runs. */
   childExitCode: () => number | null;
+  /** Where the STREAM put its chunk boundaries, as `data` lengths in arrival order. A row that
+   *  drives a chunking shape reads this rather than trusting the offsets it asked the child for:
+   *  the pipe may coalesce two writes into one read, and a row whose subject is a boundary must
+   *  assert that the boundary it is about actually arrived. */
+  chunkLengths: () => number[];
   /** Kill the child and close every listener this drive owns. */
   stop: () => void;
 }
@@ -120,13 +133,23 @@ export interface PumpDrive {
  * case whose child had no stdin could not observe the close that ends a dispatch. The lines go to
  * the child in a file in a temp dir this drive owns and removes.
  */
-export function driveRealChildPump(lines: string[]): PumpDrive {
+export function driveRealChildPump(
+  lines: string[],
+  opts: { pieces?: number[][]; unterminated?: boolean } = {},
+): PumpDrive {
   const dir = mkdtempSync(join(tmpdir(), "pi-2783-lines-"));
   const payloadFile = join(dir, "lines.json");
   writeFileSync(payloadFile, JSON.stringify(lines), "utf8");
-  const child = spawn(process.execPath, [stubChildPath(), payloadFile], {
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+  const child = spawn(
+    process.execPath,
+    [
+      stubChildPath(),
+      payloadFile,
+      ...(opts.pieces ? [`pieces=${JSON.stringify(opts.pieces)}`] : []),
+      ...(opts.unterminated ? ["unterminated"] : []),
+    ],
+    { stdio: ["pipe", "pipe", "pipe"] },
+  );
   // A child that could not start (a bad path, an EACCES) would otherwise sit un-exited until the
   // case's backstop and be reported as the #2783 hang. `error` is the only thing such a child ever
   // emits, so it settles the row as the fixture fault it is.
@@ -136,6 +159,13 @@ export function driveRealChildPump(lines: string[]): PumpDrive {
   });
 
   const seenLines: string[] = [];
+  const chunkLengths: number[] = [];
+  // The chunking witness, hung alongside the reader's own `data` listener: `data` is emitted to
+  // every listener in turn, so a second one costs the reader nothing and records where the stream
+  // really cut the child's bytes.
+  child.stdout?.on("data", (d: Buffer) => {
+    chunkLengths.push(d.length);
+  });
   const agentEnds: PiJsonEvent[] = [];
   const rawEvents: PiJsonEvent[] = [];
   const assistantMessageEnds: PiJsonEvent[] = [];
@@ -221,11 +251,45 @@ export function driveRealChildPump(lines: string[]): PumpDrive {
     childExited: () => exited,
     childExitCode: () => exitCode,
     spawnError: () => spawnError,
+    chunkLengths: () => chunkLengths,
     stop: () => {
       pump.close();
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       rmSync(dir, { recursive: true, force: true });
     },
+  };
+}
+
+/**
+ * The reader's own lifecycle over a stream this process owns — for the rows about `close()`, where
+ * a child would be a witness to nothing.
+ *
+ * `driveRealChildPump` exists so a row cannot pass on a re-implemented splitter; a `close()` row is
+ * about the two listeners the reader hangs on the stream and the remainder it drops, and a real
+ * child adds a process to that question without adding an answer to it. The stream is a
+ * `PassThrough`, which is what `child.stdout` is from the parent's side: a readable of `Buffer`
+ * chunks. `listeners()` reads the live counts, so the row asserts the detachment rather than being
+ * told it happened.
+ */
+export function driveReaderOverPassThrough(): {
+  lines: string[];
+  stream: PassThrough;
+  listeners: () => { data: number; end: number };
+  close: () => void;
+} {
+  const stream = new PassThrough();
+  const seenLines: string[] = [];
+  const reader = attachNewlineLineReader(stream, (line) => {
+    seenLines.push(line);
+  });
+  return {
+    lines: seenLines,
+    stream,
+    listeners: () => ({
+      data: stream.listenerCount("data"),
+      end: stream.listenerCount("end"),
+    }),
+    close: () => reader.close(),
   };
 }
 
