@@ -423,7 +423,12 @@ function omit(
  * it checks EVERY bullet, including the ones past the embedded cap, whose over-length
  * still refuses the whole block.
  */
-export function overLongCriteria(body: string): { id: string; length: number }[] {
+export interface CriterionOver {
+  id: string;
+  length: number;
+}
+
+export function overLongCriteria(body: string): CriterionOver[] {
   return criteriaBullets(body)
     .map((b) => neutraliseFenceRuns(oneLine(b)))
     .map((form, i) => ({ id: `AC${i + 1}`, length: form.length }))
