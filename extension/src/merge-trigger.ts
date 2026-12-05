@@ -21,8 +21,8 @@
  * re-tested all four patterns over both texts even after one had matched).
  */
 
-import { type HoldReason, gluedShortValue } from "./merge-allowlist.ts";
 import { simpleCommands } from "./bash-destructive-write.ts";
+import { type HoldReason, gluedShortValue } from "./merge-allowlist.ts";
 import {
   BRACE_EXPANSION,
   FORGE_WORD,

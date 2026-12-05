@@ -58,7 +58,9 @@
  * safety switch to unblock a read is handed the wrong remedy.
  */
 
-import { isCommandWordExempt, unwrapMergeTimeout } from "./merge-command-word.ts";
+import { unwrapMergeTimeout } from "./merge-command-classify.ts";
+import { isCommandWordExempt } from "./merge-command-word.ts";
+import { READ_ONLY_GH } from "./merge-command-words.ts";
 import { isInertFileWrite, isInertSegment, splitCommands } from "./merge-inert-write.ts";
 import { FORGE_WORD, MERGE_WORD, VERB_PAIR } from "./merge-lex-views.ts";
 import { lexedWhy } from "./merge-refusals.ts";
@@ -142,30 +144,8 @@ function lex(command: string): { words: string[] } | { code: string } {
 }
 
 /**
- * gh subcommands that are genuine reads or creations: a merge word in their
- * arguments is prose. Everything else (comment, edit, review, ready, close,
- * reopen, workflow, run, release create|upload|delete, label create|edit,
- * issue edit|comment|close) is judged by the trigger — those verbs can
- * mutate a PR, or fire a merge bot or workflow. `pr create` / `issue create`
- * are not unconditionally exempt: see `isCreationWithBody`.
+ * What the guard's grammar knows about one forge CLI's merge command.
  */
-const READ_ONLY_GH = new Set([
-  "pr view",
-  "pr list",
-  "pr checks",
-  "pr diff",
-  "pr status",
-  "pr create",
-  "issue view",
-  "issue list",
-  "issue create",
-  "release list",
-  "release view",
-  "label list",
-  "repo view",
-  "extension list",
-]);
-
 interface ForgeGrammar {
   forge: "github" | "gitlab";
   tool: string;

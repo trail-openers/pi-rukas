@@ -459,6 +459,7 @@
     "smoke-tests/test-merge-command-word-switch.ts",
     "smoke-tests/test-merge-command-word-off-arm.ts",
     "smoke-tests/lib/merge-command-word-off-arm-fixtures.ts",
+    "smoke-tests/lib/merge-command-word-off-arm-base-b.ts",
     "smoke-tests/test-forge-read-off-docs.ts",
     "smoke-tests/test-forge-off-predicate.ts",
     "smoke-tests/lib/lean-spec-intake-fixtures.ts",

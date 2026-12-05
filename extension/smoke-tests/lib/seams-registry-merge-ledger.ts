@@ -209,4 +209,29 @@ export const SEAMS_MERGE_LEDGER: Seam[] = [
     },
     canary: { symbol: "isCommandWordExempt", importer: "merge-allowlist.ts" },
   },
+  {
+    // #2390 — the two modules the predicate was split into (its word lists and its
+    // word-level helpers). Each is reached only from the predicate, so deleting an
+    // import here is the mutation the module graph would otherwise hide: the walk
+    // keeps running against names that no longer mean what they say.
+    file: "merge-command-words.ts",
+    pending: {},
+    testOnly: {
+      // The classifier's own gh read allowlist, moved here with the other gh pair
+      // lists. `merge-allowlist.ts` is its only reader, so it is pinned as a
+      // cross-module import rather than a call site.
+      READ_ONLY_GH:
+        "the gh read allowlist, read by merge-allowlist.ts's isReadOnlyGh (pinned by test-merge-guard-allowlist.ts's read rows)",
+    },
+    canary: { symbol: "GH_NON_LANDING_PAIRS", importer: "merge-command-word.ts" },
+  },
+  {
+    // #2390 — the word-level helpers (quote/escape readability, the deny test, the
+    // `timeout` wrapper). The wrapper has its own canary because its consumer is
+    // the classifier, not the predicate: if `unwrapMergeTimeout` stops being
+    // reached, R11's sanctioned wrapped merge silently returns to its false hold.
+    file: "merge-command-classify.ts",
+    pending: {},
+    canary: { symbol: "unwrapMergeTimeout", importer: "merge-allowlist.ts" },
+  },
 ];
