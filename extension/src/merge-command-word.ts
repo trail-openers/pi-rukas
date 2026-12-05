@@ -382,15 +382,10 @@ function deniedWord(w: string): boolean {
  * (`/usr/local/bin/bash` is `bash`), so a path-qualified interpreter is read as the
  * program it is.
  */
-function segmentRunsCode(
-  words: readonly string[],
-  argv: readonly string[],
-  raw: string,
-): boolean {
+function segmentRunsCode(words: readonly string[], argv: readonly string[], raw: string): boolean {
   let codeFlag = false;
   let runner = false;
   let launcher = false;
-  let payload = false;
   for (const w of words) {
     // ONE predicate (`isCodeTakingFlag`) answers this and the trigger's code view:
     // the flag may be a bare `-`, a short cluster, or a long option whose payload
@@ -412,7 +407,7 @@ function segmentRunsCode(
     // sitting among the arguments.
     if (LAUNCHING_HEADS.has(w.toLowerCase())) launcher = true;
     if (codeFlag && runner) return true;
-    if (launcher && (payload || hasPayloadWord(argv, raw))) return true;
+    if (launcher && hasPayloadWord(argv, raw)) return true;
   }
   return false;
 }
@@ -533,11 +528,11 @@ export function isCommandWordExempt(command: string): boolean {
   // lexer opened as a `$(…)` body has no raw segment of its own, so the wrapper
   // question is not asked of it (its words still face every rule below).
   const raws = rawSegments(command);
-  let rawIndex = 0;
-  for (const words of cmds) {
+  for (const [i, words] of cmds.entries()) {
     if (words.length === 0) return false;
-    const raw = raws[rawIndex] ?? "";
-    rawIndex += 1;
+    // `rawSegments` splits on the same unquoted separators `simpleCommands` does, so
+    // the two lists line up; the empty flushes are what keeps the index aligned.
+    const raw = raws[i] ?? "";
     const { argv, split } = unwrap(words);
     // `env -S STRING` re-splits its payload into a command line bash would exec;
     // its words are not visible here, so the command is not proved inert.

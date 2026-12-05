@@ -185,28 +185,13 @@ export const INTERPRETERS = new Set([
  * `php` is here because `-r` is the form that runs code: the guard reads a flag
  * LETTER, not an option table, and a family it left out would release
  * `php -r "system('gh pr merge 1')"`.
+ *
+ * It is a SUBSET of `INTERPRETERS` plus the shells; `CODE_RUNNING_HEADS` below is
+ * the wider list the whole-segment rules use.
  */
+const SHELL_NAMES = ["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh"];
 
-export const CODE_TAKEN_HEADS = new Set([
-  "sh",
-  "bash",
-  "zsh",
-  "dash",
-  "ksh",
-  "fish",
-  "csh",
-  "tcsh",
-  "python",
-  "python2",
-  "python3",
-  "node",
-  "nodejs",
-  "bun",
-  "deno",
-  "ruby",
-  "perl",
-  "php",
-]);
+export const CODE_TAKEN_HEADS = new Set([...SHELL_NAMES, ...INTERPRETERS]);
 
 /**
  * The interpreters, shells and package-runner words that LAUNCH another command
@@ -402,6 +387,7 @@ export const READ_ONLY_GH = new Set([
  * payload through PHP, and a rule that asked only the narrower question released it.
  */
 export const CODE_RUNNING_HEADS = new Set([
+  ...SHELL_NAMES,
   ...CODE_TAKEN_HEADS,
   ...LAUNCHING_HEADS,
   ...INTERPRETERS,

@@ -41,6 +41,12 @@ export const NEWLY_RELEASED: string[] = [
   "timeout 30 gh pr merge 17",
   'python3 -c "import s; s.gh_pr_merge(1)"',
   "timeout 120 gh pr merge 12 --squash --match-head-commit 0123456789abcdef0123456789abcdef01234567",
+  // Each moved row appears once below, beside the comment that explains it; the
+  // three rows the off arm may also answer differently from the capture (the two
+  // R11 `timeout` rows and the inline-code row) are repeated there rather than
+  // removed, because the block below is the one that reads as the record of the
+  // off-arm difference. `NEWLY_RELEASED.includes` is a set test, so the repeats
+  // carry no meaning a reader could mistake for a second row.
   'vipune add "the merge guard holds commands that mention merge"',
   'vipune add "run gh pr merge 12 once CI is green" --memory-type guard',
   'vipune search "merge guard"',
@@ -110,9 +116,6 @@ export const NEWLY_RELEASED: string[] = [
   // the issue states must be held. The code view in merge-trigger.ts holds it in
   // both arms; the row is recorded as moved TO the hold side.
   'python3 -c "import s; s.gh_pr_merge(1)"',
-  // R11: the sanctioned wrapped form is now recognised (base held it for the
-  // wrapper); the unsanctioned wrapped form keeps base's refusal, unchanged.
-  "timeout 120 gh pr merge 12 --squash --match-head-commit 0123456789abcdef0123456789abcdef01234567",
 ];
 
 /** `[command, kind, reason?]` as the classifier answered at the base commit. */
