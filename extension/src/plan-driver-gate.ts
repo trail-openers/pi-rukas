@@ -25,7 +25,6 @@ import { runGapGateLoop } from "./plan-gaps.ts";
 import { gapGatePrompt, gapGateVerifyPrompt } from "./plan-gate-prompt.ts";
 import type { CarriedCritical } from "./plan-gate-prompt.ts";
 import { PLAN_DISPATCH_TIMEOUT_MS, PLAN_MARKER_CHILD_ARGS } from "./plan-investigate.ts";
-import { operatorAcSource } from "./plan-validate.ts";
 import type {
   PlanDriverInput,
   PlanGap,
@@ -33,6 +32,7 @@ import type {
   PlanResult,
   PlanType,
 } from "./plan-types.ts";
+import { operatorAcSource } from "./plan-validate.ts";
 import type { DriverHost } from "./work-driver-host.ts";
 
 /** The bound runGapGateLoop iterates to. */

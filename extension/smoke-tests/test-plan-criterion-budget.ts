@@ -13,6 +13,10 @@
  * /plan fitter at all. What is asserted instead is the fail-closed property that
  * actually guards a filing — a body over `FORGE_BODY_MAX` is refused.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 import { codeAppendReservation } from "../src/plan-driver-phase3.ts";
 import { FORGE_BODY_MAX, BODY_BUDGET, validateFinalSpec } from "../src/plan-validate.ts";
 import {
@@ -165,6 +169,59 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
     line.length > PI_SPEC_OMISSION_PREFIX.length + 10,
     `reservation: the omission row measured a real line, not a stub (${line.length})`,
   );
+}
+
+{
+  // The bound has ONE spelling. When it was raised from 200 to 500, four prose sites
+  // kept the old literal and each read as a fact about a bound nothing else states —
+  // the failure this row prevents. Nothing outside the constant's own definition may
+  // state a criterion length as a number; `criterionBoundLiteral` reads the file for
+  // a length claim beside a criterion word, so widening the bound in the constant and
+  // leaving prose behind fails here rather than in a review round.
+  const stale = criterionBoundLiterals();
+  assert(
+    stale.length === 0,
+    `bound: no site restates the criterion bound as a literal other than its definition (found ${JSON.stringify(stale)})`,
+  );
+  // Canary: the census really reads these files — the current bound appears once it
+  // is written as a literal, so an empty result above is a clean scan, not a gap.
+  assert(
+    scanForBoundLiterals("criteria at 200 units each").length === 1,
+    "bound canary: the census finds a stale literal beside a criterion word (the scan is not vacuous)",
+  );
+}
+
+/** Every prose site that states a criterion length as a number, excluding its definition. */
+function criterionBoundLiterals(): string[] {
+  const files = [
+    "extension/src/plan-pi-spec.ts",
+    "extension/src/pi-spec-map.ts",
+    "extension/src/plan-angles.ts",
+    "extension/src/plan-criterion-shorten-prompt.ts",
+    "extension/src/plan-driver-phase3.ts",
+    "docs/lean.md",
+  ];
+  return files.flatMap((f) => {
+    const text = readFileSync(path.join(REPO_ROOT, f), "utf8");
+    // The constant's own definition is the one place a number belongs.
+    const body = f.endsWith("pi-spec-map.ts") ? text.replace(/export const CRITERION_MAX_CHARS = \d+;/, "") : text;
+    return scanForBoundLiterals(body).map((m) => `${f}: ${m}`);
+  });
+}
+
+/** A length stated beside a criterion word, in either direction. */
+function scanForBoundLiterals(text: string): string[] {
+  return text
+    .split("\n")
+    .filter((l) => /criteri|criteria/i.test(l))
+    .flatMap((l) => {
+      const m = l.match(/\b(\d{2,4})[ -](?:char|character|unit)s?\b/i) ?? null;
+      const other = /\b(?:at|to|of|over|under)\s+(\d{2,4})\b[^\n]*criteri/i.exec(l);
+      const found = m?.[1] ?? other?.[1];
+      return found === undefined || Number(found) === PI_SPEC_CRITERION_MAX_CHARS
+        ? []
+        : [l.trim().slice(0, 80)];
+    });
 }
 
 console.log(`${specExit() === 0 ? "PASS" : "FAIL"} test-plan-criterion-budget`);

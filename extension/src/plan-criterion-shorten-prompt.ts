@@ -16,9 +16,9 @@
 import { criteriaBullets } from "./plan-pi-spec-descriptor.ts";
 import { PI_SPEC_CRITERION_MAX_CHARS, overLongCriteria } from "./plan-pi-spec.ts";
 import type { CriterionOver } from "./plan-pi-spec.ts";
-import { GATE_RESOLUTION_MARKER } from "./plan-writeback.ts";
 import type { PlanGap } from "./plan-types.ts";
 import { normalisedTextKey } from "./plan-validate.ts";
+import { GATE_RESOLUTION_MARKER } from "./plan-writeback.ts";
 
 /**
  * The gap the loop carries to `correctiveRedraft` for this ask.

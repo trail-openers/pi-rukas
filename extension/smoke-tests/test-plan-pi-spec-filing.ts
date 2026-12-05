@@ -141,7 +141,7 @@ installNoPlanCacheStub();
   //
   // The criteria themselves come from the operator OUTCOME channel, which the
   // drafter renders verbatim: an angle-derived criterion is clipped to 220 chars
-  // by the draft, and a bullet over the block's 200-char bound now makes the whole
+  // by the draft, and a bullet over the block's criterion bound now makes the whole
   // block refuse to file rather than arrive cut — so the long angle items stay what
   // they are (overflow material) and the contract's criteria are stated short.
   const marker = { line: "x".repeat(300), marker: { run: "smoke", actor: "plan" } };

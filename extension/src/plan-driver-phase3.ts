@@ -85,7 +85,8 @@ export type Phase3Outcome = { halt: PlanResult } | ({ halt?: undefined } & Phase
  * BODY_BUDGET (a reservation nothing checks is a reservation that drifts).
  *
  * The block's reservation is a CONSTANT derived from the bounds in `piSpecFromDraft`
- * (200-char title, at most 12 criteria at 200 chars each) plus the width of the
+ * (`PI_SPEC_PROBLEM_MAX_CHARS` title, at most 12 criteria at the criterion bound
+ * each) plus the width of the
  * omission line, so it can never under-count whatever the draft says. The earlier
  * version measured a rendered section, which meant a third `draftSpec` call per run
  * and a reservation computed on a render the fitter had thrown away (#1383).
