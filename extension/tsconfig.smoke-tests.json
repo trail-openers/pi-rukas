@@ -506,6 +506,7 @@
     "smoke-tests/fixtures/line-separator-child-2783.ts",
     "smoke-tests/lib/stdout-line-pump-2783.ts",
     "smoke-tests/test-spawn-inflight-line-separators-2783.ts",
+    "smoke-tests/test-spawn-inflight-line-boundaries-2783.ts",
     "smoke-tests/lib/lean-nested-submit.ts",
     "smoke-tests/test-lean-docs-nested-submit.ts",
     "smoke-tests/test-lean-nested-submit-steps.ts",
