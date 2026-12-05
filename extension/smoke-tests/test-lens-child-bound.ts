@@ -3,7 +3,7 @@
  * #1564 — a lens that never answers is ended at its own run bound, its lane is
  * recorded not-reviewed, and the cap says so instead of "failed every retry".
  *
- *   1. runLensChild passes the lens bound (PI_ENSEMBLE_LENS_BOUND_MS, 30 min)
+ *   1. runLensChild passes the lens bound (PI_ENSEMBLE_LENS_BOUND_MS; none by default since #2759)
  *      to the spawn as `childBoundMs`.
  *   1b. #2127 — and the diff-scaled ADVISORY turn ceiling as `budgetTurns`,
  *       computed from the very diff string the prompt inlines (R1), asserted
@@ -93,7 +93,8 @@ const bounded = await runLensChild({
   opts: { diff: "d" },
   bumpBatch: () => {},
 });
-assert(spawnCalls[0]?.childBoundMs === 30 * 60_000, "the lens spawn carries the 30-min bound");
+// #2759 — no knob is no lens bound (it was 30 min); a set knob is carried as set.
+assert(spawnCalls[0]?.childBoundMs === undefined, "no knob: the lens spawn carries no bound");
 assert(spawnCalls.length === 1, "a child-bound-killed lens is not retried");
 assert(bounded.attempts === 1, "...and records one attempt");
 assert(bounded.blocked === true, "a lens ended at its bound is blocked (not reviewed)");
@@ -162,8 +163,10 @@ assert(spawnCalls[1]?.childBoundMs === 5 * 60_000, "the round's lens bound reach
           pipelineState: { ...s.pipelineState, reviewCapStartedAt: now - startedMinAgo * MIN },
         };
   };
-  assert(lensRoundChildBoundMs(at(), now) === 30 * MIN, "no review clock: the lens's own 30 min");
-  assert(lensRoundChildBoundMs(at(0), now) === 30 * MIN, "first round: the lens's own 30 min");
+  // #2759 — the lens has no own 30 min: with no review clock it is unbounded, and in the first
+  // round only the loop's own budget (90 min less the 10-min grace) bounds it.
+  assert(lensRoundChildBoundMs(at(), now) === undefined, "no review clock: no lens bound");
+  assert(lensRoundChildBoundMs(at(0), now) === 80 * MIN, "first round: the loop budget less grace");
   assert(
     lensRoundChildBoundMs(at(75), now) === 5 * MIN,
     "15 min of the 90-min loop left: wrap up at 5 min, killed at the cap",

@@ -11,14 +11,12 @@
  * report and the verdict, and the engine grew special cases to tell them apart.
  * These two assertions are what keeps the split from rotting back:
  *
- *   - `decline` is reachable from EXACTLY two edges — `ready + fail` and
- *     `specify + no-red-test`. A third state routing there would report a
- *     refusal the table never judged; either of those two losing its edge
+ *   - `decline` is reachable from EXACTLY three edges — `ready + fail`,
+ *     `ready + no-spec` and `specify + no-red-test`. Another state routing there
+ *     would report a refusal the table never judged; one of those losing its edge
  *     would send a refusal to the forge never having been named.
- *   - nothing but `decline` and `ready + no-spec` routes to `not-ready`. A
- *     direct edge ends a run at exit 11 with no comment on the issue, which is
- *     right only for an issue with no block (a host runs another driver on it)
- *     and is the exact bug the dual-role state produced anywhere else.
+ *   - nothing but `decline` routes to `not-ready`. A direct edge ends a run at
+ *     exit 11 with no comment on the issue, and nobody watches a headless run.
  *
  * Both are enumerated over every declared (state, kind) pair AND every counter
  * combination, because the loop guards are where a misroute hides: at the
@@ -90,13 +88,13 @@ assert(walks > 100, `the walk crossed pairs with counters (${walks} combinations
 assert(
   toDecline.length === DECLINE_SOURCES.size &&
     [...DECLINE_SOURCES].every((pair) => toDecline.includes(pair)),
-  `decline is reachable only from ready + fail and specify + no-red-test (found: ${
+  `decline is reachable only from ready + fail, ready + no-spec and specify + no-red-test (found: ${
     toDecline.join(", ") || "nothing"
   })`,
 );
 assert(
-  toNotReadyDirect.join(", ") === "ready+no-spec",
-  `only ready + no-spec routes to not-ready directly — every other refusal is reported first (found: ${
+  toNotReadyDirect.length === 0,
+  `nothing routes to not-ready directly — every refusal is reported first (found: ${
     toNotReadyDirect.join(", ") || "none"
   })`,
 );

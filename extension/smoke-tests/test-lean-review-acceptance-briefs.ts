@@ -29,18 +29,14 @@
  * Offline: no child process, no model, no token.
  */
 
+import { defaultConfig } from "../src/lean/config.ts";
 import { renderAcceptanceSection } from "../src/lean/review-acceptance.ts";
 import { lensContext } from "../src/lean/review-deps.ts";
 import { ReviewInfraError } from "../src/lean/review.ts";
 import type { Step } from "../src/lean/state.ts";
 import type { DispatchResult, DispatchSpec } from "../src/types.ts";
-import {
-  HEAD,
-  ISSUE_BODY,
-  logFor,
-  realFrozen,
-} from "./lib/lean-review-acceptance-fixtures.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import { HEAD, ISSUE_BODY, logFor, realFrozen } from "./lib/lean-review-acceptance-fixtures.ts";
 import {
   BRANCH,
   blockingFinding,
@@ -66,7 +62,10 @@ const section = (head: string): string => renderAcceptanceSection(logFor(head), 
 {
   const head = HEAD;
   const tbl = section(head);
-  assert(tbl.includes("AC1"), "(a) the fixture's table is not empty — every assertion below is about real bytes");
+  assert(
+    tbl.includes("AC1"),
+    "(a) the fixture's table is not empty — every assertion below is about real bytes",
+  );
   for (const wave of ["full", "fix"] as const) {
     const lens = lensContext(7, wave, { issueBody: ISSUE_BODY, acceptanceTable: tbl });
     assert(
@@ -107,12 +106,17 @@ const section = (head: string): string => renderAcceptanceSection(logFor(head), 
   let tag = 0;
   const makeCase = async () => {
     const { repoRoot, baseSha } = makeRepo();
-    const head = await setup({ repoRoot, baseSha, branch: BRANCH, feature: "export const f = 2;\n" });
+    const head = await setup({
+      repoRoot,
+      baseSha,
+      branch: BRANCH,
+      feature: "export const f = 2;\n",
+    });
     const ctx = ctxFor(repoRoot, baseSha, BRANCH);
     // The step's clock measures from the newest `review` entry's `startedAt`, which the
     // engine writes ahead of the handler; seeding it once at 0 is what makes "the bound
     // has been spent" a fact the step reads. The clock then advances ONLY once `past` is
-    // set, so every read up to and including the fixer stays inside the 30-minute bound
+    // set, so every read up to and including the fixer stays inside the repository's 30-minute bound
     // and the single read taken AFTER the fix and BEFORE pass 2 fires. That is R2, the
     // arm that records a bound on a RETURNED pass, and so the only one that owes TWO
     // comments; the pre-fix arm hands back with a THROWN stop instead, which is why the
@@ -143,6 +147,15 @@ const section = (head: string): string => renderAcceptanceSection(logFor(head), 
     const posts: string[] = [];
     let failed = 0;
     const deps = depsWith({
+      // The repository's own 30-minute review row: #2753 retired the shipped one, and this
+      // case needs a step wall to fire after the fix.
+      loadConfig: async () => ({
+        ...defaultConfig(),
+        budgets: {
+          ...defaultConfig().budgets,
+          review: { turns: 400, tokens: 60_000_000, minutes: 30 },
+        },
+      }),
       fetchIssueBody: async () => ISSUE_BODY,
       prComment: async (_repo, _pr, bodyText) => {
         posts.push(bodyText);
@@ -282,7 +295,9 @@ const section = (head: string): string => renderAcceptanceSection(logFor(head), 
     `(c) the step refuses a head its gate never certified (${threw?.name ?? "no throw"}, ${String(outcome?.kind)})`,
   );
   assert(
-    /never been verified|never verified|have never been verified|cannot print results/.test(threw?.message ?? ""),
+    /never been verified|never verified|have never been verified|cannot print results/.test(
+      threw?.message ?? "",
+    ),
     `(c) and the refusal says why (${JSON.stringify((threw?.message ?? "").slice(0, 160))})`,
   );
   assert(
@@ -294,7 +309,10 @@ const section = (head: string): string => renderAcceptanceSection(logFor(head), 
     lensCalls === 0 && advCalls === 0,
     `(c) and it refuses BEFORE pass 1 is bought (${String(lensCalls)} lens rounds, ${String(advCalls)} adversarial passes)`,
   );
-  assert(posts.length === 0, `(c) nothing was posted for a run that never reviewed anything (${String(posts.length)})`);
+  assert(
+    posts.length === 0,
+    `(c) nothing was posted for a run that never reviewed anything (${String(posts.length)})`,
+  );
   cleanupRoots();
 }
 
@@ -317,7 +335,8 @@ const section = (head: string): string => renderAcceptanceSection(logFor(head), 
     }),
   );
   assert(
-    threw instanceof ReviewInfraError && /no verified head|named a verified head/.test(threw.message),
+    threw instanceof ReviewInfraError &&
+      /no verified head|named a verified head/.test(threw.message),
     `(c2) a run with no green verify is refused rather than given an unanchored table (${JSON.stringify(
       (threw?.message ?? "no throw").slice(0, 140),
     )})`,

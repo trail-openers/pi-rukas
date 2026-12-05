@@ -79,7 +79,7 @@ export const GLAB_FLAGS: Record<string, ReadonlySet<string>> = {
   // `--description-file`, which no hint emits and so is not pinned here).
   "issue update": new Set(["-d", "--description"]),
   "label list": new Set(["-F", "--output", "-p", "--page", "-P", "--per-page"]),
-  api: new Set(["-X", "--method", "-H", "--header", "-f", "--raw-field", "--output"]),
+  api: new Set(["-X", "--method", "-H", "--header", "-f", "--raw-field", "--field", "--output"]),
   "ci trace": new Set<string>(),
   "ci status": new Set(["-l", "--live"]),
   "ci view": new Set<string>(),

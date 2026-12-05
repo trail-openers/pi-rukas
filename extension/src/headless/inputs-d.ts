@@ -33,7 +33,8 @@ export const HEADLESS_INPUTS_D: readonly HostInput[] = [
   int("SLOW_NOTICE_TURNS", 150, "cycle", { unit: "turns" }),
   flag("SMOKE", true),
   int("SPAWN_CAP", 64),
-  ms("SPAWN_TIMEOUT_MS", 7_200_000),
+  // #2759 — absent is no backstop; the silence detectors end a hung child.
+  ms("SPAWN_TIMEOUT_MS", null),
   flag("SPECULATIVE_EXPLORE", false),
   ms("STALE_THRESHOLD_MS", 900_000, "interactive"),
   ms("STEP_NOTICE_MS", 5_400_000),

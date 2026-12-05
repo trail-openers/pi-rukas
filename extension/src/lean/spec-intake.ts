@@ -30,7 +30,7 @@ import { oneLine } from "./text-fence.ts";
  * carry the cost rows of a child the intake paid for; neither does when none was billed. */
 export type Contract =
   | { spec: PiSpec; derived?: DerivedSpec; dispatches: DispatchUsageRow[] }
-  | { rule: string; infra?: boolean; dispatches?: DispatchUsageRow[] };
+  | { rule: string; questions?: string[]; infra?: boolean; dispatches?: DispatchUsageRow[] };
 
 /** Decide the run's contract from its issue body and the run's config at its base.
  * `derive` is optional because the derivation needs the run's wiring (forge read, child
@@ -75,8 +75,10 @@ export async function contractOf(
   } catch (err) {
     if (!(err instanceof SpecDeriveError)) throw err;
     traceDerive(issue, "refused", err.message);
-    // A ticket with nothing to build is the issue's fault: a decline, not a handback.
-    if (err.decline === true) return { rule: err.message, dispatches: err.dispatches ?? [] };
+    // A ticket with nothing to build, or with a question only a person can answer, is the issue's: a
+    // decline, not a handback.
+    if (err.decline === true)
+      return { rule: err.message, questions: err.questions, dispatches: err.dispatches ?? [] };
     // Clipped: the cause is a model's text put into a rule the operator reads verbatim.
     // The child's rows ride on the handback: a child that died still spent tokens.
     return {

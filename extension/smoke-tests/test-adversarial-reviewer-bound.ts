@@ -60,8 +60,11 @@ const fix = spawnCalls.find((c) => c.role === "developer");
 // it. One round each is what the shape below asserts, and the loop ran both
 // because the reviewer returned ISSUES_FOUND.
 assert(
-  spawnCalls.filter((c) => c.role === "adversarial-developer").every((c) => !!c.childBoundMs),
-  "every reviewer dispatch in the run carries a bound",
+  // #2759 — the bound is the operator's knob; unset, no reviewer carries one.
+  spawnCalls
+    .filter((c) => c.role === "adversarial-developer")
+    .every((c) => c.childBoundMs === adversarialChildBoundMs()),
+  "every reviewer dispatch in the run carries the knob's bound",
 );
 assert(
   spawnCalls.filter((c) => c.role === "developer").every((c) => c.childBoundMs === undefined),
@@ -92,8 +95,8 @@ assert(
   "the counted file is <skillDir>/SKILL.md",
 );
 assert(
-  adversarialChildBoundMs() > 0 && adversarialChildBoundMs() <= 30 * 60_000,
-  "the default bound is 30 minutes like a lens child's, so it fires before the 2-h backstop",
+  adversarialChildBoundMs() === undefined,
+  "no knob is no reviewer bound (#2759 retired the 30-minute default)",
 );
 
 // The knob is an operator override, and it must be the one the bound reads.
@@ -103,33 +106,32 @@ assert(
   assert(adversarialChildBoundMs() === 60_000, "PI_ENSEMBLE_ADVERSARIAL_BOUND_MS overrides");
   process.env.PI_ENSEMBLE_ADVERSARIAL_BOUND_MS = "0";
   assert(
-    adversarialChildBoundMs() === 30 * 60_000,
-    "a non-positive override falls back to the 30-min default (never unbounded)",
+    adversarialChildBoundMs() === undefined,
+    "a non-positive override is no bound",
   );
-  // #1827 round 2 — the knob is clamped like every other bound knob: garbage
-  // and a negative fall back, and a huge value cannot ask for a bound past the
-  // ceiling (4 h) that the 2-h backstop could never reach anyway.
+  // #2759 — garbage and a negative are no bound, and a large value is honoured as
+  // set: the 4-h ceiling existed only to stay past the retired 2-h backstop.
   process.env.PI_ENSEMBLE_ADVERSARIAL_BOUND_MS = "abc";
   assert(
-    adversarialChildBoundMs() === 30 * 60_000,
-    "a garbage override falls back to the 30-min default",
+    adversarialChildBoundMs() === undefined,
+    "a garbage override is no bound",
   );
   process.env.PI_ENSEMBLE_ADVERSARIAL_BOUND_MS = "-1";
   assert(
-    adversarialChildBoundMs() === 30 * 60_000,
-    "a negative override falls back to the 30-min default",
+    adversarialChildBoundMs() === undefined,
+    "a negative override is no bound",
   );
   process.env.PI_ENSEMBLE_ADVERSARIAL_BOUND_MS = "86400000"; // 24 h
   assert(
-    adversarialChildBoundMs() === 4 * 60 * 60_000,
-    "an oversized override is clamped to the 4-h ceiling, not honoured verbatim",
+    adversarialChildBoundMs() === 24 * 60 * 60_000,
+    "a large override is honoured verbatim, with no built-in ceiling",
   );
   // An EMPTY knob is the operator saying "default", not garbage: no warning,
   // and the default value.
   process.env.PI_ENSEMBLE_ADVERSARIAL_BOUND_MS = "";
   assert(
-    adversarialChildBoundMs() === 30 * 60_000,
-    "an empty override means the default, not a warning-worthy value",
+    adversarialChildBoundMs() === undefined,
+    "an empty override means the default (no bound), not a warning-worthy value",
   );
   if (saved === undefined) Reflect.deleteProperty(process.env, "PI_ENSEMBLE_ADVERSARIAL_BOUND_MS");
   else process.env.PI_ENSEMBLE_ADVERSARIAL_BOUND_MS = saved;
@@ -148,15 +150,17 @@ assert(fix?.reviewSkillPath === undefined, "the fix-pass developer gets NO revie
 // result killed off by the driver's backstop instead.
 {
   const grace = childBoundGraceMs();
-  const outside = childBoundSchedule(adversarialChildBoundMs(), grace, Date.now());
+  // An operator's 30-minute knob (no default since #2759): the clamp is the mechanism under test.
+  const knob = 30 * 60_000;
+  const outside = childBoundSchedule(knob, grace, Date.now());
   assert(
-    outside.killAtMs === adversarialChildBoundMs() + grace,
+    outside.killAtMs === knob + grace,
     "outside a cycle the reviewer runs its full bound plus grace",
   );
   await runWithCycleClock(async () => {
     // A cycle with 12 minutes left: far short of the reviewer's 30-min bound.
     noteCycleDeadline(Date.now() + 12 * 60_000, 0, "adversarial");
-    const c = childBoundSchedule(adversarialChildBoundMs(), grace, Date.now());
+    const c = childBoundSchedule(knob, grace, Date.now());
     assert(
       c.killAtMs === undefined,
       "inside a short cycle the deadline takes the kill, not the bound",

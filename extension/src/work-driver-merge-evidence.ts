@@ -103,6 +103,12 @@ export interface MergeEvidence {
   author?: string;
   /** Why `author` is absent, in the operator's words (names the failed read). */
   authorError?: string;
+  /**
+   * The branch the PR/MR merges into, and whether it comes from another repository, from the SAME read.
+   * Reported on passing evidence only and judged by lean's landing alone; absent means the forge did not say.
+   */
+  baseBranch?: string;
+  crossRepository?: boolean;
 }
 
 interface PrCheckRow {
@@ -189,6 +195,7 @@ export async function gatherMergeEvidence(
   // verdict describe one moment on the forge.
   let author: string | undefined;
   let authorError: string | undefined;
+  let target: Pick<MergeEvidence, "baseBranch" | "crossRepository"> = {};
   try {
     const { stdout } = await execFn(mergeEvidenceViewCmd(prNumber), {
       cwd: repoRoot,
@@ -199,6 +206,8 @@ export async function gatherMergeEvidence(
       state?: unknown;
       headRefOid?: unknown;
       author?: unknown;
+      baseRefName?: unknown;
+      isCrossRepository?: unknown;
     };
     state = {
       // `mergeStateStatus` is a string the CLI passes through; it lands
@@ -225,6 +234,11 @@ export async function gatherMergeEvidence(
     if (author === undefined) {
       authorError = `the PR-state read returned no author login for PR #${prNumber}`;
     }
+    const { baseRefName: baseBranch, isCrossRepository: crossRepository } = parsed;
+    target = {
+      ...(typeof baseBranch === "string" ? { baseBranch } : {}),
+      ...(typeof crossRepository === "boolean" ? { crossRepository } : {}),
+    };
   } catch (err) {
     return {
       ok: false,
@@ -443,6 +457,7 @@ export async function gatherMergeEvidence(
     // like its author could not be read, and the merge-author gate would refuse the
     // very case it is meant to allow.
     ...authorFields(author, authorError),
+    ...target,
   };
 }
 

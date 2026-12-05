@@ -138,10 +138,7 @@ function committingFixerTree(tag: string) {
   // the case is vacuous, so it fails here rather than judging a `undefined` cfg
   // into an agreeable verdict.
   if (cfg === undefined) throw new Error("(r) the fence config did not load from the spawn's env");
-  assert(
-    cfg.root !== undefined,
-    "(r) the fence config loads from the spawn's env",
-  );
+  assert(cfg.root !== undefined, "(r) the fence config loads from the spawn's env");
   const inside = judgeWrite(path.join(wt, "src", "ok.ts"), wt, cfg);
   const outside = judgeWrite(path.join(repoRoot, "outside-the-tree.ts"), wt, cfg);
   assert(inside.ok, "(r) and the production fence allows a write inside the fixer's tree");
@@ -212,9 +209,17 @@ function committingFixerTree(tag: string) {
   const { repoRoot, baseSha } = makeRepo();
   await setup({ repoRoot, baseSha, branch: BRANCH, feature: "export const f = 2;\n" });
   const seen: { advBound?: number; lensBound?: number; fixerBound?: number } = {};
+  // The repository's OWN `budgets.review.minutes` (#2753: the shipped row carries none).
+  const reviewMinutes = 30;
+  const review = { turns: 400, tokens: 60_000_000, minutes: reviewMinutes };
+  const loadConfig = async () => ({
+    ...defaultConfig(),
+    budgets: { ...defaultConfig().budgets, review },
+  });
   const clean = await run(
     ctxFor(repoRoot, baseSha, BRANCH),
     depsWith({
+      loadConfig,
       adversarial: async (a) => {
         seen.advBound = a.budget.opts.childBoundMs;
         return result({ loopOutcome: "approved" });
@@ -226,11 +231,9 @@ function committingFixerTree(tag: string) {
     }),
   );
   assert(clean.threw === undefined, `(t) the clean run completed (${clean.threw?.message})`);
-  // Whatever `budgets.review` ships at, the armed wall clock is that many
-  // minutes — the operator's own number reaching the child. The lens leg clamps to
-  // the per-lens knob as well, so assert the bound came FROM the budget by checking
-  // it is the budget's value and not the generic default.
-  const reviewMinutes = defaultConfig().budgets.review?.minutes ?? 0;
+  // The armed wall clock is the repository's minutes — the operator's own number reaching
+  // the child. The lens leg clamps to the per-lens knob as well, so assert the bound came
+  // FROM the budget by checking it is the budget's value and not the generic default.
   assert(
     reviewMinutes > 0 && seen.advBound === reviewMinutes * 60_000,
     `(t) the adversarial gate's children carry a \`childBoundMs\` of \`budgets.review.minutes\` (${String(reviewMinutes)} min) — the budget is ARMED, not just divided (got ${String(seen.advBound)})`,
@@ -286,6 +289,7 @@ function committingFixerTree(tag: string) {
   const stopped = await run(
     ctxFor(repoRoot, baseSha, BRANCH),
     depsWith({
+      loadConfig,
       adversarial: async () =>
         result({ loopOutcome: "approved", killCause: "child-bound", ms: 31 * 60_000 }),
     }),
@@ -357,10 +361,7 @@ function committingFixerTree(tag: string) {
       },
     }),
   );
-  assert(
-    threw === undefined,
-    `(u) the wave's fixer ran and integrated (${threw?.message})`,
-  );
+  assert(threw === undefined, `(u) the wave's fixer ran and integrated (${threw?.message})`);
   assert(
     trees.length === REVIEW_CHILD_BUDGET.fixerWaves && new Set(trees).size === trees.length,
     `(u) and the wave dispatched exactly ${String(REVIEW_CHILD_BUDGET.fixerWaves)} fixer, in a tree no other dispatch shares — two fixers on one path are silently ADOPTED by \`add --force\`, which is how this once read as "the fixer fixed nothing" (${JSON.stringify(trees.map((t) => t.split("/").pop()))})`,

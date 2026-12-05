@@ -25,9 +25,9 @@
 
 import { mock } from "bun:test";
 import type { ReviewDeps } from "../src/lean/review.ts";
+import type { Outcome } from "../src/lean/state.ts";
 import type { RunningState } from "../src/progress.ts";
 import type { DispatchResult } from "../src/types.ts";
-import type { Outcome } from "../src/lean/state.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import {
@@ -295,21 +295,16 @@ async function runReview(opts: {
 // `budgets.review.minutes` is 0 and only the turns/tokens levers are set — so
 // `fired()` had no cause to read, `gate.stop` stayed `undefined`, and the gate
 // cleared the head. The phase now refuses that spawn, and the loop's failed
-// result names the lever `armBudget`'s fallback infers from the arms that exist.
+// result names the lever the arm's own breach froze.
 {
-  const fired = new AbortController();
-  // Fired BEFORE the step arms: the shape a second gate pass sees after an
-  // earlier child spent the ceiling, and the shape the review's own dispatch
-  // sees if the arm had already tripped on arrival.
-  fired.abort();
+  // The arm trips BEFORE the reviewer is bought: the shape a second gate pass sees
+  // after an earlier child spent the ceiling.
   childMs = 60_000;
   childText = "VERDICT: APPROVED";
   const cfg = defaultConfig();
   cfg.budgets.review = { turns: 0, tokens: 100_000, minutes: 0 };
-  // The stub cannot see `armBudget`'s own controller — the loop hands the child
-  // a fresh `AbortController` fed by the loop signal and the caller's budget
-  // signal — so the pre-fired arm is installed at the seam that already receives
-  // the step's `BudgetArms`. Everything downstream, including the phase under
+  // The breach is tripped at the seam that already receives the step's
+  // `BudgetArms`, through the arm's own progress hook. Everything downstream, including the phase under
   // test, the loop, the gate and the throw, is production code.
   const deps = reviewDeps(false);
   deps.loadConfig = async () => cfg;
@@ -317,7 +312,14 @@ async function runReview(opts: {
   deps.lens = async () => cleanLensRound();
   const realAdversarial = deps.adversarial;
   deps.adversarial = async (a) => {
-    a.budget.opts.signal = fired.signal;
+    // An earlier child spent the tokens ceiling on THIS arm: its own hook trips, which aborts the
+    // signal the phase receives and freezes the breach the step reads (#2753: a child-bound stub
+    // is no longer read as turns / tokens from the arms alone).
+    a.budget.opts.onProgress?.({ turns: 1, totalTokens: 200_000 } as never);
+    assert(
+      a.budget.opts.signal?.aborted === true,
+      "(4) the arm's own signal is aborted on arrival",
+    );
     return realAdversarial(a);
   };
   const { repoRoot, baseSha } = makeRepo();

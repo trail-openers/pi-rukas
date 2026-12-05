@@ -22,7 +22,7 @@
  *   (6) build:  the wait is in the step's recorded reason, not only stderr;
  *   (7) specify: the same 503 child is retried through the existing re-prompt,
  *               with the wait recorded, and every OTHER specify throw is unchanged;
- *               a fault on the final attempt too stays `no-red-test`, never the gap's handback.
+ *               a fault on the final attempt too is a throw that keeps both rows, never a refused spec.
  */
 
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -371,7 +371,7 @@ async function withEnv<T>(key: string, value: string | undefined, run: () => Pro
   );
 }
 
-// ── (7d) specify: a provider that faults on the retry too keeps its `no-red-test` ─────────
+// ── (7d) specify: a provider that faults on the retry too is infrastructure ─────────
 {
   const { repoRoot, baseSha } = makeRepo({ "src/retry.ts": "export const retry = () => {};\n" });
   const dead: Partial<DispatchResult> = {
@@ -395,8 +395,11 @@ async function withEnv<T>(key: string, value: string | undefined, run: () => Pro
     }),
   );
   assert(
-    r.outcome?.kind === "no-red-test" && r.dispatched === 2,
-    `(7d) a fault on the final attempt is no-red-test (got ${r.outcome?.kind}, ${String(r.dispatched)})`,
+    r.threw?.name === "SpecifyInfraError" &&
+      r.threw.message.includes("provider faulted") &&
+      (r.threw as { dispatches?: unknown[] }).dispatches?.length === 2 &&
+      r.dispatched === 2,
+    `(7d) a fault on the final attempt throws with both rows (got ${r.outcome?.kind ?? String(r.threw)}, ${String(r.dispatched)})`,
   );
 }
 

@@ -199,7 +199,7 @@ const NEUTRAL_CHILDREN = new Set(["skipped", "properties", "property", "system-o
 
 /** One roster run's verdicts: which tests ran and which failed. */
 export type SuiteRun =
-  | { ran: true; passed: string[]; failed: string[] }
+  | { ran: true; passed: string[]; failed: string[]; exitCode?: number }
   | { ran: false; reason: string };
 
 /**
@@ -281,12 +281,11 @@ async function runAndRead(
       ran: false,
       reason: `the roster run produced no exit status (${code === undefined ? "none" : `code ${String(code)}`})`,
     };
-  const exitCode = code;
   const report = readReport(opts.reportCwd, opts.report);
   if (report === undefined)
     return {
       ran: false,
-      reason: `the roster report ${path.basename(opts.report)} was not readable after the run (exit ${String(exitCode)}${outputExcerpt(e.stderr, e.stdout)})`,
+      reason: `the roster report ${path.basename(opts.report)} was not readable after the run (exit ${String(code)}${outputExcerpt(e.stderr, e.stdout)})`,
     };
   const cases = parseJUnitCases(report);
   if (cases.passed.length + cases.failed.length === 0)
@@ -294,12 +293,12 @@ async function runAndRead(
   const stream = [e.stdout, e.stderr].filter((s): s is string => typeof s === "string").join("\n");
   // A runner that exited non-zero while its report claims every test passed, and whose stream
   // prints no failure line either, said two contradictory things: not the roster's verdict.
-  if (exitCode !== 0 && cases.failed.length === 0 && failureLines(stream).length === 0)
+  if (code !== 0 && cases.failed.length === 0 && failureLines(stream).length === 0)
     return {
       ran: false,
-      reason: `the roster run exited ${String(exitCode)} while its report names only passing tests`,
+      reason: `the roster run exited ${String(code)} while its report names only passing tests`,
     };
-  return { ran: true, passed: cases.passed, failed: cases.failed };
+  return { ran: true, passed: cases.passed, failed: cases.failed, exitCode: code };
 }
 
 /** The run's last words for a hand-back: stderr's tail (stdout's when stderr is empty), bounded. */

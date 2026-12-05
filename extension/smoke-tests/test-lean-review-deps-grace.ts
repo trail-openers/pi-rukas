@@ -43,7 +43,7 @@ import path from "node:path";
 import { stepDispatchArms } from "../src/lean-step-bound.ts";
 import { adversarialChildBoundMs } from "../src/review-bounds.ts";
 import { armBudget } from "../src/lean/step-budget.ts";
-import { childBoundGraceMs } from "../src/spawn-child-bound.ts";
+import { childBoundGraceMs, tighterBound } from "../src/spawn-child-bound.ts";
 import { gitTestEnv } from "./lib/git-test-env.ts";
 import { installLensSkills } from "./lib/lens-stub-spawn.ts";
 import { withEnv } from "./lib/env-scope.ts";
@@ -315,8 +315,8 @@ assert(
       `(3) ${row.name}: and the reviewer's spawn carries no grace either — a forwarded grace on an inert arm would be a deadline-derived kill the operator switched off (captured ${String(reviewer?.childBoundGraceMs)})`,
     );
     assert(
-      reviewer?.childBoundMs === Math.min(45 * MINUTE, adversarialChildBoundMs()),
-      `(3) ${row.name}: and its bound is the row clamped only by the gate's OWN knob, exactly as before this change — no deadline term (captured ${String(reviewer?.childBoundMs)}, expected ${String(Math.min(45 * MINUTE, adversarialChildBoundMs()))})`,
+      reviewer?.childBoundMs === tighterBound(45 * MINUTE, adversarialChildBoundMs()),
+      `(3) ${row.name}: and its bound is the row clamped only by the gate's OWN knob, exactly as before this change — no deadline term (captured ${String(reviewer?.childBoundMs)}, expected ${String(tighterBound(45 * MINUTE, adversarialChildBoundMs()))})`,
     );
     assert(
       DEFAULT_GRACE === childBoundGraceMs(),

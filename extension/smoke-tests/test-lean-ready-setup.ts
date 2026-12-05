@@ -7,7 +7,7 @@
  * real base, in `derive` mode, and must end handed-back (exit 10) with that kind — before the
  * issue was read, before any child ran, with no reporting step and nothing posted. Each issue cause
  * is driven the same way over a usable config and must never carry the kind; of those, only a
- * missing block under `require` carries `no-spec`, which a host runs another driver on.
+ * missing block under `require` carries `no-spec`.
  */
 
 import { leanIssueResult } from "../src/headless/work-lean-result.ts";
@@ -145,16 +145,16 @@ for (const [tag, body, state, intake] of [
       doc.failure?.kind !== "setup",
     `issue cause ${tag}: ends ${state} without the setup kind (${result.state}, ${JSON.stringify(doc.failure)})`,
   );
-  // Only a missing block under `require` is `no-spec`: exit 11, no child, no reporting step, no post.
+  // Only a missing block under `require` is `no-spec`: exit 11, no child, one reporting step, one post.
   const noSpec = tag === "no-block";
   assert(
     (doc.failure?.kind === "no-spec") === noSpec &&
       (!noSpec ||
         (result.code === 11 &&
           calls.children === 0 &&
-          calls.posts === 0 &&
-          result.run.steps.length === 1)),
-    `issue cause ${tag}: no-spec ${noSpec ? "at exit 11, no child, nothing posted" : "absent"} (${result.code}, ${JSON.stringify(doc.failure)}, ${JSON.stringify(calls)}, ${result.run.steps.length} steps)`,
+          calls.posts === 1 &&
+          result.run.steps.length === 2)),
+    `issue cause ${tag}: no-spec ${noSpec ? "at exit 11, no child, posted once" : "absent"} (${result.code}, ${JSON.stringify(doc.failure)}, ${JSON.stringify(calls)}, ${result.run.steps.length} steps)`,
   );
 }
 

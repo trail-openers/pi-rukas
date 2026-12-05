@@ -64,9 +64,8 @@ function withWatchdog(ms: string | undefined, body: () => void): void {
  * coreutils for NO timeout, so a derivation that yields 0 does not tighten
  * the bound — it deletes it, and tells the child to run unbounded in the
  * exact words that are supposed to bound it. Three inputs produce 0 before the
- * clamp: a watchdog under 3 s (integer division), a watchdog of 0 (the knob
- * accepts it), and an empty/non-numeric value (`Number` of the empty string
- * is 0, which passes the `>= 0` guard).
+ * clamp: a watchdog under 3 s (integer division) and a watchdog of 0 (the knob
+ * accepts it). An empty value is unset since #2759, so it takes the default.
  */
 export function assertSuiteBoundDerivation(assert: Assert): void {
   withWatchdog(undefined, () => {
@@ -96,10 +95,11 @@ export function assertSuiteBoundDerivation(assert: Assert): void {
       "derived bound: a sub-3s watchdog (1000ms → 0.33s) floors at 1s rather than rounding to a no-timeout 0",
     );
   });
+  // #2759 — an empty value is now UNSET (the default watch), not 0: it used to turn the watch off.
   withWatchdog("", () => {
     assert(
-      suiteTimeoutSeconds() === 1,
-      "derived bound: an empty env value reads as 0ms and still floors at 1s — an unset-looking knob must not disable the bound",
+      suiteTimeoutSeconds() === 1200,
+      "derived bound: an empty env value is unset — the 60-min default's 1200s, never a disabled watch",
     );
   });
   // A value the parser REJECTS — including the string `"NaN"` (`Number("NaN")`

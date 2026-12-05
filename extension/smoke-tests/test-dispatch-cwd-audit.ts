@@ -284,6 +284,20 @@ for (const { file, site, label, why } of ROOT_INTENTIONAL_SITES) {
     /cwd:\s*wt/.test(read("lean-direct-step.ts")),
     "canary: the direct attempt's child runs in the run's specify worktree (cwd: wt)",
   );
+  // #2751 — each regex is anchored on the dispatch itself, and the tree's name is pinned to what it is.
+  const witness = read("lean-direct-proof-witness.ts");
+  assert(
+    /deps\.dispatch\(\s*\{\s*role: FIXER_ROLE,\s*cwd: scratch,/.test(witness) &&
+      /writeFence: fixWriteFence\(scratch, repoRoot, issue\)/.test(witness),
+    "canary: the witness child runs in, and may write only in, the scratch tree (cwd: scratch)",
+  );
+  const fixer = read("lean-direct-proof-fix.ts");
+  assert(
+    /deps\.dispatch\(\s*\{\s*role: "developer",\s*cwd: wt,/.test(fixer) &&
+      /writeFence: directWriteFence\(wt, repoRoot, issue\)/.test(fixer) &&
+      /\bwt = specifyWorktreePath\(/.test(fixer),
+    "canary: the proof fixer runs in, and may write only in, the run's specify worktree (cwd: wt)",
+  );
 }
 
 // ------------------------------------------- census: no dispatch site escapes

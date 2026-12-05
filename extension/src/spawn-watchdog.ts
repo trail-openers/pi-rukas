@@ -52,7 +52,7 @@ import { capKillGraceMs } from "./spawn-support.ts";
  * grace-window guards and the post-exit report tail go through the getter.
  */
 export interface KillFlags {
-  /** The wall-clock backstop fired (SPAWN_BACKSTOP_MS). */
+  /** The wall-clock backstop fired (`opts.timeoutMs` or PI_ENSEMBLE_SPAWN_TIMEOUT_MS). */
   timedOut(): boolean;
   setTimedOut(v: boolean): void;
   /** #296 — the model-silence arm of the inactivity poll fired. */

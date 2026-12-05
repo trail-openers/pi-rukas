@@ -47,6 +47,11 @@ export const AUDITED: Record<string, number> = {
   // The direct proof review's one reviewer: the spec (cwd included) is built HERE, at the scratch
   // worktree detached at the reviewed head — never the run's worktree.
   "lean-direct-proof-review.ts": 1, // the proof reviewer — cwd: scratch
+  // #2751 — the proof-fix loop's two children, each with a canary in the test. The witness child only
+  // writes checks, so it works in the review's scratch tree at the reviewed head. The fixer's change is
+  // what the driver folds and publishes, so it works in the run's own specify worktree.
+  "lean-direct-proof-witness.ts": 1, // the witness child — cwd: scratch
+  "lean-direct-proof-fix.ts": 1, // the fixer — cwd: wt, the run's specify worktree
 };
 
 /**

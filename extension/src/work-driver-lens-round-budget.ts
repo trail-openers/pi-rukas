@@ -28,11 +28,11 @@ export {
 } from "./work-driver-lens-loop-numbers.ts";
 
 /**
- * #1242 / #1564 — each lens child's run bound: its own (30 min), shortened so
+ * #1242 / #1564 — each lens child's run bound: an operator's own (if set), shortened so
  * the wrap-up steer lands a grace before the loop budget expires and the kill
  * at it. A round that crosses the cap ends there, its unfinished lanes
  * not-reviewed, instead of every lens running on past it.
  */
-export function lensRoundChildBoundMs(state: WorkState, now: number): number {
+export function lensRoundChildBoundMs(state: WorkState, now: number): number | undefined {
   return lensRoundChildBoundFromRemaining(reviewRemainingMs(state, now));
 }

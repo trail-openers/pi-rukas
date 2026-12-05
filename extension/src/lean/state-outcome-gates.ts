@@ -20,6 +20,7 @@
  * over the length of a name it was quoting.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { type ReviewJudged, judgedField, judgedProblem } from "../lean-review-judged.ts";
 import { GATE_SEVERITIES, type GateSeverity } from "./gate-severities.ts";
 import type { ReviewBoundRecord } from "./review-bound.ts";
 import { isCount } from "./state-dispatches.ts";
@@ -62,6 +63,8 @@ export interface ReviewRecord {
   reviewBound?: ReviewBoundRecord;
   /** Edited test files whose failing base version the reviewer accepted — see `review-test-accept.ts`. */
   accepted?: TestEditAcceptance[];
+  /** The head the returning pass read and what it left on it; `land` merges nothing else. */
+  judged?: ReviewJudged;
 }
 
 /** How long the reviewer's one-line reason may be on the record. */
@@ -152,7 +155,8 @@ export function reviewRecordProblem(value: unknown): string | undefined {
       return "outcome review.waves head must be a 40-hex commit sha";
   }
   const accepted = (value as { accepted?: unknown }).accepted;
-  if (accepted === undefined) return undefined;
+  const judged = judgedProblem((value as { judged?: unknown }).judged);
+  if (accepted === undefined || judged !== undefined) return judged;
   // One accepted entry per `baseVersionRed` path at most, so the roster's cap is this list's.
   if (!Array.isArray(accepted) || accepted.length > PREEXISTING_NAMES_CAP)
     return `outcome review.accepted must be an array of at most ${String(PREEXISTING_NAMES_CAP)} entries`;
@@ -169,6 +173,7 @@ export function buildReviewRecord(value: unknown): ReviewRecord {
     rounds: unknown[];
     waves: { wave: "full" | "fix"; head: string }[];
     accepted?: TestEditAcceptance[];
+    judged?: ReviewJudged;
   };
   return {
     rounds: rec.rounds.map(
@@ -181,6 +186,7 @@ export function buildReviewRecord(value: unknown): ReviewRecord {
     ...(rec.accepted === undefined
       ? {}
       : { accepted: rec.accepted.map(({ path, reason, head }) => ({ path, reason, head })) }),
+    ...judgedField(rec.judged),
   };
 }
 

@@ -12,7 +12,8 @@ import { isFullCommitSha } from "../commit-sha.ts";
  * `verify` must be `green` and must name a head.
  */
 import {
-  DIRECT_UNVERIFIED_REASON,
+  directRunHead,
+  directUnverifiedReason,
   isDirectOnlyRun,
   leanDirectReviewEnabled,
 } from "../lean-direct-review-switch.ts";
@@ -75,7 +76,7 @@ function newestDecidedThrough(
  * neither a `fixed` review, an errored review over a certified head, nor a draft publish gets
  * `{applies: false}` with no reason.
  */
-export function handbackHeads(steps: Step[]): HandbackFindings {
+export function handbackHeads(steps: Step[], onOrigin?: string): HandbackFindings {
   const newest = newestDecidedWorkStep(steps);
   if (newest?.outcome === undefined) return { applies: false };
   // The draft-publish arm: `build + exhausted` published this head and no green of this run covers it, so
@@ -101,7 +102,11 @@ export function handbackHeads(steps: Step[]): HandbackFindings {
   if (leanDirectReviewEnabled() && isDirectOnlyRun(steps))
     return newest.outcome.kind === "error" && !leanReviewIncompleteHeadEnabled()
       ? { applies: false }
-      : { applies: true, reason: DIRECT_UNVERIFIED_REASON, fallbackHead: directHeadOf(steps, at) };
+      : {
+          applies: true,
+          reason: directUnverifiedReason(steps, onOrigin),
+          fallbackHead: directRunHead(steps),
+        };
   if (newest.outcome.kind === "error") {
     const delivered = newestDecidedThrough(steps, "direct", at)?.outcome?.directHead;
     if (typeof delivered === "string")
@@ -116,10 +121,4 @@ export function handbackHeads(steps: Step[]): HandbackFindings {
     newestDecidedThrough(steps, "verify", at),
     trailing?.outcome === undefined ? trailing : undefined,
   );
-}
-
-/** The newest decided direct step's delivered head at or before `at`, when it names one. */
-function directHeadOf(steps: Step[], at: number): string | undefined {
-  const head = newestDecidedThrough(steps, "direct", at)?.outcome?.directHead;
-  return typeof head === "string" ? head : undefined;
 }

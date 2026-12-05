@@ -34,7 +34,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { spawnCap } from "../src/spawn-semaphore.ts";
-import { SPAWN_BACKSTOP_MS, inactivityTimeoutMs, spawnBackstopMs, toolInactivityTimeoutMs } from "../src/spawn-support.ts";
+import {
+  inactivityTimeoutMs,
+  spawnBackstopMs,
+  toolInactivityTimeoutMs,
+} from "../src/spawn-support.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -87,34 +91,26 @@ const withEnv = <T>(vars: Record<string, string | undefined>, fn: () => T): T =>
     "canary: roleTimeoutMs is replaced by spawnBackstopMs — the role argument was unused once the table went",
   );
 
-  // The backstop must stay clear of #553's measured 43-minute LEGITIMATE
-  // developer run. A backstop tuned near real work is just the old defect.
-  const MEASURED_LEGITIMATE_MS = 43 * 60_000;
+  // #2759 — the 2 h default backstop is gone: no wall-clock number means the
+  // same thing on two endpoints. Only an operator's knob sets one.
   assert(
-    SPAWN_BACKSTOP_MS > MEASURED_LEGITIMATE_MS * 2,
-    `canary: the backstop (${SPAWN_BACKSTOP_MS / 60_000}m) is far above #553's measured 43m of real work — it guards runaways, not budgets`,
-  );
-  // ...and above every value the old table held, so nothing regresses.
-  assert(
-    SPAWN_BACKSTOP_MS >= 90 * 60_000,
-    "canary: no role got a SHORTER budget than it had (the old maximum was developer at 90m)",
+    !/SPAWN_BACKSTOP_MS/.test(support),
+    "canary: no shipped backstop constant — absent PI_ENSEMBLE_SPAWN_TIMEOUT_MS is no backstop",
   );
 }
 
 {
   assert(
-    withEnv({ PI_ENSEMBLE_SPAWN_TIMEOUT_MS: undefined }, () => spawnBackstopMs()) ===
-      SPAWN_BACKSTOP_MS,
-    "with no env set, the backstop is the default",
+    withEnv({ PI_ENSEMBLE_SPAWN_TIMEOUT_MS: undefined }, () => spawnBackstopMs()) === undefined,
+    "with no env set, there is no backstop (#2759: the 2 h default was retired)",
   );
   assert(
     withEnv({ PI_ENSEMBLE_SPAWN_TIMEOUT_MS: "2000" }, () => spawnBackstopMs()) === 2000,
     "the operator/CI override still wins — smoke tests rely on short timeouts",
   );
   assert(
-    withEnv({ PI_ENSEMBLE_SPAWN_TIMEOUT_MS: "junk" }, () => spawnBackstopMs()) ===
-      SPAWN_BACKSTOP_MS,
-    "a garbage value falls back to the default rather than to NaN",
+    withEnv({ PI_ENSEMBLE_SPAWN_TIMEOUT_MS: "junk" }, () => spawnBackstopMs()) === undefined,
+    "a garbage value is no backstop rather than NaN",
   );
 }
 
@@ -127,17 +123,14 @@ const withEnv = <T>(vars: Record<string, string | undefined>, fn: () => T): T =>
       30 * 60_000,
     "the inactivity watchdog is at 30 min of zero stdout (was 25, moved by #951) — the model-independent signal",
   );
-  assert(
-    inactivityTimeoutMs() < SPAWN_BACKSTOP_MS,
-    "canary: liveness fires well before the backstop — otherwise the backstop is the de-facto detector",
-  );
   // #951 — the tool-inactivity bound is a separate knob, 60 min default,
   // and larger than the model-silence bound (a silent in-flight tool is the
   // NORMAL shape of a long bash; the tool bound is the backstop for a wedged tool).
   assert(
     withEnv({ PI_ENSEMBLE_TOOL_INACTIVITY_TIMEOUT_MS: undefined }, () =>
       toolInactivityTimeoutMs(),
-    ) === 60 * 60_000,
+    ) ===
+      60 * 60_000,
     "canary: the tool-inactivity bound is 60 min (a separate knob from the model-silence budget)",
   );
   assert(
@@ -196,7 +189,10 @@ const withEnv = <T>(vars: Record<string, string | undefined>, fn: () => T): T =>
     !/PI_ENSEMBLE_SKIP_SPECULATIVE_EXPLORE/.test(develop),
     "canary: the skip-opt-out is gone — an unread child is not a default worth opting out of",
   );
-  const workDevelopRunSrc = readFileSync(path.join(__dirname, "../src/work-develop-run.ts"), "utf8");
+  const workDevelopRunSrc = readFileSync(
+    path.join(__dirname, "../src/work-develop-run.ts"),
+    "utf8",
+  );
   assert(
     /PI_ENSEMBLE_SPECULATIVE_EXPLORE\s*===\s*"1"/.test(workDevelopRunSrc),
     "canary: the speculative explore is opt-IN — default develop spends one child per workstream",

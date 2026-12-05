@@ -63,6 +63,7 @@ import {
   protectedForgeHomesEnvValue,
   protectedForgePathsEnvValue,
 } from "./child-forge-read-roots.ts";
+import { withoutCallerMerge } from "./lean-caller-merge.ts";
 import { trace } from "./trace.ts";
 
 /** The five variables that carry a forge login to `gh` / `glab`. */
@@ -237,6 +238,7 @@ export function buildChildForgeEnv(
   for (const [k, v] of Object.entries(source)) {
     if (v !== undefined) env[k] = v;
   }
+  withoutCallerMerge(env);
   stripForgeCredentials(env, role, configDir);
   // The protected set travels with the strip, in the ONE place every child env is
   // built. The read guard judges the paths in `PI_ENSEMBLE_FORGE_PROTECTED_PATHS`,

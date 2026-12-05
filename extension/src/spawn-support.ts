@@ -24,6 +24,7 @@ import {
   extensionForwardArgs,
   piEnsembleExtensionPath,
 } from "./spawn-extension-forward.ts";
+import { traceWarn } from "./trace.ts";
 import type { DispatchUsage } from "./types.ts";
 
 // #543 F6 / #952 — the token-budget cap moved to spawn-token-budget.ts
@@ -35,47 +36,6 @@ export {
   tokenBudgetEnvKey,
   tokenBudgetFor,
 } from "./spawn-token-budget.ts";
-
-/**
- * Runaway backstop — the outer bound on any child's wall clock.
- *
- * This replaced a table of six per-role numbers. They were raised twice —
- * #296 (the lens and ops caps sat below a single xhigh-thinking turn) and
- * #553 (a developer was 43 min into substantive work when the 30-min cap
- * SIGTERM'd it) — and both times the finding was identical: the number was
- * too small for a HEALTHY child. That is the signature of a bad metric rather
- * than a mistuned one. Provider speed varies by an order of magnitude, so no
- * wall-clock number means the same thing on two different models, and the
- * table had already drifted out of sync with its own documentation (the
- * troubleshooting matrix still claimed 15 min for lenses that were set to 45).
- *
- * Liveness is the model-independent signal, and `inactivityTimeoutMs` below is
- * the real hang detector. This constant exists only to stop a runaway loop —
- * a child that keeps emitting events while making no progress never trips
- * liveness — so it sits deliberately far above any legitimate runtime rather
- * than being tuned to one.
- *
- * #799 — why this backstop and the inactivity watchdog above produced no
- * event for the 186-minute silent span on cycle #782 (2026-09-21): both
- * mechanisms cover EVERY child by construction — `spawn.ts` applies the
- * backstop `setTimeout` and the inactivity poll in `spawnSpecialist`, and
- * the lens-fix path spawns through exactly that seam (runSingleDispatch →
- * dispatchCore → spawnSpecialist). Neither fired because neither is
- * observability: the watchdog requires 25 min of stdout silence (a
- * productive child never is silent) and this backstop is 2 h of wall clock
- * (a 186-minute run, and every individual child inside the silent span,
- * sat under it). Both are KILLS on hang/runaway — deliberately the only
- * kind of bound this project keeps on open-ended work: six
- * per-role wall-clock caps were deleted because each kill destroyed work
- * whose duration is a property of the model). A watchdog that cannot fire
- * on a productive-but-endless dispatch is working as designed; the gap the
- * ticket documents is signal, and it is closed by the driver-side
- * heartbeat + per-step notice (#799 F1/F2), not by extending a kill.
- *
- * Operator/CI override: PI_ENSEMBLE_SPAWN_TIMEOUT_MS. PM cannot influence it
- * (no tool schema exposes a timeout — #114).
- */
-export const SPAWN_BACKSTOP_MS = 2 * 60 * 60_000;
 
 /**
  * Inactivity watchdog (#296): kill a child only when it has produced NO
@@ -101,9 +61,14 @@ export const SPAWN_BACKSTOP_MS = 2 * 60 * 60_000;
  * the driver's heartbeat (#799 F1), not here.
  */
 export function inactivityTimeoutMs(): number {
-  const env = Number(process.env.PI_ENSEMBLE_INACTIVITY_TIMEOUT_MS);
-  if (Number.isFinite(env) && env >= 0) return env;
-  return 30 * 60_000;
+  return silenceKnobMs("PI_ENSEMBLE_INACTIVITY_TIMEOUT_MS", 30 * 60_000);
+}
+
+/** A silence-detector knob: blank is unset (the default detector), never `0` (the watch off). */
+function silenceKnobMs(key: string, fallbackMs: number): number {
+  const raw = process.env[key]?.trim();
+  const env = raw === undefined || raw === "" ? Number.NaN : Number(raw);
+  return Number.isFinite(env) && env >= 0 ? env : fallbackMs;
 }
 
 /**
@@ -116,24 +81,32 @@ export function inactivityTimeoutMs(): number {
  * that motivated the #296 watchdog's own 25-min number. Killing it at the
  * model-silence budget is the bug #951 fixes (a productive child SIGTERMed
  * mid-tool); the tool bound is the backstop for the OTHER shape — a wedged
- * tool (an interactive prompt, a hung network call) — which the 2 h wall-clock
+ * tool (an interactive prompt, a hung network call) — which a 2 h wall-clock
  * backstop used to be the only thing that could reach, 186 minutes later.
  * Override: PI_ENSEMBLE_TOOL_INACTIVITY_TIMEOUT_MS (0 disables ONLY this
  * watch — the model-silence bound is a separate knob).
  */
 export function toolInactivityTimeoutMs(): number {
-  const env = Number(process.env.PI_ENSEMBLE_TOOL_INACTIVITY_TIMEOUT_MS);
-  if (Number.isFinite(env) && env >= 0) return env;
-  return 60 * 60_000;
+  return silenceKnobMs("PI_ENSEMBLE_TOOL_INACTIVITY_TIMEOUT_MS", 60 * 60_000);
 }
 
 /**
- * The wall-clock backstop for any child, read per-call so tests can override
- * after module init. One knob, one meaning, no role dimension.
+ * An operator's wall-clock backstop for any child, read per-call so tests can
+ * override after module init: `PI_ENSEMBLE_SPAWN_TIMEOUT_MS`, a positive number
+ * of ms. Absent is NO backstop (#2759). The 2 h default it replaced was a guess:
+ * provider speed varies by an order of magnitude, so no wall-clock number means
+ * the same thing on two endpoints, and each one raised (#296, #553) had killed a
+ * HEALTHY child. A hung child is ended by the silence detectors below
+ * (`inactivityTimeoutMs`, `toolInactivityTimeoutMs`), and a host deadline still
+ * bounds every child (`cycle-deadline-clock.ts`).
  */
-export function spawnBackstopMs(): number {
-  const env = Number(process.env.PI_ENSEMBLE_SPAWN_TIMEOUT_MS);
-  return Number.isFinite(env) && env > 0 ? env : SPAWN_BACKSTOP_MS;
+export function spawnBackstopMs(): number | undefined {
+  const raw = process.env.PI_ENSEMBLE_SPAWN_TIMEOUT_MS?.trim();
+  if (raw === undefined || raw === "") return undefined;
+  const env = Number(raw);
+  if (Number.isFinite(env) && env > 0) return env;
+  traceWarn(`PI_ENSEMBLE_SPAWN_TIMEOUT_MS="${raw}" is not a positive number of ms — no backstop`);
+  return undefined;
 }
 
 // Per-spawn stderr tail cap. The full byte budget is enough to retain the

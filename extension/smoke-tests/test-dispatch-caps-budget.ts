@@ -211,9 +211,10 @@ const withEnv = <T>(vars: Record<string, string | undefined>, fn: () => T): T =>
       { PI_ENSEMBLE_INACTIVITY_TIMEOUT_MS: undefined, PI_ENSEMBLE_SPAWN_TIMEOUT_MS: undefined },
       // #951 — inactivity default moved 25 → 30 min (the in-flight tool-call
       // exemption now covers the ~15-min long-bash gap this budget once defended).
-      () => inactivityTimeoutMs() === 30 * 60_000 && spawnBackstopMs() === 2 * 60 * 60_000,
+      // #2759 — the 2 h backstop default was retired: absent is no backstop.
+      () => inactivityTimeoutMs() === 30 * 60_000 && spawnBackstopMs() === undefined,
     ),
-    "inertness: inactivity (30m, was 25m pre-#951) and backstop (2h) budgets are unchanged",
+    "inertness: inactivity (30m, was 25m pre-#951) is unchanged and there is no default backstop",
   );
 }
 

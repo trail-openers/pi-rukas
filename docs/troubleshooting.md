@@ -2450,7 +2450,7 @@ Every cap id the driver can record has exactly one row in this table (`extension
 | `cap` value | What it means | Most-common operator action |
 |---|---|---|
 | `child-timeout:<step>` | A develop or explore child outlived its per-child run bound (`PI_ENSEMBLE_DEVELOP_BOUND_MS`, 90 min; `PI_ENSEMBLE_EXPLORE_BOUND_MS`, 30 min; never past the cycle deadline). It was steered to wrap up at the bound and ended `PI_ENSEMBLE_CHILD_BOUND_GRACE_MS` (10 min) later. A child that had committed or finished its reply by then is treated as done instead ([#1560](https://github.com/trail-openers/pi-rukas/issues/1560)). | Inspect the worktree (`git status`, `git log`): the child's work is left there. Split the issue, or raise the bound. |
-| `spawn-backstop` | (Was `developer-timeout` before result schema v5.) A developer child hit the spawn backstop (`PI_ENSEMBLE_SPAWN_TIMEOUT_MS`, default 2 h), which only catches runaway loops. A child that had already committed or finished its reply when the backstop fired is ended as done instead, with no cap ([#1521](https://github.com/trail-openers/pi-rukas/issues/1521)). Files-modified-but-uncommitted count appears in the message. Also recorded when the develop step went on to a verdict of its own (a fence or verify park) on the tree the killed child left: the backstop kill is then the cycle's cap, and `evidence` quotes the verdict it replaces ([#1593](https://github.com/trail-openers/pi-rukas/issues/1593)). | Inspect with `git status` in the worktree; split the issue into smaller workstreams, or take over. |
+| `spawn-backstop` | (Was `developer-timeout` before result schema v5.) A developer child hit the spawn backstop (`PI_ENSEMBLE_SPAWN_TIMEOUT_MS`; no default since #2759), which only catches runaway loops. A child that had already committed or finished its reply when the backstop fired is ended as done instead, with no cap ([#1521](https://github.com/trail-openers/pi-rukas/issues/1521)). Files-modified-but-uncommitted count appears in the message. Also recorded when the develop step went on to a verdict of its own (a fence or verify park) on the tree the killed child left: the backstop kill is then the cycle's cap, and `evidence` quotes the verdict it replaces ([#1593](https://github.com/trail-openers/pi-rukas/issues/1593)). | Inspect with `git status` in the worktree; split the issue into smaller workstreams, or take over. |
 | `step-failed:<step>` | A HALT-class step's dispatch failed (network / provider error / non-zero exit). For multi-workstream steps (`develop`, `lens-review`), explainCap surfaces an `(N/M workstream branches failed)` parenthetical. Retry exhausted on RETRY_ONCE-class steps (`adversarial`, `lens-review`) also lands here. PR10: `step-failed:merged` fires when ops can't actually merge (auth / branch protection / conflicts / missing required review) — the merge ATTEMPT itself failed (authority and the evidence gate already passed, so this is not `awaiting-human-merge`); recovery is to remove the blocking cause and run `gh pr merge <PR-N> --squash --delete-branch` once by hand (the driver does not retry the merge step). | Read the failing dispatch's transcript via `/runs` (path in the handoff comment); retry, or take over manually. |
 | `provider-unavailable` | A dispatch the model ENDPOINT caused ended a HALT-class step after its transient retries were spent, or a RETRY_ONCE step's single retry was exhausted: a severed stream (`Request timed out.` / `terminated`) or a 429 whose stated delay was short enough to wait out. Chosen from the dispatch that ENDED the step, not from anything provider-shaped earlier in the window — a step that met a blip, recovered, then died of a crash parks as `step-failed:<step>` with `failure.kind` `process`. A quota window or a spend cap does NOT get this cap (waiting does not clear it). Quota windows are systemic (see `runWorkQueue`) and halt the queue. | Nothing in the cycle's code was judged, so there is no defect to inspect. Re-run `/work N` once the endpoint answers — the step resumes where it stopped; do NOT `--restart` (it wipes the state file and rebuilds finished steps). A headless caller may re-queue on `failure.kind === "provider"` itself. To lengthen the ladder: `PI_ENSEMBLE_PROVIDER_RETRY_FLOOR_MS` / `PI_ENSEMBLE_PROVIDER_RETRY_MAX_WAIT_MS`. |
 | `explore-already-complete` | Explore concluded the issue is already done (e.g., satisfied by a prior PR). Driver halts before any branch/develop. No code was written. | `gh issue close N --comment "Verified complete by /work — see prior PR"` if you agree; or `gh issue comment N --body "Additional context: …"` + `rm .pi/work-state/N.json && pi` if you disagree. |
@@ -2933,7 +2933,7 @@ Two mechanisms, and only one of them is meant to fire in normal operation.
 | Inactivity watchdog (model silence) | 30 min of **zero stdout** while no tool call is in flight | `PI_ENSEMBLE_INACTIVITY_TIMEOUT_MS` (`0` disables only this watch) | The real hang detector for a stalled model turn. A healthy child emits an event at every turn boundary, so silence — not slowness — is the signal. |
 | Tool-inactivity watchdog | 60 min of **zero stdout** while a tool call is in flight | `PI_ENSEMBLE_TOOL_INACTIVITY_TIMEOUT_MS` (`0` disables only this watch) | The bound for a silent *tool* — a long bash (the full offline gate, a CI watch) is the normal shape, a wedged tool the bad one. One poll, two budgets: while the in-flight set is non-empty this bound applies, otherwise the model-silence bound. |
 | No-progress watch (opt-in) | Off; when set, at least 30 min (60 min with a tool call in flight) without a tool result, new tool output or a changed turn | `PI_ENSEMBLE_PROGRESS_SILENCE_MS` (unset or `0` = off) | A child that still emits — repeated identical turns, token growth, steer echoes — but gets nowhere, which the silence watchdogs cannot see. Kill cause `no-progress`; not retried, since a re-spawn replays the stall. |
-| Runaway backstop | 2 h wall-clock | `PI_ENSEMBLE_SPAWN_TIMEOUT_MS` | Catches a child looping forever while still emitting events, which liveness cannot see (the no-progress watch, when set, ends it sooner). Nothing else should reach it. |
+| Runaway backstop | none unless set (#2759) | `PI_ENSEMBLE_SPAWN_TIMEOUT_MS` | Catches a child looping forever while still emitting events, which liveness cannot see (the no-progress watch, when set, ends it sooner). Nothing else should reach it. |
 
 This replaced a table of six per-role wall-clock caps. Those were raised twice — [#296](https://github.com/trail-openers/pi-rukas/issues/296) and [#553](https://github.com/trail-openers/pi-rukas/issues/553) — and both times the finding was the same: the number was too small for a *healthy* child. Provider speed varies by an order of magnitude, so a wall-clock number never means the same thing on two models, and the per-role table had already drifted out of sync with this documentation.
 
@@ -2976,7 +2976,7 @@ Crossing an armed budget steers the child to wrap up, then kills it after `PI_EN
 | Post-verdict stop (`adversarial-developer`, **opt-in**) | an assistant `message_end` contains a `VERDICT:` value `parseVerdict` would accept — the child is ended **as done**, its later tool calls never run | `reviewStopReason: "review-post-verdict"` — **not a kill cause**; `ok` stays true and no failure path reads it |
 | Skill re-read cap (both reviewer roles) | the child opens its **own** `SKILL.md` more than `PI_ENSEMBLE_REVIEW_SKILL_READS` (3) times, by the top-level **or** the nested codemode shape: steer at N+1, end at N+2 | kill cause `review-skill-reread` |
 | Lean step child bound (`build` / `specify` / `challenge` / `review` child) | the child outlives what its `WorkConfig.budgets` row AND the run's cycle deadline leave outside the handoff allowance: wrap-up steer, then kill. A lean cell that overran the deadline with no handback, an empty result document and no patch although the workspace held edits is this bound arming nothing — check `PI_ENSEMBLE_LEAN_STEP_DEADLINE_BOUND`, `PI_ENSEMBLE_DISPATCH_CAPS` and the trace line `lean step bound:` before raising the minutes row | kill cause `child-bound`, `killBudgetMs` the bound that ended it |
-| Adversarial run bound (`adversarial-developer`) | one review round outlives `PI_ENSEMBLE_ADVERSARIAL_BOUND_MS` (30 min): wrap-up steer, then kill after `PI_ENSEMBLE_CHILD_BOUND_GRACE_MS` (clamped to the cycle deadline like every other child bound) | kill cause `child-bound` |
+| Adversarial run bound (`adversarial-developer`) | one review round outlives `PI_ENSEMBLE_ADVERSARIAL_BOUND_MS` (unset by default, #2759): wrap-up steer, then kill after `PI_ENSEMBLE_CHILD_BOUND_GRACE_MS` (clamped to the cycle deadline like every other child bound) | kill cause `child-bound` |
 
 **Why the stop is not a kill cause.** `killCause` is the failure-or-cap vocabulary — `describeOutcome`, the step router, the cap-kill recorders, `killDetail` and the completion event all read it and treat a member of it as something that went wrong. A completed review recorded there gets marked failed by whichever consumer forgets an exemption, so a clean end has its own field. Only the two bounds that actually **end** the child as a kill arm the one-way "bound armed" flag that stands the advisory steers (slow notice, turn nudge, child-bound wrap-up, caps steer) down; the re-read cap's N+1 steer is advisory and does not arm it, because that steer often works and the child carries on reviewing. The stop also stands down while the child has already reported or the current segment is inside Pi's in-process retry — in both cases the reply is being delivered or is about to be replayed, and ending the child there discards the very verdict the stop is claiming to preserve.
 
@@ -3524,7 +3524,7 @@ A refusal reading **`gh <version> does not accept --json on` `gh pr checks <n> -
 
 At the `ci` step a weaker version of gate 2 applies: **narration cannot promote a status, but executed evidence can demote one.** An ops agent claiming `ci-status: success` gets checked against `gh`; if `gh` disagrees, it becomes a failure. An unreadable `gh` there leaves the claim standing — burning the retry budget on a run that genuinely passed is worse, and the merge gate is the one that has to be right.
 
-Escape hatch: `PI_ENSEMBLE_MERGE_AUTHORITY=0` restores the previous behaviour, where the driver merged whenever an ops child's reply contained the substring `ci-status: success`.
+`PI_ENSEMBLE_MERGE_AUTHORITY=0` is not a way to merge: it skips the gate that also verifies the head, so the cycle parks with "no verified head OID". Lean does not read it.
 
 ### A green PR parks with a head the review did not cover (#1533)
 
@@ -5102,6 +5102,31 @@ Source: `extension/src/lean-handback-cause.ts`, `extension/src/lean-errored-revi
 `test-lean-review-incomplete-head-resume.ts` and
 `test-lean-review-incomplete-head-off-arm.ts`.
 
+### Symptom: `work-lean` hands back with `land refused: the review …` and a draft PR
+
+**Symptom:** a `work-lean` run with `autoMerge: true` and green CI ends `handed-back` (exit 10), and the
+PR is a draft. The reason starts with `land refused: the review` or `land refused: no review step`.
+
+**Cause:** no review of this run finished on the head that would have been merged, or one left a
+blocking finding on it. The reason says which. `the review judged X, not Y` is the CI fix round: its
+commit is verified and green, and no review read it.
+
+**Fix:** review the PR yourself and merge it, or start the issue again. No environment variable makes
+lean merge it. See "A landing needs a completed review" in [lean.md](lean.md).
+
+### Symptom: `work-lean` hands back with `land refused: merge permission: …`
+
+**Symptom:** a reviewed run with green CI ends `handed-back` (exit 10) with a ready PR.
+
+**Cause:** the sentence names it. Nothing stated that the run may merge; a source said no; a source that
+exists could not be read; or the change touches a path a person merges (root `AGENTS.md` / `CLAUDE.md`,
+`.github/`, `.pi/`, `CODEOWNERS`, `agents.json`, or a `lean.protectedPaths` entry).
+
+**Fix:** merge the PR yourself. Starting the same issue again replays this ending and does not merge it.
+For new runs, start them with `work-lean <issue> --merge allowed`, or commit `autoMerge: true` first. A
+resume can only lower the permission: `--merge never` counts, `--merge allowed` does not. See
+"Who may say that a run merges" in [lean.md](lean.md).
+
 ### Symptom: `work-lean` hands back at once with `failure.kind: "setup"`
 
 **Symptom:** a `work-lean` run ends `handed-back` (exit 10) after one `ready` step, posts nothing on
@@ -5124,7 +5149,9 @@ object](headless.md#the-failure-object)). Source: `extension/src/lean/ready-setu
 **Related symptom — the run pays for its whole suite twice.** The `verify` step skips a configured
 `verify.full` tier only when the tier's words are the roster's own command with the report pair the step
 appended taken back, optionally with one trailing operand naming a directory of the tree the roster
-scanned and the tier runs in (`PI_ENSEMBLE_LEAN_FULL_TIER_OPERAND`, on by default). A tier is run again —
+scanned and the tier runs in (`PI_ENSEMBLE_LEAN_FULL_TIER_OPERAND`, on by default), and the roster's head run
+failed no test and exited 0 (`projectRoster.headExit`): a coverage floor fails the run without failing a test,
+so the tier runs. A tier is run again —
 correctly — when it carries an operand outside that shape: a bare word unrelated to the tree, a tilde path,
 an absolute path, a parent segment, `./tests`, a nested path, or a trailing slash. Name the directory the way
 `verify.testDir` names one (`extension/smoke-tests`, not `./extension/smoke-tests/`), or write it as the tier
