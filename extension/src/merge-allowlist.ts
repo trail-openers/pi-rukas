@@ -58,6 +58,7 @@
  * safety switch to unblock a read is handed the wrong remedy.
  */
 
+import { isCommandWordExempt } from "./merge-command-word.ts";
 import { isInertFileWrite, isInertSegment, splitCommands } from "./merge-inert-write.ts";
 import { FORGE_WORD, MERGE_WORD, VERB_PAIR } from "./merge-lex-views.ts";
 import { lexedWhy } from "./merge-refusals.ts";
@@ -464,6 +465,17 @@ function classify(command: string, inChain: boolean): MergeCommand {
   if ("words" in lexed && isReadOnlyGh(lexed.words)) return { kind: "none" };
   const trigger = triggerCode(command);
   if (trigger === undefined) return { kind: "none" };
+  // #2390 — a merge word in an ARGUMENT is not a merge. Once the trigger has
+  // fired (so `expansion-command-word`, `body-indirect` and `brace-expansion`
+  // still refuse first, R3), a command whose every simple command word reaches
+  // no forge is not a merge whatever its quoted text spells: `vipune add "… gh
+  // pr merge 12 …"`, `git checkout -b fix/forge-merge-x`, `ls extension/src/
+  // forge-merge.ts` and `bun run smoke-tests/test-merge-guard.ts` exec no forge
+  // (merge-command-word.ts). Ahead of the grammar, so an excused command is
+  // never held for a character the strict lexer forbids, and behind the trigger,
+  // so nothing unreadable is excused. It answers only `none`, so like the inert
+  // write above it can never reach current-branch PR resolution.
+  if (!inChain && isCommandWordExempt(command)) return { kind: "none" };
   // The trigger's command-word scan is not heredoc-aware, so an apostrophe in
   // a heredoc body reads as a quoted command word: the chain split decides.
   const chain = trigger.code === "expansion-command-word" || !("words" in lexed);
