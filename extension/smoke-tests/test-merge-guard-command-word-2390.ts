@@ -47,18 +47,12 @@ const show = (m: MergeCommand) => JSON.stringify(m).slice(0, 160);
 
 // ------------------------------------------------------------ the incident shapes
 for (const cmd of INERT) {
-  // The empty row is the degenerate input, not a command: the classifier answers
-  // `none` because there is nothing to read, and the predicate answers `false`
-  // because nothing is proved inert. Asserting both directions for it would be
-  // self-contradictory, so the predicate claim is for commands only.
   const m = readMergeCommand(cmd);
   assert(m.kind === "none", `not held on command words: ${JSON.stringify(cmd.slice(0, 70))} (${show(m)})`);
-  if (cmd !== "") {
-    assert(
-      isCommandWordExempt(cmd),
-      `the command-word predicate proves it inert: ${JSON.stringify(cmd.slice(0, 70))}`,
-    );
-  }
+  assert(
+    isCommandWordExempt(cmd),
+    `the command-word predicate proves it inert: ${JSON.stringify(cmd.slice(0, 70))}`,
+  );
 }
 assert(!isCommandWordExempt(""), "an empty command proves nothing and is not excused");
 
@@ -179,7 +173,6 @@ assert(
 // be the same bug from the other side.
 await setupLedgerPath();
 for (const cmd of INERT) {
-  if (cmd === "") continue;
   const r = await hookDecision(cmd, []);
   assert(
     !r.block && r.calls.length === 0 && r.traces.length === 0,

@@ -81,11 +81,31 @@ export const INERT: string[] = [
   "gh alias set m 'pr merge'",
   "gh issue view 2390 --json title",
   "gh pr view 3 --json merges",
-  // A long prose write: R8 puts a size bound on the predicate itself, so a command
-  // past 8000 characters is NOT excused and `analysisBound` answers it as
-  // `too-large`. The row lives in the HELD table beside its own reason; the short
-  // form of the same command is the `none` the rows above pin.
-  "",
+  // A launcher word that is only PART of a quoted prose word, or that names no
+  // payload: the any-position launcher deny must not reach these. `ssh` sits
+  // inside one quoted word of prose (spaces and all), so it is never a word of its
+  // own, and `rg ssh extension/src` carries no quoted-word payload and no forge
+  // word beside the launcher.
+  'vipune add "ssh into the host and run gh pr merge" --memory-type guard',
+  'noni order add 5 --why "the merge guard holds merge words"',
+  "rg ssh extension/src",
+  "vipune add flock notes merge",
+  // #2390 fix wave (FIX B) — a launcher word that never forms a command word and
+  // carries no payload-shaped word beside it: prose about the launcher, a launcher
+  // name inside a longer word, and a launcher whose only other words are flags.
+  "vipune add ssh config notes merge",
+  'vipune add "the ssh host ran the merge guard"',
+  "ls /usr/bin/ssh merge-notes.md",
+  "vipune add sshd merge",
+  // A code-taking flag with no shell or interpreter word beside it stays an
+  // ordinary flag even when GLUED to its payload (`-c merge` is `vipune`'s own
+  // switch spelled as one word; `--eval=merge` and a flag inside a quoted argument
+  // likewise — no program is named that could read a payload).
+  'vipune add "grep -c merge f"',
+  "vipune add --eval=merge",
+  // A `gh` subcommand that cannot land a PR, addressed by its repo selector: the
+  // selector AND its value are skipped, so the pair still reads as `pr comment`.
+  "gh -R o/r pr comment 5 --body-file f.md",
 ];
 
 /** Commands the guard must STILL hold, each for the reason named in its comment. */
@@ -174,6 +194,24 @@ export const HELD: string[] = [
   "tail f bash -ce 'gh pr merge 1'",
   "du f bash -E 'gh pr merge 1'",
   "nl f bash -Ee 'gh pr merge 1'",
+  // #2390 fix wave — the code GLUED to its flag letter or to `=`: the lexer hands
+  // the guard ONE word (`-esystem('gh pr merge 1')`), so a flag test anchored to
+  // the whole word saw no flag at all and excused the segment. The flag is now
+  // read at the START of the word, whatever trails it.
+  'echo ok perl -e"system(\'gh pr merge 1\')"',
+  "ls ruby -e'system(\"gh pr merge 1\")'",
+  'printf x python3 -c"import os; os.system(\'gh pr merge 1\')"',
+  // `php -r` is the form that runs code; the flag letter is what the pair rule
+  // reads, whatever family the guard's option table knows.
+  'vipune add php -r "system(\'gh pr merge 1\');"',
+  // The same glued form on a head whose own argv looks inert: the payload is one
+  // word the guard never opened, so the segment is not proved inert.
+  'vipune add python3 -c"import os; os.system(\'gh pr merge 1\')"',
+  'cat f php -r"system(\'gh pr merge 1\');"',
+  'git status node --eval="require(\'child_process\').execSync(\'gh pr merge 1\')"',
+  'echo ok sh -c"gh pr merge 17"',
+  "vipune add bash -c'gh pr merge 1'",
+  'jq . f deno eval"gh pr merge 1"',
   // The same shape on a head whose own option set the guard does not know — the
   // shape the issue reported. The line execs `vipune` and `bash` never runs, but the
   // segment pairs a code-taking flag with a shell word exactly as the rows above do,
@@ -212,6 +250,17 @@ export const HELD: string[] = [
   "/usr/local/bin/curl -X PUT https://x/pulls/1/merge",
   "dir/gh merge gh pr merge 1",
   "bin/bash -c 'gh pr merge 1'",
+  // #2390 fix wave — the same launcher DENIED IN AN ARGUMENT POSITION, not only in
+  // command position. `vipune add ssh host 'gh pr merge 1'` execs `vipune`, so the
+  // head rule never fires, but the segment still carries a launcher word beside a
+  // payload-shaped word (a quoted word holding spaces, or a forge word), and the
+  // guard cannot tell a launcher argument from an argument that merely spells one.
+  "strace -f ssh host 'gh pr merge 1'",
+  "ls flock x 'gh pr merge 1'",
+  "echo ok docker run img 'gh pr merge 1'",
+  "cat f kubectl exec p -- gh pr merge 1",
+  "printf x tmux new 'gh pr merge 1'",
+  "git status ssh host \"gh pr merge 1\"",
   // A word the scan refuses wherever it sits — `xargs` runs its arguments, so a
   // command carrying the verb cannot be excused as prose. A package manager's
   // code-running verb is read from the manager word that precedes it, in whatever
@@ -238,9 +287,17 @@ export const HELD: string[] = [
   "cd x && gh pr merge 1",
   "vipune add run gh pr merge 12 gh pr merge 1",
   "vipune add merge gh pr merge 1 gh pr merge 1",
-  // A `gh` subcommand that DOES land a PR, reached from an inert word: the
-  // non-landing exemption is a list of pairs, not a licence for every `gh` word.
-  "vipune add run gh pr merge 12 gh pr merge 1",
+  // A `gh` merge-shaped command whose verb sits behind a flag the pair reader does
+  // not know. The pair is POSITIONAL — the first two non-option words after an
+  // optional `-R VALUE` / `--repo[=VALUE]` selector — so a mutating verb hidden
+  // behind an unknown flag never reaches the non-landing allowlist and the command
+  // keeps today's path. `gh -X pr merge 12` is refused on the flag word (`not-pr-merge`
+  // names it), and `gh --some-flag pr merge 12` cannot be excused as `pr comment` by
+  // skipping a flag it does not understand. The ACCEPTED table in
+  // lib/merge-allowlist-fixtures.ts owns the `gh --repo o/r pr merge 17` form, which
+  // is the accepted merge with its selector and must read as a merge, not `none`.
+  "gh -X pr merge 12",
+  "gh --unknown pr merge 12",
   // A denied word behind a wrapper the guard sees through.
   "env FOO=1 gh pr merge 1",
   "sudo gh pr merge 1",

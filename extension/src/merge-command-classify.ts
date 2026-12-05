@@ -60,39 +60,63 @@ const FORGE_PREFIX = /^(?:gh|glab|hub)[a-z0-9_.-]+$/i;
 const LAST_SUFFIX = /\.([a-z0-9]+)$/i;
 
 /**
- * A flag whose argument is code: a SHORT cluster holding `c`, `e` or `p`
- * (`-c`, `-e`, `-lc`, `-Eux`), a short option whose VALUE is glued to it
- * (`-Eenforce`, which `bash -E gh pr merge 1` runs as code), or one of the long
- * forms (`--eval`, `--print`, `--command`, `--exec`). This is the inline-code half
- * of #2390 R1 — `bun -e merge` is held by its flag while `bun run x.ts` carries no
- * such flag.
+ * A flag whose ARGUMENT is code, recognised at the START of a word so a payload
+ * GLUED to the flag letter is still read as one. Three shapes:
  *
- * Both are CASE-INSENSITIVE, as every other word test in this classifier is: a
- * short cluster is matched on its letters and bash hands them to the program as
- * typed, so `bash -E gh pr merge 1` and `bash -e …` are the same run to the
- * interpreter. A case-sensitive pattern read the uppercase one as an unknown
- * option and excused the command.
+ *   - a SHORT cluster whose letters hold a code letter (`c`, `e`, `p`, `E`, `r`:
+ *     `-c`, `-E`, `-lc`, `-ce`, `-Eux`) followed by anything — the payload itself
+ *     (`-e'system("gh pr merge 1")'`, `-c"gh pr merge 17"`, `-r"system(…)"`), which
+ *     is what perl, ruby, python and php accept;
+ *   - a LONG code option (`--eval`, `--command`, `--print`, `--exec`, `--run`,
+ *     `--expression`, `--code`, `--cmd`) ended by the word, by `=`, or by a glued
+ *     payload (`--eval="require(…)"`);
+ *   - a bare `-`, which reads the program from stdin.
  *
- * This is the ONE code-flag pattern the guard owns. The predicate reads the pair
- * per word; `merge-trigger.ts` needs the same test for its code view and must not
- * import this module's neighbours (that would cycle through the classifier), so it
- * rebuilds the short form from `CODE_FLAG_SHORT.source` — one string, two readers.
+ * Anchoring to the whole word was the hole: the lexer gives ONE word for a glued
+ * payload, so `-esystem('gh pr merge 1')` matched no flag, the segment paired
+ * nothing, and `echo ok perl -e"system('gh pr merge 1')"` was excused.
+ *
+ * Both halves are CASE-INSENSITIVE, as every other word test in this classifier
+ * is: bash hands the letters to the program as typed, so `bash -E gh pr merge 1`
+ * and `bash -e …` are the same run to the interpreter. A case-sensitive pattern
+ * read the uppercase one as an unknown option and excused the command.
+ *
+ * The letters are a LETTER CLASS, not an option table, and the guard owns no
+ * tool's option set: what the pair rule below does with the answer is hold a
+ * segment that also names a shell or interpreter, so `grep -c f`, `vipune add -c
+ * merge` and `vipune add --eval=merge` — a glued flag in another tool's own
+ * arguments, with no program named that could read a payload — pair nothing and
+ * stay released.
+ *
+ * This is the ONE code-flag predicate the guard owns. The predicate reads the
+ * pair per word, and `merge-trigger.ts` asks the same question of its code view
+ * through `isCodeTakingFlag` — a second literal there is a second rule that can
+ * drift from this one (that module must not import the exemption MODULE, which
+ * would cycle through the classifier, but this word-level helper is its home).
  *
  * A LONG flag is matched literally, never as a cluster: `--no-hybrid`, `--merge`
  * and `--force-with-lease` are flags, not `-` + `n` + `o-hybrid`; reading them as
  * clusters held `vipune add "…" --no-hybrid`, a reported false hold.
- *
- * The predicate asks the pair of the WHOLE segment (#2390 fix wave): a segment is
- * held when SOME word carries such a flag AND some word of it names a shell or an
- * interpreter, whatever word stands in command position. `grep -c f`, `vipune add
- * -c merge` and `mkdir -p tmp/x` carry no shell or interpreter word, so nothing is
- * paired and they stay the ordinary flags of tools that take no code. That is the
- * honest limit of reading flags from text: the guard knows which words are shells
- * and interpreters, and nothing about any other tool's option set — which is why a
- * segment that pairs the two is held rather than guessed at.
  */
-export const CODE_FLAG_SHORT = /^-[a-zA-Z]*[cep][a-zA-Z0-9]*$/i;
-export const CODE_FLAG_LONG = /^--(?:eval|print|command|exec)$/i;
+const CODE_LETTERS = "cepr";
+const CODE_LONG_NAMES = "eval|command|print|exec|run|expression|code|cmd";
+const CODE_FLAG_SHORT_RE = new RegExp(`^-[a-z]*[${CODE_LETTERS}][a-z0-9]*`, "i");
+const CODE_FLAG_LONG_RE = new RegExp(`^--(?:${CODE_LONG_NAMES})(?:[=]|$)`, "i");
+
+/**
+ * Whether one word is a flag whose argument is code (see the block above). The
+ * whole word is tested, and the bare `eval` verb (`deno eval CODE`, `node eval
+ * CODE`) counts as one too: it is the bare-verb form of the same run. The
+ * separator before that verb is a true word separator, not merely a non-word
+ * character — a word that merely CONTAINS `eval` (`--evaluate`, `evaluator`,
+ * `retrieval`) is a NAME, and holding those is the over-refusal #2390 exists to
+ * remove.
+ */
+export function isCodeTakingFlag(w: string): boolean {
+  if (w === "-") return true; // `python3 - <<EOF`, `node -`: the program from stdin
+  if (CODE_FLAG_SHORT_RE.test(w) || CODE_FLAG_LONG_RE.test(w)) return true;
+  return w !== "-" && EVAL_WORD.test(w);
+}
 
 /**
  * The bare (extension-free, `/`-free) spelling of the deny sets, as a word

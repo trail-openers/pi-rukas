@@ -88,8 +88,6 @@ import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
 import {
   ARITHMETIC,
   ASSIGNMENT,
-  CODE_FLAG_LONG,
-  CODE_FLAG_SHORT,
   EVAL_WORD,
   GIT_HELPER,
   PATH_HEAD,
@@ -97,6 +95,7 @@ import {
   commandWordExemptionEnabled,
   deniedText,
   hasQuotedCommandWord,
+  isCodeTakingFlag,
   unreadableShape,
   wordKey,
 } from "./merge-command-classify.ts";
@@ -287,10 +286,55 @@ function deniedHead(w: string, rest: readonly string[]): boolean {
 }
 
 /**
+ * The pair the whole-segment launcher rule waits on: a word of the segment that
+ * could BE the program a launcher runs. Three shapes, each a real payload and none
+ * of them prose the guard has already released:
+ *
+ *   - a word that was spelled with a quote AND carries a space inside it
+ *     (`ssh host 'gh pr merge 1'`) — a quoted single word is ordinary prose
+ *     (`vipune add "the ssh host ran the merge guard"`) and stays released, while a
+ *     quoted multi-word string is exactly what `ssh`/`tmux`/`docker` take as a
+ *     command line;
+ *   - a word that names a forge or a denied runner/client (`kubectl exec p -- gh
+ *     pr merge 1`) — the far side runs it, so `deniedWord` would have refused the
+ *     segment had it not first been excused by the non-landing `gh` pair rule;
+ *   - a word carrying a code flag, glued or spaced (`docker run img -e"…"`), which
+ *     the code-pair rule above may already have refused.
+ *
+ * A bare word is none of these, so `vipune add ssh config notes merge` and
+ * `ls /usr/bin/ssh merge-notes.md` answer none: the launcher name is an argument
+ * with nothing beside it shaped like a command.
+ */
+function hasPayloadWord(words: readonly string[], raw: string): boolean {
+  for (const w of words) {
+    // The two payload shapes are asked of what bash hands the PROGRAM (`argv`), not
+    // of the raw segment: a here-doc body or a comment carries spaces that no word
+    // of the command carries, and reading them as a payload would hold
+    // `python3 script.py --why "the merge guard …"` — a file run whose prose spells
+    // the word, which #2390 releases.
+    if (deniedText(w) || FORGE_CLIS.has(w.toLowerCase())) return true;
+    if (isCodeTakingFlag(w)) return true;
+  }
+  // A word bash joined from more than one token — the lexer gives `gh pr merge 1` as
+  // ONE word for a quoted `'gh pr merge 1'` — is the shape a launcher takes as its
+  // command line. Spacing is asked of the RAW segment only to locate a QUOTED run
+  // (the lexer removes the spaces that mark it): a quoted run holding a space is the
+  // payload. A quoted single word (`vipune add "the ssh host ran the merge guard"`)
+  // has no space inside its quotes and stays prose — the false hold #2390 removes.
+  return /[^\\s]["'][^"'\s]+ [^"']*["']/.test(raw) && words.some((w) => /\s/.test(w));
+}
+
+/**
  * Whether one word of a command line denies the command outright. The deny lists
  * only: the forge CLIs, HTTP clients, runners, wrappers and reserved words, in any
  * spelling (`deniedText` reads the bare word, its extension-stripped key, and a
  * path's final segment, which is what bash would exec).
+ *
+ * `LAUNCHING_HEADS` is the one name here that is NOT denied wherever it sits: the
+ * launcher class is refused in command position by `deniedHead`, and elsewhere only
+ * when the segment also carries a payload-shaped word (see
+ * `LAUNCHING_HEADS`' own comment — a launcher argument that merely spells the word
+ * is the false hold #2390 exists to remove).
  *
  * The shell/interpreter word and the code flag are NOT decided here. They are a
  * PAIR, and a pair is a property of the segment rather than of either word, so the
@@ -303,7 +347,8 @@ function deniedWord(w: string): boolean {
 
 /**
  * Whether the words of one segment pair a code-taking flag with a shell or
- * interpreter word (#2390).
+ * interpreter word (#2390), or a LAUNCHING word with a payload-shaped word (#2390
+ * fix wave).
  *
  * Both halves are asked of EVERY word of the segment, the command position
  * included, and neither means anything alone: the flag is what hands a program its
@@ -313,6 +358,16 @@ function deniedWord(w: string): boolean {
  * `-c` belongs to `sh`, and the payload is one quoted word no word comparison ever
  * opened.
  *
+ * The launcher half is the same argument one class wider. `ssh`, `docker`, `tmux`,
+ * `flock`, `kubectl` and their kin run what they are handed, and
+ * `strace -f ssh host 'gh pr merge 1'` puts the launcher in an ARGUMENT position
+ * where `deniedHead` never looks. The rule therefore denies a launcher word ANYWHERE
+ * in a segment that also carries a payload-shaped word (`hasPayloadWord`): a quoted
+ * multi-word string, a forge word, or a code flag. Prose is not payload-shaped, so
+ * `vipune add "ssh into the host and run gh pr merge" --memory-type guard` (the
+ * launcher inside one quoted prose word), `noni order add 5 --why "… merge …"` and
+ * `rg ssh extension/src` stay released.
+ *
  * It also holds `vipune add bash -c merge`, which execs nothing but `vipune`: from
  * the text the guard has, that line and the one above are the same shape, and the
  * guard does not know `vipune`'s option set well enough to call its `-c` a switch.
@@ -321,16 +376,26 @@ function deniedWord(w: string): boolean {
  * or where no code flag appears (`vipune add bash merge`, `mkdir -p tmp/x`).
  *
  * The flag test is a LETTER class, not an option table — `-c`, `-e`, `-p`, `-lc`,
- * `-ce`, `-E`, a glued value, or one of the literal long names — because the guard
- * can only ever recognise the spelling. The runner test reads what bash would EXEC
+ * `-ce`, `-E`, `-r`, a value GLUED to the letter or to `--eval=`, or one of the
+ * literal long names — because the guard can only ever recognise the spelling (see
+ * `isCodeTakingFlag`). The runner test reads what bash would EXEC
  * (`/usr/local/bin/bash` is `bash`), so a path-qualified interpreter is read as the
  * program it is.
  */
-function segmentRunsCode(words: readonly string[]): boolean {
+function segmentRunsCode(
+  words: readonly string[],
+  argv: readonly string[],
+  raw: string,
+): boolean {
   let codeFlag = false;
   let runner = false;
+  let launcher = false;
+  let payload = false;
   for (const w of words) {
-    if (w === "-" || CODE_FLAG_LONG.test(w) || CODE_FLAG_SHORT.test(w)) codeFlag = true;
+    // ONE predicate (`isCodeTakingFlag`) answers this and the trigger's code view:
+    // the flag may be a bare `-`, a short cluster, or a long option whose payload
+    // is GLUED to it (`-e"system(…)"`, `--eval="…"`).
+    if (isCodeTakingFlag(w)) codeFlag = true;
     // `deno eval …`, `node eval …`: the bare-verb form of an inline-code run. It
     // counts as the flag half, so `ls f deno eval 'gh pr merge 1'` is a hold and
     // `vipune add 'eval merge'` — a word holding prose, with no flag beside it —
@@ -338,7 +403,16 @@ function segmentRunsCode(words: readonly string[]): boolean {
     if (w !== "-" && EVAL_WORD.test(w)) codeFlag = true;
     const base = w.includes("/") ? (w.split("/").pop() ?? w) : w;
     if (CODE_RUNNING_HEADS.has(wordKey(base))) runner = true;
+    // The whole word only, lowercased — NOT a path's basename, and NOT a name whose
+    // dotted suffix `wordKey` would strip. A file named for a launcher (`script.py`,
+    // `ssh-config.md`) is data, not the program, and `wordKey("script.py")` would key
+    // it to the launcher word `script`. `deniedHead` is the rule that refuses a
+    // launcher in COMMAND position (where `wordKey` is right, because a path there is
+    // what bash execs); the any-position rule is about a word that IS the launcher
+    // sitting among the arguments.
+    if (LAUNCHING_HEADS.has(w.toLowerCase())) launcher = true;
     if (codeFlag && runner) return true;
+    if (launcher && (payload || hasPayloadWord(argv, raw))) return true;
   }
   return false;
 }
@@ -359,16 +433,33 @@ function deniedPackageVerb(words: string[]): boolean {
 }
 
 /**
- * The `noun verb` pair of a `gh` invocation, skipping a leading global repo
- * selector (`gh -R o/r pr comment 5`), or `""` when the words do not form one.
- * A `gh` invocation whose command word is not literally `gh` (`hubcli`, `GH`)
- * forms no pair: the exemption never reaches past the real CLI.
+ * The `noun verb` pair of a `gh` invocation, POSITIONALLY: the first two words that
+ * are not an option, skipping a repo selector together with its VALUE
+ * (`gh -R o/r pr comment 5` → `pr comment`). A flag the guard does not know is not
+ * skipped blindly — `gh --some-flag pr merge 12` hides a mutating verb behind it,
+ * so a pair formed past an unknown flag is no pair at all and the command keeps
+ * today's verdict rather than reaching the non-landing allowlist.
+ *
+ * Only `-R`/`--repo` and their glued forms take a value here, because that is the
+ * one global selector this classifier reads (`gh pr merge 17 -R o/r` and
+ * `gh --repo=o/r pr merge 17` are both accepted merge shapes). A `gh` invocation
+ * whose command word is not literally `gh` (`hubcli`, `GH`) forms no pair: the
+ * exemption never reaches past the real CLI.
  */
 function ghPair(argv: readonly string[]): string {
   if (argv[0] !== "gh") return "";
-  let i = 1;
-  while (i < argv.length && (argv[i] ?? "").startsWith("-")) i += 1;
-  return `${argv[i] ?? ""} ${argv[i + 1] ?? ""}`.toLowerCase();
+  const rest: string[] = [];
+  for (let i = 1; i < argv.length; i += 1) {
+    const w = argv[i] ?? "";
+    if (/^-R$/.test(w) || /^--repo(=|$)/i.test(w)) {
+      i += 1; // the selector and its value contribute nothing to the pair
+      continue;
+    }
+    if (w.startsWith("-")) return ""; // an option the classifier does not read
+    rest.push(w);
+    if (rest.length === 2) break;
+  }
+  return `${rest[0] ?? ""} ${rest[1] ?? ""}`.toLowerCase();
 }
 
 /** Whether a `gh` segment's subcommand pair is one that cannot land a PR. */
@@ -460,6 +551,18 @@ export function isCommandWordExempt(command: string): boolean {
     // hides a quoted word behind the command word (`env 'gh' pr merge 1`) is not
     // excusable on the words the lexer shows.
     if (wrapperDenies(raw)) return false;
+    // THE PAIR — asked BEFORE the `gh` non-landing exemption below (#2390 fix wave).
+    // A segment that hands one of its words to a shell or an interpreter as code is
+    // never excused, whatever word stands in command position: the payload is one
+    // quoted word and the guard cannot tell a tool's own `-c` from a shell hand-off.
+    // Asked before `deniedHead` because an interpreter whose file run that predicate
+    // excuses (`python3 scripts/merge.py`) is still refused here the moment a code
+    // flag sits in the same segment; asked before the `gh` exemption because a
+    // non-landing pair must not be a way round it either — `gh pr comment 5 -e"…"`
+    // with a shell word in its body is the same run as `echo ok sh -c '…'`.
+    // The same call also denies a LAUNCHING word in any position whose segment
+    // carries a payload-shaped word (`strace -f ssh host 'gh pr merge 1'`).
+    if (segmentRunsCode(words, argv, raw)) return false;
     // #2390 R12b — a `gh` command whose subcommand pair cannot land a PR is exempt
     // whatever its arguments spell: the merge word is prose in a comment body, a
     // label or a workflow file name, and reading those words as command words is
@@ -469,13 +572,6 @@ export function isCommandWordExempt(command: string): boolean {
     // (`gh pr comment 5; gh pr merge 1`) meets its match in the next one.
     if (head.toLowerCase() === "gh" && !ghCreationCarriesBody(argv) && ghPairIsNonLanding(argv))
       continue;
-    // THE PAIR. A segment that hands one of its words to a shell or an interpreter
-    // as code is never excused, whatever word stands in command position: the
-    // payload is one quoted word and the guard cannot tell a tool's own `-c` from
-    // a shell hand-off. Asked before `deniedHead` because an interpreter whose file
-    // run that predicate excuses (`python3 scripts/merge.py`) is still refused here
-    // the moment a code flag sits in the same segment.
-    if (segmentRunsCode(words)) return false;
     // A shell or interpreter in command position is refused here, and every other
     // denied word is refused wherever it sits (below).
     if (deniedHead(head, words)) return false;

@@ -181,6 +181,10 @@ export const INTERPRETERS = new Set([
  * This is the one place that says which segment's option set the predicate dares to
  * read: a tool outside this list has options the guard knows nothing about, so its
  * `--eval` is prose and its `-c` is its own flag.
+ *
+ * `php` is here because `-r` is the form that runs code: the guard reads a flag
+ * LETTER, not an option table, and a family it left out would release
+ * `php -r "system('gh pr merge 1')"`.
  */
 
 export const CODE_TAKEN_HEADS = new Set([
@@ -201,6 +205,7 @@ export const CODE_TAKEN_HEADS = new Set([
   "deno",
   "ruby",
   "perl",
+  "php",
 ]);
 
 /**
