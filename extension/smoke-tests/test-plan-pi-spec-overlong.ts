@@ -48,6 +48,22 @@ const INSIDE = `criterion ${"x".repeat(300)}`;
 }
 
 {
+  // The bound is inclusive: a criterion of exactly `PI_SPEC_CRITERION_MAX_CHARS`
+  // files, and files as the bytes it was written with. The mapper's clip is a no-op
+  // at the bound, so a boundary that excluded it would silently drop the widest
+  // criterion a drafter is allowed to write.
+  const at = `criterion ${"x".repeat(PI_SPEC_CRITERION_MAX_CHARS - 10)}`;
+  const placed = placePiSpecSection(draftBody([at]), "feature", "t");
+  assert(
+    form(at).length === PI_SPEC_CRITERION_MAX_CHARS &&
+      placed.spec !== undefined &&
+      placed.spec.criteria[0]?.text === at &&
+      !placed.body.includes(PI_SPEC_OMISSION_PREFIX),
+    `over-long criteria: the criterion at exactly the bound files byte for byte (form ${form(at).length}, got ${JSON.stringify(placed.spec?.criteria[0]?.text)})`,
+  );
+}
+
+{
   // The bound itself is the edge: one character over it, and the whole block goes.
   const placed = placePiSpecSection(draftBody([OVER]), "feature", "t");
   assert(
