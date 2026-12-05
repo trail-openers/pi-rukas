@@ -270,7 +270,6 @@ export const INERT_CODE_LETTER_OPTIONS = new Set([
   // #2390 — the memory-write CLI at the centre of the reported false hold: its own
   // `-c` / `--eval`-shaped options are its flags with their values, never code handed
   // to the shell word that happens to sit in its prose arguments.
-  "vipune",
   "mkdir",
   "rmdir",
   "mktemp",

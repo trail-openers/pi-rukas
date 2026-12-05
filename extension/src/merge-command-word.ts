@@ -589,7 +589,14 @@ export function isCommandWordExempt(command: string): boolean {
       // `git status bash -c 'gh pr merge 17'` run a shell whose command string is one
       // quoted word no word comparison ever opened, and a text writer's inertness
       // does not un-run it.
-      return runnerWord(words[i - 1] ?? "");
+      // THE PAIRING: after any other word the flag belongs to THAT word, and hands code
+      // only where the guard reads that word's options at all. A tool the guard cannot
+      // read carries `-c` as its own switch, so nothing of the line is handed code and
+      // the shell word beside it is one of its arguments (the reported false hold);
+      // a bare shell or interpreter word IS read, so FIX 1's `echo ok sh -c 'gh pr
+      // merge 1'` and `git status bash -c 'gh pr merge 17'` hand their one quoted
+      // payload to it and keep their hold.
+      return readsOptionsOf(words[i - 1] ?? "");
     };
     // THE RUNNER HALF: some word of the segment names a program able to run code — a
     // shell, an interpreter, a launcher, a denied runner or client, or a package
@@ -713,7 +720,7 @@ export function isCommandWordExempt(command: string): boolean {
       // merge` is held; without the second, FIX 1's `echo ok sh -c 'gh pr merge 1'`
       // is freed. A text writer's inertness does not un-run the shell its arguments
       // name, because there the flag's owner is the shell, not the writer.
-      if (deniedWord(w, codeTaken, codeRunning && !inertName)) return false;
+      if (deniedWord(w, codeTaken, hasCodeFlag && !inertName)) return false;
     }
     if (codeTaken && /<<</.test(words.join(" "))) return false;
     if (deniedPackageVerb(words)) return false;
