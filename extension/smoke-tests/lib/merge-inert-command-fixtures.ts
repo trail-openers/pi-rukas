@@ -174,13 +174,14 @@ export const HELD: string[] = [
   "tail f bash -ce 'gh pr merge 1'",
   "du f bash -E 'gh pr merge 1'",
   "nl f bash -Ee 'gh pr merge 1'",
-  // The same shape on a head whose own option set the guard does not know. The
-  // line execs `vipune` and `bash` never runs, but the segment pairs a code-taking
-  // flag with a shell word exactly as the rows above do, and the guard cannot tell
-  // the head's own `-c` switch from a shell hand-off. HOLD WINS: releasing this row
-  // would release `echo ok sh -c 'gh pr merge 1'` with it. The forge words sit
-  // outside the quotes so the trigger sees the shape — a row the trigger never
-  // reads would answer `none` for the boring reason and prove nothing.
+  // The same shape on a head whose own option set the guard does not know — the
+  // shape the issue reported. The line execs `vipune` and `bash` never runs, but the
+  // segment pairs a code-taking flag with a shell word exactly as the rows above do,
+  // and the guard cannot tell the head's own `-c` switch from a shell hand-off. HOLD
+  // WINS: releasing this row would release `echo ok sh -c 'gh pr merge 1'` with it.
+  // The payload is unquoted and segmented so the TRIGGER sees it: with no quoting,
+  // `…-c merge` carries no word boundary after `merge`, and a row the trigger never
+  // reads answers `none` for a reason that has nothing to do with this rule.
   "vipune add bash -c gh pr merge 1",
   "id f node -e \"require('child_process').execSync('glab mr merge 4')\"",
   "ls f deno eval 'gh pr merge 1'",

@@ -201,7 +201,10 @@ function rawSegments(src: string): string[] {
  * see them (#2390 fix wave).
  */
 function wrapperDenies(rawSegment: string): boolean {
-  const toks = rawSegment.trim().split(/\s+/).filter((w) => w !== "");
+  const toks = rawSegment
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w !== "");
   const head = rawHead(toks);
   const name = (head.split("/").pop() ?? "").toLowerCase();
   if (name === "") return false;

@@ -23,7 +23,7 @@
 
 import { simpleCommands } from "./bash-destructive-write.ts";
 import { type HoldReason, gluedShortValue } from "./merge-allowlist.ts";
-import { CODE_FLAG_SHORT } from "./merge-command-classify.ts";
+import { CODE_FLAG_SHORT, commandWordExemptionEnabled } from "./merge-command-classify.ts";
 import {
   BRACE_EXPANSION,
   FORGE_WORD,
@@ -160,24 +160,25 @@ export function triggerCode(command: string): HoldReason | undefined {
   // contents the word-boundary patterns never see. The pre-check is the cheap
   // substring scan (this runs on every bash tool_call): no merge substring,
   // input unchanged and zero per-word work.
-  const codeView: string = lower.includes("merge")
-    ? (() => {
-        const parts: string[] = [];
-        for (const seg of simpleCommands(command)) {
-          if (!seg.some((w) => CODE_FLAG_IN_SEGMENT.test(w))) continue;
-          for (const w of seg) {
-            if (w.startsWith("-")) continue;
-            // One token per word: `;`, `(`, `)` and `_` inside the code body are
-            // not separators to these patterns, and a call name like
-            // `gh_pr_merge` hides its `merge` behind an underscore word
-            // character. All are cut here — this view exists to READ code, never
-            // to run it, and a looser view over code can only ever hold more.
-            parts.push(w.replace(/[();_]+/g, " "));
+  const codeView: string =
+    lower.includes("merge") && commandWordExemptionEnabled()
+      ? (() => {
+          const parts: string[] = [];
+          for (const seg of simpleCommands(command)) {
+            if (!seg.some((w) => CODE_FLAG_IN_SEGMENT.test(w))) continue;
+            for (const w of seg) {
+              if (w.startsWith("-")) continue;
+              // One token per word: `;`, `(`, `)` and `_` inside the code body are
+              // not separators to these patterns, and a call name like
+              // `gh_pr_merge` hides its `merge` behind an underscore word
+              // character. All are cut here — this view exists to READ code, never
+              // to run it, and a looser view over code can only ever hold more.
+              parts.push(w.replace(/[();_]+/g, " "));
+            }
           }
-        }
-        return parts.length > 0 ? `${command} ${parts.join(" ")}` : command;
-      })()
-    : command;
+          return parts.length > 0 ? `${command} ${parts.join(" ")}` : command;
+        })()
+      : command;
   for (const t of [command, gluedView, widened, codeView]) {
     if (!verb && VERB_PAIR.test(t)) {
       verb = true;

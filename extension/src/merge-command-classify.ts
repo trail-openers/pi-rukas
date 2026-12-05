@@ -50,14 +50,14 @@ export const EVAL_WORD = /(?:^|[^\S\n]|[-_=/:.,([{}<])eval(?![a-z0-9_])/i;
  * guard holds today — so these names are refused on their prefix, and only the
  * exact CLI word (`hub`, `gh`, `glab`) is compared elsewhere.
  */
-export const FORGE_PREFIX = /^(?:gh|glab|hub)[a-z0-9_.-]+$/i;
+const FORGE_PREFIX = /^(?:gh|glab|hub)[a-z0-9_.-]+$/i;
 
 /**
  * The last dotted suffix of a word, lowercase, or `""` when it carries none — the
  * shape `wordKey` strips, so a suffix that is not a code extension cannot turn a
  * denied word into a name.
  */
-export const LAST_SUFFIX = /\.([a-z0-9]+)$/i;
+const LAST_SUFFIX = /\.([a-z0-9]+)$/i;
 
 /**
  * A flag whose argument is code: a SHORT cluster holding `c`, `e` or `p`
@@ -100,30 +100,13 @@ export const CODE_FLAG_LONG = /^--(?:eval|print|command|exec)$/i;
  * word; this is the same comparison expressed once, so the deny question is
  * asked of one matcher rather than a second copy of the names.
  */
-export const DENIED_BARE = new RegExp(
+const DENIED_BARE = new RegExp(
   `^(?:${[...DENIED_WORDS, ...FORGE_CLIS]
     .filter((w) => !w.includes("/") && !w.includes("\\"))
     .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
     .join("|")})$`,
   "i",
 );
-
-/**
- * The comparison key for the FINAL `/`-separated segment of a word — what bash
- * would exec when the command is named by path. Lowercase, with that segment's
- * dotted extension stripped, exactly as `wordKey` treats one segment.
- *
- * `wordKey` deliberately keeps the path (`extension/src/forge-merge.ts` keys to
- * `extension/src/forge-merge`, a name and not a command), which is why a path can
- * hide a denied word from it: `/usr/bin/gh`, `./gh` and `dir/gh` are all the forge
- * CLI to bash. The deny rules compare this key as well as the whole word, so a
- * PATH-QUALIFIED denied command is denied, and an ordinary path-shaped ARGUMENT
- * stays a name.
- */
-export function basenameKey(w: string): string {
-  const parts = w.toLowerCase().split("/");
-  return (parts[parts.length - 1] ?? "").replace(/\.[a-z0-9]+$/g, "");
-}
 
 /**
  * The comparison key for one word: lowercase, with the dotted extension of each
@@ -151,20 +134,41 @@ export function wordKey(w: string): string {
 }
 
 /**
- * Whether one word denies the command however it is spelled. The bare word and
- * its extension-stripped key, plus two shapes the stripping must not launder:
- * a word whose final suffix is not a code extension (`ghcli`, `curl.exe`) and a
- * denied word glued to a flag letter (`-xargs`, the `--exec` of a false hold).
+ * The comparison key for the FINAL `/`-separated segment of a word — what bash
+ * would exec when the command is named by path. Lowercase, with that segment's
+ * dotted extension stripped, exactly as `wordKey` treats one segment.
+ *
+ * `wordKey` deliberately KEEPS the path (`extension/src/forge-merge.ts` keys to
+ * `extension/src/forge-merge`, a name and not a command), and that is exactly why a
+ * path can hide a denied word from it: `dir/gh` and `bin/gh` key to `dir/gh` and
+ * `bin/gh`, which name nothing, while bash execs `gh`. The deny rules compare this
+ * key as well as the whole word, so a PATH-QUALIFIED denied command is denied and
+ * an ordinary path-shaped ARGUMENT stays a name. The relative-form paths (`./gh`,
+ * `~/bin/glab`) are caught by `wordKey`'s last segment; the bare-directory forms
+ * (`dir/gh`, `bin/curl`) are caught only here — deleting this rule releases them,
+ * which is the mutant the differential catches.
+ */
+const basenameKey = (w: string): string => {
+  const parts = w.toLowerCase().split("/");
+  return (parts[parts.length - 1] ?? "").replace(/\.[a-z0-9]+$/g, "");
+};
+
+/**
+ * Whether one word denies the command however it is spelled. The bare word, its
+ * extension-stripped key AND its path basename, plus two shapes the stripping must
+ * not launder: a word whose final suffix is not a code extension (`ghcli`,
+ * `curl.exe`) and a denied word glued to a flag letter (`-xargs`).
  */
 export function deniedText(w: string): boolean {
   if (DENIED_BARE.test(w)) return true; // `gh`, `curl`, `xargs`, … in any case
   const lower = w.toLowerCase();
   if (FORGE_CLIS.has(lower)) return true;
   if (FORGE_PREFIX.test(lower)) return true; // `hubcli`, `ghcli`, `glabx`
-  // #2390 fix wave — the BASENAME too. `wordKey` strips the dotted extension of
-  // every `/`-separated segment and keeps the path, so `/usr/bin/gh` keyed to
-  // `/usr/bin/gh` and no deny rule reached it; what bash execs is the final
-  // segment, which IS `gh`. Same case-folding, same extension handling.
+  // The path-qualified denied command — `/usr/bin/gh`, `./gh`, `dir/gh`, `bin/curl`,
+  // `~/bin/glab` — is denied on what bash would EXEC. `wordKey` keeps the path, so
+  // `dir/gh` keys to a name no list owns; the basename is the only form that is the
+  // forge CLI. An ordinary path-shaped ARGUMENT (`extension/src/forge-merge.ts`)
+  // basenames to `forge-merge`, which no list names, and stays excused.
   if (basenameKey(w) !== lower) {
     const base = basenameKey(w);
     if (DENIED_WORDS.has(base) || FORGE_CLIS.has(base) || FORGE_PREFIX.test(base)) return true;
