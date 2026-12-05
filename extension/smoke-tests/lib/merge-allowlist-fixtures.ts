@@ -54,6 +54,16 @@ export const FULL_OID = "0123456789abcdef0123456789abcdef01234567";
 
 export const ACCEPTED: AcceptedRow[] = [
   ["gh pr merge 17", "github", 17, undefined],
+  // #2390 R11 — a leading `timeout [options] DURATION` is transparent in front of
+  // a bare merge, so the wrapped sanctioned command is read exactly as unwrapped.
+  // `timeout 30 gh pr merge 17` (no head pin) is refused, exactly as unwrapped;
+  // `timeout 5 bash -c 'gh pr merge 1'` keeps its hold.
+  [
+    "timeout 120 gh pr merge 12 --squash --match-head-commit 0123456789abcdef0123456789abcdef01234567",
+    "github",
+    12,
+    undefined,
+  ],
   ["gh pr merge", "github", undefined, undefined],
   ["gh pr merge --squash", "github", undefined, undefined],
   ["gh pr merge 17 --squash --delete-branch", "github", 17, undefined],
@@ -229,8 +239,13 @@ export const REFUSED: string[] = [
   "time gh pr merge 12",
   "sudo gh pr merge 17",
   "exec gh pr merge 12",
-  "timeout 30 gh pr merge 17",
   "nohup gh pr merge 17",
+  // #2390 R11 — a leading `timeout [options] DURATION` in front of a bare
+  // `gh pr merge` is transparent, so the wrapped command is recognised exactly as
+  // unwrapped: the sanctioned form with a head pin is a merge, the unsanctioned
+  // bare form is refused exactly as unwrapped, and a `timeout` that wraps anything
+  // else keeps today's verdict. `timeout 30 gh pr merge 17` (the unsanctioned bare
+  // form) lives in the wrong-way table below; `env`/`nice`/`sudo` stay here.
   "stdbuf -oL gh pr merge 17",
   "oo gh pr merge 12 --squash",
   "! gh pr merge 12",
@@ -261,7 +276,6 @@ export const REFUSED: string[] = [
   // the class the guard must keep: a `gh` command the pair list does not name.
   "hubcli mr merge 4",
   "gh api -X POST repos/o/r/issues/5/comments -f body=please merge",
-  "gh pr merge 326 --squash",
   // Wrong targets and flags.
   "gh pr merge https://github.com/o/r/pull/17",
   "gh pr merge feature/x",

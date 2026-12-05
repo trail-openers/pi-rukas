@@ -527,6 +527,61 @@ function deniedWord(w: string, codeTakenSegment: boolean): boolean {
 const ARITHMETIC = /\$\(\(/;
 
 /**
+ * Whether the command begins with a leading `timeout [options] DURATION` and the
+ * command that follows is a bare `gh pr merge` / `glab mr merge` — the shape
+ * #2390 R11 reports, where the guard held a sanctioned merge only because
+ * `timeout` stood where it required `gh` to stand. `timeout` alone is admitted
+ * (not `env`, `nice` or `sudo`, whose verdicts this issue leaves where they are):
+ * its duration and its two valued options are the only words it contributes, so
+ * the wrapped command can be classified exactly as if it stood alone.
+ */
+const TIMEOUT_PREFIX =
+  /^\s*(?:g)?timeout(?:[ \t]+(?:-s[ \t]+\S+|-k[ \t]+\S+|-\S+))*[ \t]+\d+(?:\.\d+)?[smhd]?[ \t]+/;
+/**
+ * A bare `gh pr merge` / `glab mr merge` (with its optional repo selector) — the
+ * only command shape this wrapper is transparent for. Anything else keeps today's
+ * verdict.
+ */
+const FORGE_MERGE_HEAD = /^(?:gh|glab)[ \t]+(?:-R[ \t]+\S+[ \t]+)?(?:pr|mr)[ \t]+merge(?:$|[ \t]\S*)/;
+
+/**
+ * The command line a leading `timeout [options] DURATION` wraps, or undefined
+ * when there is none. The two valued options are listed rather than skipped
+ * blindly: a `-s`/`-k` whose VALUE looks like the command is not a command, and
+ * guessing wrong there would classify a signal name as a merge.
+ */
+export function unwrapMergeTimeout(command: string): string | undefined {
+  if (/[$`|&;()\\]/.test(command)) return undefined; // a wrapped command bash builds, not one it runs literally
+  const m = TIMEOUT_PREFIX.exec(command);
+  if (m === null) return undefined;
+  const rest = command.slice(m[0].length).trim();
+  // Only a bare forge merge command is unwrapped. Anything else — a shell, a
+  // substitution, a chain, the current-branch form with no number — keeps today's
+  // verdict, so this cannot move a shape the issue did not name.
+  return FORGE_MERGE_HEAD.test(rest) ? rest : undefined;
+}
+
+/**
+ * A command word given with quotes, an escape or an expansion in the RAW text:
+ * `"vipune" add merge`, `\vipune add merge`, `$GH add merge`. `simpleCommands`
+ * performs bash's quote removal, so the module's own tests on the words it returns
+ * cannot see that the word was quoted — and R5 says a command word that is quoted,
+ * escaped or expanded is not literally readable and holds the command, exactly as
+ * `hasComplexCommandWord` does for the trigger. This reads the RAW text the way that
+ * rule does (a per-segment head, before `unwrap`, so a `VAR=` prefix is skipped the
+ * same way) and is the rule that keeps `"vipune" add merge` held.
+ */
+const COMPLEX_HEAD = /^[^\s]*[$`'"\\]/;
+function hasQuotedCommandWord(command: string): boolean {
+  for (const seg of command.split(/[;|&\n()]/)) {
+    const words = seg.trim().split(/\s+/).filter((w) => w !== "");
+    const head = words.find((w) => !/^[A-Za-z_]\w*=/.test(w));
+    if (head !== undefined && COMPLEX_HEAD.test(head)) return true;
+  }
+  return false;
+}
+
+/**
  * A `git` helper or alias body: `!` is how git hands the rest of the word to a
  * shell (`git config alias.m '!sh -c …'`, `git -c alias.x=!gh pr merge x`). The
  * `!` survives `simpleCommands` and `unwrap` as part of the word, so the rule
@@ -696,6 +751,8 @@ export function isCommandWordExempt(command: string): boolean {
   // ARITHMETIC): the command is not refused for it, but it is not excusable on
   // words either, because the word list is not the command's real words.
   if (ARITHMETIC.test(command)) return false;
+  // R5 — a quoted, escaped or expanded command word is not literally readable.
+  if (hasQuotedCommandWord(command)) return false;
   if (unreadableShape(command)) return false;
   const cmds = simpleCommands(command);
   if (cmds.length === 0) return false;

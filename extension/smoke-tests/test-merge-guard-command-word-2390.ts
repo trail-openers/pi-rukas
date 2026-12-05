@@ -118,6 +118,40 @@ for (const cmd of [
   assert(readMergeCommand(cmd).kind === "merge", `a real merge still reads as a merge: ${cmd}`);
 }
 
+// ------------------------------------------------------------ R11: a leading timeout
+// The field row: `timeout 120 gh pr merge 12 --squash --match-head-commit <sha>`
+// was held as `not-a-forge-command` because the guard required `gh` to be the
+// first word. A leading `timeout` is transparent for the bare merge form only:
+// the wrapped sanctioned command is recognised, the wrapped unsanctioned one is
+// refused exactly as unwrapped, and a `timeout` wrapping anything else keeps
+// today's verdict. Only `timeout` is admitted — `env`/`nice`/`sudo` keep theirs.
+assert(
+  readMergeCommand(
+    "timeout 120 gh pr merge 12 --squash --match-head-commit 0123456789abcdef0123456789abcdef01234567",
+  ).kind === "merge",
+  "a timeout-wrapped sanctioned merge is recognised",
+);
+assert(
+  readMergeCommand("timeout 30 gh pr merge 17 --admin").kind === "refused",
+  "a timeout-wrapped merge the grammar refuses is refused exactly as unwrapped",
+);
+assert(
+  readMergeCommand("gh pr merge 17 --admin").kind === "refused",
+  "…and the unwrapped form is refused too — the wrapper changes nothing about the verdict",
+);
+assert(
+  readMergeCommand("timeout 30 gh pr merge 17").kind === "merge",
+  "a wrapped bare merge is recognised, exactly as the unwrapped bare form is",
+);
+assert(
+  readMergeCommand("timeout 5 bash -c 'gh pr merge 1'").kind === "refused",
+  "a timeout that wraps a shell keeps today's verdict",
+);
+assert(
+  readMergeCommand("env timeout 5 gh pr merge 17").kind === "refused",
+  "only timeout is transparent — an env-prefixed merge stays held",
+);
+
 // ------------------------------------------------------------ through the real hook
 // The claim the operator sees: no block, no exec, and no `merge-guard: HELD`
 // trace line. A classifier that answered `none` while the hook still held would

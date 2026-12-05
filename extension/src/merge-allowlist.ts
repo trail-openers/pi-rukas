@@ -58,7 +58,7 @@
  * safety switch to unblock a read is handed the wrong remedy.
  */
 
-import { isCommandWordExempt } from "./merge-command-word.ts";
+import { isCommandWordExempt, unwrapMergeTimeout } from "./merge-command-word.ts";
 import { isInertFileWrite, isInertSegment, splitCommands } from "./merge-inert-write.ts";
 import { FORGE_WORD, MERGE_WORD, VERB_PAIR } from "./merge-lex-views.ts";
 import { lexedWhy } from "./merge-refusals.ts";
@@ -459,6 +459,16 @@ function classify(command: string, inChain: boolean): MergeCommand {
   // so it can never reach current-branch PR resolution, which is the one
   // thing the bound exists to prevent.
   if (!inChain && isInertFileWrite(command)) return { kind: "none" };
+  // #2390 R11 — a leading `timeout [options] DURATION` in front of a bare
+  // `gh pr merge` / `glab mr merge` is transparent: the wrapped command is
+  // classified exactly as if it stood alone, so a sanctioned merge with a head pin
+  // is recognised rather than held as `not-a-forge-command` because `timeout` stood
+  // where the grammar requires `gh`. Only `timeout` is admitted, and only for that
+  // command shape — `env`, `nice` and `sudo` keep their verdicts, and a `timeout`
+  // that wraps anything else (a shell, a chain, the number-less form) is classified
+  // as it is today.
+  const wrapped = unwrapMergeTimeout(command);
+  if (wrapped !== undefined) return classify(wrapped, inChain);
   const bounded = analysisBound(command);
   if (bounded !== undefined) return bounded;
   const lexed = lex(command);
