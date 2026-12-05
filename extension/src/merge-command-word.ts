@@ -532,6 +532,13 @@ export function isCommandWordExempt(command: string): boolean {
     // (`-c` is vipune's switch; `bash` is one of its arguments). A head that IS a
     // shell, interpreter or launcher is read word by word instead: there the
     // segment's own flags are the hand-off (`bash -p '…'` holds on the flag alone).
+    // THE HEAD: the command word's own leading option run is that tool's own business,
+    // and the guard does not read the options of a tool it cannot name — a word on
+    // `INERT_CODE_LETTER_OPTIONS` (`mkdir -p`, `grep -c`, `vipune -c`) takes NO value at
+    // the code letters, so its own `-c` is a switch and the words beside it are its
+    // argv (`vipune add bash -c merge`, the reported false hold, is vipune's four
+    // arguments). A head the guard DOES read is read word by word instead, so a shell
+    // head's own `-c`/`-p` is the hand-off and holds on the flag alone (#2390 R1).
     const readableFrom = codeTaken || readsOptionsOf(head ?? "") ? 1 : optionRunEnd();
     // (a) The command word's own flag, at the command position.
     // (b) A flag after any other word belongs to the word before it, and hands code only
@@ -566,6 +573,14 @@ export function isCommandWordExempt(command: string): boolean {
     // comparison ever opened, and a text writer's inertness does not un-run it.
     const codeFlagAt = (x: string, i: number): boolean => {
       if (i <= 0 || !codeFlagWord(x)) return false;
+      // THE HEAD: an option carried by the command word's own leading run is that
+      // tool's own flag with its own value. The guard does not read the options of a
+      // tool it cannot name, so such a flag never hands anything to a word of the line
+      // — `vipune add -c merge` and `vipune add bash -c merge` carry no code flag at
+      // all (`-c` is vipune's switch, `bash` one of its arguments), which is the
+      // reported false hold. A head the guard DOES read (a shell, interpreter or
+      // launcher) is read word by word, so its own `-c`/`-p` is the hand-off.
+      if (i < readableFrom) return false;
       // THE RULE, in one place: a code-spelled flag hands a word of the line to a
       // program as code only where the guard reads the options OF THE WORD THE FLAG
       // BELONGS TO. The owner is the word before it, except at the command position,
