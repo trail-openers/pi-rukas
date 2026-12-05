@@ -19,8 +19,14 @@ import {
   PI_SPEC_CRITERION_MAX_CHARS,
   PI_SPEC_HEADING,
   PI_SPEC_MAX_CRITERIA,
+  PI_SPEC_OMISSION_LINE_MAX_CHARS,
+  PI_SPEC_OMISSION_PREFIX,
+  PI_SPEC_READINESS_PREFIX,
   PI_SPEC_SECTION_MAX_CHARS,
+  placePiSpecSection,
+  piSpecFromDraft,
   piSpecReservation,
+  renderPiSpecSection,
 } from "../src/plan-pi-spec.ts";
 import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
 
@@ -34,8 +40,9 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
     `reservation: the section ceiling exceeds the criteria it bounds (${PI_SPEC_SECTION_MAX_CHARS} > ${widestCriteria})`,
   );
   assert(
-    piSpecReservation("feature") > PI_SPEC_SECTION_MAX_CHARS,
-    "reservation: a spec-bearing type reserves the ceiling plus the omission line",
+    piSpecReservation("feature") ===
+      PI_SPEC_SECTION_MAX_CHARS + 2 + PI_SPEC_OMISSION_LINE_MAX_CHARS,
+    "reservation: a spec-bearing type reserves exactly the ceiling plus the omission line",
   );
   assert(
     codeAppendReservation(undefined, "feature") === piSpecReservation("feature"),
@@ -80,20 +87,83 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
 }
 
 {
-  // The widest block that can actually file is 12 criteria at exactly the bound.
-  // Anything longer is over the bound and drops the block, so this is the render
-  // the reservation above must cover.
-  const at = Array.from({ length: PI_SPEC_MAX_CRITERIA }, (_, i) =>
-    `c${i + 1} ${"q".repeat(PI_SPEC_CRITERION_MAX_CHARS - 2 - String(i + 1).length)}`,
+  // MEASURED, not algebraic. The reservation is a constant, so what makes it honest
+  // is that it covers what the driver can actually append after the fitter ran: the
+  // widest filable render (`piSpecReservation` must cover `PI_SPEC_SECTION_MAX_CHARS`,
+  // which `placePiSpecSection` measures and refuses above) AND the longest omission
+  // line an omitted filing carries. Both bounds are paid for; widening the criterion
+  // bound without paying for it fails the render row below.
+  const reservation = piSpecReservation("feature");
+
+  // (a) The widest block the mapper can file: every criterion at exactly the bound,
+  // every unit a character JSON doubles (a quote or a backslash), so the render is at
+  // its ceiling rather than an easy case.
+  const widest = Array.from({ length: PI_SPEC_MAX_CRITERIA }, (_, i) => {
+    const prefix = `c${i + 1}`;
+    const rest = PI_SPEC_CRITERION_MAX_CHARS - prefix.length;
+    const pairs = '"\\'.repeat(Math.floor(rest / 2));
+    return `${prefix}${pairs}${rest % 2 ? "x" : ""}`;
+  });
+  assert(
+    widest.every((b) => b.length === PI_SPEC_CRITERION_MAX_CHARS),
+    "reservation: every widest-case criterion sits exactly at the bound",
+  );
+  const widestBody = draftBody([...widest, "one more so the size band is L"]);
+  const placed = placePiSpecSection(widestBody, "feature", "d");
+  assert(
+    placed.omitted === undefined,
+    `reservation: the widest-case body still files a block, not an omission (got ${JSON.stringify(placed.omitted)})`,
+  );
+  // The render the placement writes is the width the fitter never sees, so it is the
+  // width the hold-back must cover. `startsWith` is what makes the inequality about
+  // the FILED body: it proves the measured render is the bytes actually appended, so
+  // the row cannot be satisfied by a re-derivation the placement never used.
+  const section = renderPiSpecSection(
+    piSpecFromDraft({ type: "feature", body: widestBody, title: "d" })!,
+  );
+  // The filed body opens with the render's own bytes (the placement collapses only
+  // the blank run between the block and the prose beneath it), and the render's tail
+  // is the readiness note — at its widest when every rule fails, clipped to the note
+  // bound. So the render is the width the hold-back must cover, and the row below is
+  // the inequality the fitter's constant is judged by.
+  // The ceiling is not decorative: `placePiSpecSection` measures this same render and
+  // omits the block when it exceeds the ceiling, so tightening the ceiling below what
+  // the mapper can produce silently drops real specs. Measured against it, the row is
+  // red when the ceiling no longer matches the render.
+  assert(
+    section.length > PI_SPEC_SECTION_MAX_CHARS - 1000 &&
+      section.length <= PI_SPEC_SECTION_MAX_CHARS,
+    `reservation: the widest render sits in the band the enforced ceiling leaves it (${section.length} vs ${PI_SPEC_SECTION_MAX_CHARS})`,
+  );
+  const fenceEnd = section.lastIndexOf("```") + 3;
+  // The note's ceiling, spelled with the constants this module exports: at most three
+  // failed rules of 120 chars each joined by "; ", inside its prefix and newlines.
+  const noteMax = 2 + PI_SPEC_READINESS_PREFIX.length + 1 + 3 * 120 + 2 * 2 + 1;
+  assert(
+    placed.body.startsWith(section.slice(0, fenceEnd)) &&
+      section.length - fenceEnd <= noteMax,
+    "reservation: the filed body opens with the render's own bytes, the rest bounded by the note",
   );
   assert(
-    at.every((b) => b.length === PI_SPEC_CRITERION_MAX_CHARS),
-    "fixture: every widest-case criterion sits exactly at the bound",
+    section.length <= reservation,
+    `reservation: the WIDEST filable render fits the hold-back the fitter pays (${section.length} <= ${reservation})`,
   );
-  const filed = draftBody([...at, "one more so the size band is L"]);
+
+  // (b) The other thing appended post-fit: the omission line. Measured on a body the
+  // mapper refuses, so the reason is as long as the mapper makes it.
+  // The reason is the widest field of the line: every offender named, each longer
+  // than the bound, and no rule left unfailed (a readiness note with every rule
+  // listed is as long as a readiness note gets).
+  const many = Array.from({ length: 8 }, () => "x".repeat(PI_SPEC_CRITERION_MAX_CHARS + 1));
+  const omitted = placePiSpecSection(draftBody(many), "feature", "d");
+  const line = omitted.body.split("\n").find((l) => l.startsWith(PI_SPEC_OMISSION_PREFIX)) ?? "";
   assert(
-    !filed.includes(PI_SPEC_HEADING),
-    "fixture: draftBody renders prose only, the block is placed separately",
+    line.length > 0 && line.length <= PI_SPEC_OMISSION_LINE_MAX_CHARS,
+    `reservation: the longest omission line fits the bound it is held back for (${line.length} <= ${PI_SPEC_OMISSION_LINE_MAX_CHARS})`,
+  );
+  assert(
+    line.length > PI_SPEC_OMISSION_PREFIX.length + 10,
+    `reservation: the omission row measured a real line, not a stub (${line.length})`,
   );
 }
 
