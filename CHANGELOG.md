@@ -8,6 +8,15 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.11](https://github.com/trail-openers/pi-rukas/compare/v0.16.10...v0.16.11) (2026-12-05)
+
+
+### Bug Fixes
+
+* **merge-guard:** key the hold on the executed command word ([#2824](https://github.com/trail-openers/pi-rukas/issues/2824)) ([9427069](https://github.com/trail-openers/pi-rukas/commit/9427069ceabd4e57479f8ea8791567fd157149ca))
+* **plan:** raise the spec criterion bound to 500 and ask the drafter once before dropping the block ([#2821](https://github.com/trail-openers/pi-rukas/issues/2821)) ([0fd1bd6](https://github.com/trail-openers/pi-rukas/commit/0fd1bd609e51e3574c8c46acf128cf991f70c56f))
+* **spawn:** split a child's stdout on newline only ([#2819](https://github.com/trail-openers/pi-rukas/issues/2819)) ([3754bad](https://github.com/trail-openers/pi-rukas/commit/3754badf5da222e8a42e58eed70a3656f35d6463))
+
 ## [0.16.10](https://github.com/trail-openers/pi-rukas/compare/v0.16.9...v0.16.10) (2026-12-04)
 
 
