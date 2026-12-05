@@ -199,15 +199,35 @@ for (const [label, text] of [
   // `agent_end` GLUED behind a longer-than-bound run of newline-free bytes never becomes a line,
   // because the start of its line is what the newest-bytes window gave up. It is pinned rather
   // than wished away — a "fix" that claimed to bound the buffer and lose nothing would be a buffer
-  // that is not bounded. The run is made of newline-free JSON lines so it is a shape a child could
-  // really write; `\r` is deliberately absent from it, because the pump's `\r` rule (a `\r` before
-  // the `\n` trims, a `\r` mid-line is data) is row (3)'s subject and a `\r` here would make the
-  // row's cause ambiguous.
-  const glued = driveRealChildPump([padTo(1024 * 1024 + 64 * 1024) + answer]);
+  // that is not bounded. The run is a genuine newline-free stream, not a concatenation of JSON
+  // lines: the child writes a byte run with no terminator in it, which is the shape the bound
+  // exists for. `\r` is deliberately absent, because the pump's `\r` rule is row (3)'s subject and
+  // a `\r` here would make the row's cause ambiguous.
+  //
+  // The assertion is about the CLIPPED BYTES, not only the outcome: an unbounded buffer would also
+  // leave this child un-exited (its line is over a megabyte and reaches `JSON.parse` unparseable
+  // either way), so `exited === false` alone would stay green with the bound deleted. What only the
+  // clip produces is a remainder that starts in the MIDDLE of the run — the start of its own line
+  // given up — while its tail still carries the `agent_end`.
+  const gluedRun = "p".repeat(1024 * 1024 + 64 * 1024);
+  const glued = driveRealChildPump([gluedRun + answer]);
   const gluedExited = await waitForChildExit(glued, CHILD_EXIT_MS);
+  const gluedTail = glued.lines.at(-1) ?? "";
   assert(
     gluedExited === false && glued.agentEnds.length === 0,
-    `(4) the same agent_end GLUED behind a longer-than-bound newline-free run never becomes a line, so nothing closes stdin and the backstop ends the child — the honest cost of the bound, stated (exited=${String(gluedExited)}, agentEnds=${String(glued.agentEnds.length)})`,
+    `(4) the agent_end GLUED behind a longer-than-bound newline-free run never becomes a line, so nothing closes stdin and the backstop ends the child (exited=${String(gluedExited)}, agentEnds=${String(glued.agentEnds.length)})`,
+  );
+  // The three clauses each rule out a different way this row could pass without a bound: a reader
+  // that kept everything (`length`), one that dropped the tail instead of the head
+  // (`endsWith(answer)`), and one that dropped the whole line rather than clipping its head
+  // (`startsWith` of the run, and no newline in what it kept).
+  assert(
+    gluedTail.length <= 1024 * 1024 &&
+      gluedTail.length < (gluedRun + answer).length &&
+      gluedTail.endsWith(answer) &&
+      !gluedTail.includes("\n") &&
+      gluedRun.startsWith(gluedTail.slice(0, 32)),
+    `(4) and the reason is the CLIP, not the length: the reader holds strictly less than the child wrote and at most the bound of bytes, its tail still carries the agent_end, and what it kept starts mid-run — the start of its own line is what the window gave up (kept ${String(gluedTail.length)} of ${String((gluedRun + answer).length)} bytes)`,
   );
   glued.stop();
   bounded.stop();
