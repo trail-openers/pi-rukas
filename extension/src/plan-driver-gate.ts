@@ -3,9 +3,11 @@ import { correctiveRedraftHalt } from "./plan-driver-phases.ts";
 import type { CorrectiveRedraftCtx } from "./plan-driver-redraft.ts";
 import type { PlanDispatchFn } from "./plan-driver-seams.ts";
 import { getPlanRedraftOverride } from "./plan-driver-seams.ts";
+import { criterionShortenAsk, shortenCriterionGap } from "./plan-criterion-shorten-prompt.ts";
 import { settledGapsSection } from "./plan-gap-disclosure.ts";
 import type { GapGateLoopResult } from "./plan-gaps.ts";
 import { runGapGateLoop } from "./plan-gaps.ts";
+import { overLongCriteria } from "./plan-pi-spec.ts";
 /**
  * plan-driver-gate — the Phase-4 wiring: the arguments `runGapGateLoop` is
  * called with, extracted from plan-driver.ts at the AGENTS.md §12 size cap.
@@ -59,6 +61,35 @@ export interface GateRunArgs {
   timed: <T>(phase: string, fn: () => Promise<T>) => Promise<T>;
   /** The corrective re-draft (plan-driver-redraft.ts) — mutates the draft in place. */
   correctiveRedraft: (blocking: PlanGap[], args: CorrectiveRedraftCtx) => void;
+}
+
+/**
+ * #2793 — the ask-the-drafter-once hook the gate hands the loop.
+ *
+ * An acceptance criterion over `PI_SPEC_CRITERION_MAX_CHARS` drops the whole
+ * `pi-spec v1` block (the block never files a cut criterion — lean builds and tests
+ * against the text in it). Before that drop is the only outcome, the drafter is
+ * asked ONCE to shorten the named criteria, through the same corrective path a
+ * CRITICAL finding already uses: no new model-call type, no round beyond
+ * `GAP_GATE_MAX_ITERATIONS`. An operator-authored criterion is authority and is
+ * never rewritten, so an over-long one is the intended residual — it still drops
+ * the block, and the ask costs one re-draft that cannot help it.
+ */
+export function criterionAskFor(args: GateRunArgs): (body: string) => GateCriterionAsk {
+  return (body) => {
+    const offenders = overLongCriteria(body);
+    if (offenders.length === 0) return { gaps: [] };
+    return {
+      gaps: [shortenCriterionGap(offenders)],
+      promptNote: criterionShortenAsk(offenders),
+    };
+  };
+}
+
+/** What `criterionAsk` answers: the gaps of the one ask, and the note for the prompts. */
+export interface GateCriterionAsk {
+  gaps: PlanGap[];
+  promptNote?: string;
 }
 
 /**
@@ -189,6 +220,8 @@ export async function runGate(args: GateRunArgs): Promise<GateRunResult> {
         }
       },
       args.signal,
+      criterionAskFor(args),
+      args.getBody,
     ),
   );
   if (redraftThrow) return { halted: true, error: redraftThrow.error };

@@ -137,8 +137,8 @@ import { assert, draftBody, draftBodyWithDescriptor, mustSpec, specExit } from "
       // 500 units goes there, not in the title, which the mapper no longer reads
       // when the draft states a statement.
       body: draftBodyWithDescriptor(
-        Array.from({ length: 14 }, () => bs.repeat(200)),
-        bs.repeat(500),
+        Array.from({ length: 14 }, () => bs.repeat(PI_SPEC_CRITERION_MAX_CHARS)),
+        bs.repeat(PI_SPEC_PROBLEM_MAX_CHARS),
       ),
     }),
     "ceiling: worst",
@@ -153,9 +153,9 @@ import { assert, draftBody, draftBodyWithDescriptor, mustSpec, specExit } from "
     `ceiling: the worst case comes close to the ceiling, so it is not inflated (${section.length} vs ${PI_SPEC_SECTION_MAX_CHARS})`,
   );
   const placed = placePiSpecSection(
-    draftBody(Array.from({ length: 14 }, () => bs.repeat(200))),
+    draftBody(Array.from({ length: 14 }, () => bs.repeat(PI_SPEC_CRITERION_MAX_CHARS))),
     "feature",
-    bs.repeat(500),
+    bs.repeat(PI_SPEC_PROBLEM_MAX_CHARS),
   );
   assert(
     placed.omitted === undefined,

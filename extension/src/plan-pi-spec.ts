@@ -354,10 +354,7 @@ export function placePiSpecSection(
   // checks EVERY bullet — including the ones past the embedded cap, whose
   // over-length still refuses the whole block. Every offender is named, so a
   // drafter told about one is not refused again for the next.
-  const forms = criteriaBullets(body).map((b) => neutraliseFenceRuns(oneLine(b)));
-  const offenders = forms
-    .map((form, i) => ({ id: `AC${i + 1}`, length: form.length }))
-    .filter((form) => form.length > PI_SPEC_CRITERION_MAX_CHARS);
+  const offenders = overLongCriteria(body);
   if (offenders.length > 0) {
     return omit(body, type, title, overLongCriterionReason(offenders), true, true);
   }
@@ -412,6 +409,23 @@ function omit(
     spec: undefined,
     omitted: shown,
   };
+}
+
+/**
+ * Every criterion of a drafted body the block cannot carry, by id and by the length
+ * the bound was measured against. This is the ONE list the mapper bounds (same
+ * slicing, same neutralise/one-line, no clip), so a caller asking the drafter to
+ * shorten a criterion names exactly what this module's own guard would refuse — and
+ * it checks EVERY bullet, including the ones past the embedded cap, whose over-length
+ * still refuses the whole block.
+ */
+export function overLongCriteria(
+  body: string,
+): { id: string; length: number }[] {
+  return criteriaBullets(body)
+    .map((b) => neutraliseFenceRuns(oneLine(b)))
+    .map((form, i) => ({ id: `AC${i + 1}`, length: form.length }))
+    .filter((form) => form.length > PI_SPEC_CRITERION_MAX_CHARS);
 }
 
 /**

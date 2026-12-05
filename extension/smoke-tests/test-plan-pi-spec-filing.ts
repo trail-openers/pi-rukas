@@ -23,6 +23,7 @@ import { parsePiSpec, readiness } from "../src/lean/spec.ts";
 import { runPlanPipeline, setPlanDispatch } from "../src/plan-driver.ts";
 import { finalDraftBody } from "../src/plan-gap-disclosure.ts";
 import {
+  PI_SPEC_CRITERION_MAX_CHARS,
   PI_SPEC_EXAMPLE_INFO,
   PI_SPEC_HEADING,
   PI_SPEC_MAX_CRITERIA,
@@ -338,10 +339,10 @@ installNoPlanCacheStub();
 // ------------------- an over-long criterion files no block and says so
 
 {
-  // The filed-body half of the rule: a 220-character criterion is over the block's
-  // 200-char bound, so the filing carries NO block and one plain line naming the
-  // criterion — lean then refuses the issue as not ready instead of building and
-  // testing against half a sentence.
+  // The filed-body half of the rule: a criterion over the block's bound files NO
+  // block and one plain line naming it — lean then refuses the issue as not ready
+  // instead of building and testing against half a sentence. The bound comes from
+  // the exported constant, so this stays the over-bound case whatever it is set to.
   forgeStub.created.length = 0;
   forgeStub.mode = "ok";
   forgeStub.existing = null;
@@ -351,15 +352,15 @@ installNoPlanCacheStub();
       "GAP: HIGH clarify the boundary — proposed resolution: add a criterion\nVERDICT: READY",
     ),
   );
-  const longCriterion = `the block must carry this criterion whole, with every clause of it kept intact, ${"z".repeat(140)}`;
+  const longCriterion = `the block must carry this criterion whole, with every clause of it kept intact, ${"z".repeat(PI_SPEC_CRITERION_MAX_CHARS)}`;
   const r = await runPlanPipeline(
     {} as never,
     {
       descriptor: "add a pi-spec block that never cuts a criterion",
       type: "feature",
       // The operator OUTCOME channel is the drafter's verbatim AC source: an
-      // angle-derived criterion is clipped to 220 chars on the way in, which would
-      // make this fixture about the drafter's clip rather than the block's bound.
+      // angle-derived criterion is clipped on the way in, which would make this
+      // fixture about the drafter's clip rather than the block's bound.
       context: `Done when:\n- ${longCriterion}`,
     },
     process.cwd(),
