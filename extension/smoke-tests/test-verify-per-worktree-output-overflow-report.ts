@@ -24,7 +24,7 @@
  *   cd extension && bun smoke-tests/test-verify-per-worktree-output-overflow-report.ts
  */
 
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { VERIFY_SUITE_TIMEOUT_ENV } from "../src/work-driver-verify-budget.ts";
 import {
@@ -128,7 +128,7 @@ async function main(): Promise<void> {
     );
   }
 
-  // ── G: the mutant, loaded from a COPY under the scratch dir ─────────────
+  // ── G: the mutant, loaded from a COPY beside the shipped file ───────────
   //
   // Case F pins a behaviour, and a behaviour can be pinned by a test that would also
   // pass on a formatter that never had the bug. This is the mutation control: a copy of
@@ -174,21 +174,34 @@ async function main(): Promise<void> {
     // collected as a test. The shipped file is never written: the offline suite imports
     // `src/` from every file at once, so an in-place mutation is a hazard to tests that
     // are not this one.
-    const mutantFile = path.join(path.dirname(file), `helpers.mutant-${Date.now().toString(36)}.ts`);
+    const mutantFile = path.join(
+      path.dirname(file),
+      `helpers.mutant-${Date.now().toString(36)}-${process.pid}.ts`,
+    );
     writeFileSync(mutantFile, mutated.replace(VERIFY_OUTPUT_OVERFLOW_CAP_ARM, ""));
-    const mod = (await import(
-      /* @vite-ignore */ `file://${mutantFile}`
-    )) as typeof import("../src/work-driver-verify-develop-helpers.ts");
-    const mutantMsg = mod.formatExecError(killError("stdout"), timeoutMsg, FAIL_MSG, BOUND);
-    assert(
-      mutantMsg === timeoutMsg,
-      `G: MUTANT RED — with the arm back the overflow is a timeout again (${mutantMsg.slice(0, 90)})`,
-    );
-    assert(
-      mod.verifyCapFor("develop", [msg]) === "verify-failed:develop",
-      `G: MUTANT RED — and with the cap arm deleted an overflow earns a corrective round (got ${mod.verifyCapFor("develop", [msg])})`,
-    );
-    assert(msg !== timeoutMsg, "G: the shipped formatter disagrees with the mutant");
+    // The copy is removed in `finally`, not left behind (#2827). It has to sit in
+    // `src/` for its relative imports to resolve, and an unremoved copy is source as
+    // far as the next `git add extension/src` is concerned. The sibling mutants
+    // (`test-verify-select-classify.ts`, `test-work-driver-shared-paths.ts`) already
+    // do this; the pid in the name is what makes the removal safe under the offline
+    // suite's concurrent files, which each write their own copy.
+    try {
+      const mod = (await import(
+        /* @vite-ignore */ `file://${mutantFile}`
+      )) as typeof import("../src/work-driver-verify-develop-helpers.ts");
+      const mutantMsg = mod.formatExecError(killError("stdout"), timeoutMsg, FAIL_MSG, BOUND);
+      assert(
+        mutantMsg === timeoutMsg,
+        `G: MUTANT RED — with the arm back the overflow is a timeout again (${mutantMsg.slice(0, 90)})`,
+      );
+      assert(
+        mod.verifyCapFor("develop", [msg]) === "verify-failed:develop",
+        `G: MUTANT RED — and with the cap arm deleted an overflow earns a corrective round (got ${mod.verifyCapFor("develop", [msg])})`,
+      );
+      assert(msg !== timeoutMsg, "G: the shipped formatter disagrees with the mutant");
+    } finally {
+      rmSync(mutantFile, { force: true });
+    }
     assert(
       readFileSync(file, "utf8") === original,
       "G: the shipped source was never touched — byte compare against what was read",
