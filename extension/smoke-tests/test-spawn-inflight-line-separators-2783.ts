@@ -1,0 +1,226 @@
+#!/usr/bin/env bun
+/**
+ * #2783 — a dispatch's stdout is split on `\n` and on nothing else.
+ *
+ * `attachStdoutLinePump` (`spawn-inflight.ts`) read the child's stdout through node's
+ * `readline`. On node that splits a line on `\n` and `\r\n`; under bun — which is what runs
+ * `bin/pi-rukas-headless`, so every headless cycle — it ALSO splits on U+2028 LINE SEPARATOR,
+ * U+2029 PARAGRAPH SEPARATOR and U+0085 NEXT LINE. JSON leaves all three raw inside a string
+ * value, and a child prints the file contents it read, so a line carrying one is torn in two:
+ * neither half parses, so the `agent_end` never arrives, stdin is never closed, and the spawn
+ * sits until its bound kills a child that had already answered.
+ *
+ * The pump's contract is therefore the one-shot rpc pump's (`rpc-oneshot-child.ts`, #2776): split
+ * on `\n`, nothing else, and keep the un-terminated remainder inside a bound so a stream that
+ * never emits a newline cannot grow the parent.
+ *
+ * Rows, all through the REAL pump over a REAL child process (`lib/stdout-line-pump-2783.ts`) — a
+ * re-implemented splitter would prove the splitter and not the pump:
+ *   (1) a separator inside a string value survives whole: one line, the parsed `agent_end`'s text
+ *       equals the separators verbatim, the completion fires, and the CHILD exits on its own
+ *       (which needs the close, so a bound-killed child can never satisfy the row)
+ *   (2) all three separators together, and one of each, as the single row's shape
+ *   (3) a `\r` before the `\n` behaves as it did with `readline`, which trimmed the trailing `\r`:
+ *       the CRLF event parses and the lone-`\r` noise line is the only thing that reaches the
+ *       stderr sink
+ *   (4) a line past the pump's bound is CLIPPED, and clipping is not dropping: the bounded stream
+ *       still delivers its `agent_end` while the unbounded one does not
+ *   (5) the pump's own bookkeeping survives the change: line count, the raw-event stream, the
+ *       assistant-`message_end` observer, and a non-JSON line counted as life rather than parsed
+ *
+ * The child is the stub in `fixtures/line-separator-child-2783.ts`: it prints its lines and keeps
+ * stdin open until the parent closes it, so "no hang" is the child's own exit rather than the
+ * absence of a timeout. No `pi` binary, no model, no network, no forge.
+ */
+
+import {
+  SEPARATORS,
+  driveRealChildPump,
+  separatorText,
+  waitForChildExit,
+} from "./lib/stdout-line-pump-2783.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+
+const { assert, failures } = makeAssert();
+
+/** How long a healthy row lets its child take to exit. A correct pump closes stdin the instant
+ *  the `agent_end` line lands, so a real child is gone in the spawn-to-exit window (~0.1 s here);
+ *  a row that needs the whole window is the hang, and the row says so rather than blocking. */
+const CHILD_EXIT_MS = 2000;
+
+/** One `agent_end` whose text carries `text`, in the shape Pi stamps it. */
+function agentEndLine(text: string): string {
+  return JSON.stringify({
+    type: "agent_end",
+    messages: [
+      { role: "assistant", stopReason: "endTurn", content: [{ type: "text", text }] },
+    ],
+  });
+}
+
+/** The text the pump's handler read back out of a parsed `agent_end`. */
+function textOf(event: Record<string, unknown> | undefined): unknown {
+  const messages = event?.["messages"] as
+    | Array<{ content?: Array<{ text?: string }> }>
+    | undefined;
+  return messages?.[0]?.content?.[0]?.text;
+}
+
+// ── (1) + (2) THE SEPARATORS SURVIVE, THE CHILD EXITS ─────────────────────
+for (const [label, text] of [
+  ["all three separators", separatorText()],
+  ["LS alone", `x${SEPARATORS.LS}y`],
+  ["PS alone", `x${SEPARATORS.PS}y`],
+  ["NEL alone", `x${SEPARATORS.NEL}y`],
+] as const) {
+  const drive = driveRealChildPump([
+    JSON.stringify({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "endTurn",
+        content: [{ type: "text", text: `turn ${label}` }],
+      },
+    }),
+    agentEndLine(text),
+  ]);
+  const exited = await waitForChildExit(drive, CHILD_EXIT_MS);
+  const parsed = drive.agentEnds[0];
+
+  assert(
+    drive.spawnError() === undefined,
+    `(0) ${label}: the stub child started — every row below is about the pump, not a child that never ran (${String(drive.spawnError())})`,
+  );
+  assert(
+    exited === true && drive.reported() === true,
+    `(1) ${label}: the child's final agent_end is SEEN and closes stdin, so the child exits on its own rather than sitting to its bound (exited=${String(exited)}, reported=${String(drive.reported())})`,
+  );
+  assert(
+    drive.agentEnds.length === 1 && textOf(parsed as unknown as Record<string, unknown>) === text,
+    `(2) ${label}: the value arrives INTACT — the separators inside the JSON string are the same characters the child wrote (${JSON.stringify(String(textOf(parsed as unknown as Record<string, unknown>)))})`,
+  );
+  assert(
+    drive.lines.length === 2 && drive.stderr() === "",
+    `(2) ${label}: nothing was torn — two lines in, zero unparsed lines to the stderr sink (${String(drive.lines.length)} lines, stderr ${JSON.stringify(drive.stderr().slice(0, 40))})`,
+  );
+  assert(
+    drive.lines.some((l) => l.includes(SEPARATORS.LS) || l.includes(SEPARATORS.PS) || l.includes(SEPARATORS.NEL)) === (text.includes(SEPARATORS.LS) || text.includes(SEPARATORS.PS) || text.includes(SEPARATORS.NEL)),
+    `(2) ${label}: the separator is still IN the line the handler was handed, not silently removed by the splitter`,
+  );
+  drive.stop();
+}
+
+// ── (3) A TRAILING `\r` STILL TRIMS, AS READLINE TRIMMED IT ────────────────
+{
+  // A child on a Windows-ish pipeline writes CRLF. `readline`'s default removed the trailing
+  // `\r` before handing the line over, so `JSON.parse` saw a clean line; the pump must not turn
+  // that into "every CRLF line is unparsed noise", which is what a naive `split("\n")` would do.
+  const text = `crlf${SEPARATORS.LS}turn`;
+  const drive = driveRealChildPump([`${agentEndLine(text)}\r`]);
+  const exited = await waitForChildExit(drive, CHILD_EXIT_MS);
+
+  assert(
+    exited === true && drive.agentEnds.length === 1,
+    `(3) a CRLF agent_end still completes the dispatch — the trailing \\r is trimmed, not parsed as part of the JSON (exited=${String(exited)}, agentEnds=${String(drive.agentEnds.length)})`,
+  );
+  assert(
+    textOf(drive.agentEnds[0] as unknown as Record<string, unknown>) === text,
+    "(3) and its text kept the \\r-free value with the separator intact",
+  );
+
+  // The other arm: a bare `\r` line is not JSON either way, so it is counted as life and dropped
+  // to the stderr sink — the same reading readline gave, where the empty-after-trim line reached
+  // the handler and the handler's parse failure routed it to stderr.
+  const noise = driveRealChildPump(["\r", agentEndLine("after the crlf noise")]);
+  const noiseExited = await waitForChildExit(noise, CHILD_EXIT_MS);
+  assert(
+    noiseExited === true &&
+      noise.linesSeen() === 2 &&
+      noise.agentEnds.length === 1 &&
+      noise.stderr().includes("\r"),
+    `(3) a lone \\r line is counted as a line and kept on the stderr sink rather than swallowed (${String(noise.linesSeen())} lines, stderr ${JSON.stringify(noise.stderr().slice(0, 12))})`,
+  );
+  noise.stop();
+}
+
+// ── (4) THE BOUND CLIPS THE UNTERMINATED REMAINDER; IT DOES NOT DROP LINES ─
+{
+  // The pump keeps only the bytes after the last `\n` it has read, and that buffer is bounded.
+  // Clipping is a MEMORY rule: a stream that never emits a newline would otherwise grow the
+  // parent for as long as the child lived. What must NOT happen is a clip that loses lines the
+  // child already terminated — so the same event is driven at two sizes and the bounded one is
+  // the control: if clipping dropped completed lines, BOTH rows would fail.
+  const text = `padded${SEPARATORS.LS}answer`;
+  const answer = agentEndLine(text);
+  const padTo = (bytes: number): string => "p".repeat(Math.max(0, bytes - answer.length - 1));
+
+  const bounded = driveRealChildPump([padTo(300 * 1024), answer]);
+  const boundedExited = await waitForChildExit(bounded, CHILD_EXIT_MS);
+  assert(
+    boundedExited === true &&
+      bounded.agentEnds.length === 1 &&
+      textOf(bounded.agentEnds[0] as unknown as Record<string, unknown>) === text,
+    `(4) a stream whose unterminated run passes the pump's bound still delivers its agent_end intact — the bound clips the unflushed remainder, not the child's completed lines (exited=${String(boundedExited)}, agentEnds=${String(bounded.agentEnds.length)})`,
+  );
+  assert(
+    bounded.stderr() === "",
+    "(4) and the padding line is counted, not routed to the stderr sink as unparsed noise",
+  );
+
+  // The arm that states what the bound costs, exactly as the one-shot pump states it: an
+  // `agent_end` GLUED behind a longer-than-bound run of newline-free bytes never becomes a line,
+  // because the start of its line is what the newest-bytes window gave up. It is pinned rather
+  // than wished away — a "fix" that claimed to bound the buffer and lost nothing would be a
+  // buffer that is not bounded.
+  const glued = driveRealChildPump([padTo(1024 * 1024 + 64 * 1024) + answer]);
+  const gluedExited = await waitForChildExit(glued, CHILD_EXIT_MS);
+  assert(
+    gluedExited === false && glued.agentEnds.length === 0,
+    `(4) the same agent_end GLUED behind a longer-than-bound newline-free run never becomes a line, so nothing closes stdin and the backstop ends the child — the honest cost of the bound, stated (exited=${String(gluedExited)}, agentEnds=${String(glued.agentEnds.length)})`,
+  );
+  glued.stop();
+  bounded.stop();
+}
+
+// ── (5) THE PUMP'S OWN BOOKKEEPING SURVIVES THE SPLITTER ───────────────────
+{
+  const text = `deck${SEPARATORS.NEL}stream`;
+  const drive = driveRealChildPump([
+    JSON.stringify({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "toolUse",
+        content: [{ type: "toolCall", id: "tc-1", name: "bash", arguments: { command: "echo" } }],
+      },
+    }),
+    "not json at all",
+    agentEndLine(text),
+  ]);
+  const exited = await waitForChildExit(drive, CHILD_EXIT_MS);
+
+  assert(
+    drive.linesSeen() === 3,
+    `(5) the pump counts every line the child wrote, separators included (${String(drive.linesSeen())} counted of 3 written)`,
+  );
+  assert(
+    drive.rawEvents.length === 2 &&
+      drive.assistantMessageEnds.length === 1 &&
+      drive.assistantMessageEnds[0]?.message?.content?.[0]?.type === "toolCall",
+    `(5) the deck's raw-event stream and the reviewer bounds' assistant message_end still see the tool call (${String(drive.rawEvents.length)} parsed, ${String(drive.assistantMessageEnds.length)} assistant)`,
+  );
+  assert(
+    drive.stderr().includes("not json at all"),
+    "(5) and the non-JSON line reaches the stderr sink, which is what makes it count as life rather than vanish",
+  );
+  assert(
+    exited === true && drive.reported() === true,
+    "(5) the whole three-line stream still ends the dispatch",
+  );
+  drive.stop();
+}
+
+console.log(
+  `\nspawn inflight line separators #2783 ${failures() === 0 ? "green" : "RED"} (${String(failures())} failing)`,
+);
+process.exit(failures());
