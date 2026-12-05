@@ -44,6 +44,9 @@ export function correctiveRedraft(blocking: PlanGap[], ctx: CorrectiveRedraftCtx
   let computed: ResolvedDecision[] = [];
   let writtenOutcomes: { applied: boolean; heading: string }[] = [];
   try {
+    // #2793: `buildResolvedDecisions` drops a `driverInstruction` gap, so the ask's
+    // instruction reaches the drafter through the prompt the gate built and nowhere
+    // else — not a writeback, not an Open Questions row, not a carried CRITICAL.
     const { decisions, writebackMap } = buildResolvedDecisions(blocking, ctx.type);
     computed = decisions;
     const redraft = draftSpec(

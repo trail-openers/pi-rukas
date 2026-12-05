@@ -10,17 +10,26 @@
  *   - an angle-derived criterion over {@link PI_SPEC_CRITERION_MAX_CHARS} gets
  *     exactly ONE re-draft whose instruction names the offender and the bound, and
  *     the shortened body then FILES its block;
+ *   - the ask is a drafter INSTRUCTION, not an operator decision: it reaches the
+ *     re-draft prompt (the fake below records the instruction it was handed) but
+ *     the real re-draft's own output must carry no trace of it — neither a filed
+ *     `## Open Questions` row nor a carried CRITICAL for round 2. An instruction
+ *     the operator cannot act on must not become an open item on their ticket;
  *   - when the re-draft changes nothing, the block is dropped as before and the ask
  *     is not repeated — once per run, not once per round;
  *   - an operator-authored (OUTCOME) criterion over the bound is the intended
- *     residual: never cut, no block, one disclosure line.
+ *     residual: never cut, no block, one disclosure line;
+ *   - a re-draft that throws ON THE ASK halts with text naming the criterion ask,
+ *     not a gate finding that was never returned.
  *
  * The re-draft is intercepted at the seam the gate itself reads
- * (`setPlanRedraft`, plan-driver-seams.ts) and then drives the REAL
- * `correctiveRedraft` when the fake does not answer, so the body the run files is
- * the one the pipeline would have filed.
+ * (`setPlanRedraft`, plan-driver-seams.ts): the `shortened` rows answer the ask the
+ * way a drafter would, and every other row hands the gaps to the REAL
+ * `correctiveRedraft`, so what is asserted is the bytes the pipeline itself writes.
  */
 import { parsePiSpec } from "../src/lean/spec.ts";
+import { correctiveRedraftError } from "../src/plan-driver-halt.ts";
+import { readOpenPoints } from "../src/open-points-reader.ts";
 import type { CorrectiveRedraftCtx } from "../src/plan-driver-redraft.ts";
 import { correctiveRedraft } from "../src/plan-driver-redraft.ts";
 import { runPlanPipeline, setPlanDispatch, setPlanRedraft } from "../src/plan-driver.ts";
@@ -32,6 +41,7 @@ import {
 import type { PlanGap } from "../src/plan-types.ts";
 import {
   forgeStub,
+  gatePrompts,
   installForgeStub,
   installNoPlanCacheStub,
   installOfflineVipuneStub,
@@ -66,13 +76,13 @@ function rewriteBullets(body: string, bullets: string[]): string {
 
 /**
  * Drive one pipeline run with the re-draft intercepted. `answer` is what the
- * drafter does with the ask: rewrite the bullets, leave them alone, or hand back
- * to the real re-draft.
+ * drafter does with the ask: rewrite the bullets, or hand the gaps to the REAL
+ * re-draft (the ask's own decision record then travels the production path).
  */
 async function run(opts: {
   context?: string;
   gateReply: string;
-  answer: "shortened" | "unchanged";
+  answer: "shortened" | "real" | "unchanged";
 }): Promise<{ asks: string[]; filed: string; count: number }> {
   forgeStub.created.length = 0;
   forgeStub.mode = "ok";
@@ -89,8 +99,13 @@ async function run(opts: {
       ctx.setCarried([]);
       return;
     }
-    ctx.setTitleBody(ctx.title ?? DESC, rewriteBullets(bodyOf(ctx), [LONG]));
-    ctx.setCarried([]);
+    if (opts.answer === "unchanged") {
+      // The drafter ignored the ask: same bytes back, through the REAL re-draft.
+      ctx.setTitleBody(ctx.title ?? DESC, rewriteBullets(bodyOf(ctx), [LONG]));
+      ctx.setCarried([]);
+      return;
+    }
+    correctiveRedraft(blocking, ctx);
   });
   await runPlanPipeline(
     {} as never,
@@ -177,6 +192,48 @@ function bodyOf(ctx: CorrectiveRedraftCtx): string {
 }
 
 {
+  // The ask is a drafter instruction: driven through the REAL re-draft, the run's
+  // output must contain no trace of it — not in the filed body, not in the open
+  // points, and not in round 2's carried-CRITICAL list.
+  const before = gatePrompts.length;
+  const { filed, count } = await run({
+    context: `Done when:\n- ${LONG}`,
+    gateReply: "VERDICT: READY",
+    answer: "real",
+  });
+  assert(count === 1, `ask leak: exactly one re-draft (got ${count})`);
+  assert(
+    !filed.includes("Rewrite EVERY acceptance criterion"),
+    "ask leak: the instruction the drafter was handed is nowhere in the filed body",
+  );
+  assert(
+    !filed.includes("cannot be carried by the spec block"),
+    "ask leak: the ask's gap description is nowhere in the filed body",
+  );
+  assert(
+    readOpenPoints(filed).points.length === 0,
+    `ask leak: no open points from the ask (got ${JSON.stringify(readOpenPoints(filed).points)})`,
+  );
+  const prompts = gatePrompts.slice(before);
+  // The ask's GAP (description + resolution) belongs in NO prompt the reviewer is
+  // handed. The reviewer's own prompt note (`criterionShortenAsk`) is the separate,
+  // operator-facing text the loop prefixes, and the drafter's instruction is the
+  // gap's `resolution` — a distinct sentence that must stay in the re-draft path only.
+  assert(
+    prompts.length >= 1 &&
+      prompts.every((p) => !p.includes("cannot be carried by the spec block")),
+    `ask leak: no reviewer prompt carries the ask's gap text (rounds: ${prompts.length})`,
+  );
+  // With no reviewer CRITICAL to verify, the ask's re-draft must not buy a SCOPED
+  // VERIFICATION round built on the ask's own text.
+  const round2 = prompts.find((p) => p.includes("SCOPED VERIFICATION"));
+  assert(
+    round2 === undefined || !round2.includes("Rewrite EVERY acceptance criterion"),
+    `ask leak: no round's carried-CRITICAL list names the ask instruction (scoped round: ${String(round2 !== undefined)})`,
+  );
+}
+
+{
   // The drafter ignored the ask: the block is dropped as today, the operator's own
   // bullet is filed verbatim (never cut), and the ask is not repeated.
   const { filed, count } = await run({
@@ -193,6 +250,53 @@ function bodyOf(ctx: CorrectiveRedraftCtx): string {
   assert(
     filed.includes(`${PI_SPEC_CRITERION_MAX_CHARS}-char bound`),
     "never-cut: the disclosure names the bound the criterion was measured against",
+  );
+  assert(
+    !filed.includes("Rewrite EVERY acceptance criterion"),
+    "ask leak (failed ask): a failed ask leaves no instruction in the filed body",
+  );
+  assert(
+    readOpenPoints(filed).points.length === 0,
+    `ask leak (failed ask): no open points from the ask (got ${JSON.stringify(readOpenPoints(filed).points)})`,
+  );
+}
+
+{
+  // A re-draft that throws ON THE ASK must not blame a gate finding: no reviewer
+  // has run at that point, so the halt names the criterion ask as what failed.
+  forgeStub.created.length = 0;
+  forgeStub.mode = "ok";
+  forgeStub.existing = null;
+  installForgeStub();
+  const askDescription = `pi-spec criteria AC1 (${LONG.length} chars) cannot be carried by the spec block`;
+  setPlanDispatch(makeDispatchStub("VERDICT: READY") as never);
+  setPlanRedraft((blocking: PlanGap[]) => {
+    if (blocking.some((g) => g.description === askDescription)) {
+      throw correctiveRedraftError(
+        blocking.map((g) => ({ description: g.description, resolution: g.resolution })),
+        [],
+        new Error("forced by test on the ask"),
+      );
+    }
+  });
+  const r = await runPlanPipeline(
+    {} as never,
+    { descriptor: DESC, type: "feature", context: `Done when:\n- ${LONG}` },
+    process.cwd(),
+  );
+  setPlanRedraft(null);
+  setPlanDispatch(null);
+  assert(
+    r.filed === false && forgeStub.created.length === 0,
+    "ask throw: nothing is filed when the ask's re-draft throws",
+  );
+  assert(
+    (r.filingFailure?.detail ?? "").includes("criterion ask"),
+    `ask throw: the halt detail names the criterion ask, not a gate finding (got ${JSON.stringify(r.filingFailure?.detail?.slice(0, 200))})`,
+  );
+  assert(
+    r.spec.includes("criterion ask"),
+    "ask throw: the operator-facing spec names the criterion ask as what failed",
   );
 }
 

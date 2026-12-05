@@ -17,10 +17,13 @@ import { PI_SPEC_CRITERION_MAX_CHARS } from "./plan-pi-spec.ts";
 import type { PlanGap } from "./plan-types.ts";
 
 /**
- * The gap the loop carries to `correctiveRedraft` for this ask. `resolutionType`
- * is deliberately absent: `destinationFor` admits only a `concrete` resolution into
- * a rendered section, so this instruction stays an Open Questions bullet instead of
- * being spliced into the criteria it is asking about.
+ * The gap the loop carries to `correctiveRedraft` for this ask.
+ *
+ * `driverInstruction` marks it as a DRAFTER instruction rather than an operator
+ * decision: `renderOpenQuestions` and the round-2 carried-CRITICAL list skip it, so
+ * the text below reaches only the re-draft prompt that acts on it. An instruction
+ * the operator cannot act on must not file as an operator-owned open item on every
+ * ticket whose ask fired, nor be carried as a CRITICAL the next round cannot resolve.
  */
 export function shortenCriterionGap(offenders: { id: string; length: number }[]): PlanGap {
   const list = offenders.map((o) => `${o.id} (${o.length} chars)`).join(", ");
@@ -28,6 +31,7 @@ export function shortenCriterionGap(offenders: { id: string; length: number }[])
     severity: "CRITICAL",
     description: `pi-spec criteria ${list} cannot be carried by the spec block`,
     resolution: criterionShortenInstruction(offenders),
+    driverInstruction: true,
   };
 }
 
