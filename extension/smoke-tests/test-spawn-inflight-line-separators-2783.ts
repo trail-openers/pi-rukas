@@ -33,13 +33,14 @@
  * absence of a timeout. No `pi` binary, no model, no network, no forge.
  */
 
+import type { PiJsonEvent } from "../src/pi-event-shapes.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import {
   SEPARATORS,
   driveRealChildPump,
   separatorText,
   waitForChildExit,
 } from "./lib/stdout-line-pump-2783.ts";
-import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 
@@ -52,18 +53,14 @@ const CHILD_EXIT_MS = 2000;
 function agentEndLine(text: string): string {
   return JSON.stringify({
     type: "agent_end",
-    messages: [
-      { role: "assistant", stopReason: "endTurn", content: [{ type: "text", text }] },
-    ],
+    messages: [{ role: "assistant", stopReason: "endTurn", content: [{ type: "text", text }] }],
   });
 }
 
-/** The text the pump's handler read back out of a parsed `agent_end`. */
-function textOf(event: Record<string, unknown> | undefined): unknown {
-  const messages = event?.["messages"] as
-    | Array<{ content?: Array<{ text?: string }> }>
-    | undefined;
-  return messages?.[0]?.content?.[0]?.text;
+/** The text the pump's handler read back out of a parsed `agent_end`, through the project's own
+ *  event shape rather than a hand-made one — if `PiJsonEvent` moved, this row moves with it. */
+function textOf(event: PiJsonEvent | undefined): unknown {
+  return event?.messages?.[0]?.content?.[0]?.text;
 }
 
 // ── (1) + (2) THE SEPARATORS SURVIVE, THE CHILD EXITS ─────────────────────
@@ -85,28 +82,30 @@ for (const [label, text] of [
     agentEndLine(text),
   ]);
   const exited = await waitForChildExit(drive, CHILD_EXIT_MS);
-  const parsed = drive.agentEnds[0];
 
   assert(
     drive.spawnError() === undefined,
     `(0) ${label}: the stub child started — every row below is about the pump, not a child that never ran (${String(drive.spawnError())})`,
   );
   assert(
-    exited === true &&
-      drive.seenAgentEnd() === true &&
-      drive.stdinEnded() === true,
+    exited === true && drive.seenAgentEnd() === true && drive.stdinEnded() === true,
     `(1) ${label}: the child's final agent_end is SEEN, closes stdin, and the child exits on its own rather than sitting to its bound (exited=${String(exited)}, seen=${String(drive.seenAgentEnd())}, stdinEnded=${String(drive.stdinEnded())})`,
   );
   assert(
-    drive.agentEnds.length === 1 && textOf(parsed as unknown as Record<string, unknown>) === text,
-    `(2) ${label}: the value arrives INTACT — the separators inside the JSON string are the same characters the child wrote (${JSON.stringify(String(textOf(parsed as unknown as Record<string, unknown>)))})`,
+    drive.agentEnds.length === 1 && textOf(drive.agentEnds[0]) === text,
+    `(2) ${label}: the value arrives INTACT — the separators inside the JSON string are the same characters the child wrote (${JSON.stringify(String(textOf(drive.agentEnds[0])))})`,
   );
   assert(
     drive.lines.length === 2 && drive.stderr() === "",
     `(2) ${label}: nothing was torn — two lines in, zero unparsed lines to the stderr sink (${String(drive.lines.length)} lines, stderr ${JSON.stringify(drive.stderr().slice(0, 40))})`,
   );
   assert(
-    drive.lines.some((l) => l.includes(SEPARATORS.LS) || l.includes(SEPARATORS.PS) || l.includes(SEPARATORS.NEL)) === (text.includes(SEPARATORS.LS) || text.includes(SEPARATORS.PS) || text.includes(SEPARATORS.NEL)),
+    drive.lines.some(
+      (l) => l.includes(SEPARATORS.LS) || l.includes(SEPARATORS.PS) || l.includes(SEPARATORS.NEL),
+    ) ===
+      (text.includes(SEPARATORS.LS) ||
+        text.includes(SEPARATORS.PS) ||
+        text.includes(SEPARATORS.NEL)),
     `(2) ${label}: the separator is still IN the line the handler was handed, not silently removed by the splitter`,
   );
   drive.stop();
@@ -126,7 +125,7 @@ for (const [label, text] of [
     `(3) a CRLF agent_end still completes the dispatch — the trailing \\r is trimmed, not parsed as part of the JSON (exited=${String(exited)}, agentEnds=${String(drive.agentEnds.length)})`,
   );
   assert(
-    textOf(drive.agentEnds[0] as unknown as Record<string, unknown>) === text,
+    textOf(drive.agentEnds[0]) === text,
     "(3) and its text kept the \\r-free value with the separator intact",
   );
 
@@ -188,7 +187,7 @@ for (const [label, text] of [
   assert(
     boundedExited === true &&
       bounded.agentEnds.length === 1 &&
-      textOf(bounded.agentEnds[0] as unknown as Record<string, unknown>) === text,
+      textOf(bounded.agentEnds[0]) === text,
     `(4) a stream whose unterminated run passes the pump's bound still delivers its agent_end intact — the bound clips the unflushed remainder, not the child's completed lines (exited=${String(boundedExited)}, agentEnds=${String(bounded.agentEnds.length)})`,
   );
   assert(

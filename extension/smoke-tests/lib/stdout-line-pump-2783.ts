@@ -28,15 +28,17 @@ import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { BudgetProgressSteer } from "../../src/budget-progress.ts";
 import { ChildProgress } from "../../src/child-progress.ts";
 import type { PiJsonEvent } from "../../src/pi-event-shapes.ts";
 import { emptyRunningState } from "../../src/progress.ts";
-import { willRetryAfter } from "../../src/spawn-support.ts";
+import type { CapSession } from "../../src/spawn-caps.ts";
 import {
   InFlightTools,
   attachStdoutLinePump,
   createStdoutLineHandler,
 } from "../../src/spawn-inflight.ts";
+import { willRetryAfter } from "../../src/spawn-support.ts";
 
 /** The three separators the case drives, each named for the character it is. */
 export const SEPARATORS = {
@@ -52,6 +54,21 @@ export const SEPARATORS = {
 export function separatorText(): string {
   return `a${SEPARATORS.LS}b${SEPARATORS.PS}c${SEPARATORS.NEL}d`;
 }
+
+/** The two arms the stream's hot path consults but no row here consults: the #543 cap session and
+ *  the #1991 budget steer. Stated inertly, exactly as `lib/lean-quiet-child-tick.ts` states them — a
+ *  child whose caps did something no case asked for would be a second, unrelated cause of death. */
+const INERT_CAPS: CapSession = {
+  loopKilled: () => false,
+  loopEvidence: () => undefined,
+  loopArmedFingerprint: () => undefined,
+  killCause: () => undefined,
+  cleanup: () => undefined,
+};
+const INERT_BUDGET_PROGRESS: BudgetProgressSteer = {
+  onAssistantTurn: () => undefined,
+  stop: () => undefined,
+};
 
 /** The stub child: prints the lines in its payload file, then waits on stdin like rpc mode does. */
 function stubChildPath(): string {
@@ -151,8 +168,8 @@ export function driveRealChildPump(lines: string[]): PumpDrive {
       stderrChunks.push(s);
     },
     runningState: emptyRunningState("developer"),
-    caps: {},
-    budgetProgress: { onAssistantTurn: () => undefined },
+    caps: INERT_CAPS,
+    budgetProgress: INERT_BUDGET_PROGRESS,
     onRawEvent: (event) => {
       rawEvents.push(event);
     },
