@@ -8,8 +8,9 @@
  *   - `piSpecFromDraft` bounds every field it emits — `problem` is the drafted
  *     body's `Descriptor:` line clipped to 200 UTF-16 units (the one statement
  *     the /plan caller wrote), falling back to the TITLE when that line is
- *     absent or empty, and never some other paragraph of body prose. At most 12
- *     criteria at `CRITERION_MAX_CHARS` units each, no `scope` at all. Every criterion is
+ *     absent or empty, and never some other paragraph of body prose. At most
+ *     {@link MAX_CRITERIA} criteria at {@link CRITERION_MAX_CHARS} units each, no
+ *     `scope` at all. Every criterion is
  *     `verify: "test"` with no command: the drafter never makes a criterion
  *     executable.
  *   - a CRITERION LONGER THAN THE BOUND IS NEVER CUT: the clip exists only so the
@@ -355,10 +356,14 @@ export function placePiSpecSection(
   // over-length still refuses the whole block. Every offender is named, so a
   // drafter told about one is not refused again for the next. An operator-authored
   // criterion (the verbatim OUTCOME / ACCEPTANCE CRITERIA channel, `operatorAcSource`
-  // in plan-validate.ts) is authority and is never clipped or rewritten, so an
-  // over-long one is the intended residual: the ask in plan-driver-gate.ts cannot
-  // legally shorten it, and the block still drops rather than file a cut promise.
-  const offenders = overLongCriteria(body);
+  // in plan-validate.ts) is authority, is never clipped or rewritten, and is bounded
+  // by no bound but the item ceiling; a gate writeback splices a reviewer's
+  // resolution in unclipped. Both are the intended residual: the block still drops
+  // rather than file a cut promise.
+  const forms = criteriaBullets(body).map((b) => neutraliseFenceRuns(oneLine(b)));
+  const offenders = forms
+    .map((form, i) => ({ id: `AC${i + 1}`, length: form.length }))
+    .filter((form) => form.length > PI_SPEC_CRITERION_MAX_CHARS);
   if (offenders.length > 0) {
     return omit(body, type, title, overLongCriterionReason(offenders), true, true);
   }
@@ -413,26 +418,6 @@ function omit(
     spec: undefined,
     omitted: shown,
   };
-}
-
-/**
- * Every criterion of a drafted body the block cannot carry, by id and by the length
- * the bound was measured against. This is the ONE list the mapper bounds (same
- * slicing, same neutralise/one-line, no clip), so a caller asking the drafter to
- * shorten a criterion names exactly what this module's own guard would refuse — and
- * it checks EVERY bullet, including the ones past the embedded cap, whose over-length
- * still refuses the whole block.
- */
-export interface CriterionOver {
-  id: string;
-  length: number;
-}
-
-export function overLongCriteria(body: string): CriterionOver[] {
-  return criteriaBullets(body)
-    .map((b) => neutraliseFenceRuns(oneLine(b)))
-    .map((form, i) => ({ id: `AC${i + 1}`, length: form.length }))
-    .filter((form) => form.length > PI_SPEC_CRITERION_MAX_CHARS);
 }
 
 /**

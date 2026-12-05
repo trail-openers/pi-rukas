@@ -189,15 +189,6 @@ export async function runGapGateLoop(
   // boundary check beats the loop's first dispatch is microtask luck. A gate
   // round on an aborted job is a child that should never have been paid for.
   signal?: AbortSignal,
-  // #2793 — the ask-the-drafter-once hook. Called with the current body BEFORE the
-  // first reviewer dispatch; when it returns gaps, the loop pays for that ONE
-  // corrective re-draft through `onCorrective` inside the existing iteration budget
-  // and puts `promptNote` in front of every round's prompt. Absent = the loop as it
-  // was, byte-identical for every other caller.
-  criterionAsk?: (body: string) => { gaps: PlanGap[]; promptNote?: string },
-  // #2793 — what `criterionAsk` is asked about. The loop never interprets the body;
-  // the caller owns that judgement.
-  currentBody?: () => string,
 ): Promise<GapGateLoopResult> {
   let openPoints: PlanGap[] = [];
   let iterations = 0;
@@ -214,11 +205,6 @@ export async function runGapGateLoop(
   // by exact description string only — no fuzzy matching).
   const seenDescriptions = new Set<string>();
   const allNonBlocking: PlanGap[] = [];
-  // #2793 — the one ask the loop may make before any review: an over-long criterion
-  // is the drafter's to fix, and asking once costs one re-draft where dropping the
-  // block costs the ticket its contract. Latched so the ask can never repeat.
-  let criterionAskUsed = false;
-  const criterionAskNote: string[] = [];
 
   while (iterations < maxIterations && !ready) {
     // #1541: an aborted job does not start another round. Reported as
@@ -231,24 +217,8 @@ export async function runGapGateLoop(
       break;
     }
     iterations++;
-    if (!criterionAskUsed && criterionAsk !== undefined) {
-      criterionAskUsed = true;
-      const ask = criterionAsk(currentBody === undefined ? "" : currentBody());
-      if (ask.gaps.length > 0) {
-        if (ask.promptNote !== undefined) criterionAskNote.push(ask.promptNote);
-        // The re-draft is the corrective path the loop already owns: same callback,
-        // same budget, no new model-call type. A throw from it is absorbed and
-        // tagged by the caller's own catch (plan-driver-gate.ts) as the ASK's — no
-        // reviewer has run, so the halt must not report a gate finding.
-        onCorrective(ask.gaps);
-      }
-    }
-    const gatePrompt =
-      criterionAskNote.length > 0
-        ? `${criterionAskNote.join("\n")}\n\n${makeGatePrompt(iterations)}`
-        : makeGatePrompt(iterations);
     let gate = await dispatch(
-      { role: "adversarial-developer", prompt: gatePrompt },
+      { role: "adversarial-developer", prompt: makeGatePrompt(iterations) },
       { label: `plan-gap-gate-${iterations}` },
     );
     if (!gate.ok || gate.errorStop) {
@@ -279,7 +249,7 @@ export async function runGapGateLoop(
         gate = await dispatch(
           {
             role: "adversarial-developer",
-            prompt: `${gatePrompt}\n\nSTRICT OUTPUT CONTRACT (your previous reply could not be parsed): output ONLY lines that start with "GAP: " plus the final VERDICT line — no headings, no prose between them. If you found no gaps at all, reply with exactly one line: VERDICT: READY`,
+            prompt: `${makeGatePrompt(iterations)}\n\nSTRICT OUTPUT CONTRACT (your previous reply could not be parsed): output ONLY lines that start with "GAP: " plus the final VERDICT line — no headings, no prose between them. If you found no gaps at all, reply with exactly one line: VERDICT: READY`,
           },
           { label: `plan-gap-gate-${iterations}r` },
         );

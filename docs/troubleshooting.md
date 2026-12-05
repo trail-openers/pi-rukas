@@ -5149,8 +5149,7 @@ sends the prose to one bounded read-only child, validates the block it returns, 
 it on the issue: the work-lean verb's `--spec-intake derive` flag (the same mode as
 `PI_ENSEMBLE_LEAN_SPEC_INTAKE=derive` or `.pi/work.json` `lean.specIntake` —
 [lean.md → Spec intake](lean.md#spec-intake)). Re-planning works too: the drafter is now
-told the bound and asked once to shorten an over-long criterion before the block is
-dropped. An operator-authored criterion that is still over the bound is never rewritten,
-so that one case keeps dropping the block, as intended. Source:
+told the bound up front, so its criteria fit. An operator-authored criterion is authority
+and is never rewritten, so one over the bound keeps dropping the block, as intended. Source:
 `extension/src/plan-pi-spec.ts`; pinned by
 `extension/smoke-tests/test-plan-pi-spec-overlong.ts`.

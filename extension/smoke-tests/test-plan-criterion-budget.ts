@@ -197,7 +197,6 @@ function criterionBoundLiterals(): string[] {
     "extension/src/plan-pi-spec.ts",
     "extension/src/pi-spec-map.ts",
     "extension/src/plan-angles.ts",
-    "extension/src/plan-criterion-shorten-prompt.ts",
     "extension/src/plan-driver-phase3.ts",
     "docs/lean.md",
   ];

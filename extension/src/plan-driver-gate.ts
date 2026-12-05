@@ -1,8 +1,3 @@
-import {
-  criterionShortenAsk,
-  drafterRenderedOffenders,
-  shortenCriterionGap,
-} from "./plan-criterion-shorten-prompt.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
 import { correctiveRedraftHalt } from "./plan-driver-phases.ts";
 import type { CorrectiveRedraftCtx } from "./plan-driver-redraft.ts";
@@ -32,7 +27,6 @@ import type {
   PlanResult,
   PlanType,
 } from "./plan-types.ts";
-import { operatorAcSource } from "./plan-validate.ts";
 import type { DriverHost } from "./work-driver-host.ts";
 
 /** The bound runGapGateLoop iterates to. */
@@ -68,39 +62,6 @@ export interface GateRunArgs {
 }
 
 /**
- * #2793 — the ask-the-drafter-once hook the gate hands the loop.
- *
- * An acceptance criterion over `PI_SPEC_CRITERION_MAX_CHARS` drops the whole
- * `pi-spec v1` block (the block never files a cut criterion — lean builds and tests
- * against the text in it). Before that drop is the only outcome, the drafter is
- * asked ONCE to shorten the named criteria, through the same corrective path a
- * CRITICAL finding already uses: no new model-call type, no round beyond
- * `GAP_GATE_MAX_ITERATIONS`. Only a criterion the DRAFTER wrote can be shortened —
- * an operator-authored bullet is authority and a gate writeback is re-spliced every
- * round — so the ask names just those (`drafterRenderedOffenders`), and when none is
- * left the run pays no re-draft at all: the block drops with its disclosure line and
- * the never-cut rule is unchanged.
- */
-function criterionAskFor(
-  directives: GateRunArgs["directives"],
-): (body: string) => GateCriterionAsk {
-  return (body) => {
-    const offenders = drafterRenderedOffenders(body, operatorAcSource(directives));
-    if (offenders.length === 0) return { gaps: [] };
-    return {
-      gaps: [shortenCriterionGap(offenders)],
-      promptNote: criterionShortenAsk(offenders),
-    };
-  };
-}
-
-/** What `criterionAsk` answers: the gaps of the one ask, and the note for the prompts. */
-export interface GateCriterionAsk {
-  gaps: PlanGap[];
-  promptNote?: string;
-}
-
-/**
  * Which re-draft the gate actually runs. Production passes `correctiveRedraft`
  * from the orchestrator; the seam (plan-driver-seams.ts `setPlanRedraft`) lets a
  * test force the throw, because the real re-draft is not forceably throwable
@@ -121,7 +82,7 @@ function redraftFor(fallback: GateRunArgs["correctiveRedraft"]): GateRunArgs["co
  */
 export type GateRunResult =
   | { halted: false; loopResult: GapGateLoopResult }
-  | { halted: true; error: unknown; from?: "criterion-ask" };
+  | { halted: true; error: unknown };
 
 /**
  * The chore/spike exemption is deliberate and has no env knob (operator
@@ -154,10 +115,8 @@ export async function runGate(args: GateRunArgs): Promise<GateRunResult> {
   // round 2's SCOPED VERIFICATION verifies.
   let lastCarried: CarriedCritical[] = [];
   // Set when the corrective re-draft throws mid-loop, so the disclosure the
-  // re-draft built travels with the halt instead of dying in a stack trace. The
-  // loop tags `from` when the throwing call was the criterion ask (#2793), which
-  // ran before any reviewer dispatch — the halt words itself from that tag.
-  let redraftThrow: { error: unknown; from?: "criterion-ask" } | undefined;
+  // re-draft built travels with the halt instead of dying in a stack trace.
+  let redraftThrow: { error: unknown } | undefined;
   const loopResult = await args.timed("gap-gate", () =>
     runGapGateLoop(
       // Same bounds as every plan child: cwd pinned, 30-min timeout,
@@ -205,11 +164,6 @@ export async function runGate(args: GateRunArgs): Promise<GateRunResult> {
           : gapGateVerifyPrompt(args.getBody(), lastCarried),
       GAP_GATE_MAX_ITERATIONS,
       (blocking: PlanGap[]) => {
-        // #2793: `onCorrective` is one callback for two callers — the ask the loop
-        // makes before any reviewer dispatch, and the CRITICAL corrective after a
-        // round. Only the second has findings to blame, so the ask's throw is
-        // tagged and the halt words itself from the tag.
-        const fromAsk = blocking.some((g) => g.driverInstruction);
         try {
           redraftFor(args.correctiveRedraft)(blocking, {
             type: args.type,
@@ -230,25 +184,14 @@ export async function runGate(args: GateRunArgs): Promise<GateRunResult> {
         } catch (err) {
           // Absorbed HERE (not rethrown) so the loop returns normally and its
           // timed() entry still lands; the driver sees `halted` and renders the
-          // plan-specific halt from `error`. Untagged, this is the corrective that
-          // carried the blocking findings a reviewer actually returned.
-          redraftThrow = {
-            error: err,
-            ...(fromAsk ? { from: "criterion-ask" as const } : {}),
-          };
+          // plan-specific halt from `error`.
+          redraftThrow = { error: err };
         }
       },
       args.signal,
-      criterionAskFor(args.directives),
-      args.getBody,
     ),
   );
-  if (redraftThrow)
-    return {
-      halted: true,
-      error: redraftThrow.error,
-      ...(redraftThrow.from ? { from: redraftThrow.from } : {}),
-    };
+  if (redraftThrow) return { halted: true, error: redraftThrow.error };
   return { halted: false, loopResult };
 }
 
@@ -314,7 +257,6 @@ export async function phase4GapGate(
         priorContext: args.priorContext,
         failedAngles: args.failedAngles,
         error: gate.error,
-        ...(gate.from ? { from: gate.from } : {}),
         timings: args.finishTimings,
       }),
     };

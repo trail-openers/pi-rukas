@@ -145,15 +145,6 @@ export interface ResolvedDecision {
    * scratch). Not set by callers.
    */
   writebackHeading?: string;
-  /**
-   * #2793: set when this record came from a `PlanGap.driverInstruction` — text the
-   * driver wrote for the DRAFTER (the criterion-length ask), not a finding a reviewer
-   * raised. `buildResolvedDecisions` never builds one, so no rendering of it exists;
-   * `renderOpenQuestions` refuses such a record a row all the same, so a caller that
-   * assembled one by hand cannot put an unactionable instruction on the operator's
-   * ticket as a decision they own.
-   */
-  driverInstruction?: boolean;
 }
 
 /** The destination a carried resolution resolves to, or null (no write). */
@@ -244,13 +235,7 @@ export function buildResolvedDecisions(
 ): { decisions: ResolvedDecision[]; writebackMap: Map<string, string[]> } {
   const decisions: ResolvedDecision[] = [];
   const writebackMap = new Map<string, string[]>();
-  // #2793: a `driverInstruction` gap (the criterion-length ask) is the driver's own
-  // text, already delivered through the re-draft's prompt. It never becomes a
-  // decision record — not a section writeback, not an Open Questions row, not a
-  // carried item, not the throw's disclosure — so it is dropped at the ONE site that
-  // turns gaps into records, rather than filtered again at each rendering.
   for (const g of gaps) {
-    if (g.driverInstruction) continue;
     const dest = destinationFor(g, type);
     decisions.push({
       description: g.description,
@@ -406,23 +391,18 @@ export function applyWritebackToBody(
  * draftSpec from the splice outcome) or `status: open` with
  * `decision owner: operator` (no destination, or the heading did not
  * survive rendering). The status comes from the structured record, NOT
- * from a string-prefix test. A `driverInstruction` record renders as nothing
- * at all: its text is the driver's instruction to the DRAFTER, already paid
- * for in the re-draft prompt, and an operator-owned open row for it is
- * unactionable.
+ * from a string-prefix test.
  */
 export function renderOpenQuestions(
   openQuestions: string[],
   resolvedDecisions: ResolvedDecision[],
 ): string {
   const openQBullets = openQuestions.map((q) => `- **${q}** — decision owner: PM; status: pending`);
-  const resolvedBullets = resolvedDecisions
-    .filter((d) => !d.driverInstruction)
-    .map((d) => {
-      const status = d.writtenBack ? "resolved" : "open";
-      const owner = d.writtenBack ? "PM" : "operator";
-      return `- **${d.description}** — proposed resolution: ${d.resolution} (status: ${status}); decision owner: ${owner}`;
-    });
+  const resolvedBullets = resolvedDecisions.map((d) => {
+    const status = d.writtenBack ? "resolved" : "open";
+    const owner = d.writtenBack ? "PM" : "operator";
+    return `- **${d.description}** — proposed resolution: ${d.resolution} (status: ${status}); decision owner: ${owner}`;
+  });
   const all = [...openQBullets, ...resolvedBullets];
   return all.length > 0 ? all.join("\n") : "- (none)";
 }

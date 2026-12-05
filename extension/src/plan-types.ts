@@ -65,14 +65,6 @@ export interface PlanGap {
   resolution: string;
   /** Parsed from the reviewer's `resolution-type:` field; undefined when absent or unparseable. */
   resolutionType?: ResolutionType;
-  /**
-   * #2793: a gap the DRIVER wrote for the drafter to act on (the one criterion-length
-   * ask), never a finding a reviewer raised. The corrective re-draft still receives
-   * its text — that is the whole point of the ask — but it is excluded from every
-   * operator-visible open-item rendering, because an instruction the operator cannot
-   * act on is not a decision they own.
-   */
-  driverInstruction?: boolean;
   // #639 DECISION B: the old optional `status` field ("pending" | "resolved",
   // Bug 3 #606) is DELETED. It had ZERO consumers: the only writer was the
   // gap-gate loop's `{ ...g, status: "resolved" }` copy, and the only
