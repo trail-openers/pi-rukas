@@ -22,6 +22,7 @@
  */
 
 import { type HoldReason, gluedShortValue } from "./merge-allowlist.ts";
+import { simpleCommands } from "./bash-destructive-write.ts";
 import {
   BRACE_EXPANSION,
   FORGE_WORD,
@@ -82,6 +83,15 @@ const BODY_INDIRECT_FILE =
   /(?:^|\s)[^\s=]*=@|(?:^|\s)-[dFT]\s*@|(?:^|\s)-T\b|--(?:data[\w-]*|form)\s+@|--data-urlencode\s+[^\s=@"']*@|--(?:upload-file|post-file|input)\b/;
 
 /**
+ * A code-taking flag of a shell or interpreter — a SHORT cluster holding `c`,
+ * `e` or `p` (`-c`, `-lc`, `-Eux`), or one of the long forms. Same shape as
+ * `merge-command-word.ts`'s pair; duplicated deliberately: the trigger must not
+ * import the exemption module (a cycle through the classifier), and this is the
+ * trigger's own question — does any word of this command carry code.
+ */
+const CODE_FLAG_IN_SEGMENT = /^-[a-zA-Z]*[cep][a-zA-Z]*$/i;
+
+/**
  * Step 1: does this command need the strict grammar at all? Returns the held
  * reason for a trigger that refuses without reading (`expansion-command-word`,
  * `body-indirect`, `brace-expansion`), a `""` code for an ordinary trigger the
@@ -136,7 +146,35 @@ export function triggerCode(command: string): HoldReason | undefined {
   let verbText: string | undefined;
   let mergeText: string | undefined;
   let forgeText: string | undefined;
-  for (const t of [command, gluedView, widened]) {
+  // #2390 R1 — an interpreter given inline code is a merge command whatever the
+  // body spells: `python3 -c "s.gh_pr_merge(1)"` names no forge word to
+  // FORGE_WORD, because the code is quoted and `gh_pr_merge` is one underscored
+  // token. So every word that carries a code-taking flag (`-c`, `-lc`, `-e`,
+  // `-p`, `--eval`, …) contributes its own text as a further view — that text
+  // cannot reach bash as an argument, only as code the interpreter runs. The
+  // same shape the glued view above exists for, on the other kind of word whose
+  // contents the word-boundary patterns never see. The pre-check is the cheap
+  // substring scan (this runs on every bash tool_call): no merge substring,
+  // input unchanged and zero per-word work.
+  const codeView: string = lower.includes("merge")
+    ? (() => {
+        const parts: string[] = [];
+        for (const seg of simpleCommands(command)) {
+          if (!seg.some((w) => CODE_FLAG_IN_SEGMENT.test(w))) continue;
+          for (const w of seg) {
+            if (w.startsWith("-")) continue;
+            // One token per word: `;`, `(`, `)` and `_` inside the code body are
+            // not separators to these patterns, and a call name like
+            // `gh_pr_merge` hides its `merge` behind an underscore word
+            // character. All are cut here — this view exists to READ code, never
+            // to run it, and a looser view over code can only ever hold more.
+            parts.push(w.replace(/[();_]+/g, " "));
+          }
+        }
+        return parts.length > 0 ? `${command} ${parts.join(" ")}` : command;
+      })()
+    : command;
+  for (const t of [command, gluedView, widened, codeView]) {
     if (!verb && VERB_PAIR.test(t)) {
       verb = true;
       verbText = t;

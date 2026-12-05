@@ -64,7 +64,6 @@
  */
 
 import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
-import { MERGE_COMMAND_SIZE_BOUND } from "./merge-size.ts";
 
 /**
  * The switch (#2390 R7). `PI_ENSEMBLE_MERGE_GUARD_COMMAND_WORD=0` restores the
@@ -184,8 +183,7 @@ const GH_NON_LANDING_PAIRS = new Set([
   "pr close",
   "pr reopen",
   "pr lock",
-  "pr unlock",
-  "issue comment",
+  "pr unlock",  "issue comment",
   "issue edit",
   "issue close",
   "issue reopen",
@@ -320,7 +318,9 @@ function wordKey(w: string): string {
  * at import time), `bun FILE`/`node FILE`/`deno FILE` — where the guard cannot read
  * the file, and a shell script spelled as a positional file is exactly the shape
  * #2390 R1 holds — and any interpreter handed a code flag (`python3 -c …`, matched
- * by `deniedWord`) whatever follows it.
+ * by `deniedWord`) whatever follows it. The caller passes the FULL segment words,
+ * not the unwrapped argv: `unwrap` drops the head it just identified, and the `-c`
+ * that makes an interpreter run is the word right after it.
  */
 function deniedHead(w: string, rest: readonly string[]): boolean {
   const lower = w.toLowerCase();
@@ -331,8 +331,23 @@ function deniedHead(w: string, rest: readonly string[]): boolean {
   if (COMMAND_WORD_ONLY.has(key)) return true;
   if (DENIED_WORDS.has(key) || FORGE_CLIS.has(key)) return true;
   if (!INTERPRETERS.has(key)) return false;
-  if (rest.some((a) => /\.[a-z][a-z0-9]*$/i.test(a))) return false; // a FILE is named
-  if (rest[0] === "run" && rest.length > 1) return false; // `bun run NAME`
+  if (rest.some((a) => a !== w && /\.[a-z][a-z0-9]*$/i.test(a))) {
+    // A named FILE is data to the program, not a command bash runs — the row
+    // #2390 reports (`python3 scripts/order.py --why "…"`, `bun run
+    // smoke-tests/test-merge-guard.ts`). An interpreter whose argv carries NO
+    // file name stays held below: a bare `python3` is a REPL and `python3 NAME`
+    // imports and executes a module.
+    return false;
+  }
+  // A package-script run (`bun run NAME`, `deno run NAME`) and a build invocation
+  // (`bun run build`) name no file the guard can read, but neither can execute a
+  // line of the command text: the merge word is an argument to a script the
+  // manifest names. `test`/`exec`/`dlx` are not excused — they run fetched or
+  // arbitrary code — and a bare `bun run` names nothing at all. `rest` is the raw
+  // segment word list and still holds the head, so the verb is at index 1. A
+  // positional argument that names a FILE (`bun run scripts/merge-report.ts`) is
+  // excused by the branch above, so it must not reach here by losing its suffix.
+  if (rest[1] === "run" && rest.slice(2).some((a) => !a.startsWith("-") && !CODE_RUNNING_PACKAGE_VERBS.has(wordKey(a)) && !wordKey(a).includes("."))) return false;
   return true;
 }
 
@@ -392,6 +407,18 @@ function deniedWord(w: string, codeTakenSegment: boolean): boolean {
   }
   return codeTakenSegment && (CODE_FLAG_SHORT.test(w) || CODE_FLAG_LONG.test(w));
 }
+
+/**
+ * A `git` helper or alias body: `!` is how git hands the rest of the word to a
+ * shell (`git config alias.m '!sh -c …'`, `git -c alias.x=!gh pr merge x`). The
+ * `!` survives `simpleCommands` and `unwrap` as part of the word, so the rule
+ * reads the raw text: any `!` outside single quotes means a command line git
+ * would run, and neither this predicate nor the trigger can read it (#2390 R4 —
+ * git is exempt for every subcommand EXCEPT one that carries a helper body).
+ * An apostrophe-quoted helper (`'!sh -c gh'`) is single-quoted, so its `!` is
+ * invisible to this pass, as the raw-text rule of check 3 intends.
+ */
+const GIT_HELPER = /(?:^|[^a-zA-Z0-9_])!/;
 
 /** A `VAR=value` prefix — one `unwrap` drops without judging (check 3). */
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -501,8 +528,11 @@ function deniedPackageVerb(words: string[]): boolean {
 /**
  * The `noun verb` pair of a `gh` invocation, skipping a leading global repo
  * selector (`gh -R o/r pr comment 5`), or `""` when the words do not form one.
+ * A `gh` invocation whose command word is not literally `gh` (`hubcli`, `GH`)
+ * forms no pair: the exemption never reaches past the real CLI.
  */
 function ghPair(argv: readonly string[]): string {
+  if (argv[0] !== "gh") return "";
   let i = 1;
   while (i < argv.length && (argv[i] ?? "").startsWith("-")) i += 1;
   return `${argv[i] ?? ""} ${argv[i + 1] ?? ""}`.toLowerCase();
@@ -520,9 +550,8 @@ function ghPairIsNonLanding(argv: readonly string[]): boolean {
  */
 export function isCommandWordExempt(command: string): boolean {
   if (!commandWordExemptionEnabled()) return false;
-  // R8: a command past the bound takes today's path, so the bound keeps holding
-  // merge-bearing text instead of being short-circuited here.
-  if (command.length > MERGE_COMMAND_SIZE_BOUND) return false;
+  // #2390 R4 — a git alias/helper body is a command line git hands to a shell.
+  if (GIT_HELPER.test(command)) return false;
   if (unreadableShape(command)) return false;
   const cmds = simpleCommands(command);
   if (cmds.length === 0) return false;
@@ -547,13 +576,18 @@ export function isCommandWordExempt(command: string): boolean {
     if (head.toLowerCase() === "gh" && ghPairIsNonLanding(argv)) continue;
     // An interpreter in command position is refused here, and every other denied
     // word is refused wherever it sits (below).
-    if (deniedHead(head, argv.slice(1))) return false;
+    if (deniedHead(head, words)) return false;
     // A shell or interpreter segment reads its code from a flag, from stdin or
     // from a here-doc; every other segment's flags belong to a tool this
     // predicate knows nothing about, so they are read as words only.
     const codeTaken = CODE_TAKEN_HEADS.has(wordKey(head));
+    // An interpreter that was excused above (a script-file or `bun run NAME` run)
+    // must not have its own bare name refused as an ordinary word (check 2): the
+    // file's argv is data to the script, not commands bash runs.
+    const excusedHeads = codeTaken && deniedHead(head, words) === false ? new Set([wordKey(head)]) : undefined;
     for (const w of words) {
       if (ASSIGNMENT.test(w) || REDIRECT_WORD.test(w)) return false;
+      if (excusedHeads !== undefined && excusedHeads.has(wordKey(w))) continue;
       if (deniedWord(w, codeTaken)) return false;
     }
     if (codeTaken && /<<</.test(words.join(" "))) return false;
