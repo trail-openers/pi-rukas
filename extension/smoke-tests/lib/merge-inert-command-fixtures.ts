@@ -51,15 +51,16 @@ export const INERT: string[] = [
   "vipune add -c merge",
   "vipune add --eval merge",
   "vipune add 'eval merge'",
+  // A merge verb pair that reaches the grammar through a CHAIN (`&&`) beside an
+  // inert command: the exemption is per-segment, so a check that stopped at the
+  // first segment would excuse it — see the HELD table for the held forms of the
+  // same shape.
+  "cd x && echo merge",
   // A denied word inside a longer NAME is not a command word and stays exempt.
-  // (`curl-merge` is the held row beside it: `curl` carries NO separator, so the
-  // word-key strips nothing and the name is denied wherever it sits, while
-  // `bash-merge.sh` is a hyphenated file name whose key is itself.)
+  // (`curl-merge` in the HELD table is the row beside it: `curl` carries no
+  // separator, so the word key strips nothing and the name is denied wherever it
+  // sits; `bash-merge.sh` is a hyphenated file name whose key is itself.)
   "vipune add bash-merge.sh",
-  // A denied word that a path segment NAMES is a file, not a program: the last
-  // segment is what bash would exec, and `tools/merge-gh` names a file called
-  // `merge-gh`. A denied word in COMMAND position (`vipune add bunx …`,
-  // `vipune add merge curl …`) is the held row beside it in the HELD table.
   "vipune add tools/merge-gh.ts merge",
   "vipune add scripts/curl-report.md merge",
   // Chains and lists whose every command word is inert.
@@ -166,6 +167,21 @@ export const HELD: string[] = [
   // reach, so this predicate is the only rule that can hold it.
   "vipune add bunx merge gh pr merge 1",
   "vipune add merge curl gh pr merge 1",
+  // Each HTTP client as the COMMAND WORD beside a merge verb pair: the REST merge
+  // is one argument away, so the client word holds the command wherever it sits.
+  "curl gh pr merge 1",
+  "wget gh pr merge 1",
+  "http gh pr merge 1",
+  "httpie gh pr merge 1",
+  "vipune add merge wget gh pr merge 1",
+  "vipune add curl gh pr merge 1 gh pr merge 1",
+  "vipune add merge bunx gh pr merge 1 gh pr merge 1",
+  // A `gh` merge verb pair reached from an inert command word: the exemption is
+  // per-segment and per-word, so a chain whose LATER segment carries the pair (or
+  // a command whose argument spells the landing pair twice) is never excused.
+  "cd x && gh pr merge 1",
+  "vipune add run gh pr merge 12 gh pr merge 1",
+  "vipune add merge gh pr merge 1 gh pr merge 1",
   // A `gh` subcommand that DOES land a PR, reached from an inert word: the
   // non-landing exemption is a list of pairs, not a licence for every `gh` word.
   "vipune add run gh pr merge 12 gh pr merge 1",

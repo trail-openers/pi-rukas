@@ -209,9 +209,13 @@ const FORGE_CLIS = new Set(["gh", "glab", "hub"]);
  * An interpreter or shell asked to EVALUATE a string rather than run a file
  * (`node eval …`, `deno eval …`, `irb -e …`). A leading dash never reaches here:
  * `-e` and `--eval` are read as code-taking flags in `deniedWord`, so this is the
- * bare-verb form the argv of those CLIs takes.
+ * bare-verb form the argv of those CLIs takes. The separator before the word is a
+ * true word separator, not merely a non-word character: a word that merely
+ * CONTAINS `eval` (`--evaluate`, `evaluator`, `retrieval`) is a NAME, and holding
+ * those is the over-refusal #2390 exists to remove.
  */
-const EVAL_WORD = /(?:^|[^a-z0-9_])eval(?![a-z0-9_])/i;
+const EVAL_WORD =
+  /(?:^|[^\S\n]|[-_=/:.,([{}<])eval(?![a-z0-9_])/i;
 
 /**
  * A word that merely BEGINS with a forge CLI name (`hubcli mr merge 4`): the
@@ -315,6 +319,14 @@ const GH_NON_LANDING_PAIRS = new Set([
  */
 const CODE_FLAG_SHORT = /^-[a-zA-Z]*[cep][a-zA-Z]*$/;
 const CODE_FLAG_LONG = /^--(?:eval|print|command|exec)$/;
+/**
+ * The code-taking flag of an option-taking tool whose name ENDS in that flag:
+ * `vipune --no-hybrid` carries `hybrid`, `vipune --eval` carries the word
+ * `eval`. A long flag is read literally, so a tool's own `--eval`/`--print` is
+ * that tool's option, not code: only a shell or interpreter segment reads flags
+ * as code, and `CODE_TAKEN_HEADS` is what says which segment that is.
+ */
+const LONG_FLAG_WITH_CODE_WORD = /^--[a-z0-9-]*(?:eval|print|command|exec)$/i;
 /** Command words whose flags can carry code, so a code flag in that segment counts. */
 const CODE_TAKEN_HEADS = new Set([
   "sh",
@@ -476,9 +488,43 @@ function deniedWord(w: string, codeTakenSegment: boolean): boolean {
   }
   // `deno eval …`, `node eval …`: the bare-verb form of an inline-code run (the
   // flag forms are caught above by `CODE_FLAG_*`).
-  if (EVAL_WORD.test(w)) return true;
-  return codeTakenSegment && (CODE_FLAG_SHORT.test(w) || CODE_FLAG_LONG.test(w));
+  // The EVAL_WORD rule is the interpreter's bare verb (`node eval …`), which is
+  // an argument only for a segment whose head is an interpreter: `vipune add
+  // 'eval merge'` is prose, `node eval merge` is code.
+  if (codeTakenSegment && EVAL_WORD.test(w)) return true;
+  // The code-taking flags of a segment whose command word is a shell or an
+  // interpreter. Long forms are read as LITERAL flag names, never as a word
+  // embedded in an option: a tool's own `--eval` / `--print` option (`vipune
+  // --eval`, `rg --p`, `vipune -c`) is prose when that tool is not the
+  // interpreter, and `CODE_TAKEN_HEADS` is the only thing that says it is.
+  if (!codeTakenSegment) return false;
+  // A shell or interpreter reads code from a flag. Its OWN single-letter option
+  // (`bash -e`, `python3 -q`) is not code, so a cluster of letters only counts
+  // when it holds a letter that actually takes code in that family — `c` (the
+  // command string), `e` (execute a string / run a command) or `p` (print an
+  // expression) — and a long form counts only when it IS one of the literal
+  // code-flag names. A tool's own option of that spelling (`vipune --eval`,
+  // `rg -c`) never reaches here, because the segment's command word is not a
+  // shell or interpreter.
+  if (CODE_FLAG_LONG.test(w)) return true;
+  return CODE_FLAG_SHORT.test(w);
 }
+
+/**
+ * Whether the raw text holds an arithmetic expansion `$((`.
+ *
+ * `simpleCommands` treats `$(` as the start of a command substitution and knows
+ * nothing about the arithmetic form, so `vipune add $((1+1)) merge` reaches this
+ * module as the words `vipune add`, `1+1`, `merge` — three segments where bash
+ * runs ONE command. A segment the lexer invented would be judged on its own, and
+ * a merge-bearing first segment would be excused on words the command never
+ * carried. An arithmetic expansion computes a number and runs nothing, so the
+ * command is NOT refused for it; it is simply not excusable on words, and the
+ * rule refuses to read text whose segmentation it cannot trust. (#2390 keeps
+ * `vipune add $((1+1)) merge` on today's path, where the merge-word trigger and
+ * the fallback hold it — the same answer as base.)
+ */
+const ARITHMETIC = /\$\(\(/;
 
 /**
  * A `git` helper or alias body: `!` is how git hands the rest of the word to a
@@ -646,6 +692,10 @@ export function isCommandWordExempt(command: string): boolean {
   if (!commandWordExemptionEnabled()) return false;
   // #2390 R4 — a git alias/helper body is a command line git hands to a shell.
   if (GIT_HELPER.test(command)) return false;
+  // A `$((` arithmetic expansion is mis-segmented by the shared lexer (see
+  // ARITHMETIC): the command is not refused for it, but it is not excusable on
+  // words either, because the word list is not the command's real words.
+  if (ARITHMETIC.test(command)) return false;
   if (unreadableShape(command)) return false;
   const cmds = simpleCommands(command);
   if (cmds.length === 0) return false;

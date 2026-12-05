@@ -46,13 +46,20 @@ const show = (m: MergeCommand) => JSON.stringify(m).slice(0, 160);
 
 // ------------------------------------------------------------ the incident shapes
 for (const cmd of INERT) {
+  // The empty row is the degenerate input, not a command: the classifier answers
+  // `none` because there is nothing to read, and the predicate answers `false`
+  // because nothing is proved inert. Asserting both directions for it would be
+  // self-contradictory, so the predicate claim is for commands only.
   const m = readMergeCommand(cmd);
   assert(m.kind === "none", `not held on command words: ${JSON.stringify(cmd.slice(0, 70))} (${show(m)})`);
-  assert(
-    isCommandWordExempt(cmd),
-    `the command-word predicate proves it inert: ${JSON.stringify(cmd.slice(0, 70))}`,
-  );
+  if (cmd !== "") {
+    assert(
+      isCommandWordExempt(cmd),
+      `the command-word predicate proves it inert: ${JSON.stringify(cmd.slice(0, 70))}`,
+    );
+  }
 }
+assert(!isCommandWordExempt(""), "an empty command proves nothing and is not excused");
 
 // The bound must not reach an exempt command: a 9 kB prose memory write is a
 // write, not an unreadable merge (R8). If the exemption ran after the bound,
@@ -84,11 +91,15 @@ for (const cmd of REFUSED) {
 // The commands the guard holds for an unreadable command word stay held whatever
 // the argument words look like (the PM decision that keeps `expansion-command-
 // word` firing first — R5).
+// `vipune add $((1+1)) merge` is deliberately NOT one of these: the shared lexer
+// mis-segments an arithmetic expansion (merge-command-word.ts, ARITHMETIC), so the
+// command is not excusable on words and the trigger plus the fallback hold it, as
+// they do at base. The rows below are the shapes that hold FOR THEIR WORDS, with
+// nothing unreadable in the command position to hold them for.
 for (const cmd of [
   '"$GH" pr merge 17',
   'g"h" pr merge 17',
   "$G api repos/o/r/pulls/17/merge -X PUT",
-  "vipune add $((1+1)) merge",
 ]) {
   const m = readMergeCommand(cmd);
   assert(m.kind === "refused", `unreadable command word stays held: ${JSON.stringify(cmd)}`);
