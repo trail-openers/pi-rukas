@@ -25,26 +25,40 @@
  *      are read here — `echo "$(gh pr merge 1)"` is refused by check 2, not by
  *      luck. A command with no simple command at all, or one with an empty word
  *      list, is not proved.
- *   2. NO WORD NAMES A FORGE, A SHELL, AN INTERPRETER OR A RUNNER, in ANY
- *      position, and no segment that carries a CODE FLAG names a shell or
- *      interpreter anywhere in it. Command words are read after `unwrap` has seen
- *      through `env`/`sudo`-style wrappers; ARGUMENTS are read as words too. That
- *      is the difference between this and a per-segment head test, and it is
- *      deliberate: it is what keeps a command whose argument spells `gh`, `curl`,
- *      `bash`, `npm install` or `xargs` — or the same word spelled with a separator
- *      inside it (`bash-merge.sh`, `merge-node.py`, `x-args-runner`), where the
- *      trigger's word-boundary patterns never fire — held. The code-flag half is
- *      what makes the first clause true rather than aspirational: a code-taking
- *      flag (`-c`, `-e`, `-lc`, `--eval`, `-`) makes a segment read a WORD as a
- *      program, and a quoted payload holding one whole merge command is a single
- *      word no word comparison ever reads. So a segment is excused only when NO
- *      word of it is a shell or interpreter while ANY word of it is a code-taking
- *      flag — whatever word stands in command position. A path's dotted extension is
- *      stripped before the comparison, which is what lets a SCRIPT FILE run stay
- *      exempt while the interpreter's own bare name is denied (#2390 R1):
- *      `python3 scripts/order.py` keys to a word not on the list, `python3` keys
- *      to itself, and `bun run smoke-tests/test-merge-guard.ts` keys its last
- *      segment to `test-merge-guard`.
+ *   2. NO WORD NAMES A FORGE OR A RUNNER, AND NO SEGMENT PAIRS A CODE FLAG WITH A
+ *      SHELL OR INTERPRETER WORD. Two rules, each asked of the WHOLE segment:
+ *
+ *        (a) no word of it is on a deny list — the forge CLIs (in any spelling,
+ *            including a path-qualified basename: `/usr/bin/gh` is `gh`), the HTTP
+ *            clients, `xargs`, the runners, and the heads that LAUNCH another
+ *            command with its arguments (`ssh`, `docker`, `kubectl`, `su`, `tmux`,
+ *            `flock`, `nsenter`, `chroot`, `runuser`, `script`, `watch`,
+ *            `parallel`, …); and
+ *
+ *        (b) if ANY word of it is a code-taking flag (`-c`, `-e`, `-p`, a combined
+ *            short flag such as `-lc` or `-ce`, `-E`, `--eval`, `--command`,
+ *            `--print`, `--exec`, `deno eval`), then NO word of it may name a
+ *            shell or an interpreter (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`,
+ *            `python*`, `node`, `bun`, `deno`, `ruby`, `perl`, `php`, `lua`,
+ *            `eval`).
+ *
+ *      Rule (b) asks nothing about WHICH word is the command word and nothing
+ *      about whose option the flag is. That is deliberate. The guard reads the
+ *      command text and knows the option sets of shells and interpreters only; it
+ *      cannot tell a tool's own `-c` switch from a shell hand-off, and a quoted
+ *      payload is ONE word that no word comparison ever opens. So the shape that
+ *      pairs the two is held — `echo ok sh -c 'gh pr merge 1'` runs `sh` with the
+ *      merge as its command string, and `vipune add bash -c merge` (four arguments
+ *      to `vipune`, where `-c` is `vipune`'s own switch) is held with it because
+ *      the guard cannot tell the two apart from the text. Releasing one means
+ *      releasing the other; the hold is the answer the guard can defend.
+ *
+ *      A path's dotted extension is stripped before the comparison, which is what
+ *      lets a SCRIPT FILE run stay exempt while the interpreter's own bare name is
+ *      denied (#2390 R1): `python3 scripts/order.py` keys to a word not on the
+ *      list, `python3` keys to itself, and `bun run
+ *      smoke-tests/test-merge-guard.ts` keys its last segment to
+ *      `test-merge-guard`.
  *   3. EVERY COMMAND WORD IS LITERALLY READABLE (#2390 R5), and nothing the lexer
  *      cannot see is excused. The word bash would exec must be present after
  *      `unwrap` and hold none of `$`, `` ` ``, `\`, `"` or `'`. Separately, the
@@ -66,7 +80,7 @@
  * cannot read.
  *
  * Linear: one `simpleCommands` walk plus a bounded test per word, and a command
- * this excuses never reaches the bound, the trigger or the lexer at all. Pinned
+ * this excuses never reaches the bound, the trigger or the grammar at all. Pinned
  * by the 30 kB BIG_COMMANDS row in lib/merge-allowlist-harness.ts.
  */
 
@@ -76,7 +90,6 @@ import {
   ASSIGNMENT,
   CODE_FLAG_LONG,
   CODE_FLAG_SHORT,
-  DENIED_BARE,
   EVAL_WORD,
   GIT_HELPER,
   PATH_HEAD,
@@ -95,14 +108,115 @@ import {
   DENIED_WORDS,
   FORGE_CLIS,
   GH_NON_LANDING_PAIRS,
-  INERT_CODE_LETTER_OPTIONS,
   INTERPRETERS,
   LAUNCHING_HEADS,
   PACKAGE_MANAGERS,
 } from "./merge-command-words.ts";
-import { INERT } from "./merge-inert-write.ts";
 
 import { MERGE_COMMAND_SIZE_BOUND } from "./merge-size.ts";
+
+/**
+ * The wrappers whose OWN name bash execs, and which run one of their OWN arguments
+ * as a program: `nohup CMD …` execs `CMD` (nohup's whole job is an `execvp` of its
+ * argv), `watch CMD` runs its argument as a command line on every repeat, `script`
+ * runs a shell over its argument, `setsid` and `parallel` launch what they are
+ * given. A quoted word after one of these is exactly such an argument, and the
+ * lexer's quote removal hides that fact from the word list, so the RAW segment is
+ * the only text that still shows it: `nohup 'gh pr merge 17 --squash'` runs the
+ * merge, and base held it.
+ */
+const RUNS_A_QUOTED_WORD = new Set(["nohup", "watch", "script", "setsid", "parallel"]);
+
+/**
+ * The wrappers whose payload's OWN command word is what bash execs. `unwrap` sees
+ * through these, so a word quoted to the WRAPPER is a word the guard has not read
+ * (`env 'gh' pr merge 1`, `sudo "gh" pr merge 1`): the segment is simply not proved
+ * inert, which is R5's rule applied one word further out than the head.
+ */
+const TRANSPARENT_WRAPPERS = new Set([
+  "env",
+  "command",
+  "builtin",
+  "exec",
+  "sudo",
+  "doas",
+  "timeout",
+  "gtimeout",
+  "nice",
+  "ionice",
+  "stdbuf",
+  "time",
+  "caffeinate",
+]);
+
+/** The first word of a raw segment that is not a `VAR=value` prefix. */
+function rawHead(toks: readonly string[]): string {
+  for (const w of toks) if (!/^[A-Za-z_]\w*=/.test(w)) return w;
+  return "";
+}
+
+/**
+ * The raw text of each simple command, split on the SAME unquoted separators
+ * `simpleCommands` splits on (`;`, `|`, `&`, newline, `(`, `)`) — but WITHOUT its
+ * quote removal, and without opening `$(…)`: the caller only asks whether a word
+ * was spelled with a quote, and every other unreadable shape (a `$`, a backtick,
+ * an unbalanced quote, a brace group, a comment) `unreadableShape` and
+ * `hasQuotedCommandWord` already refused before this ran. Splitting on a character
+ * INSIDE a quote would cut a prose word in half and call half of it a command word,
+ * which is why the quotes are tracked rather than ignored.
+ */
+function rawSegments(src: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quote: string | undefined;
+  const flush = (): void => {
+    if (cur.trim() !== "") out.push(cur);
+    cur = "";
+  };
+  for (const ch of src) {
+    if (quote !== undefined) {
+      cur += ch;
+      if (ch === quote) quote = undefined;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === ";" || ch === "|" || ch === "&" || ch === "\n" || ch === "(" || ch === ")") {
+      flush();
+      continue;
+    }
+    cur += ch;
+  }
+  flush();
+  return out;
+}
+
+/**
+ * Whether a wrapper word makes its segment unprovable or runs one of its own
+ * arguments, judged on the RAW segment text — the lexer removes the quotes that
+ * mark a word as the wrapper's argument, so this is the one place that can still
+ * see them (#2390 fix wave).
+ */
+function wrapperDenies(rawSegment: string): boolean {
+  const toks = rawSegment.trim().split(/\s+/).filter((w) => w !== "");
+  const head = rawHead(toks);
+  const name = (head.split("/").pop() ?? "").toLowerCase();
+  if (name === "") return false;
+  if (RUNS_A_QUOTED_WORD.has(name)) {
+    // Any word after the wrapper that was spelled with a quote could be the
+    // program it execs.
+    return toks.some((w) => /^["']/.test(w) || /^\\/.test(w));
+  }
+  if (TRANSPARENT_WRAPPERS.has(name)) {
+    // The words `unwrap` skipped must still be readable command words: a quoted one
+    // is a word the guard never judged, so nothing about the command is proved.
+    return toks.some((w) => /^["']/.test(w) || /^\\/.test(w));
+  }
+  return false;
+}
 
 /**
  * Whether a word denies the command as its COMMAND WORD: a package manager (whose
@@ -128,10 +242,10 @@ function deniedHead(w: string, rest: readonly string[]): boolean {
   const lower = w.toLowerCase();
   if (PACKAGE_MANAGERS.has(lower)) return true; // its verb is read by the caller
   if (COMMAND_WORD_ONLY.has(lower)) return true; // a shell: its file run is unreadable
-  // #2390 fix wave — a word that runs ANOTHER command with its arguments is refused
-  // as a command word exactly like `xargs`: `ssh host 'gh pr merge 1'`, `docker run
-  // img gh pr merge 1` and `kubectl exec pod -- gh pr merge 1` all exec the forge
-  // CLI on the far side, and no word of this text is ever compared to the guard.
+  // A word that runs ANOTHER command with its arguments is refused as a command
+  // word exactly like `xargs`: `ssh host 'gh pr merge 1'`, `docker run img gh pr
+  // merge 1` and `kubectl exec pod -- gh pr merge 1` all exec the forge CLI on the
+  // far side, and no word of this text is ever compared to the guard.
   if (LAUNCHING_HEADS.has(lower) || LAUNCHING_HEADS.has(wordKey(w))) return true;
   if (DENIED_WORDS.has(lower) || FORGE_CLIS.has(lower)) return true;
   const key = wordKey(w);
@@ -169,87 +283,63 @@ function deniedHead(w: string, rest: readonly string[]): boolean {
   return true;
 }
 
-/** Whether one word of a command line names something this predicate cannot excuse. */
-function deniedWord(w: string, codeTakenSegment: boolean, codeFlag: boolean): boolean {
+/**
+ * Whether one word of a command line denies the command outright. The deny lists
+ * only: the forge CLIs, HTTP clients, runners, wrappers and reserved words, in any
+ * spelling (`deniedText` reads the bare word, its extension-stripped key, and a
+ * path's final segment, which is what bash would exec).
+ *
+ * The shell/interpreter word and the code flag are NOT decided here. They are a
+ * PAIR, and a pair is a property of the segment rather than of either word, so the
+ * caller asks it once per segment (see `segmentRunsCode`).
+ */
+function deniedWord(w: string): boolean {
   if (w === "-") return true; // `python3 - <<EOF`, `node -`: code from stdin.
-  if (deniedText(w)) return true; // forge CLI, runner, HTTP client, wrapper — in any spelling
-  // #2390 fix wave — the whole-segment half of the rule. A segment that carries a
-  // code-taking flag ANYWHERE reads one of its words as a program, so a shell or
-  // interpreter word in ANY position (not just the head, which `COMMAND_WORD_ONLY`
-  // denies only there) denies the command. Without this, `git status bash -c
-  // 'gh pr merge 17'` was excused: `bash` sat in an argument and the payload was
-  // one quoted word no word comparison ever opened.
-  // #2390 fix wave (FIX 1) — the whole-segment half of the rule: a segment that
-  // carries a code-taking flag the guard can READ hands one of its words to a
-  // program as code, so no shell, interpreter or launcher word may appear in it at
-  // all, whatever word carries either, and whatever the command word is.
-  // `echo ok sh -c 'gh pr merge 1'` runs `sh` with the merge as its command string;
-  // `echo` being a text writer does not un-run the shell its own arguments name,
-  // and the payload is one quoted word no word comparison ever opens. The
-  // exclusion is on the FLAG side, not the word side: `codeFlag` is false for a
-  // tool's own option run (`vipune add -c merge`, `mkdir -p tmp/x`), so the shell
-  // word in those lines is prose and stays excused. Comparison is on what bash
-  // would EXEC — the word, or a path's final segment — so `bin/bash -c '…'` and
-  // `/usr/local/bin/node -e '…'` are refused as the programs they are.
-  // #2390 fix wave (FIX 1) — the whole-segment half of the rule: in a segment the
-  // caller proved hands a word to a program as code, a shell, interpreter or launcher
-  // word in ANY position denies the command, because the payload it runs is one quoted
-  // word no word comparison ever opens (`git status bash -c 'gh pr merge 17'`). Asked
-  // of every segment regardless, the same line was the false hold: `vipune add bash -c
-  // merge` execs vipune, never the `bash` in its arguments. The gate is therefore the
-  // caller's verdict, which is where the guard's ignorance of a tool's option set is
-  // recorded — not a flag test re-derived from the word's spelling here.
-  if (codeFlag && CODE_RUNNING_HEADS.has(wordKey(w)) && !w.includes("/") && !w.includes("."))
-    return true;
-  // The bare word, and the key ONLY where stripping an extension is what makes a
-  // SCRIPT FILE readable at all: a word that carries a dotted suffix may match on
-  // its stripped key, so `scripts/order.py` is not a denied word, while a word
-  // that carries none may not — which is what keeps `bun.py` and `gh.sh` held
-  // (their key names a denied word, their text does not).
-  //
-  // A word with no `/` is compared on its TEXT as well as its key, which is what
-  // holds `curl-merge`: the trigger's word boundary never fires inside such a
-  // name, so this scan is the only rule that can reach it. A word WITH a `/` is
-  // compared only on its key, because that is the form of a script path, and its
-  // segments are names (`smoke-tests/test-merge-guard`), not commands.
-  const lower = w.toLowerCase();
-  const key = wordKey(w);
-  if (key === lower) {
-    if (DENIED_WORDS.has(lower)) return true;
-  } else {
-    if (!lower.includes("/") && DENIED_WORDS.has(lower)) return true;
-    if (DENIED_WORDS.has(key)) return true;
-  }
-  // `deno eval …`, `node eval …`: the bare-verb form of an inline-code run (the
-  // flag forms are caught below by `CODE_FLAG_*`). The bare verb of an inline-code
-  // run is code only where a shell or interpreter is the one reading it: `ls f
-  // deno eval 'gh pr merge 1'` is a hold (the interpreter word is refused there by
-  // the whole-segment rule above, so this line never decides it), and `vipune add
-  // 'eval merge'` — a word holding prose — is not, because here the rule would read
-  // a PROSE word as a verb. It is asked only of a segment whose command word is a
-  // shell or interpreter, which is what `codeTakenSegment` says and what keeps
-  // `node eval merge` a hold (`node` is not excusable as an ordinary word there).
-  if (codeTakenSegment && EVAL_WORD.test(w)) return true;
-  // The code-taking flags themselves, asked ONLY of a segment the caller has
-  // already proved runs code (`codeFlagAnywhere` — some word of it names a shell,
-  // interpreter, launcher or denied runner AND some word after the command position
-  // is a code flag), or of a segment whose command word is itself a shell or
-  // interpreter (`codeTakenSegment`, which reads its flags word by word). Asked of
-  // any segment at all, this is what held `vipune add -c merge` and `mkdir -p tmp/x`:
-  // a tool's OWN `-c`/`-e`/`-p` option is that tool's flag, not a payload, and the
-  // words beside it are the prose this issue exists to release.
-  //
-  // Long forms are read as LITERAL flag names, never as a word embedded in an
-  // option: a tool's own `--eval` / `--print` option (`vipune --eval`, `rg --p`) is
-  // prose. A shell or interpreter's OWN single-letter option (`bash -e`,
-  // `python3 -q`) is not code either, so a cluster of letters only counts when it
-  // holds a letter that actually takes code in that family — `c` (the command
-  // string), `e` (execute a string / run a command) or `p` (print an expression) —
-  // and a long form counts only when it IS one of the literal code-flag names.
-  if (!codeTakenSegment) return false;
-  if (CODE_FLAG_LONG.test(w)) return true;
-  return CODE_FLAG_SHORT.test(w);
+  return deniedText(w); // forge CLI, runner, HTTP client, wrapper — in any spelling
 }
+
+/**
+ * Whether the words of one segment pair a code-taking flag with a shell or
+ * interpreter word (#2390).
+ *
+ * Both halves are asked of EVERY word of the segment, the command position
+ * included, and neither means anything alone: the flag is what hands a program its
+ * code, and the shell or interpreter word is the program that would read it. Asked
+ * of the segment rather than of the command word, the rule sees
+ * `echo ok sh -c 'gh pr merge 1'` — `echo` execs, `sh` sits in the arguments and
+ * `-c` belongs to `sh`, and the payload is one quoted word no word comparison ever
+ * opened.
+ *
+ * It also holds `vipune add bash -c merge`, which execs nothing but `vipune`: from
+ * the text the guard has, that line and the one above are the same shape, and the
+ * guard does not know `vipune`'s option set well enough to call its `-c` a switch.
+ * The released shapes are the ones where NO word of the segment names a shell or
+ * interpreter (`vipune add "… gh pr merge 12 …" --memory-type guard`, `rg -c f`)
+ * or where no code flag appears (`vipune add bash merge`, `mkdir -p tmp/x`).
+ *
+ * The flag test is a LETTER class, not an option table — `-c`, `-e`, `-p`, `-lc`,
+ * `-ce`, `-E`, a glued value, or one of the literal long names — because the guard
+ * can only ever recognise the spelling. The runner test reads what bash would EXEC
+ * (`/usr/local/bin/bash` is `bash`), so a path-qualified interpreter is read as the
+ * program it is.
+ */
+function segmentRunsCode(words: readonly string[]): boolean {
+  let codeFlag = false;
+  let runner = false;
+  for (const w of words) {
+    if (w === "-" || CODE_FLAG_LONG.test(w) || CODE_FLAG_SHORT.test(w)) codeFlag = true;
+    // `deno eval …`, `node eval …`: the bare-verb form of an inline-code run. It
+    // counts as the flag half, so `ls f deno eval 'gh pr merge 1'` is a hold and
+    // `vipune add 'eval merge'` — a word holding prose, with no flag beside it —
+    // is not.
+    if (w !== "-" && EVAL_WORD.test(w)) codeFlag = true;
+    const base = w.includes("/") ? (w.split("/").pop() ?? w) : w;
+    if (CODE_RUNNING_HEADS.has(wordKey(base))) runner = true;
+    if (codeFlag && runner) return true;
+  }
+  return false;
+}
+
 function deniedPackageVerb(words: string[]): boolean {
   for (let i = 0; i < words.length; i += 1) {
     const key = wordKey(words[i] ?? "");
@@ -344,8 +434,16 @@ export function isCommandWordExempt(command: string): boolean {
   if (unreadableShape(command)) return false;
   const cmds = simpleCommands(command);
   if (cmds.length === 0) return false;
+  // The raw text of the same simple commands, for the one question the stripped
+  // word list cannot answer: was this word quoted to a wrapper? A command the
+  // lexer opened as a `$(…)` body has no raw segment of its own, so the wrapper
+  // question is not asked of it (its words still face every rule below).
+  const raws = rawSegments(command);
+  let rawIndex = 0;
   for (const words of cmds) {
     if (words.length === 0) return false;
+    const raw = raws[rawIndex] ?? "";
+    rawIndex += 1;
     const { argv, split } = unwrap(words);
     // `env -S STRING` re-splits its payload into a command line bash would exec;
     // its words are not visible here, so the command is not proved inert.
@@ -355,6 +453,10 @@ export function isCommandWordExempt(command: string): boolean {
     // command with no readable word at all is not a command.
     if (head === undefined || /[$`'"\\]/.test(head)) return false;
     if (PATH_HEAD.test(head)) return false;
+    // A wrapper that RUNS one of its own arguments (`nohup 'gh pr merge 1'`) or
+    // hides a quoted word behind the command word (`env 'gh' pr merge 1`) is not
+    // excusable on the words the lexer shows.
+    if (wrapperDenies(raw)) return false;
     // #2390 R12b — a `gh` command whose subcommand pair cannot land a PR is exempt
     // whatever its arguments spell: the merge word is prose in a comment body, a
     // label or a workflow file name, and reading those words as command words is
@@ -364,268 +466,23 @@ export function isCommandWordExempt(command: string): boolean {
     // (`gh pr comment 5; gh pr merge 1`) meets its match in the next one.
     if (head.toLowerCase() === "gh" && !ghCreationCarriesBody(argv) && ghPairIsNonLanding(argv))
       continue;
-    // An interpreter in command position is refused here, and every other denied
-    // word is refused wherever it sits (below).
+    // THE PAIR. A segment that hands one of its words to a shell or an interpreter
+    // as code is never excused, whatever word stands in command position: the
+    // payload is one quoted word and the guard cannot tell a tool's own `-c` from
+    // a shell hand-off. Asked before `deniedHead` because an interpreter whose file
+    // run that predicate excuses (`python3 scripts/merge.py`) is still refused here
+    // the moment a code flag sits in the same segment.
+    if (segmentRunsCode(words)) return false;
+    // A shell or interpreter in command position is refused here, and every other
+    // denied word is refused wherever it sits (below).
     if (deniedHead(head, words)) return false;
-    // A shell or interpreter segment reads its code from a flag, from stdin or
-    // from a here-doc; every other segment's flags belong to a tool this
-    // predicate knows nothing about, so they are read as words only.
-    //
-    // The whole-segment code-flag question (#2390 fix wave): a segment that
-    // carries a code-taking flag ANYWHERE reads one of its words as a program, so
-    // no shell or interpreter word may appear in it at all (see `deniedWord`). The
-    // head's own position is covered by `deniedHead`, so the question is asked of
-    // the remaining words.
-    //
-    // A segment carries a code-taking flag ONLY if it also names a tool that can
-    // run code. A code-taking flag is what lets a program run whatever a word of
-    // the line names (`git status bash -c 'gh pr merge 17'`: `bash` sits in an
-    // argument and the payload is one quoted word no word comparison ever opened),
-    // so the two questions are asked together and neither means anything alone:
-    //   - some word of the segment names a shell, an interpreter, a launcher, a
-    //     denied runner or a package verb — a word that could run the payload; and
-    //   - some word of it is a code-taking flag — the word that hands that program
-    //     its code.
-    // A flag whose VALUE is a whole word of the line is a code flag
-    // (`bash -c 'gh pr merge 1'`); a bare switch that only shares a code flag's
-    // LETTER is not (`mkdir -p tmp/x bash`, `grep -c f`, `vipune add -c merge`):
-    // its "payload" is not a word at all, and the tools named in
-    // `INERT_CODE_LETTER_OPTIONS` are the ones the guard knows take no value there.
-    // A flag in the COMMAND position belongs to a tool the guard has never heard of
-    // (`vipune -c merge`), so it names that tool's own option: an interpreter's flag
-    // always sits after its own name, which is the shape that matters. An inert
-    // command word (#1559's set, shared rather than restated) runs nothing, so its
-    // own `-c`/`-e`/`-p` carries no payload and the words beside it stay prose —
-    // `mkdir -p tmp/x` and `echo -n 'gh pr merge 1'` are the over-refusals this
-    // issue exists to remove. A shell's own `-p` is still read as a code flag,
-    // because there the command word IS the shell and `codeTaken` covers it through
-    // `deniedWord`, which asks the question word by word and not of the segment.
-    // The word bash would EXEC for this segment: a bare word keys to itself, a path
-    // to its final segment, because `bin/bash -c '…'` and `/usr/local/bin/bash -c '…'`
-    // are the same program as `bash -c '…'`. Every runner test below compares this.
-    const baseOf = (w: string): string => wordKey(w.includes("/") ? (w.split("/").pop() ?? w) : w);
-    const headBase = baseOf(head ?? "");
-    // The command word is a shell or interpreter, so the segment's OWN options are
-    // code-taking flags and `deniedWord` reads them word by word: `bash -p '…'` is a
-    // hold on the flag alone, which no segment-level pairing could see (#2390 R1).
-    const codeTaken = CODE_TAKEN_HEADS.has(headBase);
-    // The #1559 inert heads (the text writers, `mkdir`, `true`) read exactly as that
-    // seam reads them — the bare command word, never an extension-stripped key, which
-    // would turn `tmp/2390` into a name no list owns. An inert command word execs
-    // nothing: it opens no program that could read one of its words as a payload, so
-    // nothing in its segment can hand code to anything and the whole segment is
-    // excused on its words. That releases `mkdir -p tmp/x`, `echo -n 'gh pr merge 1'`,
-    // `vipune add -c merge` and `vipune add bash -c merge` together, instead of one
-    // exclusion per tool — the reported false hold. The segment still runs through the
-    // walk (so a chain is judged on its next link and `cd x && gh pr merge 1` keeps its
-    // hold) and still obeys the rules asked of every segment regardless: `deniedText`'s
-    // forge CLIs, runners and clients, the assignment and redirect words, and the
-    // package-verb check below.
-    // A LAUNCHING head is never inert whatever its bare word is (`script -q merge`
-    // runs a shell through a program whose name is on the inert list; `at` schedules
-    // a command), and the inert set is shared with the write seam, which needs its
-    // `true`/`mkdir` and never asks this question.
-    // Package manager whose VERB runs fetched or lifecycle code. A verb alone names no
-    // program, so the manager/verb pair is decided once by `deniedPackageVerb` — the
-    // rule the rest of the walk already uses — and `vipune add …` (a memory write that
-    // shares `add` with `yarn add`) is not read as a run.
-    const packageRun = deniedPackageVerb(words);
-    // Could any word of this segment RUN a payload? A shell, an interpreter, a
-    // launcher, or a denied runner or client — the words `deniedText` owns, compared on
-    // ── Does this segment run code? Two halves, neither of which means anything alone. ──
-    //
-    // THE RUNNER HALF — some word that could RUN a payload: a shell, an interpreter, a
-    // launcher, or a denied runner or client (the words `deniedText` owns, compared on
-    // what bash would exec so `bin/bash` answers), a package manager's code-running verb
-    // (`deniedPackageVerb`: a verb alone names no program, so `vipune add …` is a memory
-    // write and not `yarn add …`), or, for an interpreter's own run, a bare `eval`-style
-    // verb. Asked of every word, the command position included: `bash -c 'gh pr merge 1'
-    // beside an inert head is the program (`echo ok sh -c 'gh pr merge 1'` is a hold, the
-    // row #2390 FIX 1 is about), and a word that denies a COMMAND is refused outright.
-    //
-    // THE FLAG HALF — some word that HANDS that program its code: `-c`, `-lc`, `-E`,
-    // `--eval`, `--command`, or a bare `-` read from stdin (`python3 -`). Those patterns
-    // are LETTER classes, not an option table, so the read is limited to the slots whose
-    // meaning the guard knows. It knows the option set of a shell or interpreter and of
-    // nothing else: for any other command word, an option spelled like a code flag is
-    // that tool's own (`vipune add -c merge`, `rg -c f`, `sort -o OUT merge`) and the word
-    // after it is its VALUE, so neither is read as code and the prose beside it stays
-    // prose — `vipune add bash -c merge`, the reported false hold, is that shape twice
-    // over. A command word that execs NOTHING (a text writer, `mkdir`, `true`) is inert
-    // for the same reason: its whole line is data to it. A LAUNCHING head is never inert
-    // (`script -q merge` runs a shell, `at` schedules a command) — FIX 2's gate — and a
-    // segment whose own command word is a shell or interpreter runs code whatever else it
-    // carries, its flags read word by word by `deniedWord`.
-    const inertName =
-      head !== undefined && INERT.has(head.toLowerCase()) && !LAUNCHING_HEADS.has(headBase);
-    // ── Can a code-taking flag hand a word of this segment to a program? ──────────────
-    //
-    // THE RUNNER HALF, `hasRunner`: some word names a program able to run code — a shell,
-    // an interpreter, a launcher, a denied runner or client, or a package manager's
-    // code-running verb. Asked of every word, the command position included.
-    //
-    // THE FLAG HALF, `codeFlagAt`: some word hands that program its code (`-c`, `-lc`,
-    // `-E`, `--eval`, `--command`, or a bare `-` read from stdin). The patterns are LETTER
-    // classes, not an option table, so a flag is read only where the guard knows what the
-    // option means — and it knows the options of a shell, interpreter or launcher
-    // (`readsOptionsOf`) and of nobody else. Asked of EVERY word rather than only the
-    // command word's, this is FIX 1: `echo ok sh -c 'gh pr merge 1'` and `git status bash
-    // -c 'gh pr merge 17 --squash'` pair a flag with the SHELL word whose command string
-    // it is, and the payload is one quoted word no word comparison ever opened. Asked of
-    // the whole segment regardless, the same rule was the reported false hold — `vipune
-    // add bash -c merge` is vipune's argv of four arguments, where `-c` is vipune's own
-    // flag and bash never execs a shell. The two readings are told apart by whose option
-    // the flag is:
-    //
-    //   - the COMMAND word's own leading option run, and the value each flag takes, are
-    //     that tool's own — read only where the guard reads its options (`readableFrom`);
-    //   - a flag after any other word belongs to THAT word, and is a hand-off only where
-    //     the guard reads its options too. A word on `INERT_CODE_LETTER_OPTIONS`
-    //     (`mkdir -p`, `grep -c`, `vipune -c`) is known to take no value at the code
-    //     letters at all, so the word beside it is a name and the pairing is nothing.
-    //
-    // A segment whose command word IS a shell or interpreter is the case the guard reads
-    // word by word: there the segment's own flags are the hand-off (`bash -p '…'` holds on
-    // the flag alone), so nothing after the head is skipped (#2390 R1), and `deniedWord`
-    // asks the flag question of each word.
-    const optionRunEnd = (): number => {
-      let i = 1;
-      while (i < words.length && words[i]?.startsWith("-")) i += words[i] === "-" ? 1 : 2;
-      return i;
-    };
-    const codeFlagWord = (x: string): boolean =>
-      x === "-" || CODE_FLAG_LONG.test(x) || CODE_FLAG_SHORT.test(x);
-    // Whether the guard reads the OPTIONS of one word of the line, compared on what bash
-    // would exec (`/usr/local/bin/bash` is `bash`). The guard knows what a code-spelled
-    // option means only for a shell, an interpreter or a launcher; for a tool it cannot
-    // read, `-c`/`-e`/`-p`/`--print` are that tool's own flag with its value (`vipune
-    // -c`, `grep -c`, `rg --print`, `mkdir -p`) and the word beside it is its argument,
-    // not a program it runs. So a flag hands code only where it PAIRS with a runner:
-    // FIX 1's `echo ok sh -c 'gh pr merge 1'` and `git status bash -c 'gh pr merge 17
-    // --squash'` run a shell whose command string is one quoted word no word comparison
-    // ever opened, while `vipune add bash -c merge` is vipune's argv of four arguments
-    // and the `bash` inside it never execs. A word on `INERT_CODE_LETTER_OPTIONS` is one
-    // the guard has positively checked takes NO value at the code letters; an unknown
-    // tool's option is read the same way, because assuming otherwise is what held half
-    // the ordinary CLI invocations in this project — the false-hold class of this issue.
-    const readsOptionsOf = (w: string): boolean =>
-      CODE_RUNNING_HEADS.has(baseOf(w)) && !INERT_CODE_LETTER_OPTIONS.has(baseOf(w));
-    // A segment whose command word IS a shell or interpreter is read word by word: there
-    // its own flags are the hand-off (`bash -p '…'` holds on the flag alone), so nothing
-    // after the head is skipped (#2390 R1). A head the guard cannot read is read the same
-    // way — fail closed on its flags, since it might be `bash` spelled in a form the sets
-    // do not own — while a head on `INERT_CODE_LETTER_OPTIONS` has its option run skipped.
-    // (a) The COMMAND word's own option run is that tool's own business: skipped past its
-    // leading flags where the guard cannot read the tool's options at all. A head the
-    // guard DOES read (a shell, interpreter or launcher) is read word by word — its own
-    // `-c`/`-p` is the hand-off and holds on the flag alone (#2390 R1).
-    // THE HEAD: an option in the command word's OWN leading run is that tool's own
-    // flag, and the guard does not read a tool's options it cannot name — so
-    // `vipune add -c merge` and `vipune add bash -c merge` carry no code flag at all
-    // (`-c` is vipune's switch; `bash` is one of its arguments). A head that IS a
-    // shell, interpreter or launcher is read word by word instead: there the
-    // segment's own flags are the hand-off (`bash -p '…'` holds on the flag alone).
-    // THE HEAD: the command word's own leading option run is that tool's own business,
-    // and the guard does not read the options of a tool it cannot name — a word on
-    // `INERT_CODE_LETTER_OPTIONS` (`mkdir -p`, `grep -c`, `vipune -c`) takes NO value at
-    // the code letters, so its own `-c` is a switch and the words beside it are its
-    // argv (`vipune add bash -c merge`, the reported false hold, is vipune's four
-    // arguments). A head the guard DOES read is read word by word instead, so a shell
-    // head's own `-c`/`-p` is the hand-off and holds on the flag alone (#2390 R1).
-    const readableFrom = codeTaken || readsOptionsOf(head ?? "") ? 1 : optionRunEnd();
-    // (a) The command word's own flag, at the command position.
-    // (b) A flag after any other word belongs to the word before it, and hands code only
-    //     where the guard reads that word's options.
-    // A word NAMES a program only where the guard can read it as one: a bare word
-    // is a command word (`bash`, `sh`, `node`), while a word carrying a path separator or
-    // a dotted suffix is a FILE — data to the program whose argv holds it, never the
-    // program (`python3 script.py --why "…"`, the reported false hold). The comparison is
-    // on what bash would exec, so `bin/bash` and `/usr/local/bin/bash` answer as `bash`;
-    // `baseOf` keeps the suffix, which is what stops `script.py` keying to `script`, a
-    // launching head, and keeps `bun.py`/`gh.sh` denied where a denied word is stripped.
-    const runnerWord = (x: string): boolean =>
-      !x.includes("/") && !x.includes(".") && CODE_RUNNING_HEADS.has(baseOf(x));
-    // A code flag belongs to a RUNNER only where the guard read it as one: the flag
-    // half and the runner half are the same scan, so a flag whose owning word the guard
-    // cannot read is that tool's own option and excuses the segment (#2390 FIX 1's
-    // `echo ok sh -c 'gh pr merge 1'` keeps its hold because `-c` follows the bare word
-    // `sh`; `vipune add bash -c merge` loses it because `-c` sits in vipune's own
-    // option run, where the guard reads no tool's options at all).
-    // THE RULE, in one place: a code-spelled flag hands a word of the line to a program
-    // as code only where the guard reads the OPTIONS OF THE WORD THE FLAG BELONGS TO.
-    // It reads a tool's options when that tool is a shell, an interpreter or a launcher
-    // (`readsOptionsOf`), and reads nobody else's: for any other tool `-c`/`-e`/`-p`/
-    // `--print` is its own flag with its own value and the word beside it is an
-    // argument. Whose option a flag is comes from its position: at the command position
-    // it belongs to the HEAD (`readableFrom` skips a head the guard cannot read, so
-    // `vipune add -c merge` and `vipune add bash -c merge` carry no code flag at all —
-    // the reported false hold); after any other word it belongs to THAT word, and hands
-    // code only where that word names a program the guard can read. That pairing is
-    // FIX 1: `echo ok sh -c 'gh pr merge 1'` and `git status bash -c 'gh pr merge 17
-    // --squash'` run a shell whose command string is one quoted word no word
-    // comparison ever opened, and a text writer's inertness does not un-run it.
-    const codeFlagAt = (x: string, i: number): boolean => {
-      if (i <= 0 || !codeFlagWord(x)) return false;
-      // THE HEAD: an option in the command word's OWN leading run belongs to that
-      // tool, and the guard reads a tool's options only when the tool is a shell, an
-      // interpreter or a launcher (`readsOptionsOf`). For anything else the
-      // code-spelled option is the tool's own flag with its own value and the words
-      // beside it are its arguments — `vipune add -c merge` and `vipune add bash -c
-      // merge`, the reported false hold, carry no code flag at all. A head the guard
-      // DOES read is read word by word, so its own `-c`/`-p` is the hand-off and
-      // holds on the flag alone (#2390 R1).
-      if (i === 1) return codeTaken;
-      if (i < readableFrom) return false;
-      // THE PAIRING: after any other word the flag belongs to THAT word, and hands
-      // code only where that word names a program the guard can read — a bare shell,
-      // interpreter or launcher. This is FIX 1: `echo ok sh -c 'gh pr merge 1'` and
-      // `git status bash -c 'gh pr merge 17'` run a shell whose command string is one
-      // quoted word no word comparison ever opened, and a text writer's inertness
-      // does not un-run it.
-      // THE PAIRING: after any other word the flag belongs to THAT word, and hands code
-      // only where the guard reads that word's options at all. A tool the guard cannot
-      // read carries `-c` as its own switch, so nothing of the line is handed code and
-      // the shell word beside it is one of its arguments (the reported false hold);
-      // a bare shell or interpreter word IS read, so FIX 1's `echo ok sh -c 'gh pr
-      // merge 1'` and `git status bash -c 'gh pr merge 17'` hand their one quoted
-      // payload to it and keep their hold.
-      return readsOptionsOf(words[i - 1] ?? "");
-    };
-    // THE RUNNER HALF: some word of the segment names a program able to run code — a
-    // shell, an interpreter, a launcher, a denied runner or client, or a package
-    // manager's code-running verb. Asked of every word, the command position included: a
-    // runner that is not the head still runs whatever a flag hands it (FIX 1).
-    const hasRunner =
-      packageRun ||
-      codeTaken ||
-      words.some((x) => runnerWord(x)) ||
-      (codeTaken && words.some((x, i) => i > 0 && EVAL_WORD.test(x)));
-    const hasCodeFlag = words.some((x, i) => codeFlagAt(x, i));
-    const codeRunning = codeTaken || (hasRunner && hasCodeFlag);
-    // An interpreter that was excused above (a script-file or `bun run NAME` run)
-    // must not have its own bare name refused as an ordinary word (check 2): the
-    // file's argv is data to the script, not commands bash runs.
-    const excusedHeads =
-      codeTaken && deniedHead(head, words) === false ? new Set([wordKey(head)]) : undefined;
     for (const w of words) {
       if (ASSIGNMENT.test(w) || REDIRECT_WORD.test(w)) return false;
-      if (excusedHeads?.has(wordKey(w))) continue;
-      // THE GATE. `deniedWord` holds two kinds of rule. Its WORD rules — a forge CLI,
-      // a denied runner or client, an HTTP client, a wrapper, a substitution — are
-      // unconditional: they refuse wherever the word sits, so `echo merge > f` and a
-      // chain's next link keep their hold. Its two SEGMENT-level halves — a shell,
-      // interpreter or launcher word counted as an ordinary word, and the code-taking
-      // flags themselves — are asked only of a segment that carries a code flag the
-      // pairing READ (`hasCodeFlag`, `codeFlagAt` below) and never of one whose command
-      // word execs nothing (`inertName`, the #1559 inert set). Both halves of the gate
-      // carry a row: without the first, `vipune add bash -c merge` is held, because
-      // `-c` is vipune's own switch and the `bash` beside it is one of its four
-      // arguments; without the second, FIX 1's `echo ok sh -c 'gh pr merge 1'` is
-      // freed, because a text writer's inertness does not un-run the shell its own
-      // arguments name — there the flag belongs to the bare word `sh`.
-      if (deniedWord(w, codeTaken, hasCodeFlag && !inertName)) return false;
+      if (deniedWord(w)) return false;
     }
-    if (codeTaken && /<<</.test(words.join(" "))) return false;
+    // A here-string is a body the command reads; only a shell or interpreter reads
+    // one as code, and the pair above already refused that case.
+    if (CODE_TAKEN_HEADS.has(wordKey(head)) && /<<</.test(words.join(" "))) return false;
     if (deniedPackageVerb(words)) return false;
   }
   return true;

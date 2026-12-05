@@ -82,37 +82,23 @@ export const LAST_SUFFIX = /\.([a-z0-9]+)$/i;
  * and `--force-with-lease` are flags, not `-` + `n` + `o-hybrid`; reading them as
  * clusters held `vipune add "…" --no-hybrid`, a reported false hold.
  *
- * The predicate applies it two ways: always for a segment whose command word is a
- * shell or an interpreter (`CODE_TAKEN_HEADS`), and to the WHOLE segment whenever
- * any word of it carries such a flag (#2390 fix wave) — which is what denies a
- * shell or interpreter word sitting anywhere beside the flag. `grep -c`, `vipune
- * -c` and `gh pr merge -p` stay the ordinary flags of tools that take no code: no
- * word of those segments names a shell or interpreter, so the whole-segment half
- * never fires on them. That is the honest limit of reading flags from text: the
- * guard knows which words are shells and interpreters, and nothing about any other
- * tool's option set.
+ * The predicate asks the pair of the WHOLE segment (#2390 fix wave): a segment is
+ * held when SOME word carries such a flag AND some word of it names a shell or an
+ * interpreter, whatever word stands in command position. `grep -c f`, `vipune add
+ * -c merge` and `mkdir -p tmp/x` carry no shell or interpreter word, so nothing is
+ * paired and they stay the ordinary flags of tools that take no code. That is the
+ * honest limit of reading flags from text: the guard knows which words are shells
+ * and interpreters, and nothing about any other tool's option set — which is why a
+ * segment that pairs the two is held rather than guessed at.
  */
 export const CODE_FLAG_SHORT = /^-[a-zA-Z]*[cep][a-zA-Z0-9]*$/i;
 export const CODE_FLAG_LONG = /^--(?:eval|print|command|exec)$/i;
 
 /**
- * The code-taking flag of an option-taking tool whose name ENDS in that flag:
- * `vipune --no-hybrid` carries `hybrid`, `vipune --eval` carries the word
- * `eval`. A long flag is read literally, so a tool's own `--eval`/`--print` is
- * that tool's option, not code: `deniedWord` reaches for this only in a segment
- * it has already proved carries a code-taking flag and names a shell or
- * interpreter, and never for an ordinary tool's prose (`vipune add --eval merge`).
- */
-export const LONG_FLAG_WITH_CODE_WORD = /^--[a-z0-9-]*(?:eval|print|command|exec)$/i;
-
-/**
  * The bare (extension-free, `/`-free) spelling of the deny sets, as a word
  * matcher. `deniedText` compares `DENIED_WORDS` / `FORGE_CLIS` on the lowered
- * word; this is the same comparison expressed once so a caller that must ask the
- * deny question of a WORD WITHOUT lowering the whole command — the predicate's
- * whole-segment code-flag rule, which has to tell `vipune add -c merge` from
- * `vipune add bash -c merge` — asks it of one set rather than a second copy of
- * the names.
+ * word; this is the same comparison expressed once, so the deny question is
+ * asked of one matcher rather than a second copy of the names.
  */
 export const DENIED_BARE = new RegExp(
   `^(?:${[...DENIED_WORDS, ...FORGE_CLIS]

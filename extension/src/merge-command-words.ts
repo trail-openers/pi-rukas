@@ -468,5 +468,17 @@ export const READ_ONLY_GH = new Set([
  * is that payload's reader, in any position. Comparison is on what bash would EXEC
  * — the word itself, or a path's final segment — so `/usr/local/bin/bash` and `bash`
  * are one answer.
+ *
+ * It is the UNION of the three lists it names, and deliberately wider than
+ * `CODE_TAKEN_HEADS`: the whole-segment rule asks which word could READ a payload,
+ * which is true of every interpreter whether or not the guard dares to read that
+ * family's option set. `php`, `lua` and the bare `eval` verb are therefore here
+ * while they are absent from `CODE_TAKEN_HEADS` — `php -c 'gh pr merge 1'` runs the
+ * payload through PHP, and a rule that asked only the narrower question released it.
  */
-export const CODE_RUNNING_HEADS = new Set([...CODE_TAKEN_HEADS, ...LAUNCHING_HEADS]);
+export const CODE_RUNNING_HEADS = new Set([
+  ...CODE_TAKEN_HEADS,
+  ...LAUNCHING_HEADS,
+  ...INTERPRETERS,
+  "eval",
+]);
