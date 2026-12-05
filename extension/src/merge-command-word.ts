@@ -90,10 +90,14 @@ export function commandWordExemptionEnabled(): boolean {
  * doc). Lowercase and extension-stripped by `wordKey`.
  *
  * Deliberately NOT the trigger's `FORGE_WORD`: `git` is absent (#2390 R4 — git
- * cannot land a forge PR, and the classifier had no git handling to keep), and an
- * ordinary CLI (`vipune`, `rg`, `ls`, `jq`, `make`, `just`, `noni`) is absent, so
- * `make merge`, `just merge` and a `python3 scripts/order.py … --why "…"` stay in
- * the not-held list exactly as the issue's PM decisions left them.
+ * cannot land a forge PR, and the classifier had no git handling to keep), an
+ * ordinary CLI (`vipune`, `rg`, `ls`, `jq`) is absent, and the bare interpreter
+ * NAMES are absent too — those are denied in command position by `deniedHead`,
+ * which is what lets `python3 scripts/order.py … --why "…"` stay in the not-held
+ * list. What stays here wherever it sits is the whole class of things that can
+ * execute the words around it — `eval`, `source`, `.`, `xargs`, `parallel`, the
+ * runners and the HTTP clients — which is why `make merge`, `just merge` and a
+ * `vipune add "… xargs …"` land on opposite sides of the line.
  */
 const DENIED_WORDS = new Set([
   // Forge CLIs, including the hub fork's own name.
@@ -137,6 +141,45 @@ const DENIED_WORDS = new Set([
 ]);
 
 /**
+ * Dotted suffixes that mark a name as DATA rather than a program. A word whose
+ * final suffix is one of these may lose it to `wordKey` and still be excused
+ * (`scripts/order.py` keys to `scripts/order`, which no rule names); any other
+ * suffix (`ghcli`, `merge.sh` spelled as one word to a non-shell) is refused, so
+ * suffix-stripping cannot launder a denied word into a name.
+ */
+const CODE_SUFFIXES = new Set([
+  "ts",
+  "tsx",
+  "mts",
+  "cts",
+  "js",
+  "mjs",
+  "cjs",
+  "json",
+  "md",
+  "txt",
+  "py",
+  "rb",
+  "go",
+  "rs",
+  "java",
+  "kt",
+  "swift",
+  "c",
+  "cc",
+  "cpp",
+  "h",
+  "hpp",
+  "css",
+  "html",
+  "yml",
+  "yaml",
+  "toml",
+  "csv",
+  "lock",
+]);
+
+/**
  * The command words that run code and are therefore refused in COMMAND position
  * only, never in the whole-line scan: a name inside an inert command's PROSE
  * (`vipune add "bash ran the merge"`) is the false hold this issue exists to
@@ -155,11 +198,37 @@ const COMMAND_WORD_ONLY = new Set([
 ]);
 
 /**
- * The two forge CLIs, named apart so a word that IS one of them is refused on its
- * exact text, ahead of any `wordKey` extension-stripping that could turn `gh` out
- * of a name like `gh.py`.
+ * The three forge CLIs, named apart so a word that IS one of them is refused on
+ * its exact text, ahead of any `wordKey` extension-stripping that could turn `gh`
+ * out of a name like `gh.py`. `hub` is here because it can land a merge
+ * (`hub merge <url>`), unlike an ordinary CLI such as `vipune`.
  */
-const FORGE_CLIS = new Set(["gh", "glab"]);
+const FORGE_CLIS = new Set(["gh", "glab", "hub"]);
+
+/**
+ * An interpreter or shell asked to EVALUATE a string rather than run a file
+ * (`node eval …`, `deno eval …`, `irb -e …`). A leading dash never reaches here:
+ * `-e` and `--eval` are read as code-taking flags in `deniedWord`, so this is the
+ * bare-verb form the argv of those CLIs takes.
+ */
+const EVAL_WORD = /(?:^|[^a-z0-9_])eval(?![a-z0-9_])/i;
+
+/**
+ * A word that merely BEGINS with a forge CLI name (`hubcli mr merge 4`): the
+ * trigger's `FORGE_WORD` matches `hub` inside such a name, because its word
+ * boundary looks at the character BEFORE the word, not after it. The command-word
+ * rule holds whatever the trigger could have read — it never excuses a command the
+ * guard holds today — so these names are refused on their prefix, and only the
+ * exact CLI word (`hub`, `gh`, `glab`) is compared elsewhere.
+ */
+const FORGE_PREFIX = /^(?:gh|glab|hub)[a-z0-9_.-]+$/i;
+
+/**
+ * The last dotted suffix of a word, lowercase, or `""` when it carries none — the
+ * shape `wordKey` strips, so a suffix that is not a code extension cannot turn a
+ * denied word into a name.
+ */
+const LAST_SUFFIX = /\.([a-z0-9]+)$/i;
 
 /**
  * `gh` subcommand pairs (`pr comment`, `workflow run`, `release create`, …) that
@@ -385,26 +454,29 @@ const INTERPRETERS = new Set([
 /** Whether one word of a command line names something this predicate cannot excuse. */
 function deniedWord(w: string, codeTakenSegment: boolean): boolean {
   if (w === "-") return true; // `python3 - <<EOF`, `node -`: code from stdin.
-  const lower = w.toLowerCase();
-  if (FORGE_CLIS.has(lower)) return true; // refused on its exact text
-  const key = wordKey(w);
+  if (deniedText(w)) return true; // forge CLI, runner, HTTP client, wrapper — in any spelling
   // The bare word, and the key ONLY where stripping an extension is what makes a
   // SCRIPT FILE readable at all: a word that carries a dotted suffix may match on
   // its stripped key, so `scripts/order.py` is not a denied word, while a word
-  // that carries none may not — which is what keeps `bun.py`, `gh.sh` and
-  // `curl.py` held (their key names a denied word, their text does not).
+  // that carries none may not — which is what keeps `bun.py` and `gh.sh` held
+  // (their key names a denied word, their text does not).
   //
   // A word with no `/` is compared on its TEXT as well as its key, which is what
   // holds `curl-merge`: the trigger's word boundary never fires inside such a
   // name, so this scan is the only rule that can reach it. A word WITH a `/` is
   // compared only on its key, because that is the form of a script path, and its
   // segments are names (`smoke-tests/test-merge-guard`), not commands.
+  const lower = w.toLowerCase();
+  const key = wordKey(w);
   if (key === lower) {
     if (DENIED_WORDS.has(lower)) return true;
   } else {
     if (!lower.includes("/") && DENIED_WORDS.has(lower)) return true;
-    if (DENIED_WORDS.has(key) || FORGE_CLIS.has(key)) return true;
+    if (DENIED_WORDS.has(key)) return true;
   }
+  // `deno eval …`, `node eval …`: the bare-verb form of an inline-code run (the
+  // flag forms are caught above by `CODE_FLAG_*`).
+  if (EVAL_WORD.test(w)) return true;
   return codeTakenSegment && (CODE_FLAG_SHORT.test(w) || CODE_FLAG_LONG.test(w));
 }
 
@@ -541,6 +613,28 @@ function ghPair(argv: readonly string[]): string {
 /** Whether a `gh` segment's subcommand pair is one that cannot land a PR. */
 function ghPairIsNonLanding(argv: readonly string[]): boolean {
   return GH_NON_LANDING_PAIRS.has(ghPair(argv));
+}
+
+/**
+ * Whether one word denies the command however it is spelled. The bare word and
+ * its extension-stripped key, plus two shapes the stripping must not launder:
+ * a word whose final suffix is not a code extension (`ghcli`, `curl.exe`) and a
+ * denied word glued to a flag letter (`-xargs`, the `--exec` of a false hold).
+ */
+function deniedText(w: string): boolean {
+  const lower = w.toLowerCase();
+  if (FORGE_CLIS.has(lower)) return true;
+  if (FORGE_PREFIX.test(lower)) return true; // `hubcli`, `ghcli`, `glabx`
+  const key = wordKey(w);
+  if (DENIED_WORDS.has(lower) || DENIED_WORDS.has(key)) return true;
+  if (FORGE_CLIS.has(key)) return true;
+  // A final suffix that is not a known data extension may not be stripped away to
+  // excuse a denied word (`ghcli`, `curl.exe`), and a denied word glued to a flag
+  // letter is still that word (`-xargs`).
+  const suffix = LAST_SUFFIX.exec(lower)?.[1];
+  if (suffix !== undefined && !CODE_SUFFIXES.has(suffix) && DENIED_WORDS.has(key)) return true;
+  const glued = /^-[a-zA-Z]+$/.test(lower) ? lower.slice(1) : undefined;
+  return glued !== undefined && DENIED_WORDS.has(glued);
 }
 
 /**

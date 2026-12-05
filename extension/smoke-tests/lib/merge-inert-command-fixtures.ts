@@ -52,7 +52,16 @@ export const INERT: string[] = [
   "vipune add --eval merge",
   "vipune add 'eval merge'",
   // A denied word inside a longer NAME is not a command word and stays exempt.
+  // (`curl-merge` is the held row beside it: `curl` carries NO separator, so the
+  // word-key strips nothing and the name is denied wherever it sits, while
+  // `bash-merge.sh` is a hyphenated file name whose key is itself.)
   "vipune add bash-merge.sh",
+  // A denied word that a path segment NAMES is a file, not a program: the last
+  // segment is what bash would exec, and `tools/merge-gh` names a file called
+  // `merge-gh`. A denied word in COMMAND position (`vipune add bunx …`,
+  // `vipune add merge curl …`) is the held row beside it in the HELD table.
+  "vipune add tools/merge-gh.ts merge",
+  "vipune add scripts/curl-report.md merge",
   // Chains and lists whose every command word is inert.
   "ls extension/src/forge-merge.ts && echo merge",
   'vipune search "merge guard"; echo done',
@@ -152,6 +161,14 @@ export const HELD: string[] = [
   // segment the pair sits.
   "vipune add merge xargs gh pr merge 1",
   "vipune add npm install merge-pkg gh pr merge 1",
+  // A denied word in command position spelled as one word — a runner or client
+  // whose name carries no separator, which the trigger's word boundary can never
+  // reach, so this predicate is the only rule that can hold it.
+  "vipune add bunx merge gh pr merge 1",
+  "vipune add merge curl gh pr merge 1",
+  // A `gh` subcommand that DOES land a PR, reached from an inert word: the
+  // non-landing exemption is a list of pairs, not a licence for every `gh` word.
+  "vipune add run gh pr merge 12 gh pr merge 1",
   // A denied word behind a wrapper the guard sees through.
   "env FOO=1 gh pr merge 1",
   "sudo gh pr merge 1",
@@ -216,8 +233,22 @@ export const NONE_WITHOUT_TRIGGER: string[] = [
   "node --eval merge",
   "node --print merge",
   "vipune add curl-merge",
+  // The same class on a runner word, and on a path SEGMENT (the last segment is
+  // what bash would exec: `tools/merge-gh` names a file, not `gh`).
+  "vipune add merge bunx",
+  // #2390 R2 — the moved rows, spelled as the issue spells them (the
+  // interpreter/runner running a FILE). The file's contents are argv, not
+  // commands; an inline-code run is the held row beside them.
+  "python3 scripts/merge.py",
+  "bun run smoke-tests/test-merge-guard.ts",
+  "vipune add tools/merge-gh.ts merge",
+  "vipune add scripts/curl-report.md merge",
   "vipune add merge xargs",
-  "vipune add merge eval",
+  // `eval` as a BARE VERB is code: `node eval x`, `deno eval x`, `irb -e …`.
+  // A prose word that merely contains it (`--evaluate`, `evaluator`) is a name,
+  // and `vipune add "… evaluation …"` is the false hold #2390 removes.
+  "vipune add merge evaluate",
+  "vipune add merge evaluator",
   "vipune add merge source",
   'vipune add "$(merge)"',
   "FOO=$(merge) vipune add merge",
