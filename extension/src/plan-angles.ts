@@ -216,7 +216,7 @@ export function anglePromptsFor(
     .map((x) => ({ name: x.name, prompt: x.prompt as string }));
 }
 
-const PLAN_REPORTER_PROMPT = [
+export const PLAN_REPORTER_PROMPT = [
   "## How to report items — STRUCTURED, not prose",
   "For each structured item you identify, call the `report_plan_item` tool ONCE (one call per item, never batched; never as prose or JSON in your reply — only the tool calls count). Fields:",
   `  - kind: one of ${PLAN_ITEM_KINDS.map((k) => `"${k}"`).join(" | ")}`,

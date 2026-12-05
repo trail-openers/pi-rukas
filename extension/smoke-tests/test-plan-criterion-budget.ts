@@ -18,6 +18,7 @@ import path from "node:path";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 import { codeAppendReservation } from "../src/plan-driver-phase3.ts";
+import { FEATURE_AC_CHARTER, PLAN_REPORTER_PROMPT } from "../src/plan-angles.ts";
 import { FORGE_BODY_MAX, BODY_BUDGET, validateFinalSpec } from "../src/plan-validate.ts";
 import {
   PI_SPEC_CRITERION_MAX_CHARS,
@@ -172,6 +173,13 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
 }
 
 {
+  // The bound itself, pinned: it is the number the issue raised, and every row here
+  // derives its fixtures from it, so a silent move would quietly re-arm (or disarm)
+  // them all. One line, so the number is stated exactly once in the test tree.
+  assert(
+    PI_SPEC_CRITERION_MAX_CHARS === 500,
+    `bound: the criterion bound is the value the issue set (got ${PI_SPEC_CRITERION_MAX_CHARS})`,
+  );
   // The bound has ONE spelling. When it was raised from 200 to 500, four prose sites
   // kept the old literal and each read as a fact about a bound nothing else states —
   // the failure this row prevents. Nothing outside the constant's own definition may
@@ -188,6 +196,21 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
   assert(
     scanForBoundLiterals("criteria at 200 units each").length === 1,
     "bound canary: the census finds a stale literal beside a criterion word (the scan is not vacuous)",
+  );
+}
+
+{
+  // The drafter is TOLD the bound, in both places an acceptance-criterion item is
+  // chartered: the feature AC angle's charter and the shared reporter prompt's kind
+  // menu. Both interpolate the constant, so each must carry its digits — a prompt
+  // that dropped the sentence, or a bound the prompts never caught up with, leaves
+  // the drafter writing criteria the block then refuses, and the only signal is a
+  // filed ticket with no spec block.
+  const digits = String(PI_SPEC_CRITERION_MAX_CHARS);
+  assert(
+    FEATURE_AC_CHARTER.includes(digits) &&
+      PLAN_REPORTER_PROMPT.includes(`at most ${digits} characters`),
+    `prompts: both drafter-facing sites state the bound from the constant (${FEATURE_AC_CHARTER.includes(digits)}, ${PLAN_REPORTER_PROMPT.includes(`at most ${digits} characters`)})`,
   );
 }
 
