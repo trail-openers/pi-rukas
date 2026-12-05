@@ -43,6 +43,7 @@
  */
 
 import { childCodemodeWorkersEnv } from "./child-codemode.ts";
+import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { BLOCKED_SINGLE_CLAIM_ENV } from "./lean-blocked-single-claim-switch.ts";
@@ -196,6 +197,7 @@ export function buildChildEnv(
     if (reviewerScratchHomeEnabled() && reviewerWriteGuardEnabled()) {
       Object.assign(childEnv, reviewerScratchHomeEnv(role, childTmp));
     }
+    linkWarmJitiCache(childTmp);
     Object.assign(childEnv, childTempEnv(childTmp));
   }
   return childEnv;

@@ -94,6 +94,7 @@ Rendering the backlog itself — a panel at `/start`, so you see the agreed orde
 | `PI_ENSEMBLE_USER_EXTENSION` | unset | Absolute path or `npm:<pkg>` ref of an extra extension to forward to subagents, on top of the auto-discovered list. |
 | `PI_ENSEMBLE_AUTOSAVE` | unset | Set to `1` to opt into a deterministic session summary written to `vipune` on session quit ([#23](https://github.com/trail-openers/pi-rukas/issues/23)). Pure local extract — no LLM call. Off by default. |
 | `PI_ENSEMBLE_CHILD_CODEMODE_MAX_WORKERS` | `4` | How many codemode scripts one subagent child runs at once, stamped into the child's env as Pi's own `PI_CODEMODE_MAX_WORKERS` (Pi's default is `2`; each worker may use up to 256 MB). From Pi 1.4.0 a script that finds every worker busy waits up to 60 s for a free one instead of failing, so parallel codemode calls in a child queue rather than cost it a turn; below 1.4.0 the variable is inert. A value that is not a positive integer keeps the default. The stamp overrides an inherited `PI_CODEMODE_MAX_WORKERS`, and is absent when `PI_ENSEMBLE_CHILD_CODEMODE=0`. Reader: `childCodemodeWorkersEnv` (`child-codemode.ts`). |
+| `PI_ENSEMBLE_CHILD_EXTENSION_LOAD` | `source` | How each subagent child gets the pi-rukas extension compiled: `source` (compile the TypeScript in the child, about 14 s on a cold child), `warm` (reuse the parent's jiti compile cache) or `aot` (load the bundles `bun run build:aot` built). Both fast paths fall back to `source` rather than failing a spawn. See [Child extension load](#child-extension-load). |
 
 **Outcome verification (PR17+):**
 
@@ -250,6 +251,30 @@ Variables only the wrapper reads appear in `pi-rukas-headless --capabilities` wi
 | `PI_ENSEMBLE_PLAN_TARGET_DIRS` | user (opt-in) | Comma- or colon-separated list of directories that may satisfy `start_plan_driver`'s `targetRepository`. By default a target resolves only against the session's own clone and the worktrees git has registered for it, so a repository cloned elsewhere in the filesystem is refused rather than silently planned into the session tracker. Set this to point at such a clone; each listed directory still has to prove (by its `origin` URL) that it clones the requested `host/owner/repo`, so an agent cannot aim a filing at an arbitrary path. Unset: no behaviour change. |
 
 Advanced (internal path overrides; rarely needed): `PI_ENSEMBLE_DIR`, `PI_ENSEMBLE_PROMPTS_DIR`, `PI_ENSEMBLE_PI_PROMPTS_DIR`, `PI_ENSEMBLE_PM_PROMPT`, `PI_ENSEMBLE_MODELS_CONFIG`, `PI_ENSEMBLE_RUNS_DIR`, `PI_ENSEMBLE_SKILLS_DIR` — override default file/directory locations (the authoritative description of `PI_ENSEMBLE_SKILLS_DIR` lives in [Skills and review lenses](#skills-and-review-lenses) below).
+
+## Child extension load
+
+Every subagent is a fresh `pi` that loads pi-rukas from TypeScript through Pi's jiti loader. jiti keeps its compile cache under `TMPDIR`, and each child gets its own fresh `TMPDIR`, so by default each child compiles the whole extension (about 14 MB of output) before its first model call. `PI_ENSEMBLE_CHILD_EXTENSION_LOAD` picks how a child avoids that. Measured with Pi 1.7.0 on one host, loading the extension through jiti:
+
+| Mode | Extension load in a child | What it needs |
+| --- | --- | --- |
+| `source` (default) | ~15 s | nothing |
+| `warm` | ~1.2 s | nothing |
+| `aot` | ~0.4 s | `bun run build:aot` after every install or pull |
+
+**`source`** is the default and the fallback for the other two: the child compiles the TypeScript into its own empty cache.
+
+**`warm`** links the parent's jiti cache (`<parent TMPDIR>/jiti`, already filled by the parent's own load) into the child's temp root as `jiti`. jiti keys each cache entry by source path and checks it against the source's hash, so an edited source file recompiles. The link is made only when that directory belongs to the current user; otherwise the child stays on `source`. If your Pi install keeps the jiti cache beside its loader (a `node_modules` next to it), children already share it and `warm` changes nothing.
+
+**`aot`** loads JavaScript bundles built ahead of time, so the child compiles nothing. Build them from `extension/`:
+
+```bash
+cd extension && bun run build:aot
+```
+
+That writes one bundle per extension a child is handed (`index.js` for the extension itself, `child-guards.js`, and one per `*-reporter.ts`) to `extension/aot/`, which is gitignored, and stamps the build with `aot/.built`. `./install.sh` runs it when bun is available. At spawn, each `--extension` path into `extension/src/` is swapped for its bundle. The swap is skipped, and the child loads TypeScript, when a bundle is missing or when any file under `extension/src/` is newer than the stamp, so a pull without a rebuild costs speed, not correctness. A skipped swap prints one `child-extension-load: aot not used (…)` warning naming the reason.
+
+Code a bundle includes must not locate files relative to its own module: in a bundle every module shares the bundle's location. Name install files from `extension-dir.ts` (`EXTENSION_DIR`, `SRC_DIR`), and never use a bare `__dirname`, which the bundler replaces with the build machine's path. `smoke-tests/test-child-extension-load.ts` builds the bundles and fails on either mistake.
 
 ## Skills and review lenses
 

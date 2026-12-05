@@ -592,6 +592,20 @@ If you must run an unpatched build on pi ≥ 1.5.2, the operator-side workaround
 
 PR: [#2382](https://github.com/trail-openers/pi-rukas/issues/2382)
 
+## Every subagent takes 10 s or more before its first model call
+
+### Symptom
+
+Each dispatched child sits silent for about 10–15 s before its first turn, every time, even for small roles.
+
+### Cause
+
+The child compiles the pi-rukas TypeScript from scratch: jiti's compile cache lives under `TMPDIR`, and every child gets a fresh `TMPDIR`. This is the default (`PI_ENSEMBLE_CHILD_EXTENSION_LOAD=source`).
+
+### Fix
+
+Set `PI_ENSEMBLE_CHILD_EXTENSION_LOAD=warm` to reuse the parent's cache, or `aot` after `cd extension && bun run build:aot` to load prebuilt bundles ([configuration](configuration.md#child-extension-load)). If the delay stays, look for a `child-extension-load: … not used/linked (…)` warning: it names why the child fell back to `source`, most often bundles older than the sources after a pull.
+
 ## Subagents fail to start after updating pi-rukas
 
 ### Symptom

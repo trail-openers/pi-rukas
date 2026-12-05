@@ -16,16 +16,14 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const HERE = path.dirname(fileURLToPath(import.meta.url));
+import { EXTENSION_DIR } from "../extension-dir.ts";
 
 /** The extension version, stamped on every run so a state file reads years later. */
 export function leanVersion(): string {
   try {
-    const pkg = JSON.parse(
-      fs.readFileSync(path.join(HERE, "..", "..", "package.json"), "utf8"),
-    ) as { version?: string };
+    const pkg = JSON.parse(fs.readFileSync(path.join(EXTENSION_DIR, "package.json"), "utf8")) as {
+      version?: string;
+    };
     return pkg.version ?? "unknown";
   } catch {
     return "unknown";

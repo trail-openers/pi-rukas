@@ -205,6 +205,9 @@ echo "    $(ls -1 "$PI_AGENT_DIR/skills" | wc -l | tr -d ' ') skills linked"
 if command -v bun >/dev/null 2>&1; then
   echo "==> Installing extension deps (bun)"
   (cd "$ENSEMBLE_DIR/extension" && bun install)
+  # The bundles PI_ENSEMBLE_CHILD_EXTENSION_LOAD=aot loads; unused in the default mode.
+  (cd "$ENSEMBLE_DIR/extension" && bun run build:aot >/dev/null) ||
+    echo "!! build:aot failed — children load the extension from source"
 elif command -v npm >/dev/null 2>&1; then
   echo "==> Installing extension deps (npm)"
   (cd "$ENSEMBLE_DIR/extension" && npm install)

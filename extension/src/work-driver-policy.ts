@@ -60,6 +60,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { Backend } from "./decision-backends.ts";
 import { type Decision, type DecisionWhere, decide } from "./decision-seam.ts";
+import { SRC_DIR } from "./extension-dir.ts";
 import { reporterPathFromArgs, statReporterPath } from "./reporter-preflight.ts";
 import { makeRunId, spawnSpecialist } from "./spawn.ts";
 import { trace } from "./trace.ts";
@@ -253,10 +254,7 @@ export const MERGE_POLICY_QUESTION =
 /** Doctrine files consulted, in order. Read-only; see work-driver-doctrine.ts. */
 export const DOCTRINE_FILES = ["AGENTS.md", "CLAUDE.md"] as const;
 
-const POLICY_REPORTER_PATH = path.join(
-  path.dirname(new URL(import.meta.url).pathname),
-  "policy-reporter.ts",
-);
+const POLICY_REPORTER_PATH = path.join(SRC_DIR, "policy-reporter.ts");
 
 /** Injectable spawn seam, so the decision path is testable offline. */
 export type PolicyJudgeFn = (
