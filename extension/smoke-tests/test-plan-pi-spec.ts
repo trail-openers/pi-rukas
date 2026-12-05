@@ -6,14 +6,16 @@
  * fail:
  *
  *   - the MAPPER is the only place a bound exists: `problem` is the TITLE clipped
- *     to 200 chars (never body prose), at most 12 criteria are embedded at 200
- *     chars each, `size` counts the ORIGINAL criteria, there is no `scope`, and
+ *     to `PI_SPEC_PROBLEM_MAX_CHARS` (never body prose), at most
+ *     `PI_SPEC_MAX_CRITERIA` criteria are embedded at `PI_SPEC_CRITERION_MAX_CHARS`
+ *     each, `size` counts the ORIGINAL criteria, there is no `scope`, and
  *     every run of ≥3 backticks/tildes is neutralised in problem and text. Every
  *     criterion is `verify: "test"` with no command, whatever its backticked span
  *     says: a command in drafted prose is text for a reviewer, never a check the
  *     executor runs.
- *   - the section is BOUNDED BY CONSTRUCTION: the worst-case render (12 × 200-char
- *     criteria + a 200-char title) is asserted under `PI_SPEC_SECTION_MAX_CHARS`,
+ *   - the section is BOUNDED BY CONSTRUCTION: the worst-case render (the criterion
+ *     ceiling times the criterion bound, plus a title at its own bound) is asserted
+ *     under `PI_SPEC_SECTION_MAX_CHARS`,
  *     so a widened bound fails here rather than at the forge.
  *   - PLACEMENT: the section sits at the TOP of the filed body — under the
  *     provenance italic line, above every drafted section — so prose below cannot
