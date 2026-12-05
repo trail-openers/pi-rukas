@@ -152,7 +152,6 @@ export const BASE_VERDICTS_B: BaseVerdict[] = [
   ["python3 scripts/order.py move 12 --why \"the merge guard holds merge words\"", "refused", "not-a-forge-command"],
   ["bun run scripts/merge-report.ts", "refused", "not-a-forge-command"],
   ["node scripts/merge-report.js", "refused", "not-a-forge-command"],
-  ["vipune add bash -c merge", "none"],
   ["vipune add bash merge", "none"],
   ["vipune add -c merge", "none"],
   ["vipune add --eval merge", "none"],

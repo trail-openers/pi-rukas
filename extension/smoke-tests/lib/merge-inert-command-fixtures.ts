@@ -40,14 +40,14 @@ export const INERT: string[] = [
   'python3 scripts/order.py move 12 --why "the merge guard holds merge words"',
   "bun run scripts/merge-report.ts",
   "node scripts/merge-report.js",
-  // A shell named in an inert command's PROSE: `vipune add bash -c merge` execs
-  // vipune with four arguments and `bash` is never the command word. This is the
-  // reported false hold; the shell's own file run is the held row beside it.
-  "vipune add bash -c merge",
+  // A shell named in an inert command's PROSE with NO code flag beside it: the
+  // segment pairs nothing, so it is prose. The same line with a code-taking flag
+  // (`vipune add bash -c merge`) is a HELD row: the guard cannot tell the head's
+  // own `-c` switch from a shell hand-off, and the pairing is what it can see.
   "vipune add bash merge",
-  // A code-taking FLAG is read only in a segment whose command word is a shell or
-  // interpreter: `-c` in another tool's arguments is that tool's own flag (a grep,
-  // a diff, a formatter), not code.
+  // A code-taking flag with NO shell or interpreter word in the segment: `-c` /
+  // `--eval` spelled in another tool's arguments is that tool's own flag (a grep,
+  // a diff, a formatter), and no program is named that could read a payload.
   "vipune add -c merge",
   "vipune add --eval merge",
   "vipune add 'eval merge'",
@@ -174,6 +174,14 @@ export const HELD: string[] = [
   "tail f bash -ce 'gh pr merge 1'",
   "du f bash -E 'gh pr merge 1'",
   "nl f bash -Ee 'gh pr merge 1'",
+  // The same shape on a head whose own option set the guard does not know. The
+  // line execs `vipune` and `bash` never runs, but the segment pairs a code-taking
+  // flag with a shell word exactly as the rows above do, and the guard cannot tell
+  // the head's own `-c` switch from a shell hand-off. HOLD WINS: releasing this row
+  // would release `echo ok sh -c 'gh pr merge 1'` with it. The forge words sit
+  // outside the quotes so the trigger sees the shape — a row the trigger never
+  // reads would answer `none` for the boring reason and prove nothing.
+  "vipune add bash -c gh pr merge 1",
   "id f node -e \"require('child_process').execSync('glab mr merge 4')\"",
   "ls f deno eval 'gh pr merge 1'",
   // A code-taking flag whose payload is a WORD the guard cannot read (`-` reading

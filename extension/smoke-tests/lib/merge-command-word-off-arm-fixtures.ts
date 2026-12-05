@@ -60,7 +60,9 @@ export const NEWLY_RELEASED: string[] = [
   "bun run scripts/merge-report.ts",
   "node scripts/merge-report.js",
   "python3 scripts/merge.py",
-  "vipune add bash -c merge",
+  // #2390 fix wave — NOT a release: this shape pairs a code-taking flag with a
+  // shell word in one segment, and the guard cannot tell the head's own `-c`
+  // switch from a shell hand-off, so it is held. The row lives in HELD.
   "vipune add bash merge",
   "vipune add -c merge",
   "vipune add --eval merge",
