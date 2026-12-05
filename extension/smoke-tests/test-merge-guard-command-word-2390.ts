@@ -32,7 +32,7 @@ import type { MergeCommand } from "../src/merge-allowlist.ts";
 import { readMergeCommand } from "../src/merge-allowlist.ts";
 import { isCommandWordExempt } from "../src/merge-command-word.ts";
 import { LAUNCHING_HEADS } from "../src/merge-command-words.ts";
-import { HELD, INERT } from "./lib/merge-inert-command-fixtures.ts";
+import { HELD, INERT, OVERHOLD_NOT_PROVEN } from "./lib/merge-inert-command-fixtures.ts";
 import { REFUSED } from "./lib/merge-allowlist-fixtures.ts";
 import {
   GOOD_ENTRIES,
@@ -88,9 +88,25 @@ for (const cmd of HELD) {
 }
 
 for (const cmd of HELD) {
+  if (OVERHOLD_NOT_PROVEN.includes(cmd)) continue; // pinned below, for a narrower claim
   assert(!isCommandWordExempt(cmd), `not exempt: ${JSON.stringify(cmd.slice(0, 70))}`);
   const m = readMergeCommand(cmd);
   assert(m.kind === "refused", `still held: ${JSON.stringify(cmd.slice(0, 70))} (${show(m)})`);
+}
+
+// #2390 fix wave 2 — the accepted over-holds. These two rows spell no forge and no
+// merge verb pair, so the trigger never fires and the classifier answers `none` for
+// them anyway; the claim pinned here is the narrower one the guard actually makes —
+// the command-word predicate declines to PROVE them inert, because a runner word
+// (`bash`) beside a quoted multi-word string, and a long code-option NAME with its
+// payload glued after `=`, are the shapes of a hand-off the guard cannot rule out.
+// Releasing either would release `bash "…"` and `vim --cmd=…` with it, and hold wins.
+for (const cmd of OVERHOLD_NOT_PROVEN) {
+  assert(!isCommandWordExempt(cmd), `over-hold: the predicate declines to excuse ${JSON.stringify(cmd)}`);
+  assert(
+    HELD.includes(cmd),
+    `every over-hold row is also a HELD row: ${JSON.stringify(cmd)}`,
+  );
 }
 
 // The exemption is one answer in the classifier, not a new gate: no #962 bypass

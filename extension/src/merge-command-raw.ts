@@ -107,6 +107,50 @@ export function rawSegments(src: string): string[] {
 }
 
 /**
+ * The quote SPANS of one raw segment — the text inside each `'…'` or `"…"`, in
+ * order, with the quote characters removed. Bash's quote removal hides both the
+ * quotes and the spaces they protected, so this is the only text that still shows
+ * which words were one quoted token and how many spaces each carried.
+ */
+function quotedSpans(rawSegment: string): string[] {
+  const out: string[] = [];
+  let quote: string | undefined;
+  let body = "";
+  for (const ch of rawSegment) {
+    if (quote !== undefined) {
+      if (ch === quote) {
+        out.push(body);
+        body = "";
+        quote = undefined;
+      } else body += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      body = "";
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether a word of a raw segment was spelled with a quote AND carries a space
+ * INSIDE that quote — the shape a launcher or a runner takes as the command line
+ * (`ssh host 'gh pr merge 1'`, `bash -i "gh pr merge 17"`).
+ *
+ * It is read off the RAW text because the lexer performs bash's quote removal: the
+ * word list cannot say which word was quoted. A quoted single word (`vipune add
+ * "the ssh host ran the merge guard"`) is ordinary prose and must stay released,
+ * which is why the spaces are counted per QUOTE SPAN and never over the segment's
+ * whitespace-separated tokens — one quoted prose word splits into tokens like
+ * `"run`, `gh`, `merge 12 once`, and a token that merely happens to hold a space
+ * would make every prose write look like a hand-off.
+ */
+export function rawQuotedPayload(rawSegment: string): boolean {
+  return quotedSpans(rawSegment).some((s) => /[ \t]/.test(s));
+}
+
+/**
  * Whether a wrapper word makes its segment unprovable or runs one of its own
  * arguments, judged on the RAW segment text — the lexer removes the quotes that
  * mark a word as the wrapper's argument, so this is the one place that can still

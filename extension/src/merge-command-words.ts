@@ -393,3 +393,80 @@ export const CODE_RUNNING_HEADS = new Set([
   ...INTERPRETERS,
   "eval",
 ]);
+
+/**
+ * The ONE list the argument-position rule of `merge-command-word.ts` reads: a word
+ * of a segment that, sitting among the ARGUMENTS, can take a quoted word and RUN
+ * it. The classes, each a different way a word gets executed — a launcher
+ * (`ssh host 'CMD'`), a shell, an interpreter, a text-processing program whose
+ * operand IS a program (`awk`, `sed`, `ed`), an editor with a run-command flag
+ * (`vim -c '…'`, `emacs -x '…'`), a package manager, a wrapper that execs its own
+ * argument (`nohup`, `watch`, `setsid`) or sees through to one (`env`, `sudo`,
+ * `timeout`), and the fetch-and-run words (`xargs`, `eval`, `parallel`).
+ *
+ * Membership and the reason for each name live here, beside the rest of the
+ * vocabulary, rather than beside the walk that asks it. The `awk`/`sed`/editor
+ * names are spelled out because they belong to none of the sets above and each
+ * runs a word of its argv: `awk 'system(…)'` executes its operand and `vim -c`
+ * runs the command its flag names. The rule that reads this list asks NO flag,
+ * so it never needs to know a tool's option set — only that a payload-shaped word
+ * beside such a word is one the guard has not opened.
+ */
+export const RUNNER_WORDS: ReadonlySet<string> = new Set([
+  ...CODE_RUNNING_HEADS,
+  ...LAUNCHING_HEADS,
+  ...PACKAGE_MANAGERS,
+  // The wrappers that exec one of their OWN arguments (`nohup CMD`, `watch CMD`,
+  // `setsid CMD`, `script`, `parallel`) and the ones bash sees through to a payload
+  // word the guard never judged (`env`, `sudo`, `timeout`, `nice`, `time`, `stdbuf`,
+  // `command`, `builtin`, `doas`, `ionice`, `caffeinate`, `gtimeout`). The same
+  // names `wrapperDenies` reads when the WRAPPER stands in command position; here
+  // they sit among the ARGUMENTS, where `unwrap` has not skipped them and the head
+  // rule never fires. Hold wins on the shared names, so they are spelled out rather
+  // than imported across the module boundary.
+  "nohup",
+  "watch",
+  "script",
+  "setsid",
+  "parallel",
+  "env",
+  "command",
+  "builtin",
+  "exec",
+  "sudo",
+  "doas",
+  "timeout",
+  "gtimeout",
+  "nice",
+  "ionice",
+  "stdbuf",
+  "time",
+  "caffeinate",
+  // The two text-processing programs whose OPERAND is a program: `awk 'system(…)'`
+  // and `sed -e 'e gh …'` run the word they are handed. `sed` and `ed` are already
+  // on `DENIED_WORDS` and are refused wherever they sit.
+  "awk",
+  "gawk",
+  "mawk",
+  "nawk",
+  "sed",
+  "ed",
+  "ex",
+  // Editors with a run-command flag: `vim -c CMD`, `nvim -c CMD`, `emacs -x CMD`
+  // (or `--eval`) execute their argument.
+  "vim",
+  "vi",
+  "nvim",
+  "emacs",
+  // The tracing and priority wrappers that exec their argument exactly as `nohup`
+  // does: `strace -f CMD`, `ltrace CMD`. `open`/`xdg-open` hand their argument to a
+  // program the guard cannot see (`open 'gh pr merge 1'` asks the desktop to run
+  // it), which is the same trust question a launcher asks.
+  "strace",
+  "ltrace",
+  "xtrace",
+  "perf",
+  "valgrind",
+  "open",
+  "xdg-open",
+]);

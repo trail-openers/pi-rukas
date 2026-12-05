@@ -99,9 +99,36 @@ const LAST_SUFFIX = /\.([a-z0-9]+)$/i;
  * clusters held `vipune add "…" --no-hybrid`, a reported false hold.
  */
 const CODE_LETTERS = "cepr";
-const CODE_LONG_NAMES = "eval|command|print|exec|run|expression|code|cmd";
+const CODE_LONG_NAMES = "eval|command|print|exec|execute|run|expression|code|cmd";
 const CODE_FLAG_SHORT_RE = new RegExp(`^-[a-z]*[${CODE_LETTERS}][a-z0-9]*`, "i");
 const CODE_FLAG_LONG_RE = new RegExp(`^--(?:${CODE_LONG_NAMES})(?:[=]|$)`, "i");
+
+/**
+ * The same LONG code-option names asked as a NAME rather than a prefix, so
+ * `--cmd` and `--exec` both read as a flag carrying code while `--no-hybrid` and
+ * `--evaluate` do not. One list with `CODE_FLAG_LONG_RE`, so the two forms cannot
+ * drift apart.
+ */
+const CODE_LONG_NAME_RE = new RegExp(`^--(?:${CODE_LONG_NAMES})$`, "i");
+
+/**
+ * Whether one word is a code-taking flag whose payload is GLUED into the SAME word
+ * — `-e"system('gh pr merge 1')"`, `-c"gh pr merge 17"`, `--eval="require(…)"`, or
+ * the bare `-` that reads the program from stdin. That single word IS the code the
+ * guard never opened, which is what makes it payload-shaped.
+ *
+ * A flag standing alone (`-c`, `--eval`, `--cmd`) is NOT: its argument is the next
+ * word, which may be ordinary prose (`vipune add -c merge`, `vipune add --eval
+ * merge`), and reading a spaced flag as a payload holds every command that carries
+ * such a switch anywhere — the over-refusal #2390 exists to remove.
+ */
+export function isGluedCodeFlag(w: string): boolean {
+  if (w === "-") return true; // `python3 - <<EOF`, `node -`: the program from stdin
+  const eq = w.indexOf("=");
+  if (eq > 0) return isCodeTakingFlag(w) && w.slice(eq + 1) !== "";
+  if (w.startsWith("--")) return false; // a spaced long option carries no payload here
+  return CODE_FLAG_SHORT_RE.test(w) && w.replace(/^-[a-zA-Z]+/, "") !== "";
+}
 
 /**
  * Whether one word is a flag whose argument is code (see the block above). The
@@ -116,6 +143,22 @@ export function isCodeTakingFlag(w: string): boolean {
   if (w === "-") return true; // `python3 - <<EOF`, `node -`: the program from stdin
   if (CODE_FLAG_SHORT_RE.test(w) || CODE_FLAG_LONG_RE.test(w)) return true;
   return w !== "-" && EVAL_WORD.test(w);
+}
+
+/**
+ * Whether one word is a LONG option whose NAME says its argument is code
+ * (`--cmd`, `--command`, `--eval`, `--exec`, `--execute`, `--print`, `--run`,
+ * `--expression`, `--code`), or that name with a payload glued after `=`.
+ *
+ * The name is matched exactly, never as a prefix: `--no-hybrid`, `--merge` and
+ * `--evaluate` are not code options and holding them is the over-refusal #2390
+ * exists to remove. `isCodeTakingFlag` reads the same names as a PREFIX because it
+ * must see a payload glued straight onto the option; this is the form the
+ * argument-position rule asks, where the payload is the word AFTER the flag and
+ * the flag itself must stand alone.
+ */
+export function isLongCodeFlagName(w: string): boolean {
+  return CODE_LONG_NAME_RE.test(w) || CODE_FLAG_LONG_RE.test(w);
 }
 
 /**
