@@ -68,13 +68,35 @@ export const MAX_UNTERMINATED_LINE_CHARS = 1024 * 1024;
 export function attachNewlineLineReader(
   stdout: NodeJS.ReadableStream | null | undefined,
   onLine: (line: string) => void,
+  opts: {
+    /** Called with the byte length of every read the stream handed the reader, before any line was
+     *  cut from it. Production has no use for it; a test that must prove the pipe really tore a line
+     *  at a given offset cannot ask `onLine` (one entry per completed line says nothing about reads)
+     *  and must not hang its own `data` listener beside the reader's, because a listener the stream
+     *  did not expect is observed to change whether the queued `end` is delivered. */
+    witness?: (bytes: number) => void;
+    /** Called once the stream has ended and the final line, if any, has been handed to `onLine`.
+     *  It is the reader's own word for "no more bytes will come", which is what a caller waiting to
+     *  close a child's stdin needs: closing it on the last LINE races the last read. */
+    onEnd?: () => void;
+  } = {},
 ): { close: () => void } {
   let pending = "";
   // One decoder per reader, for the whole life of the stream: it is what lets a character whose
   // bytes straddle two pipe reads reach `onLine` as the character the child wrote.
   const decoder = new StringDecoder("utf8");
   const handleData = (d: Buffer | string): void => {
+    opts.witness?.(typeof d === "string" ? Buffer.byteLength(d, "utf8") : d.length);
     pending += typeof d === "string" ? d : decoder.write(d);
+    scan();
+    // The clip is on the un-terminated remainder and runs AFTER the scan above: everything the scan
+    // did not hand over is text whose `\n` has not arrived, so clipping it gives up nothing a
+    // completed line needed. Clipping before the scan would cut a line the child had finished.
+    if (pending.length > MAX_UNTERMINATED_LINE_CHARS) {
+      pending = pending.slice(-MAX_UNTERMINATED_LINE_CHARS);
+    }
+  };
+  const scan = (): void => {
     let nl = pending.indexOf("\n");
     while (nl >= 0) {
       const line = pending.slice(0, nl);
@@ -84,12 +106,6 @@ export function attachNewlineLineReader(
       // line stays, because it is a byte of the child's output and not this reader's business.
       onLine(line.endsWith("\r") ? line.slice(0, -1) : line);
       nl = pending.indexOf("\n");
-    }
-    // The clip is on the un-terminated remainder and runs AFTER the scan above: everything the loop
-    // did not hand over is text whose `\n` has not arrived, so clipping it gives up nothing a
-    // completed line needed. Clipping before the scan would cut a line the child had finished.
-    if (pending.length > MAX_UNTERMINATED_LINE_CHARS) {
-      pending = pending.slice(-MAX_UNTERMINATED_LINE_CHARS);
     }
   };
   const handleEnd = (): void => {
@@ -103,6 +119,7 @@ export function attachNewlineLineReader(
       pending = "";
       onLine(line);
     }
+    opts.onEnd?.();
   };
   stdout?.on("data", handleData);
   stdout?.on("end", handleEnd);

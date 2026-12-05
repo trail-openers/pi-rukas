@@ -332,6 +332,10 @@ export function attachStdoutLinePump(opts: {
     agentEnd: PiJsonEvent | null;
     assistantMessageEnd: PiJsonEvent | null;
   }) => void;
+  /** Passed through to the reader; see `attachNewlineLineReader`. */
+  witness?: (bytes: number) => void;
+  /** Passed through to the reader; see `attachNewlineLineReader`. */
+  onEnd?: () => void;
 }): {
   lines: () => number;
   /** The instant the last non-echo line arrived — the inactivity poll's clock. */
@@ -381,6 +385,7 @@ export function attachStdoutLinePump(opts: {
         traceWarn(`stdout pump: observer failed: ${String(err)}`);
       }
     },
+    { witness: opts.witness, onEnd: opts.onEnd },
   );
   return {
     lines: () => lines,

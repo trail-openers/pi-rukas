@@ -98,15 +98,18 @@ const waitOnStdin = (): void => {
 };
 
 if (unterminated) {
-  // The flush an exiting child's last write produces, seen from outside it. Bun delivers the queued
-  // stdout `end` only while the child has not started reading its other stdio — a stdin `resume()`
-  // before this point swallows it, and the parent sits waiting for a flush the child already did. So
-  // the wait is ATTACHED here and STARTED on `close`, which is the child's own word for "the write
-  // side is drained"; the timer is the same trip on a platform that delivers the flush without a
-  // `close` for us to hang the resume on.
-  process.stdout.once("close", waitOnStdin);
-  process.stdout.end();
-  setTimeout(waitOnStdin, 0);
+  // The flush this row is about is the PARENT'S, not this child's: stdout's queued `end` is what
+  // lets the reader hand over a final line that ended without a newline. The parent only receives
+  // that `end` once this child has no reason left to run — a child that resumed its stdin is
+  // waiting on a command that will never come, so it sits with the pipe open and the parent sits to
+  // its bound. So the unterminated child touches NO stdin at all and keeps no handle open: the event
+  // loop empties, and the runtime closes the write side, which is what a real `pi` whose stdin ended
+  // does. Nothing here closes `process.stdout` either — that `end` is the event under test, and a
+  // fixture that raises it itself would only be proving the fixture.
+  //
+  // The timer is a bound, not the mechanism: a runtime that kept the loop alive on some handle we
+  // did not open would otherwise leave this child running past the row's patience.
+  setTimeout(() => process.exit(0), 250);
 } else {
   waitOnStdin();
 }

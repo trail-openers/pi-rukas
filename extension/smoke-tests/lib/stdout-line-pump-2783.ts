@@ -112,11 +112,12 @@ export interface PumpDrive {
   spawnError: () => string | undefined;
   /** The child's exit code once it is gone, `null` while it runs. */
   childExitCode: () => number | null;
-  /** Where the STREAM put its chunk boundaries, as `data` lengths in arrival order. A row that
-   *  drives a chunking shape reads this rather than trusting the offsets it asked the child for:
-   *  the pipe may coalesce two writes into one read, and a row whose subject is a boundary must
-   *  assert that the boundary it is about actually arrived. */
-  chunkLengths: () => number[];
+  /** The bytes the stream handed the reader, one entry per line it was handed, as UTF-8 byte
+   *  lengths. A row that drives a chunking shape reads this rather than trusting the offsets it
+   *  asked the child for: the pipe may coalesce two writes into one read, and a row whose subject is
+   *  a boundary must assert that the boundary it is about actually arrived — for a torn line that
+   *  means the reader was handed a prefix and then the rest, not the whole line at once. */
+  lineByteLengths: () => number[];
   /** Kill the child and close every listener this drive owns. */
   stop: () => void;
 }
@@ -159,13 +160,7 @@ export function driveRealChildPump(
   });
 
   const seenLines: string[] = [];
-  const chunkLengths: number[] = [];
-  // The chunking witness, hung alongside the reader's own `data` listener: `data` is emitted to
-  // every listener in turn, so a second one costs the reader nothing and records where the stream
-  // really cut the child's bytes.
-  child.stdout?.on("data", (d: Buffer) => {
-    chunkLengths.push(d.length);
-  });
+  const seenBytes: number[] = [];
   const agentEnds: PiJsonEvent[] = [];
   const rawEvents: PiJsonEvent[] = [];
   const assistantMessageEnds: PiJsonEvent[] = [];
@@ -180,16 +175,18 @@ export function driveRealChildPump(
   // helper so a row cannot pass on the completion's word for its own close — `stdinEnded()` reads
   // the handle, and the child's exit is the third independent witness.
   let completed = false;
-  const completePrompt = (): void => {
-    if (completed) return;
-    completed = true;
+  const endStdin = (): void => {
     try {
       child.stdin?.end();
     } catch {
       /* the child is already gone; the rows read the handle and the exit, not this call */
     }
   };
-
+  const completePrompt = (): void => {
+    if (completed) return;
+    completed = true;
+    endStdin();
+  };
   const handler = createStdoutLineHandler({
     start: Date.now(),
     inFlightTools,
@@ -220,10 +217,25 @@ export function driveRealChildPump(
       // The pump's own view, recorded before the handler parses anything: a row that wants to know
       // whether a line reached the pump whole asks THIS, not what survived `JSON.parse`.
       seenLines.push(line);
+      // Where the pipe cut the child's bytes, taken from the reader's own `data` path rather than a
+      // second listener hung beside it: bun's child stdout was observed to withhold the queued `end`
+      // — the flush row (7) turns on that event — from a stream carrying a listener the reader did
+      // not put there. `witness` is the reader's, so the set stays the one the reader expects.
       return handler(line);
     },
     onLine: (res) => {
       if (res.assistantMessageEnd) assistantMessageEnds.push(res.assistantMessageEnd);
+    },
+    witness: (bytes) => {
+      seenBytes.push(bytes);
+    },
+    // Production's completion closes stdin on the `agent_end` LINE. Here that races the stream's last
+    // read: the pipe can still be carrying bytes the reader has not seen, and closing the parent's
+    // read side under it loses both the read and the queued `end` the flush row is about. So the close
+    // waits for the reader's own word that no byte will follow — which is also what a child that ends
+    // its answer with a newline reaches, one turn after its last line.
+    onEnd: () => {
+      completePrompt();
     },
   });
 
@@ -251,7 +263,7 @@ export function driveRealChildPump(
     childExited: () => exited,
     childExitCode: () => exitCode,
     spawnError: () => spawnError,
-    chunkLengths: () => chunkLengths,
+    lineByteLengths: () => seenBytes,
     stop: () => {
       pump.close();
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -271,13 +283,18 @@ export function driveRealChildPump(
  * chunks. `listeners()` reads the live counts, so the row asserts the detachment rather than being
  * told it happened.
  */
-export function driveReaderOverPassThrough(): {
+export function driveReaderOverPassThrough(opts: { highWaterMark?: number } = {}): {
   lines: string[];
   stream: PassThrough;
   listeners: () => { data: number; end: number };
   close: () => void;
 } {
-  const stream = new PassThrough();
+  const stream = new PassThrough(
+    // A reader over a child's stdout is a `data` consumer, and the water mark only governs how much
+    // the stream buffers ahead of one — it must not decide whether a row can hand the reader a whole
+    // chunk, which is what a row about a line bigger than the bound needs.
+    opts.highWaterMark === undefined ? undefined : { highWaterMark: opts.highWaterMark },
+  );
   const seenLines: string[] = [];
   const reader = attachNewlineLineReader(stream, (line) => {
     seenLines.push(line);
@@ -301,6 +318,52 @@ export function driveReaderOverPassThrough(): {
  * and `false` therefore means "this child was still sitting on its open stdin when the backstop
  * fired", which is the hang the issue describes — not a slow machine.
  */
+/**
+ * The reader's FINAL line, once the stream has flushed it.
+ *
+ * A row that asks what the bounded reader was left holding cannot read `drive.lines` at the moment it
+ * makes its assertion: a child whose line is never terminated only hands its remainder over on the
+ * stream's `end`, and that follows the child's death. Polling for the line rather than sampling it is
+ * the difference between asserting on the flushed window and asserting on a mid-stream snapshot of a
+ * buffer still being clipped. `ms` bounds the wait; a row whose subject is the absence of a line
+ * still gets `undefined` and says so.
+ */
+export function waitForFlushedLine(drive: PumpDrive, ms = 1500): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const tick = setInterval(() => {
+      if (drive.lines.length > 0 || Date.now() - started > ms) {
+        clearInterval(tick);
+        resolve(drive.lines.at(-1));
+      }
+    }, 10);
+  });
+}
+
+/** One `agent_end` whose text carries `text`, in the shape Pi stamps it. Owned by the lib so both
+ *  files of the case stamp events identically — a row that hand-built its own envelope would be
+ *  testing a shape the pump never sees. */
+/** The text the pump's handler read back out of a parsed `agent_end`, through the project's own
+ *  event shape rather than a hand-made one — if `PiJsonEvent` moved, every row that reads a line back
+ *  moves with it. */
+export function textOf(event: PiJsonEvent | undefined): unknown {
+  return event?.messages?.[0]?.content?.[0]?.text;
+}
+
+export function agentEndLine(text: string): string {
+  return JSON.stringify({
+    type: "agent_end",
+    messages: [{ role: "assistant", stopReason: "endTurn", content: [{ type: "text", text }] }],
+  });
+}
+
+/** One turn of the event loop, enough for a `data` listener to have been handed what was written to
+ *  a stream this process owns. A row about the reader's own logic needs this and nothing longer; the
+ *  rows about a real child wait on the child's exit instead, which is a fact rather than a timeout. */
+export function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 export function waitForChildExit(drive: PumpDrive, ms: number): Promise<boolean> {
   return new Promise((resolve) => {
     const started = Date.now();
