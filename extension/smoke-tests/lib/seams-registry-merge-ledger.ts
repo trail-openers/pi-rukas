@@ -223,7 +223,7 @@ export const SEAMS_MERGE_LEDGER: Seam[] = [
       READ_ONLY_GH:
         "the gh read allowlist, read by merge-allowlist.ts's isReadOnlyGh (pinned by test-merge-guard-allowlist.ts's read rows)",
     },
-    canary: { symbol: "GH_NON_LANDING_PAIRS", importer: "merge-command-word.ts" },
+    canary: { symbol: "GH_NON_LANDING_PAIRS", importer: "merge-command-gh-pair.ts" },
   },
   {
     // #2390 — the word-level helpers (quote/escape readability, the deny test, the
