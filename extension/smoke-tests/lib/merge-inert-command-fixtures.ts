@@ -65,7 +65,7 @@ export const INERT: string[] = [
   "vipune add scripts/curl-report.md merge",
   // Chains and lists whose every command word is inert.
   "ls extension/src/forge-merge.ts && echo merge",
-  'vipune search "merge guard"; echo done',
+  'vipune search "merge guard"; echo "merge the branch"',
   "rg merge extension/src/merge-guard.ts",
   "sort f | uniq",
   // Non-landing gh subcommands are never a landing command, whatever their
@@ -81,11 +81,10 @@ export const INERT: string[] = [
   "gh alias set m 'pr merge'",
   "gh issue view 2390 --json title",
   "gh pr view 3 --json merges",
-  // A long prose write: the bound must not reach an exempt command (R8). Past the
-  // size bound on purpose — `readMergeCommand` must still answer `none`, which is
-  // what the inert-text write test pins for a heredoc (1559) and what this rule
-  // owes the same command spelled as a quoted argument.
-  `vipune add "${"the merge guard holds a merge word in its arguments. ".repeat(220)}"`,
+  // A long prose write: R8 puts a size bound on the predicate itself, so a command
+  // past 8000 characters is NOT excused and `analysisBound` answers it as
+  // `too-large`. The row lives in the HELD table beside its own reason; the short
+  // form of the same command is the `none` the rows above pin.
   "",
 ];
 

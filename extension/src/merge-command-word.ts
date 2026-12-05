@@ -64,6 +64,7 @@
  */
 
 import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
+import { MERGE_COMMAND_SIZE_BOUND } from "./merge-size.ts";
 
 /**
  * The switch (#2390 R7). `PI_ENSEMBLE_MERGE_GUARD_COMMAND_WORD=0` restores the
@@ -138,6 +139,29 @@ const DENIED_WORDS = new Set([
   "uvx",
   "pnpx",
   "dlx",
+  // Shell reserved words: `for`/`while`/`if`/`case` and the rest are parsed by bash
+  // itself and are not commands at all, so an allowlist that named only executables
+  // would have to treat one as an inert head. It must not: `for x in merge; do vipune
+  // add x; done` runs a body this predicate has not read, and the loop head is the
+  // word that builds the command bash execs. Naming them denied keeps every one of
+  // them held, which is the fail-safe direction for a positive allowlist.
+  "if",
+  "then",
+  "elif",
+  "else",
+  "fi",
+  "case",
+  "esac",
+  "for",
+  "foreach",
+  "select",
+  "until",
+  "while",
+  "do",
+  "done",
+  "in",
+  "coproc",
+  "function",
 ]);
 
 /**
@@ -745,6 +769,11 @@ function deniedText(w: string): boolean {
  */
 export function isCommandWordExempt(command: string): boolean {
   if (!commandWordExemptionEnabled()) return false;
+  // #2390 R8 — the predicate declines a command past the classifier's own size
+  // bound. Such a command takes today's path (the bound refuses it as `too-large`
+  // before the grammar is reached), so the exemption never becomes a way round the
+  // bound, and the word walk never runs over an input the guard treats as hostile.
+  if (command.length > MERGE_COMMAND_SIZE_BOUND) return false;
   // #2390 R4 — a git alias/helper body is a command line git hands to a shell.
   if (GIT_HELPER.test(command)) return false;
   // A `$((` arithmetic expansion is mis-segmented by the shared lexer (see

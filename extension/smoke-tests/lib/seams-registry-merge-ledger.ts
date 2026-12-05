@@ -189,4 +189,24 @@ export const SEAMS_MERGE_LEDGER: Seam[] = [
     pending: {},
     canary: { symbol: "refuseTooLarge", importer: "merge-size.ts" },
   },
+  {
+    // #2390 — the command-word exemption. Same reasoning as the bound's entry: the
+    // module graph stays satisfied while `classify` quietly stops asking the
+    // predicate anything, and every table would then agree with a guard that holds
+    // everything. The canary is pinned to the classifier's call site.
+    file: "merge-command-word.ts",
+    pending: {},
+    testOnly: {
+      // The switch's reader — exported for the headless roster and the switch test;
+      // production reaches it only through `isCommandWordExempt` in this module.
+      commandWordExemptionEnabled:
+        "the switch reader; pinned by test-merge-command-word-switch.ts and paired in LIVE_INPUTS",
+      // The R11 wrapper, read only by the classifier. `unwrapMergeTimeout` is the
+      // one place that decides `timeout` is transparent, so deleting it would
+      // silently put the field's false hold back.
+      unwrapMergeTimeout:
+        "the R11 timeout wrapper; pinned by test-merge-guard-command-word-2390.ts's timeout rows",
+    },
+    canary: { symbol: "isCommandWordExempt", importer: "merge-allowlist.ts" },
+  },
 ];

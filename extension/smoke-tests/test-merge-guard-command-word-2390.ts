@@ -61,14 +61,21 @@ for (const cmd of INERT) {
 }
 assert(!isCommandWordExempt(""), "an empty command proves nothing and is not excused");
 
-// The bound must not reach an exempt command: a 9 kB prose memory write is a
-// write, not an unreadable merge (R8). If the exemption ran after the bound,
-// this row would answer `too-large`.
-const longProse = `vipune add "${"the merge guard holds a merge word in its arguments. ".repeat(220)}"`;
+// The bound the predicate imposes on itself (R8, reading `MERGE_COMMAND_SIZE_BOUND`):
+// past 8000 characters the predicate declines and the classifier's size bound
+// answers, so a long prose write is held exactly as it was before this rule.
+const longProse = `vipune add "${"run gh pr merge after the guard review. ".repeat(280)}"`;
 assert(longProse.length > 8000, `the long prose write is past the bound (${longProse.length})`);
+assert(!isCommandWordExempt(longProse), "a past-bound command is not excused by the predicate (R8)");
 assert(
-  readMergeCommand(longProse).kind === "none",
-  "a long exempt command is not held by the size bound",
+  readMergeCommand(longProse).kind === "refused",
+  "a past-bound prose write is still held, by the size bound as before (R3/R8)",
+);
+const shortProse = `vipune add "${"the merge guard holds a merge word in its arguments. ".repeat(100)}"`;
+assert(shortProse.length <= 8000, `the short prose write is under the bound (${shortProse.length})`);
+assert(
+  readMergeCommand(shortProse).kind === "none",
+  "the same command under the bound is excused — the boundary is the predicate's size, not the shape",
 );
 
 // ------------------------------------------------------------ not a way round the guard
