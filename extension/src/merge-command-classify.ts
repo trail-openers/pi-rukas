@@ -17,6 +17,21 @@
 import { CODE_SUFFIXES, DENIED_WORDS, FORGE_CLIS } from "./merge-command-words.ts";
 
 /**
+ * Whether the #2390 command-word exemption is on (#2390 R7).
+ *
+ * It lives beside the other word-level questions the classifier asks, so the
+ * predicate (`merge-command-word.ts`) and the `timeout` wrapper
+ * (`unwrapMergeTimeout`, called from `merge-allowlist.ts`) consult ONE reader:
+ * both halves are #2390 changes, and the switch's promise is that `"0"` restores
+ * the pre-#2390 classifier byte for byte, so BOTH must step aside for it. Read at
+ * CALL time — the merge smoke files pin both arms in one bun process, and a
+ * load-time read would let one file's pin decide the arm for the next.
+ */
+export function commandWordExemptionEnabled(): boolean {
+  return process.env.PI_ENSEMBLE_MERGE_GUARD_COMMAND_WORD !== "0";
+}
+
+/**
  * An interpreter or shell asked to EVALUATE a string rather than run a file
  * (`node eval …`, `deno eval …`, `irb -e …`). A leading dash never reaches here:
  * `-e` and `--eval` are read as code-taking flags in `deniedWord`, so this is the
@@ -46,34 +61,66 @@ export const LAST_SUFFIX = /\.([a-z0-9]+)$/i;
 
 /**
  * A flag whose argument is code: a SHORT cluster holding `c`, `e` or `p`
- * (`-c`, `-e`, `-lc`, `-Eux`), or one of the long forms (`--eval`, `--print`,
- * `--command`, `--exec`). This is the inline-code half of #2390 R1 — `bun -e
- * merge` is held by its flag while `bun run x.ts` carries no such flag.
+ * (`-c`, `-e`, `-lc`, `-Eux`), a short option whose VALUE is glued to it
+ * (`-Eenforce`, which `bash -E gh pr merge 1` runs as code), or one of the long
+ * forms (`--eval`, `--print`, `--command`, `--exec`). This is the inline-code half
+ * of #2390 R1 — `bun -e merge` is held by its flag while `bun run x.ts` carries no
+ * such flag.
+ *
+ * Both are CASE-INSENSITIVE, as every other word test in this classifier is: a
+ * short cluster is matched on its letters and bash hands them to the program as
+ * typed, so `bash -E gh pr merge 1` and `bash -e …` are the same run to the
+ * interpreter. A case-sensitive pattern read the uppercase one as an unknown
+ * option and excused the command.
+ *
+ * This is the ONE code-flag pattern the guard owns. The predicate reads the pair
+ * per word; `merge-trigger.ts` needs the same test for its code view and must not
+ * import this module's neighbours (that would cycle through the classifier), so it
+ * rebuilds the short form from `CODE_FLAG_SHORT.source` — one string, two readers.
  *
  * A LONG flag is matched literally, never as a cluster: `--no-hybrid`, `--merge`
  * and `--force-with-lease` are flags, not `-` + `n` + `o-hybrid`; reading them as
  * clusters held `vipune add "…" --no-hybrid`, a reported false hold.
  *
- * The rule is applied only to a segment whose command word is a shell or an
- * interpreter (`CODE_TAKEN_HEADS`), which is what makes it mean anything: `grep
- * -c`, `vipune -c` and `gh pr merge -p` are flags of tools that take no code at
- * all. That is the distinction the issue's decision draws ("a shell or
- * interpreter given inline code", and an option shape the predicate does not
- * recognise holds the segment), and it is the honest limit of reading flags from
- * text: the guard knows which words are shells and interpreters, and nothing about
- * any other tool's option set.
+ * The predicate applies it two ways: always for a segment whose command word is a
+ * shell or an interpreter (`CODE_TAKEN_HEADS`), and to the WHOLE segment whenever
+ * any word of it carries such a flag (#2390 fix wave) — which is what denies a
+ * shell or interpreter word sitting anywhere beside the flag. `grep -c`, `vipune
+ * -c` and `gh pr merge -p` stay the ordinary flags of tools that take no code: no
+ * word of those segments names a shell or interpreter, so the whole-segment half
+ * never fires on them. That is the honest limit of reading flags from text: the
+ * guard knows which words are shells and interpreters, and nothing about any other
+ * tool's option set.
  */
-export const CODE_FLAG_SHORT = /^-[a-zA-Z]*[cep][a-zA-Z]*$/;
-export const CODE_FLAG_LONG = /^--(?:eval|print|command|exec)$/;
+export const CODE_FLAG_SHORT = /^-[a-zA-Z]*[cep][a-zA-Z0-9]*$/i;
+export const CODE_FLAG_LONG = /^--(?:eval|print|command|exec)$/i;
 
 /**
  * The code-taking flag of an option-taking tool whose name ENDS in that flag:
  * `vipune --no-hybrid` carries `hybrid`, `vipune --eval` carries the word
  * `eval`. A long flag is read literally, so a tool's own `--eval`/`--print` is
- * that tool's option, not code: only a shell or interpreter segment reads flags
- * as code, and `CODE_TAKEN_HEADS` is what says which segment that is.
+ * that tool's option, not code: `deniedWord` reaches for this only in a segment
+ * it has already proved carries a code-taking flag and names a shell or
+ * interpreter, and never for an ordinary tool's prose (`vipune add --eval merge`).
  */
 export const LONG_FLAG_WITH_CODE_WORD = /^--[a-z0-9-]*(?:eval|print|command|exec)$/i;
+
+/**
+ * The comparison key for the FINAL `/`-separated segment of a word — what bash
+ * would exec when the command is named by path. Lowercase, with that segment's
+ * dotted extension stripped, exactly as `wordKey` treats one segment.
+ *
+ * `wordKey` deliberately keeps the path (`extension/src/forge-merge.ts` keys to
+ * `extension/src/forge-merge`, a name and not a command), which is why a path can
+ * hide a denied word from it: `/usr/bin/gh`, `./gh` and `dir/gh` are all the forge
+ * CLI to bash. The deny rules compare this key as well as the whole word, so a
+ * PATH-QUALIFIED denied command is denied, and an ordinary path-shaped ARGUMENT
+ * stays a name.
+ */
+export function basenameKey(w: string): string {
+  const parts = w.toLowerCase().split("/");
+  return (parts[parts.length - 1] ?? "").replace(/\.[a-z0-9]+$/g, "");
+}
 
 /**
  * The comparison key for one word: lowercase, with the dotted extension of each
@@ -110,6 +157,14 @@ export function deniedText(w: string): boolean {
   const lower = w.toLowerCase();
   if (FORGE_CLIS.has(lower)) return true;
   if (FORGE_PREFIX.test(lower)) return true; // `hubcli`, `ghcli`, `glabx`
+  // #2390 fix wave — the BASENAME too. `wordKey` strips the dotted extension of
+  // every `/`-separated segment and keeps the path, so `/usr/bin/gh` keyed to
+  // `/usr/bin/gh` and no deny rule reached it; what bash execs is the final
+  // segment, which IS `gh`. Same case-folding, same extension handling.
+  if (basenameKey(w) !== lower) {
+    const base = basenameKey(w);
+    if (DENIED_WORDS.has(base) || FORGE_CLIS.has(base) || FORGE_PREFIX.test(base)) return true;
+  }
   const key = wordKey(w);
   if (DENIED_WORDS.has(lower) || DENIED_WORDS.has(key)) return true;
   if (FORGE_CLIS.has(key)) return true;
@@ -243,9 +298,21 @@ export function unreadableShape(command: string): boolean {
  * when there is none. The two valued options are listed rather than skipped
  * blindly: a `-s`/`-k` whose VALUE looks like the command is not a command, and
  * guessing wrong there would classify a signal name as a merge.
+ *
+ * The option part enumerates `timeout`'s real options — the two valued ones
+ * (`-s SIGNAL`, `-k DURATION`, in their glued forms too) and a fixed list of
+ * GNU coreutils switches — and carries no catch-all. A `-[a-z]+` tail could
+ * have swallowed a valued option it did not know about (`-v 30 …` would have
+ * read `30` as the duration and wrapped what followed), which is exactly the
+ * guess the paragraph above refuses to make. An option that is not on the list
+ * simply does not match, so the command keeps today's verdict — the fail-closed
+ * side.
  */
-const TIMEOUT_PREFIX =
-  /^\s*(?:g)?timeout(?:[ \t]+(?:-s[ \t]+\S+|-k[ \t]+\S+|-\S+))*[ \t]+\d+(?:\.\d+)?[smhd]?[ \t]+/;
+const TIMEOUT_FLAG =
+  "(?:-s[ \\t]+\\S+|-k[ \\t]+\\S+|-s\\S+|-k\\S+|--signal=\\S+|--kill-after=\\S+|--foreground|--preserve-status|--verbose|--help|--version|-[^sSkK\\t \\n]+)";
+const TIMEOUT_PREFIX = new RegExp(
+  `^\\s*(?:g)?timeout(?:[ \\t]+${TIMEOUT_FLAG})*[ \\t]+\\d+(?:\\.\\d+)?[smhd]?[ \\t]+`,
+);
 
 /**
  * A bare `gh pr merge` / `glab mr merge` (with its optional repo selector) — the
@@ -265,6 +332,12 @@ const FORGE_MERGE_HEAD =
  * the wrapped command can be classified exactly as if it stood alone.
  */
 export function unwrapMergeTimeout(command: string): string | undefined {
+  // The wrapper is part of the #2390 classifier change, and the operator docs
+  // promise `PI_ENSEMBLE_MERGE_GUARD_COMMAND_WORD=0` restores the pre-#2390
+  // classifier byte for byte. `timeout` was opaque to that classifier, so with
+  // the switch off it is opaque again — read at call time, exactly as
+  // `commandWordExemptionEnabled` reads its own value.
+  if (!commandWordExemptionEnabled()) return undefined;
   if (/[$`|&;()\\]/.test(command)) return undefined; // a wrapped command bash builds, not one it runs literally
   const m = TIMEOUT_PREFIX.exec(command);
   if (m === null) return undefined;

@@ -26,13 +26,20 @@
  *      luck. A command with no simple command at all, or one with an empty word
  *      list, is not proved.
  *   2. NO WORD NAMES A FORGE, A SHELL, AN INTERPRETER OR A RUNNER, in ANY
- *      position. Command words are read after `unwrap` has seen through
- *      `env`/`sudo`-style wrappers; ARGUMENTS are read as words too. That is the
- *      difference between this and a per-segment head test, and it is deliberate:
- *      it is what keeps a command whose argument spells `gh`, `curl`, `bash`,
- *      `npm install` or `xargs` — or the same word spelled with a separator inside
- *      it (`bash-merge.sh`, `merge-node.py`, `x-args-runner`), where the trigger's
- *      word-boundary patterns never fire — held. A path's dotted extension is
+ *      position, and no segment that carries a CODE FLAG names a shell or
+ *      interpreter anywhere in it. Command words are read after `unwrap` has seen
+ *      through `env`/`sudo`-style wrappers; ARGUMENTS are read as words too. That
+ *      is the difference between this and a per-segment head test, and it is
+ *      deliberate: it is what keeps a command whose argument spells `gh`, `curl`,
+ *      `bash`, `npm install` or `xargs` — or the same word spelled with a separator
+ *      inside it (`bash-merge.sh`, `merge-node.py`, `x-args-runner`), where the
+ *      trigger's word-boundary patterns never fire — held. The code-flag half is
+ *      what makes the first clause true rather than aspirational: a code-taking
+ *      flag (`-c`, `-e`, `-lc`, `--eval`, `-`) makes a segment read a WORD as a
+ *      program, and a quoted payload holding one whole merge command is a single
+ *      word no word comparison ever reads. So a segment is excused only when NO
+ *      word of it is a shell or interpreter while ANY word of it is a code-taking
+ *      flag — whatever word stands in command position. A path's dotted extension is
  *      stripped before the comparison, which is what lets a SCRIPT FILE run stay
  *      exempt while the interpreter's own bare name is denied (#2390 R1):
  *      `python3 scripts/order.py` keys to a word not on the list, `python3` keys
@@ -70,12 +77,10 @@ import {
   CODE_FLAG_LONG,
   CODE_FLAG_SHORT,
   EVAL_WORD,
-  FORGE_PREFIX,
   GIT_HELPER,
-  LAST_SUFFIX,
-  LONG_FLAG_WITH_CODE_WORD,
   PATH_HEAD,
   REDIRECT_WORD,
+  commandWordExemptionEnabled,
   deniedText,
   hasQuotedCommandWord,
   unreadableShape,
@@ -83,25 +88,18 @@ import {
 } from "./merge-command-classify.ts";
 import {
   CODE_RUNNING_PACKAGE_VERBS,
-  CODE_SUFFIXES,
   CODE_TAKEN_HEADS,
   COMMAND_WORD_ONLY,
   DENIED_WORDS,
   FORGE_CLIS,
   GH_NON_LANDING_PAIRS,
+  INERT_CODE_LETTER_OPTIONS,
   INTERPRETERS,
+  LAUNCHING_HEADS,
   PACKAGE_MANAGERS,
 } from "./merge-command-words.ts";
 
 import { MERGE_COMMAND_SIZE_BOUND } from "./merge-size.ts";
-
-/**
- * The interpreters that take a script by POSITION — `python3 script.py …` is the
- * not-held row this issue reports, so their own name is refused only in command
- * position. `bun`/`node`/`deno` are not here: they have no positional script form
- * (`bun FILE`, `node FILE` run the file directly, and `bun run NAME` runs a
- * package script), so their name is refused wherever it appears.
- */
 
 /**
  * Whether a word denies the command as its COMMAND WORD: a package manager (whose
@@ -127,6 +125,11 @@ function deniedHead(w: string, rest: readonly string[]): boolean {
   const lower = w.toLowerCase();
   if (PACKAGE_MANAGERS.has(lower)) return true; // its verb is read by the caller
   if (COMMAND_WORD_ONLY.has(lower)) return true; // a shell: its file run is unreadable
+  // #2390 fix wave — a word that runs ANOTHER command with its arguments is refused
+  // as a command word exactly like `xargs`: `ssh host 'gh pr merge 1'`, `docker run
+  // img gh pr merge 1` and `kubectl exec pod -- gh pr merge 1` all exec the forge
+  // CLI on the far side, and no word of this text is ever compared to the guard.
+  if (LAUNCHING_HEADS.has(lower) || LAUNCHING_HEADS.has(wordKey(w))) return true;
   if (DENIED_WORDS.has(lower) || FORGE_CLIS.has(lower)) return true;
   const key = wordKey(w);
   if (COMMAND_WORD_ONLY.has(key)) return true;
@@ -164,9 +167,16 @@ function deniedHead(w: string, rest: readonly string[]): boolean {
 }
 
 /** Whether one word of a command line names something this predicate cannot excuse. */
-function deniedWord(w: string, codeTakenSegment: boolean): boolean {
+function deniedWord(w: string, codeTakenSegment: boolean, codeFlagAnywhere: boolean): boolean {
   if (w === "-") return true; // `python3 - <<EOF`, `node -`: code from stdin.
   if (deniedText(w)) return true; // forge CLI, runner, HTTP client, wrapper — in any spelling
+  // #2390 fix wave — the whole-segment half of the rule. A segment that carries a
+  // code-taking flag ANYWHERE reads one of its words as a program, so a shell or
+  // interpreter word in ANY position (not just the head, which `COMMAND_WORD_ONLY`
+  // denies only there) denies the command. Without this, `git status bash -c
+  // 'gh pr merge 17'` was excused: `bash` sat in an argument and the payload was
+  // one quoted word no word comparison ever opened.
+  if (codeFlagAnywhere && CODE_TAKEN_HEADS.has(wordKey(w))) return true;
   // The bare word, and the key ONLY where stripping an extension is what makes a
   // SCRIPT FILE readable at all: a word that carries a dotted suffix may match on
   // its stripped key, so `scripts/order.py` is not a denied word, while a word
@@ -187,25 +197,27 @@ function deniedWord(w: string, codeTakenSegment: boolean): boolean {
     if (DENIED_WORDS.has(key)) return true;
   }
   // `deno eval …`, `node eval …`: the bare-verb form of an inline-code run (the
-  // flag forms are caught above by `CODE_FLAG_*`).
-  // The EVAL_WORD rule is the interpreter's bare verb (`node eval …`), which is
-  // an argument only for a segment whose head is an interpreter: `vipune add
-  // 'eval merge'` is prose, `node eval merge` is code.
-  if (codeTakenSegment && EVAL_WORD.test(w)) return true;
-  // The code-taking flags of a segment whose command word is a shell or an
-  // interpreter. Long forms are read as LITERAL flag names, never as a word
-  // embedded in an option: a tool's own `--eval` / `--print` option (`vipune
-  // --eval`, `rg --p`, `vipune -c`) is prose when that tool is not the
-  // interpreter, and `CODE_TAKEN_HEADS` is the only thing that says it is.
-  if (!codeTakenSegment) return false;
-  // A shell or interpreter reads code from a flag. Its OWN single-letter option
-  // (`bash -e`, `python3 -q`) is not code, so a cluster of letters only counts
-  // when it holds a letter that actually takes code in that family — `c` (the
-  // command string), `e` (execute a string / run a command) or `p` (print an
-  // expression) — and a long form counts only when it IS one of the literal
-  // code-flag names. A tool's own option of that spelling (`vipune --eval`,
-  // `rg -c`) never reaches here, because the segment's command word is not a
-  // shell or interpreter.
+  // flag forms are caught below by `CODE_FLAG_*`). The bare verb of an inline-code
+  // run is code wherever a segment carries a code-taking flag, and in a segment
+  // whose command word is a shell or interpreter: `vipune add 'eval merge'` is
+  // prose, `node eval merge` and `ls f deno eval 'gh pr merge 1'` are not.
+  if ((codeTakenSegment || codeFlagAnywhere) && EVAL_WORD.test(w)) return true;
+  // The code-taking flags themselves. Read as words when the segment carries one
+  // anywhere (the check that fires for `<inert head> bash -c '…'`), and always
+  // for a segment whose command word is a shell or an interpreter. Long forms are
+  // read as LITERAL flag names, never as a word embedded in an option: a tool's own
+  // `--eval` / `--print` option (`vipune --eval`, `rg --p`, `vipune -c`) is prose
+  // when that tool is neither the command word nor accompanied by a code flag in
+  // its own segment.
+  //
+  // A shell or interpreter's OWN single-letter option (`bash -e`, `python3 -q`) is
+  // not code, so a cluster of letters only counts when it holds a letter that
+  // actually takes code in that family — `c` (the command string), `e` (execute a
+  // string / run a command) or `p` (print an expression) — and a long form counts
+  // only when it IS one of the literal code-flag names. A tool's own option of that
+  // spelling (`vipune --eval`, `rg -c`) reaches here only when some word of its
+  // segment names a shell or interpreter, which is what `codeFlagAnywhere` pairs
+  // with in the two checks above.
   if (CODE_FLAG_LONG.test(w)) return true;
   return CODE_FLAG_SHORT.test(w);
 }
@@ -265,23 +277,20 @@ function ghCreationCarriesBody(argv: readonly string[]): boolean {
 }
 
 /**
- * The switch (#2390 R7). `PI_ENSEMBLE_MERGE_GUARD_COMMAND_WORD=0` restores the
- * pre-#2390 classifier byte for byte: every command the trigger fired on goes to
- * the grammar and the fallback exactly as before, including the `not-a-forge-
- * command` holds for a memory write, a branch name or a file path that spells the
- * word. It exists because this widens a guard that protects merges: an operator
- * who wants the old over-refusal back — the version that never excuses a command
- * on its words — gets it with one variable, not a code change. Only the literal
- * `"0"` turns it off; unset and any other value leave it on.
- *
- * Read at CALL time, not at module load — the same reason
- * `forge-read-off-switch.ts` gives: the merge smoke files pin both arms in one
- * bun process, and a load-time read would let one file's pin silently decide the
- * arm for the next.
+ * The switch (#2390 R7), defined in `merge-command-classify.ts` and re-exported
+ * here so the classifier's TWO #2390 behaviours — this predicate and the
+ * `timeout` wrapper in `merge-allowlist.ts` — consult one reader (that module
+ * gives why it is read at call time). `"0"` restores the pre-#2390 classifier
+ * byte for byte: every command the trigger fired on goes to the grammar and the
+ * fallback exactly as before, including the `not-a-forge-command` holds for a
+ * memory write, a branch name or a file path that spells the word, and the
+ * opaque `timeout` wrapper. It exists because this widens a guard that protects
+ * merges: an operator who wants the old over-refusal back — the version that
+ * never excuses a command on its words — gets it with one variable, not a code
+ * change. Only the literal `"0"` turns it off; unset and any other value leave it
+ * on.
  */
-export function commandWordExemptionEnabled(): boolean {
-  return process.env.PI_ENSEMBLE_MERGE_GUARD_COMMAND_WORD !== "0";
-}
+export { commandWordExemptionEnabled };
 
 /**
  * Whether the command is provably inert on its command words alone (see the
@@ -332,6 +341,26 @@ export function isCommandWordExempt(command: string): boolean {
     // A shell or interpreter segment reads its code from a flag, from stdin or
     // from a here-doc; every other segment's flags belong to a tool this
     // predicate knows nothing about, so they are read as words only.
+    //
+    // The whole-segment code-flag question (#2390 fix wave): a segment that
+    // carries a code-taking flag ANYWHERE reads one of its words as a program, so
+    // no shell or interpreter word may appear in it at all (see `deniedWord`). The
+    // head's own position is covered by `deniedHead`, so the question is asked of
+    // the remaining words.
+    //
+    // An option that shares a name with a code flag's LETTER is not a code flag
+    // when it belongs to an ordinary tool that takes no value there: `mkdir -p` and
+    // `rm -r` create and delete, they do not print or run the word after them, and
+    // their flag's "value" is not a word of the segment at all. Without that
+    // exclusion `mkdir -p tmp/x bash` held on the `-p`, the exact over-refusal
+    // #2390 exists to remove. A shell's own `-p` is still a code flag, because
+    // there the segment's command word is the shell (`codeTaken` below) and the
+    // payload is the word after the flag.
+    const codeFlag = (w: string): boolean =>
+      w === "-" ||
+      CODE_FLAG_LONG.test(w) ||
+      !(CODE_FLAG_SHORT.test(w) && INERT_CODE_LETTER_OPTIONS.has(wordKey(w)));
+    const codeFlagAnywhere = words.some((w) => w !== head && codeFlag(w));
     const codeTaken = CODE_TAKEN_HEADS.has(wordKey(head));
     // An interpreter that was excused above (a script-file or `bun run NAME` run)
     // must not have its own bare name refused as an ordinary word (check 2): the
@@ -341,7 +370,7 @@ export function isCommandWordExempt(command: string): boolean {
     for (const w of words) {
       if (ASSIGNMENT.test(w) || REDIRECT_WORD.test(w)) return false;
       if (excusedHeads?.has(wordKey(w))) continue;
-      if (deniedWord(w, codeTaken)) return false;
+      if (deniedWord(w, codeTaken, codeFlagAnywhere)) return false;
     }
     if (codeTaken && /<<</.test(words.join(" "))) return false;
     if (deniedPackageVerb(words)) return false;

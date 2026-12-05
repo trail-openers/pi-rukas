@@ -203,6 +203,134 @@ export const CODE_TAKEN_HEADS = new Set([
 ]);
 
 /**
+ * The interpreters, shells and package-runner words that LAUNCH another command
+ * with its arguments, and are therefore refused as a COMMAND WORD exactly like
+ * `xargs` (#2390 fix wave). `xargs` itself is in `DENIED_WORDS` — it is refused
+ * wherever it sits — and these are refused in command position so an ordinary
+ * argument may still spell them (`vipune add "ssh ran the merge"` is prose, `ssh
+ * host 'gh pr merge 1'` runs a command the guard has not read).
+ *
+ * Why each is here: a remote shell (`ssh`, `scp`), a container or namespace
+ * runner (`docker`, `podman`, `kubectl`, `oc`, `nsenter`, `unshare`, `bwrap`,
+ * `firejail`, `chroot`), a user switcher (`su`, `sg`, `setpriv`, `runuser`,
+ * `pkexec`, `sudoedit`), a lock or pty that execs its argument (`flock`, `script`,
+ * `at`, `batch`), a terminal or session that runs a command line (`tmux`, `screen`,
+ * `gnome-terminal`, `xterm`, and their `-e` form), and the parallel launcher's
+ * local twin. `nohup`, `env`, `sudo`, `nice`, `time`, `watch` and `xargs` are not
+ * listed: `unwrap` already sees through them, so their payload's own command word
+ * is judged.
+ *
+ * `scp` cannot run a remote command, but it is held anyway: the word is one
+ * option (`-O`, a config `RemoteCommand`) away from running something, and a
+ * fail-closed answer costs nothing an honest agent needs.
+ */
+export const LAUNCHING_HEADS = new Set([
+  "ssh",
+  "scp",
+  "sftp",
+  "docker",
+  "podman",
+  "kubectl",
+  "oc",
+  "nsenter",
+  "chroot",
+  "su",
+  "sg",
+  "setpriv",
+  "unshare",
+  "runuser",
+  "flock",
+  "script",
+  "tmux",
+  "screen",
+  "at",
+  "batch",
+  "parallel",
+  "gnome-terminal",
+  "xterm",
+  "sudoedit",
+  "pkexec",
+  "firejail",
+  "bwrap",
+]);
+
+/**
+ * Ordinary tools whose single-letter options collide with a code flag's LETTER
+ * (`-c` count/copy, `-e` empty/expand, `-p` print/parents) and take NO VALUE at
+ * that letter, so the word after them is not code the tool runs. The whole-segment
+ * code-flag rule of #2390's fix wave holds a segment that carries a code flag AND
+ * names a shell or interpreter; without this list, `mkdir -p tmp/x` would carry a
+ * "code flag" and every directory name spelling `bash` would be a hold — the
+ * over-refusal this issue exists to remove. A word NOT on this list keeps the
+ * fail-closed reading: an option the guard knows nothing about is a code flag.
+ */
+export const INERT_CODE_LETTER_OPTIONS = new Set([
+  "mkdir",
+  "rmdir",
+  "mktemp",
+  "touch",
+  "cp",
+  "mv",
+  "rm",
+  "ls",
+  "cat",
+  "echo",
+  "printf",
+  "sort",
+  "uniq",
+  "cut",
+  "tr",
+  "head",
+  "tail",
+  "wc",
+  "nl",
+  "du",
+  "df",
+  "id",
+  "date",
+  "whoami",
+  "hostname",
+  "uname",
+  "basename",
+  "dirname",
+  "realpath",
+  "seq",
+  "rev",
+  "fold",
+  "expand",
+  "unexpand",
+  "column",
+  "paste",
+  "join",
+  "comm",
+  "cksum",
+  "md5sum",
+  "sha1sum",
+  "sha256sum",
+  "stat",
+  "file",
+  "tree",
+  "which",
+  "whereis",
+  "type",
+  "grep",
+  "fgrep",
+  "egrep",
+  "diff",
+  "cmp",
+  "strings",
+  "xxd",
+  "od",
+  "hexdump",
+  "jq",
+  "sed",
+  "awk",
+  "true",
+  "false",
+  "test",
+]);
+
+/**
  * `gh` subcommand pairs (`pr comment`, `workflow run`, `release create`, …) that
  * are not the one landing command, so a merge word in their arguments is prose
  * whatever else they carry — a `--body`, a `--body-file`, a label name or a

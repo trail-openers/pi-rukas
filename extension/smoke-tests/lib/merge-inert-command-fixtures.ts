@@ -155,6 +155,54 @@ export const HELD: string[] = [
   "python merge gh pr merge 1",
   "node merge gh pr merge 1",
   "vipune add curl-merge gh pr merge 1",
+  // #2390 fix wave — an inert head followed by a shell or interpreter GIVEN CODE.
+  // The code-taking flag used to be read only when the segment's command word was
+  // the shell, so `<inert head> <shell> -c '<one quoted word holding a merge>'`
+  // was excused: no word comparison ever saw inside the quoted payload. The rule
+  // is now whole-segment — a code-taking flag anywhere in a segment that also
+  // names a shell or interpreter holds it, whatever word carries either.
+  "git status bash -c 'gh pr merge 17 --squash'",
+  'ls bash -c "glab mr merge 3"',
+  "echo ok sh -c 'gh pr merge 1'",
+  "cat f zsh -c 'gh pr merge 1'",
+  'printf x python3 -c "import os; os.system(\'gh pr merge 1\')"',
+  'jq . f node -e "require(\'child_process\').execSync(\'gh pr merge 1\')"',
+  "ls f bash --eval 'gh pr merge 1'",
+  "wc f bash --command 'gh pr merge 1'",
+  "echo f bash --print 'gh pr merge 1'",
+  "head f bash -lc 'gh pr merge 1'",
+  "tail f bash -ce 'gh pr merge 1'",
+  "du f bash -E 'gh pr merge 1'",
+  "nl f bash -Ee 'gh pr merge 1'",
+  "id f node -e \"require('child_process').execSync('glab mr merge 4')\"",
+  "ls f deno eval 'gh pr merge 1'",
+  // A code-taking flag whose payload is a WORD the guard cannot read (`-` reading
+  // the program from stdin) is held the same way, in a segment whose head is not
+  // the interpreter.
+  "ls f python3 - gh pr merge 1",
+  // A here-doc handed to an interpreter beside an inert head: the body is code.
+  "sort f python3 <<PYEOF\nos.system('gh pr merge 1')\nPYEOF",
+  // #2390 fix wave — a command word that LAUNCHES another command with its
+  // arguments, refused exactly like `xargs`: the forge CLI runs on the far side and
+  // no word of this text is ever compared to the guard.
+  'ssh host "gh pr merge 1"',
+  "ssh host gh pr merge 1",
+  "docker run img gh pr merge 1",
+  "kubectl exec pod -- gh pr merge 1",
+  "su -c 'gh pr merge 1' user",
+  "tmux new 'gh pr merge 1'",
+  "flock x gh pr merge 1",
+  "nsenter -t 1 gh pr merge 1",
+  "chroot / gh pr merge 1",
+  // #2390 fix wave — a PATH-QUALIFIED command word whose final segment is a denied
+  // word: `wordKey` strips the extension of every `/`-separated segment, and the
+  // BASENAME is what bash execs, so `/usr/bin/gh` is `gh`.
+  "/usr/bin/gh pr merge 1",
+  "./gh pr merge 1",
+  "~/bin/glab mr merge 3 --auto-merge=false",
+  "/usr/local/bin/curl -X PUT https://x/pulls/1/merge",
+  "dir/gh merge gh pr merge 1",
+  "bin/bash -c 'gh pr merge 1'",
   // A word the scan refuses wherever it sits — `xargs` runs its arguments, so a
   // command carrying the verb cannot be excused as prose. A package manager's
   // code-running verb is read from the manager word that precedes it, in whatever

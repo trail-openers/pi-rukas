@@ -22,6 +22,7 @@
  */
 
 import { simpleCommands } from "./bash-destructive-write.ts";
+import { CODE_FLAG_SHORT } from "./merge-command-classify.ts";
 import { type HoldReason, gluedShortValue } from "./merge-allowlist.ts";
 import {
   BRACE_EXPANSION,
@@ -84,12 +85,15 @@ const BODY_INDIRECT_FILE =
 
 /**
  * A code-taking flag of a shell or interpreter — a SHORT cluster holding `c`,
- * `e` or `p` (`-c`, `-lc`, `-Eux`), or one of the long forms. Same shape as
- * `merge-command-word.ts`'s pair; duplicated deliberately: the trigger must not
- * import the exemption module (a cycle through the classifier), and this is the
- * trigger's own question — does any word of this command carry code.
+ * `e` or `p` (`-c`, `-lc`, `-Eux`), or one of the long forms. Built from
+ * `CODE_FLAG_SHORT.source` (`merge-command-classify.ts`), which is the one place
+ * the shape is written: a second literal here is a second rule that can drift from
+ * the predicate's, and the two must ask the same question of the same word. The
+ * trigger still must not import the exemption MODULE (`merge-command-word.ts`) —
+ * that would cycle through the classifier — but the pattern's home is a word-level
+ * helper module, not the predicate, so the import is clean.
  */
-const CODE_FLAG_IN_SEGMENT = /^-[a-zA-Z]*[cep][a-zA-Z]*$/i;
+const CODE_FLAG_IN_SEGMENT = new RegExp(CODE_FLAG_SHORT.source, "i");
 
 /**
  * Step 1: does this command need the strict grammar at all? Returns the held
