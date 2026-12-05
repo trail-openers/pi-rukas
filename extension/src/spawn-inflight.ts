@@ -22,7 +22,6 @@
  */
 
 import type { ChildProcess } from "node:child_process";
-import { createInterface } from "node:readline";
 import type { BudgetProgressSteer } from "./budget-progress.ts";
 import type { ChildProgress } from "./child-progress.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
@@ -31,6 +30,7 @@ import type { SkillReadGuard } from "./review-bounds.ts";
 import type { CapSession } from "./spawn-caps.ts";
 import type { DispatchSegments } from "./spawn-segments.ts";
 import { willRetryAfter } from "./spawn-support.ts";
+import { attachNewlineLineReader } from "./stdout-line-split.ts";
 import { traceWarn } from "./trace.ts";
 
 /** A span one event opens: the call's id, tool name and arguments. */
@@ -332,6 +332,10 @@ export function attachStdoutLinePump(opts: {
     agentEnd: PiJsonEvent | null;
     assistantMessageEnd: PiJsonEvent | null;
   }) => void;
+  /** Passed through to the reader; see `attachNewlineLineReader`. */
+  witness?: (bytes: number) => void;
+  /** Passed through to the reader; see `attachNewlineLineReader`. */
+  onEnd?: () => void;
 }): {
   lines: () => number;
   /** The instant the last non-echo line arrived — the inactivity poll's clock. */
@@ -354,34 +358,35 @@ export function attachStdoutLinePump(opts: {
   let lines = 0;
   let lastActivityAt = Date.now();
   let lastActivityKind = "nothing yet";
-  // `child.stdout` is null before the stdio pipes are up; the readline options
-  // require a stream, so a child without one simply never pumps (the same
-  // shape spawn relied on when it passed the handle directly).
-  const rl = createInterface({ input: opts.child.stdout as NodeJS.ReadableStream });
-  // #1827 round 2 — `close` is called from the spawn's `finally`. It is not
-  // strictly required: readline listens on its INPUT stream, so the child's
-  // exit closes stdout and releases the interface with its `line` listener —
-  // which is why the pump worked without it. It is called anyway because a
-  // child that lingers after `exit` (a grandchild holding the pipe) otherwise
-  // keeps the interface and its listener alive past the spawn that made them.
-  rl.on("line", (line) => {
-    lines += 1;
-    const res = opts.handler(line);
-    // Our own steer acked back — not life, and not a bound's business.
-    if (isStdinEcho(res.kind)) return;
-    // The clock resets on any line the child itself produced, parseable or not —
-    // which is what makes the watchdog a SILENCE detector rather than a parser.
-    lastActivityAt = Date.now();
-    if (res.kind) lastActivityKind = res.kind;
-    try {
-      opts.onLine(res);
-    } catch (err) {
-      // The one caller of this pump feeds the reviewer bounds. A bound that
-      // throws is a broken cap, not a broken child: the stream keeps flowing,
-      // the watchdogs keep their notion of life, and the trace names the fault.
-      traceWarn(`stdout pump: observer failed: ${String(err)}`);
-    }
-  });
+  // #2783 — the line rule is `stdout-line-split.ts`'s, not `readline`'s: bun's `readline` also ends
+  // a line at U+2028, U+2029 and U+0085, all three legal raw inside a JSON string, so a child that
+  // printed the file contents it read had its `agent_end` torn in two and its spawn sat to the bound
+  // with the answer already in hand. The reader's bound holds the UNTERMINATED remainder, so a child
+  // that never writes a newline cannot grow the parent.
+  // `child.stdout` is null before the stdio pipes are up, and the reader tolerates that: a child
+  // without one simply never pumps, the same shape the readline interface had.
+  const reader = attachNewlineLineReader(
+    opts.child.stdout as NodeJS.ReadableStream | null | undefined,
+    (line) => {
+      lines += 1;
+      const res = opts.handler(line);
+      // Our own steer acked back — not life, and not a bound's business.
+      if (isStdinEcho(res.kind)) return;
+      // The clock resets on any line the child itself produced, parseable or not —
+      // which is what makes the watchdog a SILENCE detector rather than a parser.
+      lastActivityAt = Date.now();
+      if (res.kind) lastActivityKind = res.kind;
+      try {
+        opts.onLine(res);
+      } catch (err) {
+        // The one caller of this pump feeds the reviewer bounds. A bound that
+        // throws is a broken cap, not a broken child: the stream keeps flowing,
+        // the watchdogs keep their notion of life, and the trace names the fault.
+        traceWarn(`stdout pump: observer failed: ${String(err)}`);
+      }
+    },
+    { witness: opts.witness, onEnd: opts.onEnd },
+  );
   return {
     lines: () => lines,
     lastActivityAt: () => lastActivityAt,
@@ -389,6 +394,10 @@ export function attachStdoutLinePump(opts: {
     setActivityKind: (kind: string) => {
       lastActivityKind = kind;
     },
-    close: () => rl.close(),
+    // #1827 round 2 — `close` is called from the spawn's `finally`. It is not strictly required for
+    // a child that exits cleanly (its stdout ends and the reader's own `end` handles fire), but a
+    // child that lingers after `exit` — a grandchild holding the pipe — otherwise keeps the reader
+    // and its callback alive past the spawn that made them.
+    close: () => reader.close(),
   };
 }
