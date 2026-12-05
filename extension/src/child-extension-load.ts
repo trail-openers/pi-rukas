@@ -43,11 +43,9 @@ function mode(env: NodeJS.ProcessEnv): string {
 export function linkWarmJitiCache(childTmp: string, env: NodeJS.ProcessEnv = process.env): void {
   if (mode(env) !== "warm") return;
   const target = path.join(os.tmpdir(), "jiti");
-  try {
-    mkdirSync(target, { recursive: true, mode: 0o700 });
-    if (statSync(target).uid !== process.getuid?.())
-      throw new Error(`${target} is not this user's`);
-    symlinkSync(target, path.join(childTmp, "jiti"), "dir");
+    const targetStat = statSync(target);
+    if (targetStat.uid !== process.getuid?.() || (targetStat.mode & 0o022) !== 0)
+      throw new Error(`${target} is not a private directory owned by this user`);
   } catch (err) {
     traceWarn(
       `child-extension-load: warm cache not linked (${(err as Error).message}); child compiles from source`,
