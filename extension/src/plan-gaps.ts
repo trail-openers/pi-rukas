@@ -237,7 +237,9 @@ export async function runGapGateLoop(
       if (ask.gaps.length > 0) {
         if (ask.promptNote !== undefined) criterionAskNote.push(ask.promptNote);
         // The re-draft is the corrective path the loop already owns: same callback,
-        // same budget, no new model-call type.
+        // same budget, no new model-call type. A throw from it is absorbed and
+        // tagged by the caller's own catch (plan-driver-gate.ts) as the ASK's — no
+        // reviewer has run, so the halt must not report a gate finding.
         onCorrective(ask.gaps);
       }
     }

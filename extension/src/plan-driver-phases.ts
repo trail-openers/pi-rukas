@@ -114,6 +114,11 @@ export function draftInvalidHalt(args: {
  * capReason is `gate-unavailable`: the reviewer never saw the re-drafted body,
  * which is exactly what that reason means, and it is what routes Phase 5 to a
  * deliberate not-filed skip on both the dry-run and filing paths.
+ *
+ * #2793: `from: "criterion-ask"` says the throwing re-draft was the ONE the gate
+ * makes for an over-long acceptance criterion, which runs BEFORE any reviewer
+ * dispatch — so the wording cannot blame blocking findings a gate never returned.
+ * The disclosure the throw carried is rendered either way.
  */
 export function correctiveRedraftHalt(args: {
   type: PlanType;
@@ -122,22 +127,39 @@ export function correctiveRedraftHalt(args: {
   priorContext: { source: string; fact: string }[];
   failedAngles: { name: string; detail: string }[];
   error: unknown;
+  from?: "criterion-ask";
   timings: () => PlanPhaseTiming[];
 }): PlanResult {
   const detail = args.error instanceof Error ? args.error.message : String(args.error);
+  // What failed, in the operator's terms: the ask the driver made itself, or the
+  // corrective that carried a real reviewer's findings.
+  const what =
+    args.from === "criterion-ask"
+      ? // The words "criterion ask" are the operator's cue that no reviewer was
+        // ever asked: the driver's own length check is what this halt is about.
+        "the criterion ask's corrective re-draft (the one the driver makes for an over-long acceptance criterion) failed before the gap gate ran"
+      : "the corrective re-draft threw after the gate returned blocking findings";
   return haltResult({
     type: args.type,
     title: planTitle(args.descriptor, args.type, args.title),
-    spec: `(spec not filed — the corrective re-draft threw)\n\nThe gap gate returned blocking findings and the re-draft that was meant to carry their resolutions failed. What had been computed before the throw is disclosed below verbatim, so the loss is visible:\n\n${detail}\n\nRe-run start_plan_driver (the angles and the gate are re-dispatched); if it recurs, the disclosure above names which decision's writeback the re-draft died on.`,
+    spec: `(spec not filed — the corrective re-draft threw)
+
+${args.from === "criterion-ask" ? "One of the drafted acceptance criteria is longer than the spec block can carry, and the criterion ask's corrective re-draft — the single re-draft asked to shorten it — failed before the gap gate ran." : "The gap gate returned blocking findings and the re-draft that was meant to carry their resolutions failed."} What had been computed before the throw is disclosed below verbatim, so the loss is visible:
+
+${detail}
+
+Re-run start_plan_driver (the angles and the gate are re-dispatched); if it recurs, the disclosure above names which decision's writeback the re-draft died on.`,
     priorContext: args.priorContext,
     capHit: true,
     // The PlanResult-level capReason is what Phase 5 routes on and what the
     // renderer's cap block branches on; `failure.reason` is the same token
-    // because FilingFailure's own union has no capReason field.
+    // because FilingFailure's own union has no capReason field. Kept as the
+    // sibling gate failure mode for BOTH arms: Phase 5 and the report's cap
+    // block branch on it, and the reviewer never saw the body either way.
     capReason: "gate-unavailable",
     failure: {
       reason: "gate-unavailable",
-      detail: `the corrective re-draft threw after the gate returned blocking findings, so the re-drafted body was never reviewed and was not filed: ${detail}`,
+      detail: `${what}, so the re-drafted body was never reviewed and was not filed: ${detail}`,
     },
     failedAngles: args.failedAngles,
     timings: args.timings(),
