@@ -617,109 +617,19 @@ export function isCommandWordExempt(command: string): boolean {
     for (const w of words) {
       if (ASSIGNMENT.test(w) || REDIRECT_WORD.test(w)) return false;
       if (excusedHeads?.has(wordKey(w))) continue;
-      // An inert command word execs nothing, so its segment is never the one that
-      // reads a payload: the caller suppresses BOTH segment-level halves of
-      // `deniedWord` for it (the runner-as-ordinary-word check and every flag rule),
-      // which is what keeps `mkdir -p tmp/x`, `vipune add -c merge` and
-      // `vipune add bash -c merge` excusable while the word rules still refuse a
-      // forge CLI or a denied word standing anywhere in the segment.
-      // The word rules apply whatever the command word is; the flag rules and the
-    // whole-segment runner rule apply only where the caller proved the segment hands
-    // a word to a program as code (`codeRunning`), which is what keeps `vipune add
-    // -c merge`, `mkdir -p tmp/x` and a text writer's prose excused while
-    // `git status bash -c 'gh pr merge 17'` and `echo ok sh -c 'gh pr merge 1'` are
-    // held. An inert command word is not exempt from `codeRunning` itself: `echo ok
-    // sh -c '…'` runs a shell that IS given code, and `echo` being inert does not
-    // un-run it.
-      // `codeRunning` is the caller's answer to whether this segment hands one of
-    // its words to a program as code. An inert command word is exempt from it: a
-    // text writer, `mkdir` or `true` execs no program, so the shell word and the
-    // code flag inside `echo ok sh -c 'gh pr merge 1'` are its ARGUMENTS — prose,
-    // like the reported `vipune add bash -c merge`, which is not an inert head but
-    // meets the same answer through `optionRunEnd`. What an inert segment is NOT
-    // exempt from is `deniedText` (a forge CLI, an HTTP client, a wrapper, wherever
-    // it sits) and the assignment / redirect / package-verb rules below, so
-    // `echo merge > f` and a chain's next link keep their hold.
-      // The word rules (`deniedText`, the deny sets, the interpreter's bare `eval`) are
-    // unconditional; the two segment-level halves — a runner word beside a code flag the
-    // guard can READ, and the flags themselves — are asked of every segment an inert
-    // command word's own options cannot explain: `echo ok sh -c 'gh pr merge 1'` execs
-    // a shell with the merge as its command string, and a text writer's inertness does
-    // not un-run the program its arguments name (#2390 FIX 1). What separates that from
-    // the reported `vipune add bash -c merge` is the FLAG, not the head: `-c` there sits
-    // inside `vipune add`'s own option run, where the guard cannot read a tool's options
-    // and answers no code flag (`optionRunEnd`).
-      // The word rules are unconditional; the two segment-level halves — a runner word
-      // anywhere in the segment, and the code-taking flags — only where the caller
-      // proved the segment hands a word to a program as code (`codeRunning`), which is
-      // where the guard's ignorance of a tool's own option set is recorded: a text
-      // writer's inertness does not un-run the shell its arguments name (FIX 1 holds
-      // `echo ok sh -c 'gh pr merge 1'`), while an ordinary CLI's own `-c` is its flag
-      // with its value and not a hand-off (which releases `vipune add bash -c merge`).
-      // The word rules (`deniedText`, the deny sets, the interpreter's bare `eval`) are
-      // unconditional. The two segment-level halves — a runner word anywhere in the
-      // segment, and the code-taking flags themselves — are asked only of a segment that
-      // actually hands a word to a program as code: `codeRunning`, which carries the
-      // guard's ignorance of a tool's own option set (`codeFlagAt`) and the inertness of
-      // a command word that execs nothing (`inertName`). A text writer's inertness does
-      // not un-run the shell its arguments name — `echo ok sh -c 'gh pr merge 1'` holds
-      // through `hasRunner`/`hasCodeFlag`, whose flag belongs to `sh`, not to `echo` —
-      // while `vipune add bash -c merge` is released because its `-c` belongs to vipune.
-      // The word rules are unconditional; the two segment-level halves — a runner word
-      // anywhere in the segment, and the code-taking flags — only where the caller proved
-      // the segment hands a word to a program as code (`codeRunning`), which is where the
-      // guard's ignorance of a tool's own option set is recorded: a text writer's inertness
-      // does not un-run the shell its arguments name (FIX 1 holds `echo ok sh -c 'gh pr
-      // merge 1'`), while an ordinary CLI's own `-c` is its flag with its value and not a
-      // hand-off (which releases `vipune add bash -c merge`).
-      // The word rules inside `deniedWord` are unconditional. Its two SEGMENT-level
-      // halves — a runner word counted as an ordinary word, and the code-taking flags —
-      // are asked only of a segment that actually hands a word to a program as code.
-      // `codeRunning` is that proof (a runner word plus a flag belonging to a readable
-      // word, or a head that takes code); `inertName` is the head's own inertness, which
-      // excuses the flag half — an ordinary CLI's own `-c` is its flag with its value,
-      // releasing `vipune add bash -c merge` — and never the runner half, because a text
-      // writer's inertness does not un-run the shell its arguments name: FIX 1's
-      // `echo ok sh -c 'gh pr merge 1'` still holds through `hasRunner`.
-      // The word rules inside `deniedWord` are unconditional. Its two SEGMENT-level
-      // halves — a runner word counted as an ordinary word, and the code-taking flags —
-      // are asked only of a segment that hands a word to a program as code: `codeRunning`
-      // (a runner word plus a flag belonging to a readable word, or a head that takes
-      // code), and NOT of a segment whose command word execs nothing (`inertName`) —
-      // an ordinary CLI's own `-c` is its flag with its value, which is what releases
-      // `vipune add bash -c merge` and `python3 script.py --why "…"`. A text writer's
-      // inertness does NOT un-run a shell the line names elsewhere: `echo ok sh -c 'gh
-      // pr merge 1'` holds, because there the flag belongs to `sh` and is read by
-      // `codeFlagAt` as the payload of a runner (`words[i - 1]`), not as `echo`'s option.
-      // The word rules inside `deniedWord` are unconditional; its two SEGMENT-level
-      // halves — a runner word counted as an ordinary word, and the code-taking flags —
-      // are asked of a segment that carries a code-taking flag at all, and excused by
-      // one thing only: a command word that execs NOTHING (`inertName`). What a flag
-      // MEANS — whose option it is, and whether it hands anything to a word beside it —
-      // is `codeFlagAt`'s question and decides `codeRunning`, the caller's verdict on
-      // whether the segment runs code at all; it is never the gate on a word's denial,
-      // which would let the same word be refused or excused by where the guard happened
-      // to attach the flag (`vipune add bash -c merge`, the reported false hold, and
-      // `python3 script.py --why "…"` — an option's VALUE, not a script run).
-      // THE HEAD and THE PAIRING are the caller's `codeRunning`; the head's own
-      // inertness (`inertName`) excuses the segment-level halves on top of them — a
-      // text writer, `mkdir` or `true` execs no program, so a shell word and a
-      // code-shaped option inside its arguments are prose. Neither is asked of a
-      // segment that hands code, which is FIX 1's `echo ok sh -c 'gh pr merge 1'`.
-      // The word rules are unconditional; the two segment-level halves of `deniedWord`
-      // — a runner word counted as an ordinary word, and the code-taking flags — are
-      // asked only of a segment that hands a word to a program as code (`codeRunning`,
-      // `codeFlagAt` above), and never of a segment whose command word execs nothing
-      // (`inertName`). Both are needed: drop the first and `vipune add bash -c merge`
-      // is held, drop the second and FIX 1's `echo ok sh -c 'gh pr merge 1'` is freed.
-      // The word rules are unconditional; the two segment-level halves of `deniedWord`
-      // — a runner word counted as an ordinary word, and the code-taking flags — are
-      // asked only of a segment that hands a word to a program as code (`codeRunning`,
-      // `codeFlagAt` above), and never of a segment whose command word execs nothing
-      // (`inertName`). Both are load-bearing: without the first, `vipune add bash -c
-      // merge` is held; without the second, FIX 1's `echo ok sh -c 'gh pr merge 1'`
-      // is freed. A text writer's inertness does not un-run the shell its arguments
-      // name, because there the flag's owner is the shell, not the writer.
+      // THE GATE. `deniedWord` holds two kinds of rule. Its WORD rules — a forge CLI,
+      // a denied runner or client, an HTTP client, a wrapper, a substitution — are
+      // unconditional: they refuse wherever the word sits, so `echo merge > f` and a
+      // chain's next link keep their hold. Its two SEGMENT-level halves — a shell,
+      // interpreter or launcher word counted as an ordinary word, and the code-taking
+      // flags themselves — are asked only of a segment that carries a code flag the
+      // pairing READ (`hasCodeFlag`, `codeFlagAt` below) and never of one whose command
+      // word execs nothing (`inertName`, the #1559 inert set). Both halves of the gate
+      // carry a row: without the first, `vipune add bash -c merge` is held, because
+      // `-c` is vipune's own switch and the `bash` beside it is one of its four
+      // arguments; without the second, FIX 1's `echo ok sh -c 'gh pr merge 1'` is
+      // freed, because a text writer's inertness does not un-run the shell its own
+      // arguments name — there the flag belongs to the bare word `sh`.
       if (deniedWord(w, codeTaken, hasCodeFlag && !inertName)) return false;
     }
     if (codeTaken && /<<</.test(words.join(" "))) return false;
