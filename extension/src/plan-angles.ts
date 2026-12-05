@@ -8,6 +8,7 @@
  */
 import { VIPUNE_PRECEDENCE_NOTE, priorContextHasVipune, renderPriorContext } from "./plan-draft.ts";
 import type { AngleFindings } from "./plan-draft.ts";
+import { PI_SPEC_CRITERION_MAX_CHARS } from "./plan-pi-spec.ts";
 import { forbiddenPhrasesBlock } from "./plan-prior-context.ts";
 import { PLAN_ITEM_KINDS, REFERENCE_KIND_DEFS } from "./plan-reporter.ts";
 import type { PlanType } from "./plan-types.ts";
@@ -81,7 +82,7 @@ const FEATURE_AC_CHARTER_MARKER = "ONLY feature angle chartered";
  * none when it cannot. A feature whose operator stated the outcome in the
  * `context` param does not need this angle at all.
  */
-export const FEATURE_AC_CHARTER = `You are the ${FEATURE_AC_CHARTER_MARKER} to report acceptance-criterion items: a single checkable statement of what is true when the feature works. Report one ONLY for an outcome grounded in the descriptor, the prior context above, or code you actually read this run — name that source in the item. An empty criteria list is a perfectly valid result when nothing is grounded: NEVER invent a criterion to fill the section, and never restate the operator's own outcome lines. When the operator stated no outcome and nothing is grounded, say so in your prose instead of guessing.`;
+export const FEATURE_AC_CHARTER = `You are the ${FEATURE_AC_CHARTER_MARKER} to report acceptance-criterion items: a single checkable statement of what is true when the feature works. Report one ONLY for an outcome grounded in the descriptor, the prior context above, or code you actually read this run — name that source in the item. Keep each item inside ${PI_SPEC_CRITERION_MAX_CHARS} characters: a criterion longer than that is not filed cut, it makes the ticket file with NO spec block at all. An empty criteria list is a perfectly valid result when nothing is grounded: NEVER invent a criterion to fill the section, and never restate the operator's own outcome lines. When the operator stated no outcome and nothing is grounded, say so in your prose instead of guessing.`;
 
 /**
  * The counterpart prohibition (PM decision 3): the two feature angles that must
@@ -215,14 +216,14 @@ export function anglePromptsFor(
     .map((x) => ({ name: x.name, prompt: x.prompt as string }));
 }
 
-const PLAN_REPORTER_PROMPT = [
+export const PLAN_REPORTER_PROMPT = [
   "## How to report items — STRUCTURED, not prose",
   "For each structured item you identify, call the `report_plan_item` tool ONCE (one call per item, never batched; never as prose or JSON in your reply — only the tool calls count). Fields:",
   `  - kind: one of ${PLAN_ITEM_KINDS.map((k) => `"${k}"`).join(" | ")}`,
   "  - text: the item — ONE complete, self-contained sentence (two at most), at most ~400 characters. Name symbols and paths; never paste code blocks, diffs or essays — the driver clips longer items and the clipped tail is LOST. No bullet marker, no preamble, no heading.",
   "GROUNDING: a `reference` kind item is ONLY a path your live tool calls (mcp__codebase_memory__search_code, rg, the filesystem) actually returned in THIS session. Never invent or guess a path in place of a reference item; if nothing exists, report the absence as one honest reference item (what you searched for + that no existing code was found) — never invent a path to stand in for it.",
   "  - angle: your angle name (omit if not applicable)",
-  `Kind meanings: acceptance-criterion = a testable outcome; test-surface-item = an existing test to extend or a missing one to add (file + name); edge-case = a pitfall, failure mode or boundary condition the implementer must handle; sub-issue = one sub-ticket of this EPIC (title + brief scope) — for EPIC type only, and only when your angle's prompt chartered sub-issue emission to you (for epics that is the decomposition-surface angle); ${REFERENCE_KIND_DEFS.reference}; out-of-scope = something this ticket must NOT do. If you found nothing of a kind, do not call it for that kind — EXCEPT the reference kind, whose absence IS one honest item: if you confirmed no existing code, emit exactly ONE reference item stating what you searched for and that no existing code was found (never invent a path to stand in for it)`,
+  `Kind meanings: acceptance-criterion = a testable outcome stated in at most ${PI_SPEC_CRITERION_MAX_CHARS} characters (one longer is not filed cut — it drops the ticket's whole spec block); test-surface-item = an existing test to extend or a missing one to add (file + name); edge-case = a pitfall, failure mode or boundary condition the implementer must handle; sub-issue = one sub-ticket of this EPIC (title + brief scope) — for EPIC type only, and only when your angle's prompt chartered sub-issue emission to you (for epics that is the decomposition-surface angle); ${REFERENCE_KIND_DEFS.reference}; out-of-scope = something this ticket must NOT do. If you found nothing of a kind, do not call it for that kind — EXCEPT the reference kind, whose absence IS one honest item: if you confirmed no existing code, emit exactly ONE reference item stating what you searched for and that no existing code was found (never invent a path to stand in for it)`,
 ].join("\n");
 
 function buildAnglePrompt(

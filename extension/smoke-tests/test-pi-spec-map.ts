@@ -24,7 +24,6 @@ import {
   criterionText,
   mappingDisagrees,
   neutraliseFenceRuns,
-  oneLine,
   piSpecFromBullets,
   problemText,
   sizeOf,
@@ -78,14 +77,17 @@ for (const [problem, bullets, label] of [
 
 // ── The bounds.
 {
-  const long = "x".repeat(500);
+  const longCriterion = "x".repeat(CRITERION_MAX_CHARS + 1);
   assert(
-    criterionText(long).length <= CRITERION_MAX_CHARS,
-    `a criterion never exceeds ${CRITERION_MAX_CHARS} (got ${criterionText(long).length})`,
+    criterionText(longCriterion).length === CRITERION_MAX_CHARS &&
+      criterionText(longCriterion) !== longCriterion,
+    `a criterion past the bound is cut to exactly ${CRITERION_MAX_CHARS} and differs from its input (got ${criterionText(longCriterion).length})`,
   );
+  const longProblem = "x".repeat(PROBLEM_MAX_CHARS + 1);
   assert(
-    problemText(long).length <= PROBLEM_MAX_CHARS,
-    `the problem never exceeds ${PROBLEM_MAX_CHARS} (got ${problemText(long).length})`,
+    problemText(longProblem).length === PROBLEM_MAX_CHARS &&
+      problemText(longProblem) !== longProblem,
+    `the problem past its bound is cut to exactly ${PROBLEM_MAX_CHARS} and differs from its input (got ${problemText(longProblem).length})`,
   );
   const many = piSpecFromBullets(
     "p",
@@ -165,7 +167,10 @@ for (const [problem, bullets, label] of [
   const whole = "a".repeat(CRITERION_MAX_CHARS);
   assert(criterionText(whole) === whole, "a bullet exactly at the bound is not cut");
   const over = "a".repeat(CRITERION_MAX_CHARS + 1);
-  assert(criterionText(over) !== oneLine(over), "a bullet past the bound IS cut, and visibly");
+  assert(
+    criterionText(over) === whole && criterionText(over).length === CRITERION_MAX_CHARS,
+    "a bullet past the bound IS cut, and visibly: one unit taken, the rest returned byte for byte",
+  );
 }
 
 // ── clip never splits a surrogate pair.

@@ -13,6 +13,7 @@
  * unbudgeted shape; and byte-determinism across runs.
  */
 
+import { codeAppendReservation } from "../src/plan-driver-phase3.ts";
 import { runPlanPipeline, setPlanDispatch } from "../src/plan-driver.ts";
 import {
   BODY_BUDGET,
@@ -195,7 +196,22 @@ const DESCRIPTOR = "add a start_plan_driver body budget in extension/src/plan-va
 // budget but stage 1 (~13k) fits — the compaction case. (Sub-issue lines
 // render as text-budget + ~55 chars of checkbox/attribution structure,
 // which the 4k BODY_BUDGET headroom absorbs.)
-const MID_CONTEXT = Array.from({ length: 40 }, (_, i) => `fact ${i}: ${"c".repeat(600)}`).join("\n");
+// Sized against the live BODY_BUDGET and reservation, so widening the criterion
+// bound (which grows the reservation and shrinks what the fitter may accept)
+// re-arms this fixture instead of letting the draft slip under stage 1.
+const MID_CONTEXT = Array.from(
+  // The volume that overflows stage 0 and fits stage 1: the operator context
+  // renders as prior-context bullets, and the child-prompt operator cap (12k,
+  // plan-prior-context.ts) is what a stage-0 render of them overflows. Count is
+  // derived from the live budget so widening the criterion bound — which grows the
+  // reservation and shrinks what the fitter may accept — re-arms this fixture
+  // instead of letting the draft slip under stage 1 unnoticed.
+  Math.ceil(BODY_BUDGET / 400),
+  (_, i) =>
+    `fact ${i}: ${"c".repeat(
+      Math.floor((BODY_BUDGET - codeAppendReservation(undefined, "feature")) / 40) + 40,
+    )}`,
+).join("\n");
 
 {
   gatePrompts.length = 0;

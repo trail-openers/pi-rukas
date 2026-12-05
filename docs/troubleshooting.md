@@ -5132,3 +5132,24 @@ sees it from the worktree, and let the step write its own report pair rather tha
 {dir}` into the tier. The lever that takes the operand allowance out entirely, so only the roster's exact
 words skip, is `PI_ENSEMBLE_LEAN_FULL_TIER_OPERAND=0`. Source: `extension/src/lean/verify-suite-command.ts`;
 pinned by `extension/smoke-tests/test-2633-full-tier-relative-operand.ts`.
+
+### Symptom: a ticket files with `pi-spec block omitted: … over the 200-char bound`
+
+**Symptom:** a `/plan` ticket's body carries one plain line reading
+`pi-spec block omitted: criteria AC<n> (<N> chars) is over the 200-char bound`, has no
+`pi-spec v1` block, and `work-lean` refuses it as not ready (`failure.kind: "no-spec"`).
+
+**Cause:** the ticket was planned before the per-criterion bound was raised to 500
+(`CRITERION_MAX_CHARS` in `extension/src/pi-spec-map.ts`). The block never files a cut
+criterion — lean builds and tests against the text inside it — so one bullet over the
+bound left the whole block out.
+
+**Fix:** the ticket needs no re-planning. Run it with lean's derive spec intake, which
+sends the prose to one bounded read-only child, validates the block it returns, and posts
+it on the issue: the work-lean verb's `--spec-intake derive` flag (the same mode as
+`PI_ENSEMBLE_LEAN_SPEC_INTAKE=derive` or `.pi/work.json` `lean.specIntake` —
+[lean.md → Spec intake](lean.md#spec-intake)). Re-planning works too: the drafter is now
+told the bound up front, so its criteria fit. An operator-authored criterion is authority
+and is never rewritten, so one over the bound keeps dropping the block, as intended. Source:
+`extension/src/plan-pi-spec.ts`; pinned by
+`extension/smoke-tests/test-plan-pi-spec-overlong.ts`.

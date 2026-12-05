@@ -41,7 +41,7 @@ import { assert, draftBody, draftBodyWithDescriptor, mustSpec, specExit } from "
           { length: 14 },
           () => `${"🚀".repeat(300)} \`bun run ${"𝕌nicode".repeat(100)}-verify.sh\``,
         ),
-        "🧪".repeat(500),
+        "🧪".repeat(PI_SPEC_PROBLEM_MAX_CHARS + 300),
       ),
     }),
     "ceiling: astral",
@@ -51,13 +51,14 @@ import { assert, draftBody, draftBodyWithDescriptor, mustSpec, specExit } from "
       astral.criteria.every((c) => c.text.length <= PI_SPEC_CRITERION_MAX_CHARS),
     "ceiling: every field is clipped in UTF-16 units, not code points",
   );
-  const astralProblem = "🧪".repeat(500);
+  const astralProblem = "🧪".repeat(PI_SPEC_PROBLEM_MAX_CHARS + 300);
   // A naive `.slice` at an odd offset leaves a LONE low surrogate — the exact
   // corruption the clip must prevent, and the one `String.slice` never prevents.
   // "a" + the emoji string is what puts the cut between a pair's two units.
-  const straddled = `${"a"}${astralProblem}`.slice(0, 200);
+  const straddled = `${"a"}${astralProblem}`.slice(0, PI_SPEC_PROBLEM_MAX_CHARS);
   assert(
-    straddled.charCodeAt(199) >= 0xd800 && straddled.charCodeAt(199) <= 0xdbff,
+    straddled.charCodeAt(PI_SPEC_PROBLEM_MAX_CHARS - 1) >= 0xd800 &&
+      straddled.charCodeAt(PI_SPEC_PROBLEM_MAX_CHARS - 1) <= 0xdbff,
     "ceiling: the fixture does straddle a surrogate pair (a naive slice would orphan one)",
   );
   assert(
@@ -133,12 +134,12 @@ import { assert, draftBody, draftBodyWithDescriptor, mustSpec, specExit } from "
       type: "feature",
       title: "t",
       // The widest clipped field the ceiling pays for is the problem, and the
-      // problem's source is the descriptor (#2171) — so the all-backslash run of
-      // 500 units goes there, not in the title, which the mapper no longer reads
-      // when the draft states a statement.
+      // problem's source is the descriptor (#2171) — so an all-backslash run well
+      // past the bound goes there, not in the title, which the mapper no longer
+      // reads when the draft states a statement.
       body: draftBodyWithDescriptor(
-        Array.from({ length: 14 }, () => bs.repeat(200)),
-        bs.repeat(500),
+        Array.from({ length: 14 }, () => bs.repeat(PI_SPEC_CRITERION_MAX_CHARS)),
+        bs.repeat(PI_SPEC_PROBLEM_MAX_CHARS),
       ),
     }),
     "ceiling: worst",
@@ -153,9 +154,9 @@ import { assert, draftBody, draftBodyWithDescriptor, mustSpec, specExit } from "
     `ceiling: the worst case comes close to the ceiling, so it is not inflated (${section.length} vs ${PI_SPEC_SECTION_MAX_CHARS})`,
   );
   const placed = placePiSpecSection(
-    draftBody(Array.from({ length: 14 }, () => bs.repeat(200))),
+    draftBody(Array.from({ length: 14 }, () => bs.repeat(PI_SPEC_CRITERION_MAX_CHARS))),
     "feature",
-    bs.repeat(500),
+    bs.repeat(PI_SPEC_PROBLEM_MAX_CHARS),
   );
   assert(
     placed.omitted === undefined,
