@@ -92,8 +92,10 @@ for (const [label, text] of [
     `(0) ${label}: the stub child started — every row below is about the pump, not a child that never ran (${String(drive.spawnError())})`,
   );
   assert(
-    exited === true && drive.reported() === true,
-    `(1) ${label}: the child's final agent_end is SEEN and closes stdin, so the child exits on its own rather than sitting to its bound (exited=${String(exited)}, reported=${String(drive.reported())})`,
+    exited === true &&
+      drive.seenAgentEnd() === true &&
+      drive.stdinEnded() === true,
+    `(1) ${label}: the child's final agent_end is SEEN, closes stdin, and the child exits on its own rather than sitting to its bound (exited=${String(exited)}, seen=${String(drive.seenAgentEnd())}, stdinEnded=${String(drive.stdinEnded())})`,
   );
   assert(
     drive.agentEnds.length === 1 && textOf(parsed as unknown as Record<string, unknown>) === text,
@@ -133,13 +135,32 @@ for (const [label, text] of [
   // the handler and the handler's parse failure routed it to stderr.
   const noise = driveRealChildPump(["\r", agentEndLine("after the crlf noise")]);
   const noiseExited = await waitForChildExit(noise, CHILD_EXIT_MS);
+  // What `readline`'s default `input` transform did with a line that is nothing but `\r`: it
+  // trimmed it to the empty string, and the pump's handler returns early on an empty line, so the
+  // line was counted and NOTHING reached the stderr sink. The pump must keep that reading — a `\r`
+  // is a separator's twin and a child that emits one is not reporting a parse failure.
   assert(
     noiseExited === true &&
       noise.linesSeen() === 2 &&
       noise.agentEnds.length === 1 &&
-      noise.stderr().includes("\r"),
-    `(3) a lone \\r line is counted as a line and kept on the stderr sink rather than swallowed (${String(noise.linesSeen())} lines, stderr ${JSON.stringify(noise.stderr().slice(0, 12))})`,
+      noise.stderr() === "",
+    `(3) a lone \\r line is counted as a line and trimmed to nothing rather than reported as unparsed output (${String(noise.linesSeen())} lines, stderr ${JSON.stringify(noise.stderr().slice(0, 12))})`,
   );
+  // And the reading neither splitter may give: a `\r` that is not the byte before a `\n` is data,
+  // not a line terminator. `readline`'s default removed `\r` from before every `\n` and from the
+  // end of a stream; a mid-line `\r` is left alone, and the line then reaches the parser, whose
+  // failure the handler routes to the stderr sink. A splitter that stripped every `\r` would make
+  // this line parse — a silent difference between the two splitters, caught here.
+  const midCarriage = driveRealChildPump(['{"type":"agent_end"\r"x"}']);
+  const midCarriageExited = await waitForChildExit(midCarriage, CHILD_EXIT_MS);
+  assert(
+    midCarriageExited === false &&
+      midCarriage.agentEnds.length === 0 &&
+      midCarriage.lines.join("|") === '{"type":"agent_end"\r"x"}' &&
+      midCarriage.stderr().includes('\r"x"}'),
+    `(3) a \\r mid-line is data rather than a terminator — the line reaches the parser with its \\r inside and its parse failure is kept on the stderr sink (exited=${String(midCarriageExited)}, line ${JSON.stringify(midCarriage.lines.join("|"))})`,
+  );
+  midCarriage.stop();
   noise.stop();
 }
 
@@ -152,7 +173,15 @@ for (const [label, text] of [
   // the control: if clipping dropped completed lines, BOTH rows would fail.
   const text = `padded${SEPARATORS.LS}answer`;
   const answer = agentEndLine(text);
-  const padTo = (bytes: number): string => "p".repeat(Math.max(0, bytes - answer.length - 1));
+  // The padding is a terminated JSON line of its own, not a byte blob: a run of `p` would be
+  // unparsed output and would land on the stderr sink for reasons that have nothing to do with the
+  // bound. As lines, the two rows differ only in SIZE, which is what makes the bounded one the
+  // control for the unbounded one below.
+  const padTo = (bytes: number): string => {
+    const overhead = 1 + answer.length + 1;
+    const pad = "p".repeat(Math.max(0, bytes - overhead - 12));
+    return JSON.stringify({ type: "message_update", pad });
+  };
 
   const bounded = driveRealChildPump([padTo(300 * 1024), answer]);
   const boundedExited = await waitForChildExit(bounded, CHILD_EXIT_MS);
@@ -170,8 +199,11 @@ for (const [label, text] of [
   // The arm that states what the bound costs, exactly as the one-shot pump states it: an
   // `agent_end` GLUED behind a longer-than-bound run of newline-free bytes never becomes a line,
   // because the start of its line is what the newest-bytes window gave up. It is pinned rather
-  // than wished away — a "fix" that claimed to bound the buffer and lost nothing would be a
-  // buffer that is not bounded.
+  // than wished away — a "fix" that claimed to bound the buffer and lose nothing would be a buffer
+  // that is not bounded. The run is made of newline-free JSON lines so it is a shape a child could
+  // really write; `\r` is deliberately absent from it, because the pump's `\r` rule (a `\r` before
+  // the `\n` trims, a `\r` mid-line is data) is row (3)'s subject and a `\r` here would make the
+  // row's cause ambiguous.
   const glued = driveRealChildPump([padTo(1024 * 1024 + 64 * 1024) + answer]);
   const gluedExited = await waitForChildExit(glued, CHILD_EXIT_MS);
   assert(
@@ -214,7 +246,7 @@ for (const [label, text] of [
     "(5) and the non-JSON line reaches the stderr sink, which is what makes it count as life rather than vanish",
   );
   assert(
-    exited === true && drive.reported() === true,
+    exited === true && drive.seenAgentEnd() === true && drive.stdinEnded() === true,
     "(5) the whole three-line stream still ends the dispatch",
   );
   drive.stop();

@@ -31,7 +31,7 @@ import { join } from "node:path";
 import { ChildProgress } from "../../src/child-progress.ts";
 import type { PiJsonEvent } from "../../src/pi-event-shapes.ts";
 import { emptyRunningState } from "../../src/progress.ts";
-import { createPromptCompletion } from "../../src/spawn-segments.ts";
+import { willRetryAfter } from "../../src/spawn-support.ts";
 import {
   InFlightTools,
   attachStdoutLinePump,
@@ -64,7 +64,7 @@ export interface PumpDrive {
   lines: string[];
   /** How many lines the pump counted. */
   linesSeen: () => number;
-  /** The `agent_end`s whose non-retry stamp completed the prompt. */
+  /** The `agent_end`s the caller's done-detection seam accepted (non-retry, per `willRetryAfter`). */
   agentEnds: PiJsonEvent[];
   /** The raw-event stream the deck would have seen: every parsed line. */
   rawEvents: PiJsonEvent[];
@@ -72,8 +72,15 @@ export interface PumpDrive {
   assistantMessageEnds: PiJsonEvent[];
   /** What the pump's stderr sink accumulated — the unparsed lines land here. */
   stderr: () => string;
-  /** `createPromptCompletion`'s own fact: an un-retried `agent_end` completed the prompt once. */
-  reported: () => boolean;
+  /** What the pump's own stderr stream said. A stub child that could not load prints here, and the
+   *  rows say so rather than reporting a hang the fixture caused. */
+  childStderr: () => string;
+  /** Has the dispatch's `agent_end` been SEEN? The handler's done-detection seam fired for a
+   *  non-retry `agent_end` — the fact that makes the completion close stdin. */
+  seenAgentEnd: () => boolean;
+  /** Has the child's stdin been closed? Only the completion below ever closes it, so this is the
+   *  observable half of "the spawn was ended by the answer" rather than by a timer. */
+  stdinEnded: () => boolean;
   /** Has the child exited on its own? True only if stdin closed, which only the completion does. */
   childExited: () => boolean;
   /** The child's spawn `error` — a child that never started is a fixture fault, not a hang. */
@@ -87,9 +94,14 @@ export interface PumpDrive {
 /**
  * Spawn the stub child with the given stdout lines and drive the real pump over its real stdout.
  *
- * The child is spawned with `stdio: ["pipe", "pipe", "pipe"]` because the completion's contract is
- * `endStdin` — a case whose child had no stdin could not observe the close that ends a dispatch.
- * The lines go to the child in a file in a temp dir this drive owns and removes.
+ * The four objects are the ones `spawn.ts` builds over a child's stdout — `InFlightTools`,
+ * `ChildProgress`, `createStdoutLineHandler`, `attachStdoutLinePump` — so a row judges the pump that
+ * production runs. The one thing the case owns is the done-detection close (below), because the rows
+ * must be able to read that close off the handle and off the child's exit rather than off a flag.
+ *
+ * The child is spawned with `stdio: ["pipe", "pipe", "pipe"]` because that close is `endStdin` — a
+ * case whose child had no stdin could not observe the close that ends a dispatch. The lines go to
+ * the child in a file in a temp dir this drive owns and removes.
  */
 export function driveRealChildPump(lines: string[]): PumpDrive {
   const dir = mkdtempSync(join(tmpdir(), "pi-2783-lines-"));
@@ -111,13 +123,25 @@ export function driveRealChildPump(lines: string[]): PumpDrive {
   const rawEvents: PiJsonEvent[] = [];
   const assistantMessageEnds: PiJsonEvent[] = [];
   const stderrChunks: string[] = [];
+  const childStderrChunks: string[] = [];
+  let seenAgentEnd = false;
 
   const inFlightTools = new InFlightTools();
   const childProgress = new ChildProgress();
-  const prompt = createPromptCompletion({
-    endStdin: () => child.stdin?.end(),
-    onReported: () => undefined,
-  });
+  // The done-detection close `spawn.ts` owns (`createPromptCompletion`'s `endStdin`): once, and its
+  // one action is to end the child's stdin. Written out here rather than wrapped in the production
+  // helper so a row cannot pass on the completion's word for its own close — `stdinEnded()` reads
+  // the handle, and the child's exit is the third independent witness.
+  let completed = false;
+  const completePrompt = (): void => {
+    if (completed) return;
+    completed = true;
+    try {
+      child.stdin?.end();
+    } catch {
+      /* the child is already gone; the rows read the handle and the exit, not this call */
+    }
+  };
 
   const handler = createStdoutLineHandler({
     start: Date.now(),
@@ -133,13 +157,24 @@ export function driveRealChildPump(lines: string[]): PumpDrive {
       rawEvents.push(event);
     },
     onAgentEnd: (parsed) => {
+      // The handler has already applied `willRetryAfter` to reach this seam; the row re-applies the
+      // project's own predicate rather than assuming it, because a retry boundary that closed stdin
+      // would kill pi's in-process retry.
+      if (willRetryAfter(parsed)) return;
       agentEnds.push(parsed);
+      seenAgentEnd = true;
+      completePrompt();
     },
   });
 
   const pump = attachStdoutLinePump({
     child,
-    handler,
+    handler: (line) => {
+      // The pump's own view, recorded before the handler parses anything: a row that wants to know
+      // whether a line reached the pump whole asks THIS, not what survived `JSON.parse`.
+      seenLines.push(line);
+      return handler(line);
+    },
     onLine: (res) => {
       if (res.assistantMessageEnd) assistantMessageEnds.push(res.assistantMessageEnd);
     },
@@ -148,6 +183,9 @@ export function driveRealChildPump(lines: string[]): PumpDrive {
   let exited = false;
   let spawnError: string | undefined;
   let exitCode: number | null = null;
+  child.stderr?.on("data", (d: Buffer) => {
+    childStderrChunks.push(d.toString("utf8"));
+  });
   child.on("exit", (code) => {
     exited = true;
     exitCode = code;
@@ -160,7 +198,9 @@ export function driveRealChildPump(lines: string[]): PumpDrive {
     rawEvents,
     assistantMessageEnds,
     stderr: () => stderrChunks.join(""),
-    reported: () => prompt.reported(),
+    childStderr: () => childStderrChunks.join(""),
+    seenAgentEnd: () => seenAgentEnd,
+    stdinEnded: () => child.stdin?.writableEnded === true,
     childExited: () => exited,
     childExitCode: () => exitCode,
     spawnError: () => spawnError,
