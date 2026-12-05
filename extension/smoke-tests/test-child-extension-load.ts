@@ -76,6 +76,11 @@ try {
         fs.realpathSync(path.join(parentTmp, "jiti")),
       );
   }
+  // A cache dir another account can write is never linked: the child stays on source.
+  fs.chmodSync(path.join(parentTmp, "jiti"), 0o777);
+  const child = fs.mkdtempSync(path.join(parentTmp, "child-"));
+  linkWarmJitiCache(child, env("warm"));
+  assert.ok(!fs.existsSync(path.join(child, "jiti")), "a group/other-writable cache is not linked");
 } finally {
   process.env.TMPDIR = savedTmp;
   fs.rmSync(parentTmp, { recursive: true, force: true });

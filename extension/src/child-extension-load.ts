@@ -12,8 +12,8 @@
  * entry by its source path and ends it with the source's hash, so an edited file misses and
  * recompiles, and a half-written entry fails that check rather than loading. The link grants
  * the child no write it lacked: the write fence already allows the OS temp dirs by realpath.
- * The target must be a directory this user owns, because a cache another account can write is
- * code that account chooses for us.
+ * The target must be a directory this user owns that no group or other account can write,
+ * because a cache another account can write is code that account chooses for us.
  *
  * `aot` swaps each `--extension` path into the sources for the bundle `bun run build:aot`
  * wrote to `extension/aot/` (the extension directory itself becomes `aot/index.js`), so the
@@ -43,9 +43,12 @@ function mode(env: NodeJS.ProcessEnv): string {
 export function linkWarmJitiCache(childTmp: string, env: NodeJS.ProcessEnv = process.env): void {
   if (mode(env) !== "warm") return;
   const target = path.join(os.tmpdir(), "jiti");
+  try {
+    mkdirSync(target, { recursive: true, mode: 0o700 });
     const targetStat = statSync(target);
     if (targetStat.uid !== process.getuid?.() || (targetStat.mode & 0o022) !== 0)
       throw new Error(`${target} is not a private directory owned by this user`);
+    symlinkSync(target, path.join(childTmp, "jiti"), "dir");
   } catch (err) {
     traceWarn(
       `child-extension-load: warm cache not linked (${(err as Error).message}); child compiles from source`,
