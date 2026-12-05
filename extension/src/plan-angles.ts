@@ -8,8 +8,8 @@
  */
 import { VIPUNE_PRECEDENCE_NOTE, priorContextHasVipune, renderPriorContext } from "./plan-draft.ts";
 import type { AngleFindings } from "./plan-draft.ts";
-import { forbiddenPhrasesBlock } from "./plan-prior-context.ts";
 import { PI_SPEC_CRITERION_MAX_CHARS } from "./plan-pi-spec.ts";
+import { forbiddenPhrasesBlock } from "./plan-prior-context.ts";
 import { PLAN_ITEM_KINDS, REFERENCE_KIND_DEFS } from "./plan-reporter.ts";
 import type { PlanType } from "./plan-types.ts";
 

@@ -353,7 +353,11 @@ export function placePiSpecSection(
   // neutralise/one-line, no clip), so the guard cannot drift from the mapper and
   // checks EVERY bullet — including the ones past the embedded cap, whose
   // over-length still refuses the whole block. Every offender is named, so a
-  // drafter told about one is not refused again for the next.
+  // drafter told about one is not refused again for the next. An operator-authored
+  // criterion (the verbatim OUTCOME / ACCEPTANCE CRITERIA channel, `operatorAcSource`
+  // in plan-validate.ts) is authority and is never clipped or rewritten, so an
+  // over-long one is the intended residual: the ask in plan-driver-gate.ts cannot
+  // legally shorten it, and the block still drops rather than file a cut promise.
   const offenders = overLongCriteria(body);
   if (offenders.length > 0) {
     return omit(body, type, title, overLongCriterionReason(offenders), true, true);
@@ -419,9 +423,7 @@ function omit(
  * it checks EVERY bullet, including the ones past the embedded cap, whose over-length
  * still refuses the whole block.
  */
-export function overLongCriteria(
-  body: string,
-): { id: string; length: number }[] {
+export function overLongCriteria(body: string): { id: string; length: number }[] {
   return criteriaBullets(body)
     .map((b) => neutraliseFenceRuns(oneLine(b)))
     .map((form, i) => ({ id: `AC${i + 1}`, length: form.length }))

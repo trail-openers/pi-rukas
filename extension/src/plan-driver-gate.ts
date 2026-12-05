@@ -1,13 +1,12 @@
+import { criterionShortenAsk, shortenCriterionGap } from "./plan-criterion-shorten-prompt.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
 import { correctiveRedraftHalt } from "./plan-driver-phases.ts";
 import type { CorrectiveRedraftCtx } from "./plan-driver-redraft.ts";
 import type { PlanDispatchFn } from "./plan-driver-seams.ts";
 import { getPlanRedraftOverride } from "./plan-driver-seams.ts";
-import { criterionShortenAsk, shortenCriterionGap } from "./plan-criterion-shorten-prompt.ts";
 import { settledGapsSection } from "./plan-gap-disclosure.ts";
 import type { GapGateLoopResult } from "./plan-gaps.ts";
 import { runGapGateLoop } from "./plan-gaps.ts";
-import { overLongCriteria } from "./plan-pi-spec.ts";
 /**
  * plan-driver-gate — the Phase-4 wiring: the arguments `runGapGateLoop` is
  * called with, extracted from plan-driver.ts at the AGENTS.md §12 size cap.
@@ -22,6 +21,7 @@ import { overLongCriteria } from "./plan-pi-spec.ts";
 import { gapGatePrompt, gapGateVerifyPrompt } from "./plan-gate-prompt.ts";
 import type { CarriedCritical } from "./plan-gate-prompt.ts";
 import { PLAN_DISPATCH_TIMEOUT_MS, PLAN_MARKER_CHILD_ARGS } from "./plan-investigate.ts";
+import { overLongCriteria } from "./plan-pi-spec.ts";
 import type {
   PlanDriverInput,
   PlanGap,

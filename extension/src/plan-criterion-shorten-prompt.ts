@@ -34,13 +34,7 @@ export function shortenCriterionGap(offenders: { id: string; length: number }[])
 /** What the drafter is told, verbatim, for the ask. */
 export function criterionShortenInstruction(offenders: { id: string; length: number }[]): string {
   const list = offenders.map((o) => `${o.id} (${o.length} chars)`).join(", ");
-  return (
-    `Rewrite EVERY acceptance criterion the block cannot carry — ${list} — as at most ` +
-    `${PI_SPEC_CRITERION_MAX_CHARS} characters: keep each one a single checkable statement, ` +
-    `drop its subordinate clauses rather than cutting it mid-sentence, and never delete one. ` +
-    `Keep the number of criteria and every other section as drafted. Any criterion still over ` +
-    `${PI_SPEC_CRITERION_MAX_CHARS} characters means the ticket files without its pi-spec block.`
-  );
+  return `Rewrite EVERY acceptance criterion the block cannot carry — ${list} — as at most ${PI_SPEC_CRITERION_MAX_CHARS} characters: keep each one a single checkable statement, drop its subordinate clauses rather than cutting it mid-sentence, and never delete one. Keep the number of criteria and every other section as drafted. Any criterion still over ${PI_SPEC_CRITERION_MAX_CHARS} characters means the ticket files without its pi-spec block.`;
 }
 
 /**
@@ -49,8 +43,5 @@ export function criterionShortenInstruction(offenders: { id: string; length: num
  * rewritten, so the ask names that exception rather than inviting one.
  */
 export function criterionShortenAsk(offenders: { id: string; length: number }[]): string {
-  return (
-    `CRITERION LENGTH: ${criterionShortenInstruction(offenders)} ` +
-    `An operator-authored criterion is never rewritten — leave it verbatim.`
-  );
+  return `CRITERION LENGTH: ${criterionShortenInstruction(offenders)} An operator-authored criterion is never rewritten — leave it verbatim.`;
 }

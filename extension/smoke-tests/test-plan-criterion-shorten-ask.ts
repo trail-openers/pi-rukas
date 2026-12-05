@@ -157,12 +157,13 @@ function bodyOf(ctx: CorrectiveRedraftCtx): string {
     answer: "shortened",
   });
   assert(count === 1, `ask: exactly one corrective re-draft (got ${count})`);
+  const ask = asks[0] ?? "";
   assert(
-    asks.length === 1 && asks[0].includes(`${PI_SPEC_CRITERION_MAX_CHARS}`),
+    ask.includes(`${PI_SPEC_CRITERION_MAX_CHARS}`),
     `ask: the instruction states the bound from the shared constant (got ${JSON.stringify(asks)})`,
   );
   assert(
-    asks.length === 1 && /AC1/.test(asks[0]),
+    /AC1/.test(ask),
     `ask: the offending criterion id is named (got ${JSON.stringify(asks)})`,
   );
   assert(
