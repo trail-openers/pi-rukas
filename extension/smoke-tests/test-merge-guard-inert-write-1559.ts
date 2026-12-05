@@ -18,6 +18,7 @@ import type { MergeCommand } from "../src/merge-allowlist.ts";
 import { readMergeCommand } from "../src/merge-allowlist.ts";
 import { isInertFileWrite } from "../src/merge-inert-write.ts";
 import { REFUSED } from "./lib/merge-allowlist-fixtures.ts";
+import { RELEASED_2390 } from "./lib/merge-2390-released.ts";
 import {
   GOOD_ENTRIES,
   assert,
@@ -64,7 +65,11 @@ assert(readMergeCommand(longWrite).kind === "none", "a long text write is not he
 // ------------------------------------------------------------ not a way round the guard
 const NOT_WRITES: string[] = [
   // Stdout is not a file: still judged by the trigger (#962's own table).
-  'echo "gh pr merge 12"',
+  // #2390 — `echo "gh pr merge 12"` is no longer one of these: a command whose
+  // every command word reaches no forge is not held for its argument text, so the
+  // row moved to RELEASED_2390 below. What stays is a write whose stdout is not a
+  // file AND whose words can execute.
+  'echo "$(gh pr merge 12)"',
   // A substitution bash would run, wherever it hides.
   'echo "$(gh pr merge 1)" > f',
   "echo `gh pr merge 1` > f",
@@ -122,10 +127,24 @@ for (const cmd of NOT_WRITES.filter((c) => /merge/.test(c))) {
 for (const cmd of REFUSED) {
   assert(!isInertFileWrite(cmd), `no #962 refused shape is exempt: ${JSON.stringify(cmd)}`);
 }
+// #2390 — the command-word exemption releases exactly the rows named here, and
+// they are not inert writes either: the new `none` answer comes from
+// merge-command-word.ts, not from the text-write seam.
+for (const cmd of RELEASED_2390) {
+  const m = readMergeCommand(cmd);
+  assert(m.kind === "none", `released by the command word: ${JSON.stringify(cmd.slice(0, 70))} (${show(m)})`);
+  assert(
+    !isInertFileWrite(cmd),
+    `the release is the command-word rule, not a text write: ${JSON.stringify(cmd.slice(0, 70))}`,
+  );
+}
 
 // ------------------------------------------------------------ the hint
 // A held command that starts like a text write is told what would pass.
-const held = readMergeCommand('echo "gh pr merge 12"');
+// #2390 — `echo "gh pr merge 12"` no longer reaches the hint (its words exec no
+// forge), so the hint is pinned on a held echo whose words DO carry a
+// substitution — the same head, still held, still told what would pass.
+const held = readMergeCommand('echo "$(gh pr merge 12)"');
 assert(
   held.kind === "refused" && (held.detail ?? "").includes("a text write is never held"),
   `a held echo names the write that is never held (${show(held)})`,

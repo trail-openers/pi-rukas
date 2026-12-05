@@ -183,6 +183,14 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   flag("LOOP_DETECTOR", true),
   int("MAX_WORKSTREAMS", 6),
   flag("MERGE_AUTHORITY", true),
+  // #2390 — a command the merge guard holds because its ARGUMENT TEXT spells the
+  // word (`vipune add "… merge …"`, a branch name, a file path) is not held when
+  // every command word in it reaches no forge. `0` puts the pre-#2390 classifier
+  // back byte for byte, where any command the trigger fired on went to the grammar
+  // and the `not-a-forge-command` fallback — for the operator who wants the
+  // over-refusal, never a command excused on its words. The reader is
+  // `commandWordExemptionEnabled` in merge-command-word.ts.
+  flag("MERGE_GUARD_COMMAND_WORD", true),
   family(str("MODEL_<ROLE>", null), ROLE_MEMBERS),
   family(str("MODEL_LENS_<LENS>", null), LENS_MEMBERS),
   dir("MODELS_CONFIG", "~/.pi/agent/ensemble-models.json"),
