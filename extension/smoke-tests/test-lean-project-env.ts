@@ -73,8 +73,10 @@ assert(
   env.GIT_CONFIG_PARAMETERS === undefined,
   "git config injected through GIT_CONFIG_PARAMETERS is gone",
 );
+assert(env.GIT_CONFIG_NOSYSTEM === "1", "the system git config is not read");
 const injected = Object.entries(env).filter(
-  ([k]) => k.startsWith("GIT_CONFIG_") && k !== "GIT_CONFIG_GLOBAL",
+  ([k]) =>
+    k.startsWith("GIT_CONFIG_") && k !== "GIT_CONFIG_GLOBAL" && k !== "GIT_CONFIG_NOSYSTEM",
 );
 assert(
   JSON.stringify(Object.fromEntries(injected)) ===
@@ -236,6 +238,8 @@ for (const [k, v] of [
     argv: ["-C", clone, "config", k, v],
     env: { PATH: base.PATH, HOME: root },
   });
+// The clone's own config is read from the process's directory (`gitResets`), as lean runs from its repository.
+process.chdir(clone);
 const asked = await execp("git", {
   argv: ["-C", clone, "ls-remote", `http://x@127.0.0.1:${String(port)}/r.git`],
   env: projectCommandEnv(cloneEnv),
@@ -255,8 +259,8 @@ await execp("git", {
   env: projectCommandEnv(cloneEnv),
 }).catch(() => {});
 assert(
-  secretHeaders.length > beforeEnt,
-  "the premise: a URL-scoped header for a host nothing names answers the remote (git applies header resets for the keys the command line carries, so an unnamed host's header is the leak the derived resets close)",
+  secretHeaders.length === beforeEnt,
+  "a URL-scoped header for a host nothing names never reaches the remote (test-project-env-url-headers.ts pins each source)",
 );
 const afterPremise = secretHeaders.length;
 await execp("git", {

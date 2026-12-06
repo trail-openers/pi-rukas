@@ -30,6 +30,7 @@
  * This is a guardrail against a test that uses the login by accident, not a boundary: a command that
  * reads a path under the account's home by name still reads it. Confinement is the sandbox's job.
  */
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { FORGE_CONFIG_DIR_VARS, FORGE_TOKEN_VARS } from "./child-forge-env.ts";
 import { projectHome } from "./lean-project-home.ts";
@@ -77,31 +78,39 @@ const FORGE_HOST_VARS: readonly string[] = [
 ];
 
 /**
- * The git resets for one project command: {@link GIT_RESETS} plus an empty
- * `http.<url>/.extraheader` for each host the environment configures, both schemes. GitHub
- * Enterprise and self-hosted GitLab checkouts store their login in exactly that form
- * (`http.<enterprise-host>/.extraheader`), and the URL match is exact — an unset of one host
- * says nothing about another — so the hosts have to be named from the configuration.
- *
- * Observed on git 2.53 (and driven by `smoke-tests/test-lean-project-env.ts`): when a config
- * file carries a URL-scoped header whose URL matches the request, git honors header resets
- * only for the keys the command line itself carries — naming the host in the command line
- * resets every header, while an unnamed host lets the whole set through, named host or not.
- * A URL-scoped header for a host nothing in the environment names is therefore not covered:
- * this is the guardrail against the operator's named logins, not a general header fence.
+ * Every `http.<url>.extraheader` git can see from the process's directory: the system, global and
+ * included files, and the repository the process runs in (a project command runs in a worktree of it,
+ * which shares that repository's config). Git has no wildcard reset, and a URL-scoped header answers
+ * only the URL it is keyed by, so each key the operator's config carries is reset by name.
+ */
+function visibleExtraheaderKeys(base: NodeJS.ProcessEnv): string[] {
+  const read = spawnSync("git", ["config", "--name-only", "--get-regexp", "^http\\."], {
+    env: base,
+    encoding: "utf8",
+  });
+  if (read.status !== 0 || typeof read.stdout !== "string") return [];
+  return read.stdout.split("\n").filter((key) => /^http\..+\.extraheader$/i.test(key));
+}
+
+/**
+ * The git resets for one project command: {@link GIT_RESETS}, an empty `http.<url>/.extraheader` for
+ * every such key {@link visibleExtraheaderKeys} finds, and the same for each host the environment names,
+ * both schemes. The named hosts cover a checkout whose config the process cannot see (its directory is
+ * elsewhere); the visible keys cover every other host the operator's config holds a header for.
  */
 export function gitResets(base: NodeJS.ProcessEnv = process.env): Array<readonly [string, string]> {
   const out: Array<readonly [string, string]> = [...GIT_RESETS];
   const seen = new Set(out.map(([key]) => key));
+  const add = (key: string) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push([key, ""]);
+  };
+  for (const key of visibleExtraheaderKeys(base)) add(key);
   for (const name of FORGE_HOST_VARS) {
     const host = (base[name] ?? "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
     if (host === "") continue;
-    for (const scheme of ["https", "http"]) {
-      const key = `http.${scheme}://${host}/.extraheader`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push([key, ""]);
-    }
+    for (const scheme of ["https", "http"]) add(`http.${scheme}://${host}/.extraheader`);
   }
   return out;
 }
@@ -164,6 +173,7 @@ export function projectCommandEnv(base: NodeJS.ProcessEnv = process.env): NodeJS
     HOME: home,
     XDG_CONFIG_HOME: path.join(home, ".config"),
     GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"),
+    GIT_CONFIG_NOSYSTEM: "1",
     GIT_TERMINAL_PROMPT: "0",
     GIT_SSH_COMMAND: "false",
   });
