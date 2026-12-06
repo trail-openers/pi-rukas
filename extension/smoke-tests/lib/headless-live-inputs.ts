@@ -22,7 +22,6 @@ import { adversarialVerdictReaskEnabled } from "../../src/adversarial-verdict-re
 import { childCodemodeEnabled, childCodemodeWorkersEnv } from "../../src/child-codemode.ts";
 import { commentRetentionEnabled } from "../../src/comment-retention.ts";
 import { COMMENT_RETENTION_PATHS } from "../../src/comment-retention.ts";
-import { leanFixerTruncationReaskEnabled } from "../../src/fixer-truncation.ts";
 import { forgeReadOffGuardEnabled } from "../../src/forge-read-off-switch.ts";
 import { commandWordExemptionEnabled } from "../../src/merge-command-word.ts";
 import { glabMrCreateArgvEnabled } from "../../src/gl-mr-create-switch.ts";
@@ -198,12 +197,8 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   ["PI_ENSEMBLE_INTENT_CRITICALITY", intentCriticalityEnabled],
   // Default OFF: the reader is `v === "1"`, so the LIVE loop pins "unset means off".
   ["PI_ENSEMBLE_LEAN_DETECT_VERIFY", leanDetectVerifyEnabled],
-  // The truncated-fixer continuation: its default is pinned here, its truth table by
-  // `test-lean-review-fix-reask-pure.ts` and its off arm by
-  // `test-lean-review-fixer-truncation-off-arm.ts`.
   ["PI_ENSEMBLE_LEAN_ROSTER_BASE_SETUP", leanRosterBaseSetupEnabled],
   ["PI_ENSEMBLE_LEAN_ROSTER_TIER_LOCATION", leanRosterTierLocationEnabled],
-  ["PI_ENSEMBLE_LEAN_FIXER_TRUNCATION_REASK", leanFixerTruncationReaskEnabled],
   // The full-tier skip's trailing operand. The reader is `v !== "0"`, so the gate's LIVE loop (env
   // deleted) pins "unset means on"; the arms, the off-arm golden and the docs row are pinned by
   // test-2633-full-tier-relative-operand.ts.

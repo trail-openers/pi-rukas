@@ -50,7 +50,7 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // `0` lets the empty tree fall through. The reader is `leanDirectLengthRebuyEnabled` in
   // lean-direct-length-rebuy.ts.
   flag("LEAN_DIRECT_LENGTH_REBUY", true),
-  // After the direct proof review (LEAN_DIRECT_PROOF_REVIEW below), its proven HIGH/CRITICAL
+  // After the direct proof review, its proven HIGH/CRITICAL
   // regressions (red at the head, green at the base) are fixed (red at the base too is disclosed) in
   // a loop bounded by progress: a witness child first writes checks of the behaviour the issue asks for
   // (red at the base, green at the head; with none the head is not moved), then one fixer per round in
@@ -62,30 +62,11 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // moved. The reader is `leanDirectProofFixEnabled` in
   // lean-direct-proof-fix.ts.
   flag("LEAN_DIRECT_PROOF_FIX", false),
-  // A direct-only run's review is ONE reviewer that writes a check per finding in a scratch tree; the
-  // driver runs each check three times and discloses every finding; the head moves only through
-  // LEAN_DIRECT_PROOF_FIX above. `0` runs the adversarial + six-lens review. The reader is
-  // `leanDirectProofReviewEnabled` in lean-direct-proof-review.ts.
-  flag("LEAN_DIRECT_PROOF_REVIEW", true),
   // `review` judges a delivered direct head (no decided `verify` exists on that route) instead of
   // refusing it at its certified-head guard; such a run then reports at `handback` after either
   // review verdict, because `ci`/`land` need a verified head. `0` restores the refusal. The reader is
   // `leanDirectReviewEnabled` in lean-direct-review-switch.ts.
   flag("LEAN_DIRECT_REVIEW", true),
-  // A blocking review of a direct-only run is REPORTED: no fix wave, nothing pushed, and the step
-  // names the block. `0` runs the one fix wave. The reader is `leanDirectReviewReportOnlyEnabled`
-  // in lean-direct-review-switch.ts.
-  flag("LEAN_DIRECT_REVIEW_REPORT_ONLY", true),
-  // A review fixer whose last turn ended at the model's output-token limit with no edit made is
-  // continued ONCE, in its own session, in its own tree behind the same write fence, before the wave
-  // is judged "produced no change". The detector reads the child's own recorded `stopReason` and its
-  // own recorded tool calls, never its prose; a kill cause, a fired budget, or a result that cannot
-  // say either way takes today's path. `0` restores today's behaviour byte for byte — no detection,
-  // no continuation, and the no-change cause, the handback body and the headless `failure.message`
-  // unchanged. The continuation is one extra fixer cost row inside the same wave; no bound, budget or
-  // token cap changes. The reader is `leanFixerTruncationReaskEnabled` in
-  // fixer-truncation.ts.
-  flag("LEAN_FIXER_TRUNCATION_REASK", true),
 
   // How wide the roster's head run reaches over the project's `verify.full` tier: on, the tier may end in
   // one directory of the tree the roster scanned, sparing a duplicate whole-suite run. The reader is

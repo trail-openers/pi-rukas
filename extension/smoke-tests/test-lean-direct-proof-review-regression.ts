@@ -127,20 +127,15 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// (R5) the docs row says the proof review overrides the report-only switch.
+// (R5) the retired proof-review switch has no docs row: the review is not switchable any more.
 {
   const docs = readFileSync(
     path.join(import.meta.dirname, "..", "..", "docs", "configuration.md"),
     "utf8",
   );
-  const row = docs
-    .split("\n")
-    .find((l) => l.startsWith("| `PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW`"));
   assert(
-    row !== undefined &&
-      /PI_ENSEMBLE_LEAN_DIRECT_REVIEW_REPORT_ONLY/.test(row) &&
-      /provenRegression=/.test(row),
-    "(R5) the docs row names the REPORT_ONLY override and the regression telemetry",
+    !docs.split("\n").some((l) => l.startsWith("| `PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW`")),
+    "(R5) no docs row documents the removed PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW switch",
   );
 }
 

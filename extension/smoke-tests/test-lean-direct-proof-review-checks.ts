@@ -2,7 +2,7 @@
  * smoke-tests/test-lean-direct-proof-review-checks — the driver, not the model, decides what a
  * proof reviewer's finding proves.
  *
- * Acceptance check 1 of the direct proof review (`PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW`): the
+ * Acceptance check 1 of the direct proof review: the
  * driver runs each finding's check itself, three times, with a timeout. A finding is PROVEN only
  * when all three runs fail on an assertion. A green check, a collection/import error, a timeout,
  * and a check red on only one of three runs are each unproven. The reply parser is pinned here

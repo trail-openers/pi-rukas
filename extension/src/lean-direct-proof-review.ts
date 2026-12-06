@@ -4,8 +4,7 @@
  *
  * pi-ab-bench c45: on direct heads the adversarial pass plus six lenses (7 children on a clean pass,
  * up to ~20 when it blocked) read text only, never ran code, cost 22-89% of a cell's wall at ~5x
- * tokens, and helped no cell. With `PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW` on (the shipped default),
- * a direct-only run's review is replaced by:
+ * tokens, and helped no cell. On a direct-only run (the only route now), the review is replaced by:
  *
  *  1. ONE reviewer child (`FIXER_ROLE`, because the seat must write its checks and the adversarial
  *     role cannot write; its wall clock is the adversarial reviewer's own `adversarialChildBoundMs`,

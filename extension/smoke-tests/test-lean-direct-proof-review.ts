@@ -2,7 +2,7 @@
  * smoke-tests/test-lean-direct-proof-review — on a direct-only run, review is ONE test-grounded
  * reviewer whose checks the driver runs, report-only.
  *
- * Acceptance checks 1 (end to end) and 2 of `PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW`, and the off arm:
+ * Acceptance checks 1 (end to end) and 2 of the direct proof review, and the off arm:
  *
  *  - a seeded defect the stub reviewer's check proves red at head is a proven finding; a proven
  *    CRITICAL hands back naming it, a proven HIGH is disclosed on a `done`;

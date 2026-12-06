@@ -26,38 +26,19 @@ export type SeamLocator = (source: {
 
 export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
   {
-    // The whole pure decision about a fixer cut off at the output-token limit: the switch, the
-    // detector, the continuation's bound, its prompt, its cost row and the cause's clause. Its
-    // callers are the review step's own files under `src/lean/`, so it is judged against the
-    // recursive corpus like `developer-session-continuation.ts` below.
+    // The continuation's cost row and bound: the pure seam the direct proof-review re-ask bills and
+    // bounds its one continuation through. Its caller is the direct route's re-ask, so it is judged
+    // against that file.
     file: "fixer-truncation.ts",
     pending: {},
-    testOnly: {
-      // Read at call time by the detector, and pinned directly by the off/on-arm suites — a step
-      // never calls the switch itself, the detector does.
-      leanFixerTruncationReaskEnabled:
-        "the switch's ONE reader; test-lean-review-fixer-truncation-off-arm.ts and test-headless-work-lean-gates-switch.ts pin the off arm",
-      // The stop reason the detector compares against, named by no caller outside this module.
-      TRUNCATED_STOP_REASON:
-        "the literal the detector compares the child's recorded stop reason against; test-lean-review-fix-reask-pure.ts pins every arm of that comparison",
-      // The refusal table's shape: read as a whole by the step, and arm by arm by the pure suite.
-      fixerWasTruncated:
-        "the detector; test-lean-review-fix-reask-pure.ts pins the refusal table and the arm order",
-      continuationRow:
-        "the continuation's cost row; test-lean-review-fix-reask-pure.ts (10) pins that unreported usage costs zero, and test-lean-review-fixer-truncation-rows.ts (2) pins every child-authored field normalised so a malformed report cannot delete its own row",
-      truncatedFixerOutputTokens:
-        "the token count the clause quotes; test-lean-review-fixer-truncation-rows.ts (1) pins the forward scan names the CUT child, and pins the reversed array answering the continuation's count so a back-scan cannot pass silently",
-    },
+    testOnly: {},
     canary: {
-      symbol: "fixerWasTruncated",
-      importer: "lean/review-fix-child.ts",
+      symbol: "continuationRow",
+      importer: "lean-direct-proof-review-reask.ts",
     },
     locate: (source: { name: string; text: string }) => ({
-      // The one file that turns a truncated fixer into a second child — the arm that pays for it.
-      // `review-fix-child.ts`: the detector and the ask are one function, in the file that already owns
-      // the fixer's dispatch.
-      production: source.name === "lean/review-fix-child.ts",
-      importsSeam: /from "\.\.\/fixer-truncation\.ts"/.test(source.text),
+      production: source.name === "lean-direct-proof-review-reask.ts",
+      importsSeam: /from "\.\/fixer-truncation\.ts"/.test(source.text),
     }),
   },
   {
