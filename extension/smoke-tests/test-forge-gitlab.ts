@@ -170,16 +170,17 @@ async function main() {
   }
 
   {
-    const { fn, calls } = mkExec({
+    const { fn, calls, opts } = mkExec({
       glab: { stdout: JSON.stringify(GL_ISSUE) },
     });
     const forge = createForge(det, { execFn: fn });
     await check("issueCreate passes -t title and the body as one -d argv element", async () => {
       const issue = await forge.issueCreate("A new issue", "the body");
       assert(issue.number === 42, "round-tripped");
-      const call = calls.find((_, i) => i >= 0) !== undefined ? calls : [];
-      assert(call.length > 0, `no create cmd: ${calls}`);
-      const argv = (opts.at(0)?.argv as string[] | undefined) ?? [];
+      assert(calls.length > 0, `no create cmd: ${calls}`);
+      // An argv exec records its key as `glab` + its argv, so the argv the adapter
+      // handed the executor is what this asserts on — not the joined key.
+      const argv = (opts[0]?.argv as string[] | undefined) ?? [];
       assert(argv.includes("-t"), `--title: ${argv.join(" ")}`);
       assert(argv[argv.indexOf("-t") + 1] === "A new issue", `--title value: ${argv.join(" ")}`);
       assert(argv[argv.indexOf("-d") + 1] === "the body", `body as one -d element: ${argv.join(" ")}`);

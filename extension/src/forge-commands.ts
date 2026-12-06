@@ -163,7 +163,13 @@ export function issueListCmd(forge: ForgeType, opts: { state?: string } = {}): s
  */
 export function issueEditCmd(forge: ForgeType, number: number, bodyFile?: string): string {
   if (forge === "github") return `gh issue edit ${number} --body-file ${shq(bodyFile ?? "")}`;
-  return `glab api -X PUT -f "description=@${shq(bodyFile ?? "")}" /projects/:id/issues/${number}`;
+  // `-f/--raw-field` is documented as "Add a string parameter" — it sends the value
+  // LITERALLY, so `-f "description=@/tmp/…/body.md"` stored the temp PATH as the
+  // description (#2345's second channel). `-F/--field` is the flag whose help
+  // documents "If the value starts with `@`, the rest of the value is interpreted as
+  // a filename to read the value from", so it is the only spelling that posts the
+  // file's contents. Same flag as the two notes arms, which already used it.
+  return `glab api -X PUT --field "description=@${shq(bodyFile ?? "")}" /projects/:id/issues/${number}`;
 }
 
 // ── CI runs ───────────────────────────────────────────────────────────────

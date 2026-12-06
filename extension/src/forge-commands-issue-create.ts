@@ -16,8 +16,8 @@
  * the real CLI by `smoke-tests/test-glab-flags.ts`.
  */
 
-import { labelFlags, shq } from "./forge-commands.ts";
 import type { ForgeArgvCmd } from "./forge-commands-pr.ts";
+import { labelFlags, shq } from "./forge-commands.ts";
 import type { ForgeType } from "./forge-detect.ts";
 import { glabIssueCreateArgvEnabled } from "./gl-issue-create-switch.ts";
 
