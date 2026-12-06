@@ -26,7 +26,7 @@ import {
   unmatchedStatements,
 } from "./lean-direct-proof-review-normalise.ts";
 import { runnerCouldNotStart } from "./lean-direct-proof-runner.ts";
-import { GIT_RESETS, gitConfigEnv, toolchainHomeEnv } from "./lean-project-env.ts";
+import { gitConfigEnv, gitResets, toolchainHomeEnv } from "./lean-project-env.ts";
 
 export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
 export type ProofSeverity = (typeof PROOF_SEVERITIES)[number];
@@ -249,7 +249,7 @@ export function proofCheckEnv(): { env: NodeJS.ProcessEnv; dispose: () => void }
     GIT_SSH_COMMAND: "false",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
-    ...gitConfigEnv([["protocol.allow", "never"], ...GIT_RESETS]),
+    ...gitConfigEnv([["protocol.allow", "never"], ...gitResets()]),
   });
   return { env, dispose: () => rmSync(root, { recursive: true, force: true }) };
 }

@@ -54,15 +54,57 @@ const GIT_CONFIG_PAIR = /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/;
 /**
  * Git settings reset for every git a project command runs, read after the system, global, repository and
  * included files: an empty `credential.helper` empties the helper list (URL-scoped helpers included), an
- * empty `http.extraheader` empties the headers. A header scoped to a URL is reset only for that URL, so the
- * two forge hosts' are named; one scoped to another host still answers.
+ * empty `http.extraheader` empties the headers. A header scoped to a URL is reset only for that URL, so
+ * {@link gitResets} adds the two public forge hosts and the enterprise hosts the environment names.
  */
-export const GIT_RESETS: ReadonlyArray<readonly [string, string]> = [
+const GIT_RESETS: ReadonlyArray<readonly [string, string]> = [
   ["credential.helper", ""],
   ["http.extraheader", ""],
   ["http.https://github.com/.extraheader", ""],
   ["http.https://gitlab.com/.extraheader", ""],
 ];
+
+/**
+ * The variables that name a forge other than the public hosts: `gh`'s and `glab`'s host and the
+ * self-hosted runners' URLs. A value may be a bare host or a URL; the host part is what a
+ * URL-scoped header section is keyed by.
+ */
+const FORGE_HOST_VARS: readonly string[] = [
+  "GH_HOST",
+  "GITHUB_SERVER_URL",
+  "GITLAB_HOST",
+  "GITLAB_URL",
+];
+
+/**
+ * The git resets for one project command: {@link GIT_RESETS} plus an empty
+ * `http.<url>/.extraheader` for each host the environment configures, both schemes. GitHub
+ * Enterprise and self-hosted GitLab checkouts store their login in exactly that form
+ * (`http.<enterprise-host>/.extraheader`), and the URL match is exact — an unset of one host
+ * says nothing about another — so the hosts have to be named from the configuration.
+ *
+ * Observed on git 2.53 (and driven by `smoke-tests/test-lean-project-env.ts`): when a config
+ * file carries a URL-scoped header whose URL matches the request, git honors header resets
+ * only for the keys the command line itself carries — naming the host in the command line
+ * resets every header, while an unnamed host lets the whole set through, named host or not.
+ * A URL-scoped header for a host nothing in the environment names is therefore not covered:
+ * this is the guardrail against the operator's named logins, not a general header fence.
+ */
+export function gitResets(base: NodeJS.ProcessEnv = process.env): Array<readonly [string, string]> {
+  const out: Array<readonly [string, string]> = [...GIT_RESETS];
+  const seen = new Set(out.map(([key]) => key));
+  for (const name of FORGE_HOST_VARS) {
+    const host = (base[name] ?? "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    if (host === "") continue;
+    for (const scheme of ["https", "http"]) {
+      const key = `http.${scheme}://${host}/.extraheader`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push([key, ""]);
+    }
+  }
+  return out;
+}
 
 /**
  * Where toolchains keep caches and installs under the account's home, by the variable each one reads:
@@ -118,7 +160,7 @@ export function projectCommandEnv(base: NodeJS.ProcessEnv = process.env): NodeJS
   const { home, forge } = projectHome(base);
   Object.assign(env, toolchainHomeEnv(base));
   for (const name of FORGE_CONFIG_DIR_VARS) env[name] = forge;
-  return Object.assign(env, gitConfigEnv(GIT_RESETS), {
+  return Object.assign(env, gitConfigEnv(gitResets(base)), {
     HOME: home,
     XDG_CONFIG_HOME: path.join(home, ".config"),
     GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"),
