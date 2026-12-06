@@ -7,6 +7,7 @@
  */
 import { lstatSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { namesPytest } from "../lean-caller-verify.ts";
 import { verifyChildEnv } from "../work-driver-verify-cmd.ts";
 import { failureLines } from "../work-driver-verify-failures.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
@@ -81,9 +82,7 @@ export function deriveSuiteTemplate(test: string): string {
  */
 export function rosterStartProblem(config: VerifyRosterConfig): string | undefined {
   if (config.roster !== undefined) return escapingReportProblem(config.roster);
-  if (config.test === undefined) return undefined;
-  if (config.test.split(/\s+/).some((word) => /^py\.?test$/.test(path.basename(word))))
-    return undefined;
+  if (config.test === undefined || namesPytest(config.test)) return undefined;
   return "verify.roster is unset and verify.test is not pytest, so the derived --junitxml={report} writes no JUnit report: set verify.roster to a command that writes one to {report}, or verify.testDir and verify.testGlob so the roster has a suite to enumerate";
 }
 

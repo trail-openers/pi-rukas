@@ -123,8 +123,11 @@ function underGit(dir: string): boolean {
   return up !== dir && underGit(up);
 }
 
-/** Did the repository ship this run's record? Then the stored grant is the project's word, not a caller's. */
-async function recordIsTracked({ repoRoot, issue }: Ctx): Promise<boolean> {
+/** Did the repository ship this run's record? Then what it stores is the project's word, not a caller's. */
+export async function recordIsTracked({
+  repoRoot,
+  issue,
+}: Pick<Ctx, "repoRoot" | "issue">): Promise<boolean> {
   let file: string;
   try {
     file = realpathSync(leanStateFile(repoRoot, issue));

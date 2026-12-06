@@ -4,6 +4,7 @@
  * host that drives `work` can drive the lean pipeline the same way.
  *
  *   work-lean <issue> [--json] [--merge <allowed|never>] [--unprepared <draft|refuse>]
+ *     [--verify-full <cmd>] [--verify-test <cmd>] [--verify-roster <cmd>] [--test-dir <dir> --test-glob <glob>]
  *
  * The verb adds no policy of its own: it parses one positional issue number,
  * calls the same entry point the `/work-lean` command calls, and reports the
@@ -31,6 +32,13 @@
  */
 
 import { type CallerMerge, asLeanRun, takeCallerMerge } from "../lean-caller-merge.ts";
+import {
+  assertSameCaller,
+  callerCommandsOf,
+  callerDiffers,
+  takeCallerVerify,
+} from "../lean-caller-verify-args.ts";
+import { CALLER_FLAGS, type CallerVerify } from "../lean-caller-verify.ts";
 import { publicWords } from "../lean-public-words.ts";
 import { type Unprepared, takeUnprepared } from "../lean-unprepared.ts";
 import { runWorkLean } from "../lean/command.ts";
@@ -74,6 +82,7 @@ export const WORK_LEAN_FLAGS = [
   "--json",
   "--merge",
   "--spec-intake",
+  ...Object.values(CALLER_FLAGS),
   "--timeout",
   "--unprepared",
 ] as const;
@@ -81,12 +90,13 @@ export const WORK_LEAN_FLAGS = [
 export const WORK_LEAN_VALUE_FLAGS = [
   "--merge",
   "--spec-intake",
+  ...Object.values(CALLER_FLAGS),
   "--timeout",
   "--unprepared",
 ] as const;
 
 const USAGE =
-  "usage: work-lean <issue> [--json] [--timeout <minutes>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>]";
+  "usage: work-lean <issue> [--json] [--timeout <minutes>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd with {file}>] [--verify-roster <cmd with {report}>] [--test-dir <dir> --test-glob <glob>]";
 
 /** What a run is described by once its document is built. */
 export interface LeanRunOutcome {
@@ -103,6 +113,7 @@ export type RunLean = (
     timeoutMs?: number;
     callerMerge?: CallerMerge;
     unprepared?: Unprepared;
+    callerVerify?: CallerVerify;
   },
 ) => Promise<LeanRunOutcome>;
 
@@ -240,6 +251,8 @@ export async function runWorkLeanVerb(
   const asked = p.value.get("--unprepared");
   const unprepared = takeUnprepared(argv, asked);
   if ("error" in unprepared) return badArguments(unprepared.error);
+  const commands = takeCallerVerify(argv, p.value);
+  if ("error" in commands) return badArguments(commands.error);
   // `--spec-intake <mode>` overrides both the env and the committed
   // `lean.specIntake` for THIS run: it is the host's word on whether a prose
   // ticket may be derived into a contract, and a host driving one issue at a
@@ -337,13 +350,15 @@ export async function runWorkLeanVerb(
     // same host stays unstamped, and so does a second headless run that does
     // not ask for it.
     // The run's record must not show in the `git status` of a repository that ignores nothing of lean's.
-    if (unprepared.value !== undefined) await ensureGitExclude(ctx.repoRoot, [".pi/lean-state/"]);
+    if (unprepared.value !== undefined || commands.value !== undefined)
+      await ensureGitExclude(ctx.repoRoot, [".pi/lean-state/"]);
     const raw = await asLeanRun(() =>
       run(ctx.repoRoot, issue, {
         headless: true,
         timeoutMs,
         ...(merge.value === undefined ? {} : { callerMerge: merge.value }),
         ...(unprepared.value === undefined ? {} : { unprepared: unprepared.value }),
+        ...(commands.value === undefined ? {} : { callerVerify: commands.value }),
       }),
     );
     if (!wellFormed(raw)) throw new Error("the run returned a malformed outcome");
@@ -358,6 +373,12 @@ export async function runWorkLeanVerb(
     const created = raw.result.run.unprepared ?? "refuse";
     if (asked !== undefined && asked !== created)
       say(`work-lean: #${issue} keeps the --unprepared it was created with (${created})`);
+    // A live run refused other commands before a step; a finished one only replays, and is not their answer.
+    assertSameCaller(raw.result.run, commands.value);
+    const given = await callerCommandsOf(ctx.repoRoot, raw.result.run);
+    const ignored = given.callerCommands?.ignored ?? [];
+    for (const flag of commands.value === undefined ? [] : ignored)
+      say(`work-lean: #${issue} ${flag} is ignored: the base commit states its own`);
     // A host may post the summary too. A report that had to be withheld takes the run's words out of both.
     const withheld = newestDecided(raw.result.run.steps, "handback")?.outcome?.withheld;
     const said =
@@ -373,6 +394,8 @@ export async function runWorkLeanVerb(
     // because `runSubcommand` (cli.ts) spreads `buildCommit`/`buildVersion` into
     // whatever a verb returns and the two surfaces must not both own the build.
     // The crash and refusal documents are untouched — #1924 hardened them.
+    const { doc } = leanResultDocument(raw.result.run, raw.result.code, ctx.repoRoot);
+    Object.assign((doc.issues as object[])[0] ?? {}, given);
     return {
       exitCode: raw.result.code,
       doc: {
@@ -385,10 +408,14 @@ export async function runWorkLeanVerb(
         // pre-#1920 document carried and a host that read it still finds it.
         // The per-step timings are in `issues[0].steps`.
         steps: raw.result.run.steps.length,
-        ...leanResultDocument(raw.result.run, raw.result.code, ctx.repoRoot).doc,
+        ...doc,
       },
     };
   } catch (err) {
+    if (callerDiffers(err)) {
+      const refused = fail(err, true);
+      return { ...refused, doc: { ...refused.doc, callerCommands: err.callerCommands } };
+    }
     const held = lockHeld(err);
     // The process that holds the run has its own copy of the record; this word is not on it.
     return held && merge.value === "never"

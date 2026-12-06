@@ -293,7 +293,8 @@ the working tree — so a run is not judged by bytes it wrote itself. **Absent
 is a setup refusal**: the loader still reads it as defaults, but the defaults
 name no `verify.test`, so `ready` refuses the run (`failure.kind: "setup"`).
 `work-lean --unprepared draft` is the way around it that needs no file
-([below](#a-repository-with-no-verify-settings)).
+([below](#a-repository-with-no-verify-settings)), and the caller can
+[give the test commands](#test-commands-from-the-caller) instead.
 `PI_ENSEMBLE_LEAN_DETECT_VERIFY=1` (default off) detects a pytest or a
 `package.json` test-script runner at the base commit for a repository with
 neither `.pi/work.json` nor `.pi/verify-cmd`, and so **bypasses the setup
@@ -1095,6 +1096,57 @@ verb only, and it is stored when the run is created, so a resume keeps it.
   `verify.test`, and `PI_ENSEMBLE_LEAN_DIRECT_FIRST=0` or `PI_ENSEMBLE_LEAN_DIRECT_REVIEW=0`.
 - A record that holds only the setup refusal gives way to a run started with `--unprepared draft`.
 - `.pi/lean-state/` is added to the clone's `.git/info/exclude`, so `git status` stays clean.
+
+## Test commands from the caller
+
+Whoever starts a headless run can give it the test commands, so the project needs no file:
+
+```
+pi-rukas-headless work-lean 42 --verify-full "npm test" --verify-test "npx vitest run {file}" \
+  --verify-roster "npx vitest run --reporter=junit --outputFile {report}" --test-dir test --test-glob "*.test.ts"
+```
+
+Each option stands in for one `verify` key (`full`, `test`, `roster`, `testDir`, `testGlob`) and has that key's
+rules; an invalid, empty or repeated value is exit 40. A value cannot begin with `--`. `--verify-full` runs in a
+shell, the other two commands do not (`extension/src/lean-caller-verify.ts`).
+
+- **The caller fills gaps.** Per field, at the base commit: `.pi/work.json`, then `.pi/verify-cmd` (full only),
+  then the caller, then detection. A committed command is never replaced, nor is the report command derived from
+  a committed pytest. An option the base already answers is ignored, changes nothing, and is named in the messages
+  and in `issues[].callerCommands`; both are read at the base each time, never from the run record. Beside a
+  `work.json` with no `verify.full`, a `.pi/verify-cmd` is read by the steps that read it in any run.
+  An invalid `.pi/work.json` still refuses.
+- **Stored at creation, and the run's own.** A record that has taken a step, decided or not, keeps the commands
+  it was created with: a start that gives none or the same ones resumes it, and a start that gives any other is
+  refused (exit 40, `callerCommands.differ` names the options) before a step runs, a `--merge never` it carries
+  still stored. A setup refusal gives way to a run that brings commands. No variable, committed file, issue text
+  or tool parameter gives them: a run record that git tracks cannot supply them, a record with no step in it is
+  no run and supplies no commands (its `--merge` and `--unprepared` are read as any record's), and a `work-lean`
+  started inside a run is refused them (exit 40). This is a rule, not a sandbox: a process with the same user's
+  rights can write an untracked record with a step in it, and lean then takes its commands, as it takes
+  `--merge`. A host that needs a boundary there runs lean in its own container.
+- **A typo never counts as a pass.** Before the issue is read and before any model call, `ready` refuses as
+  `setup`, in the options' names: a command whose program is not found, a test location that is missing beside
+  `--verify-test` or `--verify-roster` or matches no file at the base, and a missing full tier on a run that
+  begins on the frozen-test route, whose `ci` needs one. The two
+  commands that run without a shell need a program on `PATH`: a shell built-in is refused, and so is `FOO=1 pytest`
+  (write `env FOO=1 pytest`). The rest only a run can show. A caller's tier that is red at the head and that the
+  base ran and did not pass is never excused, not by the same named failures either: the direct gate is
+  `unknown`, `verify` hands back, `ci` is red. A caller's suite in which every test fails at head and base is no
+  roster: the direct gate is `unknown`, and a `verify` that builds one hands back. A command that exits 0 without
+  testing anything is not recognised.
+- **A pre-existing failure stops a landing.** Known and deliberate: a suite that fails at the base cannot land on
+  the caller's commands, because lean cannot tell such a failure from a command that never ran a test. Commit a
+  `.pi/work.json` with the same commands, whose base-red rule excuses failures named at both, or fix the failure
+  first.
+- **Prepared as far as they reach.** Such a run is an ordinary one: `--verify-test` is required when the base
+  has none, a runner other than pytest needs `--verify-roster`, the roster needs the test location, and `ci` needs a
+  full tier; `ready` asks for each of them when it can tell.
+- **With `--unprepared draft`** the commands come first. That option acts only when nobody, base or caller,
+  gives any command; some commands without a usable `verify.test` stay a setup refusal.
+
+A command is run as a committed one is, with the same environment, and may be quoted to a model child and in a
+report: put no secret in it.
 
 ## Who may say that a run merges
 
