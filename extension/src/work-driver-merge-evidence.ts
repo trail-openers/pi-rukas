@@ -49,22 +49,18 @@ import { ghJsonUnsupportedReason } from "./gh-json-unsupported.ts";
 import { isFullCommitSha } from "./review-head-sha.ts";
 import type { VerifyExecFn } from "./work-driver-git.ts";
 import { gatherGitlabMergeEvidence } from "./work-driver-merge-evidence-gl.ts";
+import {
+  authorFields,
+  headFields,
+  readAuthor,
+  readOid,
+} from "./work-driver-merge-evidence-pr-reads.ts";
 import type { EvidenceFailureKind } from "./workflow-state-cap.ts";
 
 /** Shell executor, matching `DriverContext.verifyExecFn`. */
 type ExecFn = VerifyExecFn;
 
 export type { EvidenceFailureKind } from "./workflow-state-cap.ts";
-
-/**
- * #1533 — the full 40-char commit OID the CLI reports for the PR head, or
- * `undefined`. Deliberately NOT `isFullCommitSha` here: this function keeps the
- * raw value so the caller can name what it got when the shape is wrong (an
- * abbreviated OID, a branch name) instead of reporting a bare absence.
- */
-function readOid(value: unknown): string | undefined {
-  return typeof value === "string" && /^[0-9a-fA-F]{7,40}$/.test(value) ? value : undefined;
-}
 
 export interface MergeEvidence {
   ok: boolean;
@@ -128,35 +124,6 @@ interface PrCheckRow {
   name?: string;
   state?: string;
   bucket?: string;
-}
-
-/** The head fields, spread onto every return so a refusal still reports what it saw. */
-function headFields(headOid?: string, headOidError?: string) {
-  return {
-    ...(headOid ? { headOid } : {}),
-    ...(headOidError ? { headOidError } : {}),
-  };
-}
-
-/**
- * The author fields, spread the same way as the head's (#2181): a refusal still
- * reports what the read saw, and an absent login carries the reason it was absent.
- */
-function authorFields(author?: string, authorError?: string) {
-  return {
-    ...(author ? { author } : {}),
-    ...(authorError ? { authorError } : {}),
-  };
-}
-
-/**
- * The PR's author login as `gh` reported it: `author.login` on GitHub. Anything
- * the CLI did not answer (a null author, a missing field, a non-string) is
- * `undefined` — the gate refuses on it, so the shape is not coerced to a name.
- */
-function readAuthor(value: unknown): string | undefined {
-  const login = (value as { login?: unknown } | null | undefined)?.login;
-  return typeof login === "string" && login.trim().length > 0 ? login.trim() : undefined;
 }
 
 /**
