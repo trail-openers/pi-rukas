@@ -55,7 +55,11 @@ const doc = (line: string | undefined): Record<string, unknown> =>
 /** The keys a real build adds and every arm is compared without. */
 const EXTRA = new Set(["resources"]);
 const keys = (p: Record<string, unknown> | undefined): string[] | undefined =>
-  p === undefined ? undefined : Object.keys(p).filter((k) => !EXTRA.has(k)).sort();
+  p === undefined
+    ? undefined
+    : Object.keys(p)
+        .filter((k) => !EXTRA.has(k))
+        .sort();
 
 const ANSWER = ["buildCommit", "buildVersion", "exitCode", "issues", "schemaVersion"];
 const REFUSAL = ["buildCommit", "buildVersion", "error", "exitCode", "issues", "schemaVersion"];
@@ -80,13 +84,56 @@ interface Arm {
 
 try {
   const arms: Arm[] = [
-    { label: "the answered run", code: EXIT.merged, keys: ANSWER, schema: true, run: () => drive({ supervised: true }).then((d) => d.docs[0]) },
-    { label: "a run whose engine threw", code: EXIT.crash, keys: CRASH, run: () => drive({ throws: new Error("boom"), supervised: true }).then((d) => d.docs[0]) },
-    { label: "a run that never settled", code: EXIT.crash, keys: WEDGE, schema: true, run: () => drive({ neverSettles: true, wedgeMs: 25, supervised: true }).then((d) => d.docs[0]) },
-    { label: "a child that died without printing", code: EXIT.crash, keys: PROJECTION, schema: true, run: () => drive({ childDies: true }).then((d) => d.docs[0]) },
-    { label: "a multi-issue refusal", code: EXIT.refused, keys: REFUSAL, schema: true, run: () => drive({ argv: ["7", "8", "--json"], supervised: true }).then((d) => d.docs[0]) },
-    { label: "an unknown flag", code: EXIT.refused, keys: PLAIN, plain: true, run: () => drive({ argv: ["7", "--restart", "--json"], supervised: true }).then((d) => d.docs[0]) },
-    { label: "a bad --timeout", code: EXIT.refused, keys: PLAIN, plain: true, run: () => drive({ argv: ["7", "--timeout", "0"], supervised: true }).then((d) => d.docs[0]) },
+    {
+      label: "the answered run",
+      code: EXIT.merged,
+      keys: ANSWER,
+      schema: true,
+      run: () => drive({ supervised: true }).then((d) => d.docs[0]),
+    },
+    {
+      label: "a run whose engine threw",
+      code: EXIT.crash,
+      keys: CRASH,
+      run: () => drive({ throws: new Error("boom"), supervised: true }).then((d) => d.docs[0]),
+    },
+    {
+      label: "a run that never settled",
+      code: EXIT.crash,
+      keys: WEDGE,
+      schema: true,
+      run: () =>
+        drive({ neverSettles: true, wedgeMs: 25, supervised: true }).then((d) => d.docs[0]),
+    },
+    {
+      label: "a child that died without printing",
+      code: EXIT.crash,
+      keys: PROJECTION,
+      schema: true,
+      run: () => drive({ childDies: true }).then((d) => d.docs[0]),
+    },
+    {
+      label: "a multi-issue refusal",
+      code: EXIT.refused,
+      keys: REFUSAL,
+      schema: true,
+      run: () => drive({ argv: ["7", "8", "--json"], supervised: true }).then((d) => d.docs[0]),
+    },
+    {
+      label: "an unknown flag",
+      code: EXIT.refused,
+      keys: PLAIN,
+      plain: true,
+      run: () =>
+        drive({ argv: ["7", "--restart", "--json"], supervised: true }).then((d) => d.docs[0]),
+    },
+    {
+      label: "a bad --timeout",
+      code: EXIT.refused,
+      keys: PLAIN,
+      plain: true,
+      run: () => drive({ argv: ["7", "--timeout", "0"], supervised: true }).then((d) => d.docs[0]),
+    },
   ];
 
   for (const a of arms) {

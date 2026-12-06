@@ -13,8 +13,8 @@ import { EXIT } from "../../src/headless/exit-code.ts";
 import type { GuaranteeInvocation, SuperviseInvocation } from "../../src/headless/lean-run.ts";
 import { leanRun } from "../../src/headless/lean-run.ts";
 import type { VerbContext } from "../../src/headless/verb.ts";
-import { INITIAL_COUNTERS, type LeanState } from "../../src/lean/state.ts";
 import type { LeanRunOutcome } from "../../src/headless/work-lean.ts";
+import { INITIAL_COUNTERS, type LeanState } from "../../src/lean/state.ts";
 
 /** A `RunLeanOutcome` shaped the way the verb's `wellFormed` demands. */
 export function fakeOutcome(state: LeanState, code: number): LeanRunOutcome {
@@ -179,7 +179,8 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
               ],
               error: {
                 code: "crash",
-                message: "the runner process exited 0 without a result; each issue is projected from its state file",
+                message:
+                  "the runner process exited 0 without a result; each issue is projected from its state file",
               },
             })}\n`,
           );

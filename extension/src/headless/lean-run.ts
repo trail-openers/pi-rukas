@@ -41,7 +41,7 @@ import { type RunLean, runWorkLeanVerb } from "./work-lean.ts";
 import { workPathStdout } from "./work-path-stdout.ts";
 
 /** The child re-spawn; same role `classicRun`'s `command` option plays. */
-export type LeanChildCommand = (args: {
+type LeanChildCommand = (args: {
   verb: string;
   repoRoot: string;
   argv: readonly string[];
@@ -58,7 +58,7 @@ export type GuaranteeInvocation = Omit<ResultGuaranteeOpts, "work"> & {
   work: () => Promise<RunOutcome>;
 };
 
-export interface LeanRunOptions {
+interface LeanRunOptions {
   /** The verb this process was asked for; the re-spawn carries it unchanged. */
   verb: string;
   /** The verb's argv, exactly as `main` received it. */
@@ -101,7 +101,7 @@ export interface LeanRunOptions {
  * host gave it, so a flag the lean verb publishes survives the round trip and
  * the child re-parses exactly what the host typed.
  */
-export function leanChildArgv(argv: readonly string[]): string[] {
+function leanChildArgv(argv: readonly string[]): string[] {
   return [...argv];
 }
 

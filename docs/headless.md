@@ -232,9 +232,11 @@ The properties a host can build on, whatever the verb:
 - **Stray bytes never reach it.** Anything a run put on the stream around its document is
   rerouted as an NDJSON v1 `log` line on stderr (#1370).
 - **The document always carries its own `exitCode`**, and the process code is that code -- the two
-  cannot disagree. The documents this ticket's builders write (the answered run, the refusal, the
-  verb's own crash) also carry `schemaVersion`; the wedge and supervisor-crash projections predate
-  the ticket and are read by their `error.code` instead, which the supervisor accepts either way.
+  cannot disagree, with one exception: the plain shared refusal (`error` alone, exit 40), whose
+  document names the fault and whose code is the process's. The documents this ticket's builders
+  write (the answered run, the multi-issue refusal, the verb's own crash) also carry
+  `schemaVersion`; the wedge and supervisor-crash projections predate the ticket and are read by
+  their `error.code` instead, which the supervisor accepts either way.
 - **A wedge cannot hang the CLI** (#1863). If the engine never settles, the guarantee writes the
   `driver-wedged` document (its own `exitCode` 30) and returns 30. The wait on the engine
   itself has an inner bound (6 hours by default, deliberately with no operator-facing knob --

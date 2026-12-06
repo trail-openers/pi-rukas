@@ -34,17 +34,17 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { runLean } from "../src/lean/engine.ts";
-import { createRun, type Step } from "../src/lean/state.ts";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { leanRun } from "../src/headless/lean-run.ts";
+import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { SUPERVISED_ENV } from "../src/headless/supervise.ts";
 import { setWorkPathStdoutRefusal } from "../src/headless/work-path-stdout.ts";
-import { CHILD_DOC, driveLeanRun } from "./lib/lean-supervision-fixture.ts";
+import { runLean } from "../src/lean/engine.ts";
+import { type Step, createRun } from "../src/lean/state.ts";
 import { CLOCK, FIXTURE_BASE_SHA, HAPPY, scripted } from "./lib/lean-engine-fixtures.ts";
 import { foldOf, withSteps, writeForged } from "./lib/lean-real-log-fixture.ts";
 import { greenWithRoster } from "./lib/lean-roster-fixture.ts";
-import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
+import { CHILD_DOC, driveLeanRun } from "./lib/lean-supervision-fixture.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string, extra?: unknown) {
@@ -193,11 +193,10 @@ try {
       (doc(d.docs[0]).error as { code?: string } | undefined)?.code === "crash",
       `the crash is named (${JSON.stringify(doc(d.docs[0]).error)})`,
     );
-    assert(
-      d.code === doc(d.docs[0]).exitCode,
-      "the process code is the document's own code",
-      { code: d.code, doc: doc(d.docs[0]).exitCode },
-    );
+    assert(d.code === doc(d.docs[0]).exitCode, "the process code is the document's own code", {
+      code: d.code,
+      doc: doc(d.docs[0]).exitCode,
+    });
     delete process.env[SUPERVISED_ENV];
   }
 
@@ -300,10 +299,7 @@ try {
       "the multi-issue refusal never reaches the supervisor tier",
       d.supervise,
     );
-    assert(
-      d.guarantee === undefined,
-      "the refusal runs no guarantee — its document is the answer",
-    );
+    assert(d.guarantee === undefined, "the refusal runs no guarantee — its document is the answer");
     assert(!d.ranEngine, "the refusal runs no engine");
     assert(
       d.code === EXIT.refused && d.docs.length === 1,
@@ -377,9 +373,7 @@ try {
     codes.push((await drive({ supervised: true })).code); // 0 — landed
     codes.push((await drive({ childDies: true })).code); // 30 — died without printing
     codes.push((await drive({ throws: new Error("boom"), supervised: true })).code); // 30 — threw
-    codes.push(
-      (await drive({ neverSettles: true, wedgeMs: 25, supervised: true })).code,
-    ); // 30 — wedged
+    codes.push((await drive({ neverSettles: true, wedgeMs: 25, supervised: true })).code); // 30 — wedged
     codes.push((await drive({ argv: ["7", "8"], supervised: true })).code); // 40 — multi-issue
     const set = [...new Set(codes)].sort((a, b) => a - b);
     assert(

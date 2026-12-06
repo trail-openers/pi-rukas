@@ -81,7 +81,6 @@ import {
 } from "./verb.ts";
 import { leanAnswerDocument } from "./work-answer.ts";
 import { type LeanVerbPlan, planLeanVerb } from "./work-lean-plan.ts";
-export { planLeanVerb, type LeanVerbPlan } from "./work-lean-plan.ts";
 import { leanResultDocument } from "./work-lean-result.ts";
 /**
  * What `work-lean` accepts besides its issue number, in one list as every other

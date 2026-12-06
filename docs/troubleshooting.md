@@ -4196,6 +4196,12 @@ composition](headless.md#the-two-tier-composition).
 in-process through injected seams (no CLI is ever spawned) and pins the arms — supervisor
 re-spawn with the same verb name, the guarantee's lean arm, one document and one exit code
 for a run that throws, wedges, or emits stray bytes, and refusals at 40 with no tier.
+`extension/smoke-tests/test-headless-lean-documents.ts` pins the other half across those same
+arms: the exact top-level key set of every document the composition can terminate with, and
+whether that document carries its own code (the plain shared refusal is the one that does not —
+its code is the process's 40). The tiers themselves stay pinned by
+`test-headless-supervise.ts` and `test-headless-runner-result-document.ts`, and the roster by
+`test-headless-work-verb-roster.ts`.
 
 ### Bounds
 
