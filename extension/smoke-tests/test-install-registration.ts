@@ -4,9 +4,10 @@
  *
  * Pi discovers extensions by scanning its agent dir whatever `--extension`
  * says, so the `$PI_AGENT_DIR/extensions/pi-rukas` symlink — not the caller's
- * arguments — decides what every child compiles: a child with a fresh TMPDIR
- * recompiles whatever the symlink names (~15 s for the TypeScript, under a
- * second for the `build:aot` bundles). install.sh therefore registers
+ * arguments — decides what a discovering session recompiles with a fresh
+ * TMPDIR (~15 s for the TypeScript, under a second for the `build:aot`
+ * bundles): a bare `pi -p` or an interactive pi; ensemble children spawn with
+ * `--no-extensions` and never load this copy. install.sh therefore registers
  * `extension/aot` when a complete build exists and registers `extension/`
  * otherwise. The named function `pick_ext_registration()` is extracted from
  * install.sh by regex and driven in a fresh `bash -c` with a fixture
@@ -142,6 +143,14 @@ const COMPLETE = { aotDir: true, indexJs: true, built: true };
   );
 }
 
+{
+  const r = pick({ ...COMPLETE, register: "" });
+  assert(
+    r.status === 0 && r.stdout === SRC && r.stderr.includes("PI_ENSEMBLE_REGISTER"),
+    "an explicitly empty value warns and registers the TypeScript, not the silent bundle default",
+  );
+}
+
 // ---------------------------------------------- install.sh wiring
 
 {
@@ -154,7 +163,10 @@ const COMPLETE = { aotDir: true, indexJs: true, built: true };
     script.includes("Registered extension at $ext_target → $ext_registration"),
     "the install output names what the registration points at",
   );
-  const buildIdx = script.indexOf("build:aot");
+  // Match the invocation, not the literal: the picker's own comment block
+  // mentions build:aot and sits above the registration, so prose must not
+  // satisfy the ordering check.
+  const buildIdx = script.indexOf("bun run build:aot >/dev/null");
   const registerIdx = script.indexOf("$(pick_ext_registration)");
   assert(
     buildIdx !== -1 && registerIdx !== -1 && buildIdx < registerIdx,
