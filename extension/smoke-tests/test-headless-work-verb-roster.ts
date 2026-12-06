@@ -21,15 +21,15 @@ import {
   WORK_CLASSIC_FLAGS,
   buildCapabilities,
 } from "../src/headless/capabilities.ts";
-import { SUBCOMMANDS, parseHeadlessArgs } from "../src/headless/cli.ts";
 import { HEADLESS_FEATURES } from "../src/headless/capabilities.ts";
+import { SUBCOMMANDS, parseHeadlessArgs } from "../src/headless/cli.ts";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { WORK_LEAN_FLAGS } from "../src/headless/work-lean.ts";
 import { runWorkLeanVerb } from "../src/headless/work-lean.ts";
+import { EXIT_CODES } from "../src/lean/machine.ts";
 import { runVerb } from "./headless-verb-harness.ts";
 import { REPO } from "./lib/work-lean-verb-fixture.ts";
-import { EXIT_CODES } from "../src/lean/machine.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -55,7 +55,8 @@ assert(
 // ── The capabilities table: one key per published verb, flags derived.
 const caps = buildCapabilities();
 assert(
-  JSON.stringify(sorted(Object.keys(caps.verbs))) === JSON.stringify(sorted(Object.keys(SUBCOMMANDS))),
+  JSON.stringify(sorted(Object.keys(caps.verbs))) ===
+    JSON.stringify(sorted(Object.keys(SUBCOMMANDS))),
   "`verbs` keys equal SUBCOMMANDS keys as sorted sets",
 );
 assert(
@@ -64,11 +65,11 @@ assert(
 );
 assert(
   JSON.stringify(caps.verbs["work-lean"].flags) === JSON.stringify([...WORK_LEAN_FLAGS]),
-  "`verbs[\"work-lean\"].flags` is the live WORK_LEAN_FLAGS",
+  '`verbs["work-lean"].flags` is the live WORK_LEAN_FLAGS',
 );
 assert(
   JSON.stringify(caps.verbs["work-classic"].flags) === JSON.stringify([...WORK_CLASSIC_FLAGS]),
-  "`verbs[\"work-classic\"].flags` is the live WORK_CLASSIC_FLAGS",
+  '`verbs["work-classic"].flags` is the live WORK_CLASSIC_FLAGS',
 );
 assert(
   JSON.stringify([...WORK_CLASSIC_FLAGS]) ===
@@ -99,8 +100,7 @@ assert(
   "features.workLeanVerb stays true while any verb dispatches the lean engine",
 );
 assert(
-  caps.features.workLeanResultSchema === RESULT_SCHEMA_VERSION &&
-    RESULT_SCHEMA_VERSION === 5,
+  caps.features.workLeanResultSchema === RESULT_SCHEMA_VERSION && RESULT_SCHEMA_VERSION === 5,
   "features.workLeanResultSchema stays RESULT_SCHEMA_VERSION (5)",
 );
 
@@ -164,6 +164,9 @@ assert(
 // ── Decision (i), second half: the two classic flags are unknown to the lean
 // verb and still parse on the bridge. The refusals are driven through the verb
 // itself, not through a parser copy, so what is refused is what a host meets.
+// Observed red: adding `--restart` to WORK_LEAN_FLAGS turns the first row into
+// a crash from the injected engine (the flag was accepted and the run started),
+// which is not a pass — that is the shape this assertion exists to refuse.
 {
   for (const flag of ["--restart", "--continue-pr"]) {
     const r = await runVerb("work", ["7", flag], REPO, (argv, ctx) =>
@@ -217,15 +220,13 @@ assert(
     "lean/command.ts registers /work and /work-lean and refuses the classic flags",
   );
   assert(
-    /name === "work-classic"/.test(commandsSource) &&
-      /case "work-classic":/.test(commandsSource),
+    /name === "work-classic"/.test(commandsSource) && /case "work-classic":/.test(commandsSource),
     "commands.ts registers the classic slash command and its own description",
   );
   assert(
-    /runWorkDriver/.test(readFileSync(
-      path.resolve(import.meta.dirname, "..", "src", "work-entry.ts"),
-      "utf8",
-    )),
+    /runWorkDriver/.test(
+      readFileSync(path.resolve(import.meta.dirname, "..", "src", "work-entry.ts"), "utf8"),
+    ),
     "the classic driver source is not deleted (work-entry still runs runWorkDriver)",
   );
 }

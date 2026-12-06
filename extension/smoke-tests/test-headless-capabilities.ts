@@ -262,6 +262,13 @@ assert(
 // `buildCapabilities()` itself, so the published example cannot drift from the
 // answer. Shape follows `test-forge-subgroup-docs.ts` (readFileSync + literal
 // substrings, no prose regexes).
+//
+// Observed red, on deliberate mutants, when this block was written: renaming
+// `work-classic` in the docs only, dropping a flag from the example's `work`
+// list, moving the example's `schemaVersion`, deleting the field-descriptions
+// row, and rewriting one guard refusal example each turned their own assertion
+// red and nothing else's — a block that could not fail would certify the docs
+// while they lied.
 {
   const ROOT = path.resolve(import.meta.dirname, "..", "..");
   const doc = (name: string): string => readFileSync(path.join(ROOT, "docs", name), "utf8");
