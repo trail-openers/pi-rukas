@@ -13,6 +13,9 @@
  *   (f) a roster whose every test fails, the only tier the `full` tier the roster satisfies -> handed back
  *   (g) a tier that flakes (red, then green on its re-run), roster off -> green: the flake is a passed check
  *   (h) a tier that flakes beside a roster that greens -> green, and the reason keeps the flake clause
+ *   (F3, F3b) a `full` tier, flaky or spelled differently, beside a roster that passed nothing -> handed back
+ *   (F1, N1) a `fast` flake or pass beside an all-red roster -> green (the rule is narrow to `full`)
+ *   (N2) a `full` lint beside an all-red roster -> handed back (fails closed: `full` is the roster's suite)
  */
 
 import { mkdtempSync } from "node:fs";
@@ -219,6 +222,111 @@ const NO_CHECK = "no check ran or passed";
   assert(
     /was red on its first run and green on the re-run/.test(r.outcome?.reason ?? ""),
     `(h) the green reason keeps the flake clause (${(r.outcome?.reason ?? "").slice(0, 160)})`,
+  );
+}
+
+// F3: a `full` tier that flakes (red, then exit 0 on its re-run) beside a roster that passed nothing. The roster's
+// suite read every test as failing, so the flake is no passed check. Hands back.
+{
+  const counter = path.join(mkdtempSync(path.join(tmpdir(), "lean-flake-f3-")), "n");
+  const r = await runVerify({
+    issue: 309,
+    implement: true,
+    config: { test: "sh {file}" },
+    full: flakeTier("flk", counter),
+    roster: ALL_RED,
+  });
+  assert(
+    r.outcome?.kind !== "green",
+    `(F3) a full-tier flake beside an all-red roster is not green (got ${r.outcome?.kind ?? "throw"}; ${textOf(r).slice(0, 120)})`,
+  );
+  assert(
+    r.threw instanceof VerifyInfraError,
+    `(F3) the hand-back is a VerifyInfraError (got ${String(r.threw)})`,
+  );
+  assert(
+    textOf(r).includes(NO_CHECK),
+    `(F3) the hand-back says exactly "${NO_CHECK}" (${textOf(r).slice(0, 120)})`,
+  );
+}
+
+// F3b: a `full` tier spelled differently from the roster's suite (a shell wrapper), exiting 0 beside an all-red
+// roster. Any spelling of the roster's suite is the same suite, so it hands back: no word matching decides this.
+{
+  const r = await runVerify({
+    issue: 310,
+    implement: true,
+    config: { test: "sh {file}" },
+    full: "sh -c 'exit 0'",
+    suiteTier: RUNNER,
+    roster: ALL_RED,
+  });
+  assert(
+    r.outcome?.kind !== "green",
+    `(F3b) a differently spelled full tier beside an all-red roster is not green (got ${r.outcome?.kind ?? "throw"}; ${textOf(r).slice(0, 120)})`,
+  );
+  assert(
+    r.threw instanceof VerifyInfraError,
+    `(F3b) the hand-back is a VerifyInfraError (got ${String(r.threw)})`,
+  );
+  assert(
+    textOf(r).includes(NO_CHECK),
+    `(F3b) the hand-back says exactly "${NO_CHECK}" (${textOf(r).slice(0, 120)})`,
+  );
+}
+
+// F1: a `fast` tier that flakes beside an all-red roster is a passed check, as a `fast` pass is: the rule is narrow
+// to `full` so that AC2 (a passing `fast` tier beside pre-existing failures) stays green.
+{
+  const counter = path.join(mkdtempSync(path.join(tmpdir(), "lean-flake-f1-")), "n");
+  const r = await runVerify({
+    issue: 311,
+    implement: true,
+    config: { fast: flakeTier("flk", counter), test: "sh {file}" },
+    roster: ALL_RED,
+  });
+  assert(
+    r.outcome?.kind === "green",
+    `(F1) a fast flake beside an all-red roster is green (got ${r.outcome?.kind ?? textOf(r)})`,
+  );
+}
+
+// N1: a `fast` tier that exits 0 beside an all-red roster is green: the rule does not reach `fast` passes.
+{
+  const r = await runVerify({
+    issue: 312,
+    implement: true,
+    config: { fast: PASS_TIER, test: "sh {file}" },
+    roster: ALL_RED,
+  });
+  assert(
+    r.outcome?.kind === "green",
+    `(N1) a fast pass beside an all-red roster is green (got ${r.outcome?.kind ?? textOf(r)})`,
+  );
+}
+
+// N2: a `full` tier that is a lint (exits 0, runs no test) beside an all-red roster hands back. This fails closed
+// by design: `full` is the suite the roster ran, so a `full` tier that passes beside a roster that passed nothing
+// is never a check.
+{
+  const r = await runVerify({
+    issue: 313,
+    implement: true,
+    config: { test: "sh {file}" },
+    full: PASS_TIER,
+    roster: ALL_RED,
+  });
+  assert(
+    r.outcome?.kind !== "green",
+    `(N2) a full lint beside an all-red roster is not green (got ${r.outcome?.kind ?? "throw"})`,
+  );
+  assert(
+    r.threw instanceof VerifyInfraError,
+    `(N2) the hand-back is a VerifyInfraError (got ${String(r.threw)})`,
+  );
+  assert(
+    textOf(r).includes(NO_CHECK),
+    `(N2) the hand-back says exactly "${NO_CHECK}" (${textOf(r).slice(0, 120)})`,
   );
 }
 
