@@ -10,6 +10,8 @@
  *   (c) a passing tier, roster off                 -> still green: a check ran and passed
  *   (d) a roster whose head report names no test, no tier -> handed back: the roster builder refuses that
  *       report end-to-end, so verify never sees a roster that passed nothing
+ *   (e) a roster whose head tests ALL fail, the same failures at base (excused), no tier -> not green: no
+ *       test passed, so nothing judged the head
  */
 
 import { PASS_TIER, runVerify } from "./lib/lean-verify-fixture.ts";
@@ -97,6 +99,31 @@ function assert(cond: boolean, msg: string): void {
   assert(
     /no check ran|named no test/.test(r.threw?.message ?? r.outcome?.reason ?? ""),
     `(d) the handback says nothing passed (${(r.threw?.message ?? r.outcome?.reason ?? "").slice(0, 160)})`,
+  );
+}
+
+// (e) Every head test fails, and the base fails the same ones: the builder accepts the roster (nothing is
+// newly failing), so only the passed-test requirement stops a green with no tier and no criterion.
+{
+  const FAILING_REPORT =
+    '<?xml version="1.0"?><testsuites><testsuite name="x" tests="1" failures="1"><testcase classname="tests.test_base" name="test_a"><failure message="boom"/></testcase></testsuite></testsuites>';
+  const r = await runVerify({
+    issue: 305,
+    noCommand: true,
+    implement: true,
+    roster: {
+      files: ["tests/test-base.sh"],
+      headReportXml: FAILING_REPORT,
+      baseReportXml: FAILING_REPORT,
+    },
+  });
+  assert(
+    r.outcome?.kind !== "green",
+    `(e) a roster whose every head test fails is not green (got ${r.outcome?.kind ?? "throw"}; ${(r.threw?.message ?? r.outcome?.reason ?? "").slice(0, 160)})`,
+  );
+  assert(
+    /no check passed|no check ran/.test(r.threw?.message ?? r.outcome?.reason ?? ""),
+    `(e) the handback says no check passed (${(r.threw?.message ?? r.outcome?.reason ?? "").slice(0, 160)})`,
   );
 }
 
