@@ -12,6 +12,7 @@ import { registerBroadcastKillGuard } from "./broadcast-kill-guard.ts";
 import { registerForgeReadGuard } from "./child-forge-read-guard.ts";
 import { registerDeveloperPushGuard } from "./developer-push-guard.ts";
 import { execp } from "./exec.ts";
+import { registerHeadlessDriverGuard } from "./headless-driver-guard.ts";
 import { registerIssueCreationGuard } from "./issue-creation-guard.ts";
 import { registerMemoryWriteGuard } from "./memory-write-guard.ts";
 import { registerMergeGuard } from "./merge-guard.ts";
@@ -67,6 +68,14 @@ export function registerModeIndependentGuards(pi: ExtensionAPI): void {
   // reached the remote on 2026-10-11. Same placement reasoning as above: after
   // the bypasses it would never run.
   registerDeveloperPushGuard(pi);
+  // #2797 — a child running the headless driver from its own bash is refused
+  // here. The role clause of the push ban above is deliberately NOT copied:
+  // nothing in any child role's job runs a driver, and the incident was a
+  // developer's "probe" that completed a cycle in the MAIN worktree and posted
+  // a handoff comment on a public issue. Reads (`--capabilities`, `--help`) and
+  // prose that merely names the driver stay open, so the guard costs a child
+  // nothing it needs.
+  registerHeadlessDriverGuard(pi);
   // #1666 — a destructive vipune write (`vipune update -t`) is refused here too.
   // Before this block it was refused only through the agents.json verdict, which
   // trust-mode children never consult, so a /work child could rewrite a memory row.

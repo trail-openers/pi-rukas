@@ -24,6 +24,7 @@ import { commentRetentionEnabled } from "../../src/comment-retention.ts";
 import { COMMENT_RETENTION_PATHS } from "../../src/comment-retention.ts";
 import { leanFixerTruncationReaskEnabled } from "../../src/fixer-truncation.ts";
 import { forgeReadOffGuardEnabled } from "../../src/forge-read-off-switch.ts";
+import { commandWordExemptionEnabled } from "../../src/merge-command-word.ts";
 import { glabMrCreateArgvEnabled } from "../../src/gl-mr-create-switch.ts";
 import { hostSpawnCap, hostSpawnWaitMs } from "../../src/host-spawn-slots.ts";
 import { leanStepDeadlineBoundEnabled } from "../../src/lean-step-deadline-bound-switch.ts";
@@ -270,6 +271,11 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   ["PI_ENSEMBLE_GLAB_MR_CREATE", glabMrCreateArgvEnabled],
   ["PI_ENSEMBLE_LOOP_DETECTOR", loopDetectorEnabled],
   ["PI_ENSEMBLE_MERGE_AUTHORITY", mergeAuthorityEnabled],
+  // #2390 — the command-word exemption. The reader is `v !== "0"`, so the gate's
+  // LIVE loop (env deleted) pins "unset means on"; the truth table, the docs row
+  // and the call-time read are pinned by test-merge-command-word-switch.ts, and
+  // the `"0"` arm's byte-identity to base by test-merge-command-word-off-arm.ts.
+  ["PI_ENSEMBLE_MERGE_GUARD_COMMAND_WORD", commandWordExemptionEnabled],
   ["PI_ENSEMBLE_PLAN_CONTRACT", planContractEnabled],
   ["PI_ENSEMBLE_PLAN_QUALITY", planQualityEnabled],
   ["PI_ENSEMBLE_POLICY_JUDGE", policyJudgeEnabled],

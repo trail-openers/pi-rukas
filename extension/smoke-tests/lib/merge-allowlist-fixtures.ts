@@ -54,6 +54,16 @@ export const FULL_OID = "0123456789abcdef0123456789abcdef01234567";
 
 export const ACCEPTED: AcceptedRow[] = [
   ["gh pr merge 17", "github", 17, undefined],
+  // #2390 R11 — a leading `timeout [options] DURATION` is transparent in front of
+  // a bare merge, so the wrapped sanctioned command is read exactly as unwrapped.
+  // `timeout 30 gh pr merge 17` (no head pin) is refused, exactly as unwrapped;
+  // `timeout 5 bash -c 'gh pr merge 1'` keeps its hold.
+  [
+    "timeout 120 gh pr merge 12 --squash --match-head-commit 0123456789abcdef0123456789abcdef01234567",
+    "github",
+    12,
+    undefined,
+  ],
   ["gh pr merge", "github", undefined, undefined],
   ["gh pr merge --squash", "github", undefined, undefined],
   ["gh pr merge 17 --squash --delete-branch", "github", 17, undefined],
@@ -141,8 +151,11 @@ export const REFUSED: string[] = [
   '"$GH" pr merge 17',
   'g"h" pr merge 17',
   "node -e \"require('@octokit/rest'); x.pulls.merge({pull_number:17})\"",
-  "python3 scripts/merge.py",
-  "bun run smoke-tests/test-merge-guard.ts",
+  // #2390 R2 — `python3 scripts/merge.py` and `bun run
+  // smoke-tests/test-merge-guard.ts` moved to NOT_MERGES: an interpreter running
+  // a FILE takes its argv as data (R1), and the inline-code ground (`python3 -c
+  // "…gh pr merge 1…"` in the canary table, `bash -c "gh pr merge 17"` in CODES
+  // and the hold-text HELD table) holds what these rows used to hold.
   "gh api graphql -F query=@q.graphql",
   "gh api graphql --input q.json",
   "gh api graphql -f query=$Q",
@@ -226,8 +239,13 @@ export const REFUSED: string[] = [
   "time gh pr merge 12",
   "sudo gh pr merge 17",
   "exec gh pr merge 12",
-  "timeout 30 gh pr merge 17",
   "nohup gh pr merge 17",
+  // #2390 R11 — a leading `timeout [options] DURATION` in front of a bare
+  // `gh pr merge` is transparent, so the wrapped command is recognised exactly as
+  // unwrapped: the sanctioned form with a head pin is a merge, the unsanctioned
+  // bare form is refused exactly as unwrapped, and a `timeout` that wraps anything
+  // else keeps today's verdict. `timeout 30 gh pr merge 17` (the unsanctioned bare
+  // form) lives in the wrong-way table below; `env`/`nice`/`sudo` stay here.
   "stdbuf -oL gh pr merge 17",
   "oo gh pr merge 12 --squash",
   "! gh pr merge 12",
@@ -235,7 +253,6 @@ export const REFUSED: string[] = [
   "./gh pr merge 17",
   "GH pr merge 17",
   "./g pr merge 17",
-  "hubcli mr merge 4",
   "gh pr MERGE 17",
   // Quoting and escaping that hides the verb or the number.
   "\\gh pr merge 17",
@@ -252,15 +269,13 @@ export const REFUSED: string[] = [
   "gh pr {merge,view} 17",
   "gh pr merge 17 --subject é",
   "gh pr merge\v17",
-  // Non-read gh verbs carrying a merge word: refused (use --body-file for prose).
-  'gh pr comment 5 --body "please merge"',
-  "gh pr comment 5 --body 'we will gh pr merge 12 later'",
-  "gh pr edit 17 --add-label automerge",
-  "gh pr review 17 --body '/merge'",
-  "gh workflow run merge-release.yml",
-  "gh run list --workflow merge.yml",
-  "gh run rerun 42 --job merge",
-  "gh release create v1 --notes merge",
+  // Non-read gh verbs carrying a merge word. #2390 R12b releases the ones that
+  // cannot land a PR (`pr comment`, `pr edit`, `pr review`, `workflow run`, the
+  // `run` verbs, `release create`, `alias set` — see GH_NON_LANDING_PAIRS in
+  // merge-command-word.ts and the released rows in NOT_MERGES); what stays here is
+  // the class the guard must keep: a `gh` command the pair list does not name.
+  "hubcli mr merge 4",
+  "gh api -X POST repos/o/r/issues/5/comments -f body=please merge",
   // Wrong targets and flags.
   "gh pr merge https://github.com/o/r/pull/17",
   "gh pr merge feature/x",
@@ -315,6 +330,12 @@ export const REFUSED: string[] = [
   "glab mr merge 12 --sha --auto-merge=false",
   "glab mr merge 12 --message=--auto-merge=false",
   // REST, GraphQL, other clients — refused whatever the method.
+  //
+  // `hubcli` stays held for the reason it was held before #2390: the trigger's
+  // FORGE_WORD matches `hub` inside the name (no word boundary), so a command
+  // whose command word merely BEGINS with a forge word is not excused — the rule
+  // holds whatever the trigger could have read, never less.
+  "hubcli mr merge 4",
   "gh api repos/o/r/pulls/12/merge",
   "gh api -X PUT repos/o/r/pulls/17/merge",
   "gh api repos/o/r/pulls/12/merge -X GET",
@@ -341,11 +362,12 @@ export const REFUSED: string[] = [
   'gh pr create --title x --body "merge"',
   'gh pr create --title x -b "merge the branch"',
   'gh issue create --title x --body="please merge"',
-  // Prose that names a merge next to a forge.
-  'echo "gh pr merge 12"',
-  'git commit -m "docs: explain gh pr merge 12"',
-  "grep -rn 'gh pr merge' .",
-  "gh alias set m 'pr merge'",
+  // Prose that names a merge next to a forge word that CANNOT be excused on its
+  // command words — a substitution (`echo "$(…)"`) or a git helper body. The
+  // plain-prose rows this used to hold (`echo "gh pr merge 12"`, a `git commit
+  // -m` that explains a merge, `gh alias set`) are released in NOT_MERGES.
+  'echo "$(gh pr merge 12)"',
+  "git config alias.m '!gh pr merge 12'",
 ];
 
 /**

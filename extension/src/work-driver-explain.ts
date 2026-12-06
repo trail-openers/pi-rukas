@@ -94,8 +94,19 @@ export function explainCap(
       const lanes = lastCapHit(state, cap)?.evidence;
       return `the six-pass review is incomplete — ${lanes ? `lanes without a verdict: ${lanes}` : "at least one lens returned no verdict"}. The diff was not fully reviewed, which is not the same as being rejected`;
     }
-    case "ci-retry":
-      return `CI failed ${MAX_CI_RETRIES} times in a row (each retry re-entered develop → adversarial → lens-review → ci) — CI is permanently broken for this branch, or the develop step keeps producing the same failure`;
+    case "ci-retry": {
+      // The cap's cause sentence is the table's generic one. When the round was
+      // DEMOTED — the ops agent claimed success and the driver's own `gh` read
+      // contradicted it — the cap-hit carries that read's sentence, and it is
+      // the only thing that tells the operator "CI is red" from "the gate
+      // refused for a reason the narrated status never said".
+      const why = lastCapHit(state, cap)?.evidence;
+      return `CI failed ${MAX_CI_RETRIES} times in a row (each retry re-entered develop → adversarial → lens-review → ci)${
+        why
+          ? ` — the driver's own check read said: ${why}`
+          : " — CI is permanently broken for this branch, or the develop step keeps producing the same failure"
+      }`;
+    }
     case "spawn-backstop":
       return `developer subagent hit the wall-clock backstop (PI_ENSEMBLE_SPAWN_TIMEOUT_MS, default 2 h) with ${fileBlurb} in the worktree — that backstop only catches runaway loops, so reaching it means the work needs different decomposition (split the issue into smaller workstreams) or manual takeover`;
     case "loop-detected":

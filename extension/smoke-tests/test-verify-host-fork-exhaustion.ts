@@ -27,6 +27,7 @@ import {
 } from "../src/work-driver-exec-error.ts";
 import { explainCap } from "../src/work-driver-explain.ts";
 import { formatExecError } from "../src/work-driver-verify-develop-helpers.ts";
+import { VERIFY_GATE_MAX_BUFFER } from "../src/work-driver-verify-develop-helpers.ts";
 import { verifyStepOutcome } from "../src/work-driver-verify.ts";
 import { parkReason } from "../src/work-queue-park-reason.ts";
 import { humanActionFor } from "../src/work-queue.ts";
@@ -216,6 +217,7 @@ try {
         Object.assign(new Error(message), { stdout: "", stderr }),
         "timeout",
         "cmd failed in /wt",
+        VERIFY_GATE_MAX_BUFFER,
       );
     for (const stderr of [
       "/bin/bash: fork: retry: Resource temporarily unavailable",
@@ -231,7 +233,7 @@ try {
     );
     const killed = Object.assign(new Error("x"), { stdout: "", stderr: "", killed: true });
     assert(
-      formatExecError(killed, "timeout", "f") === "timeout",
+      formatExecError(killed, "timeout", "f", VERIFY_GATE_MAX_BUFFER) === "timeout",
       "a timeout keeps its own message",
     );
   }

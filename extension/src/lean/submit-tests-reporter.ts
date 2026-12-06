@@ -17,22 +17,18 @@
  * child argv, which itself carries `--no-extensions` (`buildChildArgs`); never auto-discovered.
  */
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
+import { SRC_DIR } from "../extension-dir.ts";
 import { leanSpecifyPreservesEnabled } from "../lean-specify-preserves-switch.ts";
 import { PRESERVES_SCHEMA_DESCRIPTION } from "../submit-tests-preserves.ts";
 
 /**
  * Where this file lives — the source directory of the extension — so `--extension` gets the real
  * path and `statReporterPath` can preflight it before the child is spawned.
- * `fileURLToPath(import.meta.url)` rather than `__dirname`, which jiti does not define for an ES
- * module.
+ * Named from extension-dir.ts, which also holds when this runs from a bundle.
  */
-export const SUBMIT_TESTS_REPORTER_PATH = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "submit-tests-reporter.ts",
-);
+export const SUBMIT_TESTS_REPORTER_PATH = path.join(SRC_DIR, "lean", "submit-tests-reporter.ts");
 
 interface SubmitTestsInput {
   criterionId: string;

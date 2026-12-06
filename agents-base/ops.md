@@ -112,6 +112,24 @@ If an unintended one-way action is detected, **STOP and report. Do not self-reme
 
 This is prompt-layer doctrine, not mechanical enforcement. It is the weakest enforcement class: prose role boundaries can be disobeyed under load, which is why the harness gates reviewer roles with structural tool exclusions rather than relying on prose alone. Do not treat this section as a guarantee that an irreversible operation will be blocked or that a post-condition will be checked automatically.
 
+### Never run the headless driver from your own shell (#2797)
+
+`pi-rukas-headless <verb>`, `bun extension/src/headless/cli.ts <verb>` and `pi-rukas run <verb>`
+start a real `/work`, `/plan`, `/research` or `/work-lean` cycle for the repo your shell sits in:
+they spawn children and post to the real forge — issue comments, PRs, merges. No child runs them,
+and `ops` is refused exactly as a developer is: the harness reads the command text only, so what
+it cannot see passes — a call inside a script file it never opens, a program word the shell builds
+`at run time (`X=pi-rukas-headless; $X work 5`), a trap/coproc body, a single-word watch/xargs
+payload, or a call handed to ssh, docker exec or another interpreter's subprocess API. What is NOT
+a hole: a flag before the verb, a wrapper inside a `find -exec` body, and a body nest
+deeper than the guard reads — shell bodies are followed 12 levels and a nest past that
+is refused on its words; a call behind a program the guard does not strip is not caught
+at any depth. What you do
+instead is report to PM, which starts the driver with its own tool (`start_work_driver`,
+`start_plan_driver`, `start_research_driver`, `start_lean_driver`). The one-line form of the rule
+and what it does not cover: [troubleshooting.md](../docs/troubleshooting.md) → "A child's
+`pi-rukas-headless work …` was refused".
+
 ## Tool Access
 
 **Allowed:**

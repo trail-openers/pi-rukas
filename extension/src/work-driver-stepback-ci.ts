@@ -299,27 +299,34 @@ export async function runCi(ctx: CycleContext, state: WorkState, now: number): P
           );
         }
         // Verify-full failed — bump ciRetryCount and skip ops dispatch for
-        // this round. The ci-retry cap will fire on the next iteration if
-        // we've exhausted retries.
+        // this round. The ci-retry cap fires on the round that REACHES the cap,
+        // because `routeCiTier` parks at `ciRetryCount >= maxCiRetries`: a
+        // stricter comparison here parks the cycle through the router with no
+        // `cap-hit` recorded, and the handoff has no gate to name.
         const nextCount = (next.pipelineState.ciRetryCount ?? 0) + 1;
         next = {
           ...next,
           pipelineState: { ...next.pipelineState, ciRetryCount: nextCount },
         };
-        if (nextCount > MAX_CI_RETRIES) {
+        if (nextCount >= MAX_CI_RETRIES) {
+          // The order is the ci step's own (see the ci-retry block below and the
+          // toolchain-unsound park): the audit event FIRST and the cap-hit LAST,
+          // because `nextStep()` routes on the TAIL and the cap is the routing
+          // signal. A cap-hit that is not the tail is a park that only happens
+          // to work because the router's own comparison agrees.
           next = appendEvent(
             next,
+            {
+              kind: "ci-status",
+              at: Date.now(),
+              status: "failure",
+            },
             {
               kind: "cap-hit",
               at: Date.now(),
               cap: "ci-retry",
               reviewRound: next.pipelineState.reviewRound,
               nextStep: "handoff",
-            },
-            {
-              kind: "ci-status",
-              at: Date.now(),
-              status: "failure",
             },
           );
         }
@@ -374,25 +381,34 @@ export async function runCi(ctx: CycleContext, state: WorkState, now: number): P
             // retry cap fires rather than the driver idling at `ci` forever
             // (#553's shape: ops reported "no PR exists" with no marker).
             "failure";
+    // Set when executed evidence demoted a claimed success, below: the
+    // driver's own sentence, carried onto the cap so the park says why.
+    let demotedBy: string | undefined;
     // #380 — a narrated success is a claim, not evidence. The driver used to
     // route to `merged` on `text.includes("ci-status: success")` without ever
     // calling `gh`. Check it: narration cannot PROMOTE a status, but executed
     // evidence can DEMOTE one. (Unreadable `gh` leaves the claim standing —
     // the merge gate fails closed, so being lenient here costs nothing.)
     if (status === "success" && mergeAuthorityEnabled() && next.pipelineState.prNumber) {
-      const contradiction = contradictsSuccess(
-        await gatherMergeEvidence(
-          ctx.verifyExecFn ?? execp,
-          ctx.repoRoot,
-          next.pipelineState.prNumber,
-          // Named by the caller rather than left to the gatherer's last-resort
-          // detection (#2226): a demotion decided here must be a CI verdict, and
-          // a forge the caller could not resolve is its own refusal.
-          await forgeTypeForCycle(ctx, ctx.verifyExecFn ?? execp),
-        ),
+      const evidence = await gatherMergeEvidence(
+        ctx.verifyExecFn ?? execp,
+        ctx.repoRoot,
+        next.pipelineState.prNumber,
+        // Named by the caller rather than left to the gatherer's last-resort
+        // detection (#2226): a demotion decided here must be a CI verdict, and
+        // a forge the caller could not resolve is its own refusal.
+        await forgeTypeForCycle(ctx, ctx.verifyExecFn ?? execp),
       );
+      const contradiction = contradictsSuccess(evidence);
       if (contradiction) {
         trace(`work-driver: ci — ops claimed success, gh disagrees (${contradiction})`);
+        // Record WHAT THE DRIVER'S OWN READ SAID, on the park it produces.
+        // Without it a demoted run is indistinguishable in the handoff from a
+        // CI that was red: the cap's cause sentence is the table's generic
+        // "CI failed on every retry" either way, and the operator cannot tell
+        // a red board from a green one the gate refused for another reason.
+        // Bounded here because the reason joins every name the forge listed.
+        demotedBy = (evidence.reason ?? contradiction).replace(/[\r\n]+/g, " ").slice(0, 300);
         status = "failure";
       }
     }
@@ -410,10 +426,17 @@ export async function runCi(ctx: CycleContext, state: WorkState, now: number): P
       ...next,
       pipelineState: { ...next.pipelineState, ciRetryCount: nextCount },
     };
-    if (status === "failure" && nextCount > MAX_CI_RETRIES) {
+    if (status === "failure" && nextCount >= MAX_CI_RETRIES) {
       // Cap hit — emit cap-hit AND ci-status (the cap-hit is the routing
       // signal; ci-status is the audit trail). Driver loop reads the
       // cap-hit branch in nextStep and routes to handoff.
+      //
+      // The comparison is `>=`, not `>`: `routeCiTier` parks at
+      // `ciRetryCount >= maxCiRetries`, so the round the router parks on is the
+      // round that REACHES the cap. Raising the cap one round later left that
+      // round with a bare `ci-status: failure` tail — the router handed off
+      // anyway and the handoff reported "the cycle stopped without recording
+      // the gate that stopped it".
       next = appendEvent(
         next,
         { kind: "ci-status", at: Date.now(), status },
@@ -423,6 +446,7 @@ export async function runCi(ctx: CycleContext, state: WorkState, now: number): P
           cap: "ci-retry",
           reviewRound: next.pipelineState.reviewRound,
           nextStep: "handoff",
+          ...(demotedBy === undefined ? {} : { evidence: demotedBy }),
         },
       );
     } else {

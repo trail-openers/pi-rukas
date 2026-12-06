@@ -169,6 +169,11 @@ const stubExec = async (cmd: string): Promise<{ stdout: string }> => {
     // file sits in the operator's home, so a block that left it out would leave
     // the credential readable exactly where nothing else guards it.
     "registerForgeReadGuard",
+    // #2797 — the headless driver refusal. Same placement reasoning as the hygiene
+    // guard: the modes it must fire in are the defaults, and the act it refuses
+    // posts to the real forge, so a child that got only this block would still be
+    // judged. It is role agnostic on purpose — `ops` runs the driver too.
+    "registerHeadlessDriverGuard",
   ];
   // The companion delegates to the shared block — the single list.
   assert(
@@ -244,11 +249,10 @@ const stubExec = async (cmd: string): Promise<{ stdout: string }> => {
   assert(args.length === 2, "childGuardsArgs() is exactly [--extension, <path>]");
   assert(args[0] === "--extension", "childGuardsArgs() flag is --extension");
   assert(args[1] === CHILD_GUARDS_PATH, "childGuardsArgs() path equals CHILD_GUARDS_PATH");
-  // #926 fix round — the path is DERIVED via
-  // path.dirname(fileURLToPath(import.meta.url)) (the lens-review.ts seam):
-  // assert it names an existing file ending in child-guards.ts, and canary
-  // that the bare-__dirname literal form is gone (bare __dirname does not
-  // exist in ESM — it only resolved under the jiti CJS shim).
+  // The path is DERIVED from SRC_DIR (extension-dir.ts, which holds from source
+  // and from a bundle): assert it names an existing file ending in
+  // child-guards.ts, and canary that no bare __dirname is used (it does not
+  // exist in ESM, and a bundler bakes in the build machine's path).
   assert(
     /child-guards\.ts$/.test(CHILD_GUARDS_PATH),
     "CHILD_GUARDS_PATH ends with child-guards.ts",
@@ -259,13 +263,10 @@ const stubExec = async (cmd: string): Promise<{ stdout: string }> => {
     "utf8",
   );
   assert(
-    src6.includes("path.dirname(fileURLToPath(import.meta.url))"),
-    "canary: CHILD_GUARDS_PATH is derived via path.dirname(fileURLToPath(import.meta.url))",
+    src6.includes('CHILD_GUARDS_PATH = path.join(SRC_DIR, "child-guards.ts")'),
+    "canary: CHILD_GUARDS_PATH is derived from SRC_DIR",
   );
-  assert(
-    /const __dirname = path\.dirname\(fileURLToPath\(import\.meta\.url\)\)/.test(src6),
-    "canary: the module-scope __dirname IS the ESM derivation (no bare-literal form)",
-  );
+  assert(!/__dirname/.test(src6), "canary: no bare __dirname in the companion");
 }
 
 // ============================================================

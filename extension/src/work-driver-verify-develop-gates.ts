@@ -23,6 +23,7 @@ import {
 import { TIER_KNOB, smokeTierTimeoutMs, verifyTimeoutMs } from "./work-driver-verify-budget.ts";
 import { readFirstConfigLine, verifyChildEnv } from "./work-driver-verify-cmd.ts";
 import {
+  VERIFY_GATE_MAX_BUFFER,
   boundText,
   formatExecError,
   testDeleteTolerance,
@@ -181,7 +182,12 @@ export async function runSmokeGate(
         execFn(smokeCmd, {
           cwd: smokeCwd,
           timeout: smokeTimeoutMs,
-          maxBuffer: 4 * 1024 * 1024,
+          maxBuffer: VERIFY_GATE_MAX_BUFFER,
+          // #2799 — this gate judges the project's own suite, and this repo's
+          // offline suite prints ~5.5 M characters. Killing it at the bound
+          // reported a green run as a timeout, so the bound now bounds what is
+          // QUOTED and never the run: the child drains to its own exit.
+          drainOverflow: true,
           // The project's gate never runs with the driver's knobs (#1642).
           env: verifyChildEnv(),
         }),
@@ -191,6 +197,12 @@ export async function runSmokeGate(
         stdout?: string;
         stderr?: string;
         killed?: boolean;
+        // #2799 — the drained run's elision, and the kill-by-bound's stream: the
+        // formatter asks both before it decides whether this is a red or a no-verdict
+        // shape, and a field it does not declare here is a field it cannot see.
+        timedOutKill?: boolean;
+        overflow?: string;
+        outputTruncated?: { stream: "stdout" | "stderr"; omitted: number };
       };
       failures.push(
         formatExecError(
@@ -201,6 +213,9 @@ export async function runSmokeGate(
           // actually moves this run.
           `smoke: command \`${smokeCmd}\` exceeded its ${boundText(smokeTimeoutMs)} timeout in ${smokeCwd} (the bound is ${TIER_KNOB.smoke})`,
           `smoke: command \`${smokeCmd}\` failed in ${smokeCwd}`,
+          // #2799 — the bound this run actually ran under (the same constant the
+          // exec above was given), so the sentence cannot quote a stale number.
+          VERIFY_GATE_MAX_BUFFER,
         ),
       );
     }

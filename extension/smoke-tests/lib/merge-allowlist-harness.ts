@@ -42,8 +42,12 @@ const PERF_BUDGET_MS = 50;
  * (`too-large`); the brace flood spells none and answers `none` on its merits
  * while the linear brace pattern runs; the `git commit` names no forge.
  */
+const PROSE = "the guard holds gh pr merge when a merge word sits in its arguments. ";
+// Prose that spells a bare merge word but no `pr merge` / `mr merge` verb pair, so
+// the size-bound rows below differ only in length and not in what triggers them.
+const INERT_PROSE = "the guard holds a merge word inside its arguments. ";
 const BIG_COMMANDS: Array<
-  [string, string, "merge" | "refused" | "none", string | undefined]
+  [string, string, "merge" | "refused" | "none", string | undefined, number?]
 > = [
   // Past the bound, so HELD — `kind` alone would pass for the wrong reason,
   // which is why the code is pinned: it must be the bound refusing, not the
@@ -61,6 +65,51 @@ const BIG_COMMANDS: Array<
   ["30 kB brace-run flood", `gh {${"a,".repeat(15_000)}`, "none", undefined],
   // No forge word: never bounded, whatever length it reaches.
   ["30 kB non-merge", `git commit -m '${"x".repeat(30_000)}'`, "none", undefined],
+  // #2390 R8 / AC4 — the size bound runs BEFORE the exemption (the issue's R3
+  // order), so a past-bound prose write is refused `too-large` by the bound and the
+  // command-word rule is never asked. That is the documented, accepted limit: the
+  // predicate is size-bounded on purpose (R8), so a 40 kB command takes today's
+  // path. What the row pins is the CODE — `too-large`, not the grammar, and not the
+  // `none` the short form of the same command answers.
+  [
+    "30 kB prose write (bounded by size)",
+    `vipune add "${PROSE.repeat(630)}"`,
+    "refused",
+    "too-large",
+  ],
+  // #2390 R8 / AC4 — the same shape under the predicate's 8000-character size bound,
+  // so the exemption IS reached and answers `none`: the case the rule exists for. It
+  // sits beside the row above to pin the boundary — under 8000 the prose write is
+  // excused, over it the bound holds it as `too-large`. The harness asserts every
+  // row clears 30 kB to time the pathological inputs, so this row is the one
+  // exception, marked by its own length floor in the loop below.
+  [
+    "7 kB inert prose write (under the bound, exempt)",
+    `vipune add "${INERT_PROSE.repeat(128)}"`,
+    "none",
+    undefined,
+    4_000,
+  ],
+  // #2390 R8 — the shape spelled so a word cannot be excused (`xargs` runs what it
+  // is given), past the bound: the bound answers first, whatever the predicate
+  // would have said.
+  [
+    "30 kB non-inert prose write (bounded)",
+    `vipune add xargs "${PROSE.repeat(630)}"`,
+    "refused",
+    "too-large",
+  ],
+  // #2390 R8 / AC4 — the predicate's own word walk timed. At 30 kB the predicate
+  // declines on its size bound (R8) and `analysisBound` answers, so the row beside
+  // it is the honest shape: a 30 kB command whose prose spells NO merge verb pair
+  // never reaches either, and the reader walks every word of it for the trigger's
+  // own scan. The 7 kB row above is where the exemption itself answers `none`.
+  [
+    "30 kB inert word walk (timed)",
+    `vipune search "${INERT_PROSE.repeat(600)}"`,
+    "none",
+    undefined,
+  ],
 ];
 
 /**
@@ -69,11 +118,11 @@ const BIG_COMMANDS: Array<
  * row can no longer hide a regression in another.
  */
 export function assertBigCommandsInsideBudget() {
-  for (const [label, cmd, kind, code] of BIG_COMMANDS) {
+  for (const [label, cmd, kind, code, minChars] of BIG_COMMANDS) {
     const t0 = performance.now();
     const m = readMergeCommand(cmd);
     const dt = performance.now() - t0;
-    assert(cmd.length >= MIN_BIG_COMMAND_CHARS && m.kind === kind, `perf: ${label} → ${kind}`);
+    assert(cmd.length >= (minChars ?? MIN_BIG_COMMAND_CHARS) && m.kind === kind, `perf: ${label} → ${kind}`);
     assert(
       kind === "refused" ? m.kind === "refused" && m.reason === code : m.kind === kind,
       `perf: ${label} → ${kind}${code === undefined ? "" : ` as ${code}`} (${JSON.stringify(m).slice(0, 90)})`,

@@ -46,6 +46,11 @@ export type VerifyExecFn = (
     // merge's rule-3 grep uses this so planner-controlled paths arrive
     // verbatim.
     argv?: string[];
+    // #2799 — the develop verify gate and the product-smoke gate ask for a
+    // chatty project run to be drained past `maxBuffer` rather than killed for
+    // it. Declared here because `execp` satisfies this signature (asserted
+    // below); a shell executor that honours `maxBuffer` honours this with it.
+    drainOverflow?: boolean;
     // #1095 / #1414 r3 — kill the whole process group on timeout or overflow.
     // Declared here because `execp` satisfies this signature (asserted below)
     // and every executor that honours `argv` routes through the same shared

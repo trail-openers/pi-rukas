@@ -159,7 +159,7 @@ drafted spec onto the contract, bounds every field it emits (the `problem` line 
 body states none — passed through `oneLine`, then `neutraliseFenceRuns`, then
 `clip(…, PI_SPEC_PROBLEM_MAX_CHARS)`; at most 12 criteria, all `verify: "test"`, no
 `scope`), and **never files a criterion
-cut**: ANY acceptance-criterion bullet longer than 200 characters — including the
+cut**: ANY acceptance-criterion bullet longer than the criterion bound (`CRITERION_MAX_CHARS` in `extension/src/pi-spec-map.ts`) — including the
 ones past the 12 the block embeds — makes the whole block omit, with a plain
 `pi-spec block omitted:` line in the body naming every over-long criterion and its
 length — the issue then reads as not ready rather than as a
