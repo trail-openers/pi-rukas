@@ -28,6 +28,7 @@ import type { ForgeExecFn } from "../src/forge-types.ts";
 import { glDetection, GL_ISSUE } from "./forge-fixtures.ts";
 import { argvOf, cmdOf } from "./lib/glab-calls.ts";
 import { GLAB_FLAGS } from "./lib/glab-flags-pinned.ts";
+import { issueReplyRows, runReplyBattery } from "./lib/gl-create-reply-rows.ts";
 import { withEnv } from "./lib/env-scope.ts";
 
 let exit = 0;
@@ -245,6 +246,14 @@ const ISSUE_CREATE_FLAGS = GLAB_FLAGS["issue create"];
     `no parseable number is a named refusal, never number 0 (${String(rejectedJunk?.message).slice(0, 70)})`,
   );
 }
+
+// ── 3b. the anchored read, over the shared battery for BOTH transports ─────
+
+// The three constructs the anchor is made of — the line trim, the one URL
+// KIND the pattern names, and `pop` (the LAST URL line, not the first) —
+// each have a row here that fails when that construct is mutated, and the
+// same battery runs the MR create's mirror in `test-glab-mr-create-argv.ts`.
+await runReplyBattery("issue", issueReplyRows(), assert);
 
 // ── 4. an empty body refuses BEFORE the command is built ────────────────────
 

@@ -26,6 +26,7 @@ import { shq } from "../src/forge-commands.ts";
 import type { ForgeDetection } from "../src/forge-detect.ts";
 import type { ForgeExecFn } from "../src/forge-types.ts";
 import { glDetection, GL_MR } from "./forge-fixtures.ts";
+import { mrReplyRows, runReplyBattery } from "./lib/gl-create-reply-rows.ts";
 import { withEnv } from "./lib/env-scope.ts";
 
 let exit = 0;
@@ -266,6 +267,16 @@ function unshq(token: string | undefined): string | undefined {
     `only the line that IS the URL is read (got ${mrBoth.number} ${mrBoth.url})`,
   );
 }
+
+// ── 3b. the anchored read, over the shared battery for BOTH transports ─────
+
+// The three constructs the anchor is made of — the line trim, the one URL
+// KIND the pattern names, and `pop` (the LAST URL line, not the first) —
+// each have a row here that fails when that construct is mutated, and the
+// same battery runs the issue create's mirror in `test-glab-issue-create-argv.ts`.
+// One definition for both, because a property true of one read and not the
+// other is exactly the finding this repo keeps hitting.
+await runReplyBattery("mr", mrReplyRows(), assert);
 
 // ── 4. an empty body refuses BEFORE the command is built ───────────────────
 
