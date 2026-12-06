@@ -13,7 +13,7 @@ If $ARGUMENTS is empty, ask the user to describe the work in one or two sentence
 
 ## When to use /do vs /work
 
-- **`/work N`** — issue-driven deterministic compiled driver. Use when a tracker issue exists. Gets resumable state file, structured cap-hits, and the full step machine (explore → plan → branch → develop → adversarial → commit-pr → lens-review → ci → merged).
+- **`/work N`** — issue-driven deterministic compiled driver. Use when a tracker issue exists. Gets resumable state file, structured cap-hits, and the lean engine (ready → direct → publish → review → ci → land).
 - **`/do <description>`** — PM-driven, no compiled driver. Use when:
   - You want to act on lens-review findings from a `/review` you just ran (read the findings from scrollback, dispatch developer to fix them, re-review, report)
   - You want to fix a small thing without filing an issue ("fix the typo in README.md line 47")
@@ -26,7 +26,7 @@ You are the PM. The PM_STICKY_PREAMBLE applies in full: **no `edit` / `write` / 
 
 ## Toolkit
 
-Same as `/work`:
+The PM's toolkit for `/do`:
 
 - `dispatch_specialist` role=`explore` — context gathering, recon, codebase reads
 - `dispatch_specialist` role=`developer` — implementation, tests, file edits
@@ -57,7 +57,7 @@ git worktree add -b do/do-slug .worktrees/do-slug main
 
 6. **Lens review.** For non-trivial diffs, dispatch `dispatch_lens_review` against the worktree diff (the worktree's `git diff` against the base, since the PR does not exist until the merge step). Fix-loop on findings via re-dispatch developer with the lens output, then re-gate the fixes through `adversarial_loop`.
 
-7. **Merge.** PR, CI and merge go through `ops`, and only after BOTH `adversarial_loop` AND `dispatch_lens_review` have passed with all CRITICAL/HIGH findings fixed — hand-managed work gets the same gates as `/work`, and a developer's self-report plus CI is NOT a pass. The only carve-out: a release-please/Dependabot follow-up on a one-off direct-to-main change may skip the full PR cycle (extremely rare); name the carve-out explicitly when you take it. If the work is genuinely issue-driven and deserves the full step machine, use `/work` instead — `start_work_driver` runs it.
+7. **Merge.** PR, CI and merge go through `ops`, and only after BOTH `adversarial_loop` AND `dispatch_lens_review` have passed with all CRITICAL/HIGH findings fixed — a developer's self-report plus CI is NOT a pass. The only carve-out: a release-please/Dependabot follow-up on a one-off direct-to-main change may skip the full PR cycle (extremely rare); name the carve-out explicitly when you take it. If the work is genuinely issue-driven and deserves the full step machine, use `/work` instead — `start_lean_driver` runs it.
 
 8. **CI wait (optional).** If the project has CI and a PR was opened, dispatch `ops` to wait for it and report back — a bounded poll on both forges: `sleep 60`, then one read (`gh pr checks <n> --repo <owner/repo>` on GitHub, the pipeline REST endpoint via `glab api` on GitLab), repeated until a terminal state (`success`, `failed`, `canceled`, `skipped` or `manual`) or a 30-minute cap. Never `gh run watch` and never a `--watch` flag: a blocking watch call leaves the child ending its turn with checks still pending and the merge never happens. Tell ops explicitly not to end its turn while a check is pending.
 
@@ -72,8 +72,8 @@ git worktree add -b do/do-slug .worktrees/do-slug main
 | Resumability | yes (re-running /work N picks up where it left off) | no (each invocation is a fresh ask) |
 | Cap-hits | structured events (`cap-hit`, halt-cascade router, etc.) | inline PM judgement; you decide when to stop and surface |
 | Handoff | structured tracker comment with recovery commands | chat-side prose summary |
-| Quality gates | target project's `AGENTS.md` (read on subagent dispatch) | target project's `AGENTS.md` — same |
-| Merge policy | target project's `AGENTS.md` | target project's `AGENTS.md` — same |
+| Quality gates | the lean engine's direct attempt, proof review and CI | `adversarial_loop` and `dispatch_lens_review`, run by the PM, plus target project's `AGENTS.md` |
+| Merge policy | `--merge`, then `.pi/work.json` `autoMerge`, then `AGENTS.md` | target project's `AGENTS.md` |
 
 ## Scratch hygiene
 
@@ -83,5 +83,5 @@ Same as `/work`. Subagents should write ephemeral artefacts (diff snapshots betw
 
 - **Be conservative on scope.** `/do` doesn't have the issue-body fence that `/work` does. If you find yourself touching files outside the apparent scope, stop and ask.
 - **Bias to surface, not absorb.** When the work hits a judgement call (which branch to target, whether to merge to main directly, which fix to prefer when adversarial has two options), surface to the user instead of guessing.
-- **Adversarial is non-negotiable.** Don't commit code that hasn't passed `adversarial_loop`. Same rule as `/work`.
+- **Adversarial is non-negotiable.** Don't commit code that hasn't passed `adversarial_loop`.
 - **Per-project AGENTS.md is the source of truth** for quality gates (test commands, lint commands, type-check commands) and merge policy. Read it via the subagent — don't hardcode pi-rukas's gates.
