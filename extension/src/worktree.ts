@@ -118,6 +118,8 @@ export interface WorktreeCreateOpts {
    * Every other caller keeps the fail-open sibling scan it always had.
    */
   strictSiblingListing?: boolean;
+  /** The env `.pi/worktree-setup` runs with; absent, the driver's own (lean passes its project env). */
+  hookEnv?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -227,7 +229,7 @@ export async function worktreeCreate(
   // every gitignored dependency directory is absent, and the develop step runs
   // the verify command in here. Never throws — a bare worktree is what shipped
   // before this, so a provisioning failure is the status quo, not a regression.
-  const provisioned = await provisionWorktree(execFn, opts.repoRoot, abs);
+  const provisioned = await provisionWorktree(execFn, opts.repoRoot, abs, opts.hookEnv);
   if (provisioned.problem) {
     trace(`worktree: ${opts.name} provisioning incomplete — ${provisioned.problem}`);
   }

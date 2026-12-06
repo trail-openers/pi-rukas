@@ -214,4 +214,47 @@ export const SEAMS_1454: Seam[] = [
     },
     canary: { symbol: "prepareVerifySelection", importer: "work-driver-verify-select.ts" },
   },
+  {
+    // #1762 round 1 — the vocabulary the two verify readers share, hoisted out of
+    // the classifier/strip pair so neither imports the other (the module graph is a
+    // DAG). `splitLines` is called in-module by `failureLines` and `firstInnerFailure`
+    // and has production readers in `exec-error`, `consolidation-classify` and
+    // `verify-record`; `LEADING_SEPARATOR` is read by the residue strip. Both are
+    // declared test-only because their reachability is a wiring fact the seam gate
+    // cannot see through a re-export, and each is pinned by the shape suite.
+    file: "work-driver-verify-support.ts",
+    pending: {},
+    testOnly: {
+      splitLines:
+        'the one line-break split (\r\n, \r, \n) every verify reader shares; test-verify-failure-shapes-b-1762.ts pins the \r case that split("\\n") used to miss',
+      // #1762 round 2 (B3) — the offsets variant, and the reason `splitLines`
+      // cannot serve a reader that keeps its own offset: it discards the separator,
+      // so the caller cannot see that `\r\n` is two characters and an advance of
+      // one drifts a character per line.
+      splitLinesWithOffsets:
+        "splitLines plus each piece's offset in the original text, asked by lastFailureIndex in work-driver-exec-error.ts and pinned directly by test-verify-failure-shapes-d-1762.ts (the \r\n drift case that anchored a tail one character early)",
+      LEADING_SEPARATOR:
+        "the stream-separator padding both the cut and the residue strip remove; pinned by test-verify-failure-shapes-b-1762.ts (the `: : : ` padding case)",
+    },
+    canary: { symbol: "splitLines", importer: "work-driver-verify-failures.ts" },
+  },
+  {
+    // #1762 round 3 — the non-assertion predicate, now exported because the
+    // wrapper's inner lines used to bypass it: `extractSpecificAssertion` applies
+    // it only to the SINGLE-LINE stream it judges, and `verify-record`'s
+    // `assertionLines` unwraps a multi-line stream itself. Without one shared
+    // owner, a credential printed inside a harness wrapper reached the corrective
+    // round, the handoff and the forge comment. Registered the way the table above
+    // is: production readers exist, so the gate needs the declaration to see them.
+    file: "work-driver-consolidation-classify.ts",
+    pending: {},
+    testOnly: {
+      isNonAssertionLine:
+        "the marker/echo/secret veto, applied by extractSpecificAssertion in-module AND by verify-record's assertionLines on every unwrapped inner line; test-verify-failure-shapes-b-1762.ts pins the inner-secret and inner-echo cases",
+    },
+    canary: {
+      symbol: "classifyConsolidatedVerifyFailure",
+      importer: "work-driver-integrate-verify.ts",
+    },
+  },
 ];

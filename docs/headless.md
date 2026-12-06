@@ -494,9 +494,76 @@ multiedit tools, but their bash is not write-fenced.
 
 For every child, in every shape, the boundary is the set of mode-independent guards
 the child-guards companion registers: the destructive-git guard, the issue-creation
-guard, the merge guard, the developer push guard, the destructive vipune write guard,
-and the write fence (which itself applies only where `PI_ENSEMBLE_WRITE_ROOT` is set).
+guard, the merge guard, the developer push guard, the headless-driver guard, the
+destructive vipune write guard, and the write fence (which itself applies only where
+`PI_ENSEMBLE_WRITE_ROOT` is set).
 The protected-path halt, the merge authority and the review ledger run in the driver.
+
+The headless-driver guard (`extension/src/headless-driver-guard.ts`; the Pi-free
+predicate split across `extension/src/headless-driver-command.ts`, which decides what a
+driver call IS, and `extension/src/headless-driver-bodies.ts`, which decides how a
+payload reaches a shell) refuses a child bash call whose executed program is the
+headless driver: `pi-rukas-headless <verb>`, a runner (`bun`, `node`, `nodejs`, `tsx`,
+`ts-node`, `deno`, or the `npx`/`bunx`/`pnpm`/`yarn` runners with their `run`/`x`/`exec`/
+`dlx` subcommands and loader flags such as `--import`, `-r`, `--loader`, `--preload` and
+`--tsconfig`) on the `headless/cli.ts` entry, or `pi-rukas run <verb>`, for any of the
+seven published verbs (`work`, `plan`, `research`, `work-lean`, `agents-md`,
+`lens-review`, `wiki`). It is refused in every child mode — trust, sandbox, strict and
+headless alike — and for every role, `ops` included: the predicate judges command
+strings only and reads no environment.
+
+The wrapper shapes the sibling guards already see through are seen through here too
+(`env`, `env -S`, `timeout`, `gtimeout`, `nohup`, `sudo`, `doas`, `xargs`, `nice`,
+`ionice`, `stdbuf`, `time`, `setsid`, `watch`, `command`, `builtin`, `exec`, an `oo`
+prefix, `cd` chains, `VAR=` assignments). A wrapper is stripped BEFORE a payload is
+decoded, so a call survives both layers: `bash -c` / `sh -c` / `zsh -c` / `dash -c` /
+`ksh -c` / `bash -lc` / `eval` / `script -c` / `su -c` bodies, `find … -exec CMD … ;`
+bodies (whose own words get the same wrapper strip, so `find . -exec sudo
+pi-rukas-headless work 5 \;` is the same call), and `parallel 'CMD' ::: …` templates,
+each followed 12 levels deep. What happens past that bound is two different claims and
+the docs keep them apart: a body nest past 12 levels of shells is REFUSED, on its words
+— the matcher no longer reads text that deep, so a body still carrying a shell head, a
+driver front word and a verb word is refused and traced as a nesting-bound refusal; but
+a call behind a program the guard does not strip is not caught at ANY depth (the same
+residuals: `ssh host`, `podman exec`, `docker exec`, `kubectl exec`, `nocorrect`, and
+every other word outside the strip list). The bound is not reachable by accident —
+at that depth the payload alone is hundreds of kilobytes of quoting, and real
+`bash` refuses the command for `ARG_MAX` long before it. A driver flag before the
+verb does not hide the call (`pi-rukas-headless --json work 5`, `bun <entry>
+--timeout 30 plan 4`): the finder steps over the CLI's own switches and their
+operands. An unknown runner flag with an operand does not hide it either (`bun --cwd
+/tmp <entry> work 5`, `deno run --config d.json <entry> work 5`): the stepper skips the
+leading run of flag words and steps over at most one operand per flag, so a flag whose
+arity the guard has never heard of cannot drop its operand into program position. The reads stay open — `--capabilities` and `--help` as the first word —
+and `--capabilities` keeps that exemption whatever follows it because the entry
+dispatches it before it looks for a verb, while `--help plan` refuses (the entry
+has no help dispatch, so `plan` is the verb it runs). A quoted mention, an `echo`, a
+`grep` pattern or a commit message naming the driver is not a call. A bin name is
+matched case-SENSITIVELY:
+`PI-RUKAS-HEADLESS WORK 1900` is not a call, because on the Linux hosts this guard runs
+on that word names no program, and case-folding would refuse commands that start nothing
+while catching nothing that runs.
+
+The refusal names the route that stays open for the verb it matched — the project
+manager starts the driver with `start_work_driver`, `start_plan_driver`,
+`start_research_driver`, `start_lean_driver`, `agents_md_run` or `dispatch_lens_review`,
+and `wiki` has no project-manager tool — and quotes the matched span, never a path the
+child typed. The operator's own terminal and the PM session are unaffected: the parent
+registration path does not carry this guard, and the driver's own spawns are exec calls,
+not tool calls, so they cannot reach the hook. `PI_ENSEMBLE_ALLOW_HEADLESS_DRIVER=1`
+makes the hook inert for the whole session.
+
+It is a guardrail against a child's own bad judgement, not a security boundary. What
+passes, by design, because the predicate reads command strings and nothing else: a call
+hidden in a script FILE the child wrote; variable indirection or command substitution
+that builds the program word at run time (`X=pi-rukas-headless; $X work 5`, `eval $X`);
+`trap` and `coproc` bodies; a single-word payload handed to a program the walker does
+not re-split (`watch 'pi-rukas-headless work 5'`, `echo 5 | xargs 'pi-rukas-headless work
+5'`), which is the same residual the sibling memory-write guard records for its
+single-word `watch` body (whose verb text is assembled in its own source rather than
+spelled in a file the harness reads); and a call reached through `ssh`, `docker exec`, a
+container, or another interpreter's subprocess API (`python`, `node -e`) — the child's
+shell never holds those words as a command this predicate could match.
 
 The destructive vipune write guard (`extension/src/memory-write-guard.ts`, with its
 predicate in the Pi-free `extension/src/bash-destructive-write.ts`) refuses
@@ -504,7 +571,8 @@ predicate in the Pi-free `extension/src/bash-destructive-write.ts`) refuses
 mode — trust, strict and headless alike — and the guard refuses all three; it is a
 guardrail against accidental rewrites, not a security boundary. It reads a bash command the way a shell would for the
 common shapes: quotes, `VAR=value` prefixes, `env` / `command` / `exec` wrappers,
-`bash -c` and `eval` bodies, `find -exec` bodies (followed to a bounded depth),
+`bash -c` and `eval` bodies, `find -exec` bodies (followed 12 levels deep, past which a
+driver-looking body is refused on its words rather than released unread),
 subshells, `$(…)`, backticks, and attached values (`-t"x"`, `-tx`, `--text=x`),
 checking every simple command in a chain. Where the verdict is fail-closed is
 decided by position: when vipune *is* the command being run, the verb is the first
@@ -589,6 +657,10 @@ What a GitLab cycle supports, and what is GitHub-only by construction:
 | CI / merge evidence and the merge itself | separate concern, not this section |
 
 A refused check fails **open**: the cycle proceeds and says so in the trace (`PI_ENSEMBLE_DEBUG=1`), because a lookup that cannot answer must not halt work. A step that cannot be run at all (opening the cycle's PR with no forge named) halts with its own named reason.
+
+## Forge credentials and `work-lean`'s project commands
+
+The forge login a host gives `work-lean` (`GH_TOKEN`, `GITLAB_TOKEN`, a `gh`/`glab` config root, an SSH agent) is the driver's, for its own forge calls and pushes. The repository's and the caller's commands — tests, roster, preflight, `.pi/worktree-setup` — run without it, under a home of lean's own with the toolchain caches pointed back at the real one ([What a project command can see](lean.md#what-a-project-command-can-see)). A suite that needs a private registry gets its credential from a variable the host sets for that tool (`NPM_CONFIG_USERCONFIG`, `PIP_CONFIG_FILE`, `PIP_INDEX_URL`, …), never from the forge login. This is a guardrail, not a sandbox: a host running untrusted repositories runs lean in one. The old `work` driver is unchanged.
 
 ## Approved spec for hosts
 

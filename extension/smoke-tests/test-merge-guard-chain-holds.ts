@@ -35,7 +35,9 @@ const HOLD: string[] = [
   "cat > x.sh <<'EOF'\ngh pr merge 3\nEOF\nsh x.sh",
   "bash <<'EOF'\ngh pr merge 3\nEOF",
   "echo ok && gh pr merge 3 | cat",
-  "cd x && gh issue edit 5 --add-label merge-ready",
+  // #2390 R12b — `gh issue edit` is not a landing command, so a label name that
+  // spells the word is prose: the held control beside it is the landing pair.
+  "cd x && gh pr merge 1",
   'gh api graphql -f query="$(cat q.graphql)"',
   "gh api graphql --input q.json",
   "gh api repos/o/r/pulls/5/merge -X PUT --input b.json",

@@ -189,4 +189,49 @@ export const SEAMS_MERGE_LEDGER: Seam[] = [
     pending: {},
     canary: { symbol: "refuseTooLarge", importer: "merge-size.ts" },
   },
+  {
+    // #2390 — the command-word exemption. Same reasoning as the bound's entry: the
+    // module graph stays satisfied while `classify` quietly stops asking the
+    // predicate anything, and every table would then agree with a guard that holds
+    // everything. The canary is pinned to the classifier's call site.
+    file: "merge-command-word.ts",
+    pending: {},
+    testOnly: {
+      // The switch's reader — exported for the headless roster and the switch test;
+      // production reaches it only through `isCommandWordExempt` in this module.
+      commandWordExemptionEnabled:
+        "the switch reader; pinned by test-merge-command-word-switch.ts and paired in LIVE_INPUTS",
+      // The R11 wrapper, read only by the classifier. `unwrapMergeTimeout` is the
+      // one place that decides `timeout` is transparent, so deleting it would
+      // silently put the field's false hold back.
+      unwrapMergeTimeout:
+        "the R11 timeout wrapper; pinned by test-merge-guard-command-word-2390.ts's timeout rows",
+    },
+    canary: { symbol: "isCommandWordExempt", importer: "merge-allowlist.ts" },
+  },
+  {
+    // #2390 — the two modules the predicate was split into (its word lists and its
+    // word-level helpers). Each is reached only from the predicate, so deleting an
+    // import here is the mutation the module graph would otherwise hide: the walk
+    // keeps running against names that no longer mean what they say.
+    file: "merge-command-words.ts",
+    pending: {},
+    testOnly: {
+      // The classifier's own gh read allowlist, moved here with the other gh pair
+      // lists. `merge-allowlist.ts` is its only reader, so it is pinned as a
+      // cross-module import rather than a call site.
+      READ_ONLY_GH:
+        "the gh read allowlist, read by merge-allowlist.ts's isReadOnlyGh (pinned by test-merge-guard-allowlist.ts's read rows)",
+    },
+    canary: { symbol: "GH_NON_LANDING_PAIRS", importer: "merge-command-gh-pair.ts" },
+  },
+  {
+    // #2390 — the word-level helpers (quote/escape readability, the deny test, the
+    // `timeout` wrapper). The wrapper has its own canary because its consumer is
+    // the classifier, not the predicate: if `unwrapMergeTimeout` stops being
+    // reached, R11's sanctioned wrapped merge silently returns to its false hold.
+    file: "merge-command-classify.ts",
+    pending: {},
+    canary: { symbol: "unwrapMergeTimeout", importer: "merge-allowlist.ts" },
+  },
 ];

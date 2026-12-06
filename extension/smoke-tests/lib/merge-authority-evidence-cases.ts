@@ -178,9 +178,18 @@ export async function runEvidenceCases(say: Assert): Promise<boolean> {
 		);
 	}
 	{
-		// The GitHub-docs trap: "Successful check statuses are success, skipped and
-		// neutral". A required workflow that gains a `paths-ignore:` becomes a gate
-		// that cannot fail.
+		// A permanently-skipped job is not evidence against the run. A job whose
+		// `if:` never holds on a feature PR reports `completed/skipped` on EVERY PR,
+		// so refusing on any such row parks every cycle in the repo forever (the
+		// observed shape: `merged: 0, parked: 12`, every issue, all day).
+		//
+		// What the rows cannot say is WHICH kind of skip this is: `isRequired` is
+		// not a field `gh pr checks` supports (#745), so the GitHub-docs trap — a
+		// required workflow that gains a `paths-ignore:` and becomes a gate that
+		// cannot fail — is the same three strings as an ordinary conditional job.
+		// The required-check verdict is the forge's own (`mergeStateStatus`, which
+		// a missing required check moves off CLEAN), and the nothing-ran arm below
+		// is what the rows can still prove.
 		const { fn } = fakeGh({
 			"pr view": GREEN_STATE,
 			"pr checks": JSON.stringify([
@@ -190,12 +199,28 @@ export async function runEvidenceCases(say: Assert): Promise<boolean> {
 		});
 		const e = await gatherMergeEvidence(fn, "/x", 7, GH);
 		assert(
-			!e.ok,
-			"a required check reporting `skipped` is NOT passing, though GitHub says it is",
+			e.ok,
+			`a CLEAN PR where something ran is not blocked by a skipped row (got ok=${e.ok}: ${e.reason ?? "no reason"})`,
+		);
+		const allSkipped = await gatherMergeEvidence(
+			fakeGh({
+				"pr view": GREEN_STATE,
+				"pr checks": JSON.stringify([
+					{ name: "test", state: "SKIPPED", bucket: "skipping", isRequired: true },
+					{ name: "lint", state: "NEUTRAL", bucket: "neutral" },
+				]),
+			}).fn,
+			"/x",
+			7,
+			GH,
 		);
 		assert(
-			e.inconclusive.includes("test"),
-			"and the skipped check is named for the operator",
+			!allSkipped.ok,
+			"a board on which NOTHING ran to a verdict is still refused (a gate that cannot fail)",
+		);
+		assert(
+			allSkipped.inconclusive.includes("test") && allSkipped.inconclusive.includes("lint"),
+			"and every row that never ran is named for the operator",
 		);
 	}
 	{

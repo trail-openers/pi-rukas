@@ -292,8 +292,17 @@ function staysCode(
   // One repeated fill line (no status token, so no predicate can see it)
   // stretched past the bound, rather than 100k distinct lines: the scan cost of
   // the fixture is the same and the assertion is unchanged.
+  //
+  // ONE fill buffer, built once by `String.prototype.repeat`, is what every
+  // past-bound arm below slices. The arms differ only in how many bytes of it the
+  // stream carries, so the build happens once and the judgement still runs over
+  // each arm's own byte count — a cut is a cut whether the bytes came from one
+  // buffer or three. The buffer is one character class (`x`): no predicate in the
+  // scan sees it, so it cannot smuggle a token into any of them. It is sized to the
+  // longest slice any arm takes (the capture-ceiling arm, one byte past the bound).
   const fill = "progress line with no status token anywhere in it here";
-  const noise = `${"x".repeat(ENV_FAULT_SCAN_MAX)}${fill}`;
+  const FILL = "x".repeat(ENV_FAULT_SCAN_MAX + 1);
+  const noise = `${FILL.slice(0, ENV_FAULT_SCAN_MAX)}${fill}`;
   // The import errors are PAST the bound, so the reader cannot answer "every
   // collected module" and must not pretend to.
   const past = `${noise}\n${importFaultStream(20)}`;
@@ -317,14 +326,20 @@ function staysCode(
   // The fill is one line of `=`: it carries no letter, so no predicate in the
   // scan can see it, and it cannot smuggle a failure token into the stream.
   const head = `progress ${"=".repeat(200)}\n`;
-  let stream = "";
-  // The module counter is kept beside the string, not re-derived by splitting
-  // the whole 5 MiB stream on every iteration.
-  let built = 0;
-  while (head.length + stream.length + module(0).length + 120 <= ENV_FAULT_SCAN_MAX) {
-    stream += `${module(built)}\n`;
-    built++;
-  }
+  // The module rows in ONE `join`, not a `+=` per row — the same bytes the
+  // character loop produced, and `headStream.length === ENV_FAULT_SCAN_MAX` below is
+  // the witness that this build hits the length the arm aims at. Each row carries its
+  // own module number, which is what makes the stream a real collection report.
+  const rows = Math.max(
+    0,
+    Math.floor((ENV_FAULT_SCAN_MAX - head.length - 1) / (module(0).length + 1)),
+  );
+  const stream = Array.from({ length: rows }, (_, i) => `${module(i)}\n`)
+    .join("")
+    // The cap above probes the SHORTEST row, so a longer one could push the total past
+    // the bound; this clamps the rows to the space they were allotted and the `=` fill
+    // below makes up the exact difference.
+    .slice(0, ENV_FAULT_SCAN_MAX - head.length - 1);
   const headStream = `${head}${stream}${"=".repeat(ENV_FAULT_SCAN_MAX - head.length - stream.length - 1)}\n`;
   assert(
     headStream.length === ENV_FAULT_SCAN_MAX,
@@ -342,14 +357,27 @@ function staysCode(
 
   // The bound sits above the verbose-suite shapes (a 2 MB progress stream still
   // gets judged) and below the executor's own 8 MiB capture ceiling, so a stream
-  // that was itself cut by the capture cannot be answered "every module".
-  const verbose = `progress ${"=".repeat(200)}\n${FAULT_STREAM}${".".repeat(2_000_000)}\n`;
+  // that was itself cut by the capture cannot be answered "every module". The arm
+  // slices the one fill buffer built at the top of the block.
+  const verbose = `progress ${"=".repeat(200)}\n${FAULT_STREAM}${FILL.slice(0, 2_000_000)}\n`;
   const vr = readEnvFaultStream(verbose);
   assert(
     vr.truncated === false && vr.allModulesImportError === true,
     "a 2 MB verbose all-error stream is inside the bound and IS judged",
   );
-  const captured = `${FAULT_STREAM}${".".repeat(8 * 1024 * 1024)}\n`;
+  // WHY THERE IS NO SEPARATE 8 MiB ARM. The pair above pins the cut: the stream
+  // that sits EXACTLY on the bound is judged (`headStream.length ===
+  // ENV_FAULT_SCAN_MAX` is the witness) and one byte more is not. `readEnvFaultStream`
+  // decides the cut from ONE comparison, `raw.length > ENV_FAULT_SCAN_MAX`, and
+  // truncates to `raw.slice(0, ENV_FAULT_SCAN_MAX)` — so every length past the bound
+  // takes the same branch and returns the same reading. Measured: the bound, the
+  // bound + 1, an 8 MiB stream and a 16 MiB stream give `truncated: true, allModules
+  // ImportError: false` for the last three, and `false`/`true` for the first. An arm
+  // at 8 MiB therefore asserted nothing the one-byte-past arm did not: it bought the
+  // same verdict for a megabytes-longer allocation and a second full scan, so the
+  // claim it existed for ("a stream the executor itself cut is not a fault") now
+  // travels on the row above, whose name states the executor's ceiling explicitly.
+  const captured = `${FAULT_STREAM}${FILL.slice(0, ENV_FAULT_SCAN_MAX + 1)}\n`;
   const cap = readEnvFaultStream(captured);
   assert(
     cap.truncated && !cap.allModulesImportError,

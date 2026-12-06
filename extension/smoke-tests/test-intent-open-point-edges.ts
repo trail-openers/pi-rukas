@@ -12,6 +12,7 @@ import { OPEN_POINTS_HEADING, openPointsHeadingPattern } from "../src/open-point
 import { OPEN_POINT_ENTRY_CAP, readOpenPoints } from "../src/open-points-reader.ts";
 import { openPointsSection } from "../src/plan-gap-disclosure.ts";
 import { GAP_RESOLUTION_PLACEHOLDER } from "../src/plan-gap-parse.ts";
+import { PI_SPEC_CRITERION_MAX_CHARS } from "../src/plan-pi-spec.ts";
 import type { PlanGap } from "../src/plan-types.ts";
 import { finaliseSpecVerdict } from "../src/work-driver-intent-finalise.ts";
 import type { NormalisedSpec } from "../src/work-driver-intent.ts";
@@ -208,7 +209,11 @@ for (const rule of ["---", "***", "___", "- - -", "* * *", "   -----"]) {
   assert(counts(rule).u === 0 && counts(rule).p === 0, `a thematic break ${rule} does not park`);
 }
 assert(
-  counts("pi-spec block omitted: criteria AC1 (258 chars) is over the 200-char bound").u === 0,
+  // The line the placer really writes, spelled from the constant rather than
+  // transcribed: a hand-copied bound here would rot the day the bound moves.
+  counts(
+    `pi-spec block omitted: criteria AC1 (${PI_SPEC_CRITERION_MAX_CHARS + 58} chars) is over the ${PI_SPEC_CRITERION_MAX_CHARS}-char bound`,
+  ).u === 0,
   "the /plan driver's own omission line does not park",
 );
 for (const sep of ["-", "–", "—", ":"]) {

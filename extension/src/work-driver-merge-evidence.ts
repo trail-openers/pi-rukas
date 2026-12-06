@@ -12,12 +12,25 @@
  * unavailable signal means "proceed and let a later gate catch it"; here the
  * next step is irreversible, so an unreadable answer means do not merge.
  *
- * `skipped` and `neutral` are treated as NOT passing. GitHub's own docs say
- * *"Successful check statuses are `success`, `skipped`, and `neutral`"* and
- * warn to *"avoid requiring workflows that can be skipped"* — so a workflow
- * that gains a `paths-ignore:` silently becomes a required gate that always
- * reports green. That is a gate that cannot fail, which is the exact class of
- * defect this project has been removing.
+ * A `skipped`/`neutral` row is REPORTED, not fatal. GitHub's own docs say
+ * *"Successful check statuses are `success`, `skipped`, and `neutral`"*, and a
+ * job whose `if:` condition never holds on a feature PR reports
+ * `completed/skipped` on every PR forever — so refusing on any such row parks
+ * every cycle in a repo with one conditional workflow (observed on a second
+ * repository: `merged: 0, parked: 12`, no cycle ever merged).
+ *
+ * The rows cannot say WHICH shape a skip has. The pinned argv is
+ * `name,state,bucket` and `isRequired` is not a field `gh pr checks` supports
+ * (#745), so an `if:`-gated optional job and a required gate that gained a
+ * `paths-ignore:` are the same three strings here — this project's own
+ * "gate that cannot fail" case is indistinguishable from the ordinary one in
+ * this data. What the gate does instead: trust the forge's own required-check
+ * answer (`mergeStateStatus`, which encodes the repo's branch protection and
+ * is already the authoritative verdict for pass/fail — a required check that
+ * never reported leaves the PR BLOCKED, refused above the rows), report the
+ * skipped names on every refusal, and refuse outright when NOTHING on the
+ * board ran to a verdict. The GitLab gatherer's `anyRowExecuted` guard is the
+ * same rule on its own word list.
  *
  * The `--json` argv is pinned by `smoke-tests/test-gh-argv.ts`; the per-check
  * required/optional flag is not among its fields (`isRequired` is not a field
@@ -372,20 +385,12 @@ export async function gatherMergeEvidence(
       ...authorFields(author, authorError),
     };
   }
-  if (inconclusive.length > 0) {
-    return {
-      ok: false,
-      reason: `required checks reported skipped/neutral, which GitHub counts as success but this driver does not: ${inconclusive.join(", ")}`,
-      mergeStateStatus: state.mergeStateStatus,
-      failing: [],
-      inconclusive,
-      ...headFields(headOid, headOidError),
-      ...authorFields(author, authorError),
-    };
-  }
   // `mergeStateStatus` is the authoritative verdict — it already encodes the
   // repo's own required-check rules — while the rows above only name what is
-  // wrong. A CLEAN PR with an unreadable checks list fails closed: the gate
+  // wrong. A skipped row is therefore not a refusal of its own (see the header:
+  // an `if:`-gated job and a self-skipping required gate are the same bytes
+  // here, and branch protection is the only party that knows which is which).
+  // A CLEAN PR with an unreadable checks list fails closed: the gate
   // has no evidence of a green check list, and this step is irreversible.
   if (state.mergeStateStatus !== "CLEAN") {
     return {
@@ -430,6 +435,22 @@ export async function gatherMergeEvidence(
       ...authorFields(author, authorError),
     };
   }
+  // The one thing the rows CAN prove is that nothing ran. A board on which
+  // every graded row reported skipped/neutral holds no verdict about this code
+  // at all — which is the same absence as an empty check list, and gets the
+  // same refusal. A board where at least one row ran and passed is not this
+  // case, however many conditional jobs sat alongside it.
+  if (inconclusive.length > 0 && !rows.some((r) => ["pass", "success"].includes(norm(r)))) {
+    return {
+      ok: false,
+      reason: `no check reported a verdict — every row the gate read is skipped/neutral, which GitHub counts as success but which says nothing about this code: ${inconclusive.join(", ")}`,
+      mergeStateStatus: state.mergeStateStatus,
+      failing: [],
+      inconclusive,
+      ...headFields(headOid, headOidError),
+      ...authorFields(author, authorError),
+    };
+  }
   if (rows.length === 0) {
     return {
       ok: false,
@@ -446,6 +467,11 @@ export async function gatherMergeEvidence(
     ok: true,
     mergeStateStatus: state.mergeStateStatus,
     failing: [],
+    // Deliberately empty on the pass path, and NOT the skipped names: a
+    // non-empty `inconclusive` is a refusal list to its consumers
+    // (`lean/land.ts` refuses a merge behind one), and these rows are no longer
+    // a refusal. The names ride on every REFUSAL above, which is where an
+    // operator reads them.
     inconclusive: [],
     // #2107 — the rows this gate could not grade ride out with the verdict, so
     // the caller that needs them can refuse on them (see MergeEvidence).
@@ -471,10 +497,18 @@ export async function gatherMergeEvidence(
 export function contradictsSuccess(evidence: MergeEvidence): string | undefined {
   if (evidence.ok) return undefined;
   if (evidence.failing.length > 0) return `required checks failing: ${evidence.failing.join(", ")}`;
-  if (evidence.inconclusive.length > 0) {
-    return `required checks skipped/neutral: ${evidence.inconclusive.join(", ")}`;
-  }
+  // The gatherer's own sentences first, then the skipped names. The order is
+  // what makes the recorded demotion reason truthful: a run that was still
+  // running, or that branch protection had blocked, used to be reported as
+  // "required checks skipped/neutral" merely because a conditional job sat on
+  // the board beside it — sending the operator at the always-skipped jobs
+  // while the real blocker was elsewhere.
   if (evidence.reason?.startsWith("required checks still running")) return evidence.reason;
   if (evidence.reason?.startsWith("mergeStateStatus is")) return evidence.reason;
+  if (evidence.inconclusive.length > 0) {
+    return evidence.reason?.startsWith("no check reported a verdict")
+      ? evidence.reason
+      : `required checks skipped/neutral: ${evidence.inconclusive.join(", ")}`;
+  }
   return undefined;
 }

@@ -1,38 +1,47 @@
 #!/usr/bin/env bun
 /**
- * The beat through the REAL wiring, on real timers, against a real state file.
+ * The beat through the REAL wiring, on a driven clock, against a real state file.
  *
  * The pump cases in `test-verify-heartbeat.ts` inject a scheduler that fires
- * whatever callback it is handed, and an `armOnce` harness fires that callback
- * by hand. Neither can see the two facts this file owns, and both were broken:
+ * whatever callback it is handed, and `armOnce` fires that callback by hand.
+ * Neither can see the two facts this file owns, and both were broken:
  *
- *   1. The production wiring mapped the pump's scheduler to `setTimeout` — a
- *      ONE-SHOT timer — while the pump arms it exactly once. A long gate wrote
- *      one beat at the first interval and then nothing, which is the very
- *      silence #2625 exists to bound. Only a real timer, allowed to elapse
- *      repeatedly, distinguishes a repeating beat from one.
- *   2. Each beat persisted the snapshot captured at gate start through
- *      `persistCycle`, which writes the WHOLE state. A beat could roll back
- *      anything persisted after the gate started (events, an `interrupted`
- *      status), and successive beats appended to the same frozen log instead of
- *      the growing one. The sink must be a read-modify-write inside the state
- *      file's own write slot.
+ *   1. The wiring mapped the pump's scheduler to a ONE-SHOT `setTimeout` while the
+ *      pump arms it once: a long gate wrote one beat and then nothing, the very
+ *      silence #2625 exists to bound.
+ *   2. Each beat persisted the gate-start snapshot through `persistCycle`, which
+ *      writes the WHOLE state: a beat could roll back anything persisted after
+ *      the gate started, and successive beats appended to one frozen log. The
+ *      sink must be a read-modify-write inside the file's own write slot.
  *
- * So every assertion here runs the real `armVerifyHeartbeat`: real `setInterval`
- * timings, a real clock, and the real state file on disk read back after the
- * fact. Timeouts are generous (>= 3 of ~6 intervals) so CI jitter cannot make a
- * healthy beat read as a dead one.
+ * So every assertion here runs the real `armVerifyHeartbeat` on a scheduler the
+ * test hands in (`lib/verify-heartbeat-scheduler.ts`): the wiring registers its
+ * own callback on the injected `setInterval`, stamps each beat with the driven
+ * clock, and persists through the real `appendBeat` to a real file read back
+ * after the fact. What the harness fires, the case counts — every beat count is
+ * an EXACT count of the ticks the case fired, at the `at` the case chose, so no
+ * row depends on how many real ticks a loaded runner fits in a window. The one
+ * case that cannot be driven is 6: holding the process is the real scheduler's
+ * property, so it spawns a child and waits for it.
+ *
+ * The mid-gate writer pair (case 4) lives in `lib/verify-heartbeat-writer-order.ts`
+ * under the §12 cap, and it is split in two on purpose: the same-tick case can only
+ * carry the safety property (neither of two same-tick writers may erase both
+ * entries), and the append contract — the beat adds to what the driver already
+ * persisted — needs the driver's write to land first, which is the one ordering the
+ * file can pin exactly. A row that cannot fail is worse than no row: it reports the
+ * contract as tested while the writer that breaks it stays green.
  *
  * Run: bun smoke-tests/test-verify-heartbeat-repeat.ts
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { CycleContext } from "../src/work-driver-context.ts";
 import { armVerifyHeartbeat } from "../src/work-driver-verify-heartbeat.ts";
 import { createEmitSink } from "../src/work-state-emit.ts";
-import { validateDiscriminants } from "../src/workflow-state-validate.ts";
+import type { WorkState } from "../src/workflow-state-schema.ts";
 import {
   appendBeat,
   appendEvent,
@@ -40,8 +49,9 @@ import {
   persistCycle,
   readState,
 } from "../src/workflow-state.ts";
-import type { WorkEvent } from "../src/workflow-state-events.ts";
-import type { WorkState } from "../src/workflow-state-schema.ts";
+import { type DrivenArm, beatsOfState, driveHeartbeat } from "./lib/verify-heartbeat-scheduler.ts";
+import { assertBeatValidation } from "./lib/verify-heartbeat-validate-cases.ts";
+import { assertSameTickSafety, assertSettledBeat } from "./lib/verify-heartbeat-writer-order.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -52,24 +62,26 @@ function assert(cond: boolean, msg: string) {
   }
 }
 
-const root = mkdtempSync(path.join(tmpdir(), "pi-ens-2625-repeat-"));
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const settle = async (n = 3) => {
-  for (let i = 0; i < n; i++) await sleep(0);
-};
-
+const root = mkdtempSync(path.join(tmpdir(), "pi-ens-verify-repeat-"));
+/** The wall the beats are counted against: one file, one bracket, one command. */
+const STARTED_AT = 1_000_000_000_000;
+/** The driven clock's step: one whole second, so `elapsedSeconds` advances by 1. */
+const TICK_MS = 1_000;
+const INTERVAL = 60_000;
 const started = {
   kind: "verify-started" as const,
-  at: Date.now() - 1_200,
+  at: STARTED_AT,
   step: "develop" as const,
   command: "bash scripts/verify.sh",
   target: { kind: "consolidated" as const },
 };
-
-const beatsOf = (s: WorkState | undefined) =>
-  (s?.eventLog ?? []).filter((e): e is Extract<WorkEvent, { kind: "verify-heartbeat" }> =>
-    e.kind === "verify-heartbeat",
-  );
+const COMMAND = started.command;
+/**
+ * Every arm this file drives, so the `finally` at the bottom can put the process
+ * globals back: each scenario replaces `setInterval` and `Date.now` for its own
+ * life, and a case that throws leaves its arm in place for whoever runs next.
+ */
+const arms: DrivenArm[] = [];
 
 function ctxForFile(repo: string, issue: number, signal?: AbortSignal) {
   return {
@@ -80,65 +92,92 @@ function ctxForFile(repo: string, issue: number, signal?: AbortSignal) {
   } as unknown as CycleContext;
 }
 
-/** Arm the real wiring, doing nothing else until the caller stops it. */
-function arm(ctx: CycleContext, state: WorkState, intervalMs: number) {
-  return armVerifyHeartbeat({
-    ctx,
-    state,
-    started,
-    intervalMs,
-    startedAt: started.at,
+/** One case: a temp repo, its bracket persisted, and the real wiring armed on the driven scheduler. */
+async function scenario(
+  name: string,
+  issue: number,
+  intervalMs: number | undefined,
+  opts: { signal?: AbortSignal; startedAt?: number; startAt?: number } = {},
+): Promise<{ repo: string; ctx: CycleContext; arm: DrivenArm; snapshot: WorkState }> {
+  const repo = path.join(root, name);
+  const ctx = ctxForFile(repo, issue, opts.signal);
+  const snapshot = initialState(issue, STARTED_AT);
+  await persistCycle(ctx, appendEvent(snapshot, started));
+  const startedAt = opts.startedAt ?? STARTED_AT;
+  const arm = driveHeartbeat({
+    repoRoot: repo,
+    issue,
+    startAt: opts.startAt ?? STARTED_AT,
+    tickMs: TICK_MS,
+    arm: () => armVerifyHeartbeat({ ctx, state: snapshot, started, intervalMs, startedAt }),
   });
+  arms.push(arm);
+  return { repo, ctx, arm, snapshot };
 }
 
 try {
-  // ── 1. The real timer REPEATS: a long gate keeps beating until stop() ──────
+  // ── 1. The wiring REPEATS: the callback it registered is the whole beat ─────
   {
-    const repo = path.join(root, "repeat");
-    const ctx = ctxForFile(repo, 2640);
-    const snapshot = initialState(2640, 1_000_000);
-    await persistCycle(ctx, appendEvent(snapshot, started));
-
-    const INTERVAL = 25;
-    const stop = arm(ctx, snapshot, INTERVAL);
-    await sleep(INTERVAL * 6 + 120);
-    const during = beatsOf(await readState(repo, 2640));
-    stop();
-    await sleep(INTERVAL * 3 + 60);
-    const after = beatsOf(await readState(repo, 2640));
-
+    const { arm } = await scenario("repeat", 2640, INTERVAL);
+    const before = await arm.beats();
     assert(
-      during.length >= 3,
-      `repeat: the real wiring beats again each interval across a long gate (got ${during.length} beats over ~6 intervals)`,
+      arm.arms() === 1 && arm.callbacks().length === 1,
+      `repeat: the real wiring armed ONE repeating timer and registered ONE callback (arms ${arm.arms()}, callbacks ${arm.callbacks().length})`,
+    );
+    assert(
+      before.length === 0,
+      `repeat: arming writes no beat — a beat exists only after the registered callback fired (${before.length} before the first tick)`,
+    );
+    // THE registration row: nothing but firing the callback the injected
+    // `setInterval` received can produce a beat. Wiring that registered no
+    // callback, or one that beats without the scheduler, reads zero here.
+    await arm.fire();
+    const afterOne = await arm.beats();
+    assert(
+      afterOne.length === 1 && afterOne[0]?.at === arm.tickAt(1),
+      `repeat: the beat appears only once the callback handed to setInterval is fired (${JSON.stringify(afterOne.map((b) => b.at))})`,
+    );
+
+    // Three more ticks: the pump repeats on the timer it armed, and each beat
+    // carries the clock value of the tick that produced it.
+    for (let i = 0; i < 3; i++) await arm.fire();
+    const during = await arm.beats();
+    assert(
+      during.length === 4,
+      `repeat: the real wiring beats again each tick across a long gate (got ${during.length} for 4 ticks)`,
+    );
+    assert(
+      during.every((b, i) => b.at === arm.tickAt(i + 1)),
+      `repeat: every beat carries its OWN tick's clock value (${JSON.stringify(during.map((b) => b.at))})`,
     );
     assert(
       during.every((b, i) => i === 0 || b.at > (during[i - 1] as { at: number }).at),
       `repeat: each beat's \`at\` is strictly after its predecessor's (${JSON.stringify(during.map((b) => b.at))})`,
     );
     assert(
-      during.every((b) => Number.isInteger(b.elapsedSeconds) && b.elapsedSeconds >= 1),
+      during.every((b, i) => Number.isInteger(b.elapsedSeconds) && b.elapsedSeconds === i + 1),
       `repeat: a real elapsed grows with the run instead of repeating one number (${JSON.stringify(during.map((b) => b.elapsedSeconds))})`,
     );
     assert(
+      during.every((b) => b.step === "develop" && b.command === COMMAND),
+      "repeat: every real beat carries the step and command of the run it accompanies",
+    );
+
+    // stop(), and then the tick that must write nothing. A pump that lost its
+    // `beating` flag (or its clearInterval) writes a fifth beat here: nothing
+    // else in this file ever fires a callback after the gate is closed.
+    await arm.stopAndFire(1);
+    const after = await arm.beats();
+    assert(
       after.length === during.length,
       `repeat: no beat starts after stop() (${during.length} then ${after.length})`,
-    );
-    assert(
-      after.every((b) => b.step === "develop" && b.command === started.command),
-      "repeat: every real beat carries the step and command of the run it accompanies",
     );
   }
 
   // ── 2. The beat appends: a write that lands mid-gate survives it ───────────
   {
-    const repo = path.join(root, "append");
-    const ctx = ctxForFile(repo, 2641);
-    const snapshot = initialState(2641, 1_000_000);
-    await persistCycle(ctx, appendEvent(snapshot, started));
-
-    const INTERVAL = 20;
-    const stop = arm(ctx, snapshot, INTERVAL);
-    await sleep(INTERVAL + 5);
+    const { ctx, arm, snapshot } = await scenario("append", 2641, INTERVAL);
+    await arm.fire();
     // The two writes are queued in the SAME tick, so the beat's read-modify-write
     // and the driver's persist are ordered only by the file's write chain. The
     // beat fired first, so it lands first; the driver's write is the one that must
@@ -152,22 +191,23 @@ try {
       at: 4_000_001,
     });
     const driverWrite = persistCycle(ctx, withLaterEvent);
-    await sleep(INTERVAL * 4 + 80);
-    stop();
+    await arm.fire();
+    await arm.fire();
     await driverWrite;
+    arm.stop();
 
-    const onDisk = (await readState(repo, 2641))?.eventLog ?? [];
+    // ONE read of the log: object identity across two parses of the same file
+    // never holds, so every index below comes from this array.
+    const onDisk = await arm.log();
     const later = onDisk.find((e) => e.kind === "step-started");
-    // Read the log ONCE and judge the entries within it: the beats come from a
-    // second read, and object identity across two parses of the same file never
-    // holds, so every index here must come from the same array.
-    const beats = onDisk.filter(
-      (e): e is Extract<WorkEvent, { kind: "verify-heartbeat" }> => e.kind === "verify-heartbeat",
-    );
-    assert(later !== undefined, "append: an event persisted mid-gate is still in the file after the beats");
+    const beats = beatsOfState({ eventLog: onDisk } as WorkState);
     assert(
-      beats.length >= 2,
-      `append: the beats keep arriving across a concurrent driver write (got ${beats.length})`,
+      later !== undefined,
+      "append: an event persisted mid-gate is still in the file after the beats",
+    );
+    assert(
+      beats.length === 2,
+      `append: the beats keep arriving across a concurrent driver write (got ${beats.length} for 2 ticks)`,
     );
     // The driver's event and every beat coexist: a beat that rewrote the
     // gate-start snapshot would have dropped the later event entirely, and a beat
@@ -183,85 +223,57 @@ try {
 
   // ── 3. Successive beats grow one log instead of rewriting the same one ─────
   {
-    const repo = path.join(root, "growing");
-    const ctx = ctxForFile(repo, 2642);
-    const snapshot = initialState(2642, 1_000_000);
-    await persistCycle(ctx, appendEvent(snapshot, started));
+    const { arm } = await scenario("growing", 2642, INTERVAL);
+    for (let i = 0; i < 3; i++) await arm.fire();
+    arm.stop();
 
-    const INTERVAL = 20;
-    const stop = arm(ctx, snapshot, INTERVAL);
-    await sleep(INTERVAL * 4 + 80);
-    stop();
-    await settle();
-
-    const onDisk = (await readState(repo, 2642))?.eventLog ?? [];
-    const beats = beatsOf(await readState(repo, 2642));
+    const onDisk = await arm.log();
+    const beats = beatsOfState({ eventLog: onDisk } as WorkState);
     assert(
-      onDisk.length === 1 + beats.length && beats.length >= 3,
+      onDisk.length === 1 + beats.length && beats.length === 3,
       `grow: the file holds its start and every beat, each at its own index (${JSON.stringify(onDisk.map((e) => e.kind))})`,
     );
     assert(
-      beats.length === new Set(beats.map((b) => b.at)).size,
-      "grow: successive beats are distinct events, not one frozen beat rewritten",
+      beats.every((b, i) => b.at === arm.tickAt(i + 1)) &&
+        new Set(beats.map((b) => b.at)).size === beats.length,
+      `grow: successive beats are distinct events, not one frozen beat rewritten (${JSON.stringify(beats.map((b) => b.at))})`,
     );
   }
 
   // ── 4. stop() never blocks: an in-flight write lands as an append ──────────
+  // ── 4b. The append contract, on the order that can be pinned exactly ──────
+  // The two rows live in `lib/verify-heartbeat-writer-order.ts`: one same-tick
+  // safety property and one settled contract row, each with why the other cannot
+  // stand in for it. Kept out of this file by the §12 cap, as the validator rows are.
   {
-    const repo = path.join(root, "inflight");
-    const ctx = ctxForFile(repo, 2643);
-    const snapshot = initialState(2643, 1_000_000);
-    await persistCycle(ctx, appendEvent(snapshot, started));
-
-    // A beat fires, and while its write is still queued the driver persists a
-    // later status. stop() runs at that moment: the queued beat may finish, but
-    // it must land as an append behind the status write rather than as the
-    // gate-start snapshot with the old status.
-    const INTERVAL = 15;
-    const stop = arm(ctx, snapshot, INTERVAL);
-    await sleep(INTERVAL + 5);
-    stop();
-    await persistCycle(
-      ctx,
-      appendEvent(snapshot, started, { kind: "step-started", step: "develop", at: 5_000_001 }),
-    );
-    await settle();
-
-    const final = await readState(repo, 2643);
-    assert(
-      final?.pipelineState.status === "running",
-      `in-flight: a beat that outlived stop() cannot roll the file back to an older snapshot (status ${JSON.stringify(final?.pipelineState.status)})`,
-    );
-    assert(
-      (final?.eventLog ?? []).some((e) => e.kind === "step-started"),
-      `in-flight: the write that landed after stop() is what the file holds (${JSON.stringify((final?.eventLog ?? []).map((e) => e.kind))})`,
-    );
+    const { repo, ctx, arm, snapshot } = await scenario("inflight", 2643, INTERVAL);
+    const c = { repo, issue: 2643, ctx, snapshot, started, arm };
+    await assertSameTickSafety(c, assert);
+  }
+  {
+    const { repo, ctx, arm, snapshot } = await scenario("settled", 2651, INTERVAL);
+    const c = { repo, issue: 2651, ctx, snapshot, started, arm };
+    await assertSettledBeat(c, assert);
+    arm.stop();
   }
 
   // ── 5. An aborted cycle: no beat writes, and none rewrites `running` back ──
   {
-    const repo = path.join(root, "aborted");
     const ac = new AbortController();
-    const ctx = ctxForFile(repo, 2644, ac.signal);
-    const snapshot = initialState(2644, 1_000_000);
-    await persistCycle(ctx, appendEvent(snapshot, started));
-
-    const INTERVAL = 20;
+    const { repo, arm } = await scenario("aborted", 2644, INTERVAL, { signal: ac.signal });
     // A gate run under a signal that has ALREADY fired must write no beat at all:
     // the runner's interrupt event is not the beat's to append, and a beat that
     // read the file after the kill would otherwise carry the cycle back into the
     // host's stream as though it were still going.
     ac.abort("signal");
     const statusBeforeBeats = (await readState(repo, 2644))?.pipelineState.status;
-    const stop = arm(ctx, snapshot, INTERVAL);
-    await sleep(INTERVAL * 4 + 80);
-    stop();
-    await settle();
+    for (let i = 0; i < 3; i++) await arm.fire();
+    arm.stop();
 
     const final = await readState(repo, 2644);
     assert(
-      beatsOf(final).length === 0,
-      `abort: no beat persists once the cycle's signal has fired (got ${beatsOf(final).length})`,
+      beatsOfState(final).length === 0,
+      `abort: no beat persists once the cycle's signal has fired, across ${arm.ticks()} ticks (got ${beatsOfState(final).length})`,
     );
     assert(
       statusBeforeBeats === "running" && final?.pipelineState.status === "running",
@@ -275,30 +287,32 @@ try {
 
   // ── 6. A beat never keeps the process alive ────────────────────────────────
   {
-    // A child of this same runtime armed on a NON-unref'd timer of its own stays
-    // alive until it is killed; the same child armed through the real wiring has
-    // nothing to wait for and exits on its own. So the two exit codes separate an
-    // unref'd repeating timer from a ref'd one.
+    // A child armed on a NON-unref'd timer of its own stays alive until killed;
+    // the same child armed through the real wiring has nothing to wait for and
+    // exits on its own, so the two exit codes separate an unref'd repeating timer
+    // from a ref'd one. This is the one case that cannot be driven: holding the
+    // process is a property of the REAL scheduler, so no injected timer stands in.
     const script = path.join(root, "unref-child.ts");
-    const { writeFileSync } = await import("node:fs");
+    const HOLD_MS = 3_000; // kill point: above the hold, below the arm's exit
     writeFileSync(
       script,
       [
-        `import path from "node:path";`,
         `import { armVerifyHeartbeat } from ${JSON.stringify(path.resolve(import.meta.dirname, "..", "src", "work-driver-verify-heartbeat.ts"))};`,
         `import { createEmitSink } from ${JSON.stringify(path.resolve(import.meta.dirname, "..", "src", "work-state-emit.ts"))};`,
         `import { initialState } from ${JSON.stringify(path.resolve(import.meta.dirname, "..", "src", "workflow-state.ts"))};`,
-        `const ctx = { repoRoot: process.argv[2], issue: 1, emitSink: createEmitSink(() => {}) };`,
-        `const started = { kind: "verify-started", at: Date.now(), step: "develop", command: "true", target: { kind: "consolidated" } };`,
-        `armVerifyHeartbeat({ ctx, state: initialState(1), started, intervalMs: 60000, startedAt: Date.now() });`,
-        `if (process.argv[3] === "refd") setTimeout(() => {}, 60000);`,
+        "const ctx = { repoRoot: process.argv[2], issue: 1, emitSink: createEmitSink(() => {}) };",
+        'const started = { kind: "verify-started", at: Date.now(), step: "develop", command: "true", target: { kind: "consolidated" } };',
+        `armVerifyHeartbeat({ ctx, state: initialState(1), started, intervalMs: ${INTERVAL}, startedAt: Date.now() });`,
+        // REPEATING, and only needs to outlast the kill point: the row judges
+        // WHETHER a ref'd timer holds the process, not for how long.
+        `if (process.argv[3] === "refd") setInterval(() => {}, ${HOLD_MS / 2});`,
       ].join("\n"),
     );
     const { execFile } = await import("node:child_process");
     const bun = process.execPath;
     const run = (extra: string) =>
       new Promise<number>((resolve) => {
-        const child = execFile(bun, [script, root, extra], { timeout: 20_000 }, () => undefined);
+        const child = execFile(bun, [script, root, extra], { timeout: HOLD_MS }, () => undefined);
         child.on("exit", (code, sig) => resolve(sig === null ? (code ?? -1) : -2));
       });
 
@@ -311,6 +325,27 @@ try {
     assert(
       idle === 0,
       `unref: an armed beat is not the reason the process stays alive (exit ${idle}; 124/kill means the repeating timer was ref'd)`,
+    );
+  }
+
+  // ── 6b. The armed repeating timer is the one production unref'd ────────────
+  {
+    // The child above proves a beat cannot hold the process; this proves WHERE
+    // that comes from: the wiring's own `t?.unref?.()` on the object the scheduler
+    // handed it. The recorder never sets its own flag, so `unrefed` is true only
+    // because production called it — and the timer is not the harness's timer if
+    // nothing reached it.
+    const { arm } = await scenario("unref-arm", 2650, INTERVAL);
+    await arm.fire();
+    const timers = arm.timers();
+    assert(
+      timers.length === 1 && timers[0]?.unrefed === true,
+      `unref: the repeating timer the real wiring armed was unref'd by production itself (timers ${timers.length}, unrefed ${JSON.stringify(timers.map((t) => t.unrefed))})`,
+    );
+    arm.stop();
+    assert(
+      arm.timers().every((t) => t.cleared),
+      "unref: and stop() cleared the timer it armed",
     );
   }
 
@@ -336,7 +371,13 @@ try {
       ac.signal,
       // The beat the pump built BEFORE the signal fired: the same event shape the
       // wiring builds, handed over directly so no timer decides whether it ran.
-      { kind: "verify-heartbeat", at: Date.now(), step: "develop", command: started.command, elapsedSeconds: 3 },
+      {
+        kind: "verify-heartbeat",
+        at: STARTED_AT + TICK_MS,
+        step: "develop",
+        command: COMMAND,
+        elapsedSeconds: 3,
+      },
     );
     const final = await inflight;
     assert(
@@ -354,10 +395,27 @@ try {
   {
     const repo = path.join(root, "missing");
     const ctx = ctxForFile(repo, 2645);
-    const stop = arm(ctx, initialState(2645, 1_000_000), 20);
-    await sleep(120);
-    stop();
-    await settle();
+    const arm = driveHeartbeat({
+      repoRoot: repo,
+      issue: 2645,
+      startAt: STARTED_AT,
+      tickMs: TICK_MS,
+      arm: () =>
+        armVerifyHeartbeat({
+          ctx,
+          state: initialState(2645, STARTED_AT),
+          started,
+          intervalMs: INTERVAL,
+          startedAt: STARTED_AT,
+        }),
+    });
+    for (let i = 0; i < 3; i++) await arm.fire();
+    arm.stop();
+    arms.push(arm);
+    assert(
+      arm.arms() === 1 && (await arm.beats()).length === 0,
+      "missing file: the wiring armed and beat, and wrote no file",
+    );
     assert(
       (await readState(repo, 2645)) === undefined,
       "missing file: a cycle that persisted nothing yet gets no beat and no file",
@@ -369,53 +427,55 @@ try {
     // A beat and a driver write queued in the same tick must both survive, in
     // call order: the beat appends inside the slot, so the file ends on the
     // driver's snapshot plus the beat rather than either one alone.
-    const repo = path.join(root, "chain");
-    const ctx = ctxForFile(repo, 2646);
-    const snapshot = initialState(2646, 1_000_000);
-    await persistCycle(ctx, appendEvent(snapshot, started));
-    const stop = arm(ctx, snapshot, 1_000_000); // never fires in this case
+    const { repo, ctx, arm, snapshot } = await scenario("chain", 2646, INTERVAL);
     // Queue the two writes back to back: the driver's persist of a growing log,
-    // then a beat's append through the same file slot.
+    // then a beat's append through the same file slot. The scheduler is armed and
+    // never fired — the beat below is queued by hand, in call order after the
+    // driver's persist, so the row judges the chain rather than a timer. The two
+    // promises are deliberately NOT awaited between the calls: the row is about
+    // writes queued in the same tick, and awaiting one before starting the other
+    // would order them by the await instead of by the file's chain.
+    // The driver's persist runs FIRST and settles, so the beat's read-modify-write
+    // sees its entry on disk: the pair the row is about is the beat appending to
+    // what the driver just wrote, not the queue's ordering of two simultaneous
+    // submissions (the beat's own read is what the driver's write would roll back,
+    // and that is case 2's subject).
     const driver = persistCycle(
       ctx,
       appendEvent(snapshot, started, { kind: "step-started", step: "develop", at: 6_000_001 }),
     );
-    const other = arm(ctx, snapshot, 1_000_000);
     await driver;
-    other();
-    stop();
-    await settle();
-    const onDisk = (await readState(repo, 2646))?.eventLog ?? [];
+    const beat = appendBeat(repo, 2646, ctx.emitSink, undefined, {
+      kind: "verify-heartbeat",
+      at: arm.tickAt(1),
+      step: "develop",
+      command: COMMAND,
+      elapsedSeconds: 1,
+    });
+    await beat;
+    const onDisk = await arm.log();
+    // The beat lands LAST: it was queued second, and the append reads the log the
+    // driver's write had just written. A beat that rewrote the driver's snapshot
+    // would leave one entry, not two; one that ran first would end the log on the
+    // beat rather than on the driver's event.
     assert(
       onDisk.filter((e) => e.kind === "step-started").length === 1 &&
-        onDisk[onDisk.length - 1]?.kind === "step-started",
+        onDisk[onDisk.length - 1]?.kind === "verify-heartbeat",
       `write chain: a beat's append and a driver persist both land, in call order (${JSON.stringify(onDisk.map((e) => e.kind))})`,
     );
   }
 
-  // ── 10. The off switch arms no timer at all on the real wiring ──────────────
+  // ── 10. The off switch arms no timer at all on the real wiring ─────────────
   {
-    const repo = path.join(root, "off");
-    const ctx = ctxForFile(repo, 2647);
-    const snapshot = initialState(2647, 1_000_000);
-    await persistCycle(ctx, appendEvent(snapshot, started));
-    let realArms = 0;
-    const realSetInterval = globalThis.setInterval;
-    (globalThis as { setInterval?: unknown }).setInterval = ((fn: () => void, ms: number) => {
-      realArms++;
-      return realSetInterval(fn, ms);
-    }) as typeof setInterval;
-    let stop: () => void;
-    try {
-      stop = arm(ctx, snapshot, 0);
-    } finally {
-      (globalThis as { setInterval?: unknown }).setInterval = realSetInterval;
-    }
-    await sleep(80);
-    stop();
-    assert(realArms === 0, `switch at 0: the real wiring arms no repeating timer (${realArms})`);
+    const { repo, arm } = await scenario("off", 2647, 0);
     assert(
-      beatsOf(await readState(repo, 2647)).length === 0,
+      arm.arms() === 0,
+      `switch at 0: the real wiring arms no repeating timer (${arm.arms()})`,
+    );
+    await arm.fire();
+    arm.stop();
+    assert(
+      beatsOfState(await readState(repo, 2647)).length === 0,
       "switch at 0: no beat reaches the state file",
     );
     assert(
@@ -425,59 +485,14 @@ try {
   }
 
   // ── 11. The beat's fields are validated at read, like every field a host keys on ─
-  {
-    // A state file is read through `readState`'s untyped cast, so the validator is
-    // the only runtime gate between a corrupt beat and the operator's stall
-    // decision. Each row below is one field shaped wrong; the first is the shape
-    // the driver writes and must keep validating.
-    const beat = (over: Record<string, unknown> = {}) => ({
-      kind: "verify-heartbeat",
-      at: 3,
-      step: "develop",
-      command: "bash scripts/verify.sh",
-      elapsedSeconds: 300,
-      ...over,
-    });
-    const log = (event: Record<string, unknown>) => ({
-      ...initialState(2649, 1_000_000),
-      eventLog: [event],
-    });
-    const findings = (over?: Record<string, unknown>) =>
-      validateDiscriminants(log(beat(over ?? {})) as unknown);
-
-    assert(
-      findings().length === 0,
-      `validate: a real beat validates clean (${JSON.stringify(findings())})`,
-    );
-    for (const [label, over] of [
-      ["a float elapsedSeconds", { elapsedSeconds: 300.5 }],
-      ["a string elapsedSeconds", { elapsedSeconds: "300" }],
-      ["a missing elapsedSeconds", { elapsedSeconds: undefined }],
-      ["a negative elapsedSeconds", { elapsedSeconds: -5 }],
-      ["a missing step", { step: undefined }],
-      ["a non-string step", { step: 7 }],
-      ["a missing command", { command: undefined }],
-      ["a non-string command", { command: [] }],
-      ["a missing at", { at: undefined }],
-      ["an object at", { at: {} }],
-    ] as const) {
-      const f = findings(over as Record<string, unknown>);
-      assert(f.length > 0, `validate: ${label} is reported, not rendered (${JSON.stringify(f)})`);
-    }
-    // A string `at` is legal — it is the shape the sibling events of this bracket
-    // already accept — so the branch must not refuse it.
-    assert(
-      findings({ at: "1700000000000" }).length === 0,
-      "validate: a string `at` validates, as it does on the sibling events",
-    );
-    // A beat whose step names no real step is caught by the WorkStep check the
-    // bracket's other events already share, not by a duplicate of it.
-    assert(
-      findings({ step: "nonsense" }).some((f) => f.includes("step")),
-      "validate: an unknown step still reads as an unknown step",
-    );
-  }
+  // The rows live in `lib/verify-heartbeat-validate-cases.ts`: pure tables, no
+  // file, clock or arm, so the cap keeps them out of the file that owns the wiring.
+  assertBeatValidation(assert);
 } finally {
+  // The driven globals go back before anything else: a case that threw mid-arm
+  // would otherwise leave `Date.now` and `setInterval` replaced for the rest of
+  // the process, where the next reporter's own stamp comes from a driven clock.
+  for (const arm of arms) arm.restore();
   rmSync(root, { recursive: true, force: true });
 }
 

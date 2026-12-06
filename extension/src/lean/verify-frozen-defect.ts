@@ -19,9 +19,9 @@
  */
 import { rmSync } from "node:fs";
 import path from "node:path";
+import { provisionWorktree } from "../lean-project-provision.ts";
 import { trace } from "../trace.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
-import { provisionWorktree } from "../worktree-provision.ts";
 import type { ExecFn } from "../worktree.ts";
 import {
   type FreezeCheck,

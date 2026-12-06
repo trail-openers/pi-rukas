@@ -26,6 +26,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import { dispatchCore } from "./dispatch.ts";
 import { execp } from "./exec.ts";
+import { SRC_DIR } from "./extension-dir.ts";
 import {
   VIPUNE_PRECEDENCE_NOTE,
   VIPUNE_PRIOR_SOURCE,
@@ -90,7 +91,7 @@ const defaultExec: ExecFn = async (cmd, opts) => {
 export const RESEARCH_DISPATCH_TIMEOUT_MS = PLAN_DISPATCH_TIMEOUT_MS;
 
 /** Companion-extension path (report_research_claim), plan-reporter pattern. */
-export const RESEARCH_REPORTER_PATH = `${__dirname}/research-reporter.ts`;
+export const RESEARCH_REPORTER_PATH = path.join(SRC_DIR, "research-reporter.ts");
 export const RESEARCH_EXTRA_ARGS: string[] = ["--no-skills", "--extension", RESEARCH_REPORTER_PATH];
 
 /** The dispatch seam, injectable for the smoke tests (setPlanDispatch pattern). */

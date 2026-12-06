@@ -13,11 +13,11 @@ import {
   usedFlags,
 } from "./lean-caller-verify.ts";
 import { recordIsTracked } from "./lean-land-grant.ts";
+import { projectCommandEnv } from "./lean-project-env.ts";
 import { testLocationOf } from "./lean/config-test-location.ts";
 import type { WorkConfig } from "./lean/config.ts";
 import type { LeanHandler, LeanHandlers } from "./lean/engine.ts";
 import { listProjectTestFilesAtBase } from "./lean/verify-roster-base.ts";
-import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
 
 /**
  * Every handler of a run that holds caller commands, run where the config loader finds them. A record the
@@ -55,7 +55,7 @@ async function missingInShell(word: string, cwd: string): Promise<string | undef
   if (word.includes("/") && !word.startsWith("/")) return undefined;
   const argv = ["-c", `command -v "$1" >/dev/null 2>&1 || exit ${String(NOT_FOUND)}`, "sh", word];
   try {
-    await execp("sh", { argv, cwd, env: verifyChildEnv() });
+    await execp("sh", { argv, cwd, env: projectCommandEnv() });
     return undefined;
   } catch (err) {
     if ((err as { code?: unknown }).code === NOT_FOUND) return word;
@@ -66,7 +66,7 @@ async function missingInShell(word: string, cwd: string): Promise<string | undef
 /** The same question of a command started without a shell: a file on PATH that may be executed. */
 function missingOnPath(word: string, cwd: string): string | undefined {
   if (word.includes("/") && !word.startsWith("/")) return undefined;
-  const dirs = word.startsWith("/") ? [""] : (verifyChildEnv().PATH ?? "").split(path.delimiter);
+  const dirs = word.startsWith("/") ? [""] : (projectCommandEnv().PATH ?? "").split(path.delimiter);
   const runs = (file: string): boolean => {
     try {
       accessSync(file, constants.X_OK);

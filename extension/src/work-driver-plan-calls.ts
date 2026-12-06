@@ -39,6 +39,7 @@
 
 import path from "node:path";
 import { Value } from "@sinclair/typebox/value";
+import { SRC_DIR } from "./extension-dir.ts";
 import { neutraliseFenceEntry } from "./plan-fence-render.ts";
 import {
   WORKSTREAM_ID_MAX,
@@ -60,7 +61,7 @@ import { type WorkEvent, type WorkState, appendEvent } from "./workflow-state.ts
 const WORKSTREAM_ID_RE = new RegExp(WORKSTREAM_ID_PATTERN);
 
 /** Companion extension path, loaded into the plan child with `--extension`. */
-export const WORKSTREAM_REPORTER_PATH = path.join(__dirname, "workstream-reporter.ts");
+export const WORKSTREAM_REPORTER_PATH = path.join(SRC_DIR, "workstream-reporter.ts");
 
 /** The extra args every plan dispatch (primary and corrective) carries. */
 export const PLAN_WORKSTREAM_EXTRA_ARGS: readonly string[] = [

@@ -14,10 +14,11 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { EXTENSION_DIR } from "../extension-dir.ts";
 import { GIT_LOCATION_VARS } from "../git-env.ts";
 
-/** The pi-rukas checkout this module runs from (extension/src/headless → root). */
-export const INSTALL_ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
+/** The pi-rukas checkout this module runs from: the parent of the extension directory. */
+export const INSTALL_ROOT = path.resolve(EXTENSION_DIR, "..");
 
 /**
  * Read the version baked into extension/package.json. `0.0.0` when the file

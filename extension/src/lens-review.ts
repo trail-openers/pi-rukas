@@ -1,5 +1,4 @@
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import * as dispatchDeck from "./dispatch-deck.ts";
 import { execp } from "./exec.ts";
 import { resolveBudgetKey } from "./lens-budget-key.ts";
@@ -40,8 +39,6 @@ import { CLAIM_SCAN, type RosterEntry, buildExpectedRoster } from "./lens-roster
 import { makeRunId } from "./spawn.ts";
 import { trace } from "./trace.ts";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
 /**
  * Six-pass code review — one `code-review-specialist` child per lens, each pinned
  * to its lens-specific skill. Findings are synthesised by (path, line, title)
@@ -74,7 +71,8 @@ export type {
   LensRunResult,
   RawFinding,
 } from "./lens-review-types.ts";
-export const LENS_REPORTER_PATH = path.join(__dirname, "lens-reporter.ts");
+import { SRC_DIR } from "./extension-dir.ts";
+export const LENS_REPORTER_PATH = path.join(SRC_DIR, "lens-reporter.ts");
 
 /**
  * #612 — the diff parameter's description, forge-agnostic on purpose.

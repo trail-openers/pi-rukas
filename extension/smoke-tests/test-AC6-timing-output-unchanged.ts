@@ -54,6 +54,11 @@ const ALL_NAMES: string[] = [
   ...GENERATED.many,
   ...GENERATED.tie,
   ...GENERATED.channelsMany,
+  GENERATED.halfFast,
+  GENERATED.halfSlow,
+  GENERATED.additiveSlow,
+  ...GENERATED.readMany,
+  GENERATED.listSlow,
 ];
 
 // ---- 1. Byte-constant for a given fixture: the slept line and the fail label.
