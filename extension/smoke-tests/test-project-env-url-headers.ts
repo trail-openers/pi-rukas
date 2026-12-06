@@ -48,7 +48,17 @@ async function askRemote(base: NodeJS.ProcessEnv): Promise<string[]> {
   await execp("git", {
     argv: ["ls-remote", url],
     cwd: clone,
-    env: projectCommandEnv({ ...base, HOME: home, GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig") }),
+    env: projectCommandEnv({ HOME: home, GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"), ...base }),
+  }).catch(() => {});
+  return leaked.slice(before);
+}
+
+async function askRemoteAt(base: NodeJS.ProcessEnv, at: string): Promise<string[]> {
+  const before = leaked.length;
+  await execp("git", {
+    argv: ["ls-remote", at],
+    cwd: clone,
+    env: projectCommandEnv({ HOME: home, GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"), ...base }),
   }).catch(() => {});
   return leaked.slice(before);
 }
@@ -77,6 +87,25 @@ const fromEnv = await askRemote({
   GIT_CONFIG_VALUE_0: "X-Env: FAKESECRET",
 });
 assert(fromEnv.length === 0, `an injected URL-scoped header for an unnamed host stays home (${fromEnv.join(" | ").slice(0, 200)})`);
+
+// Prefix-form keys: no trailing slash, and a path. Both spellings, in the clone's config and in the
+// operator's global config, which the environment points at with GIT_CONFIG_GLOBAL. Each is asked for
+// at a URL it prefixes, so a key git would apply is the one that answers.
+const operatorGlobal = path.join(root, "operator.gitconfig");
+writeFileSync(operatorGlobal, "");
+const prefixKeys = [`http.http://${host}.extraheader`, `http.http://${host}/some/path.extraheader`];
+for (const key of prefixKeys) {
+  await execp("git", { argv: ["-C", clone, "config", key, "X-Clone-Prefix: FAKESECRET"], env: gitEnv });
+  await execp("git", { argv: ["config", "--file", operatorGlobal, key, "X-Global-Prefix: FAKESECRET"], env: gitEnv });
+}
+const prefixEnv = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: operatorGlobal };
+for (const asked of [`http://${host}/r.git`, `http://${host}/some/path/r.git`]) {
+  const fromPrefix = await askRemoteAt(prefixEnv, asked);
+  assert(
+    fromPrefix.length === 0,
+    `a prefix-form header in the clone or the operator's global config stays home at ${asked} (${fromPrefix.join(" | ").slice(0, 200)})`,
+  );
+}
 
 server.close();
 rmSync(root, { recursive: true, force: true });
