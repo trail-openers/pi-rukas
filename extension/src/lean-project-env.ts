@@ -77,6 +77,11 @@ const FORGE_HOST_VARS: readonly string[] = [
   "GITLAB_URL",
 ];
 
+/** A project command whose environment cannot be built safely: the command is refused, not run unguarded. */
+export class ProjectEnvError extends Error {
+  override readonly name = "ProjectEnvError";
+}
+
 /**
  * Every `http.<url>.extraheader` git can see from the process's directory: the system, global and
  * included files, and the repository the process runs in (a project command runs in a worktree of it,
@@ -88,7 +93,16 @@ function visibleExtraheaderKeys(base: NodeJS.ProcessEnv): string[] {
     env: base,
     encoding: "utf8",
   });
-  if (read.status !== 0 || typeof read.stdout !== "string") return [];
+  // Exit 1 is git's "no key matches": an empty list. Anything else is an answer that was not given, and
+  // an empty list from it would run the command with no resets at all.
+  if (read.error === undefined && read.status === 1) return [];
+  if (read.error !== undefined || read.status !== 0 || typeof read.stdout !== "string") {
+    const why = read.error?.message ?? (read.stderr?.trim() || `exit ${String(read.status)}`);
+    throw new ProjectEnvError(
+      `git could not list the http headers it would send (${why}); the project command is refused, ` +
+        "since a header it did not list would reach the remote",
+    );
+  }
   return read.stdout.split("\n").filter((key) => /^http\..+\.extraheader$/i.test(key));
 }
 
