@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { landableHead } from "../src/lean-direct-land.ts";
 import { engineFacts } from "../src/lean/engine-facts.ts";
 /**
  * test-lean-direct-land — a CERTIFIED direct head lands, behind `PI_ENSEMBLE_LEAN_DIRECT_LAND=1`
@@ -132,6 +133,16 @@ process.env[SWITCH] = "1";
   assert(
     mergedCertified(r),
     `(L1) the certified head is merged, pinned and squashed (${JSON.stringify(r.outcome)}, calls=${r.calls.length})`,
+  );
+  // A direct head that is not a full commit oid (a short prefix, a ref) is no landable head.
+  const short = r.steps.map((s) =>
+    s.state === "direct" && s.outcome
+      ? { ...s, outcome: { ...s.outcome, directHead: r.head.slice(0, 12) } }
+      : s,
+  );
+  assert(
+    landableHead(r.steps) === r.head && landableHead(short) === undefined,
+    "(L1) only a full 40-hex direct head is landable",
   );
 }
 

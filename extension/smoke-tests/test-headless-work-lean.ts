@@ -57,22 +57,43 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> | undefine
   }));
   assert(r.violations.length === 0, `handed-back: output contract (${r.violations.join("; ")})`);
   assert(r.code === 10, `handed-back exits 10 (got ${r.code})`);
-  assert(r.doc.subcommand === "work-lean", "document names the subcommand");
+  assert(issue(r.doc)?.state === "handed-back", `document carries the state (got ${String(issue(r.doc)?.state)})`);
   assert(r.doc.schemaVersion === 5, "the success document is schema 5");
-  assert(issue(r.doc)?.issue === 7, "the projected issue is the one asked for");
-  assert(
-    issue(r.doc)?.status === "handoff",
-    `a handed-back run projects status handoff (got ${String(issue(r.doc)?.status)})`,
-  );
-  assert(r.doc.state === "handed-back", `document carries the state (got ${r.doc.state})`);
   assert(r.doc.exitCode === 10, "document's exitCode matches");
-  assert(r.doc.steps === 2, `document counts the steps (got ${r.doc.steps})`);
+  assert(
+    r.doc.subcommand === undefined && r.doc.steps === undefined,
+    "the lean answer prints no top-level subcommand or steps (#2837)",
+  );
   assert(
     Array.isArray(issue(r.doc)?.steps) && (issue(r.doc)?.steps as unknown[]).length === 2,
     `issues[0].steps carries one timing per step (got ${JSON.stringify(issue(r.doc)?.steps)})`,
   );
   assert(
-    typeof r.doc.summary === "string" && (r.doc.summary as string).includes("handed-back"),
+    typeof issue(r.doc)?.summary === "string" &&
+      String(issue(r.doc)?.summary).includes("handed-back"),
+    "document carries the summary",
+  );
+  assert(issue(r.doc)?.issue === 7, "the projected issue is the one asked for");
+  assert(
+    issue(r.doc)?.status === "handoff",
+    `a handed-back run projects status handoff (got ${String(issue(r.doc)?.status)})`,
+  );
+  assert(
+    issue(r.doc)?.state === "handed-back",
+    `document carries the state (got ${String(issue(r.doc)?.state)})`,
+  );
+  assert(r.doc.exitCode === 10, "document's exitCode matches");
+  assert(
+    r.doc.subcommand === undefined && r.doc.steps === undefined,
+    "the lean answer prints no top-level subcommand or steps (#2837)",
+  );
+  assert(
+    Array.isArray(issue(r.doc)?.steps) && (issue(r.doc)?.steps as unknown[]).length === 2,
+    `issues[0].steps carries one timing per step (got ${JSON.stringify(issue(r.doc)?.steps)})`,
+  );
+  assert(
+    typeof issue(r.doc)?.summary === "string" &&
+      String(issue(r.doc)?.summary).includes("handed-back"),
     "document carries the summary",
   );
   assert(issue(r.doc)?.prUrl === undefined, "no publish step means no prUrl");
@@ -103,7 +124,8 @@ for (const [code, state_] of [
   }));
   assert(r.code === code, `state ${state_} exits ${code} (got ${r.code})`);
   assert(r.doc.exitCode === code, `document's exitCode is ${code}`);
-  assert(r.doc.state === state_, `document's state is ${state_}`);
+  assert(r.doc.state === undefined, `the lean answer prints no top-level state (#2837)`);
+  assert(issue(r.doc)?.state === state_, `document's state is ${state_}`);
   const expected =
     state_ === "landed" ? "merged" : state_ === "not-ready" ? "aborted" : "handoff";
   assert(
@@ -138,7 +160,7 @@ for (const argv of [[], ["abc"], ["--bogus"], ["7", "8"], ["7", "--force"]]) {
     summary: "work-lean #7: landed (exit 0)",
     result: fakeRun({ code: 0, state: "landed" }),
   }));
-  assert(r.code === 0 && r.doc.state === "landed", "--json is accepted");
+  assert(r.code === 0 && issue(r.doc)?.state === "landed", "--json is accepted");
 }
 
 // ── (d) the newest publish step's URL is reported.
@@ -344,7 +366,15 @@ for (const [label, crash, expected] of [
     `throwing host, ${label}: exactly one document on stdout (got ${r.docs.length})`,
   );
   const doc = JSON.parse(r.docs[0] ?? "{}") as Record<string, unknown>;
-  assert(doc.subcommand === "work-lean", `throwing host, ${label}: the document is the verb's own`);
+  const crashDoc = crash;
+  assert(
+    crashDoc || (doc.subcommand === undefined && doc.steps === undefined),
+    `throwing host, ${label}: the document is the lean answer (#2837)`,
+  );
+  assert(
+    !crashDoc || (doc.error as { code?: string })?.code === "crash",
+    `throwing host, ${label}: a crash keeps the wedge document's own shape (#2837)`,
+  );
   assert(
     doc.exitCode === expected,
     `throwing host, ${label}: the document's exitCode is the run's (${String(doc.exitCode)})`,
@@ -355,7 +385,10 @@ for (const [label, crash, expected] of [
       "throwing host, crash: error.code survives a broken channel",
     );
   } else {
-    assert(doc.state === "landed", "throwing host, success: the state survives a broken channel");
+    assert(
+      issue(doc)?.state === "landed",
+      "throwing host, success: the state survives a broken channel",
+    );
     assert(
       issue(doc)?.status === "merged",
       `throwing host, success: the schema-5 issue survives a broken channel (got ${String(issue(doc)?.status)})`,

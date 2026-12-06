@@ -14,6 +14,15 @@ a model's recollection of what happened.
 
     ready → direct → publish → review → ci → land
 
+Lean is what `work` means (#2837). `work` and `work-lean` are the same verb
+entered two ways — same entry (`runWorkLean`), same flags, same document — and
+`/work` and `/work-lean` open the same window. The classic driver is no longer
+what `work` runs: it survives as the separate verb `work-classic` / `/work-classic`
+/ `start_work_driver`, a bridge through 1.0 only, **deleted in the first release
+after 1.0** — its flags (`--restart`, `--continue-pr`) and its multi-issue form
+are unknown to the lean verb, which refuses them naming `work-classic`. A host
+detects the bridge with `verbs["work-classic"]` and `features.workLeanVerb`.
+
 Every state in that walk has a handler. Every run is direct-only: the head is the one `direct`
 delivered, and no other gate judges it. `review` is the proof review of that head. Unless
 `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` is set and its certificate is clean, the run goes `review → handback`
@@ -586,11 +595,7 @@ still run, the job reads as killed, and the lock is released. A quit mid-step
 reaches no boundary: the run resumes from its state file, and the next run takes
 the lock over from the dead owner.
 
-**Headless.** `pi-rukas-headless work-lean <issue> [--timeout <minutes>] [--json]`
-— exactly one positional issue number; `--json` is accepted and changes nothing,
-as with every other subcommand. Stderr carries only NDJSON v1 log lines; stdout
-carries exactly one JSON document. The run's own code is the exit code; the verb
-adds no policy of its own.
+**Headless.** `pi-rukas-headless work <issue> [--timeout <minutes>] [--json]` — the lean verb, and `work-lean` the identical second key: exactly one positional issue number; `--json` is accepted and changes nothing, as with every other subcommand. Stderr carries only NDJSON v1 log lines; stdout carries exactly one JSON document. The run's own code is the exit code; the verb adds no policy of its own. The classic driver is the separate verb `work-classic`, a bridge through 1.0 only.
 
 **The caller's clock.** `--timeout <minutes>`, or `PI_ENSEMBLE_CYCLE_DEADLINE` /
 `PI_ENSEMBLE_CYCLE_BUDGET_MS` exported by the host, arms the same whole-cycle
@@ -747,8 +752,8 @@ trusts. Read it when you want to know what a run actually decided.
 
 **The certificate.** On a direct-only run the `review` step's outcome also carries
 `directCertificate`: whether this head's own evidence is clean (the gate, the proof review, the
-criteria, the head's identity, the merge author and the gate files), and every reason why not. The
-merge grant is not in it: `land` judges that alone. The gate-file predicate here is wider than `land`'s
+criteria, the head's identity and the gate files), and every reason why not. The
+merge grant and the merge author are not in it: `land` judges those alone. The gate-file predicate here is wider than `land`'s
 hold, so it is the guard for `.gitmodules` at any depth and doctrine prose below the root. With `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` `review` and `land` read it; otherwise it is a record
 and nothing else, and the PR stays a draft. Absent means no certificate: the review threw, or the record
 was edited, written under another rule or copied onto a step that is not `review`, in which case loading

@@ -1,6 +1,10 @@
 /**
  * lean/command — `/work-lean <issue>`, the phase-1 entry point.
  *
+ * The slash registrations for `/work` and `/work-lean` live in
+ * `lean/command-work-registration.ts`; this file owns the engine entry (`runWorkLean`)
+ * and the run's handler wiring.
+ *
  * Every state the machine routes has a real handler here, and a handler may return only
  * the kinds `machine.ts` lists for its state — `test-lean-machine.ts` fails on any pair
  * the table does not cover.
@@ -13,7 +17,6 @@
  * A failure at 1 or 3 goes through `decline`, which names the failed rules in one issue
  * comment before the run ends `not-ready`; `lean-refusal.ts` keeps it one per ticket text.
  */
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { execp } from "../exec.ts";
 import { bringsSetup } from "../lean-caller-verify-args.ts";
 import { withCallerCommands } from "../lean-caller-verify-run.ts";
@@ -407,25 +410,6 @@ export function handlersFor(
   });
 }
 
-/** Register `/work-lean <issue>`: a single issue number and nothing else, one issue per run. */
-export function registerWorkLeanCommand(pi: ExtensionAPI): void {
-  pi.registerCommand("work-lean", {
-    description: "<issue> — run the lean /work engine (pi-spec v1 contract).",
-    handler: async (args: string, ctx: ExtensionCommandContext) => {
-      const arg = args.trim().split(/\s+/)[0] ?? "";
-      if (!/^\d+$/.test(arg)) {
-        ctx.ui.notify("usage: /work-lean <issue>", "warning");
-        return;
-      }
-      const issue = Number.parseInt(arg, 10);
-      const { resolveRepoRoot } = await import("../work-entry.ts");
-      const repoRoot = await resolveRepoRoot(ctx.cwd);
-      try {
-        const { summary } = await runWorkLean(repoRoot, issue);
-        ctx.ui.notify(summary, "info");
-      } catch (err) {
-        ctx.ui.notify(`work-lean #${issue} failed: ${(err as Error).message}`, "error");
-      }
-    },
-  });
-}
+// The `/work` and `/work-lean` slash registrations — the verb names, the classic-flag
+// refusal and the argument-string parse — live in `lean/command-work-registration.ts`,
+// which reaches `runWorkLean` here. This file owns the engine entry and the handler wiring.

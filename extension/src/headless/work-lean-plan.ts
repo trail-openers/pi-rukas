@@ -1,0 +1,116 @@
+/**
+ * headless/work-lean-plan — the lean verbs' argv judged, before any tier starts
+ * (#2837), split out of `work-lean.ts` so neither file carries two contracts
+ * (AGENTS.md §12).
+ *
+ * This is the one place that says whether a `work` / `work-lean` argv is a RUN or
+ * a REFUSAL, and the supervised composition (`lean-run.ts`) calls it BEFORE it
+ * spawns a child or arms a wedge timer: a refusal is the run's own answer, and
+ * re-spawning a process for argv the parser already rejected — or letting the
+ * guarantee project a `not-started`/30 over it — would turn an argument mistake
+ * into a crash. `runWorkLeanVerb` calls the same function, so the composition and
+ * the verb cannot disagree about what the same argv means.
+ */
+import { type CallerMerge, takeCallerMerge } from "../lean-caller-merge.ts";
+import { takeCallerVerify } from "../lean-caller-verify-args.ts";
+import type { CallerVerify } from "../lean-caller-verify.ts";
+import { type Unprepared, takeUnprepared } from "../lean-unprepared.ts";
+import { MINUTE_MS } from "../lean/deadline.ts";
+import { applySpecIntakeFlag } from "../lean/spec-intake-switch.ts";
+import { type VerbOutcome, badArguments, parseFlags } from "./verb.ts";
+import { leanRefusalDocument } from "./work-answer.ts";
+import { USAGE, WORK_LEAN_FLAGS, WORK_LEAN_VALUE_FLAGS } from "./work-lean.ts";
+
+/**
+ * The verb's argv judged, before any tier starts (#2837).
+ *
+ * The supervised composition has to know whether this argv is a RUN or a
+ * REFUSAL before it spawns a child or arms a wedge timer: a refusal is the
+ * run's own answer, and re-spawning a process for argv the parser already
+ * rejected — or letting the guarantee project a `not-started`/30 over it —
+ * would turn an argument mistake into a crash. So the judgement is one function
+ * the composition calls first and the verb calls through `runWorkLeanVerb`.
+ */
+export interface LeanVerbPlan {
+  /** The single positional issue number, when the argv named one. */
+  issue?: number;
+  json: boolean;
+  timeoutMs?: number;
+  merge?: CallerMerge;
+  askedUnprepared?: string;
+  unprepared?: Unprepared;
+  commands?: CallerVerify;
+  specIntake?: string;
+  /** The refusal this argv earns, and nothing else happens when it is set.
+   * `undefined` when the argv is a run. */
+  refusal?: VerbOutcome;
+}
+
+export function planLeanVerb(argv: readonly string[]): LeanVerbPlan {
+  const p = parseFlags(argv, {
+    bool: [...WORK_LEAN_FLAGS],
+    value: [...WORK_LEAN_VALUE_FLAGS],
+  });
+  const merge = takeCallerMerge(argv, "error" in p ? undefined : p.value.get("--merge"));
+  if ("error" in p) return { json: false, refusal: badArguments(p.error) };
+  if (p.positional.length === 0 || !p.positional.every((t) => /^\d+$/.test(t))) {
+    return { json: false, refusal: badArguments(USAGE) };
+  }
+  // #2837 decision (i) — one issue per lean run. `work` means lean now, and the
+  // lean engine has no multi-issue grouping; the verb that takes several issues
+  // is named in the refusal so a host is never left without the path it asked for.
+  if (p.positional.length > 1) {
+    return {
+      json: p.bool.has("--json"),
+      refusal: leanRefusalDocument(
+        `work runs one issue; ${p.positional.length} were given — run the lean engine once per issue, or use work-classic for a multi-issue cycle`,
+      ),
+    };
+  }
+  const issue = Number.parseInt(p.positional[0] as string, 10);
+  if (!Number.isInteger(issue) || issue <= 0) {
+    return { json: p.bool.has("--json"), refusal: badArguments(USAGE) };
+  }
+  // `--timeout <minutes>` means the same number to both engines, so it is
+  // refused with the same words `work`'s parser uses and reaches the engine as
+  // minutes × 60 000 — the same `timeoutMs` `runHeadless` gets.
+  let timeoutMs: number | undefined;
+  const rawTimeout = p.value.get("--timeout");
+  if (rawTimeout !== undefined) {
+    const minutes = Number(rawTimeout);
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+      return { json: p.bool.has("--json"), refusal: badArguments("--timeout needs minutes > 0") };
+    }
+    timeoutMs = minutes * MINUTE_MS;
+  }
+  // Before anything starts, and before the next flag writes to the environment.
+  if ("error" in merge) return { json: p.bool.has("--json"), refusal: badArguments(merge.error) };
+  const asked = p.value.get("--unprepared");
+  const unprepared = takeUnprepared(argv, asked);
+  if ("error" in unprepared)
+    return { json: p.bool.has("--json"), refusal: badArguments(unprepared.error) };
+  const commands = takeCallerVerify(argv, p.value);
+  if ("error" in commands)
+    return { json: p.bool.has("--json"), refusal: badArguments(commands.error) };
+  // `--spec-intake <mode>` overrides both the env and the committed
+  // `lean.specIntake` for THIS run: it is the host's word on whether a prose
+  // ticket may be derived into a contract, and a host driving one issue at a
+  // time should not have to edit the repo's config or the shared env to say it.
+  // Written as late as it can be (see `applySpecIntakeFlag`) because `process.env`
+  // is process-wide and a stale value would arm the next run in this host.
+  const intakeRefusal = applySpecIntakeFlag(p.value.get("--spec-intake"));
+  if (intakeRefusal !== undefined)
+    return { json: p.bool.has("--json"), refusal: badArguments(intakeRefusal) };
+  return {
+    issue,
+    json: p.bool.has("--json"),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(merge.value === undefined ? {} : { merge: merge.value }),
+    ...(asked === undefined ? {} : { askedUnprepared: asked }),
+    ...(unprepared.value === undefined ? {} : { unprepared: unprepared.value }),
+    ...(commands.value === undefined ? {} : { commands: commands.value }),
+    ...(p.value.get("--spec-intake") === undefined
+      ? {}
+      : { specIntake: p.value.get("--spec-intake") }),
+  };
+}

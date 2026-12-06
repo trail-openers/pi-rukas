@@ -382,10 +382,18 @@ try {
       "cli.ts's direct-invocation guard is argv-only",
       cli.match(/const invokedDirectly =[^\n]*/)?.[0],
     );
+    // #2837 moved the supervised composition out of `main()` and into
+    // `classic-run.ts`, where the classic tier owns it; the entry-point guard
+    // itself is argv-only, and the re-spawn refusal lives in the bridge's own
+    // supervise arm. So the composition is asserted where it now lives.
+    const classicRun = readFileSync(
+      path.join(import.meta.dirname, "../src/headless/classic-run.ts"),
+      "utf8",
+    );
     assert(
-      cli.includes("superviseWork(") &&
+      classicRun.includes("superviseWork(") &&
         !/if \(process\.env\[SUPERVISED_ENV\] !== "1"\)/.test(
-          cli.slice(cli.indexOf("const invokedDirectly")),
+          classicRun.slice(classicRun.indexOf("export async function classicRun")),
         ),
       "no SUPERVISED_ENV exclusion anywhere near the entry-point guard",
     );

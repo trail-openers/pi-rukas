@@ -184,9 +184,18 @@ assert(stateBefore === false, "(a) no lean state file for the issue before the v
 // ── (b) the process answered: one document, and an exit code off the engine's own table.
 assert(run.error === undefined, `(b) the verb process ran (${String(run.error?.message ?? "ok")})`);
 assert(Object.keys(doc).length > 0, "(b) stdout holds one JSON document");
+// #2837 decision (d): the answered document is the schema-5 shape — no top-level
+// `subcommand`; the verb's own fields ride on `issues[0]`. Same read the other
+// updated lean-verb rows use (test-headless-work-lean.ts).
+const answered = (doc.issues as Record<string, unknown>[] | undefined)?.[0];
 assert(
-  doc.subcommand === "work-lean",
-  `(b) the document is the verb's (${JSON.stringify(doc.subcommand)})`,
+  doc.schemaVersion === 5 &&
+    doc.subcommand === undefined &&
+    doc.steps === undefined &&
+    answered !== undefined &&
+    typeof answered.state === "string" &&
+    typeof answered.summary === "string",
+  `(b) the document is the verb's: schema 5, no top-level subcommand/steps, state + summary on issues[0] (${JSON.stringify({ schemaVersion: doc.schemaVersion, subcommand: doc.subcommand, entryKeys: answered ? Object.keys(answered) : undefined })})`,
 );
 assert(
   doc.exitCode === 0 || doc.exitCode === 10 || doc.exitCode === 11,

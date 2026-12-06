@@ -12,7 +12,7 @@
  * explicitly rather than guessed.
  */
 import { AGENTS_MD_FLAGS } from "../../src/headless/agents-md.ts";
-import { WORK_FLAGS } from "../../src/headless/capabilities.ts";
+import { WORK_CLASSIC_FLAGS } from "../../src/headless/capabilities.ts";
 import { LENS_REVIEW_FLAGS } from "../../src/headless/lens-review.ts";
 import { PLAN_FLAGS } from "../../src/headless/plan.ts";
 import { RESEARCH_FLAGS } from "../../src/headless/research.ts";
@@ -21,7 +21,8 @@ import { WORK_LEAN_FLAGS, WORK_LEAN_VALUE_FLAGS } from "../../src/headless/work-
 
 /** Every published flag of every verb, as the entry publishes it. */
 export const VERB_FLAGS: Record<string, readonly string[]> = {
-  work: WORK_FLAGS,
+  work: WORK_LEAN_FLAGS,
+  "work-classic": WORK_CLASSIC_FLAGS,
   plan: PLAN_FLAGS,
   research: RESEARCH_FLAGS,
   "agents-md": AGENTS_MD_FLAGS,

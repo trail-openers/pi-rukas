@@ -87,13 +87,15 @@ export function mergeAuthorityNotice(presence: {
 const DOCTRINE_COMMANDS = ["start", "research", "review", "audit", "do", "agents-md"] as const;
 
 // Fails to compile if a new slash command is added without deciding whether it
-// belongs here. `work` and `plan` are the two deliberate omissions: each is a
-// compiled driver (start_work_driver / start_plan_driver) whose prose body,
-// handed to PM, invites the hand-rolling the tools exist to stop.
+// belongs here. `work-classic` and `plan` are the two deliberate omissions: each
+// is a compiled driver (start_work_driver / start_plan_driver) whose prose body,
+// handed to PM, invites the hand-rolling the tools exist to stop. `work` is
+// excluded too, and for a third reason (#2837): it now runs the lean engine and
+// has no prose body at all.
 const _doctrineCoversEveryProseCommand: Exclude<
   SlashCommand,
   (typeof DOCTRINE_COMMANDS)[number]
-> extends "work" | "plan"
+> extends "work-classic" | "plan" | "work"
   ? true
   : never = true;
 void _doctrineCoversEveryProseCommand;

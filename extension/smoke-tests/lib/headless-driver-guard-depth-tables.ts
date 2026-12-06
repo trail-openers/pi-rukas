@@ -111,7 +111,10 @@ export const QUOTING_GOLDEN: ReadonlyArray<[n: number, command: string]> = [
  * verb's `--timeout` that `parseHeadlessArgs` reads and no per-verb list carries;
  * `bools` are the published switches the value list does not name. The cell
  * count in {@link FLAG_ROW_COUNT} is the arithmetic of this table's own shape, so
- * a flag added here must come with its share of rows.
+ * a flag added here must come with its share of rows. `work-classic`'s
+ * `--continue-pr` stays a published SWITCH: it takes no operand of its own (its
+ * issue number is a positional the verb finder lands on either way), so it is
+ * NOT stepped over — and `--restart` is the second switch of that verb.
  */
 export const DRIVER_FLAGS = {
   bools: [

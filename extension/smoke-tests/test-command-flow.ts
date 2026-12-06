@@ -129,6 +129,10 @@ assert(rec.registeredCommands.includes("start"), "/start registered");
 assert(rec.registeredCommands.includes("research"), "/research registered");
 assert(rec.registeredCommands.includes("plan"), "/plan registered");
 assert(rec.registeredCommands.includes("work"), "/work registered");
+assert(
+  rec.registeredCommands.includes("work-classic"),
+  "/work-classic registered (#2837 — the classic driver's bridge; /work itself runs the lean engine and is registered in lean/command.ts)",
+);
 assert(rec.registeredCommands.includes("review"), "/review registered");
 assert(rec.registeredCommands.includes("audit"), "/audit registered");
 assert(
@@ -241,21 +245,25 @@ assert(
   "/review #456: $ARGUMENTS expanded to '#456' in workflow body",
 );
 
-// #393 — /work has NO prompt path any more. It always runs the compiled
+// #393 — /work-classic has NO prompt path any more. It always runs the compiled
 // driver, so unlike every other command it must not queue a message. The
 // assertion this replaces set PI_ENSEMBLE_WORK_DRIVER=0 and checked that
 // work.md was sent verbatim; both the flag and work.md are deleted.
+// #2837 — these classic behaviours live on /work-classic: /work is the lean
+// entry, whose launch/refusal contract test-headless-work-slash-entry.ts pins.
+// The lean half of the registration (/work and /work-lean exist, /work-classic
+// is registered) is asserted by that file; here /work-classic is the subject.
 {
   {
     const { ctx: ctxW, notifies: notifW } = makeCtx(TMP_CWD);
-    await handlers.work?.("789", ctxW);
+    await handlers["work-classic"]?.("789", ctxW);
     assert(
       promptMessages().length === 2,
-      "/work 789: does NOT call sendUserMessage — there is no prose flow to send",
+      "/work-classic 789: does NOT call sendUserMessage — there is no prose flow to send",
     );
     assert(
       notifW.some((n) => n.kind === "info" && /work-state\/789\.json/.test(n.msg)),
-      "/work 789: info notify names the work-state file path",
+      "/work-classic 789: info notify names the work-state file path",
     );
     assert(
       notifW.every((n) => !/PI_ENSEMBLE_WORK_DRIVER|legacy/i.test(n.msg)),
@@ -264,21 +272,21 @@ assert(
   }
 }
 
-// /work without an issue number should reject cleanly (warning notify, no
-// sendUserMessage).
+// /work-classic without an issue number should reject cleanly (warning notify,
+// no sendUserMessage).
 {
   {
     const { ctx: ctxWE, notifies: notifWE } = makeCtx(TMP_CWD);
-    await handlers.work?.("", ctxWE);
-    assert(promptMessages().length === 2, "/work (no args): does NOT send a message");
+    await handlers["work-classic"]?.("", ctxWE);
+    assert(promptMessages().length === 2, "/work-classic (no args): does NOT send a message");
     assert(
       notifWE.some((n) => n.kind === "warning" && /issue number/.test(n.msg)),
-      "/work (no args): warning notify mentions missing issue number",
+      "/work-classic (no args): warning notify mentions missing issue number",
     );
   }
 }
 
-// PR16 — /work N M P (multi-issue) now runs a DETERMINISTIC GROUPING
+// PR16 — /work-classic N M P (multi-issue) now runs a DETERMINISTIC GROUPING
 // pass at the entry point (groupIssues) and then iterates the resulting
 // groups sequentially (halt-on-non-merged). Related issues share one
 // PR (via the PR10 bundled driver-level API); unrelated issues run as
@@ -291,10 +299,10 @@ assert(
 {
   {
     const { ctx: ctxMulti, notifies: notifMulti } = makeCtx(TMP_CWD);
-    await handlers.work?.("561 562 563", ctxMulti);
+    await handlers["work-classic"]?.("561 562 563", ctxMulti);
     assert(
       promptMessages().length === 2,
-      "/work 561 562 563: does NOT call sendUserMessage synchronously",
+      "/work-classic 561 562 563: does NOT call sendUserMessage synchronously",
     );
     assert(
       notifMulti.some(
@@ -304,34 +312,34 @@ assert(
           /#561, #562, #563/.test(n.msg) &&
           /grouping/.test(n.msg),
       ),
-      "/work 561 562 563: info notify names all 3 issues + 'analyzing…grouping' phrasing",
+      "/work-classic 561 562 563: info notify names all 3 issues + 'analyzing…grouping' phrasing",
     );
   }
 }
 
-// PR12 — /work N --restart should parse the flag (order-independent)
+// PR12 — /work-classic N --restart should parse the flag (order-independent)
 // and the notify includes the "(restart — prior state wiped)" tag.
 {
   {
     // Trailing --restart.
     const { ctx: ctxR1, notifies: notifR1 } = makeCtx(TMP_CWD);
-    await handlers.work?.("547 --restart", ctxR1);
+    await handlers["work-classic"]?.("547 --restart", ctxR1);
     assert(
       notifR1.some(
         (n) =>
           n.kind === "info" && /issue #547/.test(n.msg) && /restart.*prior state wiped/.test(n.msg),
       ),
-      "/work 547 --restart: notify includes restart tag",
+      "/work-classic 547 --restart: notify includes restart tag",
     );
     // Leading --restart.
     const { ctx: ctxR2, notifies: notifR2 } = makeCtx(TMP_CWD);
-    await handlers.work?.("--restart 548", ctxR2);
+    await handlers["work-classic"]?.("--restart 548", ctxR2);
     assert(
       notifR2.some(
         (n) =>
           n.kind === "info" && /issue #548/.test(n.msg) && /restart.*prior state wiped/.test(n.msg),
       ),
-      "/work --restart 548: --restart order-independent (leading)",
+      "/work-classic --restart 548: --restart order-independent (leading)",
     );
     // Multi-issue + --restart in the middle.
     //
@@ -339,19 +347,19 @@ assert(
     // pass runs in the background). The --restart tag surfaces later
     // in the sendUserMessage grouping-decision line, not the notify.
     const { ctx: ctxR3, notifies: notifR3 } = makeCtx(TMP_CWD);
-    await handlers.work?.("549 --restart 550", ctxR3);
+    await handlers["work-classic"]?.("549 --restart 550", ctxR3);
     assert(
       notifR3.some(
         (n) => n.kind === "info" && /analyzing 2 issues/.test(n.msg) && /#549, #550/.test(n.msg),
       ),
-      "/work 549 --restart 550: --restart filtered out of issue parse, multi-issue analyzing phrasing intact",
+      "/work-classic 549 --restart 550: --restart filtered out of issue parse, multi-issue analyzing phrasing intact",
     );
-    // Plain /work N (no --restart) — no restart tag in notify.
+    // Plain /work-classic N (no --restart) — no restart tag in notify.
     const { ctx: ctxR4, notifies: notifR4 } = makeCtx(TMP_CWD);
-    await handlers.work?.("551", ctxR4);
+    await handlers["work-classic"]?.("551", ctxR4);
     assert(
       notifR4.some((n) => n.kind === "info" && /issue #551/.test(n.msg) && !/restart/i.test(n.msg)),
-      "/work 551 (no flag): notify does NOT include restart tag (regression guard)",
+      "/work-classic 551 (no flag): notify does NOT include restart tag (regression guard)",
     );
   }
 }
