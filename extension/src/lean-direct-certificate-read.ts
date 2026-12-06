@@ -24,6 +24,7 @@ import {
 import { type ProofFixFacts, blockingOf, isBlockingSeverity } from "./lean-direct-proof-fix.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
+import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
@@ -72,10 +73,28 @@ function recordOf(raw: unknown): DirectVerifyRecord | "unreadable" | undefined {
 export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promise<Outcome> {
   const facts: ProofFacts = {};
   const proof = await directProofReview(ctx, deps, facts);
-  if (proof === undefined)
-    throw new ReviewInfraError(
-      "the proof review did not run: the run is not direct-only, or PI_ENSEMBLE_LEAN_DIRECT_REVIEW=0",
-    );
+  if (proof === undefined) {
+    if (leanDirectReviewEnabled() || !isDirectOnlyRun(ctx.steps))
+      throw new ReviewInfraError(
+        "the proof review did not run: the run is not direct-only, or PI_ENSEMBLE_LEAN_DIRECT_REVIEW=0",
+      );
+    // The switch is off on a direct-only run: the head is delivered unreviewed, and the certificate
+    // records that the review was switched off rather than the review being refused.
+    try {
+      const directCertificate = await gatherCertificate(ctx, deps, facts, true);
+      return {
+        kind: "done",
+        reason: "direct proof review switched off: the head is delivered unreviewed",
+        directCertificate,
+      };
+    } catch (err) {
+      trace(`lean/direct: no shadow certificate (${String((err as Error)?.message ?? err)})`);
+      return {
+        kind: "done",
+        reason: "direct proof review switched off: the head is delivered unreviewed",
+      };
+    }
+  }
   try {
     const directCertificate = await gatherCertificate(ctx, deps, facts, false);
     return { ...proof, directCertificate };
