@@ -31,6 +31,7 @@
  * `pi-rukas-headless --json --capabilities work` refuses.
  */
 import { isDriverVerb } from "./headless-driver-command.ts";
+import { WORK_LEAN_VALUE_FLAGS } from "./headless/work-lean.ts";
 
 /** The switches that name a read rather than a run. Only `--capabilities`
  *  dispatches before the verb (see the module header); `--help`/`-h` have no
@@ -40,15 +41,18 @@ export const READ_FLAGS = new Set(["--capabilities", "--help", "-h"]);
 /**
  * The driver's own operand-taking flags — the words that can never be a verb.
  *
- * Mirrored by hand from the per-verb value specs of the verb modules. A flag
- * listed here that is really a switch costs nothing (its operand is then a
- * non-verb word, which is a pass either way); a missed operand costs a pass of
- * one inert shape, because the CLI takes `argv[0]` as the verb and a stray
- * operand never becomes one.
+ * Derived from the verb's own value spec wherever the verb publishes one —
+ * `work-lean`'s {@link WORK_LEAN_VALUE_FLAGS} is imported, so a caller flag that
+ * takes an operand cannot enter the CLI without landing here too. The rest are
+ * mirrored from the per-verb value specs of the verb modules. A flag listed here
+ * that is really a switch costs nothing (its operand is then a non-verb word,
+ * which is a pass either way); a missed operand costs a real miss, because that
+ * operand then sits in verb position while the CLI takes `argv[0]` as the verb —
+ * `pi-rukas-headless --unprepared work 5` is the run `work 5` and the guard has
+ * to read it that way.
  */
-export const CLI_VALUE_FLAGS = new Set([
-  "--timeout",
-  "--spec-intake",
+export const CLI_VALUE_FLAGS = new Set<string>([
+  ...WORK_LEAN_VALUE_FLAGS,
   "--file",
   "--type",
   "--context",
