@@ -71,6 +71,12 @@ const HOOK_PROBLEM_BUDGET = 380;
 const HOOK_CAUSE_BUDGET = 300;
 const HOOK_NAMED_BUDGET = 80;
 
+/**
+ * The wall clock `.pi/worktree-setup` runs under. A hook that outlives it is killed with its process tree
+ * and reported as timed out; a hook that hangs otherwise holds the branch step forever.
+ */
+export const WORKTREE_SETUP_TIMEOUT_MS = 10 * 60_000;
+
 /** How many undetermined candidates one problem string names. */
 const NAMED_PROBE_CAP = 6;
 
@@ -171,6 +177,7 @@ export async function runHookProvisioning(
   worktreeAbs: string,
   hook: string,
   hookEnv?: NodeJS.ProcessEnv,
+  timeoutMs: number = WORKTREE_SETUP_TIMEOUT_MS,
 ): Promise<ProvisionResult> {
   // #765 — precondition: the project expects deps (manifest present) but
   // no source tree is non-empty (fork-A: fresh clone). The hook's
@@ -199,6 +206,7 @@ export async function runHookProvisioning(
   // broken project hook on the evidence of a git error.
   let hookRan = false;
   let hookExit: number | undefined;
+  let hookTimedOut = false;
   try {
     const hookPackageDirs = await packageDirsAt(repoRoot);
     // #1394 — classify the candidates BEFORE running the hook, so the catch
@@ -233,6 +241,8 @@ export async function runHookProvisioning(
       await execFn(`sh ${JSON.stringify(hook)}`, {
         cwd: worktreeAbs,
         maxBuffer: 1024 * 1024,
+        timeout: timeoutMs,
+        killGroup: true,
         ...(hookEnv === undefined ? {} : { env: hookEnv }),
       });
     } catch (err) {
@@ -241,6 +251,7 @@ export async function runHookProvisioning(
       // the hook — and let it reach the outer catch unchanged.
       hookRan = true;
       hookExit = (err as { code?: unknown })?.code as number | undefined;
+      hookTimedOut = (err as { timedOutKill?: unknown })?.timedOutKill === true;
       throw err;
     }
     // #765 — verify, do not assume: exit 0 records INVOCATION, the
@@ -341,6 +352,10 @@ export async function runHookProvisioning(
     // the `worktree-setup: ERROR: …` line that is the whole finding. Read
     // `stderr`, drop the wrapper, keep the actionable line inside the budget the
     // hint will apply.
+    if (hookTimedOut) {
+      const problem = `${WORKTREE_SETUP_HOOK} exceeded its ${String(timeoutMs)} ms wall clock; its process tree was killed`;
+      return { via: "hook", linked: [], problem, hookFailed: true };
+    }
     const cause = hookErrorDetail(err);
     // The hook process exited non-zero (its own failure) versus a fault raised
     // INSIDE this function — a precondition probe, the post-hook verification, or
