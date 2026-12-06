@@ -840,6 +840,14 @@ The hook is the escape hatch for the inexpressible: anything the symlink allowli
 - **A wall clock bounds the hook.** It runs under 10 minutes (`WORKTREE_SETUP_TIMEOUT_MS`). Past that, its whole process group is killed and the problem reads `.pi/worktree-setup exceeded its … ms wall clock; its process tree was killed`. A setup that needs longer splits its work or moves the slow step out of provisioning.
 - **`hook-failed` in a `worktree-provisioned` event means the hook exited non-zero or was killed at its wall clock, nothing else.** A hook that exited 0 is recorded `hook-ran`; it carries a `problem` when any non-empty, gitignored dependency location the project expects (`node_modules` / `.venv` at the root or in a depth-1 package dir) does not resolve to a non-empty directory in the worktree. A project with no such location and no manifest/lockfile expects nothing, so it carries none. A project whose toolchain keeps dependencies outside the tree (Cargo, Go, Bundler) expects nothing here, so a `Cargo.toml` alone never raises one.
 
+### A project command is refused: "git could not list the http headers it would send"
+
+**Symptom:** a project command (a test, an install, the worktree setup) is refused with `ProjectEnvError: git could not list the http headers it would send (…)`.
+
+**Cause:** lean builds the project command's environment only after it has listed every `http.*.extraheader` git can see, so that no operator credential header reaches a remote through the project's commands. The listing failed: `git` is not on `PATH`, or a config file git can see is malformed (git exits 128 and names the file).
+
+**Fix:** make `git config --list` succeed in the process's directory with the same `PATH` and config, and fix the named file. A file git cannot read is treated as empty by git itself and is not reported here.
+
 ### A cycle is stopped as stalled while the verify gate is still running
 
 **Symptom:** a host that watches the runner's progress stream stops a healthy `/work` cycle in the middle of the develop gate — often around the 90-minute mark — although files in the work tree keep changing and the project's command is plainly still working. The runner's progress stream (the NDJSON lines on its error stream) and the agents' transcript directory are the two signals such a host can watch, and it has no liveness file or API, so a gate that prints nothing for its whole wall clock is indistinguishable from a dead cycle.
