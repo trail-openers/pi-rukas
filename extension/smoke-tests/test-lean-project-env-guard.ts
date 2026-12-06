@@ -48,7 +48,6 @@ const LISTED: ReadonlyArray<readonly [string, string, Kind]> = [
   ["lean-direct-proof-review-checks.ts", "execp(command", "proof"],
   ["lean/ci-tier.ts", "deps.exec(c", "driver"],
   ["lean/review-deps.ts", "execp(cmd", "adapter"],
-  ["lean/review-deps.ts", "execp(cmd", "adapter"],
   ["lean/ci-deps.ts", "execp(cmd", "adapter"],
   ["lean/publish-deps.ts", "exec(cmd", "adapter"],
   ["lean/publish-deps.ts", "execp(cmd", "adapter"],

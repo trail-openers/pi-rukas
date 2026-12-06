@@ -128,18 +128,13 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
   );
 }
 
-// (C) off: today's adversarial + six-lens review runs, and no proof reviewer.
+// (C) off: no proof reviewer is dispatched, and the head is delivered unreviewed with the switch named.
 {
   const r = await direct(reviewer({}, "REVIEW: DONE"), "0");
-  assert(r.children >= 2, `(C) off: the old seats run (${r.children} children)`);
   assert(r.briefs.length === 0, "(C) off: no proof reviewer is dispatched");
   assert(
-    r.outcome?.kind === "done",
-    `(C) off: the old clean pass (${r.outcome?.kind} ${r.threw?.message ?? ""})`,
-  );
-  assert(
-    /adversarial and six-lens review clean/.test(r.outcome?.reason ?? ""),
-    "(C) off: the old reason",
+    r.outcome?.kind === "done" && /switched off/.test(r.outcome?.reason ?? ""),
+    `(C) off: the review is switched off, not run (${r.outcome?.kind} ${r.outcome?.reason ?? r.threw?.message ?? ""})`,
   );
 }
 

@@ -80,7 +80,7 @@ const publishStep = {
   startedAt: 2,
   outcome: { kind: "ok", publishedHead: DIRECT_HEAD, draft: true },
 } as unknown as Step;
-async function handback(kind: "done" | "fixed" | "error", env: string | undefined = undefined) {
+async function handback(kind: "done" | "error", env: string | undefined = undefined) {
   const review = {
     key: "1:review:0",
     state: "review",
@@ -112,7 +112,7 @@ async function handback(kind: "done" | "fixed" | "error", env: string | undefine
   );
   return { oc: oc as Record<string, unknown>, body, originReads };
 }
-for (const kind of ["done", "fixed", "error"] as const) {
+for (const kind of ["done", "error"] as const) {
   const { oc, body, originReads } = await handback(kind);
   assert.equal(originReads, 1, `${kind}: origin is read`);
   assert.equal(oc.shippedHead, FIX_HEAD, `${kind}: origin's head is recorded, not the direct head`);

@@ -59,7 +59,6 @@ import {
   depsWith,
   git,
   makeRepo,
-  rejectsThenClears,
   result,
   runStep,
   setup,
@@ -298,7 +297,6 @@ export async function driveReview(opts: {
   const localHead = arm === "local" ? mustHaveCloneHead(repoRoot) : cloneOriginHeadBranch(repoRoot);
   let dispatches = 0;
   const deps: ReviewDeps = depsWith({
-    adversarial: rejectsThenClears("1. the finding the fixer will answer"),
     dispatch: async () => {
       dispatches++;
       return result({ role: FIXER_ROLE });
@@ -306,7 +304,15 @@ export async function driveReview(opts: {
   });
   const seen = { probes: [] as string[], pushes: [] as string[] };
   deps.exec = withProbeScript(deps.exec, { arm, symref: opts.symref, localHead }, seen);
-  const { threw } = await runStep(ctxFor(repoRoot, baseSha, opts.branch), deps);
+  const ctx = ctxFor(repoRoot, baseSha, opts.branch);
+  // The proof review judges a direct-only run, so the run carries the delivered direct step it reads.
+  ctx.steps.push({
+    key: "7:direct:0",
+    state: "direct",
+    startedAt: 0,
+    outcome: { kind: "delivered", directHead: head },
+  } as never);
+  const { threw } = await runStep(ctx, deps);
   return {
     threw,
     probes: seen.probes,

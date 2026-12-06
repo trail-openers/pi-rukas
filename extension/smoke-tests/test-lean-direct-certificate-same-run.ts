@@ -109,9 +109,10 @@ await row(assert, "T an ordinary file", { onCtx: onHead("src/agents.ts") }, "");
       });
     },
   });
+  // The ordinary route has no review left: its refusal names why, and it carries no certificate.
   assert(
-    ordinary.outcome?.kind === "done" && !("directCertificate" in ordinary.outcome),
-    `(N) an ordinary run carries none (${ordinary.threw?.message})`,
+    ordinary.outcome === undefined && /not direct-only/.test(ordinary.threw?.message ?? ""),
+    `(N) an ordinary run is refused by name and carries none (${ordinary.threw?.message})`,
   );
 }
 
