@@ -315,8 +315,9 @@ async function runDriverCase(
   }
 }
 
-// 1. CANARY — 674 reply + offloaded report in scratch dir → spec recovered,
-// no park. (Fails until task-a's runExplore wiring lands.)
+// 1. CANARY — 674 reply + offloaded report in scratch dir → spec recovered and
+// routed onward past the explore gate. (Fails until task-a's runExplore wiring
+// lands.)
 {
   const r = await runDriverCase(
     "offload-driver-674-",
@@ -325,7 +326,23 @@ async function runDriverCase(
     replyText,
   );
   assert(r.exploreDispatches === 1, `driver-674: explore dispatch ran once (got ${r.exploreDispatches})`);
-  assert(r.cap === undefined, `driver-674: NO cap-hit, a valid offloaded spec does not park (got ${r.cap})`);
+  // The gate under test is the EXPLORE-stage no-signal park, not the ci tier.
+  // This harness scripts no CI success — the `ops` stub answers with a bare
+  // "stub", which `runCi` reads as no marker and therefore a failure — so every
+  // ci round is red and the cycle parks on the ci-retry cap when `ciRetryCount`
+  // REACHES `MAX_CI_RETRIES`: `routeCiTier` hands off at
+  // `ciRetryCount >= maxCiRetries` (work-driver-context-ci-route.ts). So the
+  // honest expectation is "the only cap is the ci tier's own terminal park",
+  // which also proves the cycle travelled plan → develop → review → ci — i.e.
+  // the spec really was recovered and routed onward. It is NOT "no cap at all":
+  // that held only while the producer raised the cap one round later than the
+  // router parks, so the parking round recorded no `cap-hit` — a park with no
+  // gate named, which is the defect the `>=` boundary fix removed. A cycle
+  // broken before the ci tier (a `step-failed:plan`, say) fails here too.
+  assert(
+    r.cap === "ci-retry" && r.caps.length === 1,
+    `driver-674: not parked by the explore gate — the sole cap is the expected ci-retry terminal park (got ${r.cap}; ${r.caps.length} cap(s))`,
+  );
   assert(r.spec !== undefined, "driver-674: normalisedSpec recorded on state");
   if (r.spec) {
     assert(r.spec.deliverables.length === 6, `driver-674: 6 deliverables (got ${r.spec.deliverables.length})`);
@@ -445,7 +462,13 @@ async function runDriverCase(
     {},
     reply826,
   );
-  assert(r.cap === undefined, "driver-826: NO cap-hit — the spec is found inline, no park");
+  // Same expectation as driver-674 above, for the same reason: the inline parse
+  // must clear the explore-stage gate, and the ci tier's retry cap is the one
+  // park this harness can legitimately reach.
+  assert(
+    r.cap === "ci-retry" && r.caps.length === 1,
+    `driver-826: not parked by the explore gate — the sole cap is the expected ci-retry terminal park (got ${r.cap}; ${r.caps.length} cap(s))`,
+  );
   assert(r.spec !== undefined, "driver-826: normalisedSpec recorded on state");
   if (r.spec) {
     assert(r.spec.deliverables.length === 5, `driver-826: 5 deliverables (got ${r.spec.deliverables.length})`);
