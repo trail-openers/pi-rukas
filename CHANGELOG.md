@@ -8,6 +8,14 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.12](https://github.com/trail-openers/pi-rukas/compare/v0.16.11...v0.16.12) (2026-12-06)
+
+
+### Bug Fixes
+
+* **install:** register the aot bundles so pi's own discovery stops compiling from source ([#2833](https://github.com/trail-openers/pi-rukas/issues/2833)) ([3380c42](https://github.com/trail-openers/pi-rukas/commit/3380c427b94e25b877204ef7f7a03e99f87078f3))
+* **work:** a permanently-skipped CI job must not park a green cycle ([#2830](https://github.com/trail-openers/pi-rukas/issues/2830)) ([dee8630](https://github.com/trail-openers/pi-rukas/commit/dee8630eac21770c0d719d40bbc22b06156c4b26))
+
 ## [0.16.11](https://github.com/trail-openers/pi-rukas/compare/v0.16.10...v0.16.11) (2026-12-05)
 
 
