@@ -20,7 +20,8 @@
  *      tiers left behind rather than the one they started from.
  *
  * `green` and `red` are verdicts about the work; a **throw** is infrastructure — an unreadable tree, a killed
- * tier, an un-startable runner — which the engine turns into handed-back rather than a build round.
+ * tier, an un-startable runner — which the engine turns into handed-back rather than a build round. A run in
+ * which no check executed and passed is a throw too: nothing observed the work, so nothing may be green.
  *
  * A red reason is clipped to {@link RED_REASON_CLIP}: `build`'s re-entry pastes it into the developer's prompt.
  *
@@ -60,6 +61,7 @@ import {
 } from "./verify-reads.ts";
 import { recheckAfterRuns } from "./verify-recheck.ts";
 import { redAttribution } from "./verify-red-attribution.ts";
+import { renderRosterCommand } from "./verify-roster-command.ts";
 import {
   type RosterArbitration,
   arbitrateTierWithRoster,
@@ -67,6 +69,7 @@ import {
   rosterHandbackReason,
 } from "./verify-roster.ts";
 import { type Executed, TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./verify-steps.ts";
+import { fullTierSatisfiedBy } from "./verify-suite-command.ts";
 import { tierRunStream } from "./verify-tier-rerun.ts";
 import { VerifyInfraError } from "./verify-types.ts";
 
@@ -200,6 +203,8 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
   /** A tier excused over a base that already failed the very tests it names. */
   const preexisting: Record<string, PreexistingTierRecord> = {};
   const tierResults: Executed[] = [];
+  /** A tier ran at head and passed, so the green has a check behind it. */
+  let tierPassed = false;
   /** Why the tier loop ended on a red the caller still owes the freeze check for. */
   let armRed: string | undefined;
   /**
@@ -207,6 +212,12 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
    * `tierResults`, so the attribution below cannot find it among the executed checks.
    */
   let armTier: string | undefined;
+  // The roster's own suite, when the roster passed no test. Its tier's exit 0 reports the verdicts the roster
+  // already read, which say nothing passed, so that exit is not a check (see the guard below).
+  const passlessSuite =
+    roster !== undefined && roster.passed.length === 0
+      ? renderRosterCommand(config.verify, wt)
+      : undefined;
   for (const [name, cmd] of tiers) {
     // The roster's head run covered this tier, failed nothing and exited 0 (`verify-roster.ts`).
     if (name === "full" && roster?.fullSatisfied === true) {
@@ -216,6 +227,14 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
     const one = await runTier(name, cmd, wt, deps.exec, deps.timeoutMs);
     if (one.kind === "pass") {
       tierResults.push(one);
+      // `fullTierSatisfiedBy` is asked only whether the tier's words are the roster's command: the head's failures
+      // are the roster's own finding, and they are what makes this exit no evidence.
+      const isPasslessSuite =
+        name === "full" &&
+        passlessSuite !== undefined &&
+        "bin" in passlessSuite &&
+        fullTierSatisfiedBy(config.verify.full, passlessSuite, { failed: [] }, wt);
+      if (!isPasslessSuite) tierPassed = true;
       continue;
     }
     if (one.kind === "infra") {
@@ -228,6 +247,7 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
     const rerun = await tierRunStream(deps.exec, cmd, wt, timeoutMs);
     if (!confirmTierRedFrom(rerun.ran)) {
       flake = flakeReason(name, cmd);
+      tierPassed = true;
       trace(`lean/verify: ${flake}`);
       continue;
     }
@@ -358,6 +378,16 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
   if (afterCommands.kind === "red")
     return { kind: "red", reason: clipReason(afterCommands.reason), ...redRosterField };
 
+  // A green needs a check that ran and passed: a tier that passed (a real pass or a flake's green re-run, the
+  // roster's own suite excepted above), a roster test that passed, or a command criterion that executed. Anything
+  // else is silence, and silence is not a pass: the run is handed back, not billed a build round.
+  const executed = Object.entries(commands.executed);
+  const passedCheck = tierPassed || (roster?.passed.length ?? 0) > 0;
+  if (!passedCheck && executed.length === 0)
+    throw new VerifyInfraError(
+      `no check ran or passed at ${head}: no project tier, roster test or command criterion executed and passed — nothing judged the work`,
+    );
+
   // A command the gate declined to run is not a verdict, but the reason still carries it on a green, and a
   // detected tier is landing authority, so its own words and its manifest are named there.
   const note =
@@ -366,7 +396,6 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
   // `publish` prints this reason in the PR body's Verification section, so anything the gate let go rides here
   // as a disclosure rather than reading as a clean gate. The satisfied tier rides FIRST, where no clip can cut
   // it away from the green it explains.
-  const executed = Object.entries(commands.executed);
   const notRunnable = Object.entries(commands.notRunnable);
   const satisfiedNote =
     roster?.fullSatisfied === true
