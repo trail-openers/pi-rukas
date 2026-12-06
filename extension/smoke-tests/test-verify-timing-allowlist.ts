@@ -195,7 +195,6 @@ const seedSeconds = new Map<string, number>([
   ["smoke-tests/test-work-driver-continue-pr-lookup.ts", 26],
   ["smoke-tests/test-verify-loop-jobs-from-host.ts", 24],
   ["smoke-tests/test-lens-review-head-sha.ts", 24],
-  ["smoke-tests/test-lean-handback-report-bound.ts", 24],
   ["smoke-tests/test-cancel.ts", 23],
   ["smoke-tests/test-git-state-report.ts", 21],
   ["smoke-tests/test-public-hygiene-visibility.ts", 21],

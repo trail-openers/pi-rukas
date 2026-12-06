@@ -5,8 +5,8 @@
 import { rmSync } from "node:fs";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRigs } from "./lib/lean-land-review-rig.ts";
-import { cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
 import { type Forge, land } from "./lib/lean-land-target-rig.ts";
+import { cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 
@@ -18,10 +18,14 @@ for (const forge of ["github", "gitlab"] as Forge[])
     ["a file beside it", "AGENTS.md", "docs/rules.md", "docs/other.md", true],
     ["a link out of the repository", "AGENTS.md", "../rules.md", "rules.md", true],
   ] as [string, string, string, string, boolean][]) {
-    const got = await land(forge, { base: { "docs/rules.md": "r\n" }, change: { [file]: "changed\n" }, link: [link, to] });
+    const got = await land(forge, {
+      base: { "docs/rules.md": "r\n" },
+      change: { [file]: "changed\n" },
+      link: [link, to],
+    });
     assert(
-      lands ? /does not land/.test(got.why) : /a person merges a change to docs\/rules/i.test(got.why),
-      `${forge}, linked rules, ${name}: ${lands ? "grant passes, held by the direct route" : "held"} (${got.why})`,
+      got.f.merged === lands && (lands || /a person merges a change to docs\/rules/i.test(got.why)),
+      `${forge}, linked rules, ${name}: ${lands ? "lands" : "held"} (${got.why})`,
     );
   }
 
@@ -30,7 +34,10 @@ for (const forge of ["github", "gitlab"] as Forge[])
     const oid = git(rig.repoRoot, "rev-parse", `${rig.baseSha}:AGENTS.md`);
     rmSync(`${rig.repoRoot}/.git/objects/${oid.slice(0, 2)}/${oid.slice(2)}`);
   });
-  assert(/root documents.*could not be read/.test(got.why), `a link that cannot be read refuses (${got.why})`);
+  assert(
+    /root documents.*could not be read/.test(got.why),
+    `a link that cannot be read refuses (${got.why})`,
+  );
 }
 
 cleanupRigs();

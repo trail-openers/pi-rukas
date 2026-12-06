@@ -27,11 +27,15 @@ export interface LandRig {
   wt: string;
   forge: { read: () => FakeForgeState; patch: (over: Partial<FakeForgeState>) => void };
   /**
-   * The `land` step over the log a direct-only run leaves behind: a delivered direct head, a green
-   * verify at that head, a published PR and green CI. Every such run is held for review, since a
-   * direct head never lands (`lean-land-review.ts`), so a row that asserts a merge reads the hold.
+   * The production `land` step over a hand-built log. The default log is the one a head a complete review
+   * judged on its green verify leaves: the only shape `landReviewRefusal` lets merge. `direct` builds the
+   * log a direct-only run leaves instead, which `landReviewRefusal` holds for review whatever else is true.
    */
-  land: (deps?: Partial<LandDeps>, callerMerge?: "allowed" | "never") => Promise<Outcome>;
+  land: (o?: {
+    deps?: Partial<LandDeps>;
+    callerMerge?: "allowed" | "never";
+    direct?: boolean;
+  }) => Promise<Outcome>;
 }
 
 /**
@@ -50,7 +54,8 @@ export async function landRig(opts: {
 }): Promise<LandRig> {
   const { repoRoot, origin } = makeRepo();
   const granted = { version: 1, autoMerge: opts.autoMerge !== false, verify: { full: "true" } };
-  if (opts.workJson !== null) put(repoRoot, ".pi/work.json", opts.workJson ?? JSON.stringify(granted));
+  if (opts.workJson !== null)
+    put(repoRoot, ".pi/work.json", opts.workJson ?? JSON.stringify(granted));
   for (const [file, text] of Object.entries(opts.base ?? {})) put(repoRoot, file, text);
   if (opts.link !== undefined) symlinkSync(opts.link[1], path.join(repoRoot, opts.link[0]));
   put(repoRoot, ".gitignore", ".worktrees/\n.pi/lean-state/\n");
@@ -95,18 +100,44 @@ export async function landRig(opts: {
     }
   };
   const rig = { repoRoot, origin, baseSha, wt, forge } as LandRig;
-  rig.land = (deps = {}, callerMerge: "allowed" | "never" = "allowed") => {
-    // The PR the publish step opened, ready for review: the state a direct-only run leaves it in.
+  rig.land = ({ deps = {}, callerMerge, direct = false } = {}) => {
+    // The PR the publish step opened, ready for review: the state a run leaves it in.
     forge.patch({ opened: true, draft: false });
+    const pr = `https://github.com/o/r/pull/${String(ISSUE)}`;
     const steps: Step[] = [
       decided("ready", { kind: "ok" }),
-      decided("direct", { kind: "delivered", directHead: head }),
+      ...(direct ? [decided("direct", { kind: "delivered", directHead: head })] : []),
       decided("verify", { kind: "green", verifiedHead: head }),
-      decided("publish", { kind: "ok", prUrl: `https://github.com/o/r/pull/${String(ISSUE)}`, publishedHead: head }),
+      decided("publish", { kind: "ok", prUrl: pr, publishedHead: head }),
+      decided("review", {
+        kind: "done",
+        review: {
+          rounds: [{ CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 }],
+          waves: [],
+          judged: { head, blocking: 0 },
+        },
+      }),
       decided("ci", { kind: "green" }),
     ];
-    const run = { ...createRun({ issue: ISSUE, version: "test", models: {}, baseSha, branch: BRANCH }), steps, callerMerge };
-    const ctx: HandlerCtx = { repoRoot, issue: ISSUE, run, steps, stepKey: `${String(ISSUE)}:land:0`, now: () => 1 };
+    const run = {
+      ...createRun({
+        issue: ISSUE,
+        version: "test",
+        models: {},
+        baseSha: rig.baseSha,
+        branch: BRANCH,
+      }),
+      steps,
+      ...(callerMerge === undefined ? {} : { callerMerge }),
+    };
+    const ctx: HandlerCtx = {
+      repoRoot,
+      issue: ISSUE,
+      run,
+      steps,
+      stepKey: `${String(ISSUE)}:land:0`,
+      now: () => 1,
+    };
     return withEnv(() => landOutcome(ctx, { ...landDeps(true), ...deps }));
   };
   return rig;

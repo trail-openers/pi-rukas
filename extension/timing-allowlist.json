@@ -24,7 +24,7 @@
     "that seed with no regression behind them. From here on the list only shrinks; there",
     "is no scheduled re-seed."
   ],
-  "baseline_count": 31,
+  "baseline_count": 30,
   "entries": [
     { "file": "smoke-tests/test-work-driver-adversarial-fix-routing.ts", "seconds": 250, "measured": "2026-11-22" },
     { "file": "smoke-tests/test-plan-body-budget.ts", "seconds": 206, "measured": "2026-11-22" },
@@ -52,7 +52,6 @@
     { "file": "smoke-tests/test-work-driver-continue-pr-lookup.ts", "seconds": 26, "measured": "2026-11-22" },
     { "file": "smoke-tests/test-verify-loop-jobs-from-host.ts", "seconds": 24, "measured": "2026-11-22" },
     { "file": "smoke-tests/test-lens-review-head-sha.ts", "seconds": 24, "measured": "2026-11-22" },
-    { "file": "smoke-tests/test-lean-handback-report-bound.ts", "seconds": 24, "measured": "2026-11-21" },
     { "file": "smoke-tests/test-cancel.ts", "seconds": 23, "measured": "2026-11-22" },
     { "file": "smoke-tests/test-git-state-report.ts", "seconds": 21, "measured": "2026-11-22" },
     { "file": "smoke-tests/test-public-hygiene-visibility.ts", "seconds": 21, "measured": "2026-11-22" },

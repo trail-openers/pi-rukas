@@ -250,7 +250,7 @@ try {
               await blocked;
               return { kind: readyKind };
             },
-            specify: record("specify", "ok"),
+            direct: record("direct", "delivered"),
             decline: record("decline", "done"),
           } as never,
           ...(opts.signal ? { signal: opts.signal } : {}),
@@ -270,7 +270,7 @@ try {
   };
   const work = await killDuringReady(14, "ok");
   check(
-    work.steer.includes("lean run #14: handed-back — job killed at specify"),
+    work.steer.includes("lean run #14: handed-back — job killed at direct"),
     `a killed run ends handed-back naming the kill (${work.steer.split("\n")[2]})`,
   );
   check(work.status === "killed", `…the job reads as killed, not finished (${work.status})`);

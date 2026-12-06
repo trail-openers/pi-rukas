@@ -211,7 +211,6 @@ for (const [label, files, caller, seed, says] of [
   ["a runner with no report", TESTS, { test: "sh x {file}" }, {}, /^--verify-roster is unset and --verify-test is not pytest.*the caller gave --verify-test/],
   ["no test location", TESTS, { full: OK.full, test: OK.test, roster: OK.roster }, {}, /^--test-dir and --test-glob are missing/],
   ["no test location for a pytest", TESTS, { test: "sh pytest {file}" }, {}, /^--test-dir and --test-glob are missing/],
-  ["no full tier on the frozen route", TESTS, { test: OK.test, roster: OK.roster, testDir: "tests", testGlob: "test_*.py" }, { directFirst: false }, /^--verify-full is missing/],
   ["a roster that leaves its tree", TESTS, { ...OK, roster: "sh r --junitxml /tmp/x" }, {}, /^--verify-roster writes its report to/],
   ["a test command that is not there", TESTS, { ...OK, test: `${MISSING} {file}` }, {}, /^--verify-test cannot start: no program `no-such-runner-x1`/],
   ["a roster command that is not there", TESTS, { ...OK, roster: `/no/such/x {report}` }, {}, /^--verify-roster cannot start/],

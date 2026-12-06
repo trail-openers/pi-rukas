@@ -144,7 +144,6 @@ for (const [label, files, seed, env, says] of [
   ["a fast tier alone", work({ verify: { fast: "make lint" } }), DRAFT, {}, /verify\.test is unset/],
   ["a roster alone", work({ verify: { roster: "x {report}" } }), DRAFT, {}, /verify\.test is unset/],
   ["a verify-cmd alone", { ".pi/verify-cmd": "make test" }, DRAFT, {}, /verify\.test is unset/],
-  ["direct off", {}, { unprepared: "draft" }, {}, /verify\.test is unset.*--unprepared draft needs the direct step/],
   ["its review off", {}, DRAFT, { PI_ENSEMBLE_LEAN_DIRECT_REVIEW: "0" }, /verify\.test is unset.*--unprepared draft needs/],
 ] as [string, Record<string, string>, Partial<LeanRun>, Record<string, string>, RegExp][]) {
   const r = await ready(files, seed, env);
@@ -164,7 +163,7 @@ const runAt = (state: LeanRun["state"], steps: Step[], draft = true): LeanRun =>
   return { ...r, state, steps, counters: { ...r.counters, draft } };
 };
 assert(next(runAt("direct", [READY]), { kind: "no-runner" }).state === "handback", "no-runner hands back");
-assert(next(runAt("direct", []), { kind: "fell-through" }).state === "specify", "fell-through is as today");
+assert(next(runAt("direct", []), { kind: "fell-through" }).state === "handback", "fell-through hands back (direct-empty)");
 {
   const delivered = step("direct", { kind: "delivered", directHead: SHA });
   await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_REVIEW: "0" }, async () => {
