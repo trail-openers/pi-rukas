@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { spawnSync } from "node:child_process";
 /**
  * The project command environment's rules (#2676, #2800), one assertion per rule on a stated base env
  * holding only FAKE credentials. The seats are driven in `test-lean-project-env-sites.ts` and kept on this
@@ -14,13 +15,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { FORGE_TOKEN_VARS } from "../src/child-forge-env.ts";
 import { execp } from "../src/exec.ts";
-import { projectCommandEnv, toolchainHomeEnv } from "../src/lean-project-env.ts";
+import { gitResets, projectCommandEnv, toolchainHomeEnv } from "../src/lean-project-env.ts";
 import { verifyChildEnv } from "../src/work-driver-verify-cmd.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
@@ -91,6 +91,35 @@ assert(
     }),
   `the injected config is replaced by the resets (${JSON.stringify(injected)})`,
 );
+// ── enterprise hosts the environment names get URL-scoped header resets too ──────────────────
+{
+  const ent = projectCommandEnv({
+    ...base,
+    GH_HOST: "ghe.example.invalid",
+    GITHUB_SERVER_URL: "https://ghe.example.invalid/",
+    GITLAB_HOST: "gitlab.example.invalid",
+    GITLAB_URL: "https://gitlab.example.invalid/api",
+  });
+  const entKeys = Object.entries(ent)
+    .filter(([k]) => /^GIT_CONFIG_KEY_\d+$/.test(k))
+    .map(([, v]) => v as string);
+  for (const key of [
+    "http.https://ghe.example.invalid/.extraheader",
+    "http.http://ghe.example.invalid/.extraheader",
+    "http.https://gitlab.example.invalid/.extraheader",
+    "http.http://gitlab.example.invalid/.extraheader",
+  ])
+    assert(entKeys.includes(key), `a reset is injected for the configured host's ${key}`);
+  assert(
+    ent.GIT_CONFIG_COUNT === String(entKeys.length) && entKeys.length === new Set(entKeys).size,
+    `the count matches the pairs and one host named twice (GH_HOST and GITHUB_SERVER_URL, GITLAB_HOST and GITLAB_URL) injects each reset once (${String(ent.GIT_CONFIG_COUNT)})`,
+  );
+  assert(
+    JSON.stringify(gitResets(base)) === JSON.stringify(gitResets({ ...base, GH_HOST: "" })),
+    "an empty host variable adds nothing",
+  );
+}
+
 assert(env.PI_ENSEMBLE_HANDOFF_CHANNEL === undefined, "a driver knob is gone, as before");
 assert(
   !Object.values(env).some((v) => v?.includes("FAKESECRET")),
@@ -214,10 +243,37 @@ const asked = await execp("git", {
   argv: ["-C", clone, "ls-remote", `http://x@127.0.0.1:${String(port)}/r.git`],
   env: projectCommandEnv(cloneEnv),
 }).catch((err: { stderr?: string }) => ({ stderr: err.stderr ?? "" }));
+// A URL-scoped header for a host no reset names does reach the remote — the finding this
+// guards (an unset of one host says nothing about another) — and stops reaching it once the
+// environment names the host, so gitResets' derived resets are exercised end to end, not just
+// as injected pairs.
+const entHost = `127.0.0.1:${String(port)}`;
+await execp("git", {
+  argv: ["-C", clone, "config", `http.http://${entHost}/.extraheader`, "X-Enterprise: FAKESECRET"],
+  env: { PATH: base.PATH, HOME: root },
+});
+const beforeEnt = secretHeaders.length;
+await execp("git", {
+  argv: ["-C", clone, "ls-remote", `http://${entHost}/r.git`],
+  env: projectCommandEnv(cloneEnv),
+}).catch(() => {});
+assert(
+  secretHeaders.length > beforeEnt,
+  "the premise: a URL-scoped header for a host nothing names answers the remote (git applies header resets for the keys the command line carries, so an unnamed host's header is the leak the derived resets close)",
+);
+const afterPremise = secretHeaders.length;
+await execp("git", {
+  argv: ["-C", clone, "ls-remote", `http://${entHost}/r.git`],
+  env: projectCommandEnv({ ...cloneEnv, GH_HOST: entHost }),
+}).catch(() => {});
+assert(
+  secretHeaders.length === afterPremise,
+  `the environment-named host's URL-scoped header never reaches the remote (${secretHeaders.slice(afterPremise).join(" | ").slice(0, 200)})`,
+);
 server.close();
 assert(
-  secretHeaders.length === 0,
-  `no helper or header reached the remote (${secretHeaders.join(" | ").slice(0, 300)})`,
+  secretHeaders.slice(0, beforeEnt).length === 0,
+  `no helper or header from the system config, an includeIf or the clone's unscoped setting reached the remote (${secretHeaders.slice(0, beforeEnt).join(" | ").slice(0, 300)})`,
 );
 assert(
   /Authentication failed|could not read|terminal prompts/i.test(String(asked.stderr)),

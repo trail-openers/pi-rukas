@@ -1167,8 +1167,10 @@ ways to the operator's forge login that a tool finds on its own:
   reset empties every helper, URL-scoped ones included, so a helper in the system config, an included file or
   the clone's `.git/config` does not answer. The header reset empties only headers that are not scoped to a
   URL: a header under `http.<url>.extraheader` (the form CI checkouts write) survives it, so lean also resets
-  `http.https://github.com/.extraheader` and `http.https://gitlab.com/.extraheader`; a URL-scoped header for
-  any other host or path still reaches that URL.
+  `http.https://github.com/.extraheader` and `http.https://gitlab.com/.extraheader`, plus both schemes of any
+  enterprise host the environment names (`GH_HOST`, `GITHUB_SERVER_URL`, `GITLAB_HOST`, `GITLAB_URL`) — the
+  form GitHub Enterprise and self-hosted GitLab logins take; a URL-scoped header for a host nothing names,
+  or any other path, still reaches that URL.
 - **Redirected:** `GH_CONFIG_DIR` and `GLAB_CONFIG_DIR` are an empty directory; `HOME`, `XDG_CONFIG_HOME` and
   git's global config are a directory of lean's own whose `.gitconfig` holds only your `user.name`,
   `user.email`, `init.defaultBranch` and `safe.directory`, so `~/.git-credentials`, `~/.netrc`, `~/.config/gh`
