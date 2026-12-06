@@ -122,20 +122,12 @@ const CALLS: GlabCall[] = [
   {
     name: "issue create",
     key: "issue create",
-    argv: argvOf(cmds.issueCreateCmd("gitlab", "T", "/tmp/b", ["bug", "kind: x"])),
-  },
-  {
-    name: "issue comment (api)",
-    key: "api",
-    argv: argvOf(cmds.issueCommentCmd("gitlab", 42, "/tmp/c")),
+    // Read from the builder rather than copied: its argv is the whole point of the
+    // row (#2345 — the body is one `-d` element, never an `@`-prefixed path).
+    argv: argvOf(cmds.issueCreateCmd("gitlab", "T", "the body", ["bug", "kind: x"])),
   },
   { name: "own issue notes (graphql)", key: "api", argv: ownNotes },
   { name: "issue notes (api)", key: "api", argv: argvOf(cmds.issueCommentsCmd("gitlab", 42)) },
-  {
-    name: "pr comment (api)",
-    key: "api",
-    argv: argvOf(cmds.prCommentCmd("gitlab", 17, "/tmp/c")),
-  },
   { name: "pr notes (api)", key: "api", argv: argvOf(cmds.prCommentsCmd("gitlab", 17)) },
   {
     name: "issue list --search",
@@ -147,11 +139,6 @@ const CALLS: GlabCall[] = [
     key: "issue list",
     argv: argvOf(cmds.issueListCmd("gitlab", { state: "all" })),
   },
-  {
-    name: "issue edit (api)",
-    key: "api",
-    argv: argvOf(cmds.issueEditCmd("gitlab", 42, "/tmp/x/body.md")),
-  },
   { name: "pipelines (api)", key: "api", argv: argvOf(cmds.pipelineViewCmd(5001)) },
   { name: "pipeline list (api)", key: "api", argv: argvOf(cmds.pipelineListCmd(20)) },
   { name: "label list", key: "label list", argv: argvOf(cmds.labelListCmd("gitlab")) },
@@ -161,6 +148,26 @@ const CALLS: GlabCall[] = [
     name: "label remove (api)",
     key: "api",
     argv: argvOf(cmds.labelRemoveCmd("gitlab", "mr", 17, "bug")),
+  },
+  {
+    // R3 of #2345: `glab api --help` (1.130.0) documents `-f --raw-field` as
+    // "Add a string parameter" and `-F --field` as the flag that reads a file —
+    // "If the value starts with `@`, the rest of the value is interpreted as a
+    // filename to read the value from". So the note/description arms must post
+    // their body through `--field`, never through the literal `-f`.
+    name: "issue edit (api) — description via --field, not the literal -f",
+    key: "api",
+    argv: argvOf(cmds.issueEditCmd("gitlab", 42, "/tmp/x/body.md")),
+  },
+  {
+    name: "issue comment (api) — body via --field, not the literal -f",
+    key: "api",
+    argv: argvOf(cmds.issueCommentCmd("gitlab", 42, "/tmp/c")),
+  },
+  {
+    name: "pr comment (api) — body via --field, not the literal -f",
+    key: "api",
+    argv: argvOf(cmds.prCommentCmd("gitlab", 17, "/tmp/c")),
   },
   { name: "repo view (api)", key: "api", argv: argvOf(cmds.repoSettingsCmd("gitlab")) },
   {

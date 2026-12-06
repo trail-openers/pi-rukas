@@ -62,16 +62,27 @@ async function main() {
       `no --output (no version has it) and no file form the older builds lack: ${argv.join(" ")}`,
     );
   });
-  await check("issueEditCmd uses glab api -X PUT with description=@file", () => {
+  await check("issueEditCmd uses glab api -X PUT with description=@file read by --field", () => {
+    // `glab api` IS the surface that expands `@path` (its `-F/--field` help: "If
+    // the value starts with @, the rest of the value is interpreted as a filename
+    // to read the value from"), so this arm posts the file's CONTENTS. The flag it
+    // is posted on is load-bearing and asserted: `-f/--raw-field` documents only
+    // "Add a string parameter" and would post the PATH (#2345's other half).
     const cmd = forgeCommands.issueEditCmd("gitlab", 42, "/tmp/x/body.md");
     assert(cmd.includes("-X PUT"), `got ${cmd}`);
     assert(cmd.includes("description=@/tmp/x/body.md"), `description=@file: ${cmd}`);
     assert(cmd.includes("/projects/:id/issues/42"), `path: ${cmd}`);
+    assert(/(?:^|\s)--field\s"description=@/.test(cmd), `posted on --field, not -f: ${cmd}`);
+    assert(!/(?:^|\s)-f\s/.test(cmd), `no literal -f for a file body: ${cmd}`);
   });
-  await check("issueCommentCmd uses POST .../notes", () => {
+  await check("issueCommentCmd uses POST .../notes with body=@file on --field", () => {
     const cmd = forgeCommands.issueCommentCmd("gitlab", 42, "/tmp/c");
     assert(cmd.includes("--method POST"), `got ${cmd}`);
     assert(cmd.includes("/projects/:id/issues/42/notes"), `path: ${cmd}`);
+    // Same rule as `issueEditCmd`: only `glab api`'s `--field` reads the file
+    // behind `@`; `-f`/`--raw-field` would post the path as the note (#2345).
+    assert(/(?:^|\s)--field\s"body=@/.test(cmd), `body posted on --field: ${cmd}`);
+    assert(!/(?:^|\s)-f\s/.test(cmd), `no literal -f for a file body: ${cmd}`);
   });
   await check("prListCmd uses --source-branch for GitLab", () => {
     const cmd = forgeCommands.prListCmd("gitlab", { sourceBranch: "feature/x" });
@@ -94,9 +105,21 @@ async function main() {
     assert(cmd.includes("/projects/:id/labels"), `path: ${cmd}`);
     assert(cmd.includes("name=needs-human-attention"), `name: ${cmd}`);
   });
-  await check("issueCreateCmd passes description as @file", () => {
-    const cmd = forgeCommands.issueCreateCmd("gitlab", "T", "/tmp/b");
-    assert(cmd.includes("@/tmp/b"), `description=@file: ${cmd}`);
+  await check("issueCreateCmd passes the body as one argv element of -d (never an @-path)", () => {
+    // #2345 — `glab issue create -d` takes its value LITERALLY (no `@file`
+    // convention), so the old `-d '@<bodyFile>'` filed the temp path as the
+    // description. The argv form is pinned in detail by
+    // test-glab-issue-create-argv.ts; this row keeps the builder's own shape visible
+    // here, where a reader looking at the GitLab command set will meet it.
+    const built = forgeCommands.issueCreateCmd("gitlab", "T", "the body");
+    assert(built.cmd === "glab", `cmd is the executable: ${built.cmd}`);
+    const argv = built.argv ?? [];
+    assert(argv[argv.indexOf("-d") + 1] === "the body", `body as one -d element: ${argv.join(" ")}`);
+    assert(
+      !argv.some((a) => a.startsWith("@")),
+      `no @-prefixed operand: ${argv.filter((a) => a.startsWith("@")).join(" ")}`,
+    );
+    assert(!argv.includes("--description-file"), `no file flag the floor lacks: ${argv.join(" ")}`);
   });
 
   // ── Issue operations ────────────────────────────────────────────────────
@@ -148,18 +171,22 @@ async function main() {
 
   {
     const { fn, calls } = mkExec({
-      "glab issue create": { stdout: JSON.stringify(GL_ISSUE) },
+      glab: { stdout: JSON.stringify(GL_ISSUE) },
     });
     const forge = createForge(det, { execFn: fn });
-    await check("issueCreate passes -t title and description=@file", async () => {
+    await check("issueCreate passes -t title and the body as one -d argv element", async () => {
       const issue = await forge.issueCreate("A new issue", "the body");
       assert(issue.number === 42, "round-tripped");
-      const cmd = calls.find((c) => c.includes("glab issue create"));
-      assert(cmd !== undefined, `no create cmd: ${calls}`);
-      assert(cmd!.includes("-t "), `--title: ${cmd}`);
-      assert(cmd!.includes("A new issue"), `--title value: ${cmd}`);
-      assert(cmd!.includes("-d @"), `description=@file: ${cmd}`);
-      assert(!cmd!.includes("the body"), "body must not be inlined in the command");
+      const call = calls.find((_, i) => i >= 0) !== undefined ? calls : [];
+      assert(call.length > 0, `no create cmd: ${calls}`);
+      const argv = (opts.at(0)?.argv as string[] | undefined) ?? [];
+      assert(argv.includes("-t"), `--title: ${argv.join(" ")}`);
+      assert(argv[argv.indexOf("-t") + 1] === "A new issue", `--title value: ${argv.join(" ")}`);
+      assert(argv[argv.indexOf("-d") + 1] === "the body", `body as one -d element: ${argv.join(" ")}`);
+      assert(
+        !argv.some((a) => a.startsWith("@")),
+        `the body is never an @-path — that was #2345: ${argv.filter((a) => a.startsWith("@")).join(" ")}`,
+      );
     });
   }
 
