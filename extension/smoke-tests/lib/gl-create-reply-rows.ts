@@ -129,9 +129,9 @@ export async function runReplyBattery(
       );
       continue;
     }
-    // An acceptance row catches a row that does not throw: the create is
-    // awaited INSIDE the assertion condition, so an uncaught refusal fails the
-    // row rather than aborting the file before its summary marker.
+    // An acceptance row must catch a refusal, not let it abort the file: the
+    // create is awaited in a try, so a mutant that makes the read throw fails
+    // THIS row and the file still prints its summary marker.
     let accepted: { number: number; url: string } | Error | undefined;
     try {
       accepted = await invoke(kind, forge);
