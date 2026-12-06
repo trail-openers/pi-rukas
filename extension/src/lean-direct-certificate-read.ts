@@ -26,7 +26,7 @@ import { certifiedHead } from "./lean-direct-land.ts";
 import { type ProofFixFacts, blockingOf, isBlockingSeverity } from "./lean-direct-proof-fix.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
-import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
+import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
@@ -75,28 +75,13 @@ function recordOf(raw: unknown): DirectVerifyRecord | "unreadable" | undefined {
 export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promise<Outcome> {
   const facts: ProofFacts = {};
   const proof = await directProofReview(ctx, deps, facts);
-  if (proof === undefined) {
-    if (leanDirectReviewEnabled() || !isDirectOnlyRun(ctx.steps))
-      throw new ReviewInfraError(
-        "the proof review did not run: the run is not direct-only, or PI_ENSEMBLE_LEAN_DIRECT_REVIEW=0",
-      );
-    // The switch is off on a direct-only run: the head is delivered unreviewed, and the certificate
-    // records that the review was switched off rather than the review being refused.
-    const reason = "direct proof review switched off: the head is delivered unreviewed";
-    try {
-      return {
-        kind: "done",
-        reason,
-        directCertificate: await gatherCertificate(ctx, deps, facts, true),
-      };
-    } catch (err) {
-      trace(`lean/direct: no shadow certificate (${String((err as Error)?.message ?? err)})`);
-      return { kind: "done", reason };
-    }
-  }
+  if (proof === undefined)
+    throw new ReviewInfraError(
+      "the proof review did not run: the run has no delivered direct head",
+    );
   let directCertificate: DirectCertificate;
   try {
-    directCertificate = await gatherCertificate(ctx, deps, facts, false);
+    directCertificate = await gatherCertificate(ctx, deps, facts);
   } catch (err) {
     trace(`lean/direct: no shadow certificate (${String((err as Error)?.message ?? err)})`);
     return proof;
@@ -122,12 +107,11 @@ async function markReady(ctx: HandlerCtx, deps: ReviewDeps): Promise<void> {
   }
 }
 
-/** The certificate from the run's records and `facts`; `switchedOff`: the proof review did not run. */
+/** The certificate from the run's records and `facts`. The review always runs, so `switchedOff` is never set. */
 export async function gatherCertificate(
   ctx: HandlerCtx,
   deps: ReviewDeps,
   facts: ProofFacts,
-  switchedOff: boolean,
 ): Promise<DirectCertificate> {
   const { repoRoot, issue } = ctx;
   const direct = newestDecided(ctx.steps, "direct")?.outcome;
@@ -157,7 +141,8 @@ export async function gatherCertificate(
     },
     criteria: criteriaOf(ctx, facts.issueBody, gate),
     review: {
-      switchedOff,
+      // Kept in the certificate's shape for records written while the review could be switched off.
+      switchedOff: false,
       complete: facts.complete === true,
       refMoved: facts.refMoved === true,
       blocking,

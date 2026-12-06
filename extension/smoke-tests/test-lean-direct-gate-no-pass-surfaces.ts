@@ -86,7 +86,6 @@ for (const [what, total, failed, passed, says, issue] of [
     async (_root, _issue, body) => {
       posted = body;
     },
-    async () => ({ shipped: false }),
     async () => r.head,
   );
   assert(r.forge.prCreateCalls[0]?.draft === true, `(${what}) the PR is a draft`);

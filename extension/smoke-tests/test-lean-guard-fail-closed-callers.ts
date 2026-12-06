@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
 /**
- * The fail-closed publish guard is reached through ALL THREE force-push callers.
+ * The fail-closed publish guard is reached through EVERY force-push caller.
  *
- * `assertPublishableBranch` is shared by `publish`, the review step's fix push and
- * the verified handback's rewind. Giving the guard an exec parameter proves
- * nothing on its own: two of the three callers could go on calling it with the
- * module's own executor and every guard-level case would still pass, because the
- * guard would answer its probes from a seam no case can see. So each caller is
+ * `assertPublishableBranch` is shared by `publish` and the review step's fix push.
+ * Giving the guard an exec parameter proves nothing on its own: one of the two
+ * callers could go on calling it with the module's own executor and every
+ * guard-level case would still pass, because the guard would answer its probes from
+ * a seam no case can see. So each caller is
  * driven here, and each case asserts on the recorder THAT caller's exec is — which
  * is also what R5 asks for.
  *
@@ -22,14 +22,10 @@
  *        dispatched, no push argv, no mutating git call.
  *   (r2) review: origin answers with the run's own branch → refused by the mainline
  *        rule, nothing pushed.
- *   (h1) rewind: probes refuse → `shipped: false` naming the refusal, origin unmoved.
- *   (h2) rewind: origin answers main → the rewind lands (a legitimate rewind is not
- *        collateral damage of the fix).
  *
  * Run: cd extension && bun run smoke-tests/test-lean-guard-fail-closed-callers.ts
  */
 
-import { unverifiedRef } from "../src/lean/handback-rewind.ts";
 import { PublishInfraError } from "../src/lean/publish-deps.ts";
 import { ReviewInfraError } from "../src/lean/review-errors.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
@@ -184,63 +180,6 @@ function askedAllProbes(probes: string[]): boolean {
   );
 }
 
-// ── (h1) REWIND: nothing answers, so nothing moves ─────────────────────────
-{
-  const d = await driveRewind({ arm: "dead" });
-  assert(
-    d.rewind.shipped === false,
-    `(h1) a rewind whose mainline no probe will name ships nothing (${JSON.stringify([d.rewind.shipped, d.rewind.reason])})`,
-  );
-  assert(
-    (d.rewind.reason ?? "").includes(PROBE_CAUSE),
-    `(h1) and the record carries the probe's cause into the handback comment (${String(d.rewind.reason)})`,
-  );
-  assert(
-    askedAllProbes(d.probes),
-    `(h1) the guard's probes reached the REWIND's own exec seam (${JSON.stringify(d.probes)})`,
-  );
-  assert(
-    d.pushed.length === 0,
-    `(h1) and the rewind attempted no push (${JSON.stringify(d.pushed)})`,
-  );
-  // Origin is read twice over the same drive: once by the rig itself (which refuses
-  // to hand back a repo whose branch does not hold the fix head) and once here,
-  // AFTER the refusal. Both readings are `ls-remote` against the same bare repo, so
-  // "the refusal moved nothing" is the comparison of two observations and not a
-  // reading of one. `d.head` is the head the rig pushed and `d.verifiedHead` the one
-  // a rewind that had passed would have moved the branch to.
-  assert(
-    d.originHeldBefore === d.head &&
-      d.originBranch === d.head &&
-      d.head !== "" &&
-      d.head !== d.verifiedHead,
-    `(h1) origin's branch holds the head the run pushed both before and after — the refused rewind moved nothing (before=${String(d.originHeldBefore)} after=${d.originBranch} head=${d.head} verified=${d.verifiedHead})`,
-  );
-  // A refused rewind writes no keeping-ref either: a record that says nothing moved
-  // while origin carries a `refs/lean/unverified/…` row is the partial-failure shape
-  // the rewind's own atomic push exists to forbid.
-  assert(
-    originRefSha(d.origin, unverifiedRef(2242)) === undefined,
-    `(h1) and a refused rewind wrote no keeping-ref (${String(originRefSha(d.origin, unverifiedRef(2242)))})`,
-  );
-}
-
-// ── (h2) REWIND: origin answers main, so the legitimate rewind lands ───────
-{
-  const d = await driveRewind({ arm: "origin", symref: "main" });
-  assert(
-    d.rewind.shipped === true && d.head !== "",
-    `(h2) a legitimate rewind still ships when origin answers the symref probe (${JSON.stringify([d.rewind.shipped, d.rewind.reason])})`,
-  );
-  assert(
-    d.originBranch === d.verifiedHead,
-    `(h2) and origin's branch now holds the verified head (${d.originBranch} vs ${d.verifiedHead})`,
-  );
-  assert(
-    askedAllProbes(d.probes),
-    `(h2) the rewind landed on an ANSWERED origin probe rather than on a probe nobody answered (${JSON.stringify(d.probes)})`,
-  );
-}
 
 console.log(
   `\n${failures() === 0 ? "callers green" : "callers RED"} (${String(failures())} failing)`,

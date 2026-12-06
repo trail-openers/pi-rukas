@@ -8,9 +8,8 @@
  *      tree would be published as bytes no commit holds;
  *   2. the spec is re-read from the forge, because the body's criterion map is a
  *      claim about a contract that is editable while the run goes on;
- *   3. the newest DECIDED `verify` verdict is read from the step log, and a green
- *      decided about a different commit than the one about to be pushed is REFUSED
- *      before the push: "green" is a claim about a named tree.
+ *   3. the head pushed is not checked against the delivered head here: the review's
+ *      certificate compares every head it read, and a mismatch withholds the merge.
  *   4. origin is read first (`remoteBranchSha`), an OPEN PR on the branch is
  *      refused with its URL, and the push ALWAYS carries a lease bound to the sha
  *      that read returned — so a rewrite is legitimate only because it was bound to
@@ -254,26 +253,14 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
   // one adapter, and resolving twice is two chances to get two different answers.
   const f = await deps.forge(repoRoot);
 
-  const v = newestDecided(ctx.steps, "verify");
-  const verifyKind =
-    v?.outcome?.kind === "green" || v?.outcome?.kind === "red" ? v.outcome.kind : undefined;
-  if (verifyKind === "green" && v?.outcome?.verifiedHead !== head)
-    throw new PublishInfraError("HEAD moved since verify");
-  // The `command` maps this head's PR body prints: `verify`'s own record, or — when no `verify` was
-  // decided — the direct gate's, through the one certification rule (`lean-certified-head.ts`). A direct
-  // green that left a criterion unrun PUBLISHES, as a draft whose table names the criterion and why:
-  // refusing here kept a finished head inside the clone. The draft itself is held below, where a head
-  // with no green `verify` never opens ready.
+  // The head's record: the direct gate's, through the one certification rule (`lean-certified-head.ts`).
+  // A direct green that left a criterion unrun PUBLISHES, as a draft whose table names the criterion and
+  // why: refusing here kept a finished head inside the clone.
   const certified = certification(ctx.steps, head);
-  const commands: CommandRecord = v?.outcome ?? ("head" in certified ? certified : {});
-  const draft =
-    ctx.run.counters.draft === true ||
-    verifyKind !== "green" ||
-    spec.criteria.some((c) => c.verify === "manual") ||
-    // A `command` criterion the gate could not run is a criterion nobody checked,
-    // and a ready PR behind an unchecked criterion is the claim this step exists to
-    // refuse — so it holds the PR as a draft exactly as a `manual` criterion does.
-    spec.criteria.some((c) => c.verify === "command" && !commands.commandCriteria?.[c.id]);
+  const commands: CommandRecord = "head" in certified ? certified : {};
+  // No gate of this run judges a head verified, so the PR opens as a draft; `review` marks a certified
+  // head ready.
+  const draft = true;
 
   // Read origin, clear the branch against the forge, then push under a lease
   // bound to that read. A move between the read and the push makes the lease
@@ -323,36 +310,18 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         spec,
         // Provenance off the RECORD, so a resumed run reports it too.
         specSource: specSource(ctx.run),
-        verifyKind,
-        // `verifiedHead` is the green verdict's subject. A red record's head (or
-        // one left over from an older green) printed under a red verdict would
-        // read as "this commit passed", so it travels with a green only.
-        ...(verifyKind === "green" && v?.outcome?.verifiedHead !== undefined
-          ? { verifiedHead: v.outcome.verifiedHead }
-          : {}),
-        ...("head" in certified && certified.certifier === "direct"
-          ? { directGreen: directGreenAt(certified.head) }
-          : {}),
-        ...(v?.outcome?.reason === undefined ? {} : { verifyReason: v.outcome.reason }),
+        ...("head" in certified ? { directGreen: directGreenAt(certified.head) } : {}),
         ...(commands.commandCriteria === undefined
           ? {}
           : { commandCriteria: Object.keys(commands.commandCriteria) }),
         ...(commands.commandNotRunnable === undefined
           ? {}
           : { commandNotRunnable: commands.commandNotRunnable }),
-        // The tiers the gate excused over the base commit, from the record — the body
-        // renders its disclosure from this and never from the reason prose. BOTH steps
-        // that can excuse a tier are read: `ci` excuses the project's FULL tier under
-        // its own key, and a body that read only `verify` would print a clean PR for a
-        // run whose full tier exited non-zero and was let go on the base commit's
-        // colour. A newer `ci` verdict with no disclosure replaces an older one — the
-        // newest decided step of each kind is the claim that stands, as it is for
-        // `verifyKind`.
+        // The tiers `ci` excused over the base commit, from the record — the body renders its
+        // disclosure from this and never from the reason prose. A newer `ci` verdict with no
+        // disclosure replaces an older one: the newest decided `ci` is the claim that stands.
         ...(() => {
-          const excused = {
-            ...(v?.outcome?.preexistingFailures ?? {}),
-            ...(newestDecided(ctx.steps, "ci")?.outcome?.preexistingFailures ?? {}),
-          };
+          const excused = newestDecided(ctx.steps, "ci")?.outcome?.preexistingFailures ?? {};
           return Object.keys(excused).length === 0 ? {} : { preexistingFailures: excused };
         })(),
         // Read off the log, not a closure, so a resumed run prints the same line a live one would.
@@ -390,9 +359,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
     prUrl,
     // The FULL head this step pushed, not the 12-char prefix the reason line
     // prints. `prUrl` alone says a PR exists; this says which commit stands under
-    // it, which is the half the host's `prState` compares to the green verify's
-    // `verifiedHead` — and `verifiedHead` is a `verify` field, so there is no
-    // other place a later reader could get this from. Recorded from the same
+    // it, which is the half the host's `prState` compares to the certified head. Recorded from the same
     // `head` the push carried (`assertTree` proved it 40-hex before anything was
     // written), so `ready` never rests on prose.
     publishedHead: head,

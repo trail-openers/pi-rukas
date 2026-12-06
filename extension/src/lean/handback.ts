@@ -15,7 +15,7 @@ import { landHeldCause } from "../lean-land-review.ts";
 import { unpreparedLines } from "../lean-unprepared.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
 import type { HandlerCtx } from "./engine.ts";
-import { NO_GATE_VERDICT, handbackHeads, newestDecidedWorkStep } from "./handback-heads.ts";
+import { handbackHeads, newestDecidedWorkStep } from "./handback-heads.ts";
 import { NO_HEAD, type Rewind, originBranchHead } from "./handback-rewind.ts";
 import { validPrUrl } from "./state-outcome.ts";
 import type { Outcome, Step } from "./state.ts";
@@ -34,7 +34,7 @@ function branchLine(branch: string): string[] {
 }
 
 /** The newest DECIDED step of `state` whose outcome carries a reason. */
-function newestReason(steps: Step[], state: "verify" | "ci", kind: "red" | "green") {
+function newestReason(steps: Step[], state: "ci", kind: "red" | "green") {
   let found: string | undefined;
   for (let i = steps.length - 1; i >= 0; i--) {
     const step = steps[i];
@@ -68,12 +68,8 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
     directReviewCause(steps, onOrigin) ??
     landHeldCause(steps, newestDecidedWorkStep(steps)) ??
     endedBy(steps) ??
-    newestReason(steps, "verify", "red") ??
     newestReason(steps, "ci", "red") ??
-    newestReason(steps, "verify", "green") ??
     newestReason(steps, "ci", "green") ??
-    // A gate that never decided leaves no verdict to quote; the rule's finding is all this can say.
-    (handbackHeads(steps).reason === NO_GATE_VERDICT ? NO_GATE_VERDICT : undefined) ??
     terminalCause(steps) ??
     "the run ended without recording why";
   return reason.length > REASON_CLIP ? `${reason.slice(0, REASON_CLIP)}…` : reason;
@@ -215,7 +211,6 @@ function headFacts(rewind: Rewind, originHead: string | undefined): Heads {
 export async function handbackOutcome(
   ctx: HandlerCtx,
   post: (repoRoot: string, issue: number, body: string) => Promise<void>,
-  rewind: (verifiedHead: string) => Promise<Rewind> = async () => ({ shipped: false }),
   /** Where origin's branch stands, read by this step. Seam for the test to drive. */
   readOrigin: (
     ctx: Pick<HandlerCtx, "repoRoot" | "issue" | "run">,
@@ -226,25 +221,23 @@ export async function handbackOutcome(
     // This step never throws, so a body that failed to build is reported like a refused post.
     const prUrl = prUrlFromLog(ctx.steps);
     const heads = handbackHeads(ctx.steps);
-    // The rewind runs BEFORE the body is built, so the comment states where origin stands after it. The
-    // draft-publish arm takes none: nothing moved, and origin is never asked.
-    let moved: Rewind | undefined;
+    // Nothing moves on this route: origin is read, and the comment says what it holds, uncertified. The
+    // draft-publish arm takes no read: nothing moved, and origin is never asked.
     let originHead: string | undefined;
     let onOrigin: string | undefined;
+    let moved: Rewind = NO_HEAD;
     if (heads.applies && heads.shippedHead === undefined) {
-      moved = heads.verifiedHead === undefined ? undefined : await rewind(heads.verifiedHead);
-      // Read AFTER the rewind, so it is origin's post-move value.
       onOrigin = await readOrigin(ctx);
       originHead = onOrigin ?? heads.fallbackHead;
       // `NO_HEAD`'s `reason` describes a push that did not run; this answers why the head origin holds
       // was never certified.
-      moved ??= { ...NO_HEAD, noHeadReason: handbackHeads(ctx.steps, onOrigin).reason };
+      moved = { ...NO_HEAD, noHeadReason: handbackHeads(ctx.steps, onOrigin).reason };
     }
     // The draft-publish arm's facts are the run's own publish record, so an unreadable origin cannot swallow
     // the line that says the head is unverified.
     const facts: Heads = heads.shippedHead
       ? { render: true, shippedHead: heads.shippedHead, shippedVerified: false }
-      : headFacts(moved ?? NO_HEAD, originHead);
+      : headFacts(moved, originHead);
     const { render, ...record } = facts;
     body = handbackBody(ctx.issue, {
       needed: neededFromLog(ctx.steps, onOrigin),

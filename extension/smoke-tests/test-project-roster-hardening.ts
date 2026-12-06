@@ -19,8 +19,6 @@ import {
 } from "../src/lean/verify-roster-command.ts";
 import { arbitrateTierWithRoster } from "../src/lean/verify-roster.ts";
 import type { VerifyExec } from "../src/lean/verify-types.ts";
-import { runVerify } from "./lib/lean-verify-fixture.ts";
-import { PASS_TIER } from "./lib/lean-verify-tiers.ts";
 
 const SELF = "test-project-roster-hardening.ts";
 let exit = 0;
@@ -180,43 +178,6 @@ for (const [what, xml, want] of CASES) {
     );
   }
   rmSync(root, { recursive: true, force: true });
-}
-
-const FILE = "tests/test-a.sh";
-const NAME = `${FILE}::flaky`;
-{
-  // End to end: a head report that lists the passing attempt first is still a failure, and the base
-  // passed that test, so the run broke it.
-  const r = await runVerify({
-    issue: 2438,
-    implement: true,
-    config: { fast: PASS_TIER },
-    roster: {
-      files: [FILE],
-      basePassed: [NAME],
-      headReportXml: suite(
-        `<testcase classname="${FILE}" name="flaky"/><testcase classname="${FILE}" name="flaky"><rerunFailure/></testcase>`,
-      ),
-    },
-  });
-  assert(
-    r.outcome?.kind === "red" && (r.outcome.reason ?? "").includes(NAME),
-    `(retried) a retried head failure on a base-green test is red (got ${r.outcome?.kind ?? `threw: ${r.threw?.message}`})`,
-  );
-}
-
-{
-  // End to end: the base listing git refused hands back with its own clause.
-  const r = await runVerify({
-    issue: 2438,
-    implement: true,
-    config: { fast: PASS_TIER },
-    roster: { files: [FILE], basePassed: [NAME], headFailed: [NAME], baseDepListingRejects: true },
-  });
-  assert(
-    r.outcome === undefined && /dependency listing could not be read/.test(r.threw?.message ?? ""),
-    `(listing) an unreadable base dependency listing hands back naming it (got ${r.outcome?.kind ?? `threw: ${r.threw?.message}`})`,
-  );
 }
 
 if (exit !== 0) process.exit(exit);

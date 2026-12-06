@@ -85,7 +85,7 @@ await row(assert, "T an ordinary file", { onCtx: onHead("src/agents.ts") }, "");
   );
 }
 
-// (N) no certificate.
+// (N) no certificate: a throw carries none.
 {
   const threw = await run({
     over: {
@@ -97,22 +97,6 @@ await row(assert, "T an ordinary file", { onCtx: onHead("src/agents.ts") }, "");
   assert(
     threw.threw !== undefined && threw.outcome === undefined,
     `(N) a throw is still a throw (${threw.outcome?.kind})`,
-  );
-  const ordinary = await run({
-    onCtx: (ctx) => {
-      const head = ctx.steps.find((s) => s.state === "direct")?.outcome?.directHead;
-      ctx.steps.push({
-        key: "7:verify:0",
-        state: "verify",
-        startedAt: 1,
-        outcome: { kind: "green", ...(head === undefined ? {} : { verifiedHead: head }) },
-      });
-    },
-  });
-  // The ordinary route has no review left: its refusal names why, and it carries no certificate.
-  assert(
-    ordinary.outcome === undefined && /not direct-only/.test(ordinary.threw?.message ?? ""),
-    `(N) an ordinary run is refused by name and carries none (${ordinary.threw?.message})`,
   );
 }
 

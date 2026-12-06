@@ -77,7 +77,6 @@ const gather = (steps: Step[], fix?: ProofFacts["fix"]) => {
       }),
     }),
     facts,
-    false,
   );
 };
 

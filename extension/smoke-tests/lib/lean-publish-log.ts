@@ -22,11 +22,10 @@ import type { Step } from "../../src/lean/state.ts";
 /** The acceptance test the run froze, committed at HEAD (the fixture writes the file). */
 export const TEST_FILE_CONTENT = "#!/bin/sh\nexit 0\n";
 
-/** The step log a run carries when it reaches publish: a delivered direct head, and a `verify` when given. */
+/** The step log a run carries when it reaches publish: a delivered direct head. */
 export function logFor(
   issue: number,
   o: {
-    verify?: { kind: "green" | "red"; head?: string; reason?: string } | undefined;
     commandCriteria?: Record<string, string>;
     preexistingFailures?: Record<string, PreexistingTierRecord>;
     extraSteps?: Step[];
@@ -58,22 +57,6 @@ export function logFor(
       outcome: { kind: "delivered", directHead: head },
     },
   ];
-  if (o.verify !== undefined) {
-    steps.push({
-      key: `${issue}:verify:0`,
-      state: "verify",
-      startedAt: 4,
-      outcome: {
-        kind: o.verify.kind,
-        ...(o.verify.reason === undefined ? {} : { reason: o.verify.reason }),
-        ...(o.verify.kind === "green" ? { verifiedHead: o.verify.head ?? head } : {}),
-        ...(o.commandCriteria === undefined ? {} : { commandCriteria: o.commandCriteria }),
-        ...(o.preexistingFailures === undefined
-          ? {}
-          : { preexistingFailures: o.preexistingFailures }),
-      },
-    });
-  }
   return [...steps, ...(o.extraSteps ?? [])];
 }
 

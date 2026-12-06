@@ -14,31 +14,29 @@ a model's recollection of what happened.
 
     ready → direct → publish → review → ci → land
 
-Every state in that walk has a handler. A review that fixed its head re-enters
-`verify` before it goes to `ci` — see [`review`](#the-steps). A direct-only run (its head delivered by
-`direct`, no `verify` decided) goes `review → handback` unless `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` is set and
-its certificate is clean: then `review` marks the PR ready, the run goes to `ci`, and `land` merges the
-certified head. Any other outcome hands back at `review`, naming the certificate's causes.
+Every state in that walk has a handler. Every run is direct-only: the head is the one `direct`
+delivered, and no other gate judges it. `review` is the proof review of that head. Unless
+`PI_ENSEMBLE_LEAN_DIRECT_LAND=1` is set and its certificate is clean, the run goes `review → handback`
+and reports the certificate's causes. With the switch on and a clean certificate, `review` marks the PR
+ready, the run goes to `ci`, and `land` merges the certified head.
 
 | Step | Who | What it does |
 |---|---|---|
 | `ready` | driver | Proves the run's base is a commit, then judges the **repository's setup** there before the issue is read or any model is called: `.pi/work.json` present and loadable **at that sha**, `verify.test` set, and a roster that can get a report. A setup fault is the `setup` outcome: the run ends `handed-back` (exit 10) with no reporting step, so nothing is posted on the issue, and the headless result carries `failure.kind: "setup"` ([headless.md → The `failure` object](headless.md#the-failure-object)). Then it fetches the issue, parses its `pi-spec v1` block and judges readiness; a failure there, or a base that is not a commit, is a `fail` outcome. |
 | `direct` | builder (a `developer` child) | **The one attempt at the issue.** `ready`'s `ok` comes here: one developer seat reads the problem statement and the criteria text, and its brief says that no acceptance test of this run exists, and that a test file it writes is reverted, so the attempt ships source only. The fold keeps source only, so a path the project would call a test is reverted by the reset and named on the report rather than kept. A commit the fold made is **delivered** — to `publish` with the red marker set, so the PR goes out as a draft, and from there to `review`, which is the first verdict these bytes are judged by. The attempt's own gate runs as **telemetry on the step** and never routes: an unreadable tree, a toolchain canary that no longer judges, a roster that declines to grade or comes back red, a roster in which no test passed at head (`unknown`, never green, even when the base failed every one of the same tests: such a roster proves nothing about the head; the record counts the passing tests, and a stored green that cannot show one, including an older record whose failures reach the 200-name cap, certifies nothing, withholds the shadow certificate under `roster-no-pass` and is shown to the proof reviewer as `unknown`; the certificate's schema is 3, and a certificate stored under an older schema is dropped on load, never refused; in the proof-fix loop such a gate is read again for its test ids, and a round passes only when no id is new and every other leg says what it said before), a tier it could not start, a base probe it calls unusable and a command leg that could not run are each recorded with the leg's own words under `outcome.directVerify`, and the head is never discarded, never handed back, and never bills a builder for a red the mainline authored. Nothing kept — an empty answer, or a child that wrote only tests — **hands back** as `direct-empty` (exit 10, [headless.md](headless.md)). The round is billed as the build round it is (the edge entering `direct` spends `buildAttempts`, because a developer went on the wire), and a ceiling-stopped child is re-bought at most once and only while that purse still has a round; a child that died mid-flight still delivers whatever the fold could keep. Submodules the base carries are populated after every reset (`clean -fdx` de-populates them), and by default they come from the SUPERPROJECT — its module store under `.git/modules/<path>`, else its populated checkout — with the source computed by the harness and never read from the base's `.gitmodules`, so an offline host is not a reason to hand back; only the first level is seeded, a deeper one is used only where the superproject already holds it, and a submodule this host never had is not fetched but disclosed by path in the step's reason — bounded to eight paths with the rest collapsed to `(+N more)` so a long list cannot push the disclosure off the end of a clipped reason, worded as what the superproject itself holds, and marking separately the case where the state could not be read at all (an unreadable read is a failure disclosed as one, never the clean answer an empty one would be). A submodule the step was ASKED to populate and could not is the same hand-back. |
-| `verify` | driver | The run's own gate, no model in it: clean tree, a compiler canary, then `verify.fast` / `verify.full`, then the spec's `command` criteria. `green` or `red`.  A tier red at HEAD re-runs once (a flake is excused on a green re-run); still red, it is re-run at the run's base commit in a throwaway checkout, and a base that is not red leaves the tier's own red standing. A base that IS red is excused by ONE rule, stated in full once and applied by both `verify` and `ci`: compare the WHOLE FAILURE LINES of both runs — every line each run printed, trimmed, with that run's own tree root stripped from the front of its path, and grade the tier `green` (the failures recorded as `preexistingFailures` and disclosed in the PR body) **only when every head line is one the base printed, verbatim** — not by colour alone, and over EVERY line the head printed, not merely the lines the classifier reads. Nothing else is folded, normalised or discounted. The refusals beside it: any line past the classifier's own scan window on either side; a tier whose re-run or a base run that observed nothing; a base red shaped like an unprovisioned tree; two trees that are one tree; an empty recognised set on either side; a record the step log's reader would refuse — every one of these keeps the `baseline red:` hand-back. What hands back, by design: any head line the base did not print, INCLUDING the ones the classifier cannot read — a bare `killed` or `Exit code: 1`, a jest `●` block, a `# not ok 9` TAP comment, a zero-width character inside a name — so too a PR that adds passing tests to a suite already red at base (its pass-count summary is a head-only line), renumbered TAP/bats output, a moved pass-count or duration line, and a `Command failed: <cmd>` echo that quotes a command other than the one both runs ran. Every one is a hand-back, never a green. Neither arm bills a build round. | **The project's own tests are a fourth thing the step judges** (#2428, #2439): before the tiers, `verify` runs the project's pre-existing suite — every file `verify.testDir` + `verify.testGlob` names at the run's BASE commit **at any depth below it** (#2439: the listing is recursive, because a real project keeps its tests under `tests/unit/` and a package-internal directory, and the record lists at most 200 of them while `fileCount` carries the true number) — matched on the BASENAME and listed with `git ls-tree` so a file the run added is never called pre-existing, through `verify.roster`, or the command DERIVED from `verify.test` by deleting one whole-word `{file}` and appending `--junitxml={report} {dir}` (so `pytest -q {file}` becomes `pytest -q --junitxml={report} {dir}`, never a run against a path literally called `{file}`), read through its JUnit report for the per-test names. It runs once in the worktree, and once in a throwaway checkout of the base **only when the head run failed a test**: a head run the roster accepted with nothing failing has no comparison left for a base suite to make, so the base leg is skipped and the record says so (`baseSkipped`, `baseTotal` 0) rather than showing a base nobody ran. The same argument skips a **configured `verify.full` tier** whose words are exactly the roster's command minus the roster's own two additions (#2620): one accepted green head run of that command that exited 0 already produced the verdict, so the tier loop does not execute it again, the record says `fullSatisfied`, and the green reason leads with `verify.full was not run again — the roster's head run covered it`. The comparison is word-for-word against the roster's own argv, with one allowance (`PI_ENSEMBLE_LEAN_FULL_TIER_OPERAND`, on by default): the report pair the step appended — `--junitxml` over its report, then the tree, whether the flag is its own word or glued to its path — is the only thing the tier may leave out, and in its place the tier may name one directory of that tree — either the path the renderer itself spelled under it, or a single relative segment in the same shape `verify.testDir` admits for a configured test directory — because a project's full tier is its own runner pointed at a directory and the whole-tree run covered it. A bare word unrelated to the tree, an absolute path, a parent segment, `./tests`, a nested path or a trailing slash is a different operand and runs. Wherever that pair is the project's own writing rather than the step's addition, nothing was left out and the tier must be the command verbatim. The tier runs as today on any other difference — quoting, an extra flag, a shell chain, an env prefix — or a red roster head. Recursion is the ROSTER's boundary alone — `verify.testDir`/`verify.testGlob` still refuse a submitted acceptance test that is not directly inside `testDir`. The report is the ONLY source of those names: a bounded output tail carries a summary and elides every per-failure marker, so a roster built from one would report zero tests and read as a pass. The verdicts, in order of precedence: a name the base passed and head fails is a **red naming the test**, and the roster outranks the whole-line baseline excuse above, in `verify`'s tiers and in `ci`'s full tier alike — a line match may not excuse a regression the roster watched happen (the tier's raw failure line is compared with the roster's JUnit label, so this fires only for a runner whose failure line is its label; pytest's, cargo's and go's are not); a name that failed at the base on both sides is **not charged**; a name head fails that the base neither passed nor failed is this run's, because the base cannot vouch for it. Then the **base version of every pre-existing test file the run edited** is re-run against the head code (`git show <base>:<path>` put at the file's own path for its run and the head copy — bytes, mode and mtime — put back after, so the gate's own bytes are never reported as a tier leaving the tree dirty, and a runner that only runs a file where it lives (a cargo wrapper, pytest's conftest) sees the path it knows): a file whose base version is red there is a contract the run changed under its own tests' feet — no build round can make the old expectation pass, so it is not a red: the step records it under `projectRoster.baseVersionRed` (at most 20 files; more is a hand-back) and the run goes on to review. Every review seat — the adversarial reviewer and the lenses, on both passes — also reads the roster's summary off the newest green `verify`: the tests run at head and at the base, the base-failing names and the newly failing ones (at most 50 names each, beside the record's count, which is a floor once a list reaches the record's 200-name cap; a full base list makes the newly failing comparison `not determinable`), or `Project tests: not run` when that verify carries no roster (`lean/review-roster.ts`). Every review seat is told which files need an explicit acceptance; the adversarial reviewer grants one by ending its reply with ONE fenced block whose info string is exactly `lean-test-accept v1`, holding a JSON array of `{"path", "reason"}` — a structured record, never prose — which the step records as `review.accepted`, each entry bound to the head that pass read. Land passes only when the NEWEST decided review accepts every such file on the head the newest green `verify` certified, so an earlier review's grant, or one about bytes a later push replaced, never carries; otherwise the run hands back naming each file (`lean/review-test-accept.ts`). What hands back rather than grading: no `verify.test` and no pair to enumerate or run with, an empty enumeration, a runner that wrote no report, a report naming no test, a run with no exit status, and an edited file whose base version cannot be read — each `VerifyInfraError` at exit 10, none of them a red and none of them a green, because a gate that rests on tests nobody ran is the failure this step exists to refuse. And the land gate reads the RECORD, not the verdict: a newest green `verify` with no `projectRoster`, an empty one, or one whose `baseVersionRed` files the newest review did not accept, does not reach `landed`, and the refusal names the roster rather than saying "verify not green". The lever: [configuration.md](configuration.md); parser, the recursive listing, both runs and the comparison: `extension/src/lean/verify-roster.ts`.
-| `review` | both gates, driver-routed | The run's gate. One report-only adversarial pass and one six-lens round at a resolved commit from origin — the full review. Only a blocking verdict from the adversarial gate, or a lens row at the run's resolved review threshold, buys the wave: ONE fixer, given every blocking finding at once, in a disposable worktree of its own, then ONE re-review — the whole branch when pass 1 carried a CRITICAL (a row in either tier, `reported` or the discounted `advisory`), since the layer retires that class on a complete full round only and a delta can never clear it; otherwise a delta over the fix, which answers each blocking row ADDRESSED or NOT ADDRESSED. That upgrade REPLACES the delta round. An `REVIEW_INCOMPLETE` re-review is re-bought ONCE, behind a FRESH read of the step clock (a step already past its bound routes `fixed`, disclosed, rather than throwing); a round-cap or streak verdict is another component's budget and buys nothing. There is no second wave. Both gates clean passes, on one of two kinds: `done` when no fix wave ran, which goes to `ci`, or `fixed` when the wave integrated and pushed commits, which goes back through `verify` — the green `ci` demands has to be about the head the PR stands on. Anything else throws and the run hands back, with a named cause: a blocking finding the wave did not address, a CRITICAL the fix introduced, a fix that changed nothing, a round that ran no lens, a gate with no verdict, a re-review that did not range over the fix, a child its budget stopped. **What the review children see:** all three seats — the six lenses, the adversarial reviewer and the fixer — read the issue's prose with its `pi-spec v1` block stripped and bounded like any other issue block, and the spec's acceptance criteria as their **own section, printed in full**, so a long statement can no longer cut the criteria (or the statement's own tail) by competing with the block for one bound; that section opens with the spec's **`problem`**, printed in full under its own cap beside the list under its own, each saying which of the two was cut (`…(problem truncated)` / `…(criteria truncated)`), so a statement past the prose bound still reaches every seat. A spec that parses with no criteria renders no section at all — the statement is gated on at least one row beside it, so the seat keeps today's raw bounded fallback — and on a real run that shape cannot arrive: `readiness()` (`lean/spec.ts`) refuses a spec with no acceptance criteria at the `ready` step, before any review seat is bought. An issue with no parsable block, or with an unterminated fence, gets no criteria section and the prose exactly as before. |
-| `ci` | driver | Observes the pipeline: the forge's required-check verdict (`mergeStateStatus` + `gh pr checks`) read at the PR head, and the project's full tier run in the run's worktree — both about the newest decided `verify`'s `verifiedHead`, which the disk is re-read against immediately before the tier. The forge is **polled**, not read once: both reads re-issue every 60 s while any row is still running (`pending`/`queued`/`in_progress`/`waiting`, or a state this step has never seen), because a check that has not finished is not a check that failed and grading one red hands the run back on code that is not broken. `green` needs `mergeStateStatus` `CLEAN` with every row passing; `red` names the rows that actually failed or came in `skipped`/`neutral`, or reports a PR that is not `OPEN`, no rows at all, or a head that moved off the verified one — the head is re-read on every poll and the poll that sees the move settles the step. The wait is bounded by `budgets.ci.minutes` (the tier keeps its own separate bound of the same size afterwards), and a wait that expires — or reaches the run's cycle deadline — **throws** `VerifyInfraError` naming the checks that never finished, so the run hands back; a worktree that has moved off that head throws too.  A red full tier is excused by the same LINE rule `verify` applies — every WHOLE FAILURE LINE the shared classifier reads from the head run, trimmed and with its tree root stripped, printed verbatim by the base, from a tier run that observed the work: a killed, un-startable or buffer-overflowed full tier never excuses, it keeps its red. `ci` always re-probes the base in its own throwaway checkout and excuses only on that probe's output; it never replays a `verify` record, and no recorded `baseNames`-style set — not even a byte-identical command from the newest decided verify — buys it a shorter path; the newest verify's project-test roster can only refuse the excuse, for a name it saw passing (the `verify` row above says when that comparison fires). The cost is one extra tier run per red full tier. |
+| `review` | driver | The proof review of the delivered direct head (`lean-direct-proof-review.ts`): the adversarial seats judge the head, and its shadow certificate is written. A clean certificate with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` goes to `ci`; any other verdict hands back. |
+| `ci` | driver | Observes the pipeline: the forge's required-check verdict (`mergeStateStatus` + `gh pr checks`) read at the PR head, and the project's full tier run in the run's worktree — both about the direct head `review` certified, which the disk is re-read against immediately before the tier. The forge is **polled**, not read once: both reads re-issue every 60 s while any row is still running (`pending`/`queued`/`in_progress`/`waiting`, or a state this step has never seen), because a check that has not finished is not a check that failed and grading one red hands the run back on code that is not broken. `green` needs `mergeStateStatus` `CLEAN` with every row passing; `red` names the rows that actually failed or came in `skipped`/`neutral`, or reports a PR that is not `OPEN`, no rows at all, or a head that moved off the verified one — the head is re-read on every poll and the poll that sees the move settles the step. The wait is bounded by `budgets.ci.minutes` (the tier keeps its own separate bound of the same size afterwards), and a wait that expires — or reaches the run's cycle deadline — **throws** `VerifyInfraError` naming the checks that never finished, so the run hands back; a worktree that has moved off that head throws too.  A red full tier is excused by the same LINE rule `verify` applies — every WHOLE FAILURE LINE the shared classifier reads from the head run, trimmed and with its tree root stripped, printed verbatim by the base, from a tier run that observed the work: a killed, un-startable or buffer-overflowed full tier never excuses, it keeps its red. `ci` always re-probes the base in its own throwaway checkout and excuses only on that probe's output; it never replays a `verify` record, and no recorded `baseNames`-style set — not even a byte-identical command from the newest decided verify — buys it a shorter path; the newest verify's project-test roster can only refuse the excuse, for a name it saw passing (the `verify` row above says when that comparison fires). The cost is one extra tier run per red full tier. |
 | `land` | driver | The one irreversible act. Refuses unless the run may merge ([below](#who-may-say-that-a-run-merges)), no path a person has to merge changed, a review completed on that exact head and left no blocking finding, the forge's merge evidence is clean, and the PR head equals the verified head; then merges squashed through the adapter, pinned to that head, and reads the result back. `merged` or `refused`; it never throws. |
-| `handback` | driver | Ships the last verified head, then posts one issue comment saying what the run still needs and ends the run. |
+| `handback` | driver | Ships the head the run delivered, unverified, then posts one issue comment saying what the run still needs and ends the run. |
 
 Three refusals sit beside the main line: `decline` posts the rules an unreadable,
 missing or unready spec failed and ends the run `not-ready`, a `setup` refusal at `ready`
 ends it `handed-back` naming the repository's fault and posting nothing, and any
 handler that throws ends the run `handed-back` with `handler error at <state>: …`.
 
-The load-bearing rule: only `ci` + `green` enters `land`, and even then the
-engine re-reads its own log — the newest decided `verify` **and** `ci` must both
-be green and no `draft` marker may be standing. Green is the only verdict that
-clears a draft.
+The load-bearing rule: only `ci` + `green` enters `land`, and even then the engine re-reads its own
+log — the direct head's certificate must be clean for the head `land` merges, and no edited test may
+stand unaccepted on it. No gate of the run clears a draft by itself: the certificate does, through `review`.
 
 Every child lean dispatches — the `developer` seats (the direct builder, fixer),
 the `code-review-specialist` lenses, and the `adversarial-developer` pass — runs
@@ -493,11 +491,8 @@ makes the wall clock inert, and the step says so.
 **A review that threw over a green head is still a handback.** Every throw site of
 `reviewOutcome` is read the same way: the bound stop, the budget stop, a refused re-review,
 the lens-did-not-run refusals, the head-identity and entry assertions, and the config, issue
-and threshold loads. Where the run's newest DECIDED `verify` certified a head, that head is not
-discarded: the run is routed into the reporting step, which rewinds origin to it under the existing
-lease and keeping-ref rules and records `shippedHead` with `shippedVerified: true`, or, where the
-rewind cannot be done safely, records it as the unshipped head with the refusal's own reason and
-pushes nothing. Either way the run ends `handed-back` at exit **10**. There is no `publish` and no
+and threshold loads. The run is routed into the reporting step, which records the head origin holds,
+uncertified, and pushes nothing. The run ends `handed-back` at exit **10**. There is no `publish` and no
 `ci` arm for a head whose review did not complete, and no such head ever lands: `land` stays gated
 on a decided green `ci` and a review done. The named reason rides the thrown message, so the
 terminal cause line and the handback comment both carry it, and `issues[].reviewComplete` stays
@@ -546,8 +541,7 @@ incomplete re-review** — the reading taken before the fixer ran is not live by
 dispatches no further reviewer or fixer. What happens next depends on what had been reviewed — a stop
 before the first six-lens round completes **hands back** (nothing has been
 reviewed); a stop after a complete, unblocked first round **proceeds** to `ci`;
-a stop after the fixer pushed routes **`fixed`**, back through `verify`, because
-origin holds a head the gate has not re-read. The step records
+a stop after the fixer pushed hands back, because origin holds a head the review has not re-read. The step records
 `outcome.reviewBound` — `{ wave: "full" | "fix", unreviewedLanes, reason }` — and, on the
 forge channel, posts **one PR comment** listing the lanes it never judged (a lane list,
 plus `adversarial re-review` where that pass never ran): `publish` runs *before*
@@ -627,8 +621,8 @@ before the caller's kill.
 
 The **routed report** is the exception to "nothing runs past the line", and the one
 step that therefore needs its own wall. When the clock stops a working step whose
-newest work entry is a `fixed` review, the run is not stamped where it stands: it is
-routed into `handback`, so the comment, the rewind and the head fields actually run.
+newest work entry is a review, the run is not stamped where it stands: it is
+routed into `handback`, so the comment and the head fields actually run.
 That report is exempt from the stop test and
 is not started through the step machinery, so it is unbounded by both the step
 budgets and the clamp — it is bounded instead at `handoffReportBoundMs()`, the
@@ -675,34 +669,23 @@ reads one document. The fields `work` never writes are **`prState`**, the
 
 | `prState` | When |
 |---|---|
-| `ready` | publish recorded `draft: false` AND the newest DECIDED `verify` is `green` with `verifiedHead` **equal** to publish's `publishedHead`, AND no DECIDED `ci` has gone against it. A run with **no `ci` step** is unjudged by the pipeline, not refused — a `ci` that ran blocks `ready` only when its newest step was not green |
+| `ready` | publish recorded `draft: false` AND the direct gate's certificate covers the head publish shipped, AND no DECIDED `ci` has gone against it. A run with **no `ci` step** is unjudged by the pipeline, not refused — a `ci` that ran blocks `ready` only when its newest step was not green |
 | `draft` | publish recorded `draft: true`, or any half of the `ready` evidence is missing |
 | `none` | no decided `publish` step left a PR URL |
 
 Both sides of that rule are typed records (`Outcome.publishedHead` is the full
-40-hex head the step pushed; `verifiedHead` is the green's subject) and neither
-is read out of prose. The rule is publish's own — it will not push at all over a
-green about a different commit — restated as a report. `ready` is the only thing
-that earns a handoff cap, and it does not earn it alone:
-**`awaiting-human-merge` means `ready` with every review lens judged, on the head the PR now
-stands on**, so a `ready` PR whose NEWEST `review` step recorded a stop at its own clock — any
-lane list, empty included — or ended by a throw that recorded no verdict at all, or sits BEHIND
-a `publish` that ran after it without covering the head the PR stands on (`machine.ts` re-runs
-`publish` after a `fixed` review (`→ verify → publish`), which re-attests the head its `integrate` pushed — so the check is head IDENTITY, not position: a returned review whose record names its fix
-wave's head is complete only when the newest decided `publish`'s head IS that wave's head,
-and a record naming no head of its own push (a plain `done` pushed nothing, or a `fixed`
-whose `waves` name nothing usable) must sit ahead of every `publish` attempt, decided or
-not), or whose log holds no `review` step at all (the machine
-sends `publish` → `review`, so a review the deadline stopped short of dispatching judged
-nothing), or — with the project roster on — whose newest green `verify` lists an edited
-pre-existing test under `baseVersionRed` that the newest review did not accept on the
-verified head, reports
-**`review-incomplete`** with `reviewComplete: false` instead (same exit 10, its own
-`awaiting-human-merge` cap). `reviewComplete` is `true` only where
-the step's own record says the review finished on the head that shipped, and `false` is
-never a default: a review that died before pass 1 read no lens, a stop that named no lane is still
-a stop, and a log with no `review` step is a review that never ran — none of them report a
-finished review. A throw is not a cap's subject: the run that threw never reached a ready PR, so it
+40-hex head the step pushed; the certificate's head is the direct head it judged)
+and neither is read out of prose. `ready` is the only thing that earns a handoff
+cap, and it does not earn it alone:
+**`awaiting-human-merge` means `ready` with a completed review on the head the PR now
+stands on**. The newest `review` step must have returned `done`, and no `publish`
+after it may leave a head the review did not judge. A review that stopped at its own
+clock records `reviewBound`; a log with no `review` step never reviewed; and an edited
+pre-existing test the review did not accept on that head is unfinished too. Any of
+these reports **`review-incomplete`** with `reviewComplete: false` instead (same exit 10,
+its own `awaiting-human-merge` cap). `reviewComplete` is `true` only where the step's own
+record says the review finished on the head that shipped, and `false` is never a default.
+A throw is not a cap's subject: the run that threw never reached a ready PR, so it
 carries no `review-incomplete` string and no `reviewComplete` key at all, only `failure` and the
 handback's own head lines. Which reading decides — identity of the record's own wave head (behind a
 judged round), or log position for a record that names no head of its own push — is stated
@@ -786,7 +769,7 @@ the run drops it and changes nothing else.
 not make. The project's CI runs after `review`, so it is not in the record, and a certified
 head is one that would still have to pass it. A `test` criterion is counted and not held
 against the head, because the direct route freezes no test for it. To count heads offline, take
-each run's newest `review` step on a run whose `direct` step `delivered` and no `verify` decided;
+each run's newest `review` step on a run whose `direct` step `delivered`;
 one without the field counts as not certified.
 
 **The moved head.** On a direct-only run the `review` step also saves `directMoved` when the branch is
@@ -796,55 +779,16 @@ about a head that gate did not read. Where origin was read, origin's head decide
 reading counts only for that very head. **Rollback:** a run that died mid-review after a move cannot be
 resumed by a binary older than this field; that binary refuses to load the run.
 
-**The verified handback.** A `review` step whose fix wave pushed is the one edge in
-the table that puts bytes on origin's branch that no gate has certified: the run is
-then routed back through `verify`, and if anything stops it before that step runs —
-the between-steps deadline, the step cap, a handler that threw, a table edge — origin
-is left holding a head the shipped record cannot vouch for. The handback answers that
-from the LOG, not from the stop cause: when its newest work step is `review` with kind
-`fixed` and no later decided `verify` exists, it first keeps the unverified head
-reachable under `refs/lean/unverified/<issue>`, then rewinds origin's branch to the
-newest decided green `verify`'s head with a lease-pinned atomic push
-(`--atomic --force-with-lease=<branch>:<held>` on an UNFORCED branch refspec), where `<held>` is
-the head this step read off origin — so the lease guards the window between that read and
-the push, and a branch that moved inside it is refused. `--atomic` is what makes the refusal
-move nothing: without it git applies each ref on its own, so a refusal of the leased branch
-still wrote the unleased keeping-ref. With it, a lease refusal moves neither ref. A branch that had already moved
-before the step read it is read at its new value, so the lease matches and the rewind
-runs, keeping the head it displaced under `refs/lean/unverified/<issue>`. The refspec
-being unforced is what makes that true: `git push` does not consult the lease for a
-refspec carrying a leading `+`, so a forced rewind force-updates a branch somebody else
-moved whatever the lease says. A rewind is a non-fast-forward move by definition, and the
-lease names the value this step just read off origin, so the lease alone authorises exactly
-that move — which `test-lean-rewind-lease-binds.ts` pins three ways: a read-then-move race
-refused by the lease, a moved branch refused by the transport, and a satisfied lease landing.
-Before any arm may call a head
-verified the step asks git that the green's `verifiedHead` is a commit OBJECT this clone
-holds — shape is not existence, and that value arrives from a child's verdict through the
-on-disk state file — so a record cannot certify bytes nobody can resolve. The step's outcome
-then names the
-facts: `shippedHead`, `shippedVerified`, and when they differ, `unshippedHead` with
-`unshippedReason`. When the push is refused — by the lease, or by git failing for any
-other reason before it reached the lease — nothing is moved, and the record names the
-head origin holds with git's own reason beside it, so an operator can tell "someone
-moved my branch" from "the clone could not read that commit". Where origin already
-holds the certified head the step pushed nothing, and the record says so without
-calling the shipped head unverified. Where the rule fires and the log names no green
-head at all, the step records the head origin holds as read after the step, with
-`shippedVerified: false` and the rule's own `unshippedReason` — so
-a consumer keys on `shippedVerified` and never on `shippedHead` alone. The third state is
-where the rule never spoke about a head: `shippedHead`
-is absent and `shippedVerified` is absent with it, which is how a record says "this run's
-handback was not a rewind" rather than "it was one that found no head". The host's own
-reading of the same facts is `issues[].gates.handback.verified`, a `boolean | null` whose
-`null` means the projection has no answer (`work-lean-gates.ts`), present only when
-`features.leanGates` is reported ([headless.md](headless.md)). Every other handback is
-unchanged. The rule ships default-on with no switch of its own; the rewind's push is
-unforced and `--atomic`, so the lease is what authorises the move.
+**The handback's head.** A handback reads origin's branch once, after any review fix wave, and
+records the head origin holds as `shippedHead` with `shippedVerified: false`. Nothing vouches for
+a head a review did not complete on, and nothing is rewound: a fix wave's commits stay on origin,
+named as unverified. The host's reading of the same fact is `issues[].gates.handback.verified`, a
+`boolean | null` whose `null` means the projection has no answer (`work-lean-gates.ts`), present only
+when `features.leanGates` is reported ([headless.md](headless.md)).
 
 ### Republishing to the PR the run's own `publish` opened
 
-A review fix wave that pushes routes a lean run back through `verify` into `publish` again, and there the step finds origin holding the sha its own previous `publish` wrote, with the forge's single unsettled row for the branch being the PR that same run opened. The lease check has to tell that apart from a branch somebody else is working on.
+A review fix wave that pushes routes a lean run back into `publish` again, and there the step finds origin holding the sha its own previous `publish` wrote, with the forge's single unsettled row for the branch being the PR that same run opened. The lease check has to tell that apart from a branch somebody else is working on.
 
 `pushLeaseTarget` (`lean/publish-republish.ts`) now compares three sources before it
 calls a row somebody else's: origin's ref for the branch, the `publishedHead` and
@@ -872,8 +816,8 @@ beside it against a real origin.
 
 ### The publishable-branch guard, and the mainline it refuses against
 
-All three sites that force-push the run's branch — `publish`, the review step's fix
-push, and the rewind above — ask one guard first (`assertPublishableBranch`,
+Both sites that force-push the run's branch — `publish` and the review step's fix
+push — ask one guard first (`assertPublishableBranch`,
 `lean/publish-deps.ts`), because the branch they push is state-file data: `main` is
 a legal ref name, so legality is not permission. The guard asks its rules in order:
 the ref's charset, then the `lean/` prefix, then the mainline — and the pushed
@@ -913,8 +857,7 @@ request wins — which is what makes an unreadable mainline a bounded round of c
 refusal rather than a publish step that never answers.
 
 **A handback comment** on the issue, in this order of usefulness: the newest
-budget breach **that no step other than a report (`handback`, `decline`) is newer than**, else the newest red `verify` reason, else the newest red `ci`, else the
-newest green verdict, else the last error; then the review fix wave's
+budget breach **that no step other than a report (`handback`, `decline`) is newer than**, else the newest red `ci`, else the last error; then the review fix wave's
 `Pre-fix head:` and range when one was recorded, `Branch:` and `PR:` (or "no PR yet"). A comment that could not be posted is
 recorded; it never changes the verdict.
 
@@ -934,7 +877,7 @@ verb only, and it is stored when the run is created, so a resume keeps it.
   separately." The result carries `localVerification: "not-configured"`.
 - When `direct` keeps no source change the run hands back as `direct-empty`.
 - Still a setup refusal: an invalid `.pi/work.json`, a base that states some test commands but not a usable
-  `verify.test`, and `PI_ENSEMBLE_LEAN_DIRECT_REVIEW=0`.
+  `verify.test`.
 - A record that holds only the setup refusal gives way to a run started with `--unprepared draft`.
 - `.pi/lean-state/` is added to the clone's `.git/info/exclude`, so `git status` stays clean.
 
@@ -1148,8 +1091,7 @@ review keeps the `review-incomplete` cap. Pinned by
 ## Limits today
 
 - **`review` is a gate, not a grant.** It runs both gates against a commit read
-  from origin and can only pass (`done`, or `fixed` after a round that pushed) or
-  throw. `land` merges nothing a completed pass did not read, and a pass still has to clear `ci` and the `land` grant to merge — a cleared
+  from origin and can only return `done` or throw. `land` merges nothing a completed pass did not read, and a pass still has to clear `ci` and the `land` grant to merge — a cleared
   review is not by itself a mergeable run, and a run that never earns the merge
   leaves the PR and a handback.
 - **A stale `origin/HEAD` refuses the landing.** `land` compares the PR's target

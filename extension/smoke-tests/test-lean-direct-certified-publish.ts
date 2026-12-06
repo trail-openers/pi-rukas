@@ -113,7 +113,6 @@ for (const verdict of ["green", "red"] as const) {
     async (_root, _issue, body) => {
       posted = body;
     },
-    async () => ({ shipped: false }),
     async () => r.head,
   );
   const surfaces = { body: r.body, handback: posted };

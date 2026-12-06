@@ -128,16 +128,6 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
   );
 }
 
-// (C) off: no proof reviewer is dispatched, and the head is delivered unreviewed with the switch named.
-{
-  const r = await direct(reviewer({}, "REVIEW: DONE"), "0");
-  assert(r.briefs.length === 0, "(C) off: no proof reviewer is dispatched");
-  assert(
-    r.outcome?.kind === "done" && /switched off/.test(r.outcome?.reason ?? ""),
-    `(C) off: the review is switched off, not run (${r.outcome?.kind} ${r.outcome?.reason ?? r.threw?.message ?? ""})`,
-  );
-}
-
 cleanupRoots();
 if (failures() > 0) process.exit(1);
 console.log("✓ test-lean-direct-proof-review");

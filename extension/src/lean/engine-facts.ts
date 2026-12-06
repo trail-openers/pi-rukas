@@ -10,7 +10,6 @@ import { UNPREPARED_LAND, isUnprepared } from "../lean-unprepared.ts";
 import { REPORT_FAILED_KIND, exitCodeFor } from "./machine.ts";
 import { unacceptedTestEdits, unacceptedTestEditsRefusal } from "./review-test-accept.ts";
 import { type LeanRun, type LeanState, type Outcome, isTerminal, newestDecided } from "./state.ts";
-import { ROSTER_LAND_REFUSAL } from "./verify-roster.ts";
 
 /** The rules the most recent verdict recorded, for a report that could not deliver them. */
 function lastFailedRules(steps: readonly { outcome?: Outcome }[]): unknown[] | undefined {
@@ -49,48 +48,13 @@ export function reasonFor(
 }
 
 /**
- * Has this run earned the merge? Its own record must currently say so: the newest DECIDED
- * `verify` AND the newest DECIDED `ci` both green, and no `draft` marker left standing.
- *
- * Behind it the green `verify` is read as a RECORD, not only as a kind: the merge is
- * the irreversible act, so it fails closed on a log whose green carries no roster — including a
- * hand-built or resumed one that never ran the project's suite. What the record must additionally
- * name is an edited test whose failing base version the newest review did not accept on the verified
- * head (`review-test-accept.ts`): the step records such a file rather than going red, so the merge is
- * the gate that holds it.
+ * Has this run earned the merge? A direct-only run earns it on its certificate and CI green
+ * (`lean-direct-land.ts`), and no edited test may stand unaccepted on that head (`review-test-accept.ts`).
  */
 function landEarned(run: LeanRun): boolean {
   if (isUnprepared(run.steps)) return false;
-  // A direct-only run earns the merge on its certificate alone (`lean-direct-land.ts`); off, it never does.
-  if (directLandEarned(run.steps)) return unacceptedTestEdits(run.steps).length === 0;
-  if (run.counters.draft) return false;
-  if (
-    newestDecided(run.steps, "verify")?.outcome?.kind !== "green" ||
-    newestDecided(run.steps, "ci")?.outcome?.kind !== "green"
-  )
-    return false;
-  return (
-    rosterEarnsLand(newestDecided(run.steps, "verify")?.outcome) &&
-    unacceptedTestEdits(run.steps).length === 0
-  );
-}
-
-/**
- * Does a green verify's record carry a roster the merge may rest on? A missing roster and an empty
- * one are each refused, and so is a green that records BOTH an edited file whose base version passed
- * and any failing test: it vouches for an edited contract while its own head run failed. Refusing the
- * mere FACT of an edit would refuse every legitimate test edit and leave an honest run no path to
- * `landed`.
- */
-function rosterEarnsLand(outcome: Outcome | undefined): boolean {
-  const roster = outcome?.projectRoster;
-  if (roster === undefined) return false;
-  if (!Number.isSafeInteger(roster.total) || roster.total < 1) return false;
-  return !(
-    roster.editedFiles !== undefined &&
-    roster.editedFiles.length > 0 &&
-    roster.failed.length > 0
-  );
+  if (!directLandEarned(run.steps)) return false;
+  return unacceptedTestEdits(run.steps).length === 0;
 }
 
 /** The reason the record gives for refusing the merge, for the handback line. */
@@ -99,18 +63,10 @@ function landRefusal(run: LeanRun): string {
   const direct = isDirectOnlyRun(run.steps) ? landableHead(run.steps) : undefined;
   const withheld = direct === undefined ? undefined : directLandRefusal(run.steps, direct);
   if (withheld !== undefined) return `land refused: ${withheld}`;
-  const lastVerify = newestDecided(run.steps, "verify");
-  const lastCi = newestDecided(run.steps, "ci");
-  // A rosterless green names the roster, not "verify not green": the second sends an operator to
-  // a gate that reported green.
-  if (lastVerify?.outcome?.kind === "green" && !rosterEarnsLand(lastVerify.outcome))
-    return `land refused: ${ROSTER_LAND_REFUSAL}`;
   const unaccepted = unacceptedTestEdits(run.steps);
-  if (lastVerify?.outcome?.kind === "green" && unaccepted.length > 0)
-    return `land refused: ${unacceptedTestEditsRefusal(unaccepted)}`;
-  return `land refused: verify not green (draft=${run.counters.draft}, last verify=${
-    lastVerify?.outcome?.kind ?? "none"
-  }, last ci=${lastCi?.outcome?.kind ?? "none"})`;
+  if (unaccepted.length > 0) return `land refused: ${unacceptedTestEditsRefusal(unaccepted)}`;
+  const lastCi = newestDecided(run.steps, "ci");
+  return `land refused: no certified direct head (last ci=${lastCi?.outcome?.kind ?? "none"})`;
 }
 
 /**

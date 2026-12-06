@@ -27,7 +27,6 @@ import {
   leanStateFile,
   loadRun,
 } from "../../src/lean/state.ts";
-import { landedRoster } from "./lean-roster-fixture.ts";
 import { FIXTURE_BASE_SHA } from "./lean-engine-fixtures.ts";
 import { runVerb } from "../headless-verb-harness.ts";
 import { fakeRun } from "./work-lean-verb-fixture.ts";
@@ -344,9 +343,6 @@ export function recording(
 export const WALK: Partial<Record<LeanState, Outcome[]>> = {
   ready: [{ kind: "ok" }],
   direct: [{ kind: "delivered" }],
-  // A roster, because the walk this queue drives ends `landed` and the land gate reads the green
-  // verify's RECORD — see `lib/lean-roster-fixture.ts`.
-  verify: [{ kind: "green", projectRoster: landedRoster(FIXTURE_BASE_SHA) }],
   publish: [{ kind: "ok" }],
   review: [{ kind: "done" }],
   ci: [{ kind: "green" }],

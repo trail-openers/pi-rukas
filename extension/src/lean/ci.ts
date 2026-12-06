@@ -27,7 +27,7 @@ import { landableHead } from "../lean-direct-land.ts";
  * necessarily executes its full tier FROM DISK — it never calls `checkout`, `switch`,
  * `reset`, `clean` or `stash`. What the green actually claims is that
  * **the disk still matches the head the record says was built**: HEAD is re-read
- * against the newest decided `verify`'s `verifiedHead`, HEAD must still sit on the
+ * against the direct head the review certified, HEAD must still sit on the
  * run's branch, and the tree must pass lean's clean-tree gate (`assertTreeClean`).
  */
 import type { CiDeps } from "./ci-deps.ts";
@@ -157,7 +157,7 @@ function guardsNeedTier(ctx: HandlerCtx): string {
 /**
  * The `ci` step. Returns `green` | `red`; THROWS on infrastructure.
  *
- * The head it observes is the run's own: the newest decided `verify`'s `verifiedHead`,
+ * The head it observes is the run's own: the direct head `landableHead` names,
  * which `land` later compares to the PR head. A green recorded over a tree nobody ran
  * the full tier at is the shape this step exists to make unreachable, so an absent head
  * throws rather than falling back to the worktree's — and so does one that has moved

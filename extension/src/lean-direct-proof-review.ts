@@ -77,7 +77,7 @@ import {
   trackedAt,
 } from "./lean-direct-proof-review-tree.ts";
 import { proveWithRunner } from "./lean-direct-proof-runner.ts";
-import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
+import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import { runConfig } from "./lean-unprepared.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
@@ -143,7 +143,7 @@ export async function directProofReview(
   deps: ReviewDeps,
   facts: ProofFacts = {},
 ): Promise<Outcome | undefined> {
-  if (!leanDirectReviewEnabled() || !isDirectOnlyRun(ctx.steps)) return undefined;
+  if (!isDirectOnlyRun(ctx.steps)) return undefined;
   const { repoRoot, issue } = ctx;
   const branch = specifyBranch(ctx.run.branch, issue);
   const base = ctx.run.baseSha;

@@ -56,7 +56,6 @@ const LISTED: ReadonlyArray<readonly [string, string, Kind]> = [
   ["lean-direct-proof-fix-gate.ts", "r.deps.exec(cmd", "adapter"],
   ["lean-direct-verify.ts", "execp(cmd", "adapter"],
   // A RegExp parameter and an AsyncLocalStorage: the same names, no process.
-  ["lean/verify-red-attribution.ts", "pattern.exec(reason", "not-an-executor"],
   ["lean-caller-verify.ts", "scope.run(s", "not-an-executor"],
 ];
 
@@ -268,10 +267,10 @@ const withFile = (file: string, edit: (s: string) => string): Map<string, string
 const SHAPES: ReadonlyArray<readonly [string, string, (s: string) => string]> = [
   [
     "a new method-form call with no env",
-    "lean/verify.ts",
+    "lean/verify-steps.ts",
     (s) => `${s}\nawait deps.exec(cmd, { cwd: wt });\n`,
   ],
-  ["a new bare call with no env", "lean/verify.ts", (s) => `${s}\nawait exec(cmd, { cwd: wt });\n`],
+  ["a new bare call with no env", "lean/verify-steps.ts", (s) => `${s}\nawait exec(cmd, { cwd: wt });\n`],
   [
     "a listed seat back on the driver's env",
     "lean/ci-tier.ts",
@@ -284,7 +283,7 @@ const SHAPES: ReadonlyArray<readonly [string, string, (s: string) => string]> = 
   ],
   [
     "command criteria on another env",
-    "lean/verify.ts",
+    "lean/verify-steps.ts",
     (s) => s.replace("projectCommandEnv(),", "hostEnv,"),
   ],
   [
@@ -294,7 +293,7 @@ const SHAPES: ReadonlyArray<readonly [string, string, (s: string) => string]> = 
   ],
   [
     "the old scrub imported",
-    "lean/verify.ts",
+    "lean/verify-steps.ts",
     (s) => `import { verifyChildEnv } from "../work-driver-verify-cmd.ts";\n${s}`,
   ],
   [
@@ -313,32 +312,32 @@ const SHAPES: ReadonlyArray<readonly [string, string, (s: string) => string]> = 
     "lean/verify-baseline.ts",
     (s) => s.replace("exec(cmd, {", "run(cmd, {"),
   ],
-  ["a one-argument call", "lean/verify.ts", (s) => `${s}\nawait exec(cmd);\n`],
-  ["a one-argument method call", "lean/verify.ts", (s) => `${s}\nawait deps.exec(cmd);\n`],
-  ["execSync", "lean/verify.ts", (s) => `${s}\nexecSync(cmd);\n`],
+  ["a one-argument call", "lean/verify-steps.ts", (s) => `${s}\nawait exec(cmd);\n`],
+  ["a one-argument method call", "lean/verify-steps.ts", (s) => `${s}\nawait deps.exec(cmd);\n`],
+  ["execSync", "lean/verify-steps.ts", (s) => `${s}\nexecSync(cmd);\n`],
   [
     "an executor under another name",
-    "lean/verify.ts",
+    "lean/verify-steps.ts",
     (s) => `${s}\nconst go = deps.exec;\nawait go(cmd, { cwd });\n`,
   ],
   [
     "a destructured executor renamed",
-    "lean/verify.ts",
+    "lean/verify-steps.ts",
     (s) => `${s}\nconst { exec: go } = deps;\nawait go(cmd, { cwd });\n`,
   ],
-  ["opts.run", "lean/verify.ts", (s) => `${s}\nawait opts.run(cmd, { cwd });\n`],
-  ["an optional call", "lean/verify.ts", (s) => `${s}\nawait deps.exec?.(cmd, { cwd });\n`],
-  ["a call by index", "lean/verify.ts", (s) => `${s}\nawait deps["exec"](cmd, { cwd });\n`],
-  ["execFile", "lean/verify.ts", (s) => `${s}\nexecFile("x", [], { cwd });\n`],
-  ["execFileP", "lean/verify.ts", (s) => `${s}\nawait execFileP("x", []);\n`],
-  ["execGroup", "lean/verify.ts", (s) => `${s}\nawait execGroup(cmd, { cwd });\n`],
-  ["fork", "lean/verify.ts", (s) => `${s}\nfork("x");\n`],
-  ["Bun.spawn in object form", "lean/verify.ts", (s) => `${s}\nBun.spawn({ cmd: ["x"] });\n`],
-  ["Bun.spawn with one argument", "lean/verify.ts", (s) => `${s}\nBun.spawn(["x"]);\n`],
-  ["Bun's shell", "lean/verify.ts", (s) => `${s}\nawait Bun.$\`x\`;\n`],
+  ["opts.run", "lean/verify-steps.ts", (s) => `${s}\nawait opts.run(cmd, { cwd });\n`],
+  ["an optional call", "lean/verify-steps.ts", (s) => `${s}\nawait deps.exec?.(cmd, { cwd });\n`],
+  ["a call by index", "lean/verify-steps.ts", (s) => `${s}\nawait deps["exec"](cmd, { cwd });\n`],
+  ["execFile", "lean/verify-steps.ts", (s) => `${s}\nexecFile("x", [], { cwd });\n`],
+  ["execFileP", "lean/verify-steps.ts", (s) => `${s}\nawait execFileP("x", []);\n`],
+  ["execGroup", "lean/verify-steps.ts", (s) => `${s}\nawait execGroup(cmd, { cwd });\n`],
+  ["fork", "lean/verify-steps.ts", (s) => `${s}\nfork("x");\n`],
+  ["Bun.spawn in object form", "lean/verify-steps.ts", (s) => `${s}\nBun.spawn({ cmd: ["x"] });\n`],
+  ["Bun.spawn with one argument", "lean/verify-steps.ts", (s) => `${s}\nBun.spawn(["x"]);\n`],
+  ["Bun's shell", "lean/verify-steps.ts", (s) => `${s}\nawait Bun.$\`x\`;\n`],
   [
     "a git alias that runs a shell",
-    "lean/verify.ts",
+    "lean/verify-steps.ts",
     (s) => `${s}\nawait exec("git", { argv: ["-c", "alias.t=!sh x", "t"] });\n`,
   ],
   [
@@ -379,7 +378,7 @@ for (const [label, file, edit] of SHAPES) {
 assert(
   guardProblems(
     withFile(
-      "lean/verify.ts",
+      "lean/verify-steps.ts",
       (s) => `${s}\nawait deps.exec("git", { argv, cwd });\nconst m = RE.exec(line);\n`,
     ),
   ).length === 0,

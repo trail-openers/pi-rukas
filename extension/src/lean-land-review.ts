@@ -17,50 +17,14 @@
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { directLandRefusal, landableHead } from "./lean-direct-land.ts";
 import { permissionRefusal } from "./lean-land-grant.ts";
-import type { ReviewJudged } from "./lean-review-judged.ts";
 import type { LandDeps } from "./lean/land-deps.ts";
-import { atOrAboveBar } from "./lean/review-waves.ts";
 import type { Outcome, Step } from "./lean/state.ts";
-import type { Severity } from "./lens-review-format.ts";
-import type { Finding } from "./lens-review-types.ts";
-
-/**
- * What the returning pass judged, for the review step's record. `undefined` where the two gates read
- * different commits: then neither read is a review of one head.
- */
-export function judgedBy(
-  head: string,
-  round: { head: string; reported: readonly Finding[] },
-  threshold: Severity,
-): ReviewJudged | undefined {
-  if (round.head !== head) return undefined;
-  return { head, blocking: round.reported.filter((f) => atOrAboveBar(f, threshold)).length };
-}
 
 /** Why this log's review does not license merging `head`, or `undefined` when it does. */
 export function landReviewRefusal(steps: readonly Step[], head: string): string | undefined {
-  if (steps.some((s) => s.state === "direct" && s.outcome?.kind === "delivered")) {
-    if (!leanDirectLandEnabled())
-      return "the head came from the direct step, and that route does not land";
-    return directLandRefusal(steps, head);
-  }
-  // The newest ATTEMPT, decided or not: an older verdict never speaks for a review that died.
-  const review = steps.filter((s) => s.state === "review").at(-1);
-  if (review === undefined) return "no review step of this run judged the head";
-  const oc = review.outcome;
-  if (oc === undefined) return "the review started and recorded no verdict";
-  if (oc.reviewBound !== undefined)
-    return `the review stopped before it finished (${oc.reviewBound.reason}; unreviewed: ${oc.reviewBound.unreviewedLanes.join(", ") || "none named"})`;
-  if (oc.kind !== "done" && oc.kind !== "fixed")
-    return `the review ended in an error: ${oc.message ?? oc.reason ?? "no reason recorded"}`;
-  const judged = oc.review?.judged;
-  if (judged === undefined || oc.review?.rounds.length === 0)
-    return "the review did not record which head it finished on";
-  if (judged.head !== head)
-    return `the review judged ${judged.head.slice(0, 12)}, not ${head.slice(0, 12)}, so no review read the head to be merged`;
-  return judged.blocking === 0
-    ? undefined
-    : `the review left ${judged.blocking} blocking finding${judged.blocking === 1 ? "" : "s"} on the head`;
+  if (!leanDirectLandEnabled())
+    return "the head came from the direct step, and that route does not land";
+  return directLandRefusal(steps, head);
 }
 
 /**

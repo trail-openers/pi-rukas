@@ -74,7 +74,7 @@ function fieldSum(
 
 // --------------------------------- (2) steps with no `dispatches` key are skipped
 {
-  const steps = [decided("ready", { kind: "ok" }), decided("verify", { kind: "green" })];
+  const steps = [decided("ready", { kind: "ok" }), decided("publish", { kind: "ok" })];
   const u = leanUsage(steps);
   assert(u.total.dispatches === 0, "(2) steps that dispatch nothing contribute nothing");
 }

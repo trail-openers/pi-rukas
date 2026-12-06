@@ -79,7 +79,6 @@ const EMPTY_CONFIG: WorkConfig = {
 /** Every state after `ready`: refused loudly, so a walk-on is a case bug, not a result. */
 const AFTER_READY = [
   "direct",
-  "verify",
   "publish",
   "review",
   "ci",

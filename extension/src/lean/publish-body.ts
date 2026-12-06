@@ -19,7 +19,7 @@ import { UNPREPARED_SENTENCE } from "../lean-unprepared.ts";
 import type { SpecSource } from "./spec-for.ts";
 import type { PiSpec } from "./spec.ts";
 import { PREEXISTING_NAMES_CAP, type PreexistingTierRecord } from "./state-outcome-maps.ts";
-import { fenceText, oneLine } from "./text-fence.ts";
+import { oneLine } from "./text-fence.ts";
 
 /** The marker that says which renderer produced this body, for a later reader. */
 const BODY_MARKER = "<!-- work-lean v1 -->";
@@ -35,9 +35,6 @@ const BODY_MARKER = "<!-- work-lean v1 -->";
 /** A base sha is printed only when it really is a full commit id. */
 const FULL_SHA = /^[0-9a-f]{40}$/;
 
-/** How much of the gate's reason the PR body quotes — see its use site. */
-const VERIFY_REASON_CLIP = 2000;
-
 /** How long a printed command may be before the body clips it. */
 const PREEXISTING_COMMAND_CLIP = 120;
 
@@ -51,14 +48,8 @@ export interface PublishBodyInput {
    * issue. Absent (or `issue`) prints nothing.
    */
   specSource?: SpecSource;
-  /** The verdict the run's own gate last recorded, or none if it never ran. */
-  verifyKind: "green" | "red" | undefined;
-  /** The 40-hex commit the green verdict was decided about. */
-  verifiedHead?: string;
-  /** What the direct gate says of the head when no `verify` judged it (`directGreenAt`). */
+  /** What the direct gate says of the head (`directGreenAt`); absent when it left no green. */
   directGreen?: string;
-  /** The gate's own reason, verbatim, fenced. */
-  verifyReason?: string;
   /**
    * The criterion ids the gate EXECUTED as `command` criteria and that exited 0,
    * read off the verify record. A `command` row whose id is not here was not run
@@ -91,12 +82,6 @@ export interface PublishBodyInput {
 }
 
 /** The result cell for a `test` criterion, given the gate's verdict. */
-function rowCells(kind: "green" | "red" | undefined): string {
-  if (kind === "green") return "green";
-  if (kind === "red") return "red";
-  return "not run";
-}
-
 /**
  * The result cell for one criterion.
  *
@@ -111,7 +96,6 @@ function rowCells(kind: "green" | "red" | undefined): string {
  */
 function resultCell(
   c: PiSpec["criteria"][number],
-  kind: "green" | "red" | undefined,
   passedCommands: ReadonlySet<string>,
   notRunnable?: Record<string, string>,
 ): string {
@@ -129,7 +113,9 @@ function resultCell(
       ? "not executed (command)"
       : `not executed (command): ${oneLine(why, COMMAND_NOT_RUNNABLE_MAX_CHARS)}`;
   }
-  return rowCells(kind);
+  // The test criteria are judged by the direct gate, whose verdict this step does not
+  // carry, so the row says it has no verdict to print rather than that tests were not run.
+  return "no verdict recorded";
 }
 
 /** The why-not-run is prose out of a path check; it must not widen the row freely. */
@@ -182,9 +168,8 @@ export function leanPreexistingFailuresSection(
 }
 
 /**
- * The full PR body. When the run never reached a verdict both `verifyKind` and
- * `verifiedHead` are absent and every row reads "not run": the body never claims
- * more than the log holds.
+ * The full PR body. No gate of this run judged the head as a verified one, so every test row reads
+ * "not run" and the head line says so: the body never claims more than the log holds.
  */
 export function publishBody(o: PublishBodyInput): string {
   const lines: string[] = [
@@ -198,7 +183,7 @@ export function publishBody(o: PublishBodyInput): string {
   const passedCommands = new Set(o.commandCriteria ?? []);
   for (const c of o.spec.criteria) {
     lines.push(
-      `| ${oneLine(c.id, 40)} | ${oneLine(c.text, 200)} | ${c.verify} | ${resultCell(c, o.verifyKind, passedCommands, o.commandNotRunnable)} |`,
+      `| ${oneLine(c.id, 40)} | ${oneLine(c.text, 200)} | ${c.verify} | ${resultCell(c, passedCommands, o.commandNotRunnable)} |`,
     );
   }
   if (o.specSource === "derived")
@@ -208,17 +193,9 @@ export function publishBody(o: PublishBodyInput): string {
     );
   lines.push("", "## Verification");
   lines.push(
-    `- head: ${o.verifiedHead === undefined ? `not verified (draft)${o.directGreen === undefined ? "" : `: ${o.directGreen}`}` : `\`${o.verifiedHead}\``}`,
+    `- head: not verified (draft)${o.directGreen === undefined ? "" : `: ${o.directGreen}`}`,
   );
   if (o.notConfigured === true) lines.push(`- ${UNPREPARED_SENTENCE}`);
-  if (o.verifyReason !== undefined && o.verifyReason !== "") {
-    // Deliberately SHORTER than the record's own bound (`RED_REASON_CLIP` in
-    // `verify.ts`, 4096): the record keeps the tail `build`'s re-entry prompt
-    // needs, while the PR is read by a person, and a 4 KB log tail in a comment is
-    // a wall nobody scrolls. The two bounds are different claims — what a machine
-    // may re-read versus what a reviewer can read — so they are not kept equal.
-    lines.push("- last verify:", fenceText(o.verifyReason, VERIFY_REASON_CLIP));
-  }
   lines.push("", "## Run");
   lines.push(`- pi-rukas ${oneLine(o.version, 40)}`);
   if (FULL_SHA.test(o.baseSha)) lines.push(`- base \`${o.baseSha}\``);

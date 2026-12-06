@@ -7,8 +7,7 @@
  *  - (P) `publish` still pushes the head as a draft, whose body claims no direct green and tabulates no
  *    `command` criterion the direct gate ran;
  *  - (T) the acceptance table prints no result, the PR comment and the handback name no direct green;
- *  - (G) with `PI_ENSEMBLE_LEAN_DIRECT_REVIEW=0` the review entry guard refuses the head by the
- *    no-gate-certified sentence before any child, and admits it with this switch on.
+ *  - (G) the proof review runs on the head whether or not the direct gate certifies it.
  */
 import { rmSync } from "node:fs";
 import {
@@ -43,15 +42,8 @@ for (const value of [undefined, "", "1", "false", "0"])
     assert(
       off
         ? JSON.stringify(gate) === '{"absent":"none"}' && directGreenOf(steps) === undefined
-        : "head" in gate &&
-            gate.certifier === "direct" &&
-            directGreenOf(steps) === directGreenAt(H),
+        : "head" in gate && directGreenOf(steps) === directGreenAt(H),
       `(R) ${String(value)}: the direct green ${off ? "certifies nothing" : "certifies its head"}`,
-    );
-    const verified = certification(logFor(1, { verify: { kind: "green", head: H } }, H), H);
-    assert(
-      "head" in verified && verified.head === H && verified.certifier === "verify",
-      `(R) ${String(value)}: a verify green certifies`,
     );
   });
 

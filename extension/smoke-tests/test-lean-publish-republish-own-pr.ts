@@ -47,7 +47,9 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
 async function drive(opts: Parameters<typeof runPublish>[0]): Promise<
   Awaited<ReturnType<typeof runPublish>>
 > {
-  const out = await runPublish(opts);
+  // The reused PR reads as ready, the state a PR is in before a run re-drafts it: the publish
+  // step has to read that draft state itself, and a forge that will not say is a refusal.
+  const out = await runPublish({ viewIsDraft: { "55": false }, ...opts });
   if (out === undefined) throw new Error("the drive produced no result");
   return out;
 }

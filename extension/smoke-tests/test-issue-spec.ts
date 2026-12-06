@@ -443,6 +443,7 @@ const read = async (manifest: unknown, files: Record<string, Buffer> = { "spec.m
     issue: 4802,
     verify: { kind: "green" },
     openPrs: [fakePr(9, "https://github.com/o/r/pull/9", "lean/issue-4802")],
+    viewIsDraft: { "9": false },
     depsOver,
   });
   assert(reused.outcome?.kind === "ok" && checks === 1, "a reused PR runs no check");

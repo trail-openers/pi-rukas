@@ -52,13 +52,15 @@ await driveRows(assert, [
   ["unparsable work.json", { workJson: "{" }, false, 0, /could not be read/],
 ]);
 
-// ── the direct route still cannot land ─────────────────────────────────────
+// ── the direct route cannot land with its switch off ───────────────────────
+// The landing fixture turns the switch on for its importers, so this case clears it.
+delete process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
 {
   const rig = await landRig({ forge: "github", workJson: json({ autoMerge: true }) });
-  const got = await rig.land({ callerMerge: "allowed", direct: true });
+  const got = await rig.land({ callerMerge: "allowed" });
   assert(
-    !rig.forge.read().merged && got.kind === "refused" && /does not land/.test(got.reason ?? ""),
-    `direct route, --merge allowed: never merged (${got.reason})`,
+    !rig.forge.read().merged && got.kind === "refused" && /no verified head|does not land/.test(got.reason ?? ""),
+    `direct route with landing off, --merge allowed: never merged (${got.reason})`,
   );
 }
 

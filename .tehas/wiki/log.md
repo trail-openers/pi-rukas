@@ -45,3 +45,10 @@ Unknown:
 - why: operator decision (noni decisions 2026-12-04-direct-head-may-land-on-its-certificate and 2026-12-06-direct-landing-certificate-vs-land-split). Off by default; default-on needs the bench land-rate and zero-harm evidence first.
 - docs: docs/lean.md (flow, shadow certificate, land), docs/configuration.md (the switch row).
 - still open: the unproven HIGH/CRITICAL proof-fix loop is off by default, so an unproven finding withholds the head rather than being proved first.
+
+## [2026-12-06] six-lens review and verify gate retired | trail-openers/pi-rukas lean
+
+- what: lean's `verify` state and the six-lens review route are deleted. The run is ready -> direct -> publish -> review -> ci -> land, and `review` is the direct proof review, unconditional. `PI_ENSEMBLE_LEAN_DIRECT_REVIEW` is removed. `ci` and `land` stay, and read the direct head.
+- why: operator decision: the 1.0 lean engine has one review, the proof review of the delivered head, and no verify gate that judges a head.
+- docs: docs/lean.md (flow, step table, merge and readiness rules), docs/headless.md (wording), docs/configuration.md (the review switch row removed, the certify row rewritten), docs/troubleshooting.md (verify-route entries removed, retired-route refusal added).
+- still open: the full-tier baseline excuse is disabled because no roster is recorded on the direct route, so a red full tier stands; the excuse machinery (verify-baseline*, ci-excuse) is now dead code. The handback's rewind branches and the publish fixture's inert `verify` option are not yet removed.

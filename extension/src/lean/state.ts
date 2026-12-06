@@ -53,7 +53,6 @@ export type LeanState =
   | "ready"
   /** One plain build attempt made BEFORE any oracle exists; routing in `machine.ts`, body in `lean-direct-step.ts`. A handler state, so a dead visit re-decides on resume. */
   | "direct"
-  | "verify"
   | "publish"
   | "review"
   | "ci"
@@ -105,19 +104,6 @@ function progressOf(pg: Record<string, unknown>): Partial<Outcome> {
 export function newestDecided(steps: Step[], state: LeanState): Step | undefined {
   const decided = steps.filter((s) => s.state === state && s.outcome !== undefined);
   return decided[decided.length - 1];
-}
-
-/**
- * The newest decided `verify`'s full head, or `undefined` when it named none.
- *
- * The one reader of "which commit did this run's own gate certify", shared by every
- * step that acts on the certified tree (`ci`'s full tier, `land`'s merge) so they
- * cannot disagree about what was verified. An outcome that named no full sha — or a
- * verify that never decided — is `undefined`, never a fallback to checked-out HEAD.
- */
-export function newestVerifiedHead(steps: Step[]): string | undefined {
-  const head = newestDecided(steps, "verify")?.outcome?.verifiedHead;
-  return typeof head === "string" && isFullCommitSha(head) ? head : undefined;
 }
 
 export interface RunCounters {
@@ -410,7 +396,6 @@ function retiredReviewMessage(issue: unknown): string {
 const NON_TERMINAL: readonly LeanState[] = [
   "ready",
   "direct",
-  "verify",
   "publish",
   "review",
   "ci",

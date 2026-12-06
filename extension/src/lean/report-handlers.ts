@@ -17,21 +17,11 @@ import { execp } from "../exec.ts";
 import { forgeDecline, forgeHandback, hostDecline, hostHandback } from "../lean-report.ts";
 import { handoffChannel } from "../work-driver-handoff-channel.ts";
 import type { HandlerCtx, LeanHandlers } from "./engine.ts";
-import { rewindToVerified } from "./handback-rewind.ts";
-import type { Rewind } from "./handback-rewind.ts";
 import type { Outcome } from "./state.ts";
 
 /** The one place a reporting step's channel and delivery claim are written. */
 function stampHost(outcome: Outcome): Outcome {
   return { ...outcome, posted: false, channel: "host" };
-}
-
-/**
- * The rewind seam one run's handback is driven with: the real executor against the run's own clone, from the
- * repo root.
- */
-function rewindFor(ctx: HandlerCtx): (verifiedHead: string) => Promise<Rewind> {
-  return (verifiedHead: string) => rewindToVerified(execp, ctx, verifiedHead, { net: true });
 }
 
 /**
@@ -41,8 +31,8 @@ export function reportHandlers(repoRoot: string, issue: number): LeanHandlers {
   return {
     handback: async (ctx: HandlerCtx) =>
       handoffChannel() === "host"
-        ? stampHost(await hostHandback(repoRoot, issue, ctx, rewindFor(ctx)))
-        : forgeHandback(repoRoot, issue, ctx, rewindFor(ctx)),
+        ? stampHost(await hostHandback(repoRoot, issue, ctx))
+        : forgeHandback(repoRoot, issue, ctx),
     decline: async (ctx: HandlerCtx) =>
       handoffChannel() === "host"
         ? stampHost(hostDecline(issue, ctx.steps))

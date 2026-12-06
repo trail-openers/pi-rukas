@@ -272,7 +272,7 @@ export function loadedCertificate(value: unknown): DirectCertificate | undefined
 }
 
 /** The kinds a `review` step ends on; a certificate on any other kind is dropped like garbage. */
-const REVIEW_KINDS: readonly unknown[] = ["done", "fixed", "error"];
+const REVIEW_KINDS: readonly unknown[] = ["done", "error"];
 
 /**
  * The outcome field, for the record's rebuilder: the certificate when it stands on a `review` step, else

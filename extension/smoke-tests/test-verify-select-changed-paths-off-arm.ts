@@ -26,21 +26,21 @@
  * asked about. `test-verify-select-added-test-arm.ts` asserts the same row's answer and
  * states what this comparison therefore does not pin.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { changedPathRulesEnabled } from "../src/verify-select-changed-paths-switch.ts";
-import { NODE_PATH_RE } from "../src/work-driver-verify-classify.ts";
-import {
-  type VerifySelectionContext,
-  prepareVerifySelection,
-  selectVerifyTestsFromContext,
-} from "../src/work-driver-verify-select.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import {
   GOLDEN_BASE_COMMIT,
   GOLDEN_CHANGED_SETS,
   type GoldenSelection,
 } from "./lib/verify-select-changed-paths-golden.ts";
+import { NODE_PATH_RE } from "../src/work-driver-verify-classify.ts";
+import { changedPathRulesEnabled } from "../src/verify-select-changed-paths-switch.ts";
+import {
+  selectVerifyTestsFromContext,
+  prepareVerifySelection,
+  type VerifySelectionContext,
+} from "../src/work-driver-verify-select.ts";
 
 let exit = 0;
 const assert = (c: boolean, m: string) => {
@@ -187,109 +187,101 @@ const rows = GOLDEN_CHANGED_SETS.map((c) => [c.join("+"), c] as const);
 // in `test-verify-select-added-test-arm.ts`.
 {
   await withEnv({ PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS: "0" }, () => {
-    // One read of the tree for the whole OFF arm, taken inside the pin so the context records the
-    // OFF verdict: every selection below is judged by it, whatever the environment says later.
-    const off = prepareVerifySelection(extensionDir);
-    // One selection for the table, then the rows whose SHAPE the union answer cannot
-    // speak for (a fallback names no tests, and a `selected` row whose union answer is
-    // `full` says nothing) run alone. The fallback rows are the small half of the
-    // table, and they are the rows whose reason string is the decision being pinned.
-    // The OFF arm refuses every non-node BEFORE the graph is consulted, so for any set
-    // that holds one its answer is the first such refusal — independent of the other
-    // paths in the set. Those rows are therefore exact from one pass over the table
-    // (no selection at all), and only the rows the off arm actually walks share a
-    // selection. The pre-check is stated here as the selector states it.
-    const preAnswer = (changed: readonly string[]): GoldenSelection | undefined => {
-      for (const f of changed) {
-        if (f.startsWith("smoke-tests/lib/")) {
-          return { mode: "full", tests: [], fallbackReason: `smoke-test-helper:${f}` };
-        }
-        if (!NODE_PATH_RE.test(f)) {
-          return { mode: "full", tests: [], fallbackReason: `outside-graph:${f}` };
-        }
+  // One read of the tree for the whole OFF arm, taken inside the pin so the context records the
+  // OFF verdict: every selection below is judged by it, whatever the environment says later.
+  const off = prepareVerifySelection(extensionDir);
+  // One selection for the table, then the rows whose SHAPE the union answer cannot
+  // speak for (a fallback names no tests, and a `selected` row whose union answer is
+  // `full` says nothing) run alone. The fallback rows are the small half of the
+  // table, and they are the rows whose reason string is the decision being pinned.
+  // The OFF arm refuses every non-node BEFORE the graph is consulted, so for any set
+  // that holds one its answer is the first such refusal — independent of the other
+  // paths in the set. Those rows are therefore exact from one pass over the table
+  // (no selection at all), and only the rows the off arm actually walks share a
+  // selection. The pre-check is stated here as the selector states it.
+  const preAnswer = (changed: readonly string[]): GoldenSelection | undefined => {
+    for (const f of changed) {
+      if (f.startsWith("smoke-tests/lib/")) {
+        return { mode: "full", tests: [], fallbackReason: `smoke-test-helper:${f}` };
       }
-      return undefined;
-    };
-    const walked = rows.map((r) => r[1]).filter((c) => preAnswer(c) === undefined);
-    // A walked row the graph does not hold is refused with `no-selected-tests:<path>`
-    // by the pre-#2649 loop, again from the path alone — the union selection cannot
-    // speak for it, and neither can the `selected`-shaped batch answer.
-    const nodeAnswer = (changed: readonly string[]): GoldenSelection | undefined => {
-      for (const f of changed) {
-        if (!NODE_PATH_RE.test(f)) {
-          return { mode: "full", tests: [], fallbackReason: `no-selected-tests:${f}` };
-        }
+      if (!NODE_PATH_RE.test(f)) {
+        return { mode: "full", tests: [], fallbackReason: `outside-graph:${f}` };
       }
-      return undefined;
-    };
-    const batchSets = walked.filter(
-      (c) => nodeAnswer(c) === undefined && golden[c.join("+")]?.mode === "selected",
-    );
-    const batched = answersOfTable(batchSets, off);
-    const mismatched: string[] = [];
-    for (const [key, changed] of rows) {
-      // A golden name whose file this tree no longer has cannot be selected by any arm: the test
-      // was deleted, so the base-commit capture's name for it is dropped from the comparison.
-      const captured = golden[key];
-      const want = {
-        ...captured,
-        tests: captured.tests.filter(
-          (t) => TREE_INVENTORY_NAMES.has(t) || existsSync(path.join(extensionDir, t)),
-        ),
-      };
-      // A row the off arm refused up front (before the graph, or by the node-shaped
-      // walk refusal) needs no selection; a row it really walks comes from the shared
-      // answer when that answer speaks for it, and from its own selection otherwise —
-      // no row is judged against an uninformative answer.
-      const shared = batched.get(key);
-      const got =
-        preAnswer(changed) ??
-        nodeAnswer(changed) ??
-        (shared !== undefined && shared.mode === want.mode ? shared : answer(changed, off));
-      // The two gates this ticket adds import the selector, so they are importers of
-      // the modules they judge — tests the base-commit capture could not contain. They
-      // are the only names a row may gain; every other name must match exactly.
-      const added = got.tests.filter(
-        (t) => !want.tests.includes(t) && !GATE_OWN_NAMES.has(t) && !TREE_INVENTORY_NAMES.has(t),
-      );
-      const dropped = want.tests.filter(
-        (t) => !got.tests.includes(t) && !TREE_INVENTORY_NAMES.has(t),
-      );
-      const sameShape = got.mode === want.mode && got.fallbackReason === want.fallbackReason;
-      if (!sameShape || added.length > 0 || dropped.length > 0) mismatched.push(key);
     }
-    assert(
-      mismatched.length === 0,
-      `with the switch at 0 every row of the table matches the base-commit golden byte for byte (${rows.length} rows)${
-        mismatched.length ? ` — differs on ${mismatched.join(", ")}` : ""
-      }`,
+    return undefined;
+  };
+  const walked = rows.map((r) => r[1]).filter((c) => preAnswer(c) === undefined);
+  // A walked row the graph does not hold is refused with `no-selected-tests:<path>`
+  // by the pre-#2649 loop, again from the path alone — the union selection cannot
+  // speak for it, and neither can the `selected`-shaped batch answer.
+  const nodeAnswer = (changed: readonly string[]): GoldenSelection | undefined => {
+    for (const f of changed) {
+      if (!NODE_PATH_RE.test(f)) {
+        return { mode: "full", tests: [], fallbackReason: `no-selected-tests:${f}` };
+      }
+    }
+    return undefined;
+  };
+  const batchSets = walked.filter(
+    (c) => nodeAnswer(c) === undefined && golden[c.join("+")]?.mode === "selected",
+  );
+  const batched = answersOfTable(batchSets, off);
+  let mismatched: string[] = [];
+  for (const [key, changed] of rows) {
+    const want = golden[key];
+    // A row the off arm refused up front (before the graph, or by the node-shaped
+    // walk refusal) needs no selection; a row it really walks comes from the shared
+    // answer when that answer speaks for it, and from its own selection otherwise —
+    // no row is judged against an uninformative answer.
+    const shared = batched.get(key);
+    const got =
+      preAnswer(changed) ??
+      nodeAnswer(changed) ??
+      (shared !== undefined && shared.mode === want.mode ? shared : answer(changed, off));
+    // The two gates this ticket adds import the selector, so they are importers of
+    // the modules they judge — tests the base-commit capture could not contain. They
+    // are the only names a row may gain; every other name must match exactly.
+    const added = got.tests.filter(
+      (t) => !want.tests.includes(t) && !GATE_OWN_NAMES.has(t) && !TREE_INVENTORY_NAMES.has(t),
     );
-  });
+    const dropped = want.tests.filter(
+      (t) => !got.tests.includes(t) && !TREE_INVENTORY_NAMES.has(t),
+    );
+    const sameShape = got.mode === want.mode && got.fallbackReason === want.fallbackReason;
+    if (!sameShape || added.length > 0 || dropped.length > 0) mismatched.push(key);
+  }
+  assert(
+    mismatched.length === 0,
+    `with the switch at 0 every row of the table matches the base-commit golden byte for byte (${rows.length} rows)${
+      mismatched.length ? ` — differs on ${mismatched.join(", ")}` : ""
+    }`,
+  );
+});
 
-  // --- the ON arm differs, on the rows this ticket exists to change ------------
-  const MUST_DIFFER = [
-    "docs/troubleshooting.md",
-    "docs/configuration.md",
-    "README.md",
-    "AGENTS.md",
-    "modules/core/codemode.md",
-    // Spelled from pieces: a gate that holds these as literals is their own namer, and
-    // the ON arm must answer them as the always-run-only case.
-    `.${"gitignore"}`,
-    `.${"dockerignore"}`,
-    "LI" + "CENSE",
-    "agents.json",
-    "package.json",
-    "bun.lock",
-    "bunfig.toml",
-    "tsconfig.json",
-    "tsconfig.smoke-tests.json",
-    ".pi/work.json",
-    ".github/workflows/ci.yml",
-    ".devcontainer/Dockerfile",
-    "smoke-tests/lib/adversarial-reviewer-harness.ts",
-    "src/work-driver-verify-select.ts+docs/troubleshooting.md",
-  ];
+// --- the ON arm differs, on the rows this ticket exists to change ------------
+const MUST_DIFFER = [
+  "docs/troubleshooting.md",
+  "docs/configuration.md",
+  "README.md",
+  "AGENTS.md",
+  "modules/core/codemode.md",
+  // Spelled from pieces: a gate that holds these as literals is their own namer, and
+  // the ON arm must answer them as the always-run-only case.
+  `.${"gitignore"}`,
+  `.${"dockerignore"}`,
+  "LI" + "CENSE",
+  "agents.json",
+  "package.json",
+  "bun.lock",
+  "bunfig.toml",
+  "tsconfig.json",
+  "tsconfig.smoke-tests.json",
+  ".pi/work.json",
+  ".github/workflows/ci.yml",
+  ".devcontainer/Dockerfile",
+  "smoke-tests/lib/adversarial-reviewer-harness.ts",
+  "src/work-driver-verify-select.ts+docs/troubleshooting.md",
+];
   await withEnv({ PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS: undefined }, () => {
     // Likewise the ON arm reads the tree once, inside its own pin, and every row runs
     // against that one context.

@@ -8,28 +8,16 @@ import { type Step, newestDecided } from "./lean/state.ts";
  * lean-direct-review-switch — the ONE reader of the switch that lets `review` judge a delivered
  * direct head.
  *
- * A direct head is delivered before any test contract exists, so the run holds no decided `verify`
- * step. `review` used to refuse such a head at its entry (`assertHeadIsVerified`: "no decided green
- * verify ... named a verified head"), so a delivered direct head shipped with no review at all. On
- * (the shipped default), `review` runs on it: the seats read the head as unverified, which is what
- * the acceptance anchor already says. A direct run then ends at `handback` after either review
- * verdict, because `ci` and `land` need a verified head this route does not make (`lean/machine.ts`).
- * Off (`"0"`), review refuses at entry, as before.
- *
- * Only the literal `"0"` turns it off. Read when the review step starts.
+ * Every run is direct-only now: the `verify` step that once judged an ordinary head is retired, so a
+ * delivered direct head is the only head a run has, and `review` is its proof review. A direct run
+ * ends at `handback` after a review verdict unless its certificate is clean and direct landing is on
+ * (`lean/machine.ts`).
  */
 import type { DispatchUsageRow } from "./lean/step-budget.ts";
 
-/** Whether `review` runs on a delivered direct head. */
-export function leanDirectReviewEnabled(): boolean {
-  return process.env.PI_ENSEMBLE_LEAN_DIRECT_REVIEW !== "0";
-}
-
-/** A run whose head came from the direct step and that never reached a decided `verify`. */
+/** A run whose head came from the direct step: the runs the proof review covers. */
 export function isDirectOnlyRun(steps: readonly Step[]): boolean {
-  const delivered = steps.some((s) => s.state === "direct" && s.outcome?.kind === "delivered");
-  const verified = steps.some((s) => s.state === "verify" && s.outcome !== undefined);
-  return delivered && !verified;
+  return steps.some((s) => s.state === "direct" && s.outcome?.kind === "delivered");
 }
 
 /** The head the newest decided direct step delivered. */
@@ -40,7 +28,7 @@ const directHeadOf = (steps: readonly Step[]): string | undefined =>
  * Where the branch is when that is not the direct head, or `undefined`. `onOrigin` is the head origin
  * answered with, and it decides: what the run recorded is then read only for the gate reading of that very
  * head. Without it the record decides: the head the proof review saved, or the one an ordinary fix wave
- * pushed, which a `fixed` review may not have named.
+ * pushed, which the record names when origin is not read.
  */
 function movedOf(steps: readonly Step[], onOrigin?: string): Partial<DirectMoved> | undefined {
   const oc = newestDecided([...steps], "review")?.outcome;
@@ -50,7 +38,7 @@ function movedOf(steps: readonly Step[], onOrigin?: string): Partial<DirectMoved
     if (onOrigin === direct) return undefined;
     return saved?.head === onOrigin ? saved : { head: onOrigin };
   }
-  if (saved === undefined) return oc?.kind === "fixed" ? {} : undefined;
+  if (saved === undefined) return undefined;
   return saved.head === direct ? undefined : saved;
 }
 
@@ -87,7 +75,7 @@ export function directUnverifiedReason(steps: readonly Step[], onOrigin?: string
  * is a draft instead of landed. An errored review keeps the causes the log already gives.
  */
 export function directReviewCause(steps: readonly Step[], onOrigin?: string): string | undefined {
-  if (!leanDirectReviewEnabled() || !isDirectOnlyRun(steps)) return undefined;
+  if (!isDirectOnlyRun(steps)) return undefined;
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const kind = review?.outcome?.kind;
   const withheld = review?.outcome?.directCertificate?.causes ?? [];

@@ -66,11 +66,6 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // moved. The reader is `leanDirectProofFixEnabled` in
   // lean-direct-proof-fix.ts.
   flag("LEAN_DIRECT_PROOF_FIX", false),
-  // `review` judges a delivered direct head (no decided `verify` exists on that route) instead of
-  // refusing it at its certified-head guard; such a run then reports at `handback` after either
-  // review verdict, unless LEAN_DIRECT_LAND above sends a clean certificate on to `ci`. `0` restores the refusal. The reader is
-  // `leanDirectReviewEnabled` in lean-direct-review-switch.ts.
-  flag("LEAN_DIRECT_REVIEW", true),
 
   // How wide the roster's head run reaches over the project's `verify.full` tier: on, the tier may end in
   // one directory of the tree the roster scanned, sparing a duplicate whole-suite run. The reader is

@@ -197,7 +197,6 @@ for (const [tag, c, reading] of [
       async (_r, _i, b) => {
         posted = b;
       },
-      undefined,
       async () => origin,
     );
     return posted;
@@ -216,13 +215,6 @@ for (const [tag, c, reading] of [
   );
   const atY = await told(moved, Y);
   assert(atY.includes(`gate read \`${short(Y)}\` as green`), `(N) origin at Y (${atY})`);
-  const blind = await told({ kind: "fixed" }, undefined);
-  assert(
-    blind.includes("the fix's head was not recorded") &&
-      blind.includes(`the direct step's head \`${short(X)}\` stands in for it`) &&
-      !/this head|green at/.test(blind),
-    `(B) the direct head is told as a stand-in (${blind})`,
-  );
 
   const oc = { kind: "done", directMoved: { head: Y, gate: "green" } };
   assert(

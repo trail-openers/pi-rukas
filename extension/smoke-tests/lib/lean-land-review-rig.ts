@@ -15,6 +15,7 @@ import { renderPiSpec } from "../../src/lean/spec.ts";
 import { type Outcome, type Step, createRun } from "../../src/lean/state.ts";
 import { put } from "./lean-build-fixture.ts";
 import { type FakeForgeState, writeFakeForge } from "./lean-land-fake-forge.ts";
+import { cleanCertificate } from "./lean-ci-land-fixture.ts";
 import { BRANCH, git, gitEnv, makeRepo, setup } from "./lean-review-fixtures.ts";
 
 export const ISSUE = 7;
@@ -27,15 +28,10 @@ export interface LandRig {
   wt: string;
   forge: { read: () => FakeForgeState; patch: (over: Partial<FakeForgeState>) => void };
   /**
-   * The production `land` step over a hand-built log. The default log is the one a head a complete review
-   * judged on its green verify leaves: the only shape `landReviewRefusal` lets merge. `direct` builds the
-   * log a direct-only run leaves instead, which `landReviewRefusal` holds for review whatever else is true.
+   * The production `land` step over a hand-built log: the direct head delivered, and a clean certificate
+   * for it from the review. That is the only shape `landReviewRefusal` lets merge.
    */
-  land: (o?: {
-    deps?: Partial<LandDeps>;
-    callerMerge?: "allowed" | "never";
-    direct?: boolean;
-  }) => Promise<Outcome>;
+  land: (o?: { deps?: Partial<LandDeps>; callerMerge?: "allowed" | "never" }) => Promise<Outcome>;
 }
 
 /**
@@ -100,23 +96,15 @@ export async function landRig(opts: {
     }
   };
   const rig = { repoRoot, origin, baseSha, wt, forge } as LandRig;
-  rig.land = ({ deps = {}, callerMerge, direct = false } = {}) => {
+  rig.land = ({ deps = {}, callerMerge } = {}) => {
     // The PR the publish step opened, ready for review: the state a run leaves it in.
     forge.patch({ opened: true, draft: false });
     const pr = `https://github.com/o/r/pull/${String(ISSUE)}`;
     const steps: Step[] = [
       decided("ready", { kind: "ok" }),
-      ...(direct ? [decided("direct", { kind: "delivered", directHead: head })] : []),
-      decided("verify", { kind: "green", verifiedHead: head }),
+      decided("direct", { kind: "delivered", directHead: head }),
       decided("publish", { kind: "ok", prUrl: pr, publishedHead: head }),
-      decided("review", {
-        kind: "done",
-        review: {
-          rounds: [{ CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 }],
-          waves: [],
-          judged: { head, blocking: 0 },
-        },
-      }),
+      decided("review", { kind: "done", directCertificate: cleanCertificate(head) }),
       decided("ci", { kind: "green" }),
     ];
     const run = {

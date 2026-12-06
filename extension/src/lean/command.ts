@@ -42,8 +42,6 @@ import type { DerivedSpec } from "./state-derived-spec.ts";
 import type { Outcome } from "./state.ts";
 import type { BudgetArms, DispatchUsageRow } from "./step-budget.ts";
 import { oneLine } from "./text-fence.ts";
-import { verifyDeps } from "./verify-deps.ts";
-import { verifyOutcome } from "./verify.ts";
 
 // Re-exported so the seed stays a leaf: consumers reach for the run's base here.
 export { leanSeed } from "./seed.ts";
@@ -336,13 +334,6 @@ export function phase1Handlers(
   handlers.ready = (ctx) =>
     bindRefusal(repoRoot, d.fetchBody, (fetchBody) => ready(ctx, fetchBody));
   handlers.direct = directHandlerEntry(headless, repoRoot, issue);
-  handlers.verify = (ctx) =>
-    verifyOutcome(ctx, {
-      ...verifyDeps(),
-      // The pre-roster arm of the specify goldens: the release they record had no project-test
-      // roster at all, so the step skips it. Production never sets the flag.
-      ...(opts.noRoster === true ? { skipRoster: true } : {}),
-    });
   // The two post-publish steps, in the same one-line shape as the ones above: the step body is
   // the algorithm and `<step>Deps()` is the production wiring.
   Object.assign(handlers, ciLandHandlers(repoRoot, issue, headless), publishHandler(headless));

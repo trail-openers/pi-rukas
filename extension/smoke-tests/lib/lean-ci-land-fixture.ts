@@ -2,12 +2,12 @@
  * lib/lean-ci-land-fixture — the log shape `ci` and `land` arrive on, for real.
  *
  * Both steps read the same two facts off the step log: the newest decided
- * `verify`'s `verifiedHead`, and (for `ci`) the `publish` step's `prUrl`. Those
- * fields are step-owned and shape-checked by `state-outcome.ts`, so a case that
- * hand-builds them is testing a record the loader would refuse — which is how a
- * gate ends up matching a head that can never exist. This module builds the log
- * the way a run writes it: in a real temp git repo, on a real branch, whose HEAD
- * holds a real commit whose oid the `verify` step records.
+ * `direct` step's `directHead` (landed only while `PI_ENSEMBLE_LEAN_DIRECT_LAND`
+ * is `1`, which this module sets), and (for `ci`) the `publish` step's `prUrl`.
+ * Those fields are step-owned and shape-checked by `state-outcome.ts`, so a case
+ * that hand-builds them is testing a record the loader would refuse. This module
+ * builds the log the way a run writes it: in a real temp git repo, on a real
+ * branch, whose HEAD holds a real commit whose oid the `direct` step records.
  *
  * The repo is deliberately minimal. Neither step judges the tree (that is
  * `verify`'s job, and `test-lean-verify.ts` owns it); both judge a COMMIT OID
@@ -27,7 +27,45 @@
  * what it was told to say.
  */
 
+/** A certificate every reading of which is clean for `head`: the one `land` merges on. */
+export function cleanCertificate(head: string): DirectCertificate {
+  const shas = { direct: head, gate: head, reviewed: head, published: head, origin: head, worktree: head, pr: null };
+  return certify({
+    head,
+    gate: {
+      from: "direct",
+      head,
+      verdict: "green",
+      cut: false,
+      certifySwitchedOff: false,
+      legSeconds: { roster: 1 },
+      roster: { total: 1, failed: 0, baseVersionRed: 0, editedFiles: [] },
+    },
+    criteria: { commands: {}, manual: 0, test: 1 },
+    review: {
+      switchedOff: false,
+      complete: true,
+      refMoved: false,
+      blocking: 0,
+      unfixed: 0,
+      disputed: 0,
+      unproven: 0,
+      refused: 0,
+      witnesses: null,
+    },
+    autoMerge: true,
+    authorAllowed: null,
+    gateFiles: [],
+    shas,
+  } as CertificateFacts);
+}
+
+// The landing route is the only route `ci` and `land` run on, and the switch is
+// read at call time, so the fixture turns it on for every case that imports it.
+process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND = "1";
+
 import { spawnSync } from "node:child_process";
+import { type CertificateFacts, type DirectCertificate, certify } from "../../src/lean-direct-certificate.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -206,14 +244,17 @@ export function ciLandLog(
       writeFileSync(path.join(wt, opts.dirtyFile), "written by hand, held by no commit\n");
   }
 
-  const verify: Outcome = {
-    kind: "green",
-    reason: `frozen tests and project tiers passed at ${head}`,
-    ...(opts.noVerifiedHead === true ? {} : { verifiedHead: opts.verifiedHead ?? head }),
-  };
   const steps: Step[] = [
     { key: `${String(issue)}:ready:0`, state: "ready", startedAt: 1, outcome: { kind: "ok" } },
-    { key: `${String(issue)}:verify:0`, state: "verify", startedAt: 2, outcome: verify },
+    {
+      key: `${String(issue)}:direct:0`,
+      state: "direct",
+      startedAt: 2,
+      outcome: {
+        kind: "delivered",
+        directHead: opts.noVerifiedHead === true ? undefined : (opts.verifiedHead ?? head),
+      },
+    },
   ];
   if (opts.noPr !== true)
     steps.push({
@@ -230,11 +271,7 @@ export function ciLandLog(
     startedAt: 4,
     outcome: {
       kind: "done",
-      review: {
-        rounds: [{ CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 }],
-        waves: [],
-        judged: { head: opts.verifiedHead ?? head, blocking: 0 },
-      },
+      directCertificate: cleanCertificate(opts.verifiedHead ?? head),
     },
   });
 
