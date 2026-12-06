@@ -42,7 +42,7 @@ const budgeted = () => {
 // (G1) an armed one-minute review budget clamps the re-ask's bound below the reviewer's constant.
 {
   const s = seam({ ok: true, text: READABLE, usage: USAGE, ms: 9 });
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), {
     continueSession: s.fn,
     loadConfig: async () => budgeted(),
   });
@@ -67,7 +67,7 @@ for (const [tag, answer, rows, why] of [
   ],
 ] as const) {
   const s = seam(answer);
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), {
     continueSession: s.fn,
   });
   invariants(tag, r);
@@ -86,7 +86,7 @@ for (const [tag, answer, rows, why] of [
 // (G2d) a timeout under an armed budget is the budget's minutes breach, as the reviewer's kill is.
 {
   const s = seam({ ok: false, reason: "timeout" });
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), {
     continueSession: s.fn,
     loadConfig: async () => budgeted(),
   });
@@ -110,7 +110,6 @@ for (const [tag, answer, rows, why] of [
       late = true;
       return out;
     },
-    undefined,
     { continueSession: s.fn },
     () => {},
     (ctx) => {
@@ -138,7 +137,7 @@ for (const [tag, answer, failed] of [
   ["G4b moved after an unreadable re-ask", "Findings:\n- HIGH: a\nREVIEW: DONE", true],
 ] as const) {
   const s = seam({ ok: true, text: answer, usage: USAGE, ms: 9 }, pwn);
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), {
     continueSession: s.fn,
   });
   invariants(tag, r, { moved: true });
@@ -157,7 +156,7 @@ for (const [tag, answer, failed] of [
 // (G5) the seam is handed the scratch tree's fix fence and the run's permission stamp.
 for (const headless of [false, true]) {
   const s = seam({ ok: true, text: READABLE, usage: USAGE, ms: 9 });
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), {
     continueSession: s.fn,
     headless,
   });

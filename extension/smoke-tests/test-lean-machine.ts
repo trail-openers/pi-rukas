@@ -111,7 +111,7 @@ for (const state of HANDLER_STATES) {
   }
 }
 assert(
-  pairs === 20,
+  pairs === 17,
   `all ${pairs} forward-routed pairs enumerated — the registry grew or shrank, check the spec`,
 );
 
@@ -255,8 +255,6 @@ assert(
   next(run("direct"), { kind: "no-runner" }).state === "handback",
   "direct no-runner → handback",
 );
-assert(next(run("verify"), { kind: "green" }).state === "publish", "verify green → publish");
-assert(next(run("verify"), { kind: "red" }).state === "handback", "verify red → handback (no rebuild)");
 assert(
   next(run("publish"), { kind: "ok" }).state === "review",
   "publish ok → review for a run never reviewed",
@@ -266,7 +264,9 @@ assert(
     .state === "ci",
   "publish ok → ci once review has already run, so a CI fix round does not re-rehearse it",
 );
-assert(next(run("review"), { kind: "done" }).state === "ci", "review done → ci");
+// `done` reaches `ci` only with the landing switch on and a clean certificate (covered in
+// test-lean-machine-review.ts); with neither, the run hands back, and it says why.
+assert(next(run("review"), { kind: "done" }).state === "handback", "review done without landing → handback");
 assert(
   next(run("review"), { kind: "done" }).counters.reviewDone === true,
   "review done sets reviewDone",

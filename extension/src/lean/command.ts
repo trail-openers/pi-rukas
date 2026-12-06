@@ -20,6 +20,7 @@
 import { execp } from "../exec.ts";
 import { bringsSetup } from "../lean-caller-verify-args.ts";
 import { withCallerCommands } from "../lean-caller-verify-run.ts";
+import { certifiedReview } from "../lean-direct-certificate-read.ts";
 import { directHandlerEntry } from "../lean-direct-wiring.ts";
 import { withoutRule } from "../lean-public-words.ts";
 import { bindRefusal } from "../lean-refusal.ts";
@@ -35,7 +36,6 @@ import { fetchIssueBody, mainlineSha, postDerivedSpec } from "./io.ts";
 import { type LeanRunOpts, readySetup } from "./ready-setup.ts";
 import { reportHandlers } from "./report-handlers.ts";
 import { reviewDeps } from "./review-deps.ts";
-import { reviewOutcome } from "./review.ts";
 import { type LeanSeed, leanSeed } from "./seed.ts";
 import { type DeriveDeps, type DeriveDispatch, deriveDeps, traceDerive } from "./spec-derive.ts";
 import type { SpecIntake } from "./spec-intake-switch.ts";
@@ -45,8 +45,6 @@ import type { DerivedSpec } from "./state-derived-spec.ts";
 import type { Outcome } from "./state.ts";
 import type { BudgetArms, DispatchUsageRow } from "./step-budget.ts";
 import { oneLine } from "./text-fence.ts";
-import { verifyDeps } from "./verify-deps.ts";
-import { verifyOutcome } from "./verify.ts";
 
 // Re-exported so the seed stays a leaf: consumers reach for the run's base here.
 export { leanSeed } from "./seed.ts";
@@ -339,17 +337,10 @@ export function phase1Handlers(
   handlers.ready = (ctx) =>
     bindRefusal(repoRoot, d.fetchBody, (fetchBody) => ready(ctx, fetchBody));
   handlers.direct = directHandlerEntry(headless, repoRoot, issue);
-  handlers.verify = (ctx) =>
-    verifyOutcome(ctx, {
-      ...verifyDeps(),
-      // The pre-roster arm of the specify goldens: the release they record had no project-test
-      // roster at all, so the step skips it. Production never sets the flag.
-      ...(opts.noRoster === true ? { skipRoster: true } : {}),
-    });
   // The two post-publish steps, in the same one-line shape as the ones above: the step body is
   // the algorithm and `<step>Deps()` is the production wiring.
   Object.assign(handlers, ciLandHandlers(repoRoot, issue, headless), publishHandler(headless));
-  handlers.review = (ctx) => reviewOutcome(ctx, reviewDeps(headless));
+  handlers.review = (ctx) => certifiedReview(ctx, reviewDeps(headless));
   // The two steps that REPORT how the run ended live in `lean/report-handlers.ts`: the only
   // handlers that read the host channel, claim `posted`, or send text outside the process.
   Object.assign(handlers, reportHandlers(repoRoot, issue));

@@ -88,7 +88,7 @@ function unfenced(ls: string[], heading: string): boolean {
 
 // ------------------------------------------------- (a) green verify -> pushed, PR opened
 {
-  const r = await runPublish({ issue: 401, verify: { kind: "green" } });
+  const r = await runPublish({ issue: 401 });
   assert(
     r.outcome?.kind === "ok",
     `(a) a green verify at HEAD publishes (got ${r.outcome?.kind ?? `threw: ${r.threw?.message}`})`,
@@ -98,7 +98,7 @@ function unfenced(ls: string[], heading: string): boolean {
     `(a) origin's branch points at the verified head (${originHead(r.origin, "lean/issue-401")})`,
   );
   assert(r.forge.prCreateCalls.length === 1, "(a) prCreate was called exactly once");
-  assert(r.forge.prCreateCalls[0]?.draft === false, "(a) the PR is opened ready, not draft");
+  assert(r.forge.prCreateCalls[0]?.draft === true, "(a) the PR is opened as a draft until review certifies it");
   assert(
     r.forge.prCreateCalls[0]?.head === "lean/issue-401",
     "(a) prCreate was told the run's branch",
@@ -112,20 +112,20 @@ function unfenced(ls: string[], heading: string): boolean {
     typeof r.outcome?.prUrl === "string" && r.outcome.prUrl.startsWith("https://"),
     `(a) the outcome records the PR url (${r.outcome?.prUrl})`,
   );
-  // #1920 A — the recorded `draft` is the state the PR is actually in, which for
-  // a run this step opened is exactly what it passed to `prCreate`.
+  // The recorded `draft` is the state the PR is actually in, which for a run this
+  // step opened is exactly what it passed to `prCreate`.
   assert(
-    r.outcome?.draft === false,
+    r.outcome?.draft === true,
     `(a) the outcome records the draft state the forge was told (got ${String(r.outcome?.draft)})`,
   );
   assert(
-    (r.outcome?.reason ?? "").includes("published PR") &&
+    (r.outcome?.reason ?? "").includes("published draft PR") &&
       (r.outcome?.reason ?? "").includes(r.head.slice(0, 12)),
     "(a) the reason names the publish and the head",
   );
   assert(
-    r.body.includes("| AC1 |") && r.body.includes("green"),
-    "(a) both rows carry the green result",
+    r.body.includes("| AC1 |") && r.body.includes("not run"),
+    "(a) the rows read not run: no gate of this run judged the head",
   );
 }
 
@@ -138,7 +138,7 @@ function unfenced(ls: string[], heading: string): boolean {
       { id: "AC2", text: "the operator confirms the alert", verify: "manual" },
     ],
   };
-  const r = await runPublish({ issue: 402, verify: { kind: "green" }, spec });
+  const r = await runPublish({ issue: 402, spec });
   assert(r.forge.prCreateCalls[0]?.draft === true, "(b) a manual criterion opens the PR as draft");
   assert(
     r.outcome?.draft === true,
@@ -177,7 +177,6 @@ function unfenced(ls: string[], heading: string): boolean {
   // no such field), and the VIEW — the only reply that does — says it is ready.
   const r = await runPublish({
     issue: 404,
-    verify: { kind: "green" },
     openPrs: [existing],
     viewIsDraft: { "9": false },
   });
@@ -189,19 +188,18 @@ function unfenced(ls: string[], heading: string): boolean {
     r.outcome?.prUrl === "https://forge.example/pull/9",
     "(d) the existing PR's url is recorded",
   );
-  // A reused PR reports its own state, and the record keeps THAT rather than
-  // what this run would have wanted: `draft: true` over a ready PR is the lie
-  // the step's read-back exists to prevent, and the host reads this field.
+  // A reused PR the run wants as a draft is put back to draft, and the record
+  // keeps the state the read-back confirmed.
   assert(
-    r.outcome?.draft === false,
-    `(d) a reused PR ready at the forge is recorded ready (got ${String(r.outcome?.draft)})`,
+    r.outcome?.draft === true && r.forge.prDraftCalls.includes(9),
+    `(d) a reused ready PR is put back to draft and recorded so (got ${String(r.outcome?.draft)})`,
   );
   assert(r.forge.prListCalls === 1, "(d) the forge was asked before it was told");
 }
 
 // ------------------------------------------------- (e) prList throws -> no duplicate
 {
-  const r = await runPublish({ issue: 405, verify: { kind: "green" }, listThrows: true });
+  const r = await runPublish({ issue: 405, listThrows: true });
   assert(
     r.threw instanceof PublishInfraError,
     `(e) a forge that cannot list is infrastructure (got ${r.threw?.name}: ${r.threw?.message})`,
@@ -213,28 +211,9 @@ function unfenced(ls: string[], heading: string): boolean {
   );
 }
 
-// ----------------------------- (f) the green verdict is about a different commit
-{
-  const r = await runPublish({
-    issue: 406,
-    verify: { kind: "green" },
-    commitAfterVerify: true,
-    noPush: true,
-  });
-  assert(
-    r.threw instanceof PublishInfraError && /HEAD moved/.test(r.threw.message),
-    `(f) a green that is not about this head is refused (got ${r.threw?.message})`,
-  );
-  assert(
-    originHead(r.origin, "lean/issue-406") === "",
-    `(f) nothing was pushed — the refusal happens BEFORE the push (${originHead(r.origin, "lean/issue-406")})`,
-  );
-  assert(r.forge.prCreateCalls.length === 0, "(f) no PR was opened for an unverified head");
-}
-
 // ------------------------------------------------------------- (g) a dirty tree
 {
-  const r = await runPublish({ issue: 407, verify: { kind: "green" }, dirty: true, noPush: true });
+  const r = await runPublish({ issue: 407, dirty: true, noPush: true });
   assert(
     r.threw instanceof PublishInfraError && /not clean/.test(r.threw.message),
     `(g) uncommitted bytes are refused (got ${r.threw?.message})`,
@@ -254,30 +233,12 @@ function unfenced(ls: string[], heading: string): boolean {
   };
   const r = await runPublish({
     issue: 409,
-    verify: { kind: "green", reason: "```\n### INJ2" },
     spec,
   });
   const body = r.body;
   assert(
     !unfenced(lines(body), "### INJ"),
     "(i) an injected heading in a criterion never stands unfenced in the body",
-  );
-  assert(
-    !unfenced(lines(body), "### INJ2"),
-    "(i) an injected heading in the verify reason never stands unfenced in the body",
-  );
-  const fence = lines(body).findIndex((l) => l === "```text");
-  assert(fence >= 0, "(i) the verify reason is inside a ```text fence");
-  assert(
-    fence >= 0 &&
-      lines(body)
-        .slice(fence)
-        .some((l) => l.includes("INJ2")),
-    "(i) the reason's content is inside the fence, not outside it",
-  );
-  assert(
-    lines(body).filter((l) => l.trim() === "```").length === 1,
-    "(i) exactly one bare closing fence appears — the payload supplied none",
   );
 }
 
@@ -290,7 +251,7 @@ function unfenced(ls: string[], heading: string): boolean {
   await handbackOutcome(
     handbackCtx(410, [
       decided("ready", { kind: "ok" }),
-      decided("verify", { kind: "red", reason: "a\n### FAKE" }),
+      decided("ci", { kind: "red", reason: "a\n### FAKE" }),
     ]),
     post,
   );
@@ -308,7 +269,7 @@ function unfenced(ls: string[], heading: string): boolean {
   const post2 = async (_r: string, _i: number, b: string) => {
     posts2.push(b);
   };
-  const ctx = handbackCtx(411, [decided("verify", { kind: "red", reason: "why" })]);
+  const ctx = handbackCtx(411, [decided("ci", { kind: "red", reason: "why" })]);
   ctx.run = { ...ctx.run, branch: "lean/i\n### X" };
   await handbackOutcome(ctx, post2);
   assert(
@@ -335,7 +296,6 @@ for (const [issue, branch] of [
   const leanRef = `lean/issue-${issue}`;
   const r = await runPublish({
     issue,
-    verify: { kind: "green" },
     branch,
     worktreeBranch: leanRef,
     noPush: true,

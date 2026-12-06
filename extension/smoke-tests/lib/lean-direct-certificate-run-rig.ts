@@ -47,7 +47,6 @@ export interface Case {
   over?: Over;
   onCtx?: (ctx: Ctx) => void;
   body?: string;
-  env?: string;
   fix?: boolean;
   reply?: object;
   step?: Step;
@@ -60,7 +59,6 @@ export const run = (c: Case = {}) =>
       [],
       c.witnesses,
     ),
-    c.env,
     {
       fetchIssueBody: async () => c.body ?? TEST_ONLY,
       loadConfig: async () => ({ ...defaultConfig(), autoMerge: true }),

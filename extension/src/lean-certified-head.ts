@@ -6,15 +6,10 @@
  * this run looked at THESE bytes and said green, about this commit" — and three readers of one rule
  * is three chances to disagree, so the rule and both refusals live here and every caller quotes them.
  *
- * Two gates earn it, differently. The ordinary `verify`: its NEWEST decided row must be `green` and
- * name a full commit — a red, or an undecided write-ahead (the engine's replay marker), says nothing
- * about any head, and an older green does not survive a newer red over it. The direct attempt's own
- * gate (`directVerify` on the `direct` step) judges the head it delivered over an EMPTY frozen
- * contract, so its green discloses what the legs saw rather than certifying a tree: which is why
- * `verifiedHead` stays `verify`'s alone (`lean-direct-fields.ts`) and the head read here is the step's
- * own `directHead`, and why it counts only when that head IS the head the caller is acting on. It
- * runs behind `lean-direct-certify-switch.ts`; off, only `verify` certifies, as before the direct mode.
- * Nothing else certifies — `ci`'s green rides a head `verify` already named.
+ * The one gate that earns it is the direct attempt's own gate (`directVerify` on the `direct` step). It
+ * judges the head it delivered over an EMPTY frozen contract, so its green discloses what the legs saw
+ * rather than certifying a tree, and it counts only when that head IS the head the caller is acting on.
+ * It runs behind `lean-direct-certify-switch.ts`; off, nothing certifies.
  */
 import { isFullCommitSha } from "./commit-sha.ts";
 import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
@@ -32,16 +27,14 @@ export interface CommandRecord {
   commandNotRunnable?: Record<string, string>;
 }
 
-/** Why no gate certified a head — the two absences an operator must not confuse: a gate that ran and
- * FAILED the head, and a run that never ran one. */
-export type NoCertification = "red" | "none";
+/** Why no gate certified a head: the run's gate never came back green about it. */
+export type NoCertification = "none";
 
 /** The certification: the commit a gate came back green about, the `command` maps it recorded beside
- * that verdict, and `certifier` to tell the provenances apart. An unrun `command` criterion DRAFTS the
+ * that verdict. An unrun `command` criterion DRAFTS the
  * PR on either provenance; it never refuses the push (a refusal there kept a finished head local). */
 export type Certification = CommandRecord & {
   head: string;
-  certifier: "verify" | "direct";
   /** The gate's own words, when it left any. */
   reason?: string;
 };
@@ -78,7 +71,7 @@ function directCertification(
   // A record written before the gate refused it: a green no passing test stands behind is none.
   if (record === undefined || directVerdictOf(record) !== "green") return undefined;
   if (typeof head !== "string" || !isFullCommitSha(head)) return undefined;
-  return { head, certifier: "direct", ...reasonOf(record.reason), ...commandsOf(record) };
+  return { head, ...reasonOf(record.reason), ...commandsOf(record) };
 }
 
 /**
@@ -91,26 +84,12 @@ export function certification(
   steps: Step[],
   head: string,
 ): Certification | { absent: NoCertification } {
-  const verify = newestDecided(steps, "verify");
-  const verifyHead = verify?.outcome?.verifiedHead;
-  if (
-    verify !== undefined &&
-    verify.outcome?.kind === "green" &&
-    typeof verifyHead === "string" &&
-    isFullCommitSha(verifyHead)
-  )
-    return {
-      head: verifyHead,
-      certifier: "verify",
-      ...reasonOf(verify.outcome.reason),
-      ...commandsOf(verify.outcome),
-    };
   const direct = newestDecided(steps, "direct");
   const certified = leanDirectCertifyEnabled()
     ? directCertification(direct?.outcome?.directVerify, direct?.outcome?.directHead)
     : undefined;
   if (certified !== undefined && certified.head === head) return certified;
-  return { absent: verify?.outcome?.kind === "red" ? "red" : "none" };
+  return { absent: "none" };
 }
 
 /** What every executed row reads when no gate certified a head. "pass" with no head attached is the
@@ -141,9 +120,7 @@ export const directGreenAt = (head: string): string =>
 export function directGreenOf(steps: Step[]): string | undefined {
   const head = newestDecided(steps, "direct")?.outcome?.directHead;
   const gate = typeof head === "string" ? certification(steps, head) : undefined;
-  return gate !== undefined && "head" in gate && gate.certifier === "direct"
-    ? directGreenAt(gate.head)
-    : undefined;
+  return gate !== undefined && "head" in gate ? directGreenAt(gate.head) : undefined;
 }
 
 /** Head clips to the 12 every lean reason line prints. */

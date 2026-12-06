@@ -56,7 +56,6 @@ assert(
         "REVIEW: DONE",
       ].join("\n"),
     ),
-    undefined,
   );
   const reason = r.outcome?.reason ?? "";
   assert(
@@ -122,7 +121,7 @@ assert(
     checks[`proof-checks/c${n}.sh`] = "exit 0\n";
     lines.push(`FINDING: LOW | proof-checks/c${n}.sh | sh proof-checks/c${n}.sh | claim ${n}`);
   }
-  const r = await direct(reviewer(checks, `${lines.join("\n")}\nREVIEW: DONE`), undefined);
+  const r = await direct(reviewer(checks, `${lines.join("\n")}\nREVIEW: DONE`));
   const recs = records(r.repoRoot);
   const last = byCheck(recs, "proof-checks/c7.sh");
   assert(
@@ -143,7 +142,6 @@ assert(
   const s = seam({ ok: true, text: `${FINDING}\n${extra}\nREVIEW: DONE`, usage: USAGE, ms: 9 });
   const r = await direct(
     reviewer({ [CHECK]: REGRESSION_CHECK, "proof-checks/g.sh": GUARD_CHECK }, first, withSession),
-    undefined,
     { continueSession: s.fn },
   );
   const reason = r.outcome?.reason ?? "";
@@ -167,8 +165,8 @@ assert(
       { "proof-checks/a.sh": REGRESSION_CHECK },
       "FINDING: CRITICAL | proof-checks/a.sh | sh proof-checks/a.sh | a changed\nREVIEW: DONE",
     );
-  const good = await direct(dispatch(), undefined);
-  const bad = await direct(dispatch(), undefined, {}, (repoRoot) => {
+  const good = await direct(dispatch());
+  const bad = await direct(dispatch(), {}, (repoRoot) => {
     mkdirSync(path.join(repoRoot, REL), { recursive: true });
   });
   const okReason = good.outcome?.reason ?? "";
@@ -208,7 +206,6 @@ assert(
         },
       ],
     ),
-    undefined,
     { fetchIssueBody: async () => ISSUE },
     () => {},
     () => {},
@@ -247,7 +244,6 @@ assert(
       { "proof-checks/big.sh": big },
       "FINDING: HIGH | proof-checks/big.sh | sh proof-checks/big.sh | big\nREVIEW: DONE",
     ),
-    undefined,
   );
   const rec = byCheck(records(r.repoRoot), "proof-checks/big.sh");
   const run = rec?.headRuns[0];

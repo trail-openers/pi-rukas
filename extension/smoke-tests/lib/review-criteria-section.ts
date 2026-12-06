@@ -1,5 +1,8 @@
 /**
- * lean/review-criteria — the spec's own words as one review section.
+ * The spec's own words as one review section, for the classic adversarial loop's criteria tests.
+ * The lean review that rendered it is retired; the smoke tests that pin the classic loop's
+ * "criteria only when passed" rule still need a realistic section to pass in.
+ *
  *
  * The lean review seats read the issue's prose and its `pi-spec v1` block as one
  * bounded string, so a long statement cut the block and the statement's own tail.
@@ -21,10 +24,10 @@
  * lost. The statement prints only when the list has a row to print beside it: a
  * spec that parses with no criteria renders no section at all.
  */
-import { criteriaBlock } from "./spec-blocks.ts";
-import { specFor } from "./spec-for.ts";
-import type { ContractSource } from "./state-derived-spec.ts";
-import { fenceText } from "./text-fence.ts";
+import { criteriaBlock } from "../../src/lean/spec-blocks.ts";
+import { specFor } from "../../src/lean/spec-for.ts";
+import type { ContractSource } from "../../src/lean/state-derived-spec.ts";
+import { fenceText } from "../../src/lean/text-fence.ts";
 
 /** The cap on the rendered criteria section — the bound the carried-findings block
  * at these same print sites already uses. */

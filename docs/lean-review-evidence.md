@@ -45,8 +45,8 @@ earns its place only if it moves one of those two numbers without breaking the l
 
 ## Conclusions this file holds until a measurement overturns them
 
-1. **A review fix must not ship unchecked.** On a direct head, review reports and does not push
-   (`PI_ENSEMBLE_LEAN_DIRECT_REVIEW_REPORT_ONLY`). A fixer returns only after it is shown precise, and
+1. **A review fix must not ship unchecked.** On a direct head, review reports and does not push.
+   A fixer returns only after it is shown precise, and
    only behind a regression gate.
 2. **A finding should be grounded in execution where it can be.** A check counts as proof only when it is
    red at the head and green at the base, so it shows a regression. Unproven findings are disclosed and do

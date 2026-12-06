@@ -35,7 +35,7 @@ const invariants = (tag: string, r: ProofRow) => holds(assert, tag, r);
 /** One headed (or other) first reply, re-asked into `answer`. */
 async function reasked(first: string, answer: string) {
   const s = seam({ ok: true, text: answer, usage: USAGE, ms: 9 });
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, first, withSession), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, first, withSession), {
     continueSession: s.fn,
   });
   return { r, s, reason: r.outcome?.reason ?? "" };
@@ -44,7 +44,7 @@ async function reasked(first: string, answer: string) {
 // (R1) a headed reply + a readable re-ask → done, findings read via the re-ask.
 {
   const s = seam({ ok: true, text: `${FINDING}\nREVIEW: DONE`, usage: USAGE, ms: 9 });
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), {
     continueSession: s.fn,
   });
   invariants("R1 re-asked", r);
@@ -90,7 +90,7 @@ async function reasked(first: string, answer: string) {
     usage: USAGE,
     ms: 9,
   });
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), {
     continueSession: s.fn,
   });
   invariants("R2 unreadable re-ask", r);
@@ -112,7 +112,7 @@ async function reasked(first: string, answer: string) {
 // (R3) the re-ask child fails → incomplete, naming both reasons.
 {
   const s = seam({ ok: false, reason: "spawn-failed" });
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), {
     continueSession: s.fn,
   });
   invariants("R3 failed re-ask", r);
@@ -128,7 +128,7 @@ async function reasked(first: string, answer: string) {
 // (R4) no session to resume → incomplete, naming both reasons; nothing is asked.
 {
   const s = seam({ ok: true, text: `${FINDING}\nREVIEW: DONE` });
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED), {
     continueSession: s.fn,
   });
   invariants("R4 no session", r);
@@ -147,7 +147,6 @@ async function reasked(first: string, answer: string) {
   const s = seam({ ok: true, text: "REVIEW: DONE" });
   const r = await direct(
     reviewer({ [CHECK]: REGRESSION_CHECK }, `${FINDING}\nREVIEW: DONE`, withSession),
-    undefined,
     { continueSession: s.fn },
   );
   invariants("R5 readable", r);

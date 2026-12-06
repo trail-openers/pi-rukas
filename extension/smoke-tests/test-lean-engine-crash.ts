@@ -52,7 +52,6 @@ const { assert, failures } = makeAssert();
     const states: LeanState[] = [
       "ready",
       "direct",
-      "verify",
       "publish",
       "review",
       "ci",

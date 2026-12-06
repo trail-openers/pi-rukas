@@ -105,7 +105,7 @@ for (const body of [
 {
   const s = seam({ ok: true, text: done(FINDING), usage: USAGE, ms: 9 });
   const first = done(`${FINDING}\nHIGH: auth is bypassed, no check written`);
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, first, withSession), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, first, withSession), {
     continueSession: s.fn,
   });
   invariants(assert, "R disclosed", r);

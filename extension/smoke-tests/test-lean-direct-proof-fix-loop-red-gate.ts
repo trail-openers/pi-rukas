@@ -38,7 +38,6 @@ const SUITE = {
 const redGate = (verify: Partial<WorkConfig["verify"]>, fixers: Fixer[]) =>
   direct(
     children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), fixers),
-    undefined,
     {
       fetchIssueBody: async () => ISSUE,
       loadConfig: async () => ({ ...defaultConfig(), verify: { ...SUITE, ...verify } }),

@@ -39,7 +39,6 @@ import { isFullCommitSha } from "../commit-sha.ts";
 import { GATE_SEVERITIES } from "../lean/gate-severities.ts";
 import type { ReviewBoundRecord } from "../lean/review-bound.ts";
 import type { ReviewRoundCounts } from "../lean/state-outcome-gates.ts";
-import { rosterNewlyFailing, validatedProjectRoster } from "../lean/state-outcome-maps.ts";
 import { type Outcome, type Step, newestDecided } from "../lean/state.ts";
 import { gateClearedPublishedHead, publishedHeadOf } from "./work-lean-pr.ts";
 
@@ -220,7 +219,7 @@ export function reviewBoundSentence(
  */
 function verifyGates(steps: Step[], redact: (s: string) => string): GatesRed[] {
   const out: GatesRed[] = [];
-  for (const state of ["verify", "ci"] as const) {
+  for (const state of ["ci"] as const) {
     for (const step of stepsOf(steps, state)) {
       const kind = step.outcome?.kind;
       if (kind === undefined) continue;
@@ -235,12 +234,6 @@ function verifyGates(steps: Step[], redact: (s: string) => string): GatesRed[] {
           ? red.criteria.filter((c): c is string => typeof c === "string" && /^AC\d+$/.test(c))
           : null,
       );
-      // Only a roster this projection re-checks is published; `[]` beside a count is a roster that
-      // ran and charged nothing, a different fact from the `null` of none.
-      const roster = validatedProjectRoster(step.outcome?.projectRoster);
-      const newly = (roster === undefined ? undefined : rosterNewlyFailing(roster))
-        ?.map((n) => textOf(n, redact))
-        .filter((n): n is string => n !== null);
       out.push({
         state,
         kind,
@@ -248,9 +241,10 @@ function verifyGates(steps: Step[], redact: (s: string) => string): GatesRed[] {
         tiersTotal: tiers.total,
         criteria: criteria.items,
         criteriaTotal: criteria.total,
-        projectTestsRan: roster?.total ?? null,
-        newlyFailing: newly?.slice(0, LIST_MAX) ?? null,
-        newlyFailingTotal: newly?.length ?? null,
+        // No gate records a project roster any more (`state-outcome.ts`), so these read as none.
+        projectTestsRan: null,
+        newlyFailing: null,
+        newlyFailingTotal: null,
       });
     }
   }
@@ -271,7 +265,7 @@ function reviewGates(steps: Step[], redact: (s: string) => string): GatesResult[
   const oc = step?.outcome;
   if (oc === undefined) return null;
   const { kind } = oc;
-  if (kind !== "done" && kind !== "fixed" && kind !== "error") return null;
+  if (kind !== "done" && kind !== "error") return null;
   const roundsArr = Array.isArray(oc.review?.rounds) ? oc.review.rounds : null;
   // All rounds or none: a host that sums `rounds` divides the run's findings by the rounds
   // it was shown and concludes the missing round found nothing. One refused round refuses

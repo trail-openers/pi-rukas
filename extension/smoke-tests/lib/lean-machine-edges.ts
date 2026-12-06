@@ -39,7 +39,6 @@ export const REFUSED_PAIRS: ReadonlyArray<readonly [LeanState, string]> = [
   ["ready", "green"],
   ["direct", "green"],
   ["direct", "done"],
-  ["verify", "exhausted"],
   ["publish", "red"],
   ["review", "ok"],
   ["review", "budget"],
@@ -67,7 +66,6 @@ import { MAX_BUILD_ATTEMPTS } from "../../src/lean/machine.ts";
 export const NON_TERMINAL_STATES = [
   "ready",
   "direct",
-  "verify",
   "publish",
   "review",
   "ci",

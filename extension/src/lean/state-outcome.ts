@@ -5,7 +5,7 @@
  * whole outcome question here, so the durable record keeps its field-by-field claim while
  * the shape of what a step may report lives where a step author reads it.
  *
- * Every check guards a field a LATER reader indexes: `verifiedHead` is what the land gate matches against the
+ * Every check guards a field a LATER reader indexes: `publishedHead` is what the land gate matches against the
  * PR head, and `prUrl` is the address `handback` prints. A value that is present but the
  * wrong shape is a record that reads as evidence and never matches.
  */
@@ -19,12 +19,7 @@ import { normaliseRelPath, pathProblem } from "./specify-path.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
 import { isCount, validatedDispatches, validatedReviewBound } from "./state-dispatches.ts";
 import { buildRedRecord, buildReviewRecord } from "./state-outcome-gates.ts";
-import {
-  validatedCommandCriteria,
-  validatedCommandNotRunnable,
-  validatedPreexistingFailures,
-  validatedProjectRoster,
-} from "./state-outcome-maps.ts";
+import { validatedPreexistingFailures } from "./state-outcome-maps.ts";
 import { RECORD_RULES } from "./state-outcome-records.ts";
 import { derivedSpecOutcomeFields } from "./state-outcome-spec-fields.ts";
 import type { LeanState, Outcome } from "./state.ts";
@@ -137,20 +132,13 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // run never seeded.
   baseSha: "ready",
   notConfigured: "ready",
-  verifiedHead: "verify",
   // Both recorded by the `direct` step alone.
   directVerify: "direct",
   directHead: "direct",
   directMoved: "review",
-  commandCriteria: "verify",
-  commandNotRunnable: "verify",
   // The tiers a verify/ci step excused over the base commit: they license a GREEN over a
   // tier that exited non-zero, so a step that never ran that tier may not carry the record.
-  preexistingFailures: ["verify", "ci"],
-  // The project-test roster. `verify` alone: it is the roster of the suite the GATE ran, and a
-  // step that ran no suite carrying one would report a gate's evidence on a step that made none
-  // — `ci` re-probes its own full tier and records `preexistingFailures`, never a roster.
-  projectRoster: "verify",
+  preexistingFailures: "ci",
   // The review step's own clock. On any other step it claims a review stopped short of
   // judging its lanes when no review of this run stopped at all.
   reviewBound: "review",
@@ -163,7 +151,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // Which tier and which criterion a red gate failed on. The two steps that RUN the gate,
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
-  red: ["verify", "ci"],
+  red: "ci",
   // The four head facts of a handback that shipped (or refused to ship) a verified head.
   // `handback` alone: any other step carrying them would claim a move its own step never
   // made, and the rewind is the reporting step's act, not a gate's verdict.
@@ -212,15 +200,8 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     const derived = derivedSpecProblem(oc.derivedSpec);
     if (derived !== undefined) return `outcome ${derived}`;
   }
-  // `verifiedHead` is what the land gate compares to the PR head, so a truncated or
-  // mistyped sha is refused rather than carried. The `typeof` test comes first because a
-  // number or object has no business reaching a regex.
-  if (oc.verifiedHead !== undefined) {
-    if (typeof oc.verifiedHead !== "string" || !isFullCommitSha(oc.verifiedHead))
-      return "outcome verifiedHead must be a 40-hex commit sha";
-  }
-  // Matched to `verifiedHead` for EQUALITY by the result's `prState`, so it takes that
-  // field's shape rule. Same predicate `state.ts` holds `baseSha` to.
+  // Matched to the direct head for EQUALITY by the result's `prState`, so it takes the
+  // same shape rule. Same predicate `state.ts` holds `baseSha` to.
   if (oc.publishedHead !== undefined) {
     if (typeof oc.publishedHead !== "string" || !isFullCommitSha(oc.publishedHead))
       return "outcome publishedHead must be a 40-hex commit sha";
@@ -289,21 +270,9 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(typeof oc.reason === "string" ? { reason: oc.reason } : {}),
     ...(typeof oc.message === "string" ? { message: oc.message } : {}),
     ...(oc.failedRules === undefined ? {} : { failedRules: [...(oc.failedRules as string[])] }),
-    ...(typeof oc.verifiedHead === "string" ? { verifiedHead: oc.verifiedHead } : {}),
-    ...(oc.commandCriteria === undefined
-      ? {}
-      : { commandCriteria: validatedCommandCriteria(oc.commandCriteria) }),
-    ...(oc.commandNotRunnable === undefined
-      ? {}
-      : { commandNotRunnable: validatedCommandNotRunnable(oc.commandNotRunnable) }),
     ...(oc.preexistingFailures === undefined
       ? {}
       : { preexistingFailures: validatedPreexistingFailures(oc.preexistingFailures) }),
-    // A roster that fails any rule is DROPPED rather than carried, and a dropped roster is the
-    // same refusal as a missing one: `landEarned` refuses the merge on either.
-    ...(oc.projectRoster === undefined
-      ? {}
-      : { projectRoster: validatedProjectRoster(oc.projectRoster) }),
     ...(typeof oc.prUrl === "string" ? { prUrl: oc.prUrl } : {}),
     ...(typeof oc.publishedHead === "string" ? { publishedHead: oc.publishedHead } : {}),
     ...(typeof oc.shippedHead === "string" ? { shippedHead: oc.shippedHead } : {}),

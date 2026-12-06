@@ -26,7 +26,7 @@ import { type LeanHandlers, type RunLeanResult, runLean } from "../../src/lean/e
 import { handbackOutcome } from "../../src/lean/handback.ts";
 import type { PublishDeps } from "../../src/lean/publish-deps.ts";
 import { publishOutcome } from "../../src/lean/publish.ts";
-import { type ReviewDeps, reviewOutcome } from "../../src/lean/review.ts";
+import { certifiedReview as reviewOutcome, type ReviewDeps } from "../../src/lean-direct-certificate-read.ts";
 import { renderPiSpec } from "../../src/lean/spec.ts";
 import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
 import { type Outcome, type Step, leanStateFile } from "../../src/lean/state.ts";

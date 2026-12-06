@@ -51,6 +51,20 @@ assert(RETIRED.test(persisted), `a step recorded by the retired route is named (
 const current = loadError({ ...base, state: "build", steps: [] });
 assert(RETIRED.test(current), `a run parked in a retired state is named (got "${current}")`);
 
+// The six-lens and adversarial review is retired with its `verify` step. A run recorded by it holds a
+// `verify` step, or a `review` step whose fix wave pushed (`fixed`), and must be refused with the cause
+// named, the same way the frozen route's steps are.
+const ORDINARY = /retired (six-lens|ordinary) review route; remove \.pi\/lean-state\/7\.json and rerun/;
+const verified = loadError({ ...base, state: "publish", steps: [step("verify")] });
+assert(ORDINARY.test(verified), `a verify step recorded by the retired review is named (got "${verified}")`);
+
+const fixed = loadError({
+  ...base,
+  state: "verify",
+  steps: [{ ...step("review"), outcome: { kind: "fixed" } }],
+});
+assert(ORDINARY.test(fixed), `a review fix wave recorded by the retired review is named (got "${fixed}")`);
+
 const unknown = loadError({ ...base, state: "bogus", steps: [] });
 assert(
   unknown.includes("unknown state") && !RETIRED.test(unknown),

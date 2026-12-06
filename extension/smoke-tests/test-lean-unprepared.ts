@@ -18,7 +18,7 @@ import { specifyWorktreePath } from "../src/lean/specify-tree.ts";
 import { type LeanRun, type Step, createRun } from "../src/lean/state.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { greenWithRoster } from "./lib/lean-roster-fixture.ts";
+import { cleanCertificate } from "./lib/lean-ci-land-fixture.ts";
 import { deriveReply, tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -144,7 +144,6 @@ for (const [label, files, seed, env, says] of [
   ["a fast tier alone", work({ verify: { fast: "make lint" } }), DRAFT, {}, /verify\.test is unset/],
   ["a roster alone", work({ verify: { roster: "x {report}" } }), DRAFT, {}, /verify\.test is unset/],
   ["a verify-cmd alone", { ".pi/verify-cmd": "make test" }, DRAFT, {}, /verify\.test is unset/],
-  ["its review off", {}, DRAFT, { PI_ENSEMBLE_LEAN_DIRECT_REVIEW: "0" }, /verify\.test is unset.*--unprepared draft needs/],
 ] as [string, Record<string, string>, Partial<LeanRun>, Record<string, string>, RegExp][]) {
   const r = await ready(files, seed, env);
   const rule = String((r.step?.failedRules as string[] | undefined)?.[0]);
@@ -166,15 +165,22 @@ assert(next(runAt("direct", [READY]), { kind: "no-runner" }).state === "handback
 assert(next(runAt("direct", []), { kind: "fell-through" }).state === "handback", "fell-through hands back (direct-empty)");
 {
   const delivered = step("direct", { kind: "delivered", directHead: SHA });
-  await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_REVIEW: "0" }, async () => {
-    for (const kind of ["done", "fixed"])
-      assert(
-        next(runAt("review", [READY, delivered]), { kind }).state === "handback",
-        `review ${kind}, its switch off since: an unprepared run still hands back`,
-      );
-    assert(next(runAt("review", [step("ready", { kind: "ok" }), delivered]), { kind: "done" }).state === "ci", "any other run goes to ci, as today");
+  const cleanDone = { kind: "done" as const, directCertificate: cleanCertificate(SHA) };
+  await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, async () => {
+    assert(
+      next(runAt("review", [READY, delivered]), cleanDone).state === "handback",
+      "an unprepared run hands back at review, even with landing on and a clean certificate",
+    );
+    assert(
+      next(runAt("review", [step("ready", { kind: "ok" }), delivered]), cleanDone).state === "ci",
+      "any other run with landing on and a clean certificate goes to ci",
+    );
   });
-  const green = [step("verify", greenWithRoster(SHA)), step("ci", { kind: "green" })];
+  const green = [
+    step("direct", { kind: "delivered", directHead: SHA }),
+    step("review", { kind: "done", directCertificate: cleanCertificate(SHA) }),
+    step("ci", { kind: "green" }),
+  ];
   const prepared = runAt("ci", [step("ready", { kind: "ok" }), ...green], false);
   const unprepared = runAt("ci", [READY, ...green], false);
   assert(engineFacts.landEarned(prepared), "control: this record has earned the merge");

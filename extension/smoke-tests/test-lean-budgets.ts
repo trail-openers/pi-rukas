@@ -287,7 +287,6 @@ function progress(over: Partial<RunningState>): RunningState {
   );
   // A state the run can sit in but has no budget for: the lookup is keyed on
   // `LeanState`, so an unknown key is a type error rather than a silent `undefined`.
-  assert(budgetFor(merged, "verify") === undefined, "a state with no budget entry has none");
 }
 
 // ── (12) only a stop this module made is a budget verdict ─────────────────

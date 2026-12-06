@@ -7,19 +7,16 @@
  *  - (P) `publish` still pushes the head as a draft, whose body claims no direct green and tabulates no
  *    `command` criterion the direct gate ran;
  *  - (T) the acceptance table prints no result, the PR comment and the handback name no direct green;
- *  - (G) with `PI_ENSEMBLE_LEAN_DIRECT_REVIEW=0` the review entry guard refuses the head by the
- *    no-gate-certified sentence before any child, and admits it with this switch on.
+ *  - (G) the proof review runs on the head whether or not the direct gate certifies it.
  */
 import { rmSync } from "node:fs";
 import {
-  NO_GREEN_VERIFY_CELL,
   certification,
   directGreenAt,
   directGreenOf,
   noGateCertified,
 } from "../src/lean-certified-head.ts";
 import { directUnverifiedReason } from "../src/lean-direct-review-switch.ts";
-import { acceptanceComment } from "../src/lean/review-acceptance.ts";
 import { renderPiSpec } from "../src/lean/spec.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { direct } from "./lib/lean-direct-proof-fixture.ts";
@@ -45,15 +42,8 @@ for (const value of [undefined, "", "1", "false", "0"])
     assert(
       off
         ? JSON.stringify(gate) === '{"absent":"none"}' && directGreenOf(steps) === undefined
-        : "head" in gate &&
-            gate.certifier === "direct" &&
-            directGreenOf(steps) === directGreenAt(H),
+        : "head" in gate && directGreenOf(steps) === directGreenAt(H),
       `(R) ${String(value)}: the direct green ${off ? "certifies nothing" : "certifies its head"}`,
-    );
-    const verified = certification(logFor(1, { verify: { kind: "green", head: H } }, H), H);
-    assert(
-      "head" in verified && verified.head === H && verified.certifier === "verify",
-      `(R) ${String(value)}: a verify green certifies`,
     );
   });
 
@@ -82,13 +72,6 @@ for (const [value, issue] of [
       `(P) ${on ? "on" : "off"}: the body ${on ? "says" : "does not say"} what the direct gate saw`,
     );
     const log = logFor(issue, { directVerify }, r.head);
-    const comment = acceptanceComment(log, renderPiSpec(spec), r.head);
-    assert(
-      comment.includes("pass (command)") === on &&
-        comment.includes(NO_GREEN_VERIFY_CELL) === !on &&
-        comment.includes("direct gate green at") === on,
-      `(T) ${on ? "on" : "off"}: the table ${on ? "prints" : "prints no"} result (${comment})`,
-    );
     assert(
       directUnverifiedReason(log).endsWith(
         on ? directGreenAt(r.head) : "no `verify` step judged this head",
@@ -100,16 +83,16 @@ for (const [value, issue] of [
 for (const value of [undefined, "0"]) {
   const r = await direct(
     async () => result({ role: "developer", text: "" }),
-    undefined,
     { fetchIssueBody: async () => renderPiSpec(spec) },
     () => {},
     () => {},
-    { PI_ENSEMBLE_LEAN_DIRECT_REVIEW: "0", [CERTIFY]: value },
+    { [CERTIFY]: value },
   );
-  const refused = r.threw?.message === noGateCertified(BRANCH, r.head);
+  // The proof review judges the head whether or not the direct gate certifies it: the certification
+  // guard was the retired six-lens review's entry check, and nothing of the proof route reads it.
   assert(
-    value === "0" ? refused && r.children === 0 : !refused && r.children > 0,
-    `(G) ${String(value)}: the guard ${value === "0" ? "refuses" : "admits"} the head (${r.threw?.message}; ${String(r.children)})`,
+    r.threw === undefined && r.children > 0,
+    `(G) ${String(value)}: the proof review runs on the head (${r.threw?.message}; ${String(r.children)})`,
   );
 }
 

@@ -11,7 +11,6 @@ import { rmSync } from "node:fs";
 import { directGreenAt } from "../src/lean-certified-head.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import { handbackOutcome } from "../src/lean/handback.ts";
-import { acceptanceComment } from "../src/lean/review-acceptance.ts";
 import { type PiSpec, renderPiSpec } from "../src/lean/spec.ts";
 import type { Step } from "../src/lean/state.ts";
 import { commandLeg } from "../src/lean-direct-command.ts";
@@ -102,7 +101,6 @@ for (const verdict of ["green", "red"] as const) {
       outcome: { kind: "ok", publishedHead: r.head },
     },
   ];
-  const comment = acceptanceComment(steps, renderPiSpec(spec), r.head);
   let posted = "";
   steps.push({
     key: `${String(issue)}:review:0`,
@@ -115,10 +113,9 @@ for (const verdict of ["green", "red"] as const) {
     async (_root, _issue, body) => {
       posted = body;
     },
-    async () => ({ shipped: false }),
     async () => r.head,
   );
-  const surfaces = { body: r.body, comment, handback: posted };
+  const surfaces = { body: r.body, handback: posted };
   for (const [name, text] of Object.entries(surfaces)) {
     assert(
       text !== "" &&

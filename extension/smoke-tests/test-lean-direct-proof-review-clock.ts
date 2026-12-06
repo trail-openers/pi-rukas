@@ -56,7 +56,6 @@ function clockAt(marker: string) {
       { "proof-checks/s.sh": check },
       "FINDING: LOW | proof-checks/s.sh | sh proof-checks/s.sh | x\nREVIEW: DONE",
     ),
-    undefined,
     {},
     () => {},
     clockAt(marker),
@@ -86,7 +85,6 @@ function clockAt(marker: string) {
         "REVIEW: DONE",
       ].join("\n"),
     ),
-    undefined,
     {},
     () => {},
     clockAt(marker),
@@ -146,7 +144,6 @@ for (const left of [20, 7]) {
       c.left = left * MIN;
       return write(spec);
     },
-    undefined,
     {},
     undefined,
     c.on,
@@ -178,7 +175,6 @@ for (const [left, starts] of [
       opts.push(o ?? {});
       return write(spec);
     },
-    undefined,
     {},
     undefined,
     handClock(left).on,
@@ -202,7 +198,6 @@ for (const [left, starts] of [
     }) as typeof real;
   const r = await direct(
     reviewer(A, A_REPLY),
-    undefined,
     { exec: late((_, argv) => argv.includes("clone")) },
     undefined,
     c.on,
@@ -220,7 +215,6 @@ for (const [left, starts] of [
         return "fixed";
       },
     ]),
-    undefined,
     {
       fetchIssueBody: async () => ISSUE,
       exec: late((cwd, argv) => cwd.endsWith("/lean-7") && argv.includes("reset")),
@@ -253,7 +247,6 @@ for (const [left, starts] of [
         reviewed = true;
         return reviewer(B, B_REPLY)(spec);
       }, []),
-      undefined,
       {
         fetchIssueBody: async () => ISSUE,
         // Past the checks' own resets and ref reads: only the witness ask is left to trip it.
@@ -295,7 +288,6 @@ for (const [left, starts] of [
       bounds.push(o?.childBoundMs);
       return kids(spec, o);
     },
-    undefined,
     {
       fetchIssueBody: async () => ISSUE,
       exec: ((cmd, o) => {
@@ -346,7 +338,6 @@ for (const [left, starts] of [
     if (minutes !== undefined) cfg.budgets.review = { turns: 0, tokens: 0, minutes };
     return direct(
       async (_, o) => killed(25 * MIN, o?.childBoundMs),
-      undefined,
       { loadConfig: async () => cfg },
       undefined,
       handClock(33 * MIN).on,
@@ -376,7 +367,6 @@ for (const [left, starts] of [
     const s = seam({ ok: false, reason: "timeout", usage: USAGE });
     const r = await direct(
       unread,
-      undefined,
       { continueSession: s.fn },
       undefined,
       handClock(33 * MIN).on,
@@ -392,7 +382,6 @@ for (const [left, starts] of [
       /-proof-/.test(spec.cwd as string)
         ? children(reviewer(B, B_REPLY), [])(spec)
         : killed(25 * MIN, o?.childBoundMs),
-    undefined,
     {},
     undefined,
     handClock(33 * MIN).on,
@@ -408,7 +397,7 @@ for (const [left, starts] of [
 
 // (C6) PI_ENSEMBLE_DISPATCH_CAPS=0: the review runs, as the classic step does.
 {
-  const r = await direct(reviewer(A, A_REPLY), undefined, {}, undefined, handClock(7 * MIN).on, {
+  const r = await direct(reviewer(A, A_REPLY), {}, undefined, handClock(7 * MIN).on, {
     ...OFF,
     PI_ENSEMBLE_DISPATCH_CAPS: "0",
   });
@@ -430,7 +419,6 @@ for (const [left, starts] of [
       c.left = 20 * MIN;
       return write(spec);
     },
-    undefined,
     { continueSession: s.fn },
     undefined,
     c.on,

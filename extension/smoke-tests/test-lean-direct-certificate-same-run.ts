@@ -13,7 +13,7 @@ import type { DirectCertificate } from "../src/lean-direct-certificate.ts";
 import { directProofReview } from "../src/lean-direct-proof-review.ts";
 import { runLean } from "../src/lean/engine.ts";
 import { handbackOutcome } from "../src/lean/handback.ts";
-import { reviewOutcome } from "../src/lean/review.ts";
+import { certifiedReview as reviewOutcome } from "../src/lean-direct-certificate-read.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import { B_FINDING, G_FINDING } from "./lib/lean-direct-proof-fix-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
@@ -85,7 +85,7 @@ await row(assert, "T an ordinary file", { onCtx: onHead("src/agents.ts") }, "");
   );
 }
 
-// (N) no certificate.
+// (N) no certificate: a throw carries none.
 {
   const threw = await run({
     over: {
@@ -97,21 +97,6 @@ await row(assert, "T an ordinary file", { onCtx: onHead("src/agents.ts") }, "");
   assert(
     threw.threw !== undefined && threw.outcome === undefined,
     `(N) a throw is still a throw (${threw.outcome?.kind})`,
-  );
-  const ordinary = await run({
-    onCtx: (ctx) => {
-      const head = ctx.steps.find((s) => s.state === "direct")?.outcome?.directHead;
-      ctx.steps.push({
-        key: "7:verify:0",
-        state: "verify",
-        startedAt: 1,
-        outcome: { kind: "green", ...(head === undefined ? {} : { verifiedHead: head }) },
-      });
-    },
-  });
-  assert(
-    ordinary.outcome?.kind === "done" && !("directCertificate" in ordinary.outcome),
-    `(N) an ordinary run carries none (${ordinary.threw?.message})`,
   );
 }
 

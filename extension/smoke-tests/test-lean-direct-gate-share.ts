@@ -97,7 +97,6 @@ const tmp = mkdtempSync(path.join(tmpdir(), "lean-gate-share-"));
         },
       ],
     ),
-    undefined,
     {
       fetchIssueBody: async () => ISSUE,
       loadConfig: async () => ({ ...defaultConfig(), verify: { fast: tier } }),

@@ -118,21 +118,21 @@ export function leanLog(opts: LeanLogOpts): Step[] {
   const steps: Step[] = [
     stepWith("ready", { kind: "ok" }),
     stepWith("direct", { kind: "delivered", directHead: head, dispatches: opts.dispatches }),
-    stepWith("verify", {
+    stepWith("ci", {
       kind: opts.verify ?? "green",
-      ...(opts.verify === "red" ? { reason: "acceptance test x is red" } : { verifiedHead: head }),
+      ...(opts.verify === "red" ? { reason: "acceptance test x is red" } : {}),
     }),
   ];
   for (let n = 1; n < (opts.verifySteps ?? 1); n++) {
     // A re-run's verdict, older than the newest one below: reading THIS green
     // over a newer step is what the projection must not do.
-    steps.push(stepWith("verify", { kind: "green", verifiedHead: head }, n));
+    steps.push(stepWith("ci", { kind: "green" }, n));
   }
-  if (opts.crashed === "verify") {
+  if (opts.crashed === "ci") {
     // A crash mid-gate: no outcome, so the gate has said nothing since the green.
     steps.push({
-      key: `7:verify:${String(opts.verifySteps ?? 1)}`,
-      state: "verify",
+      key: `7:ci:${String(opts.verifySteps ?? 1)}`,
+      state: "ci",
       startedAt: 3_000,
       endedAt: 3_001,
     });

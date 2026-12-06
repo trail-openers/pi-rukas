@@ -69,7 +69,7 @@ export function redLog(prUrl?: string): Step[] {
   const steps: Step[] = [
     decided("ready", { kind: "ok" }),
     decided("direct", { kind: "delivered" }),
-    decided("verify", {
+    decided("ci", {
       kind: "red",
       reason: "frozen tests failing: tests/AC1-retry.test.sh (exited 1)",
     }),

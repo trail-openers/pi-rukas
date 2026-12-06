@@ -60,7 +60,6 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
 {
   const r = await direct(
     rooted((c) => `FINDING: HIGH | ${c}/${CHECK} | cd ${c} && sh ${c}/${CHECK} | ${CLAIM}`),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -81,7 +80,6 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
 {
   const r = await direct(
     rooted((c) => `FINDING: HIGH | ${CHECK} | cd ${c} && sh ${CHECK} | ${CLAIM}`),
-    undefined,
   );
   holds(assert, "Q2 rooted relative", r);
   assert(
@@ -97,7 +95,7 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
   const s = repath(`${REPATHED}\nREVIEW: DONE`, CHECK, REGRESSION_CHECK, (cwd) =>
     git(path.resolve(cwd, "..", ".."), "tag", "moved-by-reask"),
   );
-  const r = await direct(reviewer({}, `${TRACKED}\nREVIEW: DONE`, withSession), undefined, {
+  const r = await direct(reviewer({}, `${TRACKED}\nREVIEW: DONE`, withSession), {
     continueSession: s.fn,
   });
   holds(assert, "Q3 moved", r, { moved: true });
@@ -134,7 +132,6 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
         return "fixed add";
       },
     ]),
-    undefined,
     { ...deps, continueSession: s.fn },
     () => {},
     () => {},
@@ -155,7 +152,6 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
   const s = repath(`${REPATHED.replace("HIGH", "CRITICAL")}\nREVIEW: DONE`);
   const r = await direct(
     reviewer({}, `${TRACKED.replace("HIGH", "CRITICAL")}\nREVIEW: DONE`, withSession),
-    undefined,
     { continueSession: s.fn },
   );
   holds(assert, "Q5 critical", r);
@@ -187,7 +183,6 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
         arrange(spec);
         return first(spec, o);
       },
-      undefined,
       { continueSession: s.fn },
     );
     holds(assert, tag, r);
@@ -215,7 +210,6 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
       `${TRACKED}\n${b}\nREVIEW: DONE`,
       withSession,
     ),
-    undefined,
     { continueSession: dot.fn },
   );
   const a = byCheck(records(r1.repoRoot), "a.ts");
@@ -227,7 +221,7 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
   const swap = repath(
     `FINDING: HIGH | feature.ts | sh feature.ts | ${CLAIM}\nFINDING: HIGH | proof-checks/n.sh | sh proof-checks/n.sh | two\nREVIEW: DONE`,
   );
-  const r2 = await direct(reviewer({}, `${two}\nREVIEW: DONE`, withSession), undefined, {
+  const r2 = await direct(reviewer({}, `${two}\nREVIEW: DONE`, withSession), {
     continueSession: swap.fn,
   });
   const first = byCheck(records(r2.repoRoot), "a.ts");
@@ -240,7 +234,7 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
 // (Q9) a re-ask that changes the claim does not re-path it.
 {
   const s = repath(`${REPATHED.replace(CLAIM, "something else")}\nREVIEW: DONE`);
-  const r = await direct(reviewer({}, `${TRACKED}\nREVIEW: DONE`, withSession), undefined, {
+  const r = await direct(reviewer({}, `${TRACKED}\nREVIEW: DONE`, withSession), {
     continueSession: s.fn,
   });
   const rec = records(r.repoRoot)[0];
@@ -252,7 +246,7 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
 
 // (Q10) no session seam: nothing is asked, so no ask is counted; the record says why.
 {
-  const r = await direct(reviewer({}, `${TRACKED}\nREVIEW: DONE`), undefined);
+  const r = await direct(reviewer({}, `${TRACKED}\nREVIEW: DONE`));
   holds(assert, "Q10 no seam", r);
   const rec = records(r.repoRoot)[0];
   assert(
@@ -271,7 +265,6 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
       put(cwd, CHECK, `cd ${cwd} && ${REGRESSION_CHECK}`);
       return result({ role: "developer", text: `${REPATHED}\nREVIEW: DONE`, ...withSession });
     },
-    undefined,
     deps,
     () => {},
     () => {},
@@ -292,7 +285,6 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
 {
   const r = await direct(
     rooted((c) => `FINDING: HIGH | ${CHECK} | sh ${CHECK} ${c}-notes.txt | ${CLAIM}`),
-    undefined,
   );
   holds(assert, "Q12 sibling path", r);
   assert(

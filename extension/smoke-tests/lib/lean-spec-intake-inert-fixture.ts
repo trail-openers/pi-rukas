@@ -34,7 +34,6 @@ import type { LeanRun, LeanState, Outcome } from "../../src/lean/state.ts";
 import { leanStateFile, loadRun } from "../../src/lean/state.ts";
 import type { DispatchResult } from "../../src/types.ts";
 import { withEnv } from "./env-scope.ts";
-import { landedRoster } from "./lean-roster-fixture.ts";
 import { gitTestEnv } from "./git-test-env.ts";
 import { worktreeCommit } from "./lean-spec-intake-fixtures.ts";
 
@@ -108,7 +107,6 @@ const PROSE_BODY = "The run should derive one for me, because nobody wrote a blo
  * `land` would stamp a head off the temp repo's own commits. */
 const AFTER_READY: readonly LeanState[] = [
   "direct",
-  "verify",
   "publish",
   "review",
   "ci",
@@ -238,8 +236,6 @@ export async function driveAuthoredRun(opts: {
     // Every state past `ready` is stubbed BEFORE the recording one is installed, so
     // `land`'s stub is this rig's rather than production's (see `AFTER_READY`).
     for (const state of AFTER_READY) handlers[state] = async () => WALK[state] as Outcome;
-    handlers.verify = async () =>
-      ({ kind: "green", projectRoster: landedRoster(base) }) as Outcome;
     handlers[AFTER_READY_FIRST] = (ctx: HandlerCtx) => {
       ctxRun = ctx.run;
       read = specFor(AUTHORED_BODY, ctx.run);

@@ -302,15 +302,12 @@ export async function run(c: CiCase): Promise<Ran> {
   // one field of that record the case is allowed to own. The head it certified stays
   // whatever `logOpts` built, because whether a record is about this head IS that fact.
   if (c.reuseRecord !== undefined) {
-    const v = f.ctx.steps.find((s) => s.state === "verify");
+    const v = f.ctx.steps.find((s) => s.state === "ci");
     if (v?.outcome !== undefined) {
       const carried = { full: c.reuseRecord } as Record<string, PreexistingTierRecord>;
       v.outcome = { ...v.outcome, preexistingFailures: carried };
     }
   }
-  const verify = f.ctx.steps.find((s) => s.state === "verify");
-  if (c.verifyRoster !== undefined && verify?.outcome !== undefined)
-    verify.outcome = { ...verify.outcome, projectRoster: c.verifyRoster };
   const marker = c.full ?? c.verifyCmd ?? "";
   const forgeAxis = c.forge ?? "github";
   const gitlab = forgeAxis === "gitlab" || forgeAxis === "self-hosted";

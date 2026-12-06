@@ -13,8 +13,6 @@ import { buildDirectVerify } from "../src/lean-direct-fields.ts";
 import { proofReviewPrompt } from "../src/lean-direct-proof-review-prompt.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import { handbackOutcome } from "../src/lean/handback.ts";
-import { acceptanceComment } from "../src/lean/review-acceptance.ts";
-import { renderPiSpec } from "../src/lean/spec.ts";
 import type { Step } from "../src/lean/state.ts";
 import { ROOTS, defaultSpec, runPublish } from "./lib/lean-publish-fixture.ts";
 import { logFor } from "./lib/lean-publish-log.ts";
@@ -76,7 +74,6 @@ for (const [what, total, failed, passed, says, issue] of [
     "head" in gate === says,
     `(${what}) the direct gate ${says ? "certifies" : "does not certify"} the head`,
   );
-  const comment = acceptanceComment(steps, renderPiSpec(spec), r.head);
   let posted = "";
   steps.push({
     key: `${String(issue)}:review:0`,
@@ -89,11 +86,10 @@ for (const [what, total, failed, passed, says, issue] of [
     async (_root, _issue, body) => {
       posted = body;
     },
-    async () => ({ shipped: false }),
     async () => r.head,
   );
   assert(r.forge.prCreateCalls[0]?.draft === true, `(${what}) the PR is a draft`);
-  for (const [name, text] of Object.entries({ body: r.body, comment, handback: posted }))
+  for (const [name, text] of Object.entries({ body: r.body, handback: posted }))
     assert(
       text !== "" &&
         text.includes(directGreenAt(r.head)) === says &&

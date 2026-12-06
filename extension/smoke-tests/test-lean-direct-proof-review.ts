@@ -2,7 +2,7 @@
  * smoke-tests/test-lean-direct-proof-review — on a direct-only run, review is ONE test-grounded
  * reviewer whose checks the driver runs, report-only.
  *
- * Acceptance checks 1 (end to end) and 2 of `PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW`, and the off arm:
+ * Acceptance checks 1 (end to end) and 2 of the direct proof review, and the off arm:
  *
  *  - a seeded defect the stub reviewer's check proves red at head is a proven finding; a proven
  *    CRITICAL hands back naming it, a proven HIGH is disclosed on a `done`;
@@ -29,7 +29,7 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
 
 // (B1) clean: no findings → done, with the telemetry on the reason.
 {
-  const r = await direct(reviewer({}, "REVIEW: DONE"), undefined);
+  const r = await direct(reviewer({}, "REVIEW: DONE"));
   invariants("B1 clean", r);
   assert(
     r.outcome?.kind === "done",
@@ -60,7 +60,6 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
       { "proof-checks/add.sh": REGRESSION_CHECK },
       "FINDING: CRITICAL | proof-checks/add.sh | sh proof-checks/add.sh | add() subtracts its operands\nREVIEW: DONE",
     ),
-    undefined,
   );
   invariants("B2 proven CRITICAL", r);
   assert(
@@ -86,7 +85,6 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
         "REVIEW: DONE",
       ].join("\n"),
     ),
-    undefined,
   );
   invariants("A high", r);
   const reason = r.outcome?.reason ?? "";
@@ -101,7 +99,7 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
 
 // (B3) an unreadable reply → error with a non-empty reason, never done.
 {
-  const r = await direct(reviewer({}, "I read the diff and it looks fine."), undefined);
+  const r = await direct(reviewer({}, "I read the diff and it looks fine."));
   invariants("B3 unreadable", r);
   assert(
     r.outcome?.kind === "error" &&
@@ -117,7 +115,6 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
   cfg.budgets.review = { turns: 0, tokens: 0, minutes: 1 };
   const r = await direct(
     reviewer({}, "REVIEW: DONE", { killCause: "child-bound", ms: 2 * 60_000 }),
-    undefined,
     { loadConfig: async () => cfg },
   );
   invariants("B4 budget", r);
@@ -125,21 +122,6 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
     r.outcome?.kind === "error" &&
       /review incomplete: review stopped: minutes budget 1 exceeded/.test(r.outcome?.reason ?? ""),
     `(B4) a budget stop is incomplete with a reason (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
-  );
-}
-
-// (C) off: today's adversarial + six-lens review runs, and no proof reviewer.
-{
-  const r = await direct(reviewer({}, "REVIEW: DONE"), "0");
-  assert(r.children >= 2, `(C) off: the old seats run (${r.children} children)`);
-  assert(r.briefs.length === 0, "(C) off: no proof reviewer is dispatched");
-  assert(
-    r.outcome?.kind === "done",
-    `(C) off: the old clean pass (${r.outcome?.kind} ${r.threw?.message ?? ""})`,
-  );
-  assert(
-    /adversarial and six-lens review clean/.test(r.outcome?.reason ?? ""),
-    "(C) off: the old reason",
   );
 }
 

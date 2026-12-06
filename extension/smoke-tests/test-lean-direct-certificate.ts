@@ -289,9 +289,9 @@ for (const [what, facts] of [
       `(L) ${what}: dropped, and nothing else moves`,
     );
   }
-  for (const kind of ["done", "fixed", "error"]) {
+  for (const kind of ["done", "error"]) {
     const oc = { kind, directCertificate: certify(CLEAN) };
-    for (const state of ["direct", "verify", "publish", "ci", "land", "handback"] as const)
+    for (const state of ["direct", "publish", "ci", "land", "handback"] as const)
       assert(
         outcomeProblem({ ...oc }, state) === undefined &&
           !("directCertificate" in buildOutcome(oc, state)),

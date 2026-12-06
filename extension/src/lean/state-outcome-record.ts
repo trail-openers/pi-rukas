@@ -13,7 +13,7 @@ import type { HandoffChannel } from "../work-driver-handoff-channel.ts";
 import type { ReviewBoundRecord } from "./review-bound.ts";
 import type { DerivedSpec } from "./state-derived-spec.ts";
 import type { RedRecord, ReviewRecord } from "./state-outcome-gates.ts";
-import type { PreexistingTierRecord, ProjectRosterRecord } from "./state-outcome-maps.ts";
+import type { PreexistingTierRecord } from "./state-outcome-maps.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 /**
  * What a step's handler returned. The engine routes on `kind` and reads the rest
@@ -26,12 +26,6 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   reason?: string;
   message?: string;
   failedRules?: string[];
-  /** `verify` only: the 40-hex commit whose tree produced this verdict — what the land gate matches to the PR head, so "green" is a claim about a named commit and not about whatever tree was on disk. */
-  verifiedHead?: string;
-  /** `verify` only: the `command` criteria the gate EXECUTED and that exited 0, by id. A criterion absent from the map was never run, and the body says so. Bare id->word, so the validator checks every value. */
-  commandCriteria?: Record<string, string>;
-  /** `verify` only: why the gate did NOT run each `command` criterion, by id — the gate's own bounded tree checks, one slot per criterion because the fixes differ. */
-  commandNotRunnable?: Record<string, string>;
   /** `direct` only: what the delivered head's own gate saw, as disclosure and never as a verdict.
    *  It licenses no green and clears no marker. `lean-direct-fields.ts`. */
   directVerify?: DirectVerifyRecord;
@@ -41,14 +35,12 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   /** The two fields `ready` owns and the engine copies onto the RUN (`applyReadyFacts`): the commit the config was read at, and — for a `derive` run — the contract the engine drafted, which is durable because a derived one exists nowhere else. Checked on load against the contract's own rules. */
   baseSha?: string;
   derivedSpec?: DerivedSpec;
-  /** `verify`/`ci` only: tiers red at HEAD whose every failing test ALSO failed at the run's base, so the step graded green and disclosed them instead of handing back. Evidence only as far as `preexistingFailuresProblem` allows. */
+  /** `ci` only: tiers red at HEAD whose every failing test ALSO failed at the run's base, so the step graded green and disclosed them instead of handing back. Evidence only as far as `preexistingFailuresProblem` allows. */
   preexistingFailures?: Record<string, PreexistingTierRecord>;
-  /** `verify` only: the run's roster of the PROJECT's own pre-existing tests — enumerated at the base, run at head AND at base, per-test verdicts read from the runner's report, with the base version of every file the run edited run again against the head code. A green `verify` without it never reaches `landed`: absent is "the gate never asked", not "nothing failed", which is why an empty roster is refused on load rather than carried. */
-  projectRoster?: ProjectRosterRecord;
   /** `publish` only: the PR's https URL as the forge returned it — a recorded fact, not something a later reader guesses from a reason line. */
   prUrl?: string;
   /** `publish` only: the full 40-hex head it pushed, from the value the push
-   *  carried — what the result matches against `verify`'s `verifiedHead`. */
+   *  carried — what the result matches against the direct head. */
   publishedHead?: string;
   /** `publish`, and a `land` that put the PR back: whether the PR handed to the forge was a draft — the typed answer a host cannot read off exit 10 or the reason prose. Recorded from the value passed to `prCreate`/`prDraft`, never recomputed. */
   draft?: boolean;

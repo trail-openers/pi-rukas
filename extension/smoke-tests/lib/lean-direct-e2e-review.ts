@@ -14,7 +14,7 @@
  * the step under test, is never touched.
  */
 import { reviewDeps } from "../../src/lean/review-deps.ts";
-import { reviewOutcome } from "../../src/lean/review.ts";
+import { certifiedReview as reviewOutcome } from "../../src/lean-direct-certificate-read.ts";
 import type { LeanCtx } from "../../src/lean/state.ts";
 import { e2eAdversarialAnswer, e2eCleanRound, e2eFixerAnswer } from "./lean-direct-e2e-seats.ts";
 

@@ -7,17 +7,14 @@
  * drives the RENDERER — every assertion here is about the bytes of a body built
  * from a given record, with no git and no forge in the room. The two files
  * share `lib/lean-publish-fixture.ts`, so the cases that need the step's own
- * output (which head a body may print, which rows a verdict colours) run
+ * output (the rows a command criterion may colour) run
  * against the same real repo there.
  *
  *   (a) text-fence's two guarantees: a fence opens and clips; `oneLine` flattens
  *       every control character and escapes the pipe that would open a column
- *   (c) column order, and the honest result cell for each `verify` kind — a
- *       `command` criterion is NEVER the gate's verdict — it prints `passed
- *       (command)` only for a criterion the gate recorded as executed, and
- *       `not executed (command)` for one it did not
- *   (d) `verifiedHead` is a green verdict's claim: a red body prints its reason
- *       and says "not verified", never a head
+ *   (c) column order, and the result cell: a `command` criterion is NEVER the
+ *       gate's verdict — it prints `passed (command)` only for a criterion the gate
+ *       recorded as executed, and `not executed (command)` for one it did not
  *   (e) a criterion id is untrusted text and goes through `oneLine` like the
  *       criterion's text does
  *   (g) a created PR carries the issue's WHOLE title: never cut, no `…`, no
@@ -76,8 +73,7 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
   return publishBody({
     issue: 1,
     // Required in the input type, and the value every call here means: a run
-    // that never reached a verdict, so each row reads "not run".
-    verifyKind: undefined,
+    // that never reached a verdict, so each row reads "no verdict recorded".
     draft: false,
     version: "1.2.3",
     models: {},
@@ -118,8 +114,6 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
 {
   const body = bodyOf({
     spec: spec("command"),
-    verifyKind: "red",
-    verifyReason: "tail",
     draft: true,
   });
   const row = lines(body)[6] ?? "";
@@ -139,62 +133,16 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
   assert(body.includes("- draft:"), "a draft body says why it is a draft");
 }
 
-// ------------------------------------ (c2) the result cell per verify kind, and manual
+// ------------------------------------------------------------- (c2) a manual criterion
 {
-  const greenTest = lines(bodyOf({ spec: spec("test"), verifyKind: "green" }))[6] ?? "";
-  const redTest = lines(bodyOf({ spec: spec("test"), verifyKind: "red" }))[6] ?? "";
-  const noVerdict = lines(bodyOf({ spec: spec("test") }))[6] ?? "";
-  const manual = lines(bodyOf({ spec: spec("manual"), verifyKind: "green" }))[6] ?? "";
-  assert(greenTest.endsWith("| green |"), "a test criterion under a green reads green");
-  assert(redTest.endsWith("| red |"), "a test criterion under a red reads red");
-  assert(noVerdict.endsWith("| not run |"), "with no verdict the row says not run, not green");
-  assert(
-    manual.endsWith("| manual — needs a human |"),
-    "a manual criterion asks for a human even under a green",
-  );
-}
-
-// ------------------------------------------------- (d) verifiedHead is a green's claim
-{
-  // The renderer's half: given no head it says so rather than printing nothing,
-  // and still prints the red reason. The caller's half (a red run hands in no
-  // `verifiedHead` at all) is pinned end-to-end below, against the real step.
-  const RED_TAIL = "the assertion at line 4 failed";
-  const headSha = "b".repeat(40);
-  const redBody = bodyOf({ spec: spec("test"), verifyKind: "red", verifyReason: RED_TAIL });
-  assert(
-    redBody.includes("not verified (draft)") && redBody.includes(RED_TAIL),
-    "a renderer given no verified head says so rather than printing nothing",
-  );
-  const greenBody = bodyOf({
-    spec: spec("test"),
-    verifyKind: "green",
-    verifiedHead: headSha,
-  });
-  assert(greenBody.includes(`\`${headSha}\``), "a green verdict prints the head it judged");
-
-  const redRun = await runPublish({ issue: 432, verify: { kind: "red", reason: RED_TAIL } });
-  assert(
-    redRun.outcome?.kind === "ok",
-    `(d) a red run publishes as a draft (got ${redRun.threw?.message})`,
-  );
-  assert(
-    !lines(redRun.body).some((l) => l.startsWith("- head:") && l.includes(redRun.head)) &&
-      redRun.body.includes(RED_TAIL),
-    `(d) a red body prints its reason but no verified head (${lines(redRun.body).find((l) => l.startsWith("- head:"))})`,
-  );
-  const greenRun = await runPublish({ issue: 433, verify: { kind: "green" } });
-  assert(
-    lines(greenRun.body).some((l) => l.startsWith("- head:") && l.includes(greenRun.head)),
-    `(d) a green body prints the head its verdict judged (${lines(greenRun.body).find((l) => l.startsWith("- head:"))})`,
-  );
+  const manual = lines(bodyOf({ spec: spec("manual") }))[6] ?? "";
+  assert(manual.includes("manual"), "a manual criterion asks for a human");
 }
 
 // -------------------------------------------------- (e) a criterion id is untrusted too
 {
   const idBody = bodyOf({
     spec: spec("test", "AC\n### X|y"),
-    verifyKind: "green",
   });
   assert(
     !unfenced(lines(idBody), "### X|y") && idBody.includes("| AC ### X\\|y |"),
@@ -206,7 +154,7 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
 {
   const title =
     "lean publish titles a created PR with the issue's whole title | never cut at seventy-two characters";
-  const r = await runPublish({ issue: 434, verify: { kind: "green" }, issueTitle: title });
+  const r = await runPublish({ issue: 434, issueTitle: title });
   const got = r.forge.prCreateCalls[0]?.title;
   assert(
     got === `work-lean #434: ${title}`,

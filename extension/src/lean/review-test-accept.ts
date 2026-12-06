@@ -23,10 +23,13 @@ import { promptText } from "./text-fence.ts";
 /** The info string of the one fenced block that carries the grant. */
 export const TEST_ACCEPT_INFO = "lean-test-accept v1";
 
-/** The edited test files whose base version the newest green verify recorded as failing. */
+/**
+ * The edited test files the direct gate's record leaves pending. The compact roster keeps how many base
+ * versions failed, not which, so when any failed every edited file stays pending: fail closed.
+ */
 export function pendingTestEdits(steps: Step[]): string[] {
-  const verify = newestDecided(steps, "verify")?.outcome;
-  return verify?.kind === "green" ? (verify.projectRoster?.baseVersionRed ?? []) : [];
+  const roster = newestDecided(steps, "direct")?.outcome?.directVerify?.roster;
+  return roster !== undefined && roster.baseVersionRed > 0 ? roster.editedFiles : [];
 }
 
 /** What every review seat is told, or `""` when no edited test needs an acceptance. */
@@ -77,9 +80,9 @@ export function readTestAcceptances(
 export function unacceptedTestEdits(steps: Step[]): string[] {
   const red = pendingTestEdits(steps);
   if (red.length === 0) return [];
-  const head = newestDecided(steps, "verify")?.outcome?.verifiedHead;
+  const head = newestDecided(steps, "direct")?.outcome?.directHead;
   const review = newestDecided(steps, "review")?.outcome;
-  const returned = review?.kind === "done" || review?.kind === "fixed";
+  const returned = review?.kind === "done";
   const accepted = new Set(
     (returned ? (review?.review?.accepted ?? []) : [])
       .filter((a) => typeof head === "string" && a.head === head)

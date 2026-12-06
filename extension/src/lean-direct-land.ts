@@ -5,14 +5,14 @@
  * (merge grant, merge author, gate files) stays with `land`.
  *
  * `review` decides the route from the certificate on its outcome (`certifiedHead`); `land` and `ci` take
- * their head from `landableHead`, which is the verified head an ordinary run has or the direct head of a
- * direct-only run; `landReviewRefusal` (lean-land-review.ts) asks `directLandRefusal` for a direct head.
+ * their head from `landableHead`, the direct head; `landReviewRefusal` (lean-land-review.ts) asks
+ * `directLandRefusal` for it.
  */
 import { isFullCommitSha } from "./commit-sha.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import type { Outcome, Step } from "./lean/state.ts";
-import { newestDecided, newestVerifiedHead } from "./lean/state.ts";
+import { newestDecided } from "./lean/state.ts";
 
 /** The head a clean certificate on a completed `review` covers, or `undefined` for any other outcome. */
 export function certifiedHead(outcome: Outcome | undefined): string | undefined {
@@ -22,11 +22,9 @@ export function certifiedHead(outcome: Outcome | undefined): string | undefined 
     : undefined;
 }
 
-/** The head a run lands: its verified head, or on a direct-only run with the switch on, the direct head. */
+/** The head a run lands: the direct head, with direct landing on. */
 export function landableHead(steps: readonly Step[]): string | undefined {
-  const verified = newestVerifiedHead([...steps]);
-  if (verified !== undefined || !leanDirectLandEnabled() || !isDirectOnlyRun(steps))
-    return verified;
+  if (!leanDirectLandEnabled() || !isDirectOnlyRun(steps)) return undefined;
   const direct = newestDecided([...steps], "direct")?.outcome?.directHead;
   return typeof direct === "string" && isFullCommitSha(direct) ? direct : undefined;
 }

@@ -10,15 +10,12 @@ import { WITHHELD, eachText, publicWords, withoutRule } from "./lean-public-word
 import { handbackMarker, notReadyBody, refusalMarker, refusalNext } from "./lean-refusal.ts";
 import { unpreparedLines } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
-import type { Rewind } from "./lean/handback-rewind.ts";
 import { handbackOutcome } from "./lean/handback.ts";
 import { deliverComment, postAttention, startHandbackReads } from "./lean/io.ts";
 import { REPORT_FAILED_KIND } from "./lean/machine.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 import { oneLine } from "./lean/text-fence.ts";
 import { PublicHygieneError } from "./public-hygiene-config.ts";
-
-type RewindTo = (verifiedHead: string) => Promise<Rewind>;
 
 /**
  * How much of one refused rule the host-channel `decline` body carries, and how much of the joined body the
@@ -150,7 +147,6 @@ export async function forgeHandback(
   repoRoot: string,
   issue: number,
   ctx: HandlerCtx,
-  rewind: RewindTo,
 ): Promise<Outcome> {
   const reads = startHandbackReads(repoRoot, issue);
   let sent: { how?: "posted" | "found"; withheld?: string } = {};
@@ -163,7 +159,7 @@ export async function forgeHandback(
     });
   };
   const [outcome, asked] = await Promise.all([
-    handbackOutcome(quotable(ctx), post, rewind),
+    handbackOutcome(quotable(ctx), post),
     asking(repoRoot, issue, ctx.steps),
   ]);
   return {
@@ -179,15 +175,10 @@ export async function hostHandback(
   repoRoot: string,
   issue: number,
   ctx: HandlerCtx,
-  rewind: RewindTo,
 ): Promise<Outcome> {
-  const outcome = await handbackOutcome(
-    quotable(ctx),
-    async () => {
-      /* the host delivers the body from the result */
-    },
-    rewind,
-  );
+  const outcome = await handbackOutcome(quotable(ctx), async () => {
+    /* the host delivers the body from the result */
+  });
   if (outcome.report === undefined) return outcome;
   const checked = await checkedForPublish(repoRoot, outcome.report);
   return checked === undefined

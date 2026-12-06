@@ -1,6 +1,5 @@
 import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
 import { certifiedHead } from "../lean-direct-land.ts";
-import { isDirectOnlyRun, leanDirectReviewEnabled } from "../lean-direct-review-switch.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
 /**
  * lean/machine — the whole transition table, in one pure function.
@@ -29,12 +28,9 @@ export const OUTCOME_KINDS = {
   // `fell-through` is an empty direct attempt: it hands back as `direct-empty`.
   // `no-runner` is `fell-through` on an unprepared run: the direct step has no runner there (`lean-unprepared.ts`).
   direct: ["delivered", "fell-through", "no-runner"],
-  verify: ["green", "red"],
   publish: ["ok"],
-  // Two kinds; the difference is whether the step moved the head. `done` pushed nothing, so `ci` runs;
-  // `fixed` integrated commits that `integrate` PUSHES, so a `fixed` run goes back through `verify`. Both
-  // set `reviewDone`, which the re-verification arm needs.
-  review: ["done", "fixed"],
+  // `done` is the proof review's only verdict. It sets `reviewDone`, which `publish` reads to go to `ci`.
+  review: ["done"],
   ci: ["green", "red"],
   land: ["merged", "refused"],
   handback: ["done"],
@@ -115,45 +111,27 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       if (outcome.kind === "no-runner") return to(run, "handback");
       break;
 
-    case "verify":
-      switch (outcome.kind) {
-        case "green":
-          // Green is the only verdict that clears the red marker.
-          return to(run, "publish", { draft: false });
-        case "red":
-          // The run's own gate judged the head red: hand back, there is no rebuild.
-          return to(run, "handback");
-      }
-      break;
-
     case "publish":
-      // Publish is reached twice on two routes: `review + fixed` re-verifies and re-publishes the
-      // head the review's own integrate pushed, and a CI fix round publishes a fixer's newer head,
-      // whose re-verification is `ci`'s job.
+      // Publish is reached once per round: from `direct` before review, and from a CI fix round after it.
       if (outcome.kind === "ok") return to(run, c.reviewDone ? "ci" : "review");
       break;
 
     case "review":
-      // A delivered direct head has no verified head for `ci`/`land` to stand on, and `verify` holds
-      // no frozen contract to run: the run reports what review judged, as a draft. The one exception is
-      // a head whose certificate is clean, with `PI_ENSEMBLE_LEAN_DIRECT_LAND` on: it goes on to `ci`.
-      // Asked of the record first: a switch turned off since must not send an unprepared run to `ci`.
+      // The review judges a delivered direct head, which no `verify` gate ever certified. The run reports
+      // what review judged, as a draft, unless its certificate is clean and `PI_ENSEMBLE_LEAN_DIRECT_LAND`
+      // is on: then it goes on to `ci`. Asked of the record first: a switch turned off since must not send
+      // an unprepared run to `ci`. An outcome kind the step does not declare falls through to the refusal
+      // below, not to a default route.
+      if (outcome.kind !== "done") break;
       if (isUnprepared(run.steps)) return to(run, "handback", { reviewDone: true });
-      if (
-        leanDirectReviewEnabled() &&
-        isDirectOnlyRun(run.steps) &&
-        !(leanDirectLandEnabled() && certifiedHead(outcome) !== undefined)
-      )
+      if (!(leanDirectLandEnabled() && certifiedHead(outcome) !== undefined))
         return to(run, "handback", { reviewDone: true });
-      if (outcome.kind === "done") return to(run, "ci", { reviewDone: true });
-      if (outcome.kind === "fixed") return to(run, "verify", { reviewDone: true });
-      break;
+      return to(run, "ci", { reviewDone: true });
 
     case "ci":
       switch (outcome.kind) {
         case "green":
-          // The only edge into `land`. The other half of the claim — the log's newest `verify` must be
-          // green — is not expressible here; `apply()` refuses the arrival when the record says otherwise.
+          // The only edge into `land`. The certificate's clean read is asked by `land`, not here.
           return to(run, "land");
         case "red":
           // The run's own CI judged the head red: hand back, there is no rebuild.

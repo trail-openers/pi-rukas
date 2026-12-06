@@ -137,7 +137,6 @@ for (const [tag, before, rounds] of [
         },
       ],
     ),
-    undefined,
     { fetchIssueBody: async () => ISSUE },
     () => {},
     () => {},
@@ -162,7 +161,6 @@ for (const [tag, before, rounds] of [
   const one = (lines: string[], fixers: Fixer[]) =>
     direct(
       children(reviewer({ [M]: file }, `${lines.join("\n")}\nREVIEW: DONE`), fixers),
-      undefined,
       { fetchIssueBody: async () => ISSUE },
       () => {},
       () => {},

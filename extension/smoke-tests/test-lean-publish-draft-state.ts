@@ -13,7 +13,7 @@
  *   (m) a reused PR left READY by the previous run is put back to draft by a
  *       not-green run, and the record says draft only after reading it back
  *   (m) a reused PR already in draft is left alone
- *   (m) a green run does not draft its own verified PR
+*   (m) a clean direct record does not leave a reused PR ready: publish always drafts
  *   (m) a `prDraft` that fails is infrastructure, never a silently-ready PR
  *   (m) a read-back that rejects after an accepted `prDraft` is refused with
  *       the forge's reason in the text
@@ -51,7 +51,6 @@ function assert(cond: boolean, msg: string): void {
   const ready = fakePr(90, "https://forge.example/pull/90", "lean/issue-415", false);
   const r = await runPublish({
     issue: 415,
-    verify: { kind: "red" },
     openPrs: [ready],
     viewIsDraft: { "90": false },
   });
@@ -78,7 +77,6 @@ function assert(cond: boolean, msg: string): void {
   const draftPr = fakePr(91, "https://forge.example/pull/91", "lean/issue-416", true);
   const r = await runPublish({
     issue: 416,
-    verify: { kind: "red" },
     openPrs: [draftPr],
     viewIsDraft: { "91": true },
   });
@@ -88,18 +86,19 @@ function assert(cond: boolean, msg: string): void {
   );
 }
 
-// A green run reuses a ready PR untouched — the PR is verified work.
+// Publish never marks ready: a clean direct record over a reused ready PR still
+// re-drafts it, because the ready flip belongs to `review`.
 {
   const ready = fakePr(92, "https://forge.example/pull/92", "lean/issue-417", false);
   const r = await runPublish({
     issue: 417,
-    verify: { kind: "green" },
+    directVerify: { verdict: "green", reason: "direct gate green" },
     openPrs: [ready],
     viewIsDraft: { "92": false },
   });
   assert(
-    r.outcome?.kind === "ok" && r.forge.prDraftCalls.length === 0,
-    `(m) a green run does not draft its own verified PR (${r.forge.prDraftCalls.length} drafts, ${r.threw?.message})`,
+    r.outcome?.kind === "ok" && r.forge.prDraftCalls.length === 1 && r.outcome.draft === true,
+    `(m) a clean direct record does not let publish leave a reused PR ready (${r.forge.prDraftCalls.length} drafts, ${r.threw?.message})`,
   );
 }
 
@@ -108,7 +107,6 @@ function assert(cond: boolean, msg: string): void {
   const ready = fakePr(93, "https://forge.example/pull/93", "lean/issue-418", false);
   const r = await runPublish({
     issue: 418,
-    verify: { kind: "red" },
     openPrs: [ready],
     viewIsDraft: { "93": false },
     draftThrows: true,
@@ -131,7 +129,6 @@ function assert(cond: boolean, msg: string): void {
   const ready = fakePr(96, "https://forge.example/pull/96", "lean/issue-433", false);
   const r = await runPublish({
     issue: 433,
-    verify: { kind: "red" },
     openPrs: [ready],
     viewIsDraft: { "96": false },
     viewThrowsFor: [96],
@@ -158,7 +155,6 @@ function assert(cond: boolean, msg: string): void {
   const unknown = fakePr(94, "https://forge.example/pull/94", "lean/issue-419", undefined);
   const r = await runPublish({
     issue: 419,
-    verify: { kind: "red" },
     openPrs: [unknown],
     viewThrows: true,
   });
@@ -169,24 +165,6 @@ function assert(cond: boolean, msg: string): void {
   assert(
     r.forge.prDraftCalls.length === 0,
     "(m) nothing was drafted on a state the step could not read",
-  );
-  // The other half of the rule, and the reason the refusal above is a rule and
-  // not a veto: a run with NOTHING to decide (a green verdict drafts nothing) may
-  // publish over a PR whose state it could not read — it is not about to leave a
-  // mergeable PR standing over unverified bytes, so the unread state costs the run
-  // the `draft` field and not the run. "Could not tell" is recorded as the
-  // ABSENCE of the field; the state this run wanted never stands in for it.
-  const unreadable = await runPublish({
-    issue: 419,
-    verify: { kind: "green" },
-    openPrs: [fakePr(94, "https://forge.example/pull/94", "lean/issue-419", undefined)],
-    viewThrows: true,
-  });
-  assert(
-    unreadable.threw === undefined &&
-      unreadable.outcome?.kind === "ok" &&
-      !Object.hasOwn(unreadable.outcome, "draft"),
-    `(m) a state the run did not need to act on is omitted, not guessed (got ${JSON.stringify(unreadable.outcome?.draft)}, ${unreadable.threw?.message})`,
   );
 }
 
@@ -200,7 +178,6 @@ function assert(cond: boolean, msg: string): void {
 {
   const r = await runPublish({
     issue: 420,
-    verify: { kind: "red" },
     afterCreate: { 77: false },
   });
   assert(r.threw === undefined, `(m) create path with a ready report: ${r.threw?.message}`);
@@ -219,7 +196,6 @@ function assert(cond: boolean, msg: string): void {
 {
   const r = await runPublish({
     issue: 421,
-    verify: { kind: "red" },
     afterCreate: { 77: undefined },
   });
   assert(r.threw === undefined, `(m) create path with no report: ${r.threw?.message}`);

@@ -45,10 +45,8 @@
 
 import { spawnSync } from "node:child_process";
 import { execp } from "../../src/exec.ts";
-import { rewindToVerified } from "../../src/lean/handback-rewind.ts";
-import type { Rewind } from "../../src/lean/handback-rewind.ts";
 import { MAINLINE_PROBE_COMMANDS } from "../../src/lean/publish-deps.ts";
-import type { ReviewDeps } from "../../src/lean/review.ts";
+import type { ReviewDeps } from "../../src/lean/review-args.ts";
 import type { VerifyExec } from "../../src/lean/verify-types.ts";
 import { gitTestEnv } from "./git-test-env.ts";
 import { runPublish } from "./lean-publish-fixture.ts";
@@ -59,16 +57,10 @@ import {
   depsWith,
   git,
   makeRepo,
-  rejectsThenClears,
   result,
   runStep,
   setup,
 } from "./lean-review-fixtures.ts";
-import {
-  BRANCH as HANDBACK_BRANCH,
-  ISSUE as HANDBACK_ISSUE,
-} from "./lean-verified-handback-fixture.ts";
-import { originRefSha, repoWithFixHead } from "./lean-verified-handback-repo.ts";
 
 /** Every probe the `"dead"` arm refuses does so with this, so causes are checkable. */
 export const PROBE_CAUSE = "guard-probe-could-not-answer";
@@ -225,7 +217,6 @@ export async function drivePublish(opts: {
   const arm = opts.arm ?? "dead";
   const r = await runPublish({
     issue: 7,
-    verify: { kind: "green" },
     branch: opts.branch,
     // The tree stays checked out on a real lean ref: only the name the state file
     // names is under test, exactly as `test-lean-publish.ts` (l) does it.
@@ -298,7 +289,6 @@ export async function driveReview(opts: {
   const localHead = arm === "local" ? mustHaveCloneHead(repoRoot) : cloneOriginHeadBranch(repoRoot);
   let dispatches = 0;
   const deps: ReviewDeps = depsWith({
-    adversarial: rejectsThenClears("1. the finding the fixer will answer"),
     dispatch: async () => {
       dispatches++;
       return result({ role: FIXER_ROLE });
@@ -306,7 +296,15 @@ export async function driveReview(opts: {
   });
   const seen = { probes: [] as string[], pushes: [] as string[] };
   deps.exec = withProbeScript(deps.exec, { arm, symref: opts.symref, localHead }, seen);
-  const { threw } = await runStep(ctxFor(repoRoot, baseSha, opts.branch), deps);
+  const ctx = ctxFor(repoRoot, baseSha, opts.branch);
+  // The proof review judges a direct-only run, so the run carries the delivered direct step it reads.
+  ctx.steps.push({
+    key: "7:direct:0",
+    state: "direct",
+    startedAt: 0,
+    outcome: { kind: "delivered", directHead: head },
+  } as never);
+  const { threw } = await runStep(ctx, deps);
   return {
     threw,
     probes: seen.probes,
@@ -319,62 +317,6 @@ export async function driveReview(opts: {
   };
 }
 
-/**
- * The HANDBACK REWIND over the fixture's real origin, at a run branch whose head is
- * reachable there.
- *
- * The rewind's contract is that it always answers, so a refusal arrives as a
- * `Rewind` with `shipped: false` rather than a throw; `originBranch` is the fact
- * that makes the answer mean something.
- */
-export async function driveRewind(opts: {
-  /** The branch the rewind is asked to move. "" keeps the rig's own. */
-  branch?: string;
-  /**
-   * Which resolution the case drives. `"local"` is excluded: this rig's clone would
-   * need the ref writing, and a written ref would not be the ordinary state a rewind
-   * runs in. `"origin"` — both local probes refusing and origin answering — is the
-   * legitimate arm these cases use, and it is the same arm `publish`'s (p2) takes.
-   */
-  arm?: Exclude<ProbeArm, "local">;
-  symref?: string;
-}): Promise<CallerDrive & { rewind: Rewind; verifiedHead: string }> {
-  const repo = repoWithFixHead();
-  const arm = opts.arm ?? "dead";
-  const seen = { probes: [] as string[], pushes: [] as string[] };
-  const exec = withProbeScript(
-    (cmd, o) => execp(cmd, { ...(o ?? {}), env: gitTestEnv() }),
-    { arm, symref: opts.symref },
-    seen,
-  );
-  // Read origin BEFORE the drive too, with this same reader: the case's claim is a
-  // comparison between two readings of one ref, and a post-only reading cannot
-  // distinguish "the refusal moved nothing" from "this branch was never there".
-  const heldBefore = originRefOf(repo.origin, opts.branch ?? HANDBACK_BRANCH);
-  const rewind = await rewindToVerified(
-    exec,
-    {
-      repoRoot: repo.repoRoot,
-      issue: HANDBACK_ISSUE,
-      run: { branch: opts.branch ?? HANDBACK_BRANCH },
-    } as never,
-    repo.baseSha,
-    { net: true },
-  );
-  return {
-    threw: undefined,
-    probes: seen.probes,
-    pushed: seen.pushes,
-    originBranch: originRefOf(repo.origin, opts.branch ?? HANDBACK_BRANCH),
-    originHeldBefore: heldBefore,
-    dispatches: 0,
-    head: repo.headSha,
-    origin: repo.origin,
-    forgeCalls: 0,
-    rewind,
-    verifiedHead: repo.baseSha,
-  };
-}
 
 /** The clone's `origin/HEAD`, or a throw naming the arm whose premise is missing. */
 function mustHaveCloneHead(repoRoot: string): string {

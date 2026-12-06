@@ -65,7 +65,6 @@ const N = { "proof-checks/n.sh": NEW_BEHAVIOUR_CHECK };
       ],
       opts as never[],
     ),
-    undefined,
     deps,
     () => {},
     (ctx) => {
@@ -158,7 +157,6 @@ for (const [tag, sentence, honoured] of [
     children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [
       () => `I will not change it.\nDISPUTE: proof-checks/b.sh | ${sentence}`,
     ]),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -193,7 +191,6 @@ const disclosed = (head: string, rows: string, counts: string) =>
         return "fixed add";
       },
     ]),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -224,7 +221,6 @@ const disclosed = (head: string, rows: string, counts: string) =>
         return "fixed add";
       },
     ]),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -253,7 +249,6 @@ const disclosed = (head: string, rows: string, counts: string) =>
         return "fixed a";
       },
     ]),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -282,7 +277,6 @@ const disclosed = (head: string, rows: string, counts: string) =>
       revert,
       revert,
     ]),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -323,7 +317,6 @@ for (const [tag, severity, check] of [
         },
       ],
     ),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -349,7 +342,6 @@ for (const [tag, severity, check] of [
         return "DISPUTE: proof-checks/a.sh | Make add() add its two numbers.";
       },
     ]),
-    undefined,
     deps,
     () => {},
     () => {},

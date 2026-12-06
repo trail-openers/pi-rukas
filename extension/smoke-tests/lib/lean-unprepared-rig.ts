@@ -134,7 +134,6 @@ export async function unpreparedRig(opts: {
     // The review's own fix loop: these suites grade what the loop does to the head, and the shipped
     // default leaves the review disclose-only (`lean-direct-proof-fix.ts`).
     PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "1",
-    PI_ENSEMBLE_LEAN_DIRECT_REVIEW: undefined,
     PI_ENSEMBLE_LEAN_SPEC_INTAKE: undefined,
   };
   return {

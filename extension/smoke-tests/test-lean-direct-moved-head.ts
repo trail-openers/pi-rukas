@@ -10,7 +10,6 @@
  *    moved after a done review, (E) an ordinary review erred after its fix wave began, (R) a push was
  *    reported failed and origin took it, (N) a recorded Y with origin at Z or back at X;
  *  - (B) a fix nobody recorded the head of, with origin unreadable, is not told as the direct head;
- *  - (W) an ordinary fix wave's head has no reading, and no reading is claimed for it;
  *  - (O) with `PI_ENSEMBLE_LEAN_DIRECT_CERTIFY=0` no gate reading is quoted;
  *  - (F) with origin unreadable the recorded head is the moved one, not the direct head;
  *  - (L) the record loads back, and a garbage one, or one on another step, is refused;
@@ -22,8 +21,7 @@ import { defaultConfig } from "../src/lean/config.ts";
 import { runLean } from "../src/lean/engine.ts";
 import { handbackHeads } from "../src/lean/handback-heads.ts";
 import { handbackOutcome } from "../src/lean/handback.ts";
-import { acceptanceComment } from "../src/lean/review-acceptance.ts";
-import { reviewOutcome } from "../src/lean/review.ts";
+import { certifiedReview as reviewOutcome } from "../src/lean-direct-certificate-read.ts";
 import { renderPiSpec } from "../src/lean/spec.ts";
 import { buildOutcome, outcomeProblem } from "../src/lean/state-outcome.ts";
 import { type LeanRun, type Outcome, type Step, createRun, loadRun } from "../src/lean/state.ts";
@@ -71,7 +69,6 @@ async function whole(c: { fix: boolean; throws?: boolean; ahead?: boolean; more?
         },
       ],
     ),
-    undefined,
     {
       fetchIssueBody: async () => body,
       loadConfig: async () => defaultConfig(),
@@ -163,11 +160,6 @@ for (const [tag, c, reading] of [
     `(${tag}) what is true of Y is said (${posted})`,
   );
   if (tag !== "M") continue;
-  assert(
-    acceptanceComment(steps, body, x).includes(directGreenAt(x)) &&
-      !acceptanceComment(steps, body, y).includes("direct gate green at"),
-    "(A) the table speaks of the direct head alone",
-  );
   await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_CERTIFY: "0" }, async () =>
     assert(!/read `|green at/.test(directUnverifiedReason(steps)), "(O) no gate reading is quoted"),
   );
@@ -194,22 +186,6 @@ for (const [tag, c, reading] of [
     },
     { key: "7:review:0", state: "review", startedAt: 2, outcome },
   ];
-  const waved = log({
-    kind: "fixed",
-    review: { rounds: [], waves: [{ wave: "fix", head: Y }] },
-  });
-  for (const [what, steps, named] of [
-    ["with its head", waved, `no gate of this run read \`${short(Y)}\``],
-    ["without one", log({ kind: "fixed" }), "no gate of this run read the fix"],
-  ] as const) {
-    const cause = directReviewCause(steps) ?? "";
-    assert(
-      !cause.includes("green at") && cause.includes(named),
-      `(W) a wave recorded ${what} has no reading (${cause})`,
-    );
-  }
-  assert(handbackHeads(waved).fallbackHead === Y, "(W) the wave's head is the one to record");
-
   /** The handback's comment over `outcome` with origin's branch at `origin`. */
   const told = async (outcome: Outcome, origin: string | undefined): Promise<string> => {
     let posted = "";
@@ -220,7 +196,6 @@ for (const [tag, c, reading] of [
       async (_r, _i, b) => {
         posted = b;
       },
-      undefined,
       async () => origin,
     );
     return posted;
@@ -239,13 +214,6 @@ for (const [tag, c, reading] of [
   );
   const atY = await told(moved, Y);
   assert(atY.includes(`gate read \`${short(Y)}\` as green`), `(N) origin at Y (${atY})`);
-  const blind = await told({ kind: "fixed" }, undefined);
-  assert(
-    blind.includes("the fix's head was not recorded") &&
-      blind.includes(`the direct step's head \`${short(X)}\` stands in for it`) &&
-      !/this head|green at/.test(blind),
-    `(B) the direct head is told as a stand-in (${blind})`,
-  );
 
   const oc = { kind: "done", directMoved: { head: Y, gate: "green" } };
   assert(

@@ -113,10 +113,10 @@ for (const channel of ["forge", "host"]) {
     state: "handback",
     steps: rest.steps.filter((s) => s.state !== "handback"),
   } as never);
-  const r = await rig.verb([String(ISSUE)], { PI_ENSEMBLE_LEAN_DIRECT_REVIEW: "0" });
+  const r = await rig.verb([String(ISSUE)]);
   assert(
     r.code === 10 && r.walk.endsWith("review:done handback:done") && !rig.forge.read().merged,
-    `review switched off on the resume: still a handback (${r.code} ${r.walk} ${JSON.stringify(r.doc).slice(0, 300)})`,
+    `an unprepared run resumed at review: still a handback (${r.code} ${r.walk} ${JSON.stringify(r.doc).slice(0, 300)})`,
   );
 }
 

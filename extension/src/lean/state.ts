@@ -53,7 +53,6 @@ export type LeanState =
   | "ready"
   /** One plain build attempt made BEFORE any oracle exists; routing in `machine.ts`, body in `lean-direct-step.ts`. A handler state, so a dead visit re-decides on resume. */
   | "direct"
-  | "verify"
   | "publish"
   | "review"
   | "ci"
@@ -105,19 +104,6 @@ function progressOf(pg: Record<string, unknown>): Partial<Outcome> {
 export function newestDecided(steps: Step[], state: LeanState): Step | undefined {
   const decided = steps.filter((s) => s.state === state && s.outcome !== undefined);
   return decided[decided.length - 1];
-}
-
-/**
- * The newest decided `verify`'s full head, or `undefined` when it named none.
- *
- * The one reader of "which commit did this run's own gate certify", shared by every
- * step that acts on the certified tree (`ci`'s full tier, `land`'s merge) so they
- * cannot disagree about what was verified. An outcome that named no full sha — or a
- * verify that never decided — is `undefined`, never a fallback to checked-out HEAD.
- */
-export function newestVerifiedHead(steps: Step[]): string | undefined {
-  const head = newestDecided(steps, "verify")?.outcome?.verifiedHead;
-  return typeof head === "string" && isFullCommitSha(head) ? head : undefined;
 }
 
 export interface RunCounters {
@@ -257,6 +243,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
       `baseSha must be empty or a full commit sha (got ${JSON.stringify(r.baseSha.slice(0, 80))})`,
     );
   if (RETIRED_STATES.includes(r.state as LeanState)) bad(retiredMessage(r.issue));
+  if (RETIRED_REVIEW_STATES.includes(r.state as LeanState)) bad(retiredReviewMessage(r.issue));
   if (!isTerminal(r.state as LeanState) && !NON_TERMINAL.includes(r.state as LeanState))
     bad(`unknown state ${JSON.stringify(r.state)}`);
   if (typeof r.counters !== "object" || r.counters === null || Array.isArray(r.counters))
@@ -292,6 +279,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     // the replay fold below — silently, as if it had never happened — so it is
     // refused on load like any other corruption.
     if (RETIRED_STATES.includes(st.state as LeanState)) bad(retiredMessage(r.issue));
+    if (retiredReviewStep(st.state, st.outcome)) bad(retiredReviewMessage(r.issue));
     if (!isTerminal(st.state as LeanState) && !NON_TERMINAL.includes(st.state as LeanState))
       bad(`step ${key} has unknown state ${JSON.stringify(st.state)}`);
     // Keys are the identity the re-run decision is keyed on: two steps
@@ -382,11 +370,32 @@ function retiredMessage(issue: unknown): string {
   return `this lean run was recorded by the retired frozen-test route; remove .pi/lean-state/${String(issue)}.json and rerun`;
 }
 
+/**
+ * The steps of the six-lens and adversarial review, retired with the `verify` step it fed. A run it
+ * recorded holds a `verify` step, or a `review` step whose fix wave pushed (`fixed`).
+ */
+const RETIRED_REVIEW_STATES: readonly string[] = ["verify"];
+
+/** Whether a recorded step is one the retired review route wrote. */
+function retiredReviewStep(state: unknown, outcome: unknown): boolean {
+  if (RETIRED_REVIEW_STATES.includes(state as string)) return true;
+  return (
+    state === "review" &&
+    typeof outcome === "object" &&
+    outcome !== null &&
+    (outcome as { kind?: unknown }).kind === "fixed"
+  );
+}
+
+/** The refusal for a file the retired review route recorded: the cause, and the one file to remove. */
+function retiredReviewMessage(issue: unknown): string {
+  return `this lean run was recorded by the retired six-lens review route; remove .pi/lean-state/${String(issue)}.json and rerun`;
+}
+
 /** Every state a run can be sitting in mid-flight. */
 const NON_TERMINAL: readonly LeanState[] = [
   "ready",
   "direct",
-  "verify",
   "publish",
   "review",
   "ci",

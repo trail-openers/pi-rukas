@@ -22,6 +22,12 @@ Symptoms → causes → fixes. Most issues here come from running an older sandb
 
 **Fix:** check any PR the old run opened, then remove `.pi/lean-state/<issue>.json` (and `<issue>.lock` if one is left) and run the issue again.
 
+### Symptom: a lean run refuses its state file with `this lean run was recorded by the retired six-lens review route`
+
+**Cause:** the run's `.pi/lean-state/<issue>.json` holds a `verify` step, or a `review` step whose fix wave pushed (`fixed`). Both belong to the six-lens review and its verify gate, which lean no longer runs. Every run now reviews a delivered direct head with the proof review.
+
+**Fix:** check any PR the old run opened, then remove `.pi/lean-state/<issue>.json` (and `<issue>.lock` if one is left) and run the issue again.
+
 ### Symptom: a lean run hands back with `review fix produced no change`
 
 **Symptom:** a lean run reaches `review`, pays for its fixer, and hands back at exit 10 with
@@ -39,21 +45,8 @@ of the line, and the two arms need opposite responses:
   read everything and answered nothing, or declined every finding. Read its transcript under
   `~/.pi/agent/ensemble-runs/<date>/` before deciding anything: a fixer that declined findings as
   contradicting the issue is a spec problem, not a model problem.
-- **`— the fixer's last turn was cut off at the output-token limit (<n> tokens) before any edit, and
-  one continuation changed nothing`** — the child hit its provider's output cap on the turn that was
-  going to make the edits. The step already gave it one more turn in the same session, in the same
-  tree, and the head still did not move. The token count is the child's own recorded output, so the
-  line distinguishes a provider cap from an early stop.
 
-**Fix:** for the truncation arm, the model's output ceiling is the thing at its limit, and this harness
-never raises it — that ceiling belongs to the model and its provider configuration, and neither
-`budgets.review` nor `PI_ENSEMBLE_LENS_FIX_BOUND_MS` has any effect on it. The useful move is to make
-the wave smaller: a single fixer handed a dozen findings is the shape that runs out, so narrow the
-issue's scope, or re-run — the finding list is the same and a second attempt is not guaranteed to
-truncate in the same place. To take the continuation out altogether (returning every arm to the
-behaviour before it, cause line included), set `PI_ENSEMBLE_LEAN_FIXER_TRUNCATION_REASK=0`; the cost
-row still records each child's stop reason either way, so the record keeps showing a cut child. For the
-plain arm, the handoff names the findings that bought the wave — if a finding is genuinely unfixable
+**Fix:** the handoff names the findings that bought the wave. If a finding is genuinely unfixable
 inside the issue's scope, that is an issue-body correction (`gh issue edit <n> --body-file`), and the
 run is restarted rather than resumed.
 
@@ -4735,177 +4728,6 @@ The channel: the driver creates a private `0700` temp dir per verify call and pa
 - **Every cycle parks although the base is genuinely red** — the writer and reader have drifted. `bun smoke-tests/test-verify-report-file.ts` section 4 runs the real loop and reads its report back; that is the assertion that catches writer drift a parser unit test cannot see.
 
 The variable is a driver-internal process contract, not operator configuration — deliberately **not** a `PI_ENSEMBLE_*` name and not in `HEADLESS_INPUTS`. There is no supported way to set it by hand, and a relative value is refused with a warning rather than written into the checkout under test.
-
-### Symptom: a lean handback shipped a head the gate never certified
-
-**Symptom:** a `work-lean` run ends `handed-back` (exit 10) on an issue whose PR head has
-no green `verify` behind it. The step log's newest work step is `review` with kind `fixed`
-— the fix wave pushed a new head — and the re-verification that `fixed` routes into never
-ran, because the between-steps deadline, the step cap, a handler throw or a table edge
-stopped the run first. The handback comment names neither the shipped head nor whether it
-was verified.
-
-**Cause:** the handback reported the head origin held without moving it, and origin held
-the fix wave's bytes. `review-git.ts`'s `integrate()` is the only writer of public bytes in
-the review step; once it has pushed, "shipped" and "verified" are two different commits.
-
-**Fix:** the handback now ships the last verified head. It keeps the unverified head
-reachable under `refs/lean/unverified/<issue>`, then rewinds origin's branch to the newest
-decided green `verify`'s head with a lease-pinned atomic push
-(`--atomic --force-with-lease=<branch>:<held>` on an UNFORCED branch refspec), where `<held>` is
-the head this step read off origin: the lease guards the window between that read and the
-push, so a branch moved inside it is refused, while a branch that had already moved before
-the step read it is read at its new value, rewound, and the head it displaced kept under
-`refs/lean/unverified/<issue>`. The
-refspec must be unforced for that to be more than a phrase: git skips the lease for a
-refspec with a leading `+`, and the forced form this replaced rewrote a branch somebody
-else had moved with the lease never consulted. The step's outcome carries `shippedHead`,
-`shippedVerified`, and when they differ `unshippedHead` and `unshippedReason`; the
-comment body names them, and on `PI_ENSEMBLE_HANDOFF_CHANNEL=host` the body the host
-is handed is that same comment. When the push is refused — by the lease, or
-by git failing before it reached the lease — nothing is moved and the record says which
-head shipped, that it was not verified, and why, naming origin's head with git's own reason
-beside it. The step also refuses to certify a head it cannot prove: the recorded verified
-head is asked of git as a commit object this clone holds before any arm may call the shipped
-head verified, so a state file naming bytes nobody has moves nothing and reads as unverified.
-Where origin already holds the certified head, the step pushed nothing and
-says so, without calling the shipped head unverified. Read `shippedVerified: false` as the reason to
-look before merging. The rule is always on, and so is the unforced refspec
-and atomic push that make the lease bind: a rewind is a non-fast-forward move by
-definition, and `git push` does not consult a lease for a forced refspec. It keys on the step log, so
-it covers every handback whose newest work step is a `fixed` review, whatever stopped the
-run. Source: `lean/handback-heads.ts`, `lean/handback-rewind.ts`, `docs/lean.md` → "The
-verified handback".
-
-### Symptom: a lean `verify` handed back with "no project test roster"
-
-**Symptom:** a `work-lean` run ends `handed-back` (exit 10) and the `verify` step's reason
-begins `no project test roster:`. The configured tiers
-passed, and the run still decided nothing. The clause after the colon names which half is
-missing, and it is one of:
-
-- **`the project configured no verify.testDir (or verify.testDirs) + verify.testGlob pair`** — the gate has no way
-  to list which files are the project's pre-existing tests, so it has nothing to run.
-- **`the base commit carries no test file matching <dir>/<glob>`** — the pair is configured, but
-  nothing at the run's base commit matches it (with `verify.testDirs`, nothing under any of the
-  roots, each named). The listing is **recursive** since #2439 — every
-  depth below `testDir` counts, matched on the basename — so the causes left are a `testGlob` that
-  does not name the project's test files, or tests kept under a different name. `testDir` may itself
-  be multi-segment (`test/units`) when that is where the project keeps them.
-- **`at head: …`** / **`at the base commit: …`** — the suite ran and wrote nothing the gate can
-  read: no report at the path `{report}` names, a report that names no `<testcase>`, or a run with
-  no exit status at all (a kill, a timeout, a buffer overflow). A report whose every `<testcase>`
-  was skipped names no test either. `at the base commit: the base commit's dependency listing could
-  not be read` is git refusing to list which dependency directories the base tracks (a broken object
-  store, a sha it cannot resolve): the gate cannot tell whether the base checkout could import its
-  suite, so it does not run it. Repair the clone (`git fsck`) and re-run. `at the base commit: the
-  base checkout … never received the project's dependencies (.pi/worktree-setup failed …)` is the
-  project's setup hook failing in the base checkout, which is provisioned like the run's own
-  worktree: fix the hook so it runs on a fresh checkout of the base commit.
-- **`the base versions of …`** — a pre-existing test file the run edited could not be read at the
-  base commit, so its base version cannot be run against the head code; or more than 20 edited
-  files' base versions fail against it, more than a review may accept.
-
-**Cause:** the step now judges the project's OWN test suite and refuses to certify a run whose
-result it never observed. It runs the pre-existing suite at HEAD and at the run's base commit and
-reads the runner's machine-readable report for the per-test names; the report is the only source of
-those names, because a bounded output tail shows a summary and elides every per-failure marker — a
-roster built from one would report zero tests and read as a pass. An absent roster, an empty roster
-and a roster that ran nothing are each a reason to stop rather than a green.
-
-**Fix:** tell the gate how to run the suite and where its report goes, in `.pi/work.json` at the
-run's base commit.
-
-```json
-{ "verify": { "testDir": "tests", "testGlob": "test-*.py", "roster": "pytest -q --junitxml={report} {dir}" } }
-```
-
-`verify.roster` is optional: without it the gate DERIVES one from the project's per-file runner
-template by deleting one whole-word `{file}` and appending `--junitxml={report} {dir}` — so
-`"verify": { "test": "pytest -q {file}" }` runs the suite as `pytest -q --junitxml=<report> <tree>`.
-Before #2439 the derivation only appended, the literal `{file}` survived into the argv, and the
-runner exited 4 on a file that does not exist: the symptom was this hand-back and the wording blamed
-the missing report. Set `verify.roster` when the project's report invocation differs from its
-per-file one. With the roster on, `ready` refuses a run whose `verify.roster` is unset and whose
-`verify.test` names no `pytest`/`py.test` word (`verify.roster is unset and verify.test is not
-pytest …`, a [`setup` refusal](#symptom-work-lean-hands-back-at-once-with-failurekind-setup):
-handed-back at exit 10, nothing posted), so a runner that cannot take `--junitxml` is caught at `ready`, not at every verify; the shell and `cargo nextest` recipes are in [lean.md](lean.md). A project with no `verify.testDir`/`verify.testGlob` pair (the bare `sh {file}` runner) has no suite for a `verify.roster` to report, so its way out is the lever below. `{report}` is the absolute path the runner must write its JUnit XML to and `{dir}` the
-tree it runs in; both must
-appear as whole words, and the command is argv form, never a shell — a `;`, `|`, `$`, backtick or
-quote in it is refused at load. With the roster on, `ready` also refuses a `verify.roster` whose
-`--junitxml` path is absolute or climbs out with `..` (a `setup` refusal): each run reads its report
-from inside its own tree, so name the report `{report}`. A test the report lists more than once
-(a retrying runner) counts as failed if any attempt failed, and so does a `<testcase>` carrying any
-child other than `skipped`, `properties`, `system-out` or `system-err`. Keep the report out of the index (`.gitignore` the path, as a
-project already does for its `test.xml`): the step demands a clean tree afterwards and will
-otherwise report its own scratch bytes as a tier leaving the worktree dirty.
-
-For a project that genuinely has no runnable pre-existing suite, the lever is
-no project test runs, no roster is required, and the land gate
-asks only the verdict kinds it asked before this gate existed. It is the whole arm in one knob —
-there is no way to keep the roster's red and drop its hand-back, which is deliberate: a gate whose
-refusal is optional is a gate that reports green on the tests it skipped.
-
-**Related symptom — the merge refuses with "the newest green verify carries no project-test
-roster".** Same cause, one step later: `landEarned` reads the newest decided green `verify`'s
-RECORD rather than trusting its kind, so a hand-built or resumed step log that carries `verify:
-green` with no `projectRoster` does not reach `landed`. The refusal names the roster and not
-"verify not green", because the second sends an operator to a gate that reported green. Re-run
-`verify` with the roster configured, or set the lever above if the project has no suite. The land
-gate also refuses a roster that ran nothing (`total` below one).
-
-**Related symptom — the merge refuses with "the base versions of these edited pre-existing test
-files fail against the head code and the newest review did not accept them".** The run edited a
-pre-existing test, and that file's BASE version fails against the head code: the run changed
-behaviour the project's own test asserts. `verify` records the file under
-`projectRoster.baseVersionRed` instead of going red, because no code change can make the old
-expectation pass, and the merge waits for a reviewer to say the change is the one the issue asks
-for. The review step tells every seat which files need that; the adversarial reviewer grants it by
-ending its reply with one fenced block whose info string is exactly `lean-test-accept v1`, holding a
-JSON array of `{"path": "<file>", "reason": "<one line>"}`. The step records the grant as
-`review.accepted`, bound to the head that pass read, and land honours it only in the NEWEST decided
-review and only on the head the newest green `verify` certified. So the refusal means one of: the
-reviewer withheld the grant (read its reply — a reviewer that judged the edit a weakened test says
-so), its block was malformed (two blocks, invalid JSON, or an entry with no reason grants nothing),
-or the head moved after the grant (a CI-fix push re-verified a head no review accepted). Re-run the
-review on the current head, or revert the test edit if the reviewer is right. More than 20 such
-files is a `no project test roster` hand-back at `verify`, not this refusal. A headless host sees
-this arm as `review-incomplete` with `reviewComplete: false`, never `awaiting-human-merge`: the
-merge cap is not offered on a head land refuses.
-
-Source: `extension/src/lean/verify-roster.ts` (enumeration, both runs, the report parser, the
-base-version runs), `extension/src/lean/verify.ts` (the hand-backs), `extension/src/lean/engine-facts.ts`
-(the land gate); pinned by
-`extension/smoke-tests/test-AC1-project-roster-handback.ts` and friends.
-
-### Symptom: a green verified head comes back after a review error
-
-**Symptom:** a `work-lean` run ends `handed-back` (exit 10) with `failure.kind: "crashed"` and a
-review message (a bound stop, a budget stop, a refused re-review, a lens that did not run, a head
-or entry assertion, or a config, issue or threshold read that failed), although the run's newest
-DECIDED `verify` said `green` about a head.
-
-**Cause:** the review threw, so it judged nothing. The head it was standing on is not lost: with
-`PI_ENSEMBLE_LEAN_REVIEW_INCOMPLETE_HEAD` on (the default) the run is routed into the reporting
-step, which rewinds origin to the certified head and records it as `shippedHead` with
-`shippedVerified: true`, or records it as `unshippedHead` with the refusal's own reason and pushes
-nothing. The comment's NEEDING line names why the review did not complete, in the throw's own words.
-Nothing published or landed: a head whose review did not complete gets no `publish` or `ci` arm and
-never lands.
-
-**Fix:** read the handback comment, then re-run the review on the current head with `/work-lean N`
-after the cause is addressed. A resumed run does not re-dispatch `review` for a head it already
-handed back as incomplete; only an operator restart does. `PI_ENSEMBLE_LEAN_REVIEW_INCOMPLETE_HEAD=0`
-restores the pre-knob behaviour, where the throw is stamped where it stands and the certified head
-is neither shipped nor named.
-
-Source: `extension/src/lean-handback-cause.ts`, `extension/src/lean-errored-review-report.ts`,
-`extension/src/lean/handback-heads.ts`, `extension/src/lean/handback.ts`,
-`extension/src/lean-review-incomplete-head-switch.ts`; pinned by
-`extension/smoke-tests/test-lean-review-incomplete-head.ts`,
-`test-lean-review-incomplete-head-errors.ts`,
-`test-lean-review-incomplete-head-resume.ts` and
-`test-lean-review-incomplete-head-off-arm.ts`.
 
 ### Symptom: `work-lean` hands back with `land refused: the review …` and a draft PR
 

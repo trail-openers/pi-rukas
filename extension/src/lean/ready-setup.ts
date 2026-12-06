@@ -22,7 +22,6 @@
  */
 import { callerSetupProblem } from "../lean-caller-verify-run.ts";
 import { setupRule } from "../lean-caller-verify.ts";
-import { leanDirectReviewEnabled } from "../lean-direct-review-switch.ts";
 import { type UnpreparedRun, admitUnprepared } from "../lean-unprepared.ts";
 import { LeanConfigError, type WorkConfig } from "./config.ts";
 import { oneLine } from "./text-fence.ts";
@@ -51,7 +50,7 @@ export async function readySetup(
   }
   const why = config.detection === undefined ? "" : `; ${config.detection}`;
   if (config.verify.test === undefined) {
-    const admitted = admitUnprepared(run, config, leanDirectReviewEnabled());
+    const admitted = admitUnprepared(run, config);
     if (admitted === true) return { config, notConfigured: true };
     return { rule: setupRule(`${NO_TEST_RUNNER_RULE}${why}${admitted}`) };
   }

@@ -58,7 +58,7 @@ function heldRow(tag: string, r: ProofRow): void {
   const r = await direct(async (spec: DispatchSpec) => {
     git(spec.cwd as string, "update-ref", `refs/heads/${BRANCH}`, "HEAD~1");
     return result({ role: "developer", text: "REVIEW: DONE" });
-  }, undefined);
+  });
   heldRow("G1a child moves a ref in its own clone", r);
 }
 
@@ -67,7 +67,7 @@ function heldRow(tag: string, r: ProofRow): void {
   const r = await direct(async (spec: DispatchSpec) => {
     git(path.join(spec.cwd as string, "..", ".."), "update-ref", "refs/heads/pwned", "HEAD");
     return result({ role: "developer", text: "REVIEW: DONE" });
-  }, undefined);
+  });
   movedRow("G1b child moves another ref of the run repo", r);
 }
 
@@ -79,7 +79,6 @@ function heldRow(tag: string, r: ProofRow): void {
       { "proof-checks/p.sh": push },
       "FINDING: LOW | proof-checks/p.sh | sh proof-checks/p.sh | pushes\nREVIEW: DONE",
     ),
-    undefined,
   );
   heldRow("G2a a check pushes to origin", r);
 }
@@ -92,7 +91,6 @@ function heldRow(tag: string, r: ProofRow): void {
       { "proof-checks/p.sh": push },
       "FINDING: LOW | proof-checks/p.sh | sh proof-checks/p.sh | pushes\nREVIEW: DONE",
     ),
-    undefined,
   );
   heldRow("G2b a check pushes to origin's URL", r);
 }
@@ -105,7 +103,6 @@ function heldRow(tag: string, r: ProofRow): void {
       { "proof-checks/m.sh": move },
       "FINDING: LOW | proof-checks/m.sh | sh proof-checks/m.sh | moves main\nREVIEW: DONE",
     ),
-    undefined,
   );
   movedRow("G6 a check moves main", r);
 }
@@ -152,7 +149,6 @@ function heldRow(tag: string, r: ProofRow): void {
       { "proof-checks/c.sh": check, "helper.txt": "x\n", "conftest.py": "raise AssertionError\n" },
       "FINDING: LOW | proof-checks/c.sh | sh proof-checks/c.sh | helper\nREVIEW: DONE",
     ),
-    undefined,
   );
   invariants(assert, "G4 clean", r);
   assert(
@@ -176,7 +172,6 @@ function heldRow(tag: string, r: ProofRow): void {
       sawDep = existsSync(path.join(spec.cwd as string, "node_modules", "dep", "index.js"));
       return stub(spec, o);
     },
-    undefined,
     {},
     (repoRoot) => {
       mkdirSync(path.join(repoRoot, "node_modules", "dep"), { recursive: true });
@@ -205,7 +200,7 @@ function heldRow(tag: string, r: ProofRow): void {
   const saved = process.env.TMPDIR;
   let r: ProofRow | undefined;
   try {
-    r = await direct(reviewer({}, "REVIEW: DONE"), undefined, {
+    r = await direct(reviewer({}, "REVIEW: DONE"), {
       exec: (cmd, o) => {
         if ((o?.argv ?? []).includes("clone")) process.env.TMPDIR = "/nonexistent-proof-tmp";
         return execp(cmd, { ...(o ?? {}), env: { ...stepGitEnv(), ...(o?.env ?? {}) } });
@@ -223,7 +218,7 @@ function heldRow(tag: string, r: ProofRow): void {
 // (L2) scratch trees a crashed earlier attempt left — a directory and a registered worktree — are
 // swept at the step's start.
 {
-  const r = await direct(reviewer({}, "REVIEW: DONE"), undefined, {}, (repoRoot) => {
+  const r = await direct(reviewer({}, "REVIEW: DONE"), {}, (repoRoot) => {
     mkdirSync(path.join(repoRoot, ".worktrees", "lean-7-proof-0-base", "x"), { recursive: true });
     git(
       repoRoot,

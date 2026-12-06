@@ -4,8 +4,7 @@
  *
  * pi-ab-bench c45: on direct heads the adversarial pass plus six lenses (7 children on a clean pass,
  * up to ~20 when it blocked) read text only, never ran code, cost 22-89% of a cell's wall at ~5x
- * tokens, and helped no cell. With `PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW` on (the shipped default),
- * a direct-only run's review is replaced by:
+ * tokens, and helped no cell. On a direct-only run (the only route now), the review is replaced by:
  *
  *  1. ONE reviewer child (`FIXER_ROLE`, because the seat must write its checks and the adversarial
  *     role cannot write; its wall clock is the adversarial reviewer's own `adversarialChildBoundMs`,
@@ -78,7 +77,7 @@ import {
   trackedAt,
 } from "./lean-direct-proof-review-tree.ts";
 import { proveWithRunner } from "./lean-direct-proof-runner.ts";
-import { isDirectOnlyRun, leanDirectReviewEnabled } from "./lean-direct-review-switch.ts";
+import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import { runConfig } from "./lean-unprepared.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
@@ -100,11 +99,6 @@ import {
 import { adversarialChildBoundMs } from "./review-bounds.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { worktreePath } from "./worktree.ts";
-
-/** Whether a direct-only run's review is the one proof reviewer. Only `"0"` turns it off. */
-export function leanDirectProofReviewEnabled(): boolean {
-  return process.env.PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW !== "0";
-}
 
 /** The label the reviewer's cost row is billed under. */
 export const PROOF_REVIEWER_ROLE = "proof-reviewer";
@@ -149,8 +143,7 @@ export async function directProofReview(
   deps: ReviewDeps,
   facts: ProofFacts = {},
 ): Promise<Outcome | undefined> {
-  if (!leanDirectProofReviewEnabled() || !leanDirectReviewEnabled() || !isDirectOnlyRun(ctx.steps))
-    return undefined;
+  if (!isDirectOnlyRun(ctx.steps)) return undefined;
   const { repoRoot, issue } = ctx;
   const branch = specifyBranch(ctx.run.branch, issue);
   const base = ctx.run.baseSha;

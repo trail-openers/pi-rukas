@@ -16,7 +16,6 @@ import {
   BRANCH,
   type DispatchSpec,
   type ReviewDeps,
-  cleanLensRound,
   ctxFor,
   depsWith,
   git,
@@ -83,7 +82,6 @@ const withGreenSuite =
 
 export async function direct(
   dispatch: ReviewDeps["dispatch"],
-  env: string | undefined,
   over: Partial<ReviewDeps> = {},
   arrange: (repoRoot: string) => void = () => {},
   onCtx: (ctx: ReturnType<typeof ctxFor>) => void = () => {},
@@ -141,20 +139,10 @@ export async function direct(
   const briefs: DispatchSpec[] = [];
   const { outcome, threw } = await withEnv(
     {
-      PI_ENSEMBLE_LEAN_DIRECT_REVIEW: undefined,
-      PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: env,
       ...env2,
     },
     () => {
       const stubs = depsWith({
-        adversarial: async () => {
-          children++;
-          return result({ loopOutcome: "approved" });
-        },
-        lens: async () => {
-          children++;
-          return cleanLensRound();
-        },
         dispatch: async (spec, o) => {
           children++;
           briefs.push(spec);

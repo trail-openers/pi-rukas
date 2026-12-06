@@ -8,7 +8,6 @@
  * its two switch reads, and the fold consults the answer. Nothing here starts work or writes a
  * record; it only judges a log.
  */
-import { leanReviewIncompleteHeadEnabled } from "./lean-review-incomplete-head-switch.ts";
 import { handbackHeads } from "./lean/handback-heads.ts";
 import { REPORT_STATES, type Step } from "./lean/state.ts";
 
@@ -49,15 +48,9 @@ export function isReportRoute(log: Step[]): boolean {
  * must be one the fold admits, and a run the head rule refuses must have no report entry at all.
  */
 export function reportRouteFor(newest: Step, log: Step[]): boolean {
-  if (newest.outcome?.kind === "fixed") return true;
-  // The errored arm (#2667), and only with the switch on: the run the head rule would hand back is the
-  // run whose report entry this is, and only over bytes its own gate NAMED — the head rule's reading is
-  // the judge, asked over the log the fold is judging, so the two readers cannot drift apart.
-  return (
-    newest.outcome?.kind === "error" &&
-    leanReviewIncompleteHeadEnabled() &&
-    handbackHeads(log).verifiedHead !== undefined
-  );
+  // The errored arm (#2667): the run the head rule would hand back is the run whose report entry this is.
+  // The head rule's reading is the judge, asked over the log the fold is judging, so the two cannot drift.
+  return newest.outcome?.kind === "error" && handbackHeads(log).applies;
 }
 
 /**

@@ -18,7 +18,7 @@ import { type GateRead, gateProblem } from "../src/lean-direct-proof-fix-gate.ts
 import { defaultConfig } from "../src/lean/config.ts";
 import { runLean } from "../src/lean/engine.ts";
 import { handbackOutcome } from "../src/lean/handback.ts";
-import { reviewOutcome } from "../src/lean/review.ts";
+import { certifiedReview as reviewOutcome } from "../src/lean-direct-certificate-read.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import {
   ADD,
@@ -70,7 +70,6 @@ const run = (
 ) =>
   direct(
     children(reviewer(o.checks, `${o.findings}\nREVIEW: DONE`), fixers, [], o.witnesses),
-    undefined,
     { fetchIssueBody: async () => o.issue ?? ISSUE, ...o.over },
     o.arrange,
     o.onCtx,

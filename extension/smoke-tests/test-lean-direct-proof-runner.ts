@@ -77,7 +77,6 @@ const run = async (
 ) => {
   const r = await direct(
     reviewer(checks, `${reply}\nREVIEW: DONE`),
-    undefined,
     over,
     undefined,
     undefined,
@@ -185,7 +184,6 @@ for (const test of [undefined, "sh {file} | cat", "sh"]) {
         return "fixed add";
       },
     ]),
-    undefined,
     { fetchIssueBody: async () => ISSUE, ...withRunner("sh {file}") },
     undefined,
     undefined,
@@ -225,7 +223,6 @@ for (const test of [undefined, "sh {file} | cat", "sh"]) {
           },
         ],
       ),
-      undefined,
       { fetchIssueBody: async () => ISSUE, ...withRunner(test) },
       undefined,
       undefined,
@@ -262,7 +259,6 @@ for (const test of [undefined, "sh {file} | cat", "sh"]) {
   const s = seam({ ok: true, text: `${finding(BARE)}\nREVIEW: DONE`, usage: USAGE, ms: 9 });
   const r = await direct(
     reviewer(CHECKS, finding(BARE), withSession),
-    undefined,
     { continueSession: s.fn, ...withRunner("sh {file}") },
     undefined,
     undefined,
@@ -411,7 +407,6 @@ for (const [file, quoted] of [
   for (const test of [RUNNER, undefined])
     await direct(
       reviewer({}, `${tracked}\nREVIEW: DONE`, withSession),
-      undefined,
       { continueSession: s.fn, ...withRunner(test) },
       undefined,
       undefined,

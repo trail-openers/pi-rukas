@@ -68,26 +68,25 @@ function recordOf(raw: unknown): DirectVerifyRecord | "unreadable" | undefined {
 }
 
 /**
- * The `review` step of any run: the proof review, or `ordinary` where that one does not apply. On a
- * direct-only run the outcome also carries the shadow certificate; nothing else about it differs.
+ * The `review` step: the proof review of a direct-only run, which carries the shadow certificate. The
+ * six-lens review that once ran on every other run is retired, so a run the proof review does not
+ * cover has no review to run; it is refused here, named, rather than reviewed some other way.
  */
-export async function certifiedReview(
-  ctx: HandlerCtx,
-  deps: ReviewDeps,
-  ordinary: () => Promise<Outcome>,
-): Promise<Outcome> {
+export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promise<Outcome> {
   const facts: ProofFacts = {};
   const proof = await directProofReview(ctx, deps, facts);
-  const pass = proof ?? (await ordinary());
-  if (!isDirectOnlyRun(ctx.steps)) return pass;
+  if (proof === undefined)
+    throw new ReviewInfraError(
+      "the proof review did not run: the run has no delivered direct head",
+    );
   let directCertificate: DirectCertificate;
   try {
-    directCertificate = await gatherCertificate(ctx, deps, facts, proof === undefined);
+    directCertificate = await gatherCertificate(ctx, deps, facts);
   } catch (err) {
     trace(`lean/direct: no shadow certificate (${String((err as Error)?.message ?? err)})`);
-    return pass;
+    return proof;
   }
-  const out: Outcome = { ...pass, directCertificate };
+  const out: Outcome = { ...proof, directCertificate };
   // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
   if (leanDirectLandEnabled() && certifiedHead(out) !== undefined) await markReady(ctx, deps);
   return out;
@@ -108,12 +107,11 @@ async function markReady(ctx: HandlerCtx, deps: ReviewDeps): Promise<void> {
   }
 }
 
-/** The certificate from the run's records and `facts`; `switchedOff`: the proof review did not run. */
+/** The certificate from the run's records and `facts`. The review always runs, so `switchedOff` is never set. */
 export async function gatherCertificate(
   ctx: HandlerCtx,
   deps: ReviewDeps,
   facts: ProofFacts,
-  switchedOff: boolean,
 ): Promise<DirectCertificate> {
   const { repoRoot, issue } = ctx;
   const direct = newestDecided(ctx.steps, "direct")?.outcome;
@@ -143,7 +141,8 @@ export async function gatherCertificate(
     },
     criteria: criteriaOf(ctx, facts.issueBody, gate),
     review: {
-      switchedOff,
+      // Kept in the certificate's shape for records written while the review could be switched off.
+      switchedOff: false,
       complete: facts.complete === true,
       refMoved: facts.refMoved === true,
       blocking,

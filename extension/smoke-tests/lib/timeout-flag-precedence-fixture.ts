@@ -26,7 +26,7 @@ import {
   resolveCycleDeadline,
 } from "../../src/work-driver-deadline.ts";
 import { makeAssert } from "./lean-engine-fixtures.ts";
-import { captureWarns } from "./lean-review-bound-fixtures.ts";
+import { captureWarns } from "./capture-warns.ts";
 import { WALK, recording, withEnv } from "./lean-host-contract-fixture.ts";
 
 export { makeAssert, withEnv };

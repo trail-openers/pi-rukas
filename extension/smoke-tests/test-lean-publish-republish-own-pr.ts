@@ -47,7 +47,9 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
 async function drive(opts: Parameters<typeof runPublish>[0]): Promise<
   Awaited<ReturnType<typeof runPublish>>
 > {
-  const out = await runPublish(opts);
+  // The reused PR reads as ready, the state a PR is in before a run re-drafts it: the publish
+  // step has to read that draft state itself, and a forge that will not say is a refusal.
+  const out = await runPublish({ viewIsDraft: { "55": false }, ...opts });
   if (out === undefined) throw new Error("the drive produced no result");
   return out;
 }
@@ -62,7 +64,6 @@ const branchOf = (issue: number): string => `lean/issue-${issue}`;
   const issue = 901;
   const r = await drive({
     issue,
-    verify: { kind: "green" },
     originStale: "own-publish",
     priorPublish: { prUrl: OWN_URL },
     openPrs: [ownRow(`lean/issue-${issue}`)],
@@ -106,7 +107,6 @@ const branchOf = (issue: number): string => `lean/issue-${issue}`;
   const issue = 903;
   const r = await drive({
     issue,
-    verify: { kind: "green" },
     // A foreign commit on the branch — origin is NOT at the run's recorded sha.
     originForeign: true,
     originStale: "own-publish",
@@ -129,7 +129,6 @@ const branchOf = (issue: number): string => `lean/issue-${issue}`;
   const issue = 904;
   const r = await drive({
     issue,
-    verify: { kind: "green" },
     originStale: "own-publish",
     priorPublish: { prUrl: OWN_URL },
     openPrs: [ownRow(`lean/issue-${issue}`)],
@@ -149,7 +148,6 @@ const branchOf = (issue: number): string => `lean/issue-${issue}`;
   const issue = 905;
   const r = await drive({
     issue,
-    verify: { kind: "green" },
     originStale: "own-publish",
     priorPublish: { prUrl: OWN_URL },
     openPrs: [ownRow(`lean/issue-${issue}`, "https://forge.example/pull/999")],
@@ -170,7 +168,6 @@ const branchOf = (issue: number): string => `lean/issue-${issue}`;
   const issue = 906;
   const r = await drive({
     issue,
-    verify: { kind: "green" },
     originStale: "own-publish",
     priorPublish: { prUrl: OWN_URL },
     openPrs: [ownRow(`lean/issue-${issue}- `)],
@@ -189,7 +186,6 @@ const branchOf = (issue: number): string => `lean/issue-${issue}`;
   const branch = branchOf(issue);
   const r = await drive({
     issue,
-    verify: { kind: "green" },
     originStale: "own-publish",
     priorPublish: { prUrl: OWN_URL },
     openPrs: [ownRow(branch), fakePr(56, "https://forge.example/pull/56", branch)],
@@ -210,7 +206,6 @@ const branchOf = (issue: number): string => `lean/issue-${issue}`;
   const branch = branchOf(issue);
   const r = await drive({
     issue,
-    verify: { kind: "green" },
     // A branch that is not absent and not the head, with NO decided publish in the log
     // — the first-publish shape, where there is no record to compare origin against.
     originStale: "stale-branch",
@@ -233,7 +228,6 @@ const branchOf = (issue: number): string => `lean/issue-${issue}`;
   ] as const) {
     const r = await drive({
       issue,
-      verify: { kind: "green" },
       originStale: "own-publish",
       priorPublish: { prUrl: OWN_URL },
       openPrs: [ownRow(branch)],
@@ -260,7 +254,6 @@ for (const [label, state] of [
   const branch = branchOf(issue);
   const r = await drive({
     issue,
-    verify: { kind: "green" },
     originStale: "own-publish",
     priorPublish: { prUrl: OWN_URL },
     openPrs: [prWithState(55, OWN_URL, branch, state)],
@@ -289,7 +282,6 @@ for (const [label, state] of [
     Promise.reject(Object.assign(new Error("git merge-base died"), { code: 128 }));
   const r = await drive({
     issue,
-    verify: { kind: "green" },
     originStale: "own-publish",
     priorPublish: { prUrl: OWN_URL },
     openPrs: [ownRow(branch)],
@@ -332,7 +324,6 @@ for (const [label, state] of [
   const branch = branchOf(issue);
   const r = await drive({
     issue,
-    verify: { kind: "green" },
     originStale: "own-publish",
     priorPublish: { prUrl: OWN_URL },
     openPrs: [ownRow(branch), prWithState(57, "https://forge.example/pull/57", branch, "MERGED")],

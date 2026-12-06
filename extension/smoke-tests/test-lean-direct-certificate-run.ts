@@ -155,17 +155,6 @@ await row(
   { body: "no spec", over: { loadConfig: async () => defaultConfig() } },
   "criteria-unread",
 );
-{
-  const r = await run({ env: "0" });
-  const d = certOf(r);
-  assert(
-    r.outcome?.kind === "done" &&
-      d?.causes.includes("review-switched-off") === true &&
-      !d.certified.unprovenDisclosed,
-    `(R13) the route without the proof review says so (${JSON.stringify(d)}; ${r.threw?.message})`,
-  );
-}
-
 // (M) a moved head is never vouched for by the direct record, also when the loop left no reading.
 {
   const r = await run();
@@ -188,7 +177,6 @@ await row(
     { ...ctxFor(r.repoRoot, r.baseSha, BRANCH), steps },
     depsWith({}),
     { ...facts, fix: loop },
-    false,
   );
   assert(
     d.gate.verdict === "absent" && d.gate.head === null && d.causes.includes("gate-absent"),

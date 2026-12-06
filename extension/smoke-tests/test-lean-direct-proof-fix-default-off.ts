@@ -46,7 +46,6 @@ const disclosed = (head: string) =>
         return "fixed add";
       },
     ]),
-    undefined,
     deps,
   );
   const origin = git(r.repoRoot, "rev-parse", `origin/${BRANCH}`);

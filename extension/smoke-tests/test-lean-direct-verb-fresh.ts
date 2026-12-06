@@ -305,9 +305,8 @@ assert(
 const review = decided("review");
 const reviewSaid = said(review);
 console.log(`  · review outcome: ${reviewSaid}`);
-// With `PI_ENSEMBLE_LEAN_DIRECT_REVIEW` on (the default), a delivered direct head is REVIEWED rather
-// than refused at the certified-head guard (`lean-direct-review-switch.ts`): the step gets past its
-// entry and dispatches its seats. This scratch environment has no lens skills, so the seats themselves
+// A delivered direct head is always REVIEWED: the proof review has no switch and no entry guard on
+// the certified head, so the step gets past its entry and dispatches its seats. This scratch environment has no lens skills, so the seats themselves
 // report incomplete; what the row pins is that the guard's refusal is gone.
 assert(
   !String(review?.outcome?.message ?? review?.outcome?.reason ?? "").includes(

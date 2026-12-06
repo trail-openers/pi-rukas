@@ -36,6 +36,7 @@
  * method guess, no fallback).
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
 import { landableHead } from "../lean-direct-land.ts";
 import { landGrant, landHold } from "../lean-land-grant.ts";
 import { heldForReview, landReviewRefusal } from "../lean-land-review.ts";
@@ -53,7 +54,12 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
   });
   // The newest decided `verify`'s head, which is what the merge must be about.
   const head = landableHead(ctx.steps);
-  if (head === undefined) return refuse("no verified head on the step log");
+  if (head === undefined)
+    return refuse(
+      leanDirectLandEnabled()
+        ? "no verified head on the step log"
+        : "direct landing is off (PI_ENSEMBLE_LEAN_DIRECT_LAND)",
+    );
 
   const grant = await landGrant(ctx, deps);
   if (!grant.ok) return refuse(grant.why);

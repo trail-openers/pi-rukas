@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { leanResultDocument } from "../../src/headless/work-lean-result.ts";
 import { runLean } from "../../src/lean/engine.ts";
 import { handbackOutcome } from "../../src/lean/handback.ts";
-import { reviewOutcome } from "../../src/lean/review.ts";
+import { certifiedReview as reviewOutcome } from "../../src/lean-direct-certificate-read.ts";
 import { leanStateFile } from "../../src/lean/state.ts";
 import type { DispatchSpec } from "../../src/types.ts";
 import { CLOCK } from "./lean-engine-fixtures.ts";

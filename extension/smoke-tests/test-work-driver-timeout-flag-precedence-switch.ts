@@ -39,7 +39,7 @@ import { readCycleDeadline, resolveCycleDeadline } from "../src/work-driver-dead
 import { handoffDispatchTimeoutMs } from "../src/work-driver-handoff.ts";
 import { timeoutFlagPrecedenceEnabled } from "../src/work-driver-timeout-flag-precedence-switch.ts";
 import { type WorkState, initialState } from "../src/workflow-state.ts";
-import { captureWarns } from "./lib/lean-review-bound-fixtures.ts";
+import { captureWarns } from "./lib/capture-warns.ts";
 import {
   ABSOLUTE,
   BUDGET,

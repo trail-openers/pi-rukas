@@ -77,7 +77,6 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
         },
       ],
     ),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -105,7 +104,6 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
 {
   const r = await direct(
     children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [fixAdd("// BROKEN\n")]),
-    undefined,
     { ...deps, loadConfig: async () => defaultConfig("! grep -qs BROKEN feature.ts") },
     () => {},
     () => {},
@@ -132,7 +130,6 @@ const recordGate = (verdict: string, reason: string) => (ctx: Ctx) => {
   };
   const r = await direct(
     children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [tries, tries, fixAdd()]),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -161,7 +158,6 @@ for (const [reason10, accepted] of [
 ] as const) {
   const r = await direct(
     children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [fixAdd()]),
-    undefined,
     deps,
     () => {},
     recordGate("unknown", reason10) as never,
@@ -201,7 +197,6 @@ for (const [reason10, accepted] of [
         },
       ],
     ),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -221,7 +216,6 @@ for (const [reason10, accepted] of [
 {
   const r = await direct(
     children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [fixAdd("// BROKEN\n")]),
-    undefined,
     { ...deps, loadConfig: async () => defaultConfig("! grep -qs BROKEN feature.ts") },
     () => {},
     recordGate("red", "tier unit: an older red") as never,
@@ -246,7 +240,6 @@ for (const [reason10, accepted] of [
         return "fixed add";
       },
     ]),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -273,7 +266,6 @@ for (const [reason10, accepted] of [
         return "fixed and committed";
       },
     ]),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -307,7 +299,6 @@ for (const [reason10, accepted] of [
         return "fixed add, moved a";
       },
     ]),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -333,7 +324,6 @@ for (const [reason10, accepted] of [
       reviewer({ "proof-checks/g.sh": guard, ...B }, `${B_FINDING}\n${G_FINDING}\nREVIEW: DONE`),
       [fixAdd()],
     ),
-    undefined,
     deps,
     () => {},
     ((ctx: { run: { deadlineMs?: number }; now: () => number }) => {
@@ -366,7 +356,6 @@ for (const [reason10, accepted] of [
           return fixAdd()(wt);
         },
       ]),
-      undefined,
       deps,
       () => {},
       () => {},
