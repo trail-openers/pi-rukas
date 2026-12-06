@@ -54,7 +54,6 @@ import {
   headFields,
   readAuthor,
   readOid,
-} from "./work-driver-merge-evidence-pr-reads.ts";
 import type { EvidenceFailureKind } from "./workflow-state-cap.ts";
 
 /** Shell executor, matching `DriverContext.verifyExecFn`. */
