@@ -43,7 +43,6 @@ import { runLean } from "../src/lean/engine.ts";
 import { type Step, createRun } from "../src/lean/state.ts";
 import { CLOCK, FIXTURE_BASE_SHA, HAPPY, scripted } from "./lib/lean-engine-fixtures.ts";
 import { foldOf, withSteps, writeForged } from "./lib/lean-real-log-fixture.ts";
-import { greenWithRoster } from "./lib/lean-roster-fixture.ts";
 import { CHILD_DOC, driveLeanRun } from "./lib/lean-supervision-fixture.ts";
 
 let exit = 0;
