@@ -400,10 +400,13 @@ export const PASSED: Array<[label: string, command: string]> = [
 
 /** Every verb's refusal must name a real route, and `wiki` must name none. */
 export const ROUTES: Record<string, string> = {
-  work: "start_work_driver",
+  // #2837: `work` runs the lean engine, so its refusal opens the lean tool; the
+  // bridge verb is the one that still starts the classic driver.
+  work: "start_lean_driver",
   plan: "start_plan_driver",
   research: "start_research_driver",
   "work-lean": "start_lean_driver",
+  "work-classic": "start_work_driver",
   "agents-md": "agents_md_run",
   "lens-review": "dispatch_lens_review",
 };
