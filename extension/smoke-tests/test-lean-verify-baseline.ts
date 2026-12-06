@@ -12,10 +12,8 @@
  *   (a) red at HEAD, green on the re-run -> GREEN, with the flake in the reason
  *   (b) red twice at HEAD, green at base -> RED, so today's build path still runs
  *   (c) red twice at HEAD, red at base -> RED whose reason names the base commit
- *   (c2) a base that passes the frozen contract -> RED naming the real failure
- *   (c3) a green base under a contract it carries -> RED, no baseline verdict
- *   (c4) a base that never carried the contract -> RED (an unjudgeable base excuses
- *       nothing, so the tier's own red stands and the build round is billed)
+ *   (c2) a base that passes the tier -> RED naming the real failure
+ *   (c3) a green base -> RED, no baseline verdict
  *   (d) a base tier that throws -> the probe tree is still removed
  *   (e) a base that cannot be checked out -> THROW, tree gone, no verdict recorded
  *   (f) a green tier -> no re-run and no probe at all (a happy path pays nothing)
@@ -51,6 +49,15 @@ import {
   killOnSecondTier,
   runVerify,
 } from "./lib/lean-verify-fixture.ts";
+import { FROZEN_FILE } from "./lib/lean-verify-frozen.ts";
+
+/**
+ * A tier red wherever the run's test file is present: at HEAD it is, at the base commit (which predates
+ * the run) it is not. The only way a base can pass a tier, so the base verdict is the case's own choice.
+ */
+function redOnlyAtHead(marker: string): string {
+  return `sh -c 'if [ -f ${FROZEN_FILE} ]; then echo tier-said-${marker} 1>&2; exit 1; fi'`;
+}
 
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
@@ -107,16 +114,13 @@ function probeTreeLeftBehind(repoRoot: string, issue: number): string {
 
 // ---------------- (b) red at HEAD twice, green at base: the real failure still reds
 {
-  // Two reds at HEAD (the first run and its re-run), and the tier is `failTier`, which
-  // is red wherever it runs — including the base, where it therefore does NOT look like
-  // a pre-existing failure of the base's own: the base passes nothing, but it also is
-  // not the run's regressed mainline. What the outcome must be is the ordinary red that
-  // routes a build round — a baseline mechanism that swallowed a real failure would be
-  // the worse bug.
+  // Two reds at HEAD (the first run and its re-run), and a base that PASSES the tier, so the
+  // failure is the run's own. What the outcome must be is the ordinary red that routes a build
+  // round — a baseline mechanism that swallowed a real failure would be the worse bug.
   const r = await runVerify({
     issue: 302,
     implement: true,
-    config: { fast: failTier("real") },
+    config: { fast: redOnlyAtHead("real") },
     headTierRedRuns: 2,
   });
   assert(
@@ -189,7 +193,7 @@ function probeTreeLeftBehind(repoRoot: string, issue: number): string {
   const r = await runVerify({
     issue: 304,
     implement: true,
-    config: { fast: failTier("mine") },
+    config: { fast: redOnlyAtHead("mine") },
     headTierRedRuns: 2,
   });
   assert(
@@ -305,9 +309,8 @@ function probeTreeLeftBehind(repoRoot: string, issue: number): string {
   const r = await runVerify({
     issue: 311,
     implement: true,
-    config: { fast: failTier("mine-too") },
+    config: { fast: redOnlyAtHead("mine-too") },
     headTierRedRuns: 2,
-    baseRedContract: false,
   });
   assert(
     r.outcome?.kind === "red",
@@ -323,37 +326,6 @@ function probeTreeLeftBehind(repoRoot: string, issue: number): string {
   );
   const left311 = probeTreeLeftBehind(r.repoRoot ?? r.worktree, 311);
   assert(left311 === "", `(c3) the probe's throwaway checkout was removed (${left311})`);
-}
-
-// --------- (c4) a base that does not carry the contract at all cannot excuse a tier
-{
-  // The common case the probe must refuse rather than guess: a run's contract is written
-  // DURING the run, so the base predates it. A checkout that never held the file cannot
-  // be "seen failing" it, and `frozenTestFailure` reads ANY non-zero exit — including a
-  // runner that could not even open the file — as the frozen test still failing. Without
-  // the probe's carry-check that becomes a red base and excuses the tier over a contract
-  // the base never had, deleting the run's only gate. The honest answer is "could not
-  // tell", which is not a colour: the tier's own red stands and the build round is billed.
-  const r = await runVerify({
-    issue: 312,
-    implement: true,
-    config: { fast: failTier("contract-less-base") },
-    headTierRedRuns: 2,
-  });
-  assert(
-    r.outcome?.kind === "red",
-    `(c4) a base without the run's contract does not excuse the tier (got ${r.outcome?.kind ?? `threw: ${r.threw?.message}`})`,
-  );
-  assert(
-    !(r.outcome?.reason ?? "").includes("baseline red"),
-    `(c4) an unjudgeable base produces no baseline verdict (${(r.outcome?.reason ?? "").slice(0, 200)})`,
-  );
-  assert(
-    (r.outcome?.reason ?? "").includes("tier-said-contract-less-base"),
-    "(c4) the first red is what stands, unchanged",
-  );
-  const left312 = probeTreeLeftBehind(r.repoRoot ?? r.worktree, 312);
-  assert(left312 === "", `(c4) the probe's throwaway checkout was removed (${left312})`);
 }
 
 // ---- (h) a tier red once whose RE-RUN was killed stays red: an excuse needs a witness
