@@ -1037,7 +1037,7 @@ PR: [#215](https://github.com/trail-openers/pi-rukas/pull/215)
 
 ### `pi-rukas-headless` refuses `--merge` or `--sandboxed`
 
-**Symptom:** `pi-rukas-headless work 42 --merge` (or `--sandboxed`) exits 40 with `unknown argument "--merge"`, and the cycle never starts.
+**Symptom:** `pi-rukas-headless work-classic 42 --merge` (or `--sandboxed`) exits 40 with `unknown argument "--merge"`, and the cycle never starts. The lean verb `work` refuses the same flag the same way — it publishes only the lean list.
 
 **Cause:** deliberate (#1025). Both flags name an escalation a caller must not be able to request. `--merge` is the one authority source that bypasses the policy judge, so a host that could pass it could grant its own cycle permission to merge; `--sandboxed` would claim the container's trust mode from outside the container. Trust is an environment fact the image bakes (`PI_ENSEMBLE_SANDBOX_MODE=1` in `.devcontainer/Dockerfile`), not a request.
 
