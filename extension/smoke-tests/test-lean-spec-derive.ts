@@ -29,7 +29,7 @@ import { type SpecSource, specFor, specSource } from "../src/lean/spec-for.ts";
 import type { PiSpec } from "../src/lean/spec.ts";
 import { parsePiSpec, readiness, renderPiSpec } from "../src/lean/spec.ts";
 import type { DispatchResult } from "../src/types.ts";
-import { captureWarns } from "./lib/lean-review-bound-fixtures.ts";
+import { captureWarns } from "./lib/capture-warns.ts";
 import { deriveReply, specBlock } from "./lib/lean-spec-intake-fixtures.ts";
 
 let failed = 0;

@@ -16,7 +16,6 @@ import {
   BRANCH,
   type DispatchSpec,
   type ReviewDeps,
-  cleanLensRound,
   ctxFor,
   depsWith,
   git,
@@ -142,19 +141,10 @@ export async function direct(
   const { outcome, threw } = await withEnv(
     {
       PI_ENSEMBLE_LEAN_DIRECT_REVIEW: undefined,
-      PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: env,
       ...env2,
     },
     () => {
       const stubs = depsWith({
-        adversarial: async () => {
-          children++;
-          return result({ loopOutcome: "approved" });
-        },
-        lens: async () => {
-          children++;
-          return cleanLensRound();
-        },
         dispatch: async (spec, o) => {
           children++;
           briefs.push(spec);

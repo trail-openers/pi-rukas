@@ -72,7 +72,7 @@ import { childBoundGraceMs } from "../src/spawn-child-bound.ts";
 import { handoffAllowanceMs } from "../src/lean/deadline.ts";
 import { handoffReportBoundMs } from "../src/lean/engine-report.ts";
 import { withEnv } from "./lib/env-scope.ts";
-import { captureWarns } from "./lib/lean-review-bound-fixtures.ts";
+import { captureWarns } from "./lib/capture-warns.ts";
 import { driveToDeadline } from "./lib/lean-verified-handback-deadline-rig.ts";
 import { ISSUE } from "./lib/lean-verified-handback-fixture.ts";
 import { repoWithFixHead } from "./lib/lean-verified-handback-repo.ts";

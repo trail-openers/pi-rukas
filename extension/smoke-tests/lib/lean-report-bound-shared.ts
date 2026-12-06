@@ -8,7 +8,7 @@ import type { LeanHandlers } from "../../src/lean/engine.ts";
 import { leanStateFile } from "../../src/lean/state.ts";
 import { makeAssert } from "../headless-verb-harness.ts";
 import { withEnv } from "./env-scope.ts";
-import { captureWarns } from "./lean-review-bound-fixtures.ts";
+import { captureWarns } from "./capture-warns.ts";
 import { ENV, driveToDeadline, walkToReview } from "./lean-verified-handback-deadline-rig.ts";
 import { ISSUE } from "./lean-verified-handback-fixture.ts";
 import { repoWithFixHead } from "./lean-verified-handback-repo.ts";

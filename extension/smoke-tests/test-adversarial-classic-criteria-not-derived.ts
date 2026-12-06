@@ -35,13 +35,19 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { LEAN_REVIEW_CRITERIA_HEADING } from "../src/lean/review-criteria.ts";
+import { LEAN_REVIEW_CRITERIA_HEADING } from "./lib/review-criteria-section.ts";
 import {
   BLOCK_THEN_APPROVE,
   recordLoopArgs,
   stubAdversarialChildren,
 } from "./lib/classic-caller-harness.ts";
-import { CLASSIC_SPEC_BODY } from "./lib/lean-review-spec-fixture.ts";
+import { specBlock } from "./lib/lean-spec-intake-fixtures.ts";
+
+/** A body with a parsable spec under the issue cap, so the classic reviewer keeps the raw block. */
+const CLASSIC_SPEC_BODY = `Add a quota check to the meter.\n\n${specBlock(
+  Array.from({ length: 8 }, (_, i) => `criterion ${String(i + 1)}: the meter refuses a call over quota`),
+  "Add a quota check to the meter.",
+)}`;
 
 let exit = 0;
 function assert(cond: boolean, msg: string): void {

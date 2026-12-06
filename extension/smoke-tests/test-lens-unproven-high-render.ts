@@ -17,8 +17,6 @@
 
 import { renderLensFindings } from "../src/lens-findings-render.ts";
 import { renderPriorFindingsBlock } from "../src/lens-residuals.ts";
-import { renderFinding } from "../src/lean/review-waves.ts";
-import { renderFindings } from "../src/lean/review-deps.ts";
 import type { Finding } from "../src/lens-review-types.ts";
 import { HIGH, PROOF_COMMAND, createAssert, repro } from "./lib/unproven-high-harness.ts";
 
@@ -26,17 +24,9 @@ const { assert, failures } = createAssert();
 // ---------------------------------------------------------------------------
 // (e) Every renderer that prints a severity prints the marker beside it. The
 // round summary is covered in (d); these are the surfaces that carry the row
-// onward — lean's fixer brief (`renderFindings`) and lean's handback line
-// (`renderFinding`) — plus the residual disclosure's line and the
-// prior-findings block, each asserted at its OWN call site, because each is a
+// onward: the residual disclosure's line and the prior-findings block, each asserted at its OWN call site, because each is a
 // separate code path and a marker that reaches one does not reach the others.
 // ---------------------------------------------------------------------------
-const capped: Finding = {
-  ...HIGH("capped row"),
-  severity: "MEDIUM",
-  severityCapped: "unproven",
-};
-const plain: Finding = { ...HIGH("plain row"), severity: "MEDIUM" };
 
 {
   const out = renderLensFindings(
@@ -49,29 +39,6 @@ const plain: Finding = { ...HIGH("plain row"), severity: "MEDIUM" };
   assert(
     out.includes("(capped: unproven)") && out.split("(capped: unproven)").length === 2,
     "(e) renderLensFindings marks the capped row and only the capped row",
-  );
-}
-
-{
-  const out = renderFinding(capped);
-  assert(out.includes("(capped: unproven)"), "(e) lean's handback line carries the marker");
-  assert(
-    !renderFinding(plain).includes("capped"),
-    "(e) lean's handback line stays clean for an uncapped row",
-  );
-}
-
-{
-  // `renderFindings` is exported rather than re-spelled here: this is the line
-  // format the fixer's brief is built from, and an assertion that rebuilt the
-  // string in the test would pin the test's own rendering, not the product's.
-  const out = renderFindings({
-    verdict: "ISSUES_FOUND",
-    findings: [capped, plain],
-  } as unknown as Parameters<typeof renderFindings>[0]);
-  assert(
-    out.includes("(capped: unproven)") && out.split("(capped: unproven)").length === 2,
-    "(e) the fixer brief marks the capped row and only the capped row, so the next developer knows why a HIGH arrived as a MEDIUM",
   );
 }
 

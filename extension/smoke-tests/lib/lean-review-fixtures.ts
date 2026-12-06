@@ -21,18 +21,12 @@ import path from "node:path";
 import { execp } from "../../src/exec.ts";
 import { defaultConfig } from "../../src/lean/config.ts";
 import type { HandlerCtx } from "../../src/lean/engine.ts";
-import type { ReviewWave } from "../../src/lean/review-args.ts";
-import { ADVERSARIAL_GATE_ROLE } from "../../src/lean/review-gates.ts";
-import { FIX_RUN_ID_SHAPE, PASS_KINDS } from "../../src/lean/review-log.ts";
-import type { LensRound, ReviewDeps } from "../../src/lean/review.ts";
-import { ReviewInfraError, reviewOutcome } from "../../src/lean/review.ts";
+import type { ReviewDeps } from "../../src/lean/review-args.ts";
+import { certifiedReview } from "../../src/lean-direct-certificate-read.ts";
+import { PROOF_REVIEWER_ROLE } from "../../src/lean-direct-proof-review.ts";
 import type { Outcome } from "../../src/lean/state.ts";
 import { createRun } from "../../src/lean/state.ts";
 import { FIXER_ROLE } from "../../src/lean/step-budget.ts";
-import type { Finding } from "../../src/lens-review-types.ts";
-import type { LensName, LensRunResult } from "../../src/lens-review-types.ts";
-import { aggregateLensUsage } from "../../src/lens-review-usage.ts";
-import { DEFAULT_REVIEW_THRESHOLD } from "../../src/review-severity-default.ts";
 import type { DispatchResult, DispatchSpec } from "../../src/types.ts";
 import { gitTestEnv, writeCloneMainlineRef } from "./git-test-env.ts";
 import { put } from "./lean-build-fixture.ts";
@@ -94,202 +88,10 @@ export function makeRepo(): { repoRoot: string; origin: string; baseSha: string 
 
 export const USAGE = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0.5, turns: 10 };
 
-/**
- * One lens child's record, as the review layer reports it and as `lensRows`
- * bills it. `n` makes the six rows of a round distinguishable in an assertion:
- * `ms` and every usage counter scale with it, so a fold that collapsed the
- * round into one row or dropped a child is visible in the totals.
- */
-export function lensRowResult(n: number, over: Partial<LensRunResult> = {}): LensRunResult {
-  return {
-    lens: LENS_NAMES[n % LENS_NAMES.length] as LensName,
-    ok: true,
-    ms: 100 * (n + 1),
-    startMs: 0,
-    findings: [],
-    summary: `lens ${String(n)} clean`,
-    attempts: 1,
-    blocked: false,
-    usage: {
-      input: 10 * (n + 1),
-      output: n + 1,
-      cacheRead: 0,
-      cacheWrite: 0,
-      cost: 0.1 * (n + 1),
-      turns: n + 1,
-    },
-    ...over,
-  };
-}
-
-/** The six lens names, so a round's rows read like the real roster's. */
-const LENS_NAMES: LensName[] = [
-  "SECURITY",
-  "PERFORMANCE",
-  "SIMPLICITY",
-  "ARCHITECTURE",
-  "ERROR_HANDLING",
-  "TYPE_SAFETY",
-];
-
-/**
- * A blocking finding, in the shape the review layer's `reported` rows arrive in.
- *
- * The step reads structured rows now (`LensRound.reported`), not only the
- * rendered line a fixer is handed, so a fixture that built only the string could
- * not drive the re-review's decision at all. The row properties the step reads are
- * `carried` — the layer's own "still open" — and `severity`, through
- * `atOrAboveBar`, which decides both whether a row buys the wave and whether a
- * carried row hands the run back. So a case that wants a row to hand
- * the run back re-reports it carried (the re-review stubs in the `test-lean-review-*`
- * suites do this through `lensRoundFor`/`lensRoundWith`), and one that wants
- * it answered reports nothing.
- */
-export function blockingFinding(over: Partial<Finding> = {}): Finding {
-  return {
-    severity: "HIGH",
-    lens: "SECURITY",
-    path: "a.ts",
-    line: 1,
-    title: "leak",
-    ...over,
-  };
-}
-
-/** A blocking row the re-review reported as CARRIED — the layer's NOT ADDRESSED. */
-export function carriedFinding(over: Partial<Finding> = {}): Finding {
-  return { ...blockingFinding(), carried: true, ...over } as Finding;
-}
-
-/**
- * A six-lens round with a caller-chosen verdict and rows.
- *
- * `rows` defaults to none, which is what a round that found nothing reports —
- * `findings` is then the empty string, as the wiring renders it. Six children
- * always ran (each with its own usage), because a round that ran nobody is a
- * round the step refuses, and a fixture must not be able to fake an approval.
- */
-export function lensRoundWith(
-  verdict: LensRound["verdict"],
-  rows: Finding[],
-  advisory: Finding[] = [],
-  over: { lenses?: Partial<LensRunResult>[] } = {},
-): LensRound {
-  // Timings the caller owns: a case that measures the step's own clock needs children
-  // that report a duration without reaching their OWN per-child bound, and the default
-  // (100..600 ms) is indistinguishable from "nobody ran" on a cost record.
-  const lenses = LENS_NAMES.map((_, i) => lensRowResult(i, over.lenses?.[i] ?? {}));
-  return {
-    verdict,
-    findings: renderFixtureFindings(rows),
-    reported: rows,
-    // `splitAdvisory`'s output as the wiring hands it up: rows the layer moved OUT
-    // of `reported`. Empty by default — a round that discounted nothing — and a
-    // case that means "a carried HIGH sat only here" passes them explicitly.
-    advisory,
-    lenses,
-    usage: aggregateLensUsage(lenses),
-  };
-}
-
-/**
- * The same round, stamped with the range the layer says it ranged over.
- *
- * `runLensReview` sets `deltaReview` whenever it reviewed a `since..head` delta,
- * and the step now refuses a re-review that did not range over the fix it named —
- * so a re-review stub that leaves the field out is a round that reviewed the whole
- * branch, and the step is right to refuse it. Only a stub that sets it drives the
- * fix path, exactly as the production layer does.
- *
- * The step, not the caller, chooses the range: `lensGate` passes `since` only on
- * the fix wave, so the stamp is derived from the argument the step handed the
- * layer rather than from a value a test invented — a fixture that set `since` on
- * the full round would be writing the step's answer for it.
- */
-export function lensRoundFor(
-  args: { wave: ReviewWave; since?: string; head: string },
-  verdict: LensRound["verdict"],
-  rows: Finding[],
-  advisory: Finding[] = [],
-): LensRound {
-  const round = lensRoundWith(verdict, rows, advisory);
-  // A full round is the layer's ordinary whole-branch review: no delta, no stamp.
-  if (args.wave !== "fix" || args.since === undefined) return round;
-  return { ...round, deltaReview: { since: args.since, head: args.head } };
-}
-
-/**
- * A re-review that reported the wave's blocking rows as CARRIED — NOT ADDRESSED,
- * arrived at the way production does.
- *
- * The review layer owns every row's fate: `rowFate` refuses to resolve an open row
- * whose cited code is unchanged, and the row that reaches `reported` carrying
- * `carried: true` IS the layer's statement that the fix did not answer it. So a
- * fixture that means "the fix did NOT answer it" re-reports the rows carried, and
- * one that means "the fix answered it" reports nothing — the layer resolved it,
- * and the step keeps no second resolve rule of its own.
- *
- * It is the fix-wave arm of `lensRoundWith` and refuses a whole-branch round: only
- * the step names a re-review's `since` (`lensGate` passes it on the fix wave alone),
- * so a fixture that stamped a full round would be asserting the very claim the step
- * checks. `intoAdvisory` moves the rows out of `reported` into the tier
- * `splitAdvisory` discounts (their cited lines outside the PR's changed lines). A
- * carried row there is still the layer saying NOT ADDRESSED and the step reads both
- * tiers for that, so `true` is the fixture for a wave that must hand back on a row
- * the discount hid from `reported`.
- */
-export function carriedLensRound(
-  args: { wave: ReviewWave; since?: string; head: string },
-  carriedRows: readonly Finding[],
-  opts: { intoAdvisory?: boolean } = {},
-): LensRound {
-  if (args.wave !== "fix" || args.since === undefined)
-    throw new Error(
-      "carriedLensRound is the re-review fixture: it stamps the range the step named, and a whole-branch round has no range to stamp",
-    );
-  const carried = carriedRows.map((f) => ({ ...f, carried: true }) as Finding);
-  return opts.intoAdvisory === true
-    ? lensRoundFor(args, "ISSUES_FOUND", [], carried)
-    : lensRoundFor(args, "ISSUES_FOUND", carried);
-}
-
-/** The wiring's `renderFindings`, kept here so a fixture's string and the
- * production one cannot disagree about what one row looks like. */
-function renderFixtureFindings(rows: Finding[]): string {
-  return rows
-    .map(
-      (f) =>
-        `- [${f.severity}] ${f.lens} ${f.path}${f.line === undefined ? "" : `:${String(f.line)}`}: ${f.title}`,
-    )
-    .join("\n");
-}
-
-/**
- * A clean six-lens round: six children, each with its own usage, which is what
- * a round that actually ran looks like. A round with `usage: undefined` is a
- * round that ran nobody, and the step refuses it (`test-lean-review-absence.ts`).
- *
- * The round's aggregate comes from `aggregateLensUsage`, the PRODUCTION fold the
- * review layer itself uses. A fixture that hand-rolled the sum was a second
- * definition of "what a round cost" inside the tests: it kept agreeing with the
- * fixture's own arithmetic while the rows the step actually bills came from
- * `lensRows`, and the two could drift with nothing red.
- */
-export function cleanLensRound(over: { lenses?: Partial<LensRunResult>[] } = {}): LensRound {
-  return lensRoundWith("APPROVED", [], [], over);
-}
-
-/**
- * One dispatch result. The default role is `ADVERSARIAL_GATE_ROLE` — the role
- * the adversarial LOOP synthesises, not the inner reviewer's — because the
- * adversarial stubs here stand for the loop's return value. Spelling the wrong
- * role in the fixture and the same wrong role in the assertion is how this row
- * was mis-attributed for a whole release: both sides agreed and nothing pinned
- * it, so the fixture carries the production constant instead.
- */
+/** One dispatch result. The default role is the proof reviewer's, the seat the direct review runs. */
 export function result(over: Partial<DispatchResult> = {}): DispatchResult {
   return {
-    role: ADVERSARIAL_GATE_ROLE,
+    role: PROOF_REVIEWER_ROLE,
     ok: true,
     text: "",
     toolUses: [],
@@ -305,21 +107,9 @@ export function depsWith(over: Partial<ReviewDeps>): ReviewDeps {
   return {
     headless: false,
     exec: (cmd, o) => execp(cmd, { ...(o ?? {}), env: { ...stepGitEnv(), ...(o?.env ?? {}) } }),
-    adversarial: async () => result({ loopOutcome: "approved" }),
-    // The production shape of a clean round: six lenses ran, each with its own
-    // usage. A round with no lens records is a round that ran nobody, and the
-    // step refuses it (`test-lean-review-absence.ts`).
-    lens: async () => cleanLensRound(),
     dispatch: async () => result({ role: FIXER_ROLE }),
     fetchIssueBody: async () => "body",
     loadConfig: async () => defaultConfig(),
-    // The harness's stand-in for the doctrine judge: a step that resolves the
-    // project's bar gets the shipped HIGH default rather than a child process.
-    // A case that cares about the bar overrides this and asserts what the lens
-    // call received — the default here must never be the thing a case proves,
-    // and at HIGH it is also the reason a MEDIUM-only round must be given an
-    // explicit bar by any case that means it to block.
-    reviewThreshold: async () => DEFAULT_REVIEW_THRESHOLD,
     ...over,
   };
 }
@@ -353,23 +143,6 @@ export async function setup(opts: {
   }
   git(wt, "push", "-q", "origin", `refs/heads/${opts.branch}`);
   return git(wt, "rev-parse", "HEAD");
-}
-
-/**
- * Did the review step PASS, on either of its two kinds?
- *
- * `done` is a clean pass and `fixed` is a pass whose loop integrated a fix round,
- * so every case that asks "did the step clear its gates" must accept both — a
- * fixture that compares against `"done"` alone silently stops covering the arm
- * that fixed anything, which is the arm the table re-verifies. The set is read
- * from the module that writes it, so a third kind cannot make these assertions
- * quietly pass on nothing.
- */
-export function passed(kind: string | undefined): boolean {
-  // The needle widens, not the list — see `PASS_KINDS` in `review-log.ts`: the
-  // element type stays the registry's, so this helper cannot drift from the kinds
-  // the table actually routes on.
-  return kind !== undefined && PASS_KINDS.includes(kind as (typeof PASS_KINDS)[number]);
 }
 
 export const BRANCH = "lean/issue-7";
@@ -440,7 +213,7 @@ export async function runStep(
   deps: ReviewDeps,
 ): Promise<{ outcome?: Outcome; threw?: Error }> {
   try {
-    return { outcome: await reviewOutcome(ctx, deps) };
+    return { outcome: await certifiedReview(ctx, deps) };
   } catch (err) {
     return { threw: err as Error };
   }
@@ -457,36 +230,6 @@ export function cleanupRoots(): void {
   }
 }
 
-export {
-  alwaysBlockingOnGate,
-  blockingReject,
-  issuesFoundThenClears,
-  parsedRound,
-  rejectsThenClears,
-} from "./lean-gate-stubs.ts";
-export { ReviewInfraError } from "../../src/lean/review.ts";
-export {
-  CAUSE_NEW_CRITICAL,
-  CAUSE_NO_CHANGE,
-  CAUSE_NOT_ADDRESSED,
-  PASS_ROWS,
-  REVIEW_CHILD_BUDGET,
-  REVIEW_PASSES,
-} from "../../src/lean/review-waves.ts";
-export type { DispatchUsageRow, FixRunId } from "../../src/lean/step-budget.ts";
-import type { FixRunId as _FixRunId } from "../../src/lean/step-budget.ts";
-/** A tree-run identity the step will accept. `FixRunId` is branded — the brand is what
- * stops an arbitrary string reaching `fixTreeName` and naming a tree nobody claims, so a
- * fixture builds one legitimately rather than `as never` past the check, or the suite
- * drives a value production would refuse. The shape is `FIX_RUN_ID_SHAPE`'s own, so a
- * drifted fixture fails at construction, not in a downstream assertion.
- */
-export function fixRunId(millis: string): _FixRunId {
-  if (!FIX_RUN_ID_SHAPE.test(millis))
-    throw new Error(`not a tree-run identity: ${JSON.stringify(millis)}`);
-  return millis as _FixRunId;
-}
-export { ADVERSARIAL_GATE_ROLE } from "../../src/lean/review-gates.ts";
 export { DISPATCHES_MAX_ROWS } from "../../src/lean/state-dispatches.ts";
-export { FIXER_ROLE, LENS_ROLE } from "../../src/lean/step-budget.ts";
+export { FIXER_ROLE } from "../../src/lean/step-budget.ts";
 export type { DispatchSpec, Outcome, ReviewDeps };

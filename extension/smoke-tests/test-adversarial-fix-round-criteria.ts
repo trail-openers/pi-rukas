@@ -43,7 +43,7 @@ import path from "node:path";
 import {
   LEAN_REVIEW_CRITERIA_HEADING,
   renderSpecCriteriaSection,
-} from "../src/lean/review-criteria.ts";
+} from "./lib/review-criteria-section.ts";
 import { stripPiSpecBlocks } from "../src/lean/spec.ts";
 import type { DispatchResult } from "../src/types.ts";
 
