@@ -8,6 +8,23 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.17.0](https://github.com/trail-openers/pi-rukas/compare/v0.16.13...v0.17.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **lean:** retire the frozen-test route ([#2854](https://github.com/trail-openers/pi-rukas/issues/2854))
+
+### Bug Fixes
+
+* **forge:** send the GitLab issue body as one argv element of -d ([#2851](https://github.com/trail-openers/pi-rukas/issues/2851)) ([3a985e5](https://github.com/trail-openers/pi-rukas/commit/3a985e55e9293ecb29ff2a8a10d113f98de18699))
+* **lean:** key the squash-subject cache by repository and drop the dead reads helpers ([#2852](https://github.com/trail-openers/pi-rukas/issues/2852)) ([f390826](https://github.com/trail-openers/pi-rukas/commit/f390826a3582f8cc282caafc9839129bf8b71bdb))
+
+
+### Code Refactoring
+
+* **lean:** retire the frozen-test route ([#2854](https://github.com/trail-openers/pi-rukas/issues/2854)) ([1069821](https://github.com/trail-openers/pi-rukas/commit/10698211c3338c3e45423cf7606124e6cefb7f15))
+
 ## [0.16.13](https://github.com/trail-openers/pi-rukas/compare/v0.16.12...v0.16.13) (2026-12-06)
 
 
