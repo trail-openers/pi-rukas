@@ -64,7 +64,14 @@ import { linkFoundDeps } from "./worktree-provision-verify.ts";
  */
 export type ExecFn = (
   cmd: string,
-  opts: { cwd?: string; maxBuffer?: number; argv?: string[] },
+  opts: {
+    cwd?: string;
+    maxBuffer?: number;
+    argv?: string[];
+    /** The hook's wall clock, and that its process group is killed on expiry (exec.ts). */
+    timeout?: number;
+    killGroup?: boolean;
+  },
 ) => Promise<{ stdout: string }>;
 
 /** Where a project describes provisioning we cannot infer. */

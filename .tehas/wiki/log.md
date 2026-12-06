@@ -38,3 +38,9 @@ Unknown:
 - why: operator decision 2026-12-06-frozen-test-route-retired-for-1-0-by-janni. Retire the old route for 1.0 and keep the direct route, deleting the old one with its docs and tests.
 - docs: docs/lean.md, docs/headless.md, docs/configuration.md and docs/troubleshooting.md describe the direct-only lean. overview.md has no lean flow, so it is unchanged.
 - still in code, for the follow-up change: the loader still parses `verify.freezeCheck`, `verify.format` and budget rows for `specify` and `challenge`, and the preflight probe-containment switch (`lean/preflight-probe-switch.ts`) is still read with no probe writer behind it.
+
+## [2026-12-06] project command env: operator trust kept out | trail-openers/pi-rukas lean
+
+- what: a project command no longer inherits the operator's `safe.directory` entries, any `http.<url>.extraheader` git can see (the system config is not read, and every visible header key is reset by name), or an unbounded `.pi/worktree-setup` hook. The hook runs under a 10-minute wall clock and its process group is killed on expiry, reported as a named reason.
+- why: the project command environment (`lean-project-env.ts`) is the guard against the operator's forge login, and its header resets covered only the hosts the environment named. Each gap was reproduced first with a behavioural test (a real HTTP server for headers, a grandchild process for the hook).
+- docs: docs/troubleshooting.md (the hook contract) describes the wall clock. Known limit: the clone's header keys are read from the process's directory, so a clone the process is not running in is covered only when the environment names its host.
