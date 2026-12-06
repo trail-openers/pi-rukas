@@ -39,6 +39,12 @@ Unknown:
 - docs: docs/lean.md, docs/headless.md, docs/configuration.md and docs/troubleshooting.md describe the direct-only lean. overview.md has no lean flow, so it is unchanged.
 - still in code, for the follow-up change: the loader still parses `verify.freezeCheck`, `verify.format` and budget rows for `specify` and `challenge`, and the preflight probe-containment switch (`lean/preflight-probe-switch.ts`) is still read with no probe writer behind it.
 
+## [2026-12-06] project command env: operator trust kept out | trail-openers/pi-rukas lean
+
+- what: a project command no longer inherits the operator's `safe.directory` entries, any `http.<url>.extraheader` git can see (the system config is not read, and every visible header key is reset by name), or an unbounded `.pi/worktree-setup` hook. The hook runs under a 10-minute wall clock and its process group is killed on expiry, reported as a named reason.
+- why: the project command environment (`lean-project-env.ts`) is the guard against the operator's forge login, and its header resets covered only the hosts the environment named. Each gap was reproduced first with a behavioural test (a real HTTP server for headers, a grandchild process for the hook).
+- docs: docs/troubleshooting.md (the hook contract) describes the wall clock. Known limit: the clone's header keys are read from the process's directory, so a clone the process is not running in is covered only when the environment names its host.
+
 ## [2026-12-06] verify never green without an executed check | trail-openers/pi-rukas lean
 
 - what: lean's `verify` step (`extension/src/lean/verify.ts`) now throws a `VerifyInfraError` handback, reason `no check ran or passed at <head>`, instead of returning green when no check passed. While the roster passed no test, a `full` tier never counts as a passed check, pass or flake, and a `fast` tier counts as before: no tier configured or every tier excused over the base, no roster test passed at head, and no `command` criterion ran. A tier that passed on its HEAD re-run (a flake) counts as a passed check. The direct gate (`extension/src/lean-direct-verify.ts`) already answers `unknown` in that shape and is unchanged.
