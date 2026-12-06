@@ -43,11 +43,8 @@ export { canonicalProbeDir } from "./lean-verify-probe-tree.ts";
 
 import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import {
-  baseTierHangCommand,
-  isProbeBlobRead,
-  probeBlobReadTimeoutError,
-} from "./lean-verify-probe-shapes.ts";
+import { baseTierHangCommand, isProbeBlobRead } from "./lean-verify-probe-shapes.ts";
+import { makeRosterRuns } from "./lean-verify-roster-runs.ts";
 import {
   NO_REPORT_SENTINEL,
   asksForRosterReport,
@@ -55,7 +52,6 @@ import {
   isRosterReportRead,
   rosterSideOf,
 } from "./lean-verify-roster.ts";
-import { makeRosterRuns } from "./lean-verify-roster-runs.ts";
 
 export function makeVerifyExec(opts: {
   wt: string;
@@ -207,8 +203,7 @@ export function makeVerifyExec(opts: {
       if (o.baseTierOutput !== undefined) {
         // A case that declares what the base printed: the executor's own non-zero shape
         // carrying that stream, which is the only way to ask "what did the base name"
-        // about a run in a tree the case built — the same seam `baseBlobBytes` uses for
-        // the base's bytes. Two facts make this a REAL run's stream rather than a declared
+        // about a run in a tree the case built. Two facts make this a REAL run's stream rather than a declared
         // one, and the excuse compares its lines VERBATIM, so the base must print what a
         // run of THIS tier prints:
         //   - the executor's `Command failed: <cmd>` echo is part of the shape and is NOT
@@ -362,26 +357,9 @@ export function makeVerifyExec(opts: {
       );
     }
     if (namesProbeTree(repoRoot, probeDir, o2) || isProbeBlobRead(o2, baseSha)) {
-      // The base's blob reads are the ONE place a case answers for the base commit rather
-      // than asking the real git of it: what the base held at the run's frozen paths is a
-      // property of a commit the fixture built, and a case that needs the contract arm to
-      // answer a particular way must not have to rewrite a commit to ask. Those reads carry
-      // `cwd: repoRoot` and a `<base>:<path>` argv, so path-registration cannot identify
-      // them — `isProbeBlobRead` recognises them by the sha the run is probing instead.
-      if (o.baseBlobReadFails === true || o.baseBlobBytes !== undefined) {
-        if (cmd === "git" && Array.isArray(o2?.argv) && o2.argv.includes("show")) {
-          if (o.baseBlobReadFails === true) {
-            // A NON-128 rejection: the executor's own timeout shape (`timedOutKill`, no
-            // numeric `code`), which `gitPathAbsent` cannot mistake for git's "no such
-            // path" (exit 128 plus its wording), and which must not be read as a colour.
-            // With no `stdout` own-property the contract's reader cannot inspect any bytes,
-            // so the probe is answered by its could-not-look arm rather than by the base
-            // commit — which is what that case is about.
-            return Promise.reject(probeBlobReadTimeoutError());
-          }
-          return Promise.resolve({ stdout: o.baseBlobBytes ?? "", stderr: "" });
-        }
-      }
+      // The probe's reads at the base carry `cwd: repoRoot` and a `<base>:<path>` argv, so
+      // path-registration cannot identify them — `isProbeBlobRead` recognises them by the
+      // sha the run is probing instead.
       if (
         (o.baseRunTimesOut === true || o.baseRunOverflows === true) &&
         !isTierCommand(cmd, o2?.argv)

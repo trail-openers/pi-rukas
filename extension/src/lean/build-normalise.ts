@@ -30,8 +30,8 @@
  */
 import { chmodSync, rmSync } from "node:fs";
 import path from "node:path";
+import { provisionWorktree } from "../lean-project-provision.ts";
 import { isProtectedPath as canonicalProtectedPath } from "../work-driver-doctrine.ts";
-import { provisionWorktree } from "../worktree-provision.ts";
 import { entryAt } from "./build-capture.ts";
 import { BuildInfraError } from "./build-errors.ts";
 import {

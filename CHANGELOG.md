@@ -8,6 +8,14 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.13](https://github.com/trail-openers/pi-rukas/compare/v0.16.12...v0.16.13) (2026-12-06)
+
+
+### Features
+
+* **lean:** headless tickets, caller merge permission, unprepared repositories ([#2801](https://github.com/trail-openers/pi-rukas/issues/2801)) ([85d436c](https://github.com/trail-openers/pi-rukas/commit/85d436cb2fcf4da2c69dd9a8b351116fbfd36d65))
+* **lean:** run project commands without forge credentials ([#2848](https://github.com/trail-openers/pi-rukas/issues/2848)) ([ca188c3](https://github.com/trail-openers/pi-rukas/commit/ca188c331950de2b7a284669f7425725db857d70))
+
 ## [0.16.12](https://github.com/trail-openers/pi-rukas/compare/v0.16.11...v0.16.12) (2026-12-06)
 
 

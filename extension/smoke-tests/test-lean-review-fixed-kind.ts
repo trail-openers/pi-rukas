@@ -182,8 +182,8 @@ const { assert, failures } = makeAssert();
   // (`ok`, `error`, …) the kind test alone makes this false and the `state` guard
   // is never reached — the case would pass with the guard deleted.
   const builder: Step = {
-    key: "7:build:0",
-    state: "build",
+    key: "7:direct:0",
+    state: "direct",
     startedAt: 1,
     endedAt: 2,
     outcome: { kind: PASS_KINDS[0] ?? "done", dispatches: rows },

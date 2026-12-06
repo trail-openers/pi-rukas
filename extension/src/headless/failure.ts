@@ -60,9 +60,9 @@ export const FAILURE_KINDS = [
   /** `work-lean` only: the run derives its contract and the ISSUE leaves open something whose answer changes
    *  what is built. Ends `not-ready` at exit 11; `message` is the questions, for a person to answer. */
   "needs-decision",
-  /** `work-lean` only: `specify`'s own child proved no test red for a criterion, so the run handed back
-   *  (exit 10) rather than refusing the spec. `message` is the gap rules. */
-  "red-test-gap",
+  /** `work-lean` only: the direct attempt kept nothing, so the run handed back (exit 10). `message` is the
+   *  step's own reason. */
+  "direct-empty",
   /** No failure: the cap's own rule stopped the cycle (a round cap, a park, awaiting merge). */
   "cap",
 ] as const;

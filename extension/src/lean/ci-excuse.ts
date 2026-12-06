@@ -1,4 +1,3 @@
-import { frozenFromLog } from "../lean-log.ts";
 /**
  * lean/ci-excuse — a red FULL tier whose failures the base commit already had.
  *
@@ -80,7 +79,6 @@ export async function fullTierExcuse(opts: {
     cmd: full,
     timeoutMs: deps.tierTimeoutMs ?? 600_000,
     exec: deps.exec,
-    frozen: frozenFromLog(ctx.steps),
   });
   const arbitration = arbitrateTierWithRoster({
     roster: newestDecided(ctx.steps, "verify")?.outcome?.projectRoster,

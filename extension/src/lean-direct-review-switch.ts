@@ -7,7 +7,7 @@ import { type Step, newestDecided } from "./lean/state.ts";
  * lean-direct-review-switch — the ONE reader of the switch that lets `review` judge a delivered
  * direct head.
  *
- * A direct head is delivered before any frozen test exists, so the run holds no decided `verify`
+ * A direct head is delivered before any test contract exists, so the run holds no decided `verify`
  * step. `review` used to refuse such a head at its entry (`assertHeadIsVerified`: "no decided green
  * verify ... named a verified head"), so a delivered direct head shipped with no review at all. On
  * (the shipped default), `review` runs on it: the seats read the head as unverified, which is what

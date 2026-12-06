@@ -13,11 +13,11 @@ import {
   usedFlags,
 } from "./lean-caller-verify.ts";
 import { recordIsTracked } from "./lean-land-grant.ts";
+import { projectCommandEnv } from "./lean-project-env.ts";
 import { testLocationOf } from "./lean/config-test-location.ts";
 import type { WorkConfig } from "./lean/config.ts";
 import type { LeanHandler, LeanHandlers } from "./lean/engine.ts";
 import { listProjectTestFilesAtBase } from "./lean/verify-roster-base.ts";
-import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
 
 /**
  * Every handler of a run that holds caller commands, run where the config loader finds them. A record the
@@ -34,10 +34,7 @@ export function withCallerCommands(handlers: LeanHandlers): LeanHandlers {
         throw new Error(
           "the repository ships this run record, so the test commands in it are not a caller's",
         );
-      return inCallerVerify(
-        { repoRoot, baseSha: run.baseSha, caller, directFirst: run.directFirst === true },
-        () => handler(ctx),
-      );
+      return inCallerVerify({ repoRoot, baseSha: run.baseSha, caller }, () => handler(ctx));
     };
   return Object.fromEntries(Object.entries(handlers).map(([state, h]) => [state, wrap(h)]));
 }
@@ -55,7 +52,7 @@ async function missingInShell(word: string, cwd: string): Promise<string | undef
   if (word.includes("/") && !word.startsWith("/")) return undefined;
   const argv = ["-c", `command -v "$1" >/dev/null 2>&1 || exit ${String(NOT_FOUND)}`, "sh", word];
   try {
-    await execp("sh", { argv, cwd, env: verifyChildEnv() });
+    await execp("sh", { argv, cwd, env: projectCommandEnv() });
     return undefined;
   } catch (err) {
     if ((err as { code?: unknown }).code === NOT_FOUND) return word;
@@ -66,7 +63,7 @@ async function missingInShell(word: string, cwd: string): Promise<string | undef
 /** The same question of a command started without a shell: a file on PATH that may be executed. */
 function missingOnPath(word: string, cwd: string): string | undefined {
   if (word.includes("/") && !word.startsWith("/")) return undefined;
-  const dirs = word.startsWith("/") ? [""] : (verifyChildEnv().PATH ?? "").split(path.delimiter);
+  const dirs = word.startsWith("/") ? [""] : (projectCommandEnv().PATH ?? "").split(path.delimiter);
   const runs = (file: string): boolean => {
     try {
       accessSync(file, constants.X_OK);
@@ -109,11 +106,9 @@ export async function callerSetupProblem({ verify }: WorkConfig): Promise<string
   }
   const { testDir, testGlob } = verify;
   const used = usedFlags(at);
-  const { test, roster, full, testDir: dir, testGlob: glob } = CALLER_FLAGS;
+  const { test, roster, testDir: dir, testGlob: glob } = CALLER_FLAGS;
   if (testLocationOf(verify) === undefined && (used.includes(test) || used.includes(roster)))
     return `${dir} and ${glob} are missing: without them lean cannot list the project's tests, so no gate could vouch for a head`;
-  if (used.length > 0 && !at.directFirst && !at.fullStated && verify.full === undefined)
-    return `${full} is missing: this run begins on the frozen-test route, and its ci step needs a full tier`;
   if (testDir === undefined || testGlob === undefined) return undefined;
   if (!used.includes(CALLER_FLAGS.testDir)) return undefined;
   const loc = { testDirs: [testDir], testGlob };

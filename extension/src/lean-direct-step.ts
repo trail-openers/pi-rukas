@@ -11,8 +11,7 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
  *
  * The run reaches this step from `ready` when the mode is on. One dispatch is all it is: the seat
  * sees the problem statement and the criteria, has no frozen tests to satisfy and no
- * `report_blocked` valve (both belong to a seat formed around an oracle that does not exist yet —
- * see `lean-direct-prompt.ts`). Whatever the child leaves is folded into one commit under the
+ * `report_blocked` valve (both belong to a seat formed around a test contract — see `lean-direct-prompt.ts`). Whatever the child leaves is folded into one commit under the
  * source-only rule (`lean-direct-fold.ts`), and the fold's own verify pass is asked as TELEMETRY
  * (`lean-direct-verify.ts`), because a head that was already red at the base must not be discarded
  * and must not bill a builder.
@@ -22,7 +21,7 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
  *   - **delivered** — the fold made a commit whose head differs from the one the step started at.
  *     The run goes review-ward with that head; `review` is the first verdict it is judged by.
  *   - **fell-through** — the fold kept nothing (an empty answer, a child that only wrote tests).
- *     The run goes to `specify`, which is what ran before this step existed.
+ *     The run hands back as `direct-empty`; no later step stands in for the empty attempt.
  *
  * `fell-through` is never a fault, and a refusal never turns a delivered head back: a child that
  * died with work on the tree still delivers, because the fold keeps what it can and `review`
@@ -105,9 +104,8 @@ export interface DirectStepDeps {
   /** Rounds the table has already billed (`run.counters.buildAttempts`). */
   buildAttempts: number;
   /**
-   * Put the run's worktree at the base and report the path, the links it has and any caveat: the same
-   * primitive `specify`, `challenge` and the repair round use (`ensureSpecifyWorktreeWithProvision` in
-   * production). A dependency because the tree is the step's own precondition — a FRESH run reaches
+   * Put the run's worktree at the base and report the path, the links it has and any caveat: the
+   * provisioning primitive (`ensureSpecifyWorktreeWithProvision` in production). A dependency because the tree is the step's own precondition — a FRESH run reaches
    * `direct` without having passed any step that creates the path — and a seam so a case can watch the
    * provisioning the real `directDeps` would do.
    */
@@ -287,8 +285,8 @@ export async function runDirectAttempt(
       : { protected: config.config.protectedPaths }),
   }).catch(async (err: unknown) => {
     trace(`lean/direct: the fold could not account for the tree (${(err as Error).message})`);
-    // `specify` starts from this commit too, but it reads the ticket first. A refusal there would leave the
-    // child's own commits on the branch, and a later start refuses over work no remote has.
+    // A refusal here would leave the child's own commits on the branch, and a later start refuses over work no
+    // remote has.
     await resetWorktreeToBase(deps.exec, wt, headBefore, ctx.run.branch).catch((e: unknown) => {
       trace(`lean/direct: the tree could not be put back (${(e as Error).message})`);
     });

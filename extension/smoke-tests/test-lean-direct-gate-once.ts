@@ -130,7 +130,7 @@ const saysSkipped = (r: Row): boolean => String(r.verify.reason).includes("verif
 function check(name: string, r: Row, verdict: string, runs: string, full: boolean | undefined) {
   assert(
     r.verify.verdict === verdict,
-    `(${name}) verdict ${verdict} (got ${String(r.verify.verdict)}: ${String(r.verify.reason).slice(0, 200)})`,
+    `(${name}) verdict ${verdict} (got ${String(r.verify.verdict)}: ${String(r.verify.reason).replace(/\s*\n\s*/g, " | ").slice(0, 200)})`,
   );
   assert(r.runs === runs, `(${name}) runs: ${runs} (got ${r.runs})`);
   assert(

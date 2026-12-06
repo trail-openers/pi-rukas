@@ -1,27 +1,22 @@
 /**
- * lean/verify — the run's own gate: does the frozen contract pass on the tree as it now stands?
+ * lean/verify — the run's own gate: does the work pass on the tree as it now stands?
  *
- * `build` claims; `verify` checks. Nothing here asks a model what it thinks — every claim the outcome makes is
- * something this step observed. That is what makes the `green` it records worth routing on: it is the only
- * `verify` in the pipeline nobody can talk into it, and `engine.ts`'s land gate reads it as the run's own
- * verdict.
+ * Nothing here asks a model what it thinks — every claim the outcome makes is something this step observed.
+ * That is what makes the `green` it records worth routing on: it is the run's own verdict, and `engine.ts`'s
+ * land gate reads it as such.
  *
  * The order is load-bearing, not stylistic:
  *
  *   1. **ownership and a clean tree** — a dirty tree means the tiers would report a verdict about bytes no
  *      commit holds;
- *   2. **frozen integrity** — a run that reports green on an edited contract has verified nothing (checked at
- *      HEAD *and* on disk; `verify-frozen.ts`);
- *   3. **the toolchain canary** — before any tier is trusted as green, the pinned compiler is proven to still
+ *   2. **the toolchain canary** — before any tier is trusted as green, the pinned compiler is proven to still
  *      reject a known type error;
- *   4. **the frozen tests**, every one of them, with the project's runner;
- *   5. **the project's own pre-existing tests** — the roster (`verify-roster.ts`), run at head and at
- *      `baseSha`, whose verdict ranks with the frozen contract's rather than behind the tiers: a test
- *      the base showed passing and head fails is a builder-fixable `red`, and a run that produced no
- *      roster at all is a **throw**, never a green;
- *   6. **the project tiers** — `verify.fast`, then `verify.full` when set, else the repo's committed
+ *   3. **the project's own pre-existing tests** — the roster (`verify-roster.ts`), run at head and at
+ *      `baseSha`, ranked with the tiers: a test the base showed passing and head fails is a builder-fixable
+ *      `red`, and a run that produced no roster at all is a **throw**, never a green;
+ *   4. **the project tiers** — `verify.fast`, then `verify.full` when set, else the repo's committed
  *      `.pi/verify-cmd`;
- *   7. **the spec's `command` criteria**, LAST: a preservation criterion is judged on the tree the project
+ *   5. **the spec's `command` criteria**, LAST: a preservation criterion is judged on the tree the project
  *      tiers left behind rather than the one they started from.
  *
  * `green` and `red` are verdicts about the work; a **throw** is infrastructure — an unreadable tree, a killed
@@ -41,9 +36,8 @@
  * tier, a lint tier — is not the roster's to judge and keeps the line rule.
  */
 import { existsSync } from "node:fs";
-import { frozenFromLog, testsFromLog } from "../lean-log.ts";
+import { projectCommandEnv } from "../lean-project-env.ts";
 import { trace } from "../trace.ts";
-import { verifyChildEnv } from "../work-driver-verify-cmd.ts";
 import { failureLines } from "../work-driver-verify-failures.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
 import { porcelain } from "./build-git.ts";
@@ -58,8 +52,6 @@ import { baselineUnusableError, flakeReason, probeTierAtBase } from "./verify-ba
 import { confirmTierRedFrom } from "./verify-baseline.ts";
 import { commandCriteriaOutcome } from "./verify-commands.ts";
 import { type VerifyDeps, clipReason } from "./verify-deps.ts";
-import { defectiveFrozenContract } from "./verify-frozen-defect.ts";
-import { frozenTamperReason } from "./verify-frozen.ts";
 import {
   commandsFailedAsExecuted,
   specCriteriaFor,
@@ -68,21 +60,13 @@ import {
 } from "./verify-reads.ts";
 import { recheckAfterRuns } from "./verify-recheck.ts";
 import { redAttribution } from "./verify-red-attribution.ts";
-import { type FrozenClause, composedTierRed, frozenClause } from "./verify-red-reason.ts";
 import {
   type RosterArbitration,
   arbitrateTierWithRoster,
   buildProjectRoster,
   rosterHandbackReason,
 } from "./verify-roster.ts";
-import {
-  type Executed,
-  TIER_TIMEOUT_MS,
-  canaryFailure,
-  frozenTestFailure,
-  runTier,
-  tiersOf,
-} from "./verify-steps.ts";
+import { type Executed, TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./verify-steps.ts";
 import { tierRunStream } from "./verify-tier-rerun.ts";
 import { VerifyInfraError } from "./verify-types.ts";
 
@@ -147,17 +131,6 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
     throw new VerifyInfraError(`could not check the tree is clean: ${(err as Error).message}`);
   });
 
-  // The contract, from the run's own record rather than a closure.
-  const frozen = frozenFromLog(ctx.steps);
-  if (Object.keys(frozen).length === 0)
-    throw new VerifyInfraError("the step log records no frozen acceptance tests to verify");
-
-  // 2. The frozen files are still the frozen files, at HEAD and on disk. This runs BEFORE the clean-tree
-  // refusal because the two dirties are different faults with different owners: an edited acceptance test is a
-  // RED the developer is told about, while any other uncommitted byte is infrastructure.
-  const tampered = await frozenTamperReason(deps.exec, wt, head, frozen);
-  if (tampered !== undefined) return { kind: "red", reason: clipReason(tampered) };
-
   if (dirty !== "")
     throw new VerifyInfraError(
       `the worktree ${wt} is not clean — refusing to verify uncommitted bytes: ${dirty.slice(0, 500)}`,
@@ -175,7 +148,7 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
           throw toVerifyCmdInfra(err);
         });
 
-  // 3. The compiler must still judge, before any tier may be trusted as green.
+  // 2. The compiler must still judge, before any tier may be trusted as green.
   const tiers = tiersOf(config.verify, verifyCmd);
   const unsound = await canaryFailure(
     tiers.map(([, cmd]) => cmd),
@@ -184,11 +157,7 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
   );
   if (unsound !== undefined) throw new VerifyInfraError(unsound);
 
-  // 4. The frozen tests, every one of them. The base probe below does NOT run them: it compares their frozen
-  // BYTES against the base commit, because the base predates tests this run authored.
-  const tests = await frozenTestFailure(frozen, config.verify.test, wt, deps.exec, deps.timeoutMs);
-
-  // 5. The project's OWN pre-existing tests, at head and at the base, before any tier runs: their verdict
+  // 3. The project's OWN pre-existing tests, at head and at the base, before any tier runs: their verdict
   // ranks with the frozen contract's, and a run that produced no roster must hand back rather than reach
   // a tier that could grade it green. The base side runs in its own throwaway checkout, so it pays for
   // itself once and is the only base read a GREEN depends on. Only deps that say `skipRoster` run
@@ -207,7 +176,6 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
       timeoutMs: deps.timeoutMs ?? TIER_TIMEOUT_MS,
       config: config.verify,
       fullTier: config.verify.full,
-      frozen,
     });
     if (built.status === "none") throw new VerifyInfraError(rosterHandbackReason(built.reason));
     if (built.status === "red") {
@@ -223,18 +191,15 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
   const onRed = roster ?? redRoster;
   const redRosterField = onRed === undefined ? {} : { projectRoster: onRed };
 
-  // 6. The project's own tiers, fast before full — the first red tier ends the loop, and its clause is
-  // reported BESIDE a red frozen contract rather than behind it, with one re-run and one base probe behind a
-  // red. These run BEFORE the command criteria on purpose: the "after" the gate certifies is the tree the
-  // project tiers produced.
+  // 4. The project's own tiers, fast before full — the first red tier ends the loop, with one re-run and one
+  // base probe behind a red. These run BEFORE the command criteria on purpose: the "after" the gate certifies
+  // is the tree the project tiers produced.
   // `flake` remembers an excused tier so the green it produced says so in its reason.
   const timeoutMs = deps.timeoutMs ?? TIER_TIMEOUT_MS;
   let flake: string | undefined;
   /** A tier excused over a base that already failed the very tests it names. */
   const preexisting: Record<string, PreexistingTierRecord> = {};
   const tierResults: Executed[] = [];
-  /** The contract as the pass that ran BEFORE the tiers judged it, for the reason. */
-  const frozenClauseForReason: FrozenClause = frozenClause(tests);
   /** Why the tier loop ended on a red the caller still owes the freeze check for. */
   let armRed: string | undefined;
   /**
@@ -275,26 +240,19 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
       cmd,
       timeoutMs,
       exec: deps.exec,
-      frozen,
     });
     if (probe.status === "unusable") throw baselineUnusableError(probe.reason);
     if (probe.status === "red") {
       // The narrower question — are the tier's failures the mainline's OWN, line for line — lives in
       // `verify-baseline-excuse.ts`; what stays here is the ordering this step owns.
       const arm = await baselineRedArm({
-        frozen,
-        frozenClause: frozenClauseForReason,
-        tests,
         name,
         cmd,
         rerun,
         probe,
-        verifyTest: config.verify.test,
         wt,
         repoRoot,
         baseSha: ctx.run.baseSha,
-        exec: deps.exec,
-        timeoutMs,
         issue,
         // The roster is asked FIRST: a name it saw passing at base is this run's regression and no
         // line match excuses it. `uninvolved` leaves the arm's own whole-line rule in charge.
@@ -325,17 +283,10 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
       break;
     }
     tierResults.push(one);
-    // A tier the base did not excuse is a defect the builder can fix, and so is a red contract: both are
-    // reported, because a reason that names one buys a round that finds the other.
-    const composed = composedTierRed(frozenClauseForReason, one.reason);
-    if (composed !== undefined) {
-      armRed = composed;
-      armTier = name;
-    }
     break;
   }
 
-  // 7. The spec's `command` criteria — preservation checks the frozen tests do not make. The only file that can
+  // 5. The spec's `command` criteria — preservation checks the frozen tests do not make. The only file that can
   // evidence one is a file the run's base commit already held, byte for byte: `commandCriteriaOutcome` reads the
   // entry at both `baseSha` and HEAD with `git ls-tree` and hashes the WORKING file against the base blob — an
   // index trick like `--assume-unchanged` keeps the porcelain quiet about a rewritten file.
@@ -350,43 +301,20 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
     ctx.run.baseSha,
     deps.exec,
     deps.timeoutMs,
-    verifyChildEnv(),
+    projectCommandEnv(),
   );
 
   const failed = firstFailure(
-    tests,
     ...(rostered === undefined ? [] : [rostered]),
     ...tierResults,
     commandsFailedAsExecuted(commands),
   );
-  // A red PROJECT TIER plus a freeze check that fails ON A FROZEN FILE is not a verdict the builder can act
-  // on: the contract is defective and `build` may not edit a frozen file. Attribute it before any red is
-  // returned — but only on the evidence that the check was green at HEAD without those files in place. Any
-  // other outcome leaves the run exactly as it was, and a check that could not run never blocks.
-  //
-  // A tier the BASELINE ARM settled is a red tier too. It is deliberately absent from `tierResults`, so reading
-  // the tiers alone would let a run whose frozen file the project's gate refuses bill an unwinnable build round.
-  const tierRed = armRed !== undefined || tierResults.some((t) => t.kind === "fail");
-  if (failed !== undefined && config.verify.freezeCheck !== undefined && tierRed) {
-    const defect = await defectiveFrozenContract(
-      deps.exec,
-      repoRoot,
-      issue,
-      wt,
-      head,
-      config.verify.freezeCheck,
-      frozen,
-    );
-    if (defect !== undefined) throw new VerifyInfraError(defect);
-  }
   // The arm's decision outranks the first failure: it is the reason this loop stopped on.
   const red = armRed ?? failed;
   if (red !== undefined) {
     const attribution = redAttribution({
-      tests,
       tiers: tierResults,
       armTier,
-      testsOfRun: testsFromLog(ctx.steps),
       // The `command` renderer's OWN composed string: an id is attributed from the line this step wrote.
       commandsReason: commands.failed,
     });
@@ -399,15 +327,14 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
   }
 
   // The tiers run as shell commands IN the worktree, and the command tier runs test CODE, so between the checks
-  // above and this point a tier may have rewritten a frozen test, left bytes uncommitted, committed and moved
-  // the head, or taken the tree off its branch. Every licence that licensed this run is read again.
+  // above and this point a tier may have left bytes uncommitted, committed and moved the head, or taken the
+  // tree off its branch. Every licence that licensed this run is read again.
   const recheck = await recheckAfterRuns({
     exec: deps.exec,
     wt,
     head,
     branch,
     baseSha: ctx.run.baseSha,
-    frozen,
     commands,
     who: "a verify tier",
   });
@@ -416,7 +343,7 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
 
   // Re-read every licence a SECOND time, after the command criteria. The pass above certified the tree clean
   // while the criteria had not run, so on its own it cannot license a green over a preservation run that
-  // rewrote a frozen test. This pass names the criteria, because they are the only thing that has touched the
+  // touched the tree. This pass names the criteria, because they are the only thing that has touched the
   // tree since.
   const afterCommands = await recheckAfterRuns({
     exec: deps.exec,
@@ -424,7 +351,6 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
     head,
     branch,
     baseSha: ctx.run.baseSha,
-    frozen,
     commands,
     who: "a command criterion",
     when: "the command criteria",
@@ -435,7 +361,7 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
   // A command the gate declined to run is not a verdict, but the reason still carries it on a green, and a
   // detected tier is landing authority, so its own words and its manifest are named there.
   const note =
-    (tiers.length === 0 ? " (no project verify command — the frozen tests alone decided)" : "") +
+    (tiers.length === 0 ? " (no project verify command — no tier ran)" : "") +
     (config.detection === undefined ? "" : ` — ${config.detection}`);
   // `publish` prints this reason in the PR body's Verification section, so anything the gate let go rides here
   // as a disclosure rather than reading as a clean gate. The satisfied tier rides FIRST, where no clip can cut
@@ -455,7 +381,7 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
       : ` — ${preexistingReason(Object.keys(preexisting))}`;
   return {
     kind: "green",
-    reason: `${satisfiedNote}frozen tests and project tiers passed at ${head}${note}${flake === undefined ? "" : ` — ${flake}`}${excuseNote}`,
+    reason: `${satisfiedNote}project tiers passed at ${head}${note}${flake === undefined ? "" : ` — ${flake}`}${excuseNote}`,
     verifiedHead: head,
     ...(roster === undefined ? {} : { projectRoster: roster }),
     ...(Object.keys(preexisting).length === 0 ? {} : { preexistingFailures: preexisting }),

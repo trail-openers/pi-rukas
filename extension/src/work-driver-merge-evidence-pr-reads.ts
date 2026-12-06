@@ -22,18 +22,6 @@
  * the gatherer: they are the verdict, not a read.
  */
 
-import { isFullCommitSha } from "./review-head-sha.ts";
-
-/**
- * #1533 — the full 40-char commit OID the CLI reports for the PR head, or
- * `undefined`. Deliberately NOT `isFullCommitSha` here: this function keeps the
- * raw value so the caller can name what it got when the shape is wrong (an
- * abbreviated OID, a branch name) instead of reporting a bare absence.
- */
-export function readOid(value: unknown): string | undefined {
-  return typeof value === "string" && /^[0-9a-fA-F]{7,40}$/.test(value) ? value : undefined;
-}
-
 /**
  * The PR's author login as `gh` reported it: `author.login` on GitHub. Anything
  * the CLI did not answer (a null author, a missing field, a non-string) is

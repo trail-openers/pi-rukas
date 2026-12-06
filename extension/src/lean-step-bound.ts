@@ -287,18 +287,6 @@ export function stepBoundOf(ctx: StepArmsCtx, state: string, full: number): Step
   return stepChildBound(ctx, full, state);
 }
 
-/** The clause a stopped step's verdict reason carries when the DEADLINE set the bound, so the
- *  arm site names the ceiling in ONE call and imports nothing but this. Composes
- *  {@link stepBoundOf} with {@link deadlineReasonClause}; the reason it writes is pinned by
- *  `test-lean-deadline-step-bound.ts` (c) and the site tests' verdict text. */
-export function stopReasonClause(
-  ctx: StepArmsCtx,
-  state: string,
-  full: number,
-): string | undefined {
-  return deadlineReasonClause(stepBoundOf(ctx, state, full));
-}
-
 export function stepChildBound(
   ctx: StepArmsCtx,
   full: number,
@@ -333,26 +321,11 @@ export function stepDispatchArms(
 }
 
 /**
- * {@link stepDispatchArms} for a step that hands ONE arms object to several dispatches
- * (`specify`: its attempts and the re-ask). The bound is a thunk each dispatch calls at its own
- * arm instant, the way `build` re-arms per retry, so a child sent late gets what the deadline
- * leaves THEN — not a bound measured at step entry, which with no row lands its kill past
- * deadline + allowance by however late the child was sent (#2753).
- */
-export function rearmingDispatchArms(
-  ctx: StepArmsCtx,
-  minutesRow: number,
-  state: string,
-): { stall: StallArms; bound: () => StepBound | undefined } {
-  return { stall: stallArms(ctx), bound: () => stepChildBound(ctx, minutesRow, state) };
-}
-
-/**
  * A step's ONE armed budget whose child bound is re-armed at every dispatch (#2755): `review` hands
  * one arms object to its lenses, its adversarial gate and its fixer, and a bound measured at step
  * entry let a child sent just before the reserve run its full cap and grace past the line. Each read
  * of `opts` IS a dispatch (every seam reads it once, as it sends), so it re-derives the bound and its
- * grace from what the deadline leaves at that instant, the way `rearmingDispatchArms` does for
+ * grace from what the deadline leaves at that instant, the way the re-arming lever does for
  * specify. The abort, the progress hook and the stall lever stay the step's one arm. `deadlineKillMs`
  * hands a child with no grace of its own (the verdict re-ask) the same line. With no deadline the
  * step's entry arm comes back as is, so that arm is byte-identical.

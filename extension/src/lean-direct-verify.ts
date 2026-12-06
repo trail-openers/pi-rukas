@@ -255,8 +255,6 @@ export async function directVerifyOutcome(
       timeoutMs: Math.max(1, Math.min(timeoutMs, Math.floor(left() / 2))),
       config: config.verify,
       fullTier: config.verify.full,
-      // No frozen contract exists yet, so nothing is excluded from the pre-existing set.
-      frozen: {},
     }).catch((err: unknown) => ({
       status: "none" as const,
       reason: (err as Error)?.message ?? String(err),
@@ -325,7 +323,6 @@ export async function directVerifyOutcome(
       cmd,
       timeoutMs: bounded(),
       exec: deps.exec,
-      frozen: {},
     }).catch(() => undefined);
     if (left() <= 0) {
       redAtHead = true;

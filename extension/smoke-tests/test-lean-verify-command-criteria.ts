@@ -467,25 +467,6 @@ const { outcomeProblem } = await import("../src/lean/state-outcome.ts");
   );
 }
 
-{
-  const { testCriteria } = await import("../src/lean/specify-prompt.ts");
-  const { parsePiSpec } = await import("../src/lean/spec.ts");
-  const parsed = parsePiSpec(
-    bodyWith([
-      TEST_CRITERION,
-      { ...COMMAND_CRITERION, command: CMD_FILE },
-      { id: "AC3", text: "the docs name the flag", verify: "manual" },
-    ]),
-  );
-  assert(parsed.ok === true, "(f) the three-kind spec parses");
-  if (!parsed.ok) throw new Error(`(f) the three-kind spec must parse: ${parsed.reason}`);
-  const wanted = testCriteria(parsed.spec);
-  assert(
-    wanted.length === 1 && wanted[0]?.id === "AC1" && wanted.every((c) => c.verify === "test"),
-    `(f) a red test is required of the verify:"test" criteria alone — never of a command or manual one (got ${wanted.map((c) => `${c.id}/${c.verify}`).join(", ")})`,
-  );
-}
-
 cleanupRoots();
 assert(ROOTS.length === 0, "the fixture removed its temp roots");
 

@@ -10,7 +10,8 @@
  */
 import { chmodSync, lstatSync, readFileSync, rmSync, utimesSync } from "node:fs";
 import path from "node:path";
-import { verifyChildEnv, verifyHostEnv } from "../work-driver-verify-cmd.ts";
+import { projectCommandEnv } from "../lean-project-env.ts";
+import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import { runTestFile } from "./specify-proof.ts";
 import { NO_HOOKS, writeCaptured } from "./specify-reset.ts";
 import type { VerifyExec } from "./verify-types.ts";
@@ -151,7 +152,7 @@ export async function runEditedBaseVersions(opts: {
         // The SAME scrubbed env `runProjectSuite` gives the project's suite. A base version run that
         // inherited the driver's environment could see knobs the real tier never passes, and a
         // verdict it reached under them is not the verdict the project's runner would have reached.
-        limits: { timeoutMs, env: verifyChildEnv() },
+        limits: { timeoutMs, env: projectCommandEnv() },
       });
       if (proof.kind === "infra")
         return {

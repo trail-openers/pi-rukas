@@ -31,7 +31,7 @@ export interface WorkConfig {
   version: 1;
   autoMerge: boolean;
   /**
-   * `test` is the per-file runner template the `specify` step uses to prove a test red on the base: it must
+   * `test` is the per-file runner template the `verify` step uses to run a test file: it must
    * contain exactly one whole-word `{file}`. It is executed as an executable plus argv, never through a shell.
    *
    * `testDir` is a repo-relative DIRECTORY and `testGlob` a basename pattern with exactly one `*`. Both absent
@@ -45,10 +45,6 @@ export interface WorkConfig {
     testDir?: string;
     testDirs?: string[];
     testGlob?: string;
-    /** A shell command judging test-file CONTENT over the whole tree; unset runs nothing. `lean/freeze-check.ts`. */
-    freezeCheck?: string;
-    /** The project's formatter as a `{file}` template, run on each test before freezing. `lean/specify-format.ts`. */
-    format?: string;
     /**
      * The runner's per-test report command, which the project roster (`lean/verify-roster.ts`) runs at
      * head and at base to record WHICH tests ran and failed. Argv form like `test`, with `{dir}` naming
@@ -214,9 +210,7 @@ async function gitType(
  * default.
  */
 export const DEFAULT_BUDGETS: Readonly<Record<string, Budget>> = Object.freeze({
-  specify: Object.freeze({ turns: 400, tokens: 60_000_000 }),
   build: Object.freeze({ turns: 400, tokens: 60_000_000 }),
-  challenge: Object.freeze({ turns: 400, tokens: 60_000_000 }),
   review: Object.freeze({ turns: 400, tokens: 60_000_000 }),
   ci: Object.freeze({ turns: 0, tokens: 0, minutes: 30 }),
   // Its own row so an operator can price and bound a drafting pass without touching a build step's ceiling.
@@ -292,16 +286,7 @@ export function validate(obj: unknown): string | undefined {
     if (typeof o.verify !== "object" || o.verify === null || Array.isArray(o.verify))
       return ".pi/work.json verify must be an object";
     const v = o.verify as Record<string, unknown>;
-    for (const key of [
-      "fast",
-      "full",
-      "test",
-      "testDir",
-      "testGlob",
-      "freezeCheck",
-      "roster",
-      "format",
-    ] as const) {
+    for (const key of ["fast", "full", "test", "testDir", "testGlob", "roster"] as const) {
       if (v[key] !== undefined && typeof v[key] !== "string")
         return `.pi/work.json verify.${key} must be a string`;
     }

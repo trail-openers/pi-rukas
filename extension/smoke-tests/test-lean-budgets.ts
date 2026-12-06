@@ -34,8 +34,7 @@ import { armBudget, budgetFor, budgetStop, readDispatched } from "../src/lean/st
 import type { BudgetStop } from "../src/lean/step-budget.ts";
 import type { RunningState } from "../src/progress.ts";
 import type { DispatchResult } from "../src/types.ts";
-import { buildFixture, runBuild } from "./lib/lean-build-fixture.ts";
-import { configWithRunner } from "./lib/lean-build-asserts.ts";
+import { makeRepo } from "./lib/lean-specify-fixture.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
@@ -249,72 +248,6 @@ function progress(over: Partial<RunningState>): RunningState {
   assert(b.fired(resultWith({}))?.limit === "turns", "a later tick does not overwrite it");
 }
 
-// ── (7) the build STEP turns a breach into a verdict, not a throw ──────────
-{
-  // The child is driven past `DEFAULT_BUDGETS`' own figure rather than a number
-  // this case picked, which is the claim: the step armed the config's budget.
-  const BUILD_TURNS = 3;
-  assert(
-    defaultConfig().budgets.build?.turns === DEFAULT_BUDGETS.build?.turns,
-    "the shipped default is the one DEFAULT_BUDGETS declares",
-  );
-  const r = await runBuild({
-    issue: 201,
-    config: {
-      ...configWithRunner(),
-      budgets: { ...defaultConfig().budgets, build: { turns: BUILD_TURNS, tokens: 0, minutes: 0 } },
-    },
-    child: (wt) => {
-      writeFileSync(path.join(wt, "src/retry.ts"), "export const retry = () => 1;\n");
-    },
-    // The child's own progress feed, driven from the fake dispatch: the same
-    // call `spawn.ts` makes at every `message_end`. One turn past the single
-    // ceiling this case sets, so no second number can drift from the first.
-    onProgressTick: (onProgress) =>
-      onProgress?.(progress({ turns: BUILD_TURNS + 1, totalTokens: 0 })),
-  });
-  assert(r.threw === undefined, `(7) no throw: ${r.threw?.message ?? "clean"}`);
-  assert(r.outcome?.kind === "budget", `(7) the outcome kind is budget (got ${r.outcome?.kind})`);
-  assert(
-    (r.outcome?.reason ?? "").includes("turns"),
-    `(7) the reason names the limit (got ${r.outcome?.reason})`,
-  );
-  assert(
-    (r.outcome?.reason ?? "").includes("build stopped"),
-    `(7) the reason names the step (got ${r.outcome?.reason})`,
-  );
-  assert(r.outcome?.limit === "turns", `(7) the limit field is carried (got ${r.outcome?.limit})`);
-  assert(
-    r.outcome?.value === BUILD_TURNS,
-    `(7) the value is the CONFIG's ceiling, not an invented one (got ${r.outcome?.value})`,
-  );
-  assert(
-    (r.outcome?.reason ?? "").includes(String(BUILD_TURNS + 1)),
-    `(7) the reason carries the overshoot (got ${r.outcome?.reason})`,
-  );
-  assert(
-    r.outcome?.used === BUILD_TURNS + 1,
-    `(7) the used amount is what the child hit (got ${r.outcome?.used})`,
-  );
-  // Every stopped attempt is billed, and the step retries a ceiling-stopped child
-  // in place while the round budget allows (#2067). The fold, the clean tree and
-  // the retry's prompt are build's own claims: test-lean-build-budget-retry.ts.
-  assert(
-    (r.outcome?.dispatches ?? []).length === r.dispatched && r.dispatched > 0,
-    `(7) every child the step paid for is billed (got ${r.dispatched})`,
-  );
-  assert(r.headAfter !== r.headBefore, "(7) the breach's work is folded into a commit");
-}
-
-// ── (8) a budget that does not bind the step is not a verdict ──────────────
-{
-  const r = await runBuild({ issue: 202, child: undefined });
-  assert(
-    r.outcome?.kind === "exhausted",
-    `(8) with no breach the honest child still reports exhausted (got ${r.outcome?.kind})`,
-  );
-}
-
 // ── (9) a `.pi/work.json` override reaches armBudget through budgetFor ─────
 {
   // The whole path a config takes: bytes in `.pi/work.json` → `loadWorkConfig`
@@ -323,18 +256,18 @@ function progress(over: Partial<RunningState>): RunningState {
   // config the loader dropped or a state name typed wrong ends this assertion
   // red, which is the same failure an operator would otherwise discover as an
   // unbounded child.
-  const built = buildFixture(203);
+  const built = makeRepo({ ".pi/work.json": "{}" });
   const cfgPath = path.join(built.repoRoot, ".pi", "work.json");
   writeFileSync(
     cfgPath,
-    JSON.stringify({ version: 1, budgets: { build: { turns: 7, tokens: 42, minutes: 3 } } }),
+    JSON.stringify({ version: 1, budgets: { direct: { turns: 7, tokens: 42, minutes: 3 } } }),
   );
   const onDisk = JSON.parse(readFileSync(cfgPath, "utf8")) as WorkConfig;
   const merged: WorkConfig = {
     ...defaultConfig(),
     budgets: { ...defaultConfig().budgets, ...(onDisk.budgets ?? {}) },
   };
-  const b = budgetFor(merged, "build") as Budget;
+  const b = budgetFor(merged, "direct") as Budget;
   assert(b.turns === 7, `the override's turns reach the step (got ${b.turns})`);
   assert(b.tokens === 42, `the override's tokens reach the step (got ${b.tokens})`);
   assert(b.minutes === 3, `the override's minutes reach the step (got ${b.minutes})`);
@@ -349,63 +282,13 @@ function progress(over: Partial<RunningState>): RunningState {
     "and the overridden turns ceiling is the one that fired",
   );
   assert(
-    budgetFor(merged, "specify")?.turns === DEFAULT_BUDGETS.specify?.turns,
+    budgetFor(merged, "ready")?.turns === DEFAULT_BUDGETS.ready?.turns,
     "an unoverridden state keeps its default rather than the override",
   );
   // A state the run can sit in but has no budget for: the lookup is keyed on
   // `LeanState`, so an unknown key is a type error rather than a silent `undefined`.
   assert(budgetFor(merged, "verify") === undefined, "a state with no budget entry has none");
 }
-
-// ── (10) the machine routes a breach: specify/build hand back, challenge does not ──
-{
-  const { hasTransition, next } = await import("../src/lean/machine.ts");
-  const { INITIAL_COUNTERS } = await import("../src/lean/state.ts");
-  const run = (state: string) => ({
-    schema: 1 as const,
-    issue: 1,
-    version: "t",
-    models: {},
-    baseSha: "s",
-    branch: "b",
-    state: state as never,
-    counters: { ...INITIAL_COUNTERS },
-    steps: [],
-  });
-  // A ceiling hit BEFORE the contract exists ends the run — nothing was proved.
-  // A BUILD ceiling no longer does (#2067): the attempt was spent, the work is
-  // committed, and the table re-enters build while the cap allows, so only a run
-  // already at MAX_BUILD_ATTEMPTS hands back. Both halves are pinned in
-  // `test-lean-machine.ts`; here the pair stays in the table.
-  for (const state of ["specify", "build"])
-    assert(hasTransition(state as never, "budget"), `${state} + budget is in the table`);
-  assert(
-    (next(run("specify") as never, { kind: "budget" } as never) as { state: string }).state ===
-      "handback",
-    "specify + budget still routes to handback",
-  );
-  // A ceiling hit in the OPTIONAL challenge round does not: the contract is
-  // already frozen and `verify` still runs every test of it (#1883).
-  assert(hasTransition("challenge" as never, "budget"), "challenge + budget is in the table");
-  const challenged = next(run("challenge") as never, { kind: "budget" } as never) as {
-    state: string;
-    counters: RunCounters;
-  };
-  assert(
-    challenged.state === "verify",
-    `challenge + budget routes to verify, not handback (got ${challenged.state})`,
-  );
-  assert(
-    challenged.counters.challengeDone === true,
-    `and the round is spent, exactly as a challenge that added no tests (got ${JSON.stringify(challenged.counters)})`,
-  );
-  const { exitCodeFor } = await import("../src/lean/machine.ts");
-  assert(exitCodeFor("handed-back" as never) === 10, "a budget handback exits 10");
-}
-
-// The handback comment's choice of cause — a breach newer than every verdict
-// versus one the table carried past — is `handback.ts`'s own claim and lives in
-// `test-lean-handback-cause.ts`.
 
 // ── (12) only a stop this module made is a budget verdict ─────────────────
 {

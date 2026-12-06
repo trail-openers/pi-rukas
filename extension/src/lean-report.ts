@@ -38,7 +38,7 @@ function failedRulesFromLog(steps: Step[]): string[] {
   for (let i = steps.length - 1; i >= 0; i--) {
     const step = steps[i];
     if (step === undefined || step.outcome === undefined) continue;
-    if (step.state !== "ready" && step.state !== "specify") continue;
+    if (step.state !== "ready") continue;
     const rules = step.outcome.failedRules;
     if (Array.isArray(rules) && rules.length > 0) return rules;
   }

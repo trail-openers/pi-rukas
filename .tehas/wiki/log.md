@@ -31,3 +31,10 @@ Found:
 
 Unknown:
 - none recorded
+
+## [2026-12-06] frozen-test route retired | trail-openers/pi-rukas lean
+
+- what: lean's frozen-test route (specify, challenge, the frozen build, repair, oracle repair, preserves, red-test-gap and the pre-verify share) is deleted with its switches. `direct` is the only route; an empty direct attempt hands back as `direct-empty`; a state file the old route recorded is refused with a named message.
+- why: operator decision 2026-12-06-frozen-test-route-retired-for-1-0-by-janni. Retire the old route for 1.0 and keep the direct route, deleting the old one with its docs and tests.
+- docs: docs/lean.md, docs/headless.md, docs/configuration.md and docs/troubleshooting.md describe the direct-only lean. overview.md has no lean flow, so it is unchanged.
+- still in code, for the follow-up change: the loader still parses `verify.freezeCheck`, `verify.format` and budget rows for `specify` and `challenge`, and the preflight probe-containment switch (`lean/preflight-probe-switch.ts`) is still read with no probe writer behind it.

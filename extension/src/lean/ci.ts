@@ -29,7 +29,6 @@
  * against the newest decided `verify`'s `verifiedHead`, HEAD must still sit on the
  * run's branch, and the tree must pass lean's clean-tree gate (`assertTreeClean`).
  */
-import { testsFromLog } from "../lean-log.ts";
 import type { CiDeps } from "./ci-deps.ts";
 import { CI_FULL_TIER, fullTierExcuse } from "./ci-excuse.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
@@ -41,15 +40,9 @@ import type { HandlerCtx } from "./engine.ts";
 import { prNumberFromLog } from "./review-log.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
 import { specifyBranch, specifyWorktreePath } from "./specify-tree.ts";
-import {
-  RED_CRITERIA_MAX,
-  RED_CRITERIA_MAX_CHARS,
-  RED_TIERS_MAX,
-  RED_TIER_MAX_CHARS,
-  clipNames,
-} from "./state-outcome-gates.ts";
+import { RED_TIERS_MAX, RED_TIER_MAX_CHARS, clipNames } from "./state-outcome-gates.ts";
 import type { RedRecord } from "./state-outcome-gates.ts";
-import type { Outcome, Step } from "./state.ts";
+import type { Outcome } from "./state.ts";
 import { newestVerifiedHead } from "./state.ts";
 import { budgetFor } from "./step-budget.ts";
 import { preexistingReason } from "./verify-baseline-excuse.ts";
@@ -139,20 +132,16 @@ async function assertDiskAtVerifiedHead(
  *
  * The step has three reds — no full tier configured, the forge's checks, and the
  * tier itself — three different failures with three different owners, so each names
- * what it ran. The tier's name is `ci`'s own constant, and its criteria come from
- * the same criterion→files map `verify` attributes with.
+ * what it ran. The tier's name is `ci`'s own constant; it names no criteria, since the run
+ * keeps no criterion→files map to read them from.
  */
-function ciRed(opts: {
-  reason: string;
-  tiers: readonly string[];
-  criteria: readonly string[];
-}): Outcome & { red: RedRecord } {
+function ciRed(opts: { reason: string; tiers: readonly string[] }): Outcome & { red: RedRecord } {
   return {
     kind: "red",
     reason: opts.reason,
     red: {
       tiers: clipNames(opts.tiers, RED_TIERS_MAX, RED_TIER_MAX_CHARS),
-      criteria: clipNames(opts.criteria, RED_CRITERIA_MAX, RED_CRITERIA_MAX_CHARS),
+      criteria: [],
     },
   };
 }
@@ -163,11 +152,6 @@ function guardsNeedTier(ctx: HandlerCtx): string {
   const guards = ctx.run.derivedSpec?.guards ?? [];
   if (guards.length === 0) return "";
   return ` — and this run's derived contract carries ${String(guards.length)} regression guard(s) only that tier enforces: ${guards.map((g) => `"${g.text}"`).join("; ")}`;
-}
-
-/** Every criterion the run's frozen contract maps to any test file at all. */
-function contractCriteria(steps: Step[]): string[] {
-  return Object.keys(testsFromLog(steps));
 }
 
 /**
@@ -209,7 +193,6 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
       reason: `no full verify tier is configured (.pi/work.json verify.full, or .pi/verify-cmd at ${verified.slice(0, 12)}): a run must not land on the fast tier plus the frozen tests alone${guardsNeedTier(ctx)}`,
       // The tier this step was owed and never got is the fact a host triages the run on.
       tiers: [CI_FULL_TIER],
-      criteria: contractCriteria(ctx.steps),
     });
 
   // The forge is resolved by the SAME detection `publish` and `land` obey, so the
@@ -254,7 +237,6 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
       // The checks the run's own contract exercises are the ones a red pipeline answers
       // for; which single row refused is the forge's sentence, not a criterion.
       tiers: [CI_FULL_TIER],
-      criteria: contractCriteria(ctx.steps),
     });
 
   // The disk is read AGAIN, immediately before the tier, because the tier runs
@@ -291,7 +273,6 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
     return ciRed({
       reason: tier.reason,
       tiers: [CI_FULL_TIER],
-      criteria: contractCriteria(ctx.steps),
     });
   return {
     kind: "green",

@@ -28,8 +28,6 @@ import { runLean } from "../../src/lean/engine.ts";
 import { handbackOutcome } from "../../src/lean/handback.ts";
 import { publishOutcome } from "../../src/lean/publish.ts";
 import type { PublishDeps } from "../../src/lean/publish-deps.ts";
-import { specifyOutcome } from "../../src/lean/specify.ts";
-import type { SpecifyDeps } from "../../src/lean/specify.ts";
 import { assertSpecifyWorktreeOwned } from "../../src/lean/specify-tree.ts";
 import { ensureSpecifyWorktreeWithProvision } from "../../src/lean/specify-tree.ts";
 import { specifyBranch, specifyWorktreePath } from "../../src/lean/specify-tree.ts";
@@ -148,15 +146,11 @@ type Scripted = Partial<Record<Step["state"], Outcome>>;
 /**
  * Drive one FRESH direct-first run: no `.worktrees/` entry exists when the engine starts.
  *
- * `turns` is what the fake children write, one entry per dispatch in order (the last repeats). With
- * `realSpecify`, `specify` is the PRODUCTION step over the same fake child rather than a scripted verdict
- * — the row that needs a contract the run really froze. `productionDeps` hands the `direct` step the
- * production `directDeps` whole, with nothing injected below it.
+ * `turns` is what the fake children write, one entry per dispatch in order (the last repeats). The
+ * `direct` step is the PRODUCTION step over the fake child; nothing is injected below it.
  */
 export async function runFreshCase(opts: {
   turns?: FreshChildTurn[];
-  /** Run the production `specify` step instead of a scripted `ok`. */
-  realSpecify?: boolean;
   /** Replace the `direct` step's deps whole (the leaf row wires `directDeps` itself). */
   direct?: (ctx: Parameters<NonNullable<LeanHandlers["direct"]>>[0]) => DirectStepDeps;
   /** Scripted verdicts beyond the defaults below. */
@@ -270,13 +264,6 @@ export async function runFreshCase(opts: {
 
   const scripted: Scripted = {
     ready: { kind: "ok" },
-    specify: {
-      kind: "ok",
-      frozen: { [FRESH_FROZEN_REL]: "0".repeat(64) },
-      tests: { AC1: [FRESH_FROZEN_REL] },
-    },
-    build: { kind: "ok" },
-    challenge: { kind: "none" },
     verify: { kind: "green", verifiedHead: seed.baseSha },
     review: { kind: "done", reason: "review is scripted in this case" },
     ci: { kind: "green" },
@@ -291,20 +278,9 @@ export async function runFreshCase(opts: {
     return o;
   };
 
-  const specifyDeps: SpecifyDeps = {
-    exec: stepExec,
-    dispatch: dispatch as SpecifyDeps["dispatch"],
-    fetchIssueBody: async () => FRESH_SPEC_BODY,
-    loadConfig: (root, base) => loadWorkConfig(execp as never, root, base),
-  };
-
   const handlers: LeanHandlers = {
     ...handlersFor(repoRoot, FRESH_ISSUE, {}, seed),
     ready: async () => of("ready"),
-    specify: (ctx) =>
-      opts.realSpecify === true ? specifyOutcome(ctx, specifyDeps) : Promise.resolve(of("specify")),
-    build: async () => of("build"),
-    challenge: async () => of("challenge"),
     verify: async () => of("verify"),
     publish: (ctx) =>
       publishOutcome(ctx, {

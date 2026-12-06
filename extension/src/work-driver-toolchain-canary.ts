@@ -267,7 +267,11 @@ function rejectionText(err: unknown): string {
  *     accusing a compiler of unsoundness on the strength of a crash it never
  *     completed.
  */
-async function probe(cwd: string, run: DriverExecFn): Promise<CanaryOutcome> {
+async function probe(
+  cwd: string,
+  run: DriverExecFn,
+  env: NodeJS.ProcessEnv = verifyChildEnv(),
+): Promise<CanaryOutcome> {
   const script = LOCAL_TSC_CMD.split(" ").pop() as string;
   const runId = `${process.pid}-${Date.now().toString(36)}`;
   let file: string;
@@ -294,7 +298,7 @@ async function probe(cwd: string, run: DriverExecFn): Promise<CanaryOutcome> {
         timeout: CANARY_TIMEOUT_MS,
         maxBuffer: 1024 * 1024,
         killGroup: true,
-        env: verifyChildEnv(),
+        env,
       }),
     );
     // Exit 0 on a file with a known type error: the compiler judged nothing.
@@ -367,13 +371,14 @@ async function ask(
   cwd: string,
   run: DriverExecFn,
   now: () => number = Date.now,
+  env?: NodeJS.ProcessEnv,
 ): Promise<CanaryOutcome> {
   const key = await compilerIdentity(entry);
   if (key !== undefined) {
     const hit = cache.get(key);
     if (hit !== undefined && now() - hit.at < CANARY_CACHE_MAX_AGE_MS) return hit.outcome;
   }
-  const outcome = await probe(cwd, run);
+  const outcome = await probe(cwd, run, env);
   if (key !== undefined) cache.set(key, { at: now(), outcome });
   return outcome;
 }
@@ -391,6 +396,7 @@ export async function toolchainCanary(
   cwd: string,
   run: DriverExecFn,
   now: () => number = Date.now,
+  env?: NodeJS.ProcessEnv,
 ): Promise<CanaryOutcome> {
   const entry = compilerEntryPath(cwd);
   try {
@@ -404,7 +410,7 @@ export async function toolchainCanary(
     return { ok: undefined, why: CANARY_NOT_JUDGED };
   }
   try {
-    return await ask(entry, cwd, run, now);
+    return await ask(entry, cwd, run, now, env);
   } catch (err) {
     // The canary is a guard, not a dependency: an unexpected fault is an
     // unasked question, and each caller already handles one.
@@ -465,10 +471,12 @@ export async function guardCompilerIntegrity(opts: {
   cwd: string;
   where: string;
   run: DriverExecFn;
+  /** The compiler's env; absent, the driver's scrub. Lean passes its project env. */
+  env?: NodeJS.ProcessEnv;
 }): Promise<{ failure?: string; note?: string } | undefined> {
   if (!usesPinnedCompiler(opts.cmd)) return undefined;
   if (!toolchainCanaryEnabled()) return { note: CANARY_SKIPPED_NOTE };
-  const outcome = await toolchainCanary(opts.cwd, opts.run);
+  const outcome = await toolchainCanary(opts.cwd, opts.run, Date.now, opts.env);
   if (outcome.ok === true) return undefined;
   if (outcome.ok === undefined) {
     // "Could not look" is never a park — for a missing compiler or an

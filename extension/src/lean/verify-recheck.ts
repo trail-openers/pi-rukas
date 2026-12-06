@@ -2,9 +2,8 @@
  * lean/verify-recheck — reading the tree again, after the runs touched it.
  *
  * Every verify tier runs as a shell command or a test process INSIDE the worktree, so between the checks that
- * licensed this run and the green it is about to record, a tier may have rewritten a frozen test, left bytes
- * uncommitted, rewritten a file it was judged on, committed and moved the head, or taken the tree off its
- * branch. A green decided about the commit at `head` while the tree now sits somewhere else is a verdict about
+ * licensed this run and the green it is about to record, a tier may have left bytes uncommitted, rewritten a
+ * file it was judged on, committed and moved the head, or taken the tree off its branch. A green decided about the commit at `head` while the tree now sits somewhere else is a verdict about
  * bytes no commit holds, so each licence is read again here.
  *
  * Two kinds of answer come back, and the distinction is the module's whole point. A **red** is a verdict about
@@ -16,7 +15,6 @@ import { NO_HOOKS } from "./specify-reset.ts";
 import { oneLine } from "./text-fence.ts";
 import { commandCriteriaTouched } from "./verify-commands.ts";
 import type { CommandCriteriaOutcome } from "./verify-commands.ts";
-import { frozenTamperReason } from "./verify-frozen.ts";
 import { type VerifyExec, VerifyInfraError } from "./verify-types.ts";
 
 /** What a post-run re-read concluded: a verdict, or nothing to report. */
@@ -60,7 +58,7 @@ async function porcelainNow(
 }
 
 /**
- * THE clean-tree check, for a step that is about to run something and holds no frozen contract to re-hash.
+ * THE clean-tree check, for a step that is about to run something.
  * `ci` calls it immediately before its full tier: the gate that ran at the build/verify boundary says nothing
  * about the bytes on disk when a later step starts a command in this same worktree.
  *
@@ -78,8 +76,8 @@ export async function assertTreeClean(exec: VerifyExec, wt: string, who: string)
 }
 
 /**
- * Re-read every licence the tiers were trusted with, in the order a reader would ask about them: the contract,
- * the tree, the head.
+ * Re-read every licence the tiers were trusted with, in the order a reader would ask about them: the tree,
+ * the head.
  *
  * `who` names the party a handback should blame, and the gate calls this TWICE — once after the project's own
  * tiers, once after the spec's preservation runs — because a generic verify error here would send a developer
@@ -94,24 +92,17 @@ export async function recheckAfterRuns(opts: {
   head: string;
   branch: string;
   baseSha: string;
-  frozen: Record<string, string>;
   commands: CommandCriteriaOutcome;
   who: string;
   /** The moment named in an unreadable-read message; defaults to "the tiers". */
   when?: string;
 }): Promise<RecheckVerdict> {
-  const { exec, wt, head, branch, baseSha, frozen, commands } = opts;
+  const { exec, wt, head, branch, baseSha, commands } = opts;
   // The subject of every message below: naming the wrong party is how a developer spends a build round on
   // code nobody touched.
   const who = opts.who;
   // The moment named in an unreadable-read message; deliberately NOT `who` — see the header.
   const when = opts.when ?? "the tiers";
-  // Read by BOTH passes: a preservation run is test code, and test code can rewrite an acceptance test exactly
-  // as a tier can.
-  const tampered = await frozenTamperReason(exec, wt, head, frozen);
-  if (tampered !== undefined)
-    return { kind: "red", reason: `${who} altered frozen tests: ${tampered}` };
-
   const dirty = await porcelainNow(exec, wt, when);
   if (dirty !== "")
     throw new VerifyInfraError(`${who} left the worktree dirty: ${dirty.slice(0, 500)}`);

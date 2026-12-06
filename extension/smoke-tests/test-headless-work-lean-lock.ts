@@ -18,15 +18,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { runWorkLeanVerb } from "../src/headless/work-lean.ts";
-import { buildDeps } from "../src/lean/build.ts";
-import { challengeDeps } from "../src/lean/challenge.ts";
+import { deriveDeps } from "../src/lean/spec-derive.ts";
 import { leanChildOpts } from "../src/lean/child-opts.ts";
-import { runWorkLean, specifyDeps } from "../src/lean/command.ts";
+import { runWorkLean } from "../src/lean/command.ts";
 import { LeanLockError, acquireLock } from "../src/lean/lock.ts";
 import { leanLockFile } from "../src/lean/state.ts";
 import { LeanStateError } from "../src/lean/state.ts";
 import type { DispatchSpec } from "../src/types.ts";
-import type { WriteFence } from "../src/write-fence-contract.ts";
 import { makeAssert, runVerb } from "./headless-verb-harness.ts";
 import { spawnProbe, verbThrowing } from "./lib/work-lean-verb-fixture.ts";
 
@@ -194,7 +192,7 @@ const { assert, state } = makeAssert();
 
 // ── (d) a headless lean run's children carry the /work-cycle trust stamp, and
 // an interactive one's do not. The mode is a value threaded from `runWorkLean`
-// through `phase1Handlers` into the three deps builders — never a flag on the
+// through `phase1Handlers` into the deps builders — never a flag on the
 // process, because a second lean run in one host must not inherit the first's
 // trust.
 {
@@ -226,28 +224,22 @@ const { assert, state } = makeAssert();
   }));
   for (const mode of [true, false]) {
     seen.length = 0;
-    // The three dispatch sites ARE the deps builders' `dispatch`. Calling them
-    // directly in both modes is the thread end to end: the value the run was
-    // started with is the value the child's spawn options carry.
+    // The derive dispatch site IS the deps builder's `dispatch`. Calling it directly in both
+    // modes is the thread end to end: the value the run was started with is the value the
+    // child's spawn options carry.
     const spec: DispatchSpec = { role: "developer", prompt: "p", cwd: "/wt" };
-    const o: { writeFence?: WriteFence; extraArgs?: readonly string[] } = {
-      writeFence: undefined,
-      extraArgs: undefined,
-    };
-    await buildDeps(mode).dispatch(spec, o);
-    await challengeDeps(mode).dispatch(spec, o);
-    await specifyDeps(mode).dispatch(spec, o);
+    await deriveDeps(mode).dispatch(spec, { opts: {} });
     assert(
-      seen.length === 3 && seen.every((x) => x.workCycleTrust === mode),
-      `deps builders built in mode ${mode} stamp all three dispatch sites the same way (got ${JSON.stringify(seen.map((x) => x.workCycleTrust))})`,
+      seen.length === 1 && seen.every((x) => x.workCycleTrust === mode),
+      `the derive deps built in mode ${mode} stamp their dispatch site the same way (got ${JSON.stringify(seen.map((x) => x.workCycleTrust))})`,
     );
   }
 
-  // The source-level half of the thread — that all three sites spread the
+  // The source-level half of the thread — that every dispatch site spreads the
   // call WITH the run's mode, and that neither call site passes a literal — is
   // enforced by the SHARED audit in `test-work-cycle-dispatch-path.ts` section 4
   // (its `LEAN_REGISTRY` and the `leanChildOpts(headless)` rule). This file kept
-  // its own regexes over the same three files until #1904: two rules for one
+  // its own regexes over the same files until #1904: two rules for one
   // invariant drift apart, and the mock above is the behavioural half that the
   // audit cannot do.
 }

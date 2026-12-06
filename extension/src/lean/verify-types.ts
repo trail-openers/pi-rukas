@@ -21,8 +21,6 @@ export interface VerifyTiers {
   fast?: string;
   full?: string;
   test?: string;
-  /** See `WorkConfig["verify"]["freezeCheck"]` — `lean/freeze-check.ts` runs it. */
-  freezeCheck?: string;
   /**
    * The runner's machine-readable per-test report command, for the project roster
    * (`lean/verify-roster.ts`). Executed in argv form like `verify.test`, so it carries no shell

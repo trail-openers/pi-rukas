@@ -1,17 +1,15 @@
 /**
  * lean-direct-prompt — the developer's instructions for the DIRECT attempt.
  *
- * The direct attempt is one plain build against the problem statement, made BEFORE `specify`
- * freezes any test, so the seat is formed without an oracle. Two absences are the whole design:
- * no frozen-tests section (none exist yet, and naming an empty contract would tell the builder to
- * hunt for one) and no `report_blocked` valve (that claim answers "these frozen tests cannot all
- * pass together", a question this seat has no frozen tests to ask). The criteria, scope and issue
- * sections go through the ONE renderers the build, specify and challenge briefs share, so a
- * criterion's wording cannot drift between seats.
+ * The direct attempt is one plain build against the problem statement, with no oracle: the seat
+ * is formed without a test contract. Two absences are the whole design: no frozen-tests section
+ * (there are none, and naming an empty contract would tell the builder to hunt for one) and no
+ * `report_blocked` valve (that claim answers "these frozen tests cannot all pass together", a
+ * question this seat has no tests to ask). The criteria, scope and issue sections go through the
+ * ONE criteria renderer (`lean/review-criteria.ts`), so a criterion's wording cannot drift.
  *
  * What the seat may keep is stated here and enforced by the fold (see `lean-direct-fold.ts`): a
- * test file it writes anyway is reverted, so `specify`'s base stays the run's base commit and the
- * frozen path can still run from it.
+ * test file it writes anyway is reverted, so the run's base commit stays the base for verify.
  */
 import { leanDirectCompleteFixEnabled } from "./lean-direct-complete-fix-switch.ts";
 import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";

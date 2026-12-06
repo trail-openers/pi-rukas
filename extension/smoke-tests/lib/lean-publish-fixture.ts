@@ -314,9 +314,7 @@ export async function runPublish(o: PublishOpts): Promise<PublishRun> {
     counters: {
       ...INITIAL_COUNTERS,
       buildAttempts: 1,
-      challengeDone: true,
       reviewDone: false,
-      ciFixUsed: false,
       draft: o.draft === true,
     },
   };

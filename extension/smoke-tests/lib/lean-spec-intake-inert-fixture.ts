@@ -103,13 +103,11 @@ const EMPTY_CONFIG: WorkConfig = {
  * consulted and the child, the poster and the record all have to answer for it. */
 const PROSE_BODY = "The run should derive one for me, because nobody wrote a block.";
 
-/** The eight states after `ready`, stubbed in both drives so nothing past the intake
- * runs — a real `specify`/`build`/`verify` would judge this fixture's tree, and a real
+/** The states after `ready`, stubbed in both drives so nothing past the intake
+ * runs — a real `direct`/`verify` would judge this fixture's tree, and a real
  * `land` would stamp a head off the temp repo's own commits. */
 const AFTER_READY: readonly LeanState[] = [
-  "specify",
-  "build",
-  "challenge",
+  "direct",
   "verify",
   "publish",
   "review",
@@ -120,9 +118,7 @@ const AFTER_READY: readonly LeanState[] = [
 /** One scripted verdict per stub, so the authored drive walks the WHOLE table to
  * `landed`. Each is the kind its state's `ok`-shaped arrow expects (`machine.ts`). */
 const WALK: Partial<Record<LeanState, Outcome>> = {
-  specify: { kind: "ok" },
-  build: { kind: "ok" },
-  challenge: { kind: "none" },
+  direct: { kind: "delivered" },
   // Installed below, per drive, with the run's real base: the land gate reads the roster off the
   // green verify's RECORD, so a walk scripted to `landed` has to record one.
   publish: { kind: "ok" },

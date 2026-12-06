@@ -5,9 +5,8 @@
  * `test-lean-bad-ticket.ts`.
  */
 import { spawnSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { leanIssueResult } from "../src/headless/work-lean-result.ts";
 import { runWorkLeanVerb } from "../src/headless/work-lean.ts";
 import { WITHHELD, publicWords } from "../src/lean-public-words.ts";
 import { refusalIsStale, textDigest } from "../src/lean-refusal.ts";
@@ -23,41 +22,6 @@ import { type ForgeName, container, fakeForge, scripted, verb } from "./lib/lean
 const { assert, failures } = makeAssert();
 const FORGES: ForgeName[] = ["github", "gitlab"];
 const CHANNELS = ["forge", "host"] as const;
-
-// ── This host's home and the repository's path, in the words of a step that failed.
-for (const name of FORGES)
-  for (const channel of CHANNELS)
-    for (const isPublic of [true, false]) {
-      const forge = fakeForge(name, "x");
-      forge.set({ public: isPublic });
-      const at = container(forge);
-      const words = `no red test; see ${FIXTURE_HOME}/logs/a.txt and ${at.dir}/out.txt`;
-      // A path that the bound of 500 characters would cut in the middle.
-      const long = `${"w ".repeat(242)}${FIXTURE_HOME}/logs/a.txt`;
-      for (const said of [words, long]) {
-        const r = await scripted(
-          forge,
-          at,
-          {
-            ready: async () => ({ kind: "ok" }),
-            specify: async () => ({ kind: "red-test-gap", failedRules: [said], reason: said }),
-          },
-          { PI_ENSEMBLE_HANDOFF_CHANNEL: channel, HOME: FIXTURE_HOME },
-        );
-        const all = JSON.stringify(r.issue);
-        assert(
-          r.code === 10 && !all.includes("/srv/fix") && !all.includes(at.dir),
-          `${name}, ${channel}, public ${isPublic}: no host path in the result (${all})`,
-        );
-        assert(
-          said !== words ||
-            /see ~\/logs\/a\.txt and <repo>\/out\.txt/.test(r.issue.failure?.message ?? ""),
-          `${name}, ${channel}: …and the short form is still of use (${r.issue.failure?.message})`,
-        );
-      }
-      at.cleanup();
-      forge.cleanup();
-    }
 
 // ── A refusal that read no ticket holds the forge's own error.
 for (const name of FORGES)
@@ -224,24 +188,6 @@ for (const name of FORGES) {
     `${name}, a long refusal: marker and next step survive the cut (${body.length}: ${body})`,
   );
   at.cleanup();
-
-  const back = container(forge);
-  const gap = `${"needed ".repeat(200)}`;
-  const g = await scripted(
-    forge,
-    back,
-    {
-      ready: async () => ({ kind: "ok" }),
-      specify: async () => ({ kind: "red-test-gap", failedRules: [gap], reason: gap }),
-    },
-    { PI_ENSEMBLE_HANDOFF_CHANNEL: "host" },
-  );
-  const text = g.issue.handoff?.body ?? "";
-  assert(
-    text.length <= 500 && text.endsWith("PR: no PR yet") && (text.match(/^```/gm)?.length ?? 0) === 2,
-    `${name}, a long handback: where the work is survives, outside a closed fence (${text.length}: ${text})`,
-  );
-  back.cleanup();
   forge.cleanup();
 }
 
@@ -290,63 +236,6 @@ for (const name of FORGES)
     throw new Error("down");
   });
   assert(!(await dark), "an unreadable ticket: replayed");
-}
-
-// ── The verb's summary gives up the run's words together with the report.
-for (const name of FORGES) {
-  const forge = fakeForge(name, "x", "falconbase");
-  forge.set({ public: true });
-  const at = container(forge);
-  const r = await scripted(forge, at, {
-    ready: async () => ({ kind: "ok" }),
-    specify: async () => ({ kind: "red-test-gap", failedRules: ["falconbase"], reason: "falconbase" }),
-  });
-  rmSync(path.join(at.dir, ".pi", "lean-state"), { recursive: true, force: true });
-  const out = await withEnv(forge.env, () =>
-    runWorkLeanVerb(
-      ["7"],
-      { repoRoot: at.dir, host: { sendUserMessage: () => {} } } as never,
-      async () => ({ summary: "work-lean #7: handed-back — falconbase", result: r }),
-    ),
-  );
-  assert(
-    String(out.doc.summary).endsWith(WITHHELD) && !JSON.stringify(out.doc).includes("falconbase"),
-    `${name}, a withheld report: the summary is withheld too (${JSON.stringify(out.doc.summary)})`,
-  );
-  assert(leanIssueResult(r.run, r.code).failure?.message === WITHHELD, `${name}: …and failure.message`);
-
-  // Words that may go out, but for where this host keeps things: in no field of the verb's document, and in
-  // no digest of the comment's marker, or a guess of the home directory could be tested against it.
-  const markers = new Set<string>();
-  for (const home of [FIXTURE_HOME, "/opt/other"]) {
-    forge.set({ comments: [] });
-    const run = await scripted(
-      forge,
-      at,
-      {
-        ready: async () => ({ kind: "ok" }),
-        specify: async () => ({ kind: "red-test-gap", failedRules: [`see ${home}/a and ${at.dir}/b`] }),
-      },
-      { HOME: home },
-    );
-    markers.add(forge.read().comments[0]?.split("\n")[0] ?? "");
-    const shown = await withEnv({ ...forge.env, HOME: home }, () =>
-      runWorkLeanVerb(
-        ["7"],
-        { repoRoot: at.dir, host: { sendUserMessage: () => {} } } as never,
-        async () => ({ summary: `work-lean #7: see ${home}/a and ${at.dir}/b`, result: run }),
-      ),
-    );
-    const text = JSON.stringify(shown.doc);
-    assert(
-      !text.includes(home) && !text.includes(at.dir) && text.split("see ~/a and <repo>/b").length === 3,
-      `${name}, HOME=${home}: the summary and failure.message hold the short forms (${text})`,
-    );
-    rmSync(path.join(at.dir, ".pi", "lean-state"), { recursive: true, force: true });
-  }
-  assert(markers.size === 1, `${name}: the marker is the same for every home (${[...markers].join()})`);
-  at.cleanup();
-  forge.cleanup();
 }
 
 process.exit(failures());

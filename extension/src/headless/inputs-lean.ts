@@ -17,36 +17,10 @@
  * reader lives under `lean/`; the builders are `entry.ts`'s.
  */
 
-import { type HostInput, flag, input, int, ms } from "./entry.ts";
+import { type HostInput, flag, input, ms } from "./entry.ts";
 
 /** The lean switches, in the list's order. */
 export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
-  // The shape a `build` child is INVITED to claim about its frozen contract: on, the builder's instructions and
-  // the `report_blocked` tool text name two claim shapes — frozen tests that cannot all pass together, and one
-  // frozen test the builder believes is wrong or cannot be satisfied for a reason the problem statement
-  // contradicts — where the release named only the first, so a builder handed a single wrong test quit without
-  // ever entering the repair round. What is BELIEVED is untouched by this knob: the driver still re-runs the
-  // named files with the project's own `verify.test` itself and honours the claim only on a red it watched at
-  // the builder's head with bytes still matching the freeze, and the child's reason is recorded and shown,
-  // never classified. `0` is the ONLY off value: the prompt sentence, the tool description and its parameter
-  // descriptions, and the blocked step record are then the bytes of the release before the second shape existed
-  // (`fixtures/lean-state/blocked-single-claim-off-2680.json`, compared by
-  // `test-lean-blocked-single-claim-off-arm.ts`). Read at call time in the two processes that render the texts
-  // — the parent builds the prompt, the child loads the companion — and the dispatch site stamps the parent's
-  // reading onto that child's environment, so a child always answers like the process that dispatched it. The
-  // reader is `leanBuildBlockedSingleClaimEnabled` in lean-blocked-single-claim-switch.ts; the wording is
-  // blocked-claim-invitation.ts.
-  flag("LEAN_BLOCKED_SINGLE_CLAIM", true),
-  // A build child whose recorded turn ended at the model's output-token limit with no tool call — or
-  // one clean turn with no tool call and nothing for the change fold to commit — is asked for ONE more
-  // turn in its own session, through the same continuation seam the review fixer's wave uses, before
-  // the step writes `exhausted: the developer produced no change`. The detector reads the child's own
-  // recorded `stopReason`, its own tool calls and the FOLD's answer, never its prose; a kill cause, an
-  // error stop, a budget the step's ceiling already fired, any tool call, or a child whose session path
-  // is gone takes today's path. `0` restores today's behaviour byte for byte — no detection, no ask,
-  // and the exhausted reason keeps its bytes. The ask is one extra developer cost row and no bound,
-  // budget or ceiling changes. The reader is `leanBuildReaskEnabled` in build-reask.ts.
-  flag("LEAN_BUILD_REASK", true),
   // Default OFF, on only at `1`: a repo with neither `.pi/work.json` nor `.pi/verify-cmd`
   // gets verify tiers detected at the base (pytest, or a package.json test script) instead
   // of `ready`'s setup refusal — the refusal a host's driver fallback keys on. The shared
@@ -66,13 +40,6 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // byte for byte (`smoke-tests/fixtures/lean-direct/direct-prompt-off-arm.txt`). The reader is
   // `leanDirectCompleteFixEnabled` in lean-direct-complete-fix-switch.ts, read when the brief is built.
   flag("LEAN_DIRECT_COMPLETE_FIX", true),
-  // ONE plain build attempt at the problem statement BEFORE `specify` freezes any test: a seat with
-  // no frozen tests and no `report_blocked` valve, folded under a source-only rule, whose own verify
-  // pass is recorded as telemetry and never routes. A head it made ships as a draft straight to
-  // `review`; nothing kept falls through to `specify`, the route every run took without this step.
-  // `0` restores that route byte for byte. The reader is `leanDirectFirstEnabled` in
-  // lean-direct-first-switch.ts, read once at run creation and stamped on the run.
-  flag("LEAN_DIRECT_FIRST", true),
   // The direct gate's wall, in milliseconds: the telemetry gate over a delivered direct head stops
   // starting legs past it and cuts a running leg at it, recording `unknown` with the wall named; the
   // head is delivered either way. Absent or `0` is no wall (#2759; absent was ten minutes). The
@@ -124,30 +91,10 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // one directory of the tree the roster scanned, sparing a duplicate whole-suite run. The reader is
   // lean/full-tier-operand-switch.ts; the comparison is lean/verify-suite-command.ts.
   flag("LEAN_FULL_TIER_OPERAND", true),
-  // The share of the cell budget the steps BEFORE the first verify may spend together. The
-  // number is a whole percent, 0 to 100, and the shipped default is 40; `0` is the ONLY off
-  // value — the rule short-circuits there, so it puts the pair back on its per-child ceilings
-  // alone rather than bounding it at zero. Anything that is not a whole
-  // percent in range (`40.5`, `101`, `abc`, empty) reads as the default, not as off. The reader
-  // is `leanPreVerifySharePercent` in lean/pre-verify-share-switch.ts; the bound it feeds — the
-  // no-dispatch stop on `specify`'s retry and the `challenge` skip with its recorded reason — is
-  // lean/pre-verify-share.ts. It never cuts a child already running.
   // The caller's word on whether this `work-lean` run may merge, for a host that cannot pass `--merge`. Unset
   // is "not stated". The verb takes it out of its environment before anything starts. The reader is
   // `takeCallerMerge` in lean-caller-merge.ts.
   input("LEAN_MERGE", "enum", null, "cycle", { values: ["allowed", "never"] }),
-  // A blocked build report the driver PROVED buys ONE blind specify-adversary round to correct the frozen
-  // test before the run hands back. `0` restores the handback byte for byte. The reader is
-  // `leanOracleRepairEnabled` in lean-oracle-repair-switch.ts, read once at run creation.
-  flag("LEAN_ORACLE_REPAIR", true),
-  int("LEAN_PRE_VERIFY_SHARE", 40),
-  // #2202 — containment for the probe's parent directory: `"0"` skips the realpath
-  // check that the folder the write goes into lies inside `realpath(worktree)`, so a
-  // base-committed `verify.testDir` that is really a symlink out of the checkout
-  // receives the probe. On, such a parent is refused and the probe falls back to the
-  // worktree root (itself containment-checked, and infrastructure if THAT fails).
-  // The reader is `leanPreflightProbeContainEnabled` in the same module.
-  flag("LEAN_PREFLIGHT_PROBE_CONTAIN", true),
   // The bound on ONE model request inside a lean step. The engine checks the cycle deadline only
   // BETWEEN steps, so a request hung INSIDE one outlives it and the harness's outer wall takes the
   // cell. Quiet for the window with no tool call in flight is aborted through the same
@@ -194,16 +141,6 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // `require` would decline tickets the operator meant to run. The reader is
   // `resolveSpecIntake` in lean/spec-intake-switch.ts.
   input("LEAN_SPEC_INTAKE", "enum", null, "cycle", { values: ["require", "derive"] }),
-  // A `specify` child may declare a criterion it intends to KEEP working — `submit_tests` carries
-  // `preserves: true` — and the file the step froze for it is then a must-pass file rather than the
-  // coverage gap that ended the run: a criterion that states behaviour which already holds has no red
-  // test to write. The declaration is untrusted like every other submitted field, a run whose every
-  // criterion is preserved still hands back, and the ids are disclosed by name in the handback and the
-  // PR body. `0` is the ONLY off value: the `submit_tests` schema, the specify prompt and the step's
-  // recorded outcome are then the bytes from before the field existed, so the declaration is neither
-  // offered nor read. The reader is `leanSpecifyPreservesEnabled` in
-  // lean-specify-preserves-switch.ts; the rule is specify-preserves.ts.
-  flag("LEAN_SPECIFY_PRESERVES", true),
   // #2660 — the bound a lean step's CHILD may be given, read against the run's cycle
   // deadline. The engine consults the deadline only BETWEEN steps and the cycle clock
   // `spawn-child-bound.ts` clamps against is recorded by `/work` alone, so a step still

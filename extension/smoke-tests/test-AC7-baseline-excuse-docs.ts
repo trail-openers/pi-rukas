@@ -60,11 +60,6 @@ const ciRow = row("ci");
     verifyRow.includes("baseline red:"),
     "(verify) the row names the hand-back the excuse does not replace",
   );
-  assert(
-    verifyRow.includes("acceptance tests green") ||
-      verifyRow.includes("frozen acceptance tests green"),
-    "(verify) the row states the frozen acceptance tests must be green to be excused",
-  );
   assert(/build round/.test(verifyRow), "(verify) the row says neither arm bills a build round");
 }
 

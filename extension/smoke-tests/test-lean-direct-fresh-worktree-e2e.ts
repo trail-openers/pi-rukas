@@ -41,7 +41,6 @@ import { runLean } from "../src/lean/engine.ts";
 import { renderPiSpec } from "../src/lean/spec.ts";
 import { leanStateFile } from "../src/lean/state.ts";
 import type { Step } from "../src/lean/state.ts";
-import { directStamps } from "../src/lean-direct-wiring.ts";
 import { specifyBranch, specifyWorktreePath } from "../src/lean/specify-tree.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { headOf, spawnGit } from "./lib/lean-direct-git.ts";
@@ -236,7 +235,6 @@ try {
               // The run's own branch: the fold commits on it and `publish` pushes it. Left unset it is
               // "" and every step that reads it refuses the run as an unsafe ref name.
               branch: BRANCH,
-              ...directStamps(),
             },
           });
           code = result.code;

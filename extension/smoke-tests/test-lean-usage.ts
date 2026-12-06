@@ -82,14 +82,14 @@ function fieldSum(
 // ------------------------------- (3) byRole sums to total, across steps and roles
 {
   const steps = [
-    decided("specify", { kind: "ok", dispatches: [row("developer", 1)] }),
-    decided("build", {
+    decided("direct", { kind: "ok", dispatches: [row("developer", 1)] }),
+    decided("direct", {
       kind: "ok",
       // Two children in one step's row list: a fold that overwrote the role row
       // instead of adding to it would report one dispatch here.
       dispatches: [row("developer", 2), row("adversary", 3)],
     }),
-    decided("challenge", { kind: "none", dispatches: [row("developer", 4)] }),
+    decided("direct", { kind: "none", dispatches: [row("developer", 4)] }),
   ];
   const u = leanUsage(steps);
   assert(u.total.dispatches === 4, `(3) every dispatch is counted (got ${u.total.dispatches})`);
@@ -118,23 +118,17 @@ function fieldSum(
 // --------------------------- (4) a FAILED dispatch counts, and so does a stopped one
 {
   const steps = [
-    decided("build", {
+    decided("direct", {
       kind: "exhausted",
       reason: "the developer produced no change",
       dispatches: [row("developer", 5, false)],
     }),
-    decided("challenge", {
-      kind: "budget",
-      limit: "minutes",
-      value: 20,
-      used: 21,
-      dispatches: [row("developer", 6, false)],
-    }),
+    decided("direct", { kind: "fell-through", dispatches: [row("developer", 6, false)] }),
   ];
   const u = leanUsage(steps);
   assert(
     u.total.dispatches === 2 && u.total.input === 110,
-    `(4) a failed or budget-stopped child is counted, not discounted (got ${u.total.dispatches} dispatches, input ${u.total.input})`,
+    `(4) a failed child is counted, not discounted (got ${u.total.dispatches} dispatches, input ${u.total.input})`,
   );
   assert(
     u.byRole.developer?.dispatches === 2,
@@ -148,8 +142,8 @@ function fieldSum(
   // `build:1` are both entries, and each records its own child. Discounting one
   // would tell the host the run paid for one round when it paid for two.
   const steps = [
-    decided("build", { kind: "exhausted", dispatches: [row("developer", 1)] }, 0),
-    decided("build", { kind: "ok", dispatches: [row("developer", 1)] }, 1),
+    decided("direct", { kind: "exhausted", dispatches: [row("developer", 1)] }, 0),
+    decided("direct", { kind: "ok", dispatches: [row("developer", 1)] }, 1),
   ];
   const u = leanUsage(steps);
   assert(
@@ -167,9 +161,9 @@ function fieldSum(
 // dispatch, and the lost one invisible in a host's per-role table.
 {
   const steps = [
-    decided("build", { kind: "ok", dispatches: [row("__proto__", 3)] }),
-    decided("build", { kind: "ok", dispatches: [row("__proto__", 2)] }),
-    decided("specify", { kind: "ok", dispatches: [row("developer", 1)] }),
+    decided("direct", { kind: "ok", dispatches: [row("__proto__", 3)] }),
+    decided("direct", { kind: "ok", dispatches: [row("__proto__", 2)] }),
+    decided("direct", { kind: "ok", dispatches: [row("developer", 1)] }),
   ];
   const u = leanUsage(steps);
   assert(

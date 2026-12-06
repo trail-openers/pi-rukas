@@ -11,27 +11,24 @@ import {
   noGateCertified,
 } from "../lean-certified-head.ts";
 /**
- * lean/review-acceptance — the spec's criteria, their frozen tests and what the
+ * lean/review-acceptance — the spec's criteria and what the
  * gate said about them at the head, as ONE table the review seats read.
  *
  * The table is READ, never executed. `review` is entered only from a green
  * `publish`, which refuses to run unless the head equals the newest green
  * `verify`'s `verifiedHead`, and a fix wave routes the run back through `verify`;
- * the frozen files have already been run at this commit by the step that owns
- * executing them. Every cell is therefore read off the durable step log — the
- * spec, `testsFromLog`, and the newest green `verify`'s `verifiedHead`,
+ * the suite has already been run at this commit by the step that owns executing it. Every cell is therefore read off the durable step log — the
+ * spec, and the newest green `verify`'s `verifiedHead`,
  * `commandCriteria` and `commandNotRunnable`. Executed evidence, not model output.
  *
  * A `command` cell reads the gate's OWN per-criterion record, never the gate's
- * overall verdict (a claim about the tier, not that file). A `test` criterion the
- * log records no frozen test for says `could-not-run`: `specify` answers
- * `uncovered` before a criterion rides this far, and a renderer guessing "pass"
+ * overall verdict (a claim about the tier, not that file). A `test` criterion says
+ * `could-not-run`: no step records a test file for it, and a renderer guessing "pass"
  * for an absent entry would be the loudest lie this file could tell. Both payloads
  * are disarmed at the print site by `fenceText` (a criterion's text is issue
  * authorship; a `commandNotRunnable` reason is path-check prose) because this
  * section reaches six lens briefs, an adversarial brief and a public PR comment.
  */
-import { testsFromLog } from "../lean-log.ts";
 import type { ReviewDeps } from "./review-args.ts";
 import { ReviewInfraError } from "./review-errors.ts";
 import { pendingTestEdits, testEditSection } from "./review-test-accept.ts";
@@ -48,7 +45,7 @@ export const LEAN_REVIEW_ACCEPTANCE_HEADING =
 
 /** What the seat is told the table is: every cell came from the step that ran it. */
 export const LEAN_REVIEW_ACCEPTANCE_LEAD =
-  "Each row is one acceptance criterion of this issue, the frozen test the run recorded for it, and the result the verify step REPORTED for it at the head named below — read off that step's own record, not from a model. `pass at <head>` means that gate executed it there; `could-not-run` and `manual` are the gate's own answers, not this step's guesses. A finding whose fix would contradict a row is not a finding.";
+  "Each row is one acceptance criterion of this issue, the result the verify step REPORTED for it at the head named below — read off that step's own record, not from a model. `pass at <head>` means that gate executed it there; `could-not-run` and `manual` are the gate's own answers, not this step's guesses. A finding whose fix would contradict a row is not a finding.";
 
 /** The table's cap and clip notice — the bound these print sites carry, naming
  * WHICH payload was cut (see `review-criteria.ts`). */
@@ -66,7 +63,6 @@ const HEAD_MAX_CHARS = 64;
 /** Per-field print bounds, matching the PR body's criteria table and the fixer brief. */
 const ID_MAX_CHARS = 40;
 const TEXT_MAX_CHARS = 200;
-const PATH_MAX_CHARS = 200;
 const BRANCH_MAX_CHARS = 200;
 
 /** What every executed row reads when no gate of this run certified the head the table is printed
@@ -83,8 +79,6 @@ export interface AcceptanceRow {
   text: string;
   /** How the criterion is checked, straight from the spec. */
   verify: "test" | "command" | "manual";
-  /** The frozen test paths the log records for this criterion, or none. */
-  tests: string[];
   /** The cell: what the gate said about this criterion at the head. */
   result: string;
 }
@@ -94,7 +88,6 @@ export interface AcceptanceRow {
 function resultCell(
   id: string,
   verify: AcceptanceRow["verify"],
-  tests: string[],
   head: string | undefined,
   commandCriteria: Record<string, string> | undefined,
   commandNotRunnable: Record<string, string> | undefined,
@@ -113,9 +106,9 @@ function resultCell(
       ? "could-not-run (command): no reason recorded by the gate"
       : `could-not-run (command): ${oneLine(why, REASON_MAX_CHARS)}`;
   }
-  if (tests.length === 0)
-    return "could-not-run — the step log records no frozen test for this criterion";
-  return `pass${at}`;
+  // A `test` criterion has no record of its own: no step keeps a criterion's test files, so the
+  // gate's answer for it is the one `could-not-run` names.
+  return "could-not-run — the step log records no test for this criterion";
 }
 
 /** The table's rows, in spec order, read from the run's own step log. `spec` is
@@ -135,39 +128,25 @@ export function acceptanceRows(
   const gate = certification(steps, head);
   const at = "head" in gate ? gate.head : undefined;
   const commands: CommandRecord = "head" in gate ? gate : {};
-  const tests = testsFromLog(steps);
   return spec.criteria.map((c) => {
-    const paths = tests?.[c.id] ?? [];
     return {
       id: c.id,
       text: c.text,
       verify: c.verify,
-      tests: paths,
-      result: resultCell(
-        c.id,
-        c.verify,
-        paths,
-        at,
-        commands.commandCriteria,
-        commands.commandNotRunnable,
-      ),
+      result: resultCell(c.id, c.verify, at, commands.commandCriteria, commands.commandNotRunnable),
     };
   });
 }
 /** One row as a markdown line. Every field goes through `oneLine`, the renderer
  * for text that must stay on one line. */
 function rowLine(row: AcceptanceRow): string {
-  const tests =
-    row.tests.length === 0
-      ? "—"
-      : row.tests.map((p) => `\`${oneLine(p, PATH_MAX_CHARS)}\``).join("<br>");
-  return `| ${oneLine(row.id, ID_MAX_CHARS)} | ${oneLine(row.text, TEXT_MAX_CHARS)} | ${row.verify} | ${tests} | ${row.result} |`;
+  return `| ${oneLine(row.id, ID_MAX_CHARS)} | ${oneLine(row.text, TEXT_MAX_CHARS)} | ${row.verify} | ${row.result} |`;
 }
 
 /** The five columns the PR body's criteria table uses, so a reader moving between
  * the two is not relearning a layout. */
-const HEADER = "| Criterion | Requirement | Verify | Frozen tests | Result at head |";
-const DIVIDER = "| --- | --- | --- | --- | --- |";
+const HEADER = "| Criterion | Requirement | Verify | Result at head |";
+const DIVIDER = "| --- | --- | --- | --- |";
 
 /**
  * Whether the DIRECT attempt's own gate is what looked at these bytes — the third of the three

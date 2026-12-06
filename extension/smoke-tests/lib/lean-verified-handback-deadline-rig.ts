@@ -106,20 +106,12 @@ export function walkToReview(green: Outcome): Partial<Record<LeanState, Outcome[
     ready: [{ kind: "ok" }],
     // A frozen contract, so the comment carries a `Frozen acceptance tests:` section
     // and the byte-identity arm covers the WHOLE body.
-    specify: [
-      {
-        kind: "ok",
-        frozen: { "tests/AC1-verified-head.test.sh": "a".repeat(64) },
-        tests: { AC1: ["tests/AC1-verified-head.test.sh"] },
-      },
-    ],
+    direct: [{ kind: "delivered" }],
     // `MAX_BUILD_ATTEMPTS` rounds, so the cap is spent when the gate is asked the
     // second time: the red that routes the run to its report has no round left to
     // buy. The walk re-enters `challenge` once per round it dispatches, so the
     // challenge queue is priced off the same cap — a dry queue there would record an
     // `error` and end the run at its build rather than walk it to its review.
-    build: Array.from({ length: MAX_BUILD_ATTEMPTS }, () => ({ kind: "ok" }) as Outcome),
-    challenge: Array.from({ length: MAX_BUILD_ATTEMPTS }, () => ({ kind: "none" }) as Outcome),
     // ONE green, ONE publish. The re-verification the fixed review dispatches stays
     // UNANSWERED, which is the premise rather than an omission: `handbackHeads` reads
     // the newest DECIDED `verify` at or before the review, so a second verdict would

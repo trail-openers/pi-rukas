@@ -11,8 +11,8 @@
  * report and the verdict, and the engine grew special cases to tell them apart.
  * These two assertions are what keeps the split from rotting back:
  *
- *   - `decline` is reachable from EXACTLY three edges — `ready + fail`,
- *     `ready + no-spec` and `specify + no-red-test`. Another state routing there
+ *   - `decline` is reachable from EXACTLY two edges — `ready + fail` and
+ *     `ready + no-spec`. Another state routing there
  *     would report a refusal the table never judged; one of those losing its edge
  *     would send a refusal to the forge never having been named.
  *   - nothing but `decline` routes to `not-ready`. A direct edge ends a run at
@@ -88,7 +88,7 @@ assert(walks > 100, `the walk crossed pairs with counters (${walks} combinations
 assert(
   toDecline.length === DECLINE_SOURCES.size &&
     [...DECLINE_SOURCES].every((pair) => toDecline.includes(pair)),
-  `decline is reachable only from ready + fail, ready + no-spec and specify + no-red-test (found: ${
+  `decline is reachable only from ready + fail and ready + no-spec (found: ${
     toDecline.join(", ") || "nothing"
   })`,
 );

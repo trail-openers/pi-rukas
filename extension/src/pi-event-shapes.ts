@@ -144,13 +144,6 @@ export interface SpawnOptions extends WriteFenceOpt {
    */
   extraArgs?: readonly string[];
   /**
-   * Per-dispatch additions to THIS child's environment, merged over the environment the spawn site builds
-   * (`buildChildEnv`). For a decision the parent makes about one child that the child's own extension must
-   * honour — the build step's claim invitation is the only such reader today — never for a host knob, which
-   * the child would inherit from the parent anyway. Absent changes nothing.
-   */
-  env?: Readonly<Record<string, string>>;
-  /**
    * Optional tag appended to the transcript filename (e.g. "security",
    * "performance"). Distinguishes children sharing the same role within a
    * single parallel batch.

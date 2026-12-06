@@ -1,30 +1,23 @@
 /**
- * lib/lean-land-review-rig — one real lean run from `publish` to its end, over a fake forge.
+ * lib/lean-land-review-rig — a repository and a fake forge the `land` step is run over.
  *
- * The run is the real `runLean` with the PRODUCTION handlers (`handlersFor`): `publish`, `ci`,
- * `land` and `handback` are the ones a user's run gets, the config is read from the base commit, and
- * origin is a real bare repository. Only the steps that buy a model are replaced: `ready` to
- * `challenge` answer their kinds, `verify` answers a green about the worktree's own HEAD, and
- * `review` is the production `reviewOutcome` with scripted children. The forge is the pair of CLIs in
- * `lean-land-fake-forge.ts`, so "was it merged" is read off the forge.
+ * `land` is the production `landOutcome` with the production deps over the fake forge CLIs in
+ * `lean-land-fake-forge.ts`, so "was it merged" is read off the forge. The log is the one a direct-only
+ * run leaves: a whole run cannot reach `land` (its review hands back), so no case drives one.
  */
-import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { handlersFor } from "../../src/lean/command.ts";
-import { type HandlerCtx, type LeanHandlers, runLean } from "../../src/lean/engine.ts";
-import { reviewOutcome } from "../../src/lean/review.ts";
-import type { ReviewDeps } from "../../src/lean/review-args.ts";
+import type { HandlerCtx } from "../../src/lean/engine.ts";
+import { type LandDeps, landDeps } from "../../src/lean/land-deps.ts";
+import { landOutcome } from "../../src/lean/land.ts";
 import { renderPiSpec } from "../../src/lean/spec.ts";
-import { type LeanRun, type Outcome, loadRun } from "../../src/lean/state.ts";
+import { type Outcome, type Step, createRun } from "../../src/lean/state.ts";
 import { put } from "./lean-build-fixture.ts";
 import { type FakeForgeState, writeFakeForge } from "./lean-land-fake-forge.ts";
 import { BRANCH, git, gitEnv, makeRepo, setup } from "./lean-review-fixtures.ts";
-import { greenWithRoster } from "./lean-roster-fixture.ts";
 
 export const ISSUE = 7;
-const FROZEN_REL = "tests/AC1.test.ts";
 const DIRS: string[] = [];
 
 export interface LandRig {
@@ -33,10 +26,16 @@ export interface LandRig {
   baseSha: string;
   wt: string;
   forge: { read: () => FakeForgeState; patch: (over: Partial<FakeForgeState>) => void };
-  /** The replaced steps; a case overwrites one before it drives. */
-  handlers: LeanHandlers;
-  drive: (seed?: { directFirst?: boolean; callerMerge?: "allowed" | "never" }) => Promise<{ run: LeanRun; state: string; code: number }>;
-  stored: () => LeanRun;
+  /**
+   * The production `land` step over a hand-built log. The default log is the one a head a complete review
+   * judged on its green verify leaves: the only shape `landReviewRefusal` lets merge. `direct` builds the
+   * log a direct-only run leaves instead, which `landReviewRefusal` holds for review whatever else is true.
+   */
+  land: (o?: {
+    deps?: Partial<LandDeps>;
+    callerMerge?: "allowed" | "never";
+    direct?: boolean;
+  }) => Promise<Outcome>;
 }
 
 /**
@@ -46,7 +45,6 @@ export interface LandRig {
  */
 export async function landRig(opts: {
   forge: "github" | "gitlab";
-  review: (ctx: HandlerCtx, rig: LandRig) => Promise<Outcome>;
   autoMerge?: boolean;
   workJson?: string | null;
   base?: Record<string, string>;
@@ -56,7 +54,8 @@ export async function landRig(opts: {
 }): Promise<LandRig> {
   const { repoRoot, origin } = makeRepo();
   const granted = { version: 1, autoMerge: opts.autoMerge !== false, verify: { full: "true" } };
-  if (opts.workJson !== null) put(repoRoot, ".pi/work.json", opts.workJson ?? JSON.stringify(granted));
+  if (opts.workJson !== null)
+    put(repoRoot, ".pi/work.json", opts.workJson ?? JSON.stringify(granted));
   for (const [file, text] of Object.entries(opts.base ?? {})) put(repoRoot, file, text);
   if (opts.link !== undefined) symlinkSync(opts.link[1], path.join(repoRoot, opts.link[0]));
   put(repoRoot, ".gitignore", ".worktrees/\n.pi/lean-state/\n");
@@ -88,8 +87,7 @@ export async function landRig(opts: {
     PATH: `${bin}:${process.env.PATH ?? ""}`,
     PI_ENSEMBLE_FORGE: opts.forge,
   };
-  const frozen = createHash("sha256").update("// frozen\n").digest("hex");
-  const rig = { repoRoot, origin, baseSha, wt, forge } as LandRig;
+  const head = git(wt, "rev-parse", "HEAD");
   const withEnv = async <T>(fn: () => Promise<T>): Promise<T> => {
     const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
     Object.assign(process.env, env);
@@ -101,45 +99,62 @@ export async function landRig(opts: {
         else process.env[k] = v;
     }
   };
-  rig.handlers = {
-    ready: async () => ({ kind: "ok" }),
-    specify: async () => ({
-      kind: "ok",
-      frozen: { [FROZEN_REL]: frozen },
-      tests: { AC1: [FROZEN_REL] },
-    }),
-    build: async () => ({ kind: "ok" }),
-    challenge: async () => ({ kind: "none" }),
-    verify: async () => ({
-      ...greenWithRoster(baseSha),
-      reason: "frozen tests and project tiers passed",
-      verifiedHead: git(wt, "rev-parse", "HEAD"),
-    }),
-    review: (ctx) => opts.review(ctx, rig),
-  };
-  rig.drive = (seed = {}) =>
-    withEnv(async () => {
-      const handlers = { ...handlersFor(repoRoot, ISSUE, { headless: true }, { baseSha } as never), ...rig.handlers };
-      return runLean({
-        repoRoot,
+  const rig = { repoRoot, origin, baseSha, wt, forge } as LandRig;
+  rig.land = ({ deps = {}, callerMerge, direct = false } = {}) => {
+    // The PR the publish step opened, ready for review: the state a run leaves it in.
+    forge.patch({ opened: true, draft: false });
+    const pr = `https://github.com/o/r/pull/${String(ISSUE)}`;
+    const steps: Step[] = [
+      decided("ready", { kind: "ok" }),
+      ...(direct ? [decided("direct", { kind: "delivered", directHead: head })] : []),
+      decided("verify", { kind: "green", verifiedHead: head }),
+      decided("publish", { kind: "ok", prUrl: pr, publishedHead: head }),
+      decided("review", {
+        kind: "done",
+        review: {
+          rounds: [{ CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 }],
+          waves: [],
+          judged: { head, blocking: 0 },
+        },
+      }),
+      decided("ci", { kind: "green" }),
+    ];
+    const run = {
+      ...createRun({
         issue: ISSUE,
-        handlers,
-        seed: { version: "test", baseSha, branch: BRANCH, ...seed },
-      });
-    });
-  rig.stored = () => loadRun(repoRoot, ISSUE) as LeanRun;
+        version: "test",
+        models: {},
+        baseSha: rig.baseSha,
+        branch: BRANCH,
+      }),
+      steps,
+      ...(callerMerge === undefined ? {} : { callerMerge }),
+    };
+    const ctx: HandlerCtx = {
+      repoRoot,
+      issue: ISSUE,
+      run,
+      steps,
+      stepKey: `${String(ISSUE)}:land:0`,
+      now: () => 1,
+    };
+    return withEnv(() => landOutcome(ctx, { ...landDeps(true), ...deps }));
+  };
   return rig;
 }
 
-/** The production review step over scripted children. */
-export const reviewWith =
-  (deps: () => ReviewDeps) =>
-  (ctx: HandlerCtx): Promise<Outcome> =>
-    reviewOutcome(ctx, deps());
+/** One decided step of a hand-built log. */
+export const decided = (state: Step["state"], outcome: Outcome, n = 0): Step => ({
+  key: `${String(ISSUE)}:${state}:${String(n)}`,
+  state,
+  startedAt: 1,
+  endedAt: 2,
+  outcome,
+});
 
-/** The run's log as `state:kind`, for a failed assertion's message. */
-export const walk = (run: LeanRun): string =>
-  run.steps.map((s) => `${s.state}:${s.outcome?.kind ?? "pending"}`).join(" ");
+/** The log as `state:kind`, for a failed assertion's message. */
+export const walk = (steps: readonly Step[]): string =>
+  steps.map((s) => `${s.state}:${s.outcome?.kind ?? "pending"}`).join(" ");
 
 export function cleanupRigs(): void {
   for (const dir of DIRS) rmSync(dir, { recursive: true, force: true });

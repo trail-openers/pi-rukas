@@ -63,7 +63,7 @@ export interface LandDeps {
    * A squash subject BECOMES the permanent commit record on main, and release-please derives the version bump
    * and changelog entry from it — leaving it to the forge's default left the changelog to luck.
    */
-  mergeSubject?: (issue: number) => string | undefined;
+  mergeSubject?: (repoRoot: string, issue: number) => string | undefined;
 }
 
 /** Production wiring: the real evidence gatherer and the real adapter. */

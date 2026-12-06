@@ -4,8 +4,8 @@
  *
  * A sandboxed cycle may mount only the repository writable. This drives the real baseline probe,
  * through the production executor and real git, in a repository whose parent directory is read-only:
- * the probe has to check the base out and run the tier there. The roster and freeze-check probes
- * build their trees through the same `probeWorktreePath`.
+ * the probe has to check the base out and run the tier there. The roster probe builds its tree
+ * through the same `probeWorktreePath`.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -36,7 +36,7 @@ git("init", "-q");
 git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base");
 const baseSha = git("rev-parse", "HEAD").stdout.trim();
 
-for (const kind of ["baseline", "roster", "freeze-check"])
+for (const kind of ["baseline", "roster"])
   assert(
     probeWorktreePath(repo, 7, kind).startsWith(`${repo}/.worktrees/`),
     `the ${kind} probe tree is under the repository (${probeWorktreePath(repo, 7, kind)})`,
