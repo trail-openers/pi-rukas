@@ -197,6 +197,12 @@ export interface ReviewDeps {
    * Absent means no disclosure surface; the step still logs and records. */
   prComment?: (repoRoot: string, prNumber: number, body: string) => Promise<void>;
   /**
+   * Mark the run's PR ready for review. Called by a direct-only run whose certificate is clean, with
+   * `PI_ENSEMBLE_LEAN_DIRECT_LAND` on, BEFORE `review` hands the head to `ci`. Absent, a clean direct
+   * head cannot be marked ready, so the step refuses it. Production is `forge.prReady`.
+   */
+  readyPr?: (repoRoot: string, branch: string) => Promise<void>;
+  /**
    * The six-lens engine, defaulting to `runLensReview` in the wiring. Test-only:
    * the clamp on `PI_ENSEMBLE_LENS_BOUND_MS` can only be asserted on the options
    * the call ACTUALLY received — asserting the input passes a bug where only the

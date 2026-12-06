@@ -1,3 +1,4 @@
+import { landableHead } from "../lean-direct-land.ts";
 /**
  * lean/ci — the step that OBSERVES the pipeline: required checks plus the full tier.
  *
@@ -43,7 +44,6 @@ import { specifyBranch, specifyWorktreePath } from "./specify-tree.ts";
 import { RED_TIERS_MAX, RED_TIER_MAX_CHARS, clipNames } from "./state-outcome-gates.ts";
 import type { RedRecord } from "./state-outcome-gates.ts";
 import type { Outcome } from "./state.ts";
-import { newestVerifiedHead } from "./state.ts";
 import { budgetFor } from "./step-budget.ts";
 import { preexistingReason } from "./verify-baseline-excuse.ts";
 import { assertTreeClean } from "./verify-recheck.ts";
@@ -165,7 +165,7 @@ function guardsNeedTier(ctx: HandlerCtx): string {
  */
 export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome> {
   // The newest decided `verify`'s full head, which is what CI must run against.
-  const verified = newestVerifiedHead(ctx.steps);
+  const verified = landableHead(ctx.steps);
   if (verified === undefined)
     throw new VerifyInfraError("the step log records no verified head to run CI against");
   const prNumber = prNumberFromLog(ctx.steps);

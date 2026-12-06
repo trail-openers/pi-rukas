@@ -72,6 +72,10 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // review verdict, because `ci`/`land` need a verified head. `0` restores the refusal. The reader is
   // `leanDirectReviewEnabled` in lean-direct-review-switch.ts.
   flag("LEAN_DIRECT_REVIEW", true),
+  // A direct head whose certificate is clean is marked ready at `review` and goes on to `ci` and `land`,
+  // which merges the certified head. Only the literal `1` turns it on. The reader is
+  // `leanDirectLandEnabled` in lean-direct-land-switch.ts.
+  flag("LEAN_DIRECT_LAND", false),
   // A blocking review of a direct-only run is REPORTED: no fix wave, nothing pushed, and the step
   // names the block. `0` runs the one fix wave. The reader is `leanDirectReviewReportOnlyEnabled`
   // in lean-direct-review-switch.ts.
