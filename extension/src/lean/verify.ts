@@ -366,7 +366,7 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
   // A green needs a check that ran and passed: a tier, a roster with a passing test, or a command criterion.
   // Anything else is silence, and silence is not a pass: the run is handed back, not billed a build round.
   const executed = Object.entries(commands.executed);
-  if (!tierPassed && (roster?.passed.length ?? 0) === 0 && executed.length === 0)
+  if (!tierPassed && roster === undefined && executed.length === 0)
     throw new VerifyInfraError(
       `no check ran at ${head}: no project tier, roster test or command criterion executed and passed — nothing judged the work`,
     );

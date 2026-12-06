@@ -8,7 +8,8 @@
  *   (a) no tier configured, no command criterion  -> not green: nothing ran, and the reason says so
  *   (b) the only tier red at head and at base, its names excused -> not green: nothing judged the head
  *   (c) a passing tier, roster off                 -> still green: a check ran and passed
- *   (d) the roster ran but no test passed at head, no tier, no command criterion -> not green
+ *   (d) a roster whose head report names no test, no tier -> handed back: the roster builder refuses that
+ *       report end-to-end, so verify never sees a roster that passed nothing
  */
 
 import { PASS_TIER, runVerify } from "./lib/lean-verify-fixture.ts";
@@ -76,7 +77,8 @@ function assert(cond: boolean, msg: string): void {
   );
 }
 
-// (d) The roster ran and its head report named no test at all, so nothing passed: no tier, no criterion.
+// (d) Pins the roster builder's refusal of a report that names no test, observed through verifyOutcome: the
+// step hands back, and never reaches a green on a roster nothing passed in.
 {
   const r = await runVerify({
     issue: 304,
