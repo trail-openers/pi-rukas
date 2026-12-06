@@ -5,8 +5,7 @@
  * whole outcome question here, so the durable record keeps its field-by-field claim while
  * the shape of what a step may report lives where a step author reads it.
  *
- * Every check guards a field a LATER reader indexes: `frozen` is the tamper evidence
- * `build` and `verify` compare, `verifiedHead` is what the land gate matches against the
+ * Every check guards a field a LATER reader indexes: `verifiedHead` is what the land gate matches against the
  * PR head, and `prUrl` is the address `handback` prints. A value that is present but the
  * wrong shape is a record that reads as evidence and never matches.
  */
@@ -38,9 +37,6 @@ import type { DispatchUsageRow } from "./step-budget.ts";
  * `test-lean-state-outcome.ts` pins the two equal.
  */
 export const REPORTING_STATES: readonly LeanState[] = ["handback", "decline"];
-
-/** A sha256 in the hex form the `specify` step freezes into its outcome. */
-const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /** A path is data here, not prose: refuse a key that would print as a heading. */
 const CONTROL_CHARS = /\p{Cc}/u;
@@ -89,30 +85,19 @@ export function validPrUrl(url: unknown): string | undefined {
 }
 
 /**
- * The states whose dispatch may be stopped by its budget, hence own the
- * `limit`/`value`/`used` trio. `DISPATCH_STATES` below is the wider set of steps that may
- * record cost; the two are deliberately not one constant, and
- * `test-lean-state-dispatches.ts` pins both.
- */
-export const BUDGET_STATES: readonly LeanState[] = [];
-
-/**
  * The states that may record what their children cost — the ONE statement of that set. A
  * widening that lands on one expression of it and not the other quietly shrinks a run's
  * cost record.
  *
- * `review` is in this set but NOT in `BUDGET_STATES`: it pays for a reviewer, six lenses
- * and a fixer per round, so it MUST record cost — but a review breach THROWS rather than
- * routing a `budget` kind, so it owns no `limit`/`value`/`used` trio.
+ * `review` is in this set: it pays for a reviewer, six lenses and a fixer per round, so it
+ * MUST record cost. A review breach THROWS rather than routing a verdict.
  *
  * `ready` is in it for the same reason on a smaller scale: in `derive` intake mode it pays
  * for the drafting child, and a state outside this set has its rows DROPPED rather than
- * refused — the cost goes missing silently. Like `review` it arms no child ceiling of its
- * own (`derive` is its own budget row), so it owns no budget trio.
+ * refused — the cost goes missing silently.
  * `publish` pays for the child that checks a host's approved spec.
  */
 export const DISPATCH_STATES: readonly LeanState[] = [
-  ...BUDGET_STATES,
   "review",
   "ready",
   "publish",
@@ -122,8 +107,7 @@ export const DISPATCH_STATES: readonly LeanState[] = [
 
 /**
  * Which state is allowed to record which evidence-bearing field. One table, one `includes`
- * reads it: an owner is a state or a SET of states, which is how the budget verdict's three
- * fields are expressed.
+ * reads it: an owner is a state or a SET of states.
  *
  * A field that arrived on a step that never produced it is not extra information — it is a
  * forged record that reads as evidence. `assertRun` refuses a breach at load with the
@@ -161,8 +145,6 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   directMoved: "review",
   commandCriteria: "verify",
   commandNotRunnable: "verify",
-  // No step records a frozen contract now that the frozen-test route is retired.
-  frozen: [],
   // The tiers a verify/ci step excused over the base commit: they license a GREEN over a
   // tier that exited non-zero, so a step that never ran that tier may not carry the record.
   preexistingFailures: ["verify", "ci"],
@@ -170,11 +152,6 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // step that ran no suite carrying one would report a gate's evidence on a step that made none
   // — `ci` re-probes its own full tier and records `preexistingFailures`, never a roster.
   projectRoster: "verify",
-  // Owned by whichever dispatching step hit its ceiling: a handback inventing a ceiling the
-  // step never crossed would print it as the run's cause.
-  limit: BUDGET_STATES,
-  value: BUDGET_STATES,
-  used: BUDGET_STATES,
   // The review step's own clock. On any other step it claims a review stopped short of
   // judging its lanes when no review of this run stopped at all.
   reviewBound: "review",
@@ -196,17 +173,6 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   unshippedHead: "handback",
   unshippedReason: "handback",
 };
-
-/** The ceilings a budget verdict may name; the only reader of the field's type. */
-const LIMITS = ["minutes", "turns", "tokens", "stall"] as const;
-
-/** Is this value one of the ceilings {@link LIMITS} names? No cast involved. */
-function isBudgetLimit(value: unknown): value is LeanLimit {
-  return LIMITS.some((limit) => limit === value);
-}
-
-/** The ceiling kinds a budget verdict may carry — the form `Outcome.limit` uses. */
-type LeanLimit = (typeof LIMITS)[number];
 
 /**
  * The rows of a step's dispatches, attached only when the step paid for one. A step that
@@ -234,22 +200,6 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
         return `outcome ${field} is only recorded by a ${String(owner)} step, not a ${state} step`;
     }
   }
-  // The budget trio is only ever written by a budget verdict: `handback` renders
-  // `limit`/`value`/`used` into the operator's cause line, so the trio on any other kind is a
-  // ceiling this run never crossed, printed as the run's cause.
-  if (oc.kind !== "budget") {
-    for (const key of ["limit", "value", "used"] as const) {
-      if (oc[key] !== undefined) return `outcome ${key} is only recorded by a budget verdict`;
-    }
-  }
-  if (oc.kind === "budget") {
-    if (!isBudgetLimit(oc.limit))
-      return 'outcome kind "budget" needs limit "minutes" | "turns" | "tokens" | "stall"';
-    for (const key of ["value", "used"] as const) {
-      if (!isCount(oc[key]))
-        return `outcome ${key} must be a non-negative safe integer for a budget verdict`;
-    }
-  }
   // `next()` calls `.join` on this when it routes a refusal, so a string-valued
   // `failedRules` is a crash waiting in the report path.
   if (
@@ -262,28 +212,6 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   if (oc.derivedSpec !== undefined) {
     const derived = derivedSpecProblem(oc.derivedSpec);
     if (derived !== undefined) return `outcome ${derived}`;
-  }
-  // `frozen` is the tamper evidence `build` and `verify` read back, so a value that is not
-  // a sha256 is refused rather than carried: a mistyped digest would compare unequal
-  // forever and the reader could not tell a broken record from an edited test.
-  if (oc.frozen !== undefined) {
-    if (typeof oc.frozen !== "object" || oc.frozen === null || Array.isArray(oc.frozen))
-      return "outcome frozen must be an object";
-    for (const [file, sha] of Object.entries(oc.frozen as Record<string, unknown>)) {
-      const keyProblem = frozenKeyProblem(file);
-      if (keyProblem !== undefined)
-        return `outcome frozen key ${JSON.stringify(file)} is not a valid test path: ${keyProblem}`;
-      if (typeof sha !== "string" || !SHA256_HEX.test(sha))
-        return `outcome frozen[${JSON.stringify(file)}] must be a 64-hex sha256`;
-    }
-  }
-  if (oc.tests !== undefined) {
-    if (typeof oc.tests !== "object" || oc.tests === null || Array.isArray(oc.tests))
-      return "outcome tests must be an object";
-    for (const [id, files] of Object.entries(oc.tests as Record<string, unknown>)) {
-      if (!Array.isArray(files) || files.some((x) => typeof x !== "string"))
-        return `outcome tests[${JSON.stringify(id)}] must be a string[]`;
-    }
   }
   // `verifiedHead` is what the land gate compares to the PR head, so a truncated or
   // mistyped sha is refused rather than carried. The `typeof` test comes first because a
@@ -357,18 +285,11 @@ export function progressProblem(
  * carry an unvalidated field through as if it had been checked.
  */
 export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Outcome {
-  const tests = oc.tests as Record<string, string[]> | undefined;
   return {
     kind: oc.kind as string,
     ...(typeof oc.reason === "string" ? { reason: oc.reason } : {}),
     ...(typeof oc.message === "string" ? { message: oc.message } : {}),
     ...(oc.failedRules === undefined ? {} : { failedRules: [...(oc.failedRules as string[])] }),
-    ...(oc.frozen === undefined ? {} : { frozen: { ...(oc.frozen as Record<string, string>) } }),
-    ...(tests === undefined
-      ? {}
-      : {
-          tests: Object.fromEntries(Object.entries(tests).map(([id, files]) => [id, [...files]])),
-        }),
     ...(typeof oc.verifiedHead === "string" ? { verifiedHead: oc.verifiedHead } : {}),
     ...(oc.commandCriteria === undefined
       ? {}
@@ -405,9 +326,6 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directCertificateField(oc, state),
     ...directMovedField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
-    ...(isBudgetLimit(oc.limit) ? { limit: oc.limit } : {}),
-    ...(isCount(oc.value) ? { value: oc.value as number } : {}),
-    ...(isCount(oc.used) ? { used: oc.used as number } : {}),
     // `ready`'s two run-level facts, at the END of the spread: the key order above is what the
     // handback key-list case pins, and a field inserted mid-list rewrites those bytes. Only
     // `ready` may carry either field, and `outcomeProblem` has refused it anywhere else BEFORE

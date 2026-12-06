@@ -18,15 +18,11 @@
  *      to win over the host's values (#605; the layout is pinned by
  *      test-subagent-git-guard.ts's lexical canary);
  *   5. `applyChildPermissionEnv` — the permission-mode marker and socket;
- *   6. `dispatchEnv` — this dispatch's own additions (`SpawnOptions.env`), a per-child
- *      decision the parent made that no host knob can supply. Only the names listed in
- *      {@link DISPATCH_ENV_NAMES} are merged, and the merge sits before rule 7, so it can
- *      never undo the temp root;
  *   7. `childTempEnv` — the child's own temp root, LAST, so no inherited
  *      `TMPDIR`/`TMP`/`TEMP` can win (#2241; the placement is pinned by
  *      test-child-tmpdir-2241.ts's canary, which reads this call site in
  *      `spawn.ts` — the caller passes the per-spawn dir and nothing after this
- *      line may touch the env). The same seven rules are what
+ *      line may touch the env). The same six rules are what
  *      {@link buildResumedChildEnv} stacks for a child that resumes a session
  *      outside `spawnSpecialist`, so "the child's env" has one definition.
  *
@@ -57,46 +53,10 @@ import {
   applyChildPermissionEnv,
   childBaseEnv,
 } from "./spawn-permission.ts";
-import { traceWarn } from "./trace.ts";
 import { vipuneChildEnv } from "./vipune.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 import { childTempEnv, writeFenceChildEnv } from "./write-fence-contract.ts";
 import { CHILD_TMP_ENV } from "./write-fence-deletion.ts";
-
-/**
- * The only env names a dispatch may stamp on its own child: a name is allowed because some dispatch
- * site computes it, never because of how it is spelled. A new per-dispatch knob is added to
- * {@link DISPATCH_ENV_NAMES}; anything else is dropped and traced once per dispatch by name, never by
- * value. The guard stack's own entries (the role stamp, the permission markers, the write-fence triple,
- * the forge-read pair, the temp root) are not in the list, so no dispatch option can rewrite the rules
- * the child is judged by.
- */
-export const DISPATCH_ENV_NAMES: readonly string[] = [];
-
-/**
- * The dispatch's additions filtered to the allowed names, with the dropped keys traced once by name.
- *
- * `undefined` for an empty result keeps the caller's spread inert: a dispatch that added nothing leaves
- * every key out of the child rather than writing an empty object through the builder.
- */
-export function allowedDispatchEnv(
-  dispatchEnv: Readonly<Record<string, string>> | undefined,
-): Record<string, string> | undefined {
-  if (dispatchEnv === undefined) return undefined;
-  const kept: Record<string, string> = {};
-  const dropped: string[] = [];
-  for (const [key, value] of Object.entries(dispatchEnv)) {
-    if (DISPATCH_ENV_NAMES.includes(key)) kept[key] = value;
-    // The names, never the values: a dropped key is a bug in the dispatch site, and its value may be a path.
-    else dropped.push(key);
-  }
-  if (dropped.length > 0) {
-    traceWarn(
-      `spawn child env: per-dispatch env keys dropped (not an allowed name): ${dropped.join(", ")}`,
-    );
-  }
-  return Object.keys(kept).length === 0 ? undefined : kept;
-}
 
 /**
  * Build the environment one specialist child runs with.
@@ -120,7 +80,6 @@ export function buildChildEnv(
   writeFence?: WriteFence,
   childTmp?: string,
   failOpen?: boolean,
-  dispatchEnv?: Readonly<Record<string, string>>,
 ): Record<string, string> {
   // #2160 — the base env comes from the one helper both spawn paths call: it
   // strips a non-ops child's forge tokens, points its config roots at a fresh
@@ -166,14 +125,6 @@ export function buildChildEnv(
   childEnv.GIT_TERMINAL_PROMPT = "0";
   childEnv.GIT_PAGER = "cat";
   applyChildPermissionEnv(childEnv, plan);
-  // One dispatch's own additions (`SpawnOptions.env`), merged HERE rather than at the spawn site: the caller
-  // hands them to the one builder so nothing between the builder and `spawn()` can write the env (#2241).
-  // A per-dispatch decision the child's own extension honours, never a host knob (which the child would
-  // inherit anyway). It is applied before the temp root below, so it can never undo that root.
-  if (dispatchEnv !== undefined) {
-    const allowed = allowedDispatchEnv(dispatchEnv);
-    if (allowed !== undefined) Object.assign(childEnv, allowed);
-  }
   // #2241 — the child's own temp root, LAST of the childEnv writes. The
   // per-spawn dir is named TWICE because the two names answer different
   // questions: `PI_ENSEMBLE_CHILD_TMP` is the root the deletion rule (#2200)

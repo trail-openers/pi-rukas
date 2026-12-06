@@ -10,7 +10,7 @@ import { isUnprepared } from "../lean-unprepared.ts";
  *
  * Loop guards, all counters in the run so a resumed run sees the same caps: `buildAttempts` caps direct
  * rounds DISPATCHED (billed on entering `direct`, never leaving); `reviewDone` makes the review step run at
- * most once; `ciFixUsed` gives a red CI one fix round.
+ * most once.
  */
 import type { LeanRun, LeanState, Outcome } from "./state.ts";
 import { type Transition, to, viaBuild } from "./transitions.ts";

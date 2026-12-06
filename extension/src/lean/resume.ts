@@ -161,9 +161,6 @@ function samePosition(run: LeanRun, pos: Position): boolean {
 
 function sameCounters(a: RunCounters, b: RunCounters): boolean {
   return (
-    a.buildAttempts === b.buildAttempts &&
-    a.reviewDone === b.reviewDone &&
-    a.ciFixUsed === b.ciFixUsed &&
-    a.draft === b.draft
+    a.buildAttempts === b.buildAttempts && a.reviewDone === b.reviewDone && a.draft === b.draft
   );
 }

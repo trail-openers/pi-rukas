@@ -124,9 +124,9 @@ export async function askTruncatedFixer(
  * destroys the tree with them — `build`'s `normaliseBuild`, so a fixer that edited
  * and never commits is captured rather than discarded. The gate is HEAD read from
  * git rather than believed: folding a round whose fixer committed would reset its
- * commits away. `branch: ""` resets DETACHED (this tree owns none); the frozen
- * refusal is `build`'s one spare — its reset restores an EDITED frozen path either
- * way, so the throw guards a wave that never answered its findings.
+ * commits away. `branch: ""` resets DETACHED (this tree owns none). The refusal below
+ * guards a wave that never answered its findings: `normaliseBuild` restores an EDITED
+ * protected path either way, so a restored path is a fix that did not happen.
  *
  * The configured protected globs ride in on `opts` rather than being read here: the step has
  * already paid for that read, through the seam a test (and a resume) controls.
@@ -137,7 +137,6 @@ export async function foldFix(
   wt: string,
   opts: {
     head: string;
-    frozen: Record<string, string>;
     attempt: number;
     rows: DispatchUsageRow[];
     /** The project's configured protected globs, from the step's base-commit config. */
@@ -155,7 +154,7 @@ export async function foldFix(
     repoRoot: ctx.repoRoot,
     branch: "",
     headBefore: opts.head,
-    frozen: opts.frozen,
+    frozen: {},
     attempt: opts.attempt,
     issue: ctx.issue,
     protected: opts.protected,

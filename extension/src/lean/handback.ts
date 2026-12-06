@@ -19,7 +19,6 @@ import { NO_GATE_VERDICT, handbackHeads, newestDecidedWorkStep } from "./handbac
 import { NO_HEAD, type Rewind, originBranchHead } from "./handback-rewind.ts";
 import { validPrUrl } from "./state-outcome.ts";
 import type { Outcome, Step } from "./state.ts";
-import { budgetSentence, budgetTrio } from "./step-budget.ts";
 import { fenceText } from "./text-fence.ts";
 
 /** A reason line long enough to be a wall is not a comment a human reads. */
@@ -61,27 +60,11 @@ function terminalCause(steps: Step[]): string | undefined {
 }
 
 /**
- * The newest WORK step's budget breach. The breach is why the run stopped, and it counts
- * only when nothing that did work is newer.
- */
-function budgetCause(steps: Step[]): string | undefined {
-  const step = newestDecidedWorkStep(steps);
-  const fired = step === undefined ? undefined : budgetTrio(step.outcome);
-  if (step === undefined || fired === undefined) return undefined;
-  // The step's own clause about the attempts it spent, kept if it made one.
-  const used = step.outcome?.reason?.match(/after \d+ build attempts/)?.[0];
-  return used === undefined
-    ? budgetSentence(step.state, fired)
-    : `${budgetSentence(step.state, fired)} ${used}`;
-}
-
-/**
  * Why the run is ending, in the record's own words. The order is the order of USEFULNESS, not
  * recency: what the run's own gate complained about is what a developer can act on.
  */
 export function neededFromLog(steps: Step[], onOrigin?: string): string {
   const reason =
-    budgetCause(steps) ??
     directReviewCause(steps, onOrigin) ??
     landHeldCause(steps, newestDecidedWorkStep(steps)) ??
     endedBy(steps) ??

@@ -41,8 +41,6 @@ export interface Scope {
   caller: CallerVerify;
   /** The options the newest config read found answered by the base commit. */
   ignored?: string[];
-  /** Does the base state a full tier, `.pi/verify-cmd` included? Set by that read too. */
-  fullStated?: boolean;
 }
 const scope = new AsyncLocalStorage<Scope>();
 
@@ -71,7 +69,7 @@ function fillCallerVerify(
   config: WorkConfig,
   verifyCmd: string | undefined,
   caller: CallerVerify,
-): { config: WorkConfig; ignored: string[]; fullStated: boolean } {
+): { config: WorkConfig; ignored: string[] } {
   // `detection` is set only where nothing was committed, and the caller comes before detection.
   const committed = config.detection === undefined ? config.verify : {};
   const full = committed.full ?? verifyCmd;
@@ -91,7 +89,6 @@ function fillCallerVerify(
   return {
     config: { ...config, verify },
     ignored: given.filter((f) => stated[f]).map((f) => CALLER_FLAGS[f]),
-    fullStated: stated.full,
   };
 }
 
@@ -104,7 +101,6 @@ export async function withCallerVerify(
   if (at === undefined) return config;
   const filled = fillCallerVerify(config, await verifyCmd(), at.caller);
   at.ignored = filled.ignored;
-  at.fullStated = filled.fullStated;
   return filled.config;
 }
 

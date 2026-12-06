@@ -31,7 +31,6 @@ const BODY_MARKER = "<!-- work-lean v1 -->";
  * time, and a path in the step log passed that gate. Tightening it here would drop
  * the paths the record says cover a criterion. Anything else is dropped.
  */
-const SAFE_PATH = /^[A-Za-z0-9._/-]+$/;
 
 /** A base sha is printed only when it really is a full commit id. */
 const FULL_SHA = /^[0-9a-f]{40}$/;
@@ -45,8 +44,6 @@ const PREEXISTING_COMMAND_CLIP = 120;
 export interface PublishBodyInput {
   issue: number;
   spec: PiSpec;
-  /** criterion id -> the test files that cover it, merged from the step log. */
-  tests: Record<string, string[]>;
   /**
    * Where the contract came from. `derived` prints a provenance line under the
    * table: an authored list says what the author asked for, a derived one says what
@@ -138,13 +135,6 @@ function resultCell(
 /** The why-not-run is prose out of a path check; it must not widen the row freely. */
 const COMMAND_NOT_RUNNABLE_MAX_CHARS = 90;
 
-/** The test paths a criterion claims, filtered to printable ones. */
-function testsCell(paths: string[] | undefined): string {
-  const kept = (paths ?? []).filter((p) => SAFE_PATH.test(p));
-  if (kept.length === 0) return "—";
-  return kept.map((p) => `\`${p}\``).join("<br>");
-}
-
 /** The models the run dispatched with, as `role = model` pairs. */
 function modelsLine(models: Record<string, string>): string {
   const pairs = Object.entries(models).map(
@@ -202,13 +192,13 @@ export function publishBody(o: PublishBodyInput): string {
     `Closes #${o.issue}`,
     "",
     "## Acceptance criteria",
-    "| id | criterion | verify | tests | result |",
-    "| --- | --- | --- | --- | --- |",
+    "| id | criterion | verify | result |",
+    "| --- | --- | --- | --- |",
   ];
   const passedCommands = new Set(o.commandCriteria ?? []);
   for (const c of o.spec.criteria) {
     lines.push(
-      `| ${oneLine(c.id, 40)} | ${oneLine(c.text, 200)} | ${c.verify} | ${testsCell(o.tests[c.id])} | ${resultCell(c, o.verifyKind, passedCommands, o.commandNotRunnable)} |`,
+      `| ${oneLine(c.id, 40)} | ${oneLine(c.text, 200)} | ${c.verify} | ${resultCell(c, o.verifyKind, passedCommands, o.commandNotRunnable)} |`,
     );
   }
   if (o.specSource === "derived")

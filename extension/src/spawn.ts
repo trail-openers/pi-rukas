@@ -166,14 +166,7 @@ async function spawnSpecialistInner(
   // the env. A second build would hand `spawn()` a different env than the one every
   // other step adjusted, and would silently undo the forge strip —
   // test-child-forge-credentials.ts pins the call to exactly one occurrence.
-  const childEnv = buildChildEnv(
-    spec.role,
-    permissions,
-    opts.writeFence,
-    tmpDir,
-    spec.failOpen,
-    opts.env,
-  );
+  const childEnv = buildChildEnv(spec.role, permissions, opts.writeFence, tmpDir, spec.failOpen);
   const leadsGroup = leadsProcessGroup(opts.processGroup);
   const child = spawn(invocation.command, invocation.args, {
     cwd,

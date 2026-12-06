@@ -21,8 +21,6 @@ export type BuildDispatch = (
   opts: {
     writeFence?: WriteFence;
     extraArgs?: readonly string[];
-    /** What this child's companion is invited to register (see `SpawnOptions.env`). */
-    env?: Readonly<Record<string, string>>;
   } & BudgetOpts,
 ) => Promise<DispatchResult>;
 

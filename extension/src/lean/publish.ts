@@ -34,7 +34,6 @@ import { existsSync } from "node:fs";
 import type { NormalizedPullRequest } from "../forge-types.ts";
 import { specBlockProblem } from "../issue-spec-block.ts";
 import { type CommandRecord, certification, directGreenAt } from "../lean-certified-head.ts";
-import { testsFromLog } from "../lean-log.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -324,7 +323,6 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         spec,
         // Provenance off the RECORD, so a resumed run reports it too.
         specSource: specSource(ctx.run),
-        tests: testsFromLog(ctx.steps),
         verifyKind,
         // `verifiedHead` is the green verdict's subject. A red record's head (or
         // one left over from an older green) printed under a red verdict would

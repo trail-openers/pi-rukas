@@ -124,7 +124,6 @@ export interface RunCounters {
   buildAttempts: number;
   /** The review step has run: `publish` goes to `ci` instead of round-tripping. */
   reviewDone: boolean;
-  ciFixUsed: boolean;
   draft: boolean;
 }
 
@@ -176,7 +175,6 @@ export interface LeanRun {
 export const INITIAL_COUNTERS: RunCounters = {
   buildAttempts: 0,
   reviewDone: false,
-  ciFixUsed: false,
   draft: false,
 };
 
@@ -258,6 +256,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     bad(
       `baseSha must be empty or a full commit sha (got ${JSON.stringify(r.baseSha.slice(0, 80))})`,
     );
+  if (RETIRED_STATES.includes(r.state as LeanState)) bad(retiredMessage(r.issue));
   if (!isTerminal(r.state as LeanState) && !NON_TERMINAL.includes(r.state as LeanState))
     bad(`unknown state ${JSON.stringify(r.state)}`);
   if (typeof r.counters !== "object" || r.counters === null || Array.isArray(r.counters))
@@ -265,7 +264,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
   const c = r.counters as Record<string, unknown>;
   if (typeof c.buildAttempts !== "number" || !Number.isInteger(c.buildAttempts))
     bad("counters.buildAttempts must be an integer");
-  for (const key of ["reviewDone", "ciFixUsed", "draft"] as const) {
+  for (const key of ["reviewDone", "draft"] as const) {
     if (typeof c[key] !== "boolean") bad(`counters.${key} must be a boolean`);
   }
   const models = r.models as Record<string, unknown> | undefined;
@@ -292,6 +291,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     // A step whose `state` is no state the run can sit in would be skipped by
     // the replay fold below — silently, as if it had never happened — so it is
     // refused on load like any other corruption.
+    if (RETIRED_STATES.includes(st.state as LeanState)) bad(retiredMessage(r.issue));
     if (!isTerminal(st.state as LeanState) && !NON_TERMINAL.includes(st.state as LeanState))
       bad(`step ${key} has unknown state ${JSON.stringify(st.state)}`);
     // Keys are the identity the re-run decision is keyed on: two steps
@@ -348,7 +348,6 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     counters: {
       buildAttempts: c.buildAttempts as number,
       reviewDone: c.reviewDone as boolean,
-      ciFixUsed: c.ciFixUsed as boolean,
       draft: c.draft as boolean,
     },
     steps,
@@ -373,6 +372,14 @@ function assertResult(
     bad("result.code must be an integer");
   if (typeof v.reason !== "string") bad("result.reason must be a string");
   return { code: v.code, reason: v.reason };
+}
+
+/** The steps of the frozen-test route, retired with it. A file holding one is refused, named. */
+const RETIRED_STATES: readonly string[] = ["specify", "challenge", "build", "repair"];
+
+/** The refusal for a file the retired route recorded: the cause, and the one file to remove. */
+function retiredMessage(issue: unknown): string {
+  return `this lean run was recorded by the retired frozen-test route; remove .pi/lean-state/${String(issue)}.json and rerun`;
 }
 
 /** Every state a run can be sitting in mid-flight. */

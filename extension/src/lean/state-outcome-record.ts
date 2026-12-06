@@ -26,10 +26,6 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   reason?: string;
   message?: string;
   failedRules?: string[];
-  /** No step records this now that the frozen-test route is retired; the review's fix-wave guards still read it. */
-  frozen?: Record<string, string>;
-  /** No step records this now that the frozen-test route is retired; `ci`, `publish` and `verify` read it. */
-  tests?: Record<string, string[]>;
   /** `verify` only: the 40-hex commit whose tree produced this verdict — what the land gate matches to the PR head, so "green" is a claim about a named commit and not about whatever tree was on disk. */
   verifiedHead?: string;
   /** `verify` only: the `command` criteria the gate EXECUTED and that exited 0, by id. A criterion absent from the map was never run, and the body says so. Bare id->word, so the validator checks every value. */
@@ -80,8 +76,4 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   unshippedReason?: string;
   /** One row per dispatch the step paid for, dead or budget-stopped children included, so the totals a host reads cannot quietly omit the expensive failures. */
   dispatches?: DispatchUsageRow[];
-  /** `budget` only: ceiling crossed, its value, what the child used — data rather than prose, so "out of turns" reads apart from "out of minutes". */
-  limit?: "minutes" | "turns" | "tokens" | "stall";
-  value?: number;
-  used?: number;
 }

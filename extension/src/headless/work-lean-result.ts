@@ -49,17 +49,9 @@ import { redactClip } from "../decision-log.ts";
 import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
 import { eachText, publicWords } from "../lean-public-words.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
-import {
-  type LeanRun,
-  type Outcome,
-  REPORT_STATES,
-  type Step,
-  newestDecided,
-} from "../lean/state.ts";
-import { budgetSentence, budgetTrio } from "../lean/step-budget.ts";
+import { type LeanRun, type Outcome, type Step, newestDecided } from "../lean/state.ts";
 import type { DispatchUsageRow } from "../lean/step-budget.ts";
 import { leanUsage } from "../lean/usage-sum.ts";
-import { classifyFailureCause } from "../work-driver-failure-taxonomy.ts";
 import { type HeadlessCap, capStep } from "./caps.ts";
 import type { ResultFailure } from "./failure.ts";
 import {
@@ -141,27 +133,6 @@ function newestFailureStep(steps: Step[]): Step | undefined {
   return undefined;
 }
 
-/** The newest step the run WORKED on, skipping the steps that only report. */
-function newestWorkStep(steps: Step[]): Step | undefined {
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const step = steps[i];
-    if (step === undefined) continue;
-    // The report states are the run REPORTING how it ended, never the work that
-    // ended it — the same exclusion `lean/handback.ts`'s `budgetCause` makes
-    // before it will blame a ceiling for a run. Read from the engine's own list
-    // so a new reporting state cannot be forgotten here.
-    if (REPORT_STATES.includes(step.state)) continue;
-    return step;
-  }
-  return undefined;
-}
-
-/** Any dispatch row of a step — the row a host blames for a killed child. */
-function lastRow(step: Step | undefined): DispatchUsageRow | undefined {
-  const rows = step?.outcome?.dispatches;
-  return rows === undefined || rows.length === 0 ? undefined : rows[rows.length - 1];
-}
-
 /** The role of the newest dispatching step's last child — the child a host blames. */
 function lastRole(steps: Step[]): string | undefined {
   for (let i = steps.length - 1; i >= 0; i--) {
@@ -177,15 +148,8 @@ function lastRole(steps: Step[]): string | undefined {
  *
  * What the code does, step by step:
  *
- *   1. take the newest step the run WORKED on (`newestWorkStep` — `handback` and
- *      `decline` are the run reporting, not the work that ended it);
- *   2. if THAT step is a complete `budget` verdict (`limit`/`value`/`used` all
- *      present), the failure is `kind: "timeout"` with the sentence rendered from
- *      those three. A breach the run survived — a `challenge` ceiling the table
- *      carried past on its way to `verify` (#1883) — is older than the newest
- *      working step, so position, not prose, decides;
- *   3. a `ready` refusal whose rules are the deriving child's questions is `needs-decision`;
- *   4. otherwise scan the WHOLE log backwards for the newest step whose own
+ *   1. a `ready` refusal whose rules are the deriving child's questions is `needs-decision`;
+ *   2. otherwise scan the WHOLE log backwards for the newest step whose own
  *      outcome reports a failure and map it: `setup` → `setup` (`ready` refused
  *      the repository), `no-spec` → `no-spec` (`ready` refused an issue with no
  *      `pi-spec v1` block and derived none), `fell-through` → `direct-empty` (the direct attempt kept
@@ -195,55 +159,21 @@ function lastRole(steps: Step[]): string | undefined {
  *      `exhausted`/`refused` → `process` (out of rounds, or the forge refused —
  *      neither judges the code, none is transient). Its `message` is the
  *      outcome's own reason or message, or a fallback naming the state and kind;
- *   5. if no such step exists the run said nothing about failing: `undefined`.
+ *   3. if no such step exists the run said nothing about failing: `undefined`.
  *
- * `step` is always `"handoff"` and `role` names the child a host blames — the
- * last row of the step whose ceiling fired on a budget failure, otherwise the
- * last child of the newest dispatching step — both added only when they have a
- * value: lean's states are not `WorkStep`s, so the one handoff shape `work` uses
+ * `step` is always `"handoff"` and `role` names the last child of the newest
+ * dispatching step, added only when it has a value: lean's states are not `WorkStep`s, so the one handoff shape `work` uses
  * is the honest answer.
  *
- * `cause` is added ONLY where lean actually recorded one, and then through the
- * SAME classifier `work` uses — `classifyFailureCause`, whose input is the
- * dispatch's kill. A lean step records the kill's consequence (its budget trio,
- * its `ok: false` row, the engine's error text) and no kill cause of its own, so
- * most lean failures have no cause to report and get none: an invented one would
- * send a host's retry ladder off a fact the run never observed.
+ * `cause` is never set: a lean step records no kill cause of its own (only its
+ * `ok: false` row and the engine's error text), and an invented one would send a
+ * host's retry ladder off a fact the run never observed.
  */
 function leanFailure(run: LeanRun): ResultFailure | undefined {
   const steps = run.steps;
-  const worked = newestWorkStep(steps);
-  // The shared trio check: `limit` named and `value`/`used` numbers, or the
-  // breach is a half-record and falls through to the newest real failure.
-  const fired = worked === undefined ? undefined : budgetTrio(worked.outcome);
   let failure: ResultFailure;
-  // The child a host blames. On a budget failure that is the LAST row of the
-  // step whose ceiling fired — the child that was running when the bound closed
-  // — because `cause` is read from that same row and the two must never name
-  // different children. Otherwise it is the last child of the newest step that
-  // dispatched at all.
-  let blamed: DispatchUsageRow | undefined;
   const questions = decisionQuestions(steps);
-  if (worked !== undefined && fired !== undefined) {
-    failure = {
-      kind: "timeout",
-      message: redactClip(budgetSentence(worked.state, fired), TEXT_MAX),
-    };
-    // A `minutes` breach is lean's own wall-clock kill of its child — but only
-    // of the child THAT step dispatched, so the kill is attributed to the step's
-    // OWN last row and to nothing else: `ok: false` on some other row of the
-    // same step (a lens that failed while the builder ran clean) would otherwise
-    // blame a kill on a child that never suffered one, and name it as the guilty
-    // role. `turns`/`tokens` stop at a turn boundary and are not kills, so they
-    // get no cause — the trio already names them.
-    blamed = lastRow(worked);
-    if (fired.limit === "minutes" && blamed?.ok === false) {
-      failure.cause = classifyFailureCause({
-        kind: "dispatch-failed",
-        killCause: "child-bound",
-      }).cause;
-    }
-  } else if (questions !== undefined) {
+  if (questions !== undefined) {
     // The questions without their quotes: three at their bound fit, and the report carries the quotes.
     failure = { kind: NEEDS_DECISION, message: redactClip(questions.join("; "), TEXT_MAX) };
   } else {
@@ -279,7 +209,7 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
   const withheld = newestDecided(steps, "handback")?.outcome?.withheld;
   if (withheld !== undefined) failure.message = withheld;
   failure.step = LEAN_FAILURE_STEP;
-  const role = blamed?.role ?? lastRole(steps);
+  const role = lastRole(steps);
   if (role !== undefined) failure.role = role;
   return failure;
 }
