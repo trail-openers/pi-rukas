@@ -62,7 +62,7 @@ export function reasonFor(
 function landEarned(run: LeanRun): boolean {
   if (isUnprepared(run.steps)) return false;
   // A direct-only run earns the merge on its certificate alone (`lean-direct-land.ts`); off, it never does.
-  if (directLandEarned(run.steps)) return true;
+  if (directLandEarned(run.steps)) return unacceptedTestEdits(run.steps).length === 0;
   if (run.counters.draft) return false;
   if (
     newestDecided(run.steps, "verify")?.outcome?.kind !== "green" ||

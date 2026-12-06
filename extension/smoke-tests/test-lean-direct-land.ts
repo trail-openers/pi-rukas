@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { engineFacts } from "../src/lean/engine-facts.ts";
 /**
  * test-lean-direct-land — a CERTIFIED direct head lands, behind `PI_ENSEMBLE_LEAN_DIRECT_LAND=1`
  * (off by default).
@@ -22,7 +23,7 @@ import type { HandlerCtx } from "../src/lean/engine.ts";
 import type { LandDeps, MergeCall } from "../src/lean/land-deps.ts";
 import { landOutcome } from "../src/lean/land.ts";
 import { next } from "../src/lean/machine.ts";
-import type { Outcome, Step } from "../src/lean/state.ts";
+import type { LeanRun, Outcome, Step } from "../src/lean/state.ts";
 import type { MergeEvidence } from "../src/work-driver-merge-evidence.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import { A, G, gated, run } from "./lib/lean-direct-certificate-run-rig.ts";
@@ -50,6 +51,8 @@ interface Land {
   ready: string[];
   routed?: string;
   head: string;
+  steps: Step[];
+  run: LeanRun;
 }
 
 /** Review the way the engine does (recording the ready call), then land what the forge reports. */
@@ -110,7 +113,7 @@ async function drive(c: Case, opts: Opts = {}): Promise<Land> {
     { ...ctx, run: run2, steps } as unknown as HandlerCtx,
     deps,
   ).catch((err: unknown) => ({ kind: "threw", reason: String(err) }) as Outcome);
-  return { outcome, calls, ready, routed, head };
+  return { outcome, calls, ready, routed, head, steps, run: ctx.run };
 }
 
 const mergedCertified = (r: Land) =>
@@ -158,6 +161,26 @@ const quality: [string, Case, string][] = [
     { onCtx: touching("pkg/CLAUDE.md") },
     "touches-gate-file",
   ],
+  // A pre-existing test edited so its base version fails, and a failing test beside an edited file: the
+  // certificate's roster rule withholds both, and nothing on the direct route accepts them.
+  [
+    "(6) an edited test whose base version is red",
+    {
+      onCtx: gated({
+        roster: { total: 3, failed: 0, baseVersionRed: 1, editedFiles: ["t_test.sh"] },
+      }),
+    },
+    "roster-land-rule",
+  ],
+  [
+    "(6) an edited test beside a failing test",
+    {
+      onCtx: gated({
+        roster: { total: 3, failed: 1, baseVersionRed: 0, editedFiles: ["t_test.sh"] },
+      }),
+    },
+    "roster-land-rule",
+  ],
   ["(1) direct gate red", { onCtx: gated({ verdict: "red", reason: "red" }) }, "gate-red"],
   [
     "(2) unproven HIGH",
@@ -176,6 +199,30 @@ for (const [name, c, cause] of quality) {
     r.outcome?.kind === "refused" && reason.includes(cause),
     `(L2) ${name}: land refuses, naming ${cause} (${reason})`,
   );
+}
+
+// (E) the arrival gate agrees with `land`: a certified direct head earns the merge only when nothing
+// withholds it, and an edited test that the roster rule refuses never does.
+{
+  const ci: Step = { key: "7:ci:0", state: "ci", startedAt: 4, outcome: { kind: "green" } };
+  const earned = (r: Land) =>
+    engineFacts.landEarned({ ...r.run, steps: [...r.steps, ci] } as LeanRun);
+  assert(
+    earned(await drive({})),
+    "(E) a clean certified direct head earns the merge at the arrival gate",
+  );
+  const red = await drive({
+    onCtx: gated({
+      roster: { total: 3, failed: 0, baseVersionRed: 1, editedFiles: ["t_test.sh"] },
+    }),
+  });
+  assert(!earned(red), "(E) an edited test whose base version is red does not earn the merge");
+  const beside = await drive({
+    onCtx: gated({
+      roster: { total: 3, failed: 1, baseVersionRed: 0, editedFiles: ["t_test.sh"] },
+    }),
+  });
+  assert(!earned(beside), "(E) an edited test beside a failing test does not earn the merge");
 }
 
 // (L3) land's own refusals on a clean certificate: CI red, and the merge grant off.
