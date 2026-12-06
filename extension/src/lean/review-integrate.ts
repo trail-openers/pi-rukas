@@ -15,7 +15,6 @@ import { traceWarn } from "../trace.ts";
 import { cycleChildOpts } from "../work-cycle-trust.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
-import { frozenMatches } from "./build-git.ts";
 import type { HandlerCtx } from "./engine.ts";
 import type { ReviewWave } from "./review-args.ts";
 import { askTruncatedFixer, foldFix, runFixer } from "./review-fix-child.ts";
@@ -53,11 +52,10 @@ export type FixRoundOutcome = {
 /**
  * The fixer's commits, moved onto the run's branch and pushed.
  *
- * Four claims, all stated against the same pair of shas, before origin is
+ * Three claims, all stated against the same pair of shas, before origin is
  * touched: the tree belongs to this run; the fixer's head is the commit this step
- * handed it or a descendant of it; the run's own worktree is this run's tree on
- * this run's branch at that commit; and every frozen blob at the fixer's head still
- * hashes to its record.
+ * handed it or a descendant of it; and the run's own worktree is this run's tree on
+ * this run's branch at that commit.
  *
  * A push that does not land is refused rather than retried — the alternative is a
  * run whose PR silently lacks the fix its review round was paid for. Every refusal
@@ -71,7 +69,6 @@ export async function integrateFix(
   opts: {
     gateRead: string;
     fixHead: string;
-    frozen: Record<string, string>;
     rows: DispatchUsageRow[];
     /** Filled with what the fix fold reverted, for the step's reason line. */
     disclosure: { reverted: string[] };
@@ -161,17 +158,6 @@ export async function integrateFix(
     return await fail(
       `the fixer's head ${opts.fixHead.slice(0, 12)} does not descend from the ${opts.gateRead.slice(0, 12)} this step checked out for it`,
     );
-  // `frozenMatches` rather than a probe of this file's: the frozen record is a
-  // sha256 of the committed BYTES, so the only comparison that means anything is
-  // `git show <ref>:<path>` re-hashed — an object-id read (e.g. `rev-parse
-  // <ref>:<path>`) is a sha1 of a different thing and matches nothing, which
-  // would refuse every fix round that ever committed. Same proof `build` and
-  // `verify` apply, so the three cannot disagree about what a frozen file is.
-  const broken = await frozenMatches(deps.exec, repoRoot, opts.fixHead, opts.frozen);
-  if (broken.length > 0)
-    return await fail(
-      `the fix round changed the frozen acceptance contract: ${broken.slice(0, 6).join(", ")}`,
-    );
   // The push is deliberately NOT forced: a branch somebody else moved while the
   // fixer ran is refused by git itself rather than rewritten here. Reading origin
   // first would buy nothing — that read is stale the moment it returns.
@@ -219,7 +205,6 @@ export async function fixRound(
   ctx: HandlerCtx,
   opts: {
     head: string;
-    frozen: Record<string, string>;
     findings: string;
     /** The run's issue, printed into the fixer's brief (see `ReviewFixArgs`). */
     issueBody: string;
@@ -264,7 +249,6 @@ export async function fixRound(
       branch: specifyBranch(ctx.run.branch, ctx.issue),
       base: ctx.run.baseSha,
       head: opts.head,
-      frozenPaths: Object.keys(opts.frozen),
       rows: opts.rows,
       worktreeRunId: `${String(opts.runId)}-${treeSuffix}` as FixRunId,
       budget: opts.budget,
@@ -294,7 +278,6 @@ export async function fixRound(
     const integrated = await integrateFix(deps, ctx, {
       gateRead: opts.head,
       fixHead: await foldFix(deps, ctx, wt, { ...opts, disclosure }),
-      frozen: opts.frozen,
       rows: opts.rows,
       disclosure,
     });

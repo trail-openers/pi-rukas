@@ -12,8 +12,6 @@
  *
  *   (a) text-fence's two guarantees: a fence opens and clips; `oneLine` flattens
  *       every control character and escapes the pipe that would open a column
- *   (b) the path print filter: a path carrying a space, a pipe or a tab is
- *       dropped, a well-formed one is printed in backticks
  *   (c) column order, and the honest result cell for each `verify` kind — a
  *       `command` criterion is NEVER the gate's verdict — it prints `passed
  *       (command)` only for a criterion the gate recorded as executed, and
@@ -27,13 +25,8 @@
  */
 
 import { publishBody } from "../src/lean/publish-body.ts";
-import {
-  challengeBudgetFromLog,
-  challengeSkipReasonFromLog,
-} from "../src/lean/publish-body.ts";
 import type { PublishBodyInput } from "../src/lean/publish-body.ts";
 import type { PiSpec } from "../src/lean/spec.ts";
-import type { Outcome } from "../src/lean/state.ts";
 import { fenceText, oneLine } from "../src/lean/text-fence.ts";
 import { ROOTS, runPublish } from "./lib/lean-publish-fixture.ts";
 
@@ -73,11 +66,6 @@ function unfenced(ls: string[], heading: string): boolean {
  * whitespace (a space would sit inside a table cell), no shell or markdown
  * metacharacter, no newline that could end the row.
  */
-const BODY_PATH = /^[A-Za-z0-9._/-]+$/;
-function printable(p: string): boolean {
-  return BODY_PATH.test(p);
-}
-
 /** A minimal contract with one criterion of the given kind. */
 function spec(verify: "test" | "command" | "manual", id = "AC1"): PiSpec {
   return { problem: "p", size: "S", criteria: [{ id, text: "t", verify }] };
@@ -90,7 +78,6 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
     // Required in the input type, and the value every call here means: a run
     // that never reached a verdict, so each row reads "not run".
     verifyKind: undefined,
-    tests: {},
     draft: false,
     version: "1.2.3",
     models: {},
@@ -127,36 +114,22 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
   assert(fenceOnly.length === 0, "the fence cases need no fixture — they are pure");
 }
 
-// --------------------------------------------------- (b) the path print filter, and
 // ----------------------------------------------------- (c) column order / result cell
 {
-  const paths = ["ok/test-1.sh", "bad name;rm", "bad|pipe", "bad\ttab.sh"];
   const body = bodyOf({
     spec: spec("command"),
-    tests: { AC1: paths },
     verifyKind: "red",
     verifyReason: "tail",
     draft: true,
   });
-  assert(
-    paths.filter((p) => !printable(p)).every((p) => !body.includes(p)),
-    `publishBody drops every path carrying a character it may not print (${paths.filter((p) => !printable(p)).join(" | ")})`,
-  );
-  assert(
-    paths.filter(printable).every((p) => body.includes(`\`${p}\``)),
-    "publishBody prints every path it may print",
-  );
-  assert(body.includes("`ok/test-1.sh`"), "publishBody prints a well-formed path");
-
   const row = lines(body)[6] ?? "";
   assert(
-    row.startsWith("| AC1 | t | command | `ok/test-1.sh`") &&
+    row.startsWith("| AC1 | t | command |") &&
       row.endsWith("| not executed (command) |"),
     `publishBody renders the row in the promised column order, and never calls an unrun command criterion green (${JSON.stringify(row)})`,
   );
   assert(
-    !body.includes("| command | `ok/test-1.sh` | green |") &&
-      !body.includes("| command | `ok/test-1.sh` | red |"),
+    !body.includes("| command | green |") && !body.includes("| command | red |"),
     "publishBody does not borrow the gate's verdict for a command criterion it never executed",
   );
   assert(
@@ -226,137 +199,6 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
   assert(
     !unfenced(lines(idBody), "### X|y") && idBody.includes("| AC ### X\\|y |"),
     "a criterion id is flattened like every other untrusted field, never printed raw",
-  );
-}
-
-// -------------------------------------- (f) a challenge budget stop is disclosed
-{
-  // The optional adversary round that ran out of its own ceiling no longer ends
-  // the run (#1883) — it goes on to verify and publishes. The PR is then the
-  // only place the reader learns the contract was never attacked, so the line is
-  // printed from the step record and not printed when there was no stop.
-  const stop = {
-    kind: "budget" as const,
-    limit: "minutes" as const,
-    value: 15,
-    used: 26,
-    reason: "challenge stopped: minutes budget 15 exceeded (used 26)",
-  };
-  const step = (n: number, outcome: Outcome) => ({
-    key: `434:challenge:${n}`,
-    state: "challenge" as const,
-    startedAt: n,
-    outcome,
-  });
-  const budgetStep = (n: number) => ({
-    key: `434:challenge:${n}`,
-    state: "challenge" as const,
-    startedAt: n,
-    outcome: stop,
-  });
-  const withStop = bodyOf({
-    spec: spec("test"),
-    verifyKind: "green",
-    challengeBudget: { limit: "minutes", value: 15 },
-  });
-  assert(
-    lines(withStop).some(
-      (l) => l === "- challenge stopped at its minutes budget (15); no extra tests were added",
-    ),
-    `a challenge budget stop gets its own Run line (${lines(withStop).find((l) => l.includes("challenge stopped"))})`,
-  );
-  const without = bodyOf({ spec: spec("test"), verifyKind: "green" });
-  assert(
-    !without.includes("challenge stopped"),
-    "a body with no challenge stop in the record prints no such line",
-  );
-  // The pre-verify skip is a different fact from a ceiling: nothing was paid for, so the
-  // line says the round was never bought. `runSkipped` is the only way it prints.
-  const skipLine = bodyOf({
-    spec: spec("test"),
-    verifyKind: "green",
-    challengeSkipped: "challenge SKIPPED: pre-verify share 40% of the 4200s cell used up (used 1690s)",
-  });
-  assert(
-    lines(skipLine).some((l) =>
-      l.startsWith("- challenge skipped: challenge SKIPPED: pre-verify share 40%"),
-    ),
-    `a skipped round gets its own Run line (${lines(skipLine).find((l) => l.includes("challenge skipped"))})`,
-  );
-  assert(
-    !bodyOf({ spec: spec("test"), verifyKind: "green" }).includes("challenge skipped"),
-    "a body with no skipped round in the record prints no such line",
-  );
-  const zero = bodyOf({ spec: spec("test"), challengeBudget: { limit: "turns", value: 0 } });
-  assert(
-    zero.includes("- challenge stopped at its turns budget (0);"),
-    "the pair is printed as recorded, including a bound of 0",
-  );
-
-  // The reader is the only thing that decides the line, so it is pinned against a
-  // real log: a `challenge` step carrying the typed trio, and the same trio on a
-  // step that never dispatched (a forged record prints nothing).
-  assert(
-    challengeBudgetFromLog([step(0, stop)])?.value === 15,
-    "challengeBudgetFromLog reads the trio off a challenge budget step",
-  );
-  assert(
-    challengeSkipReasonFromLog([
-      step(0, { kind: "skipped", reason: "challenge SKIPPED: share used up" }),
-    ]) === "challenge SKIPPED: share used up",
-    "challengeSkipReasonFromLog reads the skip's reason off a challenge skipped step",
-  );
-  assert(
-    challengeSkipReasonFromLog([step(0, { kind: "skipped" })]) === undefined,
-    "a skipped record with no reason prints nothing rather than a half-sentence",
-  );
-  assert(
-    challengeSkipReasonFromLog([step(0, { kind: "none", reason: "found nothing" })]) === undefined,
-    "a round that ran is not a skip, whatever its reason says",
-  );
-  assert(
-    challengeBudgetFromLog([step(0, { kind: "none" })]) === undefined,
-    "a challenge that found nothing is not a budget stop",
-  );
-  assert(
-    challengeBudgetFromLog([step(0, { kind: "budget", value: 15, used: 26 })]) === undefined,
-    "a stop missing its ceiling prints nothing",
-  );
-  assert(
-    challengeBudgetFromLog([step(0, { kind: "budget", limit: "minutes", used: 26 })]) === undefined,
-    "and so one missing its value",
-  );
-  assert(
-    challengeBudgetFromLog([
-      step(0, stop),
-      step(1, { kind: "new-tests", frozen: {}, tests: {} }),
-    ]) === undefined,
-    "a later new-tests round means the stop no longer decides the line",
-  );
-
-  const run = await runPublish({
-    issue: 434,
-    verify: { kind: "green" },
-    // `noPush` keeps the fixture's own setup push back AND leaves the forge with
-    // no open PR for this head, so the step opens one and `prCreateCalls[0].body`
-    // is the body this run actually wrote. With the branch already on origin the
-    // step reuses the fixture's PR and sends no body at all — the assertion would
-    // then pass against an empty string.
-    noPush: true,
-    extraSteps: [budgetStep(0)],
-  });
-  assert(run.threw === undefined, `(f) the step ran (got ${run.threw?.message ?? "clean"})`);
-  assert(
-    run.body.includes("no extra tests were added") &&
-      run.body.includes("challenge stopped at its minutes budget (15)"),
-    `(f) the step's own body carries the line when the log holds the stop (${JSON.stringify(run.body.split("\n").slice(-4))})`,
-  );
-  const clean = await runPublish({ issue: 435, verify: { kind: "green" }, noPush: true });
-  assert(
-    clean.threw === undefined &&
-      clean.body.includes("## Run") &&
-      !clean.body.includes("challenge stopped"),
-    `(f) and no line when it does not (${clean.threw?.message ?? "clean"})`,
   );
 }
 

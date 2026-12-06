@@ -14,7 +14,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { LeanHandlers } from "../../src/lean/engine.ts";
-import { MAX_BUILD_ATTEMPTS } from "../../src/lean/machine.ts";
 import { next } from "../../src/lean/machine.ts";
 import {
   INITIAL_COUNTERS,
@@ -77,9 +76,7 @@ export function scripted(plan: Partial<Record<LeanState, Outcome[]>>): {
   const handlers: LeanHandlers = {};
   const states: LeanState[] = [
     "ready",
-    "specify",
-    "build",
-    "challenge",
+    "direct",
     "verify",
     "publish",
     "review",
@@ -118,10 +115,7 @@ export function seedUpTo(
 ): void {
   const order: LeanState[] = [
     "ready",
-    "specify",
-    "build",
-    "challenge",
-    "verify",
+    "direct",
     "publish",
     "review",
     "ci",
@@ -129,9 +123,7 @@ export function seedUpTo(
   ];
   const firstOutcome: Partial<Record<LeanState, Outcome>> = {
     ready: { kind: "ok" },
-    specify: { kind: "ok" },
-    build: { kind: "ok" },
-    challenge: { kind: "none" },
+    direct: { kind: "delivered" },
     // The land gate reads the green verify's RECORD, so a seed a case resumes from `ci` or `land`
     // has to carry the roster the merge rests on — see `lib/lean-roster-fixture.ts`.
     verify: { kind: "green", projectRoster: landedRoster(FIXTURE_BASE_SHA) },
@@ -166,9 +158,7 @@ export function seedUpTo(
   for (const s of steps) {
     const moved = next({ ...seed0, state: s.state, counters }, s.outcome as Outcome);
     counters.buildAttempts = moved.counters.buildAttempts;
-    counters.challengeDone = moved.counters.challengeDone;
     counters.reviewDone = moved.counters.reviewDone;
-    counters.ciFixUsed = moved.counters.ciFixUsed;
     counters.draft = moved.counters.draft;
   }
   const seed: LeanRun = {
@@ -306,17 +296,12 @@ function deriveSeedPosition(walk: [LeanState, number, string?, boolean?][]): {
 /**
  * The outcomes that carry a run straight to `landed`.
  *
- * The queues are priced by the table, not by guesswork: a build round is billed
- * on the edge that ENTERS `build` (`machine.ts`), so a run that reaches its
- * gate has dispatched `MAX_BUILD_ATTEMPTS` builders and the queue has to hold
- * one `ok` for each. A queue one short runs out on the round the billing now
- * earns, and the step throws instead of answering.
+ * The direct attempt is the only build round, billed on the edge that ENTERS `direct`
+ * (`machine.ts`), so one `delivered` carries the run to the gate.
  */
 export const HAPPY: Partial<Record<LeanState, Outcome[]>> = {
   ready: [{ kind: "ok" }],
-  specify: [{ kind: "ok" }],
-  build: Array.from({ length: MAX_BUILD_ATTEMPTS }, () => ({ kind: "ok" }) as Outcome),
-  challenge: [{ kind: "none" }],
+  direct: [{ kind: "delivered" }],
   // Carries a roster for the same reason `seedUpTo`'s green does: the run this queue walks ends
   // `landed`, and a rosterless green is refused the merge.
   verify: [greenWithRoster(FIXTURE_BASE_SHA)],

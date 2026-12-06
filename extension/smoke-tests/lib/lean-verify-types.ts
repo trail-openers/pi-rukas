@@ -216,8 +216,7 @@ export interface VerifyOpts extends ProbeShapeOpts {
   /**
    * What the BASE PROBE's tier run printed (combined stdout+stderr), for the cases
    * that decide what the base NAMED rather than only what it exited. The base runs
-   * at a commit the case built, so only the case can say what that run printed —
-   * the same reason `baseBlobBytes` answers the base's bytes. The stub hands this to
+   * at a commit the case built, so only the case can say what that run printed. The stub hands this to
    * BOTH fields of the executor's rejection — `stdout`, and the `Command failed: <cmd>
    * \n<stderr>` message every consumer folds back into the stream — so the base's
    * stream has the same shape the real executor gives a red run's.
@@ -235,8 +234,7 @@ export interface VerifyOpts extends ProbeShapeOpts {
    *
    * The two roster runs happen in trees the case built — the run's worktree and the probe's
    * throwaway checkout — so only the case can say what a runner there reported. That is the same
-   * reason `baseTierOutput` answers for the base tier's stream and `baseBlobBytes` for the base's
-   * bytes: the stub answers the gate's report READ from these declarations, so the roster a case
+   * reason `baseTierOutput` answers for the base tier's stream: the stub answers the gate's report READ from these declarations, so the roster a case
    * reads back is the one it asked for rather than one the harness invented.
    *
    * Absent means the case declares no roster, and the rosterless hand-back is what the step must

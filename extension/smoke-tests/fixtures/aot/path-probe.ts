@@ -3,8 +3,6 @@
 export { CHILD_GUARDS_PATH } from "../../../src/child-guards.ts";
 export { FACTS_REPORTER_PATH } from "../../../src/facts-reporter.ts";
 export { INSTALL_ROOT } from "../../../src/headless/build.ts";
-export { BLOCKED_REPORTER_PATH } from "../../../src/lean/build-blocked-reporter.ts";
-export { SUBMIT_TESTS_REPORTER_PATH } from "../../../src/lean/submit-tests-reporter.ts";
 export { leanVersion } from "../../../src/lean/version.ts";
 export { LENS_REPORTER_PATH } from "../../../src/lens-review.ts";
 export { BUNDLED_SKILL_DIR } from "../../../src/lens-roster.ts";

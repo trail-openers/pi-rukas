@@ -28,7 +28,7 @@
     "npm": ">=11.10.0"
   },
   "scripts": {
-    "build:aot": "rm -rf aot && bun build --target=node --format=esm --packages=external --outdir=aot src/index.ts src/child-guards.ts src/*-reporter.ts && bun build --target=node --format=esm --packages=external --outdir=aot src/lean/*-reporter.ts && touch aot/.built",
+    "build:aot": "rm -rf aot && bun build --target=node --format=esm --packages=external --outdir=aot src/index.ts src/child-guards.ts src/*-reporter.ts && touch aot/.built",
     "check": "biome check src/",
     "format": "biome format --write src/",
     "lint": "biome lint src/",

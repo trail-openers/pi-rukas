@@ -149,8 +149,6 @@ export async function buildProjectRoster(opts: {
   config: VerifyRosterConfig;
   /** The project's `verify.full` tier, verbatim, for {@link fullTierSatisfiedBy}. */
   fullTier?: string;
-  /** The run's frozen acceptance tests — never part of the pre-existing set. */
-  frozen: Record<string, string>;
 }): Promise<ProjectRosterOutcome> {
   const { exec, repoRoot, wt, baseSha, timeoutMs, config } = opts;
   const loc = testLocationOf(config);
@@ -160,9 +158,7 @@ export async function buildProjectRoster(opts: {
     );
   const listed = await listProjectTestFilesAtBase(exec, repoRoot, baseSha, loc);
   if ("reason" in listed) return none(listed.reason);
-  // The frozen filter runs over the FULL enumeration, before any cap: it is what keeps this run's own
-  // acceptance tests out of the pre-existing set, and after the cap a run could bury one past entry 200.
-  const preexisting = listed.files.filter((f) => opts.frozen[f] === undefined);
+  const preexisting = listed.files;
   // An empty pre-existing set is `none` (the hand-back), never a roster whose totals would be
   // refused on load: a project that configures a test location with no tests in it has given the
   // gate nothing to judge, which is not the same as a suite that passed.

@@ -2,8 +2,8 @@
  * lean/publish-body — the PR description the publish step opens with.
  *
  * The body is the run's OWN claim about itself, written from the step log rather
- * than a model's recollection: one row per acceptance criterion, with the frozen
- * test that answers for it and the verdict the run's own gate recorded. A reviewer
+ * than a model's recollection: one row per acceptance criterion, with the test that
+ * answers for it and the verdict the run's own gate recorded. A reviewer
  * can tell which criteria were executed and which were never run — the question a
  * prose PR description lets a writer blur.
  *
@@ -16,12 +16,9 @@
  * run" apart from "not applicable".
  */
 import { UNPREPARED_SENTENCE } from "../lean-unprepared.ts";
-import { preservedLine } from "../preserved-disclose.ts";
 import type { SpecSource } from "./spec-for.ts";
 import type { PiSpec } from "./spec.ts";
 import { PREEXISTING_NAMES_CAP, type PreexistingTierRecord } from "./state-outcome-maps.ts";
-import type { Step } from "./state.ts";
-import { budgetTrio } from "./step-budget.ts";
 import { fenceText, oneLine } from "./text-fence.ts";
 
 /** The marker that says which renderer produced this body, for a later reader. */
@@ -34,7 +31,6 @@ const BODY_MARKER = "<!-- work-lean v1 -->";
  * time, and a path in the step log passed that gate. Tightening it here would drop
  * the paths the record says cover a criterion. Anything else is dropped.
  */
-const SAFE_PATH = /^[A-Za-z0-9._/-]+$/;
 
 /** A base sha is printed only when it really is a full commit id. */
 const FULL_SHA = /^[0-9a-f]{40}$/;
@@ -48,8 +44,6 @@ const PREEXISTING_COMMAND_CLIP = 120;
 export interface PublishBodyInput {
   issue: number;
   spec: PiSpec;
-  /** criterion id -> the test files that cover it, merged from the step log. */
-  tests: Record<string, string[]>;
   /**
    * Where the contract came from. `derived` prints a provenance line under the
    * table: an authored list says what the author asked for, a derived one says what
@@ -69,7 +63,7 @@ export interface PublishBodyInput {
    * The criterion ids the gate EXECUTED as `command` criteria and that exited 0,
    * read off the verify record. A `command` row whose id is not here was not run
    * and says `not runnable (command is not a repo test path)` — it never borrows
-   * the gate's overall verdict, which is about the frozen tests and the tiers.
+   * the gate's overall verdict, which is about the tests and the tiers.
    */
   commandCriteria?: string[];
   /**
@@ -86,12 +80,6 @@ export interface PublishBodyInput {
    * base commit and which tests without parsing a sentence the gate composed.
    */
   preexistingFailures?: Record<string, PreexistingTierRecord>;
-  /** The criteria this run PRESERVED — its own clause, never the dropped-file list. */
-  preserved?: string[];
-  /** The challenge round's own ceiling, when the log carries a `budget` outcome — so a reader tells "the contract was never attacked" from "it was attacked and held". */
-  challengeBudget?: { limit: "minutes" | "turns" | "tokens" | "stall"; value: number };
-  /** The pre-verify bound's reason, when the log carries a `skipped` outcome — nothing was paid for, so the line says the round was never bought, not that it stopped at a ceiling. */
-  challengeSkipped?: string;
   /** The run is unprepared: the sentence under "Verification" says so. */
   notConfigured?: boolean;
   draft: boolean;
@@ -112,7 +100,7 @@ function rowCells(kind: "green" | "red" | undefined): string {
 /**
  * The result cell for one criterion.
  *
- * A `command` criterion NEVER prints the gate's verdict: `verify` runs the frozen
+ * A `command` criterion NEVER prints the gate's verdict: `verify` runs the repo's
  * tests and the configured tiers, and a criterion's own `command` is a third thing,
  * executed and recorded separately. So the cell reads the gate's `commandCriteria`
  * record — `passed (command)` for one the gate ran that exited 0, `not executed
@@ -147,43 +135,12 @@ function resultCell(
 /** The why-not-run is prose out of a path check; it must not widen the row freely. */
 const COMMAND_NOT_RUNNABLE_MAX_CHARS = 90;
 
-/** The test paths a criterion claims, filtered to printable ones. */
-function testsCell(paths: string[] | undefined): string {
-  const kept = (paths ?? []).filter((p) => SAFE_PATH.test(p));
-  if (kept.length === 0) return "—";
-  return kept.map((p) => `\`${p}\``).join("<br>");
-}
-
 /** The models the run dispatched with, as `role = model` pairs. */
 function modelsLine(models: Record<string, string>): string {
   const pairs = Object.entries(models).map(
     ([role, model]) => `${oneLine(role, 60)} = ${oneLine(model, 80)}`,
   );
   return pairs.length === 0 ? "—" : pairs.join(", ");
-}
-
-/** The two challenge readers, both off the step log and both decided by the NEWEST decided
- *  challenge round — a later round that ran means an earlier stop says nothing the body may state. */
-export function challengeSkipReasonFromLog(steps: Step[]): string | undefined {
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const step = steps[i];
-    if (step?.state !== "challenge" || step.outcome === undefined) continue;
-    const reason = step.outcome.reason;
-    return step.outcome.kind === "skipped" && typeof reason === "string" ? reason : undefined;
-  }
-  return undefined;
-}
-
-export function challengeBudgetFromLog(
-  steps: Step[],
-): { limit: "minutes" | "turns" | "tokens" | "stall"; value: number } | undefined {
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const step = steps[i];
-    if (step?.state !== "challenge" || step.outcome === undefined) continue;
-    const fired = budgetTrio(step.outcome);
-    return fired === undefined ? undefined : { limit: fired.limit, value: fired.value };
-  }
-  return undefined;
 }
 
 /**
@@ -235,13 +192,13 @@ export function publishBody(o: PublishBodyInput): string {
     `Closes #${o.issue}`,
     "",
     "## Acceptance criteria",
-    "| id | criterion | verify | tests | result |",
-    "| --- | --- | --- | --- | --- |",
+    "| id | criterion | verify | result |",
+    "| --- | --- | --- | --- |",
   ];
   const passedCommands = new Set(o.commandCriteria ?? []);
   for (const c of o.spec.criteria) {
     lines.push(
-      `| ${oneLine(c.id, 40)} | ${oneLine(c.text, 200)} | ${c.verify} | ${testsCell(o.tests[c.id])} | ${resultCell(c, o.verifyKind, passedCommands, o.commandNotRunnable)} |`,
+      `| ${oneLine(c.id, 40)} | ${oneLine(c.text, 200)} | ${c.verify} | ${resultCell(c, o.verifyKind, passedCommands, o.commandNotRunnable)} |`,
     );
   }
   if (o.specSource === "derived")
@@ -271,24 +228,10 @@ export function publishBody(o: PublishBodyInput): string {
   // learns which part of it was green only because the base was already red.
   const preexisting = leanPreexistingFailuresSection(o.preexistingFailures);
   if (preexisting !== "") lines.push(preexisting);
-  // A blank line before the clause, as every other break in this list has: pushed bare, the clause sits
-  // against the bullet above it and markdown reads the run's bullet list as two lists.
-  const preserved = preservedLine(o);
-  if (preserved !== "") lines.push("", preserved);
   // One line, only when the log records the stop. The counter pair is the one
   // the run carries into verify either way, so this is the only place the fact
   // survives into the PR; `value`/`limit` are typed numbers/enums off the step
   // record, hence printed directly rather than as prose.
-  if (o.challengeBudget !== undefined) {
-    lines.push(
-      `- challenge stopped at its ${o.challengeBudget.limit} budget (${String(o.challengeBudget.value)}); no extra tests were added`,
-    );
-  }
-  // The skip's own line: the bench counts skipped rounds per cell, so a stop that printed
-  // nothing would be counted as a round that ran.
-  if (o.challengeSkipped !== undefined) {
-    lines.push(`- challenge skipped: ${oneLine(o.challengeSkipped, 200)}`);
-  }
   if (o.draft)
     lines.push(
       "- draft: verification is not green, a criterion needs a human, or a command criterion was not runnable",

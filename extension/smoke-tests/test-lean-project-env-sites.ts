@@ -8,7 +8,6 @@
  * on the repository itself. No real credential is read or set anywhere in this file.
  */
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -27,20 +26,13 @@ import { proveFinding } from "../src/lean-direct-proof-review-checks.ts";
 import { runHookProvisioning } from "../src/lean-project-provision.ts";
 import { ciDeps } from "../src/lean/ci-deps.ts";
 import { tierFailure } from "../src/lean/ci-tier.ts";
-import { defaultConfig } from "../src/lean/config.ts";
-import { runFreezeCheck } from "../src/lean/freeze-check.ts";
-import { assertRunnerCanRunTests } from "../src/lean/specify-preflight.ts";
 import { runTestFile } from "../src/lean/specify-proof.ts";
 import { ensureSpecifyWorktreeWithProvision } from "../src/lean/specify-tree.ts";
-import { assertBaseHealthy } from "../src/lean/specify.ts";
 import { probeTierAtBase } from "../src/lean/verify-baseline.ts";
 import { runProjectSuite } from "../src/lean/verify-roster-command.ts";
 import { runEditedBaseVersions } from "../src/lean/verify-roster-edited.ts";
 import { canaryFailure, runTier } from "../src/lean/verify-steps.ts";
 import { tierRunStream } from "../src/lean/verify-tier-rerun.ts";
-import { judgeRepairSubmission } from "../src/oracle-repair-judge.ts";
-import { LoopBudget, runFrozen } from "../src/oracle-repair-prove.ts";
-import { resetToolchainCanaryCache } from "../src/work-driver-toolchain-canary.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { ISSUE, cleanupUnprepared, unpreparedRig } from "./lib/lean-unprepared-rig.ts";
 
@@ -166,9 +158,7 @@ fixtureGit(wt, "init", "-q", "-b", "main");
 put(path.join(wt, "t", "a.check.sh"), `sh ${dump} "$DUMP_TAG"\n`);
 put(path.join(wt, "t", "perfile.check.sh"), `sh ${dump} perfile\n`);
 put(path.join(wt, "t", "direct.check.sh"), `sh ${dump} direct\n`);
-put(path.join(wt, "t", "oracle.check.sh"), `sh ${dump} oracle\n`);
 put(path.join(wt, "t", "edited.check.sh"), `sh ${dump} edited\n`);
-put(path.join(wt, "t", "judge.check.sh"), "exit 0\n");
 put(path.join(root, "roster-base-hook.sh"), `sh ${dump} roster-base\n`);
 // The pinned compiler the toolchain canary asks: it records what it sees, then rejects the canary's error.
 put(
@@ -231,26 +221,17 @@ function judge(tag: string, opts: { strict?: boolean } = {}): void {
   }
 }
 
-// ── the project's verify tiers, its base re-run and its freeze check ───────────────────────────────
+// ── the project's verify tiers and their base re-run ────────────────────────────────────────────────
 await withFakeLogin(() => runTier("full", `sh ${dump} tier`, wt, exec, 60_000));
 judge("tier");
 await withFakeLogin(() => tierRunStream(exec, `sh ${dump} rerun`, wt, 60_000));
 judge("rerun");
-await withFakeLogin(() => runFreezeCheck(`sh ${dump} freeze`, wt, exec, 60_000));
-judge("freeze");
 
-// ── the per-file runner, the runner preflight and the roster ───────────────────────────────────────
+// ── the per-file runner and the roster ───────────────────────────────────────
 await withFakeLogin(() =>
   runTestFile(exec, { wt, template: "sh {file}", file: "t/perfile.check.sh" }),
 );
 judge("perfile");
-await withFakeLogin(() =>
-  assertRunnerCanRunTests(exec, {
-    wt,
-    template: `sh ${dump} preflight {file}`,
-  }),
-);
-judge("preflight");
 await withFakeLogin(() =>
   runProjectSuite(exec, {
     cwd: wt,
@@ -279,15 +260,9 @@ assert(
 );
 for (const f of setups) judge(f.replace(/\.txt$/, ""));
 
-// ── ci's full tier, the oracle repair's bounded runner, the toolchain canary, the roster base's hook ──
+// ── ci's full tier, the toolchain canary, the roster base's hook ──
 await withFakeLogin(() => tierFailure(ciDeps(), `sh ${dump} ci`, wt, 60_000));
 judge("ci");
-const budget = new LoopBudget(60_000);
-await withFakeLogin(() =>
-  runFrozen(exec, { wt, template: "sh {file}", file: "t/oracle.check.sh" }, budget),
-);
-budget.dispose();
-judge("oracle");
 await withFakeLogin(() =>
   canaryFailure(["node node_modules/typescript/bin/tsc --noEmit"], wt, exec),
 );
@@ -322,8 +297,8 @@ await withFakeLogin(() =>
 );
 judge("direct");
 
-// ── the base probe of a tier, the base health check and its canary, an edited test's base version, and
-// the oracle repair's judge: each seat runs the project's text with the fake login in the driver's env ──
+// ── the base probe of a tier, an edited test's base version: each seat runs the project's text with the
+// fake login in the driver's env ──
 await withFakeLogin(() =>
   probeTierAtBase({
     repoRoot: wt,
@@ -336,19 +311,6 @@ await withFakeLogin(() =>
   }),
 );
 judge("baseline");
-resetToolchainCanaryCache();
-rmSync(path.join(dumps, "canary.txt"), { force: true });
-await withFakeLogin(() =>
-  assertBaseHealthy(exec, wt, {
-    ...defaultConfig(),
-    verify: {
-      ...defaultConfig().verify,
-      fast: `echo node node_modules/typescript/bin/tsc >/dev/null; sh ${dump} fast`,
-    },
-  }),
-);
-judge("canary");
-judge("fast");
 await withFakeLogin(() =>
   runEditedBaseVersions({
     exec,
@@ -361,25 +323,6 @@ await withFakeLogin(() =>
   }),
 );
 judge("edited");
-const judgeBase = path.join(root, "judge-base");
-fixtureGit(root, "clone", "-q", wt, judgeBase);
-await withFakeLogin(() =>
-  judgeRepairSubmission({
-    exec,
-    baseTree: judgeBase,
-    template: "sh {file}",
-    baseRef: baseSha,
-    named: ["t/judge.check.sh"],
-    replacements: [
-      {
-        path: "t/judge.check.sh",
-        bytes: Buffer.from(`sh ${dump} judge\nexit 0\n`),
-        frozenHash: createHash("sha256").update("exit 0\n").digest("hex"),
-      },
-    ],
-  }).catch((err: unknown) => err),
-);
-judge("judge");
 await withFakeLogin(() =>
   proveFinding(wt, {
     severity: "HIGH",

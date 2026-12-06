@@ -343,9 +343,7 @@ export function recording(
  */
 export const WALK: Partial<Record<LeanState, Outcome[]>> = {
   ready: [{ kind: "ok" }],
-  specify: [{ kind: "ok" }],
-  build: Array.from({ length: MAX_BUILD_ATTEMPTS }, () => ({ kind: "ok" }) as Outcome),
-  challenge: [{ kind: "none" }],
+  direct: [{ kind: "delivered" }],
   // A roster, because the walk this queue drives ends `landed` and the land gate reads the green
   // verify's RECORD — see `lib/lean-roster-fixture.ts`.
   verify: [{ kind: "green", projectRoster: landedRoster(FIXTURE_BASE_SHA) }],

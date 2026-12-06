@@ -60,7 +60,7 @@ export const isUnprepared = (steps: readonly Step[]): boolean =>
   steps.some((s) => s.state === "ready" && s.outcome?.notConfigured === true);
 
 /** What `ready` asks {@link admitUnprepared} about the run. */
-export type UnpreparedRun = Partial<Pick<LeanRun, "baseSha" | "unprepared" | "directFirst">>;
+export type UnpreparedRun = Partial<Pick<LeanRun, "baseSha" | "unprepared">>;
 
 /**
  * For a base `ready` is about to refuse because `verify.test` is unset: admitted, or the words to add to
@@ -74,8 +74,8 @@ export function admitUnprepared(
   if (run.unprepared !== "draft") return "";
   if ([verify.fast, verify.full, verify.roster].some((cmd) => cmd !== undefined))
     return "; --unprepared draft is for a base with no test command at all, and this one states some";
-  if (run.directFirst !== true || !reviewOn)
-    return "; --unprepared draft needs the direct step and its review, and one of them is switched off";
+  if (!reviewOn)
+    return "; --unprepared draft needs the direct step's review, and it is switched off";
   traceWarn(
     `no verify settings at base ${run.baseSha ?? ""}: lean will run no project test command; this run can end only as a draft.`,
   );
@@ -106,7 +106,7 @@ export const unpreparedLines = (steps: readonly Step[]): string[] =>
 export const UNPREPARED_GATE =
   "no verify settings at the run's base, so no project test command was run";
 
-/** Why the run ends where the specify route would have begun. */
+/** Why the run ends where the direct step would have begun. */
 export const noRunnerReason = (why: string): string =>
   `${why}; the base has no verify settings, so there is no other route to try`;
 

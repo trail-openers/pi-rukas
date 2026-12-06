@@ -84,7 +84,7 @@ export function logFor(head: string, frozen?: Record<string, string>): Step[] {
     outcome,
   });
   return [
-    step("specify", { kind: "ok", frozen: frozen ?? { "tests/AC1.test.ts": "a".repeat(64) }, tests: { AC1: ["tests/AC1.test.ts"] } }),
+    step("direct", { kind: "delivered" }),
     step("verify", {
       kind: "green",
       verifiedHead: head,

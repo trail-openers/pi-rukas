@@ -3,14 +3,12 @@
  * lean/verify — a base run that observed nothing has no colour.
  *
  * The sibling of `test-lean-verify-baseline.ts`, split out because these cases all share
- * one subject: a run at the BASE that was killed, timed out, truncated, or whose blob read
- * could not be made. None of them is a colour, and the whole point is that none of them may
- * colour a tier — a base the probe never watched cannot be the green that excuses a red
- * tier nor the red that hands a run back.
+ * one subject: a run at the BASE that was killed, timed out or truncated. None of them is a
+ * colour, and the whole point is that none of them may colour a tier — a base the probe never
+ * watched cannot be the green that excuses a red tier nor the red that hands a run back.
  *
  *   (h3)  a base tier run that TIMED OUT -> RED with no `baseline red:`
  *   (h3b) a base tier run that OVERFLOWED its bound -> also RED, no `baseline red:`
- *   (h4)  a base-blob read that failed with a NON-128 code -> RED, no `baseline red:`
  *   (h5)  the classifier's OWN verdict: killed/truncated is `unknown`, while an observed
  *         exit-0 is still green and an observed non-zero-with-output is still red
  *
@@ -68,23 +66,14 @@ function probeTreeLeftBehind(repoRoot: string, issue: number): string {
     // for a gate nothing watched. The only honest answer is `unknown`, and the proof it was
     // given is that this run keeps the tier's own red rather than (c)'s hand-back.
     headTierRedRuns: 2,
-    baseRedContract: true,
     baseRunTimesOut: true,
-    // The base holds OTHER bytes at the frozen path, so the probe's contract arm says
-    // "this run's contract is not what the mainline carries" and the probe goes on to run
-    // the tier at the base — which is the run this case is about. Without a readable blob
-    // the probe stops on its contract arm and the classifier is never reached, so the case
-    // would pass without ever testing the thing it names.
-    baseBlobBytes: "#!/bin/sh\nexit 1\n",
     timeoutMs: 2_000,
   });
-  // The probe's tier run at the base hung, so nothing observed the base — but it is not
-  // the contract's bytes that decide this case. Had the classifier asked its exit code
-  // before asking whether the run observed anything, a killed run (no code at all) would
-  // read as "no non-zero exit", i.e. a GREEN base; and because the base really does carry
-  // a red contract, green is the one answer that turns this run into a tier excused for
-  // nothing. `unknown` is the honest answer, and it changes what the probe says: green
-  // means an ordinary red, unknown means the build-retry path this asserts.
+  // The probe's tier run at the base hung, so nothing observed the base. Had the classifier asked its exit
+  // code before asking whether the run observed anything, a killed run (no code at all) would read as "no
+  // non-zero exit", i.e. a GREEN base — and green is the one answer that turns this run into a tier excused
+  // for nothing. `unknown` is the honest answer, and it changes what the probe says: green means an ordinary
+  // red, unknown means the build-retry path this asserts.
   assert(
     r.outcome?.kind === "red" && r.threw === undefined,
     `(h3) a base run that timed out does not excuse the tier (outcome ${r.outcome?.kind}, threw ${r.threw?.message})`,
@@ -143,9 +132,7 @@ function probeTreeLeftBehind(repoRoot: string, issue: number): string {
     // nobody read). `overflow` is stamped and `timedOutKill` deliberately is not, so this
     // exercises the classifier's second no-colour family rather than its first.
     headTierRedRuns: 2,
-    baseRedContract: true,
     baseRunOverflows: true,
-    baseBlobBytes: "#!/bin/sh\nexit 1\n",
     timeoutMs: 2_000,
   });
   assert(
@@ -170,36 +157,6 @@ function probeTreeLeftBehind(repoRoot: string, issue: number): string {
     r.baseTierRuns === 1,
     `(h3b) the probe reached its tier classifier and ran the tier at the base (base tier ran ${String(r.baseTierRuns)}x, expected 1)`,
   );
-}
-
-// ---- (h4) a base-blob read that failed for a reason other than "no such path"
-{
-  // The probe reads the base's bytes at the frozen paths with `git show`. A rejection
-  // that is not git's own exit-128 "does not exist" is the EXECUTOR speaking (a timeout,
-  // an overflow), and "I could not look" is neither "it was not there" nor a colour: the
-  // `unreadable` arm must not excuse the tier. Mistaken for a base that carries the
-  // contract and fails it, this becomes a hand-back for a gate the probe never read.
-  const r = await runVerify({
-    issue: 315,
-    implement: true,
-    config: { fast: failTier("blob-unreadable") },
-    headTierRedRuns: 2,
-    baseBlobReadFails: true,
-  });
-  assert(
-    r.outcome?.kind === "red" && r.threw === undefined,
-    `(h4) an unreadable base blob does not excuse the tier (outcome ${r.outcome?.kind}, threw ${r.threw?.message})`,
-  );
-  assert(
-    !(r.outcome?.reason ?? "").includes("baseline red"),
-    `(h4) a failed base read produces no baseline verdict (${(r.outcome?.reason ?? "").slice(0, 200)})`,
-  );
-  assert(
-    (r.outcome?.reason ?? "").includes("tier-said-blob-unreadable"),
-    "(h4) the tier's own red at HEAD is what stands",
-  );
-  const left315 = probeTreeLeftBehind(r.repoRoot ?? r.worktree, 315);
-  assert(left315 === "", `(h4) the probe's throwaway checkout was removed (${left315})`);
 }
 
 // ---- (h5) the base classifier itself: a run that observed nothing has no colour

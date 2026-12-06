@@ -1,8 +1,8 @@
 /**
  * lean-direct-fields — the record the direct attempt's own gate writes, and its rules.
  *
- * The direct head is delivered before any oracle exists, so the ordinary gate cannot judge it
- * (`verify` refuses a log with no frozen tests, and its red routes a build round). This is the
+ * The direct head is delivered before any test contract exists, so the ordinary gate cannot judge it
+ * (`verify` refuses a log with no frozen tests). This is the
  * disclosure half of that design: what the direct gate observed about the head it delivered, kept
  * on the `direct` step's own record so an operator and a reviewer can see it, and NOTHING else. It
  * does not license a green, clear the red marker, or reach `land` — `verifiedHead` stays `verify`'s

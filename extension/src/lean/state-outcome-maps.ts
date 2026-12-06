@@ -9,9 +9,7 @@
  * from the same bounds, so reader and builder cannot drift apart.
  *
  * `commandCriteria` and `commandNotRunnable` are `verify`'s account of the spec's `command` criteria — what
- * licenses `passed (command)` in the PR body and why the gate skipped the rest. `blockedBy` is `build`'s
- * account of the frozen tests it proved cannot all pass together; its KEYS are frozen test paths, so it
- * takes `frozenKeyProblem` instead of `CRITERION_ID`.
+ * licenses `passed (command)` in the PR body and why the gate skipped the rest.
  */
 import { CRITERION_ID } from "./spec.ts";
 import { frozenKeyProblem } from "./state-outcome.ts";
@@ -20,9 +18,8 @@ import { frozenKeyProblem } from "./state-outcome.ts";
 const COMMAND_CRITERION_KIND = "passed";
 
 /**
- * One why-a-command-was-not-run, or one stated frozen-test conflict, is prose — the record must not grow
- * without bound. Exported because the build step's blocked report holds these values BEFORE the record and
- * must refuse an entry it could not persist.
+ * One why-a-command-was-not-run is prose — the record must not grow without bound. Exported so a caller
+ * holds these values BEFORE the record and refuses an entry it could not persist.
  */
 export const RECORD_REASON_MAX_CHARS = 300;
 
@@ -80,39 +77,6 @@ export function commandNotRunnableProblem(value: unknown): string | undefined {
 }
 
 /**
- * How long one stated conflict may PRINT. Distinct from {@link RECORD_REASON_MAX_CHARS}, the DURABLE
- * bound: a stored reason may be 300 characters but neither rendering prints more than this. Both outputs
- * are public, so `build.ts` and `handback.ts` share these caps rather than each carrying a copy.
- */
-export const BLOCKED_REASON_CAP = 160;
-
-/** A path long enough to be a blob is not a line anyone skims. See {@link BLOCKED_REASON_CAP}. */
-export const BLOCKED_PATH_CAP = 200;
-
-/**
- * Why a `blockedBy` map is not the build step's named cause, or undefined.
- *
- * It is printed into the handback comment as the reason the run stopped, so a half-record — a `blocked`
- * step whose map holds nothing — is refused rather than rendered as a fragment downstream.
- */
-export function blockedByProblem(value: unknown): string | undefined {
-  if (notAMap(value)) return "outcome blockedBy must be an object";
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length > RECORD_MAX_ENTRIES)
-    return `outcome blockedBy must hold at most ${RECORD_MAX_ENTRIES} files`;
-  for (const [file, why] of entries) {
-    const keyProblem = frozenKeyProblem(file);
-    if (keyProblem !== undefined)
-      return `outcome blockedBy key ${JSON.stringify(file)} is not a valid test path: ${keyProblem}`;
-    if (typeof why !== "string")
-      return `outcome blockedBy[${JSON.stringify(file)}] must be a string`;
-    if (why.length > RECORD_REASON_MAX_CHARS)
-      return `outcome blockedBy[${JSON.stringify(file)}] must be at most ${RECORD_REASON_MAX_CHARS} characters`;
-  }
-  return undefined;
-}
-
-/**
  * The `commandCriteria` map, rebuilt from entries this module actually checked.
  *
  * Rebuilt rather than spread-and-cast: `buildOutcome`'s claim is that every field it returns was looked
@@ -134,21 +98,6 @@ export function validatedCommandNotRunnable(value: unknown): Record<string, stri
   for (const [id, why] of Object.entries(value as Record<string, unknown>)) {
     if (typeof why !== "string" || why.length > RECORD_REASON_MAX_CHARS) continue;
     if (CRITERION_ID.test(id)) out[id] = why;
-  }
-  return out;
-}
-
-/**
- * The `blockedBy` map, rebuilt the same way: entries this module checked, keys under the frozen-path rule,
- * bounded values. Rebuilt rather than cast, for the reason `validatedCommandCriteria` gives.
- */
-export function validatedBlockedBy(value: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (typeof value !== "object" || value === null) return out;
-  for (const [file, why] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof why !== "string" || why.length > RECORD_REASON_MAX_CHARS) continue;
-    if (frozenKeyProblem(file) !== undefined) continue;
-    out[file] = why;
   }
   return out;
 }

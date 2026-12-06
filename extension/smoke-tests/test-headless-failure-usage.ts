@@ -138,10 +138,7 @@ const capHit = (cap: string, at: number, extra: Record<string, unknown> = {}): W
   );
   const f = projectIssue(outage, "f").failure;
   assert(f?.kind === "provider", `provider-unavailable is kind provider (${f?.kind})`);
-  assert(
-    f?.cause === "provider-severed",
-    `cause is the endpoint's, classified (${f?.cause})`,
-  );
+  assert(f?.cause === "provider-severed", `cause is the endpoint's, classified (${f?.cause})`);
   assert(
     f?.providerMessage === "Request timed out.",
     `the endpoint's own message reaches the host (${f?.providerMessage})`,
@@ -286,6 +283,11 @@ const capHit = (cap: string, at: number, extra: Record<string, unknown> = {}): W
   assert(
     JSON.stringify(caps.contracts.resultSchema.failureKinds) === JSON.stringify(FAILURE_KINDS),
     "resultSchema.failureKinds is FAILURE_KINDS",
+  );
+  const kinds = caps.contracts.resultSchema.failureKinds as readonly string[];
+  assert(
+    kinds.includes("direct-empty") && !kinds.includes("red-test-gap"),
+    "resultSchema.failureKinds lists direct-empty and no longer red-test-gap",
   );
   assert(
     caps.features.failureReason === true && caps.features.usageByRole === true,

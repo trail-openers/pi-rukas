@@ -17,27 +17,19 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 import { execp } from "../exec.ts";
 import { bringsSetup } from "../lean-caller-verify-args.ts";
 import { withCallerCommands } from "../lean-caller-verify-run.ts";
-import { directHandlerEntry, directStamps } from "../lean-direct-wiring.ts";
+import { directHandlerEntry } from "../lean-direct-wiring.ts";
 import { withoutRule } from "../lean-public-words.ts";
 import { bindRefusal } from "../lean-refusal.ts";
 import { startsFresh } from "../lean-refused-tree.ts";
 import type { UnpreparedRun } from "../lean-unprepared.ts";
-import { repairDeps } from "../oracle-repair-wiring.ts";
-import { spawnSpecialist } from "../spawn.ts";
-import type { DispatchSpec } from "../types.ts";
 import { type CycleBudgetMs, flagBudgetMs } from "../work-driver-deadline.ts";
 import { handoffChannel } from "../work-driver-handoff-channel.ts";
-import type { WriteFence } from "../write-fence-contract.ts";
 import { proveBaseSha, unresolvedMainlineRule } from "./base-proof.ts";
-import { buildDeps, buildOutcome } from "./build.ts";
-import { challengeDeps, challengeOutcome } from "./challenge.ts";
-import { leanChildOpts } from "./child-opts.ts";
 import { ciLandHandlers, publishHandler } from "./command-post-publish.ts";
 import { type Budget, type WorkConfig, loadWorkConfig } from "./config.ts";
 import { type HandlerCtx, type LeanHandlers, type RunLeanResult, runLean } from "./engine.ts";
 import { fetchIssueBody, mainlineSha, postDerivedSpec } from "./io.ts";
 import { type LeanRunOpts, readySetup } from "./ready-setup.ts";
-import { repairOutcome } from "./repair.ts";
 import { reportHandlers } from "./report-handlers.ts";
 import { reviewDeps } from "./review-deps.ts";
 import { reviewOutcome } from "./review.ts";
@@ -46,10 +38,9 @@ import { type DeriveDeps, type DeriveDispatch, deriveDeps, traceDerive } from ".
 import type { SpecIntake } from "./spec-intake-switch.ts";
 import { contractOf } from "./spec-intake.ts";
 import { NO_BLOCK_RULE, type PiSpec, readiness } from "./spec.ts";
-import { type SpecifyDeps, specifyOutcome } from "./specify.ts";
 import type { DerivedSpec } from "./state-derived-spec.ts";
 import type { Outcome } from "./state.ts";
-import type { BudgetArms, BudgetOpts, DispatchUsageRow } from "./step-budget.ts";
+import type { BudgetArms, DispatchUsageRow } from "./step-budget.ts";
 import { oneLine } from "./text-fence.ts";
 import { verifyDeps } from "./verify-deps.ts";
 import { verifyOutcome } from "./verify.ts";
@@ -250,44 +241,6 @@ export async function readyOutcome(
 }
 
 /**
- * The specify step's dependencies: the outside world, injected.
- *
- * `dispatch` is the only model call the step makes and `exec` the only thing that touches git,
- * so the smoke test drives a real temp repository through both without a child process.
- */
-export function specifyDeps(headless: boolean): SpecifyDeps {
-  return {
-    exec: (cmd, opts) => execp(cmd, opts ?? {}),
-    dispatch: (
-      spec: DispatchSpec,
-      o: { writeFence?: WriteFence; extraArgs?: readonly string[]; runId?: string } & BudgetOpts,
-    ) =>
-      spawnSpecialist(spec, {
-        writeFence: o.writeFence,
-        extraArgs: o.extraArgs,
-        // The child's session: a specify re-ask passes its first dispatch's id to resume it.
-        ...(o.runId === undefined ? {} : { runId: o.runId }),
-        // Forwarded so the ceiling binds the child, `budgetTurns` included: it is the turns
-        // ceiling read as the denominator of the budget-progress steer, and a seam that forwards
-        // the arms key by key must forward that one too or the child is killed at its ceiling
-        // never told where it stood. The grace rides beside the bound: the re-ask shares this
-        // seam (`adversaryDispatchOpts`), so one forward covers both children of the step.
-        childBoundMs: o.childBoundMs,
-        childBoundGraceMs: o.childBoundGraceMs,
-        signal: o.signal,
-        onProgress: o.onProgress,
-        budgetTurns: o.budgetTurns,
-        // The budget's kill goes through `killProcessTree`, which only reaches the child's tool
-        // tree when the child leads its own group.
-        processGroup: true,
-        ...leanChildOpts(headless),
-      }),
-    fetchIssueBody,
-    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
-  };
-}
-
-/**
  * The handler set one run is driven with.
  *
  * Every state `machine.ts`'s `HANDLER_STATES` declares gets an entry here or in
@@ -334,7 +287,6 @@ export function phase1Handlers(
       {
         baseSha: ctx.run.baseSha,
         unprepared: ctx.run.unprepared,
-        directFirst: ctx.run.directFirst,
         ...(seedWhy ? { why: seedWhy } : {}),
         ...(seedInfra ? { infra: true } : {}),
         ...(opts.specIntake ? { specIntake: opts.specIntake } : {}),
@@ -384,14 +336,6 @@ export function phase1Handlers(
   handlers.ready = (ctx) =>
     bindRefusal(repoRoot, d.fetchBody, (fetchBody) => ready(ctx, fetchBody));
   handlers.direct = directHandlerEntry(headless, repoRoot, issue);
-  handlers.specify = (ctx) =>
-    bindRefusal(repoRoot, fetchIssueBody, (fetchBody) =>
-      specifyOutcome(ctx, { ...specifyDeps(headless), fetchIssueBody: fetchBody }),
-    );
-  handlers.build = (ctx) => buildOutcome(ctx, buildDeps(headless), headless);
-  handlers.repair = (ctx) =>
-    repairOutcome(ctx, repairDeps(headless, repoRoot, issue, ctx), headless);
-  handlers.challenge = (ctx) => challengeOutcome(ctx, challengeDeps(headless));
   handlers.verify = (ctx) =>
     verifyOutcome(ctx, {
       ...verifyDeps(),
@@ -444,7 +388,7 @@ export async function runWorkLean(
     repoRoot,
     issue,
     handlers: handlersFor(repoRoot, issue, opts, seed),
-    seed: { ...seed, ...directStamps(), callerMerge, unprepared, callerVerify },
+    seed: { ...seed, callerMerge, unprepared, callerVerify },
     // The flag travels as a VALUE (`flagBudgetMs` mints the brand from the verb's parsed
     // minutes), never as an env write: one run's `--timeout` must not become the deadline of every
     // later dispatch this process makes.

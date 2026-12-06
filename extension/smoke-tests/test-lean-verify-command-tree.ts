@@ -110,10 +110,12 @@ const CMD_FILE = "tests/AC2-preserve.test.sh";
     // green is the re-check that reads the tree again AFTER the command tier ran.
     testTemplate: "sh self-rewrite.sh {file} tests/AC1-retry.test.sh",
   });
+  // The direct-only gate has no frozen-tamper red: the rewritten file is caught by the clean-tree
+  // re-read, which hands the run back (a throw) rather than recording a green.
+  const said = r.threw?.message ?? r.outcome?.reason ?? "";
   assert(
-    r.outcome?.kind === "red" &&
-      (r.outcome?.reason ?? "").includes("altered frozen tests"),
-    `(c4) bytes the command tier left behind are never certified green — the post-run re-check says so (${JSON.stringify({ kind: r.outcome?.kind, reason: (r.outcome?.reason ?? r.threw?.message ?? "").slice(0, 140) })})`,
+    r.outcome?.kind !== "green" && /left the worktree dirty/.test(said),
+    `(c4) bytes the command tier left behind are never certified green — the post-run re-check says so (${JSON.stringify({ kind: r.outcome?.kind, reason: said.slice(0, 140) })})`,
   );
   assert(
     r.outcome?.commandCriteria?.AC2 === undefined,
@@ -126,8 +128,8 @@ const CMD_FILE = "tests/AC2-preserve.test.sh";
   // message names them. `commandCriteriaTouched` could not see it either: the file
   // the run rewrote is not the file the criterion was named for.
   assert(
-    (r.outcome?.reason ?? "").includes("a verify tier altered frozen tests"),
-    `(c4) the reason names the party the first re-check pass can honestly suspect (${(r.outcome?.reason ?? "").slice(0, 140)})`,
+    /a verify tier left the worktree dirty/.test(said),
+    `(c4) the reason names the party the first re-check pass can honestly suspect (${said.slice(0, 140)})`,
   );
 }
 

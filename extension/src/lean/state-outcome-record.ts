@@ -2,8 +2,6 @@ import type { DirectReviewFields } from "../lean-direct-certificate.ts";
 import type { DirectVerifyRecord } from "../lean-direct-fields.ts";
 import type { RefusalFields } from "../lean-refusal-fields.ts";
 import type { UnpreparedFields } from "../lean-unprepared.ts";
-import type { RepairRecord } from "../oracle-repair-fields.ts";
-import type { EvidenceLine } from "../oracle-repair-record.ts";
 /**
  * lean/state-outcome-record — what a step's handler returned.
  *
@@ -28,28 +26,12 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   reason?: string;
   message?: string;
   failedRules?: string[];
-  /** `specify` only: the frozen acceptance tests, path -> sha256 of the bytes at freeze time, so a resumed run can tell "the test still holds" from "somebody edited it after the step that proved it red". */
-  frozen?: Record<string, string>;
-  /** `specify` only: criterion id -> the kept test files that cover it. */
-  tests?: Record<string, string[]>;
-  /** `specify` only: the criteria it froze as must-pass at head. Absent, never empty: `preserved-record.ts`. */
-  preserved?: string[];
   /** `verify` only: the 40-hex commit whose tree produced this verdict — what the land gate matches to the PR head, so "green" is a claim about a named commit and not about whatever tree was on disk. */
   verifiedHead?: string;
   /** `verify` only: the `command` criteria the gate EXECUTED and that exited 0, by id. A criterion absent from the map was never run, and the body says so. Bare id->word, so the validator checks every value. */
   commandCriteria?: Record<string, string>;
   /** `verify` only: why the gate did NOT run each `command` criterion, by id — the gate's own bounded tree checks, one slot per criterion because the fixes differ. */
   commandNotRunnable?: Record<string, string>;
-  /** `build` only (kind `blocked`): frozen test path -> the contradiction the driver itself re-proved red. `handback` prints it; exit 10 alone never names a cause. */
-  blockedBy?: Record<string, string>;
-  /** `build` only (kind `blocked`): the at-head red the DRIVER watched the runner print — the only failure
-   *  evidence a repair brief may quote. Rules and reader: `oracle-repair-record.ts`. */
-  blockedEvidence?: EvidenceLine[];
-  /** `build` only: the head this round started from, read off the tree before its child ran. On `blocked` it is
-   *  the commit the driver ran the named files at — the red's commit, where a repair round resets its seat. */
-  headBefore?: string;
-  /** `build` only: the repair round's observed facts, once bought. Rules: `oracle-repair-fields.ts`. */
-  repair?: RepairRecord;
   /** `direct` only: what the delivered head's own gate saw, as disclosure and never as a verdict.
    *  It licenses no green and clears no marker. `lean-direct-fields.ts`. */
   directVerify?: DirectVerifyRecord;
@@ -92,10 +74,6 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   unshippedHead?: string;
   /** `handback` only: why the unshipped head was not shipped, or why a rewind that was due moved nothing — the operator's sentence beside the two head fields it explains. */
   unshippedReason?: string;
-  /** `specify`/`build`/`challenge` only: one row per dispatch the step paid for, dead or budget-stopped children included, so the totals a host reads cannot quietly omit the expensive failures. */
+  /** One row per dispatch the step paid for, dead or budget-stopped children included, so the totals a host reads cannot quietly omit the expensive failures. */
   dispatches?: DispatchUsageRow[];
-  /** `budget` only: ceiling crossed, its value, what the child used — data rather than prose, so "out of turns" reads apart from "out of minutes". */
-  limit?: "minutes" | "turns" | "tokens" | "stall";
-  value?: number;
-  used?: number;
 }

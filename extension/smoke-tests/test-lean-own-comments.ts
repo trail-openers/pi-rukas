@@ -92,10 +92,7 @@ for (const name of ["github", "gitlab"] as ForgeName[]) {
     const at = container(other);
     await scripted(other, at, {
       ready: async () => ({ kind: "ok" }),
-      specify: async () => ({
-        kind: "red-test-gap",
-        failedRules: ["criterion AC1 has no red test"],
-      }),
+      direct: async () => ({ kind: "fell-through" }),
     });
     at.cleanup();
   }

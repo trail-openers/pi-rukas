@@ -24,15 +24,9 @@
  *   (1d) the loader: a bad pair on disk raises `LeanConfigError`, never a silent
  *        default, because a config the loader accepted and the boundary could
  *        not read is a rule nobody enforces.
- *   (2) the prompts: BOTH adversaries are told the folder and the pattern, in
- *       one shared function, with an example the boundary itself accepts. A
- *       child never told writes wherever it likes and loses every file to the
- *       drop. Unconfigured, none of that vocabulary appears — the default is
- *       today's behaviour, not an empty folder.
  */
 
 import { execp } from "../src/exec.ts";
-import { challengePrompt } from "../src/lean/challenge-prompt.ts";
 import {
   globNamesPythonFiles,
   testLocationOf,
@@ -41,13 +35,8 @@ import {
   validateTestGlob,
 } from "../src/lean/config-test-location.ts";
 import { LeanConfigError, loadWorkConfig } from "../src/lean/config.ts";
-import {
-  RED_PROOF_CONTRACT,
-  specifyPrompt,
-  testLocationInstruction,
-} from "../src/lean/specify-prompt.ts";
 import { makeRepo } from "./lib/lean-specify-fixture.ts";
-import { assert, LOC, SPEC, WT, testLocationExit } from "./lib/lean-test-location-fixture.ts";
+import { assert, LOC, testLocationExit } from "./lib/lean-test-location-fixture.ts";
 
 // ───────────────────────────────────── (1a) the validators, good and bad shapes
 
@@ -280,85 +269,6 @@ import { assert, LOC, SPEC, WT, testLocationExit } from "./lib/lean-test-locatio
     assert(
       thrown instanceof Error && thrown.message.includes(why),
       `${name}: names "${why}" (got ${(thrown as Error)?.message ?? "no throw"})`,
-    );
-  }
-}
-
-// ──────────────────────────────────────── (2) the prompts tell both adversaries
-
-{
-  const specify = specifyPrompt({
-    issue: 1883,
-    spec: SPEC,
-    testRunner: "bun {file}",
-    testLocation: LOC,
-    worktree: WT,
-  });
-  const challenge = challengePrompt({
-    issue: 1883,
-    spec: SPEC,
-    frozenPaths: ["extension/smoke-tests/test-frozen.ts"],
-    worktree: WT,
-    testRunner: "bun {file}",
-    testLocation: LOC,
-  });
-  for (const [name, prompt] of [
-    ["specify", specify],
-    ["challenge", challenge],
-  ] as const) {
-    assert(
-      prompt.includes("directly inside `extension/smoke-tests/`"),
-      `${name}: the prompt names the configured directory, with its trailing slash`,
-    );
-    assert(
-      prompt.includes("named to match `test-*.ts`"),
-      `${name}: the prompt states the naming pattern verbatim`,
-    );
-    assert(
-      prompt.includes("`extension/smoke-tests/test-AC1-example.ts`"),
-      `${name}: the prompt's example is a path INSIDE the folder that the boundary accepts`,
-    );
-    assert(
-      prompt.includes("importing the project's code with paths relative to that folder"),
-      `${name}: the prompt tells the child how to import the code under test from there`,
-    );
-    assert(
-      prompt.includes("a subdirectory of it") && prompt.includes("leaves its criterion uncovered"),
-      `${name}: the prompt warns what a refused test costs, so a drop is never a surprise`,
-    );
-    assert(
-      prompt.includes(RED_PROOF_CONTRACT),
-      `${name}: adding a section did not evict the red-proof contract`,
-    );
-    // The shared sentence is one function's output in both prompts — a rewrite
-    // to one prompt cannot un-tell the other step's adversary.
-    assert(
-      prompt.includes(testLocationInstruction(LOC)),
-      `${name}: the prompt interpolates the SHARED testLocationInstruction text`,
-    );
-  }
-
-  // Unconfigured → none of that vocabulary appears, and the old generic example
-  // stays: the default must be today's behaviour, not an empty folder.
-  const bare = specifyPrompt({ issue: 1883, spec: SPEC, testRunner: "bun {file}", worktree: WT });
-  const bareChallenge = challengePrompt({
-    issue: 1883,
-    spec: SPEC,
-    frozenPaths: ["tests/AC1-frozen.test.sh"],
-    worktree: WT,
-    testRunner: "bun {file}",
-  });
-  for (const [name, prompt] of [
-    ["specify (unconfigured)", bare],
-    ["challenge (unconfigured)", bareChallenge],
-  ] as const) {
-    assert(
-      !prompt.includes("directly inside") && !prompt.includes("testLocation"),
-      `${name}: no testDir configured → no folder instruction in the prompt`,
-    );
-    assert(
-      prompt.includes("criterion id it covers"),
-      `${name}: the criterion-id naming rule is still stated without a configured folder`,
     );
   }
 }

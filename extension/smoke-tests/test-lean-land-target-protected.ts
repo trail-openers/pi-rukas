@@ -4,13 +4,14 @@
  */
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRigs } from "./lib/lean-land-review-rig.ts";
-import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 import { type Forge, land } from "./lib/lean-land-target-rig.ts";
+import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 
 // ── the project's own protected paths, in any case ──────────────────────────
-const protects = (glob: string) => JSON.stringify({ version: 1, lean: { protectedPaths: [glob] }, verify: { full: "true" } });
+const protects = (glob: string) =>
+  JSON.stringify({ version: 1, lean: { protectedPaths: [glob] }, verify: { full: "true" } });
 for (const forge of ["github", "gitlab"] as Forge[])
   for (const [glob, file, lands] of [
     ["secrets/**", "Secrets/a.txt", false],

@@ -4,14 +4,13 @@
  *
  * `normaliseBuild` (`lean/build-normalise.ts`) is the run's one design for "the tree is not
  * trustworthy": capture the bytes worth keeping, reset to a known commit, rewrite them, prove the
- * commit. The direct attempt has no frozen map — none exists before `specify` — so the two checks
+ * commit. The direct attempt has no frozen map — none exists — so the two checks
  * that guard frozen bytes are vacuous (an empty map matches vacuously), and the fold is given an
  * empty map rather than a second fold.
  *
  * What this module adds is the one rule the direct seat's prompt states: a test file is not kept.
- * `specify` freezes the acceptance tests at the run's BASE commit, so a direct attempt that left a
- * test file on the branch would move `specify`'s base and the run would freeze tests its own
- * builder wrote. So every changed path the project would call a test is named to the fold's
+ * A direct attempt that left a test file on the branch would move the run's base and let the run
+ * judge tests its own builder wrote. So every changed path the project would call a test is named to the fold's
  * protected predicate: it is REVERTED by the reset, disclosed as such, and never captured.
  *
  * Lives outside `src/lean/` with the mode's other modules: the primitive stays engine code, the

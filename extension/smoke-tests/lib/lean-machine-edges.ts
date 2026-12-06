@@ -16,7 +16,7 @@
 import type { LeanState } from "../../src/lean/state.ts";
 
 /** The only (state + outcome) pairs that may reach the reporting state. */
-export const DECLINE_SOURCES = new Set(["ready+fail", "ready+no-spec", "specify+no-red-test"]);
+export const DECLINE_SOURCES = new Set(["ready+fail", "ready+no-spec"]);
 
 /**
  * (state, kind) pairs the table must NOT have a rule for.
@@ -37,11 +37,8 @@ export const DECLINE_SOURCES = new Set(["ready+fail", "ready+no-spec", "specify+
 export const REFUSED_PAIRS: ReadonlyArray<readonly [LeanState, string]> = [
   ["ready", "done"],
   ["ready", "green"],
-  ["specify", "fail"],
-  ["specify", "red"],
-  ["build", "green"],
-  ["build", "done"],
-  ["challenge", "ok"],
+  ["direct", "green"],
+  ["direct", "done"],
   ["verify", "exhausted"],
   ["publish", "red"],
   ["review", "ok"],
@@ -69,9 +66,7 @@ import { MAX_BUILD_ATTEMPTS } from "../../src/lean/machine.ts";
  */
 export const NON_TERMINAL_STATES = [
   "ready",
-  "specify",
-  "build",
-  "challenge",
+  "direct",
   "verify",
   "publish",
   "review",
@@ -97,10 +92,7 @@ export const NON_TERMINAL_STATES = [
 export function counterVariants(): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
   for (const buildAttempts of [0, 1, MAX_BUILD_ATTEMPTS - 1, MAX_BUILD_ATTEMPTS + 1])
-    for (const challengeDone of [false, true])
-      for (const reviewDone of [false, true])
-        for (const ciFixUsed of [false, true])
-          for (const draft of [false, true])
-            out.push({ buildAttempts, challengeDone, reviewDone, ciFixUsed, draft });
+    for (const reviewDone of [false, true])
+      for (const draft of [false, true]) out.push({ buildAttempts, reviewDone, draft });
   return out;
 }

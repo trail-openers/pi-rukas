@@ -2,20 +2,16 @@
 /**
  * lean/verify + lean/handback — the run's own gate, and the report it leaves.
  *
- * Every case runs against a real temp git repo whose HEAD holds the frozen
- * acceptance test (lib/lean-verify-fixture.ts), with real `git` probes and real
- * `sh` processes for the frozen test runs and the tiers. Only the project's
+ * Every case runs against a real temp git repo (lib/lean-verify-fixture.ts), with
+ * real `git` probes and real `sh` processes for the tiers. Only the project's
  * CONFIG is injected, because a case that wants a tier to exit 1 must not have
  * to rewrite a commit the frozen records were hashed at to ask for one.
  *
- *   (a) the frozen test passes and the tier passes -> green, verifiedHead = HEAD
- *   (b) a frozen test exits non-zero               -> red, naming the file
- *   (c) a frozen file altered on disk              -> red
- *   (d) a frozen blob altered at HEAD              -> red
+ *   (a) the contract passes and the tier passes    -> green, verifiedHead = HEAD
  *   (e) verify.fast exits 1                        -> red, with the output tail
  *   (f) a tier that hangs                          -> THROW (a timeout is not a red)
  *   (g) a dirty worktree                           -> THROW
- *   (h) nothing configured                         -> the frozen tests decide, and
+ *   (h) nothing configured                         -> green on a passing contract, and
  *                                                     the reason says there was no command
  *
  * And for handback: one comment built from the record (i-m), carrying the red
@@ -24,9 +20,8 @@
  * over and a lost comment is not a reason to change the verdict.
  *
  * The tiers run as shell commands in the worktree AFTER the tree was read clean,
- * so (n-q) re-check the frozen files, the tree and HEAD once they have run: a
- * tier that rewrites the contract is a red, and one that dirties the tree or
- * moves HEAD is infrastructure — never a verdict nobody observed.
+ * so (o-q) re-check the tree and HEAD once they have run: one that dirties the
+ * tree or moves HEAD is infrastructure, never a verdict nobody observed.
  */
 
 import { handbackOutcome } from "../src/lean/handback.ts";
@@ -72,62 +67,6 @@ function assert(cond: boolean, msg: string): void {
   );
 }
 
-// ---------------------------------------------- (b) a frozen test fails -> red
-{
-  const r = await runVerify({ issue: 202, config: { fast: PASS_TIER } });
-  assert(r.outcome?.kind === "red", `(b) a failing frozen test is red (got ${r.outcome?.kind})`);
-  assert(
-    (r.outcome?.reason ?? "").includes("tests/AC1-retry.test.sh"),
-    `(b) the red reason names the file (${(r.outcome?.reason ?? "").slice(0, 120)})`,
-  );
-  assert(r.outcome?.verifiedHead === undefined, "(b) a red records no verified head");
-}
-
-// ------------------------------------ (c) a frozen file altered on disk -> red
-{
-  // Both tamper cases assert the SAME reason wording, deliberately: an edited
-  // file and a rewritten blob are one fault to the developer — "the file you are
-  // about to test is not the file we froze" — and a case that accepted a vague
-  // 'tree is dirty' would let the step stop distinguishing the contract from any
-  // other stray edit.
-  const r = await runVerify({
-    issue: 203,
-    implement: true,
-    editDisk: GREEN_TEST,
-    config: { fast: PASS_TIER },
-  });
-  assert(
-    r.outcome?.kind === "red",
-    `(c) a frozen file edited on disk is red (got ${r.outcome?.kind ?? `threw: ${r.threw?.message}`})`,
-  );
-  assert(
-    (r.outcome?.reason ?? "").includes("frozen files not as frozen"),
-    `(c) the reason says the frozen file is not as frozen (${(r.outcome?.reason ?? "").slice(0, 140)})`,
-  );
-  assert((r.outcome?.reason ?? "").includes("AC1-retry.test.sh"), "(c) the reason names the file");
-}
-
-// ------------------------------------- (d) a frozen blob altered at HEAD -> red
-{
-  // The committed rewrite makes HEAD's blob hash differently from the frozen
-  // record while the working tree stays clean — the case that proves the step
-  // asks git about the commit and not about the filesystem.
-  const r = await runVerify({
-    issue: 204,
-    implement: true,
-    editAtHead: GREEN_TEST,
-    config: { fast: PASS_TIER },
-  });
-  assert(
-    r.outcome?.kind === "red",
-    `(d) a frozen blob rewritten at HEAD is red (got ${r.outcome?.kind})`,
-  );
-  assert(
-    (r.outcome?.reason ?? "").includes("frozen tests altered"),
-    `(d) the reason says the frozen tests were altered (${(r.outcome?.reason ?? "").slice(0, 140)})`,
-  );
-}
-
 // ------------------------------------- (e) verify.fast exits 1 -> red with tail
 {
   const r = await runVerify({
@@ -140,7 +79,7 @@ function assert(cond: boolean, msg: string): void {
     (r.outcome?.reason ?? "").includes("tier-said-boom"),
     `(e) the red reason carries the output tail (${(r.outcome?.reason ?? "").slice(0, 160)})`,
   );
-  assert((r.outcome?.reason ?? "").includes("verify.fast"), "(e) the reason names the tier");
+  assert((r.outcome?.reason ?? "").includes("tier fast"), "(e) the reason names the tier");
 }
 
 // -------------------------------------------- (f) a tier that hangs -> THROW
@@ -174,13 +113,8 @@ function assert(cond: boolean, msg: string): void {
   );
 }
 
-// ------------------------------ (h) no verify command -> frozen tests decide
+// ------------------------------ (h) no verify command -> the contract is the only check
 {
-  const red = await runVerify({ issue: 208, noCommand: true });
-  assert(
-    red.outcome?.kind === "red",
-    `(h) with no project command the frozen tests still decide (got ${red.outcome?.kind ?? red.threw?.message})`,
-  );
   const green = await runVerify({ issue: 209, noCommand: true, implement: true });
   assert(
     green.outcome?.kind === "green",
@@ -273,24 +207,6 @@ function assert(cond: boolean, msg: string): void {
   );
   assert(!(long[0] ?? "").includes("FAKE"), "(k2) the long case posts no link either");
 
-  // A frozen path with a control character in it is the same injection through
-  // the other list the comment prints, so it is dropped rather than clipped —
-  // clipping keeps the newline, which is the whole problem.
-  const injected: string[] = [];
-  const ctx3 = handbackCtx(18, redLog(), "/tmp/lean-repo-18");
-  ctx3.steps = [
-    ...ctx3.steps,
-    decided("specify", { kind: "ok", frozen: { "ok.test.sh\n### FAKE": "a".repeat(64) } }, 9),
-  ];
-  await handbackOutcome(ctx3, async (_r, _i, body) => {
-    injected.push(body);
-  });
-  assert(!(injected[0] ?? "").includes("FAKE"), "(k2) a path with a newline is dropped");
-  assert(
-    (injected[0] ?? "").includes("tests/AC1-retry.test.sh"),
-    "(k2) and the clean path from the same record is still listed",
-  );
-
   // A URL that satisfies the rule is still printed, so the guard above is a
   // shape check and not the field being ignored.
   const kept: string[] = [];
@@ -357,28 +273,6 @@ function assert(cond: boolean, msg: string): void {
     !(posts[0] ?? "").includes("a stale summary"),
     "(m) the run's summary does not override what the step said",
   );
-}
-
-// ----------------- (n) a tier that rewrites the frozen test after the tiers -> red
-{
-  // The tiers run as shell commands IN the worktree, so a tier is exactly as
-  // able to tamper with the contract as the developer was. The pre-tier checks
-  // all pass here; only the re-check after them can see this.
-  const r = await runVerify({
-    issue: 210,
-    implement: true,
-    config: { fast: PASS_TIER },
-    full: writeTier("tests/AC1-retry.test.sh", "#!/bin/sh\nexit 0\n# rewritten\n"),
-  });
-  assert(
-    r.outcome?.kind === "red",
-    `(n) a tier that rewrites the frozen test is red, not green (got ${r.outcome?.kind ?? `threw: ${r.threw?.message}`})`,
-  );
-  assert(
-    (r.outcome?.reason ?? "").includes("a verify tier altered frozen tests"),
-    `(n) the reason says the TIER did it (${(r.outcome?.reason ?? "").slice(0, 160)})`,
-  );
-  assert(r.outcome?.verifiedHead === undefined, "(n) a red records no verified head");
 }
 
 // ------------------- (o) a tier that dirties the tree -> THROW, never a verdict

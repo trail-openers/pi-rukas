@@ -26,7 +26,7 @@ import type { Executed } from "./verify-steps.ts";
 const TIER_REASON_PATTERNS = [
   // `runTier`: a project tier red at HEAD.
   /^verify\.([^ ]+) exited /,
-  // `baselineRedReason`, whole and composed after the frozen contract's clause.
+  // `baselineRedReason`, whole.
   /^baseline red: tier ([^ ]+) is red at the base commit /,
   // `flakeReason`, for the composed arms that carry a flake clause beside a real red.
   /^verify\.([^ ]+) was red on its first run /,
@@ -57,39 +57,6 @@ function failedTierNames(ran: readonly Executed[], armTier: string | undefined):
 }
 
 /**
- * The criteria the failing checks of this run's frozen contract answer for.
- *
- * A failing frozen path is mapped back through the contract's own criterion→files rows — and a path is only
- * counted where it stands at a TOKEN BOUNDARY of the check's text.
- */
-function failingCriteria(
-  tests: Executed,
-  testsOfRun: Record<string, string[]>,
-  commands: readonly string[],
-): string[] {
-  if (tests.kind !== "fail") return [...new Set(commands)];
-  // The failing check's own text, not the step's composed reason: a path quoted inside a test's own output
-  // is not evidence about which criterion failed.
-  const failing = Object.entries(testsOfRun)
-    .filter(([, files]) => files.some((file) => namesPath(tests.reason, file)))
-    .map(([id]) => id);
-  return [...new Set([...failing, ...commands])];
-}
-
-/**
- * Does this check's text NAME the path, as a path rather than as a word inside one? A path counts where it
- * stands at a token boundary.
- */
-function namesPath(text: string, file: string): boolean {
-  return new RegExp(`(?:^|[\\s(,=])${escapeRegExp(file)}(?:$|[^\\w./-])`).test(text);
-}
-
-/** Escape a repo-relative path for use inside a RegExp. */
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
  * The criterion ids the step's OWN `command` renderer composed. An id found at the front of that string
  * is one this step judged.
  */
@@ -105,10 +72,8 @@ export function commandCriterionIds(reason: string | undefined): string[] {
  * record's own caps (see `state-outcome-gates.ts`).
  */
 export function redAttribution(opts: {
-  tests: Executed;
   tiers: readonly Executed[];
   armTier: string | undefined;
-  testsOfRun: Record<string, string[]>;
   /** The step's own composed `command`-criterion failure string, if one fired. */
   commandsReason?: string;
 }): RedRecord | undefined {
@@ -118,7 +83,7 @@ export function redAttribution(opts: {
     RED_TIER_MAX_CHARS,
   );
   const criteria = clipNames(
-    failingCriteria(opts.tests, opts.testsOfRun, commandCriterionIds(opts.commandsReason)),
+    commandCriterionIds(opts.commandsReason),
     RED_CRITERIA_MAX,
     RED_CRITERIA_MAX_CHARS,
   );

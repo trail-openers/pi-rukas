@@ -52,8 +52,8 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> | undefine
 // ── (a) a handed-back run: exit 10, one document, the state, ≥1 NDJSON line.
 {
   const r = await verbRun(["7"], async () => ({
-    summary: "work-lean #7: handed-back (exit 10) — handler error at build",
-    result: fakeRun({ code: 10, state: "handed-back", steps: [step("ready"), step("build")] }),
+    summary: "work-lean #7: handed-back (exit 10) — handler error at direct",
+    result: fakeRun({ code: 10, state: "handed-back", steps: [step("ready"), step("direct")] }),
   }));
   assert(r.violations.length === 0, `handed-back: output contract (${r.violations.join("; ")})`);
   assert(r.code === 10, `handed-back exits 10 (got ${r.code})`);

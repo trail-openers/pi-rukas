@@ -23,11 +23,9 @@
  */
 import { BASELINE_RED_NAMES_CAP } from "../src/lean/verify-baseline-arm.ts";
 import { baselineRedReadNoNames } from "../src/lean/verify-baseline.ts";
-import { buildPrompt } from "../src/lean/build-prompt.ts";
 import { RED_REASON_TAIL_CLIP, clipReason } from "../src/lean/verify-deps.ts";
 import {
   ROOTS,
-  RED_ACCEPTANCE_TEST,
   runVerify,
 } from "./lib/lean-verify-fixture.ts";
 import { failLinesTier } from "./lib/lean-verify-tiers.ts";
@@ -185,52 +183,6 @@ const why = (r: { outcome?: { kind?: string }; threw?: Error }): string =>
     reason.includes("no failing test could be read from this output"),
     `(unreadable) the reason says so in plain words (${reason.slice(0, 260)})`,
   );
-  // End to end: the clause is the step's own, so the reader that decides the builder's instruction —
-  // the same predicate `buildPrompt` asks — says yes here. A clause that only LOOKED like the step's
-  // (project bytes, or a clipped-away list) gets the builder no such sentence.
-  assert(
-    baselineRedReadNoNames(reason),
-    `(unreadable) and the prompt's own test recognises it (${reason.slice(-70)})`,
-  );
-  const prompt = buildPrompt({
-    issue: 2621,
-    spec: {
-      problem: "The retry helper gives up on the first transient failure.",
-      size: "S",
-      criteria: [{ id: "AC1", text: "retries a transient failure twice", verify: "test" }],
-    },
-    frozenPaths: ["tests/AC1-retry.test.sh"],
-    worktree: "/tmp/wt",
-    attempt: 1,
-    reentry: reason,
-  });
-  assert(
-    /nothing to fix/i.test(prompt),
-    "(unreadable) and the builder is told there is nothing to fix from that text",
-  );
-}
-
-// --------------------------------------------------------------- (frozen arm)
-{
-  // The arm's OTHER refusal site: the frozen contract is red, so the reason carries the
-  // frozen clause beside the baseline sentence. The names still have to be there.
-  const r = await runVerify({
-    issue: 2622,
-    implement: true,
-    config: { fast: floodTier("frozen", [NAME_A]) },
-    headTierRedRuns: 2,
-    baseRedContract: true,
-    headTierOutput: flood([NAME_A]),
-    baseTierOutput: "Command failed: the base ran the tier\nunrelated base output\n",
-    frozenText: RED_ACCEPTANCE_TEST,
-  } as never);
-  const reason = r.outcome?.reason ?? "";
-  assert(r.outcome?.kind === "red", `(frozen) still a red (got ${why(r)})`);
-  assert(
-    reason.startsWith("frozen tests failing:"),
-    `(frozen) the contract's clause still leads (${reason.slice(0, 70)})`,
-  );
-  assert(reason.includes(NAME_A), `(frozen) and the head's failing line is still named (${reason.slice(0, 300)})`);
 }
 
 // -------------------------------------------------------------------- (tail)
@@ -348,20 +300,11 @@ const why = (r: { outcome?: { kind?: string }; threw?: Error }): string =>
     baseRedContract: true,
     headTierOutput: flood([NAME_A]),
     baseTierOutput: flood([]),
-    frozenText: RED_ACCEPTANCE_TEST,
   } as never);
   const reason = r.outcome?.reason ?? "";
   assert(
     r.outcome?.kind === "red",
     `(unchanged) a warnings-flooded head the base does not print is still refused (${why(r)})`,
-  );
-  assert(
-    reason.startsWith("frozen tests failing:"),
-    `(unchanged) the contract's clause leads (${reason.slice(0, 60)})`,
-  );
-  assert(
-    reason.includes("baseline red:"),
-    `(unchanged) the baseline verdict is told beside it, not instead of it (${reason.slice(0, 200)})`,
   );
   assert(
     stepList(reason).includes(NAME_A),

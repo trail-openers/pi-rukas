@@ -17,7 +17,6 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { DEFAULT_BUDGETS } from "../src/lean/config.ts";
 import { developerBashBoundSeconds } from "../src/review-bash-timeout.ts";
 import { isDeveloperRole } from "../src/review-bounds.ts";
 import { toolInactivityTimeoutMs } from "../src/spawn-support.ts";
@@ -223,15 +222,9 @@ import { assert, exit as failureExit } from "./merge-guard-helpers.ts";
         developerBashBoundSeconds() === DEVELOPER_BOUND,
         `the developer knob's default is ${DEVELOPER_BOUND}s / 900000 ms (got ${String(developerBashBoundSeconds())})`,
       );
-      // #2377's point: the bound must end the CALL before anything ends the child. The lean
-      // `specify` row used to be that ceiling (20 min); #2753 retired the shipped step minutes,
-      // so the specify row carries none and the ceiling a never-returning call meets first is
-      // the tool-silence detector. The default must stay strictly below it. In SECONDS on both
-      // sides, the unit `developerBashBoundSeconds` returns.
-      assert(
-        DEFAULT_BUDGETS.specify?.minutes === undefined,
-        "the lean specify row ships no minutes (#2753), so it is not the ceiling here",
-      );
+      // #2377's point: the bound must end the CALL before anything ends the child. The ceiling a
+      // never-returning call meets first is the tool-silence detector. The default must stay
+      // strictly below it. In SECONDS on both sides, the unit `developerBashBoundSeconds` returns.
       const toolSilenceSeconds = toolInactivityTimeoutMs() / 1000;
       assert(
         (developerBashBoundSeconds() ?? Number.POSITIVE_INFINITY) < toolSilenceSeconds,

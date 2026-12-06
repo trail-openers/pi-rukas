@@ -21,10 +21,10 @@
  * collapsed nested row to the real extractors, so a rename at either side reddens.
  */
 
-/** The specify/challenge child's acceptance-test declaration. */
+/** A nested tool name the credit filter recognises. No lean step files it any longer. */
 export const SUBMIT_TESTS_TOOL = "submit_tests";
 
-/** The build child's "these frozen tests cannot all pass together" report. */
+/** A nested tool name the credit filter recognises. No lean step files it any longer. */
 export const REPORT_BLOCKED_TOOL = "report_blocked";
 
 /**

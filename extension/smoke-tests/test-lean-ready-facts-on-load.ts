@@ -73,7 +73,7 @@ function seedReadyFacts(dir: string, issue: number, outcome: Record<string, unkn
         models: {},
         baseSha: FIXTURE_BASE_SHA,
         branch: `feature/issue-${String(issue)}`,
-        state: "specify",
+        state: "direct",
         counters: INITIAL_COUNTERS,
         steps: [STEP(issue, "ready", 0, "ok"), { key: `${String(issue)}:ready:1`, state: "ready", startedAt: CLOCK, endedAt: CLOCK, outcome: { kind: "ok", ...outcome } }],
         derivedSpec: CONTRACT,

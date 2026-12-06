@@ -8,11 +8,11 @@
  *
  * The step THROWS only for infrastructure that leaves no tree to fall through from: an unsafe ref, a
  * HEAD git could not name, or a tree it could not put at the base. A MISSING tree is not one of those —
- * it is created, through the same primitive `specify` uses, because the machine routes `ready + ok` here
- * past `specify`, `challenge` and `repair`, the three steps that primitive was otherwise wired for.
+ * it is created by the provisioning primitive (`ensureSpecifyWorktreeWithProvision`), because the machine
+ * routes `ready + ok` straight here.
  * The branch the tree is put on is the DERIVED one, `specifyBranch(run.branch, issue)`, as every sibling
- * step reads it: a fresh run's record carries no branch at all (`newRun` seeds `""`, and `specify` is the
- * step that normally fills it in), so an assertion on the raw field refuses a run that did nothing wrong.
+ * step reads it: a fresh run's record carries no branch at all (`newRun` seeds `""`, and no step fills it
+ * in before this one), so an assertion on the raw field refuses a run that did nothing wrong.
  * Every "the attempt bought nothing" answer — an empty reply, a child that only wrote tests, a child its
  * own ceiling stopped with nothing kept — comes back as `fell-through`, which is the route the run took
  * before this step existed.
@@ -57,7 +57,7 @@ const MINUTE_MS = 60_000;
 export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
   const { repoRoot, issue } = ctx;
   // The branch the run is ON, derived the way every sibling step derives it: `run.branch` is "" on a
-  // fresh run, because `specify` — the step that normally fills it — never ran on this route.
+  // fresh run, because no step before `direct` fills it.
   const branch = specifyBranch(ctx.run.branch, issue);
   try {
     assertSafeRef(branch);
@@ -66,8 +66,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   }
   // The tree, put at the run's base BEFORE the attempt's starting commit is read: `headBefore` is what
   // the fold diffs against and what a delivered head must DIFFER from, so a head read off a tree nobody
-  // provisioned is not the commit the attempt started from. Provisioning is the same primitive `specify`
-  // uses, so a fresh run and a re-entered one get the same tree: created at the base, or an owned
+  // provisioned is not the commit the attempt started from. Provisioning is the one primitive, so a fresh run and a re-entered one get the same tree: created at the base, or an owned
   // leftover reset to it, with the dependency links rebuilt. `allowAheadOfBase` is what makes a tree the
   // previous visit left on the run's branch safe to adopt rather than a directory to refuse.
   const wt = await provisionTree(deps, ctx, branch);
@@ -107,7 +106,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
 
   if (verdict.kind === "fell-through")
     return {
-      // `specify` proves its tests through a runner this run does not have.
+      // The test runner this run does not have.
       ...(notConfigured
         ? { kind: "no-runner", reason: noRunnerReason(verdict.reason ?? DIRECT_FELL_EMPTY) }
         : { kind: "fell-through", reason: verdict.reason }),
@@ -133,7 +132,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
  * Put the run's worktree at its base and hand back the path the attempt works in.
  *
  * A missing tree is CREATED — never a crash, because the answer to "there is no tree yet" is the tree.
- * A `problem` from provisioning is disclosure, not a verdict: `specify` reads it the same way (a step that
+ * A `problem` from provisioning is disclosure, not a verdict: the step reads it the same way (a step that
  * went ahead on an incomplete tree and said so), and this step's delivered outcome has no reason of its
  * own to carry it, so it is traced. Only a refusal — the primitive throwing, which is
  * `assertSpecifyWorktreeOwned` declining a directory it does not own, or a reset that could not prove the

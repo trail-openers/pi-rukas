@@ -51,9 +51,7 @@ const { assert, failures } = makeAssert();
     const handlers: LeanHandlers = {};
     const states: LeanState[] = [
       "ready",
-      "specify",
-      "build",
-      "challenge",
+      "direct",
       "verify",
       "publish",
       "review",
@@ -64,7 +62,7 @@ const { assert, failures } = makeAssert();
     for (const state of states) {
       handlers[state] = async () => {
         calls[state] = (calls[state] ?? 0) + 1;
-        if (state === "build" && buildCrashes) {
+        if (state === "direct" && buildCrashes) {
           // The crash lands AFTER the write-ahead, which is the only moment
           // that produces a step with no outcome — the case a resume must
           // recover from by re-running exactly that step.
@@ -81,14 +79,14 @@ const { assert, failures } = makeAssert();
     assert(first.state === "handed-back", "a thrown handler ends the run handed-back, not looping");
     assert(first.code === 10, "a handed-back run exits 10");
     assert(
-      (calls.ready ?? 0) === 1 && (calls.specify ?? 0) === 1,
+      (calls.ready ?? 0) === 1,
       "the steps before the crash ran once",
     );
-    assert((calls.build ?? 0) === 1, "the crashed step ran once before the run ended");
+    assert((calls.direct ?? 0) === 1, "the crashed step ran once before the run ended");
     const afterCrash = loadRun(dir, 9);
     assert(
       afterCrash !== undefined &&
-        afterCrash.steps.some((s) => s.state === "build" && s.outcome?.kind === "error"),
+        afterCrash.steps.some((s) => s.state === "direct" && s.outcome?.kind === "error"),
       "the crashed step is recorded with an error outcome, not left blank",
     );
 
@@ -101,7 +99,7 @@ const { assert, failures } = makeAssert();
       "re-driving a terminal run reports the same terminal state",
     );
     assert(
-      (calls.ready ?? 0) === 1 && (calls.build ?? 0) === 1,
+      (calls.ready ?? 0) === 1 && (calls.direct ?? 0) === 1,
       "a terminal run re-runs no handler at all",
     );
   } finally {
@@ -114,7 +112,7 @@ const { assert, failures } = makeAssert();
 {
   const { dir, cleanup } = tempDir();
   try {
-    // Drive to `build`, then write a state file by hand that has a build step
+    // Drive to `direct`, then write a state file by hand that has a direct step
     // with NO outcome: the exact bytes a process leaves behind when it dies
     // between the write-ahead and the outcome. Hand-building it is the point —
     // going through the engine would record the outcome the crash prevented.
@@ -125,13 +123,13 @@ const { assert, failures } = makeAssert();
       models: {},
       baseSha: FIXTURE_BASE_SHA,
       branch: "feature/issue-11",
-      state: "build",
+      state: "direct",
       // The counters the table reaches on the log below, DERIVED — `foldLog` over
-      // the two decided entries, not a literal. Under dispatch-billing the edge
-      // that entered `build` bills the round this visit is running, so the write-
-      // ahead of a build already stands one attempt past the counter a run carries
-      // at `ready`; a hand-typed 0 here is a snapshot the fold cannot reproduce, and
-      // the case would refuse the file it means to resume.
+      // the decided entry, not a literal. The edge that entered `direct` bills the
+      // round this visit is running, so the write-ahead of the direct step already
+      // stands one attempt past the counter a run carries at `ready`; a hand-typed
+      // 0 here is a snapshot the fold cannot reproduce, and the case would refuse
+      // the file it means to resume.
       counters: foldOf({
         schema: 1,
         issue: 11,
@@ -149,13 +147,6 @@ const { assert, failures } = makeAssert();
             endedAt: CLOCK,
             outcome: { kind: "ok" },
           },
-          {
-            key: "11:specify:0",
-            state: "specify",
-            startedAt: CLOCK,
-            endedAt: CLOCK,
-            outcome: { kind: "ok" },
-          },
         ],
       }).counters,
       steps: [
@@ -166,14 +157,7 @@ const { assert, failures } = makeAssert();
           endedAt: CLOCK,
           outcome: { kind: "ok" },
         },
-        {
-          key: "11:specify:0",
-          state: "specify",
-          startedAt: CLOCK,
-          endedAt: CLOCK,
-          outcome: { kind: "ok" },
-        },
-        { key: "11:build:0", state: "build", startedAt: CLOCK },
+        { key: "11:direct:0", state: "direct", startedAt: CLOCK },
       ],
     };
     mkdirSync(path.dirname(leanStateFile(dir, 11)), { recursive: true });
@@ -182,14 +166,17 @@ const { assert, failures } = makeAssert();
     const { handlers, calls } = scripted(HAPPY);
     const clock = ticking();
     const result = await runLean({ repoRoot: dir, issue: 11, handlers, now: clock.now });
-    assert(result.state === "landed", "a resume from a mid-step crash completes the run");
-    assert(calls.build === 1, "the crashed build step is re-run exactly once");
     assert(
-      calls.ready === undefined && calls.specify === undefined,
+      result.state === "handed-back",
+      "a resume from a mid-step crash completes the run, handed back as a direct-only run is",
+    );
+    assert(calls.direct === 1, "the crashed direct step is re-run exactly once");
+    assert(
+      calls.ready === undefined && calls.direct === 1,
       "completed steps are NOT re-run on resume",
     );
     const resumed = loadRun(dir, 11);
-    const buildSteps = resumed?.steps.filter((s) => s.state === "build") ?? [];
+    const buildSteps = resumed?.steps.filter((s) => s.state === "direct") ?? [];
     assert(
       buildSteps.length === 1,
       "the re-run reuses the crashed step rather than appending a second one",
@@ -199,7 +186,7 @@ const { assert, failures } = makeAssert();
       "the re-run keeps the original startedAt and adds an endedAt",
     );
     assert(
-      resumed?.state === "landed" && resumed.result?.code === 0,
+      resumed?.state === "handed-back" && resumed.result?.code === 10,
       "the resumed run persists its terminal result",
     );
   } finally {

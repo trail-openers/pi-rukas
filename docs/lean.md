@@ -12,7 +12,7 @@ One issue, one run, one state file. Each step decides its own verdict, the table
 in `machine.ts` decides where the run goes, and the step log is the record — not
 a model's recollection of what happened.
 
-    ready → specify → build → challenge → build → verify → publish → review → ci → land
+    ready → direct → publish → review → ci → land
 
 Every state in that walk has a handler. A review that fixed its head re-enters
 `verify` before it goes to `ci` — see [`review`](#the-steps).
@@ -20,20 +20,15 @@ Every state in that walk has a handler. A review that fixed its head re-enters
 | Step | Who | What it does |
 |---|---|---|
 | `ready` | driver | Proves the run's base is a commit, then judges the **repository's setup** there before the issue is read or any model is called: `.pi/work.json` present and loadable **at that sha**, `verify.test` set, and a roster that can get a report. A setup fault is the `setup` outcome: the run ends `handed-back` (exit 10) with no reporting step, so nothing is posted on the issue, and the headless result carries `failure.kind: "setup"` ([headless.md → The `failure` object](headless.md#the-failure-object)). Then it fetches the issue, parses its `pi-spec v1` block and judges readiness; a failure there, or a base that is not a commit, is a `fail` outcome. |
-| `direct` | builder (a `developer` child) | **One plain attempt at the issue before any oracle exists** (`PI_ENSEMBLE_LEAN_DIRECT_FIRST`, [configuration.md](configuration.md)). Default ON, `ready`'s `ok` comes here instead of to `specify`: one developer seat reads the problem statement and the criteria text, and its brief says the two things a build brief does not — that no acceptance test of this run exists yet, and that a test file it writes is reverted, so the attempt ships source only. There is no frozen-test section (none exists to name) and no `report_blocked` valve (that claim answers a question this seat has no frozen tests to ask). The fold is the build fold given an EMPTY frozen map plus the source-only rule, so a path the project would call a test is reverted by the reset and named on the report rather than kept: `specify`'s base stays the run's base commit and the frozen path can still run from it. A commit the fold made is **delivered** — to `publish` with the red marker set, so the PR goes out as a draft, and from there to `review`, which is the first verdict these bytes are judged by. The attempt's own gate runs as **telemetry on the step** and never routes: an unreadable tree, a toolchain canary that no longer judges, a roster that declines to grade or comes back red, a roster in which no test passed at head (`unknown`, never green, even when the base failed every one of the same tests: such a roster proves nothing about the head; the record counts the passing tests, and a stored green that cannot show one, including an older record whose failures reach the 200-name cap, certifies nothing, withholds the shadow certificate under `roster-no-pass` and is shown to the proof reviewer as `unknown`; the certificate's schema is 3, and a certificate stored under an older schema is dropped on load, never refused; in the proof-fix loop such a gate is read again for its test ids, and a round passes only when no id is new and every other leg says what it said before), a tier it could not start, a base probe it calls unusable and a command leg that could not run are each recorded with the leg's own words under `outcome.directVerify`, and the head is never discarded, never handed back, and never bills a builder for a red the mainline authored. Nothing kept — an empty answer, or a child that wrote only tests — **falls through** to `specify`, the route every run took before this step existed. The round is billed as the build round it is (the edge entering `direct` spends `buildAttempts`, because a developer went on the wire), and a ceiling-stopped child is re-bought at most once and only while that purse still has a round; a child that died mid-flight still delivers whatever the fold could keep. |
-| `specify` | adversary (a `developer` child) | Writes the acceptance tests and submits them. Before the adversary is dispatched, the step asks the project's runner one question with an empty probe file (removed again on every path): exit **0 or 5** is healthy; anything else — a runner that dies before collection, a hang, a runner that never started — is an **infrastructure hand-back** naming the command, not a verdict, and costs no dispatch. **The probe's name depends on the language it has to be readable in.** For every family but Python it is the hidden `.lean-runner-probe.test`, written outside the configured `verify.testDir` (at the worktree root when no test folder is configured or its parent is not on the tree) — hidden, so no `verify.testGlob` can mistake it for an acceptance test. For a project whose `verify.testGlob` names `.py` files it is a visible, dot-free `_lean_runner_probe.py` **inside** `verify.testDir`: a leading dot breaks pytest's default prepend import mode, so a hidden file is refused before the runner can report anything, and a Python probe has to be importable to prove the runner can run one. That name is checked against the project's own `testGlob` with the boundary's matcher, so a config that would collect the probe as a test is refused. **Exit 4 on the probe is read apart from the other failures**: it is the runner refusing the file it was handed, so the step records `the runner rejected the probe file (exit 4): <rendered command>` on the step's reason and dispatches the adversary anyway — the bench answered, and the thing that was refused is this step's own filename. **The probe's parent is containment-checked**: `realpath` must place it inside `realpath(worktree)`, or the probe goes to the root instead. The probe's name, its exit-4 reading and the containment check are governed by `PI_ENSEMBLE_LEAN_PREFLIGHT_PROBE_CONTAIN` for the containment check ([configuration.md](configuration.md)); the probe itself is unconditional (#2657 retired its switch). Submodules the base carries are populated after every reset (`clean -fdx` de-populates them), and by default they come from the SUPERPROJECT — its module store under `.git/modules/<path>`, else its populated checkout — with the source computed by the harness and never read from the base's `.gitmodules`, so an offline host is not a reason to hand back; only the first level is seeded, a deeper one is used only where the superproject already holds it, and a submodule this host never had is not fetched but disclosed by path in the step's reason — bounded to eight paths with the rest collapsed to `(+N more)` so a long list cannot push the disclosure off the end of a clipped reason, worded as what the superproject itself holds, and marking separately the case where the state could not be read at all (an unreadable read is a failure disclosed as one, never the clean answer an empty one would be). A submodule the step was ASKED to populate and could not is the same hand-back. Each submitted file is then run against the base commit; a file that passes there is dropped. Freeze a contract with no red test and the step returns `red-test-gap` and the run is **handed back** at exit 10 (`failure.kind: "red-test-gap"`), not refused: the run failed to write a falsifiable test, and a test that passes on the base may equally mean the criterion already holds there, which the handback comment says beside the evidence. A criterion the child **declared preserved** (`submit_tests` carrying `preserves: true`) is not that gap when the step's own red proof classified its file green on the base - that verdict is what the claim rests on, so it freezes as a must-pass file and `verify` runs it at head like any other acceptance test - while a declared row whose file is red on the base stays an ordinary red test and a declared row the proof could not classify is dropped with the same note an undeclared non-red file earns. An undeclared green file, a criterion with no file and a file that cannot fail keep the gap, and a spec whose every test criterion is preserved still hands back. The ids named in the handback comment and the PR body are the criteria whose must-pass file actually froze, in a clause of their own, so a declaration that changed nothing is never disclosed as a frozen guard; `PI_ENSEMBLE_LEAN_SPECIFY_PRESERVES=0` makes the schema, the prompt and the step's record the bytes from before the field existed ([configuration.md](configuration.md)). Submissions are read from the child's own `submit_tests` calls and from the ones a codemode script made inside them. The reason names which of the two happened: **`the child never submitted a test`** when the adversary ended without calling `submit_tests` at all, or **`criterion <id> has no red test`** when it submitted files that nothing proved red (each dropped file's reason following, e.g. `exited 0 on base`). That clause is the FIRST clause of every rule it appears in, so the handback comment and the step record both lead with the cause. A spec that fails readiness before any child is dispatched stays `no-red-test` and ends the run `not-ready` at exit 11; a project with no `verify.test` never reaches this step, since `ready` refuses it as a setup fault (exit 10). If the boundary dropped a submitted test, `specify` retries once with the refusal reasons in the adversary's prompt; if the adversary ended without calling `submit_tests` once while the spec has test criteria, it retries once with a fixed note telling it to submit — and that retry still fires on the never-submitted gap. Either way the second attempt is a fresh child, both are billed to the step, and the second attempt's result is final. In the first attempt, a child that called `submit_tests` for some test criteria and never for the others — with no unreadable call and no row the boundary refuses — is first asked once more, on its own session, for exactly the missing ids; the step's reason records the follow-up, and a child that still does not submit them gets the coverage gap (the re-ask is unconditional; #2657 retired its switch). Before freezing, the adversary is also asked — prompt text only — for requirements the issue implies but does not state, each grounded in a `path:line` at the base commit that the adversary is asked to cite but no gate verifies, and filed as an extra test case under the criterion it refines; an implied requirement never becomes a criterion of its own. |
-| `build` | builder (a `developer` child) | Makes the frozen tests pass. The frozen paths are named individually and marked untouchable. The brief also carries a `## The issue` section — the issue body the step read once for its own spec parse, its `pi-spec` block stripped and the rest fenced — between the problem and the criteria, because the criteria summarise that text and a requirement stated only in prose is otherwise invisible to the one seat that writes the code. The builder's own refusals — its lead, and a body that only restates its `problem` line — are consulted at its own call site, so the two oracle briefs render independently (`lean/issue-prose.ts`). At most 3 build rounds (`MAX_BUILD_ATTEMPTS`, `machine.ts`) — one round per **dispatched** build, billed on entering `build` and never on leaving it, so a red verify, a challenge's new tests and a child stopped by its own budget all draw from the same three. A builder whose turn bought nothing gets **one** continuation on its own session before the step says `the developer produced no change`: a turn that ended at the model's output-token limit (`stopReason: "length"`) with no tool call at all, or one clean turn (`stopReason: "stop"`) with no tool call and nothing for the change fold to commit. The judgement reads what the CHILD recorded — its stop reason, its tool calls, and the fold's answer — never its prose, and a `killCause`, an `errorStop`, a ceiling the step had already fired, any tool call, or a session path that has moved all take today's path with the refusal traced (`PI_ENSEMBLE_LEAN_BUILD_REASK`, [configuration.md](configuration.md)). A `blocked` outcome is the child's claim that its frozen contract cannot be met, of either shape the invitation names (the tests cannot all pass together, or one test cannot pass for a reason the statement contradicts - `PI_ENSEMBLE_LEAN_BLOCKED_SINGLE_CLAIM`), and it counts only once the driver has watched a named file come back red itself. |
-| `repair` | specify adversary | **One round, spent only when the driver proved the oracle wrong.** When `build`'s child reports the frozen acceptance tests cannot all pass together and the driver re-ran the named files itself and watched one come back red, the run buys this round instead of handing back on the spot. The seat is the adversary that WROTE the tests, dispatched in a tree reset to the commit the blocked report was judged at, and it is blind by construction: its brief carries the spec, the paths the report named, the driver's reasons and the output the driver executed — never the builder's diff, transcript or prose. What it submits is judged mechanically before it may replace anything: the file must be one the report named, must not be the frozen bytes, and must come back RED under the project's own runner in a real checkout of the run's base, on a case the frozen file never printed. An accepted replacement is frozen by this step's own primitive — one commit whose diff is exactly the named paths, hashes read back from the committed blobs — so `verify` holds the corrected oracle to the standard it held the original to. The round is billed on the edge that ENTERS it, so a refused, killed or undeliverable round is spent and cannot be re-bought; `repaired` rebuilds against the corrected contract and `refused` keeps the red marker, and a run that still cannot meet the contract hands back as a draft rather than publishing over a test the driver proved unsatisfiable. `PI_ENSEMBLE_LEAN_ORACLE_REPAIR=0` takes the step out entirely, and a honoured blocked report then ends the run at `handback` exactly as the release before the switch did ([configuration.md](configuration.md)). |
-| `challenge` | adversary | Tries to break the builder's claim with new tests. Runs at most once. New tests earn one more build round, within the same bound of at most 3 build rounds; none — or a round stopped by its own budget — go to verify. |
-| `verify` | driver | The run's own gate, no model in it: clean tree, frozen-test integrity (blobs still hash to their records), a compiler canary, every frozen test, then `verify.fast` / `verify.full`, then the spec's `command` criteria. `green` or `red`.  A tier red at HEAD re-runs once (a flake is excused on a green re-run); still red, it is re-run at the run's base commit in a throwaway checkout, and a base that is not red leaves the tier's own red standing. A base that IS red is excused by ONE rule, stated in full once and applied by both `verify` and `ci`: compare the WHOLE FAILURE LINES of both runs — every line each run printed, trimmed, with that run's own tree root stripped from the front of its path, and grade the tier `green` (the failures recorded as `preexistingFailures` and disclosed in the PR body) **only when every head line is one the base printed, verbatim** — not by colour alone, and over EVERY line the head printed, not merely the lines the classifier reads. Nothing else is folded, normalised or discounted. The refusals beside it: any line past the classifier's own scan window on either side; a tier whose re-run or a base run that observed nothing; a base red shaped like an unprovisioned tree; two trees that are one tree; an empty recognised set on either side; a record the step log's reader would refuse — every one of these keeps the `baseline red:` hand-back; the frozen acceptance tests green is a precondition of grading an excuse at all. What hands back, by design: any head line the base did not print, INCLUDING the ones the classifier cannot read — a bare `killed` or `Exit code: 1`, a jest `●` block, a `# not ok 9` TAP comment, a zero-width character inside a name — so too a PR that adds passing tests to a suite already red at base (its pass-count summary is a head-only line), renumbered TAP/bats output, a moved pass-count or duration line, and a `Command failed: <cmd>` echo that quotes a command other than the one both runs ran. Every one is a hand-back, never a green. Neither arm bills a build round. | **The project's own tests are a fourth thing the step judges** (#2428, #2439; #2657 retired the switch that took the arm out): after the frozen tests and before the tiers, `verify` runs the project's pre-existing suite — every file `verify.testDir` + `verify.testGlob` names at the run's BASE commit **at any depth below it** (#2439: the listing is recursive, because a real project keeps its tests under `tests/unit/` and a package-internal directory, and the record lists at most 200 of them while `fileCount` carries the true number) — matched on the BASENAME and listed with `git ls-tree` so a file the run added is never called pre-existing, through `verify.roster`, or the command DERIVED from `verify.test` by deleting one whole-word `{file}` and appending `--junitxml={report} {dir}` (so `pytest -q {file}` becomes `pytest -q --junitxml={report} {dir}`, never a run against a path literally called `{file}`), read through its JUnit report for the per-test names. It runs once in the worktree, and once in a throwaway checkout of the base **only when the head run failed a test**: a head run the roster accepted with nothing failing has no comparison left for a base suite to make, so the base leg is skipped and the record says so (`baseSkipped`, `baseTotal` 0) rather than showing a base nobody ran. The same argument skips a **configured `verify.full` tier** whose words are exactly the roster's command minus the roster's own two additions (#2620): one accepted green head run of that command that exited 0 already produced the verdict, so the tier loop does not execute it again, the record says `fullSatisfied`, and the green reason leads with `verify.full was not run again — the roster's head run covered it`. The comparison is word-for-word against the roster's own argv, with one allowance (`PI_ENSEMBLE_LEAN_FULL_TIER_OPERAND`, on by default): the report pair the step appended — `--junitxml` over its report, then the tree, whether the flag is its own word or glued to its path — is the only thing the tier may leave out, and in its place the tier may name one directory of that tree — either the path the renderer itself spelled under it, or a single relative segment in the same shape `verify.testDir` admits for a configured test directory — because a project's full tier is its own runner pointed at a directory and the whole-tree run covered it. A bare word unrelated to the tree, an absolute path, a parent segment, `./tests`, a nested path or a trailing slash is a different operand and runs. Wherever that pair is the project's own writing rather than the step's addition, nothing was left out and the tier must be the command verbatim. The tier runs as today on any other difference — quoting, an extra flag, a shell chain, an env prefix — or a red roster head. Recursion is the ROSTER's boundary alone — `verify.testDir`/`verify.testGlob` still refuse a submitted acceptance test that is not directly inside `testDir`. The report is the ONLY source of those names: a bounded output tail carries a summary and elides every per-failure marker, so a roster built from one would report zero tests and read as a pass. The verdicts, in order of precedence: a name the base passed and head fails is a **red naming the test**, and the roster outranks the whole-line baseline excuse above, in `verify`'s tiers and in `ci`'s full tier alike — a line match may not excuse a regression the roster watched happen (the tier's raw failure line is compared with the roster's JUnit label, so this fires only for a runner whose failure line is its label; pytest's, cargo's and go's are not); a name that failed at the base on both sides is **not charged**; a name head fails that the base neither passed nor failed is this run's, because the base cannot vouch for it. Then the **base version of every pre-existing test file the run edited** is re-run against the head code (`git show <base>:<path>` put at the file's own path for its run and the head copy — bytes, mode and mtime — put back after, so the gate's own bytes are never reported as a tier leaving the tree dirty, and a runner that only runs a file where it lives (a cargo wrapper, pytest's conftest) sees the path it knows): a file whose base version is red there is a contract the run changed under its own tests' feet — no build round can make the old expectation pass, so it is not a red: the step records it under `projectRoster.baseVersionRed` (at most 20 files; more is a hand-back) and the run goes on to review. Every review seat — the adversarial reviewer and the lenses, on both passes — also reads the roster's summary off the newest green `verify`: the tests run at head and at the base, the base-failing names and the newly failing ones (at most 50 names each, beside the record's count, which is a floor once a list reaches the record's 200-name cap; a full base list makes the newly failing comparison `not determinable`), or `Project tests: not run` when that verify carries no roster (`lean/review-roster.ts`). Every review seat is told which files need an explicit acceptance; the adversarial reviewer grants one by ending its reply with ONE fenced block whose info string is exactly `lean-test-accept v1`, holding a JSON array of `{"path", "reason"}` — a structured record, never prose — which the step records as `review.accepted`, each entry bound to the head that pass read. Land passes only when the NEWEST decided review accepts every such file on the head the newest green `verify` certified, so an earlier review's grant, or one about bytes a later push replaced, never carries; otherwise the run hands back naming each file (`lean/review-test-accept.ts`). What hands back rather than grading: no `verify.test` and no pair to enumerate or run with, an empty enumeration, a runner that wrote no report, a report naming no test, a run with no exit status, and an edited file whose base version cannot be read — each `VerifyInfraError` at exit 10, none of them a red and none of them a green, because a gate that rests on tests nobody ran is the failure this step exists to refuse. And the land gate reads the RECORD, not the verdict: a newest green `verify` with no `projectRoster`, an empty one, or one whose `baseVersionRed` files the newest review did not accept, does not reach `landed`, and the refusal names the roster rather than saying "verify not green". The lever: [configuration.md](configuration.md); parser, the recursive listing, both runs and the comparison: `extension/src/lean/verify-roster.ts`.
-| `review` | both gates, driver-routed | The run's gate. One report-only adversarial pass and one six-lens round at a resolved commit from origin — the full review. Only a blocking verdict from the adversarial gate, or a lens row at the run's resolved review threshold, buys the wave: ONE fixer, given every blocking finding at once, in a disposable worktree of its own, then ONE re-review — the whole branch when pass 1 carried a CRITICAL (a row in either tier, `reported` or the discounted `advisory`), since the layer retires that class on a complete full round only and a delta can never clear it; otherwise a delta over the fix, which answers each blocking row ADDRESSED or NOT ADDRESSED. That upgrade REPLACES the delta round. An `REVIEW_INCOMPLETE` re-review is re-bought ONCE, behind a FRESH read of the step clock (a step already past its bound routes `fixed`, disclosed, rather than throwing); a round-cap or streak verdict is another component's budget and buys nothing. There is no second wave. Both gates clean passes, on one of two kinds: `done` when no fix wave ran, which goes to `ci`, or `fixed` when the wave integrated and pushed commits, which goes back through `verify` — the green `ci` demands has to be about the head the PR stands on. Anything else throws and the run hands back, with a named cause: a blocking finding the wave did not address, a CRITICAL the fix introduced, a fix that changed nothing, a round that ran no lens, a gate with no verdict, a re-review that did not range over the fix, a fixer that rewrote the frozen contract, a child its budget stopped. **What the review children see:** all three seats — the six lenses, the adversarial reviewer and the fixer — read the issue's prose with its `pi-spec v1` block stripped and bounded like any other issue block, and the spec's acceptance criteria as their **own section, printed in full**, so a long statement can no longer cut the criteria (or the statement's own tail) by competing with the block for one bound; that section opens with the spec's **`problem`**, printed in full under its own cap beside the list under its own, each saying which of the two was cut (`…(problem truncated)` / `…(criteria truncated)`), so a statement past the prose bound still reaches every seat. A spec that parses with no criteria renders no section at all — the statement is gated on at least one row beside it, so the seat keeps today's raw bounded fallback — and on a real run that shape cannot arrive: `readiness()` (`lean/spec.ts`) refuses a spec with no acceptance criteria at the `ready` step, before any review seat is bought. An issue with no parsable block, or with an unterminated fence, gets no criteria section and the prose exactly as before. |
-| `ci` | driver | Observes the pipeline: the forge's required-check verdict (`mergeStateStatus` + `gh pr checks`) read at the PR head, and the project's full tier run in the run's worktree — both about the newest decided `verify`'s `verifiedHead`, which the disk is re-read against immediately before the tier. The forge is **polled**, not read once: both reads re-issue every 60 s while any row is still running (`pending`/`queued`/`in_progress`/`waiting`, or a state this step has never seen), because a check that has not finished is not a check that failed and grading one red spends a build round on code that is not broken. `green` needs `mergeStateStatus` `CLEAN` with every row passing; `red` names the rows that actually failed or came in `skipped`/`neutral`, or reports a PR that is not `OPEN`, no rows at all, or a head that moved off the verified one — the head is re-read on every poll and the poll that sees the move settles the step. The wait is bounded by `budgets.ci.minutes` (the tier keeps its own separate bound of the same size afterwards), and a wait that expires — or reaches the run's cycle deadline — **throws** `VerifyInfraError` naming the checks that never finished, so the run hands back instead of taking a build round; a worktree that has moved off that head throws too.  A red full tier is excused by the same LINE rule `verify` applies — every WHOLE FAILURE LINE the shared classifier reads from the head run, trimmed and with its tree root stripped, printed verbatim by the base, from a tier run that observed the work: a killed, un-startable or buffer-overflowed full tier never excuses, it keeps its red. `ci` always re-probes the base in its own throwaway checkout and excuses only on that probe's output; it never replays a `verify` record, and no recorded `baseNames`-style set — not even a byte-identical command from the newest decided verify — buys it a shorter path; the newest verify's project-test roster can only refuse the excuse, for a name it saw passing (the `verify` row above says when that comparison fires). The cost is one extra tier run per red full tier. |
+| `direct` | builder (a `developer` child) | **The one attempt at the issue.** `ready`'s `ok` comes here: one developer seat reads the problem statement and the criteria text, and its brief says that no acceptance test of this run exists, and that a test file it writes is reverted, so the attempt ships source only. The fold keeps source only, so a path the project would call a test is reverted by the reset and named on the report rather than kept. A commit the fold made is **delivered** — to `publish` with the red marker set, so the PR goes out as a draft, and from there to `review`, which is the first verdict these bytes are judged by. The attempt's own gate runs as **telemetry on the step** and never routes: an unreadable tree, a toolchain canary that no longer judges, a roster that declines to grade or comes back red, a roster in which no test passed at head (`unknown`, never green, even when the base failed every one of the same tests: such a roster proves nothing about the head; the record counts the passing tests, and a stored green that cannot show one, including an older record whose failures reach the 200-name cap, certifies nothing, withholds the shadow certificate under `roster-no-pass` and is shown to the proof reviewer as `unknown`; the certificate's schema is 3, and a certificate stored under an older schema is dropped on load, never refused; in the proof-fix loop such a gate is read again for its test ids, and a round passes only when no id is new and every other leg says what it said before), a tier it could not start, a base probe it calls unusable and a command leg that could not run are each recorded with the leg's own words under `outcome.directVerify`, and the head is never discarded, never handed back, and never bills a builder for a red the mainline authored. Nothing kept — an empty answer, or a child that wrote only tests — **hands back** as `direct-empty` (exit 10, [headless.md](headless.md)). The round is billed as the build round it is (the edge entering `direct` spends `buildAttempts`, because a developer went on the wire), and a ceiling-stopped child is re-bought at most once and only while that purse still has a round; a child that died mid-flight still delivers whatever the fold could keep. Submodules the base carries are populated after every reset (`clean -fdx` de-populates them), and by default they come from the SUPERPROJECT — its module store under `.git/modules/<path>`, else its populated checkout — with the source computed by the harness and never read from the base's `.gitmodules`, so an offline host is not a reason to hand back; only the first level is seeded, a deeper one is used only where the superproject already holds it, and a submodule this host never had is not fetched but disclosed by path in the step's reason — bounded to eight paths with the rest collapsed to `(+N more)` so a long list cannot push the disclosure off the end of a clipped reason, worded as what the superproject itself holds, and marking separately the case where the state could not be read at all (an unreadable read is a failure disclosed as one, never the clean answer an empty one would be). A submodule the step was ASKED to populate and could not is the same hand-back. |
+| `verify` | driver | The run's own gate, no model in it: clean tree, a compiler canary, then `verify.fast` / `verify.full`, then the spec's `command` criteria. `green` or `red`.  A tier red at HEAD re-runs once (a flake is excused on a green re-run); still red, it is re-run at the run's base commit in a throwaway checkout, and a base that is not red leaves the tier's own red standing. A base that IS red is excused by ONE rule, stated in full once and applied by both `verify` and `ci`: compare the WHOLE FAILURE LINES of both runs — every line each run printed, trimmed, with that run's own tree root stripped from the front of its path, and grade the tier `green` (the failures recorded as `preexistingFailures` and disclosed in the PR body) **only when every head line is one the base printed, verbatim** — not by colour alone, and over EVERY line the head printed, not merely the lines the classifier reads. Nothing else is folded, normalised or discounted. The refusals beside it: any line past the classifier's own scan window on either side; a tier whose re-run or a base run that observed nothing; a base red shaped like an unprovisioned tree; two trees that are one tree; an empty recognised set on either side; a record the step log's reader would refuse — every one of these keeps the `baseline red:` hand-back. What hands back, by design: any head line the base did not print, INCLUDING the ones the classifier cannot read — a bare `killed` or `Exit code: 1`, a jest `●` block, a `# not ok 9` TAP comment, a zero-width character inside a name — so too a PR that adds passing tests to a suite already red at base (its pass-count summary is a head-only line), renumbered TAP/bats output, a moved pass-count or duration line, and a `Command failed: <cmd>` echo that quotes a command other than the one both runs ran. Every one is a hand-back, never a green. Neither arm bills a build round. | **The project's own tests are a fourth thing the step judges** (#2428, #2439): before the tiers, `verify` runs the project's pre-existing suite — every file `verify.testDir` + `verify.testGlob` names at the run's BASE commit **at any depth below it** (#2439: the listing is recursive, because a real project keeps its tests under `tests/unit/` and a package-internal directory, and the record lists at most 200 of them while `fileCount` carries the true number) — matched on the BASENAME and listed with `git ls-tree` so a file the run added is never called pre-existing, through `verify.roster`, or the command DERIVED from `verify.test` by deleting one whole-word `{file}` and appending `--junitxml={report} {dir}` (so `pytest -q {file}` becomes `pytest -q --junitxml={report} {dir}`, never a run against a path literally called `{file}`), read through its JUnit report for the per-test names. It runs once in the worktree, and once in a throwaway checkout of the base **only when the head run failed a test**: a head run the roster accepted with nothing failing has no comparison left for a base suite to make, so the base leg is skipped and the record says so (`baseSkipped`, `baseTotal` 0) rather than showing a base nobody ran. The same argument skips a **configured `verify.full` tier** whose words are exactly the roster's command minus the roster's own two additions (#2620): one accepted green head run of that command that exited 0 already produced the verdict, so the tier loop does not execute it again, the record says `fullSatisfied`, and the green reason leads with `verify.full was not run again — the roster's head run covered it`. The comparison is word-for-word against the roster's own argv, with one allowance (`PI_ENSEMBLE_LEAN_FULL_TIER_OPERAND`, on by default): the report pair the step appended — `--junitxml` over its report, then the tree, whether the flag is its own word or glued to its path — is the only thing the tier may leave out, and in its place the tier may name one directory of that tree — either the path the renderer itself spelled under it, or a single relative segment in the same shape `verify.testDir` admits for a configured test directory — because a project's full tier is its own runner pointed at a directory and the whole-tree run covered it. A bare word unrelated to the tree, an absolute path, a parent segment, `./tests`, a nested path or a trailing slash is a different operand and runs. Wherever that pair is the project's own writing rather than the step's addition, nothing was left out and the tier must be the command verbatim. The tier runs as today on any other difference — quoting, an extra flag, a shell chain, an env prefix — or a red roster head. Recursion is the ROSTER's boundary alone — `verify.testDir`/`verify.testGlob` still refuse a submitted acceptance test that is not directly inside `testDir`. The report is the ONLY source of those names: a bounded output tail carries a summary and elides every per-failure marker, so a roster built from one would report zero tests and read as a pass. The verdicts, in order of precedence: a name the base passed and head fails is a **red naming the test**, and the roster outranks the whole-line baseline excuse above, in `verify`'s tiers and in `ci`'s full tier alike — a line match may not excuse a regression the roster watched happen (the tier's raw failure line is compared with the roster's JUnit label, so this fires only for a runner whose failure line is its label; pytest's, cargo's and go's are not); a name that failed at the base on both sides is **not charged**; a name head fails that the base neither passed nor failed is this run's, because the base cannot vouch for it. Then the **base version of every pre-existing test file the run edited** is re-run against the head code (`git show <base>:<path>` put at the file's own path for its run and the head copy — bytes, mode and mtime — put back after, so the gate's own bytes are never reported as a tier leaving the tree dirty, and a runner that only runs a file where it lives (a cargo wrapper, pytest's conftest) sees the path it knows): a file whose base version is red there is a contract the run changed under its own tests' feet — no build round can make the old expectation pass, so it is not a red: the step records it under `projectRoster.baseVersionRed` (at most 20 files; more is a hand-back) and the run goes on to review. Every review seat — the adversarial reviewer and the lenses, on both passes — also reads the roster's summary off the newest green `verify`: the tests run at head and at the base, the base-failing names and the newly failing ones (at most 50 names each, beside the record's count, which is a floor once a list reaches the record's 200-name cap; a full base list makes the newly failing comparison `not determinable`), or `Project tests: not run` when that verify carries no roster (`lean/review-roster.ts`). Every review seat is told which files need an explicit acceptance; the adversarial reviewer grants one by ending its reply with ONE fenced block whose info string is exactly `lean-test-accept v1`, holding a JSON array of `{"path", "reason"}` — a structured record, never prose — which the step records as `review.accepted`, each entry bound to the head that pass read. Land passes only when the NEWEST decided review accepts every such file on the head the newest green `verify` certified, so an earlier review's grant, or one about bytes a later push replaced, never carries; otherwise the run hands back naming each file (`lean/review-test-accept.ts`). What hands back rather than grading: no `verify.test` and no pair to enumerate or run with, an empty enumeration, a runner that wrote no report, a report naming no test, a run with no exit status, and an edited file whose base version cannot be read — each `VerifyInfraError` at exit 10, none of them a red and none of them a green, because a gate that rests on tests nobody ran is the failure this step exists to refuse. And the land gate reads the RECORD, not the verdict: a newest green `verify` with no `projectRoster`, an empty one, or one whose `baseVersionRed` files the newest review did not accept, does not reach `landed`, and the refusal names the roster rather than saying "verify not green". The lever: [configuration.md](configuration.md); parser, the recursive listing, both runs and the comparison: `extension/src/lean/verify-roster.ts`.
+| `review` | both gates, driver-routed | The run's gate. One report-only adversarial pass and one six-lens round at a resolved commit from origin — the full review. Only a blocking verdict from the adversarial gate, or a lens row at the run's resolved review threshold, buys the wave: ONE fixer, given every blocking finding at once, in a disposable worktree of its own, then ONE re-review — the whole branch when pass 1 carried a CRITICAL (a row in either tier, `reported` or the discounted `advisory`), since the layer retires that class on a complete full round only and a delta can never clear it; otherwise a delta over the fix, which answers each blocking row ADDRESSED or NOT ADDRESSED. That upgrade REPLACES the delta round. An `REVIEW_INCOMPLETE` re-review is re-bought ONCE, behind a FRESH read of the step clock (a step already past its bound routes `fixed`, disclosed, rather than throwing); a round-cap or streak verdict is another component's budget and buys nothing. There is no second wave. Both gates clean passes, on one of two kinds: `done` when no fix wave ran, which goes to `ci`, or `fixed` when the wave integrated and pushed commits, which goes back through `verify` — the green `ci` demands has to be about the head the PR stands on. Anything else throws and the run hands back, with a named cause: a blocking finding the wave did not address, a CRITICAL the fix introduced, a fix that changed nothing, a round that ran no lens, a gate with no verdict, a re-review that did not range over the fix, a child its budget stopped. **What the review children see:** all three seats — the six lenses, the adversarial reviewer and the fixer — read the issue's prose with its `pi-spec v1` block stripped and bounded like any other issue block, and the spec's acceptance criteria as their **own section, printed in full**, so a long statement can no longer cut the criteria (or the statement's own tail) by competing with the block for one bound; that section opens with the spec's **`problem`**, printed in full under its own cap beside the list under its own, each saying which of the two was cut (`…(problem truncated)` / `…(criteria truncated)`), so a statement past the prose bound still reaches every seat. A spec that parses with no criteria renders no section at all — the statement is gated on at least one row beside it, so the seat keeps today's raw bounded fallback — and on a real run that shape cannot arrive: `readiness()` (`lean/spec.ts`) refuses a spec with no acceptance criteria at the `ready` step, before any review seat is bought. An issue with no parsable block, or with an unterminated fence, gets no criteria section and the prose exactly as before. |
+| `ci` | driver | Observes the pipeline: the forge's required-check verdict (`mergeStateStatus` + `gh pr checks`) read at the PR head, and the project's full tier run in the run's worktree — both about the newest decided `verify`'s `verifiedHead`, which the disk is re-read against immediately before the tier. The forge is **polled**, not read once: both reads re-issue every 60 s while any row is still running (`pending`/`queued`/`in_progress`/`waiting`, or a state this step has never seen), because a check that has not finished is not a check that failed and grading one red hands the run back on code that is not broken. `green` needs `mergeStateStatus` `CLEAN` with every row passing; `red` names the rows that actually failed or came in `skipped`/`neutral`, or reports a PR that is not `OPEN`, no rows at all, or a head that moved off the verified one — the head is re-read on every poll and the poll that sees the move settles the step. The wait is bounded by `budgets.ci.minutes` (the tier keeps its own separate bound of the same size afterwards), and a wait that expires — or reaches the run's cycle deadline — **throws** `VerifyInfraError` naming the checks that never finished, so the run hands back; a worktree that has moved off that head throws too.  A red full tier is excused by the same LINE rule `verify` applies — every WHOLE FAILURE LINE the shared classifier reads from the head run, trimmed and with its tree root stripped, printed verbatim by the base, from a tier run that observed the work: a killed, un-startable or buffer-overflowed full tier never excuses, it keeps its red. `ci` always re-probes the base in its own throwaway checkout and excuses only on that probe's output; it never replays a `verify` record, and no recorded `baseNames`-style set — not even a byte-identical command from the newest decided verify — buys it a shorter path; the newest verify's project-test roster can only refuse the excuse, for a name it saw passing (the `verify` row above says when that comparison fires). The cost is one extra tier run per red full tier. |
 | `land` | driver | The one irreversible act. Refuses unless the run may merge ([below](#who-may-say-that-a-run-merges)), no path a person has to merge changed, a review completed on that exact head and left no blocking finding, the forge's merge evidence is clean, and the PR head equals the verified head; then merges squashed through the adapter, pinned to that head, and reads the result back. `merged` or `refused`; it never throws. |
 | `handback` | driver | Ships the last verified head, then posts one issue comment saying what the run still needs and ends the run. |
 
 Three refusals sit beside the main line: `decline` posts the rules an unreadable,
-missing or unready spec failed and ends the run `not-ready` (a test `specify`'s own child
-could not prove red is a handback, not one of these), a `setup` refusal at `ready`
+missing or unready spec failed and ends the run `not-ready`, a `setup` refusal at `ready`
 ends it `handed-back` naming the repository's fault and posting nothing, and any
 handler that throws ends the run `handed-back` with `handler error at <state>: …`.
 
@@ -42,7 +37,7 @@ engine re-reads its own log — the newest decided `verify` **and** `ci` must bo
 be green and no `draft` marker may be standing. Green is the only verdict that
 clears a draft.
 
-Every child lean dispatches — the `developer` seats (adversary, builder, fixer),
+Every child lean dispatches — the `developer` seats (the direct builder, fixer),
 the `code-review-specialist` lenses, and the `adversarial-developer` pass — runs
 with no forge login of its own, whether or not the host holds a token: the process
 that dispatches the child binds a forge-read broker for every role but `ops`
@@ -115,8 +110,7 @@ does not infer scope, criteria or size from prose.
 | `scope` | optional object | `paths` (may touch) and `out` (must not), both `string[]`. |
 | `size` | `"S"`, `"M"` or `"L"` | `L` is refused: *"size L is too large for one run — split it"*. |
 
-Verify kinds: **`test`** — an acceptance test proves it, and only `test`
-criteria may have frozen files submitted against them. **`command`** — must
+Verify kinds: **`test`** — an acceptance test proves it. **`command`** — must
 carry a non-empty `command`, which the gate executes and records separately; a
 `command` criterion the gate could not run holds the PR as a draft.
 **`manual`** — nobody can check it, so the PR is always a draft.
@@ -230,8 +224,7 @@ an authored one is worth:
   `lean-derive-publish.ts`.
 - **A sentence that only asks existing checks to keep passing is a guard, not a
   criterion.** It is green on the base, so a red test for it cannot exist. Derive sets
-  such sentences beside the criteria (`derivedSpec.guards`), `specify` never asks a
-  red test of them, and the run's full verify tier enforces them at `ci`. A ticket
+  such sentences beside the criteria (`derivedSpec.guards`), no red test is asked of them, and the run's full verify tier enforces them at `ci`. A ticket
   whose every sentence is a guard has nothing to build, so it declines not-ready
   (exit 11) with that reason rather than handing back. Source:
   `lean/derive-guards.ts`.
@@ -331,66 +324,15 @@ or `ready` refuses the run.
 - **`version`** — must be exactly `1`; anything else, including absent, is
   invalid.
 - **`verify.fast` / `verify.full`** — shell strings run with `cwd` at the
-  worktree root, fast before full — the first red tier ends the loop, and it is
-  reported beside a red frozen contract rather than behind it, each under its own
+  worktree root, fast before full — the first red tier ends the loop, each under its own
   30-minute bound. A committed `.pi/verify-cmd` is the fallback for the full
   tier **only when `work.json` is absent** — the loader's answer, which a lean
   run never reaches, since `ready` refuses an absent `work.json`; detection
   (`PI_ENSEMBLE_LEAN_DETECT_VERIFY=1`) answers only when both are absent.
-- **`verify.test`** — the per-file runner template `specify` uses to prove a
-  test red on the base: argv form, never a shell, exactly one whole-word
-  `{file}`. The same template answers the runner preflight before the adversary
-  is dispatched (see the `specify` row above), so a runner that cannot collect a
-  test at all hands the run back at exit 10 rather than declining the issue — and
-  every `specify` pays one extra runner invocation for that answer, bounded at
-  120 s. The probe it renders into is a hidden dotfile for every language family
-  but Python, where the runner has to be able to IMPORT the file: a `.py`
-  `testGlob` gets a visible `_lean_runner_probe.py` inside `verify.testDir`, and an
-  exit 4 on THAT python probe is disclosed as the runner rejecting the probe rather
-  than handed back — on the hidden probe an exit 4 stays the hand-back, because a
-  file with no extension really is one the runner was shown and would not run
-  (`PI_ENSEMBLE_LEAN_PREFLIGHT_PROBE_CONTAIN=0` puts the old
-  path rules back). The probe and the reset's submodule seeding are unconditional
-  (#2657 retired their switch). A project that configures no `verify.test` never gets that
-  far: `ready` refuses the run as a setup fault before any step reads the template.
-  The template is read by **four** steps, not one, and each answers a different
-  question: `specify` proves a submitted file red with it, `challenge` hands it to
-  its own adversary, `verify` runs the frozen tests through it and then the spec's
-  `command` criteria, and `build` re-runs a child's "these tests cannot all pass
-  together" report with it — a missing template there is only traced, and the
-  report is ignored. `ready` refuses a run with no template as a setup fault
-  before any of the four runs, whatever the spec's criteria — the steps' own
-  refusals (`specify`'s `no test runner configured (.pi/work.json verify.test)`,
-  `challenge`'s infrastructure throw, the `command` tier's `no verify.test runner
-  template is configured for the spec's command criteria`) answer only a record
-  that reached them without one. A project with no test runner points the
-  template at the file itself — `"verify": { "test": "sh {file}" }` — which
-  satisfies every one of those reads without a runner. With the roster on, that
-  setup also needs either a `verify.testDir` (or `verify.testDirs`) +
-  `verify.testGlob` pair and a `verify.roster` that reports on it, or
-  `ready` checks only the `verify.roster`,
-  and a roster with no pair to enumerate hands back at every `verify`.
-  Two caveats travel with that choice. A `command` criterion is run through the
-  template in **argv form**, and `command` is itself accepted only as a plain
-  repo-relative file path: anything else (a command line, a metacharacter, a path
-  outside the normalised repo-relative form, a file that changed since the base) is
-  recorded as *not runnable* — never red, never passed — and `publish` keeps the PR
-  a draft. And `sh {file}` executes the file, so a criterion's file must be a
-  script `sh` can run and must exit **0** to count as held.
-- **`verify.testDir` / `verify.testGlob`** — a pair or neither: where the
-  adversary's acceptance tests live and what they are called, so the frozen
-  tests land where your own CI runs them. A repo with several test roots (one
-  `tests/` per package of a cargo workspace) sets **`verify.testDirs`** — an
-  array of directories, each held to `testDir`'s rules — in place of `testDir`;
-  setting both is refused. The one `testGlob` names the files in every root: a
-  submitted test must sit directly inside one of them, the prompts name them
-  all, the project roster lists every root at the base commit, and the runner
-  preflight probes once, in (or beside) the first listed root present in the
-  worktree.
-  A test inside an implementation file (Rust's `#[cfg(test)]` module in
-  `src/*.rs`, a doctest) cannot be frozen: a frozen test is a whole file, and
-  freezing the file that holds the code would lock the code the build must
-  change. Such tests reach a run only through `verify.fast` / `verify.full`.
+- **`verify.test`** — the per-file runner template: argv form, never through a shell, exactly one whole-word `{file}`. `ready` requires it, whatever the spec's criteria. A project with no test runner points it at the file itself — `"verify": { "test": "sh {file}" }` — which needs no runner. `verify` runs the spec's `command` criteria through it, and with the roster on it is the source of the derived roster command.
+  A `command` criterion is run through the template in **argv form**, and `command` is itself accepted only as a plain repo-relative file path: anything else (a command line, a metacharacter, a path outside the normalised repo-relative form, a file that changed since the base) is recorded as *not runnable* — never red, never passed — and `publish` keeps the PR a draft. And `sh {file}` executes the file, so a criterion's file must be a script `sh` can run and must exit **0** to count as held.
+  With the roster on (the default), that setup also needs a `verify.testDir` (or `verify.testDirs`) + `verify.testGlob` pair to enumerate, and a `verify.roster` that reports on it; a roster with no pair to enumerate hands back at every `verify`.
+- **`verify.testDir` / `verify.testGlob`** — a pair or neither: where the project's test files live and what they are called. The roster enumerates the files the pair names at any depth below `testDir`, at the base commit, so the project's own CI and the run's roster read the same files. A repo with several test roots (one `tests/` per package of a cargo workspace) sets **`verify.testDirs`** — an array of directories, each held to `testDir`'s rules — in place of `testDir`; setting both is refused. The one `testGlob` names the files in every root. Each rule — traversal, absolute, hidden, trailing slash, wildcard, non-normalised spelling, `*`-count, missing extension, leading dot, surrounding whitespace — is refused at load with `LeanConfigError`, and one without the other is refused.
 - **`verify.roster`** — the project roster's report command, argv form like
   `verify.test`: `{dir}` is the tree it runs in, `{report}` the absolute path it
   must write **JUnit XML** to — the report is the only place the roster reads
@@ -486,43 +428,16 @@ or `ready` refuses the run.
   over — this field *is* a glob.
   **An entry that matches nothing is accepted**, not refused: a rule for a file the
   project has not written yet is a rule someone meant. It is *disclosed* rather than
-  accepted silently — the build step's reason carries
+  accepted silently — the step's reason carries
   `protected paths matched nothing: <entries>` for the **configured** globs that
   named no changed path, because that is the one way a protection can rot without
   anyone noticing. Built-in paths are not on that list: the built-in list is the
   shipped rule rather than one the project wrote, and a built-in path the child
   touched is already named in the `reverted:` clause.
-  **The residual, stated plainly:** configured globs take part in lean's `build`
-  and review-fix folds *only*. `--allow-protected`, the develop protected-path gate
+  **The residual, stated plainly:** configured globs take part in lean's build and review-fix folds *only*. `--allow-protected`, the develop protected-path gate
   and the merge protected-path gate keep the built-in list, so a configured glob is
   not a path those gates refuse — it is a path the folds undo. A project that needs
   one enforced there too still needs its own verify-tier check for it.
-- **`verify.freezeCheck`** — optional shell string, run with `cwd` at the
-  worktree root. A project check over test-file **content** (a style lint, a
-  forbidden-spelling grep) that a build round can no longer satisfy once a file
-  is frozen — `build` may not edit a frozen file, so a candidate that trips it
-  makes the run unwinnable. `specify` and `challenge` run it over a candidate
-  batch before committing the freeze and drop what it names; `verify` runs it
-  when a project tier is red and hands the run back, unbilled, when its output
-  names a frozen file that the same check passes without. Absent, nothing runs.
-  It is never a verdict on the work: a check that was red at the base, or that
-  could not be run at all, blocks nothing.
-- **`verify.format`** — optional `{file}` template, run in argv form like
-  `verify.test` (same rules: one whole-word `{file}`, no shell metacharacters).
-  The project's formatter, e.g. `npx prettier --write {file}`. `specify` and
-  `challenge` run it on each submitted test **before** proving it red and
-  freezing it, so the bytes proven, committed and later re-hashed are already in
-  the project's format — a frozen test can then never fail the project's own
-  format check, which `build` could not fix. A non-zero exit whose output names
-  the file drops that file, with the formatter's output in the reason. A
-  non-zero exit that does not name it (a toolchain proxy that cannot pick a
-  version), a formatter that cannot start or times out, or one that writes any
-  path it was not handed, hands the run back. Use a per-file formatter that
-  touches only the file it is handed: `cargo fmt` rewrites the whole crate, and
-  `rustfmt <path>` follows the file's out-of-line `mod x;` declarations, failing
-  on a module the test declares but nobody wrote. For Rust, point the template
-  at a small script that feeds the file to `rustfmt --edition 2021 --emit stdout`
-  on stdin and writes the result back. Absent, nothing runs.
 - **`autoMerge`** — boolean, optional. One of the three merge permissions: `true`
   is yes, `false` is no, absent says nothing. `land` reads it at the run's base
   sha. An unreadable config refuses, naming the read rather than pretending the
@@ -540,12 +455,10 @@ pins the table against literals, so changing a number is a deliberate edit):
 
 | State | turns | tokens | minutes |
 |---|---|---|---|
-| `specify` | 400 | 60M | — |
 | `build` | 400 | 60M | — |
-| `challenge` | 400 | 60M | — |
 | `review` | 400 | 60M | — |
 
-The four step rows ship **no `minutes`** (#2753): the right length depends on the
+The step rows ship **no `minutes`** (#2753): the right length depends on the
 endpoint's token speed, so a shipped guess only ever steered and killed slow but
 working children. With no row, a step's child is bounded in time only by the
 host's deadline (`--timeout` or the cycle env), from which its bound is derived
@@ -554,9 +467,7 @@ A repository that wants a minute ceiling sets `budgets.<state>.minutes` itself.
 | `ci` | 0 | 0 | 30 |
 | `derive` | 30 | 2M | — |
 
-A `specify` row bounds each child the step dispatches, not the step: one step can pay the adversary, one same-session follow-up for criteria it never submitted, and one fresh retry — up to three times the row in the worst case, which a host sizing a run's budget should count.
-
-A `build` row bounds each child the step dispatches, not the step: with `PI_ENSEMBLE_LEAN_BUILD_REASK` on, one visit can pay THREE developer children in the worst case — a dead-but-idle child's free re-dispatch, the builder, and one continuation of that builder's own session. The continuation is bounded by the SMALLER of `BUILD_REASK_BOUND_MS` and what the `build` row and the run's deadline leave AT THE INSTANT THE ASK IS MADE — the same per-dispatch derivation a child is armed with, so a provider wait or a no-work retry between the child and the ask shortens the continuation's window with it. It buys a second attempt at work already paid for, never more room.
+The `build` row bounds the child the `direct` seat dispatches. A ceiling-stopped child is re-bought at most once, and only while the build ceiling leaves room.
 
 `derive` is not a state — it is the spec-intake child's row (see **Spec intake**
 below), and it exists so an operator can price and bound a drafting pass without
@@ -568,19 +479,7 @@ arms the child with it cannot drift.
 **When a budget fires.** `turns` and `tokens` abort at once at a turn boundary.
 `minutes` arms the child bound (`spawn-child-bound.ts`): a **wrap-up steer at the
 bound**, then a kill at **bound + grace (`PI_ENSEMBLE_CHILD_BOUND_GRACE_MS`,
-10 min)**. Every lever bounds ONE CHILD, not a step's whole spend. For
-`specify`, `build` and `challenge` a breach is a **verdict** the table routes:
-the step returns `{kind: "budget"}` with `limit`, `value` and `used`, a
-a `specify` breach ends the run (`handback`, **10**); a **`build`** breach is work a
-round already paid for on entering `build`, so leaving it bills nothing, and the child
-is retried in-step **while dispatched rounds remain** (`MAX_BUILD_ATTEMPTS` — which is
-why a stopped child can buy a third child where an older table billed it twice) — the
-stopped child's work is folded into that attempt's commit first, so
-the retry starts from it and its prompt names what the driver re-ran still red —
-and only the attempt the cap ends hands back; a **`challenge`** breach
-**continues to `verify`** like a round that added no tests — optional
-strengthening, and a non-converged round says nothing about what `verify` still
-checks. **`review` is the exception**: it has no `budget` kind, so
+10 min)**. Every lever bounds ONE CHILD, not a step's whole spend. For `build` (the `direct` seat) a breach is handled inside the step rather than routed: the seat is re-bought at most once. **`review` is the exception**: it has no `budget` kind, so
 a stopped review child THROWS `ReviewInfraError` whose message is the shared
 `budgetSentence(state, fired)` and whose rows are the children the step bought;
 the run hands back (**10**) with that sentence as its cause, on the step record
@@ -606,44 +505,6 @@ not re-dispatch `review` for a head it already handed back as incomplete; only a
 does. Sources: `extension/src/lean-handback-cause.ts` (the arm's finding and its NEEDING line),
 `extension/src/lean-errored-review-report.ts` (the routing), `extension/src/lean/handback-heads.ts`
 (the rule) and `extension/src/lean-review-incomplete-head-switch.ts` (the switch, its only reader).
-
-**The two steps before the first verify share a wall.** `specify` and `challenge`
-are each bounded per CHILD and were never bounded together, so a cell could spend
-half its budget on the pair and still be asked to open `review`, whose reserve
-then fired on a head already green and published. `PI_ENSEMBLE_LEAN_PRE_VERIFY_SHARE`
-(a whole percent, default **40**) is the share of the cell — the run's resolved
-cycle deadline — that the pair may spend. The spend is the sum of every `specify`
-and `challenge` entry in the durable step log, counted over **every visit**, so a
-resumed run cannot be handed the whole share again.
-
-Like the review clock it is asked **before each dispatch** and is **never a
-kill**: a child already running is bounded only by its own per-child ceiling.
-Once the share is used `specify` dispatches no further retry (the attempt it
-already paid for decides the verdict, and its bytes stand), and challenge is skipped:
-its step records `kind: "skipped"` with one stable
-`challenge SKIPPED: …` line naming what was not bought and the seconds the pair
-used, and the run goes to `verify` with the optional round marked done — no child
-dispatched, no worktree reset paid for a round that never touched the tree.
-The host sees the verdict as `gates.challenge` = `{kind: "skipped", reason}` and
-as one `## Run` line in the PR body.
-
-The round is skipped on a second ground too, measured at `challenge` entry: when
-the time the resolved deadline still leaves is at or below the review reserve plus
-**one verify** — the floor is the reserve plus one verify, spelled
-`handoffAllowanceMs()` plus `REVIEW_DEADLINE_RESERVE_MS` plus a named 20-minute
-figure (`ONE_VERIFY_MS`) read only by this rule, so
-`verify` gains no `budgets` row and no verify child is ever armed from it. A
-round that would eat the reserve or the gate buys nothing anyone can act on.
-
-With **no resolved deadline**, or with `PI_ENSEMBLE_DISPATCH_CAPS=0`, the bound is
-**inert** — it stops nothing and says so, the way the review step's clock does;
-an absent deadline is never a reason to shrink work. `PI_ENSEMBLE_LEAN_PRE_VERIFY_SHARE=0`
-is the only off value and takes the whole change out — the rule short-circuits at `0`
-itself, rather than trusting the reader to have said so — so the pair is bounded by its
-per-child ceilings alone and no step record gains a key. The review step's own
-reserve rule, its two levers and its gates are unchanged. Sources:
-`extension/src/lean/pre-verify-share-switch.ts` (the reader),
-`extension/src/lean/pre-verify-share.ts` (the wall, the skip, the reason).
 
 **The bound on one model request.** Every ceiling in the table above is read between
 turns, so a child whose model request never answers spends no turns and emits no tokens: it
@@ -697,19 +558,6 @@ is already on the record keeps that cause line; the step-total stop is disclosed
 beside it, never instead of it. Under `PI_ENSEMBLE_DISPATCH_CAPS=0` the step clock
 is **inert** and carries the same "budget is inert" warning the child lever prints
 — a bound the runtime has disabled is never reported as one that held.
-
-**Bounds on a frozen test.** A kept acceptance test must be new at the base
-commit, at most **150 lines** (`MAX_TEST_LINES`), at most **24 KiB**
-(`MAX_TEST_BYTES`), and at most **2 per criterion** across the whole run
-(`MAX_TEST_FILES_PER_CRITERION`, seeded from what earlier rounds froze so a
-second round cannot double it). Two call-cost bounds sit beside them: one
-`submit_tests` row names at most 8 files, one call gets at most 32 distinct
-paths probed against the base, and a test the run already froze may never be
-resubmitted — the adversary cannot replace the contract the builder is measured
-against.
-The bounds assume the harness lives outside the test, so both adversary prompts
-name the shared non-test files the test dirs hold at the base (a `common/mod.rs`,
-a `conftest.py`, the first 12, shallowest first) and tell the child to reuse them.
 
 ## Running it
 
@@ -837,9 +685,7 @@ that earns a handoff cap, and it does not earn it alone:
 stands on**, so a `ready` PR whose NEWEST `review` step recorded a stop at its own clock — any
 lane list, empty included — or ended by a throw that recorded no verdict at all, or sits BEHIND
 a `publish` that ran after it without covering the head the PR stands on (`machine.ts` re-runs
-`publish` after the review on TWO routes — a `fixed` review's own `→ verify → publish`
-re-attests the head its `integrate` pushed, and a CI-fix round publishes a fixer's newer one
-— so the check is head IDENTITY, not position: a returned review whose record names its fix
+`publish` after a `fixed` review (`→ verify → publish`), which re-attests the head its `integrate` pushed — so the check is head IDENTITY, not position: a returned review whose record names its fix
 wave's head is complete only when the newest decided `publish`'s head IS that wave's head,
 and a record naming no head of its own push (a plain `done` pushed nothing, or a `fixed`
 whose `waves` name nothing usable) must sit ahead of every `publish` attempt, decided or
@@ -869,8 +715,8 @@ refuse the image rather than guess.
 | Code | Meaning |
 |---|---|
 | 0 | `landed` |
-| 10 | `handed-back` — a setup refusal at `ready` included (`failure.kind: "setup"`), and a criterion `specify`'s own child could not prove red (`failure.kind: "red-test-gap"`) |
-| 11 | `not-ready` — the issue's spec was refused, before or apart from any specify child's attempt, or the issue needs a decision first (`failure.kind: "needs-decision"`) |
+| 10 | `handed-back` — a setup refusal at `ready` included (`failure.kind: "setup"`), and an empty `direct` attempt (`failure.kind: "direct-empty"`) |
+| 11 | `not-ready` — the issue's spec was refused, or the issue needs a decision first (`failure.kind: "needs-decision"`) |
 | 30 | the run threw, with `error.code: "crash"` |
 | 40 | bad arguments, or a live run already holds this issue's lock (`error.code: "refused"`) |
 
@@ -900,12 +746,10 @@ headless verb maps to exit 40.
 **A PR** — and today a PR plus a handback comment is the normal outcome, since
 nothing past `publish` is built. The body (`publish-body.ts`) is the run's own
 claim about itself, generated from the step log: one row per acceptance
-criterion with the frozen test that answers for it and the verdict the gate
-recorded for it — `green`, `red`, `not run`, `passed (command; …)`, or
+criterion with the verdict the gate recorded for it — `green`, `red`, `not run`, `passed (command; …)`, or
 `manual — needs a human`. It also carries the gate's reason verbatim (fenced),
-the base sha, the version stamp, and the `role = model` pairs the run dispatched
-with, plus one line when the challenge round hit its own budget (`challenge
-stopped at its minutes budget (15); no extra tests were added`). A run whose head
+the base sha, the version stamp, and the `role = model` pairs the run dispatched.
+A run whose head
 is not green, or whose spec has a `manual` criterion or an unrunnable `command`
 criterion, opens the PR as a **draft**.
 
@@ -995,11 +839,7 @@ unforced and `--atomic`, so the lease is what authorises the move.
 
 ### Republishing to the PR the run's own `publish` opened
 
-A red `ci` routes a lean run back through `build` and `verify` into `publish` again —
-and there the step finds origin holding the sha its own previous attempt wrote, with
-the forge's single unsettled row for the branch being the PR that same attempt created.
-The lease check read one of those two facts ("an unsettled row exists") and refused, so
-every CI-fix round ended in a handback at exit 10 and a human pushed the commit by hand.
+A review fix wave that pushes routes a lean run back through `verify` into `publish` again, and there the step finds origin holding the sha its own previous `publish` wrote, with the forge's single unsettled row for the branch being the PR that same run opened. The lease check has to tell that apart from a branch somebody else is working on.
 
 `pushLeaseTarget` (`lean/publish-republish.ts`) now compares three sources before it
 calls a row somebody else's: origin's ref for the branch, the `publishedHead` and
@@ -1068,12 +908,9 @@ request wins — which is what makes an unreadable mainline a bounded round of c
 refusal rather than a publish step that never answers.
 
 **A handback comment** on the issue, in this order of usefulness: the newest
-budget breach **that no step other than a report (`handback`, `decline`) is newer than** — a `challenge` breach the
-table carried past to `verify` is not why the run ended, so a later red owns the
-line — else the newest red `verify` reason, else the newest red `ci`, else the
+budget breach **that no step other than a report (`handback`, `decline`) is newer than**, else the newest red `verify` reason, else the newest red `ci`, else the
 newest green verdict, else the last error; then the review fix wave's
-`Pre-fix head:` and range when one was recorded, the frozen tests (max 20),
-`Branch:` and `PR:` (or "no PR yet"). A comment that could not be posted is
+`Pre-fix head:` and range when one was recorded, `Branch:` and `PR:` (or "no PR yet"). A comment that could not be posted is
 recorded; it never changes the verdict.
 
 ## A repository with no verify settings
@@ -1090,10 +927,9 @@ verb only, and it is stored when the run is created, so a resume keeps it.
 - It ends as a **draft** at exit 10, whatever `--merge`, `autoMerge` or the prose says. The PR and the report
   say: "Not verified locally. Lean did not wait for the project's CI. Review checks, if any, are listed
   separately." The result carries `localVerification: "not-configured"`.
-- When `direct` keeps no source change the run hands back with one comment. `specify` is not tried: it has no
-  runner to prove a test red with.
+- When `direct` keeps no source change the run hands back as `direct-empty`.
 - Still a setup refusal: an invalid `.pi/work.json`, a base that states some test commands but not a usable
-  `verify.test`, and `PI_ENSEMBLE_LEAN_DIRECT_FIRST=0` or `PI_ENSEMBLE_LEAN_DIRECT_REVIEW=0`.
+  `verify.test`, and `PI_ENSEMBLE_LEAN_DIRECT_REVIEW=0`.
 - A record that holds only the setup refusal gives way to a run started with `--unprepared draft`.
 - `.pi/lean-state/` is added to the clone's `.git/info/exclude`, so `git status` stays clean.
 
@@ -1127,8 +963,7 @@ shell, the other two commands do not (`extension/src/lean-caller-verify.ts`).
   `--merge`. A host that needs a boundary there runs lean in its own container.
 - **A typo never counts as a pass.** Before the issue is read and before any model call, `ready` refuses as
   `setup`, in the options' names: a command whose program is not found, a test location that is missing beside
-  `--verify-test` or `--verify-roster` or matches no file at the base, and a missing full tier on a run that
-  begins on the frozen-test route, whose `ci` needs one. The two
+  `--verify-test` or `--verify-roster` or matches no file at the base, and a missing full tier, which `ci` runs. The two
   commands that run without a shell need a program on `PATH`: a shell built-in is refused, and so is `FOO=1 pytest`
   (write `env FOO=1 pytest`). The rest only a run can show. A caller's tier that is red at the head and that the
   base ran and did not pass is never excused, not by the same named failures either: the direct gate is

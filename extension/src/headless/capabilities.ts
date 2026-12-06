@@ -157,7 +157,7 @@ export const HEADLESS_FEATURES = {
   leanFailureCause: true,
   /**
    * The lean run's GATE EVENTS are on the host's document: `issues[].gates` carries the
-   * frozen files per criterion, the challenge's verdict, every `verify`/`ci` verdict
+   * every `verify`/`ci` verdict
    * (`green` | `red` | `error`, the third being an infrastructure throw that attributes
    * nothing), the review's per-round severity counts and fix-wave heads, and what the
    * handback shipped.

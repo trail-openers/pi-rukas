@@ -16,40 +16,11 @@ Symptoms → causes → fixes. Most issues here come from running an older sandb
 
 ## Lean runs
 
-### Symptom: a lean run's verify reason says `frozen tests timed out (the head's code may hang)`
+### Symptom: a lean run refuses its state file with `this lean run was recorded by the retired frozen-test route`
 
-**Symptom:** a lean run comes back from `verify` red with a reason that opens
-`frozen tests timed out (the head's code may hang): tests/AC1-….test.sh`, and the next
-build round's "Why this round exists" repeats that sentence. The frozen test passed the
-whole specify and build steps and only misbehaves at the gate.
+**Cause:** the run's `.pi/lean-state/<issue>.json` was written by the frozen-test route, which lean no longer runs. It holds steps (`specify`, `challenge`, `build` or `repair`) that the current table cannot drive, so lean refuses the file rather than guessing how those steps were judged.
 
-**Cause:** the head's own code makes a frozen acceptance test never return — most often
-something the change added that spins on the input that test feeds it. The test itself is
-not broken: a file enters the frozen contract only after a runner proved it red against
-the base inside the time bound, so it has already been seen failing and finishing. The
-code under build is the only new thing at verify, which is why this is graded as a verdict
-that routes a build round rather than a machine fault. The wording leads the reason
-because the line is clipped on its way into the builder's prompt and the hang hint is the
-part that must survive.
-
-**Fix:** read the hang as a defect in the change, not in the test or the harness.
-Reproduce it in the run's worktree with the project's own runner (`verify.test` with
-`{file}` replaced by the named path) and look for a loop, a lock, or a wait the change
-introduced on that test's input. Two things this is **not**: a runner that could not
-start at all, or a `verify.test` template that names nothing to run — those still end
-the run as `handler error at verify: the frozen test … could not be judged: the runner
-could not be started` / `runner template has nothing to run`, and the thing to fix is
-the project's `verify.test` configuration in `.pi/work.json`. Nor is it a slow suite — and
-there is no bound to raise: the per-file limit is a constant, so a test that legitimately
-needs more of it has to be made faster or split. Nor is it a test that printed too much:
-a flood of output hands the run back as `the frozen test … could not be judged: the
-runner's output passed the executor's bound`, and is not graded red — the executor's
-output kill is a different shape from its clock kill, and only the clock kill is a hang.
-One hang is also all the gate will wait for: the wall clock is per file and the files run
-serially, so after the first kill the remaining frozen files are **not** run and the reason
-closes `— N other frozen file(s) not run`. That is a cost bound, not a verdict about those
-files — a contract where every file hangs would otherwise pay the full bound once per file,
-and the reason says the same thing about all of them either way.
+**Fix:** check any PR the old run opened, then remove `.pi/lean-state/<issue>.json` (and `<issue>.lock` if one is left) and run the issue again.
 
 ### Symptom: a lean run hands back with `review fix produced no change`
 
@@ -85,33 +56,6 @@ row still records each child's stop reason either way, so the record keeps showi
 plain arm, the handoff names the findings that bought the wave — if a finding is genuinely unfixable
 inside the issue's scope, that is an issue-body correction (`gh issue edit <n> --body-file`), and the
 run is restarted rather than resumed.
-
-### Symptom: a lean run ends `build` as `exhausted: the developer produced no change` after a full-priced child
-
-**Symptom:** a lean run pays for a whole `build` child — minutes of wall clock, tens of thousands of
-output tokens — and the step ends `exhausted: the developer produced no change`, with nothing
-committed and no blocked report filed. The transcript for that child (`~/.pi/agent/ensemble-runs/
-<date>/`) ends in the middle of a sentence, or after one short paragraph, and contains no tool call.
-
-**Cause:** the child spent its turn reasoning and never acted. Two shapes reach this verdict: its last
-recorded turn hit the provider's output-token limit (`stopReason: "length"`) before it emitted a tool
-call, or it answered one clean turn with no tool call at all, so the change fold had nothing to commit.
-Neither is the no-work retry's to catch — that arm needs a child that DIED, and a child cut at its
-output cap reports success. The step's own re-ask recognises both: it gives that session one more turn,
-in the same tree behind the same fence, through the same seam the review fixer uses. So a reason that
-carries **`— its last turn hit the output-token limit (<n> tokens) before any tool call, and one
-continuation changed nothing`** says the ask was spent and the model still produced nothing.
-
-**Fix:** the output ceiling is the model's and its provider configuration's, and this harness never
-raises it — no `budgets.build` row and no bound has any effect on it. The clause's token count is the
-child's own recorded output, which is what distinguishes a provider cap from an early stop; a bare
-reason with no clause means the child answered one turn and declined to edit, and its transcript says
-whether it read the issue at all (a builder that read the issue and refused every acceptance criterion
-files `report_blocked` instead, so a silent decline usually means it never got that far — check the
-issue body). Narrowing the issue's scope is the useful move: a builder handed a whole feature in one
-turn is the shape that runs out of output. To take the re-ask out — every arm back to the bytes this
-build wrote before it existed, reason included — set `PI_ENSEMBLE_LEAN_BUILD_REASK=0`; each cost row
-still records its own final stop reason either way, so the step record keeps showing a cut child.
 
 ### Symptom: a re-ask or continuation records `no-answer` with 0 turns and a ~14-second `ms`
 
@@ -178,218 +122,11 @@ and the second runs to the caller's bound, since the pump never sees the line th
 (the answer may still be in the retained tail for the caller's reader). The bound is sized so a
 realistic final line fits inside it.
 
-### Symptom: a lean run hands back with `frozen contract defective: <cmd> fails on frozen file <path>`
+### Symptom: a lean run hands back with `the worktree's submodules could not be initialised in <worktree>`
 
-**Symptom:** a lean run's `verify` step ends it as `handler error at verify: frozen
-contract defective: <cmd> fails on frozen file tests/AC1-….test.sh`, and no build
-round was billed. Or, earlier in the run, a `specify`/`challenge` reason carries
-`dropped 1 — verify.freezeCheck tests/….test.sh: fails verify.freezeCheck <cmd>`
-and that file is missing from the frozen contract.
+**Symptom:** a lean run ends as an infrastructure hand-back (exit 10) whose message is `the worktree's submodules could not be initialised in <worktree>: git submodule update --init --recursive — …`. Nothing switches the population off: it runs on every reset.
 
-**Cause:** the project configured `verify.freezeCheck` — a check over test-file
-*content*, like a style lint or a forbidden-spelling grep — and the named file
-does not satisfy it. The check is not the bug. A frozen file is untouchable by
-contract: `build` may not edit one, so a run whose contract carries a file the
-project's own gate refuses has no round left that could make that gate green. The
-gate says so rather than spending the builders. At the freeze the same rule drops
-the candidate before it is ever committed, so the usual case never reaches `verify`.
-
-**Fix:** make the named test satisfy the project's check and let the run rewrite
-it — a file that has already been frozen cannot be repaired by that run, so the
-run is over and the next one gets the corrected contract. Two things this is
-**not**: it is not the tier the tier named (that red was real, and only a check
-whose own output names one of *this run's* frozen paths attributes the failure to
-the contract), and it is not a check that misfired — a freeze check red at the
-base, or one that could not be run at all, blocks nothing and is only disclosed in
-the step's reason. If the check itself is wrong for test files, that is a
-`.pi/work.json` change: `verify.freezeCheck` is optional and absent means nothing
-runs.
-
-### Symptom: a lean run hands back with `could not prepare the worktree …` / `is not a worktree of this repository`
-
-**Symptom:** a lean run ends as `handler error at specify: could not prepare the worktree
-<repoRoot>/.worktrees/lean-<issue>: the directory … is not a worktree of this repository at
-<branch> or <base sha> — refusing to reset a tree this step does not own (its HEAD is <sha>,
-expected <base sha>)`, and the run exits 10 with no tests frozen. The step touched nothing: the
-refusal happens before a single `reset --hard`.
-
-**Cause:** the ownership gate that stands in front of every reset a lean step makes. A directory at
-the `.worktrees/lean-<issue>` path is not the step's to `reset --hard` and `clean -fdx`, so it is
-first proven to belong to this run: registered in `git worktree list` of the repository, sitting on
-the run's branch, and at a commit the step may discard. `specify` discards by resetting the tree to
-the run's base, so a tree still on the run's branch whose HEAD merely DESCENDS from the base is its
-own to reset — that extra commit is normally its own previous attempt's child, which committed a
-test file in its assigned worktree (policy allows a child to commit) before that attempt ended
-retryable and the step came back to prepare the tree a second time. The gate reads HEAD before the
-reset that would restore it, so a HEAD the reset would have removed read as somebody else's tree.
-
-**Fix:** nothing to do by hand — this hand-back is the harness refusing to destroy a tree it cannot
-prove it owns. What the gate enforces is exactly this: the tree is registered in `git worktree list`
-of the repository, AND either it sits at the commit the step is allowed to discard, or — with the
-ahead-of-base tolerance `specify` uses when it resets the tree itself next — it is on the run's branch
-and that branch descends from the base. The second arm is the one that insists on the branch: the
-reset is about to move commits, and a HEAD that names no branch (detached, or a `symbolic-ref` that
-would not answer) cannot be shown to belong to this run, so it is refused. A tree sitting exactly AT
-the base is the exception, detached included, because that is where the step's own reset leaves its
-trees. What to check if a run still hands back here: whether the worktree is really registered
-(`git worktree list` names it), whether it is on the run's branch rather than detached or on a branch
-another tool made, and whether its HEAD is a descendant of the run's base sha
-(`git merge-base --is-ancestor <base sha> HEAD` in that tree — it must exit 0). A tree that fails any
-of those is left exactly as found, deliberately: the alternative is a `reset --hard` in somebody
-else's work. Where a foreign directory really does sit at that path, move it out from under
-`.worktrees/` and re-run.
-
-### Symptom: a lean run hands back with `criterion <id> has no red test`
-
-**Symptom:** a lean run ends `handed-back` at exit 10 with `failure.kind: "red-test-gap"`, and its
-handback comment lists `criterion <id> has no red test`, the dropped files with their reasons
-(typically `exited 0 on base`), and the line *a test that passes on the base may also mean the
-criterion already holds there*.
-
-**Cause:** `specify`'s own adversary could not prove that criterion red against the base after its
-attempts. That is the run failing to write a falsifiable test, not the spec being refused, so it hands
-back rather than declining the issue at exit 11. A spec that fails readiness is still refused at exit
-11 before any child is dispatched; a project with no `verify.test` never reaches `specify`, since
-`ready` refuses it as a setup fault (exit 10, `failure.kind: "setup"`).
-
-**Fix:** read the dropped-file reasons. A test that exited 0 on the base either asserts too little or
-describes behaviour the base already has; if the criterion already holds, the issue is done or its
-criterion needs restating; otherwise remove the finished run's `.pi/lean-state/<issue>.json` (a
-finished record answers a second run with its stamped result) and re-run. The gap has no lever: it
-hands back, and a `no-red-test` decline at exit 11 means the spec itself failed readiness.
-
-### Symptom: a red-test-gap handback names a criterion that was meant to keep holding
-
-**Symptom:** a `red-test-gap` handback lists a criterion whose test the child wrote as a guard for
-existing behaviour, and the comment carries the line *a test that passes on the base may also mean the
-criterion already holds there*, beside the newer *if this criterion must keep holding, declare it as
-preserved when submitting*.
-
-**Cause:** the child wrote a good red test for every other criterion and a green guard for that one, and
-did not declare it. A preservation criterion states behaviour the base already has, so its file cannot be
-red there; before the declaration existed that was simply the gap and the cycle ended. A declared row whose
-file the step's red proof could not classify is still the gap: the proof's green verdict is the step's only
-evidence that the base already passes the file, and a verdict that observed nothing freezes nothing.
-
-**Fix:** re-run with a child that passes `preserves: true` on that criterion's `submit_tests` call (the
-specify prompt names the field, so a current child can state it itself). The declared file is frozen as a
-must-pass file and `verify` runs it at head, so it is a real check rather than a waived one. What the run
-still refuses: a criterion with no file, a file that cannot fail, a declared file the proof could not
-classify, and a spec whose every criterion is preserved. A preserved test that asserts nothing looks exactly
-like a genuine guard at specify - the mitigations are that it must stay green at head and that the ids of the
-files that really froze are named in the handback comment and the PR body. `PI_ENSEMBLE_LEAN_SPECIFY_PRESERVES=0` restores the release where the field did not exist.
-
-### Symptom: a lean run hands back with `frozen tests cannot all pass together`
-
-**Symptom:** a `build` handback names `frozen tests cannot all pass together: <path> — <reason>`, and its
-step record carries `blockedBy` with that path and `blockedEvidence` holding the command the driver ran and
-what the runner printed.
-
-**Cause:** the builder claimed a frozen acceptance test contradicts the contract, and the driver re-ran the
-named file on the builder's tree and watched it come back red. That is a proven claim, not the child's word:
-the run spends its ONE repair round on it (`PI_ENSEMBLE_LEAN_ORACLE_REPAIR`), handing the named file back to
-the adversary that wrote it in a tree reset to the commit the red was judged at, blind to the builder's diff
-and prose. What comes back is judged mechanically — a named file only, never the frozen bytes, and RED under
-the project's own runner in a real checkout of the run's base on a case the original never printed — so a
-replacement that merely drops the failing assertion is refused.
-
-**Fix:** read which of the two happened. `the repair round was refused: …` names the judge's reason and means
-the oracle still stands; re-run the issue and, if the same refusal repeats, restate the criterion, because a
-replacement nobody could make red at base is usually a criterion the base already satisfies. A run that was
-repaired and still cannot meet the contract hands back as a draft with the repaired file and whether it passes
-at head — that needs implementation work, not an oracle fix. `PI_ENSEMBLE_LEAN_ORACLE_REPAIR=0` takes the
-round out entirely and restores the immediate handback. Source: `extension/src/lean/repair.ts` (the step),
-`extension/src/oracle-repair-judge.ts` (the gate), and
-`extension/smoke-tests/test-lean-build-blocked-repair.ts` with `test-lean-oracle-repair-base-tree.ts` (the pins).
-
-### Symptom: the build quit after a red frozen test and no repair round ran
-
-**Symptom:** a `build` step ends with no change and no claim, the handback names a red it got from `verify` or
-from the child's exhausted run, and the step log holds no `blocked` outcome and no `repair` step at all.
-
-**Cause:** the child found a frozen test it could not satisfy and had nothing to do with it. A claim is the
-only door into the repair round, and the release before this knob invited only one claim shape - the frozen
-tests cannot all pass together - so a builder handed a single wrong test quit instead of reporting it.
-`PI_ENSEMBLE_LEAN_BLOCKED_SINGLE_CLAIM=1` (the default) widens the invitation to the second shape: the
-builder may also report ONE frozen test that cannot pass for a reason the problem statement contradicts.
-What it does NOT change is the proof. The driver still re-runs the named file with the project's own
-`verify.test`, honours the claim only on a red it watched at the builder's head with bytes still matching the
-freeze, and never classifies the child's reason. So a run whose builder quit without the claim still routes
-exactly as it did, and a claim filed for a test that passes at the head is still refused. If the invitation is
-off (`0`) this symptom is expected: the second shape is not offered, and the prompt, the tool description and
-the step record are the bytes of the release that named only the conflict shape.
-
-**Fix:** confirm the switch is not at `0`, then read the trace line the refusal prints, in the form
-`lean build #<issue>: blocked report ignored (claimed <path>) — <why>` (the whole line is built by
-`blockedClaimKey` in `extension/src/oracle-repair-prove.ts` and emitted by `lean/build-blocked.ts`):
-`every named frozen test passed` means the test is right and the implementation is not, and the entry to
-write is an implementation round, not an oracle claim. Source:
-`extension/src/blocked-claim-invitation.ts` (the invitation of both arms),
-`extension/src/oracle-repair-prove.ts` (the executed proof), and
-`extension/smoke-tests/test-lean-blocked-single-claim.ts` with
-`test-lean-blocked-single-claim-off-arm.ts` (the pins).
-
-### Symptom: a lean step says `the child never submitted a test` although its files are in the tree
-
-**Symptom:** a `specify` (or `challenge`) handback names `the child never submitted a test`, yet the
-run's worktree holds the red test files the child plainly wrote — and the step went on to dispatch a
-second author, whose attempt starts from a reset tree.
-
-**Cause:** the child declared its files from inside a codemode script. Pi records a call a tool made
-to another tool on the *parent* call's own tool result as `nestedCalls`, not as an assistant tool
-block, and a release before #2618 read submissions only from the child's own blocks. So every
-submission the script made went unread, and the step's silence rule — no row, no unreadable call,
-nothing dropped — fired exactly as designed on evidence it never saw.
-
-**Fix:** upgrade. The transport now credits the nested `submit_tests` and `report_blocked` calls, so
-the same child is credited on its first attempt. A host that cannot upgrade sets
-`PI_ENSEMBLE_CHILD_CODEMODE=0`, which takes codemode out of every child and leaves the direct channel
-as the only one — at the cost of the codemode tool itself. Source:
-`extension/src/spawn-collapse-events.ts` (the nested read), `extension/smoke-tests/test-spawn-collapse-nested-calls.ts`
-and `test-lean-nested-submit-steps.ts` (the pin).
-
-### Symptom: a lean run hands back with `the test runner could not run a test file: <command>`
-
-**Symptom:** a lean run ends as an infrastructure hand-back (exit 10) whose message is
-`the test runner could not run a test file: <the rendered verify.test command> — <the runner's first
-lines>`, with no adversary dispatched and no test frozen. The sibling shape of the same hand-back is
-`the worktree's submodules could not be initialised in <worktree>: git submodule update --init
---recursive — …`. Both are exit **10** and both are unconditional: the probe and the reset's submodule
-pass shipped on, and the lever that could take them out was retired with #2657, so a run cannot be
-moved back onto the red proof's gap.
-
-**Cause:** the step asked the project's own runner one question before paying an adversary — *can you
-run a test file at all?* — and the runner could not. It is handed an EMPTY test file (removed again on
-every path; hidden and at the worktree root or just outside the configured `verify.testDir`, except for
-a Python project — whose `verify.testGlob` names `.py` files — where it is a visible, dot-free
-`_lean_runner_probe.py` inside `verify.testDir`, because a runner that has to import the file cannot
-import one whose name starts with a dot), and the answer is read from one exit status: **0 or 5 is
-healthy**, anything else is not — with one exception, below. So this hand-back is what a runner that
-dies *before* collection looks like from the outside: a `pytest` that exits 4 on an import error, a
-suite that needs an environment variable the run's environment does not carry, an empty directory where
-a git submodule should have been populated, or a runner that could not be started at all.
-
-**The shape this hand-back used to produce falsely: every pytest repo.** The probe was first written
-as a hidden dotfile, and pytest's default prepend import mode cannot import a module whose name starts
-with a dot — so an EMPTY hidden `.py` exits 2 and the path pytest cannot even match exits 4, neither of
-which is a healthy answer. A healthy pytest bench therefore handed back at `specify` with this message,
-and the reason was the probe's own name rather than anything about the project's toolchain. Fixed in
-`extension/src/lean/specify-preflight.ts`: a `.py` glob is probed with a visible `_lean_runner_probe.py`
-inside `verify.testDir` (checked against the project's own `testGlob` so the runner can never collect
-the probe as one of its tests), and an exit 4 there is read as *the runner rejected the probe file* —
-recorded on the step's reason and the run goes on to the adversary, since the bench answered and this
-step's filename is what did not. **On an older release the workaround was
-`PI_ENSEMBLE_LEAN_RUNNER_PREFLIGHT=0`**, which ran no probe at all; #2657 retired it, so on the
-shipped build the probe is unconditional and the runner itself has to be made able to run a test file.
-`PI_ENSEMBLE_LEAN_PREFLIGHT_PROBE_CONTAIN=0` restores only the probe parent's containment check; the
-Python probe's name and its exit-4 reading have no lever — they are the behaviour. Before this check existed, none of those printed anything naming the file, so the red
-proof graded the run "unclear", `specify` declined with `criterion ACn has no red test`, and the issue
-was refused for an environment nothing had tested. The preflight costs one runner invocation —
-bounded at 120 s — and no model call, and it never guesses at a runner's flavour: no per-runner
-exception table, no `pytest`-specific case.
-
-**Fix:** read the command and the excerpt in the hand-back — they are the runner's own words, run in
-the run's own worktree. The usual four:
+**Fix:** read the command and the excerpt in the hand-back — they are the runner's own words, run in the run's own worktree. The usual case:
 
 - **A submodule directory that is empty.** The step populates submodules after every reset it makes
   (a `clean -fdx` de-populates them, which is why the population is on the reset path and not only
@@ -409,43 +146,42 @@ the run's own worktree. The usual four:
   as its own failure rather than as the clean answer an empty one would be, so a reason naming a
   path is a measured absence and a reason saying the state could not be read is an outage. Neither
   is a remote problem, and neither is a run that was tested against a submodule it should have had.
-- **A missing environment variable the suite needs.** The probe runs in the run's own
-  ambient environment — the same environment the red proof runs the frozen tests in —
-  so a variable the suite requires is missing here exactly as it will be at prove time.
-  Export it for the run, or give the project a tier that does not need it.
-- **A runner that reports "no tests" as an error.** Exit 5 (pytest's `collected 0 items`)
-  is accepted; a runner that exits 4 for an empty file is refused, correctly, because the
-  same exit is what a collection failure produces and the step cannot tell them apart —
-  and being wrong in that direction costs a hand-back rather than a frozen contract
-  nobody ran. Give the probe-shaped file what the runner wants (a collectable test in the
-  configured folder is the project's own convention).
-- **A runner that is not runnable at all** — wrong path, not executable, dependencies
-  never linked. The hand-back quotes what the runner reported (`exited <n> …`, or the
-  runner's own first lines), which is the toolchain question `verify.fast` was never asked
-  when the project has no fast tier: a configured `verify.fast` runs FIRST, and a base
-  that fails it hands back before the probe is ever attempted.
 
-A missing `verify.test` is NOT this hand-back: `ready` refuses it first, as a setup fault
-([`failure.kind: "setup"`](#symptom-work-lean-hands-back-at-once-with-failurekind-setup)).
-Note also that the probe is not the only place this step can hand back on the environment: a base
-whose submodules cannot be populated fails earlier, in the worktree preparation that runs
-before it. Both gates are always on — every lean reset asks git to populate the submodules its
-own `clean -fdx` de-populated (specify's, `build`'s fold, and the review fix round's), and every
-`specify` pays the probe. The run is seeded from the superproject, so an un-populated submodule is
-a DISCLOSURE naming the path, not a hand-back. A runner that dies on
-the probe-shaped file is graded by the red proof alone.
+The population is always on: every lean reset asks git to populate the submodules its own `clean -fdx` de-populated, and the run is seeded from the superproject, so an un-populated submodule is a DISCLOSURE naming the path, not a hand-back.
 
-### Symptom: a derived lean run stops on `criterion ACn has no red test; … exited 0 on base` for a "still passes" line
+### Symptom: a lean run hands back with `could not prepare the worktree …` / `is not a worktree of this repository`
 
-**Cause:** the derived contract made a ticket line that only asks existing checks to keep passing
-("the existing checks and the build still pass") into a criterion of its own. Such a line is green
-on the base, so no red test for it can exist, and `specify` ends the run on that gap (a handback at
-exit 10).
+**Symptom:** a lean run ends as `handler error at direct: could not prepare the worktree
+<repoRoot>/.worktrees/lean-<issue>: the directory … is not a worktree of this repository at
+<branch> or <base sha> — refusing to reset a tree this step does not own (its HEAD is <sha>,
+expected <base sha>)`, and the run exits 10 with nothing delivered. The step touched nothing: the
+refusal happens before a single `reset --hard`.
 
-**Fix (shipped):** derive sets such lines aside as regression guards, which the run's full verify
-tier enforces at `ci` — so the project needs a full tier (`verify.full` or `.pi/verify-cmd`). A wording the guard rule does not recognise
-can still become a criterion; rewrite the line as "the existing … still pass", or add a `pi-spec v1`
-block by hand (or with `/plan`).
+**Cause:** the ownership gate that stands in front of every reset a lean step makes. A directory at
+the `.worktrees/lean-<issue>` path is not the step's to `reset --hard` and `clean -fdx`, so it is
+first proven to belong to this run: registered in `git worktree list` of the repository, sitting on
+the run's branch, and at a commit the step may discard. the direct step discards by resetting the tree to
+the run's base, so a tree still on the run's branch whose HEAD merely DESCENDS from the base is its
+own to reset — that extra commit is normally its own previous attempt's child, which committed a
+test file in its assigned worktree (policy allows a child to commit) before that attempt ended
+retryable and the step came back to prepare the tree a second time. The gate reads HEAD before the
+reset that would restore it, so a HEAD the reset would have removed read as somebody else's tree.
+
+**Fix:** nothing to do by hand — this hand-back is the harness refusing to destroy a tree it cannot
+prove it owns. What the gate enforces is exactly this: the tree is registered in `git worktree list`
+of the repository, AND either it sits at the commit the step is allowed to discard, or — with the
+ahead-of-base tolerance the step uses when it resets the tree itself next — it is on the run's branch
+and that branch descends from the base. The second arm is the one that insists on the branch: the
+reset is about to move commits, and a HEAD that names no branch (detached, or a `symbolic-ref` that
+would not answer) cannot be shown to belong to this run, so it is refused. A tree sitting exactly AT
+the base is the exception, detached included, because that is where the step's own reset leaves its
+trees. What to check if a run still hands back here: whether the worktree is really registered
+(`git worktree list` names it), whether it is on the run's branch rather than detached or on a branch
+another tool made, and whether its HEAD is a descendant of the run's base sha
+(`git merge-base --is-ancestor <base sha> HEAD` in that tree — it must exit 0). A tree that fails any
+of those is left exactly as found, deliberately: the alternative is a `reset --hard` in somebody
+else's work. Where a foreign directory really does sit at that path, move it out from under
+`.worktrees/` and re-run.
 
 ### Symptom: a lean run stops at `ready` with `could not read the issue: approved spec …`, or a `work` cycle halts `step-failed:explore` with `approved spec …`
 
@@ -471,8 +207,7 @@ spec needs a fresh cycle, since the work was built against the old one); the blo
 
 ### Symptom: a lean run hands back with `the base commit … could not be checked out for the baseline probe: … could not create leading directories … Permission denied`
 
-**Cause:** before 0.15.4, verify's base probes (the baseline tier probe, the roster's base suite and
-the freeze check) checked the base out BESIDE the repository, in its parent directory. A sandboxed
+**Cause:** before 0.15.4, verify's base probes (the baseline tier probe and the roster's base suite) checked the base out BESIDE the repository, in its parent directory. A sandboxed
 cycle that mounts only the repository writable cannot create anything there.
 
 **Fix:** upgrade to 0.15.4 or later. The probe trees now live under the repository, at
@@ -1053,7 +788,7 @@ The verdict is the last surviving candidate, so a reviewer that muses about one 
 
 **Symptom:** a lean review's adversarial verdict or a lens finding argues about behaviour the issue's `pi-spec v1` block specified, and the child's own transcript shows it reasoning from the prose only — or it says the issue "does not state" a criterion that is in the issue.
 
-**Cause and what to check first:** the lean review seats receive the issue in two sections — the prose block, bounded like any other issue block with `…(issue truncated)`, and the criteria section, `## The acceptance criteria (pi-spec v1)`, printed in full up to its own 20 000-character cap, past which it says `…(criteria truncated)` — the two markers are deliberately different, so which half was cut is readable off the brief. So the first thing to read is the child's brief: no criteria section at all means the block did not parse. A `pi-spec v1` block is read only when it is the file's only such block, opens with the info string on its own line, closes with a line of backticks, and carries JSON that matches the schema; a second block, an unterminated fence, or a schema mismatch makes it *unreadable to every seat*, not just the reviewer, and the oracle run refuses such an issue. Fix the issue body (`/plan` re-authors it) rather than the review.
+**Cause and what to check first:** the lean review seats receive the issue in two sections — the prose block, bounded like any other issue block with `…(issue truncated)`, and the criteria section, `## The acceptance criteria (pi-spec v1)`, printed in full up to its own 20 000-character cap, past which it says `…(criteria truncated)` — the two markers are deliberately different, so which half was cut is readable off the brief. So the first thing to read is the child's brief: no criteria section at all means the block did not parse. A `pi-spec v1` block is read only when it is the file's only such block, opens with the info string on its own line, closes with a line of backticks, and carries JSON that matches the schema; a second block, an unterminated fence, or a schema mismatch makes it *unreadable to every seat*, not just the reviewer, and lean refuses such an issue. Fix the issue body (`/plan` re-authors it) rather than the review.
 
 **If the block is fine and the criteria section is still missing:** the seat was reached by a caller that renders none — the split belongs to the lean review step, so classic `/work`'s adversarial reviewer and the `adversarial_loop` tool read one bounded block by design, where a long statement can cut the criteria.
 
@@ -2997,7 +2732,7 @@ Crossing an armed budget steers the child to wrap up, then kills it after `PI_EN
 |---|---|---|
 | Post-verdict stop (`adversarial-developer`, **opt-in**) | an assistant `message_end` contains a `VERDICT:` value `parseVerdict` would accept — the child is ended **as done**, its later tool calls never run | `reviewStopReason: "review-post-verdict"` — **not a kill cause**; `ok` stays true and no failure path reads it |
 | Skill re-read cap (both reviewer roles) | the child opens its **own** `SKILL.md` more than `PI_ENSEMBLE_REVIEW_SKILL_READS` (3) times, by the top-level **or** the nested codemode shape: steer at N+1, end at N+2 | kill cause `review-skill-reread` |
-| Lean step child bound (`build` / `specify` / `challenge` / `review` child) | the child outlives what its `WorkConfig.budgets` row AND the run's cycle deadline leave outside the handoff allowance: wrap-up steer, then kill. A lean cell that overran the deadline with no handback, an empty result document and no patch although the workspace held edits is this bound arming nothing — check `PI_ENSEMBLE_LEAN_STEP_DEADLINE_BOUND`, `PI_ENSEMBLE_DISPATCH_CAPS` and the trace line `lean step bound:` before raising the minutes row | kill cause `child-bound`, `killBudgetMs` the bound that ended it |
+| Lean step child bound (`build` row, which the direct seat uses, and the `review` child) | the child outlives what its `WorkConfig.budgets` row AND the run's cycle deadline leave outside the handoff allowance: wrap-up steer, then kill. A lean cell that overran the deadline with no handback, an empty result document and no patch although the workspace held edits is this bound arming nothing — check `PI_ENSEMBLE_LEAN_STEP_DEADLINE_BOUND`, `PI_ENSEMBLE_DISPATCH_CAPS` and the trace line `lean step bound:` before raising the minutes row | kill cause `child-bound`, `killBudgetMs` the bound that ended it |
 | Adversarial run bound (`adversarial-developer`) | one review round outlives `PI_ENSEMBLE_ADVERSARIAL_BOUND_MS` (unset by default, #2759): wrap-up steer, then kill after `PI_ENSEMBLE_CHILD_BOUND_GRACE_MS` (clamped to the cycle deadline like every other child bound) | kill cause `child-bound` |
 
 **Why the stop is not a kill cause.** `killCause` is the failure-or-cap vocabulary — `describeOutcome`, the step router, the cap-kill recorders, `killDetail` and the completion event all read it and treat a member of it as something that went wrong. A completed review recorded there gets marked failed by whichever consumer forgets an exemption, so a clean end has its own field. Only the two bounds that actually **end** the child as a kill arm the one-way "bound armed" flag that stands the advisory steers (slow notice, turn nudge, child-bound wrap-up, caps steer) down; the re-read cap's N+1 steer is advisory and does not arm it, because that steer often works and the child carries on reviewing. The stop also stands down while the child has already reported or the current segment is inside Pi's in-process retry — in both cases the reply is being delivered or is about to be replayed, and ending the child there discards the very verdict the stop is claiming to preserve.
@@ -3020,7 +2755,7 @@ Crossing an armed budget steers the child to wrap up, then kills it after `PI_EN
 
 **Fixed.** Each reviewer bash call now carries Pi's own per-call timeout: a `tool_call` hook in the mode-independent child guard list lowers `event.input.timeout` to `PI_ENSEMBLE_REVIEW_BASH_TIMEOUT_MS` (a whole number of milliseconds from 1000 to 2147483000; unset or empty is the 600000 = 10 min default, anything else warns and means **no bound**; a smaller timeout the model chose is kept). Pi's bash tool enforces it and answers the child with `Command timed out after N seconds`. Nothing is killed and there is no kill cause — the child keeps its turn, the steer arrives, the review still reaches a verdict. Nested calls (a `bash` made by a codemode script) are bounded by the same hook; the codemode call itself is not. Inert under `PI_ENSEMBLE_DISPATCH_CAPS=0`, and applies to `code-review-specialist` and `adversarial-developer` only. To see it fire, read the transcript for Pi's timeout message (`/runs`), or set `PI_ENSEMBLE_DEBUG=1` for the hook's own trace line. Source: `review-bash-timeout.ts`.
 
-**The same shape reached a developer too (#2377).** The lean `specify` seat made one bash call that never returned and sat **41 minutes** until the 35-minute step bound killed the step — and nothing bounded it, because the reviewer knob above answers to the two reviewer roles only. The same hook now bounds one bash call of the `developer` role as well — the lean `specify`/`build`/`challenge`/`fix` seats and the `/work` develop and lens-fix developers all run under that single role name — with its own knob, `PI_ENSEMBLE_DEVELOPER_BASH_TIMEOUT_MS` (default `900000` = 15 min, i.e. **below** the `timeout 1200` suite wrapper the developer prompt types — so a full offline suite is run in shards, as the repo's gates already do, or backgrounded with its own `timeout`, and this bound is what catches a call that never returns at all; unset or empty is that default, **`0` turns the arm off with no warning**, anything else outside the range warns by name and means no bound — the range is a **whole number of milliseconds from 1000 up to the largest whose rounded seconds still fit Pi's bash ceiling** (written seconds × 1000 at most `2147483000`)). Same mechanism, same inertness under `PI_ENSEMBLE_DISPATCH_CAPS=0`, same never-raise rule, and the two knobs are independent: neither bounds the other role's calls. `ops`, `explore` and the parent PM session stay unbounded, as they always were. A developer's call that genuinely needs longer is the child's to split or background with its own `timeout` — the hook does not raise a ceiling on the operator's behalf. `adversarial-developer` is a **reviewer** role, matched by exact equality (`isDeveloperRole`, `review-bounds.ts`), so it stays on the reviewer knob. Same diagnosis as above: Pi's timeout message in the transcript, or `PI_ENSEMBLE_DEBUG=1` for the trace.
+**The same shape reached a developer too (#2377).** The lean `direct` seat made one bash call that never returned and sat **41 minutes** until the 35-minute step bound killed the step — and nothing bounded it, because the reviewer knob above answers to the two reviewer roles only. The same hook now bounds one bash call of the `developer` role as well — the lean `direct` and `fix` seats and the `/work` develop and lens-fix developers all run under that single role name — with its own knob, `PI_ENSEMBLE_DEVELOPER_BASH_TIMEOUT_MS` (default `900000` = 15 min, i.e. **below** the `timeout 1200` suite wrapper the developer prompt types — so a full offline suite is run in shards, as the repo's gates already do, or backgrounded with its own `timeout`, and this bound is what catches a call that never returns at all; unset or empty is that default, **`0` turns the arm off with no warning**, anything else outside the range warns by name and means no bound — the range is a **whole number of milliseconds from 1000 up to the largest whose rounded seconds still fit Pi's bash ceiling** (written seconds × 1000 at most `2147483000`)). Same mechanism, same inertness under `PI_ENSEMBLE_DISPATCH_CAPS=0`, same never-raise rule, and the two knobs are independent: neither bounds the other role's calls. `ops`, `explore` and the parent PM session stay unbounded, as they always were. A developer's call that genuinely needs longer is the child's to split or background with its own `timeout` — the hook does not raise a ceiling on the operator's behalf. `adversarial-developer` is a **reviewer** role, matched by exact equality (`isDeveloperRole`, `review-bounds.ts`), so it stays on the reviewer knob. Same diagnosis as above: Pi's timeout message in the transcript, or `PI_ENSEMBLE_DEBUG=1` for the trace.
 
 ### `ci` step timeout — CI runs > 10 min (PR15)
 
@@ -4996,7 +4731,7 @@ verified handback".
 ### Symptom: a lean `verify` handed back with "no project test roster"
 
 **Symptom:** a `work-lean` run ends `handed-back` (exit 10) and the `verify` step's reason
-begins `no project test roster:`. The frozen acceptance tests passed, the configured tiers
+begins `no project test roster:`. The configured tiers
 passed, and the run still decided nothing. The clause after the colon names which half is
 missing, and it is one of:
 
@@ -5045,8 +4780,7 @@ the missing report. Set `verify.roster` when the project's report invocation dif
 per-file one. With the roster on, `ready` refuses a run whose `verify.roster` is unset and whose
 `verify.test` names no `pytest`/`py.test` word (`verify.roster is unset and verify.test is not
 pytest …`, a [`setup` refusal](#symptom-work-lean-hands-back-at-once-with-failurekind-setup):
-handed-back at exit 10, nothing posted), so a runner that cannot take `--junitxml` is caught before build
-rather than at every verify; the shell and `cargo nextest` recipes are in [lean.md](lean.md). A project with no `verify.testDir`/`verify.testGlob` pair (the bare `sh {file}` runner) has no suite for a `verify.roster` to report, so its way out is the lever below. `{report}` is the absolute path the runner must write its JUnit XML to and `{dir}` the
+handed-back at exit 10, nothing posted), so a runner that cannot take `--junitxml` is caught at `ready`, not at every verify; the shell and `cargo nextest` recipes are in [lean.md](lean.md). A project with no `verify.testDir`/`verify.testGlob` pair (the bare `sh {file}` runner) has no suite for a `verify.roster` to report, so its way out is the lever below. `{report}` is the absolute path the runner must write its JUnit XML to and `{dir}` the
 tree it runs in; both must
 appear as whole words, and the command is argv form, never a shell — a `;`, `|`, `$`, backtick or
 quote in it is refused at load. With the roster on, `ready` also refuses a `verify.roster` whose
@@ -5075,7 +4809,7 @@ gate also refuses a roster that ran nothing (`total` below one).
 files fail against the head code and the newest review did not accept them".** The run edited a
 pre-existing test, and that file's BASE version fails against the head code: the run changed
 behaviour the project's own test asserts. `verify` records the file under
-`projectRoster.baseVersionRed` instead of going red, because no build round can make the old
+`projectRoster.baseVersionRed` instead of going red, because no code change can make the old
 expectation pass, and the merge waits for a reviewer to say the change is the one the issue asks
 for. The review step tells every seat which files need that; the adversarial reviewer grants it by
 ending its reply with one fenced block whose info string is exactly `lean-test-accept v1`, holding a

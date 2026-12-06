@@ -7,7 +7,7 @@
  * options, or not an executor at all, and each listing is asserted against the call it names: a project
  * seat's `env` must BE `projectCommandEnv()`, with nothing spread after it. An unlisted call fails, and so
  * does a listed call that is gone, an executor held under another name, Bun's shell, and a git alias that
- * runs a shell command. Every other route an env takes to a command (`runTestFile` limits, `runLimits`,
+ * runs a shell command. Every other route an env takes to a command (`runTestFile` limits,
  * `commandCriteriaOutcome`, the compiler canary, provisioning imports) is held to the same exact value.
  *
  * What it cannot see: shared modules outside those globs that lean reaches (the old driver's helpers run
@@ -42,23 +42,17 @@ const LISTED: ReadonlyArray<readonly [string, string, Kind]> = [
   ["lean/verify-baseline.ts", "exec(cmd", "project"],
   ["lean/verify-tier-rerun.ts", "exec(cmd", "project"],
   ["lean/verify-roster-command.ts", "exec(opts.bin", "project"],
-  ["lean/specify.ts", "exec(fast", "project"],
   ["lean/specify-proof.ts", "exec(bin", "project"],
-  ["lean/freeze-check.ts", "exec(cmd", "project"],
   ["lean/ci-tier.ts", "deps.exec(cmd", "project"],
   ["lean-caller-verify-run.ts", 'execp("sh"', "project"],
   ["lean-direct-proof-review-checks.ts", "execp(command", "proof"],
   ["lean/ci-tier.ts", "deps.exec(c", "driver"],
-  ["lean/build.ts", "execp(cmd", "adapter"],
   ["lean/review-deps.ts", "execp(cmd", "adapter"],
   ["lean/review-deps.ts", "execp(cmd", "adapter"],
   ["lean/ci-deps.ts", "execp(cmd", "adapter"],
-  ["lean/challenge.ts", "execp(cmd", "adapter"],
   ["lean/publish-deps.ts", "exec(cmd", "adapter"],
   ["lean/publish-deps.ts", "execp(cmd", "adapter"],
   ["lean/verify-deps.ts", "execp(cmd", "adapter"],
-  ["lean/command.ts", "execp(cmd", "adapter"],
-  ["oracle-repair-wiring.ts", "execp(cmd", "adapter"],
   ["lean-direct-handler.ts", "execp(cmd", "adapter"],
   ["lean-direct-proof-fix-gate.ts", "r.deps.exec(cmd", "adapter"],
   ["lean-direct-verify.ts", "execp(cmd", "adapter"],
@@ -231,11 +225,6 @@ function guardProblems(sources: ReadonlyMap<string, string>, listed = LISTED): s
   }
   for (const [key, kinds] of left)
     if (kinds.length > 0) out.push(`${key}: listed, but no such call`);
-  const limits = sources.get("oracle-repair-prove.ts") ?? "";
-  const body =
-    /export function runLimits[^]*?\{\s*return\s*(\{[^]*?\});\s*\n\}/.exec(limits)?.[1] ?? "";
-  if (!envIs(body, "projectCommandEnv()"))
-    out.push("oracle-repair-prove.ts: runLimits does not carry exactly projectCommandEnv()");
   return out;
 }
 
@@ -257,14 +246,14 @@ function routeProblems(file: string, src: string): string[] {
   return out;
 }
 
-/** A runTestFile's limits: none or no env (the runner's own default), runLimits, or exactly the project env. */
+/** A runTestFile's limits: none or no env (the runner's own default), or exactly the project env. */
 function limitsOk(file: string, opts: string): boolean {
   if (!/\benv\b/.test(opts)) return true;
   if (file === "lean/verify-commands.ts" && opts.includes("...(env === undefined ? {} : { env })"))
     return true;
   const limits = parts(opts, "{").find((p) => /^limits\s*:/.test(p));
   const value = (limits ?? "").replace(/^limits\s*:\s*/, "");
-  return value === "runLimits(budget)" || envIs(value, "projectCommandEnv()");
+  return envIs(value, "projectCommandEnv()");
 }
 
 const sources = new Map(SCOPE.map((f) => [f, readFileSync(path.join(SRC, f), "utf8")]));
@@ -301,13 +290,8 @@ const SHAPES: ReadonlyArray<readonly [string, string, (s: string) => string]> = 
   ],
   [
     "the canary without the env",
-    "lean/specify.ts",
+    "lean/verify-steps.ts",
     (s) => s.replace("env: projectCommandEnv(),", ""),
-  ],
-  [
-    "runLimits without the env",
-    "oracle-repair-prove.ts",
-    (s) => s.replace("env: projectCommandEnv()", "env: hostEnv"),
   ],
   [
     "the old scrub imported",
@@ -325,7 +309,11 @@ const SHAPES: ReadonlyArray<readonly [string, string, (s: string) => string]> = 
     "lean/ci-deps.ts",
     (s) => s.replace("execp(cmd, opts ?? {})", "execp(cmd, { ...opts, env: process.env })"),
   ],
-  ["a listed call removed", "lean/freeze-check.ts", (s) => s.replace("exec(cmd, {", "run(cmd, {")],
+  [
+    "a listed call removed",
+    "lean/verify-baseline.ts",
+    (s) => s.replace("exec(cmd, {", "run(cmd, {"),
+  ],
   ["a one-argument call", "lean/verify.ts", (s) => `${s}\nawait exec(cmd);\n`],
   ["a one-argument method call", "lean/verify.ts", (s) => `${s}\nawait deps.exec(cmd);\n`],
   ["execSync", "lean/verify.ts", (s) => `${s}\nexecSync(cmd);\n`],
@@ -376,11 +364,11 @@ const SHAPES: ReadonlyArray<readonly [string, string, (s: string) => string]> = 
   ],
   [
     "the canary's env with a spread",
-    "lean/specify.ts",
+    "lean/verify-steps.ts",
     (s) =>
       s.replace(
-        "    env: projectCommandEnv(),\n  });\n  if (guard",
-        '    env: { ...projectCommandEnv(), X: "1" },\n  });\n  if (guard',
+        "    env: projectCommandEnv(),\n  });\n  return guarded",
+        '    env: { ...projectCommandEnv(), X: "1" },\n  });\n  return guarded',
       ),
   ],
 ];

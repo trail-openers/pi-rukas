@@ -48,15 +48,11 @@ import { frozenBlob } from "./lean-review-fixtures.ts";
 export function frozenRunFor(repoRoot: string, baseSha: string, ref = "HEAD"): HandlerCtx {
   const ctx = ctxFor(repoRoot, baseSha, BRANCH);
   ctx.run.steps.push({
-    key: "7:specify:0",
-    state: "specify",
+    key: "7:direct:0",
+    state: "direct",
     startedAt: 1,
     endedAt: 2,
-    outcome: {
-      kind: "ok",
-      frozen: { "tests/AC1.test.ts": sha256(frozenBlob(repoRoot, ref)) },
-      tests: { AC1: ["tests/AC1.test.ts"] },
-    },
+    outcome: { kind: "delivered", directHead: sha256(frozenBlob(repoRoot, ref)) },
   });
   return ctx;
 }

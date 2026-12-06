@@ -31,7 +31,7 @@ import {
 
 const { assert, failures } = makeAssert();
 
-// ── a full run to landed ───────────────────────────────────────────────────
+// ── a full direct run hands back from review ───────────────────────────────
 
 {
   const { dir, cleanup } = tempDir();
@@ -45,10 +45,10 @@ const { assert, failures } = makeAssert();
       now: clock.now,
       seed: { version: "test" },
     });
-    assert(result.state === "landed", "a green run lands");
-    assert(result.code === 0, "a landed run exits 0");
-    assert(result.run.result?.reason === "merged", "the result records why it ended");
-    assert(calls.build === 1 && calls.verify === 1, "the happy path builds and verifies once each");
+    assert(result.state === "handed-back", "a delivered direct run hands back, it does not land");
+    assert(result.code === 10, "a handed-back run exits 10");
+    assert(result.run.result?.reason === "ended at handed-back", "the result records why it ended");
+    assert(calls.direct === 1 && calls.verify === undefined, "the direct route builds once and never verifies");
 
     // The file on disk is the deliverable, not the returned object.
     const onDisk = JSON.parse(readFileSync(leanStateFile(dir, 42), "utf8")) as LeanRun;
@@ -57,7 +57,7 @@ const { assert, failures } = makeAssert();
       onDisk.issue === 42 && onDisk.version === "test",
       "the file identifies its issue and version",
     );
-    assert(onDisk.state === "landed", "the file records the terminal state");
+    assert(onDisk.state === "handed-back", "the file records the terminal state");
     assert(
       onDisk.steps.every((s) => s.outcome !== undefined),
       "every step on disk has an outcome",
@@ -181,14 +181,14 @@ const { assert, failures } = makeAssert();
 {
   const { dir, cleanup } = tempDir();
   try {
-    seedUpTo(dir, 15, "verify");
+    seedUpTo(dir, 15, "review");
     const { handlers } = scripted(HAPPY);
-    handlers.verify = async () => ({ kind: "maybe" });
+    handlers.review = async () => ({ kind: "maybe" });
     const clock = ticking();
     const result = await runLean({ repoRoot: dir, issue: 15, handlers, now: clock.now });
     assert(result.state === "handed-back", "an unlisted outcome ends the run handed-back");
     assert(
-      result.run.result?.reason === 'no transition for verify + "maybe"',
+      result.run.result?.reason === 'no transition for review + "maybe"',
       `the reason names the state and the kind the table has no rule for (got: ${result.run.result?.reason})`,
     );
   } finally {
@@ -201,15 +201,12 @@ const { assert, failures } = makeAssert();
 {
   const { dir, cleanup } = tempDir();
   try {
-    // build + exhausted publishes a draft, and a draft-bearing build again
-    // hands back, so a legal run is short. maxSteps is the net under a table
-    // bug, and it is asserted to fire rather than assumed.
+    // A delivered direct head publishes as a draft and the run ends in review:
+    // a legal run is short. maxSteps is the net under a table bug, and it is
+    // asserted to fire rather than assumed.
     const { handlers } = scripted({
       ready: [{ kind: "ok" }],
-      specify: [{ kind: "ok" }],
-      build: [{ kind: "ok" }, { kind: "ok" }, { kind: "ok" }],
-      challenge: [{ kind: "none" }, { kind: "none" }, { kind: "none" }],
-      verify: [{ kind: "green" }, { kind: "green" }, { kind: "green" }],
+      direct: [{ kind: "delivered" }, { kind: "delivered" }, { kind: "delivered" }],
       publish: [{ kind: "ok" }, { kind: "ok" }, { kind: "ok" }],
       review: [{ kind: "done" }, { kind: "done" }, { kind: "done" }],
       ci: [{ kind: "green" }],
@@ -316,17 +313,17 @@ const { assert, failures } = makeAssert();
           models: {},
           baseSha: FIXTURE_BASE_SHA,
           branch: "b",
-          state: "build",
+          state: "direct",
           counters: { ...INITIAL_COUNTERS },
           steps: [
             {
-              key: "5:build:0",
-              state: "build",
+              key: "5:direct:0",
+              state: "direct",
               startedAt: CLOCK,
               endedAt: CLOCK,
               outcome: { kind: "ok" },
             },
-            { key: "5:build:0", state: "build", startedAt: CLOCK },
+            { key: "5:direct:0", state: "direct", startedAt: CLOCK },
           ],
         },
         null,
@@ -358,9 +355,9 @@ const { assert, failures } = makeAssert();
           models: {},
           baseSha: FIXTURE_BASE_SHA,
           branch: "b",
-          state: "build",
+          state: "direct",
           counters: { ...INITIAL_COUNTERS },
-          steps: [{ key: "5:build:x", state: "build", startedAt: CLOCK }],
+          steps: [{ key: "5:direct:x", state: "direct", startedAt: CLOCK }],
         },
         null,
         2,

@@ -212,25 +212,6 @@ export function ciLandLog(
     ...(opts.noVerifiedHead === true ? {} : { verifiedHead: opts.verifiedHead ?? head }),
   };
   const steps: Step[] = [
-    // The frozen contract the run recorded, when the case gave one: `ci`'s baseline
-    // probe reads these bytes at the base.
-    ...(opts.frozenFile === undefined
-      ? []
-      : [
-          {
-            key: `${String(issue)}:specify:0`,
-            state: "specify" as const,
-            startedAt: 0,
-            outcome: {
-              kind: "ok" as const,
-              frozen: {
-                [opts.frozenFile.path]: createHash("sha256")
-                  .update(opts.frozenFile.bytes)
-                  .digest("hex"),
-              },
-            },
-          },
-        ]),
     { key: `${String(issue)}:ready:0`, state: "ready", startedAt: 1, outcome: { kind: "ok" } },
     { key: `${String(issue)}:verify:0`, state: "verify", startedAt: 2, outcome: verify },
   ];

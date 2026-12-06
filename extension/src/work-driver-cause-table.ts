@@ -65,9 +65,8 @@ export const KIND_CLASS: Record<FailureKind, CauseClass | undefined> = {
   "no-spec": "issue",
   // The issue leaves a question open that only a person can answer. Only `work-lean` emits it.
   "needs-decision": "issue",
-  // Lean's own specify child proved no criterion red: the run's capability, not the spec. Only
-  // `work-lean` emits it.
-  "red-test-gap": "pi-rukas",
+  // Lean's direct attempt kept nothing: the run's capability, not the spec. Only `work-lean` emits it.
+  "direct-empty": "pi-rukas",
   cap: undefined,
 };
 

@@ -5,7 +5,7 @@
  * bounded string, so a long statement cut the block and the statement's own tail.
  * The prose half of the split is `review-spec-split.ts`; this is the criteria half.
  *
- * `criteriaBlock` — the renderer the `build`, `specify` and `challenge` prompts
+ * `criteriaBlock` — the criteria renderer the direct build prompt
  * print (`lean/spec-blocks.ts`) — keeps the wording a run is judged on and the
  * wording its reviewers read in one place, and `fenceText` disarms the result like
  * every other cross-boundary value at these print sites. The adversarial seat gets

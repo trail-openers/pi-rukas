@@ -68,12 +68,7 @@ export function publishStep(
 export function redLog(prUrl?: string): Step[] {
   const steps: Step[] = [
     decided("ready", { kind: "ok" }),
-    decided("specify", {
-      kind: "ok",
-      frozen: { [FROZEN_FILE]: "a".repeat(64) },
-      tests: { AC1: [FROZEN_FILE] },
-    }),
-    decided("build", { kind: "ok", reason: "1 file(s) changed" }),
+    decided("direct", { kind: "delivered" }),
     decided("verify", {
       kind: "red",
       reason: "frozen tests failing: tests/AC1-retry.test.sh (exited 1)",

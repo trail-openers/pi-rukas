@@ -87,7 +87,7 @@ assert(
   const spawnEntry = readFileSync(path.join(SRC, "spawn.ts"), "utf8");
   assert(
     spawn.includes("writeFenceChildEnv(writeFence)") &&
-      /const childEnv = buildChildEnv\(\s*spec\.role,\s*permissions,\s*opts\.writeFence,\s*tmpDir,\s*spec\.failOpen,\s*opts\.env,?\s*\);/.test(
+      /const childEnv = buildChildEnv\(\s*spec\.role,\s*permissions,\s*opts\.writeFence,\s*tmpDir,\s*spec\.failOpen\s*\);/.test(
         spawnEntry,
       ),
     "A: spawn.ts builds the child env from the dispatch's writeFence",
@@ -105,25 +105,11 @@ assert(
   assert(
     JSON.stringify(fenced) ===
       JSON.stringify([
-        "oracle-repair-dispatch.ts",
         "work-develop-run.ts",
         "work-driver-corrective-round.ts",
         "work-driver-lens-fix.ts",
       ]),
-    `B: only the develop, corrective-round, lens-fix and oracle-repair-seat dispatches build a fence (got ${fenced.join(", ")})`,
-  );
-  // The repair seat is a developer with the run's own contract to correct, so it is fenced like every other
-  // writer the cycle pays for. The root names the tree it owns: the round's seat, reset to the commit the red
-  // was judged at. The build worktree is NOT in its range — a seat that could write there could write the
-  // implementation its replacement is meant to be tested against.
-  const repair = readFileSync(path.join(SRC, "oracle-repair-dispatch.ts"), "utf8");
-  // The seat's tree is resolved once, in the round's body, and travels down as `wt`; the round's seat is the
-  // specify worktree, which `build`'s own worktree is not.
-  const step = readFileSync(path.join(SRC, "oracle-repair-step.ts"), "utf8");
-  assert(
-    /writeFence:\s*\{\s*root:\s*wt,\s*repo:\s*o\.repoRoot,\s*scratch:\s*o\.scratch\s*\}/.test(repair) &&
-      /const wt = specifyWorktreePath\(repoRoot, issue\);/.test(step),
-    "B: the repair seat's fence root is the seat's own (specify) worktree, so it cannot write the build worktree",
+    `B: only the develop, corrective-round and lens-fix dispatches build a fence (got ${fenced.join(", ")})`,
   );
   const develop = readFileSync(path.join(SRC, "work-develop-run.ts"), "utf8");
   assert(

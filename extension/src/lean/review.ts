@@ -73,7 +73,6 @@ import {
   reportOnlyStop,
 } from "../lean-direct-review-switch.ts";
 import { judgedBy } from "../lean-land-review.ts";
-import { frozenFromLog } from "../lean-log.ts";
 import { rearmingStepBudget } from "../lean-step-bound.ts";
 import { isCarried } from "../lens-review-types.ts";
 import { traceWarn } from "../trace.ts";
@@ -159,7 +158,6 @@ async function reviewPass(
 
   // The contract, the config and the issue, all read before any child is paid: a step
   // that discovered its spec was unreadable after two passes had spent them for nothing.
-  const frozen = frozenFromLog(ctx.steps);
   /**
    * The PR number of the PR this run's `publish` opened, from its recorded URL, or
    * undefined when none has recorded one. Read from the log rather than a closure so a
@@ -341,7 +339,6 @@ async function reviewPass(
     const preFixHead = holdPreFixHead(ctx, review.head);
     const fix = await fixRound(deps, ctx, {
       head: review.head,
-      frozen,
       findings,
       issueBody,
       ...derivedArg(ctx.run),

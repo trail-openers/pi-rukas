@@ -109,11 +109,6 @@ function unfenced(ls: string[], heading: string): boolean {
     "(a) the body names both criterion ids",
   );
   assert(
-    (r.forge.prCreateCalls[0]?.body.includes("`tests/AC1-retry.test.sh`") ?? false) &&
-      (r.forge.prCreateCalls[0]?.body.includes("`tests/AC2-bound.test.sh`") ?? false),
-    "(a) the body names each criterion's test path",
-  );
-  assert(
     typeof r.outcome?.prUrl === "string" && r.outcome.prUrl.startsWith("https://"),
     `(a) the outcome records the PR url (${r.outcome?.prUrl})`,
   );

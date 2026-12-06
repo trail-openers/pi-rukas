@@ -241,7 +241,6 @@ export function fixedWaveLog(
   if (ciFixRound) {
     extra.push(
       stepWith("ci", { kind: "red", reason: "pipeline red on the reviewed head" }, 1),
-      stepWith("build", { kind: "ok" }, 1),
       stepWith("verify", { kind: "green", verifiedHead: CI_FIX_HEAD }, 2),
       republish(CI_FIX_HEAD, 2),
     );
@@ -397,8 +396,7 @@ export function goldenLog(): Step[] {
   };
   const entries: [Step["state"], Outcome][] = [
     ["ready", { kind: "ok" }],
-    ["specify", { kind: "ok", frozen: FROZEN, tests: TESTS }],
-    ["build", { kind: "ok" }],
+    ["direct", { kind: "delivered", directHead: HEAD }],
     ["verify", { kind: "green", verifiedHead: HEAD }],
     ["publish", { kind: "ok", prUrl: URL, draft: false, publishedHead: HEAD }],
     ["review", review],

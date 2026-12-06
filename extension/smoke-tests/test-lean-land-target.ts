@@ -5,14 +5,24 @@
  */
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRigs } from "./lib/lean-land-review-rig.ts";
+import { driveRows, mainline, target } from "./lib/lean-land-target-rig.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
-import { mainline, target, driveRows } from "./lib/lean-land-target-rig.ts";
 
 const { assert, failures } = makeAssert();
 
 await driveRows(assert, [
-  ["another branch", (f) => target(f, "release"), undefined, /a person merges this PR: it targets release, and this run's mainline is main/],
-  ["main, where the mainline is trunk", (f) => target(f, "main"), mainline("trunk"), /targets main, and this run's mainline is trunk/],
+  [
+    "another branch",
+    (f) => target(f, "release"),
+    undefined,
+    /a person merges this PR: it targets release, and this run's mainline is main/,
+  ],
+  [
+    "main, where the mainline is trunk",
+    (f) => target(f, "main"),
+    mainline("trunk"),
+    /targets main, and this run's mainline is trunk/,
+  ],
   ["the mainline in another case", (f) => target(f, "Main"), undefined, /targets Main/],
   ["no target branch", (f) => target(f, null), undefined, /no target branch/],
   ["an empty target branch", (f) => target(f, ""), undefined, /no target branch/],

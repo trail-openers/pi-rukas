@@ -13,9 +13,6 @@
  * Both are settled by the child's exit code, read through {@link tierExitCode} — the verdict must be a value,
  * never an absence. A kill, an overflow or an un-startable command observed nothing: that is `unknown`, never a
  * colour. Only a base that cannot be checked out at all is `unusable`, which the caller turns into a throw.
- *
- * The frozen tests inside the probe are the exemption's boundary: a base that passes them has no pre-existing
- * red anywhere, and excusing the tier over that would delete the run's only contract check.
  */
 import { callerTierAtBase } from "../lean-caller-verify.ts";
 import { projectCommandEnv } from "../lean-project-env.ts";
@@ -23,7 +20,7 @@ import { trace, traceWarn } from "../trace.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import { linkShareableDeps, looksLikeMissingDeps } from "../worktree-provision.ts";
 import { worktreePath } from "../worktree.ts";
-import { neverStarted, sha256, wasKilled } from "./specify-proof.ts";
+import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
 import { type VerifyExec, VerifyInfraError } from "./verify-types.ts";
 
@@ -143,8 +140,6 @@ export async function probeTierAtBase(opts: {
   cmd: string;
   timeoutMs: number;
   exec: VerifyExec;
-  /** The run's frozen contract, whose BYTES the base is compared against. */
-  frozen: Record<string, string>;
 }): Promise<BaseProbeOutcome> {
   const { repoRoot, baseSha, cmd, timeoutMs, exec } = opts;
   const abs = baselineProbeWorktreePath(repoRoot, opts.issue);
@@ -180,31 +175,9 @@ export async function probeTierAtBase(opts: {
     // in it — which says nothing about the base. Symlinks only (`linkShareableDeps`, never
     // `provisionWorktree`): the project's `.pi/worktree-setup` is arbitrary code.
     await linkShareableDeps(exec, repoRoot, abs).catch(() => undefined);
-    // The contract first: a tier is only excused over a run whose frozen tests the base ALSO fails. Their
-    // verdicts are READ here, never re-run: `baseSha` predates the run's acceptance tests.
-    let contractEstablished = false;
-    if (Object.keys(opts.frozen).length > 0) {
-      const contract = await baseCarriedFrozen(exec, repoRoot, baseSha, opts.frozen, hostEnv);
-      // Whether the probe could READ the run's frozen bytes: it decides nothing about the contract's colour,
-      // but it decides what the tier's own output may be read as below.
-      contractEstablished = contract.kind !== "carries-nothing";
-      if (contract.kind === "carries-nothing")
-        return {
-          status: "unknown",
-          reason: `the base commit ${baseSha.slice(0, 12)} does not establish this run's frozen contract (${contract.paths.join(", ")}), so the base cannot be judged against it`,
-        };
-      if (contract.kind !== "red")
-        return {
-          status: "unknown",
-          reason:
-            contract.kind === "green"
-              ? "the run's frozen tests pass at the base commit, so this red is not pre-existing"
-              : `the run's frozen tests are not the run's own at the base commit, so the base cannot be judged against this run's contract`,
-        };
-    }
     trace(`lean/verify: baseline probe — running \`${cmd}\` at base ${baseSha.slice(0, 12)}`);
     const ran = await tierCode(exec, cmd, abs, timeoutMs);
-    const verdict = classifyBaseRun(ran, contractEstablished);
+    const verdict = classifyBaseRun(ran);
     const caller = callerTierAtBase(cmd, verdict.status);
     if (caller !== undefined) return caller;
     const e = ran as { stdout?: string; stderr?: string } | undefined;
@@ -221,87 +194,6 @@ export async function probeTierAtBase(opts: {
 }
 
 /**
- * What the base commit holds at the run's frozen paths — the base's own recorded state. Read as the base's
- * BYTES (`git show <base>:<path>`) and compared against what the run froze. Three answers:
- *
- *   - `carries-nothing` — the base has none of these files (the ordinary answer). NOT a colour: a mainline that
- *     never carried the test did not author a red gate;
- *   - `red` — the base holds a path the run froze with bytes that are NOT the frozen ones;
- *   - `green` — the base already holds the frozen bytes, so this run's red is its own.
- *
- * A read that fails outright is `carries-nothing` too. Only git's own exit-128 "does not exist" wording reads
- * as absent, so an executor timeout or overflow never becomes git's answer.
- */
-async function baseCarriedFrozen(
-  exec: VerifyExec,
-  repoRoot: string,
-  baseSha: string,
-  frozen: Record<string, string>,
-  hostEnv: NodeJS.ProcessEnv,
-): Promise<
-  | { kind: "red"; paths: string[] }
-  | { kind: "green" }
-  | { kind: "carries-nothing"; paths: string[] }
-> {
-  const paths = Object.keys(frozen);
-  const differed: string[] = [];
-  const absent: string[] = [];
-  // A path whose bytes could not be read establishes no red, so it lands in the same no-excuse answer as an
-  // absent path.
-  const unread: string[] = [];
-  for (const rel of paths) {
-    const ran = await exec("git", {
-      argv: [...NO_HOOKS, "show", `${baseSha}:${rel}`],
-      cwd: repoRoot,
-      timeout: 30_000,
-      maxBuffer: 4 * 1024 * 1024,
-      env: hostEnv,
-    }).catch((err: unknown): Record<string, unknown> => {
-      // A rejection is the executor speaking, not git's "no such path": keep the object so
-      // the absent-path test below can read its `code` and `stderr`.
-      return typeof err === "object" && err !== null
-        ? (err as Record<string, unknown>)
-        : { message: String(err) };
-    });
-    if (ran === undefined) {
-      unread.push(rel);
-      continue;
-    }
-    if (gitPathAbsent(ran)) {
-      absent.push(rel);
-      continue;
-    }
-    // No `stdout` own-property, or one that is not a string: the executor spoke and the base
-    // did not. A rejection's `code` is `null` for a kill and a string for `ENOENT`, so neither
-    // may be read as bytes.
-    if (!Object.hasOwn(ran, "stdout") || typeof ran.stdout !== "string") {
-      unread.push(rel);
-      continue;
-    }
-    const bytes = ran.stdout;
-    if (bytes.length === 0 || sha256(bytes) !== frozen[rel]) differed.push(rel);
-  }
-  if (differed.length > 0) return { kind: "red", paths: differed };
-  if (absent.length + unread.length === paths.length) return { kind: "carries-nothing", paths };
-  // Some paths matched and others could not be read: the base cannot be judged against this
-  // run's contract at all. Same answer as an absent path — no established red.
-  if (unread.length > 0) return { kind: "carries-nothing", paths: unread };
-  return { kind: "green" };
-}
-
-/**
- * Is a failed `git show <ref>:<path>` git's own "this commit holds no such path"?
- *
- * Re-derived rather than imported from `verify-reads.ts`, whose reader also decides a config
- * default: a baseline probe must not inherit "treat it as absent" from that.
- */
-function gitPathAbsent(err: unknown): boolean {
-  const e = err as { code?: unknown; stderr?: string; message?: string };
-  const text = `${e?.stderr ?? ""}\n${e?.message ?? ""}`;
-  return e?.code === 128 && /does not exist|exists on disk, but not in/i.test(text);
-}
-
-/**
  * A base tier run's colour, from the same exit code the HEAD runs are judged by.
  *
  * The optional `stream` carries the base run's combined output so the caller can ask WHICH tests
@@ -314,11 +206,9 @@ function gitPathAbsent(err: unknown): boolean {
  *
  * A red base needs the child's OWN output: a run that exited non-zero having printed nothing but
  * the executor's message is a harness speaking, not a gate. The three no-colour families name
- * which, because the operator fixes different things. With no frozen bytes readable at the base
- * there is no comparison to make, so the tier's own output cannot be read as the mainline's red
- * gate either.
+ * which, because the operator fixes different things.
  */
-export function classifyBaseRun(ran: unknown, contractEstablished: boolean): BaseProbe {
+export function classifyBaseRun(ran: unknown): BaseProbe {
   if (!tierObserved(ran)) {
     const e = ran as { overflow?: string };
     return {
@@ -338,9 +228,6 @@ export function classifyBaseRun(ran: unknown, contractEstablished: boolean): Bas
     overflow?: string;
   };
   const out = [e.stdout, e.stderr].filter((s) => typeof s === "string").join("\n");
-  // A bare worktree whose dependencies were never linked fails every command.
-  if (contractEstablished && looksLikeMissingDeps(out))
-    return { status: "unknown", reason: "the base checkout failed for want of dependencies" };
   if (out.trim() === "")
     return { status: "unknown", reason: "the base run returned no output from the tier itself" };
   return { status: "red" };

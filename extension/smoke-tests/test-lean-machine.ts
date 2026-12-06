@@ -10,15 +10,14 @@
  * invents an outcome kind fails here, in the pair the author added, rather
  * than as a surprise at runtime.
  *
- * The second group is the part that actually bites: the attempt caps and the
- * draft flag. Each is a loop guard, and a loop guard that is one comparison
+ * The second group is the part that actually bites: the attempt cap and the
+ * draft flag. The cap is a loop guard, and a loop guard that is one comparison
  * off looks correct in every single-transition test — it only shows when a
  * run reaches the cap and does not stop, or stops one round early.
  */
 
 import {
   EXIT_CODES,
-  MAX_BUILD_ATTEMPTS,
   OUTCOME_KINDS,
   type OutcomeKind,
   UnlistedOutcome,
@@ -112,7 +111,7 @@ for (const state of HANDLER_STATES) {
   }
 }
 assert(
-  pairs === 34,
+  pairs === 20,
   `all ${pairs} forward-routed pairs enumerated — the registry grew or shrank, check the spec`,
 );
 
@@ -120,11 +119,10 @@ assert(
 
 // The two kinds the reporting step may return. Both land on the same terminal
 // state with the same exit code, because the report never chooses the verdict:
-// `ready + fail` and `specify + no-red-test` did that two steps earlier. The
-// difference lives in the step log, and the engine test pins which reason each
-// one leaves behind. Asserted here too, because a table edit that sent
-// `report-failed` to `handback` would silently relabel a refusal to build (11)
-// as a driver fault (10).
+// `ready + fail` did that one step earlier. The difference lives in the step
+// log, and the engine test pins which reason each one leaves behind. Asserted
+// here too, because a table edit that sent `report-failed` to `handback` would
+// silently relabel a refusal (11) as a driver fault (10).
 for (const kind of ["done", "report-failed"] as const) {
   const moved = next(run("decline"), { kind });
   assert(
@@ -225,7 +223,7 @@ for (const [state, kind] of REFUSED_PAIRS) {
 
 // ── the named transitions, one assertion per edge in the spec ──────────────
 
-assert(next(run("ready"), { kind: "ok" }).state === "specify", "ready ok → specify");
+assert(next(run("ready"), { kind: "ok" }).state === "direct", "ready ok → direct");
 assert(next(run("ready"), { kind: "fail" }).state === "decline", "ready fail → decline");
 // `infra` is the derivation's route: a model call that died or timed out is not a
 // verdict on the issue, so the run hands back to the operator instead of posting a
@@ -243,132 +241,22 @@ assert(
   next(run("ready"), { kind: "no-spec" }).state === "decline",
   "ready no-spec → decline (the refusal is reported)",
 );
-assert(next(run("specify"), { kind: "ok" }).state === "build", "specify ok → build");
+// The direct step's three kinds: a delivered head goes to a draft publish, an
+// empty attempt hands back as `direct-empty`, and an unprepared run hands back.
 assert(
-  next(run("specify"), { kind: "no-red-test" }).state === "decline",
-  "specify no-red-test → decline",
-);
-assert(
-  next(run("specify"), { kind: "red-test-gap" }).state === "handback",
-  "specify red-test-gap → handback (the run's own failure, not a refused spec)",
+  next(run("direct"), { kind: "delivered" }).state === "publish",
+  "direct delivered → publish",
 );
 assert(
-  next(run("build"), { kind: "ok" }).state === "challenge",
-  "a first build earns a challenge round",
+  next(run("direct"), { kind: "fell-through" }).state === "handback",
+  "direct fell-through → handback (direct-empty)",
 );
 assert(
-  next(run("build", { counters: { ...INITIAL_COUNTERS, challengeDone: true } }), { kind: "ok" })
-    .state === "verify",
-  "a build that already earned its challenge goes to verify",
+  next(run("direct"), { kind: "no-runner" }).state === "handback",
+  "direct no-runner → handback",
 );
-// A build's round was billed on the edge that ENTERED build, so leaving on a
-// ceiling bills nothing more: the counter the stopped edge carries out is the
-// one it was handed. The pair claim (this edge leaves build and re-bills
-// nothing; only the cap ends the run) lives here beside the other single-edge
-// assertions; the step's work-keeping lives in test-lean-build.ts.
-for (const challengeDone of [false, true]) {
-  const stopped = next(run("build", { counters: { ...INITIAL_COUNTERS, challengeDone } }), {
-    kind: "budget",
-  });
-  assert(
-    stopped.state === (challengeDone ? "verify" : "challenge") &&
-      stopped.counters.buildAttempts === 0,
-    `build + budget leaves build and re-bills nothing — the round was billed on entry (challengeDone=${String(challengeDone)}: ${stopped.state}/${stopped.counters.buildAttempts})`,
-  );
-}
-assert(
-  next(run("build", { counters: { ...INITIAL_COUNTERS, buildAttempts: MAX_BUILD_ATTEMPTS } }), {
-    kind: "budget",
-  }).counters.buildAttempts === MAX_BUILD_ATTEMPTS,
-  "build + budget at the cap goes to verify and bills no round beyond it",
-);
-// The publish arm is the GREEN arm: with no `verify` of this run decided, an empty round hands back rather
-// than shipping bytes nobody certified. `test-lean-exhausted-unverified.ts` holds the full set of arms.
-const greenOf = (kind: string, extra: Record<string, unknown> = {}) => ({
-  key: "1:verify:0",
-  state: "verify" as const,
-  startedAt: 1,
-  endedAt: 2,
-  outcome: { kind, ...extra },
-});
-const exhausted = next(
-  run("build", { steps: [greenOf("green", { verifiedHead: "e".repeat(40) })] }),
-  { kind: "exhausted" },
-);
-assert(
-  exhausted.state === "publish" && exhausted.counters.draft === true,
-  "build exhausted on a run its verify called green → publish as a draft",
-);
-// The builder ran and produced nothing, so the round it was given is spent: this
-// edge bills one even though its destination is not `build`. Dropping the charge
-// would let a builder that keeps coming back empty re-enter build forever, since
-// every cap comparison in the table reads this counter and this is the edge a
-// no-change round leaves by.
-{
-  const billed = next(
-    run("build", {
-      counters: { ...INITIAL_COUNTERS, buildAttempts: 1 },
-      steps: [greenOf("green", { verifiedHead: "e".repeat(40) })],
-    }),
-    { kind: "exhausted" },
-  );
-  assert(
-    billed.state === "publish" && billed.counters.buildAttempts === 2,
-    `build exhausted bills the round the builder was dispatched for (got ${billed.state}/${billed.counters.buildAttempts})`,
-  );
-}
-assert(
-  next(run("challenge"), { kind: "new-tests" }).state === "build",
-  "challenge new-tests → build while attempts remain",
-);
-{
-  // The counter counts rounds DISPATCHED, and this edge dispatches one: the
-  // builder the new tests earn. What it no longer does is bill anything on the
-  // way OUT of the previous build — that double charge is what read two real
-  // builds as three. The flag is charged here too, so the build this edge earns
-  // cannot offer a second challenge round.
-  const earned = next(run("challenge", { counters: { ...INITIAL_COUNTERS, buildAttempts: 1 } }), {
-    kind: "new-tests",
-  });
-  assert(
-    earned.state === "build" && earned.counters.buildAttempts === 2,
-    `challenge new-tests dispatches and bills exactly the one round it earns (got ${earned.state}/${earned.counters.buildAttempts})`,
-  );
-  const fourth = next(
-    run("challenge", { counters: { ...INITIAL_COUNTERS, buildAttempts: MAX_BUILD_ATTEMPTS } }),
-    { kind: "new-tests" },
-  );
-  assert(
-    fourth.state === "verify" && fourth.counters.buildAttempts === MAX_BUILD_ATTEMPTS,
-    `challenge new-tests at the cap goes to verify and bills nothing (got ${fourth.state}/${fourth.counters.buildAttempts})`,
-  );
-}
-{
-  // True on BOTH branches of new-tests: below the cap the run goes back to
-  // build, at the cap it goes to verify, and either way a second challenge
-  // must never be offered. Asserting only the cheap branch is the bug shape.
-  const below = next(run("challenge"), { kind: "new-tests" });
-  const atCap = next(
-    run("challenge", { counters: { ...INITIAL_COUNTERS, buildAttempts: MAX_BUILD_ATTEMPTS } }),
-    { kind: "new-tests" },
-  );
-  assert(
-    below.counters.challengeDone === true,
-    "challenge sets challengeDone when it sends a run back to build",
-  );
-  assert(
-    atCap.counters.challengeDone === true,
-    "challenge sets challengeDone when the cap sends it to verify",
-  );
-}
-assert(
-  next(run("challenge"), { kind: "none" }).counters.challengeDone === true,
-  "challenge sets challengeDone either way",
-);
-// The `challenge` + `budget` edge is a PAIR claim against `none` — same
-// destination, same counters — and is asserted across several counter
-// combinations in its own file, `test-lean-machine-challenge-budget.ts`.
 assert(next(run("verify"), { kind: "green" }).state === "publish", "verify green → publish");
+assert(next(run("verify"), { kind: "red" }).state === "handback", "verify red → handback (no rebuild)");
 assert(
   next(run("publish"), { kind: "ok" }).state === "review",
   "publish ok → review for a run never reviewed",
@@ -404,14 +292,14 @@ assert(
 // `not-ready`. Split for the 500-line gate (AGENTS.md §12).
 
 // `next` never mutates the run it was given.
-const pristine = run("build", { counters: { ...INITIAL_COUNTERS } });
+const pristine = run("direct", { counters: { ...INITIAL_COUNTERS } });
 const snapshot = JSON.stringify(pristine);
-next(pristine, { kind: "ok" });
+next(pristine, { kind: "delivered" });
 assert(JSON.stringify(pristine) === snapshot, "next() does not mutate its run");
 
 // The typed kind union is inhabited: this compiles only if the registry types
 // match the strings the table routes on.
-const typed: OutcomeKind<"build">[] = ["ok", "exhausted", "budget", "blocked"];
-assert(typed.length === 4, "the kind union for build is exactly its four kinds");
+const typed: OutcomeKind<"direct">[] = ["delivered", "fell-through", "no-runner"];
+assert(typed.length === 3, "the kind union for direct is exactly its three kinds");
 
 process.exit(exit);

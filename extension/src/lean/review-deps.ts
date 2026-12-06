@@ -5,7 +5,7 @@
  * `review.ts` is the decision procedure and takes every outside world through
  * `ReviewDeps`; this file is what the command hands it. The judgement and the
  * process-spawning glue change for different reasons. The two prompt builders sit here because
- * the facts they state — which tree, which commit, which files are frozen, which budget — are
+ * the facts they state — which tree, which commit, which budget — are
  * the facts this seam already holds.
  *
  * Two choices here are load-bearing rather than mechanical:
@@ -388,8 +388,6 @@ export interface ReviewFixArgs {
   branch: string;
   base: string;
   head: string;
-  /** The frozen acceptance test paths — the child may not edit these. */
-  frozenPaths: string[];
   /** The step's armed budget, threaded to the child's bound/abort/progress. */
   budget: BudgetArms;
   /** Where `runFixer` reports a budget breach back to `fixRound`. */
@@ -419,14 +417,8 @@ export function fixWriteFence(
 
 export function fixPrompt(opts: ReviewFixArgs): string {
   // Every value below that did not originate in this file goes through `promptText`:
-  // `frozenPaths` are keys read back from the durable state file and `gate` is
-  // reviewer-influenced prose. A newline in either opened a section of this brief the step
-  // never wrote. (`frozenKeyProblem` in `state-outcome.ts` refuses a control character in
-  // a frozen key at load, so this is defence at the print site.)
-  const frozenList =
-    opts.frozenPaths.length === 0
-      ? "(none — this run froze no tests)"
-      : opts.frozenPaths.map((p) => `- \`${promptText(p, NAME_MAX_CHARS)}\``).join("\n");
+  // `gate` is reviewer-influenced prose. A newline in it opened a section of this brief the
+  // step never wrote.
   const gate = promptText(opts.gate, 120);
   // `head` and `base` are git reads whose bytes an earlier stage or a hostile branch can
   // influence. Every sibling value here already goes through `promptText` at the print
@@ -467,19 +459,11 @@ ${fenceText(opts.findings, 20_000)}
 
 Read the diff you are changing with \`git diff ${base}...${head}\` before you edit anything: these findings describe that tree, not the whole repository.
 
-## Untouchable
-
-These files are the run's acceptance contract — frozen, and proved red before the implementation existed. Do NOT edit, rename or delete any of them, and do not add a new test file:
-
-${frozenList}
-
-A fix that turns a frozen test green by changing it has destroyed the only evidence this run has. If a finding can only be resolved by changing one of these, leave it and say so in your reply.
-
 ## What to do
 
-Fix every finding you can without widening the change: no guards for inputs that cannot occur, no refactors beside the fix, no comments narrating this round. Check your own work by running the frozen tests and the project's fast typecheck and lint — **do not run the project's full test suite**, the verify step runs it.
+Fix every finding you can without widening the change: no guards for inputs that cannot occur, no refactors beside the fix, no comments narrating this round. Check your own work by running the project's fast typecheck and lint — **do not run the project's full test suite**, the verify step runs it.
 
-Work the findings highest severity first, and commit each fix as you finish it rather than saving the commits for the end: if this wave has a turn budget, one that runs out keeps only what it committed, so an uncommitted fix is a fix that did not happen. A finding whose closure needs an edit to a file in the Untouchable list, or a change outside this diff, is out of scope — name it in your reply and move on to the next rather than spending the wave on it.
+Work the findings highest severity first, and commit each fix as you finish it rather than saving the commits for the end: if this wave has a turn budget, one that runs out keeps only what it committed, so an uncommitted fix is a fix that did not happen. A finding whose closure needs a change outside this diff is out of scope — name it in your reply and move on to the next rather than spending the wave on it.
 
 Commit what you changed before you reply (do not push, do not amend, do not rebase). If a finding is wrong or out of scope, leave it and say why in your reply rather than arguing with it in code.`;
 }

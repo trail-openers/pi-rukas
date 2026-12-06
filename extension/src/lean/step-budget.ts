@@ -103,15 +103,6 @@ function minutesUsed(ms: number): number {
   return Math.max(1, Math.ceil(ms / 60_000));
 }
 
-/** The typed trio a budget outcome must carry before any caller states it. */
-export function budgetTrio(oc: Outcome | undefined): BudgetFired | undefined {
-  if (oc?.kind !== "budget") return undefined;
-  const { limit, value, used } = oc;
-  if (limit === undefined || typeof value !== "number" || typeof used !== "number")
-    return undefined;
-  return { limit, value, used };
-}
-
 /** One write to the trace sink, caught: a sink that throws must never cost a child its verdict. */
 function traceOnce(msg: string): void {
   try {
@@ -307,22 +298,4 @@ export function lensRows(lenses: LensRunResult[]): DispatchUsageRow[] {
 /** The one budget sentence, rendered from the typed trio. Every surface prints it from here. */
 export function budgetSentence(state: LeanState, fired: BudgetFired): string {
   return `${state} stopped: ${fired.limit} budget ${String(fired.value)} exceeded (used ${String(fired.used)})`;
-}
-
-/** The budget verdict for a step that ran out of budget, not out of ideas, carrying the rows of every
- *  dispatch it paid for so a stopped round's tokens reach the host. Clipped HERE to the validator's
- *  cap, keeping the newest. */
-export function budgetVerdictWithRows(
-  state: LeanState,
-  fired: BudgetFired,
-  rows: DispatchUsageRow[],
-): Outcome {
-  const verdict: Outcome = {
-    kind: "budget",
-    limit: fired.limit,
-    value: fired.value,
-    used: fired.used,
-    reason: budgetSentence(state, fired),
-  };
-  return rows.length === 0 ? verdict : { ...verdict, dispatches: rows.slice(-DISPATCHES_MAX_ROWS) };
 }

@@ -34,11 +34,10 @@ import { existsSync } from "node:fs";
 import type { NormalizedPullRequest } from "../forge-types.ts";
 import { specBlockProblem } from "../issue-spec-block.ts";
 import { type CommandRecord, certification, directGreenAt } from "../lean-certified-head.ts";
-import { testsFromLog } from "../lean-log.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import type { HandlerCtx } from "./engine.ts";
-import { challengeBudgetFromLog, challengeSkipReasonFromLog, publishBody } from "./publish-body.ts";
+import { publishBody } from "./publish-body.ts";
 import { type PublishDeps, PublishInfraError, assertPublishableBranch } from "./publish-deps.ts";
 import type { PublishForge } from "./publish-deps.ts";
 import { createdDraftState, reusedDraftState } from "./publish-draft.ts";
@@ -324,7 +323,6 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         spec,
         // Provenance off the RECORD, so a resumed run reports it too.
         specSource: specSource(ctx.run),
-        tests: testsFromLog(ctx.steps),
         verifyKind,
         // `verifiedHead` is the green verdict's subject. A red record's head (or
         // one left over from an older green) printed under a red verdict would
@@ -357,23 +355,9 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
           };
           return Object.keys(excused).length === 0 ? {} : { preexistingFailures: excused };
         })(),
-        // The criteria this run preserved, off the NEWEST decided `specify` — the record the tests
-        // column is read from, so table and clause cannot name two different freezes. The files come from
-        // that record's own `tests`, never the merged map: an older specify's files are not this run's
-        // preserved ones. Absent key when nothing was preserved, so a normal run's body is unchanged.
-        ...(() => {
-          const specify = newestDecided(ctx.steps, "specify")?.outcome;
-          const preserved = specify?.preserved;
-          const frozen = specify?.tests;
-          return preserved === undefined || preserved.length === 0 || frozen === undefined
-            ? {}
-            : { preserved, tests: frozen };
-        })(),
         // Read off the log, not a closure, so a resumed run prints the same line a live one would.
         // The readers' objects are WRAPPED here, never spread: spreading would hand `publishBody`
         // fields it never reads and drop the line without a sound.
-        challengeBudget: challengeBudgetFromLog(ctx.steps),
-        challengeSkipped: challengeSkipReasonFromLog(ctx.steps),
         notConfigured: isUnprepared(ctx.steps),
         draft,
         version: ctx.run.version,
