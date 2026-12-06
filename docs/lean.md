@@ -114,7 +114,7 @@ does not infer scope, criteria or size from prose.
 
 | Field | Type | Notes |
 |---|---|---|
-| `problem` | string, non-empty | What the run is for. The proof reviewer reads it in the `## Problem` section of its contract ([what an issue needs](#what-an-issue-needs)). |
+| `problem` | string, non-empty | What the run is for. The proof reviewer reads it in the `## Problem` section of its contract (`lean-direct-proof-review-prompt.ts`). |
 | `criteria` | array, ≥1 | Each: `id` matching `AC1`, `AC2`, … ; `text` non-empty; `verify` one of `test`, `command`, `manual`; optional `command`. |
 | `scope` | optional object | `paths` (may touch) and `out` (must not), both `string[]`. |
 | `size` | `"S"`, `"M"` or `"L"` | `L` is refused: *"size L is too large for one run — split it"*. |
@@ -533,7 +533,7 @@ tokens levers use. The step ends as the `budget` verdict those levers already pr
 bounded by the outer wall alone. Sources: `extension/src/request-stall-policy.ts` (the switch and the window),
 `extension/src/lean-step-bound.ts` (the lean reserve, armed by `stepDispatchArms`), `extension/src/lean/step-budget.ts` (the arm and the verdict).
 
-**The review step's own clock.** Every lever above bounds ONE CHILD; the `review`
+**The review step's own clock.** (The six-lens round, its fixer and the lane disclosure are retired: no direct-route writer sets `outcome.reviewBound` or `preFixHead` any more. The fields stay declared so an older record loads, and leave with that code.) Every lever above bounds ONE CHILD; the `review`
 step also bounds ITSELF, because it buys two adversarial passes, twelve lens
 children and one fixer serially and each child can sit inside its own bound while
 the step runs for hours. Two numbers, both visible in the step log (an ungated
@@ -684,7 +684,7 @@ cap, and it does not earn it alone:
 **`awaiting-human-merge` means `ready` with a completed review on the head the PR now
 stands on**. The newest `review` step must have returned `done`, and no `publish`
 after it may leave a head the review did not judge. A review that stopped at its own
-clock records `reviewBound`; a log with no `review` step never reviewed; and an edited
+clock records `reviewBound` (no direct-route writer sets it today; see the review clock above); a log with no `review` step never reviewed; and an edited
 pre-existing test the review did not accept on that head is unfinished too. Any of
 these reports **`review-incomplete`** with `reviewComplete: false` instead (same exit 10,
 its own `awaiting-human-merge` cap). `reviewComplete` is `true` only where the step's own
@@ -861,8 +861,8 @@ request wins — which is what makes an unreadable mainline a bounded round of c
 refusal rather than a publish step that never answers.
 
 **A handback comment** on the issue, in this order of usefulness: the newest
-budget breach **that no step other than a report (`handback`, `decline`) is newer than**, else the newest red `ci`, else the last error; then the review fix wave's
-`Pre-fix head:` and range when one was recorded, `Branch:` and `PR:` (or "no PR yet"). A comment that could not be posted is
+budget breach **that no step other than a report (`handback`, `decline`) is newer than**, else the newest red `ci`, else the last error; then the retired review fix wave's
+`Pre-fix head:` and range when an older record carries one, `Branch:` and `PR:` (or "no PR yet"). A comment that could not be posted is
 recorded; it never changes the verdict.
 
 ## A repository with no verify settings
@@ -1069,7 +1069,7 @@ own container.
 1. **A certified head.** `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` must be set and the run direct-only; the head is the one `direct` delivered (`landableHead`). Otherwise nothing lands.
 2. **The grant.** `landGrant`, as [above](#who-may-say-that-a-run-merges).
 3. **The certificate.** The newest `review` step must be `done`, and its direct certificate (`lean-direct-certificate.ts`) must carry no cause and cover that head (`landReviewRefusal`, `directLandRefusal`). A refusal puts the PR back to draft and hands the run back at exit 10, naming the cause.
-4. **The forge evidence and the head pin.** The PR must be open and its merge evidence readable, and the forge must answer `mergeStateStatus` `CLEAN` with no failing, pending or `skipped`/`neutral` required check. The PR head must equal the certified head, and the merge is pinned to it.
+4. **The forge evidence and the head pin.** The PR must be open and its merge evidence readable, and the forge must answer `mergeStateStatus` `CLEAN` with no failing, still-running (pending, queued, in progress, waiting) or `skipped`/`neutral` required check. The PR head must equal the certified head, and the merge is pinned to it.
 5. **The merge-author gate.** `.pi/merge-authors`, when present, is read at the run's base.
 6. **The landing hold** (`landHold`). A change to a root or linked rules file, or to a protected path, and a PR not into the mainline, are held for a person whatever the grant says.
 7. **The certificate again**, asked against the head the forge answered, with nothing between that answer and the merge.
@@ -1082,7 +1082,7 @@ Three things follow:
 - **Direct landing is off by default.** Without `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` a delivered head is reviewed and handed back as a draft; nothing lands.
 - **The classic switches do not reach lean.** `PI_ENSEMBLE_ALLOW_UNREVIEWED_MERGE` is read only by the classic merge guard (`merge-guard*.ts`); the one switch `land` reads is `PI_ENSEMBLE_LEAN_DIRECT_LAND`. `PI_ENSEMBLE_MERGE_AUTHORITY=0` grants nothing here (`lean-land-grant.ts`).
 
-Pinned by the `test-lean-land-*` and `test-lean-direct-land-switch.ts` smoke tests.
+Pinned by the `test-lean-land-*`, `test-lean-direct-land.ts` and `test-lean-direct-land-switch.ts` smoke tests.
 
 ## Limits today
 
