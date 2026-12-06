@@ -73,14 +73,16 @@ for (const name of ["github", "gitlab"] as ForgeName[]) {
   for (const fault of [{ failComments: true }, { failComments: false, noIssue: true }]) {
     forge.set({ ...fault, comments: [] });
     const down = await fresh();
+    // #2837 decision (d): the answered document carries no top-level summary —
+    // the verb's summary rides on issues[0], which the fixture exposes as `issue`.
     assert(
       down.comments === 0 &&
-        String(down.doc.summary).includes("earlier comments could not be read"),
-      `${name}, an unreadable thread: not said, and why (${String(down.doc.summary)})`,
+        String(down.issue.summary).includes("earlier comments could not be read"),
+      `${name}, an unreadable thread: not said, and why (${String(down.issue.summary)})`,
     );
     assert(
-      !/query\(|Command failed/.test(String(down.doc.summary)),
-      `${name}, …in the forge's words, without the query (${String(down.doc.summary)})`,
+      !/query\(|Command failed/.test(String(down.issue.summary)),
+      `${name}, …in the forge's words, without the query (${String(down.issue.summary)})`,
     );
   }
   forge.cleanup();
