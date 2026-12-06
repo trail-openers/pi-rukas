@@ -39,7 +39,7 @@ Prerequisites for the full table.
 | `cd extension && bun run smoke-tests/test-async-dispatch.ts` | Unit smoke for the async-job registry + push-callback delivery (offline). |
 | `cd extension && bun run smoke-tests/test-cancel.ts` | Unit smoke for tool cancellation (offline). |
 | `cd extension && bun run smoke-tests/test-file-size-limit.ts` | File-size ratchet (#171, AGENTS.md §12) — fails if any `extension/src` or `extension/smoke-tests` `.ts` file exceeds 500 lines (offline). |
-| `cd extension && bun run smoke-tests/test-lean-size-cap.ts` | Lean size cap — fails if `extension/src/lean` exceeds the hard cap AGENTS.md §6 states; prints the total and the headroom on every run (offline). |
+| `cd extension && bun run smoke-tests/test-lean-size-cap.ts` | Lean size cap — fails if `extension/src/lean/` plus its `extension/src/lean-*` siblings (files or directories) exceed the one 38,000-line hard cap AGENTS.md §6 states; prints both set totals, the total and the headroom on every run (offline). The rule module is `smoke-tests/lib/lean-size-gate.ts`; `test-lean-size-cap-membership.ts` pins its membership, the fail-closed file arms and the no-env cap. |
 | `cd extension && bun run smoke-tests/test-spawn-live.ts` | **Live** — spawns a real Pi child, costs a few cents. |
 | `cd extension && bun run smoke-tests/test-parallel-live.ts` | **Live** — three concurrent children. |
 | `cd extension && bun run smoke-tests/test-progress-live.ts` | **Live** — multi-turn child verifies progress callbacks. |
