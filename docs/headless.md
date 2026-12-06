@@ -788,7 +788,7 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
     "work": { "flags": ["--json", "--merge", "--spec-intake", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
     "work-lean": { "flags": ["--json", "--merge", "--spec-intake", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
     "work-classic": { "flags": ["--restart", "--continue-pr", "--json", "--timeout"] },
-    "plan": { "flags": ["--dry-run", "--file", "--type", "--context", "--reviewed-digest", "--json"] },
+    "plan": { "flags": ["--dry-run", "--file", "--type", "--context", "--reviewed-digest", "--issue", "--json", "--start", "--resume", "--answer", "--retry", "--confirm"] },
     "research": { "flags": ["--tier", "--context", "--json"] },
     "agents-md": { "flags": ["--deep", "--json"] },
     "lens-review": { "flags": ["--base", "--head", "--since", "--full", "--context", "--pr", "--json"] },
