@@ -1,7 +1,10 @@
 /**
- * lean-direct-certificate — the SHADOW certificate of a direct head (#2676): would this head be
- * allowed to land without a person, and if not, every reason why. It decides nothing. No step, route,
- * PR call or report reads it; the one effect is the `directCertificate` on the `review` step's outcome.
+ * lean-direct-certificate — the certificate of a direct head (#2676): is the head's OWN quality evidence
+ * clean (gate, proof review, criteria, head identity), and if not, every reason why. The merge grant is
+ * land's alone (lean-land-grant.ts) and is not here. The merge author and gate files are judged by land
+ * too, and are also withheld here: the certificate's gate-file predicate (`isGateFile`) is wider than
+ * land's hold, so this is the guard that covers `.gitmodules` at any depth and doctrine prose below root.
+ * `review` reads it to route, `land` to merge (lean-direct-land.ts).
  *
  * `certify` is the whole rule, over structured facts only (`lean-direct-certificate-read.ts` gathers
  * them), never over a reason's text. A fact nobody could read withholds, like a bad one, with two
@@ -28,7 +31,7 @@ import { compactPassedNothing } from "./lean-roster-no-pass.ts";
 import type { LeanState } from "./lean/state.ts";
 
 /** Raised whenever the rule or the shape changes, so an older record is not read as a newer one's. */
-const SCHEMA = 3;
+const SCHEMA = 4;
 
 /** Every reason a head gets no certificate, in the order `causes` lists them. */
 export const CERTIFICATE_CAUSES = [
@@ -54,7 +57,6 @@ export const CERTIFICATE_CAUSES = [
   "command-criterion-not-passed",
   "sha-unread",
   "shas-differ",
-  "auto-merge-off",
   "author-not-allowed",
   "touched-files-unread",
   "touches-gate-file",
@@ -175,7 +177,6 @@ function holds(f: CertificateFacts): Record<CertificateCause, boolean> {
       criteria !== null && Object.values(criteria.commands).some((r) => r !== "passed"),
     "sha-unread": f.head === null || SHAS.some((s) => s !== "pr" && shas[s] === null),
     "shas-differ": shasEqualOf(shas) === false,
-    "auto-merge-off": f.autoMerge !== true,
     "author-not-allowed": f.authorAllowed === false,
     "touched-files-unread": f.gateFiles === null,
     "touches-gate-file": f.gateFiles !== null && f.gateFiles.length > 0,
