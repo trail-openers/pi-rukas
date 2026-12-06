@@ -11,29 +11,6 @@ import { NO_HOOKS } from "./specify-reset.ts";
 import { specifyBranch } from "./specify-tree.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
-/** What one rewind attempt settled on. Every member names what origin holds now. */
-export interface Rewind {
-  /** True only when origin's branch was read back at the verified head. */
-  shipped: boolean;
-  /**
-   * The head the run pushed that this step moved off — set only where the rewind moved it; the caller
-   * reads it as "the unverified head the run left behind".
-   */
-  unshippedHead?: string;
-  /** Why nothing moved, in the record's own words, when `shipped` is false. */
-  reason?: string;
-  /**
-   * The HEAD RULE's words for why there was no head to move. Distinct from `reason`, which explains a push
-   * that did not happen; this explains the finding that there was nothing to push to.
-   */
-  noHeadReason?: string;
-  /**
-   * Origin already held the certified head — the outcome the rule wants, from an earlier step. The caller
-   * must not print the head it ships as unverified.
-   */
-  alreadyAtVerified?: boolean;
-}
-
 /** Origin's own value for the run's branch, or `undefined` when it cannot be read. */
 export async function originBranchHead(
   exec: VerifyExec,
@@ -42,12 +19,6 @@ export async function originBranchHead(
   const ref = `refs/heads/${specifyBranch(ctx.run.branch, ctx.issue)}`;
   return originRead(exec, ctx.repoRoot, ref);
 }
-
-/** Nothing to move: the rule fired and the log named no head to go back to. */
-export const NO_HEAD: Rewind = {
-  shipped: false,
-  reason: "no verified head was recorded, so nothing was moved",
-};
 
 /**
  * The read this clone makes of one origin ref, as a network git call.

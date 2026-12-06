@@ -16,13 +16,15 @@ import { unpreparedLines } from "../lean-unprepared.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { handbackHeads, newestDecidedWorkStep } from "./handback-heads.ts";
-import { NO_HEAD, type Rewind, originBranchHead } from "./handback-rewind.ts";
+import { originBranchHead } from "./handback-rewind.ts";
 import { validPrUrl } from "./state-outcome.ts";
 import type { Outcome, Step } from "./state.ts";
 import { fenceText } from "./text-fence.ts";
 
 /** A reason line long enough to be a wall is not a comment a human reads. */
 const REASON_CLIP = 2000;
+/** Why a handback that found no head to certify moved nothing. */
+const NOTHING_MOVED = "no verified head was recorded, so nothing was moved";
 /** The `Branch:` line, or nothing when the branch is not a printable ref. */
 function branchLine(branch: string): string[] {
   try {
@@ -142,12 +144,8 @@ function headLines(heads: Heads | undefined): string[] | undefined {
     lines.push(
       `Shipped head: \`${heads.shippedHead}\` (${heads.shippedVerified === true ? "verified" : "NOT verified"})`,
     );
-  if (heads.unshippedHead !== undefined)
-    lines.push(
-      `Unshipped head: \`${heads.unshippedHead}\` — ${heads.unshippedReason ?? "not shipped"}`,
-    );
   // A step that moved nothing still owes the operator why the head it shipped was never certified.
-  if (heads.unshippedHead === undefined && heads.unshippedReason !== undefined)
+  if (heads.unshippedReason !== undefined)
     lines.push(`Why nothing was moved: ${heads.unshippedReason}`);
   if (lines.length === 0) return undefined;
   return [...lines, ""];
@@ -161,44 +159,22 @@ interface Heads {
   shippedHead?: string;
   /** Whether that head is one the run's own gate certified. */
   shippedVerified?: boolean;
-  /** The head the run left on origin that did NOT ship, when a move moved it off. */
-  unshippedHead?: string;
   /** Why the head did not ship, or why nothing moved at all, in the rewind's words. */
   unshippedReason?: string;
 }
 
 /**
- * The head facts one handback records, from the head origin holds and what the rewind settled on. `render`
- * is the renderer flag and travels to the body only. Called only where the rule applies.
- *
- * A rewind with no head to move records the head origin ACTUALLY holds, uncertified. `shippedVerified`
- * includes `alreadyAtVerified`, where the rewind's pre-move `unshippedHead` is withheld rather than printed
- * as a head this step moved.
+ * The head facts one handback records, from the head origin holds. Nothing moves on this route, so origin's
+ * head is the head that stands, uncertified, and `why` says why nothing was moved. Called only where the
+ * rule applies.
  */
-function headFacts(rewind: Rewind, originHead: string | undefined): Heads {
-  const shippedHead = originHead ?? rewind.unshippedHead;
-  // The arm with nothing to move: origin keeps the head the fix wave pushed, uncertified.
-  if (rewind.unshippedHead === undefined && !rewind.shipped) {
-    if (originHead === undefined) return { render: false };
-    const why = rewind.noHeadReason ?? rewind.reason;
-    return {
-      render: true,
-      shippedHead: originHead,
-      shippedVerified: false,
-      // This step displaced nothing.
-      ...(why === undefined ? {} : { unshippedReason: why }),
-    };
-  }
-  const leftBehind =
-    rewind.unshippedHead !== undefined && rewind.unshippedHead !== shippedHead
-      ? rewind.unshippedHead
-      : undefined;
+function headFacts(originHead: string | undefined, why: string | undefined): Heads {
+  if (originHead === undefined) return { render: false };
   return {
     render: true,
-    shippedHead,
-    shippedVerified: rewind.shipped || rewind.alreadyAtVerified === true,
-    ...(leftBehind === undefined ? {} : { unshippedHead: leftBehind }),
-    ...(rewind.reason === undefined ? {} : { unshippedReason: rewind.reason }),
+    shippedHead: originHead,
+    shippedVerified: false,
+    ...(why === undefined ? {} : { unshippedReason: why }),
   };
 }
 
@@ -225,19 +201,18 @@ export async function handbackOutcome(
     // draft-publish arm takes no read: nothing moved, and origin is never asked.
     let originHead: string | undefined;
     let onOrigin: string | undefined;
-    let moved: Rewind = NO_HEAD;
+    let noHeadReason: string | undefined;
     if (heads.applies && heads.shippedHead === undefined) {
       onOrigin = await readOrigin(ctx);
       originHead = onOrigin ?? heads.fallbackHead;
-      // `NO_HEAD`'s `reason` describes a push that did not run; this answers why the head origin holds
-      // was never certified.
-      moved = { ...NO_HEAD, noHeadReason: handbackHeads(ctx.steps, onOrigin).reason };
+      // This answers why the head origin holds was never certified.
+      noHeadReason = handbackHeads(ctx.steps, onOrigin).reason;
     }
     // The draft-publish arm's facts are the run's own publish record, so an unreadable origin cannot swallow
     // the line that says the head is unverified.
     const facts: Heads = heads.shippedHead
       ? { render: true, shippedHead: heads.shippedHead, shippedVerified: false }
-      : headFacts(moved, originHead);
+      : headFacts(originHead, noHeadReason ?? NOTHING_MOVED);
     const { render, ...record } = facts;
     body = handbackBody(ctx.issue, {
       needed: neededFromLog(ctx.steps, onOrigin),
