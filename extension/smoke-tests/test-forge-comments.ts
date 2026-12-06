@@ -69,6 +69,20 @@ async function main() {
     // `-f` sends the text as it stands, so the note would be the file's path.
     if (!cmd.includes('--field "body=@/tmp/b"'))
       throw new Error(`body is not read from the file: ${cmd}`);
+    // The flag is the whole contract here, so both halves of it are asserted:
+    // `--field` (whose help documents the `@` expansion) present, and the flag
+    // that would post the path LITERALLY absent. Flipping the arm to `-f` keeps
+    // the endpoint, the method and the `@` operand intact, so only this row
+    // distinguishes a note that posts contents from one that posts a path.
+    assert(
+      /(?:^|\s)--field\s"body=@\/tmp\/b"/.test(cmd),
+      `the @ operand sits on --field, not on any other flag: ${cmd}`,
+    );
+    assert(
+      !/(?:^|\s)-f(?:\s|=)/.test(cmd),
+      `no -f/--raw-field anywhere — it sends the value literally: ${cmd}`,
+    );
+    assert(!cmd.includes("--raw-field"), `no --raw-field spelling either: ${cmd}`);
     assert(cmd.includes("--method POST"), `got ${cmd}`);
     assert(cmd.includes("/projects/:id/merge_requests/17/notes"), `got ${cmd}`);
     assert(!/[&&;|]/.test(cmd), `unchained invariant: ${cmd}`);
