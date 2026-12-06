@@ -21,7 +21,7 @@ import {
   WORK_CLASSIC_FLAGS,
   buildCapabilities,
 } from "../src/headless/capabilities.ts";
-import { SUBCOMMANDS } from "../src/headless/cli.ts";
+import { SUBCOMMANDS, parseHeadlessArgs } from "../src/headless/cli.ts";
 import { HEADLESS_FEATURES } from "../src/headless/capabilities.ts";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
@@ -158,6 +158,33 @@ assert(
   assert(
     r.doc.schemaVersion === RESULT_SCHEMA_VERSION && Array.isArray(r.doc.issues),
     "the refusal is still a schema-versioned document the supervisor can read",
+  );
+}
+
+// ── Decision (i), second half: the two classic flags are unknown to the lean
+// verb and still parse on the bridge. The refusals are driven through the verb
+// itself, not through a parser copy, so what is refused is what a host meets.
+{
+  for (const flag of ["--restart", "--continue-pr"]) {
+    const r = await runVerb("work", ["7", flag], REPO, (argv, ctx) =>
+      runWorkLeanVerb(argv, ctx, async () => {
+        throw new Error(`the engine must not run for ${flag}`);
+      }),
+    );
+    assert(
+      r.code === 40 && (r.doc.error as { code?: string } | undefined)?.code === "bad-arguments",
+      `\`work 7 ${flag}\` is refused as an unknown flag at exit 40 (got ${r.code} ${JSON.stringify(r.doc.error)})`,
+    );
+    assert(
+      String((r.doc.error as { message?: string } | undefined)?.message ?? "").includes(flag),
+      `the refusal of ${flag} names the flag it refused`,
+    );
+  }
+  // The bridge parses both, and reaches the classic parser rather than refusing.
+  const classic = parseHeadlessArgs(["7", "--restart", "--continue-pr"]);
+  assert(
+    !("error" in classic) && classic.restart && classic.continuePr && classic.issues[0] === 7,
+    `\`work-classic 7 --restart --continue-pr\` still parses (got ${JSON.stringify(classic)})`,
   );
 }
 
