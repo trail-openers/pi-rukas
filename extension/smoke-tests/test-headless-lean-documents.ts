@@ -79,6 +79,8 @@ interface Arm {
   keys: string[];
   plain?: boolean;
   schema?: boolean;
+  /** `issues[0].driver`, when this arm's document is one an engine produced. */
+  driver?: string;
   run: () => Promise<string | undefined>;
 }
 
@@ -90,6 +92,10 @@ try {
       keys: ANSWER,
       schema: true,
       run: () => drive({ supervised: true }).then((d) => d.docs[0]),
+      // Decision (d): the entry says WHICH engine ran. A host that reads one
+      // reader for both engines switches on this word, and a projection that
+      // stopped writing it would leave every lean run looking like the bridge.
+      driver: "lean",
     },
     {
       label: "a run whose engine threw",
@@ -158,6 +164,14 @@ try {
       `${a.label}'s document ${a.schema === true ? `carries schemaVersion ${RESULT_SCHEMA_VERSION}` : "keeps its own tier's shape (read by error.code)"}`,
       p.schemaVersion,
     );
+    if (a.driver !== undefined) {
+      const entry = (p.issues as Record<string, unknown>[] | undefined)?.[0];
+      assert(
+        entry?.driver === a.driver,
+        `${a.label}'s issues[0] names the engine that ran (driver "${a.driver}")`,
+        entry?.driver,
+      );
+    }
   }
 } finally {
   await rm(repoRoot, { recursive: true, force: true });

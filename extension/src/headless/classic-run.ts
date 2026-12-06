@@ -28,14 +28,13 @@
  */
 
 import { withoutCallerMerge } from "../lean-caller-merge.ts";
-import { readBuildCommit, readBuildVersion } from "./build.ts";
 import type { ParsedArgs } from "./cli.ts";
 import { withResultGuarantee } from "./ensure-result.ts";
 import { EXIT } from "./exit-code.ts";
-import { RESULT_SCHEMA_VERSION } from "./result.ts";
+import type { GuaranteeInvocation } from "./lean-run.ts";
 import { runHeadless } from "./run.ts";
 import { type StderrCapture, captureStrayOutput } from "./stderr.ts";
-import { SUPERVISED_ENV, superviseWork } from "./supervise.ts";
+import { SUPERVISED_ENV, type SuperviseOptions, superviseWork } from "./supervise.ts";
 import { workPathStdout } from "./work-path-stdout.ts";
 
 /** The argv `runHeadless` needs, plus the repo root this run works in. */
@@ -60,7 +59,29 @@ export interface ClassicRunOptions {
   wedgeMs?: number;
   /** The supervised child's argv; defaults to re-running this CLI as `work-classic`. */
   command?: (args: ClassicRunArgs) => string[];
+  /**
+   * @internal The supervisor tier — injectable so a test never spawns a child.
+   *
+   * The mirror of `leanRun`'s `supervise` option, for the same reason: the
+   * shipped CLI decides between the two tiers from `SUPERVISED_ENV` alone, and a
+   * tier that could not be observed could be silently the wrong one. A case
+   * injects this, drives one argv with the env set and one with it unset, and
+   * sees which arm ran without a process being spawned.
+   */
+  supervise?: (opts: SuperviseInvocation) => Promise<number> | number;
+  /**
+   * @internal The guarantee tier — injectable so a test drives the classic arm
+   * itself instead of running the driver. The mirror of `leanRun`'s `guarantee`:
+   * with it, a case sees the tier the env chose without a cycle starting.
+   */
+  guarantee?: (opts: GuaranteeInvocation) => Promise<number>;
 }
+
+/** What the supervisor tier is asked to supervise — the same shape the lean tier is. */
+export type SuperviseInvocation = Pick<
+  SuperviseOptions,
+  "repoRoot" | "issues" | "json" | "command"
+>;
 
 /**
  * Run one classic cycle: supervise (unless already supervised), then the
@@ -77,7 +98,8 @@ export async function classicRun(opts: ClassicRunOptions): Promise<number> {
   if (!supervised) {
     // The child re-spawns THIS entry (or the caller's, for the harness), so no
     // tier has to know which one started the run.
-    return superviseWork({
+    const supervise = opts.supervise ?? ((o: SuperviseInvocation) => superviseWork({ ...o }));
+    return supervise({
       repoRoot: args.repoRoot,
       issues: args.issues,
       json: args.json,
@@ -94,7 +116,8 @@ export async function classicRun(opts: ClassicRunOptions): Promise<number> {
   // A run of the classic driver inherits no lean caller's merge word: the classic
   // verb has no `--merge` and its children get no such grant.
   withoutCallerMerge(process.env);
-  return withResultGuarantee({
+  const guarantee = opts.guarantee ?? ((o: GuaranteeInvocation) => withResultGuarantee({ ...o }));
+  return guarantee({
     json: args.json,
     repoRoot: args.repoRoot,
     issues: args.issues,
@@ -132,20 +155,4 @@ export function classicArgv(args: ParsedArgs): string[] {
   if (args.timeoutMs !== undefined) out.push("--timeout", String(args.timeoutMs / 60_000));
   if (args.json) out.push("--json");
   return out;
-}
-
-/** The document `main`'s refuse arm prints for argv a work verb cannot run. */
-export function refusedDocument(message: string): Record<string, unknown> {
-  return { error: { code: "bad-arguments", message } };
-}
-
-/** The exit code a refused argv costs. */
-export const REFUSED_EXIT = EXIT.refused;
-
-/** The schema every work document stamps, classic and lean alike. */
-export const WORK_DOC_SCHEMA = RESULT_SCHEMA_VERSION;
-
-/** The build fields a work document carries (build.ts is the only reader). */
-export function workBuildFields(): { buildCommit: string | null; buildVersion: string } {
-  return { buildCommit: readBuildCommit(), buildVersion: readBuildVersion() };
 }
