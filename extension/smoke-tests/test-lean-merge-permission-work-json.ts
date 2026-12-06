@@ -59,7 +59,7 @@ delete process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
   const rig = await landRig({ forge: "github", workJson: json({ autoMerge: true }) });
   const got = await rig.land({ callerMerge: "allowed" });
   assert(
-    !rig.forge.read().merged && got.kind === "refused" && /no verified head|does not land/.test(got.reason ?? ""),
+    !rig.forge.read().merged && got.kind === "refused" && /direct landing is off \(PI_ENSEMBLE_LEAN_DIRECT_LAND\)/.test(got.reason ?? ""),
     `direct route with landing off, --merge allowed: never merged (${got.reason})`,
   );
 }
