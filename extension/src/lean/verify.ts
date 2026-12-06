@@ -61,7 +61,6 @@ import {
 } from "./verify-reads.ts";
 import { recheckAfterRuns } from "./verify-recheck.ts";
 import { redAttribution } from "./verify-red-attribution.ts";
-import { renderRosterCommand } from "./verify-roster-command.ts";
 import {
   type RosterArbitration,
   arbitrateTierWithRoster,
@@ -69,7 +68,6 @@ import {
   rosterHandbackReason,
 } from "./verify-roster.ts";
 import { type Executed, TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./verify-steps.ts";
-import { fullTierSatisfiedBy } from "./verify-suite-command.ts";
 import { tierRunStream } from "./verify-tier-rerun.ts";
 import { VerifyInfraError } from "./verify-types.ts";
 
@@ -212,29 +210,20 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
    * `tierResults`, so the attribution below cannot find it among the executed checks.
    */
   let armTier: string | undefined;
-  // The roster's own suite, when the roster passed no test. Its tier's exit 0 reports the verdicts the roster
-  // already read, which say nothing passed, so that exit is not a check (see the guard below).
-  const passlessSuite =
-    roster !== undefined && roster.passed.length === 0
-      ? renderRosterCommand(config.verify, wt)
-      : undefined;
   for (const [name, cmd] of tiers) {
     // The roster's head run covered this tier, failed nothing and exited 0 (`verify-roster.ts`).
     if (name === "full" && roster?.fullSatisfied === true) {
       tierResults.push({ kind: "pass" });
       continue;
     }
+    // While the roster passed no test, a `full` tier is the roster's own suite, or stands in for it: its exit (a
+    // pass or a flake's green re-run) is no check. A `fast` tier counts as before, so a project's own passing check
+    // beside pre-existing failures stays green.
+    const countsAsCheck = !(name === "full" && roster !== undefined && roster.passed.length === 0);
     const one = await runTier(name, cmd, wt, deps.exec, deps.timeoutMs);
     if (one.kind === "pass") {
       tierResults.push(one);
-      // `fullTierSatisfiedBy` is asked only whether the tier's words are the roster's command: the head's failures
-      // are the roster's own finding, and they are what makes this exit no evidence.
-      const isPasslessSuite =
-        name === "full" &&
-        passlessSuite !== undefined &&
-        "bin" in passlessSuite &&
-        fullTierSatisfiedBy(config.verify.full, passlessSuite, { failed: [] }, wt);
-      if (!isPasslessSuite) tierPassed = true;
+      if (countsAsCheck) tierPassed = true;
       continue;
     }
     if (one.kind === "infra") {
@@ -247,7 +236,7 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
     const rerun = await tierRunStream(deps.exec, cmd, wt, timeoutMs);
     if (!confirmTierRedFrom(rerun.ran)) {
       flake = flakeReason(name, cmd);
-      tierPassed = true;
+      if (countsAsCheck) tierPassed = true;
       trace(`lean/verify: ${flake}`);
       continue;
     }
