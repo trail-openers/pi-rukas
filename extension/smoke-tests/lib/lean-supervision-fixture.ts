@@ -17,7 +17,7 @@ import type { LeanRunOutcome } from "../../src/headless/work-lean.ts";
 import { INITIAL_COUNTERS, type LeanState } from "../../src/lean/state.ts";
 
 /** A `RunLeanOutcome` shaped the way the verb's `wellFormed` demands. */
-export function fakeOutcome(state: LeanState, code: number): LeanRunOutcome {
+function fakeOutcome(state: LeanState, code: number): LeanRunOutcome {
   return {
     summary: `work-lean #7: ${state} (exit ${code})`,
     result: {
@@ -76,9 +76,6 @@ export interface DriveOpts {
   childDies?: true;
   /** The engine returns a malformed outcome. */
   malformed?: true;
-  /** The engine's verdict, when the case is not the landed/0 default. */
-  state?: LeanState;
-  code?: number;
 }
 
 export interface Drive {
@@ -133,7 +130,7 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
     if (opts.throws !== undefined) throw opts.throws;
     if (opts.malformed === true)
       return { summary: "x", result: { code: 3, state: "landed" } } as never;
-    return fakeOutcome(opts.state ?? "landed", opts.code ?? 0);
+    return fakeOutcome("landed", 0);
   };
   // Anything this process writes to the real stdout is a leak from the run, not
   // a document the host reads: capture it and let the caller assert against it.
