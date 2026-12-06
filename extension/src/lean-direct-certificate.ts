@@ -24,10 +24,11 @@ import {
   isDirectHead,
   isSeconds,
 } from "./lean-direct-fields.ts";
+import { compactPassedNothing } from "./lean-roster-no-pass.ts";
 import type { LeanState } from "./lean/state.ts";
 
 /** Raised whenever the rule or the shape changes, so an older record is not read as a newer one's. */
-const SCHEMA = 2;
+const SCHEMA = 3;
 
 /** Every reason a head gets no certificate, in the order `causes` lists them. */
 export const CERTIFICATE_CAUSES = [
@@ -39,6 +40,7 @@ export const CERTIFICATE_CAUSES = [
   "gate-cut",
   "gate-not-at-head",
   "roster-missing",
+  "roster-no-pass",
   "roster-land-rule",
   "review-switched-off",
   "review-incomplete",
@@ -155,6 +157,8 @@ function holds(f: CertificateFacts): Record<CertificateCause, boolean> {
         (gate.head !== f.head || (gate.from === "direct" && gate.head !== shas.direct))),
     // A green no test stands behind is no green: the same line `land` draws for a `verify`.
     "roster-missing": roster === null || roster.total < 1,
+    // Every test it ran failed at head: excused at base or not, none of them judged the head.
+    "roster-no-pass": roster !== null && roster.total >= 1 && compactPassedNothing(roster),
     "roster-land-rule":
       roster !== null &&
       (roster.baseVersionRed > 0 || (roster.editedFiles.length > 0 && roster.failed > 0)),

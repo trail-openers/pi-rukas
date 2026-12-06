@@ -90,6 +90,8 @@ export interface DirectRoster {
   baseVersionRed: number;
   /** The pre-existing test files this run edited whose base version passed. */
   editedFiles: string[];
+  /** How many head tests passed, up to the name cap; absent on a record older than the count. */
+  passed?: number;
 }
 
 /**
@@ -111,7 +113,16 @@ export function directRoster(value: unknown): DirectRoster | undefined {
   const edited = v.editedFiles === undefined ? [] : v.editedFiles;
   if (!isCount(total) || !isCount(failed) || !isCount(baseVersionRed)) return undefined;
   if (!Array.isArray(edited) || !edited.every((f) => typeof f === "string")) return undefined;
-  return { total, failed, baseVersionRed, editedFiles: edited.slice(0, EDITED_FILES_MAX) };
+  const passed = v.passed === undefined ? undefined : countOf(v.passed);
+  if (passed !== undefined && !isCount(passed)) return undefined;
+  const editedFiles = edited.slice(0, EDITED_FILES_MAX);
+  return {
+    total,
+    failed,
+    baseVersionRed,
+    editedFiles,
+    ...(passed === undefined ? {} : { passed }),
+  };
 }
 
 /** How many edited test files the compact roster names. */

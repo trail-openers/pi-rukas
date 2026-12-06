@@ -107,6 +107,12 @@ const ROWS: [string, CertificateFacts, CertificateCause][] = [
   ["the clock cut the gate", withGate({ cut: true }), "gate-cut"],
   ["the gate read another head", withGate({ head: OTHER }), "gate-not-at-head"],
   ["the roster is missing", withGate({ roster: null }), "roster-missing"],
+  ["no roster test passed at head", withRoster({ total: 32, failed: 32 }), "roster-no-pass"],
+  [
+    "a capped record that cannot show a pass",
+    withRoster({ total: 250, failed: 200 }),
+    "roster-no-pass",
+  ],
   ["a base test version is red", withRoster({ baseVersionRed: 1 }), "roster-land-rule"],
   [
     "an edited test beside a failure",
@@ -160,6 +166,13 @@ for (const [what, facts, cause] of ROWS) {
   );
   const back = directCertificateField({ kind: "error", directCertificate: c }, "review");
   assert(JSON.stringify(back.directCertificate) === JSON.stringify(c), `(W) ${what}: loads back`);
+}
+{
+  const c = certify(withRoster({ total: 250, failed: 200, passed: 50 }));
+  assert(
+    c.causes.length === 0 && c.schema === 3,
+    `(W) a counted pass above the cap certifies, schema 3 (${c.causes.join()})`,
+  );
 }
 for (const cause of CERTIFICATE_CAUSES)
   assert(
@@ -304,7 +317,7 @@ for (const [what, facts] of [
       editedFiles: ["tests/a.py"],
     },
   });
-  const want = { total: 900, failed: 2, baseVersionRed: 1, editedFiles: ["tests/a.py"] };
+  const want = { total: 900, failed: 2, baseVersionRed: 1, editedFiles: ["tests/a.py"], passed: 1 };
   assert(
     JSON.stringify(kept.roster) === JSON.stringify(want) && kept.wallCut === true,
     `(D) the roster's numbers and the cut are kept (${JSON.stringify(kept)})`,

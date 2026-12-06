@@ -68,6 +68,7 @@ import {
 import { layChecks, refsMoved, refsSnapshot } from "./lean-direct-proof-review-tree.ts";
 import { findWitnesses } from "./lean-direct-proof-witness.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
+import { isNoPassReason } from "./lean-roster-no-pass.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
@@ -205,18 +206,19 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
   const judging = { ...i, checks: new Map([...i.checks, ...(witnesses?.checks ?? [])]) };
   const tracked = [...found, ...guards, ...i.judged.filter(isProven).map((j) => j.finding)];
 
-  // A gate that was red is read once more here: the direct step's record keeps no test ids, and a round
-  // over a red gate is judged by them. A reading that is not red again leaves the record's strict rule.
+  // A gate that was red, or `unknown` because no roster test passed, is read once more here: the direct
+  // step's record keeps no test ids, and a round over such a gate is judged by them. A reading that is
+  // not the same verdict again leaves the record's strict rule.
   if (
     found.length > 0 &&
     blocking.length > 0 &&
     incomplete === undefined &&
-    gate?.verdict === "red" &&
+    (gate?.verdict === "red" || (gate?.verdict === "unknown" && isNoPassReason(gate.reason))) &&
     !i.stopped()
   ) {
     const read = (await putBack(false)) === undefined ? await gateAt(i) : undefined;
-    if (read?.verdict === "red" && read.cut !== true && read.ids !== undefined)
-      gate = { ...gate, ids: read.ids };
+    if (read?.verdict === gate.verdict && read.cut !== true && read.ids !== undefined)
+      gate = { ...gate, ...(gate.verdict === "red" ? {} : { reason: read.reason }), ids: read.ids };
   }
 
   /** Why a fixer could not be started: no round, and the loop's end. */
