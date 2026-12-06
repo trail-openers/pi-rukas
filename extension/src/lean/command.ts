@@ -17,6 +17,7 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 import { execp } from "../exec.ts";
 import { bringsSetup } from "../lean-caller-verify-args.ts";
 import { withCallerCommands } from "../lean-caller-verify-run.ts";
+import { certifiedReview } from "../lean-direct-certificate-read.ts";
 import { directHandlerEntry } from "../lean-direct-wiring.ts";
 import { withoutRule } from "../lean-public-words.ts";
 import { bindRefusal } from "../lean-refusal.ts";
@@ -32,7 +33,6 @@ import { fetchIssueBody, mainlineSha, postDerivedSpec } from "./io.ts";
 import { type LeanRunOpts, readySetup } from "./ready-setup.ts";
 import { reportHandlers } from "./report-handlers.ts";
 import { reviewDeps } from "./review-deps.ts";
-import { reviewOutcome } from "./review.ts";
 import { type LeanSeed, leanSeed } from "./seed.ts";
 import { type DeriveDeps, type DeriveDispatch, deriveDeps, traceDerive } from "./spec-derive.ts";
 import type { SpecIntake } from "./spec-intake-switch.ts";
@@ -346,7 +346,7 @@ export function phase1Handlers(
   // The two post-publish steps, in the same one-line shape as the ones above: the step body is
   // the algorithm and `<step>Deps()` is the production wiring.
   Object.assign(handlers, ciLandHandlers(repoRoot, issue, headless), publishHandler(headless));
-  handlers.review = (ctx) => reviewOutcome(ctx, reviewDeps(headless));
+  handlers.review = (ctx) => certifiedReview(ctx, reviewDeps(headless));
   // The two steps that REPORT how the run ended live in `lean/report-handlers.ts`: the only
   // handlers that read the host channel, claim `posted`, or send text outside the process.
   Object.assign(handlers, reportHandlers(repoRoot, issue));

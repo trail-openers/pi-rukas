@@ -10,7 +10,7 @@
 import { execp } from "../../src/exec.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import { REVIEW_DEADLINE_RESERVE_MS } from "../../src/lean/review-bound.ts";
-import { reviewOutcome } from "../../src/lean/review.ts";
+import { certifiedReview as reviewOutcome } from "../../src/lean-direct-certificate-read.ts";
 import { withEnv } from "./env-scope.ts";
 import { gitExec } from "./lean-direct-git.ts";
 import { ON_NOW, ON_SPEC_BODY, runDirectCase } from "./lean-direct-on-arm.ts";

@@ -13,7 +13,7 @@ import type { DirectCertificate } from "../src/lean-direct-certificate.ts";
 import { directProofReview } from "../src/lean-direct-proof-review.ts";
 import { runLean } from "../src/lean/engine.ts";
 import { handbackOutcome } from "../src/lean/handback.ts";
-import { reviewOutcome } from "../src/lean/review.ts";
+import { certifiedReview as reviewOutcome } from "../src/lean-direct-certificate-read.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import { B_FINDING, G_FINDING } from "./lib/lean-direct-proof-fix-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";

@@ -48,7 +48,7 @@ import { execp } from "../../src/exec.ts";
 import { rewindToVerified } from "../../src/lean/handback-rewind.ts";
 import type { Rewind } from "../../src/lean/handback-rewind.ts";
 import { MAINLINE_PROBE_COMMANDS } from "../../src/lean/publish-deps.ts";
-import type { ReviewDeps } from "../../src/lean/review.ts";
+import type { ReviewDeps } from "../../src/lean/review-args.ts";
 import type { VerifyExec } from "../../src/lean/verify-types.ts";
 import { gitTestEnv } from "./git-test-env.ts";
 import { runPublish } from "./lean-publish-fixture.ts";

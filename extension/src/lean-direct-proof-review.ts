@@ -101,11 +101,6 @@ import { adversarialChildBoundMs } from "./review-bounds.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { worktreePath } from "./worktree.ts";
 
-/** Whether a direct-only run's review is the one proof reviewer. Only `"0"` turns it off. */
-export function leanDirectProofReviewEnabled(): boolean {
-  return process.env.PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW !== "0";
-}
-
 /** The label the reviewer's cost row is billed under. */
 export const PROOF_REVIEWER_ROLE = "proof-reviewer";
 
@@ -149,8 +144,7 @@ export async function directProofReview(
   deps: ReviewDeps,
   facts: ProofFacts = {},
 ): Promise<Outcome | undefined> {
-  if (!leanDirectProofReviewEnabled() || !leanDirectReviewEnabled() || !isDirectOnlyRun(ctx.steps))
-    return undefined;
+  if (!leanDirectReviewEnabled() || !isDirectOnlyRun(ctx.steps)) return undefined;
   const { repoRoot, issue } = ctx;
   const branch = specifyBranch(ctx.run.branch, issue);
   const base = ctx.run.baseSha;

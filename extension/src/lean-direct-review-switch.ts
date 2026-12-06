@@ -24,30 +24,6 @@ export function leanDirectReviewEnabled(): boolean {
   return process.env.PI_ENSEMBLE_LEAN_DIRECT_REVIEW !== "0";
 }
 
-/**
- * Whether `review` on a direct-only run REPORTS a blocking finding instead of running its fix wave.
- * pi-ab-bench c45: the wave pushed on 2 of 9 direct heads and hurt both on the hidden tests (fromager
- * 7/7 -> 1/7), with no gate checking the pushed head. On (the shipped default), a blocking review of a
- * direct head ends the step without a push: the head stays the direct head and the handback names
- * the findings. Off (`"0"`), the one fix wave runs, as in the release before. Only `"0"` turns it off.
- */
-export function leanDirectReviewReportOnlyEnabled(): boolean {
-  return process.env.PI_ENSEMBLE_LEAN_DIRECT_REVIEW_REPORT_ONLY !== "0";
-}
-
-/** A direct head is reported, not fixed: throws before the fix wave when the switch is on. */
-export function reportOnlyStop(
-  directReview: boolean,
-  verdict: string,
-  rows: DispatchUsageRow[],
-): void {
-  if (directReview && leanDirectReviewReportOnlyEnabled())
-    throw new ReviewInfraError(
-      `review blocked the direct head (${verdict}); report only, no fix wave on this route`,
-      rows,
-    );
-}
-
 /** A run whose head came from the direct step and that never reached a decided `verify`. */
 export function isDirectOnlyRun(steps: readonly Step[]): boolean {
   const delivered = steps.some((s) => s.state === "direct" && s.outcome?.kind === "delivered");
@@ -68,8 +44,7 @@ const directHeadOf = (steps: readonly Step[]): string | undefined =>
 function movedOf(steps: readonly Step[], onOrigin?: string): Partial<DirectMoved> | undefined {
   const oc = newestDecided([...steps], "review")?.outcome;
   const direct = directHeadOf(steps);
-  const wave = oc?.review?.waves.at(-1)?.head;
-  const saved = oc?.directMoved ?? (wave === undefined ? undefined : { head: wave });
+  const saved = oc?.directMoved;
   if (onOrigin !== undefined && direct !== undefined) {
     if (onOrigin === direct) return undefined;
     return saved?.head === onOrigin ? saved : { head: onOrigin };
@@ -122,7 +97,5 @@ export function directReviewCause(steps: readonly Step[], onOrigin?: string): st
     return `review's ${fix}; the head stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
   if (kind === "done")
     return `${movedOf(steps, onOrigin) === undefined ? "review approved the direct head; it" : "review ended done; the shipped head"} stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
-  if (kind === "fixed")
-    return `review fixed findings on the direct head and pushed the fix; it stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
   return undefined;
 }

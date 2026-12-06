@@ -24,9 +24,9 @@ import {
 import { type ProofFixFacts, blockingOf, isBlockingSeverity } from "./lean-direct-proof-fix.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
-import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
+import { ReviewInfraError } from "./lean/review-errors.ts";
 import { specFor } from "./lean/spec-for.ts";
 import { gitQuiet } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
@@ -65,24 +65,23 @@ function recordOf(raw: unknown): DirectVerifyRecord | "unreadable" | undefined {
 }
 
 /**
- * The `review` step of any run: the proof review, or `ordinary` where that one does not apply. On a
- * direct-only run the outcome also carries the shadow certificate; nothing else about it differs.
+ * The `review` step: the proof review of a direct-only run, which carries the shadow certificate. The
+ * six-lens review that once ran on every other run is retired, so a run the proof review does not
+ * cover has no review to run; it is refused here, named, rather than reviewed some other way.
  */
-export async function certifiedReview(
-  ctx: HandlerCtx,
-  deps: ReviewDeps,
-  ordinary: () => Promise<Outcome>,
-): Promise<Outcome> {
+export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promise<Outcome> {
   const facts: ProofFacts = {};
   const proof = await directProofReview(ctx, deps, facts);
-  const pass = proof ?? (await ordinary());
-  if (!isDirectOnlyRun(ctx.steps)) return pass;
+  if (proof === undefined)
+    throw new ReviewInfraError(
+      "the proof review did not run: the run is not direct-only, or PI_ENSEMBLE_LEAN_DIRECT_REVIEW=0",
+    );
   try {
-    const directCertificate = await gatherCertificate(ctx, deps, facts, proof === undefined);
-    return { ...pass, directCertificate };
+    const directCertificate = await gatherCertificate(ctx, deps, facts, false);
+    return { ...proof, directCertificate };
   } catch (err) {
     trace(`lean/direct: no shadow certificate (${String((err as Error)?.message ?? err)})`);
-    return pass;
+    return proof;
   }
 }
 
