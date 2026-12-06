@@ -217,10 +217,34 @@ fi
 
 # ---- 5. Register the extension with Pi ---------------------------------------
 
+# Pi scans the agent dir for extensions whatever `--extension` says, so this
+# registration — not the caller's arguments — decides what a child compiles:
+# a child with a fresh TMPDIR recompiles whatever the symlink names (~15 s
+# for the TypeScript). Register the bundles `bun run build:aot` built moments
+# above when the build completed; `aot/.built` is stamped last, so its
+# absence means no complete build and the TypeScript keeps today's behaviour.
+# `PI_ENSEMBLE_REGISTER=source` keeps the TypeScript registration even when
+# the bundles exist, for a developer working in the checkout. Named function
+# so the smoke test drives it without running the installer (like classify_os).
+pick_ext_registration() {
+  case "${PI_ENSEMBLE_REGISTER:-bundle}" in
+    bundle)
+      if [ -f "$ENSEMBLE_DIR/extension/aot/.built" ]; then
+        echo "$ENSEMBLE_DIR/extension/aot"
+        return
+      fi
+      ;;
+    source) ;;
+    *) echo "!! Unrecognized PI_ENSEMBLE_REGISTER='$PI_ENSEMBLE_REGISTER' — registering the TypeScript folder" >&2 ;;
+  esac
+  echo "$ENSEMBLE_DIR/extension"
+}
+
 mkdir -p "$EXT_DIR"
 ext_target="$EXT_DIR/pi-rukas"
-ln -sfn "$ENSEMBLE_DIR/extension" "$ext_target"
-echo "==> Registered extension at $ext_target"
+ext_registration="$(pick_ext_registration)"
+ln -sfn "$ext_registration" "$ext_target"
+echo "==> Registered extension at $ext_target → $ext_registration"
 
 pi_mcp_remove "$PI_AGENT_DIR"
 
