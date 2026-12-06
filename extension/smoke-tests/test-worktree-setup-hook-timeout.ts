@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
-import { runHookProvisioning } from "../src/worktree-provision-hook.ts";
+import { WORKTREE_SETUP_TIMEOUT_MS, runHookProvisioning } from "../src/worktree-provision-hook.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -27,8 +27,12 @@ const elapsed = Date.now() - started;
 
 assert(elapsed < 10_000, `the hook is stopped at its wall clock, not at its own end (${elapsed} ms)`);
 assert(
-  /\.pi\/worktree-setup/.test(result.problem ?? "") && /wall clock/.test(result.problem ?? ""),
-  `the problem names the hook and the wall clock (${result.problem ?? "none"})`,
+  result.problem === ".pi/worktree-setup exceeded its 500 ms wall clock; its process tree was killed",
+  `the problem names the hook, the wall clock figure and the process-tree kill (${result.problem ?? "none"})`,
+);
+assert(
+  WORKTREE_SETUP_TIMEOUT_MS === 10 * 60_000,
+  `the default wall clock is ten minutes (${String(WORKTREE_SETUP_TIMEOUT_MS)} ms)`,
 );
 assert(result.hookFailed === true, "the hook is reported as failed, not as a clean pass");
 
