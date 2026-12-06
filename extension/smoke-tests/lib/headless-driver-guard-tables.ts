@@ -91,6 +91,7 @@ function wrapperBodyRows(): RefuseRow[] {
   const rows: RefuseRow[] = [];
   for (const [verb, arg] of [
     ["work", "5"],
+    ["work-classic", "5"],
     ["plan", "4"],
   ] as const) {
     for (const [label, prefix] of WRAPPERS) {
@@ -132,6 +133,9 @@ export const REFUSED: RefuseRow[] = [
   ["bin alone, no issue number", `${HEADLESS_BIN} plan`, "plan"],
   ["bin + research", `${HEADLESS_BIN} research 7`, "research"],
   ["bin + work-lean", `${HEADLESS_BIN} work-lean 42`, "work-lean"],
+  // #2837 — the guard refuses ALL THREE driver verbs: `work` runs lean now, and
+  // the bridge verb is a driver run like any other.
+  ["bin + work-classic", `${HEADLESS_BIN} work-classic 42`, "work-classic"],
   ["bin + agents-md", `${HEADLESS_BIN} agents-md`, "agents-md"],
   ["bin + lens-review", `${HEADLESS_BIN} lens-review 5`, "lens-review"],
   ["bin + wiki", `${HEADLESS_BIN} wiki 3`, "wiki"],
@@ -152,6 +156,7 @@ export const REFUSED: RefuseRow[] = [
   ["pi-rukas run plan", `${PI_RUKAS_BIN} run plan 42`, "plan"],
   ["pi-rukas run research", `${PI_RUKAS_BIN} run research 2`, "research"],
   ["pi-rukas run work-lean", `${PI_RUKAS_BIN} run work-lean 2`, "work-lean"],
+  ["pi-rukas run work-classic", `${PI_RUKAS_BIN} run work-classic 2`, "work-classic"],
   ["pi-rukas run agents-md", `${PI_RUKAS_BIN} run agents-md`, "agents-md"],
   ["pi-rukas run lens-review", `${PI_RUKAS_BIN} run lens-review 9`, "lens-review"],
   ["pi-rukas run wiki", `${PI_RUKAS_BIN} run wiki`, "wiki"],
