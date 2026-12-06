@@ -42,17 +42,16 @@
  * failing arm is shown red on a deliberate fixture input. A gate never observed
  * to fail is worthless.
  */
-
 import {
   type Dirent,
   chmodSync,
   existsSync,
   mkdirSync,
-  symlinkSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -152,9 +151,7 @@ function siblingTotal(root: string): { total: number; files: number } {
   try {
     entries = readdirSync(src, { withFileTypes: true });
   } catch (err) {
-    throw new LeanCountError(
-      `${src} is not readable: ${(err as { code?: string }).code ?? err}`,
-    );
+    throw new LeanCountError(`${src} is not readable: ${(err as { code?: string }).code ?? err}`);
   }
   let total = 0;
   let files = 0;
@@ -165,7 +162,9 @@ function siblingTotal(root: string): { total: number; files: number } {
     try {
       total += lineCount(full);
     } catch (err) {
-      throw new LeanCountError(`${full} is not readable: ${(err as { code?: string }).code ?? err}`);
+      throw new LeanCountError(
+        `${full} is not readable: ${(err as { code?: string }).code ?? err}`,
+      );
     }
     files++;
   }
@@ -230,6 +229,18 @@ function assert(cond: boolean, msg: string) {
   }
 }
 
+/**
+ * A canary's verdict. A missing verdict must read FALSE: `verdict?.includes(x)`
+ * gives `null` for an absent one and `(verdict ?? "").includes(x)` gives false
+ * for a needed needle, and either lets a gate that never flagged anything look
+ * green next to the `?? "passed"` the message already prints. Absence is named,
+ * and a canary that cannot fail cannot prove anything.
+ */
+function flagged(verdict: string | null, ...needles: string[]): boolean {
+  if (verdict === null) return false;
+  return needles.every((needle) => verdict.includes(needle));
+}
+
 // ---------------------------------------------- the cap boundary, both sides
 
 {
@@ -282,22 +293,19 @@ function assert(cond: boolean, msg: string) {
     { name: DIR_SET, total: 120, files: 4 },
     { name: SIBLING_SET, total: 0, files: 0 },
   ]);
-  assert(
-    noSiblings !== null && noSiblings.includes(SIBLING_SET),
-    `canary: an empty sibling set IS a failure naming that set (${noSiblings ?? "passed"})`,
-  );
   const noDir = checkLeanSets([
     { name: DIR_SET, total: 0, files: 0 },
     { name: SIBLING_SET, total: 120, files: 4 },
   ]);
-  assert(
-    noDir !== null && noDir.includes(DIR_SET),
-    `canary: an empty lean directory IS a failure naming that set (${noDir ?? "passed"})`,
-  );
-  assert(
-    (noSiblings ?? "").includes("no counted .ts file"),
-    "the empty-set verdict says what an empty set is",
-  );
+  for (const [verdict, name] of [
+    [noSiblings, SIBLING_SET],
+    [noDir, DIR_SET],
+  ] as const) {
+    assert(
+      flagged(verdict, name, "no counted .ts file"),
+      `canary: an empty ${name} IS a failure that names that set (${verdict ?? "passed"})`,
+    );
+  }
 }
 
 // ---------------------------------------------- the summary line every run prints
@@ -333,20 +341,18 @@ function assert(cond: boolean, msg: string) {
     writeFileSync(path.join(nested, "d.ts"), "x\n".repeat(100)); // nested .ts COUNTS
     writeFileSync(path.join(nested, "notes.md"), "x\n".repeat(100)); // nested, still not .ts
     writeFileSync(path.join(nested, "nested.d.ts"), "x\n".repeat(100)); // nested .d.ts never counts
-    // The sibling set: maxdepth 1, so the sibling under src/lean/nested belongs to
-    // the directory set (and is already counted above), and the link out of the
-    // tree is neither read nor counted.
+    // The sibling set: a nested `src/lean/lean-foo.ts` belongs to the directory
+    // set (it is the 100-line `lean-nested.ts` above) and must not count twice.
     writeFileSync(path.join(fixture, "src", "lean-one.ts"), "x\n".repeat(20));
     writeFileSync(path.join(fixture, "src", "lean-two.ts"), "x\n".repeat(7));
     writeFileSync(path.join(fixture, "src", "lean-typings.d.ts"), "x\n".repeat(100));
     writeFileSync(path.join(fixture, "src", "not-lean.ts"), "x\n".repeat(100));
-    // A lean-named file NESTED under src/lean belongs to the directory set (it is
-    // the `d.ts` row of the 117 above) and must not be counted again as a sibling.
+    // A lean-named file nested under src/lean belongs to the directory set only.
     writeFileSync(path.join(nested, "lean-nested.ts"), "x\n".repeat(100));
     writeFileSync(path.join(fixture, "outside.ts"), "x\n".repeat(1000));
     // A sibling that is a symlink out of the tree: not read, not counted. If the
-    // platform refuses the link the assertion below still holds, since a real
-    // file at that name would change the expected total and is never written.
+    // platform refuses the link the assertion still holds, since a real file at
+    // that name would change the expected total and is never written.
     try {
       symlinkSync(path.join(fixture, "outside.ts"), path.join(fixture, "src", "lean-linked.ts"));
     } catch {
@@ -371,7 +377,7 @@ function assert(cond: boolean, msg: string) {
     // over-cap arm is shown red on a fixture input and not only on the real tree.
     const over = checkLeanSets(sets, 10);
     assert(
-      over !== null && over.includes("over the 10-line hard cap by 234"),
+      flagged(over, "over the 10-line hard cap by 234"),
       `canary: the same fixture, sized over a fixture cap, IS flagged red (${over ?? "not flagged"})`,
     );
     assert(
@@ -379,8 +385,8 @@ function assert(cond: boolean, msg: string) {
       "canary: the same fixture exactly at a fixture cap is green",
     );
     // The sibling set is no longer a way around the cap: lean code moved into a
-    // sibling past the cap fails the gate. `moved` states the rule on rows and
-    // the `big` tree below shows it on bytes actually on disk.
+    // sibling past the cap fails the gate. `moved` states the rule on rows; the
+    // `big` tree below shows it on bytes actually on disk.
     const moved = checkLeanSets(
       [
         { name: DIR_SET, total: 100, files: 4 },
@@ -389,36 +395,31 @@ function assert(cond: boolean, msg: string) {
       5_000,
     );
     assert(
-      moved !== null && moved.includes("combined 10100 vs cap 5000"),
+      flagged(moved, "combined 10100 vs cap 5000"),
       `canary: lean code that lives in siblings past the cap IS flagged red (${moved ?? "not flagged"})`,
     );
     // A real sibling file on disk past the cap, so the rule is shown on bytes and
-    // not only on a hand-built row: the scratch tree holds a tree-shaped copy of
-    // the counted layout, and nothing here writes under extension/src.
+    // not only on a hand-built row. Nothing here writes under extension/src.
     const big = mkdtempSync(path.join(tmpdir(), "pi-ens-leansib-"));
     try {
       mkdirSync(path.join(big, LEAN_DIR), { recursive: true });
       writeFileSync(path.join(big, LEAN_DIR, "small.ts"), "x\n".repeat(10));
       writeFileSync(path.join(big, "src", "lean-huge.ts"), "x\n".repeat(9_000));
-      const bigSets = countLeanTree(big);
-      const bigVerdict = checkLeanSets(bigSets, 5_000);
+      const bigRows = countLeanTree(big);
       assert(
-        bigVerdict !== null &&
-          bigVerdict.includes(`${SIBLING_SET} 9000`) &&
-          bigVerdict.includes("combined 9010 vs cap 5000"),
-        `canary: a sibling .ts file on disk past the cap FAILS the gate (${bigVerdict ?? "not flagged"})`,
+        flagged(checkLeanSets(bigRows, 5_000), `${SIBLING_SET} 9000`, "combined 9010 vs cap 5000"),
+        "canary: a sibling .ts file on disk past the cap FAILS the gate",
       );
       assert(
-        checkLeanSets(bigSets, 9_010) === null,
+        checkLeanSets(bigRows, 9_010) === null,
         "canary: the same on-disk sibling tree exactly at the cap is green",
       );
     } finally {
       rmSync(big, { recursive: true, force: true });
     }
-    // The two ways the tree becomes unmeasurable, each of which must throw
-    // rather than return a total of 0. A missing directory is one; a directory
-    // the process cannot read is the other, and root ignores mode 000 so that
-    // arm is only observable as a non-root uid.
+    // The two ways the tree becomes unmeasurable must each throw rather than
+    // return 0. Root ignores mode 000, so the unreadable arm is only observable
+    // as a non-root uid.
     const missing = mkdtempSync(path.join(tmpdir(), "pi-ens-leanmissing-"));
     let missingErr = "";
     try {
@@ -454,9 +455,8 @@ function assert(cond: boolean, msg: string) {
     try {
       mkdirSync(path.join(noSibs, LEAN_DIR), { recursive: true });
       writeFileSync(path.join(noSibs, LEAN_DIR, "a.ts"), "x\n");
-      const rows = countLeanTree(noSibs);
       emptyThrew = existsSync(path.join(noSibs, "src")) ? "no throw" : "countLeanTree threw";
-      emptyVerdict = checkLeanSets(rows, 100) ?? "passed";
+      emptyVerdict = checkLeanSets(countLeanTree(noSibs), 100) ?? "passed";
     } catch (err) {
       emptyThrew = `threw: ${err}`;
     }
