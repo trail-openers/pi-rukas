@@ -67,8 +67,8 @@ import { traceWarn } from "../trace.ts";
 import { ensureGitExclude } from "../work-driver-git-exclude.ts";
 import { EXIT } from "./exit-code.ts";
 import { type VerbContext, type VerbOutcome, badArguments, parseFlags } from "./verb.ts";
-import { leanResultDocument } from "./work-lean-result.ts";
 import { leanAnswerDocument, leanRefusalDocument } from "./work-answer.ts";
+import { leanResultDocument } from "./work-lean-result.ts";
 /**
  * What `work-lean` accepts besides its issue number, in one list as every other
  * verb publishes its own (`work` lists `--timeout` the same way). `--json` is

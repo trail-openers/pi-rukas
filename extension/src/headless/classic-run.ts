@@ -28,14 +28,14 @@
  */
 
 import { withoutCallerMerge } from "../lean-caller-merge.ts";
-import type { ParsedArgs } from "./cli.ts";
 import { readBuildCommit, readBuildVersion } from "./build.ts";
+import type { ParsedArgs } from "./cli.ts";
 import { withResultGuarantee } from "./ensure-result.ts";
 import { EXIT } from "./exit-code.ts";
 import { RESULT_SCHEMA_VERSION } from "./result.ts";
+import { runHeadless } from "./run.ts";
 import { type StderrCapture, captureStrayOutput } from "./stderr.ts";
 import { SUPERVISED_ENV, superviseWork } from "./supervise.ts";
-import { runHeadless } from "./run.ts";
 import { workPathStdout } from "./work-path-stdout.ts";
 
 /** The argv `runHeadless` needs, plus the repo root this run works in. */

@@ -95,7 +95,9 @@ const DOCTRINE_COMMANDS = ["start", "research", "review", "audit", "do", "agents
 const _doctrineCoversEveryProseCommand: Exclude<
   SlashCommand,
   (typeof DOCTRINE_COMMANDS)[number]
-> extends "work-classic" | "plan" | "work" ? true : never = true;
+> extends "work-classic" | "plan" | "work"
+  ? true
+  : never = true;
 void _doctrineCoversEveryProseCommand;
 
 export function registerWorkTools(pi: ExtensionAPI) {

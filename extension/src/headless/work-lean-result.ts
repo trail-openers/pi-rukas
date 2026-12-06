@@ -314,11 +314,7 @@ export type LeanIssueEntry = IssueResult &
     summary?: string;
   };
 
-export function leanIssueResult(
-  raw: LeanRun,
-  code: number,
-  repoRoot?: string,
-): LeanIssueEntry {
+export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): LeanIssueEntry {
   const run = eachText(raw, (text) => publicWords(text, repoRoot));
   const steps = run.steps;
   const prUrl = prUrlOf(steps);

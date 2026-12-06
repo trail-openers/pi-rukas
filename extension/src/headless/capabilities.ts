@@ -64,12 +64,7 @@ export const CAPABILITIES_VERSION = 3 as const;
  * The flags `work-classic` accepts, in the order the classic parser accepts them.
  * The bridge verb only: `work` itself publishes `WORK_LEAN_FLAGS` (#2837).
  */
-export const WORK_CLASSIC_FLAGS = [
-  "--restart",
-  "--continue-pr",
-  "--json",
-  "--timeout",
-] as const;
+export const WORK_CLASSIC_FLAGS = ["--restart", "--continue-pr", "--json", "--timeout"] as const;
 
 export { HEADLESS_FILES, HEADLESS_INPUTS } from "./inputs.ts";
 export { readBakedCommit, readBuildVersion } from "./build.ts";

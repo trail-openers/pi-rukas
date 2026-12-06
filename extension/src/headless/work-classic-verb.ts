@@ -15,8 +15,8 @@
  * It is a bridge through 1.0 only: deleted in the first release after 1.0.
  */
 
-import { parseHeadlessArgs } from "./cli.ts";
 import { classicRun } from "./classic-run.ts";
+import { parseHeadlessArgs } from "./cli.ts";
 import { strayLine } from "./stderr.ts";
 import type { VerbContext, VerbOutcome } from "./verb.ts";
 

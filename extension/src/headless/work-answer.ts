@@ -37,7 +37,10 @@ import { RESULT_SCHEMA_VERSION } from "./result.ts";
  * code, so the supervisor accepts these bytes exactly as it accepts a run's own
  * answer.
  */
-export function leanRefusalDocument(message: string): { exitCode: number; doc: Record<string, unknown> } {
+export function leanRefusalDocument(message: string): {
+  exitCode: number;
+  doc: Record<string, unknown>;
+} {
   return {
     exitCode: EXIT.refused,
     doc: {

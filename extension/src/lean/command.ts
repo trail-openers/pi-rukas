@@ -460,7 +460,10 @@ async function runLeanCommand(
   ctx: ExtensionCommandContext,
   label: string,
 ): Promise<void> {
-  const tokens = args.trim().split(/\s+/).filter((t) => t !== "");
+  const tokens = args
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t !== "");
   const arg = tokens[0] ?? "";
   if (!/^\d+$/.test(arg)) {
     ctx.ui.notify(`usage: ${label} <issue> [--timeout <minutes>]`, "warning");
