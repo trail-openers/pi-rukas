@@ -32,16 +32,14 @@ function assert(cond: boolean, msg: string): void {
   }
 }
 
-// --------------------- (b2) the draft gate end to end: a command criterion decides
+// --------------------- (b2) the draft gate end to end: a command criterion decides the table
 //
-// The two halves of one rule, driven through the real step rather than the
-// renderer. A `command` criterion the gate never executed is a criterion nobody
-// checked, and a ready PR behind an unchecked criterion is exactly the claim the
-// publish step exists to refuse — so it holds the PR as a draft, exactly as a
-// `manual` criterion does. The mirror case matters just as much: a green verify
-// that ran every command criterion, with no manual criterion anywhere, must open a
-// READY PR. A gate that drafted on a satisfied criterion would leave a run with no
-// way to be ready, and nobody would notice the PR sitting there forever.
+// `publish` ALWAYS opens a draft: the ready flip belongs to `review`, which marks a
+// clean direct certificate ready. What the publish step still decides is what the
+// acceptance table says about each `command` criterion. A criterion the direct gate
+// never executed reads `not executed (command)`, and the body never claims it passed.
+// A criterion the gate executed and saw exit 0 reads `passed (command ...)`, from the
+// gate's own record, so the table can only name what was checked.
 {
   const spec: PiSpec = {
     ...defaultSpec(),
@@ -55,40 +53,31 @@ function assert(cond: boolean, msg: string): void {
       },
     ],
   };
-  // Green verify whose record OMITS AC2 — the gate declined to run it.
-  const declined = await runPublish({
-    issue: 422,
-    verify: { kind: "green" },
-    spec,
-    commandCriteria: {},
-  });
+  const gate = { verdict: "green" as const, reason: "direct gate green" };
+  // Green direct record whose commandCriteria OMITS AC2 — the gate declined to run it.
+  const declined = await runPublish({ issue: 422, spec, directVerify: gate });
   assert(
     declined.forge.prCreateCalls[0]?.draft === true,
-    `(b2) a green verify that ran no command criterion keeps the PR a draft (${JSON.stringify(declined.forge.prCreateCalls[0]?.draft)})`,
+    `(b2) a green direct record that ran no command criterion opens a draft (${JSON.stringify(declined.forge.prCreateCalls[0]?.draft)})`,
   );
   assert(
     declined.body.includes("not executed (command)") && !declined.body.includes("passed (command"),
     "(b2) the body says the command criterion was not executed, and never claims it passed",
   );
 
-  // Same spec, same green verify — but the record says the gate ran AC2 and it held.
+  // Same spec, same green record — but the gate ran AC2 and it exited 0.
   const executed = await runPublish({
     issue: 423,
-    verify: { kind: "green" },
     spec,
-    commandCriteria: { AC2: "passed" },
+    directVerify: { ...gate, commandCriteria: { AC2: "passed" } },
   });
   assert(
-    executed.forge.prCreateCalls[0]?.draft === false,
-    `(b2) a green verify that ran every command criterion, with no manual criterion, opens a READY PR (${JSON.stringify({ draft: executed.forge.prCreateCalls[0]?.draft, threw: executed.threw?.message })})`,
+    executed.forge.prCreateCalls[0]?.draft === true,
+    `(b2) a green direct record that ran every command criterion still opens a draft, because publish never marks ready (${JSON.stringify({ draft: executed.forge.prCreateCalls[0]?.draft, threw: executed.threw?.message })})`,
   );
   assert(
     executed.body.includes("passed (command; test file unchanged since base)"),
-    "(b2) the ready body prints the command row from the gate's own record",
-  );
-  assert(
-    !executed.body.includes("- draft:"),
-    "(b2) a ready PR's body carries no draft explanation",
+    "(b2) the body prints the command row from the gate's own record",
   );
 }
 
