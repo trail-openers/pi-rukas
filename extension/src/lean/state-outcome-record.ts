@@ -10,9 +10,8 @@ import type { UnpreparedFields } from "../lean-unprepared.ts";
  * every importer keeps spelling `Outcome` from `state.ts`.
  */
 import type { HandoffChannel } from "../work-driver-handoff-channel.ts";
-import type { ReviewBoundRecord } from "./review-bound.ts";
 import type { DerivedSpec } from "./state-derived-spec.ts";
-import type { RedRecord, ReviewRecord } from "./state-outcome-gates.ts";
+import type { RedRecord } from "./state-outcome-gates.ts";
 import type { PreexistingTierRecord } from "./state-outcome-maps.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 /**
@@ -50,22 +49,12 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   report?: string;
   /** `handback`/`decline` only: the CHANNEL this reporting step acted on — the step's own record, never `PI_ENSEMBLE_HANDOFF_CHANNEL` re-read at projection time, which is what keeps a host's document from contradicting a post the step already made. Absent is read as `"forge"`. */
   channel?: HandoffChannel;
-  /// `review` only: the step's OWN wall clock stopped it, not one child's budget.
-  reviewBound?: ReviewBoundRecord;
-  /// `review` only: the full head the step's fix wave started from, saved before the fixer ran.
-  preFixHead?: string;
-  /** `review` only: what the step judged — a per-round tally by the four published severities, and the full head each fix wave pushed. Neither is recoverable from the clipped prose reason. Validated and rebuilt on load (`state-outcome-gates.ts`). */
-  review?: ReviewRecord;
   /** `verify`/`ci` only, on a RED step: the failing tier(s) and the criterion ids the failing checks answer for — the two things a triaging host asks that the clipped first-failure `reason` cannot say. Absent on a green, and on a red whose gate could not name them. */
   red?: RedRecord;
   /** `handback` only: the head origin's branch holds once this step finished — the verified one it moved back to, or the unverified one it left standing. Without it a run whose `fixed` review pushed and never re-verified reports a head no gate certified. Absent means nothing was moved and no head needed naming. */
   shippedHead?: string;
   /** `handback` only: whether `shippedHead` is a head this run's own gate certified — the typed answer to "did verify see what shipped", which no other field gives once a fix wave moved the branch. Written with `shippedHead`, and true when origin already held the certified head. */
   shippedVerified?: boolean;
-  /** `handback` only: the head this step's own push moved off and did NOT ship, kept reachable under `refs/lean/unverified/<issue>` by the same transaction. Absent when this step displaced nothing. */
-  unshippedHead?: string;
-  /** `handback` only: why the unshipped head was not shipped, or why a rewind that was due moved nothing — the operator's sentence beside the two head fields it explains. */
-  unshippedReason?: string;
   /** One row per dispatch the step paid for, dead or budget-stopped children included, so the totals a host reads cannot quietly omit the expensive failures. */
   dispatches?: DispatchUsageRow[];
 }

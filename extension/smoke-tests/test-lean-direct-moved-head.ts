@@ -202,7 +202,7 @@ for (const [tag, c, reading] of [
   };
   const Z = "c".repeat(40);
   const unread = `no gate of this run read \`${short(Z)}\``;
-  const erred = await told({ kind: "error", message: "a lens threw", preFixHead: X }, Z);
+  const erred = await told({ kind: "error", message: "a lens threw" }, Z);
   assert(erred.includes(unread) && !erred.includes("green at"), `(E) Z has no reading (${erred})`);
   const moved: Outcome = { kind: "done", directMoved: { head: Y, gate: "green" } };
   const atZ = await told(moved, Z);

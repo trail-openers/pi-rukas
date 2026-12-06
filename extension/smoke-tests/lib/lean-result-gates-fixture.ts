@@ -22,8 +22,6 @@ import { CLOCK } from "./lean-engine-fixtures.ts";
 import { driveRun } from "./lean-real-log-fixture.ts";
 import { HEAD, URL, stepWith } from "./lean-result-fixture.ts";
 
-/** The head the fix wave pushed — distinct from the one `verify` certified. */
-export const FIX_HEAD = `${"b".repeat(39)}2`;
 
 /** The head a rewind left standing, named by the handback's own record. */
 export const UNSHIPPED = `${"c".repeat(39)}3`;
@@ -75,13 +73,6 @@ export const TESTS: Record<string, string[]> = {
   AC2: ["tests/AC2-backoff.test.sh"],
 };
 
-/** One review round's counts — the four published severities and nothing else. */
-export const ROUND_1 = { CRITICAL: 1, HIGH: 2, MEDIUM: 3, LOW: 4 };
-export const ROUND_2 = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 1 };
-
-/** The one fix wave the step ran, with the full head it pushed. */
-export const WAVES = [{ wave: "fix", head: FIX_HEAD }];
-
 /** The record a `review` step writes when its own clock stopped it mid-wave. */
 export const REVIEW_BOUND = {
   wave: "full" as const,
@@ -91,14 +82,7 @@ export const REVIEW_BOUND = {
 
 /** What a review that bought a fix wave and then cleared records. */
 export function reviewOutcome(kind: "done" | "fixed" | "error", reason: string): Outcome {
-  return {
-    kind,
-    reason,
-    review: {
-      rounds: [ROUND_1, ROUND_2].map((r) => ({ ...r })),
-      waves: WAVES.map((w) => ({ wave: w.wave, head: w.head })),
-    },
-  };
+  return { kind, reason };
 }
 
 export interface GatesLogOpts {
@@ -128,8 +112,6 @@ export interface GatesLogOpts {
   heads?: {
     shippedHead?: string;
     shippedVerified?: boolean;
-    unshippedHead?: string;
-    unshippedReason?: string;
   };
   /** Whether a `publish` step is in the log at all (default: it is). */
   pr?: boolean;
@@ -455,14 +437,6 @@ export async function gatesRun(
             {
               kind: opts.review === "fixed" ? "fixed" : "done",
               reason: "adversarial and six-lens review clean",
-              ...(opts.review === "fixed"
-                ? {
-                    review: {
-                      rounds: [ROUND_1, ROUND_2].map((r) => ({ ...r })),
-                      waves: WAVES.map((w) => ({ wave: w.wave, head: w.head })),
-                    },
-                  }
-                : {}),
             },
           ],
     // `ci` runs after `review`, and the table gives a red CI exactly one fix round, so a

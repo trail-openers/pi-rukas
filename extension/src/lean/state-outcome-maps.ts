@@ -226,7 +226,7 @@ export interface ProjectRosterRecord {
   /**
    * Pre-existing files this run edited whose base version FAILS against the head code: a contract the
    * run changed. Not a red — no build round can make the old expectation pass — so the run reaches
-   * review, and land refuses until the newest review accepts every one (`review-test-accept.ts`).
+   * review, and the direct certificate withholds the land while one remains.
    * Capped at {@link PREEXISTING_NAMES_CAP}; past it the step hands back rather than cut the list.
    */
   baseVersionRed?: string[];

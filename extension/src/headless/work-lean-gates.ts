@@ -36,9 +36,6 @@
  */
 
 import { isFullCommitSha } from "../commit-sha.ts";
-import { GATE_SEVERITIES } from "../lean/gate-severities.ts";
-import type { ReviewBoundRecord } from "../lean/review-bound.ts";
-import type { ReviewRoundCounts } from "../lean/state-outcome-gates.ts";
 import { type Outcome, type Step, newestDecided } from "../lean/state.ts";
 import { gateClearedPublishedHead, publishedHeadOf } from "./work-lean-pr.ts";
 
@@ -101,44 +98,16 @@ export interface GatesRed {
   newlyFailingTotal: number | null;
 }
 
-/** The review step's account of what it judged, as published. */
+/** The review step's account of what it judged, as published: the step's kind, and nothing else. */
 export interface GatesReview {
   kind: string;
-  /** What the review step judged, published only when the step recorded it (G2). */
-  rounds: ReviewRoundCounts[] | null;
-  waves: { wave: string; head: string }[] | null;
-  /** The full `waves` count before the print cut; `null` exactly when `waves` is. */
-  wavesTotal: number | null;
-  /**
-   * The step's own clock, published verbatim from the record beside these counts (G11).
-   * The top-level `issues[].reviewBound` keeps its own rule — ABSENT means no `review`
-   * step in the log recorded a stop — and this is the one gate field that does not follow
-   * the null rule, because here absence is the answer: `prState`/`reviewBound` are
-   * governed by the omission rule and everything else in `gates` by the null rule, as
-   * docs/headless.md states.
-   */
-  reviewBound: GatesReviewBound | null;
 }
-
-/** The `review` step's clock as the host sees it: the record's three fields, plus the lane
- * list's pre-cut count beside the list itself.
- *
- * It is `ReviewBoundRecord` and one extra key rather than that type: the durable record is
- * a lane list a writer produces and a loader validates, and the print count belongs to
- * neither. Widening the record's own type would tell a reader the durable field carries a
- * number no writer ever writes.
- */
-export type GatesReviewBound = ReviewBoundRecord & {
-  /** The full `unreviewedLanes` count before the print cut; `null` exactly when it is. */
-  unreviewedLanesTotal: number | null;
-};
 
 /** What the handback shipped, and whether its own gate saw it. */
 export interface GatesHandback {
   reason: string | null;
   head: string | null;
   verified: boolean | null;
-  unshipped: { head: string; reason: string | null } | null;
 }
 
 /** `issues[].gates`: the gate events of one lean run. */
@@ -174,31 +143,6 @@ function textOf(value: unknown, redact: (s: string) => string): string | null {
   const text = redact(value).trim();
   if (text === "") return null;
   return text.length > TEXT_MAX ? `${text.slice(0, TEXT_MAX)}…` : text;
-}
-
-/**
- * The one-line account of a review that stopped at its own clock, for `issues[].reviewBound`.
- *
- * The sentence's shape is the one the host contract has always published (reason, wave, the
- * lanes named after `unreviewed:`); what this reader adds is the redaction. Both are
- * CHILD-authored text — the stop's sentence quotes what the step's bound said,
- * the lanes come off a skill roster — so each is put through `textOf` SEPARATELY before the
- * join, exactly as the `gates` copy of the same fact does. Joining first and redacting one
- * long string would let a credential straddle the `; wave ` boundary this code inserts and
- * survive the pattern scan; one string per field, one scrub per string, is what makes the two
- * surfaces of this fact say the same thing.
- */
-export function reviewBoundSentence(
-  bound: ReviewBoundRecord,
-  redact: (s: string) => string,
-): string {
-  const reason = textOf(bound.reason, redact) ?? "";
-  const lanes = bound.unreviewedLanes
-    .map((lane) => textOf(lane, redact) ?? "")
-    .filter((lane) => lane !== "")
-    .slice(0, LIST_MAX)
-    .join(", ");
-  return `${reason}; wave ${bound.wave}; unreviewed: ${lanes === "" ? "none named" : lanes}`;
 }
 
 /**
@@ -251,84 +195,13 @@ function verifyGates(steps: Step[], redact: (s: string) => string): GatesRed[] {
   return out;
 }
 
-/**
- * What the review step judged: one tally per round keyed by exactly the four published
- * severities, each fix wave's FULL head, and the unreviewed lanes verbatim.
- *
- * The severity filter is the projection's last defence: the loader refuses a fifth key,
- * but a value that reaches this function without passing through the loader has been
- * judged by nobody, and a host that switches on four names silently misses a finding
- * carried under a fifth.
- */
-function reviewGates(steps: Step[], redact: (s: string) => string): GatesResult["review"] {
-  const step = newestStep(steps, "review");
-  const oc = step?.outcome;
+/** What the review step answered, as published: its kind, when it answered at all. */
+function reviewGates(steps: Step[]): GatesResult["review"] {
+  const oc = newestStep(steps, "review")?.outcome;
   if (oc === undefined) return null;
   const { kind } = oc;
   if (kind !== "done" && kind !== "error") return null;
-  const roundsArr = Array.isArray(oc.review?.rounds) ? oc.review.rounds : null;
-  // All rounds or none: a host that sums `rounds` divides the run's findings by the rounds
-  // it was shown and concludes the missing round found nothing. One refused round refuses
-  // the whole tally, as the waves arm below refuses its field for one malformed head.
-  const rounds =
-    roundsArr === null ||
-    roundsArr.every(
-      (r) =>
-        typeof r === "object" &&
-        r !== null &&
-        Object.keys(r).length === GATE_SEVERITIES.length &&
-        GATE_SEVERITIES.every((s) => Number.isSafeInteger(r[s]) && (r[s] as number) >= 0),
-    )
-      ? roundsArr
-      : null;
-  const wavesArr = Array.isArray(oc.review?.waves) ? oc.review.waves : null;
-  const wavesKept =
-    wavesArr === null
-      ? null
-      : // A wave is published only when BOTH halves of its identity are sound: which pass
-        // it was, and the full head it pushed. A malformed head publishes no wave rather
-        // than a partial one — a host that read `waves: []` and `rounds: [...]` could at
-        // least ask which, where an entry naming a head it cannot check out is a wrong
-        // answer wearing a right one's clothes.
-        wavesArr.filter(
-          (w) =>
-            typeof w?.head === "string" &&
-            isFullCommitSha(w.head) &&
-            (w.wave === "full" || w.wave === "fix"),
-        );
-  if (wavesKept !== null && wavesArr !== null && wavesKept.length !== wavesArr.length) return null;
-  const waves = clipped(wavesKept);
-  // The step's own clock, published as the record holds it — the field's own shape rule
-  // is the loader's (`reviewBoundProblem`), so the projection publishes the value rather
-  // than re-inventing a second judgement of it. What the projection does add is the print
-  // cap and the redaction, and only those: both strings are child-authored text (the stop's
-  // sentence quotes what the step's own bound said, the lane names come from a skill roster)
-  // and every other published string of this object goes through `redact` before the clip,
-  // so a lane or a reason that quoted a credential would otherwise be the one gate field
-  // that ships it.
-  const bound = oc.reviewBound;
-  const lanes = clipped(
-    bound === undefined
-      ? null
-      : bound.unreviewedLanes
-          .map((lane) => textOf(lane, redact) ?? "")
-          .filter((lane) => lane !== ""),
-  );
-  return {
-    kind,
-    rounds: rounds === null || rounds.length === 0 ? null : rounds,
-    waves: waves.items,
-    wavesTotal: waves.total,
-    reviewBound:
-      bound === undefined
-        ? null
-        : {
-            wave: bound.wave,
-            reason: textOf(bound.reason, redact) ?? "",
-            unreviewedLanes: lanes.items ?? [],
-            unreviewedLanesTotal: lanes.total,
-          },
-  };
+  return { kind };
 }
 
 /**
@@ -342,8 +215,6 @@ function reviewGates(steps: Step[], redact: (s: string) => string): GatesResult[
  */
 function handbackGates(steps: Step[], redact: (s: string) => string): GatesResult["handback"] {
   const oc: Outcome | undefined = newestDecided(steps, "handback")?.outcome;
-  const unshippedHead = headOf(oc?.unshippedHead);
-  const unshippedReason = textOf(oc?.unshippedReason, redact);
   // The handback's OWN record wins where it spoke: `shippedHead`/`shippedVerified` are what
   // this step wrote after its rewind settled, including the case the publish-side reading
   // cannot see, where the rewind moved origin back to the verified head.
@@ -361,7 +232,6 @@ function handbackGates(steps: Step[], redact: (s: string) => string): GatesResul
       reason: textOf(oc?.reason, redact),
       head: own,
       verified: claimed === true ? gateClearedPublishedHead(steps, own) : claimed,
-      unshipped: unshippedHead === null ? null : { head: unshippedHead, reason: unshippedReason },
     };
   }
   // Where the step said nothing — a run that never reached handback, one whose rule never
@@ -377,7 +247,6 @@ function handbackGates(steps: Step[], redact: (s: string) => string): GatesResul
     reason: textOf(oc?.reason, redact),
     head: published ?? null,
     verified: published === undefined ? null : gateClearedPublishedHead(steps, published),
-    unshipped: unshippedHead === null ? null : { head: unshippedHead, reason: unshippedReason },
   };
 }
 
@@ -391,7 +260,7 @@ function handbackGates(steps: Step[], redact: (s: string) => string): GatesResul
 export function leanGates(steps: Step[], redact: (s: string) => string): GatesResult {
   return {
     verify: verifyGates(steps, redact),
-    review: reviewGates(steps, redact),
+    review: reviewGates(steps),
     handback: handbackGates(steps, redact),
   };
 }

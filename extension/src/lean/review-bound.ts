@@ -77,21 +77,3 @@ function reserveMs(): number {
 function reserveMinutes(): number {
   return Math.round(reserveMs() / MINUTE_MS);
 }
-
-/**
- * What the `review` step records when its OWN clock stopped it: the wave it reached, the lanes that
- * never got a verdict, and the stop's own sentence. Lane names are neutralised and count-capped by
- * the writer; the loader refuses a record that breaks these bounds.
- */
-export interface ReviewBoundRecord {
-  wave: "full" | "fix";
-  unreviewedLanes: string[];
-  reason: string;
-}
-
-/// How many lane names one disclosure lists (the rest are counted, not named), and the
-/// longest stop sentence the record may hold — its own reason bound plus the digit slack
-/// the deadline sentence's two number slots carry. Owned where the disclosure is written,
-/// so the validator bounds the field by its writer.
-export const LANES_CAP = 8;
-export const MAX_REASON_CHARS = 320;

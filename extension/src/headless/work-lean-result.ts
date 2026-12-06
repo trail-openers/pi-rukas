@@ -12,8 +12,7 @@
  * supposed to be comparable against. This module is the projection that lets
  * it keep one: the same field names, the same meanings, exactly one issue.
  *
- * The fields with no counterpart in `work` are `prState`, `reviewBound` and
- * `reviewComplete`. Exit 10 covers every lean run that reaches `publish` and does
+ * The fields with no counterpart in `work` are `prState` and `reviewComplete`. Exit 10 covers every lean run that reaches `publish` and does
  * not merge, because the handback is one exit code for many causes: a green PR
  * waiting for a merge, a ready PR whose review judged no further lens, a draft
  * behind unverified bytes, a gate that refused to certify the head, and a run that
@@ -63,7 +62,7 @@ import {
   handoffOf,
 } from "./result.ts";
 import { type LeanOnly, leanFields } from "./work-lean-fields.ts";
-import { leanGates, reviewBoundSentence } from "./work-lean-gates.ts";
+import { leanGates } from "./work-lean-gates.ts";
 import { leanHandoff } from "./work-lean-handoff.ts";
 import { prStateOf, prUrlOf, publishedHeadOf, reviewCompleteOf } from "./work-lean-pr.ts";
 
@@ -348,24 +347,6 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   };
   if (cap !== undefined) result.cap = cap;
   Object.assign(result, leanFields(run, TEXT_MAX));
-  // R3: A review that stopped at its clock still hands back 10 with a ready PR, so
-  // nothing else in this projection says "some lanes were never judged" — and a host
-  // deciding whether to merge reads this document, not stderr. Read off the step log
-  // (the loader validated it, so it cannot disagree with what a resume reads); absent
-  // means NO STOP WAS RECORDED, never that a review finished — an older attempt's stop
-  // stays named after a later judged review overtook it. The sentence is built by the gates
-  // module's own reader so both surfaces that print these two child-authored strings redact
-  // them the same way — see `reviewBoundSentence`.
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const rec = steps[i]?.state === "review" ? steps[i]?.outcome?.reviewBound : undefined;
-    if (rec === undefined) continue;
-    result.reviewBound = reviewBoundSentence(rec, (s) => redactClip(s, TEXT_MAX));
-    break;
-  }
-  // The newest review fix wave's lower bound, so a host can name the commits the fixer made.
-  const preFixHead = [...steps].reverse().find((s) => s.state === "review" && s.outcome?.preFixHead)
-    ?.outcome?.preFixHead;
-  if (preFixHead !== undefined) result.preFixHead = preFixHead;
   // Written on one switch, and ONLY on the arm that has a cap to pair with: the contract's
   // promise is `reviewComplete: false` beside cap `review-incomplete` and `true` beside
   // `awaiting-human-merge`, so the key goes on the document exactly where one of those caps is.

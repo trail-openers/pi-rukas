@@ -89,7 +89,7 @@ const { assert, failures } = makeAssert();
 // is restated in `lean/gate-severities.ts` rather than imported (that file's jsdoc says
 // why). The restatement is only safe while something compares it to the original — so
 // this does, against `SEVERITIES` itself. Without it a fifth word at the layer silently
-// drops every finding filed under it from `gates.review.rounds`, which then loads clean
+// drops every finding filed under it from the published tally, which then loads clean
 // and prints as a whole tally.
 {
   assert(

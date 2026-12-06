@@ -65,6 +65,23 @@ const fixed = loadError({
 });
 assert(ORDINARY.test(fixed), `a review fix wave recorded by the retired review is named (got "${fixed}")`);
 
+// A `done` review that carries the six-lens tallies is the same retired record: the proof review's
+// `done` carries neither, so a record that does is the old route's, whatever its kind says.
+const tallied = (outcome: Record<string, unknown>) =>
+  loadError({ ...base, state: "publish", steps: [{ ...step("review"), outcome }] });
+assert(
+  ORDINARY.test(tallied({ kind: "done", rounds: [{ CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 1 }] })),
+  "a done review carrying round tallies is named as the retired review",
+);
+assert(
+  ORDINARY.test(tallied({ kind: "done", waves: [] })),
+  "a done review carrying fix waves is named as the retired review",
+);
+assert(
+  !ORDINARY.test(tallied({ kind: "done" })),
+  "a done review without tallies or waves is not the retired record",
+);
+
 const unknown = loadError({ ...base, state: "bogus", steps: [] });
 assert(
   unknown.includes("unknown state") && !RETIRED.test(unknown),

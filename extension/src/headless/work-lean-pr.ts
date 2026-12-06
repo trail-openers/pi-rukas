@@ -22,7 +22,6 @@
 import { isFullCommitSha } from "../commit-sha.ts";
 import { certification } from "../lean-certified-head.ts";
 import type { OutcomeKind } from "../lean/machine.ts";
-import { unacceptedTestEdits } from "../lean/review-test-accept.ts";
 import { validPrUrl } from "../lean/state-outcome.ts";
 import type { Step } from "../lean/state.ts";
 import { newestDecided } from "../lean/state.ts";
@@ -128,15 +127,13 @@ export function prStateOf(steps: Step[], draftCounter: boolean): IssueResult["pr
 const REVIEW_DONE: OutcomeKind<"review"> = "done";
 
 /**
- * Did this run's review return its verdict, with no stop, no refused acceptance, and no move since?
+ * Did this run's review return its verdict, with no stop and no move since?
  * The review's record is the proof review's `done`, and no `publish` may follow it with an undecided attempt.
  */
 export function reviewCompleteOf(steps: Step[]): boolean {
   const review = lastAttempt(steps, "review");
   if (review < 0) return false;
-  if (unacceptedTestEdits(steps).length > 0) return false;
   const outcome = steps[review]?.outcome;
-  if (outcome?.reviewBound !== undefined) return false;
   if (outcome?.kind !== REVIEW_DONE) return false;
   return lastAttempt(steps, "publish") < review;
 }

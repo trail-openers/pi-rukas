@@ -4,7 +4,7 @@
  * step's recorded `outcome.reason`.
  *
  * The wait is a duration, not a contract a host branches on: `work-lean-result`
- * reads no prose for `prState`/`reviewBound`-style decisions, and adding a typed
+ * reads no prose for `prState`-style decisions, and adding a typed
  * field for a number nobody routes on would be a second source of truth for a
  * fact the reason already states. So the projection must carry the sentence
  * verbatim into `failure.message` — including clipped, since the reason is the

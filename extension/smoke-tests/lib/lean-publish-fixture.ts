@@ -32,7 +32,6 @@ import { renderPiSpec } from "../../src/lean/spec.ts";
 import type { PiSpec } from "../../src/lean/spec.ts";
 import { NO_HOOKS } from "../../src/lean/specify-reset.ts";
 import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
-import type { PreexistingTierRecord } from "../../src/lean/state-outcome-maps.ts";
 import {
   INITIAL_COUNTERS,
   type LeanRun,
@@ -97,17 +96,6 @@ export interface PublishOpts extends PublishSeams, PublishRemoteSeeds {
 
   /** The fake forge's open PRs; `undefined` means "load none". */
   openPrs?: NormalizedPullRequest[];
-  /**
-   * The `preexistingFailures` the green verify recorded — the #2042 disclosure, so a
-   * case can ask what a green whose tier was excused over the base commit still buys.
-   */
-  preexistingFailures?: Record<string, PreexistingTierRecord>;
-  /**
-   * The `commandCriteria` the green verify recorded (criterion id -> `passed`).
-   * The seam for a body that must print `passed (command)` from the record the
-   * step actually writes, rather than from a verdict it never made.
-   */
-  commandCriteria?: Record<string, string>;
   /** The direct gate's record: the run was delivered by `direct` and holds no `specify` or `verify`. */
   directVerify?: Parameters<typeof logFor>[1]["directVerify"];
   /** Extra steps appended to the log. */

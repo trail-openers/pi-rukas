@@ -17,8 +17,8 @@ import { unpreparedFields } from "../lean-unprepared.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
 import { normaliseRelPath, pathProblem } from "./specify-path.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
-import { isCount, validatedDispatches, validatedReviewBound } from "./state-dispatches.ts";
-import { buildRedRecord, buildReviewRecord } from "./state-outcome-gates.ts";
+import { isCount, validatedDispatches } from "./state-dispatches.ts";
+import { buildRedRecord } from "./state-outcome-gates.ts";
 import { validatedPreexistingFailures } from "./state-outcome-maps.ts";
 import { RECORD_RULES } from "./state-outcome-records.ts";
 import { derivedSpecOutcomeFields } from "./state-outcome-spec-fields.ts";
@@ -139,26 +139,15 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // The tiers a verify/ci step excused over the base commit: they license a GREEN over a
   // tier that exited non-zero, so a step that never ran that tier may not carry the record.
   preexistingFailures: "ci",
-  // The review step's own clock. On any other step it claims a review stopped short of
-  // judging its lanes when no review of this run stopped at all.
-  reviewBound: "review",
-  // The head a review fix wave started from: on any other step it claims a wave nobody bought.
-  preFixHead: "review",
-  // What the review step judged. `review` alone: a verify step carrying round tallies
-  // would report findings no reviewer of this run ever raised, and a handback carrying a
-  // wave head would claim a fix it did not integrate.
-  review: "review",
   // Which tier and which criterion a red gate failed on. The two steps that RUN the gate,
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
   red: "ci",
-  // The four head facts of a handback that shipped (or refused to ship) a verified head.
+  // The head facts of a handback that shipped a verified head.
   // `handback` alone: any other step carrying them would claim a move its own step never
   // made, and the rewind is the reporting step's act, not a gate's verdict.
   shippedHead: "handback",
   shippedVerified: "handback",
-  unshippedHead: "handback",
-  unshippedReason: "handback",
 };
 
 /**
@@ -206,17 +195,15 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     if (typeof oc.publishedHead !== "string" || !isFullCommitSha(oc.publishedHead))
       return "outcome publishedHead must be a 40-hex commit sha";
   }
-  // The handback's head facts and the review's pre-fix head are each a full oid, so a
-  // truncated or mistyped value is refused rather than carried: the comment prints them
-  // as evidence of what shipped.
-  for (const field of ["shippedHead", "unshippedHead", "preFixHead"] as const) {
-    if (oc[field] !== undefined && (typeof oc[field] !== "string" || !isFullCommitSha(oc[field])))
-      return `outcome ${field} must be a 40-hex commit sha`;
-  }
+  // The handback's head fact is a full oid, so a truncated or mistyped value is refused
+  // rather than carried: the comment prints it as evidence of what shipped.
+  if (
+    oc.shippedHead !== undefined &&
+    (typeof oc.shippedHead !== "string" || !isFullCommitSha(oc.shippedHead))
+  )
+    return "outcome shippedHead must be a 40-hex commit sha";
   if (oc.shippedVerified !== undefined && typeof oc.shippedVerified !== "boolean")
     return "outcome shippedVerified must be a boolean";
-  if (oc.unshippedReason !== undefined && typeof oc.unshippedReason !== "string")
-    return "outcome unshippedReason must be a string";
   for (const [field, rule] of Object.entries(RECORD_RULES)) {
     if (oc[field] === undefined) continue;
     const problem = rule(oc[field]);
@@ -277,8 +264,6 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(typeof oc.publishedHead === "string" ? { publishedHead: oc.publishedHead } : {}),
     ...(typeof oc.shippedHead === "string" ? { shippedHead: oc.shippedHead } : {}),
     ...(typeof oc.shippedVerified === "boolean" ? { shippedVerified: oc.shippedVerified } : {}),
-    ...(typeof oc.unshippedHead === "string" ? { unshippedHead: oc.unshippedHead } : {}),
-    ...(typeof oc.unshippedReason === "string" ? { unshippedReason: oc.unshippedReason } : {}),
     ...(typeof oc.draft === "boolean" ? { draft: oc.draft } : {}),
     ...(typeof oc.posted === "boolean" ? { posted: oc.posted } : {}),
     // Rebuilt beside `posted`, because the two are ONE fact — who owns the channel, and did
@@ -286,10 +271,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(oc.channel === "host" || oc.channel === "forge" ? { channel: oc.channel } : {}),
     ...(typeof oc.report === "string" ? { report: oc.report } : {}),
     ...rowsField(validatedDispatches(oc.dispatches)),
-    ...(oc.reviewBound === undefined ? {} : { reviewBound: validatedReviewBound(oc.reviewBound) }),
-    ...(typeof oc.preFixHead === "string" ? { preFixHead: oc.preFixHead } : {}),
     ...(isDirectHead(oc.directHead) ? { directHead: oc.directHead } : {}),
-    ...(oc.review === undefined ? {} : { review: buildReviewRecord(oc.review) }),
     ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
     ...directCertificateField(oc, state),
     ...directMovedField(oc),

@@ -2,8 +2,8 @@
  * work-driver-verify-develop-command-criteria — the classic `/work` command-criteria tier.
  *
  * A `pi-spec v1` block can carry criteria whose `verify` is `"command"`: text the pipeline
- * is meant to RUN, whose pass condition is green. The lean engine has run that tier since it
- * was written (`lean/verify.ts` step 6). Classic `/work` never had a call site, so a
+ * is meant to RUN, whose pass condition is green. The lean engine runs that tier too. Classic
+ * `/work` never had a call site, so a
  * `/work` cycle filed against a spec with command criteria ran none of them and reported the
  * step green — and a project with no discoverable verify command (`verifyCmdFor` finding
  * nothing, the normal shape for a repo in a language the chain does not know) ran no command

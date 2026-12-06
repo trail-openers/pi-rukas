@@ -2,16 +2,15 @@
  * lean/review-entry — the checks a `review` step refuses BEFORE it pays for
  * anything, and nothing else.
  *
- * The loop's refusals in `review.ts` are verdicts about the WORK under review; these
- * four are about whether the step may start at all — is the ref it will push a legal
- * name, is it a name this step may push, is the base a commit at all. Each answers from
- * state-file data before a child is dispatched, a tree is created or a ref is moved.
+ * The proof review's verdicts are about the WORK under review; these checks are about
+ * whether the step may start at all — is the ref it will push a legal name, is it a name
+ * this step may push, is the base a commit at all. Each answers from state-file data
+ * before a child is dispatched or a ref is moved.
  *
- * **Placement is the contract.** `review-git.ts`'s `integrate()` runs AFTER
- * `resetWorktreeToBase` (`checkout -B`, `reset --hard`, `clean -fdx`) and after the
- * fixer dispatch, so a refusal there lands after a hostile state-file name has done its
- * damage. The cheap `netRefProblem` stays at the push site as a second layer; the
- * layering, and the mutation that proves the ordering, is stated there.
+ * **Placement is the contract.** The step calls this before any child is paid for and
+ * before the proof review's worktree is reset or a ref is written, so a hostile
+ * state-file name is refused before it does any damage. The cheap `netRefProblem` stays
+ * at the push site as a second layer.
  *
  * `assertPublishableBranch` is `publish`'s own decision, REUSED rather than a third
  * validator written for the review push. Its FAIL-CLOSED mainline rule travels with
@@ -30,12 +29,10 @@ import { ReviewInfraError } from "./review-errors.ts";
 /**
  * Refuse a run this step must not start, before any child is paid.
  *
- * Called ONCE per attempt from the top of `reviewOutcome`, not per gate: the
- * mainline resolution spawns two subprocesses (`resolveMainline` reads
- * `origin/HEAD`, then `gh repo view`) and one step asks the question four times
- * over (two gate passes and the re-review's), so calling it beside each of them
- * would buy eight subprocesses to re-ask a question whose answer cannot change
- * while the step runs.
+ * Called ONCE per attempt, from the top of the proof review: the mainline resolution
+ * spawns two subprocesses (`resolveMainline` reads `origin/HEAD`, then `gh repo view`),
+ * and the answer cannot change while the step runs, so it is asked once rather than
+ * beside each gate pass.
  *
  * The `branch` handed in is already the derived push target
  * (`specifyBranch(run.branch, issue)`), i.e. state-file data rather than a name
