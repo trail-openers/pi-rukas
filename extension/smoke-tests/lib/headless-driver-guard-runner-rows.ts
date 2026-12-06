@@ -75,9 +75,10 @@ const UNKNOWN_OPERAND_FLAGS: Array<[flag: string, operand: string]> = [
   ["--force-unheard-of", "zz"],
 ];
 
-/** The two verbs the cross products cover, with the issue number each carries. */
+/** The verbs the cross products cover, with the issue number each carries. */
 const VERB_ARGS = [
   ["work", "5"],
+  ["work-classic", "5"],
   ["plan", "4"],
 ] as const;
 

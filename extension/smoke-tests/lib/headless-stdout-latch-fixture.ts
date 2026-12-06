@@ -1,7 +1,8 @@
 /**
  * headless/stdout-latch-fixture — a TEST-OWNED entry point that runs the real
- * headless `work` runner and then attempts a SECOND stdout write (#1863 round 1,
- * stdout ownership).
+ * headless CLASSIC runner and then attempts a SECOND stdout write (#1863 round 1,
+ * stdout ownership). #2837: the latch guards the classic tier's document, so this
+ * drives `work-classic` — the verb whose runner owns that stream.
  *
  * Why a file on disk and not an inline `bun -e` script: `cli.ts`'s supervise
  * branch re-spawns `process.argv[1]`, so the supervisor's child is whatever entry
@@ -19,7 +20,7 @@
  * NOT-ARMED and the test reports the case as not tested rather than passing on
  * an empty stream.
  *
- * argv: <cli args, e.g. work 1863 --json> [--extra-stdout]
+ * argv: <cli args, e.g. work-classic 1863 --json> [--extra-stdout]
  */
 
 import {

@@ -138,7 +138,10 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   flag("HANDOFF_POST_RETRY", true),
   ms("HANDOFF_POST_RETRY_BACKOFF_MS", 1_000),
   ms("HANDOFF_TIMEOUT_MS", 480_000),
-  // The headless supervisor marks its `work` child (#1591); "1" runs `work` unsupervised.
+  // The headless supervisor marks its supervised child (#1591); "1" runs either
+  // work composition in-process instead of spawning. Read by BOTH tiers
+  // (`classic-run.ts` for `work-classic`, `lean-run.ts` for `work` / `work-lean`),
+  // and never passed to the engine — it says how THIS process should run.
   flag("HEADLESS_SUPERVISED", false, "internal"),
   // name:ip pairs passed to the container as --add-host; none unless the operator sets it.
   list("HOST_ALIASES", ",", "", "wrapper"),

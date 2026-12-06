@@ -1046,7 +1046,7 @@ PR: [#215](https://github.com/trail-openers/pi-rukas/pull/215)
 
 ### `pi-rukas-headless` refuses `--merge` or `--sandboxed`
 
-**Symptom:** `pi-rukas-headless work 42 --merge` (or `--sandboxed`) exits 40 with `unknown argument "--merge"`, and the cycle never starts.
+**Symptom:** `pi-rukas-headless work-classic 42 --merge` (or `--sandboxed`) exits 40 with `unknown argument "--merge"`, and the cycle never starts. The lean verb `work` refuses the same flag the same way — it publishes only the lean list.
 
 **Cause:** deliberate (#1025). Both flags name an escalation a caller must not be able to request. `--merge` is the one authority source that bypasses the policy judge, so a host that could pass it could grant its own cycle permission to merge; `--sandboxed` would claim the container's trust mode from outside the container. Trust is an environment fact the image bakes (`PI_ENSEMBLE_SANDBOX_MODE=1` in `.devcontainer/Dockerfile`), not a request.
 
@@ -4171,6 +4171,46 @@ and a child that was still thinking are different facts and the host should see 
 difference. The supervisor therefore forwards a printed document only when the child
 exited normally — no signal, no spawn error — so a child that printed `merged` with exit
 0 and was then killed is still reported as `crash`/30 with its signal, whatever it wrote.
+
+### `work` (lean) stopped being supervised (#2837)
+
+**Affected:** the lean switch through the release before this fix. Fixed in this release.
+
+**Symptom:** a `pi-rukas-headless work N --json` (or `work-lean`) run whose runner died
+natively — a Bun abort at a container's `pids.max` is the usual one — came back with an
+**empty stdout and exit 0**, exactly the shape #1591 was filed for on the classic path. A
+run that never settled hung instead: no `driver-wedged` document, no exit code.
+
+**Cause:** the two-tier composition lived in `main`'s by-name `work` branch, which was the
+classic path. When `work` became the lean verb, the lean verbs went back through the plain
+subcommand route — no supervisor re-spawn, no wedge backstop, and a document printed on a
+bare `process.stdout.write`, so nothing enforced the one-document property either. The entry
+guard also excluded the child the supervisor re-spawns (the process whose environment marks
+it as the supervised child), so even the shapes that did reach the supervisor could not run
+a cycle in the child that was supposed to own it.
+
+**Fix:** the lean verbs run the same composition as `work-classic`, in `headless/lean-run.ts`
+(`superviseWork` → `withResultGuarantee` → `workPathStdout`), and the entry guard no longer
+excludes a supervised verb. The re-spawn carries the **same verb name**, so a `work` child
+re-enters the lean composition rather than the classic bridge. The refusals (multi-issue,
+unknown flag, a `--timeout` that is not a positive number) are judged before any tier and
+answer at exit 40 with the verb's own document: re-spawning a child for argv the parser
+already rejected, or letting the guarantee project `not-started`/30 over a refusal, would
+turn an argument mistake into a crash. The crash projection still reads `.pi/work-state/` —
+until the lean-record projection ticket lands, a lean run that died with no classic state
+projects the existing `not-started` answer. Host contract: [headless.md → The two-tier
+composition](headless.md#the-two-tier-composition).
+
+**Tests:** `extension/smoke-tests/test-headless-lean-supervision.ts` drives the composition
+in-process through injected seams (no CLI is ever spawned) and pins the arms — supervisor
+re-spawn with the same verb name, the guarantee's lean arm, one document and one exit code
+for a run that throws, wedges, or emits stray bytes, and refusals at 40 with no tier.
+`extension/smoke-tests/test-headless-lean-documents.ts` pins the other half across those same
+arms: the exact top-level key set of every document the composition can terminate with, and
+whether that document carries its own code (the plain shared refusal is the one that does not —
+its code is the process's 40). The tiers themselves stay pinned by
+`test-headless-supervise.ts` and `test-headless-runner-result-document.ts`, and the roster by
+`test-headless-work-verb-roster.ts`.
 
 ### Bounds
 

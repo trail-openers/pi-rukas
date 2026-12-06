@@ -483,7 +483,7 @@ const reviewed = (steps: Step[]): Step[] => withReviews(steps, [judgedReviewStep
   );
   // Read off the document the VERB wrote, not a re-projection: this case is about
   // what a host actually receives when the run was seeded with no branch.
-  const issues = out.doc.issues as Record<string, unknown>[] | undefined;
+  const issues = out.doc?.issues as Record<string, unknown>[] | undefined;
   const i = Array.isArray(issues) ? (issues[0] ?? {}) : {};
   assert(
     i.branch === "lean/issue-7",

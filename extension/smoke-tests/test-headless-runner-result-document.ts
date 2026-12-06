@@ -29,6 +29,7 @@
  *      settles the argument "the process exited before the printing code ran".
  */
 
+import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -40,7 +41,10 @@ import {
   withResultGuarantee,
 } from "../src/headless/ensure-result.ts";
 import { EXIT } from "../src/headless/exit-code.ts";
+import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { initialState } from "../src/workflow-state.ts";
+import { leanAnswerDocument, leanRefusalDocument } from "../src/headless/work-answer.ts";
+import { runWorkClassicVerb } from "../src/headless/work-classic-verb.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -201,10 +205,17 @@ try {
     );
   }
 
-  // ── 4. END-TO-END: a real `bun cli.ts work` process never exits 0 silently.
+  // ── 4. END-TO-END: a real `bun cli.ts work-classic` process never exits 0
+  // silently. #2837 — `work` means lean now, and the classic runner is what this
+  // case has always exercised: its document is projected from `.pi/work-state/`,
+  // which is the projection under test.
   {
     const repo = await mkdtemp(join(tmpRoot, "e2e-"));
-    const out = await runCli(["work", "1863", "--json"], { PI_ENSEMBLE_HEADLESS: "1" }, repo);
+    const out = await runCli(
+      ["work-classic", "1863", "--json"],
+      { PI_ENSEMBLE_HEADLESS: "1" },
+      repo,
+    );
     const lines = docs(out.stdout);
     assert(
       out.code !== 0 || lines.length > 0,
@@ -254,12 +265,22 @@ try {
     const repo = await mkdtemp(join(tmpRoot, "latch-"));
     // THE CONTROL first: without the second attempt the stream carries exactly
     // one line, so the case below cannot pass because the run printed nothing.
-    const alone = await runCli(["work", "1863", "--json"], {}, repo, latchFixture);
+    const alone = await runCli(
+      ["work-classic", "1863", "--json"],
+      {},
+      repo,
+      latchFixture,
+    );
     assert(
       docs(alone.stdout).length === 1,
       `the harness's own run prints one stdout line (got ${docs(alone.stdout).length}) — the control for the latch case`,
     );
-    const out = await runCli(["work", "1863", "--json", "--extra-stdout"], {}, repo, latchFixture);
+    const out = await runCli(
+      ["work-classic", "1863", "--json", "--extra-stdout"],
+      {},
+      repo,
+      latchFixture,
+    );
     const lines = docs(out.stdout);
     assert(
       lines.length === 1,
@@ -276,6 +297,148 @@ try {
     assert(
       out.stderr.includes("refused a second stdout result document"),
       `the refusal is traced rather than silent (stderr tail ${JSON.stringify(out.stderr.slice(-160))})`,
+    );
+  }
+
+  // ── 6. #2837 decision (d) — the top-level key set of the document a lean run
+  // ANSWERS with, and nothing else. The wedge and supervisor-crash documents
+  // (arms 1-3 above, and `ensure-result.ts` / `supervise.ts`) keep today's shape
+  // INCLUDING the top-level `error`; the PM resolution scopes this exact set to
+  // the answered arm, which is why the builder below is the only thing here that
+  // has to produce it.
+  {
+    const answered = leanAnswerDocument({
+      exitCode: EXIT.handoff,
+      issues: [
+        {
+          issue: 2837,
+          status: "handoff",
+          stateFile: ".pi/lean-state/2837.json",
+          exitCode: EXIT.handoff,
+          durationMs: 12,
+          steps: [],
+          resumable: false,
+          driver: "lean",
+          usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cost: 0, turns: 0, toolCalls: 0, toolErrors: 0, byRole: {} },
+          gates: { verify: [] },
+          branch: "feature/issue-2837-work-means-lean",
+          prState: "ready",
+        },
+      ],
+      state: "handed-back",
+      summary: "work-lean #2837: handed-back (exit 10) — contract not met",
+    });
+    const keys = Object.keys(answered).filter((k) => k !== "resources");
+    assert(
+      JSON.stringify(keys) ===
+        JSON.stringify(["schemaVersion", "buildCommit", "buildVersion", "exitCode", "issues"]),
+      `the answered document's top-level keys are exactly the classic builder's (${keys.join(", ")})`,
+    );
+    assert(
+      answered.schemaVersion === 5 && answered.exitCode === EXIT.handoff,
+      `schemaVersion is 5 and the document carries the top-level exitCode (${answered.schemaVersion}/${answered.exitCode}) — the bench reads 5`,
+    );
+    const entry = (answered.issues as Record<string, unknown>[])[0] as Record<string, unknown>;
+    assert(
+      entry.driver === "lean" &&
+        entry.state === "handed-back" &&
+        typeof entry.summary === "string" &&
+        typeof entry.branch === "string" &&
+        entry.usage !== undefined &&
+        entry.gates !== undefined,
+      "the issue entry carries driver \"lean\", the moved state and summary, and keeps branch / usage / gates",
+    );
+    // `prNumber` is CONDITIONAL in the projection (`leanIssueResult` writes it only
+    // when a publish step recorded one), so the two halves are asserted through one
+    // entry that carries one: the builder's contract is "the projection's own
+    // fields, plus the moved `state` / `summary`", so it cannot be proven from a
+    // fixture the projection would never print (an entry with no `prNumber` proves
+    // only that nothing is ADDED). The shipped bytes are pinned beside it so a
+    // builder that spread a fixed literal instead of the entry goes red too.
+    const withPr = leanAnswerDocument({
+      exitCode: 0,
+      issues: [
+        {
+          issue: 2837,
+          prNumber: 2840,
+          branch: "b",
+          driver: "lean",
+          usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, byRole: { developer: { input: 1 } } },
+        },
+      ],
+      state: "landed",
+      summary: "s",
+    });
+    const withPrEntry = (withPr.issues as Record<string, unknown>[])[0] ?? {};
+    assert(
+      withPrEntry.prNumber === 2840 &&
+        withPrEntry.branch === "b" &&
+        withPrEntry.driver === "lean" &&
+        withPrEntry.issue === 2837,
+      `issues[] keeps the projection's own fields beside the moved state and summary (got ${JSON.stringify(withPrEntry)})`,
+    );
+    assert(
+      (withPrEntry.usage as Record<string, unknown> | undefined)?.byRole !== undefined,
+      "issues[].usage keeps byRole",
+    );
+    // An empty `issues[]` stays empty. The array's entries are the run's own
+    // projection, so a builder that filled it from nothing would tell a host an
+    // engine answered when none did — the same lie the crash projection would
+    // print as an outcome. This is the shape of the promise, not a path the verb
+    // takes: `leanIssueResult` always builds exactly one entry for a run that ran.
+    const empty = leanAnswerDocument({
+      exitCode: EXIT.handoff,
+      issues: [],
+      state: "handed-back",
+      summary: "nothing ran",
+    });
+    assert(
+      Array.isArray(empty.issues) && empty.issues.length === 0,
+      `an answered document with no projected issue carries issues [], not an invented entry (got ${JSON.stringify(empty.issues)})`,
+    );
+    // A run that recorded a PR keeps it: `prNumber` is conditional on the
+    // projection, so this half is asserted against the shipped fixture bytes.
+    const shipped = readFileSync(
+      join(here, "..", "src", "headless", "work-answer.ts"),
+      "utf8",
+    );
+    assert(
+      shipped.includes("[{ ...entry, state: answer.state, summary: answer.summary }]"),
+      "the answered document keeps the projection's own fields (a prNumber a run recorded survives the move)",
+    );
+    assert(
+      !/\bsubcommand:/m.test(shipped) && !/^\s*steps:/m.test(shipped),
+      "work-answer.ts prints no top-level subcommand or steps key",
+    );
+  }
+
+  // ── 7. The classic bridge's bad-argv refusal keeps the SHARED shape, and the
+  // lean verb's multi-issue refusal keeps this ticket's. The two differ on
+  // purpose and the difference is a contract a host reads: `runWorkClassicVerb`
+  // answers a bad argv with `error` alone at the process's 40 (the shape every
+  // subcommand has always used, and the one `work-classic`'s contract is), while
+  // the lean refusal of a run it was asked to make stamps `schemaVersion` 5 with
+  // `issues: []`. Nothing parses either document except by `error.code`, which
+  // both carry — so neither is changed here, and each is pinned so a silent
+  // change of one shape is caught rather than read as a schema by a host.
+  {
+    const classicBad = await runWorkClassicVerb(["not-an-issue"], {
+      repoRoot: tmpRoot,
+      host: { sendUserMessage: () => undefined, emit: () => undefined },
+    });
+    assert(
+      classicBad.exitCode === EXIT.refused &&
+        JSON.stringify(Object.keys(classicBad.doc ?? {})) === JSON.stringify(["error"]) &&
+        (classicBad.doc as { error?: { code?: string } }).error?.code === "bad-arguments",
+      `the bridge's bad-argv document is the shared refusal: error alone at exit 40 (got ${JSON.stringify(classicBad)})`,
+    );
+    const leanRefusal = leanRefusalDocument("work runs one issue; 2 were given");
+    assert(
+      leanRefusal.exitCode === EXIT.refused &&
+        leanRefusal.doc.schemaVersion === RESULT_SCHEMA_VERSION &&
+        Array.isArray(leanRefusal.doc.issues) &&
+        (leanRefusal.doc.issues as unknown[]).length === 0,
+      `the lean multi-issue refusal stamps schemaVersion ${RESULT_SCHEMA_VERSION} with issues [] (got ${JSON.stringify(Object.keys(leanRefusal.doc))})`,
     );
   }
 

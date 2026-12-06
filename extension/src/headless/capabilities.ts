@@ -49,15 +49,22 @@ import { WORK_LEAN_FLAGS } from "./work-lean.ts";
  * answer's shape (added/removed top-level fields); the caller's drift test
  * (#1306) reads this and re-derives the answer from the live constants.
  * v2 (#1326): every input with type/default/scope, and `files`.
+ * v3 (#2837): `verbs` gained the `work-classic` key and `verbs.work` changed its
+ * flag list — `work` publishes the lean flags and the classic list belongs to the
+ * bridge verb. A key added to `verbs` is a shape change, not an addition to one
+ * field, so the version moves rather than rides the additive rule below.
  * Additive, no bump (docs/headless.md versioning rule): `resources` (#1325),
  * `contracts.resultSchema.failureKinds` (#1367), the S6 verbs (#1021),
  * `--continue-pr` and `features.continuePr` (#1468), `features.issueSpec`,
  * the `wiki` verb (#2456).
  */
-export const CAPABILITIES_VERSION = 2 as const;
+export const CAPABILITIES_VERSION = 3 as const;
 
-/** The flags `work` accepts, in the order the parser accepts them. */
-export const WORK_FLAGS = ["--restart", "--continue-pr", "--json", "--timeout"] as const;
+/**
+ * The flags `work-classic` accepts, in the order the classic parser accepts them.
+ * The bridge verb only: `work` itself publishes `WORK_LEAN_FLAGS` (#2837).
+ */
+export const WORK_CLASSIC_FLAGS = ["--restart", "--continue-pr", "--json", "--timeout"] as const;
 
 export { HEADLESS_FILES, HEADLESS_INPUTS } from "./inputs.ts";
 export { readBakedCommit, readBuildVersion } from "./build.ts";
@@ -98,9 +105,11 @@ export const HEADLESS_FEATURES = {
    */
   repeatParkGuard: true,
   /**
-   * #1883 — `work-lean <issue>` runs the lean engine's phase-1 pipeline once
-   * and exits with the code its own step log stamped; `--capabilities` lists
-   * its flags under `verbs["work-lean"].flags`.
+   * #1883 / #2837 — `work` (and its identical second key `work-lean`) run the
+   * lean engine once and exit with the code its own step log stamped;
+   * `--capabilities` lists their flags under `verbs.work.flags` and
+   * `verbs["work-lean"].flags`. True for as long as any verb dispatches the lean
+   * engine — `work-classic` does not.
    */
   workLeanVerb: true,
   /**
@@ -216,7 +225,8 @@ export interface Capabilities {
     };
   };
   verbs: {
-    work: { flags: (typeof WORK_FLAGS)[number][] };
+    work: { flags: (typeof WORK_LEAN_FLAGS)[number][] };
+    "work-classic": { flags: (typeof WORK_CLASSIC_FLAGS)[number][] };
     plan: { flags: (typeof PLAN_FLAGS)[number][] };
     research: { flags: (typeof RESEARCH_FLAGS)[number][] };
     "agents-md": { flags: (typeof AGENTS_MD_FLAGS)[number][] };
@@ -268,7 +278,8 @@ export function buildCapabilities(installRoot: string = INSTALL_ROOT): Capabilit
       },
     },
     verbs: {
-      work: { flags: [...WORK_FLAGS] },
+      work: { flags: [...WORK_LEAN_FLAGS] },
+      "work-classic": { flags: [...WORK_CLASSIC_FLAGS] },
       plan: { flags: [...PLAN_FLAGS] },
       research: { flags: [...RESEARCH_FLAGS] },
       "agents-md": { flags: [...AGENTS_MD_FLAGS] },

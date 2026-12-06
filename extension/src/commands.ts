@@ -41,7 +41,7 @@ import type {
 import { notifyAgent } from "./agent-message.ts";
 import { backlogReminderSection } from "./backlog-reminder.ts";
 import { execp } from "./exec.ts";
-import { registerWorkLeanCommand } from "./lean/command.ts";
+import { registerWorkLeanCommand } from "./lean/command-work-registration.ts";
 import { buildMemoryPanel } from "./memory-panel.ts";
 import { GLOBAL_KEY, getAllOverrides } from "./model-config.ts";
 import { modelConfigSnapshot } from "./models.ts";
@@ -134,7 +134,7 @@ export const SLASH_COMMANDS = [
   "start",
   "research",
   "plan",
-  "work",
+  "work-classic",
   "review",
   "audit",
   "do",
@@ -195,7 +195,11 @@ export function registerCommands(pi: ExtensionAPI) {
         // #393 deleted the flag that used to bypass the driver: it fell back
         // to a prose flow with no state file and none of the verification
         // gates, which is the whole class of failure the driver replaced.
-        if (name === "work") {
+        // #2837 — `/work` itself is registered in lean/command.ts and runs the
+        // lean engine; this branch is the CLASSIC driver, which keeps the
+        // unchanged `parseWorkArgs` (one or more issues, `--restart`, `--merge`,
+        // `--allow-protected`). `/work-classic` is its own command name.
+        if (name === "work-classic") {
           // Parse N issue tokens — `/work 547` (single) or `/work 561 562`
           // (multi-issue).
           //
@@ -223,7 +227,7 @@ export function registerCommands(pi: ExtensionAPI) {
           }
           if (!ctx.isIdle()) {
             ctx.ui.notify(
-              "pi-rukas: agent is busy — try /work again when idle, or use /steer for an inline nudge",
+              "pi-rukas: agent is busy — try /work-classic again when idle, or use /steer for an inline nudge",
               "warning",
             );
             return;
@@ -427,8 +431,8 @@ function descriptionFor(name: SlashCommand): string {
       return "<topic> — Compiled research: parallel angles → verification → dated artifact + provenance (start_research_driver)";
     case "plan":
       return "<bug|feature|epic|chore|spike description> — Create a well-structured GitHub issue";
-    case "work":
-      return "<issue-number> — Execute a GitHub issue end-to-end: branch → implement → adversarial → PR → review → CI → merge";
+    case "work-classic":
+      return "<issue-number...> — Classic driver (bridge through 1.0): branch → implement → adversarial → PR → review → CI → merge. /work runs the lean engine.";
     case "review":
       return "[#PR | path | latest N | empty=full] — On-demand code review (SECURITY/ERROR/TYPES/PERF/ARCH/SIMPLICITY lenses)";
     case "audit":
