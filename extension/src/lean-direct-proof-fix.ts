@@ -69,6 +69,7 @@ import {
 import { layChecks, refsMoved, refsSnapshot } from "./lean-direct-proof-review-tree.ts";
 import { findWitnesses } from "./lean-direct-proof-witness.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
+import { provisionWorktree } from "./lean-project-provision.ts";
 import { isNoPassReason } from "./lean-roster-no-pass.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { resetWorktreeToBase } from "./lean/specify-reset.ts";
@@ -79,7 +80,6 @@ import {
   budgetSentence,
   dispatchUsageRow,
 } from "./lean/step-budget.ts";
-import { provisionWorktree } from "./worktree-provision.ts";
 
 /**
  * Whether a direct-only run's proven HIGH/CRITICAL findings are fixed. Off unless the variable is

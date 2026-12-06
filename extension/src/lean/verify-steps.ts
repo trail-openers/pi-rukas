@@ -1,5 +1,6 @@
+import { projectCommandEnv } from "../lean-project-env.ts";
 /**
- * lean/verify-steps — the three things the verify step EXECUTES, and the boundary between
+ * lean/verify-steps — the two things the verify step EXECUTES, and the boundary between
  * "the code failed" and "the machine could not answer".
  *
  * That boundary is the whole design of this step. A tier that exits non-zero is a verdict about the work
@@ -7,18 +8,14 @@
  * started is not a verdict — it is the environment refusing to answer, and the step throws so the engine
  * hands the run back rather than routing a build round on a result nobody observed.
  *
- * Three executors, three reasons for their options:
+ * Two executors, two reasons for their options:
  *
  *   - **the toolchain canary** runs first, before any verdict is recorded: a type-checker stubbed to
  *     `exit 0` produces exactly the green this step must never report;
- *   - **the frozen tests** run through `runTestFile`, which classifies a kill or an un-startable runner as
- *     `infra`; only an un-startable runner becomes a throw — a frozen file the head hangs is graded red,
- *     since the freeze already proved it red (`frozenTestFailure`);
  *   - **the project tiers** run as shell commands with the driver's knobs scrubbed from the child env, in
  *     their own process group (`killGroup`) so a timeout kills the tree a build spawns, under a wall clock.
  */
 import { guardCompilerIntegrity, packageDirFor } from "../work-driver-toolchain-canary.ts";
-import { verifyChildEnv } from "../work-driver-verify-cmd.ts";
 import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { type VerifyExec, VerifyInfraError, type VerifyTiers } from "./verify-types.ts";
 
@@ -76,6 +73,7 @@ async function canaryReason(
     cwd,
     where: `the lean verify step in ${cwd}`,
     run: exec,
+    env: projectCommandEnv(),
   });
   return guarded?.failure;
 }
@@ -116,7 +114,7 @@ export async function runTier(
     timeout: timeoutMs,
     maxBuffer: 16 * 1024 * 1024,
     killGroup: true,
-    env: verifyChildEnv(),
+    env: projectCommandEnv(),
   }).catch((err: unknown) => ({ __err: err }) as never);
   const err = (ran as { __err?: unknown })?.__err;
   if (err === undefined) return { kind: "pass" };

@@ -8,7 +8,7 @@
  * the spawn and the judgement live here, one child call, and the colour rule itself stays in
  * `verify-baseline.ts` so a kill cannot mean two different things in one pipeline.
  */
-import { verifyChildEnv } from "../work-driver-verify-cmd.ts";
+import { projectCommandEnv } from "../lean-project-env.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
 /**
@@ -28,7 +28,7 @@ export async function tierRunStream(
     timeout: timeoutMs,
     maxBuffer: 16 * 1024 * 1024,
     killGroup: true,
-    env: verifyChildEnv(),
+    env: projectCommandEnv(),
   }).catch((err: unknown) => err);
   const e = ran as { stdout?: string; stderr?: string; message?: string } | undefined;
   const stream = [e?.stdout, e?.stderr, e?.message].filter((s) => typeof s === "string").join("\n");

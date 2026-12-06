@@ -17,11 +17,11 @@
  * Every git call here is argv form: the path and the base sha never become a word a shell re-parses.
  */
 import { existsSync, realpathSync } from "node:fs";
+import { provisionWorktree, worktreeCreate } from "../lean-project-provision.ts";
 import { assertLeanTreeInputs } from "../lean-tree-inputs.ts";
 import { traceWarn } from "../trace.ts";
 import { ensureGitExclude } from "../work-driver-git-exclude.ts";
-import { provisionWorktree } from "../worktree-provision.ts";
-import { type ExecFn, worktreeCreate, worktreePath } from "../worktree.ts";
+import { type ExecFn, worktreePath } from "../worktree.ts";
 import { NO_HOOKS, headIsDescendant, resetWorktreeToBase } from "./specify-reset.ts";
 import { type SubmoduleNote, submoduleNoteClause } from "./specify-submodules.ts";
 import { joinNotes } from "./text-fence.ts";

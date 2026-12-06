@@ -12,16 +12,22 @@ import {
 import { usesConventionalCommits } from "./work-title.ts";
 
 /**
- * The squash subject per issue, filled by `primeMergeSubject`.
+ * The squash subject per repository and issue, filled by `primeMergeSubject`.
+ *
+ * The key carries the repository: a long-lived headless process serves several repositories, and issue
+ * numbers repeat across them — keying by number alone lets one repository's title become another's squash
+ * subject. Every priming attempt overwrites its key, so a re-prime never reads an earlier attempt's entry.
  *
  * The seam is called SYNCHRONOUSLY from inside the pinned merge call, so the forge read producing the subject
  * happens at wiring time: `command.ts` primes this cache when it builds the deps. An unprimed issue gets
  * `undefined`, which renders as NO `--subject` flag — the forge's default, never a blank subject.
  */
-const subjectCache = new Map<number, string | undefined>();
+const subjectCache = new Map<string, string | undefined>();
+const cacheKey = (repoRoot: string, issue: number): string => `${repoRoot}\u0000${issue}`;
 
-/** The cached subject for an issue, or `undefined`: no flag. */
-export const mergeSubjectFor = (issue: number): string | undefined => subjectCache.get(issue);
+/** The cached subject for one repository's issue, or `undefined`: no flag. */
+export const mergeSubjectFor = (repoRoot: string, issue: number): string | undefined =>
+  subjectCache.get(cacheKey(repoRoot, issue));
 
 /**
  * Read the issue's title and cache the squash subject its merge carries.
@@ -43,19 +49,26 @@ export async function primeMergeSubject(
   issue: number,
   resolve: (repoRoot: string) => Promise<Pick<Forge, "forge" | "issueView"> | undefined> = forgeFor,
 ): Promise<string | undefined> {
+  const key = cacheKey(repoRoot, issue);
   const f = await resolve(repoRoot);
-  if (f === undefined) return undefined;
+  if (f === undefined) {
+    subjectCache.set(key, undefined);
+    return undefined;
+  }
   if (f.forge !== "github") {
-    subjectCache.set(issue, undefined);
+    subjectCache.set(key, undefined);
     return undefined;
   }
   const viewed = await f.issueView(issue).catch(() => undefined);
   const title = viewed?.title?.trim();
-  if (!title) return undefined;
+  if (!title) {
+    subjectCache.set(key, undefined);
+    return undefined;
+  }
   const text = parseConventionalTitle(title).description || title;
   const value = (await usesConventionalCommits(repoRoot, undefined, execp))
     ? deriveConsolidationSubject(title, text)
     : text;
-  subjectCache.set(issue, value);
+  subjectCache.set(key, value);
   return value;
 }

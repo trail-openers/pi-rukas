@@ -15,9 +15,10 @@
  * colour. Only a base that cannot be checked out at all is `unusable`, which the caller turns into a throw.
  */
 import { callerTierAtBase } from "../lean-caller-verify.ts";
+import { projectCommandEnv } from "../lean-project-env.ts";
 import { trace, traceWarn } from "../trace.ts";
-import { verifyChildEnv, verifyHostEnv } from "../work-driver-verify-cmd.ts";
-import { linkShareableDeps } from "../worktree-provision.ts";
+import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
+import { linkShareableDeps, looksLikeMissingDeps } from "../worktree-provision.ts";
 import { worktreePath } from "../worktree.ts";
 import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
@@ -108,7 +109,7 @@ async function tierCode(
     timeout: timeoutMs,
     maxBuffer: 16 * 1024 * 1024,
     killGroup: true,
-    env: verifyChildEnv(),
+    env: projectCommandEnv(),
   }).catch((err: unknown) => err);
 }
 

@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { idleCallerSuite } from "../lean-caller-verify.ts";
+import { runHookProvisioning } from "../lean-project-provision.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
-import { runHookProvisioning } from "../worktree-provision-hook.ts";
 import { WORKTREE_SETUP_HOOK, linkShareableDeps } from "../worktree-provision.ts";
 import { testLocationOf } from "./config-test-location.ts";
 import { leanRosterTierLocationEnabled } from "./project-roster-switch.ts";
