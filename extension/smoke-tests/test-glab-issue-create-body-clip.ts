@@ -29,7 +29,10 @@
 import { GLAB_ISSUE_CREATE_BODY_MAX_BYTES } from "../src/forge-commands-issue-create.ts";
 import type { ForgeExecFn } from "../src/forge-types.ts";
 import { createForge, forgeCommands } from "../src/forge.ts";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { glDetection } from "./forge-fixtures.ts";
 import {
   MAX_ARG_STRLEN,
@@ -40,6 +43,13 @@ import {
   unshq,
   type Arm,
 } from "./lib/glab-create-clip-battery.ts";
+import {
+  CHILD_BOUND_MS,
+  maximalityProbe,
+  runClipMaximalityBattery,
+  type MaximalityChildReply,
+  type MaximalityFixture,
+} from "./lib/glab-create-clip-maximality.ts";
 import { withEnv } from "./lib/env-scope.ts";
 
 let exit = 0;
@@ -55,13 +65,116 @@ const TITLE = "feat(glab): file the issue";
 const ISSUE_URL = "https://gitlab.com/acme/widget/-/issues/42\n";
 const HUGE = "x".repeat(200_000);
 
+/**
+ * The clip's own module, as the maximality child imports it — absolute, because the
+ * child script lives in a scratch directory and a relative specifier there would
+ * resolve against the scratch, not against `extension/src`.
+ */
+const CLIP_MODULE = "../src/forge-commands-issue-create.ts";
+const CLIP_MODULE_ABS = join(import.meta.dirname ?? ".", CLIP_MODULE);
+
 /** The argv arm: the shipped builder, the shipped clip, the shipped cap. */
 const argvArm: Arm = {
   label: "issue create argv arm",
   capBytes: GLAB_ISSUE_CREATE_BODY_MAX_BYTES,
   invoke: (forge, body) => forge.issueCreate(TITLE, body),
   stdout: ISSUE_URL,
+  clipModule: CLIP_MODULE,
 };
+
+// ── the maximality fixtures ─────────────────────────────────────────────────
+
+/**
+ * Over-cap bodies whose kept prefix the clip must not be able to lengthen.
+ *
+ * Each is over the byte cap and exercises a different UTF-8 width per code point,
+ * so the search's midpoint lands on a different code-point count for each: a step
+ * that stopped converging would have to do it for every width, and one that kept
+ * one short would have to stop short in all of them.
+ *
+ * A pure-ASCII body is deliberately NOT among them. With every code point one byte
+ * and the note a fixed 50 bytes for a five-digit count, the published element lands
+ * three bytes short of the cap for ANY ASCII body, so the saturation row below is
+ * unsatisfiable there — it is a property of the note's digit width, not of the
+ * search. ASCII maximality is covered by the size rows in `runClipBattery`, which
+ * assert the shipped clip's own slack bound on a 200,000-byte ASCII body.
+ */
+const MAXIMALITY_FIXTURES: MaximalityFixture[] = [
+  { label: "CJK (3 bytes/cp)", body: "中".repeat(59_999) },
+  { label: "latin-1 (2 bytes/cp)", body: "é".repeat(40_001) },
+  { label: "emoji (4 bytes/cp)", body: "😀".repeat(30_000) + "TAIL" },
+  { label: "mixed 1/3/4", body: "中😀ab 😀x".repeat(8_000) + "ab😀" },
+];
+
+/**
+ * The child script: clip one body, print the element, and nothing else.
+ *
+ * The body travels in a FILE whose path is the one argument, never in `env` or
+ * `argv` — the environment block and the argument list share the same per-process
+ * ceiling, so a 200 KB body in `env` fails the child's own spawn with E2BIG and a
+ * clip that never ran reports as a clip that hung. The parent writes the fixture to
+ * `argv[2]`, the child reads it and calls the shipped builder by its real path.
+ */
+const CLIP_CHILD = `import { readFileSync } from "node:fs";
+import { issueCreateCmd } from ${JSON.stringify(CLIP_MODULE_ABS)};
+const body = readFileSync(process.argv[2], "utf8");
+const built = issueCreateCmd("gitlab", "clip maximality", body);
+const argv = built.argv ?? [];
+const element = argv[argv.indexOf("-d") + 1] ?? built.cmd;
+process.stdout.write(JSON.stringify({ element }));
+`;
+
+/** Where the child script and its scratch copy of the clip live. */
+const CHILD_DIR = mkdtempSync(join(tmpdir(), "glab-clip-max-"));
+const CHILD_SCRIPT = join(CHILD_DIR, "clip-child.mjs");
+writeFileSync(CHILD_SCRIPT, CLIP_CHILD, "utf8");
+
+/**
+ * Run one fixture's clip in a child the parent can stop.
+ *
+ * `spawnSync` with a `timeout` is the bound the search itself does not carry: when
+ * the step stops converging the child never writes, the parent's bound fires, and
+ * `killed` is the answer that fails the row. A hung child is reported, never retried.
+ */
+function runClipChild(body: string, timeoutMs: number): MaximalityChildReply {
+  const bodyFile = join(CHILD_DIR, "body.md");
+  writeFileSync(bodyFile, body, "utf8");
+  const r = spawnSync(process.execPath, [CHILD_SCRIPT, bodyFile], {
+    encoding: "utf8",
+    timeout: timeoutMs,
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  if (r.error !== undefined) {
+    return { terminated: false, detail: `child errored: ${String(r.error.message)}` };
+  }
+  // `killed` is absent from the declared `SpawnSyncReturns` shape but present at
+  // runtime when the bound fires; `signal` is the declared half of the same fact,
+  // and the two are tested separately rather than ORed into one condition so a
+  // child that died of a real signal is not mistaken for a child that timed out.
+  if (r.signal !== null) {
+    return { terminated: false, detail: `killed after ${timeoutMs}ms (signal ${String(r.signal)})` };
+  }
+  if ((r.status ?? -1) !== 0) {
+    return {
+      terminated: false,
+      detail: `exited ${String(r.status)}: ${(r.stderr ?? "").slice(0, 160)}`,
+    };
+  }
+  let element: string | undefined;
+  try {
+    element = (JSON.parse(r.stdout) as { element?: string }).element;
+  } catch {
+    return { terminated: false, detail: `unreadable reply: ${r.stdout.slice(0, 120)}` };
+  }
+  if (element === undefined) return { terminated: false, detail: "no -d element in the reply" };
+  // The child's own measures, taken from the bytes its own clip returned.
+  const ownProbe = maximalityProbe(body, element, GLAB_ISSUE_CREATE_BODY_MAX_BYTES);
+  return { terminated: true, sent: element, ownProbe, detail: "answered" };
+}
+
+await runClipMaximalityBattery([argvArm], MAXIMALITY_FIXTURES, assert, (_m, body, ms) =>
+  runClipChild(body, ms),
+);
 
 await runClipBattery(argvArm, assert);
 await runClipEdgeBattery(argvArm, assert);
@@ -188,5 +301,8 @@ await runClipExecBattery(argvArm, assert);
   );
 }
 
-console.log(`\n${exit === 0 ? "glab issue create body clip green" : "glab issue create body clip RED"} — exit ${exit}`);
+rmSync(CHILD_DIR, { recursive: true, force: true });
+console.log(
+  `\n${exit === 0 ? "glab issue create body clip green" : "glab issue create body clip RED"} — exit ${exit}`,
+);
 process.exit(exit);

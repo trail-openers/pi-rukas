@@ -566,6 +566,7 @@
     "smoke-tests/test-lean-direct-proof-fix-default-off.ts",
     "smoke-tests/test-lean-land-unreadable-paths.ts",
     "smoke-tests/lib/glab-create-clip-battery.ts",
+    "smoke-tests/lib/glab-create-clip-maximality.ts",
     "smoke-tests/test-glab-issue-create-body-clip.ts",
     "smoke-tests/test-glab-mr-create-body-clip.ts",
     "smoke-tests/test-glab-issue-create-argv.ts",

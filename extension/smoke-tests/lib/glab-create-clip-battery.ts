@@ -41,6 +41,18 @@ export interface Arm {
   /** A GitLab detection; a caller passes its own when the arm needs a switch set. */
   detection?: () => ReturnType<typeof glDetection>;
   /**
+   * The module that holds THIS arm's clip, as the maximality child imports it.
+   *
+   * The maximality rows run each fixture in a child (the bound on a search that
+   * stopped converging has to be a process the parent can stop, not a clock this
+   * file can read), and the child reaches the builder by path rather than by the
+   * import graph this battery already carries. A harness hands in the path of a
+   * COPY of that module to show the rows failing; {@link runClipBattery} and
+   * {@link runClipEdgeBattery} always drive the real adapter imports, so a copied
+   * clip can never quietly stand in for the shipped one in those rows.
+   */
+  clipModule?: string;
+  /**
    * The reply the exec fake answers with. A create whose mapper reads the reply
    * refuses a blank stdout by name, and that refusal would arrive as a throw
    * before the battery could judge the bytes it captured — so the battery hands
@@ -161,6 +173,7 @@ function oneCodePointMoreFits(body: string, kept: string, cap: number): boolean 
     ) <= cap
   );
 }
+
 
 /** The clip's core contract: the cap, the E2BIG ceiling, the note, maximality, prefix. */
 export async function runClipBattery(arm: Arm, assert: Assert): Promise<void> {
