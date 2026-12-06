@@ -21,6 +21,8 @@ import {
   directVerifyProblem,
   isDirectHead,
 } from "./lean-direct-fields.ts";
+import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
+import { certifiedHead } from "./lean-direct-land.ts";
 import { type ProofFixFacts, blockingOf, isBlockingSeverity } from "./lean-direct-proof-fix.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
@@ -30,7 +32,7 @@ import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
 import { specFor } from "./lean/spec-for.ts";
 import { gitQuiet } from "./lean/specify-reset.ts";
-import { specifyWorktreePath } from "./lean/specify-tree.ts";
+import { specifyBranch, specifyWorktreePath } from "./lean/specify-tree.ts";
 import { type Outcome, newestDecided } from "./lean/state.ts";
 import { trace } from "./trace.ts";
 import { isDoctrineProsePath, isProtectedPath } from "./work-driver-doctrine.ts";
@@ -80,27 +82,43 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
       );
     // The switch is off on a direct-only run: the head is delivered unreviewed, and the certificate
     // records that the review was switched off rather than the review being refused.
+    const reason = "direct proof review switched off: the head is delivered unreviewed";
     try {
-      const directCertificate = await gatherCertificate(ctx, deps, facts, true);
       return {
         kind: "done",
-        reason: "direct proof review switched off: the head is delivered unreviewed",
-        directCertificate,
+        reason,
+        directCertificate: await gatherCertificate(ctx, deps, facts, true),
       };
     } catch (err) {
       trace(`lean/direct: no shadow certificate (${String((err as Error)?.message ?? err)})`);
-      return {
-        kind: "done",
-        reason: "direct proof review switched off: the head is delivered unreviewed",
-      };
+      return { kind: "done", reason };
     }
   }
+  let directCertificate: DirectCertificate;
   try {
-    const directCertificate = await gatherCertificate(ctx, deps, facts, false);
-    return { ...proof, directCertificate };
+    directCertificate = await gatherCertificate(ctx, deps, facts, false);
   } catch (err) {
     trace(`lean/direct: no shadow certificate (${String((err as Error)?.message ?? err)})`);
     return proof;
+  }
+  const out: Outcome = { ...proof, directCertificate };
+  // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
+  if (leanDirectLandEnabled() && certifiedHead(out) !== undefined) await markReady(ctx, deps);
+  return out;
+}
+
+/** Marks the run's PR ready. A refusal is named and hands the run back: a PR `ci` ran over stays a draft. */
+async function markReady(ctx: HandlerCtx, deps: ReviewDeps): Promise<void> {
+  const branch = specifyBranch(ctx.run.branch, ctx.issue);
+  if (deps.readyPr === undefined)
+    throw new ReviewInfraError("the direct head is certified, but no seam marks the PR ready", []);
+  try {
+    await deps.readyPr(ctx.repoRoot, branch);
+  } catch (err) {
+    throw new ReviewInfraError(
+      `could not mark the certified direct head's PR ready: ${(err as Error)?.message ?? String(err)}`,
+      [],
+    );
   }
 }
 

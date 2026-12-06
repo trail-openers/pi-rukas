@@ -4,6 +4,8 @@
  * (`landEarned`, its refusal wording, and the stamp check that re-asks the gate).
  * All are pure reads of the record, sharing `newestDecided` and the report-state exclusion.
  */
+import { directLandEarned, directLandRefusal, landableHead } from "../lean-direct-land.ts";
+import { isDirectOnlyRun } from "../lean-direct-review-switch.ts";
 import { UNPREPARED_LAND, isUnprepared } from "../lean-unprepared.ts";
 import { REPORT_FAILED_KIND, exitCodeFor } from "./machine.ts";
 import { unacceptedTestEdits, unacceptedTestEditsRefusal } from "./review-test-accept.ts";
@@ -58,7 +60,10 @@ export function reasonFor(
  * the gate that holds it.
  */
 function landEarned(run: LeanRun): boolean {
-  if (run.counters.draft || isUnprepared(run.steps)) return false;
+  if (isUnprepared(run.steps)) return false;
+  // A direct-only run earns the merge on its certificate alone (`lean-direct-land.ts`); off, it never does.
+  if (directLandEarned(run.steps)) return unacceptedTestEdits(run.steps).length === 0;
+  if (run.counters.draft) return false;
   if (
     newestDecided(run.steps, "verify")?.outcome?.kind !== "green" ||
     newestDecided(run.steps, "ci")?.outcome?.kind !== "green"
@@ -91,6 +96,9 @@ function rosterEarnsLand(outcome: Outcome | undefined): boolean {
 /** The reason the record gives for refusing the merge, for the handback line. */
 function landRefusal(run: LeanRun): string {
   if (isUnprepared(run.steps)) return UNPREPARED_LAND;
+  const direct = isDirectOnlyRun(run.steps) ? landableHead(run.steps) : undefined;
+  const withheld = direct === undefined ? undefined : directLandRefusal(run.steps, direct);
+  if (withheld !== undefined) return `land refused: ${withheld}`;
   const lastVerify = newestDecided(run.steps, "verify");
   const lastCi = newestDecided(run.steps, "ci");
   // A rosterless green names the roster, not "verify not green": the second sends an operator to

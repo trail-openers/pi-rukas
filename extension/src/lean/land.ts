@@ -36,13 +36,14 @@
  * method guess, no fallback).
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { landableHead } from "../lean-direct-land.ts";
 import { landGrant, landHold } from "../lean-land-grant.ts";
 import { heldForReview, landReviewRefusal } from "../lean-land-review.ts";
 import { authorFromRead, evidenceAuthorRead } from "./../merge-guard-author.ts";
 import type { HandlerCtx } from "./engine.ts";
 import type { LandDeps } from "./land-deps.ts";
 import { specifyBranch } from "./specify-tree.ts";
-import { type Outcome, newestVerifiedHead } from "./state.ts";
+import type { Outcome } from "./state.ts";
 
 /** The `land` step. Returns `merged` | `refused`; never throws. */
 export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outcome> {
@@ -51,7 +52,7 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     reason: `land refused: ${why}`,
   });
   // The newest decided `verify`'s head, which is what the merge must be about.
-  const head = newestVerifiedHead(ctx.steps);
+  const head = landableHead(ctx.steps);
   if (head === undefined) return refuse("no verified head on the step log");
 
   const grant = await landGrant(ctx, deps);

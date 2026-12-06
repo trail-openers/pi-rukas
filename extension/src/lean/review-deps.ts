@@ -13,16 +13,21 @@ import { spawnSpecialist } from "../spawn.ts";
 import { netGitEnv } from "../work-driver-net-git.ts";
 import { leanChildOpts } from "./child-opts.ts";
 import { loadWorkConfig } from "./config.ts";
-import { fetchIssueBody } from "./io.ts";
+import { fetchIssueBody, forgeFor } from "./io.ts";
 import type { ReviewDeps } from "./review-args.ts";
 
 /** Production dependencies: the real executor, the spawner, the issue and the config reads. */
 export function reviewDeps(headless: boolean): ReviewDeps {
   return {
     headless,
-    // The push and the proof checks leave the clone, so git gets the driver's non-interactive
-    // `netGitEnv` (`GIT_TERMINAL_PROMPT=0` plus `-o BatchMode=yes`). `o?.cwd` is passed through so
-    // `netGitEnv` still reads `core.sshCommand`.
+    readyPr: async (repoRoot, branch) => {
+      const f = await forgeFor(repoRoot);
+      if (f === undefined) throw new Error("no forge adapter for this clone");
+      const rows = await f.prList({ state: "open", sourceBranch: branch });
+      const number = rows.find((row) => row?.headRefName === branch)?.number;
+      if (number === undefined) throw new Error(`no open PR on ${branch}`);
+      await f.prReady(number);
+    },
     exec: (cmd, o) =>
       execp(cmd, {
         ...(o ?? {}),

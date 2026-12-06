@@ -45,6 +45,10 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // head is delivered either way. Absent or `0` is no wall (#2759; absent was ten minutes). The
   // reader is `directGateWallMs` in lean-direct-gate-wall.ts.
   ms("LEAN_DIRECT_GATE_WALL_MS", null),
+  // A direct head whose certificate is clean is marked ready at `review` and goes on to `ci` and `land`,
+  // which merges the certified head. Only the literal `1` turns it on. The reader is
+  // `leanDirectLandEnabled` in lean-direct-land-switch.ts.
+  flag("LEAN_DIRECT_LAND", false),
   // A direct child cut at its output cap (`stopReason: "length"`) with an unchanged tree is re-bought
   // once under the step's re-buy purse, its brief ending with a note to reason briefly and edit early.
   // `0` lets the empty tree fall through. The reader is `leanDirectLengthRebuyEnabled` in
@@ -64,7 +68,7 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   flag("LEAN_DIRECT_PROOF_FIX", false),
   // `review` judges a delivered direct head (no decided `verify` exists on that route) instead of
   // refusing it at its certified-head guard; such a run then reports at `handback` after either
-  // review verdict, because `ci`/`land` need a verified head. `0` restores the refusal. The reader is
+  // review verdict, unless LEAN_DIRECT_LAND above sends a clean certificate on to `ci`. `0` restores the refusal. The reader is
   // `leanDirectReviewEnabled` in lean-direct-review-switch.ts.
   flag("LEAN_DIRECT_REVIEW", true),
 

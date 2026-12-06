@@ -15,7 +15,10 @@ a model's recollection of what happened.
     ready → direct → publish → review → ci → land
 
 Every state in that walk has a handler. A review that fixed its head re-enters
-`verify` before it goes to `ci` — see [`review`](#the-steps).
+`verify` before it goes to `ci` — see [`review`](#the-steps). A direct-only run (its head delivered by
+`direct`, no `verify` decided) goes `review → handback` unless `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` is set and
+its certificate is clean: then `review` marks the PR ready, the run goes to `ci`, and `land` merges the
+certified head. Any other outcome hands back at `review`, naming the certificate's causes.
 
 | Step | Who | What it does |
 |---|---|---|
@@ -759,12 +762,14 @@ visit, keyed `<issue>:<state>:<n>`, outcome stamped in when the step settles)
 and `state`/`counters` are a cache that `resume.ts` re-derives rather than
 trusts. Read it when you want to know what a run actually decided.
 
-**The shadow certificate.** On a direct-only run the `review` step's outcome also carries
-`directCertificate`: whether this head would be allowed to land without a person, and every
-reason why not. It is a record and nothing else. No step, route, PR call or report reads it,
-the PR stays a draft and the run ends at `handback` whatever it says. Absent means no
-certificate: the review threw, or the record was edited, written under another rule or copied
-onto a step that is not `review`, in which case loading the run drops it and changes nothing else.
+**The certificate.** On a direct-only run the `review` step's outcome also carries
+`directCertificate`: whether this head's own evidence is clean (the gate, the proof review, the
+criteria, the head's identity, the merge author and the gate files), and every reason why not. The
+merge grant is not in it: `land` judges that alone. The gate-file predicate here is wider than `land`'s
+hold, so it is the guard for `.gitmodules` at any depth and doctrine prose below the root. With `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` `review` and `land` read it; otherwise it is a record
+and nothing else, and the PR stays a draft. Absent means no certificate: the review threw, or the record
+was edited, written under another rule or copied onto a step that is not `review`, in which case loading
+the run drops it and changes nothing else.
 
 | Field | What it says |
 |---|---|
@@ -1132,7 +1137,9 @@ Three things follow:
 - **Nothing switches this off.** Lean has no setting that skips the classic route's review, so there is
   no "switched off" review to treat as complete. `PI_ENSEMBLE_ALLOW_UNREVIEWED_MERGE` and
   `PI_ENSEMBLE_MERGE_AUTHORITY` govern the merge guard and `/work`, not lean's `land`: neither grants it.
-- **A run whose head the `direct` step delivered does not land**, whatever its review says.
+- **A run whose head the `direct` step delivered does not land**, unless `PI_ENSEMBLE_LEAN_DIRECT_LAND=1`
+  is set and that head's certificate is clean for it (the shadow certificate above). The merge grant,
+  the merge author, gate files and the forge's own evidence are still checked on that head.
 
 Without the grant nothing was going to merge, so the PR is left as it was: a ready PR over an incomplete
 review keeps the `review-incomplete` cap. Pinned by

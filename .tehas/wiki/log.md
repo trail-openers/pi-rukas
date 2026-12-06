@@ -38,3 +38,10 @@ Unknown:
 - why: operator decision 2026-12-06-frozen-test-route-retired-for-1-0-by-janni. Retire the old route for 1.0 and keep the direct route, deleting the old one with its docs and tests.
 - docs: docs/lean.md, docs/headless.md, docs/configuration.md and docs/troubleshooting.md describe the direct-only lean. overview.md has no lean flow, so it is unchanged.
 - still in code, for the follow-up change: the loader still parses `verify.freezeCheck`, `verify.format` and budget rows for `specify` and `challenge`, and the preflight probe-containment switch (`lean/preflight-probe-switch.ts`) is still read with no probe writer behind it.
+
+## [2026-12-06] certified direct head may land behind a switch | trail-openers/pi-rukas lean
+
+- what: `PI_ENSEMBLE_LEAN_DIRECT_LAND` (off unless the literal `1`) lets a direct-only run whose review certificate is clean be marked ready by `review` (before `ci`), reach `ci`, and be merged by `land` on the certified head. The certificate judges the head's own quality only (gate, proof review, criteria, head identity); the merge grant, merge author and gate files are still judged by `land`, and the certificate records them for disclosure only.
+- why: operator decision (noni decisions 2026-12-04-direct-head-may-land-on-its-certificate and 2026-12-06-direct-landing-certificate-vs-land-split). Off by default; default-on needs the bench land-rate and zero-harm evidence first.
+- docs: docs/lean.md (flow, shadow certificate, land), docs/configuration.md (the switch row).
+- still open: the unproven HIGH/CRITICAL proof-fix loop is off by default, so an unproven finding withholds the head rather than being proved first.

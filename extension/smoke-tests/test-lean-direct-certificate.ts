@@ -144,12 +144,18 @@ const ROWS: [string, CertificateFacts, CertificateCause][] = [
   ],
   ["a sha is unread", { ...CLEAN, shas: { ...CLEAN.shas, origin: null } }, "sha-unread"],
   ["no head", { ...CLEAN, head: null }, "sha-unread"],
-  ["autoMerge is off", { ...CLEAN, autoMerge: false }, "auto-merge-off"],
-  ["autoMerge is unread", { ...CLEAN, autoMerge: null }, "auto-merge-off"],
-  ["the author is not allowed", { ...CLEAN, authorAllowed: false }, "author-not-allowed"],
   ["the range is unread", { ...CLEAN, gateFiles: null }, "touched-files-unread"],
+  ["the author is not allowed", { ...CLEAN, authorAllowed: false }, "author-not-allowed"],
   ["a gate file is touched", { ...CLEAN, gateFiles: [".pi/work.json"] }, "touches-gate-file"],
 ];
+// The merge grant is land's alone (lean-land-grant.ts, caller --merge first): autoMerge never withholds.
+for (const [what, facts] of [
+  ["autoMerge is off", { ...CLEAN, autoMerge: false }],
+  ["autoMerge is unread", { ...CLEAN, autoMerge: null }],
+] as const) {
+  const c = certify(facts);
+  assert(c.causes.length === 0 && c.certified.unprovenWithholds, `(P) ${what}: certifies (${c.causes.join()})`);
+}
 // `direct` and `gate` have rows of their own (B): the gate's record is bound to them as well.
 for (const sha of Object.keys(CLEAN.shas).filter((s) => s !== "direct" && s !== "gate"))
   ROWS.push([`${sha} differs`, { ...CLEAN, shas: { ...CLEAN.shas, [sha]: OTHER } }, "shas-differ"]);
@@ -170,8 +176,8 @@ for (const [what, facts, cause] of ROWS) {
 {
   const c = certify(withRoster({ total: 250, failed: 200, passed: 50 }));
   assert(
-    c.causes.length === 0 && c.schema === 3,
-    `(W) a counted pass above the cap certifies, schema 3 (${c.causes.join()})`,
+    c.causes.length === 0 && c.schema === 4,
+    `(W) a counted pass above the cap certifies, schema 4 (${c.causes.join()})`,
   );
 }
 for (const cause of CERTIFICATE_CAUSES)
@@ -218,7 +224,7 @@ for (const [what, facts] of [
 
 // (Q) beside any other cause the question does not decide the head.
 {
-  const c = certify({ ...withReview({ unproven: 1 }), autoMerge: false });
+  const c = certify({ ...withReview({ unproven: 1 }), criteria: null });
   assert(
     !c.withheldOnlyByUnproven && !c.certified.unprovenDisclosed && c.causes.length === 2,
     "(Q) an unproven finding beside another cause is not the only cause",
