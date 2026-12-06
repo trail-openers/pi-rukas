@@ -13,8 +13,11 @@
  *
  * The wedge and supervisor-crash documents are NOT built here: they are
  * `ensure-result.ts`'s and `supervise.ts`'s, and keep today's shape including
- * their top-level `error` key (PM resolution). That is why the exact-key-set
- * property is a property of the ANSWERED arm and lives in this module alone.
+ * their top-level `error` key (PM resolution) — which is why the exact-key-set
+ * promise of decision (d) is a property of the ANSWERED arm, and why
+ * `test-headless-lean-documents.ts` lists every arm and the key set each owes:
+ * the two builders here, the shared `badArguments` refusal, the verb's own crash,
+ * and the two projections. This module owns the shapes; that suite owns the claim.
  *
  * `buildCommit` / `buildVersion` are filled here rather than by
  * `runSubcommand`'s spread because the lean verbs print their own document
@@ -54,12 +57,6 @@ export function leanRefusalDocument(message: string): {
   };
 }
 
-/** The two fields a lean run answers with that the classic document has no name for. */
-export interface LeanAnswerFields {
-  state: string;
-  summary: string;
-}
-
 /** What one lean run produced, before it is projected (the verb's own fields). */
 export interface LeanAnswer {
   /** The code the run stamped (also the process exit code). */
@@ -88,7 +85,15 @@ export function leanAnswerDocument(answer: LeanAnswer): Record<string, unknown> 
     buildCommit: readBuildCommit(),
     buildVersion: readBuildVersion(),
     exitCode: answer.exitCode,
-    issues: [{ ...entry, state: answer.state, summary: answer.summary }],
+    // An empty `issues[]` stays empty. Filling it from a run that projected no
+    // issue would tell a host an engine answered when nothing did — the entries
+    // this array holds are the run's own, and this builder has no authority to
+    // invent one. (The projection always builds exactly one entry for a run that
+    // ran; this is the shape of the promise, not an expected path.)
+    issues:
+      answer.issues.length === 0
+        ? []
+        : [{ ...entry, state: answer.state, summary: answer.summary }],
   };
   const resources = resourcesOrUndefined();
   if (resources !== undefined) doc.resources = resources;

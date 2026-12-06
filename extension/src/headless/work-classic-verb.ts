@@ -22,11 +22,18 @@ import { strayLine } from "./stderr.ts";
 import type { VerbContext, VerbOutcome } from "./verb.ts";
 
 /**
- * Parse the classic argv and run one classic cycle.
+ * The document `work-classic` answers with for argv its parser cannot run.
  *
- * The refusal shape is the CLI's own — `{error: {code: "bad-arguments"}}` at
- * exit 40 on stdout — because the classic verb's contract is the one `work` had,
- * and `main` printed that shape for a bad classic argv before this split.
+ * The shape is the shared `badArguments` one that every subcommand uses — `error`
+ * alone, at the process's own 40 — because the classic verb's contract is the one
+ * `work` had before this split, and `main` printed that shape for a bad classic
+ * argv. It carries no `schemaVersion` and no `issues[]` for the same reason the
+ * plain refusals elsewhere do not: this is not a projected run, and the code the
+ * host reads is the process's. The lean verb's multi-issue refusal DOES stamp
+ * `schemaVersion` 5 with `issues: []` (`work-answer.ts`), because that refusal is
+ * the answer to a run the verb was asked to make; docs/headless.md states both
+ * shapes at the two-tier composition, and the two documents are read by different
+ * things (`supervise.ts`'s `parseResultLine` accepts either).
  */
 export async function runWorkClassicVerb(
   argv: readonly string[],
