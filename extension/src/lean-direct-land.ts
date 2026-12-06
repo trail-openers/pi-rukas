@@ -1,4 +1,3 @@
-import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 /**
  * lean-direct-land — the readings that let a CERTIFIED direct head go on to `ci` and `land` (behind
  * `lean-direct-land-switch.ts`). The certificate (`lean-direct-certificate.ts`) is the one judge of the
@@ -9,6 +8,8 @@ import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
  * their head from `landableHead`, which is the verified head an ordinary run has or the direct head of a
  * direct-only run; `landReviewRefusal` (lean-land-review.ts) asks `directLandRefusal` for a direct head.
  */
+import { isFullCommitSha } from "./commit-sha.ts";
+import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 import { newestDecided, newestVerifiedHead } from "./lean/state.ts";
@@ -27,14 +28,7 @@ export function landableHead(steps: readonly Step[]): string | undefined {
   if (verified !== undefined || !leanDirectLandEnabled() || !isDirectOnlyRun(steps))
     return verified;
   const direct = newestDecided([...steps], "direct")?.outcome?.directHead;
-  return typeof direct === "string" ? direct : undefined;
-}
-
-/** The causes the newest completed review's certificate withholds, or `undefined` when none does. */
-export function certificateWithholds(steps: readonly Step[]): string | undefined {
-  const oc = newestDecided([...steps], "review")?.outcome;
-  const causes = oc?.directCertificate?.causes ?? [];
-  return causes.length === 0 ? undefined : causes.join(", ");
+  return typeof direct === "string" && isFullCommitSha(direct) ? direct : undefined;
 }
 
 /** Why a direct head may not land, naming the cause, or `undefined` when its certificate is clean for `head`. */

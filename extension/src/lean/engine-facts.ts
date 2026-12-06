@@ -62,6 +62,8 @@ export function reasonFor(
 function landEarned(run: LeanRun): boolean {
   if (isUnprepared(run.steps)) return false;
   // A direct-only run earns the merge on its certificate alone (`lean-direct-land.ts`); off, it never does.
+  // It is checked before `draft` because the direct route always publishes a draft and `review` marks a
+  // certified PR ready on the forge, not in the counters; `land`'s merge evidence refuses a PR still in draft.
   if (directLandEarned(run.steps)) return unacceptedTestEdits(run.steps).length === 0;
   if (run.counters.draft) return false;
   if (

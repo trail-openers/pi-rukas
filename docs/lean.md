@@ -769,8 +769,8 @@ trusts. Read it when you want to know what a run actually decided.
 
 **The certificate.** On a direct-only run the `review` step's outcome also carries
 `directCertificate`: whether this head's own evidence is clean (the gate, the proof review, the
-criteria, the head's identity, the merge author and the gate files), and every reason why not. The
-merge grant is not in it: `land` judges that alone. The gate-file predicate here is wider than `land`'s
+criteria, the head's identity and the gate files), and every reason why not. The
+merge grant and the merge author are not in it: `land` judges those alone. The gate-file predicate here is wider than `land`'s
 hold, so it is the guard for `.gitmodules` at any depth and doctrine prose below the root. With `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` `review` and `land` read it; otherwise it is a record
 and nothing else, and the PR stays a draft. Absent means no certificate: the review threw, or the record
 was edited, written under another rule or copied onto a step that is not `review`, in which case loading
