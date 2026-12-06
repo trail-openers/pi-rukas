@@ -8,10 +8,15 @@
  *   (a) no tier configured, no command criterion  -> not green: nothing ran, and the reason says so
  *   (b) the only tier red at head and at base, its names excused -> not green: nothing judged the head
  *   (c) a passing tier, roster off                 -> still green: a check ran and passed
+ *   (d) the roster ran but no test passed at head, no tier, no command criterion -> not green
  */
 
 import { PASS_TIER, runVerify } from "./lib/lean-verify-fixture.ts";
 import { pytestFailTier } from "./lib/lean-verify-tiers.ts";
+
+/** A JUnit report that names no test: the suite ran, and nothing in it passed. */
+const EMPTY_REPORT =
+  '<?xml version="1.0"?><testsuites><testsuite name="x" tests="0" failures="0" errors="0"></testsuite></testsuites>';
 
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
@@ -68,6 +73,28 @@ function assert(cond: boolean, msg: string): void {
   assert(
     r.outcome?.kind === "green",
     `(c) a passing tier with the roster off is green (got ${r.outcome?.kind ?? r.threw?.message})`,
+  );
+}
+
+// (d) The roster ran and its head report named no test at all, so nothing passed: no tier, no criterion.
+{
+  const r = await runVerify({
+    issue: 304,
+    noCommand: true,
+    implement: true,
+    roster: {
+      files: ["tests/test-base.sh"],
+      headReportXml: EMPTY_REPORT,
+      baseReportXml: EMPTY_REPORT,
+    },
+  });
+  assert(
+    r.outcome?.kind !== "green",
+    `(d) a roster that passed nothing, with no tier, is not green (got ${r.outcome?.kind ?? "throw"}; ${(r.threw?.message ?? r.outcome?.reason ?? "").slice(0, 160)})`,
+  );
+  assert(
+    /no check ran|named no test/.test(r.threw?.message ?? r.outcome?.reason ?? ""),
+    `(d) the handback says nothing passed (${(r.threw?.message ?? r.outcome?.reason ?? "").slice(0, 160)})`,
   );
 }
 
