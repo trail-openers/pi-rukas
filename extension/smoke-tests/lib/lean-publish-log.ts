@@ -18,21 +18,17 @@
 import { type DirectVerifyRecord, buildDirectVerify } from "../../src/lean-direct-fields.ts";
 import type { PreexistingTierRecord } from "../../src/lean/state-outcome-maps.ts";
 import type { Step } from "../../src/lean/state.ts";
-import { sha } from "./lean-verify-fixture.ts";
 
-/** The acceptance test the run froze, committed at HEAD (the fixture writes the file). */
 /** The acceptance test the run froze, committed at HEAD (the fixture writes the file). */
 export const TEST_FILE_CONTENT = "#!/bin/sh\nexit 0\n";
 
-/** The step log a run carries when it reaches publish with a green gate. */
+/** The step log a run carries when it reaches publish: a delivered direct head, and a `verify` when given. */
 export function logFor(
   issue: number,
   o: {
     verify?: { kind: "green" | "red"; head?: string; reason?: string } | undefined;
     commandCriteria?: Record<string, string>;
     preexistingFailures?: Record<string, PreexistingTierRecord>;
-    /** The criteria the run's specify PRESERVED, recorded on that step as the step records them. */
-    preserved?: string[];
     extraSteps?: Step[];
     /** A direct-delivered run: `ready` and the `direct` row carrying this gate record, nothing else. */
     directVerify?: Omit<DirectVerifyRecord, "verifiedHead">;
@@ -55,28 +51,11 @@ export function logFor(
     ];
   const steps: Step[] = [
     { key: `${issue}:ready:0`, state: "ready", startedAt: 1, outcome: { kind: "ok" } },
-    // The frozen contract, recorded where the run recorded it: `publish`'s body reads
-    // each criterion's test paths off THIS entry (`testsFromLog`), so a log without it
-    // would print an empty `tests` column and no case could see the table is real.
     {
-      key: `${issue}:specify:0`,
-      state: "specify",
+      key: `${issue}:direct:0`,
+      state: "direct",
       startedAt: 2,
-      outcome: {
-        kind: "ok",
-        frozen: {
-          "tests/AC1-retry.test.sh": sha(TEST_FILE_CONTENT),
-          "tests/AC2-bound.test.sh": sha(TEST_FILE_CONTENT),
-        },
-        tests: { AC1: ["tests/AC1-retry.test.sh"], AC2: ["tests/AC2-bound.test.sh"] },
-        ...(o.preserved === undefined ? {} : { preserved: o.preserved }),
-      },
-    },
-    {
-      key: `${issue}:build:0`,
-      state: "build",
-      startedAt: 3,
-      outcome: { kind: "ok", reason: "1 file(s) changed" },
+      outcome: { kind: "delivered", directHead: head },
     },
   ];
   if (o.verify !== undefined) {

@@ -78,9 +78,7 @@ const EMPTY_CONFIG: WorkConfig = {
 
 /** Every state after `ready`: refused loudly, so a walk-on is a case bug, not a result. */
 const AFTER_READY = [
-  "specify",
-  "build",
-  "challenge",
+  "direct",
   "verify",
   "publish",
   "review",
@@ -143,7 +141,7 @@ const ISSUE = 700;
 
 /**
  * Plant the record a crashed first pass left behind: `ready` DECIDED, carrying its
- * `derivedSpec`, with the contract on the run and the run sitting at `specify`.
+ * `derivedSpec`, with the contract on the run and the run sitting at `direct`.
  *
  * The snapshot is `foldLog`'s own answer for the log, never a hand-carried one: the
  * engine refuses a record whose snapshot disagrees with its log, and a fixture that

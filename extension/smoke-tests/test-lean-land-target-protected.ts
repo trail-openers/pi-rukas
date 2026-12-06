@@ -21,8 +21,8 @@ for (const forge of ["github", "gitlab"] as Forge[])
   ] as [string, string, boolean][]) {
     const got = await land(forge, { workJson: protects(glob), change: { [file]: "x\n" } });
     assert(
-      got.f.merged === lands && (lands || /a person merges a change to/.test(got.why)),
-      `${forge}, ${glob} and ${file}: ${lands ? "lands" : "held"} (${got.why})`,
+      lands ? /does not land/.test(got.why) : /a person merges a change to/.test(got.why),
+      `${forge}, ${glob} and ${file}: ${lands ? "grant passes, held by the direct route" : "held"} (${got.why})`,
     );
   }
 

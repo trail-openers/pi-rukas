@@ -21,12 +21,7 @@ await driveRows(assert, [
 
 // ── a mainline nobody can name ──────────────────────────────────────────────
 for (const forge of ["github", "gitlab"] as Forge[]) {
-  const got = await land(forge, {}, (rig) => {
-    rig.handlers.ci = async () => {
-      git(rig.repoRoot, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
-      return { kind: "green", reason: "scripted" };
-    };
-  });
+  const got = await land(forge, {}, (rig) => git(rig.repoRoot, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD"));
   assert(!got.f.merged && /cannot resolve the mainline/.test(got.why), `${forge}: an unreadable mainline refuses (${got.why})`);
 }
 

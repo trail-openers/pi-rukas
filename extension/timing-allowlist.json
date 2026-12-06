@@ -24,12 +24,11 @@
     "that seed with no regression behind them. From here on the list only shrinks; there",
     "is no scheduled re-seed."
   ],
-  "baseline_count": 32,
+  "baseline_count": 31,
   "entries": [
     { "file": "smoke-tests/test-work-driver-adversarial-fix-routing.ts", "seconds": 250, "measured": "2026-11-22" },
     { "file": "smoke-tests/test-plan-body-budget.ts", "seconds": 206, "measured": "2026-11-22" },
     { "file": "smoke-tests/test-work-driver-transient-retry.ts", "seconds": 182, "measured": "2026-11-22" },
-    { "file": "smoke-tests/test-lean-build-nowork-retry.ts", "seconds": 161, "measured": "2026-11-22" },
     { "file": "smoke-tests/test-work-driver-adversarial-reporting.ts", "seconds": 148, "measured": "2026-11-22" },
     { "file": "smoke-tests/test-verify-timing-ceiling.ts", "seconds": 134, "measured": "2026-11-22" },
     { "file": "smoke-tests/test-plan-provenance.ts", "seconds": 133, "measured": "2026-11-22" },

@@ -63,9 +63,6 @@ const CORE_OWNERS = new Set(["dispatch.ts", "work-driver-cycle-entry.ts"]);
  * one list would fail section 2 for files it legitimately cannot reach.
  */
 const LEAN_REGISTRY: typeof REGISTRY = {
-  "lean/build.ts": { spawnCalls: 1, stamp: /^\s*\.\.\.leanChildOpts\(headless\),$/m },
-  "lean/challenge.ts": { spawnCalls: 1, stamp: /^\s*\.\.\.leanChildOpts\(headless\),$/m },
-  "lean/command.ts": { spawnCalls: 1, stamp: /^\s*\.\.\.leanChildOpts\(headless\),$/m },
   // The review step's fixer and its two gates. Same threaded-mode stamp as its
   // siblings: every dispatch is `reviewDeps(headless)`'s, so the stamp comes from
   // the run's mode the deps builder was built with, never a process flag. The
@@ -186,7 +183,7 @@ function auditLeanDispatchSites(readFn: (rel: string) => string): string[] {
   const files = new Map<string, string>();
   // `lean/spec-derive.ts` needs no root of its own: the spec-intake child is dispatched
   // from inside `ready`, so it is in the `lean/command.ts` closure below.
-  for (const root of ["lean/build.ts", "lean/challenge.ts", "lean/command.ts"]) {
+  for (const root of ["lean/command.ts", "lean/review-deps.ts", "lean/spec-derive.ts"]) {
     for (const [rel, text] of closureOf(root, readFn)) {
       if (rel.startsWith("lean/")) files.set(rel, text);
     }
@@ -196,11 +193,10 @@ function auditLeanDispatchSites(readFn: (rel: string) => string): string[] {
   // read a module-level flag would stamp every run in the host with the first
   // one's trust. `leanChildOpts`'s required argument is the compile-time half
   // of this; the source test below is the runtime half.
-  for (const root of ["lean/build.ts", "lean/challenge.ts", "lean/command.ts"]) {
-    const text = files.get(root) ?? "";
+  for (const [root, text] of files) {
     if (
       /\.\.\.leanChildOpts\(\s*\)/.test(text) ||
-      /\.\.\.leanChildOpts\((?!headless\))/.test(text)
+      /\.\.\.leanChildOpts\((?!(?:[\w.]*\.)?headless\))/.test(text)
     ) {
       violations.push(`${root}: spreads leanChildOpts with a value that is not its run's mode`);
     }
@@ -346,13 +342,13 @@ const readSrc = (rel: string): string => readFileSync(path.join(SRC_DIR, rel), "
   // closure is judged by.
   const dropped = new Map<string, string>([
     [
-      "lean/build.ts",
+      "lean/review-deps.ts",
       'import { spawnSpecialist } from "../spawn.ts";\nawait spawnSpecialist(spec, { workCycleTrust: false });\n',
     ],
   ]);
   const silent = auditDispatchSites(dropped, LEAN_REGISTRY);
   assert(
-    silent.some((v) => v.startsWith("lean/build.ts") && v.includes("no stamp")),
+    silent.some((v) => v.startsWith("lean/review-deps.ts") && v.includes("no stamp")),
     "4: a lean dispatch site that carries no stamp is caught",
   );
   const unregistered = new Map<string, string>([
@@ -368,22 +364,22 @@ const readSrc = (rel: string): string => readFileSync(path.join(SRC_DIR, rel), "
   );
   const constant = new Map<string, string>([
     [
-      "lean/build.ts",
+      "lean/review-deps.ts",
       'import { spawnSpecialist } from "../spawn.ts";\nawait spawnSpecialist(spec, {\n  ...leanChildOpts(true),\n});\n',
     ],
   ]);
   const stamped = auditDispatchSites(constant, LEAN_REGISTRY);
   assert(
-    stamped.some((v) => v.startsWith("lean/build.ts") && v.includes("carries no stamp")),
+    stamped.some((v) => v.startsWith("lean/review-deps.ts") && v.includes("carries no stamp")),
     "4: a lean site stamping from a literal rather than its run's mode is caught",
   );
   const handMode = auditLeanDispatchSites((rel) =>
-    rel === "lean/build.ts"
+    rel === "lean/review-deps.ts"
       ? 'import { spawnSpecialist } from "../spawn.ts";\nawait spawnSpecialist(spec, {\n  ...leanChildOpts(PROCESS_TRUST),\n});\n'
       : readSrc(rel),
   );
   assert(
-    handMode.some((v) => v.startsWith("lean/build.ts") && v.includes("not its run's mode")),
+    handMode.some((v) => v.startsWith("lean/review-deps.ts") && v.includes("not its run's mode")),
     "4: a lean site stamping from anything but its threaded mode is caught",
   );
 }

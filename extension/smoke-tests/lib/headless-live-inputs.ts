@@ -28,20 +28,11 @@ import { commandWordExemptionEnabled } from "../../src/merge-command-word.ts";
 import { glabMrCreateArgvEnabled } from "../../src/gl-mr-create-switch.ts";
 import { hostSpawnCap, hostSpawnWaitMs } from "../../src/host-spawn-slots.ts";
 import { leanStepDeadlineBoundEnabled } from "../../src/lean-step-deadline-bound-switch.ts";
-// #2661 — a wasted build turn's one re-ask. Its truth table is pinned by
-// test-lean-build-reask-pure.ts, its dispatch arms by test-lean-build-reask.ts and its off-arm
-// byte-identity by test-lean-build-reask-off-arm.ts.
-import { leanBuildReaskEnabled } from "../../src/build-reask.ts";
-import { leanDirectFirstEnabled } from "../../src/lean-direct-first-switch.ts";
 import { leanRosterTierLocationEnabled } from "../../src/lean/project-roster-switch.ts";
 import { leanRosterBaseSetupEnabled } from "../../src/lean/roster-base-setup-switch.ts";
 import { leanDetectVerifyEnabled } from "../../src/lean/config-detect.ts";
-import { leanPreVerifySharePercent } from "../../src/lean/pre-verify-share-switch.ts";
 import { leanFullTierOperandEnabled } from "../../src/lean/full-tier-operand-switch.ts";
 import { leanPreflightProbeContainEnabled } from "../../src/lean/preflight-probe-switch.ts";
-import { leanSpecifyPreservesEnabled } from "../../src/lean-specify-preserves-switch.ts";
-import { leanOracleRepairEnabled } from "../../src/lean-oracle-repair-switch.ts";
-import { leanBuildBlockedSingleClaimEnabled } from "../../src/lean-blocked-single-claim-switch.ts";
 // #2644 — the bound on ONE model request inside a lean step; the reader sits at `src/`'s top level
 // because the lever is spawn policy, not engine state.
 import { leanRequestStallEnabled } from "../../src/request-stall-policy.ts";
@@ -211,27 +202,12 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   ["PI_ENSEMBLE_LEAN_PREFLIGHT_PROBE_CONTAIN", leanPreflightProbeContainEnabled],
   // Default OFF: the reader is `v === "1"`, so the LIVE loop pins "unset means off".
   ["PI_ENSEMBLE_LEAN_DETECT_VERIFY", leanDetectVerifyEnabled],
-  // The specify preservation declaration: its default is pinned here, its truth table, its off-arm
-  // byte-identity and its docs row by `test-lean-specify-preserves.ts`.
-  ["PI_ENSEMBLE_LEAN_SPECIFY_PRESERVES", leanSpecifyPreservesEnabled],
-  // The oracle repair round: its default is pinned here, its truth table and both arms by
-  // `test-lean-build-blocked-repair.ts`. Read at run creation, so the gate's LIVE loop pins "unset means on".
-  ["PI_ENSEMBLE_LEAN_ORACLE_REPAIR", leanOracleRepairEnabled],
-  // The build child's claim invitation: its default is pinned here, its truth table, its off-arm byte
-  // identity and its docs rows by `test-lean-blocked-single-claim-off-arm.ts`. Read at call time in the
-  // parent that builds the prompt and in the child that registers the tool.
-  ["PI_ENSEMBLE_LEAN_BLOCKED_SINGLE_CLAIM", leanBuildBlockedSingleClaimEnabled],
   // The truncated-fixer continuation: its default is pinned here, its truth table by
   // `test-lean-review-fix-reask-pure.ts` and its off arm by
   // `test-lean-review-fixer-truncation-off-arm.ts`.
-  // The pre-verify share: its default is pinned here, its truth table, its inert arms and its
-  // docs row by `test-lean-pre-verify-share-switch.ts`.
-  ["PI_ENSEMBLE_LEAN_PRE_VERIFY_SHARE", leanPreVerifySharePercent],
-  ["PI_ENSEMBLE_LEAN_DIRECT_FIRST", leanDirectFirstEnabled],
   ["PI_ENSEMBLE_LEAN_ROSTER_BASE_SETUP", leanRosterBaseSetupEnabled],
   ["PI_ENSEMBLE_LEAN_ROSTER_TIER_LOCATION", leanRosterTierLocationEnabled],
   ["PI_ENSEMBLE_LEAN_FIXER_TRUNCATION_REASK", leanFixerTruncationReaskEnabled],
-  ["PI_ENSEMBLE_LEAN_BUILD_REASK", leanBuildReaskEnabled],
   // The full-tier skip's trailing operand. The reader is `v !== "0"`, so the gate's LIVE loop (env
   // deleted) pins "unset means on"; the arms, the off-arm golden and the docs row are pinned by
   // test-2633-full-tier-relative-operand.ts.

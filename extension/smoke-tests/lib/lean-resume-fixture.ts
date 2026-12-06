@@ -43,36 +43,18 @@ const FORGED_LOG_THROUGH = "ci:0";
 /**
  * The walk to a red CI, with the snapshot claiming the run still sits at `ci`.
  *
- * Round one: build, challenge, a RED verify (which raises `draft` and earns
- * the build round below), then a green verify, publish, review, and a green
- * CI — the drive's last real write. Round two is the forgery: the run "took"
- * its one CI fix round, re-built, re-verified, re-published, was reviewed
- * again, and the SECOND CI said red.
- *
- * The two extra `challenge` rows an earlier version of this list carried were
- * the guess this file's header warns about: `challengeDone` is set by the first
- * challenge, so both later builds route to `verify`, and a `challenge` entry for
- * a state the walk never stood in is itself a shape-forgery — the fold then
- * refuses the file for a defect that is not the one under test.
+ * The drive's last real write is the green `ci`: a delivered direct head went
+ * to review and then CI. The forgery is the second CI row, red, which no drive
+ * wrote because a green CI goes to `land`.
  */
 export function forgedCiRedSteps(issue: number) {
   return [
     step(issue, "ready", 0, "ok"),
-    step(issue, "specify", 0, "ok"),
-    step(issue, "build", 0, "ok"),
-    step(issue, "challenge", 0, "none"),
-    step(issue, "verify", 0, "red"),
-    step(issue, "build", 1, "ok"),
-    step(issue, "verify", 1, "green"),
+    step(issue, "direct", 0, "delivered"),
     step(issue, "publish", 0, "ok"),
     step(issue, "review", 0, "done"),
     step(issue, "ci", 0, "green"),
-    // From here down: the CI fix round the first green CI did not need, and the
-    // second red the snapshot refuses to acknowledge.
-    step(issue, "build", 2, "ok"),
-    step(issue, "verify", 2, "green"),
-    step(issue, "publish", 1, "ok"),
-    step(issue, "review", 1, "done"),
+    // The forgery: a second CI said red, which the snapshot refuses to acknowledge.
     step(issue, "ci", 1, "red"),
   ];
 }
@@ -81,13 +63,9 @@ export function forgedCiRedSteps(issue: number) {
  * Counters for the snapshot beside this log: `foldLog`'s own answer for the
  * prefix a drive really wrote — every row through the first green `ci`.
  *
- * Two rounds DISPATCHED. A round is billed on the edge that ENTERS `build` and
- * never on the way out, so `specify:ok` buys the first, the red verify buys the
- * second, and neither `build → challenge` visit costs anything: a build that
- * went to the adversary and came back is the one dispatch it was. That is the
- * arithmetic the dispatch-billing fix restored, and it is why this value is read
- * off the fold instead of typed — under the old rule the same prefix billed
- * three, and a literal here would have quietly pinned the bug.
+ * One round DISPATCHED: the direct step is the only builder, and the edge that
+ * enters it bills the round. Read off the fold instead of typed, so a literal
+ * here cannot pin a billing rule the table no longer has.
  *
  * The forged rows after the prefix are deliberately NOT folded: folding them
  * would derive the very position the case exists to show the snapshot does not

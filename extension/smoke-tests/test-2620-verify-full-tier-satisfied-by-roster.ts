@@ -134,7 +134,6 @@ const CONFIG = { fast: PASS_TIER, test: "sh {file}" } as const;
   const body = publishBody({
     issue: 2640,
     spec: { problem: "x", criteria: [{ id: "AC1", text: "t", verify: "test" }], size: "S" },
-    tests: {},
     verifyKind: "green",
     verifiedHead: "0".repeat(40),
     baseSha: "1".repeat(40),

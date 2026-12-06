@@ -469,7 +469,7 @@ const reviewed = (steps: Step[]): Step[] => withReviews(steps, [judgedReviewStep
     baseSha: "feedbeef1234567890feedbeef1234567890abcd",
     branch: "   ",
     state: "handed-back",
-    counters: { ...INITIAL_COUNTERS, buildAttempts: 1, challengeDone: true },
+    counters: { ...INITIAL_COUNTERS, buildAttempts: 1 },
     steps: log({ prUrl: URL, draft: false }),
     result: { code: 10, reason: "x" },
   };

@@ -7,15 +7,6 @@
  * projection, the half that failed review: a field a host acts on must be a
  * report of something the run SAW, never a plausible inference.
  *
- *   - a budget breach gets `failure.kind: "timeout"` and NO cap. The one published
- *     cap name that sounds like it, `lens-review-timeout`, belongs to the classic
- *     driver's six-pass review loop — a budget lean run never ran — and a lean
- *     `budget` outcome is one step's ceiling on its own child. The typed trio
- *     (its `limit`/`value`/`used`) is what says what broke, and `handback` reads
- *     the same trio for the comment it posts;
- *   - a breach the run SURVIVED is not its cause. Since #1883 a `challenge`
- *     breach routes on to `verify`, so position in the log — not prose — decides,
- *     which is `lean/handback.ts`'s rule restated for a typed field;
  *   - a handback whose comment the forge refused says it was NOT delivered. The
  *     step ends `done` either way, so `posted` on its outcome is the only record,
  *     and `HandoffResult`'s own not-delivered pair (`bodyError: "not-recorded"`,
@@ -47,98 +38,6 @@ const { assert, state } = makeAssert();
 
 const drive = driveLean;
 const log = leanLog;
-
-// ── (3c) a step that blew its OWN budget: `failure.kind` is `timeout` and no
-// cap is invented for it. `lens-review-timeout` is the classic driver's six-pass
-// review budget — a lean run has no such loop, so borrowing that name would put
-// a cap on the host's `switch` that this run never hit. The typed budget outcome
-// (its `limit`) is what says what broke.
-{
-  const steps = [
-    stepWith("ready", { kind: "ok" }),
-    // A first attempt the ceiling stopped and the step folded, then a retry that
-    // died on a different ceiling (#2067): only the newest breach ended the run.
-    stepWith("build", {
-      kind: "budget",
-      limit: "turns",
-      value: 400,
-      used: 401,
-      dispatches: CHILDREN,
-    }),
-    stepWith("build", {
-      kind: "budget",
-      limit: "minutes",
-      value: 15,
-      used: 26,
-      dispatches: CHILDREN,
-    }),
-    stepWith("handback", { kind: "done", posted: true, reason: "handback comment posted" }),
-  ];
-  const r = await drive("handed-back", 10, steps);
-  assert(r.violations.length === 0, `budget: output contract (${r.violations.join("; ")})`);
-  const i = r.issue ?? {};
-  const failure = i.failure as Record<string, unknown>;
-  assert(
-    failure?.kind === "timeout",
-    `budget: the breach is a timeout failure (got ${JSON.stringify(failure)})`,
-  );
-  assert(
-    String(failure?.message).includes("minutes budget 15"),
-    `budget: the message names the typed limit (got ${String(failure?.message)})`,
-  );
-  assert(
-    i.cap !== "lens-review-timeout",
-    `budget: no borrowed lens-review cap for a lean budget (got ${String(i.cap)})`,
-  );
-  assert(i.cap === undefined, `budget: and no cap at all (got ${String(i.cap)})`);
-}
-
-// ── (3d) the run survived a budget breach, so it is not its cause: a `challenge`
-// breach routes on to `verify` (#1883), and the gate's red verdict is what the
-// run died on. Position, not prose, is the test — the same rule `handback`'s own
-// `neededFromLog` applies.
-{
-  const steps = [
-    stepWith("challenge", { kind: "budget", limit: "turns", value: 3, used: 99 }),
-    stepWith("verify", { kind: "red", reason: "acceptance test y is red" }),
-    stepWith("handback", { kind: "done", posted: true, reason: "handback comment posted" }),
-  ];
-  const r = await drive("handed-back", 10, steps);
-  const i = r.issue ?? {};
-  const failure = i.failure as Record<string, unknown>;
-  assert(
-    failure?.kind === "verify" && String(failure.message).includes("acceptance test y"),
-    `survived-budget: the red gate is the cause, not the ceiling (got ${JSON.stringify(failure)})`,
-  );
-  assert(i.cap === undefined, `survived-budget: no cap (got ${String(i.cap)})`);
-}
-
-// ── (3d2) a build retried after its OWN ceiling: the LAST attempt is the cause.
-// #2067 makes `build + budget` a continuation, so a log can hold two build
-// breaches and only the newest one ended the run. The projection blames the
-// newest WORKING step, so the survived round must not be dropped silently and
-// the final one must read as a timeout like any other breach.
-{
-  const steps = [
-    stepWith("ready", { kind: "ok" }),
-    stepWith("build", { kind: "budget", limit: "turns", value: 400, used: 401, dispatches: CHILDREN }),
-    stepWith("build", {
-      kind: "budget",
-      limit: "minutes",
-      value: 45,
-      used: 46,
-      dispatches: CHILDREN,
-    }),
-    stepWith("handback", { kind: "done", posted: true, reason: "handback comment posted" }),
-  ];
-  const r = await drive("handed-back", 10, steps);
-  assert(r.violations.length === 0, `build-retry: output contract (${r.violations.join("; ")})`);
-  const failure = (r.issue ?? {}).failure as Record<string, unknown>;
-  assert(
-    failure?.kind === "timeout" && String(failure?.message).includes("minutes budget 45"),
-    `build-retry: the attempt the cap ended the run on is the timeout reported (got ${JSON.stringify(failure)})`,
-  );
-}
 
 // ── (3e) a handback whose comment never reached the forge says SO in the
 // handoff: the step still ends `done` (the run's verdict does not turn on a

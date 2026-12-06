@@ -240,16 +240,7 @@ export function fixtureSync(
   const extraPaths = Object.keys(extraFrozen);
   const steps: Step[] = [
     { key: `${issue}:ready:0`, state: "ready", startedAt: 1, outcome: { kind: "ok" } },
-    {
-      key: `${issue}:specify:0`,
-      state: "specify",
-      startedAt: 2,
-      outcome: {
-        kind: "ok",
-        frozen,
-        tests: { AC1: [FROZEN_FILE, ...extraPaths] },
-      },
-    },
+    { key: `${issue}:direct:0`, state: "direct", startedAt: 2, outcome: { kind: "delivered" } },
   ];
   const withSteps = { ...run, steps };
   return {

@@ -2,8 +2,7 @@
 /**
  * lean/state-outcome — the `dispatches` field of one step's outcome (#1920 A).
  *
- * The three dispatching steps (`specify`, `build`, `challenge`) record one cost
- * row per child they paid for, and a later result folds those rows into the
+ * The dispatching step (`direct`) records one cost row per child it paid for, and a later result folds those rows into the
  * per-role usage a host reads. So a row that is merely PRESENT but the wrong
  * shape is not detail — it is a cost figure that reads as evidence and sums to
  * nothing, or, worse, subtracts: a negative `cost` lowers a total, a missing
@@ -16,11 +15,6 @@
  * that file keeps the ownership rule for the fields `publish` and `verify`
  * produce; this one owns the array a dispatching step produces.
  *
- * The budget-trio cross-check belongs here because `dispatches` is what made it
- * load-bearing: the trio (`limit`/`value`/`used`) belongs to a `budget` verdict
- * ALONE — `handback` prints those three as the run's cause — and without the
- * rule, an `ok` step could claim a ceiling it never crossed by also reporting
- * what its children cost.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -66,38 +60,38 @@ function seedWithOutcome(
   writeFileSync(leanStateFile(dir, issue), JSON.stringify(seed, null, 2), "utf8");
 }
 
-/** A `build` step — one of the three states legitimately allowed to carry rows. */
-const build = (issue: number, outcome: Record<string, unknown>) => ({
-  state: "build" as const,
-  key: `${issue}:build:0`,
+/** A `direct` step — the one dispatching state allowed to carry rows. */
+const direct = (issue: number, outcome: Record<string, unknown>) => ({
+  state: "direct" as const,
+  key: `${issue}:direct:0`,
   outcome,
 });
 
 /** The bad shapes, each in the one field position the case is about. */
-const BAD: readonly [string, number, ReturnType<typeof build>, RegExp][] = [
+const BAD: readonly [string, number, ReturnType<typeof direct>, RegExp][] = [
   [
     "a dispatches field that is not an array",
     70,
-    build(70, { kind: "ok", dispatches: "not an array" }),
+    direct(70, { kind: "delivered", dispatches: "not an array" }),
     /dispatches must be an array/,
   ],
   [
     "a row that is not an object",
     71,
-    build(71, { kind: "ok", dispatches: [null] }),
+    direct(71, { kind: "delivered", dispatches: [null] }),
     /dispatches\[0\] must be an object/,
   ],
   [
     "a row with no usage report",
     72,
-    build(72, { kind: "ok", dispatches: [{ role: "developer", ms: 1, ok: true }] }),
+    direct(72, { kind: "delivered", dispatches: [{ role: "developer", ms: 1, ok: true }] }),
     /usage must carry non-negative integer/,
   ],
   [
     "a row whose cost is negative",
     73,
-    build(73, {
-      kind: "ok",
+    direct(73, {
+      kind: "delivered",
       dispatches: [{ role: "developer", ms: 1, ok: true, usage: { ...USAGE, cost: -1 } }],
     }),
     /usage must carry non-negative integer/,
@@ -105,8 +99,8 @@ const BAD: readonly [string, number, ReturnType<typeof build>, RegExp][] = [
   [
     "a row whose turns count is fractional",
     74,
-    build(74, {
-      kind: "ok",
+    direct(74, {
+      kind: "delivered",
       dispatches: [{ role: "developer", ms: 1, ok: true, usage: { ...USAGE, turns: 1.5 } }],
     }),
     /usage must carry non-negative integer/,
@@ -114,8 +108,8 @@ const BAD: readonly [string, number, ReturnType<typeof build>, RegExp][] = [
   [
     "a row whose input is infinite (1e400 arrives as Infinity from JSON)",
     75,
-    build(75, {
-      kind: "ok",
+    direct(75, {
+      kind: "delivered",
       dispatches: [{ role: "developer", ms: 1, ok: true, usage: { ...USAGE, input: 1e400 } }],
     }),
     /usage must carry non-negative integer/,
@@ -123,32 +117,26 @@ const BAD: readonly [string, number, ReturnType<typeof build>, RegExp][] = [
   [
     "a row whose ok is a string",
     76,
-    build(76, { kind: "ok", dispatches: [{ role: "developer", ms: 1, ok: "yes", usage: USAGE }] }),
+    direct(76, { kind: "delivered", dispatches: [{ role: "developer", ms: 1, ok: "yes", usage: USAGE }] }),
     /\.ok must be a boolean/,
   ],
   [
     "a row with no role, which no byRole row can hold it",
     77,
-    build(77, { kind: "ok", dispatches: [{ role: "", ms: 1, ok: true, usage: USAGE }] }),
+    direct(77, { kind: "delivered", dispatches: [{ role: "", ms: 1, ok: true, usage: USAGE }] }),
     /\.role must be a non-empty string/,
   ],
   [
     "a row whose ms is not finite",
     78,
-    build(78, { kind: "ok", dispatches: [{ role: "developer", ms: 1e400, ok: true, usage: USAGE }] }),
+    direct(78, { kind: "delivered", dispatches: [{ role: "developer", ms: 1e400, ok: true, usage: USAGE }] }),
     /\.ms must be a finite number/,
-  ],
-  [
-    "an ok step claiming a budget ceiling beside its rows",
-    79,
-    build(79, { kind: "ok", limit: "turns", value: 1, used: 2, dispatches: [ROW] }),
-    /only recorded by a budget verdict/,
   ],
   [
     "more rows than any one step can dispatch",
     80,
-    build(80, {
-      kind: "ok",
+    direct(80, {
+      kind: "delivered",
       dispatches: Array.from({ length: 17 }, (_, i) => ({ ...ROW, role: `r${String(i)}` })),
     }),
     /must hold at most 16 rows/,
@@ -186,24 +174,12 @@ for (const [label, issue, step, expect] of BAD) {
 // no key at all, because `[]` would tell the fold "this step paid for zero
 // children" where the truth is "this step is not one that dispatches".
 for (const [label, issue, outcome, expected] of [
-  ["one row", 86, { kind: "ok", dispatches: [ROW] }, 1],
-  [
-    "two rows on a budget verdict",
-    87,
-    {
-      kind: "budget",
-      limit: "turns",
-      value: 3,
-      used: 4,
-      dispatches: [ROW, OTHER],
-    },
-    2,
-  ],
-  ["an empty row list", 88, { kind: "ok", dispatches: [] }, undefined],
+  ["one row", 86, { kind: "delivered", dispatches: [ROW] }, 1],
+  ["an empty row list", 88, { kind: "delivered", dispatches: [] }, undefined],
 ] as const) {
   const { dir, cleanup } = tempDir();
   try {
-    seedWithOutcome(dir, issue, "build", outcome);
+    seedWithOutcome(dir, issue, "direct", outcome);
     let thrown: unknown;
     let loaded: ReturnType<typeof loadRun>;
     try {

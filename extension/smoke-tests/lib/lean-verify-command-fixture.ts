@@ -293,14 +293,10 @@ export async function runCommandVerify(o: CommandVerifyOpts): Promise<CommandVer
   const steps: Step[] = [
     { key: `${o.issue}:ready:0`, state: "ready", startedAt: 1, outcome: { kind: "ok" } },
     {
-      key: `${o.issue}:specify:0`,
-      state: "specify",
+      key: `${o.issue}:direct:0`,
+      state: "direct",
       startedAt: 2,
-      outcome: {
-        kind: "ok",
-        frozen: { "tests/AC1-retry.test.sh": sha(TEST) },
-        tests: { AC1: ["tests/AC1-retry.test.sh"] },
-      },
+      outcome: { kind: "delivered" },
     },
   ];
   const run = {

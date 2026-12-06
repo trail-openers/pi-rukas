@@ -40,9 +40,9 @@ function messageOf(doc: Record<string, unknown>): string | undefined {
     draft: false,
     dispatches: CHILDREN,
   });
-  // `exhausted` is the kind the projection renders as a failure message.
-  steps[1] = stepWith("build", {
-    kind: "exhausted",
+  // `fell-through` is the kind the projection renders as a failure message.
+  steps[1] = stepWith("direct", {
+    kind: "fell-through",
     reason: `the developer produced no change; ${NOTE}`,
     dispatches: CHILDREN,
   });
@@ -64,8 +64,8 @@ function messageOf(doc: Record<string, unknown>): string | undefined {
     draft: false,
     dispatches: CHILDREN,
   });
-  steps[1] = stepWith("build", {
-    kind: "exhausted",
+  steps[1] = stepWith("direct", {
+    kind: "fell-through",
     reason: "the developer produced no change",
     dispatches: CHILDREN,
   });

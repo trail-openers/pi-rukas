@@ -78,9 +78,7 @@ export function boundHandlers(now: () => number, minutes: number): LeanHandlers 
   const ok = (kind: string) => () => pass(kind);
   return {
     ready: ok("ok"),
-    specify: ok("ok"),
-    build: ok("ok"),
-    challenge: ok("none"),
+    direct: ok("delivered"),
     verify: ok("green"),
     publish: ok("ok"),
     review: async (ctx: HandlerCtx) => {

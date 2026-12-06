@@ -1,25 +1,23 @@
 /**
  * lib/lean-land-target-rig — one landing whose PR row, repository or change is the thing that differs.
  *
- * Every landing is a real run over the production handlers and a fake forge, with the merge granted,
- * a complete review and a green CI, so the row under test is the one thing that can refuse.
+ * Every landing is the production `land` step over a fake forge (`lean-land-review-rig.ts`), so the row
+ * under test is the one thing that can refuse. A direct-only log is held for review after the grant and
+ * the row checks have passed, so a row that passes them reads that hold.
  */
-import { reviewOutcome } from "../../src/lean/review.ts";
 import { makeAssert } from "./lean-engine-fixtures.ts";
-import { type LandRig, landRig, walk } from "./lean-land-review-rig.ts";
-import { BRANCH, depsWith, git } from "./lean-review-fixtures.ts";
+import { type LandRig, landRig } from "./lean-land-review-rig.ts";
+import { BRANCH, git } from "./lean-review-fixtures.ts";
 
 export type Forge = "github" | "gitlab";
-export type Opts = Omit<Parameters<typeof landRig>[0], "forge" | "review">;
+export type Opts = Omit<Parameters<typeof landRig>[0], "forge">;
 
 export async function land(forge: Forge, opts: Opts, before: (rig: LandRig) => void = () => undefined) {
-  const rig = await landRig({ forge, review: (ctx) => reviewOutcome(ctx, depsWith({})), ...opts });
-  rig.handlers.ci = async () => ({ kind: "green", reason: "scripted" });
+  const rig = await landRig({ forge, ...opts });
   before(rig);
-  const r = await rig.drive({ callerMerge: "allowed" });
+  const outcome = await rig.land();
   const f = rig.forge.read();
-  const why = r.run.steps.find((s) => s.state === "land")?.outcome?.reason ?? "";
-  return { r, f, why, said: f.comments.at(-1) ?? "", head: git(rig.origin, "rev-parse", `refs/heads/${BRANCH}`) };
+  return { outcome, f, why: outcome.reason ?? "", head: git(rig.origin, "rev-parse", `refs/heads/${BRANCH}`) };
 }
 
 // ── the target branch and the source repository ─────────────────────────────
@@ -39,7 +37,7 @@ export const bothUnknown = (forge: Forge) =>
 
 export type Row = [name: string, row: (f: Forge) => Record<string, unknown>, before: ((r: LandRig) => void) | undefined, why: RegExp | undefined];
 
-/** Drive every row on both forges, and judge each the same way. */
+/** Drive every row on both forges, and judge each the same way: a refusal names its cause, and a grant passes to the review hold. */
 export async function driveRows(assert: ReturnType<typeof makeAssert>["assert"], rows: Row[]): Promise<void> {
   for (const forge of ["github", "gitlab"] as Forge[])
     for (const [name, row, before, why] of rows) {
@@ -48,14 +46,16 @@ export async function driveRows(assert: ReturnType<typeof makeAssert>["assert"],
         rig.forge.patch({ row: row(forge) });
       });
       const label = `${forge}, ${name}`;
+      assert(!got.f.merged, `${label}: nothing merged`);
       if (why === undefined)
-        assert(got.f.merged && got.f.mergedAt === got.head && got.r.state === "landed", `${label}: lands (${got.why})`);
+        assert(/does not land/.test(got.why), `${label}: the grant passes and the direct head is held (${got.why})`);
       else
         assert(
-          !got.f.merged && got.r.code === 10 && why.test(got.why) && why.test(got.said),
-          `${label}: refused, and the record and the comment say why (${got.why} ${got.said.slice(0, 200)} ${walk(got.r.run)})`,
+          got.outcome.kind === "refused" && why.test(got.why),
+          `${label}: refused, and the reason says why (${got.why})`,
         );
+      // Neither a grant refusal nor the direct hold reaches the forge's merge evidence.
       const reads = got.f.calls.filter((c) => /mergeStateStatus,mergeable|^glab api \/projects\/:id\/merge_requests\/42$/.test(c.join(" "))).length;
-      assert(reads === 1, `${label}: the evidence is read once (${reads})`);
+      assert(reads === 0, `${label}: the merge evidence is not read (${reads})`);
     }
 }

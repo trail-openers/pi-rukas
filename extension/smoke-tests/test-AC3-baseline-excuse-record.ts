@@ -265,7 +265,6 @@ function recordOf(r: Ran): PreexistingTierRecord | undefined {
   const withSection = publishBody({
     issue: 1,
     spec,
-    tests: {},
     verifyKind: "green",
     preexistingFailures: { fast: rec },
     draft: false,
@@ -280,7 +279,6 @@ function recordOf(r: Ran): PreexistingTierRecord | undefined {
   const without = publishBody({
     issue: 1,
     spec,
-    tests: {},
     verifyKind: "green",
     draft: false,
     version: "1.2.3",
