@@ -205,6 +205,20 @@ assert(
     /"work-classic":\s*runWorkClassicVerb/.test(cliSource),
     "cli.ts maps `work-classic` to the classic verb entry",
   );
+  // The dispatch shape is part of the roster: the two lean verbs go to the lean
+  // composition and NOTHING else may go through it, or a plain verb would gain
+  // a supervisor no one asked for. The roster test for the arms themselves is
+  // `test-headless-lean-supervision.ts`; this pins the wiring in the dispatcher.
+  assert(
+    /verb === "work" \|\| verb === "work-lean"/.test(cliSource) &&
+      /return runLeanVerb\(/.test(cliSource),
+    "cli.ts routes only `work` and `work-lean` through the supervised lean composition",
+  );
+  assert(
+    /const LEAN_VERBS = \["work", "work-lean"\] as const/.test(cliSource) &&
+      /if \(!\(LEAN_VERBS as readonly string\[\]\)\.includes\(verb\)\)/.test(cliSource),
+    "the lean composition itself refuses any other verb name (a guard, not a hint)",
+  );
   const commandsSource = readFileSync(
     path.resolve(import.meta.dirname, "..", "src", "commands.ts"),
     "utf8",

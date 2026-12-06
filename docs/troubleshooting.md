@@ -4163,6 +4163,40 @@ difference. The supervisor therefore forwards a printed document only when the c
 exited normally — no signal, no spawn error — so a child that printed `merged` with exit
 0 and was then killed is still reported as `crash`/30 with its signal, whatever it wrote.
 
+### `work` (lean) stopped being supervised (#2837)
+
+**Affected:** the lean switch through the release before this fix. Fixed in this release.
+
+**Symptom:** a `pi-rukas-headless work N --json` (or `work-lean`) run whose runner died
+natively — a Bun abort at a container's `pids.max` is the usual one — came back with an
+**empty stdout and exit 0**, exactly the shape #1591 was filed for on the classic path. A
+run that never settled hung instead: no `driver-wedged` document, no exit code.
+
+**Cause:** the two-tier composition lived in `main`'s by-name `work` branch, which was the
+classic path. When `work` became the lean verb, the lean verbs went back through the plain
+subcommand route — no supervisor re-spawn, no wedge backstop, and a document printed on a
+bare `process.stdout.write`, so nothing enforced the one-document property either. The entry
+guard also excluded the child the supervisor re-spawns (the process whose environment marks
+it as the supervised child), so even the shapes that did reach the supervisor could not run
+a cycle in the child that was supposed to own it.
+
+**Fix:** the lean verbs run the same composition as `work-classic`, in `headless/lean-run.ts`
+(`superviseWork` → `withResultGuarantee` → `workPathStdout`), and the entry guard no longer
+excludes a supervised verb. The re-spawn carries the **same verb name**, so a `work` child
+re-enters the lean composition rather than the classic bridge. The refusals (multi-issue,
+unknown flag, a `--timeout` that is not a positive number) are judged before any tier and
+answer at exit 40 with the verb's own document: re-spawning a child for argv the parser
+already rejected, or letting the guarantee project `not-started`/30 over a refusal, would
+turn an argument mistake into a crash. The crash projection still reads `.pi/work-state/` —
+until the lean-record projection ticket lands, a lean run that died with no classic state
+projects the existing `not-started` answer. Host contract: [headless.md → The two-tier
+composition](headless.md#the-two-tier-composition).
+
+**Tests:** `extension/smoke-tests/test-headless-lean-supervision.ts` drives the composition
+in-process through injected seams (no CLI is ever spawned) and pins the arms — supervisor
+re-spawn with the same verb name, the guarantee's lean arm, one document and one exit code
+for a run that throws, wedges, or emits stray bytes, and refusals at 40 with no tier.
+
 ### Bounds
 
 `PI_ENSEMBLE_ADVERSARIAL_BOUND_MS` is the review child's run bound;

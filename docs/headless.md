@@ -203,6 +203,45 @@ An optional top-level `error` (`{ code, message }`) is present when the runner d
 
 `resources` (#1325, added in this release; an additive field, so no schema bump) is the host budget and the parallelism limits the run chose — see [Resource report](#resource-report). `failure` (#1367), `usage.byRole` (#1368) and `continuedPr` (#1468) are additive fields too, so they need no schema bump; a host detects them with `features.failureReason`, `features.usageByRole` and `features.continuePr` in `--capabilities`.
 
+### The two-tier composition
+
+`docs/troubleshooting.md` is the home of the *symptom* (an empty `--json` result, a run that
+never answered); this is the *contract* those tiers give a host. Both work paths -- `work` /
+`work-lean` (`headless/lean-run.ts`) and `work-classic` (`headless/classic-run.ts`) -- run the
+same two tiers in the same order:
+
+1. **The supervisor** (`headless/supervise.ts`, #1591) -- unless
+   `PI_ENSEMBLE_HEADLESS_SUPERVISED=1` says this process is already the supervised child. It
+   spawns the verb as a child of the same CLI with the **same verb name** -- a `work` child
+   re-enters the lean composition, a `work-classic` child re-enters the bridge; a re-spawn that
+   named another verb would be a second entry point, not a retry -- holds that child's stdout,
+   and answers for it when it dies without writing a result. The crash projection reads
+   `.pi/work-state/`, the only state directory a projection has read so far: until the
+   lean-record projection ticket lands, a lean run that died with no classic state gets the
+   existing `not-started` answer at exit 30.
+2. **The result guarantee** (`headless/ensure-result.ts`, #1863) behind the one work-path stdout
+   writer (`headless/work-path-stdout.ts`) -- ALWAYS in this process, in both arms of both verbs:
+   the supervisor's child has `SUPERVISED_ENV` set, so it runs the guarantee rather than starting
+   another child.
+
+The properties a host can build on, whatever the verb:
+
+- **A `--json` host gets exactly one document** -- the run's own when the run answered, otherwise
+  the projection the supervisor or the guarantee wrote. A run whose answer cannot be read is
+  treated as a run that never printed one (`crash`/30), never as an empty success.
+- **Stray bytes never reach it.** Anything a run put on the stream around its document is
+  rerouted as an NDJSON v1 `log` line on stderr (#1370).
+- **The document always carries `schemaVersion` and its own `exitCode`**, and the process code is
+  that code -- the two cannot disagree.
+- **A wedge cannot hang the CLI** (#1863). If the engine never settles, the guarantee writes the
+  `driver-wedged` document (its own `exitCode` 30) and returns 30. The wait on the engine
+  itself has an inner bound (6 hours by default, deliberately with no operator-facing knob --
+  a caller that could lower it could make a merely slow cycle report `driver-wedged`; see
+  [troubleshooting.md](troubleshooting.md#a-headless-run-exits-30-with-no-handoff-1863)).
+
+Exit **20** (`aborted`) and **21** (`interrupted`) stay exclusive to `work-classic`: the signal
+contract belongs to the classic runner, which the lean verbs never call.
+
 ### The `failure` object
 
 `issues[].failure` is the reason behind the result's `cap`, so a host never reads the unstable `dispatch-failed` / `dispatch-failed-provider` lines or the cap's prose to tell a provider outage from a real failure. It is present when the cycle hit a cap and did not merge.

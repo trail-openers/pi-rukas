@@ -23,8 +23,8 @@
  * Exit 20 (`aborted`) and 21 (`interrupted`) are reachable only through this
  * composition — the signal contract and multi-issue grouping live in
  * `runHeadless`, which the lean verbs do not call. The guarantee's `work` arm is
- * where the two engines differ: the classic verb calls `runHeadless`, the lean
- * verb (`main`'s lean arms) calls `runWorkLean`.
+ * where the two engines differ: this composition calls `runHeadless`, the lean
+ * one (`lean-run.ts`) calls the lean verb entry whose engine is `runWorkLean`.
  */
 
 import { withoutCallerMerge } from "../lean-caller-merge.ts";

@@ -17,9 +17,9 @@
  * property is a property of the ANSWERED arm and lives in this module alone.
  *
  * `buildCommit` / `buildVersion` are filled here rather than by
- * `runSubcommand`'s spread because the supervised guarantee writes this
- * document, not `runSubcommand` — and both arms of the same verb must print the
- * same bytes.
+ * `runSubcommand`'s spread because the lean verbs print their own document
+ * through the composition's single writer — `runSubcommand` prints nothing for
+ * them — and both arms of the same verb must print the same bytes.
  */
 
 import { type ResourceReport, resourceReport } from "../resource-budget.ts";

@@ -42,12 +42,15 @@
  * with its process group (exit 21). Interactive /work is unchanged: its
  * children stay in the terminal's group, so Ctrl-C reaches them as before.
  *
- * The supervised composition (`superviseWork`, #1591) belongs to the CLASSIC
- * path: it is the answer to a runner that dies without writing its result, and
- * the answer is projected from the classic state files. `work` (lean) and
- * `work-classic` are therefore the same two tiers with different projections,
- * which is why the arms below differ only in what the guarantee's `work`
- * callback calls and in which parser produced the arguments.
+ * Both work paths run the SAME two tiers — the supervisor (`superviseWork`,
+ * #1591) and the result guarantee (#1863) behind the one work-path stdout writer
+ * — because both are runners that must answer even when they die without writing
+ * their result. What differs is the guarantee's `work` callback (`runWorkLean`
+ * for the lean verbs, `runHeadless` for the bridge) and where the tiers are
+ * owned: `lean-run.ts` for `work` / `work-lean`, `classic-run.ts` for
+ * `work-classic`. Both projections read `.pi/work-state/`, the only one that
+ * exists today: until the lean-record projection ticket lands, a lean run that
+ * died with no classic state projects the existing `not-started` answer.
  *
  * `work` has no `--merge`: its merge authority comes only from the project's
  * AGENTS.md (judged by the policy judge), as it does for start_work_driver.
@@ -65,6 +68,7 @@ import { readBuildCommit, readBuildVersion } from "./build.ts";
 import { buildCapabilities } from "./capabilities.ts";
 import { EXIT } from "./exit-code.ts";
 import { createVerbHost } from "./host.ts";
+import { leanRun } from "./lean-run.ts";
 import { runLensReviewVerb } from "./lens-review.ts";
 import { runPlanVerb } from "./plan.ts";
 import { runResearchVerb } from "./research.ts";
@@ -73,9 +77,15 @@ import type { VerbContext, VerbOutcome } from "./verb.ts";
 import { runWikiVerb } from "./wiki.ts";
 import { runWorkClassicVerb } from "./work-classic-verb.ts";
 import { runWorkLeanVerb } from "./work-lean.ts";
+import { workPathStdout } from "./work-path-stdout.ts";
 
 /** The published verbs (#1021), keyed by verb. `work` and `work-lean` are the
- * same entry (#2837): a second key with identical behaviour, not a second verb. */
+ * same entry (#2837): a second key with identical behaviour, not a second verb.
+ * Both are dispatched through `runLeanVerb` — the supervised composition, whose
+ * guarantee's `work` arm is `runWorkLeanVerb` — and the entries here are that
+ * arm, which is what the roster and `--capabilities` publish. */
+const LEAN_VERBS = ["work", "work-lean"] as const;
+
 export const SUBCOMMANDS: Record<string, Subcommand> = {
   work: runWorkLeanVerb,
   "work-lean": runWorkLeanVerb,
@@ -93,6 +103,12 @@ type Subcommand = (argv: readonly string[], ctx: VerbContext) => Promise<VerbOut
  * Run one S6 subcommand: NDJSON on stderr through `write`, the JSON document on
  * stdout. `run` defaults to the verb's entry in SUBCOMMANDS; tests pass one
  * that injects their seams.
+ *
+ * `print` is the ONE stdout writer a verb that owns its document may use. The
+ * plain verbs never see it: they return a `doc` and this function prints it,
+ * spread over the build fields. The supervised work verbs print their own bytes
+ * — answered, refused or crashed — and leave `doc` out, so exactly one of the
+ * two paths writes per run.
  */
 export async function runSubcommand(
   verb: string,
@@ -102,7 +118,13 @@ export async function runSubcommand(
   run: Subcommand | undefined = Object.hasOwn(SUBCOMMANDS, verb) ? SUBCOMMANDS[verb] : undefined,
 ): Promise<number> {
   if (!run) throw new Error(`unknown subcommand "${verb}"`);
-  const { exitCode, doc } = await run(argv, { repoRoot, host: createVerbHost(write) });
+  const { exitCode, doc } = await run(argv, {
+    repoRoot,
+    host: createVerbHost(write),
+    print: (d) => {
+      if (d !== undefined) process.stdout.write(`${JSON.stringify(d)}\n`);
+    },
+  });
   // A verb that wrote its OWN document (the supervised composition in
   // `classic-run.ts`, whose one-document latch owns stdout) says so by leaving
   // `doc` out, and this prints nothing. `runHeadless` answers with results it
@@ -113,6 +135,46 @@ export async function runSubcommand(
   const build = { buildCommit: readBuildCommit(), buildVersion: readBuildVersion() };
   process.stdout.write(`${JSON.stringify({ ...build, ...doc })}\n`);
   return exitCode;
+}
+
+/**
+ * The two lean verbs: the supervised composition in `lean-run.ts` (#2837
+ * decision (c)), whose guarantee's `work` arm is the lean verb's own entry.
+ *
+ * They are NOT `SUBCOMMANDS` entries. A plain verb returns a `doc` and
+ * `runSubcommand` prints it; a supervised verb owns its document and prints it
+ * through the composition's single writer, so it cannot sit on the same path
+ * that would print a second copy. `runSubcommand` still drives the in-process
+ * arm (the wedge and latch harnesses reach it through `main`), and it refuses
+ * outright for a verb name the composition was not built for, so a roster that
+ * drifts from this table is an error rather than a silently unsupervised run.
+ */
+async function runLeanVerb(
+  verb: string,
+  argv: readonly string[],
+  repoRoot: string,
+  write: (line: string) => void,
+): Promise<number> {
+  // The composition is the lean verbs' own; a roster that drifts from this table
+  // is an error rather than a silently unsupervised run.
+  if (!(LEAN_VERBS as readonly string[]).includes(verb))
+    throw new Error(`headless: "${verb}" is not a lean verb`);
+  if (!Object.hasOwn(SUBCOMMANDS, verb) || SUBCOMMANDS[verb] !== runWorkLeanVerb)
+    throw new Error(`headless: "${verb}" is not the lean entry`);
+  return leanRun({
+    verb,
+    argv,
+    repoRoot,
+    ctx: {
+      repoRoot,
+      host: createVerbHost(write),
+      // The composition's ONE document writer, behind the process-scoped latch:
+      // answered, refused or crashed, the first document is the document.
+      print: (d) => {
+        if (d !== undefined) workPathStdout(`${JSON.stringify(d)}\n`);
+      },
+    },
+  });
 }
 
 export interface ParsedArgs {
@@ -188,6 +250,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   if (verb !== undefined && Object.hasOwn(SUBCOMMANDS, verb)) {
     capture = captureStrayOutput();
     return runSubcommand(verb, rest, await resolveRepoRoot(process.cwd()), capture.write);
+  }
+  if (verb === "work" || verb === "work-lean") {
+    capture = captureStrayOutput();
+    return runLeanVerb(verb, rest, await resolveRepoRoot(process.cwd()), capture.write);
   }
   const usage = `usage: pi-rukas-headless work <issue> [--json] [--timeout <min>] | work-classic <issue...> [--restart] [--continue-pr] [--timeout <min>] [--json] | ${Object.keys(SUBCOMMANDS).join(" | ")} … | --capabilities\n`;
   process.stderr.write(usage);

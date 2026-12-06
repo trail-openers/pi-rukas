@@ -4,12 +4,13 @@
  *
  * Before #2837 the classic driver was reached through `main`'s by-name `work`
  * branch. `work` now means lean, so the classic path needs a key of its own and
- * `main` keeps one dispatch rule: everything in `SUBCOMMANDS` goes through
- * `runSubcommand`. This module is the smallest wiring that keeps the classic
- * contract byte-for-byte: it parses with `parseHeadlessArgs` (the classic parser,
- * unchanged) and hands the rest to `classicRun`, which is the same
- * supervise → `withResultGuarantee` → `workPathStdout` composition `main` runs,
- * with the guarantee's `work` arm calling `runHeadless` and both projections
+ * `main` keeps one dispatch rule per shape: the plain verbs of `SUBCOMMANDS` go
+ * through `runSubcommand`, the two lean verbs through `lean-run.ts`, and this
+ * bridge through `classicRun`. This module is the smallest wiring that keeps the
+ * classic contract byte-for-byte: it parses with `parseHeadlessArgs` (the classic
+ * parser, unchanged) and hands the rest to `classicRun`, the same
+ * supervise → `withResultGuarantee` → `workPathStdout` composition the lean verbs
+ * run, with the guarantee's `work` arm calling `runHeadless` and both projections
  * reading `.pi/work-state/` exactly as before.
  *
  * It is a bridge through 1.0 only: deleted in the first release after 1.0.
