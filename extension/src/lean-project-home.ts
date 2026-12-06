@@ -20,8 +20,12 @@ export const PROJECT_HOME_PREFIX = "pi-rukas-project-home-";
 /** How many stale homes one start removes; the rest wait for the next. A count, not a clock. */
 export const SWEEP_MAX = 16;
 
-/** The git settings a project's own repositories may still need from the operator's global config. */
-const GIT_KEPT = ["user.name", "user.email", "init.defaultBranch", "safe.directory"] as const;
+/**
+ * The git settings a project's own repositories may still need from the operator's global config. Not
+ * `safe.directory`: those entries are the operator's trust decisions about their own repositories, and a
+ * project command has no need of them (a repository of the same account is not an ownership mismatch).
+ */
+const GIT_KEPT = ["user.name", "user.email", "init.defaultBranch"] as const;
 
 let made: { home: string; forge: string } | undefined;
 
