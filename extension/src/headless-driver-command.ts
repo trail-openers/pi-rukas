@@ -106,18 +106,21 @@ export const PI_RUKAS_BIN_WORD = ["pi", "rukas"].join("-");
 export const MAX_BODY_DEPTH = 12;
 
 /**
- * The published driver verbs: the S6 subcommands plus `work`, which `main()`
- * dispatches outside the map.
+ * The published driver verbs: every verb the CLI dispatches, `work` (lean, #2837)
+ * and the `work-classic` bridge among them.
  *
  * DERIVED, not copied, so a verb published by the CLI cannot be missing from the
  * guard: `test-headless-driver-guard.ts` asserts this set equals the keys of
- * `SUBCOMMANDS` plus `work`, and `isDriverVerb` reads nothing but this map.
+ * `SUBCOMMANDS`, and `isDriverVerb` reads nothing but this map.
  */
 export const DRIVER_ROUTES: Record<string, string> = {
-  work: "start_work_driver",
+  work: "start_lean_driver",
   plan: "start_plan_driver",
   research: "start_research_driver",
   "work-lean": "start_lean_driver",
+  // #2837 — the bridge verb keeps the classic driver's route; `work` itself now
+  // runs lean. The bridge is deleted in the first release after 1.0.
+  "work-classic": "start_work_driver",
   "agents-md": "agents_md_run",
   "lens-review": "dispatch_lens_review",
   // `wiki` has no project-manager tool, so the refusal for it names no route.

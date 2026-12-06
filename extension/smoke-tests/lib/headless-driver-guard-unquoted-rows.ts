@@ -48,11 +48,12 @@ const UNQUOTED_FORMS: Array<[front: string, tag: string]> = [
   [`${PI_RUKAS_BIN} run`, "run"],
 ];
 
-/** Every wrapper / shell / flag / front cell, for the two verbs the table covers. */
+/** Every wrapper / shell / flag / front cell, for the verbs the table covers. */
 export function unquotedPayloadRows(): RefuseRow[] {
   const rows: RefuseRow[] = [];
   for (const [verb, arg] of [
     ["work", "5"],
+    ["work-classic", "5"],
     ["plan", "4"],
   ] as const) {
     for (const [wrapperLabel, wrapper] of UNQUOTED_WRAPPERS) {

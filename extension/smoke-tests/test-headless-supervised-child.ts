@@ -2,6 +2,12 @@
 /**
  * #1866 — the SUPERVISED runner child runs `main()`, and both tiers answer.
  *
+ * #2837 — THE RUNS ARE `work-classic`. The supervisor tier, the wedge projection
+ * and the text-mode stream this file pins belong to the classic composition
+ * (`classic-run.ts`), which reads `.pi/work-state/`. `work` means the lean engine
+ * now, so the verb under test is the bridge verb that kept that composition; what
+ * the tiers do with a document is unchanged.
+ *
  * #2787 — THE RUN IS HERMETIC, AND THIS FILE CANNOT ESCAPE IT. Two developers
  * on that issue ran this file from their own shells — outside the verify loop —
  * and the run reached the real forge and posted handoff comments on public
@@ -218,10 +224,10 @@ makeScratchRepo(repo);
 try {
   // ── 1. THE REGRESSION ITSELF: the supervised child reaches main().
   // Spawned exactly the way `superviseWork` spawns it — same env shape
-  // (`bun cli.ts work N --json`), stdout a pipe. Before Fix A it printed
+  // (`bun cli.ts work-classic N --json`), stdout a pipe. Before Fix A it printed
   // nothing and exited 0.
   {
-    const out = await run(["work", "1900", "--json"], repo, { [SUPERVISED_ENV]: "1" });
+    const out = await run(["work-classic", "1900", "--json"], repo, { [SUPERVISED_ENV]: "1" });
     const lines = docs(out.stdout);
     assert(
       lines.length === 1,
@@ -262,7 +268,7 @@ try {
   // The outer process spawns the inner one; exactly one document reaches the
   // host, and it is the RUN's, not the supervisor's crash projection.
   {
-    const out = await run(["work", "1901", "--json"], repo);
+    const out = await run(["work-classic", "1901", "--json"], repo);
     const lines = docs(out.stdout);
     assert(
       lines.length === 1,
@@ -292,7 +298,7 @@ try {
   // ── 3. THE PROPERTY THE OLD GUARD CLAIMED TO PROTECT: one document per
   // process, so admitting the supervised child cannot re-introduce a double.
   {
-    const out = await run(["work", "1902", "--json"], repo, { [SUPERVISED_ENV]: "1" });
+    const out = await run(["work-classic", "1902", "--json"], repo, { [SUPERVISED_ENV]: "1" });
     assert(docs(out.stdout).length === 1, "one document per process — the latch still holds", {
       stdout: out.stdout.slice(0, 200),
     });
@@ -308,7 +314,7 @@ try {
   // the supervisor now forwards the child's non-document lines first, then the
   // one document line.
   {
-    const out = await run(["work", "1903"], repo);
+    const out = await run(["work-classic", "1903"], repo);
     const lines = docs(out.stdout);
     assert(
       lines.length === 1,
@@ -350,7 +356,7 @@ try {
 
   // ── 5. TEXT MODE, supervised child tier: the child answers on its own pipe.
   {
-    const out = await run(["work", "1904"], repo, { [SUPERVISED_ENV]: "1" });
+    const out = await run(["work-classic", "1904"], repo, { [SUPERVISED_ENV]: "1" });
     assert(
       docs(out.stdout).length === 1,
       "the supervised child's text-mode stream carries its one document",

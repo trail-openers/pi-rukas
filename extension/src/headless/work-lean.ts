@@ -1,7 +1,13 @@
 /**
- * headless/work-lean — `pi-rukas-headless work-lean <issue>` (epic #1883): one
- * run of the lean /work engine (`runWorkLean`) on the headless DriverHost, so a
- * host that drives `work` can drive the lean pipeline the same way.
+ * headless/work-lean — the lean verb's entry: `pi-rukas-headless work <issue>`
+ * and its identical second key `work-lean` (epic #1883, #2837). One run of the
+ * lean /work engine (`runWorkLean`) on the headless DriverHost, so a host that
+ * drives `work` drives the lean pipeline the same way.
+ *
+ * This module is the verb: the parser, the document, and the run's own code.
+ * The two tiers it runs inside — the supervisor and the result guarantee — are
+ * `lean-run.ts`'s, and it never calls `runHeadless` (the signal contract, exit
+ * 20/21, belongs to the bridge).
  *
  *   work-lean <issue> [--json] [--merge <allowed|never>] [--unprepared <draft|refuse>]
  *     [--verify-full <cmd>] [--verify-test <cmd>] [--verify-roster <cmd>] [--test-dir <dir> --test-glob <glob>]
@@ -66,7 +72,15 @@ import { oneLine } from "../lean/text-fence.ts";
 import { traceWarn } from "../trace.ts";
 import { ensureGitExclude } from "../work-driver-git-exclude.ts";
 import { EXIT } from "./exit-code.ts";
-import { type VerbContext, type VerbOutcome, badArguments, parseFlags } from "./verb.ts";
+import {
+  type VerbContext,
+  type VerbOutcome,
+  badArguments,
+  emitVerbDoc,
+  parseFlags,
+} from "./verb.ts";
+import { leanAnswerDocument } from "./work-answer.ts";
+import { type LeanVerbPlan, planLeanVerb } from "./work-lean-plan.ts";
 import { leanResultDocument } from "./work-lean-result.ts";
 /**
  * What `work-lean` accepts besides its issue number, in one list as every other
@@ -95,7 +109,7 @@ export const WORK_LEAN_VALUE_FLAGS = [
   "--unprepared",
 ] as const;
 
-const USAGE =
+export const USAGE =
   "usage: work-lean <issue> [--json] [--timeout <minutes>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd with {file}>] [--verify-roster <cmd with {report}>] [--test-dir <dir> --test-glob <glob>]";
 
 /** What a run is described by once its document is built. */
@@ -221,59 +235,53 @@ export async function runWorkLeanVerb(
   ctx: VerbContext,
   run: RunLean = runWorkLean,
 ): Promise<VerbOutcome> {
-  const p = parseFlags(argv, {
-    bool: [...WORK_LEAN_FLAGS],
-    value: [...WORK_LEAN_VALUE_FLAGS],
-  });
-  const merge = takeCallerMerge(argv, "error" in p ? undefined : p.value.get("--merge"));
-  if ("error" in p) return badArguments(p.error);
-  if (p.positional.length !== 1 || !/^\d+$/.test(p.positional[0] as string)) {
-    return badArguments(USAGE);
-  }
-  const issue = Number.parseInt(p.positional[0] as string, 10);
-  if (!Number.isInteger(issue) || issue <= 0) {
-    return badArguments(USAGE);
-  }
-  // `--timeout <minutes>` means the same number to both engines, so it is
-  // refused with the same words `work`'s parser uses and reaches the engine as
-  // minutes × 60 000 — the same `timeoutMs` `runHeadless` gets.
-  let timeoutMs: number | undefined;
-  const rawTimeout = p.value.get("--timeout");
-  if (rawTimeout !== undefined) {
-    const minutes = Number(rawTimeout);
-    if (!Number.isFinite(minutes) || minutes <= 0) {
-      return badArguments("--timeout needs minutes > 0");
-    }
-    timeoutMs = minutes * MINUTE_MS;
-  }
-  // Before anything starts, and before the next flag writes to the environment.
-  if ("error" in merge) return badArguments(merge.error);
-  const asked = p.value.get("--unprepared");
-  const unprepared = takeUnprepared(argv, asked);
-  if ("error" in unprepared) return badArguments(unprepared.error);
-  const commands = takeCallerVerify(argv, p.value);
-  if ("error" in commands) return badArguments(commands.error);
-  // `--spec-intake <mode>` overrides both the env and the committed
-  // `lean.specIntake` for THIS run: it is the host's word on whether a prose
-  // ticket may be derived into a contract, and a host driving one issue at a
-  // time should not have to edit the repo's config or the shared env to say it.
-  // Written as late as it can be (see `applySpecIntakeFlag`) because `process.env`
-  // is process-wide and a stale value would arm the next run in this host.
-  const intakeRefusal = applySpecIntakeFlag(p.value.get("--spec-intake"));
-  if (intakeRefusal !== undefined) return badArguments(intakeRefusal);
-  // Every host send goes through here. `sendUserMessage` is a host seam, and a
-  // host whose chat channel throws (a closed stream, a Pi mid-turn rejection)
-  // must not turn a run that FINISHED into an escaped exception out of the
-  // verb — the message is a courtesy, the document is the contract. A failure
-  // is traced, never swallowed silently: the run's answer still lands, and
-  // whoever reads stderr can see the channel was broken.
-  const say = (text: string): void => {
+  const plan = planLeanVerb(argv);
+  // The refusal's bytes go out through the context's print channel — the one
+  // latch-backed writer the supervised composition owns — so the one-document
+  // property holds on the refusal arm too, and no second copy is printed.
+  if (plan.refusal !== undefined) return emitVerbDoc(ctx, plan.refusal);
+  return emitVerbDoc(ctx, await runLeanPlan(plan, ctx, run));
+}
+
+/**
+ * The host's courtesy channel, guarded once.
+ *
+ * Every message the verb tells the host goes through here: a `sendUserMessage`
+ * that throws (a closed stream, a Pi mid-turn rejection) is traced and dropped,
+ * so a broken chat channel never costs a finished run its document.
+ */
+function buildSay(ctx: VerbContext, issue: number): (text: string) => void {
+  return (text: string): void => {
     try {
       ctx.host.sendUserMessage(text, { deliverAs: "steer" });
     } catch (err) {
       traceWarn(`work-lean: #${issue} could not tell the host — ${oneline(safeText(err))}`);
     }
   };
+}
+
+/** Drive one judged argv through the engine and build its document. */
+async function runLeanPlan(
+  plan: LeanVerbPlan,
+  ctx: VerbContext,
+  run: RunLean,
+): Promise<VerbOutcome> {
+  const issue = plan.issue as number;
+  const timeoutMs = plan.timeoutMs;
+  const merge = { value: plan.merge };
+  const asked = plan.askedUnprepared;
+  const unprepared = { value: plan.unprepared };
+  const commands = { value: plan.commands };
+  // The spec-intake decision was already applied by `planLeanVerb`, which is the
+  // only place the flag is read — writing `process.env` twice would arm the
+  // same override from two owners.
+  const say = buildSay(ctx, issue);
+  // Every host send goes through `buildSay`. `sendUserMessage` is a host seam, and
+  // a host whose chat channel throws (a closed stream, a Pi mid-turn rejection)
+  // must not turn a run that FINISHED into an escaped exception out of the
+  // verb — the message is a courtesy, the document is the contract. A failure
+  // is traced, never swallowed silently: the run's answer still lands, and
+  // whoever reads stderr can see the channel was broken.
   say(`work-lean: #${issue} starting`);
   // ONE guarded region: everything from the call to the return of the document
   // sits here, so whatever the engine (or a malformed return from it) does, the
@@ -387,29 +395,27 @@ export async function runWorkLeanVerb(
         : `work-lean #${issue}: ${raw.result.state} (exit ${raw.result.code}) — ${withheld}`;
     const summary = oneLine(clip(publicWords(said, ctx.repoRoot)), MESSAGE_MAX);
     say(`work-lean: ${summary}`);
-    // #1920 slice B — the success path is a schema-5 `ResultDocument`: one
-    // issue, with `status`, `cap`, `failure`, `branch`, `prUrl`, `prState` and
-    // `usage`, so the host that drives `work` reads one reader for both engines.
-    // `schemaVersion` is written here, not in `result.ts`'s `resultDocument`,
-    // because `runSubcommand` (cli.ts) spreads `buildCommit`/`buildVersion` into
-    // whatever a verb returns and the two surfaces must not both own the build.
+    // #2837 decision (d) — the document a lean run ANSWERS with carries exactly
+    // the classic builder's top-level keys: `schemaVersion`, `buildCommit`,
+    // `buildVersion`, `exitCode`, `issues[]` (+ `resources`). `subcommand` is
+    // gone, `state` and `summary` moved into `issues[0]`, and the step COUNT is
+    // no longer printed (the per-step timings stay in `issues[0].steps`, the
+    // full log in `.pi/lean-state/<issue>.json`). The two build fields are
+    // filled by the builder rather than by `runSubcommand`'s spread because the
+    // verb prints its own bytes through the composition's single writer — on the
+    // supervised path `runSubcommand` prints nothing at all, so both arms of one
+    // verb must build the same bytes themselves.
     // The crash and refusal documents are untouched — #1924 hardened them.
     const { doc } = leanResultDocument(raw.result.run, raw.result.code, ctx.repoRoot);
     Object.assign((doc.issues as object[])[0] ?? {}, given);
     return {
       exitCode: raw.result.code,
-      doc: {
-        subcommand: "work-lean",
-        issue,
+      doc: leanAnswerDocument({
         exitCode: raw.result.code,
+        issues: doc.issues as unknown[],
         state: raw.result.state,
         summary,
-        // Kept beside the schema-5 fields: the step COUNT is what the
-        // pre-#1920 document carried and a host that read it still finds it.
-        // The per-step timings are in `issues[0].steps`.
-        steps: raw.result.run.steps.length,
-        ...doc,
-      },
+      }),
     };
   } catch (err) {
     if (callerDiffers(err)) {

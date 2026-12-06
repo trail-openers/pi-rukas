@@ -9,7 +9,7 @@
  * runs on such an abort, so the only place that can still answer is another
  * process.
  *
- * `cli.ts` therefore runs `work` as a child of itself (marked by
+ * `cli.ts` therefore runs a work verb as a child of itself (marked by
  * SUPERVISED_ENV) and holds its stdout. When the child exits with a result,
  * that result is passed through unchanged with the child's exit code. When it
  * exits without one, the supervisor projects each issue from its state file —
@@ -65,7 +65,11 @@
  *
  * SIGTERM / SIGINT / SIGHUP are forwarded to the child, so the interrupt
  * contract (run.ts) is unchanged. Setting `PI_ENSEMBLE_HEADLESS_SUPERVISED=1`
- * runs `work` in-process, without a supervisor.
+ * runs the verb in-process, without a supervisor — what an already-supervised
+ * child uses so its own re-entry does not spawn a second child, and what the
+ * offline suites use to drive a verb without an outer process. The guarantee is
+ * a different half (`ensure-result.ts`), and every work verb takes it in-process
+ * whatever this variable says.
  */
 
 import { spawn } from "node:child_process";
@@ -85,6 +89,13 @@ import {
 } from "./result.ts";
 import { workPathStdout } from "./work-path-stdout.ts";
 
+/**
+ * The marker the supervisor stamps on the child it spawns. Read by the verb
+ * dispatcher (`cli.ts`) and by both compositions (`classic-run.ts`,
+ * `lean-run.ts`): present and `1` means "this process is already the supervised
+ * child", so no supervisor is started and the run happens here, under the
+ * guarantee. Nothing else in the environment reaches the child unchanged.
+ */
 export const SUPERVISED_ENV = "PI_ENSEMBLE_HEADLESS_SUPERVISED";
 
 const FORWARDED = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
