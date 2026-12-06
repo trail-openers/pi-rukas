@@ -94,7 +94,11 @@ async function main() {
   // and broke every issue filing on GitHub since that merge.
   console.log("create commands (no --json) and canaries (with --json):");
   await check("issueCreateCmd('github', …) does NOT contain --json", () => {
-    const cmd = forgeCommands.issueCreateCmd("github", "T", "/tmp/b");
+    // The builder returns the `ForgeArgvCmd` shape (#2342/#2345): `cmd` is the
+    // whole shell string on the file transports, `argv` is absent on them.
+    const built = forgeCommands.issueCreateCmd("github", "T", "/tmp/b");
+    const cmd = built.cmd;
+    assert(built.argv === undefined, `the GitHub create stays a shell string: ${cmd}`);
     assert(cmd.startsWith("gh issue create"), `got ${cmd}`);
     assert(!cmd.includes("--json"), `must not carry --json: ${cmd}`);
   });

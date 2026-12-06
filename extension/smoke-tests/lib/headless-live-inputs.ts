@@ -26,6 +26,7 @@ import { leanFixerTruncationReaskEnabled } from "../../src/fixer-truncation.ts";
 import { forgeReadOffGuardEnabled } from "../../src/forge-read-off-switch.ts";
 import { commandWordExemptionEnabled } from "../../src/merge-command-word.ts";
 import { glabMrCreateArgvEnabled } from "../../src/gl-mr-create-switch.ts";
+import { glabIssueCreateArgvEnabled } from "../../src/gl-issue-create-switch.ts";
 import { hostSpawnCap, hostSpawnWaitMs } from "../../src/host-spawn-slots.ts";
 import { leanStepDeadlineBoundEnabled } from "../../src/lean-step-deadline-bound-switch.ts";
 // #2661 — a wasted build turn's one re-ask. Its truth table is pinned by
@@ -269,6 +270,11 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   // loop (env deleted) pins "unset means on"; the truth table, the off arm's
   // byte-identity and the docs row are pinned by test-glab-mr-create-argv.ts.
   ["PI_ENSEMBLE_GLAB_MR_CREATE", glabMrCreateArgvEnabled],
+  // #2345 — the `glab issue create` transport. The reader is `v !== "0"`, so the
+  // gate's LIVE loop (env deleted) pins "unset means on"; the truth table, the off
+  // arm's byte-identity and the docs row are pinned by
+  // test-glab-issue-create-argv.ts.
+  ["PI_ENSEMBLE_GLAB_ISSUE_CREATE", glabIssueCreateArgvEnabled],
   ["PI_ENSEMBLE_LOOP_DETECTOR", loopDetectorEnabled],
   ["PI_ENSEMBLE_MERGE_AUTHORITY", mergeAuthorityEnabled],
   // #2390 — the command-word exemption. The reader is `v !== "0"`, so the gate's
