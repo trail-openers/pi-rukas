@@ -224,14 +224,14 @@ assert(
     "utf8",
   );
   const leanSource = readFileSync(
-    path.resolve(import.meta.dirname, "..", "src", "lean", "command.ts"),
+    path.resolve(import.meta.dirname, "..", "src", "lean", "command-work-registration.ts"),
     "utf8",
   );
   assert(
     /pi\.registerCommand\("work"/.test(leanSource) &&
       /pi\.registerCommand\("work-lean"/.test(leanSource) &&
       /const CLASSIC_ONLY = \["--restart", "--merge", "--allow-protected"\]/.test(leanSource),
-    "lean/command.ts registers /work and /work-lean and refuses the classic flags",
+    "the lean work registration registers /work and /work-lean and refuses the classic flags",
   );
   assert(
     /name === "work-classic"/.test(commandsSource) && /case "work-classic":/.test(commandsSource),

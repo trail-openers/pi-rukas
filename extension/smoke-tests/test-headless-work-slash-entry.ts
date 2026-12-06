@@ -20,12 +20,13 @@ import { DRIVER_ROUTES } from "../src/headless-driver-command.ts";
 import { SUBCOMMANDS } from "../src/headless/cli.ts";
 import { registerCommands } from "../src/commands.ts";
 import { EXIT } from "../src/headless/exit-code.ts";
-import { registerWorkLeanCommand, runWorkLean } from "../src/lean/command.ts";
+import { runWorkLean } from "../src/lean/command.ts";
+import { registerWorkLeanCommand } from "../src/lean/command-work-registration.ts";
 import { runWorkLeanVerb } from "../src/headless/work-lean.ts";
 import { REPO, fakeRun, verbRun } from "./lib/work-lean-verb-fixture.ts";
 
 // #2837 (B1) — the seam the slash command's engine call is made through.
-// `runLeanCommand` in `lean/command.ts` resolves `runWorkLean` off the module
+// `runLeanCommand` in `lean/command-work-registration.ts` resolves `runWorkLean` off the module
 // namespace at CALL time, so a case installs a spy on the live binding, drives
 // a refused argv through the registered handler, and reads `calls` back: a
 // refusal that reached the engine would leave a call behind. `REAL_RUN_WORK_LEAN`

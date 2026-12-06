@@ -41,7 +41,7 @@ import type {
 import { notifyAgent } from "./agent-message.ts";
 import { backlogReminderSection } from "./backlog-reminder.ts";
 import { execp } from "./exec.ts";
-import { registerWorkLeanCommand } from "./lean/command.ts";
+import { registerWorkLeanCommand } from "./lean/command-work-registration.ts";
 import { buildMemoryPanel } from "./memory-panel.ts";
 import { GLOBAL_KEY, getAllOverrides } from "./model-config.ts";
 import { modelConfigSnapshot } from "./models.ts";
