@@ -67,7 +67,6 @@ const run = (
       [],
       o.witnesses,
     ),
-    undefined,
     { fetchIssueBody: async () => o.issue ?? ISSUE },
     () => {},
     () => {},

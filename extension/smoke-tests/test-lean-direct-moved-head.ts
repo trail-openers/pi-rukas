@@ -69,7 +69,6 @@ async function whole(c: { fix: boolean; throws?: boolean; ahead?: boolean; more?
         },
       ],
     ),
-    undefined,
     {
       fetchIssueBody: async () => body,
       loadConfig: async () => defaultConfig(),

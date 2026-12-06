@@ -67,7 +67,7 @@ function refuseReset(n: number): ReviewDeps["exec"] {
 {
   const marker = path.join(tmp, "e1");
   writeFileSync(marker, "");
-  const r = await direct(reviewer({}, "REVIEW: DONE"), undefined, {}, () => {}, clockAt(marker));
+  const r = await direct(reviewer({}, "REVIEW: DONE"), {}, () => {}, clockAt(marker));
   const o = r.outcome;
   assert(
     r.threw === undefined &&
@@ -88,7 +88,6 @@ function refuseReset(n: number): ReviewDeps["exec"] {
       { "proof-checks/a.sh": REGRESSION_CHECK },
       "FINDING: CRITICAL | proof-checks/a.sh | sh proof-checks/a.sh | a changed\nREVIEW: DONE",
     ),
-    undefined,
     { exec: refuseReset(1) },
   );
   const a = byCheck(records(r.repoRoot), "proof-checks/a.sh");
@@ -120,7 +119,6 @@ function refuseReset(n: number): ReviewDeps["exec"] {
         "REVIEW: DONE",
       ].join("\n"),
     ),
-    undefined,
     {},
     () => {},
     clockAt(marker),
@@ -140,7 +138,7 @@ function refuseReset(n: number): ReviewDeps["exec"] {
 {
   const s = seam({ ok: true, text: "Findings:\n- HIGH: x\nREVIEW: DONE", usage: USAGE, ms: 9 });
   const first = `Findings: a heading the grammar refuses:\n${FINDING}\nREVIEW: DONE`;
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, first, withSession), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, first, withSession), {
     continueSession: s.fn,
   });
   const recs = records(r.repoRoot);
@@ -167,7 +165,6 @@ function refuseReset(n: number): ReviewDeps["exec"] {
   const tracked = "FINDING: HIGH | a.ts | sh a.ts | a is a source";
   const r = await direct(
     reviewer({}, `Findings: a heading:\n${tracked}\nREVIEW: DONE`, withSession),
-    undefined,
     { continueSession: s.fn },
   );
   const f = records(r.repoRoot)[0];
@@ -188,7 +185,7 @@ function refuseReset(n: number): ReviewDeps["exec"] {
     chmodSync(path.join(spec.cwd as string, CHECK), 0o000);
     return out;
   };
-  const r = await direct(locked, undefined, { continueSession: s.fn });
+  const r = await direct(locked, { continueSession: s.fn });
   const f = records(r.repoRoot)[0];
   assert(
     r.outcome?.kind === "error" &&
@@ -208,7 +205,6 @@ function refuseReset(n: number): ReviewDeps["exec"] {
       { "proof-checks/u.sh": check },
       "FINDING: HIGH | proof-checks/u.sh | sh proof-checks/u.sh | base unreadable\nREVIEW: DONE",
     ),
-    undefined,
   );
   const u = byCheck(records(r.repoRoot), "proof-checks/u.sh");
   assert(
@@ -237,7 +233,6 @@ function refuseReset(n: number): ReviewDeps["exec"] {
         },
       ],
     ),
-    undefined,
     deps,
     () => {},
     () => {},
@@ -265,7 +260,6 @@ function refuseReset(n: number): ReviewDeps["exec"] {
       ),
       [],
     ),
-    undefined,
     { ...deps, exec: refuseReset(2) },
     () => {},
     () => {},

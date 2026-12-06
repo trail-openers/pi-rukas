@@ -82,7 +82,6 @@ const withGreenSuite =
 
 export async function direct(
   dispatch: ReviewDeps["dispatch"],
-  env: string | undefined,
   over: Partial<ReviewDeps> = {},
   arrange: (repoRoot: string) => void = () => {},
   onCtx: (ctx: ReturnType<typeof ctxFor>) => void = () => {},
@@ -140,7 +139,6 @@ export async function direct(
   const briefs: DispatchSpec[] = [];
   const { outcome, threw } = await withEnv(
     {
-      PI_ENSEMBLE_LEAN_DIRECT_REVIEW: env,
       ...env2,
     },
     () => {

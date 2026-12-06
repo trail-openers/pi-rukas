@@ -51,7 +51,7 @@ const repathSeam = (text = `${REPATHED}\nREVIEW: DONE`) =>
     });
   };
   const s = repathSeam();
-  const r = await direct(abs, undefined, { continueSession: s.fn });
+  const r = await direct(abs, { continueSession: s.fn });
   holds(assert, "P1 absolute in-tree", r);
   const reason = r.outcome?.reason ?? "";
   assert(
@@ -80,7 +80,6 @@ const repathSeam = (text = `${REPATHED}\nREVIEW: DONE`) =>
   writeFileSync(outside, 'echo "AssertionError: outside"; exit 1\n');
   const r = await direct(
     reviewer({}, `FINDING: LOW | ${outside} | sh ${outside} | outside\nREVIEW: DONE`),
-    undefined,
   );
   holds(assert, "P2 absolute outside", r);
   const reason = r.outcome?.reason ?? "";
@@ -105,7 +104,6 @@ const repathSeam = (text = `${REPATHED}\nREVIEW: DONE`) =>
       `${TRACKED}\n${B_LINE}\nREVIEW: DONE`,
       withSession,
     ),
-    undefined,
     { continueSession: s.fn },
   );
   holds(assert, "P3 tracked re-pathed", r);
@@ -155,7 +153,7 @@ for (const [tag, text, why] of [
   ["P4c same path", `${TRACKED}\nREVIEW: DONE`, /kept the refused path/],
 ] as const) {
   const s = repathSeam(text);
-  const r = await direct(reviewer({}, `${TRACKED}\nREVIEW: DONE`, withSession), undefined, {
+  const r = await direct(reviewer({}, `${TRACKED}\nREVIEW: DONE`, withSession), {
     continueSession: s.fn,
   });
   holds(assert, tag, r);
@@ -183,7 +181,6 @@ for (const [tag, text, why] of [
   const s = seam({ ok: true, text: `${TRACKED}\nREVIEW: DONE`, usage: USAGE, ms: 9 });
   const r = await direct(
     reviewer({}, `Findings: a heading:\n${TRACKED}\nREVIEW: DONE`, withSession),
-    undefined,
     { continueSession: s.fn },
   );
   holds(assert, "P5 shared cap", r);
@@ -204,7 +201,6 @@ for (const [tag, text, why] of [
   const s = repathSeam();
   const r = await direct(
     reviewer({}, `${TRACKED.replace("HIGH", "MEDIUM")}\nREVIEW: DONE`, withSession),
-    undefined,
     { continueSession: s.fn },
   );
   holds(assert, "P6 medium only", r);

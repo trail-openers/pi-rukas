@@ -164,7 +164,6 @@ await withEnv({ PI_ENSEMBLE_HANDOFF_TIMEOUT_MS: "2000" }, async () => {
         },
       ],
     ),
-    undefined,
     {
       fetchIssueBody: async () => ISSUE,
       // The gate's one tier counts its runs, so a gate the loop started is visible.

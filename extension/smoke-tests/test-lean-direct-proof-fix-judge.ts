@@ -70,7 +70,6 @@ const run = (
 ) =>
   direct(
     children(reviewer(o.checks, `${o.findings}\nREVIEW: DONE`), fixers, [], o.witnesses),
-    undefined,
     { fetchIssueBody: async () => o.issue ?? ISSUE, ...o.over },
     o.arrange,
     o.onCtx,

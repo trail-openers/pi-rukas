@@ -255,7 +255,7 @@ for (const line of ["*".repeat(100_000), `1.${" ".repeat(100_000)}x`, "(".repeat
 {
   const s = seam({ ok: true, text: done(FINDING), usage: USAGE, ms: 9 });
   const c55 = HEADED.replace(/^Findings.*$/m, "Findings (all red at base too - gaps in the fix):");
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, c55, withSession), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, c55, withSession), {
     continueSession: s.fn,
   });
   invariants(assert, "D1 heading", r);
@@ -283,7 +283,7 @@ for (const line of ["*".repeat(100_000), `1.${" ".repeat(100_000)}x`, "(".repeat
 {
   const s = seam({ ok: true, text: done(`Findings:\n${FINDING}`), usage: USAGE, ms: 9 });
   const first = done(`Finding summary:\n${bold(FINDING)}`);
-  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, first, withSession), undefined, {
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, first, withSession), {
     continueSession: s.fn,
   });
   invariants(assert, "D3 re-ask", r);
@@ -303,7 +303,6 @@ for (const line of ["*".repeat(100_000), `1.${" ".repeat(100_000)}x`, "(".repeat
   const s = seam({ ok: true, text: answer, usage: USAGE, ms: 9 });
   const r = await direct(
     reviewer({ [CHECK]: REGRESSION_CHECK }, done(refused), withSession),
-    undefined,
     { continueSession: s.fn },
   );
   invariants(assert, "D4 path re-ask", r);
@@ -319,7 +318,7 @@ for (const line of ["*".repeat(100_000), `1.${" ".repeat(100_000)}x`, "(".repeat
 {
   const refused = done(FINDING.split(CHECK).join("gone.sh"));
   const s = seam({ ok: true, text: `Findings:\n${refused}`, usage: USAGE, ms: 9 });
-  const r = await direct(reviewer({}, refused, withSession), undefined, { continueSession: s.fn });
+  const r = await direct(reviewer({}, refused, withSession), { continueSession: s.fn });
   const reason = r.outcome?.reason ?? "";
   assert(
     /reaskPaths=1 repathed=0/.test(reason) && !/normalised=|SKIPPED/.test(reason),

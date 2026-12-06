@@ -17,7 +17,6 @@ export const edit =
 export const both = (fixers: Fixer[], over: Parameters<typeof direct>[2] = {}) =>
   direct(
     children(reviewer({ ...A, ...B }, `${A_FINDING}\n${B_FINDING}\nREVIEW: DONE`), fixers),
-    undefined,
     { fetchIssueBody: async () => ISSUE, ...over },
     () => {},
     () => {},

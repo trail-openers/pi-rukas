@@ -23,7 +23,6 @@ const { assert, failures } = makeAssert();
       { "proof-checks/always.sh": 'echo "AssertionError: nope"; exit 1\n' },
       "FINDING: CRITICAL | proof-checks/always.sh | sh proof-checks/always.sh | broken\nREVIEW: DONE",
     ),
-    undefined,
   );
   invariants(assert, "R1 always red", r);
   const reason = r.outcome?.reason ?? "";
@@ -42,7 +41,6 @@ const { assert, failures } = makeAssert();
       { "proof-checks/a.sh": REGRESSION_CHECK },
       "FINDING: CRITICAL | proof-checks/a.sh | sh proof-checks/a.sh | a changed\nREVIEW: DONE",
     ),
-    undefined,
   );
   invariants(assert, "R2 regression", r);
   assert(
@@ -60,7 +58,6 @@ const { assert, failures } = makeAssert();
       { "proof-checks/a.sh": REGRESSION_CHECK },
       "FINDING: CRITICAL | proof-checks/a.sh | grep -q 'a = 1' a.ts && exit 0; echo AssertionError; exit 1 | a changed\nREVIEW: DONE",
     ),
-    undefined,
   );
   invariants(assert, "R3 unnamed check", r);
   assert(
@@ -85,7 +82,6 @@ const { assert, failures } = makeAssert();
         "REVIEW: DONE",
       ].join("\n"),
     ),
-    undefined,
   );
   invariants(assert, "R4 severity order", r);
   assert(
@@ -115,7 +111,6 @@ const { assert, failures } = makeAssert();
         "REVIEW: DONE",
       ].join("\n"),
     ),
-    undefined,
   );
   invariants(assert, "R6 tracked check", r);
   const reason = r.outcome?.reason ?? "";

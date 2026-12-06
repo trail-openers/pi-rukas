@@ -83,7 +83,6 @@ for (const [value, issue] of [
 for (const value of [undefined, "0"]) {
   const r = await direct(
     async () => result({ role: "developer", text: "" }),
-    undefined,
     { fetchIssueBody: async () => renderPiSpec(spec) },
     () => {},
     () => {},

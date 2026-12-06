@@ -23,7 +23,6 @@ for (const prior of ["unknown", "red", undefined] as const)
   ] as const) {
     const r = await direct(
       children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [edit({ "feature.ts": ADD })]),
-      undefined,
       {
         fetchIssueBody: async () => ISSUE,
         loadConfig: async () => ({

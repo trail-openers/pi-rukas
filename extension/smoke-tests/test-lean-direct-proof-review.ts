@@ -29,7 +29,7 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
 
 // (B1) clean: no findings → done, with the telemetry on the reason.
 {
-  const r = await direct(reviewer({}, "REVIEW: DONE"), undefined);
+  const r = await direct(reviewer({}, "REVIEW: DONE"));
   invariants("B1 clean", r);
   assert(
     r.outcome?.kind === "done",
@@ -60,7 +60,6 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
       { "proof-checks/add.sh": REGRESSION_CHECK },
       "FINDING: CRITICAL | proof-checks/add.sh | sh proof-checks/add.sh | add() subtracts its operands\nREVIEW: DONE",
     ),
-    undefined,
   );
   invariants("B2 proven CRITICAL", r);
   assert(
@@ -86,7 +85,6 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
         "REVIEW: DONE",
       ].join("\n"),
     ),
-    undefined,
   );
   invariants("A high", r);
   const reason = r.outcome?.reason ?? "";
@@ -101,7 +99,7 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
 
 // (B3) an unreadable reply → error with a non-empty reason, never done.
 {
-  const r = await direct(reviewer({}, "I read the diff and it looks fine."), undefined);
+  const r = await direct(reviewer({}, "I read the diff and it looks fine."));
   invariants("B3 unreadable", r);
   assert(
     r.outcome?.kind === "error" &&
@@ -117,7 +115,6 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
   cfg.budgets.review = { turns: 0, tokens: 0, minutes: 1 };
   const r = await direct(
     reviewer({}, "REVIEW: DONE", { killCause: "child-bound", ms: 2 * 60_000 }),
-    undefined,
     { loadConfig: async () => cfg },
   );
   invariants("B4 budget", r);
