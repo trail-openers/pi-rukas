@@ -99,8 +99,7 @@ function visibleExtraheaderKeys(base: NodeJS.ProcessEnv): string[] {
   if (read.error !== undefined || read.status !== 0 || typeof read.stdout !== "string") {
     const why = read.error?.message ?? (read.stderr?.trim() || `exit ${String(read.status)}`);
     throw new ProjectEnvError(
-      `git could not list the http headers it would send (${why}); the project command is refused, ` +
-        "since a header it did not list would reach the remote",
+      `git could not list the http headers it would send (${why}); the project command is refused, since a header it did not list would reach the remote`,
     );
   }
   return read.stdout.split("\n").filter((key) => /^http\..+\.extraheader$/i.test(key));
