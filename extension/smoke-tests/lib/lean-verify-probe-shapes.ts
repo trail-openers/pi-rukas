@@ -1,10 +1,9 @@
 /**
  * lib/lean-verify-probe-shapes — how a case tells the exec stub what the BASE looked like.
  *
- * The baseline probe asks the base two questions (what bytes does it hold at the run's
- * frozen paths, and what does the tier do there), and a case must be able to answer either
+ * The baseline probe asks the base what the tier does there, and a case must be able to answer
  * without rewriting a commit. These are the option shapes that carry those answers, plus the
- * one predicate that recognises the probe's blob read among the step's git calls. They live
+ * one predicate that recognises the probe's git calls among the step's. They live
  * apart from `lean-verify-exec.ts` because they are the probe's vocabulary, not the stub's
  * dispatch: a case reads them as documentation of what it declared.
  */
@@ -33,22 +32,6 @@ export interface ProbeShapeOpts {
    */
   baseRunOverflows?: boolean;
   /**
-   * Make the probe's base-blob read (`git show <base>:<frozen path>`) reject with a
-   * NON-128 code — a timeout or an overflow, not git's "this commit holds no such path".
-   * "I could not look" is not "it was not there", and it is not a colour either: the
-   * could-not-look arm must not excuse the tier, so the run stays red with the tier's own
-   * output and no `baseline red:` reason.
-   */
-  baseBlobReadFails?: boolean;
-  /**
-   * The bytes the probe's `git show <base>:<frozen path>` answers with, for the cases that
-   * must get PAST the contract arm to reach the tier classifier. Any non-empty string that
-   * is not what the run froze is the base holding other bytes at the run's frozen path — a
-   * mainline whose own copy of that test does not satisfy the run's contract, which is what
-   * makes a red at the base something the probe can actually see.
-   */
-  baseBlobBytes?: string;
-  /**
    * Commit a `.pi/worktree-setup` hook AT THE BASE that writes a marker into `marksDir`
    * naming the tree it was run against. The probe must never execute it: a throwaway base
    * checkout is a directory another process's shell can reach, and the hook is the
@@ -62,8 +45,7 @@ export interface ProbeShapeOpts {
  *
  * `probeTierAtBase` runs that `git show` with `cwd: repoRoot` and a `<baseSha>:<path>`
  * argument, so the tree-naming test in `lean-verify-exec.ts` cannot see it — the probe's own
- * base sha can. Only the cases that declare a blob shape use this, and the sha is the run's,
- * so no other call in the step carries it.
+ * base sha can. The sha is the run's, so no other call in the step carries it.
  */
 export function isProbeBlobRead(
   o2: Parameters<VerifyExec>[1] | undefined,
@@ -74,23 +56,6 @@ export function isProbeBlobRead(
     Array.isArray(o2?.argv) &&
     o2.argv.some((a) => typeof a === "string" && a.startsWith(`${baseSha}:`))
   );
-}
-
-/**
- * The NON-128 rejection a case asks the probe's base-blob read to produce.
- *
- * The executor's own timeout shape (`timedOutKill`, no numeric `code`), which
- * `gitPathAbsent` cannot mistake for git's "no such path" (exit 128 plus its wording), and
- * which must not be read as a colour. With no `stdout` own-property the contract's reader
- * cannot inspect any bytes, so the probe is answered by its could-not-look arm rather than
- * by the base commit — which is what that case is about.
- */
-export function probeBlobReadTimeoutError(): Error {
-  return Object.assign(new Error("git show: timed out"), {
-    killed: true,
-    timedOutKill: true,
-    signal: "SIGKILL",
-  });
 }
 
 /**
