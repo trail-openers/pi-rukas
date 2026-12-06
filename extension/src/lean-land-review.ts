@@ -1,4 +1,3 @@
-import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 /**
  * lean-land-review — the ONE rule that says whether a lean run's review licenses a merge (#2795).
  *
@@ -15,6 +14,7 @@ import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
  * answer, or a CRITICAL it introduced, already ended that review as an error. What is left for this rule
  * is a row at the bar that the fix itself introduced, which the step discloses and returns on.
  */
+import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { directLandRefusal, landableHead } from "./lean-direct-land.ts";
 import { permissionRefusal } from "./lean-land-grant.ts";
 import type { ReviewJudged } from "./lean-review-judged.ts";
