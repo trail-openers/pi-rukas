@@ -416,25 +416,75 @@ export function handlersFor(
   });
 }
 
-/** Register `/work-lean <issue>`: a single issue number and nothing else, one issue per run. */
+/** Register the lean work commands: `/work`, `/work-lean` (the same entry, #2837)
+ * and the classic bridge `/work-classic`.
+ *
+ * `/work` accepts exactly what `/work-lean` accepts — one issue number and the
+ * `--timeout <minutes>` the headless verb takes. The three classic-only arguments
+ * (`--restart`, `--merge`, `--allow-protected <path>`) are refused with a message
+ * naming `/work-classic`, because the lean engine has no such switch; all three
+ * belong to the bridge verb, whose parser is unchanged.
+ */
 export function registerWorkLeanCommand(pi: ExtensionAPI): void {
   pi.registerCommand("work-lean", {
-    description: "<issue> — run the lean /work engine (pi-spec v1 contract).",
+    description: "<issue> [--timeout <minutes>] — run the lean /work engine (pi-spec v1 contract).",
     handler: async (args: string, ctx: ExtensionCommandContext) => {
-      const arg = args.trim().split(/\s+/)[0] ?? "";
-      if (!/^\d+$/.test(arg)) {
-        ctx.ui.notify("usage: /work-lean <issue>", "warning");
-        return;
-      }
-      const issue = Number.parseInt(arg, 10);
-      const { resolveRepoRoot } = await import("../work-entry.ts");
-      const repoRoot = await resolveRepoRoot(ctx.cwd);
-      try {
-        const { summary } = await runWorkLean(repoRoot, issue);
-        ctx.ui.notify(summary, "info");
-      } catch (err) {
-        ctx.ui.notify(`work-lean #${issue} failed: ${(err as Error).message}`, "error");
-      }
+      await runLeanCommand(args, ctx, "/work-lean");
     },
   });
+  // #2837 — `work` means lean at every entry point. A second command on the same
+  // entry, not a second engine: same arguments, same `runWorkLean` call.
+  pi.registerCommand("work", {
+    description:
+      "<issue> [--timeout <minutes>] — run the lean /work engine. Classic flags (--restart, --merge, --allow-protected) → /work-classic.",
+    handler: async (args: string, ctx: ExtensionCommandContext) => {
+      const classic = CLASSIC_ONLY.find((flag) => args.includes(flag));
+      if (classic !== undefined) {
+        ctx.ui.notify(
+          `${classic} belongs to the classic driver — run /work-classic ${args.trim()} (the lean /work takes one issue number)`,
+          "warning",
+        );
+        return;
+      }
+      await runLeanCommand(args, ctx, "/work");
+    },
+  });
+}
+
+/** The arguments `/work` refuses because only the classic driver implements them. */
+const CLASSIC_ONLY = ["--restart", "--merge", "--allow-protected"] as const;
+
+/** One interactive lean run, driven from a slash command's argument string. */
+async function runLeanCommand(
+  args: string,
+  ctx: ExtensionCommandContext,
+  label: string,
+): Promise<void> {
+  const tokens = args.trim().split(/\s+/).filter((t) => t !== "");
+  const arg = tokens[0] ?? "";
+  if (!/^\d+$/.test(arg)) {
+    ctx.ui.notify(`usage: ${label} <issue> [--timeout <minutes>]`, "warning");
+    return;
+  }
+  const issue = Number.parseInt(arg, 10);
+  // `--timeout <minutes>`, the same word the headless verb publishes and the same
+  // meaning: minutes, resolved once into this run's deadline (`runWorkLean`).
+  let timeoutMs: number | undefined;
+  const at = tokens.indexOf("--timeout");
+  if (at !== -1) {
+    const minutes = Number(tokens[at + 1]);
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+      ctx.ui.notify("--timeout needs minutes > 0", "warning");
+      return;
+    }
+    timeoutMs = minutes * 60_000;
+  }
+  const { resolveRepoRoot } = await import("../work-entry.ts");
+  const repoRoot = await resolveRepoRoot(ctx.cwd);
+  try {
+    const { summary } = await runWorkLean(repoRoot, issue, { timeoutMs });
+    ctx.ui.notify(summary, "info");
+  } catch (err) {
+    ctx.ui.notify(`work-lean #${issue} failed: ${(err as Error).message}`, "error");
+  }
 }

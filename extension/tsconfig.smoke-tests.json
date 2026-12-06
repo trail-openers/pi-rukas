@@ -493,6 +493,7 @@
     "smoke-tests/test-glab-mr-create-body-clip.ts",
     "smoke-tests/test-glab-issue-create-argv.ts",
     "smoke-tests/test-forge-comments.ts",
-    "smoke-tests/test-headless-work-verb-roster.ts"
+    "smoke-tests/test-headless-work-verb-roster.ts",
+    "smoke-tests/test-headless-work-slash-entry.ts"
   ]
 }
