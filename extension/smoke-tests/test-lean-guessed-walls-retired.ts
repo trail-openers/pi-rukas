@@ -231,3 +231,7 @@ for (const [raw, want] of [
     "PROOF: the step's own stop (its deadline reserve) still stops the checks",
   );
 }
+
+cleanupRoots();
+
+process.exit(failed);
