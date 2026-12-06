@@ -14,6 +14,7 @@
  * a criterion nobody declined — so the refusal names all of them, and the reason is bounded to what
  * the durable record may hold.
  */
+import { projectCommandEnv } from "./lean-project-env.ts";
 import type { Criterion } from "./lean/spec.ts";
 import { TEST_TIMEOUT_MS } from "./lean/specify-proof.ts";
 import { RECORD_MAX_ENTRIES, RECORD_REASON_MAX_CHARS } from "./lean/state-outcome-maps.ts";
@@ -73,7 +74,15 @@ export async function commandLeg(opts: {
   if (opts.criteria === undefined) return declined([], "the spec could not be read");
   const wanted = opts.criteria.filter((c) => c.verify === "command");
   const ran = await commandsOnClock(opts.criteria, opts.left, opts.bounded, (batch, ms) =>
-    commandCriteriaOutcome(batch, opts.template, opts.wt, opts.baseSha, opts.exec, ms, {}),
+    commandCriteriaOutcome(
+      batch,
+      opts.template,
+      opts.wt,
+      opts.baseSha,
+      opts.exec,
+      ms,
+      projectCommandEnv(),
+    ),
   );
   if (!ran.ok) return declined(wanted, ran.why);
   const outcome = ran.outcome;

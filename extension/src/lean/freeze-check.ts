@@ -22,7 +22,7 @@
  */
 
 import type { DropLabel } from "../lean-preserved-notes.ts";
-import { verifyChildEnv } from "../work-driver-verify-cmd.ts";
+import { projectCommandEnv } from "../lean-project-env.ts";
 import { neverStarted, wasKilled } from "./specify-proof.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
@@ -71,7 +71,7 @@ export async function runFreezeCheck(
     timeout: timeoutMs,
     maxBuffer: FREEZE_CHECK_MAX_BUFFER,
     killGroup: true,
-    env: verifyChildEnv(),
+    env: projectCommandEnv(),
   }).catch((err: unknown) => ({ __err: err }) as never);
   const err = (ran as { __err?: unknown })?.__err;
   if (err === undefined) return { kind: "green" };

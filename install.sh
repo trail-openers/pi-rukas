@@ -210,6 +210,7 @@ if command -v bun >/dev/null 2>&1; then
     echo "!! build:aot failed — children load the extension from source"
 elif command -v npm >/dev/null 2>&1; then
   echo "==> Installing extension deps (npm)"
+  rm -rf "$ENSEMBLE_DIR/extension/aot"
   (cd "$ENSEMBLE_DIR/extension" && npm install)
 else
   echo "!! No bun or npm found — skipping extension install. Install one and re-run."

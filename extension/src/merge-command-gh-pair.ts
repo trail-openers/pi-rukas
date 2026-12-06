@@ -38,10 +38,11 @@ export function ghPair(argv: readonly string[]): string {
   const rest: string[] = [];
   for (let i = 1; i < argv.length; i += 1) {
     const w = argv[i] ?? "";
-    if (/^-R$/.test(w) || /^--repo(=|$)/i.test(w)) {
+    if (/^-R$/.test(w) || /^--repo$/i.test(w)) {
       i += 1; // the selector and its value contribute nothing to the pair
       continue;
     }
+    if (/^-R=|^--repo=/i.test(w)) continue; // the glued form carries its own value
     if (w.startsWith("-")) return ""; // an option the classifier does not read
     rest.push(w);
     if (rest.length === 2) break;

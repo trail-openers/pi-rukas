@@ -264,13 +264,15 @@ async function main(): Promise<void> {
     ["work-driver-verify-baseline.ts", "const hostEnv = verifyHostEnv();"],
     // #1879 — the compiler canary runs the project's own compiler, so it takes
     // the same scrubbed env rather than the driver's ambient one.
-    ["work-driver-toolchain-canary.ts", "env: verifyChildEnv(),"],
+    // The old driver's canary keeps the scrub as its default; lean passes its project env (#2800).
+    ["work-driver-toolchain-canary.ts", "env: NodeJS.ProcessEnv = verifyChildEnv(),"],
     // #1908 — the `command` criteria tier runs the project's own test file through
     // the same runner the frozen tests use, and it is the lean gate's only tier that
     // executes text from an issue body. It takes the driver's scrubbed env for the
     // same reason every tier above does: the thing under test is the project's test,
-    // and a headless driver's knobs must not decide what it sees.
-    ["lean/verify.ts", "verifyChildEnv(),"],
+    // and a headless driver's knobs must not decide what it sees. Lean's project env
+    // (#2800) is that scrub plus the forge-credential strip (`lean-project-env.ts`).
+    ["lean/verify.ts", "projectCommandEnv(),"],
   ];
   const inheritedBy = new Set([
     // The one seam that legitimately reads a snapshot of the parent for the

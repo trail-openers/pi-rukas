@@ -1,0 +1,170 @@
+/**
+ * lean-project-env — the ONE environment lean runs text the repository or the caller wrote with (#2676,
+ * #2800): verify tiers, ci's full tier, the roster, per-file and frozen runs, the runner preflight, the
+ * formatter, the freeze check, the compiler canary, the oracle repair and blocked-build runs,
+ * `.pi/worktree-setup`, the direct gate's legs and the caller's commands — the list
+ * `test-lean-project-env-guard.ts` holds. Proof review checks keep their stricter allow-list
+ * (`proofCheckEnv`) and take the toolchain locations and the git resets from here.
+ *
+ * A project's tests are not the driver: they get the driver's env minus its knobs (`verifyChildEnv`) and
+ * minus every way to the operator's forge login —
+ *   - the forge token variables, the SSH agent, askpass helpers, and git config injected through the
+ *     environment (`GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`, `GIT_CONFIG_PARAMETERS`), which can carry an
+ *     `http.extraheader` token; in their place the {@link GIT_RESETS}, so a credential helper or a header in
+ *     the system config, an included file or the clone's own config does not answer either;
+ *   - `GH_CONFIG_DIR` and `GLAB_CONFIG_DIR` point at an empty directory, so a token-less CLI cannot fall
+ *     back to a stored login;
+ *   - `HOME` is a directory of lean's own, so `~/.git-credentials`, `~/.netrc`, `~/.config/gh` and a
+ *     credential helper in `~/.gitconfig` are not where a tool looks. Its `.gitconfig` carries only the
+ *     operator's `user.name`, `user.email`, `init.defaultBranch` and `safe.directory`, so a suite that
+ *     commits in a repository of its own still can (`lean-project-home.ts`); `XDG_CONFIG_HOME` follows
+ *     `HOME`; git over SSH is refused (`GIT_SSH_COMMAND=false`, which also overrides a `core.sshCommand`),
+ *     because ssh reads its keys from the account's home, not `$HOME`.
+ *
+ * Why a home of its own rather than the real one: no process of the same account can be kept from a file
+ * it can name without a sandbox, and the real home cannot be shown without its credential files unless it
+ * is copied. So the toolchain locations that default to the real home are pointed back at it instead —
+ * {@link toolchainHomeEnv} — and a warm cache stays warm. PATH, TMPDIR, the locale, proxies and every
+ * other variable pass as they were.
+ *
+ * This is a guardrail against a test that uses the login by accident, not a boundary: a command that
+ * reads a path under the account's home by name still reads it. Confinement is the sandbox's job.
+ */
+import path from "node:path";
+import { FORGE_CONFIG_DIR_VARS, FORGE_TOKEN_VARS } from "./child-forge-env.ts";
+import { projectHome } from "./lean-project-home.ts";
+import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
+
+/** Variables that carry or reach a forge or git login, removed from every project command. */
+export const PROJECT_CREDENTIAL_VARS: readonly string[] = [
+  ...FORGE_TOKEN_VARS,
+  "GITHUB_ENTERPRISE_TOKEN",
+  "OAUTH_TOKEN",
+  "CI_JOB_TOKEN",
+  "SSH_AUTH_SOCK",
+  "SSH_AGENT_PID",
+  "SSH_ASKPASS",
+  "GIT_ASKPASS",
+  "GIT_SSH",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT",
+];
+const GIT_CONFIG_PAIR = /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/;
+
+/**
+ * Git settings reset for every git a project command runs, read after the system, global, repository and
+ * included files: an empty `credential.helper` empties the helper list (URL-scoped helpers included), an
+ * empty `http.extraheader` empties the headers. A header scoped to a URL is reset only for that URL, so
+ * {@link gitResets} adds the two public forge hosts and the enterprise hosts the environment names.
+ */
+const GIT_RESETS: ReadonlyArray<readonly [string, string]> = [
+  ["credential.helper", ""],
+  ["http.extraheader", ""],
+  ["http.https://github.com/.extraheader", ""],
+  ["http.https://gitlab.com/.extraheader", ""],
+];
+
+/**
+ * The variables that name a forge other than the public hosts: `gh`'s and `glab`'s host and the
+ * self-hosted runners' URLs. A value may be a bare host or a URL; the host part is what a
+ * URL-scoped header section is keyed by.
+ */
+const FORGE_HOST_VARS: readonly string[] = [
+  "GH_HOST",
+  "GITHUB_SERVER_URL",
+  "GITLAB_HOST",
+  "GITLAB_URL",
+];
+
+/**
+ * The git resets for one project command: {@link GIT_RESETS} plus an empty
+ * `http.<url>/.extraheader` for each host the environment configures, both schemes. GitHub
+ * Enterprise and self-hosted GitLab checkouts store their login in exactly that form
+ * (`http.<enterprise-host>/.extraheader`), and the URL match is exact — an unset of one host
+ * says nothing about another — so the hosts have to be named from the configuration.
+ *
+ * Observed on git 2.53 (and driven by `smoke-tests/test-lean-project-env.ts`): when a config
+ * file carries a URL-scoped header whose URL matches the request, git honors header resets
+ * only for the keys the command line itself carries — naming the host in the command line
+ * resets every header, while an unnamed host lets the whole set through, named host or not.
+ * A URL-scoped header for a host nothing in the environment names is therefore not covered:
+ * this is the guardrail against the operator's named logins, not a general header fence.
+ */
+export function gitResets(base: NodeJS.ProcessEnv = process.env): Array<readonly [string, string]> {
+  const out: Array<readonly [string, string]> = [...GIT_RESETS];
+  const seen = new Set(out.map(([key]) => key));
+  for (const name of FORGE_HOST_VARS) {
+    const host = (base[name] ?? "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    if (host === "") continue;
+    for (const scheme of ["https", "http"]) {
+      const key = `http.${scheme}://${host}/.extraheader`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push([key, ""]);
+    }
+  }
+  return out;
+}
+
+/**
+ * Where toolchains keep caches and installs under the account's home, by the variable each one reads:
+ * pip, uv, go's build cache and deno under `XDG_CACHE_HOME`; uv's Pythons and pnpm's store under
+ * `XDG_DATA_HOME`; user site-packages under `PYTHONUSERBASE`; then npm, bun, cargo, rustup, go, gradle,
+ * and the version managers whose shims on PATH look for their root under the home.
+ */
+const TOOLCHAIN_HOME: ReadonlyArray<readonly [string, string]> = [
+  ["XDG_CACHE_HOME", ".cache"],
+  ["XDG_DATA_HOME", ".local/share"],
+  ["PYTHONUSERBASE", ".local"],
+  ["npm_config_cache", ".npm"],
+  ["BUN_INSTALL_CACHE_DIR", ".bun/install/cache"],
+  ["CARGO_HOME", ".cargo"],
+  ["RUSTUP_HOME", ".rustup"],
+  ["GOPATH", "go"],
+  ["GRADLE_USER_HOME", ".gradle"],
+  ["PYENV_ROOT", ".pyenv"],
+  ["RBENV_ROOT", ".rbenv"],
+  ["ASDF_DATA_DIR", ".asdf"],
+  ["VOLTA_HOME", ".volta"],
+  ["NVM_DIR", ".nvm"],
+];
+
+/** Each toolchain location as `base` sets it, or where the tool would have looked under `base.HOME`. */
+export function toolchainHomeEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, rel] of TOOLCHAIN_HOME) {
+    const value = base[name] ?? (base.HOME ? path.join(base.HOME, rel) : undefined);
+    if (value !== undefined) out[name] = value;
+  }
+  return out;
+}
+
+/** Git config given through the environment (`GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`), read after every file. */
+export function gitConfigEnv(
+  pairs: ReadonlyArray<readonly [string, string]>,
+): Record<string, string> {
+  const env: Record<string, string> = { GIT_CONFIG_COUNT: String(pairs.length) };
+  pairs.forEach(([key, value], i) => {
+    env[`GIT_CONFIG_KEY_${String(i)}`] = key;
+    env[`GIT_CONFIG_VALUE_${String(i)}`] = value;
+  });
+  return env;
+}
+
+/** The environment a project command runs with: see the module comment for each rule. */
+export function projectCommandEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env = verifyChildEnv(base);
+  for (const name of Object.keys(env))
+    if (PROJECT_CREDENTIAL_VARS.includes(name) || GIT_CONFIG_PAIR.test(name))
+      Reflect.deleteProperty(env, name);
+  const { home, forge } = projectHome(base);
+  Object.assign(env, toolchainHomeEnv(base));
+  for (const name of FORGE_CONFIG_DIR_VARS) env[name] = forge;
+  return Object.assign(env, gitConfigEnv(gitResets(base)), {
+    HOME: home,
+    XDG_CONFIG_HOME: path.join(home, ".config"),
+    GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"),
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_SSH_COMMAND: "false",
+  });
+}

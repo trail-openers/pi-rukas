@@ -8,7 +8,7 @@
 import { lstatSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { namesPytest } from "../lean-caller-verify.ts";
-import { verifyChildEnv } from "../work-driver-verify-cmd.ts";
+import { projectCommandEnv } from "../lean-project-env.ts";
 import { failureLines } from "../work-driver-verify-failures.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
@@ -242,7 +242,7 @@ async function runAndRead(
     timeout: opts.timeoutMs,
     maxBuffer: ROSTER_MAX_BUFFER,
     killGroup: true,
-    env: verifyChildEnv(),
+    env: projectCommandEnv(),
   }).catch((err: unknown) => ({ __err: err }) as never);
   // The executor's contract decides the reading: `execp` RESOLVES only when the child exited 0
   // (with no `code` on the result) and REJECTS otherwise, carrying `code`/`signal`/`killed` and the
