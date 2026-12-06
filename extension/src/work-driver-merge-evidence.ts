@@ -49,12 +49,7 @@ import { ghJsonUnsupportedReason } from "./gh-json-unsupported.ts";
 import { isFullCommitSha } from "./review-head-sha.ts";
 import type { VerifyExecFn } from "./work-driver-git.ts";
 import { gatherGitlabMergeEvidence } from "./work-driver-merge-evidence-gl.ts";
-import {
-  authorFields,
-  headFields,
-  readAuthor,
-  readOid,
-} from "./work-driver-merge-evidence-pr-reads.ts";
+import { authorFields, headFields, readAuthor } from "./work-driver-merge-evidence-pr-reads.ts";
 import type { EvidenceFailureKind } from "./workflow-state-cap.ts";
 
 /** Shell executor, matching `DriverContext.verifyExecFn`. */
