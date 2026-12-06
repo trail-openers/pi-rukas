@@ -604,7 +604,7 @@ The child compiles the pi-rukas TypeScript from scratch: jiti's compile cache li
 
 ### Fix
 
-Set `PI_ENSEMBLE_CHILD_EXTENSION_LOAD=warm` to reuse the parent's cache, or `aot` after `cd extension && bun run build:aot` to load prebuilt bundles ([configuration](configuration.md#child-extension-load)). If the delay stays, look for a `child-extension-load: … not used/linked (…)` warning: it names why the child fell back to `source`, most often bundles older than the sources after a pull.
+Set `PI_ENSEMBLE_CHILD_EXTENSION_LOAD=warm` to reuse the parent's cache, or `aot` after `cd extension && bun run build:aot` to load prebuilt bundles ([configuration](configuration.md#child-extension-load)). If the delay stays, look for a `child-extension-load: … not used/linked (…)` warning: it names why the child fell back to `source`, most often bundles older than the sources after a pull. A bare `pi -p` (a sandboxed factory worker) or an interactive pi has no such warning to look for: it pays the compile for the copy Pi discovers in its agent dir, which no `--extension` argument or mode controls. `./install.sh` registers the bundles when `bun run build:aot` completed, so re-run it (with bun available) — a hand-run `build:aot` after a pull does not move the registration, and a stale registered bundle runs silently. `PI_ENSEMBLE_REGISTER=source` keeps the registration on the TypeScript deliberately; unset it if a sandbox image carried it.
 
 ## Subagents fail to start after updating pi-rukas
 
