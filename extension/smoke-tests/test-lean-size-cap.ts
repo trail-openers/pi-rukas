@@ -55,6 +55,12 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  assert,
+  canDenyReadByMode,
+  failures,
+  independentCount,
+} from "./lib/lean-size-cap-fixtures.ts";
+import {
   DIR_SET,
   HARD_CAP,
   LEAN_DIR,
@@ -64,12 +70,6 @@ import {
   countLeanTree,
   leanSummaryLine,
 } from "./lib/lean-size-gate.ts";
-import {
-  assert,
-  canDenyReadByMode,
-  failures,
-  independentCount,
-} from "./lib/lean-size-cap-fixtures.ts";
 
 const EXTENSION_ROOT = path.join(import.meta.dirname, "..");
 
@@ -202,15 +202,15 @@ function flagged(verdict: string | null, ...needles: string[]): boolean {
       /* symlink unsupported here */
     }
     const sets = countLeanTree(fixture);
-    const dir = sets[0];
-    const siblings = sets[1];
+    const dir = sets[0] ?? { name: "", total: 0, files: 0 };
+    const siblings = sets[1] ?? { name: "", total: 0, files: 0 };
     assert(
-      dir?.name === DIR_SET && dir.total === 217 && dir.files === 5,
-      `canary: the directory counter recurses and sums source files with wc -l semantics, .md and .d.ts excluded (got ${String(dir?.total)} lines over ${String(dir?.files)} files, want 217 over 5)`,
+      dir.name === DIR_SET && dir.total === 217 && dir.files === 5,
+      `canary: the directory counter recurses and sums source files with wc -l semantics, .md and .d.ts excluded (got ${dir.total} lines over ${dir.files} files, want 217 over 5)`,
     );
     assert(
-      siblings?.name === SIBLING_SET && siblings.total === 27 && siblings.files === 2,
-      `canary: the sibling counter excludes .d.ts and non-siblings, and skips a symlinked sibling (got ${String(siblings?.total)} lines over ${String(siblings?.files)} files, want 27 over 2)`,
+      siblings.name === SIBLING_SET && siblings.total === 27 && siblings.files === 2,
+      `canary: the sibling counter excludes .d.ts and non-siblings, and skips a symlinked sibling (got ${siblings.total} lines over ${siblings.files} files, want 27 over 2)`,
     );
     assert(
       dir.total + siblings.total === 244,

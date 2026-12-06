@@ -47,8 +47,8 @@ import {
   type LeanSetCount,
   SIBLING_SET,
   checkLeanSets,
-  countsAsSource,
   countLeanTree,
+  countsAsSource,
 } from "./lib/lean-size-gate.ts";
 
 /** The rule module's source, read once for the no-env-var scan. */
@@ -66,6 +66,14 @@ function set(sets: LeanSetCount[], name: string): { total: number; files: number
 /** The lines of the sibling set — the half the directory-only cap never saw. */
 function siblings(sets: LeanSetCount[]): { total: number; files: number } {
   return set(sets, SIBLING_SET);
+}
+
+/**
+ * A canary's verdict: absent reads FALSE, so a gate that flagged nothing cannot
+ * look green beside the `?? "not flagged"` the message already prints.
+ */
+function flagged(verdict: string | null, ...needles: string[]): boolean {
+  return verdict !== null && needles.every((needle) => verdict.includes(needle));
 }
 
 // ------------------------------------------- the bypass: lean-named DIRECTORIES
@@ -103,10 +111,12 @@ function siblings(sets: LeanSetCount[]): { total: number; files: number } {
       mkdirSync(bigDir, { recursive: true });
       for (let i = 0; i < 4; i++) writeFileLines(path.join(bigDir, `f${i}.ts`), 3_000);
       const bigRows = countLeanTree(big);
+      // `flagged`, not `verdict?.includes(...)`: an absent verdict must read FALSE,
+      // and the optional-chain form biome suggests reads null as a pass.
       const verdict = checkLeanSets(bigRows, 5_000);
       assert(
-        verdict !== null && verdict.includes("combined 12010 vs cap 5000"),
-        `canary: 12,000 lines in a lean-nAMED DIRECTORY IS flagged red against a fixture cap (${verdict ?? "not flagged"}) — the same tree was green before this fix`,
+        flagged(verdict, "combined 12010 vs cap 5000"),
+        `canary: 12,000 lines in a lean-named DIRECTORY IS flagged red against a fixture cap (${verdict ?? "not flagged"}) — the same tree was green before this fix`,
       );
       assert(
         checkLeanSets(bigRows, 12_010) === null,
@@ -267,7 +277,10 @@ function siblings(sets: LeanSetCount[]): { total: number; files: number } {
   let verdictUnderHostileEnv: string | null | undefined;
   try {
     capUnderHostileEnv = HARD_CAP;
-    const over = [{ name: DIR_SET, total: 40_000, files: 1 }, { name: SIBLING_SET, total: 0, files: 1 }];
+    const over = [
+      { name: DIR_SET, total: 40_000, files: 1 },
+      { name: SIBLING_SET, total: 0, files: 1 },
+    ];
     verdictUnderHostileEnv = checkLeanSets(over);
   } finally {
     for (const key of envKeys) {

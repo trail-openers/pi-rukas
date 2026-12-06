@@ -37,7 +37,7 @@
  * (`checkLeanSets` refuses it) — one says the set could not be read, the other
  * that it was read and holds nothing.
  */
-import { type Dirent, readdirSync, readFileSync } from "node:fs";
+import { type Dirent, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -90,9 +90,7 @@ export type LeanSetCount = { name: string; total: number; files: number };
 
 /** `target` could not be read — the same words for both sets, both directions. */
 function unreadable(target: string, err: unknown): LeanCountError {
-  return new LeanCountError(
-    `${target} is not readable: ${(err as { code?: string }).code ?? err}`,
-  );
+  return new LeanCountError(`${target} is not readable: ${(err as { code?: string }).code ?? err}`);
 }
 
 /**
@@ -161,7 +159,7 @@ function siblingTotal(root: string): { total: number; files: number } {
     if (entry.isDirectory()) walkSources(full, add);
     else if (entry.isFile() && countsAsSource(entry.name)) {
       try {
-        add(full, entry.name);
+        add(full);
       } catch (err) {
         throw unreadable(full, err);
       }
