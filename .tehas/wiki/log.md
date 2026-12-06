@@ -39,6 +39,18 @@ Unknown:
 - docs: docs/lean.md, docs/headless.md, docs/configuration.md and docs/troubleshooting.md describe the direct-only lean. overview.md has no lean flow, so it is unchanged.
 - still in code, for the follow-up change: the loader still parses `verify.freezeCheck`, `verify.format` and budget rows for `specify` and `challenge`, and the preflight probe-containment switch (`lean/preflight-probe-switch.ts`) is still read with no probe writer behind it.
 
+## [2026-12-06] project command env: operator trust kept out | trail-openers/pi-rukas lean
+
+- what: a project command no longer inherits the operator's `safe.directory` entries, any `http.<url>.extraheader` git can see (the system config is not read, and every visible header key is reset by name), or an unbounded `.pi/worktree-setup` hook. The hook runs under a 10-minute wall clock and its process group is killed on expiry, reported as a named reason.
+- why: the project command environment (`lean-project-env.ts`) is the guard against the operator's forge login, and its header resets covered only the hosts the environment named. Each gap was reproduced first with a behavioural test (a real HTTP server for headers, a grandchild process for the hook).
+- docs: docs/troubleshooting.md (the hook contract) describes the wall clock. Known limit: the clone's header keys are read from the process's directory, so a clone the process is not running in is covered only when the environment names its host.
+
+## [2026-12-06] verify never green without an executed check | trail-openers/pi-rukas lean
+
+- what: lean's `verify` step (`extension/src/lean/verify.ts`) now throws a `VerifyInfraError` handback, reason `no check ran or passed at <head>`, instead of returning green when no check passed. While the roster passed no test, a `full` tier never counts as a passed check, pass or flake, and a `fast` tier counts as before: no tier configured or every tier excused over the base, no roster test passed at head, and no `command` criterion ran. A tier that passed on its HEAD re-run (a flake) counts as a passed check. The direct gate (`extension/src/lean-direct-verify.ts`) already answers `unknown` in that shape and is unchanged.
+- why: a gate checks executed evidence and silence is never a pass. A green over zero executed checks is a confident wrong answer that lands.
+- tests: `extension/smoke-tests/test-lean-verify-no-check-green.ts` (red before the fix, green after); `docs/lean.md` states the rule for the `verify` row.
+
 ## [2026-12-06] certified direct head may land behind a switch | trail-openers/pi-rukas lean
 
 - what: `PI_ENSEMBLE_LEAN_DIRECT_LAND` (off unless the literal `1`) lets a direct-only run whose review certificate is clean be marked ready by `review` (before `ci`), reach `ci`, and be merged by `land` on the certified head. The certificate judges the head's own quality only (gate, proof review, criteria, head identity); the merge grant, merge author and gate files are still judged by `land`, and the certificate records them for disclosure only.
@@ -52,3 +64,4 @@ Unknown:
 - why: operator decision: the 1.0 lean engine has one review, the proof review of the delivered head, and no verify gate that judges a head.
 - docs: docs/lean.md (flow, step table, merge and readiness rules), docs/headless.md (wording), docs/configuration.md (the review switch row removed, the certify row rewritten), docs/troubleshooting.md (verify-route entries removed, retired-route refusal added).
 - still open: the full-tier baseline excuse is disabled because no roster is recorded on the direct route, so a red full tier stands; the excuse machinery (verify-baseline*, ci-excuse) is now dead code. The handback's rewind branches and the publish fixture's inert `verify` option are not yet removed.
+
