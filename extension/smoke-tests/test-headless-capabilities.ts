@@ -11,7 +11,6 @@
  * not in `buildCapabilities` (or vice versa) is a drift — the caller would
  * be told one thing while the build does another.
  */
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { AGENTS_MD_FLAGS } from "../src/headless/agents-md.ts";
@@ -32,6 +31,12 @@ import { RESEARCH_FLAGS } from "../src/headless/research.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { WIKI_FLAGS } from "../src/headless/wiki.ts";
 import { WORK_LEAN_FLAGS, WORK_LEAN_VALUE_FLAGS } from "../src/headless/work-lean.ts";
+import {
+  execWrapperRows,
+  flagBeforeVerbRows,
+} from "./lib/headless-driver-guard-depth-tables.ts";
+import { HEADLESS_BIN } from "./lib/headless-driver-guard-fronts.ts";
+import { PASSED } from "./lib/headless-driver-guard-tables.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -434,40 +439,47 @@ assert(
   // (6) The child-shell guard's refusal examples in troubleshooting.md are
   // pinned by a NEGATIVE assertion: this ticket renames a verb, and a doc edit
   // must not quietly rewrite what the guard is documented to refuse. The three
-  // example commands must still read exactly as they do on origin/main, so this
-  // asserts they are UNCHANGED rather than that some new wording exists.
+  // example commands are pinned HERE, as literals, and the docs must still carry
+  // them exactly. No git access: the CI checkout has no origin/main ref, so a
+  // base-copy read would crash the file there — the literal is the pinned truth.
   {
     const entry = troubleshooting
       .split("\n### ")
       .find((s) => s.startsWith(`A child's \`pi-rukas-headless ${"work"} …\` was refused`));
     assert(entry !== undefined, "docs/troubleshooting.md still carries the child-refusal entry");
     if (entry === undefined) throw new Error("the child-refusal entry was removed from the docs");
-    const mainDocs = execFileSync("git", ["show", "origin/main:docs/troubleshooting.md"], {
-      encoding: "utf8",
-      cwd: ROOT,
-    });
-    const mainEntry = mainDocs
-      .split("\n### ")
-      .find((s) => s.startsWith(`A child's \`pi-rukas-headless ${"work"} …\` was refused`));
-    assert(mainEntry !== undefined, "origin/main carries the same child-refusal entry");
-    if (mainEntry === undefined) throw new Error("origin/main has no child-refusal entry to pin");
     // The three refusal examples: a driver flag before the verb, a wrapper inside
-    // a find -exec body, and a single-word watch payload.
-    const EXAMPLES = [
-      "pi-rukas-headless --json work 5",
-      "find . -exec sudo pi-rukas-headless work 5 \\;",
-      "watch 'pi-rukas-headless work 5'",
+    // a find -exec body, and a single-word watch payload. Each is the word-for-word
+    // shape of a row the guard's own refusal tables already pin (imported below),
+    // so a doc edit cannot drift from what the guard actually refuses.
+    const EXAMPLES: Array<[label: string, docsNeedle: string, tableCommand: string]> = [
+      [
+        "a driver flag before the verb",
+        `${HEADLESS_BIN} --json work 5`,
+        flagBeforeVerbRows().find(([label]) => label.startsWith("flag --json ‖ bin"))?.[1] ?? "",
+      ],
+      [
+        "a process wrapper inside a find -exec body",
+        `find . -exec sudo ${HEADLESS_BIN} work 5 \\;`,
+        execWrapperRows().find(([label]) => label.startsWith("find -exec § sudo § \\; § bin"))?.[1] ??
+          "",
+      ],
+      [
+        "a single-word watch payload",
+        `watch '${HEADLESS_BIN} work 5'`,
+        PASSED.find(([label]) => label === "watch holds the call as one opaque word")?.[1] ?? "",
+      ],
     ];
-    for (const example of EXAMPLES) {
+    for (const [label, needle, tableCommand] of EXAMPLES) {
       assert(
-        entry.includes(example) && mainEntry.includes(example),
-        `the guard's refusal example ${JSON.stringify(example)} is present and unchanged from origin/main`,
+        entry.includes(needle),
+        `the guard's refusal example (${label}) is still spelled exactly ${JSON.stringify(needle)}`,
+      );
+      assert(
+        tableCommand === needle,
+        `the refusal example (${label}) is the command the guard's own refusal table pins (table ${JSON.stringify(tableCommand)})`,
       );
     }
-    assert(
-      EXAMPLES.every((e) => entry.includes(e) === mainEntry.includes(e)),
-      "the guard's refusal examples are the same set on this branch as on origin/main",
-    );
   }
 }
 
