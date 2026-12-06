@@ -38,8 +38,9 @@
  * turns it off; read when the review step starts.
  *
  * A completed review's proven HIGH/CRITICAL regressions then go to the progress-bounded fix loop
- * (`lean-direct-proof-fix.ts`, `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX`); with none, or that switch at
- * `"0"`, the record is the disclose-only one above.
+ * (`lean-direct-proof-fix.ts`, `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX`), which the shipped default leaves
+ * off: with the switch not at `"1"`, or with nothing blocking, the record is the disclose-only one
+ * above.
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import type { ProofFacts } from "./lean-direct-certificate-read.ts";

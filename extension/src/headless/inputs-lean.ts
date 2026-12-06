@@ -11,8 +11,9 @@
  *
  * The rows live together because they share a reader convention as well as a
  * prefix: each is one exported predicate in `extension/src/lean/`, read at CALL
- * time, whose only off value is the literal `"0"` (`LEAN_DETECT_VERIFY` alone is
- * off by default and on only at `"1"`). A name goes here when its
+ * time, whose only off value is the literal `"0"` (two are off by default and on only at
+ * `"1"`: `LEAN_DETECT_VERIFY`, and `LEAN_DIRECT_PROOF_FIX`, whose fix loop moves the head and is
+ * bought deliberately). A name goes here when its
  * reader lives under `lean/`; the builders are `entry.ts`'s.
  */
 
@@ -88,9 +89,12 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // (red at the base, green at the head; with none the head is not moved), then one fixer per round in
   // the run's worktree, a round kept only when a blocking check turns green, no witness, green check or
   // guard turns red and the direct gate is no worse; a `DISPUTE:` quoting one complete sentence of the
-  // issue takes a finding out. The second round in a row without progress ends it. `0` is the disclose-only review. The reader is `leanDirectProofFixEnabled` in
+  // issue takes a finding out. The second round in a row without progress ends it. OFF by default, the
+  // shipped behaviour being the disclose-only review: only the literal `1` buys the witness and fixer
+  // children, and with the variable absent, `0`, `""`, `true` or any other spelling the head is never
+  // moved. The reader is `leanDirectProofFixEnabled` in
   // lean-direct-proof-fix.ts.
-  flag("LEAN_DIRECT_PROOF_FIX", true),
+  flag("LEAN_DIRECT_PROOF_FIX", false),
   // A direct-only run's review is ONE reviewer that writes a check per finding in a scratch tree; the
   // driver runs each check three times and discloses every finding; the head moves only through
   // LEAN_DIRECT_PROOF_FIX above. `0` runs the adversarial + six-lens review. The reader is

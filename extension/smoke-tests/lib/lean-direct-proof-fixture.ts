@@ -87,8 +87,9 @@ export async function direct(
   over: Partial<ReviewDeps> = {},
   arrange: (repoRoot: string) => void = () => {},
   onCtx: (ctx: ReturnType<typeof ctxFor>) => void = () => {},
-  /** More env for the step; by default the fix loop is off, so these rows are #2741's arm. */
-  env2: Record<string, string | undefined> = { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" },
+  /** More env for the step; the shipped default leaves the fix loop off, so these rows are #2741's
+   *  arm. A row that wants the loop passes `ON` (the literal `1`) here. */
+  env2: Record<string, string | undefined> = { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: undefined },
   /** What runs the review step; an engine row drives the whole run around it. */
   step: typeof runStep = runStep,
   suite: "green" | "none" = "green",

@@ -6,8 +6,8 @@ import type { BuildDispatch } from "../../src/lean/build-types.ts";
 import { put } from "./lean-build-fixture.ts";
 import { type DispatchSpec, git, result } from "./lean-review-fixtures.ts";
 
-/** The fix loop on. */
-export const ON = { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: undefined };
+/** The fix loop on — only the literal `1` buys it, so every row that wants it sets it. */
+export const ON = { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "1" };
 export const ISSUE =
   "Make add() add its two numbers.\n\nThe value of a must stay 1 for every caller.\n";
 

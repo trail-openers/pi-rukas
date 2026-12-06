@@ -3,8 +3,9 @@
  * check red at the head and green at the base, both run by the driver) are fixed in a loop bounded by
  * progress, never by minutes (#2751).
  *
- * The proof review (`lean-direct-proof-review.ts`) itself only discloses. With
- * `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX` on (the shipped default), once it completes:
+ * The proof review (`lean-direct-proof-review.ts`) itself only discloses, and that is the shipped
+ * default: with `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX` not at `"1"` the review's findings are disclosed
+ * and the head is never moved. With it at `"1"`, once the review completes:
  *
  *  1. The BLOCKING set is every HIGH or CRITICAL finding whose check is red on an assertion in every
  *     run at the head and GREEN at the base. A finding red at the base too, or unproven, is disclosed
@@ -80,9 +81,13 @@ import {
 } from "./lean/step-budget.ts";
 import { provisionWorktree } from "./worktree-provision.ts";
 
-/** Whether a direct-only run's proven HIGH/CRITICAL findings are fixed. Only `"0"` turns it off. */
+/**
+ * Whether a direct-only run's proven HIGH/CRITICAL findings are fixed. Off unless the variable is
+ * the literal `1`: the review is disclose-only with the variable absent, and `0`, `""`, `true` or any
+ * other spelling leave it off — a loop that moves the head is bought deliberately, not by default.
+ */
 export function leanDirectProofFixEnabled(): boolean {
-  return process.env.PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX !== "0";
+  return process.env.PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX === "1";
 }
 
 type Judged = { finding: ProofFinding; verdict: ProofVerdict };

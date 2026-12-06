@@ -380,8 +380,12 @@ for (const [tag, severity, check] of [
   );
   const inputs = readFileSync(path.join(root, "src", "headless", "inputs-lean.ts"), "utf8");
   assert(
-    inputs.includes('flag("LEAN_DIRECT_PROOF_FIX", true)'),
-    "(X7) the headless flag is declared",
+    inputs.includes('flag("LEAN_DIRECT_PROOF_FIX", false)'),
+    "(X7) the headless flag is declared off by default",
+  );
+  assert(
+    row !== undefined && /OFF by default/.test(row) && /literal `1`/.test(row),
+    "(X7) the docs row says the loop is off by default and `1` turns it on",
   );
 }
 
