@@ -438,10 +438,21 @@ export function registerWorkLeanCommand(pi: ExtensionAPI): void {
     description:
       "<issue> [--timeout <minutes>] — run the lean /work engine. Classic flags (--restart, --merge, --allow-protected) → /work-classic.",
     handler: async (args: string, ctx: ExtensionCommandContext) => {
-      const classic = CLASSIC_ONLY.find((flag) => args.includes(flag));
-      if (classic !== undefined) {
+      // Each TOKEN is judged, never a substring of the argument string: a token
+      // that merely contains a classic word (`--restart-foo`) is not the classic
+      // flag, and refusing it as one would send an operator to a verb that
+      // refuses it too. Exact match on the split, and nothing else.
+      const classic = classifyWorkArgs(args);
+      if (classic.classic !== undefined) {
         ctx.ui.notify(
-          `${classic} belongs to the classic driver — run /work-classic ${args.trim()} (the lean /work takes one issue number)`,
+          `${classic.classic} belongs to the classic driver — run /work-classic ${args.trim()} (the lean /work takes one issue number)`,
+          "warning",
+        );
+        return;
+      }
+      if (classic.unknown !== undefined) {
+        ctx.ui.notify(
+          `${classic.unknown} is not a /work argument (the lean /work takes one issue number and --timeout <minutes>)`,
           "warning",
         );
         return;
@@ -453,6 +464,37 @@ export function registerWorkLeanCommand(pi: ExtensionAPI): void {
 
 /** The arguments `/work` refuses because only the classic driver implements them. */
 const CLASSIC_ONLY = ["--restart", "--merge", "--allow-protected"] as const;
+
+/**
+ * What one `/work` argument string is: a classic flag, an unknown token, or a run.
+ *
+ * `/work` publishes one flag (`--timeout <minutes>`) and one positional (an
+ * issue number), so the judgement is done on the WHOLE token — `--restart-foo`
+ * is unknown, not the classic `--restart`, and a substring match here would
+ * refuse a token the lean parser would simply not recognise, with prose that
+ * sends the operator to a verb which refuses it as well. `known` is unused by
+ * the caller and is not part of this contract, so only what is read is returned.
+ */
+export function classifyWorkArgs(args: string): { classic?: string; unknown?: string } {
+  const tokens = args
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t !== "");
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i] as string;
+    const classic = CLASSIC_ONLY.find((flag) => tok === flag);
+    if (classic !== undefined) return { classic };
+    if (/^\d+$/.test(tok)) continue;
+    if (tok === "--timeout") {
+      // The minutes are the flag's value, not a token of its own — judging it
+      // here would call `5` an unknown argument for a flag that takes it.
+      i++;
+      continue;
+    }
+    return { unknown: tok };
+  }
+  return {};
+}
 
 /** One interactive lean run, driven from a slash command's argument string. */
 async function runLeanCommand(
