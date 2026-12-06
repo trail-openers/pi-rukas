@@ -13,6 +13,7 @@
  * at load.
  */
 import type { execp } from "../exec.ts";
+import { withCallerVerify } from "../lean-caller-verify.ts";
 import { detectVerify, leanDetectVerifyEnabled } from "./config-detect.ts";
 import { validateTestDir, validateTestGlob } from "./config-test-location.ts";
 import { DERIVE_DEFAULT_BUDGET } from "./derive-budget.ts";
@@ -22,10 +23,10 @@ import { SPEC_INTAKE_VALUES, type SpecIntake } from "./spec-intake-switch.ts";
 export interface Budget {
   turns: number;
   tokens: number;
-  minutes: number;
+  /** Absent (or 0) means no minute bound: only a host deadline bounds the child (#2753). */
+  minutes?: number;
 }
 
-/** 0 means "unbounded" for turns and tokens, "no bound" is never minutes. */
 export interface WorkConfig {
   version: 1;
   autoMerge: boolean;
@@ -204,18 +205,19 @@ async function gitType(
 
 /**
  * Per-state ceilings, each bounding ONE CHILD and never a step's total. `tokens` counts all usage including
- * cache re-reads (~150k per turn measured), which is why the 400-turn rows carry 60M. A child's own bound knob
- * can only lower `minutes`, never raise it. `ci`'s minutes is the verify tier timeout, not a child bound.
+ * cache re-reads (~150k per turn measured), which is why the 400-turn rows carry 60M. The four step rows ship
+ * no `minutes` (#2753): a minute guess cannot know the endpoint's speed, so only a repository's own row or the
+ * host deadline bounds those children. `ci`'s minutes is the verify tier timeout, not a child bound.
  *
  * `0` means "no bound" for turns and tokens. An operator's `budgets.ci.minutes` of `0` would be an
  * immediately-expired wait, so `ciMinutes` in `lean/ci.ts` takes a non-positive `ci` minutes as the shipped
  * default.
  */
 export const DEFAULT_BUDGETS: Readonly<Record<string, Budget>> = Object.freeze({
-  specify: Object.freeze({ turns: 400, tokens: 60_000_000, minutes: 20 }),
-  build: Object.freeze({ turns: 400, tokens: 60_000_000, minutes: 45 }),
-  challenge: Object.freeze({ turns: 400, tokens: 60_000_000, minutes: 15 }),
-  review: Object.freeze({ turns: 400, tokens: 60_000_000, minutes: 30 }),
+  specify: Object.freeze({ turns: 400, tokens: 60_000_000 }),
+  build: Object.freeze({ turns: 400, tokens: 60_000_000 }),
+  challenge: Object.freeze({ turns: 400, tokens: 60_000_000 }),
+  review: Object.freeze({ turns: 400, tokens: 60_000_000 }),
   ci: Object.freeze({ turns: 0, tokens: 0, minutes: 30 }),
   // Its own row so an operator can price and bound a drafting pass without touching a build step's ceiling.
   derive: DERIVE_DEFAULT_BUDGET,
@@ -240,8 +242,8 @@ function firstLine(content: string): string | undefined {
 }
 
 /**
- * The shipped defaults plus the own, validated keys of the file's `budgets`. Assembles by copying the three
- * named fields rather than spreading, which is what keeps a prototype-polluting key out of the result.
+ * The shipped defaults plus the own, validated keys of the file's `budgets`. A file row is copied by its three
+ * named fields rather than spread, which is what keeps a prototype-polluting key out of the result.
  */
 function mergeBudgets(
   overrides: Partial<Record<string, Budget>> | undefined,
@@ -251,18 +253,15 @@ function mergeBudgets(
   // `undefined` at runtime for an unknown key — these keys all come from `Object.keys`.
   for (const state of Object.keys(DEFAULT_BUDGETS)) {
     const base = DEFAULT_BUDGETS[state] as Budget;
-    merged[state] = { turns: base.turns, tokens: base.tokens, minutes: base.minutes };
+    merged[state] = { ...base };
   }
   for (const [state, budget] of Object.entries(overrides ?? {})) {
     const base = DEFAULT_BUDGETS[state] as Budget | undefined;
     if (!Object.hasOwn(DEFAULT_BUDGETS, state) || budget === undefined || base === undefined)
       continue;
-    // Explicit fields, each defaulted to the shipped number: an omitted member means "keep the default".
-    merged[state] = {
-      turns: budget.turns ?? base.turns,
-      tokens: budget.tokens ?? base.tokens,
-      minutes: budget.minutes ?? base.minutes,
-    };
+    // Named fields, each defaulted to the shipped row; a `minutes` nobody set stays ABSENT, never 0 (#2753).
+    const { turns = base.turns, tokens = base.tokens, minutes = base.minutes } = budget;
+    merged[state] = minutes === undefined ? { turns, tokens } : { turns, tokens, minutes };
   }
   return merged;
 }
@@ -282,7 +281,7 @@ function checkBudget(where: string, v: unknown): string | undefined {
 }
 
 /** The whole schema. Returns the reason the file is invalid, or undefined. */
-function validate(obj: unknown): string | undefined {
+export function validate(obj: unknown): string | undefined {
   if (typeof obj !== "object" || obj === null || Array.isArray(obj))
     return ".pi/work.json must be a JSON object";
   const o = obj as Record<string, unknown>;
@@ -428,10 +427,10 @@ async function gitShow(
 }
 
 /**
- * Load the run's config from the base commit. `baseSha` is required rather than "current": every read in the
+ * Read the committed config at the base commit. `baseSha` is required rather than "current": every read in the
  * run is against that one commit, so config, doctrine and code all describe the same tree.
  */
-export async function loadWorkConfig(
+async function committedConfig(
   exec: ConfigExec,
   repoRoot: string,
   baseSha: string,
@@ -489,3 +488,9 @@ export async function loadWorkConfig(
         }),
   };
 }
+
+/** Load the run's config: the committed one, the caller's commands in its gaps (`lean-caller-verify.ts`). */
+export const loadWorkConfig: typeof committedConfig = async (exec, repoRoot, baseSha) =>
+  withCallerVerify(await committedConfig(exec, repoRoot, baseSha), async () =>
+    firstLine((await gitShow(exec, repoRoot, `${baseSha}:.pi/verify-cmd`)) ?? ""),
+  );

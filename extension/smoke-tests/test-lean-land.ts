@@ -58,6 +58,8 @@ function evidence(over: Partial<MergeEvidence> = {}): MergeEvidence {
 		failing: [],
 		inconclusive: [],
 		author: LEAN_FIXTURE_AUTHOR,
+		baseBranch: "main",
+		crossRepository: false,
 		...over,
 	};
 }
@@ -105,6 +107,10 @@ async function run(
 				throw new Error("branch protection refused it");
 		},
 		stateAfter: async () => (c.after === undefined ? "MERGED" : c.after),
+		toDraft: async () => {},
+		// The grant is autoMerge in these cases: a judge call would be a fault of the case.
+		judge: () => () => Promise.reject(new Error("this case asks no policy judge")),
+		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
 		loadConfig: async () => {
 			if (c.configFails === true)
 				throw new Error("git show .pi/work.json: unable to read");
@@ -327,6 +333,7 @@ async function run(
 		},
 		merge: async () => {},
 		stateAfter: async () => "MERGED",
+		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
 		loadConfig: async () => ({ autoMerge: true }),
 		checkAuthor: async () => ({
 			ok: false,
@@ -370,6 +377,7 @@ async function run(
 		openPr: async () => 42,
 		merge: async () => {},
 		stateAfter: async () => "MERGED",
+		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
 		loadConfig: async () => ({ autoMerge: true }),
 		checkAuthor: async (_repo: string, base: string, author: AuthorRead) => {
 			seenBase = base;

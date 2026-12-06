@@ -19,11 +19,12 @@
 import { isFullCommitSha } from "./commit-sha.ts";
 import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import type { DirectVerifyRecord } from "./lean-direct-fields.ts";
+import { directVerdictOf } from "./lean-roster-no-pass.ts";
 import type { Step } from "./lean/state.ts";
 import { newestDecided } from "./lean/state.ts";
 
 /** What a gate recorded about the spec's `command` criteria, by criterion id — the two maps the
- * acceptance table tabulates and `publish` holds a direct head to. */
+ * acceptance table and `publish`'s PR body tabulate. */
 export interface CommandRecord {
   /** The ids the gate EXECUTED and that exited 0. */
   commandCriteria?: Record<string, string>;
@@ -36,8 +37,8 @@ export interface CommandRecord {
 export type NoCertification = "red" | "none";
 
 /** The certification: the commit a gate came back green about, the `command` maps it recorded beside
- * that verdict, and `certifier` to tell the provenances apart — which `publish` reads, because an
- * unrun `command` criterion REFUSES a direct-certified push but only DRAFTS a verify-certified one. */
+ * that verdict, and `certifier` to tell the provenances apart. An unrun `command` criterion DRAFTS the
+ * PR on either provenance; it never refuses the push (a refusal there kept a finished head local). */
 export type Certification = CommandRecord & {
   head: string;
   certifier: "verify" | "direct";
@@ -74,7 +75,8 @@ function directCertification(
   record: DirectVerifyRecord | undefined,
   head: string | undefined,
 ): Certification | undefined {
-  if (record?.verdict !== "green") return undefined;
+  // A record written before the gate refused it: a green no passing test stands behind is none.
+  if (record === undefined || directVerdictOf(record) !== "green") return undefined;
   if (typeof head !== "string" || !isFullCommitSha(head)) return undefined;
   return { head, certifier: "direct", ...reasonOf(record.reason), ...commandsOf(record) };
 }
@@ -126,7 +128,23 @@ export const RED_VERIFY_ANCHOR =
 export const NO_GATE_ANCHOR =
   "Verified head: none — no decided green `verify` step of this run named one.";
 export const DIRECT_VERIFY_ANCHOR =
-  "Verified head: none — this run was delivered by the direct attempt, whose own gate named one.";
+  "Verified head: none — no `verify` step judged this run, and its direct gate has no green for this head.";
+
+/**
+ * The one sentence about a head only the direct gate came back green at. A direct green is not a verified
+ * head, so every surface that mentions it (the acceptance table, the PR body, the handback) quotes this.
+ */
+export const directGreenAt = (head: string): string =>
+  `no \`verify\` step judged this head; direct gate green at \`${head.slice(0, HEAD_CLIP)}\``;
+
+/** {@link directGreenAt} for the head the newest direct step delivered, or `undefined` without a green. */
+export function directGreenOf(steps: Step[]): string | undefined {
+  const head = newestDecided(steps, "direct")?.outcome?.directHead;
+  const gate = typeof head === "string" ? certification(steps, head) : undefined;
+  return gate !== undefined && "head" in gate && gate.certifier === "direct"
+    ? directGreenAt(gate.head)
+    : undefined;
+}
 
 /** Head clips to the 12 every lean reason line prints. */
 const HEAD_CLIP = 12;

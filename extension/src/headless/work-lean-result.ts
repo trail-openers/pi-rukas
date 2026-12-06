@@ -1,7 +1,8 @@
 /**
  * headless/work-lean-result — the schema-5 projection of ONE lean run
  * (#1920 slice B). Pure: reads a `LeanRun` and its exit code, never writes,
- * never shells out.
+ * never shells out. Every text of the run is shown through `publicWords` before anything is
+ * clipped: a host may post any field.
  *
  * `work-lean` used to answer a host with its own document (`subcommand`,
  * `issue`, `exitCode`, `state`, `summary`, `steps`, `prUrl`). A host that
@@ -45,9 +46,17 @@
  */
 
 import { redactClip } from "../decision-log.ts";
+import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
+import { eachText, publicWords } from "../lean-public-words.ts";
 import { RED_TEST_GAP } from "../lean/specify-attempt.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
-import { type LeanRun, type Outcome, REPORT_STATES, type Step } from "../lean/state.ts";
+import {
+  type LeanRun,
+  type Outcome,
+  REPORT_STATES,
+  type Step,
+  newestDecided,
+} from "../lean/state.ts";
 import { budgetSentence, budgetTrio } from "../lean/step-budget.ts";
 import type { DispatchUsageRow } from "../lean/step-budget.ts";
 import { leanUsage } from "../lean/usage-sum.ts";
@@ -62,14 +71,10 @@ import {
   type StepTiming,
   handoffOf,
 } from "./result.ts";
+import { type LeanOnly, leanFields } from "./work-lean-fields.ts";
 import { leanGates, reviewBoundSentence } from "./work-lean-gates.ts";
 import { leanHandoff } from "./work-lean-handoff.ts";
 import { prStateOf, prUrlOf, publishedHeadOf, reviewCompleteOf } from "./work-lean-pr.ts";
-
-/** The full head the newest `review` fix wave started from, saved by the review step before its
- * fixer ran (`holdPreFixHead`, `lean/review-log.ts`); absent when no review recorded one. Lean-only,
- * so it is typed here rather than on the shared `IssueResult`. */
-type LeanOnly = { preFixHead?: string };
 
 /** What `work` reports for a finished PR waiting on a person (#1675's vocabulary). */
 const AWAITING = "awaiting-human-merge";
@@ -129,6 +134,7 @@ function newestFailureStep(steps: Step[]): Step | undefined {
       kind === "refused" ||
       kind === "setup" ||
       kind === "no-spec" ||
+      kind === "no-runner" ||
       kind === RED_TEST_GAP
     )
       return steps[i];
@@ -179,7 +185,8 @@ function lastRole(steps: Step[]): string | undefined {
  *      those three. A breach the run survived — a `challenge` ceiling the table
  *      carried past on its way to `verify` (#1883) — is older than the newest
  *      working step, so position, not prose, decides;
- *   3. otherwise scan the WHOLE log backwards for the newest step whose own
+ *   3. a `ready` refusal whose rules are the deriving child's questions is `needs-decision`;
+ *   4. otherwise scan the WHOLE log backwards for the newest step whose own
  *      outcome reports a failure and map it: `setup` → `setup` (`ready` refused
  *      the repository), `no-spec` → `no-spec` (`ready` refused an issue with no
  *      `pi-spec v1` block and derived none), `red-test-gap` → `red-test-gap` (`specify`'s own child left a
@@ -189,7 +196,7 @@ function lastRole(steps: Step[]): string | undefined {
  *      `exhausted`/`refused` → `process` (out of rounds, or the forge refused —
  *      neither judges the code, none is transient). Its `message` is the
  *      outcome's own reason or message, or a fallback naming the state and kind;
- *   4. if no such step exists the run said nothing about failing: `undefined`.
+ *   5. if no such step exists the run said nothing about failing: `undefined`.
  *
  * `step` is always `"handoff"` and `role` names the child a host blames — the
  * last row of the step whose ceiling fired on a budget failure, otherwise the
@@ -217,6 +224,7 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
   // different children. Otherwise it is the last child of the newest step that
   // dispatched at all.
   let blamed: DispatchUsageRow | undefined;
+  const questions = decisionQuestions(steps);
   if (worked !== undefined && fired !== undefined) {
     failure = {
       kind: "timeout",
@@ -236,6 +244,9 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
         killCause: "child-bound",
       }).cause;
     }
+  } else if (questions !== undefined) {
+    // The questions without their quotes: three at their bound fit, and the report carries the quotes.
+    failure = { kind: NEEDS_DECISION, message: redactClip(questions.join("; "), TEXT_MAX) };
   } else {
     const step = newestFailureStep(steps);
     if (step === undefined) return undefined;
@@ -253,7 +264,7 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
             ? // `ready` refused the repository's setup: the one kind a host falls back on.
               "setup"
             : kind === "no-spec"
-              ? // The issue carries no block: a host runs another driver on it.
+              ? // The issue carries no block: the plan driver writes one.
                 "no-spec"
               : kind === "error"
                 ? // A handler threw: the engine recorded its message and handed back.
@@ -269,6 +280,8 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
       message: redactClip(message, TEXT_MAX),
     };
   }
+  const withheld = newestDecided(steps, "handback")?.outcome?.withheld;
+  if (withheld !== undefined) failure.message = withheld;
   failure.step = LEAN_FAILURE_STEP;
   const role = blamed?.role ?? lastRole(steps);
   if (role !== undefined) failure.role = role;
@@ -362,8 +375,11 @@ function resultUsageOf(steps: Step[]): ResultUsage {
  * from the run's own record; a field with no lean counterpart is absent rather
  * than guessed — which is why there is no `prNumber` (the lean forge adapter
  * returns a URL, not a number) and no `parkReason` (no lean step records one).
+ *
+ * `repoRoot` is what `<repo>` stands for; without it only the home directory is rewritten.
  */
-export function leanIssueResult(run: LeanRun, code: number): IssueResult {
+export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): IssueResult {
+  const run = eachText(raw, (text) => publicWords(text, repoRoot));
   const steps = run.steps;
   const prUrl = prUrlOf(steps);
   const status = leanStatus(run, code);
@@ -395,6 +411,7 @@ export function leanIssueResult(run: LeanRun, code: number): IssueResult {
     prState,
   };
   if (cap !== undefined) result.cap = cap;
+  Object.assign(result, leanFields(run, TEXT_MAX));
   // R3: A review that stopped at its clock still hands back 10 with a ready PR, so
   // nothing else in this projection says "some lanes were never judged" — and a host
   // deciding whether to merge reads this document, not stderr. Read off the step log
@@ -454,12 +471,13 @@ export function leanIssueResult(run: LeanRun, code: number): IssueResult {
 export function leanResultDocument(
   run: LeanRun,
   code: number,
+  repoRoot?: string,
 ): { exitCode: number; doc: Record<string, unknown> } {
   return {
     exitCode: code,
     doc: {
       schemaVersion: RESULT_SCHEMA_VERSION,
-      issues: [leanIssueResult(run, code)],
+      issues: [leanIssueResult(run, code, repoRoot)],
     },
   };
 }

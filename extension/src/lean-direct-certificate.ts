@@ -1,0 +1,289 @@
+/**
+ * lean-direct-certificate — the SHADOW certificate of a direct head (#2676): would this head be
+ * allowed to land without a person, and if not, every reason why. It decides nothing. No step, route,
+ * PR call or report reads it; the one effect is the `directCertificate` on the `review` step's outcome.
+ *
+ * `certify` is the whole rule, over structured facts only (`lean-direct-certificate-read.ts` gathers
+ * them), never over a reason's text. A fact nobody could read withholds, like a bad one, with two
+ * exceptions this route has no read for: the PR's head and its author, recorded as `null`. The
+ * project's CI is the certificate's other half and runs after `review`, so it is not in the record.
+ *
+ * Whether an unproven HIGH or CRITICAL finding withholds is an open operator question, so `certified`
+ * holds both answers, and `withheldOnlyByUnproven` names the heads the question is about.
+ *
+ * On load the record is rebuilt from its facts and must come out byte for byte, seal included: a
+ * hand-edited record, one written under another rule, and garbage are each DROPPED, which reads as no
+ * certificate. Dropped and not refused, because a record nothing reads must not stop a run from
+ * resuming. The seal finds an edit; it is a plain digest, not a signature.
+ */
+import { createHash } from "node:crypto";
+import {
+  type DirectMoved,
+  type DirectRoster,
+  directRoster,
+  isDirectHead,
+  isSeconds,
+} from "./lean-direct-fields.ts";
+import { compactPassedNothing } from "./lean-roster-no-pass.ts";
+import type { LeanState } from "./lean/state.ts";
+
+/** Raised whenever the rule or the shape changes, so an older record is not read as a newer one's. */
+const SCHEMA = 3;
+
+/** Every reason a head gets no certificate, in the order `causes` lists them. */
+export const CERTIFICATE_CAUSES = [
+  "gate-absent",
+  "gate-red",
+  "gate-unknown",
+  "gate-unreadable",
+  "certify-switched-off",
+  "gate-cut",
+  "gate-not-at-head",
+  "roster-missing",
+  "roster-no-pass",
+  "roster-land-rule",
+  "review-switched-off",
+  "review-incomplete",
+  "ref-moved",
+  "finding-unfixed",
+  "finding-remaining",
+  "finding-disputed",
+  "unproven-high-critical",
+  "criteria-unread",
+  "manual-criterion",
+  "command-criterion-not-passed",
+  "sha-unread",
+  "shas-differ",
+  "auto-merge-off",
+  "author-not-allowed",
+  "touched-files-unread",
+  "touches-gate-file",
+] as const;
+export type CertificateCause = (typeof CERTIFICATE_CAUSES)[number];
+
+const VERDICTS = ["green", "red", "unknown", "absent", "unreadable"] as const;
+const GATES = ["direct", "fix-loop"] as const;
+const COMMAND_RESULTS = ["passed", "not-run", "unrecorded"] as const;
+/** The seven commits that must be one commit, and the one no step of this route reads. */
+const SHAS = ["direct", "gate", "reviewed", "published", "origin", "worktree", "pr"] as const;
+const REVIEW_FLAGS = ["switchedOff", "complete", "refMoved"] as const;
+const REVIEW_COUNTS = ["blocking", "unfixed", "disputed", "unproven", "refused"] as const;
+
+/** How many gate-file paths the record names, and how long each may be. */
+const PATHS_MAX = 50;
+const PATH_MAX_CHARS = 300;
+
+export interface CertificateFacts {
+  /** The head the step delivers: the direct head, or the newest one the fix loop accepted. */
+  head: string | null;
+  /**
+   * The gate's reading and the commit it was taken at: the `direct` step's record, or, once the fix loop
+   * moved the head, the loop's own reading of the head it ended on. The first is never evidence about a
+   * moved head. `unreadable` is a record the state loader would refuse: nothing else of it is carried.
+   * `certifySwitchedOff`: `PI_ENSEMBLE_LEAN_DIRECT_CERTIFY` was `0`, so no direct green certifies a head.
+   */
+  gate: {
+    from: (typeof GATES)[number];
+    head: string | null;
+    verdict: (typeof VERDICTS)[number];
+    cut: boolean;
+    certifySwitchedOff: boolean;
+    legSeconds: Record<string, number> | null;
+    roster: DirectRoster | null;
+  };
+  /** `null`: no readable spec. `commands` is every `command` criterion, `unrecorded` in
+   *  neither of the gate's two maps, which is what a failed run leaves; `manual` and `test` are counts. */
+  criteria: {
+    commands: Record<string, (typeof COMMAND_RESULTS)[number]>;
+    manual: number;
+    test: number;
+  } | null;
+  /**
+   * `blocking`: proven HIGH/CRITICAL regressions left. `unfixed`: those of them no witness covers.
+   * `disputed`: findings the fixer disputed. `unproven`: HIGH/CRITICAL findings no check proved, the
+   * refused ones and the ones whose check passed included. `refused`: checks of any severity the driver
+   * would not run. `witnesses`: `null` when nobody was asked for one.
+   */
+  review: Record<(typeof REVIEW_FLAGS)[number], boolean> &
+    Record<(typeof REVIEW_COUNTS)[number], number> & { witnesses: number | null };
+  autoMerge: boolean | null;
+  authorAllowed: boolean | null;
+  /** The gate files `base..head` touches; `null` when the range could not be read. */
+  gateFiles: string[] | null;
+  shas: Record<(typeof SHAS)[number], string | null>;
+}
+
+export interface DirectCertificate extends CertificateFacts {
+  schema: typeof SCHEMA;
+  /** The answer under each reading of an unproven HIGH/CRITICAL finding. */
+  certified: { unprovenWithholds: boolean; unprovenDisclosed: boolean };
+  /** Withheld, and for nothing but an unproven HIGH/CRITICAL finding. */
+  withheldOnlyByUnproven: boolean;
+  causes: CertificateCause[];
+  /** All seven one commit; `null` when those that were read agree and one was not read. */
+  shasEqual: boolean | null;
+  seal: string;
+}
+
+/** What only a direct-only run's `review` step records on its outcome. */
+export interface DirectReviewFields {
+  /** The SHADOW certificate, which no step reads. */
+  directCertificate?: DirectCertificate;
+  /** The head the branch moved to after the direct step. Absent: it did not move. */
+  directMoved?: DirectMoved;
+}
+
+function shasEqualOf(shas: CertificateFacts["shas"]): boolean | null {
+  const read = SHAS.map((s) => shas[s]).filter((s) => s !== null);
+  if (new Set(read).size > 1) return false;
+  return read.length === SHAS.length ? true : null;
+}
+
+/** The whole rule: each cause and the facts that raise it. */
+function holds(f: CertificateFacts): Record<CertificateCause, boolean> {
+  const { gate, review, criteria, shas } = f;
+  const roster = gate.roster;
+  return {
+    "gate-absent": gate.verdict === "absent",
+    "gate-red": gate.verdict === "red",
+    "gate-unknown": gate.verdict === "unknown",
+    "gate-unreadable": gate.verdict === "unreadable",
+    "certify-switched-off": gate.certifySwitchedOff,
+    "gate-cut": gate.cut,
+    "gate-not-at-head":
+      gate.head !== shas.gate ||
+      (gate.head !== null &&
+        f.head !== null &&
+        (gate.head !== f.head || (gate.from === "direct" && gate.head !== shas.direct))),
+    // A green no test stands behind is no green: the same line `land` draws for a `verify`.
+    "roster-missing": roster === null || roster.total < 1,
+    // Every test it ran failed at head: excused at base or not, none of them judged the head.
+    "roster-no-pass": roster !== null && roster.total >= 1 && compactPassedNothing(roster),
+    "roster-land-rule":
+      roster !== null &&
+      (roster.baseVersionRed > 0 || (roster.editedFiles.length > 0 && roster.failed > 0)),
+    "review-switched-off": review.switchedOff,
+    "review-incomplete": !review.complete,
+    "ref-moved": review.refMoved,
+    "finding-unfixed": review.unfixed > 0,
+    "finding-remaining": review.blocking > 0,
+    "finding-disputed": review.disputed > 0,
+    "unproven-high-critical": review.unproven > 0,
+    "criteria-unread": criteria === null,
+    "manual-criterion": criteria !== null && criteria.manual > 0,
+    "command-criterion-not-passed":
+      criteria !== null && Object.values(criteria.commands).some((r) => r !== "passed"),
+    "sha-unread": f.head === null || SHAS.some((s) => s !== "pr" && shas[s] === null),
+    "shas-differ": shasEqualOf(shas) === false,
+    "auto-merge-off": f.autoMerge !== true,
+    "author-not-allowed": f.authorAllowed === false,
+    "touched-files-unread": f.gateFiles === null,
+    "touches-gate-file": f.gateFiles !== null && f.gateFiles.length > 0,
+  };
+}
+
+/** The certificate of `facts`, or why there is none. */
+export function certify(facts: CertificateFacts): DirectCertificate {
+  const raised = holds(facts);
+  const causes = CERTIFICATE_CAUSES.filter((c) => raised[c]);
+  const withheldOnlyByUnproven = causes.length === 1 && raised["unproven-high-critical"];
+  const body = {
+    schema: SCHEMA,
+    certified: {
+      unprovenWithholds: causes.length === 0,
+      unprovenDisclosed: causes.length === 0 || withheldOnlyByUnproven,
+    },
+    withheldOnlyByUnproven,
+    causes,
+    shasEqual: shasEqualOf(facts.shas),
+    ...facts,
+  } as const;
+  return { ...body, seal: createHash("sha256").update(JSON.stringify(body)).digest("hex") };
+}
+
+type Raw = Record<string, unknown>;
+const isMap = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
+const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const isFlagOrNull = (v: unknown): v is boolean | null => v === null || typeof v === "boolean";
+const isShaOrNull = (v: unknown): v is string | null => v === null || isDirectHead(v);
+
+/** The gate-file paths as the record holds them: bounded, so a wide change cannot grow the run record. */
+export const boundedPaths = (paths: readonly string[]): string[] =>
+  paths.slice(0, PATHS_MAX).map((p) => p.slice(0, PATH_MAX_CHARS));
+
+/** How many keys each part has. Each is checked by name, so one more is a key the rule never wrote. */
+const KEYS = { gate: 7, criteria: 3, review: REVIEW_FLAGS.length + REVIEW_COUNTS.length + 1 };
+const hasKeys = (v: Raw, n: number): boolean => Object.keys(v).length === n;
+
+/** Is every fact of a loaded record the shape `certify` reads? */
+function hasFacts(v: Raw): v is Raw & CertificateFacts {
+  const { gate, criteria, review, gateFiles, shas } = v;
+  return (
+    isShaOrNull(v.head) &&
+    isMap(gate) &&
+    hasKeys(gate, KEYS.gate) &&
+    VERDICTS.some((one) => one === gate.verdict) &&
+    GATES.some((one) => one === gate.from) &&
+    isShaOrNull(gate.head) &&
+    typeof gate.cut === "boolean" &&
+    typeof gate.certifySwitchedOff === "boolean" &&
+    (gate.legSeconds === null || isSeconds(gate.legSeconds)) &&
+    (gate.roster === null || directRoster(gate.roster) !== undefined) &&
+    (criteria === null ||
+      (isMap(criteria) &&
+        hasKeys(criteria, KEYS.criteria) &&
+        isMap(criteria.commands) &&
+        Object.values(criteria.commands).every((r) => COMMAND_RESULTS.some((one) => one === r)) &&
+        isCount(criteria.manual) &&
+        isCount(criteria.test))) &&
+    isMap(review) &&
+    hasKeys(review, KEYS.review) &&
+    REVIEW_FLAGS.every((k) => typeof review[k] === "boolean") &&
+    REVIEW_COUNTS.every((k) => isCount(review[k])) &&
+    (review.witnesses === null || isCount(review.witnesses)) &&
+    isFlagOrNull(v.autoMerge) &&
+    isFlagOrNull(v.authorAllowed) &&
+    (gateFiles === null ||
+      (Array.isArray(gateFiles) && gateFiles.every((p) => typeof p === "string"))) &&
+    isMap(shas) &&
+    hasKeys(shas, SHAS.length) &&
+    SHAS.every((k) => isShaOrNull(shas[k]))
+  );
+}
+
+/** A loaded certificate, or `undefined` for anything `certify` would not write from the same facts. */
+export function loadedCertificate(value: unknown): DirectCertificate | undefined {
+  if (!isMap(value) || !hasFacts(value)) return undefined;
+  const { head, gate, criteria, review, autoMerge, authorAllowed, gateFiles, shas } = value;
+  const rebuilt = certify({
+    head,
+    // The rule compares the roster's numbers, so it is given the compact form alone: a list in a
+    // number's place compares as nothing failed.
+    gate: { ...gate, roster: directRoster(gate.roster) ?? null },
+    criteria,
+    review,
+    autoMerge,
+    authorAllowed,
+    gateFiles,
+    shas,
+  });
+  return JSON.stringify(rebuilt) === JSON.stringify(value) ? rebuilt : undefined;
+}
+
+/** The kinds a `review` step ends on; a certificate on any other kind is dropped like garbage. */
+const REVIEW_KINDS: readonly unknown[] = ["done", "fixed", "error"];
+
+/**
+ * The outcome field, for the record's rebuilder: the certificate when it stands on a `review` step, else
+ * nothing. A copy of a valid one on another step is dropped.
+ */
+export function directCertificateField(
+  oc: Raw,
+  state: LeanState | undefined,
+): { directCertificate?: DirectCertificate } {
+  const held =
+    state === "review" && REVIEW_KINDS.includes(oc.kind)
+      ? loadedCertificate(oc.directCertificate)
+      : undefined;
+  return held === undefined ? {} : { directCertificate: held };
+}

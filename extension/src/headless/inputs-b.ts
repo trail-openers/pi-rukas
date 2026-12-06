@@ -152,8 +152,8 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   input("ISSUE_IMAGES", "boolean", true, "cycle", { manifestVersion: 1 }),
   ...HEADLESS_INPUTS_LEAN,
   // Unset: derived from the host budget (CPUs, memory, pids.max); 0 = unbounded.
-  // #1564 — a lens child's run bound (spawn-child-bound.ts).
-  ms("LENS_BOUND_MS", 1_800_000),
+  // #1564 — a lens child's run bound (spawn-child-bound.ts); absent is none (#2759).
+  ms("LENS_BOUND_MS", null),
   int("LENS_CONCURRENCY", null),
   flag("LENS_EVIDENCE", true),
   // #1742 — caller ceiling on ONE lens-fix dispatch (review-budget.ts), so a

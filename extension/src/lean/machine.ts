@@ -1,4 +1,5 @@
 import { isDirectOnlyRun, leanDirectReviewEnabled } from "../lean-direct-review-switch.ts";
+import { isUnprepared } from "../lean-unprepared.ts";
 import { repairRoundDue } from "../oracle-repair-due.ts";
 /**
  * lean/machine — the whole transition table, in one pure function.
@@ -22,9 +23,10 @@ export const OUTCOME_KINDS = {
   // in `derive` intake mode the contract comes from a model call, and a call that
   // died, timed out or came back unparsable is a retryable handback — not a
   // comment on the issue telling someone their ticket is unready. `setup` (the repository's fault,
-  // `ready-setup.ts`) and `no-spec` (no block, none derived) end the run unreported: nothing is posted.
+  // `ready-setup.ts`) ends the run unreported; `no-spec` (no block, none derived) is reported.
   ready: ["ok", "fail", "infra", "setup", "no-spec"],
-  direct: ["delivered", "fell-through"],
+  // `no-runner` is `fell-through` on an unprepared run: `specify` has no runner there (`lean-unprepared.ts`).
+  direct: ["delivered", "fell-through", "no-runner"],
   // `red-test-gap` is specify's own child failing to prove a criterion red: the run's failure, so a
   // handback, where `no-red-test` is a refused spec.
   specify: ["ok", "no-red-test", "red-test-gap", "budget"],
@@ -114,8 +116,8 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
           // is not at fault, and a host falls back on `failure.kind: "setup"`.
           return to(run, "handed-back");
         case "no-spec":
-          // Refused (exit 11) unreported: a host runs another driver on the issue, so nothing is posted.
-          return to(run, "not-ready");
+          // A ticket lean will not take, said on the ticket: nobody watches a headless run.
+          return to(run, "decline");
       }
       break;
 
@@ -124,6 +126,7 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       // bought nothing and takes the pre-existing route.
       if (outcome.kind === "delivered") return to(run, "publish", { draft: true });
       if (outcome.kind === "fell-through") return to(run, "specify");
+      if (outcome.kind === "no-runner") return to(run, "handback");
       break;
 
     case "specify":
@@ -234,7 +237,8 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
     case "review":
       // A delivered direct head has no verified head for `ci`/`land` to stand on, and `verify` holds
       // no frozen contract to run: the run reports what review judged, as a draft.
-      if (leanDirectReviewEnabled() && isDirectOnlyRun(run.steps))
+      // Asked of the record first: a switch turned off since must not send an unprepared run to `ci`.
+      if (isUnprepared(run.steps) || (leanDirectReviewEnabled() && isDirectOnlyRun(run.steps)))
         return to(run, "handback", { reviewDone: true });
       if (outcome.kind === "done") return to(run, "ci", { reviewDone: true });
       if (outcome.kind === "fixed") return to(run, "verify", { reviewDone: true });

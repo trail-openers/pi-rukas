@@ -169,7 +169,7 @@ export async function runEvidenceCases(say: Assert): Promise<boolean> {
 			// same reason: the login judged against `.pi/merge-authors` and the OID pinned
 			// come from one moment, not two — which is exactly what this assertion protects.
 			calls[0]!.cmd ===
-				"gh pr view 7 --json mergeStateStatus,mergeable,state,headRefOid,author",
+				"gh pr view 7 --json mergeStateStatus,mergeable,state,headRefOid,author,baseRefName,isCrossRepository",
 			`argv: gh pr view requests exactly the fields the gate knows how to read (got: ${calls[0]!.cmd})`,
 		);
 		assert(

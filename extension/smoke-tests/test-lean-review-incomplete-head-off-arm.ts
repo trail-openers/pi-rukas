@@ -36,6 +36,13 @@ for (const arm of ["throw", "done"] as const) {
   const { golden } = await driveReviewThrowArm(arm);
   const expected = GOLDEN[`${arm}Arm`];
   const actual = JSON.parse(JSON.stringify(golden));
+  // #2795 added one field to a COMPLETED review's record, on both sides of this switch. It is pinned
+  // here by value and taken out, so every other byte is still compared to the base commit's capture.
+  const judged = actual.steps.flatMap(
+    (s: { outcome?: { review?: { judged?: unknown } } }) => s.outcome?.review?.judged ?? [],
+  );
+  assert.deepEqual(judged, arm === "done" ? [{ head: "<sha>", blocking: 0 }] : []);
+  for (const s of actual.steps) if (s.outcome?.review) delete s.outcome.review.judged;
   assert.deepEqual(
     actual,
     expected,

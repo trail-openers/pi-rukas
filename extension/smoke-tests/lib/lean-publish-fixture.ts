@@ -110,6 +110,8 @@ export interface PublishOpts extends PublishSeams, PublishRemoteSeeds {
    * step actually writes, rather than from a verdict it never made.
    */
   commandCriteria?: Record<string, string>;
+  /** The direct gate's record: the run was delivered by `direct` and holds no `specify` or `verify`. */
+  directVerify?: Parameters<typeof logFor>[1]["directVerify"];
   /** Extra steps appended to the log. */
   extraSteps?: Step[];
   /**

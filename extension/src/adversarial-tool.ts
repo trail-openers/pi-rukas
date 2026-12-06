@@ -112,6 +112,8 @@ export function registerAdversarialTool(pi: ExtensionAPI) {
         // an arbitrary function at the seam a round's verdict is read from —
         // stripped the same way the budget arms are, for the same reason.
         verdictReask: _reask,
+        // #2755 — the deadline's line for the re-ask is a budget arm too: lean's step writes it.
+        deadlineKillMs: _deadlineKill,
         ...callerParams
       } = params as typeof params & {
         toolPath?: unknown;
@@ -121,6 +123,7 @@ export function registerAdversarialTool(pi: ExtensionAPI) {
         onProgress?: unknown;
         reviewCriteria?: unknown;
         verdictReask?: unknown;
+        deadlineKillMs?: unknown;
       };
       // #1154 — the verdict policy is set after the raw spread, so a caller
       // cannot spoof it: reportOnly picks "terminal"; anything else gets none.

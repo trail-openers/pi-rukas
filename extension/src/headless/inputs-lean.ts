@@ -11,8 +11,9 @@
  *
  * The rows live together because they share a reader convention as well as a
  * prefix: each is one exported predicate in `extension/src/lean/`, read at CALL
- * time, whose only off value is the literal `"0"` (`LEAN_DETECT_VERIFY` alone is
- * off by default and on only at `"1"`). A name goes here when its
+ * time, whose only off value is the literal `"0"` (two are off by default and on only at
+ * `"1"`: `LEAN_DETECT_VERIFY`, and `LEAN_DIRECT_PROOF_FIX`, whose fix loop moves the head and is
+ * bought deliberately). A name goes here when its
  * reader lives under `lean/`; the builders are `entry.ts`'s.
  */
 
@@ -54,7 +55,7 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   flag("LEAN_DETECT_VERIFY", false),
   // Whether the direct attempt's OWN green certifies the head it delivered — the rule lives in
   // lean-certified-head.ts, which `review`'s acceptance table, its entry guard and `publish`'s push
-  // all read. `0` puts the release before the direct mode certified back byte for byte: only a
+  // all read. `0` puts the rule of the release before the direct mode certified back: only a
   // `verify` green certifies, so a direct-delivered head cannot reach review or publish on the
   // direct gate's word alone. Read at CALL time. The reader is `leanDirectCertifyEnabled` in
   // lean-direct-certify-switch.ts.
@@ -74,17 +75,29 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   flag("LEAN_DIRECT_FIRST", true),
   // The direct gate's wall, in milliseconds: the telemetry gate over a delivered direct head stops
   // starting legs past it and cuts a running leg at it, recording `unknown` with the wall named; the
-  // head is delivered either way. Absent is ten minutes; `0` is no wall, the release before. The
+  // head is delivered either way. Absent or `0` is no wall (#2759; absent was ten minutes). The
   // reader is `directGateWallMs` in lean-direct-gate-wall.ts.
-  ms("LEAN_DIRECT_GATE_WALL_MS", 600000),
+  ms("LEAN_DIRECT_GATE_WALL_MS", null),
   // A direct child cut at its output cap (`stopReason: "length"`) with an unchanged tree is re-bought
   // once under the step's re-buy purse, its brief ending with a note to reason briefly and edit early.
   // `0` lets the empty tree fall through. The reader is `leanDirectLengthRebuyEnabled` in
   // lean-direct-length-rebuy.ts.
   flag("LEAN_DIRECT_LENGTH_REBUY", true),
+  // After the direct proof review (LEAN_DIRECT_PROOF_REVIEW below), its proven HIGH/CRITICAL
+  // regressions (red at the head, green at the base) are fixed (red at the base too is disclosed) in
+  // a loop bounded by progress: a witness child first writes checks of the behaviour the issue asks for
+  // (red at the base, green at the head; with none the head is not moved), then one fixer per round in
+  // the run's worktree, a round kept only when a blocking check turns green, no witness, green check or
+  // guard turns red and the direct gate is no worse; a `DISPUTE:` quoting one complete sentence of the
+  // issue takes a finding out. The second round in a row without progress ends it. OFF by default, the
+  // shipped behaviour being the disclose-only review: only the literal `1` buys the witness and fixer
+  // children, and with the variable absent, `0`, `""`, `true` or any other spelling the head is never
+  // moved. The reader is `leanDirectProofFixEnabled` in
+  // lean-direct-proof-fix.ts.
+  flag("LEAN_DIRECT_PROOF_FIX", false),
   // A direct-only run's review is ONE reviewer that writes a check per finding in a scratch tree; the
-  // driver runs each check three times and only a proven CRITICAL hands back. Report-only, the head
-  // never moves. `0` runs the adversarial + six-lens review. The reader is
+  // driver runs each check three times and discloses every finding; the head moves only through
+  // LEAN_DIRECT_PROOF_FIX above. `0` runs the adversarial + six-lens review. The reader is
   // `leanDirectProofReviewEnabled` in lean-direct-proof-review.ts.
   flag("LEAN_DIRECT_PROOF_REVIEW", true),
   // `review` judges a delivered direct head (no decided `verify` exists on that route) instead of
@@ -119,6 +132,10 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // is `leanPreVerifySharePercent` in lean/pre-verify-share-switch.ts; the bound it feeds — the
   // no-dispatch stop on `specify`'s retry and the `challenge` skip with its recorded reason — is
   // lean/pre-verify-share.ts. It never cuts a child already running.
+  // The caller's word on whether this `work-lean` run may merge, for a host that cannot pass `--merge`. Unset
+  // is "not stated". The verb takes it out of its environment before anything starts. The reader is
+  // `takeCallerMerge` in lean-caller-merge.ts.
+  input("LEAN_MERGE", "enum", null, "cycle", { values: ["allowed", "never"] }),
   // A blocked build report the driver PROVED buys ONE blind specify-adversary round to correct the frozen
   // test before the run hands back. `0` restores the handback byte for byte. The reader is
   // `leanOracleRepairEnabled` in lean-oracle-repair-switch.ts, read once at run creation.
@@ -166,6 +183,9 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // label-only comparison byte for byte. The reader is `leanRosterTierLocationEnabled` in
   // lean/project-roster-switch.ts; the rule is lean/verify-roster.ts.
   flag("LEAN_ROSTER_TIER_LOCATION", true),
+  // Set by the `work-lean` verb for as long as its run lasts, never by a host: a verb that finds it refuses
+  // `--merge allowed` (lean-caller-merge.ts).
+  flag("LEAN_RUN", false, "internal"),
   // Where a lean run's contract comes from when its issue carries no `pi-spec v1`
   // block: `require` (the default) declines, exactly as every run before this knob
   // existed; `derive` sends the prose to one bounded read-only child, which returns

@@ -41,7 +41,7 @@ import { leanStepDeadlineBoundEnabled } from "./lean-step-deadline-bound-switch.
 import type { Budget } from "./lean/config.ts";
 import { REVIEW_DEADLINE_RESERVE_MS } from "./lean/review-bound.ts";
 import type { Outcome } from "./lean/state.ts";
-import { type BudgetArms, armBudget } from "./lean/step-budget.ts";
+import { type BudgetArms, type BudgetOpts, armBudget } from "./lean/step-budget.ts";
 import type { StallArms } from "./request-stall-policy.ts";
 import { capsEnabled, childBoundGraceMs } from "./spawn-child-bound.ts";
 import { traceWarn } from "./trace.ts";
@@ -85,9 +85,11 @@ export const MIN_KILL_GRACE_MS = 30_000;
 type InertCause = "switch" | "deadline" | "caps" | "now" | "room" | "row";
 
 /** The one cause table, so the disclosure and the decision cannot disagree. */
-function inertCause(arms: StepBoundArms, minutes: number): InertCause | undefined {
-  if (minutes <= 0) return "row";
-  if (!leanStepDeadlineBoundEnabled()) return "switch";
+function inertCause(arms: StepBoundArms, full: number): InertCause | undefined {
+  // No row AND no deadline: nothing bounds the child, and no lever was there to arm (#2753).
+  if (!Number.isFinite(full) && arms.deadlineMs === undefined) return "row";
+  // The switch keeps a configured row; with no row the deadline is the only bound left (#2753).
+  if (!leanStepDeadlineBoundEnabled() && Number.isFinite(full)) return "switch";
   if (arms.deadlineMs === undefined) return "deadline";
   if (arms.now === undefined) return "now";
   if (!capsEnabled()) return "caps";
@@ -105,13 +107,14 @@ const CAUSE_TEXT: Record<InertCause, string> = {
   caps: "PI_ENSEMBLE_DISPATCH_CAPS=0",
   now: "no dispatch instant",
   room: "no room outside the handoff allowance",
-  row: "no minutes row",
+  row: "no minutes row and no cycle deadline",
 };
 
 /** What one arm decided: the bound the child gets, and the disclosure when it changed. */
 export interface StepBound {
-  /** The bound to hand the dispatch, ms. Always the configured minutes when the rule is
-   *  inert — never zero, never negative, never a timer that kills the child on arrival. */
+  /** The bound to hand the dispatch, ms. Always the configured minutes (`Infinity` with no
+   *  row) when the rule is inert — never zero, never negative, never a timer that kills the
+   *  child on arrival. */
   readonly boundMs: number;
   /** True when the deadline (not the row) set the bound. */
   readonly clamped: boolean;
@@ -135,8 +138,8 @@ function deadlineRoom(arms: StepBoundArms, allowance: number): number {
 /**
  * The bound one dispatch may be given, asked at arm time.
  *
- * `full` is the configured minutes' worth of milliseconds (0 when the state has no row,
- * which means no bound at all and nothing for this rule to shorten). The result is
+ * `full` is the configured minutes' worth of milliseconds, or `Infinity` when the state has
+ * no row (#2753): unbounded, so only the deadline can bound the child. The result is
  * never larger than `full` and never the engine's boundary stop: a deadline that leaves
  * no room outside the allowance leaves the CHILD'S OWN bound untouched rather than
  * arming a timer that fires on arrival — starting no step at all is the engine's job
@@ -147,9 +150,10 @@ function deadlineRoom(arms: StepBoundArms, allowance: number): number {
  */
 export function leanStepBound(arms: StepBoundArms, full: number, state: string): StepBound {
   const cause = inertCause(arms, full);
+  if (cause === "room" && !Number.isFinite(full)) return lineBound(arms, state);
   if (cause !== undefined) {
-    // A state with no minutes row has no bound for this rule to shorten: that is not an
-    // inert lever, it is no lever, and saying so on every dispatch would be noise.
+    // No row and no deadline: that is not an inert lever, it is no lever, and saying so on
+    // every dispatch would be noise.
     const inert =
       cause === "row" ? undefined : `step deadline bound is inert: ${CAUSE_TEXT[cause]}`;
     if (inert !== undefined) traceOnce(`${state}: ${inert}`);
@@ -175,6 +179,7 @@ export function leanStepBound(arms: StepBoundArms, full: number, state: string):
   // less is the engine's boundary stop rather than a child killed the instant it starts:
   // starting no step at all is the engine's job between steps, and a step already running
   // must still hand back.
+  if (left <= 0 && !Number.isFinite(full)) return lineBound(arms, state);
   if (left <= 0 || full - left < MIN_DEADLINE_GRACE_MS) {
     const inert = `step deadline bound is inert: ${CAUSE_TEXT.room}`;
     traceOnce(`${state}: ${inert}`);
@@ -184,8 +189,26 @@ export function leanStepBound(arms: StepBoundArms, full: number, state: string):
   const sentence = `cycle deadline ${String(deadlineMs)} left ${String(minutesLeft)} min outside the ${String(
     Math.round(allowance / MINUTE_MS),
   )} min handoff allowance and the ${String(Math.round(grace / MINUTE_MS))} min child grace`;
-  traceOnce(`${state}: child bound ${String(full)} clamped to ${String(left)} (${sentence})`);
+  const from = Number.isFinite(full) ? String(full) : "unbounded";
+  traceOnce(`${state}: child bound ${from} clamped to ${String(left)} (${sentence})`);
   return { boundMs: left, clamped: true, sentence, graceMs: grace };
+}
+
+/**
+ * The bound of a child with NO row whose deadline leaves no room outside the allowance (#2753):
+ * under a live deadline a child is never unbounded. Its kill sits one floored grace behind the
+ * bound, at deadline + allowance — or, once that line has passed, as soon as `armBudget`'s
+ * one-second floor and that grace allow.
+ */
+function lineBound(arms: StepBoundArms, state: string): StepBound {
+  const allowance = handoffDispatchTimeoutMs();
+  const deadlineMs = arms.deadlineMs as number;
+  const boundMs = Math.max(0, deadlineMs + allowance - (arms.now as number) - MIN_KILL_GRACE_MS);
+  const sentence = `cycle deadline ${String(deadlineMs)} left no room outside the ${String(
+    Math.round(allowance / MINUTE_MS),
+  )} min handoff allowance; the child ends by the line`;
+  traceOnce(`${state}: child bound unbounded clamped to ${String(boundMs)} (${sentence})`);
+  return { boundMs, clamped: true, sentence, graceMs: MIN_KILL_GRACE_MS };
 }
 
 /** The clause a minutes breach traces when the DEADLINE (not the row) set the bound, and
@@ -281,10 +304,9 @@ export function stepChildBound(
   full: number,
   state: string,
 ): StepBound | undefined {
-  // No row means no bound existed to shorten, and a rule that armed one would be a
-  // bound no operator configured.
-  if (full <= 0) return undefined;
-  return leanStepBound(dispatchArms(ctx), full, state);
+  // No row is NO minute bound, never a zero one (#2753): the child is unbounded, and only the
+  // run's deadline, when the host set one, derives a bound for it.
+  return leanStepBound(dispatchArms(ctx), full > 0 ? full : Number.POSITIVE_INFINITY, state);
 }
 
 /**
@@ -307,15 +329,73 @@ export function stepDispatchArms(
   minutesRow: number,
   state: string,
 ): { stall: StallArms; bound: StepBound | undefined } {
+  return { stall: stallArms(ctx), bound: stepChildBound(ctx, minutesRow, state) };
+}
+
+/**
+ * {@link stepDispatchArms} for a step that hands ONE arms object to several dispatches
+ * (`specify`: its attempts and the re-ask). The bound is a thunk each dispatch calls at its own
+ * arm instant, the way `build` re-arms per retry, so a child sent late gets what the deadline
+ * leaves THEN — not a bound measured at step entry, which with no row lands its kill past
+ * deadline + allowance by however late the child was sent (#2753).
+ */
+export function rearmingDispatchArms(
+  ctx: StepArmsCtx,
+  minutesRow: number,
+  state: string,
+): { stall: StallArms; bound: () => StepBound | undefined } {
+  return { stall: stallArms(ctx), bound: () => stepChildBound(ctx, minutesRow, state) };
+}
+
+/**
+ * A step's ONE armed budget whose child bound is re-armed at every dispatch (#2755): `review` hands
+ * one arms object to its lenses, its adversarial gate and its fixer, and a bound measured at step
+ * entry let a child sent just before the reserve run its full cap and grace past the line. Each read
+ * of `opts` IS a dispatch (every seam reads it once, as it sends), so it re-derives the bound and its
+ * grace from what the deadline leaves at that instant, the way `rearmingDispatchArms` does for
+ * specify. The abort, the progress hook and the stall lever stay the step's one arm. `deadlineKillMs`
+ * hands a child with no grace of its own (the verdict re-ask) the same line. With no deadline the
+ * step's entry arm comes back as is, so that arm is byte-identical.
+ */
+export function rearmingStepBudget(
+  b: Budget | undefined,
+  ctx: StepArmsCtx,
+  minutes: number,
+  state: string,
+): BudgetArms {
+  const armed = armsStepBudget(b, stepDispatchArms(ctx, minutes * MINUTE_MS, state));
+  if (ctx.run.deadlineMs === undefined) return armed;
+  const { childBoundMs: _bound, childBoundGraceMs: _grace, ...shared } = armed.opts;
+  return {
+    ...armed,
+    get opts(): BudgetOpts {
+      const now = armBudget(b, undefined, stepChildBound(ctx, minutes * MINUTE_MS, state)).opts;
+      return {
+        ...shared,
+        ...(now.childBoundMs === undefined ? {} : { childBoundMs: now.childBoundMs }),
+        ...(now.childBoundGraceMs === undefined
+          ? {}
+          : { childBoundGraceMs: now.childBoundGraceMs }),
+        deadlineKillMs: () => {
+          // No row: the deadline's own bound, whose kill lands one grace behind it.
+          const line = stepChildBound(ctx, 0, state);
+          return line?.clamped === true
+            ? line.boundMs + (line.graceMs ?? 0)
+            : Number.POSITIVE_INFINITY;
+        },
+      };
+    },
+  };
+}
+
+/** The #2644 silence lever's arms, from the durable step entry. */
+function stallArms(ctx: StepArmsCtx): StallArms {
   const entry = stepEntry(ctx);
   return {
-    stall: {
-      reserveMs: REVIEW_DEADLINE_RESERVE_MS,
-      silence: () => ({ sinceMs: 0, toolInFlight: false }),
-      ...(entry.deadlineMs === undefined ? {} : { deadlineMs: entry.deadlineMs }),
-      ...(entry.startedAt === undefined ? {} : { startedAt: entry.startedAt }),
-    },
-    bound: stepChildBound(ctx, minutesRow, state),
+    reserveMs: REVIEW_DEADLINE_RESERVE_MS,
+    silence: () => ({ sinceMs: 0, toolInFlight: false }),
+    ...(entry.deadlineMs === undefined ? {} : { deadlineMs: entry.deadlineMs }),
+    ...(entry.startedAt === undefined ? {} : { startedAt: entry.startedAt }),
   };
 }
 

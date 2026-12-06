@@ -30,7 +30,6 @@
 
 import { writeFileSync } from "node:fs";
 import { defaultConfig } from "../src/lean/config.ts";
-import { FIX_BOUND_MS } from "../src/lean/review.ts";
 import type { DispatchResult, DispatchSpec } from "../src/types.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import {
@@ -105,40 +104,31 @@ const { assert, failures } = makeAssert();
     return { delivered: calls[0], calls: calls.length };
   }
 
-  const LOOSER = 90 * 60_000;
+  // #2759 — the fixer carries no built-in 20-minute cap. What it receives is the step's armed bound
+  // alone: an explicit `budgets.review.minutes` exactly, and nothing when no bound is armed (the
+  // silence detectors end a hung fixer). Before #2759 these rows pinned `min(FIX_BOUND_MS, budget)`.
   const { delivered, calls } = await deliver({ minutes: 90 });
   assert(calls === 1, `(1) precondition: exactly one fixer was dispatched (${String(calls)})`);
   assert(
-    delivered?.childBoundMs === FIX_BOUND_MS,
-    `(1) THE CLAMP SURVIVES TO THE CALL: the fixer received the step's own ${String(
-      FIX_BOUND_MS / 60_000,
-    )}-minute bound, not the budget's 90 — the spread of the budget arms used to re-supply it and the constant was decoration (captured ${String(
-      delivered?.childBoundMs,
-    )})`,
-  );
-  assert(
-    delivered?.childBoundMs !== LOOSER,
-    `(1) and specifically NOT the budget's own bound, which is exactly what the delivered value was with the bug present (captured ${String(
+    delivered?.childBoundMs === 90 * 60_000,
+    `(1) THE ARMED BOUND REACHES THE CALL: the fixer received the repository's 90 minutes, exactly (captured ${String(
       delivered?.childBoundMs,
     )})`,
   );
 
-  // A budget TIGHTER than the fixer's ceiling still wins: the rule is a minimum, not a floor, or an
-  // operator's run-level ceiling is silently overridden by a constant.
   const { delivered: tight } = await deliver({ minutes: 4 });
   assert(
     tight?.childBoundMs === 4 * 60_000,
-    `(1) and a budget tighter than the fixer's ceiling still wins (captured ${String(
+    `(1) and a tighter budget is delivered as set (captured ${String(
       tight?.childBoundMs,
     )}, expected ${String(4 * 60_000)})`,
   );
 
-  // With no armed wall clock at all the child still gets its own bound — not `Infinity` (what a
-  // dropped `?? Number.POSITIVE_INFINITY` gives) and not nothing.
+  // With no armed wall clock the fixer gets no bound — never `Infinity` (node would fire it at once).
   const { delivered: unbudgeted } = await deliver({});
   assert(
-    unbudgeted?.childBoundMs === FIX_BOUND_MS,
-    `(1) with no armed budget the fixer still gets its own bound, not Infinity and not undefined (captured ${String(
+    unbudgeted !== undefined && unbudgeted.childBoundMs === undefined,
+    `(1) with no armed budget the fixer gets no wall clock, not Infinity (captured ${String(
       unbudgeted?.childBoundMs,
     )})`,
   );

@@ -128,6 +128,8 @@ async function reaskAdversarialVerdict(args: {
   jobId?: string;
   /** Injected in tests; production is {@link spawnVerdictReaskChild}. */
   reask?: VerdictReaskFn;
+  /** #2755: what the run's deadline leaves a child sent now; the ask takes the smaller. */
+  deadlineKillMs?: () => number;
 }): Promise<ReaskedVerdict | ReaskUnreadable | { failure: ReaskFailure } | undefined> {
   const transcriptPath = args.transcriptPath;
   if (transcriptPath === undefined || transcriptPath === "") return undefined;
@@ -144,7 +146,10 @@ async function reaskAdversarialVerdict(args: {
     role: args.role,
     ...(args.model === undefined ? {} : { model: args.model }),
     ...(args.cwd === undefined ? {} : { cwd: args.cwd }),
-    boundMs: VERDICT_REASK_BOUND_MS,
+    boundMs: Math.max(
+      0,
+      Math.min(VERDICT_REASK_BOUND_MS, args.deadlineKillMs?.() ?? VERDICT_REASK_BOUND_MS),
+    ),
     prompt: VERDICT_REASK_PROMPT,
   })
     .then((value) => {
@@ -244,6 +249,7 @@ async function reaskRoundAttempt(
   reask?: VerdictReaskFn,
   jobId?: string,
   cwd?: string,
+  deadlineKillMs?: () => number,
 ): Promise<ReaskAttempt | undefined> {
   const recovered = await reaskAdversarialVerdict({
     transcriptPath: adv.transcriptPath,
@@ -252,6 +258,7 @@ async function reaskRoundAttempt(
     ...(cwd === undefined || cwd === "" ? {} : { cwd }),
     ...(jobId === undefined ? {} : { jobId }),
     ...(reask === undefined ? {} : { reask }),
+    ...(deadlineKillMs === undefined ? {} : { deadlineKillMs }),
   });
   if (recovered === undefined) return undefined;
   if ("failure" in recovered) return { recovered: undefined, failure: recovered.failure };
@@ -314,12 +321,20 @@ export async function reaskRoundOnce(
   adv: DispatchResult,
   round: number,
   tally: { accumulateUsageOnly: (r: DispatchResult) => void },
-  params: { verdictReask?: VerdictReaskFn; workCwd?: string },
+  params: { verdictReask?: VerdictReaskFn; workCwd?: string; deadlineKillMs?: () => number },
   jobId?: string,
   signal?: { aborted: boolean },
 ): Promise<ReaskAttempt | undefined> {
   if (!adversarialVerdictReaskEnabled() || signal?.aborted === true) return undefined;
-  return reaskRoundAttempt(adv, round, tally, params.verdictReask, jobId, params.workCwd);
+  return reaskRoundAttempt(
+    adv,
+    round,
+    tally,
+    params.verdictReask,
+    jobId,
+    params.workCwd,
+    params.deadlineKillMs,
+  );
 }
 
 /** #2745 — what {@link reaskRoundOnce} hands the loop when a child was ASKED: the

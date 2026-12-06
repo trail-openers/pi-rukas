@@ -111,8 +111,14 @@ export function makeRosterRuns(opts: {
     const declared = side === "head" ? rosterNames?.head : rosterNames?.base;
     // The tree is the run's OWN cwd, which is the probe's throwaway checkout rather than the
     // fixture's baseline dir: writing the report where the gate will look for it is the whole point.
-    if (declared !== undefined)
-      return writeDeclaredReport(String(o2?.cwd ?? opts.treeOf(side)), declared, side);
+    if (declared !== undefined) {
+      const said = writeDeclaredReport(String(o2?.cwd ?? opts.treeOf(side)), declared, side);
+      const stdout = side === "head" ? o?.headRunExitsOne : undefined;
+      if (stdout === undefined) return said;
+      return Promise.reject(
+        Object.assign(new Error(`Command failed: ${command}`), { code: 1, stdout, stderr: "" }),
+      );
+    }
     return execp(command, { ...o2, env: o2?.env ?? opts.childEnv() });
   };
 

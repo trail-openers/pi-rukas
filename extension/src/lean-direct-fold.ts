@@ -32,6 +32,24 @@ const TEST_BASENAME = /(^|[._-])(test|tests|spec|specs)([._-]|$)|\.(test|spec)\.
 const SELF_TEST_DIR = /(^|\/)(tests?|__tests__|specs?)\//i;
 const SELF_TEST_SUPPORT = /^conftest\.py$|\.snap$|\.cy\.[^/]+$/i;
 
+/** Prose. `.txt` is absent: it is as often test data as a document. */
+const PROSE = /\.(mdx?|markdown|rst|adoc|asciidoc|org)$/i;
+/** Where a document lives: the repository root, or under a documentation directory at any depth that
+ *  no `spec(s)/` directory holds. `.github/` is absent: the fold's protected paths revert it. */
+const DOC_PLACE =
+  /^([^/]+|((?!specs?\/)[^/]+\/)*(docs?|documentation|adrs?|rfcs?|architecture\/decisions)\/.+)$/i;
+/** A directory of tests, or of the data tests read. */
+const TEST_DATA_DIR =
+  /(^|[/._-])(tests?|doctests?|testdata|testcases?|e2e|fixtures?|snapshots?|goldens?|cassettes?)([._-][^/]*)?\//i;
+
+/**
+ * Is `rel` a document the name and directory rules must not revert (#2676)? By PLACE, because a name
+ * cannot tell one from test data (`specs/login.md` is a Gauge test).
+ */
+function isDocument(rel: string): boolean {
+  return PROSE.test(rel) && DOC_PLACE.test(rel) && !TEST_DATA_DIR.test(rel);
+}
+
 /** A package marker at a directory's root: the directory is an importable source package. */
 const PACKAGE_MARKERS = ["__init__.py", "index.ts", "index.js", "index.mjs", "index.tsx"];
 
@@ -84,9 +102,13 @@ export function directTestFileProblem(
     if (loc.testGlob !== undefined && globMatches(loc.testGlob, base))
       return "matches the project's test name pattern";
   }
-  if (TEST_BASENAME.test(base)) return "its name reads as a test file";
-  if (leanDirectCompleteFixEnabled()) {
-    if (SELF_TEST_DIR.test(rel)) return "a directory on its path is a test directory";
+  const completeFix = leanDirectCompleteFixEnabled();
+  // Precedence: configured testDir/testGlob, then test-data directory, then document, then the rest.
+  const document =
+    completeFix && !loc?.testDirs.some((d) => rel.startsWith(`${d}/`)) && isDocument(rel);
+  if (!document && TEST_BASENAME.test(base)) return "its name reads as a test file";
+  if (completeFix) {
+    if (!document && SELF_TEST_DIR.test(rel)) return "a directory on its path is a test directory";
     if (SELF_TEST_SUPPORT.test(base)) return "its name is a test-support file";
   }
   return undefined;

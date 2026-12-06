@@ -1,4 +1,6 @@
-import { directVerifyProblem } from "../lean-direct-fields.ts";
+import { directMovedProblem, directVerifyProblem } from "../lean-direct-fields.ts";
+import { REFUSAL_RULES } from "../lean-refusal-fields.ts";
+import { UNPREPARED_RULES } from "../lean-unprepared.ts";
 /**
  * lean/state-outcome-records — one table: each step record another module owns, and the rule
  * that keeps it honest.
@@ -30,6 +32,7 @@ export const RECORD_RULES: Readonly<Record<string, RecordRule>> = {
   blockedBy: blockedByProblem,
   repair: (oc) => repairOutcomeProblem(oc as Record<string, unknown>),
   directVerify: directVerifyProblem,
+  directMoved: directMovedProblem,
   preserved: (oc) => preservedOutcomeProblem(oc as Record<string, unknown>),
   preexistingFailures: preexistingFailuresProblem,
   projectRoster: projectRosterProblem,
@@ -37,4 +40,6 @@ export const RECORD_RULES: Readonly<Record<string, RecordRule>> = {
   reviewBound: reviewBoundProblem,
   review: reviewRecordProblem,
   red: redRecordProblem,
+  ...REFUSAL_RULES,
+  ...UNPREPARED_RULES,
 };

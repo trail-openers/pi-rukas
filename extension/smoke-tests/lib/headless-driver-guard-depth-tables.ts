@@ -7,6 +7,7 @@
  */
 
 import { CLI_PATH, HEADLESS_BIN, PI_RUKAS_BIN } from "./headless-driver-guard-tables.ts";
+import { VERB_VALUE_FLAGS } from "./headless-driver-verb-flags.ts";
 
 /**
  * The nesting bound the predicate must honour: a driver call wrapped in up to
@@ -103,10 +104,14 @@ export const QUOTING_GOLDEN: ReadonlyArray<[n: number, command: string]> = [
 
 /**
  * The CLI's own flags as the entry reads them: the switches that take no operand
- * and the switches whose operand is the following word. Derived from
- * `main()` / `parseHeadlessArgs` and the flag list the capability contract
- * publishes; A7 asserts every verb's published flag list is covered here, so a
- * new operand-taking flag cannot enter the CLI without reddening a row.
+ * and the switches whose operand is the following word. A7 asserts every verb's
+ * published flag list is covered here, so a new operand-taking flag cannot enter
+ * the CLI without reddening a row. `values` DERIVES from {@link VERB_VALUE_FLAGS}
+ * — the published value list, which the entry parses with — plus the `work`
+ * verb's `--timeout` that `parseHeadlessArgs` reads and no per-verb list carries;
+ * `bools` are the published switches the value list does not name. The cell
+ * count in {@link FLAG_ROW_COUNT} is the arithmetic of this table's own shape, so
+ * a flag added here must come with its share of rows.
  */
 export const DRIVER_FLAGS = {
   bools: [
@@ -123,20 +128,12 @@ export const DRIVER_FLAGS = {
   ],
   values: [
     "--timeout",
-    "--file",
-    "--type",
-    "--context",
-    "--reviewed-digest",
-    "--issue",
+    // `--resume` / `--answer` are published bools for `plan` and value flags of
+    // `pi-rukas run` (`--resume <session>`, `--answer <json>`), so the guard steps
+    // over their operand — the only flag pair listed on both sides of the table.
     "--resume",
     "--answer",
-    "--tier",
-    "--base",
-    "--head",
-    "--since",
-    "--pr",
-    "--out",
-    "--spec-intake",
+    ...VERB_VALUE_FLAGS.filter((f) => f !== "--timeout"),
   ],
 } as const;
 
@@ -148,7 +145,11 @@ const FLAG_FRONTS: ReadonlyArray<[label: string, build: (flags: string) => strin
     ["run", (flags) => `${PI_RUKAS_BIN} run ${flags} research 2`, "research"],
   ];
 
-/** Every flag spelling the finder must step over: bare, with its operand, `=`-joined, `--`. */
+/**
+ * Every flag spelling the finder must step over: bare, with its operand, `=`-joined, `--`.
+ * A driver command whose verb is an issue number — `work-lean 7` — is what a caller
+ * types, so the verb each front carries takes that number.
+ */
 export function flagSpellings(): Array<[label: string, spelling: string]> {
   const spelled: Array<[label: string, spelling: string]> = [
     ...DRIVER_FLAGS.bools.map((f): [string, string] => [f, f]),
@@ -163,13 +164,23 @@ export function flagSpellings(): Array<[label: string, spelling: string]> {
  * Every driver flag, on every front, in every spelling, before the verb — plus
  * two flags at once, the `=`-joined form, and the orderings a caller cannot mean
  * (`--capabilities work`, `--help plan`), which REFUSE: a verb after a read flag
- * is still a verb in verb position.
+ * is still a verb in verb position. Each front also carries the same flag AFTER
+ * its verb and issue number, the spelling whose operand sits past the positional
+ * (`work-lean 7 --verify-test "sh {file}"`): the finder must still land on the verb.
  */
 export function flagBeforeVerbRows(): Array<[label: string, command: string, verb: string]> {
   const rows: Array<[label: string, command: string, verb: string]> = [];
   for (const [label, spelling] of flagSpellings()) {
     for (const [frontLabel, build, verb] of FLAG_FRONTS) {
       rows.push([`flag ${label} ‖ ${frontLabel}`, build(spelling), verb]);
+      // The same flag AFTER the verb and its issue number — the spelling a caller
+      // actually types (`work-lean 7 --verify-test 'sh {file}'`). The operand must
+      // hold a word that is no verb, so a value read as positional cannot fake one.
+      rows.push([
+        `flag ${label} after the issue ‖ ${frontLabel}`,
+        build(`${verb} 7 ${spelling} not-a-verb`),
+        verb,
+      ]);
     }
   }
   for (const [frontLabel, build, verb] of FLAG_FRONTS) {
@@ -182,8 +193,15 @@ export function flagBeforeVerbRows(): Array<[label: string, command: string, ver
   return rows;
 }
 
-/** How many cells {@link flagBeforeVerbRows} must produce (A10 asserts it). */
-export const FLAG_ROW_COUNT = (10 + 15 + 15 + 1) * 3 + 6 + 3;
+/**
+ * How many cells {@link flagBeforeVerbRows} must produce (A10 asserts it): the
+ * per-spelling refusals in each of their two placements (before the verb, and
+ * after the verb and its issue number) — (10 bools + 22 values × 2 spellings +
+ * `--`) — on each of the three fronts, plus the two-flag and unknown-flag cells
+ * on each front, plus the three read-flag rows. A flag added to
+ * {@link DRIVER_FLAGS} must come with its share of rows.
+ */
+export const FLAG_ROW_COUNT = 2 * (10 + 22 * 2 + 1) * 3 + 2 * 3 + 3;
 
 /** The reads that stay open whatever follows them: the FIRST word is the read. */
 export const FLAG_PASSES: Array<[label: string, command: string]> = [

@@ -24,6 +24,7 @@ import {
 } from "./lens-provider-cause.ts";
 import { NO_TEXT_PLACEHOLDER } from "./lens-review-incomplete.ts";
 import type { Finding, LensRunResult } from "./lens-review-types.ts";
+import { lensChildBoundMs } from "./spawn-child-bound.ts";
 import type { DispatchResult } from "./types.ts";
 
 /** What the caller owes this module to render one failed lane. */
@@ -36,8 +37,8 @@ export interface LensFailureInput {
   /** Findings already extracted from `result` (the caller owns extraction). */
   findings: Finding[];
   startMs: number;
-  /** This lens's armed run bound, for the bound row's minute figure. */
-  boundMs: number;
+  /** This lens's armed run bound, for the bound row's minute figure; none when unbounded (#2759). */
+  boundMs: number | undefined;
   /** The retry loop's last recorded error, used only when nothing better is known. */
   lastError?: string;
 }
@@ -163,7 +164,7 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
     attempts,
     blocked: !hasEvidence || bounded,
     parseError: bounded
-      ? `not reviewed — no verdict within its ${Math.max(1, Math.round(boundMs / 60_000))}-min lens bound (PI_ENSEMBLE_LENS_BOUND_MS, never past the review budget); ended, not retried`
+      ? `not reviewed — no verdict within its ${Math.max(1, Math.round((boundMs ?? result?.ms ?? 0) / 60_000))}-min ${lensChildBoundMs() === undefined ? "bound (the review budget or the cycle deadline)" : "lens bound (PI_ENSEMBLE_LENS_BOUND_MS, never past the review budget)"}; ended, not retried`
       : providerCause !== undefined
         ? `${CONTEXT_LENGTH_HINT}: the provider refused this lens's prompt ${retryClause(attempts)} — the change is too large for the lens prompt to inline whole (PI_ENSEMBLE_LENS_LARGE_DIFF=0 restores the old unbounded prompt): ${providerCause.slice(0, 160)}`
         : hasEvidence

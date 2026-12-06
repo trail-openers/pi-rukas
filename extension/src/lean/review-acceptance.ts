@@ -6,6 +6,7 @@ import {
   NO_GREEN_VERIFY_CELL,
   RED_VERIFY_ANCHOR,
   certification,
+  directGreenAt,
   movedHead,
   noGateCertified,
 } from "../lean-certified-head.ts";
@@ -203,18 +204,22 @@ export function acceptanceSection(
   // direct arm never borrows the no-gate sentence: no `verify` ran on this route, so the table names
   // the step that did look at these bytes.
   const gate = certification(steps, head);
+  const direct = "head" in gate && gate.certifier === "direct";
   const anchor =
     "head" in gate
-      ? `Verified head: \`${gate.head.slice(0, HEAD_CLIP)}\``
+      ? direct
+        ? `Verified head: none — ${directGreenAt(gate.head)}.`
+        : `Verified head: \`${gate.head.slice(0, HEAD_CLIP)}\``
       : gate.absent === "red"
         ? RED_VERIFY_ANCHOR
         : certifiedByDirectGate(steps)
           ? DIRECT_VERIFY_ANCHOR
           : NO_GATE_ANCHOR;
+  const lead = LEAN_REVIEW_ACCEPTANCE_LEAD.replace("verify step", direct ? "direct gate" : "$&");
   // The edited tests that need a reviewer's acceptance ride the same section, so every seat that
   // reads the table — six lenses, both adversarial passes — is told which grants are open.
   const edits = testEditSection(pendingTestEdits(steps));
-  return `${LEAN_REVIEW_ACCEPTANCE_HEADING}\n\n${LEAN_REVIEW_ACCEPTANCE_LEAD}\n\n${anchor}\n\n${fenceText(
+  return `${LEAN_REVIEW_ACCEPTANCE_HEADING}\n\n${lead}\n\n${anchor}\n\n${fenceText(
     [HEADER, DIVIDER, ...rows.map(rowLine)].join("\n"),
     MAX_TABLE_CHARS,
     TABLE_TRUNCATION_MARKER,
@@ -246,9 +251,11 @@ export function acceptanceComment(
 ): string {
   const section = renderAcceptanceSection(steps, issueBody, run, reviewedHead);
   if (section === "") return "";
-  const same = "head" in certification(steps, reviewedHead);
+  const gate = certification(steps, reviewedHead);
   return `${section}\n\nReviewed head: \`${oneLine(reviewedHead, HEAD_MAX_CHARS)}\` — the commit the gates read, ${
-    same ? "which is the certified head." : "not the head a green verify named."
+    "head" in gate && gate.certifier === "verify"
+      ? "which is the certified head."
+      : "not the head a green verify named."
   }`;
 }
 

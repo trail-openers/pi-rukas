@@ -15,9 +15,9 @@
  * matcher has exactly this set and a glob library is a dependency this extension does not
  * carry, so the matcher is written here.
  *
- * The comparison is CASE-SENSITIVE on purpose: `isProtectedPath` in
- * `work-driver-doctrine.ts` classifies case-sensitively, and a revert rule that folded
- * case would revert files the author never named, on a case-sensitive filesystem.
+ * The comparison is CASE-SENSITIVE on purpose: a revert rule that folded case would revert files
+ * the author never named, on a case-sensitive filesystem. The landing hold reverts nothing, so
+ * `lean-land-grant.ts` asks a second time in lower case.
  *
  * What the regex costs is bounded by what {@link protectedPathProblem} admits, not by the
  * compiler: a regex over unbounded wildcards backtracks, so a non-matching path can cost depth to

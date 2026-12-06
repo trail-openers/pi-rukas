@@ -19,7 +19,7 @@
  */
 
 import { reviewDeps } from "../src/lean/review-deps.ts";
-import { lensChildBoundMs } from "../src/spawn-child-bound.ts";
+import { lensChildBoundMs, tighterBound } from "../src/spawn-child-bound.ts";
 import type { BudgetArms } from "../src/lean/step-budget.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
@@ -134,7 +134,7 @@ async function deliver(
     "(3) and so does the progress hook that fires the abort",
   );
   assert(
-    delivered?.childBoundMs === Math.min(9 * 60_000, lensChildBoundMs()),
+    delivered?.childBoundMs === tighterBound(9 * 60_000, lensChildBoundMs()),
     `(3) and the bound is still the smaller of budget and knob (captured ${String(delivered?.childBoundMs)})`,
   );
 }

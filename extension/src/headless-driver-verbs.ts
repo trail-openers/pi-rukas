@@ -40,15 +40,31 @@ export const READ_FLAGS = new Set(["--capabilities", "--help", "-h"]);
 /**
  * The driver's own operand-taking flags — the words that can never be a verb.
  *
- * Mirrored by hand from the per-verb value specs of the verb modules. A flag
- * listed here that is really a switch costs nothing (its operand is then a
- * non-verb word, which is a pass either way); a missed operand costs a pass of
- * one inert shape, because the CLI takes `argv[0]` as the verb and a stray
- * operand never becomes one.
+ * Mirrored from the per-verb value specs of the verb modules — deliberately a
+ * literal, because this module is the Pi-free leaf the child guard loads and it
+ * must not import the verb layer (whose graph reaches the driver itself). What
+ * the CLI actually publishes is pinned from the other side: A10 of
+ * `test-headless-driver-guard.ts` asserts every flag the verbs publish is either
+ * stepped over here or a known switch, so a new operand-taking flag reddens that
+ * row rather than hiding a call. A flag listed here that is really a switch costs
+ * nothing (its operand is then a non-verb word, which is a pass either way); a
+ * missed operand costs a real miss, because that operand then sits in verb
+ * position while the CLI takes `argv[0]` as the verb —
+ * `pi-rukas-headless --unprepared work 5` is the run `work 5` and the guard has
+ * to read it that way.
  */
 export const CLI_VALUE_FLAGS = new Set([
-  "--timeout",
+  // work-lean (`WORK_LEAN_VALUE_FLAGS`, and the caller's verify options of #2806).
+  "--merge",
   "--spec-intake",
+  "--verify-full",
+  "--verify-test",
+  "--verify-roster",
+  "--test-dir",
+  "--test-glob",
+  "--timeout",
+  "--unprepared",
+  // plan / research / lens-review / wiki.
   "--file",
   "--type",
   "--context",

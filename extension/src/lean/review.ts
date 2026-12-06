@@ -66,14 +66,15 @@
  * run's cause would read `no transition for review + "budget"`.
  */
 import { truncatedFixerOutputTokens } from "../fixer-truncation.ts";
-import { directProofReview } from "../lean-direct-proof-review.ts";
+import { certifiedReview } from "../lean-direct-certificate-read.ts";
 import {
   isDirectOnlyRun,
   leanDirectReviewEnabled,
   reportOnlyStop,
 } from "../lean-direct-review-switch.ts";
+import { judgedBy } from "../lean-land-review.ts";
 import { frozenFromLog } from "../lean-log.ts";
-import { armsStepBudget, stepDispatchArms } from "../lean-step-bound.ts";
+import { rearmingStepBudget } from "../lean-step-bound.ts";
 import { isCarried } from "../lens-review-types.ts";
 import { traceWarn } from "../trace.ts";
 import { protectedPathsOf } from "./config.ts";
@@ -119,7 +120,7 @@ import type { Outcome, ReviewBoundRecord } from "./state.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 import { armBudget, budgetFor } from "./step-budget.ts";
 
-/** The fixer's wall clock, the shape the other steps pass as `childBoundMs`. */
+/** A fixer CONTINUATION's wall: it runs under no silence detector, so this is its hang guard (#2759). */
 export const FIX_BOUND_MS = 20 * 60_000;
 
 /**
@@ -134,7 +135,7 @@ export const FIX_BOUND_MS = 20 * 60_000;
  */
 export async function reviewOutcome(ctx: HandlerCtx, deps: ReviewDeps): Promise<Outcome> {
   const lost: { owed?: string } = {};
-  const pass = (await directProofReview(ctx, deps)) ?? (await reviewPass(ctx, deps, lost));
+  const pass = await certifiedReview(ctx, deps, () => reviewPass(ctx, deps, lost));
   const note = postFailureNote(lost.owed ?? "");
   return note === "" || pass.reason === undefined
     ? pass
@@ -197,18 +198,14 @@ async function reviewPass(
   const runId = fixRunIdFromLog(ctx.steps) ?? fixRunId(ctx.now);
   // The step's budget, armed the way `build`, `challenge` and `specify` arm theirs. A
   // child that spends it is NOT a routed verdict — this step has no `budget` arrow, so the
-  // stop throws with the rows it paid for. Both levers measure from the durable review entry,
-  // which the wave's stop below measures its spend from too.
-  const budget = armsStepBudget(
-    budgetFor(config, "review"),
-    // #2660: the stall window and what the deadline leaves, from one read of the step log.
-    stepDispatchArms(ctx, (budgetFor(config, "review")?.minutes ?? 0) * 60_000, "review"),
-  );
+  // stop throws with the rows it paid for. The stall window measures from the durable entry;
+  // each child's bound from what the deadline leaves when IT is sent (#2755).
+  const reviewMinutes = budgetFor(config, "review")?.minutes ?? 0;
+  const budget = rearmingStepBudget(budgetFor(config, "review"), ctx, reviewMinutes, "review");
   if (budget.warning !== undefined) traceWarn(`lean review #${String(issue)}: ${budget.warning}`);
   // **The step's OWN clock, beside the per-child arms and for a different job** — it
   // bounds the whole wave, and its spend comes off the durable review entry so a resumed
   // attempt counts what its crashed self spent. On a returned pass a stop is absent.
-  const reviewMinutes = budgetFor(config, "review")?.minutes ?? 0;
   let boundRecord: ReviewBoundRecord | undefined;
   const clock = (): StepStop => stepBound(ctx, reviewMinutes, ctx.now());
   /** Record a stop, say it out loud, hand it back for the caller to route. */
@@ -223,8 +220,7 @@ async function reviewPass(
   // **The head the gates are about to read is the head the gate certified**, asked
   // once before pass 1 is bought. Skipped entirely with no table, so the off arm pays
   // no git read.
-  // A delivered direct head has no decided `verify` behind it by design; with the switch on the
-  // seats review it as unverified instead of the step refusing it (`lean-direct-review-switch.ts`).
+  // A direct head has no decided `verify`; the seats review it as unverified (lean-direct-review-switch).
   const directReview = leanDirectReviewEnabled() && isDirectOnlyRun(ctx.steps);
   if (acceptanceTable !== undefined && !directReview)
     await assertHeadIsVerified(deps, ctx.steps, repoRoot, branch, head, rows);
@@ -308,7 +304,7 @@ async function reviewPass(
       // no other consumer: with no wave there is no fixer's brief and no re-review, and the
       // residual post is the LENS layer's, which posts nothing on an APPROVED round. So the
       // gate's words ride the reason, neutralised by `disclosureNote`.
-      tally.noteAccepted(gate.accepted);
+      tally.notePass(gate.accepted, judgedBy(head, review, threshold));
       return withRecord(
         cleanPass(
           review,
@@ -472,7 +468,7 @@ async function reviewPass(
       budget,
     });
     if (reGate.stop !== undefined) throw budgetStopped(reGate.stop, rows);
-    tally.noteAccepted(reGate.accepted);
+    tally.notePass(reGate.accepted, judgedBy(head, reReview, threshold));
     // Both the re-review round and the second adversarial pass have run: every lane judged
     // once, so a stop here can only be a disclosure. What the pass disclosed, and each
     // refusal it can still raise, are read by `reviewedPass` off the rounds' own records.

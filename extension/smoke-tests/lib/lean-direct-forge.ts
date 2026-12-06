@@ -9,6 +9,7 @@
  * seam is one question with one answer — was the tier green where the base was checked out — which
  * is what turns an excuse into a judgement.
  */
+import { collapseEvents } from "../../src/spawn-collapse-events.ts";
 import type { DispatchResult } from "../../src/types.ts";
 
 /** One PR the publish step opened, with the body it was handed. */
@@ -125,6 +126,23 @@ export function childResult(
     turns: 2,
     ...(fired === undefined ? {} : { killCause: "child-bound", budgetStop: fired }),
   } as unknown as DispatchResult;
+}
+
+/** A one-turn reply as the REAL collapse reads it: a thinking block only, or a text answer. */
+export function collapsedReply(kind: "thinking" | "text"): DispatchResult {
+  const block =
+    kind === "thinking"
+      ? { type: "thinking", thinking: "considering the issue" }
+      : { type: "text", text: "nothing to change" };
+  const message = { role: "assistant", content: [block], stopReason: "stop" };
+  return collapseEvents(
+    { type: "agent_end", messages: [message] } as never,
+    null,
+    "developer",
+    14_500,
+    0,
+    "",
+  );
 }
 
 /** The arms a case hands the step: no levers, and the ceiling the case named. `fired()` reads the

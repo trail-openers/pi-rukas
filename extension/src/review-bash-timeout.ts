@@ -52,9 +52,9 @@ const DEFAULT_REVIEW_BASH_TIMEOUT_MS = 600_000;
 
 /** Fifteen minutes: BELOW the `timeout 1200` suite wrapper the developer prompt
  *  tells the child to type, so a call that outlives that wrapper is caught here
- *  too, and below the lean `specify` step budget (`DEFAULT_BUDGETS.specify`,
- *  20 min) so a never-returning call ends and the child keeps its turn instead
- *  of the step bound ending the dispatch — the #2377 incident. */
+ *  too, and below the 60-min tool-silence bound (`toolInactivityTimeoutMs`) so a
+ *  never-returning call ends and the child keeps its turn instead of the child
+ *  being ended — the #2377 incident. */
 const DEFAULT_DEVELOPER_BASH_TIMEOUT_MS = 900_000;
 
 /** Pi's bash ceiling for `timeout` (its MAX_TIMEOUT_MS): past it the tool throws

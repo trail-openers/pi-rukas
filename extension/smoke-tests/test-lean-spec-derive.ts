@@ -12,26 +12,22 @@
  * of the four failure shapes happened — and this suite would go green on one
  * reason string used for all four.
  *
+ * The child's budget has its own file, `test-lean-spec-derive-budget.ts`.
+ *
  * The child seam is a function: production wires `spawnSpecialist`, and a case
  * hands in a reply. No model is called here.
  */
 
-import { DERIVE_DEFAULT_BUDGET } from "../src/lean/derive-budget.ts";
+import { DERIVE_MAX_CRITERIA, derivePrompt, parseDerivedBlock } from "../src/lean-derive-reply.ts";
 import {
-  DERIVE_MAX_CRITERIA,
-  DERIVE_ROLE,
   SpecDeriveError,
   type DeriveDeps,
-  deriveBudget,
-  derivePrompt,
   deriveSpec,
   deriveSpecForRun,
-  parseDerivedBlock,
 } from "../src/lean/spec-derive.ts";
 import { type SpecSource, specFor, specSource } from "../src/lean/spec-for.ts";
 import type { PiSpec } from "../src/lean/spec.ts";
 import { parsePiSpec, readiness, renderPiSpec } from "../src/lean/spec.ts";
-import type { BudgetArms } from "../src/lean/step-budget.ts";
 import type { DispatchResult } from "../src/types.ts";
 import { captureWarns } from "./lib/lean-review-bound-fixtures.ts";
 import { deriveReply, specBlock } from "./lib/lean-spec-intake-fixtures.ts";
@@ -263,56 +259,6 @@ for (const [child, needle, label] of [
   assert(Array.isArray(rows) && rows.length === 1, `…and the child's cost row rides on it`);
 }
 
-// ── The budget arms reach the child, so a ceiling really bounds it (R3).
-{
-  let seenArms: Pick<BudgetArms, "opts"> | undefined;
-  await deriveSpec({ title: "t", body: "b" }, (_spec, arms) => {
-    seenArms = arms;
-    return Promise.resolve(reply(deriveReply(BULLETS)));
-  });
-  assert(
-    seenArms?.opts?.childBoundMs === DERIVE_DEFAULT_BUDGET.minutes * 60_000,
-    `the minutes lever is forwarded as childBoundMs (got ${String(seenArms?.opts?.childBoundMs)})`,
-  );
-  assert(
-    seenArms?.opts?.signal !== undefined && seenArms?.opts?.onProgress !== undefined,
-    "the turns/tokens lever is forwarded as a signal and a progress hook",
-  );
-  assert(
-    seenArms?.opts?.budgetTurns === DERIVE_DEFAULT_BUDGET.turns,
-    `budgetTurns is forwarded so the steer has its denominator (got ${String(seenArms?.opts?.budgetTurns)})`,
-  );
-}
-
-// ── A budget breach is a handback naming the lever, not a decline.
-{
-  const arms: BudgetArms = {
-    opts: { childBoundMs: 1000 },
-    fired: () => ({ limit: "minutes", value: 10, used: 11 }),
-  };
-  let threw: unknown;
-  try {
-    await deriveSpec(
-      { title: "t", body: "b" },
-      () => Promise.resolve(reply(deriveReply(BULLETS))),
-      {
-        arms: () => arms,
-      },
-    );
-  } catch (err) {
-    threw = err;
-  }
-  assert(
-    threw instanceof SpecDeriveError,
-    `a ceiling stop is a SpecDeriveError (got ${String(threw)})`,
-  );
-  const message = threw instanceof Error ? threw.message : "";
-  assert(
-    message.includes("minutes") && message.includes("10"),
-    `…naming the lever and its value (got ${JSON.stringify(message)})`,
-  );
-}
-
 // ── A child whose reply is a flood is refused unread.
 {
   let threw: unknown;
@@ -464,36 +410,5 @@ assert(
   specSource({ derivedSpec: { spec: {} as PiSpec, model: "m", at: 1 } }) === "derived",
   'a run with a derivedSpec is source "derived"',
 );
-
-// ── The budget row: its own key, its own defaults, and a config override wins.
-{
-  assert(
-    DERIVE_ROLE === "explore",
-    `the deriving child is the read-only role (got ${DERIVE_ROLE})`,
-  );
-  assert(
-    DERIVE_DEFAULT_BUDGET.minutes <= 10 && DERIVE_DEFAULT_BUDGET.turns <= 60,
-    `the shipped ceiling is a modest one — ${String(DERIVE_DEFAULT_BUDGET.minutes)} min / ${String(DERIVE_DEFAULT_BUDGET.turns)} turns`,
-  );
-  const withRow = deriveBudget({
-    version: 1,
-    autoMerge: false,
-    verify: {},
-    budgets: { derive: { turns: 5, tokens: 1000, minutes: 2 } },
-  });
-  assert(
-    withRow.turns === 5 && withRow.minutes === 2,
-    `a .pi/work.json budgets.derive row is honoured (got ${JSON.stringify(withRow)})`,
-  );
-  const withoutRow = deriveBudget({ version: 1, autoMerge: false, verify: {}, budgets: {} });
-  assert(
-    withoutRow.turns === DERIVE_DEFAULT_BUDGET.turns,
-    `no row falls back to the shipped ceiling (got ${JSON.stringify(withoutRow)})`,
-  );
-  assert(
-    deriveBudget(undefined).minutes === DERIVE_DEFAULT_BUDGET.minutes,
-    "a run with no config at all still bounds the child",
-  );
-}
 
 process.exit(failed);

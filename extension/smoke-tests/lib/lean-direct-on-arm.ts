@@ -32,7 +32,7 @@ import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
 import { type Outcome, type Step, leanStateFile } from "../../src/lean/state.ts";
 import type { DispatchResult, DispatchSpec } from "../../src/types.ts";
 import { foldCounters } from "./lean-direct-crash.ts";
-import { caseArms, childResult, gateExec, recordingForge } from "./lean-direct-forge.ts";
+import { caseArms, childResult, collapsedReply, gateExec, recordingForge } from "./lean-direct-forge.ts";
 import { gitExec, headOf, onGitEnv, spawnGit } from "./lean-direct-git.ts";
 import { suiteFile } from "./lean-direct-suite.ts";
 import { SPEC, fakeGhDir, originRepo, withStubForge } from "./lean-seed-fixtures.ts";
@@ -77,12 +77,6 @@ export interface DirectCaseRun {
 }
 
 /**
- * The executor the telemetry gate is driven with: a git call gets the harness's isolated git view
- * (the same one that built, seeded and read this repository), and a project command is passed
- * through EXACTLY as the gate handed it over, so the runner a run is graded by runs under the env
- * the gate chose for it. Reshaping a project command would grade the harness, not the work.
- */
-/**
  * The child's hand: write the case's files into the worktree, the way a real seat leaves them —
  * untracked and unstaged. A case that wants to prove the fold REVERTS something can additionally
  * commit it first (`commitAsChild`), which is the only state a real child can hand the fold.
@@ -118,8 +112,8 @@ export interface ChildTurn {
   /** Files this turn COMMITTED itself — the state a real seat can also hand the fold, and the one
    *  the fold's reset must undo. */
   committed?: ChildWrites;
-  /** The child answered without writing anything. */
-  emptyAnswer?: boolean;
+  /** The child answered without writing anything; a kind is a real reply (`collapsedReply`). */
+  emptyAnswer?: boolean | "thinking" | "text";
   /** The child's final turn's stop reason (`"length"`: cut at its output cap). */
   stopReason?: string;
   /** Git commands the child runs in the tree after its writes (amend, reset, detach). */
@@ -157,6 +151,8 @@ export async function runDirectCase(opts: {
   directFirst?: boolean;
   /** Rounds the table has already billed when this visit starts. */
   buildAttempts?: number;
+  /** The run's clock; frozen at `ON_NOW` unless a case needs time to pass (a deadline row). */
+  now?: () => number;
   /** Extra scripted verdicts, by state, overriding the defaults below. */
   scripted?: Partial<Record<Step["state"], Outcome>>;
   /** The project's verify config as the TELEMETRY gate sees it, committed at the base before the
@@ -175,6 +171,10 @@ export async function runDirectCase(opts: {
   baseTierGreen?: boolean;
   /** Files the harness itself puts on the base commit so the project has a suite to break. */
   suiteFiles?: string[];
+  /** Text the issue carries beside its spec block. */
+  issueProse?: string;
+  /** Drive `review` through this handler instead of the scripted verdict (a real review step). */
+  review?: LeanHandlers["review"];
 }): Promise<DirectCaseRun> {
   // A resume drives the SAME repository the first visit built: a second temp repo would be a second
   // run, not a resume, and nothing about the log's position would be observable.
@@ -288,6 +288,7 @@ export async function runDirectCase(opts: {
       ) as unknown as DispatchResult;
     if (turn.stopReason !== undefined)
       return { ...childResult(), text: "", stopReason: turn.stopReason } as unknown as DispatchResult;
+    if (typeof turn.emptyAnswer === "string") return collapsedReply(turn.emptyAnswer);
     if (turn.emptyAnswer === true)
       return { ...childResult(), text: "" } as unknown as DispatchResult;
     if (turn.dies !== undefined)
@@ -315,13 +316,11 @@ export async function runDirectCase(opts: {
         // on. The driver's OWN forge is refused here (see `withStubForge` below) — the one the
         // engine wired by default is not the one these cases mean.
         forge: () =>
-          recordingForge(created, ON_PR_URL, ON_ISSUE, ON_SPEC_BODY)().then((f) => {
-            (globalThis as { __FK?: string }).__FK = Object.keys(f).join(",");
-            return {
-              ...f,
-              prList: async () => {
-                (globalThis as { __LIST?: string }).__LIST = "called";
-                return [
+          recordingForge(created, ON_PR_URL, ON_ISSUE, ON_SPEC_BODY)().then(
+            (f) =>
+              ({
+                ...f,
+                prList: async () => [
                   {
                     number: 9,
                     title: "t",
@@ -333,10 +332,9 @@ export async function runDirectCase(opts: {
                     isDraft: true,
                     labels: [],
                   },
-                ];
-              },
-            } as unknown as Record<string, unknown>;
-          }),
+                ],
+              }) as unknown as Record<string, unknown>,
+          ),
         issueSpec: async () => undefined,
         specBlock: async () => {
           throw new Error("this case's issue carries no spec block read");
@@ -346,7 +344,9 @@ export async function runDirectCase(opts: {
     // refuses: the engine must see the real `error` shape its own throw produces, not a
     // fixture's invention, because the handback's head rule reads that row.
     review: (ctx) =>
-      opts.stepThrows === "review"
+      opts.review !== undefined
+        ? opts.review(ctx)
+        : opts.stepThrows === "review"
         ? reviewOutcome(ctx, {
             dispatch: async () => {
               throw new Error("the reviewer could not be reached");
@@ -400,8 +400,7 @@ export async function runDirectCase(opts: {
                 ...((opts.telemetry as Record<string, unknown>) ?? {}),
                 ...(opts.baseTierGreen !== true
                   ? {}
-                  : { exec: gateExec(opts.telemetry as { exec: never }) },
-                ),
+                  : { exec: gateExec(opts.telemetry as { exec: never }) }),
               } as unknown as DirectStepDeps["verifyDeps"],
             }),
         ...(opts.telemetryGate === undefined || opts.telemetry !== undefined
@@ -470,7 +469,7 @@ export async function runDirectCase(opts: {
     delete prior.result;
     writeFileSync(statePath, JSON.stringify(prior, null, 2));
   }
-  const result = await withStubForge(fakeGhDir(ON_SPEC_BODY), () =>
+  const result = await withStubForge(fakeGhDir(ON_SPEC_BODY + (opts.issueProse ?? "")), () =>
     runLean({
       repoRoot: repo.repoRoot,
       issue: ON_ISSUE,
@@ -483,7 +482,7 @@ export async function runDirectCase(opts: {
         branch,
         ...(opts.directFirst === undefined ? {} : { directFirst: opts.directFirst }),
       },
-      now: () => ON_NOW,
+      now: opts.now ?? (() => ON_NOW),
     }),
   );
   const stateFile = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;

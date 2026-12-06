@@ -61,7 +61,7 @@ interface CommandCriterionRecord {
 export const COMMAND_CRITERION_MAX = 32;
 
 /** Wall clock the whole command tier gets, shared across every run in it. */
-const COMMAND_TIER_BUDGET_MS = 600_000;
+export const COMMAND_TIER_BUDGET_MS = 600_000;
 
 /**
  * How much of a `command` a refusal may quote. The text is untrusted out of the issue body and every

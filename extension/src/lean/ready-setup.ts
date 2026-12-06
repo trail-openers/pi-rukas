@@ -9,13 +9,21 @@
  *
  * The causes: `.pi/work.json` cannot be read or parsed at the base (`LeanConfigError`); it is absent
  * or sets no `verify.test`, the per-file runner every acceptance test is proved red through; or the
- * roster cannot get a report from it (`rosterStartProblem`). Any other throw from the read is not a
+ * roster cannot get a report from it (`rosterStartProblem`); or the caller's own commands cannot start or
+ * match no test (`callerSetupProblem`). Any other throw from the read is not a
  * setup answer and propagates: the engine hands back on it as the crash it is.
+ *
+ * A base with no test command at all passes, marked `notConfigured`, on a run created with
+ * `--unprepared draft` (`lean-unprepared.ts`).
  *
  * `skipRosterRule` asks the second question of a run that has no roster at all, so a runner that
  * writes no JUnit report starts: the pre-roster goldens drive such a run, and a step that builds no
  * roster has no report to demand of the project's runner.
  */
+import { callerSetupProblem } from "../lean-caller-verify-run.ts";
+import { setupRule } from "../lean-caller-verify.ts";
+import { leanDirectReviewEnabled } from "../lean-direct-review-switch.ts";
+import { type UnpreparedRun, admitUnprepared } from "../lean-unprepared.ts";
 import { LeanConfigError, type WorkConfig } from "./config.ts";
 import { oneLine } from "./text-fence.ts";
 import { rosterStartProblem } from "./verify-roster-command.ts";
@@ -32,7 +40,8 @@ export const NO_TEST_RUNNER_RULE =
 export async function readySetup(
   load: () => Promise<WorkConfig>,
   skipRosterRule = false,
-): Promise<{ config: WorkConfig } | { rule: string }> {
+  run: UnpreparedRun = {},
+): Promise<{ config: WorkConfig; notConfigured?: true } | { rule: string }> {
   let config: WorkConfig;
   try {
     config = await load();
@@ -41,8 +50,14 @@ export async function readySetup(
     return { rule: `.pi/work.json at the run's base is unusable: ${oneLine(err.message, 200)}` };
   }
   const why = config.detection === undefined ? "" : `; ${config.detection}`;
-  if (config.verify.test === undefined) return { rule: `${NO_TEST_RUNNER_RULE}${why}` };
+  if (config.verify.test === undefined) {
+    const admitted = admitUnprepared(run, config, leanDirectReviewEnabled());
+    if (admitted === true) return { config, notConfigured: true };
+    return { rule: setupRule(`${NO_TEST_RUNNER_RULE}${why}${admitted}`) };
+  }
   if (skipRosterRule) return { config };
   const roster = rosterStartProblem(config.verify);
-  return roster === undefined ? { config } : { rule: `${roster}${why}` };
+  if (roster !== undefined) return { rule: setupRule(`${roster}${why}`) };
+  const caller = await callerSetupProblem(config);
+  return caller === undefined ? { config } : { rule: caller };
 }

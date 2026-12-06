@@ -29,7 +29,10 @@
  */
 
 import type { ChildProcess } from "node:child_process";
+import { clampToCycleDeadline } from "./cycle-deadline-clock.ts";
+import { MAX_TIMER_MS } from "./spawn-child-bound.ts";
 import { killProcessTree } from "./spawn-kill.ts";
+import { spawnBackstopMs } from "./spawn-support.ts";
 import { traceWarn } from "./trace.ts";
 
 /** A guarded `killProcessTree`: a child already gone, or a group we lost the
@@ -50,7 +53,8 @@ function guardedKill(child: ChildProcess, what: string): void {
  * `onTimeout` returns true when the caller took the kill over itself (#1521: a
  * child that committed or reported is ended as done instead of killed). The
  * caller sets `timedOut` first, so `killCause()` reports "timeout" even when
- * the signal cannot land.
+ * the signal cannot land. A `timeoutMs` past `MAX_TIMER_MS` (or non-finite) is no wall: nothing is
+ * armed, since node would fire an overflowing delay at once.
  */
 export function createWallClockBackstop(opts: {
   child: ChildProcess;
@@ -58,11 +62,25 @@ export function createWallClockBackstop(opts: {
   onTimeout: () => boolean | undefined;
 }): () => void {
   const { child, timeoutMs, onTimeout } = opts;
+  if (!(timeoutMs <= MAX_TIMER_MS)) return () => undefined;
   const timeout = setTimeout(() => {
     if (onTimeout() === true) return;
     guardedKill(child, "wall-clock backstop");
   }, timeoutMs);
   return () => clearTimeout(timeout);
+}
+
+/**
+ * One spawn's wall clock: the caller's own `timeoutMs`, else an operator's
+ * `PI_ENSEMBLE_SPAWN_TIMEOUT_MS`, else none (#2759 — the 2 h default was a
+ * guess); never past what the cycle's deadline leaves (#1593). A hung child is
+ * still ended by the silence detectors (`spawn-inflight.ts`), not by this.
+ */
+export function spawnWallClockMs(
+  timeoutMs: number | undefined,
+  now: number,
+): { timeoutMs: number; clamped: boolean } {
+  return clampToCycleDeadline(timeoutMs ?? spawnBackstopMs() ?? Number.POSITIVE_INFINITY, now);
 }
 
 /**

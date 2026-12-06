@@ -10,6 +10,8 @@
  * `error-outcome.ts`.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { lowerCallerMerge } from "../lean-caller-merge.ts";
+import { startedCaller } from "../lean-caller-verify-args.ts";
 import { reportErroredReview } from "../lean-errored-review-report.ts";
 import { handlerErrorReason } from "../lean-handler-error-reason.ts";
 import { trace } from "../trace.ts";
@@ -78,9 +80,20 @@ export interface RunLeanOpts {
   handlers: LeanHandlers;
   /** Injected clock; the engine's only clock. */
   now?: () => number;
-  /** Fields a brand-new run starts with; ignored when a state file exists. */
+  /** Fields a brand-new run starts with; of a resumed one only `callerMerge: "never"` counts. */
   seed?: Partial<
-    Pick<LeanRun, "version" | "models" | "baseSha" | "branch" | "oracleRepair" | "directFirst">
+    Pick<
+      LeanRun,
+      | "version"
+      | "models"
+      | "baseSha"
+      | "branch"
+      | "oracleRepair"
+      | "directFirst"
+      | "callerMerge"
+      | "unprepared"
+      | "callerVerify"
+    >
   >;
   /** Safety net for a table that loops on a bug of its own. Never a feature. */
   maxSteps?: number;
@@ -98,6 +111,8 @@ export interface RunLeanOpts {
    * already running finishes first: the engine never cuts a step mid-way.
    */
   signal?: AbortSignal;
+  /** Asked of a finished record, under the lock: `true` drops it and starts fresh (`lean-refusal.ts`). */
+  isStale?: (run: LeanRun) => Promise<boolean>;
 }
 
 export interface RunLeanResult {
@@ -133,6 +148,9 @@ function newRun(opts: RunLeanOpts): LeanRun {
     branch: opts.seed?.branch ?? "",
     ...(opts.seed?.oracleRepair === true ? { oracleRepair: true } : {}),
     ...(opts.seed?.directFirst === true ? { directFirst: true } : {}),
+    callerMerge: opts.seed?.callerMerge,
+    unprepared: opts.seed?.unprepared,
+    callerVerify: opts.seed?.callerVerify,
   });
 }
 
@@ -321,7 +339,8 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
   const release = acquireLock(opts.repoRoot, opts.issue);
   try {
     const file = leanStateFile(opts.repoRoot, opts.issue);
-    const loaded = loadRun(opts.repoRoot, opts.issue);
+    const found = loadRun(opts.repoRoot, opts.issue);
+    const loaded = found !== undefined && (await opts.isStale?.(found)) ? undefined : found;
     // The drive carries the deadline once, so every boundary reads one value.
     const drive: Drive = {
       repoRoot: opts.repoRoot,
@@ -343,6 +362,8 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
         if (refusal !== undefined) throw new LeanStateError(refusal);
         return { run, code: run.result.code, state: run.state };
       }
+      run = lowerCallerMerge(run, opts.seed?.callerMerge, drive.save);
+      run = startedCaller(run, opts.seed);
       if (run.state === "land" && !landEarned(run))
         // The fold reached `land` through `next()`, the edge check, not the arrival check.
         return ended(drive, run, "handed-back", landRefusal(run));

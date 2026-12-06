@@ -27,7 +27,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { SPAWN_BACKSTOP_MS } from "../src/spawn-support.ts";
 import type { DispatchResult } from "../src/types.ts";
 import type { DriverContext } from "../src/work-driver-context.ts";
 import { planDispatchTimeoutMs, runPlan } from "../src/work-driver-plan.ts";
@@ -240,7 +239,8 @@ function primaryKill(): DispatchResult {
           ok: false,
           exitCode: 143,
           killCause: "timeout",
-          killBudgetMs: SPAWN_BACKSTOP_MS,
+          // An operator's PI_ENSEMBLE_SPAWN_TIMEOUT_MS (no default since #2759).
+          killBudgetMs: 2 * 60 * 60_000,
         });
       }
       return mkResult(SHAPE_DEFECT_PLAN);

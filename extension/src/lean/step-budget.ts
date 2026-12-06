@@ -41,6 +41,8 @@ export interface BudgetOpts {
   childBoundGraceMs?: number;
   /** #2644: quiet this long with nothing in flight is a hung request (#951). Absent = lever not armed. */
   stall?: StallOpts;
+  /** #2755: the most a child sent NOW may run before its kill under the run's deadline; absent = none. */
+  deadlineKillMs?: () => number;
 }
 
 /**
@@ -144,7 +146,7 @@ export type BudgetArms = {
  * grace period and the reported `ms` overshoots, so {@link minutesUsed} rounds up. `turns` / `tokens` /
  * `stall` abort through one controller, and a breach of any of them is a `budget` stop, never a cancel.
  * `derived` is what the run's deadline leaves (`lean-step-bound.ts`); absent, or a row already tighter,
- * and the minutes lever is the configured row exactly as it was.
+ * and the minutes lever is the configured row exactly as it was. No row is NO minute bound, never zero (#2753).
  */
 export function armBudget(
   b: Budget | undefined,
@@ -154,7 +156,8 @@ export function armBudget(
   const minutes = b?.minutes ?? 0;
   const turns = b?.turns ?? 0;
   const tokens = b?.tokens ?? 0;
-  const boundMs = minutes > 0 ? Math.max(1_000, derived?.boundMs ?? minutes * 60_000) : undefined;
+  const rowMs = minutes > 0 ? minutes * 60_000 : undefined;
+  const boundMs = derived?.clamped === true ? Math.max(1_000, derived.boundMs) : rowMs;
   const traced = derived === undefined ? undefined : deadlineTrace(derived);
   // The grace travels with the bound only when the deadline set it, so the kill stays inside the
   // line plus the handoff allowance instead of a configured grace past it.
@@ -168,7 +171,8 @@ export function armBudget(
   const minutesBreach = (result: DispatchResult): BudgetFired => {
     const breach: BudgetFired = {
       limit: "minutes",
-      value: minutes,
+      // The bound that DID fire: the spawn's stamp, else the row, else the deadline's clamp.
+      value: minutesUsed(result.killBudgetMs ?? rowMs ?? boundMs ?? result.ms ?? 0),
       used: minutesUsed(result.ms ?? 0),
     };
     // The one lever with no hook to trace it, so the reader says it out loud. The flag dedupes.
@@ -182,18 +186,15 @@ export function armBudget(
     // A turns / tokens / stall breach the hook measured outranks anything read from the cause.
     if (hit !== undefined) return hit;
     if (result.killCause !== CHILD_BOUND_CAUSE) return undefined;
-    // The minutes lever, inferred from the cause `applyChildBound` stamps — or, with no wall clock
-    // armed, a turns / tokens signal. The stall lever's abort rides the SAME controller, so a
-    // `child-bound` cause — this arm's bound, a sibling's tighter one, or the stub
-    // `adversarial-phase.ts` leaves on a child it refused to buy — NEVER names the stall: that lever
-    // froze its own breach in `hit`, already returned above.
-    if (boundMs === undefined) {
-      if (turns <= 0 && tokens <= 0) return undefined;
-      return turns > 0
-        ? { limit: "turns", value: turns, used: 0 }
-        : { limit: "tokens", value: tokens, used: 0 };
-    }
-    return minutesBreach(result);
+    // A child that RAN or carries a stamped bound was ended by a wall clock — this arm's or a
+    // sibling's (lens, adversarial, fixer): a minutes breach, never a turns / tokens ceiling it did
+    // not reach (#2753). Only a child that never ran and names no bound reads as turns / tokens.
+    if (boundMs !== undefined || result.killBudgetMs !== undefined || (result.ms ?? 0) > 0)
+      return minutesBreach(result);
+    if (turns <= 0 && tokens <= 0) return undefined;
+    return turns > 0
+      ? { limit: "turns", value: turns, used: 0 }
+      : { limit: "tokens", value: tokens, used: 0 };
   };
   // One line, minutes half first: the ceiling the runtime will not enforce under
   // `PI_ENSEMBLE_DISPATCH_CAPS=0`, and the stall lever that armed nothing.

@@ -32,11 +32,13 @@
  * `work` runs as a child of a supervisor (supervise.ts, #1591), so a runner that
  * dies without writing its result still gets one, projected from the state files.
  *
- * There is no `--merge`: merge authority comes only from the project's AGENTS.md
- * (judged by the policy judge), as it does for start_work_driver.
+ * `work` has no `--merge`: its merge authority comes only from the project's
+ * AGENTS.md (judged by the policy judge), as it does for start_work_driver.
+ * `work-lean` has one of its own (lean-caller-merge.ts).
  */
 
 import { scrubGitLocation } from "../git-env.ts";
+import { withoutCallerMerge } from "../lean-caller-merge.ts";
 import { killLiveProcessGroups } from "../spawn-kill.ts";
 import { trace } from "../trace.ts";
 import { releaseHeldIntegrationLocks } from "../work-driver-lock.ts";
@@ -146,6 +148,8 @@ export async function main(argv: readonly string[]): Promise<number> {
   // #1571 — this process runs the driver without the extension activating:
   // drop an inherited GIT_DIR & co. here too (git-env.ts).
   scrubGitLocation(process.env);
+  // Only `work-lean` reads the caller's merge word; no other verb's children may inherit it.
+  if (verb !== "work-lean") withoutCallerMerge(process.env);
   // #1306 — `--capabilities` answers before any cycle, repo or network is
   // touched: the whole point is that a caller checks the build it is about
   // to run without paying for a run. It therefore dispatches before

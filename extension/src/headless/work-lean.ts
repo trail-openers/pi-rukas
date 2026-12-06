@@ -3,7 +3,8 @@
  * run of the lean /work engine (`runWorkLean`) on the headless DriverHost, so a
  * host that drives `work` can drive the lean pipeline the same way.
  *
- *   work-lean <issue> [--json]
+ *   work-lean <issue> [--json] [--merge <allowed|never>] [--unprepared <draft|refuse>]
+ *     [--verify-full <cmd>] [--verify-test <cmd>] [--verify-roster <cmd>] [--test-dir <dir> --test-glob <glob>]
  *
  * The verb adds no policy of its own: it parses one positional issue number,
  * calls the same entry point the `/work-lean` command calls, and reports the
@@ -30,6 +31,16 @@
  *       collides again.
  */
 
+import { type CallerMerge, asLeanRun, takeCallerMerge } from "../lean-caller-merge.ts";
+import {
+  assertSameCaller,
+  callerCommandsOf,
+  callerDiffers,
+  takeCallerVerify,
+} from "../lean-caller-verify-args.ts";
+import { CALLER_FLAGS, type CallerVerify } from "../lean-caller-verify.ts";
+import { publicWords } from "../lean-public-words.ts";
+import { type Unprepared, takeUnprepared } from "../lean-unprepared.ts";
 import { runWorkLean } from "../lean/command.ts";
 // The single-line rules for everything this verb prints, in one module: see its
 // header for why the bounds live there and are re-exported from here.
@@ -53,6 +64,7 @@ import { validPrUrl } from "../lean/state-outcome.ts";
 import { type Step, newestDecided } from "../lean/state.ts";
 import { oneLine } from "../lean/text-fence.ts";
 import { traceWarn } from "../trace.ts";
+import { ensureGitExclude } from "../work-driver-git-exclude.ts";
 import { EXIT } from "./exit-code.ts";
 import { type VerbContext, type VerbOutcome, badArguments, parseFlags } from "./verb.ts";
 import { leanResultDocument } from "./work-lean-result.ts";
@@ -66,9 +78,25 @@ import { leanResultDocument } from "./work-lean-result.ts";
  * value, because the parser must not read the next token as positional for a
  * flag that has none.
  */
-export const WORK_LEAN_FLAGS = ["--json", "--spec-intake", "--timeout"] as const;
+export const WORK_LEAN_FLAGS = [
+  "--json",
+  "--merge",
+  "--spec-intake",
+  ...Object.values(CALLER_FLAGS),
+  "--timeout",
+  "--unprepared",
+] as const;
 /** The flags that take one value. Published beside the bools for `--capabilities`. */
-export const WORK_LEAN_VALUE_FLAGS = ["--spec-intake", "--timeout"] as const;
+export const WORK_LEAN_VALUE_FLAGS = [
+  "--merge",
+  "--spec-intake",
+  ...Object.values(CALLER_FLAGS),
+  "--timeout",
+  "--unprepared",
+] as const;
+
+const USAGE =
+  "usage: work-lean <issue> [--json] [--timeout <minutes>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd with {file}>] [--verify-roster <cmd with {report}>] [--test-dir <dir> --test-glob <glob>]";
 
 /** What a run is described by once its document is built. */
 export interface LeanRunOutcome {
@@ -80,7 +108,13 @@ export interface LeanRunOutcome {
 export type RunLean = (
   repoRoot: string,
   issue: number,
-  opts?: { headless?: boolean; timeoutMs?: number },
+  opts?: {
+    headless?: boolean;
+    timeoutMs?: number;
+    callerMerge?: CallerMerge;
+    unprepared?: Unprepared;
+    callerVerify?: CallerVerify;
+  },
 ) => Promise<LeanRunOutcome>;
 
 /**
@@ -191,17 +225,14 @@ export async function runWorkLeanVerb(
     bool: [...WORK_LEAN_FLAGS],
     value: [...WORK_LEAN_VALUE_FLAGS],
   });
+  const merge = takeCallerMerge(argv, "error" in p ? undefined : p.value.get("--merge"));
   if ("error" in p) return badArguments(p.error);
   if (p.positional.length !== 1 || !/^\d+$/.test(p.positional[0] as string)) {
-    return badArguments(
-      "usage: work-lean <issue> [--json] [--timeout <minutes>] [--spec-intake <require|derive>]",
-    );
+    return badArguments(USAGE);
   }
   const issue = Number.parseInt(p.positional[0] as string, 10);
   if (!Number.isInteger(issue) || issue <= 0) {
-    return badArguments(
-      "usage: work-lean <issue> [--json] [--timeout <minutes>] [--spec-intake <require|derive>]",
-    );
+    return badArguments(USAGE);
   }
   // `--timeout <minutes>` means the same number to both engines, so it is
   // refused with the same words `work`'s parser uses and reaches the engine as
@@ -215,6 +246,13 @@ export async function runWorkLeanVerb(
     }
     timeoutMs = minutes * MINUTE_MS;
   }
+  // Before anything starts, and before the next flag writes to the environment.
+  if ("error" in merge) return badArguments(merge.error);
+  const asked = p.value.get("--unprepared");
+  const unprepared = takeUnprepared(argv, asked);
+  if ("error" in unprepared) return badArguments(unprepared.error);
+  const commands = takeCallerVerify(argv, p.value);
+  if ("error" in commands) return badArguments(commands.error);
   // `--spec-intake <mode>` overrides both the env and the committed
   // `lean.specIntake` for THIS run: it is the host's word on whether a prose
   // ticket may be derived into a contract, and a host driving one issue at a
@@ -268,7 +306,9 @@ export async function runWorkLeanVerb(
     // becomes TWO characters there, and its cut appends one "…", hence
     // `MESSAGE_MAX - 1`: `oneLine(x, n)` returns at most n+1 characters, so this
     // is the argument that keeps `doc.error.message` within MESSAGE_MAX.
-    const message = oneLine(clip(reason) || UNKNOWN_CRASH, MESSAGE_MAX - 1);
+    // A host may post this line; the trace below keeps the paths as they are.
+    const shown = publicWords(reason.slice(0, 2 * TRACE_MAX), ctx.repoRoot);
+    const message = oneLine(clip(shown) || UNKNOWN_CRASH, MESSAGE_MAX - 1);
     const exitCode = refused ? EXIT.refused : EXIT.crash;
     // The full error goes to the trace, not just the clipped line the document
     // carries: a crash whose stack is 20 KB is still diagnosable by whoever
@@ -309,9 +349,43 @@ export async function runWorkLeanVerb(
     // rather than marked on the process: an interactive `/work-lean` in the
     // same host stays unstamped, and so does a second headless run that does
     // not ask for it.
-    const raw = await run(ctx.repoRoot, issue, { headless: true, timeoutMs });
+    // The run's record must not show in the `git status` of a repository that ignores nothing of lean's.
+    if (unprepared.value !== undefined || commands.value !== undefined)
+      await ensureGitExclude(ctx.repoRoot, [".pi/lean-state/"]);
+    const raw = await asLeanRun(() =>
+      run(ctx.repoRoot, issue, {
+        headless: true,
+        timeoutMs,
+        ...(merge.value === undefined ? {} : { callerMerge: merge.value }),
+        ...(unprepared.value === undefined ? {} : { unprepared: unprepared.value }),
+        ...(commands.value === undefined ? {} : { callerVerify: commands.value }),
+      }),
+    );
     if (!wellFormed(raw)) throw new Error("the run returned a malformed outcome");
-    const summary = oneLine(clip(raw.summary), MESSAGE_MAX);
+    const kept = raw.result.run.callerMerge;
+    // `never` is kept by every run that takes a step, so only a finished one can answer with another word.
+    if (merge.value !== undefined && kept !== merge.value)
+      say(
+        merge.value === "never"
+          ? `work-lean: #${issue} had already ended, so --merge never changed nothing (the run had: ${kept ?? "not stated"})`
+          : `work-lean: #${issue} keeps its stored --merge (${kept ?? "not stated"})`,
+      );
+    const created = raw.result.run.unprepared ?? "refuse";
+    if (asked !== undefined && asked !== created)
+      say(`work-lean: #${issue} keeps the --unprepared it was created with (${created})`);
+    // A live run refused other commands before a step; a finished one only replays, and is not their answer.
+    assertSameCaller(raw.result.run, commands.value);
+    const given = await callerCommandsOf(ctx.repoRoot, raw.result.run);
+    const ignored = given.callerCommands?.ignored ?? [];
+    for (const flag of commands.value === undefined ? [] : ignored)
+      say(`work-lean: #${issue} ${flag} is ignored: the base commit states its own`);
+    // A host may post the summary too. A report that had to be withheld takes the run's words out of both.
+    const withheld = newestDecided(raw.result.run.steps, "handback")?.outcome?.withheld;
+    const said =
+      withheld === undefined
+        ? raw.summary
+        : `work-lean #${issue}: ${raw.result.state} (exit ${raw.result.code}) — ${withheld}`;
+    const summary = oneLine(clip(publicWords(said, ctx.repoRoot)), MESSAGE_MAX);
     say(`work-lean: ${summary}`);
     // #1920 slice B — the success path is a schema-5 `ResultDocument`: one
     // issue, with `status`, `cap`, `failure`, `branch`, `prUrl`, `prState` and
@@ -320,6 +394,8 @@ export async function runWorkLeanVerb(
     // because `runSubcommand` (cli.ts) spreads `buildCommit`/`buildVersion` into
     // whatever a verb returns and the two surfaces must not both own the build.
     // The crash and refusal documents are untouched — #1924 hardened them.
+    const { doc } = leanResultDocument(raw.result.run, raw.result.code, ctx.repoRoot);
+    Object.assign((doc.issues as object[])[0] ?? {}, given);
     return {
       exitCode: raw.result.code,
       doc: {
@@ -332,10 +408,23 @@ export async function runWorkLeanVerb(
         // pre-#1920 document carried and a host that read it still finds it.
         // The per-step timings are in `issues[0].steps`.
         steps: raw.result.run.steps.length,
-        ...leanResultDocument(raw.result.run, raw.result.code).doc,
+        ...doc,
       },
     };
   } catch (err) {
-    return fail(err, lockHeld(err));
+    if (callerDiffers(err)) {
+      const refused = fail(err, true);
+      return { ...refused, doc: { ...refused.doc, callerCommands: err.callerCommands } };
+    }
+    const held = lockHeld(err);
+    // The process that holds the run has its own copy of the record; this word is not on it.
+    return held && merge.value === "never"
+      ? fail(
+          new Error(
+            `--merge never did not reach the run in progress, which may still merge: stop that run, then resume it with --merge never — ${(err as Error).message}`,
+          ),
+          held,
+        )
+      : fail(err, held);
   }
 }

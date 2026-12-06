@@ -40,6 +40,8 @@ const { runLensChild } = await import("../src/lens-review-child.ts");
 const { lensTurnCeiling } = await import("../src/lens-turn-ceiling.ts");
 const { reviewDeps } = await import("../src/lean/review-deps.ts");
 const { runAdversarialLoop } = await import("../src/adversarial.ts");
+const { lensChildBoundMs } = await import("../src/spawn-child-bound.ts");
+const { adversarialChildBoundMs } = await import("../src/review-bounds.ts");
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -147,8 +149,9 @@ try {
       `(1) the lean lens child was spawned with budgetTurns ${String(lensTurnCeiling(10))} — the ceiling computed from the 10-changed-line diff the round read (captured ${String(r.budgetTurns)})`,
     );
     assert(
-      r.childBoundMs !== undefined,
-      "(1) and the wall clock is still armed beside it — the turn ceiling is advisory, not a replacement",
+      // #2759 — the lens wall clock is the operator's knob (none by default), untouched by the ceiling.
+      r.childBoundMs === lensChildBoundMs(),
+      "(1) and the wall clock beside it is the lens knob's, unchanged — the turn ceiling is advisory, not a replacement",
     );
   }
 
@@ -224,8 +227,9 @@ try {
       `(4) R4: no adversarial reviewer spawn carried budgetTurns — its SpawnOptions are byte-identical (captured ${JSON.stringify(reviewer.map((c) => c.budgetTurns))})`,
     );
     assert(
-      reviewer.every((c) => c.childBoundMs !== undefined),
-      "(4) and the reviewer keeps the wall clock it had before this change",
+      // #2759 — the reviewer's wall clock is the operator's knob (none by default).
+      reviewer.every((c) => c.childBoundMs === adversarialChildBoundMs()),
+      "(4) and the reviewer keeps the wall clock its knob gives it",
     );
   }
 

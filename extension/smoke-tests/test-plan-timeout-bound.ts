@@ -36,7 +36,6 @@ import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { describeOutcome } from "../src/async-jobs-report.ts";
 import { killDetail } from "../src/kill-detail.ts";
-import { SPAWN_BACKSTOP_MS } from "../src/spawn-support.ts";
 import type { DispatchResult } from "../src/types.ts";
 import type { DriverContext } from "../src/work-driver-context.ts";
 import { explainCap } from "../src/work-driver-explain.ts";
@@ -142,10 +141,6 @@ function stateWithWorkstream(state: WorkState): WorkState {
   assert(
     withEnv("junk", () => planDispatchTimeoutMs()) === 30 * 60_000,
     "a garbage override falls back to the default, not NaN",
-  );
-  assert(
-    planDispatchTimeoutMs() < SPAWN_BACKSTOP_MS,
-    "the plan bound is shorter than the 2 h global backstop — the point of the ticket",
   );
 }
 
@@ -338,13 +333,9 @@ function stateWithWorkstream(state: WorkState): WorkState {
   }
 }
 
-// ------------------------------- the global backstop is unchanged
+// ------------------------------- the develop/lens steps carry no plan bound
 
 {
-  assert(
-    SPAWN_BACKSTOP_MS === 2 * 60 * 60_000,
-    "invariant: SPAWN_BACKSTOP_MS is still 2 h (no step's bound was lowered)",
-  );
   const { readFileSync } = await import("node:fs");
   const developSrc = readFileSync(
     path.join(import.meta.dirname, "..", "src", "work-driver-branch-develop.ts"),

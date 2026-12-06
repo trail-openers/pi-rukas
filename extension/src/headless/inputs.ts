@@ -90,7 +90,8 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   // child bound does not reach it (the loop passes no `childBoundMs`), which is
   // how a reviewer that kept working after `VERDICT:` reached 476 turns and 80M
   // tokens with no cap firing.
-  ms("ADVERSARIAL_BOUND_MS", 1_800_000),
+  // Absent is no bound (#2759 retired the 30-minute default).
+  ms("ADVERSARIAL_BOUND_MS", null),
   flag("ADVERSARIAL_DIFF_CAP", true),
   flag("ADVERSARIAL_EMPTY_SKIP", true),
   ms("ADVERSARIAL_PHASE_BUDGET_MS", 1_800_000),
