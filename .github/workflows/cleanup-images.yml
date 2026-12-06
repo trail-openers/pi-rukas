@@ -41,7 +41,7 @@ jobs:
     steps:
       - name: Prune old per-commit images
         # v1.2.2, pinned by commit (§5 supply-chain hygiene).
-        uses: dataaxiom/ghcr-cleanup-action@d52806a0dc70b430571a37da1fde39733ffd640f
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b
         with:
           package: pi-rukas
           delete-tags: 'sha-*'
