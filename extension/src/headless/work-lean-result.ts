@@ -48,7 +48,6 @@
 import { redactClip } from "../decision-log.ts";
 import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
 import { eachText, publicWords } from "../lean-public-words.ts";
-import { RED_TEST_GAP } from "../lean/specify-attempt.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
 import {
   type LeanRun,
@@ -135,7 +134,7 @@ function newestFailureStep(steps: Step[]): Step | undefined {
       kind === "setup" ||
       kind === "no-spec" ||
       kind === "no-runner" ||
-      kind === RED_TEST_GAP
+      kind === "fell-through"
     )
       return steps[i];
   }
@@ -189,8 +188,8 @@ function lastRole(steps: Step[]): string | undefined {
  *   4. otherwise scan the WHOLE log backwards for the newest step whose own
  *      outcome reports a failure and map it: `setup` → `setup` (`ready` refused
  *      the repository), `no-spec` → `no-spec` (`ready` refused an issue with no
- *      `pi-spec v1` block and derived none), `red-test-gap` → `red-test-gap` (`specify`'s own child left a
- *      criterion with no red test; its message is the gap rules), `error` →
+ *      `pi-spec v1` block and derived none), `fell-through` → `direct-empty` (the direct attempt kept
+ *      nothing, so the run handed back; its own reason is the message), `error` →
  *      `crashed` (a handler threw), `red`/`blocked` →
  *      `verify` (the run's own gate judged the code),
  *      `exhausted`/`refused` → `process` (out of rounds, or the forge refused —
@@ -251,15 +250,12 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
     const step = newestFailureStep(steps);
     if (step === undefined) return undefined;
     const kind = step.outcome?.kind;
-    // A gap's message is its rules alone: the reason repeats them around the per-file evidence.
-    const rules = kind === RED_TEST_GAP ? step.outcome?.failedRules?.join("; ") : undefined;
-    const message =
-      rules || outcomeText(step.outcome) || `${step.state} step reported ${String(kind)}`;
+    const message = outcomeText(step.outcome) || `${step.state} step reported ${String(kind)}`;
     failure = {
       kind:
-        kind === RED_TEST_GAP
-          ? // `specify`'s own child proved no criterion red: the run's failure, not the spec's.
-            RED_TEST_GAP
+        kind === "fell-through"
+          ? // The direct attempt kept nothing: the run's failure, and its own reason says why.
+            "direct-empty"
           : kind === "setup"
             ? // `ready` refused the repository's setup: the one kind a host falls back on.
               "setup"

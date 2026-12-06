@@ -2,20 +2,12 @@
  * lean/verify-baseline-arm — what `verify` does with a tier the BASE commit already fails.
  *
  * The step has established that one project tier is red at HEAD twice and a probe of the run's `baseSha`
- * answered `red` for the same command. Three outcomes, only one the ordinary red:
+ * answered `red` for the same command. Two outcomes:
  *
  *   - **GREEN for that tier**, its failures recorded, when every failure line the head printed also appears
- *     among the base run's and the run's frozen contract passes here — a gate the mainline authored (the
- *     rule is `baselineExcuse`);
+ *     among the base run's (the rule is `baselineExcuse`);
  *   - **a RED that hands the run back**: any other answer from the excuse, or a re-run that observed
- *     nothing;
- *   - **a RED whose first clause is the frozen contract**.
- *
- * The frozen verdict is asked FIRST, on purpose: the step's ordinary `firstFailure` never sees it once this
- * arm returns, so a run whose own acceptance tests are red cannot be graded green on the strength of a tier
- * the base also fails. A RED the step observed before the tiers ran is REUSED — a second contract run would
- * pay the per-file wall clock twice in one verify. A GREEN `tests` proves nothing here, so that case re-runs
- * it. `verify-red-reason.ts` composes the reason.
+ *     nothing.
  *
  * The PROJECT ROSTER has precedence over the whole-line excuse: `arbitrate` is asked BEFORE
  * `baselineExcuse` and a `red` from it ends the arm. `uninvolved` — the roster could not read this
@@ -26,11 +18,7 @@ import { PREEXISTING_NAME_MAX_CHARS, type PreexistingTierRecord } from "./state-
 import { baselineExcuse, failureLinesOf } from "./verify-baseline-excuse.ts";
 import { baselineProbeWorktreePath } from "./verify-baseline.ts";
 import { type BaseProbe, baselineRedReason, tierObserved } from "./verify-baseline.ts";
-import { type FrozenClause, composedBaselineRed } from "./verify-red-reason.ts";
 import type { RosterArbitration } from "./verify-roster.ts";
-import { FROZEN_TIMEOUT_HEAD, frozenTestFailure } from "./verify-steps.ts";
-import type { Executed } from "./verify-steps.ts";
-import type { VerifyExec } from "./verify-types.ts";
 
 /** How many of the head's failing lines one red reason names; past it it says how many it left out. */
 export const BASELINE_RED_NAMES_CAP = 20;
@@ -45,24 +33,15 @@ export interface BaselineRedArm {
   throwReason?: string;
 }
 
-/**
- * Settle a tier red at HEAD twice and red at the base. `tests` is the contract's verdict from the pass
- * that ran BEFORE the tiers; when it was green, the contract is re-run here.
- */
+/** Settle a tier red at HEAD twice and red at the base. */
 export async function baselineRedArm(opts: {
-  frozen: Record<string, string>;
-  frozenClause: FrozenClause;
-  tests: Executed;
   name: string;
   cmd: string;
   rerun: { ran: unknown; stream: string };
   probe: BaseProbe & { stream?: string };
-  verifyTest: string | undefined;
   wt: string;
   repoRoot: string;
   baseSha: string;
-  exec: VerifyExec;
-  timeoutMs: number;
   /** Identifies the probe's throwaway tree, which the excuse's two-tree test reads. */
   issue: number;
   /**
@@ -72,25 +51,7 @@ export async function baselineRedArm(opts: {
    */
   arbitrate: () => RosterArbitration;
 }): Promise<BaselineRedArm> {
-  const { name, cmd, baseSha, tests } = opts;
-  const frozenRan =
-    tests.kind === "fail"
-      ? tests
-      : await frozenTestFailure(opts.frozen, opts.verifyTest, opts.wt, opts.exec, opts.timeoutMs);
-  if (frozenRan.kind === "fail") {
-    const reason = composedBaselineRed(
-      { ...opts.frozenClause, judgedBeforeTiers: frozenRan === tests },
-      name,
-      cmd,
-      baseSha,
-      frozenRan.reason.startsWith(FROZEN_TIMEOUT_HEAD),
-      headFailureNames(opts.rerun.stream),
-    );
-    return {
-      red: reason ?? baselineRedReason(name, cmd, baseSha, headFailureNames(opts.rerun.stream)),
-    };
-  }
-  if (frozenRan.kind === "infra") return { throwReason: frozenRan.reason };
+  const { name, cmd, baseSha } = opts;
   // The roster before the line excuse: a name it saw passing at base and failing now admits no line
   // match. It is asked only of an OBSERVED re-run — its answers come from that stream, and bytes
   // nobody saw produced grade nothing.

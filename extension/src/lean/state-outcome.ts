@@ -15,15 +15,12 @@ import { directCertificateField } from "../lean-direct-certificate.ts";
 import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
-import { validatedRepairFields } from "../oracle-repair-fields.ts";
-import { preservedOutcomeField } from "../preserved-record.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
 import { normaliseRelPath, pathProblem } from "./specify-path.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
 import { isCount, validatedDispatches, validatedReviewBound } from "./state-dispatches.ts";
 import { buildRedRecord, buildReviewRecord } from "./state-outcome-gates.ts";
 import {
-  validatedBlockedBy,
   validatedCommandCriteria,
   validatedCommandNotRunnable,
   validatedPreexistingFailures,
@@ -97,7 +94,7 @@ export function validPrUrl(url: unknown): string | undefined {
  * record cost; the two are deliberately not one constant, and
  * `test-lean-state-dispatches.ts` pins both.
  */
-export const BUDGET_STATES: readonly LeanState[] = ["specify", "build", "challenge"];
+export const BUDGET_STATES: readonly LeanState[] = [];
 
 /**
  * The states that may record what their children cost — the ONE statement of that set. A
@@ -119,10 +116,6 @@ export const DISPATCH_STATES: readonly LeanState[] = [
   "review",
   "ready",
   "publish",
-  // The repair round pays for one adversary, so its rows are cost the run really spent. A step outside this
-  // set has its rows DROPPED rather than refused — the quiet failure, where the file loads and the round's
-  // cost is simply absent.
-  "repair",
   // The direct attempt's rows are real spend too; `direct` joins the states whose rows survive.
   "direct",
 ];
@@ -149,7 +142,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   report: REPORTING_STATES,
   attention: REPORTING_STATES,
   withheld: "handback",
-  refusedText: ["ready", "specify"],
+  refusedText: ["ready"],
   // The only steps that may name the channel they reported on.
   channel: REPORTING_STATES,
   dispatches: DISPATCH_STATES,
@@ -168,19 +161,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   directMoved: "review",
   commandCriteria: "verify",
   commandNotRunnable: "verify",
-  preserved: "specify",
-  // The build step's own account of which frozen tests it proved cannot all pass together;
-  // `handback` prints it as the run's cause.
-  blockedBy: "build",
-  // The driver's own executed red, and the head it was run at. Both are written by `build` and read back
-  // many visits later by the round that repairs it, so `build` holds them alone.
-  blockedEvidence: "build",
-  headBefore: "build",
-  // The round's own facts: the corrected contract it froze, and what its judge observed of the replacement.
-  // `frozen` is the contract, so the two steps that hold one own it — the freeze that wrote it and the round
-  // that corrected it. The repair record belongs to the one step that ran the judge.
-  frozen: ["specify", "repair"],
-  repair: "repair",
+  // No step records a frozen contract now that the frozen-test route is retired.
+  frozen: [],
   // The tiers a verify/ci step excused over the base commit: they license a GREEN over a
   // tier that exited non-zero, so a step that never ran that tier may not carry the record.
   preexistingFailures: ["verify", "ci"],
@@ -254,15 +236,7 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   }
   // The budget trio is only ever written by a budget verdict: `handback` renders
   // `limit`/`value`/`used` into the operator's cause line, so the trio on any other kind is a
-  // ceiling this run never crossed, printed as the run's cause. `challenge` asks the question first
-  // and names its own sentence — it is the one state with a legitimate `budget` kind, so “which
-  // ceiling?” is one its operator actually has — and every other state keeps the generic wording.
-  if (
-    state === "challenge" &&
-    oc.kind !== "budget" &&
-    ["limit", "value", "used"].some((key) => oc[key] !== undefined)
-  )
-    return `outcome on a challenge ${String(oc.kind)} step carries the ceiling trio it never crossed`;
+  // ceiling this run never crossed, printed as the run's cause.
   if (oc.kind !== "budget") {
     for (const key of ["limit", "value", "used"] as const) {
       if (oc[key] !== undefined) return `outcome ${key} is only recorded by a budget verdict`;
@@ -337,11 +311,9 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     return "outcome unshippedReason must be a string";
   for (const [field, rule] of Object.entries(RECORD_RULES)) {
     if (oc[field] === undefined) continue;
-    const problem = rule(field === "repair" || field === "preserved" ? oc : oc[field]);
+    const problem = rule(oc[field]);
     if (problem !== undefined) return problem;
   }
-  if (oc.headBefore !== undefined && !isFullCommitSha(String(oc.headBefore)))
-    return "outcome headBefore must be a full commit sha";
   if (oc.directHead !== undefined && !isDirectHead(oc.directHead))
     return "outcome directHead must be a 40-hex commit sha";
   // `prUrl` is the address `handback` prints, so it is refused when it is not https url
@@ -404,9 +376,6 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(oc.commandNotRunnable === undefined
       ? {}
       : { commandNotRunnable: validatedCommandNotRunnable(oc.commandNotRunnable) }),
-    ...(oc.blockedBy === undefined ? {} : { blockedBy: validatedBlockedBy(oc.blockedBy) }),
-    ...(isDirectHead(oc.headBefore) ? { headBefore: oc.headBefore } : {}),
-    ...validatedRepairFields(oc),
     ...(oc.preexistingFailures === undefined
       ? {}
       : { preexistingFailures: validatedPreexistingFailures(oc.preexistingFailures) }),
@@ -442,12 +411,8 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     // `ready`'s two run-level facts, at the END of the spread: the key order above is what the
     // handback key-list case pins, and a field inserted mid-list rewrites those bytes. Only
     // `ready` may carry either field, and `outcomeProblem` has refused it anywhere else BEFORE
-    // this runs. `preserved` sits here for the same reason: it is a `specify`-owned field a resumed run
-    // reads back, so a state file written by an older build reloads in the same order, and the record's
-    // own rule (absent, never empty) is applied by the rebuild rather than assumed. The pair of
-    // `ready`'s facts is rebuilt in `state-outcome-spec-fields.ts`, which canonicalises the contract
-    // through the contract's own reader rather than carrying the file's shape.
-    ...preservedOutcomeField(oc),
+    // this runs. The pair of `ready`'s facts is rebuilt in `state-outcome-spec-fields.ts`, which
+    // canonicalises the contract through the contract's own reader rather than carrying the file's shape.
     ...derivedSpecOutcomeFields(oc),
     ...refusalFields(oc),
     ...unpreparedFields(oc),

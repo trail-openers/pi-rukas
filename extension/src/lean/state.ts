@@ -32,7 +32,6 @@ import { type DerivedSpec, assertDerivedSpec } from "./state-derived-spec.ts";
 import type { Outcome } from "./state-outcome-record.ts";
 export type { Outcome } from "./state-outcome-record.ts";
 export type { ReviewBoundRecord } from "./review-bound.ts";
-import { countersRepairProblem } from "../oracle-repair-fields.ts";
 import { buildOutcome, outcomeProblem, progressProblem } from "./state-outcome.ts";
 // The store is re-exported so every caller of the record keeps one import site;
 // the layout of `.pi/lean-state/` is stated once, in `state-store.ts`.
@@ -54,12 +53,6 @@ export type LeanState =
   | "ready"
   /** One plain build attempt made BEFORE any oracle exists; routing in `machine.ts`, body in `lean-direct-step.ts`. A handler state, so a dead visit re-decides on resume. */
   | "direct"
-  | "specify"
-  | "build"
-  /** One blind adversary correcting the frozen tests the driver PROVED unsatisfiable. A handler state, so a
-   *  step that dies before deciding re-decides on resume instead of re-buying. */
-  | "repair"
-  | "challenge"
   | "verify"
   | "publish"
   | "review"
@@ -129,15 +122,10 @@ export function newestVerifiedHead(steps: Step[]): string | undefined {
 
 export interface RunCounters {
   buildAttempts: number;
-  challengeDone: boolean;
   /** The review step has run: `publish` goes to `ci` instead of round-tripping. */
   reviewDone: boolean;
   ciFixUsed: boolean;
   draft: boolean;
-  /** Repair rounds paid for, billed on the edge that leaves the step. Absent: none spent.
-   *  Optional on purpose: the key exists only on a run the repair round touched, so a run
-   *  the round never entered holds the bytes it held before the round existed. */
-  repairsSpent?: number;
 }
 
 /**
@@ -177,11 +165,6 @@ export interface LeanRun {
    * files keep loading — same schema version.
    */
   derivedSpec?: DerivedSpec;
-  /** The switch's reading, stamped at creation and persisted: a run is judged by the rules it started under.
-   *  Absent reads as OFF; read only by `repairRoundDue`. */
-  oracleRepair?: boolean;
-  /** The `PI_ENSEMBLE_LEAN_DIRECT_FIRST` reading, stamped at creation so a resume walks the route it began under. Absent is OFF; only `machine.ts` reads it. */
-  directFirst?: boolean;
   /** The caller's `--merge`, stored at creation so a resume cannot change it. Absent is "not stated". */
   callerMerge?: CallerMerge;
   /** `--unprepared draft`, stored the same way. Absent is `refuse`. */
@@ -192,7 +175,6 @@ export interface LeanRun {
 
 export const INITIAL_COUNTERS: RunCounters = {
   buildAttempts: 0,
-  challengeDone: false,
   reviewDone: false,
   ciFixUsed: false,
   draft: false,
@@ -225,9 +207,7 @@ export function nextAttempt(run: LeanRun, state: LeanState): number {
 
 export function createRun(
   init: Pick<LeanRun, "issue" | "version" | "models" | "baseSha" | "branch"> &
-    Partial<
-      Pick<LeanRun, "oracleRepair" | "directFirst" | "callerMerge" | "unprepared" | "callerVerify">
-    >,
+    Partial<Pick<LeanRun, "callerMerge" | "unprepared" | "callerVerify">>,
 ): LeanRun {
   return {
     schema: SCHEMA_VERSION,
@@ -239,9 +219,6 @@ export function createRun(
     state: "ready",
     counters: { ...INITIAL_COUNTERS },
     steps: [],
-    // Only stamped when ON: no key is a record from before the round or the mode.
-    ...(init.oracleRepair === true ? { oracleRepair: true } : {}),
-    ...(init.directFirst === true ? { directFirst: true } : {}),
     ...(init.callerMerge === undefined ? {} : { callerMerge: init.callerMerge }),
     ...(init.unprepared === undefined ? {} : { unprepared: init.unprepared }),
     ...(init.callerVerify === undefined ? {} : { callerVerify: init.callerVerify }),
@@ -288,21 +265,9 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
   const c = r.counters as Record<string, unknown>;
   if (typeof c.buildAttempts !== "number" || !Number.isInteger(c.buildAttempts))
     bad("counters.buildAttempts must be an integer");
-  for (const key of ["challengeDone", "reviewDone", "ciFixUsed", "draft"] as const) {
+  for (const key of ["reviewDone", "ciFixUsed", "draft"] as const) {
     if (typeof c[key] !== "boolean") bad(`counters.${key} must be a boolean`);
   }
-  // Both repair facts are validated by the round's own module.
-  const spend = countersRepairProblem(c);
-  if (spend !== undefined) bad(spend);
-  // The stamp is the run's copy of a switch the environment holds, written once at
-  // creation so a resume answers as the first visit did. Carried by a cast it would
-  // reach the table as any truthy value, and `"yes"` — the shape an operator types,
-  // and the shape every other reader of this knob calls false — would buy a round the
-  // run was never created to spend. Refused like the booleans beside it.
-  if (r.oracleRepair !== undefined && typeof r.oracleRepair !== "boolean")
-    bad("oracleRepair must be a boolean when present");
-  if (r.directFirst !== undefined && typeof r.directFirst !== "boolean")
-    bad("directFirst must be a boolean when present");
   const models = r.models as Record<string, unknown> | undefined;
   if (!models || typeof models !== "object" || Array.isArray(models))
     bad("models must be an object");
@@ -382,20 +347,14 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     state: r.state as LeanState,
     counters: {
       buildAttempts: c.buildAttempts as number,
-      challengeDone: c.challengeDone as boolean,
       reviewDone: c.reviewDone as boolean,
       ciFixUsed: c.ciFixUsed as boolean,
       draft: c.draft as boolean,
-      // Rebuilt member by member, never spread: the repair counter keeps its position at the
-      // end, so a file written by this build reads back with the key order it was written with.
-      ...(c.repairsSpent === undefined ? {} : { repairsSpent: c.repairsSpent as number }),
     },
     steps,
     ...(r.result !== undefined ? { result: assertResult(r.result, bad) } : {}),
     ...(r.deadlineMs === undefined ? {} : { deadlineMs: assertDeadline(r.deadlineMs) }),
     ...(r.derivedSpec === undefined ? {} : { derivedSpec: assertDerivedSpec(r.derivedSpec) }),
-    ...(r.oracleRepair === undefined ? {} : { oracleRepair: r.oracleRepair as boolean }),
-    ...(r.directFirst === undefined ? {} : { directFirst: r.directFirst as boolean }),
     ...callerMergeField(r.callerMerge, bad),
     ...unpreparedField(r.unprepared, bad),
     ...callerVerifyField(r.callerVerify, bad),
@@ -420,10 +379,6 @@ function assertResult(
 const NON_TERMINAL: readonly LeanState[] = [
   "ready",
   "direct",
-  "specify",
-  "build",
-  "repair",
-  "challenge",
   "verify",
   "publish",
   "review",

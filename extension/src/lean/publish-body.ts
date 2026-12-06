@@ -16,12 +16,9 @@
  * run" apart from "not applicable".
  */
 import { UNPREPARED_SENTENCE } from "../lean-unprepared.ts";
-import { preservedLine } from "../preserved-disclose.ts";
 import type { SpecSource } from "./spec-for.ts";
 import type { PiSpec } from "./spec.ts";
 import { PREEXISTING_NAMES_CAP, type PreexistingTierRecord } from "./state-outcome-maps.ts";
-import type { Step } from "./state.ts";
-import { budgetTrio } from "./step-budget.ts";
 import { fenceText, oneLine } from "./text-fence.ts";
 
 /** The marker that says which renderer produced this body, for a later reader. */
@@ -86,12 +83,6 @@ export interface PublishBodyInput {
    * base commit and which tests without parsing a sentence the gate composed.
    */
   preexistingFailures?: Record<string, PreexistingTierRecord>;
-  /** The criteria this run PRESERVED — its own clause, never the dropped-file list. */
-  preserved?: string[];
-  /** The challenge round's own ceiling, when the log carries a `budget` outcome — so a reader tells "the contract was never attacked" from "it was attacked and held". */
-  challengeBudget?: { limit: "minutes" | "turns" | "tokens" | "stall"; value: number };
-  /** The pre-verify bound's reason, when the log carries a `skipped` outcome — nothing was paid for, so the line says the round was never bought, not that it stopped at a ceiling. */
-  challengeSkipped?: string;
   /** The run is unprepared: the sentence under "Verification" says so. */
   notConfigured?: boolean;
   draft: boolean;
@@ -160,30 +151,6 @@ function modelsLine(models: Record<string, string>): string {
     ([role, model]) => `${oneLine(role, 60)} = ${oneLine(model, 80)}`,
   );
   return pairs.length === 0 ? "—" : pairs.join(", ");
-}
-
-/** The two challenge readers, both off the step log and both decided by the NEWEST decided
- *  challenge round — a later round that ran means an earlier stop says nothing the body may state. */
-export function challengeSkipReasonFromLog(steps: Step[]): string | undefined {
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const step = steps[i];
-    if (step?.state !== "challenge" || step.outcome === undefined) continue;
-    const reason = step.outcome.reason;
-    return step.outcome.kind === "skipped" && typeof reason === "string" ? reason : undefined;
-  }
-  return undefined;
-}
-
-export function challengeBudgetFromLog(
-  steps: Step[],
-): { limit: "minutes" | "turns" | "tokens" | "stall"; value: number } | undefined {
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const step = steps[i];
-    if (step?.state !== "challenge" || step.outcome === undefined) continue;
-    const fired = budgetTrio(step.outcome);
-    return fired === undefined ? undefined : { limit: fired.limit, value: fired.value };
-  }
-  return undefined;
 }
 
 /**
@@ -271,24 +238,10 @@ export function publishBody(o: PublishBodyInput): string {
   // learns which part of it was green only because the base was already red.
   const preexisting = leanPreexistingFailuresSection(o.preexistingFailures);
   if (preexisting !== "") lines.push(preexisting);
-  // A blank line before the clause, as every other break in this list has: pushed bare, the clause sits
-  // against the bullet above it and markdown reads the run's bullet list as two lists.
-  const preserved = preservedLine(o);
-  if (preserved !== "") lines.push("", preserved);
   // One line, only when the log records the stop. The counter pair is the one
   // the run carries into verify either way, so this is the only place the fact
   // survives into the PR; `value`/`limit` are typed numbers/enums off the step
   // record, hence printed directly rather than as prose.
-  if (o.challengeBudget !== undefined) {
-    lines.push(
-      `- challenge stopped at its ${o.challengeBudget.limit} budget (${String(o.challengeBudget.value)}); no extra tests were added`,
-    );
-  }
-  // The skip's own line: the bench counts skipped rounds per cell, so a stop that printed
-  // nothing would be counted as a round that ran.
-  if (o.challengeSkipped !== undefined) {
-    lines.push(`- challenge skipped: ${oneLine(o.challengeSkipped, 200)}`);
-  }
   if (o.draft)
     lines.push(
       "- draft: verification is not green, a criterion needs a human, or a command criterion was not runnable",

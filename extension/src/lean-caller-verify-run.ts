@@ -34,10 +34,7 @@ export function withCallerCommands(handlers: LeanHandlers): LeanHandlers {
         throw new Error(
           "the repository ships this run record, so the test commands in it are not a caller's",
         );
-      return inCallerVerify(
-        { repoRoot, baseSha: run.baseSha, caller, directFirst: run.directFirst === true },
-        () => handler(ctx),
-      );
+      return inCallerVerify({ repoRoot, baseSha: run.baseSha, caller }, () => handler(ctx));
     };
   return Object.fromEntries(Object.entries(handlers).map(([state, h]) => [state, wrap(h)]));
 }
@@ -109,11 +106,9 @@ export async function callerSetupProblem({ verify }: WorkConfig): Promise<string
   }
   const { testDir, testGlob } = verify;
   const used = usedFlags(at);
-  const { test, roster, full, testDir: dir, testGlob: glob } = CALLER_FLAGS;
+  const { test, roster, testDir: dir, testGlob: glob } = CALLER_FLAGS;
   if (testLocationOf(verify) === undefined && (used.includes(test) || used.includes(roster)))
     return `${dir} and ${glob} are missing: without them lean cannot list the project's tests, so no gate could vouch for a head`;
-  if (used.length > 0 && !at.directFirst && !at.fullStated && verify.full === undefined)
-    return `${full} is missing: this run begins on the frozen-test route, and its ci step needs a full tier`;
   if (testDir === undefined || testGlob === undefined) return undefined;
   if (!used.includes(CALLER_FLAGS.testDir)) return undefined;
   const loc = { testDirs: [testDir], testGlob };

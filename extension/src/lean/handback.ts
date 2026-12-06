@@ -12,20 +12,15 @@ import { execp } from "../exec.ts";
 import { directReviewCause } from "../lean-direct-review-switch.ts";
 import { endedBy } from "../lean-handback-cause.ts";
 import { landHeldCause } from "../lean-land-review.ts";
-import { frozenFromLog } from "../lean-log.ts";
 import { unpreparedLines } from "../lean-unprepared.ts";
-import { repairCause } from "../oracle-repair-disclose.ts";
-import { gapCauseLines } from "../preserved-disclose.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { NO_GATE_VERDICT, handbackHeads, newestDecidedWorkStep } from "./handback-heads.ts";
 import { NO_HEAD, type Rewind, originBranchHead } from "./handback-rewind.ts";
-import { RED_TEST_GAP } from "./specify-attempt.ts";
-import { BLOCKED_PATH_CAP, BLOCKED_REASON_CAP } from "./state-outcome-maps.ts";
 import { validPrUrl } from "./state-outcome.ts";
 import type { Outcome, Step } from "./state.ts";
 import { budgetSentence, budgetTrio } from "./step-budget.ts";
-import { fenceText, oneLine } from "./text-fence.ts";
+import { fenceText } from "./text-fence.ts";
 
 /** A reason line long enough to be a wall is not a comment a human reads. */
 const REASON_CLIP = 2000;
@@ -38,10 +33,6 @@ function branchLine(branch: string): string[] {
   }
   return [`Branch: \`${branch}\``];
 }
-
-/** How much of the frozen contract a comment lists, and how many conflicting files a cause line names; the
- * full sets live in the step log. */
-const LIST_CAP = 20;
 
 /** The newest DECIDED step of `state` whose outcome carries a reason. */
 function newestReason(steps: Step[], state: "verify" | "ci", kind: "red" | "green") {
@@ -84,40 +75,13 @@ function budgetCause(steps: Step[]): string | undefined {
     : `${budgetSentence(step.state, fired)} ${used}`;
 }
 
-/** The build step's named unsatisfiable contract — the one cause that names files; counts only at the newest
- * WORK step, like {@link budgetCause}. */
-function blockedCause(steps: Step[]): string | undefined {
-  const step = newestDecidedWorkStep(steps);
-  if (step?.state !== "build" || step.outcome?.kind !== "blocked") return undefined;
-  const entries = Object.entries(step.outcome.blockedBy ?? {});
-  if (entries.length === 0) return undefined;
-  const named = entries
-    .slice(0, LIST_CAP)
-    .map(
-      ([file, why]) => `- ${oneLine(file, BLOCKED_PATH_CAP)}: ${oneLine(why, BLOCKED_REASON_CAP)}`,
-    )
-    .join("\n");
-  const more = entries.length > LIST_CAP ? `\n…and ${entries.length - LIST_CAP} more` : "";
-  return `the frozen tests cannot all pass together:\n${named}${more}`;
-}
-
-function gapCause(steps: Step[]): string | undefined {
-  const oc = newestDecidedWorkStep(steps)?.outcome;
-  if (oc?.kind !== RED_TEST_GAP) return undefined;
-  return gapCauseLines(oc);
-}
-
 /**
  * Why the run is ending, in the record's own words. The order is the order of USEFULNESS, not
  * recency: what the run's own gate complained about is what a developer can act on.
  */
 export function neededFromLog(steps: Step[], onOrigin?: string): string {
   const reason =
-    repairCause(steps) ??
-    blockedCause(steps) ??
-    gapCause(steps) ??
     budgetCause(steps) ??
-    exhaustedCause(steps) ??
     directReviewCause(steps, onOrigin) ??
     landHeldCause(steps, newestDecidedWorkStep(steps)) ??
     endedBy(steps) ??
@@ -130,33 +94,6 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
     terminalCause(steps) ??
     "the run ended without recording why";
   return reason.length > REASON_CLIP ? `${reason.slice(0, REASON_CLIP)}…` : reason;
-}
-
-/** The exhausted builder's own account, at the newest WORK step only — the {@link budgetCause} position. */
-function exhaustedCause(steps: Step[]): string | undefined {
-  const step = newestDecidedWorkStep(steps);
-  if (step?.state !== "build" || step.outcome?.kind !== "exhausted") return undefined;
-  const reason = step.outcome.reason ?? step.outcome.message;
-  return typeof reason === "string" && reason.trim() !== "" ? reason : undefined;
-}
-
-/**
- * A path with a control character is not a line the comment may print. The class is ASSEMBLED from code points
- * because suppressing `noControlCharactersInRegex` is the bypass AGENTS.md forbids.
- */
-const CONTROL_CHARS = new RegExp(
-  `[${String.fromCharCode(0x00)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}]`,
-);
-
-/**
- * The frozen acceptance tests, from the same log `build` and `verify` read. A key with a control character is
- * dropped rather than clipped: the comment is markdown, so a `\n` in a path ends the bullet.
- */
-function frozenList(steps: Step[]): string[] {
-  return Object.keys(frozenFromLog(steps))
-    .filter((f) => !CONTROL_CHARS.test(f))
-    .sort()
-    .map((f) => (f.length > BLOCKED_PATH_CAP ? `${f.slice(0, BLOCKED_PATH_CAP)}…` : f));
 }
 
 /** The PR URL the publish step recorded, or `undefined` when there is none. */
@@ -172,14 +109,6 @@ function prUrlFromLog(steps: Step[]): string | undefined {
     return valid;
   }
   return undefined;
-}
-
-/** The frozen list as bullet lines, capped, with the remainder counted. */
-function frozenLines(frozen: string[]): string {
-  if (frozen.length === 0) return "- none were recorded";
-  const kept = frozen.slice(0, LIST_CAP).map((f) => `- ${f}`);
-  if (frozen.length <= LIST_CAP) return kept.join("\n");
-  return [...kept, `- …and ${frozen.length - LIST_CAP} more`].join("\n");
 }
 
 /**
@@ -200,19 +129,17 @@ function fixRangeLines(steps: Step[]): string[] {
   ];
 }
 
-/** The comment body: what is needed, what was frozen, and where the work is. */
+/** The comment body: what is needed, and where the work is. */
 export function handbackBody(
   issue: number,
   opts: {
     needed: string;
-    frozen: string[];
     branch: string;
     prUrl?: string;
     heads?: Heads;
     fixRange?: string[];
   },
 ): string {
-  const tests = frozenLines(opts.frozen);
   return [
     `work-lean: issue #${issue} is handed back — this is still needed:`,
     "",
@@ -220,9 +147,6 @@ export function handbackBody(
     "",
     ...(headLines(opts.heads) ?? []),
     ...(opts.fixRange ?? []),
-    "Frozen acceptance tests:",
-    tests,
-    "",
     ...branchLine(opts.branch),
     `PR: ${opts.prUrl ?? "no PR yet"}`,
   ].join("\n");
@@ -341,7 +265,6 @@ export async function handbackOutcome(
     const { render, ...record } = facts;
     body = handbackBody(ctx.issue, {
       needed: neededFromLog(ctx.steps, onOrigin),
-      frozen: frozenList(ctx.steps),
       branch: ctx.run.branch,
       ...(prUrl === undefined ? {} : { prUrl }),
       ...(render ? { heads: facts } : {}),

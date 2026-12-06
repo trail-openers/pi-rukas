@@ -43,8 +43,6 @@ export interface Scope {
   ignored?: string[];
   /** Does the base state a full tier, `.pi/verify-cmd` included? Set by that read too. */
   fullStated?: boolean;
-  /** The run begins with the direct step, which needs no full tier. */
-  directFirst?: boolean;
 }
 const scope = new AsyncLocalStorage<Scope>();
 

@@ -29,18 +29,9 @@ export function reasonFor(
   const rules = outcome?.failedRules;
   if (Array.isArray(rules) && rules.length > 0) return (rules as unknown[]).join("; ");
   // A refusal reaches here as the outcome of its REPORTING step, which carries the rules it
-  // posted (or failed to post); a handback carries the gap `specify`'s own child left the same way.
-  // One fact, two readers: the rules alone for a comment that went out, and the rules plus the
-  // delivery failure for one that did not.
-  const judged =
-    state === "not-ready"
-      ? lastFailedRules(steps)
-      : state === "handed-back"
-        ? // The literal, not `RED_TEST_GAP` from `specify-attempt.ts`: this module is read by the
-          // develop driver's closure, and a value import of the specify step drags the whole step
-          // graph — and its dispatch sites — onto a closure the dispatch audit then claims.
-          [...steps].reverse().find((s) => s.outcome?.kind === "red-test-gap")?.outcome?.failedRules
-        : undefined;
+  // posted (or failed to post). One fact, two readers: the rules alone for a comment that went out,
+  // and the rules plus the delivery failure for one that did not.
+  const judged = state === "not-ready" ? lastFailedRules(steps) : undefined;
   if (Array.isArray(judged) && judged.length > 0) {
     const joined = (judged as unknown[]).join("; ");
     const failure =

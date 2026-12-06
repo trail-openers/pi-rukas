@@ -3,17 +3,11 @@
  * lean/specify-tree — the worktree the specify child works in, and the
  * CAPTURE / RESET / REWRITE primitives the step drives it with.
  *
- * Four jobs, all deterministic git/file facts with no model in the loop:
+ * Deterministic git/file facts with no model in the loop:
  *
  *   1. `ensureSpecifyWorktree` — a path nobody has to guess, created at the run's base sha, plus
  *      `assertSpecifyWorktreeOwned`, which refuses a path at that location the step does not own.
- *   2. `validateSubmitRows` (in submit-tests-cap.ts, re-exported here) — the boundary a `submit_tests`
- *      row must pass before the step believes a file is a test the child wrote. The facade re-exports
- *      only what callers import through it — an unused re-export is a second public surface that drifts.
- *   3. `captureTestBytes` (in specify-capture.ts) — the ONLY thing that survives the child: the bytes of
- *      each kept file, read through one descriptor per file, so a link swapped in after validation is
- *      refused rather than followed.
- *   4. `resetWorktreeToBase` — discard child commits, staging, untracked files and ignore tricks,
+ *   2. `resetWorktreeToBase` — discard child commits, staging, untracked files and ignore tricks,
  *      re-initialise the submodules `clean -fdx` de-populated, then PROVE the tree is at base and clean,
  *      or throw. A reset nobody confirmed is a claim, not a fact.
  *
@@ -32,7 +26,6 @@ import { NO_HOOKS, headIsDescendant, resetWorktreeToBase } from "./specify-reset
 import { type SubmoduleNote, submoduleNoteClause } from "./specify-submodules.ts";
 import { joinNotes } from "./text-fence.ts";
 import { ROSTER_REPORT_FILE } from "./verify-roster-command.ts";
-export { type DroppedRow, NEWNESS_REASON, validateSubmitRows } from "./submit-tests-cap.ts";
 
 /** The worktree directory name for one issue's specify step. */
 function specifyWorktreeName(issue: number): string {

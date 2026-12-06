@@ -19,7 +19,7 @@
  */
 import { guardCompilerIntegrity, packageDirFor } from "../work-driver-toolchain-canary.ts";
 import { verifyChildEnv } from "../work-driver-verify-cmd.ts";
-import { neverStarted, runTestFile, wasKilled } from "./specify-proof.ts";
+import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { type VerifyExec, VerifyInfraError, type VerifyTiers } from "./verify-types.ts";
 
 /** A tier gets half an hour; a suite that needs longer is a project bug. */
@@ -49,11 +49,6 @@ export type Executed =
   | { kind: "pass" }
   | { kind: "fail"; reason: string }
   | { kind: "infra"; reason: string };
-
-/** An exit status for a reason string; a kill or kill-before-exec has none. */
-function exitLabel(code: number | undefined): string {
-  return code === undefined ? "no exit status" : `exit ${code}`;
-}
 
 /** Join whatever a command printed into one block for a tail. */
 function outputOf(parts: Array<string | undefined>): string {
@@ -100,82 +95,6 @@ export async function canaryFailure(
     if (failure !== undefined) return failure;
   }
   return undefined;
-}
-
-/**
- * The head's code may hang, named FIRST in the reason and never only in its tail: the red reason is
- * clipped and pasted into the next build child's prompt, so a mention at the end could be clipped away.
- */
-export const FROZEN_TIMEOUT_HEAD = "frozen tests timed out (the head's code may hang):";
-
-/**
- * Run the frozen acceptance tests with the project's per-file runner template.
- *
- * EVERY plain verdict is collected: a step that stopped at the first failure would report a different
- * reason tomorrow for a different file, and the fix round would learn of the second only after paying for
- * the first. A HANG is the exception, and it is a cost bound: after the first wall-clock kill nothing
- * further runs, so a hang costs at most ONE bound per verify.
- *
- * A wall-clock kill is a RED here: every file was proved red against the base before `runTestPipeline`
- * committed it, so a head that now hangs it is the code under build failing. The other `infra` shapes stay
- * throws — an un-started runner, an empty template and an output flood all observed nothing. A flood is not
- * a hang.
- */
-export async function frozenTestFailure(
-  frozen: Record<string, string>,
-  template: string | undefined,
-  wt: string,
-  exec: VerifyExec,
-  timeoutMs?: number,
-): Promise<Executed> {
-  if (template === undefined)
-    throw new VerifyInfraError("no verify.test runner template is configured for the frozen tests");
-  const failures: string[] = [];
-  const files = Object.keys(frozen);
-  for (const [i, file] of files.entries()) {
-    const proof = await runTestFile(exec, {
-      wt,
-      template,
-      file,
-      ...(timeoutMs === undefined ? {} : { limits: { timeoutMs } }),
-    });
-    if (proof.kind === "infra") {
-      // Switched on the classifier's own `infraShape` rather than re-derived here, so the halves cannot
-      // disagree about a hang.
-      switch (proof.infraShape) {
-        case "killed": {
-          // One bound per verify: the files this kill stopped short of are counted, not run.
-          const skipped = files.length - i - 1;
-          const parts = [`${FROZEN_TIMEOUT_HEAD} ${file}`];
-          if (failures.length > 0) parts.push(`frozen tests failing: ${failures.join(", ")}`);
-          if (skipped > 0)
-            parts.push(`${skipped} other frozen file${skipped === 1 ? "" : "s"} not run`);
-          return { kind: "fail", reason: parts.join(" — ") };
-        }
-        case "overflowed":
-        case "never-started":
-        case "nothing-to-run":
-          // Each observed nothing, so each throws; `continue` lives in the `default` below.
-          throw new VerifyInfraError(
-            `the frozen test ${file} could not be judged: ${proof.detail}`,
-          );
-        default: {
-          const unhandled: never = proof.infraShape;
-          throw new VerifyInfraError(`unhandled infra shape ${String(unhandled)}`);
-        }
-      }
-    }
-    // A non-zero exit whose output never named this file is a RED, not infrastructure: it was proven
-    // red-and-named at freeze time.
-    if (proof.kind === "unclear")
-      return {
-        kind: "fail",
-        reason: `frozen test ${file} failed (${exitLabel(proof.code)}; output did not name it)`,
-      };
-    if (proof.kind !== "green") failures.push(`${file} (${proof.detail})`);
-  }
-  if (failures.length === 0) return { kind: "pass" };
-  return { kind: "fail", reason: `frozen tests failing: ${failures.join(", ")}` };
 }
 
 /**

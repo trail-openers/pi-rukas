@@ -162,13 +162,8 @@ function samePosition(run: LeanRun, pos: Position): boolean {
 function sameCounters(a: RunCounters, b: RunCounters): boolean {
   return (
     a.buildAttempts === b.buildAttempts &&
-    a.challengeDone === b.challengeDone &&
     a.reviewDone === b.reviewDone &&
     a.ciFixUsed === b.ciFixUsed &&
-    a.draft === b.draft &&
-    // The spent repair round is as much a cap as the others, and the one statement that
-    // a run may not buy the round again. Left out, a hand-edited file could carry any
-    // value here and the fold would agree with it, which is a second round for free.
-    a.repairsSpent === b.repairsSpent
+    a.draft === b.draft
   );
 }

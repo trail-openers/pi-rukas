@@ -1,10 +1,8 @@
 /**
  * lean/specify-capture — CAPTURE, the one read of the child's bytes.
  *
- * The specify step keeps exactly one thing from the adversary's worktree: the bytes of each submitted test
- * file, held in memory. Everything else the child did — its commits, a rewritten test, a `.gitignore` hiding
- * a stray file — is irrelevant afterwards, because the step resets the tree and writes these bytes back.
- * That holds only if these are the bytes of the file the step validated, which is what this module is for.
+ * The normaliser keeps exactly one thing from the child's worktree: the bytes of each file it keeps, held in
+ * memory. Those are the bytes it validated, which is what this module is for.
  *
  * `fileProblem` is a fact about a NAME, and a name can be swapped between that check and this read — the
  * child submits its path from its own side of the step, so it has a window. Nothing here re-resolves a path:
@@ -24,8 +22,6 @@
  */
 import { constants as fsConstants } from "node:fs";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
-import path from "node:path";
-import type { DroppedRow } from "./specify-tree.ts";
 
 /** The identity of an open file, enough to notice it changed under us. */
 interface Stamp {
@@ -144,53 +140,4 @@ export function readOneDescriptor(abs: string): OneRead {
       /* already closed; there is nothing left to clean up */
     }
   }
-}
-
-/** What a capture returns: the bytes it holds, and the rows it refused. */
-export interface CaptureResult {
-  captured: Map<string, Buffer>;
-  dropped: DroppedRow[];
-}
-
-/**
- * Read the bytes of every kept test file into memory, one descriptor each, until the aggregate `budget` is
- * spent.
- *
- * `owners` maps a path to the criterion that claimed it, so a dropped row names the criterion the step must
- * then call uncovered.
- */
-export function captureTestBytes(
-  wt: string,
-  paths: string[],
-  owners: Map<string, string> = new Map(),
-  budget: CaptureBudget = new CaptureBudget(),
-): CaptureResult {
-  const captured = new Map<string, Buffer>();
-  const dropped: DroppedRow[] = [];
-  for (const rel of paths) {
-    const criterionId = owners.get(rel) ?? "unknown";
-    if (budget.stopped) {
-      dropped.push({
-        criterionId,
-        path: rel,
-        reason: `test ${rel} was not captured: ${budget.why}`,
-      });
-      continue;
-    }
-    const read = readOneDescriptor(path.join(wt, rel));
-    if ("why" in read) {
-      dropped.push({ criterionId, path: rel, reason: `test ${rel} ${read.why}` });
-      continue;
-    }
-    if (!budget.admit(read.bytes.length)) {
-      dropped.push({
-        criterionId,
-        path: rel,
-        reason: `test ${rel} was not captured: ${budget.why}`,
-      });
-      continue;
-    }
-    captured.set(rel, read.bytes);
-  }
-  return { captured, dropped };
 }

@@ -46,7 +46,6 @@ import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
-import { BLOCKED_SINGLE_CLAIM_ENV } from "./lean-blocked-single-claim-switch.ts";
 import {
   reviewerScratchHomeEnabled,
   reviewerScratchHomeEnv,
@@ -72,7 +71,7 @@ import { CHILD_TMP_ENV } from "./write-fence-deletion.ts";
  * the forge-read pair, the temp root) are not in the list, so no dispatch option can rewrite the rules
  * the child is judged by.
  */
-export const DISPATCH_ENV_NAMES: readonly string[] = [BLOCKED_SINGLE_CLAIM_ENV];
+export const DISPATCH_ENV_NAMES: readonly string[] = [];
 
 /**
  * The dispatch's additions filtered to the allowed names, with the dropped keys traced once by name.

@@ -204,10 +204,9 @@ export interface IssueResult {
   reviewComplete?: boolean;
   /**
    * The run's gate events, for a host that must not read `.pi/lean-state/<issue>.json`
-   * (the driver's private persistence, no stability promise): the frozen files per
-   * criterion, the challenge's verdict, every red with the tier and criteria it failed
-   * on, the review's per-round severity counts and fix-wave heads, and what the handback
-   * shipped.
+   * (the driver's private persistence, no stability promise): every red with the tier
+   * and criteria it failed on, the review's per-round severity counts and fix-wave heads,
+   * and what the handback shipped.
    *
    * OPTIONAL and lean-only, and it is declared here rather than in `work-lean-result.ts`
    * because a key the projected object does not declare is a key the saved file would

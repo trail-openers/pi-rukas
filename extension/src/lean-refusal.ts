@@ -36,11 +36,11 @@ import { PI_SPEC_OMISSION_PREFIX } from "./plan-pi-spec.ts";
 import { trace } from "./trace.ts";
 import { applyAttentionLabel } from "./work-driver-handoff-post.ts";
 
-/** The outcome kinds that refuse the ticket, as `ready` and `specify` return them. */
-const REFUSALS: readonly string[] = ["fail", "no-spec", "no-red-test"];
+/** The outcome kinds that refuse the ticket, as `ready` returns them. */
+const REFUSALS: readonly string[] = ["fail", "no-spec"];
 
 /** The only states a refused run has stood in. A log with any other step is no refusal to restart. */
-const BEFORE_REFUSAL: readonly LeanState[] = ["ready", "direct", "specify", "decline"];
+const BEFORE_REFUSAL: readonly LeanState[] = ["ready", "direct", "decline"];
 
 type FetchBody = (repoRoot: string, issue: number) => Promise<string>;
 

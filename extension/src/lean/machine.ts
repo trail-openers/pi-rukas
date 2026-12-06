@@ -1,6 +1,5 @@
 import { isDirectOnlyRun, leanDirectReviewEnabled } from "../lean-direct-review-switch.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
-import { repairRoundDue } from "../oracle-repair-due.ts";
 /**
  * lean/machine — the whole transition table, in one pure function.
  *
@@ -9,11 +8,11 @@ import { repairRoundDue } from "../oracle-repair-due.ts";
  * (state, kind) pair a handler may return is listed here; `test-lean-machine.ts` enumerates them and fails on
  * any pair the table misses.
  *
- * Loop guards, all counters in the run so a resumed run sees the same caps: `buildAttempts` caps build rounds
- * DISPATCHED (billed on entering `build`, never leaving); `challengeDone` and `reviewDone` make each step run
- * at most once; `ciFixUsed` gives a red CI one fix round; `repairsSpent` one repair.
+ * Loop guards, all counters in the run so a resumed run sees the same caps: `buildAttempts` caps direct
+ * rounds DISPATCHED (billed on entering `direct`, never leaving); `reviewDone` makes the review step run at
+ * most once; `ciFixUsed` gives a red CI one fix round.
  */
-import { type LeanRun, type LeanState, type Outcome, newestDecided } from "./state.ts";
+import type { LeanRun, LeanState, Outcome } from "./state.ts";
 import { type Transition, to, viaBuild } from "./transitions.ts";
 
 /** Outcome kinds per state. The handler for a state may return only these; the pair enumeration in
@@ -25,18 +24,9 @@ export const OUTCOME_KINDS = {
   // comment on the issue telling someone their ticket is unready. `setup` (the repository's fault,
   // `ready-setup.ts`) ends the run unreported; `no-spec` (no block, none derived) is reported.
   ready: ["ok", "fail", "infra", "setup", "no-spec"],
-  // `no-runner` is `fell-through` on an unprepared run: `specify` has no runner there (`lean-unprepared.ts`).
+  // `fell-through` is an empty direct attempt: it hands back as `direct-empty`.
+  // `no-runner` is `fell-through` on an unprepared run: the direct step has no runner there (`lean-unprepared.ts`).
   direct: ["delivered", "fell-through", "no-runner"],
-  // `red-test-gap` is specify's own child failing to prove a criterion red: the run's failure, so a
-  // handback, where `no-red-test` is a refused spec.
-  specify: ["ok", "no-red-test", "red-test-gap", "budget"],
-  // `blocked` is the child's own "these frozen tests cannot all pass together", honoured only after the
-  // driver re-ran the named tests itself. It is not `exhausted`: the route must never reach `publish`.
-  build: ["ok", "exhausted", "budget", "blocked"],
-  // `repaired` rebuilds against the corrected contract, `refused` against the same one with the red marker
-  // standing. Both spend the round.
-  repair: ["repaired", "refused"],
-  challenge: ["new-tests", "none", "budget", "skipped"],
   verify: ["green", "red"],
   publish: ["ok"],
   // Two kinds; the difference is whether the step moved the head. `done` pushed nothing, so `ci` runs;
@@ -75,9 +65,6 @@ export const MAX_BUILD_ATTEMPTS = 3;
 /** The `decline` kind that says the comment did not reach the forge. */
 export const REPORT_FAILED_KIND = "report-failed";
 
-/** A step's own budget ended the child: a verdict, not a crash. */
-const BUDGET_KIND = "budget";
-
 /** Is this pair in the table? `next()` throws on a pair it does not have, so ask first. */
 export function hasTransition(state: LeanState, kind: string): boolean {
   const kinds = (OUTCOME_KINDS as Partial<Record<LeanState, readonly string[]>>)[state];
@@ -99,11 +86,8 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
     case "ready":
       switch (outcome.kind) {
         case "ok":
-          // Stamped at creation, so the edge cannot flip under a resume; it BILLS the round.
-          // `direct`'s `fell-through` rejoins this edge, and `review` is the first verdict a
-          // delivered direct head is judged by.
-          if (run.directFirst === true) return viaBuild(run, "direct");
-          return to(run, "specify");
+          // The direct step is the only route, and this edge DISPATCHES its first round, so it bills it.
+          return viaBuild(run, "direct");
         case "fail":
           // The verdict is `not-ready`; `decline` is how the run says it.
           return to(run, "decline");
@@ -122,94 +106,11 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       break;
 
     case "direct":
-      // `publish` is the only way to `review`, and the DRAFT marker ships with it; `fell-through`
-      // bought nothing and takes the pre-existing route.
+      // `publish` is the only way to `review`, and the DRAFT marker ships with it.
       if (outcome.kind === "delivered") return to(run, "publish", { draft: true });
-      if (outcome.kind === "fell-through") return to(run, "specify");
+      // An attempt that kept nothing hands back as `direct-empty`; there is no other route to fall into.
+      if (outcome.kind === "fell-through") return to(run, "handback");
       if (outcome.kind === "no-runner") return to(run, "handback");
-      break;
-
-    case "specify":
-      switch (outcome.kind) {
-        case "ok":
-          // The contract holds, so the run earns its builder — and this edge DISPATCHES it, so this is where
-          // build's first round is billed.
-          return viaBuild(run, "build");
-        case BUDGET_KIND:
-          // Out of budget before the contract was written.
-          return to(run, "handback");
-        case "no-red-test":
-          // A spec with no falsifiable test is not buildable from.
-          return to(run, "decline");
-        case "red-test-gap":
-          // The run could not write a falsifiable test; the spec was not refused.
-          return to(run, "handback");
-      }
-      break;
-
-    case "build":
-      switch (outcome.kind) {
-        case "ok":
-          // The cap-spending round came back clean, so the gate decides the run. The check sits on this
-          // edge too because a run can ARRIVE with the cap already spent.
-          if (c.buildAttempts >= MAX_BUILD_ATTEMPTS) return to(run, "verify");
-          // The first build ever earns a challenge round; this edge bills nothing.
-          return to(run, c.challengeDone ? "verify" : "challenge");
-        case BUDGET_KIND:
-          // The ceiling cut work short, it did not judge it.
-          if (c.buildAttempts >= MAX_BUILD_ATTEMPTS) return to(run, "verify");
-          return to(run, c.challengeDone ? "verify" : "challenge");
-        case "blocked":
-          // Never through `exhausted`: publishing over tests the driver proved unsatisfiable is how a
-          // contract lands broken.
-          //
-          // The entry bills no build attempt. An attempt is a round DISPATCHED, and this edge dispatches no
-          // builder: the round that follows pays for an adversary, not a builder. `viaBuild` is reserved for
-          // edges whose destination is `build`, and the round's own exits are those edges.
-          if (repairRoundDue(run)) return to(run, "repair");
-          return to(run, "handback");
-        case "exhausted":
-          // The publish arm is the GREEN arm and nothing else: the gate decides whether a head may ship, so
-          // an exhausted round reaches `publish` only when the newest DECIDED `verify` said green — the one
-          // reader `publish` itself consults, so the two cannot disagree. Every other case (none, or not
-          // green) hands back through the biller: the round stays spent and the marker keeps it from `land`.
-          if (newestDecided(run.steps, "verify")?.outcome?.kind === "green")
-            return viaBuild(run, "publish", true);
-          return viaBuild(run, "handback", true);
-      }
-      break;
-
-    case "repair":
-      switch (outcome.kind) {
-        case "repaired":
-          // Both exits BILL the build they dispatch and spend the round. The build attempt is owed here
-          // rather than on the round's entry because this is where a builder actually goes on the wire, and
-          // `repairsSpent` is owed here rather than earlier because a run that never answered the question
-          // bought nothing: the counter is charged on the edge that leaves the round, so a round cannot be
-          // re-bought by the next blocked report.
-          return viaBuild(run, "build", undefined, { repairsSpent: (c.repairsSpent ?? 0) + 1 });
-        case "refused":
-          // The red marker stands: a run must not land over a proven-bad oracle. Billed like its sibling, or
-          // a re-buyable round would loop on the same refusal.
-          return viaBuild(run, "build", true, { repairsSpent: (c.repairsSpent ?? 0) + 1 });
-      }
-      break;
-
-    case "challenge":
-      switch (outcome.kind) {
-        case "new-tests":
-          // New tests mean new red. One more build, and only one: the flag is charged on the branch that
-          // re-enters build, so the build it earns cannot offer a second round.
-          if (!c.challengeDone && c.buildAttempts < MAX_BUILD_ATTEMPTS)
-            return viaBuild(run, "build", undefined, { challengeDone: true });
-          return to(run, "verify", { challengeDone: true });
-        case BUDGET_KIND:
-        case "none":
-        case "skipped":
-          // A stop ends the optional round rather than the run; `skipped` bought no child, so it
-          // owes no worktree reset either.
-          return to(run, "verify", { challengeDone: true });
-      }
       break;
 
     case "verify":
@@ -218,11 +119,7 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
           // Green is the only verdict that clears the red marker.
           return to(run, "publish", { draft: false });
         case "red":
-          // A red verify AFTER the CI fix round ends the cycle: run and gate disagreed twice.
-          if (c.ciFixUsed) return to(run, "handback");
-          // The cap is not an escape hatch out of a red verdict. It only decides WHETHER to try again.
-          if (c.buildAttempts < MAX_BUILD_ATTEMPTS)
-            return viaBuild(run, "build", undefined, { draft: true });
+          // The run's own gate judged the head red: hand back, there is no rebuild.
           return to(run, "handback");
       }
       break;
@@ -251,8 +148,7 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
           // green — is not expressible here; `apply()` refuses the arrival when the record says otherwise.
           return to(run, "land");
         case "red":
-          // One fix round: a second red is a disagreement a third round will not settle.
-          if (!c.ciFixUsed) return viaBuild(run, "build", undefined, { ciFixUsed: true });
+          // The run's own CI judged the head red: hand back, there is no rebuild.
           return to(run, "handback");
       }
       break;

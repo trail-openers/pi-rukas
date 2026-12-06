@@ -144,14 +144,6 @@ export interface GatesHandback {
 
 /** `issues[].gates`: the gate events of one lean run. */
 export interface GatesResult {
-  specify: { frozen: Record<string, string> | null; tests: Record<string, string[]> | null };
-  challenge: {
-    kind: string;
-    limit?: string;
-    value?: number;
-    used?: number;
-    reason?: string;
-  } | null;
   verify: GatesRed[];
   review: GatesReview | null;
   handback: GatesHandback;
@@ -208,68 +200,6 @@ export function reviewBoundSentence(
     .slice(0, LIST_MAX)
     .join(", ");
   return `${reason}; wave ${bound.wave}; unreviewed: ${lanes === "" ? "none named" : lanes}`;
-}
-
-/**
- * The frozen contract, from the same two fields every other reader of it uses.
- *
- * `specify` froze the files and named the criterion each one answers for; `challenge`
- * may have added more, and `frozenFromLog`'s union across those steps IS the run's
- * definition of the contract. A run refused before any test froze publishes two nulls:
- * `{}` would say "it froze nothing".
- */
-function specifyGates(steps: Step[]): GatesResult["specify"] {
-  const frozen: Record<string, string> = {};
-  const tests: Record<string, string[]> = {};
-  let sawAny = false;
-  for (const step of steps) {
-    const froze =
-      (step.state === "specify" && step.outcome?.kind === "ok") ||
-      (step.state === "challenge" && step.outcome?.kind === "new-tests");
-    if (!froze) continue;
-    for (const [path, sha] of Object.entries(step.outcome?.frozen ?? {})) {
-      // A digest that is not a sha256 is not tamper evidence.
-      if (typeof sha === "string" && /^[0-9a-f]{64}$/.test(sha)) {
-        frozen[path] = sha;
-        sawAny = true;
-      }
-    }
-    for (const [id, files] of Object.entries(step.outcome?.tests ?? {})) {
-      if (!Array.isArray(files)) continue;
-      const kept = files.filter((f): f is string => typeof f === "string" && f !== "");
-      if (kept.length === 0) continue;
-      tests[id] = [...(tests[id] ?? []), ...kept];
-      sawAny = true;
-    }
-  }
-  return sawAny ? { frozen, tests } : { frozen: null, tests: null };
-}
-
-/**
- * The challenge step's verdict — one of the four the registry gives it, read by
- * POSITION, with the ceiling's trio on its own arm. `null` when there is no
- * challenge step or its newest attempt died before answering: inventing `"none"`
- * would tell a host the adversary looked and found nothing. `skipped` carries the
- * bound's reason, so "nobody looked" reads apart from "nothing was bought". That reason is
- * record-authored text, so it goes through `textOf` like every other string here.
- */
-function challengeGates(steps: Step[], redact: (s: string) => string): GatesResult["challenge"] {
-  const step = newestStep(steps, "challenge");
-  const kind = step?.outcome?.kind;
-  if (kind !== "new-tests" && kind !== "none" && kind !== "budget" && kind !== "skipped")
-    return null;
-  if (kind === "skipped") {
-    const reason = textOf(step?.outcome?.reason, redact);
-    return { kind, ...(reason === null ? {} : { reason }) };
-  }
-  if (kind !== "budget") return { kind };
-  const { limit, value, used } = step?.outcome ?? {};
-  return {
-    kind,
-    ...(typeof limit === "string" ? { limit } : {}),
-    ...(typeof value === "number" ? { value } : {}),
-    ...(typeof used === "number" ? { used } : {}),
-  };
 }
 
 /**
@@ -466,8 +396,6 @@ function handbackGates(steps: Step[], redact: (s: string) => string): GatesResul
  */
 export function leanGates(steps: Step[], redact: (s: string) => string): GatesResult {
   return {
-    specify: specifyGates(steps),
-    challenge: challengeGates(steps, redact),
     verify: verifyGates(steps, redact),
     review: reviewGates(steps, redact),
     handback: handbackGates(steps, redact),
