@@ -66,15 +66,15 @@ assert(
 );
 
 // The step table row an operator reads before they read the troubleshooting entry at all.
-const specifyRow = lean.split("\n").find((l) => l.startsWith("| `specify` |")) ?? "";
-assert(specifyRow !== "", "(lean.md) the specify row is present");
+const directRow = lean.split("\n").find((l) => l.startsWith("| `direct` |")) ?? "";
+assert(directRow !== "", "(lean.md) the direct row is present");
 assert(
-  /SUPERPROJECT|superproject/.test(specifyRow) && /disclos/.test(specifyRow),
+  /SUPERPROJECT|superproject/.test(directRow) && /disclos/.test(directRow),
   "(lean.md) the row says submodules are seeded from the superproject and an absent one is disclosed",
 );
 assert(
   /first level|only the first level|only where this superproject already holds|only where the superproject already holds/.test(
-    specifyRow,
+    directRow,
   ),
   "(lean.md) and that the depth rule is stated: deeper levels are used only where already present",
 );
