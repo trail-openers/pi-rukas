@@ -4,7 +4,7 @@ import { isFullCommitSha } from "../commit-sha.ts";
  * standing over unverified bytes, and which head it should ship.
  *
  * Two logs put unverified bytes on origin's branch: a draft publish, whose head no gate of the run
- * judged, and a direct-only review, whose fix wave may have pushed a head the direct step never saw.
+ * judged, and a direct-only review, whose fix step may have pushed a head the direct step never saw.
  * Every run is direct-only now, so these are the only two readings.
  */
 import { directRunHead, directUnverifiedReason } from "../lean-direct-review-switch.ts";

@@ -1,8 +1,7 @@
 /**
  * lean/review-args — what the `review` step needs from the outside world to decide anything.
  *
- * Every sibling that participates in the proof review compiles against this shape. The six-lens and
- * adversarial gates it once carried are retired with their round shapes.
+ * Every sibling that participates in the proof review compiles against this shape.
  */
 import type { DeveloperContinuationFn } from "../developer-session-continuation.ts";
 import type { ExecFn } from "../worktree.ts";

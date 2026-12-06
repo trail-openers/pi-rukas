@@ -14,8 +14,6 @@
  * beside a pytest line, printed identically on both sides, excuses — the field case
  * this change exists for.
  */
-import { preexistingFailuresProblem } from "../src/lean/state-outcome-maps.ts";
-import type { PreexistingTierRecord } from "../src/lean/state-outcome-maps.ts";
 import { baselineExcuse, failureLinesOf } from "../src/lean/verify-baseline-excuse.ts";
 import type { BaseProbe } from "../src/lean/verify-baseline.ts";
 
@@ -157,16 +155,6 @@ const MARKER = "not ok 1 - boom from the fast tier";
       excuseOf([UNREAD, TAP], [UNREAD, TAP]).kind === "excused",
     "(empty) the same head with one classifier-read line excuses — so the refusal is the EMPTY SET, not a blanket rule",
   );
-  // The disclosure a granted excuse writes must be the log's own reader's shape: non-empty
-  // `names`, a positive `total`. The refusal above is what guarantees the two never disagree.
-  assert(
-    excuseOf([PY, "Exit code: 1"], [PY, "Exit code: 1"]).kind === "excused" &&
-      preexistingFailuresProblem({
-        fast: (excuseOf([PY, "Exit code: 1"], [PY, "Exit code: 1"]) as { record: PreexistingTierRecord })
-          .record,
-      }) === undefined,
-    "(empty) every excuse the rule grants carries a non-empty name set the step log accepts",
-  );
   assert(
     excuseOf([PY], ["built 14 packages in 3s"]).kind === "refused",
     "(empty) a base stream with none excuses nothing either",
@@ -205,7 +193,10 @@ const MARKER = "not ok 1 - boom from the fast tier";
     headRoot: HEAD_ROOT,
     probeRoot: HEAD_ROOT,
   });
-  assert(r.kind === "refused", `(same tree) one tree printed twice is every line its own echo (${r.kind})`);
+  assert(
+    r.kind === "refused",
+    `(same tree) one tree printed twice is every line its own echo (${r.kind})`,
+  );
 }
 
 // ------------------------------------------- (missing deps) an unprovisioned base refuses

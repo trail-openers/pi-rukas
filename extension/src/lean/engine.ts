@@ -206,7 +206,7 @@ function applyReadyFacts(run: LeanRun, outcome: Outcome): LeanRun {
 }
 
 /**
- * Has this run earned the merge? The newest DECIDED `verify` AND `ci` both green, and no `draft`
+ * Has this run earned the merge? The direct certificate and the newest DECIDED `ci` both green, and no `draft`
  * left standing. Rules live in `engine-facts.ts`, shared with the stamp check.
  */
 const landEarned = engineFacts.landEarned;

@@ -193,7 +193,7 @@ export async function handbackOutcome(
     const facts: Heads = heads.shippedHead
       ? { render: true, shippedHead: heads.shippedHead, shippedVerified: false }
       : headFacts(originHead, noHeadReason ?? NOTHING_MOVED);
-    const { render, ...record } = facts;
+    const { render } = facts;
     body = handbackBody(ctx.issue, {
       needed: neededFromLog(ctx.steps, onOrigin),
       branch: ctx.run.branch,
@@ -203,14 +203,16 @@ export async function handbackOutcome(
     // First, so no clip of the report cuts it.
     body = [...unpreparedLines(ctx.steps), body].join("\n");
     await post(ctx.repoRoot, ctx.issue, body);
-    // `posted: true` is the only place the claim lives: the kind is `done` either way. `record` is spread
-    // LAST and `render` is stripped — the record carries only what `Outcome` declares.
+    // `posted: true` is the only place the claim lives: the kind is `done` either way. The record carries the
+    // shipped head and its verdict only; the rewind's reason is printed in the comment and recorded nowhere else.
     return {
       kind: "done",
       reason: "handback comment posted",
       posted: true,
       report: body,
-      ...record,
+      ...(facts.shippedHead === undefined
+        ? {}
+        : { shippedHead: facts.shippedHead, shippedVerified: facts.shippedVerified }),
     };
   } catch (err) {
     // The run ends here either way; the record says whether anyone was told.

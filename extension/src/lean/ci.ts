@@ -165,7 +165,7 @@ function guardsNeedTier(ctx: HandlerCtx): string {
  * since (`assertDiskAtVerifiedHead`).
  */
 export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome> {
-  // The newest decided `verify`'s full head, which is what CI must run against.
+  // The head the direct certificate covers, which is what CI must run against.
   const verified = landableHead(ctx.steps);
   if (verified === undefined)
     throw new VerifyInfraError("the step log records no verified head to run CI against");

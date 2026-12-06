@@ -19,7 +19,6 @@ import { normaliseRelPath, pathProblem } from "./specify-path.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
 import { isCount, validatedDispatches } from "./state-dispatches.ts";
 import { buildRedRecord } from "./state-outcome-gates.ts";
-import { validatedPreexistingFailures } from "./state-outcome-maps.ts";
 import { RECORD_RULES } from "./state-outcome-records.ts";
 import { derivedSpecOutcomeFields } from "./state-outcome-spec-fields.ts";
 import type { LeanState, Outcome } from "./state.ts";
@@ -83,7 +82,7 @@ export function validPrUrl(url: unknown): string | undefined {
  * widening that lands on one expression of it and not the other quietly shrinks a run's
  * cost record.
  *
- * `review` is in this set: it pays for a reviewer, six lenses and a fixer per round, so it
+ * `review` is in this set: it pays for a proof reviewer and its fixer per round, so it
  * MUST record cost. A review breach THROWS rather than routing a verdict.
  *
  * `ready` is in it for the same reason on a smaller scale: in `derive` intake mode it pays
@@ -136,9 +135,6 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   directVerify: "direct",
   directHead: "direct",
   directMoved: "review",
-  // The tiers a verify/ci step excused over the base commit: they license a GREEN over a
-  // tier that exited non-zero, so a step that never ran that tier may not carry the record.
-  preexistingFailures: "ci",
   // Which tier and which criterion a red gate failed on. The two steps that RUN the gate,
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
@@ -257,9 +253,6 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(typeof oc.reason === "string" ? { reason: oc.reason } : {}),
     ...(typeof oc.message === "string" ? { message: oc.message } : {}),
     ...(oc.failedRules === undefined ? {} : { failedRules: [...(oc.failedRules as string[])] }),
-    ...(oc.preexistingFailures === undefined
-      ? {}
-      : { preexistingFailures: validatedPreexistingFailures(oc.preexistingFailures) }),
     ...(typeof oc.prUrl === "string" ? { prUrl: oc.prUrl } : {}),
     ...(typeof oc.publishedHead === "string" ? { publishedHead: oc.publishedHead } : {}),
     ...(typeof oc.shippedHead === "string" ? { shippedHead: oc.shippedHead } : {}),

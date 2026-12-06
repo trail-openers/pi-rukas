@@ -17,18 +17,8 @@
 import { realpathSync } from "node:fs";
 import { FAILURE_LINE_SCAN_MAX, failureLines } from "../work-driver-verify-failures.ts";
 import { splitLines } from "../work-driver-verify-support.ts";
-import {
-  PREEXISTING_NAMES_CAP,
-  type PreexistingTierRecord,
-  preexistingFailuresProblem,
-} from "./state-outcome-maps.ts";
 import { clipName } from "./verify-baseline-arm.ts";
 import type { BaseProbe } from "./verify-baseline.ts";
-
-/** Why the base red cannot excuse this tier's red. */
-export type BaselineExcuse =
-  | { kind: "excused"; record: PreexistingTierRecord }
-  | { kind: "refused" };
 
 /**
  * Does this stream hold a line past the classifier's scan window? Such a line is judged on its first 8 KiB, so
@@ -168,7 +158,7 @@ export function baselineExcuse(opts: {
   headRoot: string;
   /** The probe's throwaway tree — where the base run's relative paths lived. */
   probeRoot: string;
-}): BaselineExcuse {
+}): { kind: "excused" } | { kind: "refused" } {
   if (opts.probe.status !== "red") return { kind: "refused" };
   const baseStream = opts.baseStream ?? "";
   const headStream = opts.headStream ?? "";
@@ -197,33 +187,12 @@ export function baselineExcuse(opts: {
     base.map((line) => stripRoot(line, probeRoot)).filter((line) => !residue(line)),
   );
   if (!headKey.every((line) => baseKey.has(line))) return { kind: "refused" };
-  // The disclosure names only failures the classifier could read; the empty-set refusal above keeps it
-  // naming real checks rather than none.
+  // The excuse names only failures the classifier could read, and it refuses a name the step log could
+  // not hold (a control character) while the refusal is still cheap, rather than let it fail the run file.
   const matched = failureLinesOf(headStream)
     .map((line) => stripRoot(line, headRoot))
     .filter((line) => line.length > 0);
-  const record: PreexistingTierRecord = {
-    cmd: opts.cmd,
-    names: matched.slice(0, PREEXISTING_NAMES_CAP).map(clipName),
-    total: matched.length,
-    baseSha: opts.baseSha,
-  };
-  // The step log's reader refuses an over-long or control-character name and would then refuse the whole
-  // run file — ask it here, while the refusal is cheap.
-  if (preexistingFailuresProblem({ [opts.tierName]: record }) !== undefined)
+  if (matched.length === 0 || matched.some((line) => /\p{Cc}/u.test(clipName(line))))
     return { kind: "refused" };
-  return { kind: "excused", record };
-}
-
-/**
- * A head line cut to what the step log's reader accepts, for DISPLAY only; `total` carries the true count.
- */
-
-/**
- * The tail a green carries when a tier was excused over the base commit: what is KNOWN (every failing line
- * also fails at the base, which this run did not author) — not that a build round could not fix them,
- * which no gate measured.
- */
-export function preexistingReason(names: readonly string[]): string {
-  return `pre-existing failures on the base commit: ${names.join(", ")} — every failing line also fails at the run's base commit, which this run did not author`;
+  return { kind: "excused" };
 }

@@ -9,7 +9,7 @@
  *     the one edge that leaves build and bills: it routes on the run's own gate, a decided green publishing
  *     a draft and anything else handing back, with the round spent either way.
  *   - the `draft` marker is a THREE-way parameter, not a boolean. `undefined` passes the run's current
- *     value through — what lets a CI fix round re-enter build without clearing the red a verify step
+ *     value through — what lets a CI fix round re-enter build without clearing the red the gate
  *     recorded. A boolean would collapse "do not opine" into "clear it".
  */
 import type { LeanRun, LeanState, RunCounters } from "./state.ts";

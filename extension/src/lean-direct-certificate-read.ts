@@ -68,9 +68,9 @@ function recordOf(raw: unknown): DirectVerifyRecord | "unreadable" | undefined {
 }
 
 /**
- * The `review` step: the proof review of a direct-only run, which carries the shadow certificate. The
- * six-lens review that once ran on every other run is retired, so a run the proof review does not
- * cover has no review to run; it is refused here, named, rather than reviewed some other way.
+ * The `review` step: the proof review of a direct-only run, which carries the shadow certificate. A run
+ * the proof review does not cover has no review to run; it is refused here, named, rather than reviewed
+ * some other way.
  */
 export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promise<Outcome> {
   const facts: ProofFacts = {};

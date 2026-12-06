@@ -2,9 +2,8 @@
  * lean-direct-proof-review — on a direct-only run, `review` is ONE test-grounded reviewer whose
  * checks the driver runs. The review itself only discloses; what it proves may go to a fix loop.
  *
- * pi-ab-bench c45: on direct heads the adversarial pass plus six lenses (7 children on a clean pass,
- * up to ~20 when it blocked) read text only, never ran code, cost 22-89% of a cell's wall at ~5x
- * tokens, and helped no cell. On a direct-only run (the only route now), the review is replaced by:
+ * The review is one reviewer child that writes and runs its own checks, not a panel of text-only lenses:
+ * a text-only panel ran no code and cost far more than it caught. On a direct-only run the review is:
  *
  *  1. ONE reviewer child (`FIXER_ROLE`, because the seat must write its checks and the adversarial
  *     role cannot write; its wall clock is the adversarial reviewer's own `adversarialChildBoundMs`,

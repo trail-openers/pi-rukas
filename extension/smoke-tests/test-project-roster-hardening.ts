@@ -2,10 +2,9 @@
 /**
  * #2438 — the project-test roster reads what the runner reported, not what it reported first.
  *
- * Four readings the roster must get right: a retried or flaky `<testcase>` is a failure whichever
+ * Three readings the roster must get right: a retried or flaky `<testcase>` is a failure whichever
  * attempt the report lists first, and a skipped-only one ran nowhere; a base whose dependency listing
- * git refused is not a base with nothing to deliver; the tier arm compares a pytest failure line and
- * a report label as the one test they name; and a report is never read from outside its own tree.
+ * git refused is not a base with nothing to deliver; and a report is never read from outside its own tree.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +16,6 @@ import {
   rosterStartProblem,
   runProjectSuite,
 } from "../src/lean/verify-roster-command.ts";
-import { arbitrateTierWithRoster } from "../src/lean/verify-roster.ts";
 import type { VerifyExec } from "../src/lean/verify-types.ts";
 
 const SELF = "test-project-roster-hardening.ts";
@@ -99,47 +97,6 @@ for (const [what, xml, want] of CASES) {
   const none = await undeliveredDeps(empty, tree, sha, tree);
   assert(none?.length === 0, "(deps) an empty listing still delivers nothing to miss");
   rmSync(tree, { recursive: true, force: true });
-}
-
-{
-  // The tier arm: a pytest line and the report's dotted label are the same test.
-  const sha = "b".repeat(40);
-  const roster = {
-    passed: ["tests.x_test.TestC::test_a", "tests.x_test::test_b"],
-    baseFailed: ["tests.x_test::test_b"],
-  } as unknown as ProjectRosterRecord;
-  const ask = (head: string[], base: string[]) =>
-    arbitrateTierWithRoster({
-      roster,
-      headFailed: head,
-      baseFailed: base,
-      baseSha: sha,
-      cmd: "pytest",
-    });
-  const line = "FAILED tests/x_test.py::TestC::test_a - AssertionError";
-  const red = ask([line], [line]);
-  assert(
-    red.kind === "red" &&
-      red.reason.includes("tests.x_test.TestC::test_a") &&
-      !red.reason.includes("green at"),
-    `(arbitrate) a tier failure on a test the roster saw passing is red even when the base printed the same line, without claiming a base pass the record never saw (got ${JSON.stringify(red).slice(0, 160)})`,
-  );
-  const stale = "FAILED tests/x_test.py::test_b - AssertionError";
-  const excused = ask([stale], [stale]);
-  assert(
-    excused.kind === "excused" && excused.record.names[0] === stale,
-    `(arbitrate) a failure the base roster also failed, printed at base too, is excused (got ${excused.kind})`,
-  );
-  const other = ask(["not ok 1 - other"], []);
-  assert(
-    other.kind === "uninvolved",
-    `(arbitrate) a test the roster never named is uninvolved (got ${other.kind})`,
-  );
-  const unprintable = ask(["FAILED t::c - \u001b[31mboom"], ["FAILED t::c - \u001b[31mboom"]);
-  assert(
-    unprintable.kind === "uninvolved",
-    `(arbitrate) a record the step log would refuse is never an excuse (got ${unprintable.kind})`,
-  );
 }
 
 {

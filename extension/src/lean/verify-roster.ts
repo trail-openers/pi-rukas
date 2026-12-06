@@ -5,15 +5,13 @@ import { runHookProvisioning } from "../lean-project-provision.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import { WORKTREE_SETUP_HOOK, linkShareableDeps } from "../worktree-provision.ts";
 import { testLocationOf } from "./config-test-location.ts";
-import { leanRosterTierLocationEnabled } from "./project-roster-switch.ts";
 import { leanRosterBaseSetupEnabled } from "./roster-base-setup-switch.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
-import type { PreexistingTierRecord, ProjectRosterRecord } from "./state-outcome-maps.ts";
+import type { ProjectRosterRecord } from "./state-outcome-maps.ts";
 import {
   PREEXISTING_NAMES_CAP,
   ROSTER_FILES_CAP,
   ROSTER_NAMES_CAP,
-  preexistingFailuresProblem,
   projectRosterProblem,
 } from "./state-outcome-maps.ts";
 import { clipName } from "./verify-baseline-arm.ts";
@@ -316,119 +314,4 @@ function clip(names: readonly string[]): string {
   const shown = names.slice(0, 10);
   const rest = names.length - shown.length;
   return `${shown.join(", ")}${rest > 0 ? ` (+${String(rest)} more)` : ""}`;
-}
-
-/** Why this run may not land: named, and never defaulted to an empty roster. */
-export const ROSTER_LAND_REFUSAL =
-  "the newest green verify carries no project-test roster — the gate never ran the project's own pre-existing tests, so the merge stays refused";
-
-/** Why this run may not be green either: the hand-back the step raises. */
-export function rosterHandbackReason(reason: string): string {
-  return `no project test roster: ${reason} — the run hands back rather than going green without a roster`;
-}
-
-/**
- * What the roster decided about a tier the base also failed. The three answers are the arm's, and
- * `uninvolved` is a judgement rather than a fallback: a tier whose report the roster could not read
- * (a typecheck tier, a lint tier) is not the roster's to judge, and the whole-line excuse keeps its
- * rule over it. What the roster never does is stand aside while a name it saw PASSING at base is
- * excused by a line match.
- */
-export type RosterArbitration =
-  | { kind: "red"; reason: string }
-  | { kind: "excused"; record: PreexistingTierRecord }
-  | { kind: "uninvolved" };
-
-/**
- * The roster's precedence over the whole-line baseline excuse.
- *
- * `headFailed` and `baseFailed` are the failing names each run's report read — the same sets the
- * roster was built from, so the tier and the roster cannot disagree about what the suite did. A
- * name verify's roster saw PASSING, and its base run did not fail, is this run's regression when the
- * tier fails it: `red`;
- * names that failed at base on both sides answer `excused`, with the record the disclosure renders;
- * anything else answers `uninvolved` and the line rule decides.
- */
-export function arbitrateTierWithRoster(opts: {
-  roster: ProjectRosterRecord | undefined;
-  headFailed: readonly string[];
-  baseFailed: readonly string[];
-  baseSha: string;
-  cmd: string;
-}): RosterArbitration {
-  const roster = opts.roster;
-  if (roster === undefined) return { kind: "uninvolved" };
-  if (opts.headFailed.length === 0) return { kind: "uninvolved" };
-  const newly = newlyFailingLines(roster, opts.headFailed);
-  if (newly.length > 0)
-    return {
-      kind: "red",
-      // `passed` is verify's head run: the record keeps no base passes, so the reason claims none.
-      reason: `project tests the verify roster saw passing fail this tier: ${clip(newly.map(testIdOf))} — a name the roster saw pass is this run's to fix, whatever the base printed at ${opts.baseSha.slice(0, 12)}`,
-    };
-  const baseFailed = new Set(opts.baseFailed);
-  if (!opts.headFailed.every((name) => baseFailed.has(name))) return { kind: "uninvolved" };
-  const record: PreexistingTierRecord = {
-    cmd: opts.cmd,
-    names: opts.headFailed.slice(0, PREEXISTING_NAMES_CAP).map(clipName),
-    total: opts.headFailed.length,
-    baseSha: opts.baseSha,
-  };
-  // A record the step log's reader would refuse licenses nothing: the arm keeps its hand-back.
-  if (preexistingFailuresProblem({ tier: record }) !== undefined) return { kind: "uninvolved" };
-  return { kind: "excused", record };
-}
-
-/** The tier's failing lines that name a test the roster saw passing — the precedence that makes a
- *  pass-to-pass break visible to a pytest- (or cargo-, or go-) graded project, where the tier's line and
- *  the report's label never spell one test. */
-function newlyFailingLines(roster: ProjectRosterRecord, headFailed: readonly string[]): string[] {
-  // A location is what `testIdOf` leaves before `::`, so pytest's `tests/x.py::test_a` and its label
-  // `tests.x::test_a` are one file. A `::`-less name spells no test, so it places nothing.
-  const location = (name: string): string | undefined => {
-    const at = name.lastIndexOf("::");
-    return at <= 0 ? undefined : name.slice(0, at);
-  };
-  // Already-broken is the run's OWN base roster's answer, never the tier probe's echo — that echo is what
-  // used to silence this precedence. At its cap the list is a floor, so the location rule stands aside.
-  const capped = roster.baseFailed.length >= ROSTER_NAMES_CAP;
-  const failedLocations = new Set(
-    capped
-      ? []
-      : roster.baseFailed.map((n) => location(testIdOf(n))).filter((f) => f !== undefined),
-  );
-  const failedNames = new Set(roster.baseFailed.map(testIdOf));
-  const passedNames = new Set(roster.passed.map(testIdOf).filter((n) => !failedNames.has(n)));
-  const passedLocations = new Set<string>();
-  for (const name of passedNames) {
-    const loc = location(name);
-    if (loc !== undefined && !failedLocations.has(loc)) passedLocations.add(loc);
-  }
-  return headFailed.filter((line) => {
-    if (passedNames.has(testIdOf(line))) return true;
-    // Off, the arm compares exact labels alone, as it did before the location rule existed.
-    if (!leanRosterTierLocationEnabled() || capped) return false;
-    const loc = location(testIdOf(line));
-    return loc !== undefined && passedLocations.has(loc) && !failedLocations.has(loc);
-  });
-}
-
-/**
- * One test's identity, whether spelled as a tier's failure line or as a report's label.
- *
- * pytest prints `FAILED tests/x_test.py::TestC::test_a - AssertionError` and its report labels the
- * same test `tests.x_test.TestC::test_a`; both become the dotted form before the last `::`. A line
- * that names no `::` test (a TAP or go line) is kept whole, which is what it was compared as before.
- */
-export function testIdOf(text: string): string {
-  const id =
-    text
-      .trim()
-      .replace(/^(?:FAILED|ERROR)\s+/, "")
-      .split(/\s+-\s/)[0] ?? "";
-  const parts = id.split("::");
-  const name = parts.pop() ?? "";
-  if (parts.length === 0 || /\s/.test(id)) return text.trim();
-  const scope = parts.map((p) => p.replace(/\.py$/, "").replace(/\//g, ".")).join(".");
-  return `${scope}::${name}`;
 }

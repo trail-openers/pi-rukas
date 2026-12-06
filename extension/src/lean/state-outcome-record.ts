@@ -12,7 +12,6 @@ import type { UnpreparedFields } from "../lean-unprepared.ts";
 import type { HandoffChannel } from "../work-driver-handoff-channel.ts";
 import type { DerivedSpec } from "./state-derived-spec.ts";
 import type { RedRecord } from "./state-outcome-gates.ts";
-import type { PreexistingTierRecord } from "./state-outcome-maps.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 /**
  * What a step's handler returned. The engine routes on `kind` and reads the rest
@@ -34,8 +33,6 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   /** The two fields `ready` owns and the engine copies onto the RUN (`applyReadyFacts`): the commit the config was read at, and — for a `derive` run — the contract the engine drafted, which is durable because a derived one exists nowhere else. Checked on load against the contract's own rules. */
   baseSha?: string;
   derivedSpec?: DerivedSpec;
-  /** `ci` only: tiers red at HEAD whose every failing test ALSO failed at the run's base, so the step graded green and disclosed them instead of handing back. Evidence only as far as `preexistingFailuresProblem` allows. */
-  preexistingFailures?: Record<string, PreexistingTierRecord>;
   /** `publish` only: the PR's https URL as the forge returned it — a recorded fact, not something a later reader guesses from a reason line. */
   prUrl?: string;
   /** `publish` only: the full 40-hex head it pushed, from the value the push

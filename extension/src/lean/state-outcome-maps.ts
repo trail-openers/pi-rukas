@@ -12,7 +12,6 @@
  * licenses `passed (command)` in the PR body and why the gate skipped the rest.
  */
 import { CRITERION_ID } from "./spec.ts";
-import { frozenKeyProblem } from "./state-outcome.ts";
 
 /** The one value a recorded `command` criterion may carry: it held. */
 const COMMAND_CRITERION_KIND = "passed";
@@ -112,67 +111,6 @@ export const PREEXISTING_NAMES_CAP = 20;
 
 /** How long one recorded test name may be. A longer token is not a name. */
 export const PREEXISTING_NAME_MAX_CHARS = 200;
-
-/** What one tier's pre-existing-failure disclosure records. */
-export interface PreexistingTierRecord {
-  /** The tier's command, verbatim, as the disclosure names it. */
-  cmd: string;
-  /** The head run's failing names, in stream order, capped at {@link PREEXISTING_NAMES_CAP}. */
-  names: string[];
-  /** The head run's TRUE failing count, which the cap above does not touch. */
-  total: number;
-  /** The commit the base run ran at — the run's `baseSha`. */
-  baseSha: string;
-}
-
-/** Is this a recorded name — bounded text with no control character? */
-function recordedNameProblem(name: unknown): string | undefined {
-  if (typeof name !== "string") return "must be a string";
-  if (/\p{Cc}/u.test(name)) return "must not contain a control character";
-  if (name.length > PREEXISTING_NAME_MAX_CHARS)
-    return `must be at most ${PREEXISTING_NAME_MAX_CHARS} characters`;
-  return undefined;
-}
-
-/**
- * Why a `preexistingFailures` map is not a disclosure this run may print, or undefined.
- *
- * The record licenses a GREEN over a tier that exited non-zero, so every field it asserts is checked: a
- * name that could not have been printed is refused, and a tier with no names is refused rather than
- * rendered under a heading claiming failures exist. A refused record forfeits the excuse — it never throws.
- */
-export function preexistingFailuresProblem(value: unknown): string | undefined {
-  if (notAMap(value)) return "outcome preexistingFailures must be an object";
-  const tiers = Object.entries(value as Record<string, unknown>);
-  if (tiers.length > RECORD_MAX_ENTRIES)
-    return `outcome preexistingFailures must hold at most ${RECORD_MAX_ENTRIES} tiers`;
-  for (const [tier, raw] of tiers) {
-    const keyProblem = frozenKeyProblem(tier);
-    if (keyProblem !== undefined)
-      return `outcome preexistingFailures key ${JSON.stringify(tier)} is not a valid tier name: ${keyProblem}`;
-    if (notAMap(raw))
-      return `outcome preexistingFailures[${JSON.stringify(tier)}] must be an object`;
-    const entry = raw as Record<string, unknown>;
-    if (typeof entry.cmd !== "string" || entry.cmd.trim() === "")
-      return `outcome preexistingFailures[${JSON.stringify(tier)}].cmd must be a non-empty string`;
-    if (typeof entry.baseSha !== "string" || !/^[0-9a-f]{40}$/.test(entry.baseSha))
-      return `outcome preexistingFailures[${JSON.stringify(tier)}].baseSha must be a 40-hex commit sha`;
-    if (!Number.isSafeInteger(entry.total) || (entry.total as number) < 1)
-      return `outcome preexistingFailures[${JSON.stringify(tier)}].total must be a positive integer`;
-    if (!Array.isArray(entry.names) || entry.names.length === 0)
-      return `outcome preexistingFailures[${JSON.stringify(tier)}].names must be a non-empty string[]`;
-    if (entry.names.length > PREEXISTING_NAMES_CAP)
-      return `outcome preexistingFailures[${JSON.stringify(tier)}].names must hold at most ${PREEXISTING_NAMES_CAP} names`;
-    for (const name of entry.names) {
-      const problem = recordedNameProblem(name);
-      if (problem !== undefined)
-        return `outcome preexistingFailures[${JSON.stringify(tier)}] names entry ${problem}`;
-    }
-    // A legacy `baseNames` set is ignored rather than refused so a resumed run loads;
-    // {@link validatedPreexistingFailures} drops it.
-  }
-  return undefined;
-}
 
 /**
  * How many entries one roster set may RECORD. The comparison runs on the complete parsed sets
@@ -376,35 +314,4 @@ export function validatedProjectRoster(value: unknown): ProjectRosterRecord | un
       ? {}
       : { baseVersionRed: [...(r.baseVersionRed as string[])] }),
   };
-}
-
-/**
- * The `preexistingFailures` map, rebuilt from entries this module checked.
- *
- * Rebuilt rather than cast, for the reason {@link validatedCommandCriteria} gives: an entry failing any
- * rule is DROPPED, so that tier loses its disclosure and the reader cannot mistake it for one the gate
- * proved.
- */
-export function validatedPreexistingFailures(
-  value: unknown,
-): Record<string, PreexistingTierRecord> | undefined {
-  if (notAMap(value)) return undefined;
-  const out: Record<string, PreexistingTierRecord> = {};
-  for (const [tier, raw] of Object.entries(value as Record<string, unknown>)) {
-    if (frozenKeyProblem(tier) !== undefined || notAMap(raw)) continue;
-    const entry = raw as Record<string, unknown>;
-    if (typeof entry.cmd !== "string" || entry.cmd.trim() === "") continue;
-    if (typeof entry.baseSha !== "string" || !/^[0-9a-f]{40}$/.test(entry.baseSha)) continue;
-    if (!Number.isSafeInteger(entry.total) || (entry.total as number) < 1) continue;
-    if (!Array.isArray(entry.names) || entry.names.length === 0) continue;
-    if (entry.names.length > PREEXISTING_NAMES_CAP) continue;
-    if (entry.names.some((name) => recordedNameProblem(name) !== undefined)) continue;
-    out[tier] = {
-      cmd: entry.cmd,
-      names: [...entry.names] as string[],
-      total: entry.total as number,
-      baseSha: entry.baseSha,
-    };
-  }
-  return Object.keys(out).length === 0 ? undefined : out;
 }

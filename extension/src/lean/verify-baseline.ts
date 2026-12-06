@@ -18,57 +18,14 @@ import { callerTierAtBase } from "../lean-caller-verify.ts";
 import { projectCommandEnv } from "../lean-project-env.ts";
 import { trace, traceWarn } from "../trace.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
-import { linkShareableDeps, looksLikeMissingDeps } from "../worktree-provision.ts";
+import { linkShareableDeps } from "../worktree-provision.ts";
 import { worktreePath } from "../worktree.ts";
 import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
-import { type VerifyExec, VerifyInfraError } from "./verify-types.ts";
+import type { VerifyExec } from "./verify-types.ts";
 
 /** The lead every baseline-red reason carries, so a reader can tell it from a red. */
 export const BASELINE_RED_MARKER = "baseline red:";
-
-/**
- * The clause a baseline red carries when THIS step read no failing line — written only by
- * {@link baselineRedReason} and matched only at the reason's END, never by searching the text,
- * which embeds the project's own bytes.
- */
-const NO_NAMES_CLAUSE = "; no failing test could be read from this output";
-
-/**
- * Why `verify` hands a run back when its tier is red at the run's base commit.
- *
- * Reaches the handback comment, the PR body and the next build child's prompt. It states what is
- * KNOWN (the base is red for this command) and what is NOT (whether the head adds a failure the base
- * lacks) — a round IS billed on this red, so nothing here may call one wasted. The names come from
- * THIS STEP's parse, never the project's raw bytes, which keeps `verify-red-attribution.ts` true.
- *
- * `failing` is the step's own bounded read: the names to list, plus the count sentence for what the
- * cap left off. Both halves sit after the quoted command, the only place the project's bytes appear.
- */
-export function baselineRedReason(
-  name: string,
-  cmd: string,
-  baseSha: string,
-  failing: readonly [names: readonly string[], omitted?: string] = [[]],
-): string {
-  const known = `${BASELINE_RED_MARKER} tier ${name} is red at the base commit ${baseSha} — \`${cmd}\` fails there too, so whether this run adds a failure is not known`;
-  const [names = [], omitted] = failing;
-  if (names.length === 0) return `${known}${NO_NAMES_CLAUSE}`;
-  return `${known}; failing tests: ${names.join(", ")}${omitted === undefined ? "" : `; ${omitted}`}`;
-}
-
-/** Whether the reason's unreadable clause is the one {@link baselineRedReason} wrote — position, not content. */
-export function baselineRedReadNoNames(reason: string): boolean {
-  return reason.endsWith(NO_NAMES_CLAUSE);
-}
-
-/**
- * The tail on a green whose tier passed only on its second run at HEAD, carried in the outcome's
- * `reason` — the channel `publish` prints in the PR body.
- */
-export function flakeReason(name: string, cmd: string): string {
-  return `verify.${name} was red on its first run and green on the re-run — recorded as a flake of \`${cmd}\`, not as a pass this build earned`;
-}
 
 /** A base probe's answer: a colour, or the reason it has none. */
 export type BaseProbe =
@@ -121,8 +78,6 @@ async function tierCode(
  * asked for positively — the executor's kill, timeout, overflow and `ENOENT` rejections all carry a non-numeric
  * `code`. {@link classifyBaseRun} asks the same question the same way.
  */
-/** What the base tier run printed alongside its colour — see `probeTierAtBase`. */
-export type BaseProbeOutcome = BaseProbe & { stream?: string };
 
 /**
  * What one tier's command does at the run's base commit, in a throwaway checkout.
@@ -140,7 +95,7 @@ export async function probeTierAtBase(opts: {
   cmd: string;
   timeoutMs: number;
   exec: VerifyExec;
-}): Promise<BaseProbeOutcome> {
+}): Promise<BaseProbe & { stream?: string }> {
   const { repoRoot, baseSha, cmd, timeoutMs, exec } = opts;
   const abs = baselineProbeWorktreePath(repoRoot, opts.issue);
   // The probe's OWN git calls are the driver's, so they keep `verifyHostEnv`'s knob; the
@@ -251,10 +206,6 @@ export function baselineProbeWorktreePath(repoRoot: string, issue: number): stri
   return probeWorktreePath(repoRoot, issue, "baseline");
 }
 
-/** A base the probe could not check out: the machine, so the engine hands back. */
-export function baselineUnusableError(reason: string): VerifyInfraError {
-  return new VerifyInfraError(reason);
-}
 /**
  * The judgement `verify` makes of the tier re-run it spawns through `tierRunStream`, asked of
  * the result after that call has already captured the output. "A kill is not a pass."
