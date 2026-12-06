@@ -10,6 +10,8 @@
  * repository's branch into the mainline goes to a person EVEN WITH A GRANT, so every one of those answers
  * has to hold the landing. An empty change set is not "nothing protected changed": it is "nothing was seen",
  * and on a granted merge the difference between those two sentences is whether an unreadable diff merges.
+ * `merge-protected-paths.ts` states the same rule for the seam's other two callers (the driver's `merged`
+ * step and the merge guard), which both park on `ok: false`; this file is the third caller's half of it.
  *
  * The rows drive the production `landOutcome` (`lean/land.ts`) — the order the hold sits in, and whether
  * the merge call is reached, are part of what is pinned. `landGrant`'s `protectedPaths` is fed straight to
