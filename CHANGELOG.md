@@ -8,6 +8,33 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.17.0](https://github.com/trail-openers/pi-rukas/compare/v0.16.13...v0.17.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **lean:** retire the old review and the verify state from lean ([#2859](https://github.com/trail-openers/pi-rukas/issues/2859))
+* **lean:** retire the frozen-test route ([#2854](https://github.com/trail-openers/pi-rukas/issues/2854))
+
+### Features
+
+* **headless:** make work run the lean engine and keep the classic driver as work-classic ([#2857](https://github.com/trail-openers/pi-rukas/issues/2857)) ([c020f6c](https://github.com/trail-openers/pi-rukas/commit/c020f6cb6f23a9023c09aae628a1528bde99039d))
+* **lean:** land a certified direct head behind PI_ENSEMBLE_LEAN_DIRECT_LAND ([#2858](https://github.com/trail-openers/pi-rukas/issues/2858)) ([3e30221](https://github.com/trail-openers/pi-rukas/commit/3e302216a05320d612ad63f240a5c51ca38498d2))
+
+
+### Bug Fixes
+
+* **forge:** send the GitLab issue body as one argv element of -d ([#2851](https://github.com/trail-openers/pi-rukas/issues/2851)) ([3a985e5](https://github.com/trail-openers/pi-rukas/commit/3a985e55e9293ecb29ff2a8a10d113f98de18699))
+* **lean:** keep credentials and operator git trust out of project commands, and bound the setup hook ([#2856](https://github.com/trail-openers/pi-rukas/issues/2856)) ([0c0b7c8](https://github.com/trail-openers/pi-rukas/commit/0c0b7c86faf78386887662e19505e5ceece8aac4))
+* **lean:** key the squash-subject cache by repository and drop the dead reads helpers ([#2852](https://github.com/trail-openers/pi-rukas/issues/2852)) ([f390826](https://github.com/trail-openers/pi-rukas/commit/f390826a3582f8cc282caafc9839129bf8b71bdb))
+* **lean:** never report a gate green when no check ran ([#2855](https://github.com/trail-openers/pi-rukas/issues/2855)) ([baad65b](https://github.com/trail-openers/pi-rukas/commit/baad65b9bc9a9473c4bbf0bee03c37cf26fc0b5e))
+
+
+### Code Refactoring
+
+* **lean:** retire the frozen-test route ([#2854](https://github.com/trail-openers/pi-rukas/issues/2854)) ([1069821](https://github.com/trail-openers/pi-rukas/commit/10698211c3338c3e45423cf7606124e6cefb7f15))
+* **lean:** retire the old review and the verify state from lean ([#2859](https://github.com/trail-openers/pi-rukas/issues/2859)) ([54f0372](https://github.com/trail-openers/pi-rukas/commit/54f03724c8d52afc24a1b3590a6320754ab0e029))
+
 ## [0.16.13](https://github.com/trail-openers/pi-rukas/compare/v0.16.12...v0.16.13) (2026-12-06)
 
 
