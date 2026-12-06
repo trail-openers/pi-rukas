@@ -257,6 +257,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
       `baseSha must be empty or a full commit sha (got ${JSON.stringify(r.baseSha.slice(0, 80))})`,
     );
   if (RETIRED_STATES.includes(r.state as LeanState)) bad(retiredMessage(r.issue));
+  if (RETIRED_REVIEW_STATES.includes(r.state as LeanState)) bad(retiredReviewMessage(r.issue));
   if (!isTerminal(r.state as LeanState) && !NON_TERMINAL.includes(r.state as LeanState))
     bad(`unknown state ${JSON.stringify(r.state)}`);
   if (typeof r.counters !== "object" || r.counters === null || Array.isArray(r.counters))
@@ -292,6 +293,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     // the replay fold below — silently, as if it had never happened — so it is
     // refused on load like any other corruption.
     if (RETIRED_STATES.includes(st.state as LeanState)) bad(retiredMessage(r.issue));
+    if (retiredReviewStep(st.state, st.outcome)) bad(retiredReviewMessage(r.issue));
     if (!isTerminal(st.state as LeanState) && !NON_TERMINAL.includes(st.state as LeanState))
       bad(`step ${key} has unknown state ${JSON.stringify(st.state)}`);
     // Keys are the identity the re-run decision is keyed on: two steps
@@ -380,6 +382,28 @@ const RETIRED_STATES: readonly string[] = ["specify", "challenge", "build", "rep
 /** The refusal for a file the retired route recorded: the cause, and the one file to remove. */
 function retiredMessage(issue: unknown): string {
   return `this lean run was recorded by the retired frozen-test route; remove .pi/lean-state/${String(issue)}.json and rerun`;
+}
+
+/**
+ * The steps of the six-lens and adversarial review, retired with the `verify` step it fed. A run it
+ * recorded holds a `verify` step, or a `review` step whose fix wave pushed (`fixed`).
+ */
+const RETIRED_REVIEW_STATES: readonly string[] = ["verify"];
+
+/** Whether a recorded step is one the retired review route wrote. */
+function retiredReviewStep(state: unknown, outcome: unknown): boolean {
+  if (RETIRED_REVIEW_STATES.includes(state as string)) return true;
+  return (
+    state === "review" &&
+    typeof outcome === "object" &&
+    outcome !== null &&
+    (outcome as { kind?: unknown }).kind === "fixed"
+  );
+}
+
+/** The refusal for a file the retired review route recorded: the cause, and the one file to remove. */
+function retiredReviewMessage(issue: unknown): string {
+  return `this lean run was recorded by the retired six-lens review route; remove .pi/lean-state/${String(issue)}.json and rerun`;
 }
 
 /** Every state a run can be sitting in mid-flight. */
