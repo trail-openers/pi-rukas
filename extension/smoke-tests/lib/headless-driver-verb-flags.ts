@@ -16,8 +16,8 @@ import { WORK_FLAGS } from "../../src/headless/capabilities.ts";
 import { LENS_REVIEW_FLAGS } from "../../src/headless/lens-review.ts";
 import { PLAN_FLAGS } from "../../src/headless/plan.ts";
 import { RESEARCH_FLAGS } from "../../src/headless/research.ts";
-import { WORK_LEAN_FLAGS, WORK_LEAN_VALUE_FLAGS } from "../../src/headless/work-lean.ts";
 import { WIKI_FLAGS } from "../../src/headless/wiki.ts";
+import { WORK_LEAN_FLAGS, WORK_LEAN_VALUE_FLAGS } from "../../src/headless/work-lean.ts";
 
 /** Every published flag of every verb, as the entry publishes it. */
 export const VERB_FLAGS: Record<string, readonly string[]> = {
@@ -36,7 +36,10 @@ export const VERB_FLAGS: Record<string, readonly string[]> = {
  * published value list, and every `plan` / `research` / `lens-review` / `wiki`
  * flag that is not a published boolean — an unknown flag is skipped as a flag
  * either way, so over-listing a switch costs nothing and under-listing one hides
- * the call behind its operand.
+ * the call behind its operand. Every name here is a word the guard's own
+ * `CLI_VALUE_FLAGS` (`src/headless-driver-verbs.ts`) steps over — A10 of
+ * `test-headless-driver-guard.ts` asserts the guard's flag table covers every
+ * flag published here, which is what pins the two lists together.
  */
 const TURN_FLAG_NAMES = ["--start", "--resume", "--answer", "--retry", "--confirm"] as const;
 
@@ -44,12 +47,14 @@ const TURN_FLAG_NAMES = ["--start", "--resume", "--answer", "--retry", "--confir
 const isValue = (flag: string, bools: readonly string[]): boolean => !bools.includes(flag);
 
 export const VERB_VALUE_FLAGS: readonly string[] = [
-  "--timeout",
-  ...WORK_LEAN_VALUE_FLAGS,
-  ...PLAN_FLAGS.filter((f) => isValue(f, ["--dry-run", "--json", ...TURN_FLAG_NAMES])),
-  ...RESEARCH_FLAGS.filter((f) => isValue(f, ["--json"])),
-  ...LENS_REVIEW_FLAGS.filter((f) => isValue(f, ["--json", "--full"])),
-  ...WIKI_FLAGS.filter((f) => isValue(f, ["--json", "--full", "--raw"])),
+  ...new Set<string>([
+    "--timeout",
+    ...WORK_LEAN_VALUE_FLAGS,
+    ...PLAN_FLAGS.filter((f) => isValue(f, ["--dry-run", "--json", ...TURN_FLAG_NAMES])),
+    ...RESEARCH_FLAGS.filter((f) => isValue(f, ["--json"])),
+    ...LENS_REVIEW_FLAGS.filter((f) => isValue(f, ["--json", "--full"])),
+    ...WIKI_FLAGS.filter((f) => isValue(f, ["--json", "--full", "--raw"])),
+  ]),
 ];
 
 /** The switches that take no operand: every published flag minus the value flags. */
