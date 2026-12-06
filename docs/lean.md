@@ -533,36 +533,22 @@ tokens levers use. The step ends as the `budget` verdict those levers already pr
 bounded by the outer wall alone. Sources: `extension/src/request-stall-policy.ts` (the switch and the window),
 `extension/src/lean-step-bound.ts` (the lean reserve, armed by `stepDispatchArms`), `extension/src/lean/step-budget.ts` (the arm and the verdict).
 
-**The review step's own clock.** (The six-lens round, its fixer and the lane disclosure are retired: no direct-route writer sets `outcome.reviewBound` or `preFixHead` any more. The fields stay declared so an older record loads, and leave with that code.) Every lever above bounds ONE CHILD; the `review`
-step also bounds ITSELF, because it buys two adversarial passes, twelve lens
-children and one fixer serially and each child can sit inside its own bound while
-the step runs for hours. Two numbers, both visible in the step log (an ungated
-`traceWarn` at the stop) and in the host's document as `issues[].reviewBound`:
+**The review step's own clock.** Every lever above bounds ONE CHILD; the `review` step also bounds
+ITSELF, because it buys one proof reviewer, the checks the driver runs for it (three runs at the head,
+one at the base), and, only with `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX=1`, the proof-fix loop's rounds.
+Its bound is `budgets.review.minutes` (the same row the children are armed from), and its stop line is
+the handoff allowance (`PI_ENSEMBLE_HANDOFF_TIMEOUT_MS`) plus the 30 s a child needs
+(`lean-direct-proof-clock.ts`): publish has already run, so nothing else is held back. The clock is
+asked before every child and every check run. A stop leaves the review incomplete, an `error`, so the
+run **hands back**; the step's reason and warn line name the stop, and a stop whose per-child cause is
+already on the record keeps that cause line beside it. Routing is the review row's: a clean
+certificate with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` goes to `ci`, anything else hands back. Under
+`PI_ENSEMBLE_DISPATCH_CAPS=0` the step clock is **inert** and carries the same "budget is inert"
+warning the child lever prints.
 
-| Number | Where it comes from |
-|---|---|
-| the step bound | `budgets.review.minutes` — the SAME row the children are armed from. No separate knob. |
-| the deadline reserve | `PI_ENSEMBLE_HANDOFF_TIMEOUT_MS` (the handoff allowance) **+ `REVIEW_DEADLINE_RESERVE_MS` = 15 min** held for publish, ci and land. A direct-only run's proof review, which none of those steps follows, keeps the allowance and the 30 s a child needs (`lean-direct-proof-clock.ts`). |
-
-The step asks its clock **before each dispatch**, and once more **before the single retry of an
-incomplete re-review** — the reading taken before the fixer ran is not live by then: spent, it
-dispatches no further reviewer or fixer. What happens next depends on what had been reviewed — a stop
-before the first six-lens round completes **hands back** (nothing has been
-reviewed); a stop after a complete, unblocked first round **proceeds** to `ci`;
-a stop after the fixer pushed hands back, because origin holds a head the review has not re-read. The step records
-`outcome.reviewBound` — `{ wave: "full" | "fix", unreviewedLanes, reason }` — and, on the
-forge channel, posts **one PR comment** listing the lanes it never judged (a lane list,
-plus `adversarial re-review` where that pass never ran): `publish` runs *before*
-`review`, so the PR body cannot carry it. A pushed fix wave posts one more, naming its fix range
-(`leanPrefixHeadEnabled`, [configuration.md](configuration.md)). On `PI_ENSEMBLE_HANDOFF_CHANNEL=host` nothing is
-posted — the host owns every post, as it does for the two reporting steps — and the record
-and the warn line carry the stop. `reviewDone` is set whatever the answer,
-so a head whose only unjudged lanes are re-review lanes proceeds — disclosed —
-since every lane was judged once in the first pass. A stop whose per-child cause
-is already on the record keeps that cause line; the step-total stop is disclosed
-beside it, never instead of it. Under `PI_ENSEMBLE_DISPATCH_CAPS=0` the step clock
-is **inert** and carries the same "budget is inert" warning the child lever prints
-— a bound the runtime has disabled is never reported as one that held.
+No code constructs `outcome.reviewBound` or `outcome.preFixHead` any more: `error-outcome.ts` copies a
+`reviewBound` carried on a thrown error, and the loader, validators and projections still read both, so
+they stay declared (and `issues[].reviewBound` stays in the result document) until that code goes.
 
 ## Running it
 
@@ -1064,7 +1050,12 @@ own container.
 
 ## What lets a run land
 
-`land` merges only when each check below passes, in this order (`extension/src/lean/land.ts`):
+Before `land` runs, the engine's arrival gate (`landEarned`, `lean/engine-facts.ts`) asks that the run is
+not unprepared, that its certificate is clean and `ci` green (`directLandEarned`), and that no edited
+pre-existing test whose base version fails stands unaccepted (`unacceptedTestEdits`). No direct-route
+seat can record such an acceptance, so a run that edited one cannot land and hands back; the
+certificate's `roster-land-rule` withholds the same head. This is a known gap, not a feature. `land`
+itself then merges only when each check below passes, in this order (`extension/src/lean/land.ts`):
 
 1. **A certified head.** `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` must be set and the run direct-only; the head is the one `direct` delivered (`landableHead`). Otherwise nothing lands.
 2. **The grant.** `landGrant`, as [above](#who-may-say-that-a-run-merges).
