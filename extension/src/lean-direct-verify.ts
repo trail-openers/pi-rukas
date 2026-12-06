@@ -269,6 +269,10 @@ export async function directVerifyOutcome(
           ? refused("project roster", ROSTER_NO_PASS)
           : { name: "project roster", kind: "pass" },
       );
+      // A roster that passed nothing covers nothing, whatever its exit: `fullSatisfiedBy` is the gate
+      // saying the roster's own head run stood in for the `full` tier, and a run with no passing test
+      // cannot be that stand-in. Without this the tier is skipped as covered and never judged.
+      if (passedNothing(roster.passed)) fullSatisfiedBy = undefined;
     } else if (built.status === "red") {
       if (built.record !== undefined) roster = built.record;
       legs.push({ name: "project roster", kind: "judged", reason: built.reason });
