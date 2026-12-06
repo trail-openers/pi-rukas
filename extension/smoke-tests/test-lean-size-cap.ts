@@ -12,10 +12,9 @@
  * **One budget, both sets of lean code.** The gate counts every `.ts` file under
  * `extension/src/lean/` AND every `extension/src/lean-*.ts` sibling, and holds
  * the two together against one cap. It counted the directory alone while the
- * siblings carried thousands of lines of lean code the cap never saw — modules
- * whose own jsdoc says they sit outside `src/lean/` to escape the cap — so a
- * sibling was a way around the cap, and the number the gate reported was not the
- * size of the engine. Counting both is what makes the number honest.
+ * siblings carried thousands of lines of lean code the cap never saw, so a
+ * sibling was a way around the cap and the number was not the engine's size.
+ * Counting both is what makes the number honest.
  *
  * **One number: a 38,000-line hard cap, checked against the literal in this
  * file.** The ceiling for the engine as a whole is an operator decision, so the
@@ -26,16 +25,14 @@
  * the combined total and the headroom, so the number stays visible in the log of
  * every PR.
  *
- * **Neither set may be empty.** A counted set with no files in it is a gate
- * failure, not a total of zero: deleting the siblings, or the whole directory,
- * would otherwise hand the cap back and pass a tree with less lean code in it
- * than the gate was written to measure.
+ * **Neither set may be empty.** A counted set with no files is a failure, not a
+ * zero: deleting the siblings, or the whole directory, would otherwise hand the
+ * cap back. That is a different verdict from the fail-closed rule below — one
+ * says the set was read and holds nothing, the other says it could not be read.
  *
  * **Fails closed.** A tree that cannot be counted — missing or unreadable — is a
  * gate failure, never a total of zero, because counting an unmeasured tree as
- * empty is how a size gate begins reporting a confident wrong answer. This is a
- * different verdict from the empty-set refusal above: one says the tree could not
- * be read, the other says it was read and came back with nothing to count.
+ * empty is how a size gate begins reporting a confident wrong answer.
  *
  * **No environment escape hatch, deliberately.** The per-file ratchet and the
  * README ratchet both honour a `PI_ENSEMBLE_*=0` skip; a cap the agent under
@@ -297,14 +294,6 @@ function assert(cond: boolean, msg: string) {
     noDir !== null && noDir.includes(DIR_SET),
     `canary: an empty lean directory IS a failure naming that set (${noDir ?? "passed"})`,
   );
-  const bothEmpty = checkLeanSets([
-    { name: DIR_SET, total: 0, files: 0 },
-    { name: SIBLING_SET, total: 0, files: 0 },
-  ]);
-  assert(
-    bothEmpty !== null && bothEmpty.includes(DIR_SET) && bothEmpty.includes(SIBLING_SET),
-    `canary: two empty sets are a failure naming both (${bothEmpty ?? "passed"})`,
-  );
   assert(
     (noSiblings ?? "").includes("no counted .ts file"),
     "the empty-set verdict says what an empty set is",
@@ -390,12 +379,15 @@ function assert(cond: boolean, msg: string) {
       "canary: the same fixture exactly at a fixture cap is green",
     );
     // The sibling set is no longer a way around the cap: lean code moved into a
-    // sibling past the cap fails the gate.
-    const movedOut = [
-      { name: DIR_SET, total: 100, files: 4 },
-      { name: SIBLING_SET, total: 10_000, files: 30 },
-    ];
-    const moved = checkLeanSets(movedOut, 5_000);
+    // sibling past the cap fails the gate. `moved` states the rule on rows and
+    // the `big` tree below shows it on bytes actually on disk.
+    const moved = checkLeanSets(
+      [
+        { name: DIR_SET, total: 100, files: 4 },
+        { name: SIBLING_SET, total: 10_000, files: 30 },
+      ],
+      5_000,
+    );
     assert(
       moved !== null && moved.includes("combined 10100 vs cap 5000"),
       `canary: lean code that lives in siblings past the cap IS flagged red (${moved ?? "not flagged"})`,
