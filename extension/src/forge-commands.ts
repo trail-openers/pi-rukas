@@ -15,6 +15,7 @@
 import type { ForgeType } from "./forge-detect.ts";
 
 export * from "./forge-commands-pr.ts";
+export * from "./forge-commands-issue-create.ts";
 
 /** Shell-quote a single argument (the command seam is a shell string). */
 export function shq(arg: string): string {
@@ -64,33 +65,16 @@ export function labelFlags(forge: ForgeType, labels: string[]): string {
 }
 
 /**
- * `gh issue create` does NOT support `--json` (verified: `gh issue create
- * --help` — the flag list has no `--json`). On success gh prints the created
- * issue's URL as a single plain-text line to stdout. The mapper in `forge.ts`
- * (`issueCreate`) parses that line into a NormalizedIssue via
- * `parsePrNumberFromResponse` (which handles both `/issues/N` and
- * `/-/merge_requests/N` URL shapes, and also tolerates a JSON payload for
- * forward-compat with a `gh` release that adds `--json` to create).
+ * Post a note on an issue.
  *
- * #1377: `labels` is optional and renders NOTHING when empty, so an existing
- * caller's argv is byte-for-byte the command it always ran.
+ * GitLab goes through `glab api`, glab's REST door, which DOES expand `@path` for
+ * a field: its help lists `-F/--field` with "If the value starts with `@`, the
+ * rest of the value is interpreted as a filename to read the value from", while
+ * `-f/--raw-field` documents only "Add a string parameter". So this arm posts the
+ * file's CONTENTS and is not the #2345 defect, where `glab issue create -d` had no
+ * `@` convention to honour and filed the path itself. Same rule on `prCommentCmd`
+ * and `issueEditCmd` below.
  */
-export function issueCreateCmd(
-  forge: ForgeType,
-  title: string,
-  bodyFile: string,
-  labels: string[] = [],
-): string {
-  const labelFlags_ = labelFlags(forge, labels);
-  if (forge === "github")
-    return `gh issue create --title ${shq(title)} --body-file ${shq(bodyFile)}${labelFlags_}`;
-  // glab issue create takes the description as a literal string. The file
-  // content is expanded by the caller (the forge object reads the file and
-  // passes the content); the `-d` value here is the *expanded* content.
-  return `glab issue create -t ${shq(title)} -d ${shq(`@${bodyFile}`)}${labelFlags_}`;
-}
-
-/** GitLab: `--field` reads the file behind `@`; `-f` would post the path as the comment. */
 export function issueCommentCmd(forge: ForgeType, number: number, bodyFile: string): string {
   if (forge === "github") return `gh issue comment ${number} --body-file ${shq(bodyFile)}`;
   return `glab api --method POST --header "Content-Type: application/json" --field "body=@${bodyFile}" /projects/:id/issues/${number}/notes`;
@@ -130,7 +114,8 @@ export function prCommentsCmd(forge: ForgeType, number: number): string {
 /**
  * #775 — post a comment on a PR. GitHub: `gh pr comment` (same underlying
  * REST endpoint as `gh issue comment` — PRs are issues in GitHub's API).
- * GitLab: the MR's notes endpoint (same shape as `issueComment`).
+ * GitLab: the MR's notes endpoint, posted through `glab api` where `-F/--field`
+ * DOES expand `@path` into the file's contents (see `issueCommentCmd`).
  */
 export function prCommentCmd(forge: ForgeType, number: number, bodyFile: string): string {
   if (forge === "github") return `gh pr comment ${number} --body-file ${shq(bodyFile)}`;
@@ -167,13 +152,24 @@ export function issueListCmd(forge: ForgeType, opts: { state?: string } = {}): s
 
 /**
  * Issue edit. GitHub: `gh issue edit` (supports `--body-file`).
- * GitLab: NO body-file flag — the issue spec (epic #608) mandates
- * `glab api -X PUT` with the description passed via `description=@file`,
- * which glab expands to the file's content as the field value.
+ * GitLab: NO body-file flag on `glab issue` — the issue spec (epic #608) mandates
+ * `glab api -X PUT`, and `glab api` is where `@path` IS expanded: `-F/--field`
+ * documents "If the value starts with `@`, the rest of the value is interpreted as
+ * a filename to read the value from", while `-f/--raw-field` documents only "Add a
+ * string parameter" (sent literally). This arm therefore writes the body to a file
+ * and asks the REST door to read it, exactly as the notes arms above do; it is not
+ * the `-d` defect of #2345, where the CLI had no `@` convention to honour and
+ * filed the path itself.
  */
 export function issueEditCmd(forge: ForgeType, number: number, bodyFile?: string): string {
   if (forge === "github") return `gh issue edit ${number} --body-file ${shq(bodyFile ?? "")}`;
-  return `glab api -X PUT -f "description=@${shq(bodyFile ?? "")}" /projects/:id/issues/${number}`;
+  // `-f/--raw-field` is documented as "Add a string parameter" — it sends the value
+  // LITERALLY, so `-f "description=@/tmp/…/body.md"` stored the temp PATH as the
+  // description (#2345's second channel). `-F/--field` is the flag whose help
+  // documents "If the value starts with `@`, the rest of the value is interpreted as
+  // a filename to read the value from", so it is the only spelling that posts the
+  // file's contents. Same flag as the two notes arms, which already used it.
+  return `glab api -X PUT --field "description=@${shq(bodyFile ?? "")}" /projects/:id/issues/${number}`;
 }
 
 // ── CI runs ───────────────────────────────────────────────────────────────

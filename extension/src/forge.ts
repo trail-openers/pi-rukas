@@ -22,13 +22,13 @@ import type { ForgeArgvCmd } from "./forge-commands.ts";
 import { listIssueComments, listPrComments, postPrComment } from "./forge-comments.ts";
 import type { PublicTextCheck } from "./forge-comments.ts";
 import type { ForgeDetection, ForgeType } from "./forge-detect.ts";
+import { createIssue } from "./forge-issue-create.ts";
 import { type LabelListResult, labelOps } from "./forge-label-ops.ts";
 import { mapIssueListReply, mapIssueSearchReply, mapPrListReply } from "./forge-list.ts";
 import {
   ForgeFieldError,
   asArray,
   asRecord,
-  makeMinimalIssue,
   makeMinimalPr,
   mapGhComment,
   mapGhIssue,
@@ -200,8 +200,16 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
 
   /**
    * Write the body to a temp file, run the operation that takes the file
-   * path, then clean up. The temp file is the seam for the GitLab
-   * `description=@file` / `--body-file` conventions.
+   * path, then clean up. The temp file is the seam for the two conventions that
+   * read a body FROM a file: `gh … --body-file`, and `glab api`'s `-F/--field`
+   * `field=@path` expansion (whose help reads "If the value starts with `@`, the
+   * rest of the value is interpreted as a filename to read the value from").
+   *
+   * It is NOT a seam for a literal CLI value. `glab issue create -d` and
+   * `glab mr create -d` take their text literally and have no `@file` form, so
+   * handing them this path published the path itself as the body (#2345, #2342);
+   * those two builders take the body STRING and issue it as one argv element.
+   * Every call site below is a file-taking flag.
    */
   const withBodyFile = async <T>(
     prefix: string,
@@ -240,48 +248,27 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
       }),
 
     issueCreate: async (title, body, createOpts) => {
-      // #1788 — title and body are checked before the temp file is even
-      // written, so a refused publish writes nothing anywhere. A throw here
-      // reaches the driver's existing forge-error handling. The body written to
-      // the file is the CHECKED body, so the bytes posted are the bytes judged.
+      // #1788 — title and body are checked before anything is written or exec'd,
+      // so a refused publish touches nothing. A throw here reaches the driver's
+      // existing forge-error handling. What is sent is the CHECKED body, so the
+      // bytes posted are the bytes judged. The per-forge command shape, the body's
+      // route to it and the reply mapping live in `forge-issue-create.ts`, where
+      // the file/argv split is written side by side with the reason for it.
       const checkedTitle = (await checkPublicText("issue title", title)).text;
       const checkedBody = (await checkPublicText("issue body", body)).text;
-      return withBodyFile(`create-${checkedTitle.slice(0, 16)}`, checkedBody, (file) =>
-        run(cmds.issueCreateCmd(forge, checkedTitle, file, createOpts?.labels ?? []), (stdout) => {
-          if (forge === "github") {
-            // `gh issue create` has no `--json` — it prints the created issue's URL
-            // as plain text. `parsePrNumberFromResponse` handles both the plain
-            // URL and a JSON payload (forward-compat with a future `gh` that adds
-            // `--json` to create). A non-URL, non-JSON stdout must reject, NOT map
-            // silently to number 0.
-            const parsed = parsePrNumberFromResponse(stdout);
-            if (!parsed) {
-              throw new Error(
-                `forge issue create: could not parse issue number from response: ${stdout
-                  .trim()
-                  .slice(0, 120)}`,
-              );
-            }
-            return makeMinimalIssue(parsed);
-          }
-          // `glab issue create` (no --output json) prints the created issue's
-          // URL as plain text — the same shape the GitHub path handles above.
-          // Its own `prCreate` sibling on this forge already tolerates BOTH
-          // shapes (JSON or bare URL); this path must agree.
-          const parsedGl = parsePrNumberFromResponse(stdout);
-          if (!parsedGl) {
-            throw new Error(
-              `forge issue create: could not parse issue number from response: ${stdout
-                .trim()
-                .slice(0, 120)}`,
-            );
-          }
-          try {
-            return mapGlIssue(asRecord(stdout));
-          } catch {
-            return makeMinimalIssue(parsedGl);
-          }
-        }),
+      return createIssue(
+        forge,
+        checkedTitle,
+        checkedBody,
+        createOpts?.labels ?? [],
+        run,
+        withBodyFile,
+        // The env the GitLab create is exec'd with is the run's own, copied and
+        // added to — no strip, no redirected config root (see `glabCreateEnv`).
+        // Same pair the MR create passes, for the same reason: a create on a
+        // private project needs the operator's login, and `CI=1` plus
+        // `GIT_TERMINAL_PROMPT=0` are what answer "nobody is here".
+        () => ({ env: glabCreateEnv() }),
       );
     },
 

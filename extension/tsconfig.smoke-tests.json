@@ -482,6 +482,13 @@
     "smoke-tests/test-plan-angle-delivery-all-angles-precedence.ts",
     "smoke-tests/test-plan-angle-delivery-all-angles-shapes.ts",
     "smoke-tests/test-lean-direct-proof-fix-default-off.ts",
-    "smoke-tests/test-lean-land-unreadable-paths.ts"
+    "smoke-tests/test-lean-land-unreadable-paths.ts",
+    "smoke-tests/lib/glab-create-clip-battery.ts",
+    "smoke-tests/lib/glab-create-clip-maximality.ts",
+    "smoke-tests/lib/gl-create-reply-rows.ts",
+    "smoke-tests/test-glab-issue-create-body-clip.ts",
+    "smoke-tests/test-glab-mr-create-body-clip.ts",
+    "smoke-tests/test-glab-issue-create-argv.ts",
+    "smoke-tests/test-forge-comments.ts"
   ]
 }

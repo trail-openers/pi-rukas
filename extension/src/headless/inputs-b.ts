@@ -115,6 +115,15 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   dir("FORGE_READ_SOCKET", null, "internal"),
   list("FRONTEND_ONLY_GLOBS", ",", null),
   ms("GIT_NET_TIMEOUT_MS", 300_000),
+  // The adapter's `glab issue create` transport (#2345): on, argv of the flags
+  // that subcommand lists with the body as one argv element of `-d`; "0" puts the
+  // pre-fix shell string back byte for byte — `glab issue create -t <title>
+  // -d @<bodyFile> …`, a known-broken baseline: `glab issue create -d` has no
+  // `@file` convention, so it files the temp path as the description on every
+  // version. The reader is `glabIssueCreateArgvEnabled` in
+  // gl-issue-create-switch.ts; the flags themselves are judged against
+  // `glab issue create --help` by smoke-tests/test-glab-flags.ts.
+  flag("GLAB_ISSUE_CREATE", true),
   // The adapter's `glab mr create` transport: on, argv of the flags that
   // subcommand lists with the body as one argv element; "0" puts the pre-fix
   // shell string back byte for byte (a known-broken baseline — see the

@@ -70,6 +70,12 @@ export const GLAB_FLAGS: Record<string, ReadonlySet<string>> = {
   // `expectedNoteBodyFile`, which names the emitted `--body-file` as the defect.
   "mr note create": new Set(["-m", "--message"]),
   "issue view": new Set(["-F", "--output"]),
+  // `-t`/`--title`, `-d`/`--description` and `-l`/`--label` are what the builder
+  // emits; `-y`/`--yes` is listed by the subcommand's help on 1.130.0 (where this
+  // set was captured) but is emitted by no row, so it is NOT carried here — the
+  // equality below reports a pinned member nobody emits, and `mr create`'s `-y`
+  // is pinned only because that create was seen waiting on a submission prompt.
+  // The issue create has never been seen prompting.
   "issue create": new Set(["-t", "--title", "-d", "--description", "-l", "--label"]),
   "issue list": new Set(["--search", "-A", "--all", "-O", "--output", "-P", "--per-page"]),
   "issue close": new Set<string>(),

@@ -182,7 +182,7 @@ async function main() {
   });
 
   await check("a label is quoted as ONE element: spaces and ':' survive", () => {
-    const cmd = issueCreateCmd("github", "T", "/tmp/b.md", ["kind: bug", "p0"]);
+    const cmd = issueCreateCmd("github", "T", "/tmp/b.md", ["kind: bug", "p0"]).cmd;
     assert(cmd.includes("--label 'kind: bug'"), `the space stayed inside one element: ${cmd}`);
     assert(cmd.includes("--label p0"), `the second label rides the same call: ${cmd}`);
   });
@@ -191,13 +191,13 @@ async function main() {
     // The plan layer refuses such a name long before here (LABEL_RE admits no
     // quote or semicolon). This asserts the argv seam would still quote it
     // whole rather than emit a splittable argument.
-    const cmd = issueCreateCmd("github", "T", "/tmp/b.md", ["a'; echo pwned"]);
+    const cmd = issueCreateCmd("github", "T", "/tmp/b.md", ["a'; echo pwned"]).cmd;
     assert(cmd.includes("'a'\\''; echo pwned'"), `the quote is escaped, not closed: ${cmd}`);
     assert(cmd.startsWith("gh issue create --title T"), `prefix intact: ${cmd}`);
   });
 
   await check("the label flags come AFTER title and body-file, one call", () => {
-    const cmd = issueCreateCmd("github", "T", "/tmp/b.md", ["a"]);
+    const cmd = issueCreateCmd("github", "T", "/tmp/b.md", ["a"]).cmd;
     assert(
       cmd.indexOf("--body-file") < cmd.indexOf("--label"),
       `--label appended after the body file: ${cmd}`,
@@ -207,8 +207,8 @@ async function main() {
   });
 
   await check("no labels → the create command is byte-identical to before #1377", () => {
-    const withDefault = issueCreateCmd("github", "T", "/tmp/b.md");
-    const withEmpty = issueCreateCmd("github", "T", "/tmp/b.md", []);
+    const withDefault = issueCreateCmd("github", "T", "/tmp/b.md").cmd;
+    const withEmpty = issueCreateCmd("github", "T", "/tmp/b.md", []).cmd;
     assert(withDefault === withEmpty, "the optional arg changes nothing when empty");
     assert(!withDefault.includes("--label"), `no label flag leaked: ${withDefault}`);
   });
