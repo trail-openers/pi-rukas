@@ -31,7 +31,6 @@
  * `pi-rukas-headless --json --capabilities work` refuses.
  */
 import { isDriverVerb } from "./headless-driver-command.ts";
-import { WORK_LEAN_VALUE_FLAGS } from "./headless/work-lean.ts";
 
 /** The switches that name a read rather than a run. Only `--capabilities`
  *  dispatches before the verb (see the module header); `--help`/`-h` have no
@@ -41,18 +40,31 @@ export const READ_FLAGS = new Set(["--capabilities", "--help", "-h"]);
 /**
  * The driver's own operand-taking flags — the words that can never be a verb.
  *
- * Derived from the verb's own value spec wherever the verb publishes one —
- * `work-lean`'s {@link WORK_LEAN_VALUE_FLAGS} is imported, so a caller flag that
- * takes an operand cannot enter the CLI without landing here too. The rest are
- * mirrored from the per-verb value specs of the verb modules. A flag listed here
- * that is really a switch costs nothing (its operand is then a non-verb word,
- * which is a pass either way); a missed operand costs a real miss, because that
- * operand then sits in verb position while the CLI takes `argv[0]` as the verb —
+ * Mirrored from the per-verb value specs of the verb modules — deliberately a
+ * literal, because this module is the Pi-free leaf the child guard loads and it
+ * must not import the verb layer (whose graph reaches the driver itself). What
+ * the CLI actually publishes is pinned from the other side: A10 of
+ * `test-headless-driver-guard.ts` asserts every flag the verbs publish is either
+ * stepped over here or a known switch, so a new operand-taking flag reddens that
+ * row rather than hiding a call. A flag listed here that is really a switch costs
+ * nothing (its operand is then a non-verb word, which is a pass either way); a
+ * missed operand costs a real miss, because that operand then sits in verb
+ * position while the CLI takes `argv[0]` as the verb —
  * `pi-rukas-headless --unprepared work 5` is the run `work 5` and the guard has
  * to read it that way.
  */
-export const CLI_VALUE_FLAGS = new Set<string>([
-  ...WORK_LEAN_VALUE_FLAGS,
+export const CLI_VALUE_FLAGS = new Set([
+  // work-lean (`WORK_LEAN_VALUE_FLAGS`, and the caller's verify options of #2806).
+  "--merge",
+  "--spec-intake",
+  "--verify-full",
+  "--verify-test",
+  "--verify-roster",
+  "--test-dir",
+  "--test-glob",
+  "--timeout",
+  "--unprepared",
+  // plan / research / lens-review / wiki.
   "--file",
   "--type",
   "--context",
