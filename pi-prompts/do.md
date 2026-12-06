@@ -57,7 +57,7 @@ git worktree add -b do/do-slug .worktrees/do-slug main
 
 6. **Lens review.** For non-trivial diffs, dispatch `dispatch_lens_review` against the worktree diff (the worktree's `git diff` against the base, since the PR does not exist until the merge step). Fix-loop on findings via re-dispatch developer with the lens output, then re-gate the fixes through `adversarial_loop`.
 
-7. **Merge.** PR, CI and merge go through `ops`, and only after BOTH `adversarial_loop` AND `dispatch_lens_review` have passed with all CRITICAL/HIGH findings fixed — a developer's self-report plus CI is NOT a pass. The only carve-out: a release-please/Dependabot follow-up on a one-off direct-to-main change may skip the full PR cycle (extremely rare); name the carve-out explicitly when you take it. If the work is genuinely issue-driven and deserves the full step machine, use `/work` instead — `start_lean_driver` runs it.
+7. **Merge.** PR, CI and merge go through `ops`, and only after BOTH `adversarial_loop` AND `dispatch_lens_review` have passed with all CRITICAL/HIGH findings fixed — a developer's self-report plus CI is NOT a pass. The only carve-out: a release-please/Dependabot follow-up on a one-off direct-to-main change may skip the full PR cycle (extremely rare); name the carve-out explicitly when you take it. If the work is genuinely issue-driven, use `/work` instead: `start_lean_driver` runs the lean engine that `/work` runs, and `start_work_driver` runs the classic `/work-classic`.
 
 8. **CI wait (optional).** If the project has CI and a PR was opened, dispatch `ops` to wait for it and report back — a bounded poll on both forges: `sleep 60`, then one read (`gh pr checks <n> --repo <owner/repo>` on GitHub, the pipeline REST endpoint via `glab api` on GitLab), repeated until a terminal state (`success`, `failed`, `canceled`, `skipped` or `manual`) or a 30-minute cap. Never `gh run watch` and never a `--watch` flag: a blocking watch call leaves the child ending its turn with checks still pending and the merge never happens. Tell ops explicitly not to end its turn while a check is pending.
 
@@ -73,7 +73,7 @@ git worktree add -b do/do-slug .worktrees/do-slug main
 | Cap-hits | structured events (`cap-hit`, halt-cascade router, etc.) | inline PM judgement; you decide when to stop and surface |
 | Handoff | structured tracker comment with recovery commands | chat-side prose summary |
 | Quality gates | the lean engine's direct attempt, proof review and CI | `adversarial_loop` and `dispatch_lens_review`, run by the PM, plus target project's `AGENTS.md` |
-| Merge policy | `--merge`, then `.pi/work.json` `autoMerge`, then `AGENTS.md` | target project's `AGENTS.md` |
+| Merge policy | the caller's `--merge` (headless only), then `.pi/work.json` `autoMerge`, then `AGENTS.md`; nothing lands unless `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` | target project's `AGENTS.md` |
 
 ## Scratch hygiene
 
