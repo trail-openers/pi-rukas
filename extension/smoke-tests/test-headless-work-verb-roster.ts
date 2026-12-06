@@ -23,8 +23,13 @@ import {
 } from "../src/headless/capabilities.ts";
 import { SUBCOMMANDS } from "../src/headless/cli.ts";
 import { HEADLESS_FEATURES } from "../src/headless/capabilities.ts";
+import { EXIT } from "../src/headless/exit-code.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { WORK_LEAN_FLAGS } from "../src/headless/work-lean.ts";
+import { runWorkLeanVerb } from "../src/headless/work-lean.ts";
+import { runVerb } from "./headless-verb-harness.ts";
+import { REPO } from "./lib/work-lean-verb-fixture.ts";
+import { EXIT_CODES } from "../src/lean/machine.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -99,6 +104,63 @@ assert(
   "features.workLeanResultSchema stays RESULT_SCHEMA_VERSION (5)",
 );
 
+// ── Decision (i): the PUBLISHED exit-code set of `work` is {0,10,11,30,40}.
+// 20 and 21 belong to `work-classic` alone until the signal ticket lands, and
+// `EXIT_CODES` (lean/machine.ts) is the engine's own table: its three terminal
+// codes plus this verb's two refusals and its crash are the whole published set.
+{
+  const published = Object.values(EXIT_CODES);
+  assert(
+    JSON.stringify([...published].sort()) === JSON.stringify([0, 10, 11]),
+    `the lean engine's own table publishes 0/10/11 (got ${JSON.stringify(published)})`,
+  );
+  assert(
+    EXIT.refused === 40 && EXIT.crash === 30,
+    "the verb adds 40 (refusal) and 30 (crash) to the engine's three",
+  );
+  // 20 (aborted) and 21 (interrupted) come only from `runHeadless`'s signal
+  // contract, which the lean verb never calls: the head is that no lean module
+  // names either code, and the classic runner is the only producer.
+  assert(
+    EXIT.aborted === 20 && EXIT.interrupted === 21,
+    "exit 20/21 exist in the contract and belong to the classic verb",
+  );
+  for (const file of ["work-lean.ts", "work-answer.ts", "work-lean-result.ts"]) {
+    const src = readFileSync(
+      path.resolve(import.meta.dirname, "..", "src", "headless", file),
+      "utf8",
+    );
+    assert(
+      !/\bEXIT\.(aborted|interrupted)\b/.test(src),
+      `${file} produces no aborted/interrupted code — 20/21 are reachable only through work-classic`,
+    );
+  }
+}
+
+// ── Decision (i): the producer of 40 a test can drive — the multi-issue refusal.
+{
+  const r = await runVerb("work", ["7", "8"], REPO, (_argv, ctx) =>
+    runWorkLeanVerb(["7", "8"], ctx, async () => {
+      throw new Error("the engine must not run for a refused argv");
+    }),
+  );
+  assert(r.code === 40, `\`work 7 8\` exits 40 (got ${r.code})`);
+  assert(
+    (r.doc.error as { code?: string } | undefined)?.code === "bad-arguments",
+    `the multi-issue refusal carries error.code bad-arguments (${JSON.stringify(r.doc.error)})`,
+  );
+  assert(
+    String((r.doc.error as { message?: string } | undefined)?.message ?? "").includes(
+      "work-classic",
+    ),
+    "the refusal names work-classic as the verb that takes several issues",
+  );
+  assert(
+    r.doc.schemaVersion === RESULT_SCHEMA_VERSION && Array.isArray(r.doc.issues),
+    "the refusal is still a schema-versioned document the supervisor can read",
+  );
+}
+
 // ── The headless verb and the slash command both reach the lean entry.
 {
   const cliSource = readFileSync(
@@ -106,7 +168,7 @@ assert(
     "utf8",
   );
   assert(
-    /"work":\s*runWorkLeanVerb/.test(cliSource) && /"work-lean":\s*runWorkLeanVerb/.test(cliSource),
+    /work:\s*runWorkLeanVerb/.test(cliSource) && /"work-lean":\s*runWorkLeanVerb/.test(cliSource),
     "cli.ts maps `work` and `work-lean` to runWorkLeanVerb",
   );
   assert(
@@ -117,21 +179,20 @@ assert(
     path.resolve(import.meta.dirname, "..", "src", "commands.ts"),
     "utf8",
   );
-  assert(
-    /runWorkLean/.test(commandsSource),
-    "commands.ts reaches the lean engine entry for /work",
-  );
-  assert(
-    /registerWorkClassicCommand/.test(commandsSource),
-    "commands.ts registers the classic slash command",
-  );
   const leanSource = readFileSync(
     path.resolve(import.meta.dirname, "..", "src", "lean", "command.ts"),
     "utf8",
   );
   assert(
-    /registerWorkCommand/.test(leanSource) && /registerWorkClassicCommand/.test(leanSource),
-    "lean/command.ts registers /work and /work-classic",
+    /pi\.registerCommand\("work"/.test(leanSource) &&
+      /pi\.registerCommand\("work-lean"/.test(leanSource) &&
+      /const CLASSIC_ONLY = \["--restart", "--merge", "--allow-protected"\]/.test(leanSource),
+    "lean/command.ts registers /work and /work-lean and refuses the classic flags",
+  );
+  assert(
+    /name === "work-classic"/.test(commandsSource) &&
+      /case "work-classic":/.test(commandsSource),
+    "commands.ts registers the classic slash command and its own description",
   );
   assert(
     /runWorkDriver/.test(readFileSync(
