@@ -32,7 +32,6 @@ import { leanRosterTierLocationEnabled } from "../../src/lean/project-roster-swi
 import { leanRosterBaseSetupEnabled } from "../../src/lean/roster-base-setup-switch.ts";
 import { leanDetectVerifyEnabled } from "../../src/lean/config-detect.ts";
 import { leanFullTierOperandEnabled } from "../../src/lean/full-tier-operand-switch.ts";
-import { leanPreflightProbeContainEnabled } from "../../src/lean/preflight-probe-switch.ts";
 // #2644 — the bound on ONE model request inside a lean step; the reader sits at `src/`'s top level
 // because the lever is spawn policy, not engine state.
 import { leanRequestStallEnabled } from "../../src/request-stall-policy.ts";
@@ -196,10 +195,6 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   ["PI_ENSEMBLE_HANDOFF_POST_RETRY", handoffPostRetryEnabled],
   ["PI_ENSEMBLE_INTENT", intentResolutionEnabled],
   ["PI_ENSEMBLE_INTENT_CRITICALITY", intentCriticalityEnabled],
-  // #2202 — the probe parent's containment check. The reader is `v !== "0"`, so the
-  // gate's LIVE loop (env deleted) pins "unset means on". (#2439 retired the probe's
-  // COLLECTABLE switch, keeping its default: `preflight-probe-switch.ts`.)
-  ["PI_ENSEMBLE_LEAN_PREFLIGHT_PROBE_CONTAIN", leanPreflightProbeContainEnabled],
   // Default OFF: the reader is `v === "1"`, so the LIVE loop pins "unset means off".
   ["PI_ENSEMBLE_LEAN_DETECT_VERIFY", leanDetectVerifyEnabled],
   // The truncated-fixer continuation: its default is pinned here, its truth table by

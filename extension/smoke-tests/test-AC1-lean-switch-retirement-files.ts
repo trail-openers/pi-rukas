@@ -45,6 +45,7 @@ const RETIRED_MODULES = [
   "lean/pre-verify-share-switch.ts",
   "lean-log.ts",
   "lean-direct-first-switch.ts",
+  "lean/preflight-probe-switch.ts",
   "lean-specify-preserves-switch.ts",
   "lean-oracle-repair-switch.ts",
   "lean-blocked-single-claim-switch.ts",
@@ -70,6 +71,8 @@ const RETIRED_SWITCHES = [
   "PI_ENSEMBLE_LEAN_DIRECT_FIRST",
   "PI_ENSEMBLE_LEAN_PRE_VERIFY_SHARE",
   "PI_ENSEMBLE_LEAN_BUILD_REASK",
+  "PI_ENSEMBLE_LEAN_PREFLIGHT_PROBE_CONTAIN",
+  "freezeCheck",
 ];
 
 function sourceFiles(dir: string): string[] {

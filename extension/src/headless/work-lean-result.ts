@@ -112,15 +112,9 @@ function outcomeText(outcome: Outcome | undefined): string | undefined {
 function newestFailureStep(steps: Step[]): Step | undefined {
   for (let i = steps.length - 1; i >= 0; i--) {
     const kind = steps[i]?.outcome?.kind;
-    // `blocked` is a failure of the same family as `red` — a real judgement
-    // about the contract, reached by re-running the tests, not a step that ran
-    // out of rounds — so it must be recognised here or a blocked run's document
-    // carries no `failure` at all and the one cause a host could branch on is
-    // silent.
     if (
       kind === "error" ||
       kind === "red" ||
-      kind === "blocked" ||
       kind === "exhausted" ||
       kind === "refused" ||
       kind === "setup" ||
@@ -154,7 +148,7 @@ function lastRole(steps: Step[]): string | undefined {
  *      the repository), `no-spec` → `no-spec` (`ready` refused an issue with no
  *      `pi-spec v1` block and derived none), `fell-through` → `direct-empty` (the direct attempt kept
  *      nothing, so the run handed back; its own reason is the message), `error` →
- *      `crashed` (a handler threw), `red`/`blocked` →
+ *      `crashed` (a handler threw), `red` →
  *      `verify` (the run's own gate judged the code),
  *      `exhausted`/`refused` → `process` (out of rounds, or the forge refused —
  *      neither judges the code, none is transient). Its `message` is the
@@ -195,10 +189,8 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
               : kind === "error"
                 ? // A handler threw: the engine recorded its message and handed back.
                   "crashed"
-                : kind === "red" || kind === "blocked"
-                  ? // The run's own gate judged the code, or the builder proved the
-                    // frozen tests cannot all pass together (the driver ran them). Both
-                    // are a judgement about the code, so a host routes them the same way.
+                : kind === "red"
+                  ? // The run's own gate judged the code, a judgement a host routes as one.
                     "verify"
                   : // `exhausted` / `refused`: the step ran out of rounds, or the forge
                     // refused. Neither is a judge of the code and none is transient.

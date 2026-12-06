@@ -5,7 +5,7 @@
  * The host reads `pi-rukas-result.json`; `.pi/lean-state/<issue>.json` is the driver's
  * private persistence and carries no stability promise (docs/headless.md). A benchmark
  * or a dashboard that wanted to know WHICH files froze per criterion, what the
- * challenge answered, which tier went red at which criterion, what each review round
+ * which tier went red at which criterion, what each review round
  * found, which head the fix wave pushed, and what the handback actually shipped had to
  * parse the private file for it.
  * This module publishes the events on the record that promises them.
@@ -16,8 +16,8 @@
  *     `Outcome` field written by the step that observed it. A `reason` line is the
  *     operator's sentence and gets clipped, reworded and folded; a host that branched
  *     on one would branch on wording. Where the record holds no value the field is an
- *     explicit `null` — a host must tell "this run had no challenge" apart from "this
- *     build never looked", and an omitted key cannot make that distinction.
+ *     explicit `null` — a host must tell "this run never reached that step" apart from
+ *     "the step found nothing", and an omitted key cannot make that distinction.
  *   - **re-check what you print.** The loader judges a state file, but the log this
  *     projection reads is a `Step[]` a finished run never passed through the loader
  *     with. So heads go through `isFullCommitSha` and severities through the

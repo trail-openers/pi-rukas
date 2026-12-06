@@ -51,8 +51,7 @@ const CONTROL_CHARS = /\p{Cc}/u;
  * injection into the comment. The rules are `specify-path`'s own, plus the absolute and
  * non-normalised forms its callers reject earlier.
  *
- * Exported because the build step's blocked report is judged by the same rule before the
- * driver spends a runner on it.
+ * Exported so a caller judges the same rule before it spends a runner on the entry.
  */
 export function frozenKeyProblem(key: string): string | undefined {
   if (key === "") return "empty path";

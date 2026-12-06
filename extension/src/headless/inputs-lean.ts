@@ -95,13 +95,6 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // is "not stated". The verb takes it out of its environment before anything starts. The reader is
   // `takeCallerMerge` in lean-caller-merge.ts.
   input("LEAN_MERGE", "enum", null, "cycle", { values: ["allowed", "never"] }),
-  // #2202 — containment for the probe's parent directory: `"0"` skips the realpath
-  // check that the folder the write goes into lies inside `realpath(worktree)`, so a
-  // base-committed `verify.testDir` that is really a symlink out of the checkout
-  // receives the probe. On, such a parent is refused and the probe falls back to the
-  // worktree root (itself containment-checked, and infrastructure if THAT fails).
-  // The reader is `leanPreflightProbeContainEnabled` in the same module.
-  flag("LEAN_PREFLIGHT_PROBE_CONTAIN", true),
   // The bound on ONE model request inside a lean step. The engine checks the cycle deadline only
   // BETWEEN steps, so a request hung INSIDE one outlives it and the harness's outer wall takes the
   // cell. Quiet for the window with no tool call in flight is aborted through the same

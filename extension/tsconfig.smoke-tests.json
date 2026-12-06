@@ -183,8 +183,6 @@
     "smoke-tests/test-lean-submodule-offline-docs.ts",
     "smoke-tests/lib/lean-submodule-hollow.ts",
     "smoke-tests/lib/lean-submodule-local-fixture.ts",
-    "smoke-tests/test-lean-preflight-probe-switch.ts",
-    "smoke-tests/lib/lean-preflight-switch-fixture.ts",
     "smoke-tests/lib/lean-specify-fixture.ts",
     "smoke-tests/lib/lean-specify-submodule-fixture.ts",
     "smoke-tests/lib/lean-submodule-off-fixture.ts",

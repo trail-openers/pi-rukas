@@ -69,7 +69,7 @@ const VALID = JSON.stringify(
     assert(cfg.verify.full === "bash verify-loop.sh", "the committed verify.full wins");
     assert(cfg.budgets.build?.turns === 7, "the committed budget wins over the working tree's");
     assert(
-      cfg.budgets.specify?.turns === DEFAULT_BUDGETS.specify?.turns,
+      cfg.budgets.review?.turns === DEFAULT_BUDGETS.review?.turns,
       "a state the file omits keeps its default budget",
     );
   } finally {
@@ -92,8 +92,8 @@ const VALID = JSON.stringify(
     );
     assert(cfg.budgets.ci?.minutes === DEFAULT_BUDGETS.ci?.minutes, "defaults carry the ci budget");
     assert(
-      cfg.budgets.specify?.tokens === DEFAULT_BUDGETS.specify?.tokens,
-      "defaults carry the specify token budget",
+      cfg.budgets.review?.tokens === DEFAULT_BUDGETS.review?.tokens,
+      "defaults carry the review token budget",
     );
   } finally {
     cleanup();
@@ -136,14 +136,6 @@ const invalidCases: Array<[string, string, string]> = [
     "bad verify key",
     JSON.stringify({ version: 1, verify: { fast: 5 } }),
     "verify.fast must be a string",
-  ],
-  // The freeze check is a shell string like every other command key, and a
-  // config that reads as a command must not survive as anything else: a step
-  // would otherwise spawn a non-string.
-  [
-    "bad verify.freezeCheck",
-    JSON.stringify({ version: 1, verify: { freezeCheck: 5 } }),
-    "verify.freezeCheck must be a string",
   ],
   ["budgets not object", JSON.stringify({ version: 1, budgets: [] }), "budgets must be an object"],
   [
@@ -331,9 +323,7 @@ assert(defaultConfig().verify.full === undefined, "defaultConfig() without one l
 const EXPECTED_BUDGETS: Record<string, Budget> = {
   // #2753: the four step rows ship NO minutes — absent, not 0 — so only a repository's
   // own row or the host deadline bounds those children.
-  specify: { turns: 400, tokens: 60_000_000 },
   build: { turns: 400, tokens: 60_000_000 },
-  challenge: { turns: 400, tokens: 60_000_000 },
   review: { turns: 400, tokens: 60_000_000 },
   ci: { turns: 0, tokens: 0, minutes: 30 },
   // The spec-intake child: one bounded drafting pass, its own row so an operator

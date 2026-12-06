@@ -2,8 +2,8 @@
  * lean/publish-body — the PR description the publish step opens with.
  *
  * The body is the run's OWN claim about itself, written from the step log rather
- * than a model's recollection: one row per acceptance criterion, with the frozen
- * test that answers for it and the verdict the run's own gate recorded. A reviewer
+ * than a model's recollection: one row per acceptance criterion, with the test that
+ * answers for it and the verdict the run's own gate recorded. A reviewer
  * can tell which criteria were executed and which were never run — the question a
  * prose PR description lets a writer blur.
  *
@@ -63,7 +63,7 @@ export interface PublishBodyInput {
    * The criterion ids the gate EXECUTED as `command` criteria and that exited 0,
    * read off the verify record. A `command` row whose id is not here was not run
    * and says `not runnable (command is not a repo test path)` — it never borrows
-   * the gate's overall verdict, which is about the frozen tests and the tiers.
+   * the gate's overall verdict, which is about the tests and the tiers.
    */
   commandCriteria?: string[];
   /**
@@ -100,7 +100,7 @@ function rowCells(kind: "green" | "red" | undefined): string {
 /**
  * The result cell for one criterion.
  *
- * A `command` criterion NEVER prints the gate's verdict: `verify` runs the frozen
+ * A `command` criterion NEVER prints the gate's verdict: `verify` runs the repo's
  * tests and the configured tiers, and a criterion's own `command` is a third thing,
  * executed and recorded separately. So the cell reads the gate's `commandCriteria`
  * record — `passed (command)` for one the gate ran that exited 0, `not executed

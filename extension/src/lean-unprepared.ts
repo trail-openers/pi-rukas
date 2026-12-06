@@ -106,7 +106,7 @@ export const unpreparedLines = (steps: readonly Step[]): string[] =>
 export const UNPREPARED_GATE =
   "no verify settings at the run's base, so no project test command was run";
 
-/** Why the run ends where the specify route would have begun. */
+/** Why the run ends where the direct step would have begun. */
 export const noRunnerReason = (why: string): string =>
   `${why}; the base has no verify settings, so there is no other route to try`;
 

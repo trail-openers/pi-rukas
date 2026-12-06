@@ -18,9 +18,8 @@ import { frozenKeyProblem } from "./state-outcome.ts";
 const COMMAND_CRITERION_KIND = "passed";
 
 /**
- * One why-a-command-was-not-run, or one stated frozen-test conflict, is prose — the record must not grow
- * without bound. Exported because the build step's blocked report holds these values BEFORE the record and
- * must refuse an entry it could not persist.
+ * One why-a-command-was-not-run is prose — the record must not grow without bound. Exported so a caller
+ * holds these values BEFORE the record and refuses an entry it could not persist.
  */
 export const RECORD_REASON_MAX_CHARS = 300;
 
