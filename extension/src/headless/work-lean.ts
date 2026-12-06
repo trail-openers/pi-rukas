@@ -68,6 +68,7 @@ import { ensureGitExclude } from "../work-driver-git-exclude.ts";
 import { EXIT } from "./exit-code.ts";
 import { type VerbContext, type VerbOutcome, badArguments, parseFlags } from "./verb.ts";
 import { leanResultDocument } from "./work-lean-result.ts";
+import { leanAnswerDocument, leanRefusalDocument } from "./work-answer.ts";
 /**
  * What `work-lean` accepts besides its issue number, in one list as every other
  * verb publishes its own (`work` lists `--timeout` the same way). `--json` is
@@ -227,8 +228,16 @@ export async function runWorkLeanVerb(
   });
   const merge = takeCallerMerge(argv, "error" in p ? undefined : p.value.get("--merge"));
   if ("error" in p) return badArguments(p.error);
-  if (p.positional.length !== 1 || !/^\d+$/.test(p.positional[0] as string)) {
+  if (p.positional.length === 0 || !p.positional.every((t) => /^\d+$/.test(t))) {
     return badArguments(USAGE);
+  }
+  // #2837 decision (i) — one issue per lean run. `work` means lean now, and the
+  // lean engine has no multi-issue grouping; the verb that takes several issues
+  // is named in the refusal so a host is never left without the path it asked for.
+  if (p.positional.length > 1) {
+    return leanRefusalDocument(
+      `work runs one issue; ${p.positional.length} were given — run the lean engine once per issue, or use work-classic for a multi-issue cycle`,
+    );
   }
   const issue = Number.parseInt(p.positional[0] as string, 10);
   if (!Number.isInteger(issue) || issue <= 0) {
@@ -387,29 +396,26 @@ export async function runWorkLeanVerb(
         : `work-lean #${issue}: ${raw.result.state} (exit ${raw.result.code}) — ${withheld}`;
     const summary = oneLine(clip(publicWords(said, ctx.repoRoot)), MESSAGE_MAX);
     say(`work-lean: ${summary}`);
-    // #1920 slice B — the success path is a schema-5 `ResultDocument`: one
-    // issue, with `status`, `cap`, `failure`, `branch`, `prUrl`, `prState` and
-    // `usage`, so the host that drives `work` reads one reader for both engines.
-    // `schemaVersion` is written here, not in `result.ts`'s `resultDocument`,
-    // because `runSubcommand` (cli.ts) spreads `buildCommit`/`buildVersion` into
-    // whatever a verb returns and the two surfaces must not both own the build.
+    // #2837 decision (d) — the document a lean run ANSWERS with carries exactly
+    // the classic builder's top-level keys: `schemaVersion`, `buildCommit`,
+    // `buildVersion`, `exitCode`, `issues[]` (+ `resources`). `subcommand` is
+    // gone, `state` and `summary` moved into `issues[0]`, and the step COUNT is
+    // no longer printed (the per-step timings stay in `issues[0].steps`, the
+    // full log in `.pi/lean-state/<issue>.json`). The two build fields are
+    // filled by the builder rather than by `runSubcommand`'s spread, because on
+    // the supervised path it is `withResultGuarantee` that writes this document
+    // — both arms of one verb must print the same bytes.
     // The crash and refusal documents are untouched — #1924 hardened them.
     const { doc } = leanResultDocument(raw.result.run, raw.result.code, ctx.repoRoot);
     Object.assign((doc.issues as object[])[0] ?? {}, given);
     return {
       exitCode: raw.result.code,
-      doc: {
-        subcommand: "work-lean",
-        issue,
+      doc: leanAnswerDocument({
         exitCode: raw.result.code,
+        issues: doc.issues as unknown[],
         state: raw.result.state,
         summary,
-        // Kept beside the schema-5 fields: the step COUNT is what the
-        // pre-#1920 document carried and a host that read it still finds it.
-        // The per-step timings are in `issues[0].steps`.
-        steps: raw.result.run.steps.length,
-        ...doc,
-      },
+      }),
     };
   } catch (err) {
     if (callerDiffers(err)) {

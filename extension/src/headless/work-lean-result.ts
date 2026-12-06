@@ -296,7 +296,29 @@ function resultUsageOf(steps: Step[]): ResultUsage {
  *
  * `repoRoot` is what `<repo>` stands for; without it only the home directory is rewritten.
  */
-export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): IssueResult {
+/**
+ * One lean run's issue entry: the schema-5 fields plus the two words `work-lean`
+ * owns.
+ *
+ * The verb's own `state`/`summary` ride here (#2837 decision (d)) rather than at
+ * the document's top level, so the printed document's top-level key set is the
+ * classic builder's while the entry keeps everything the lean answer says. They
+ * are OPTIONAL because the classic verb's entries never carry them: this type is
+ * the union of both engines' rows, not a third shape.
+ */
+export type LeanIssueEntry = IssueResult &
+  LeanOnly & {
+    /** The terminal state the machine reached (`landed` | `handed-back` | `not-ready`). */
+    state?: string;
+    /** The run's own one-line summary, clipped and made safe to post. */
+    summary?: string;
+  };
+
+export function leanIssueResult(
+  raw: LeanRun,
+  code: number,
+  repoRoot?: string,
+): LeanIssueEntry {
   const run = eachText(raw, (text) => publicWords(text, repoRoot));
   const steps = run.steps;
   const prUrl = prUrlOf(steps);
@@ -313,7 +335,7 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   // own record, and `verified` is that head put back through the same gate test. One
   // reader of the rule, two heads: the fields cannot disagree because neither of them
   // decides the question on its own.
-  const result: IssueResult & LeanOnly = {
+  const result: LeanIssueEntry = {
     issue: run.issue,
     status,
     stateFile: stateFileOf(run.issue),

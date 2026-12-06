@@ -4,8 +4,21 @@
  * (headless S4, #1024). Entry point for `bin/pi-rukas-headless` and for
  * `pi-rukas run`, which execs it.
  *
- *   pi-rukas-headless work <issue> [more issues] [--restart]
+ *   pi-rukas-headless work <issue> [--json] [--timeout <minutes>] [--merge <allowed|never>]
+ *                          [--spec-intake <require|derive>] [--unprepared <draft|refuse>]
+ *                          [--verify-full <cmd>] [--verify-test <cmd>]
+ *                          [--verify-roster <cmd>] [--test-dir <dir> --test-glob <glob>]
+ *
+ * `work` runs the lean engine through the supervised composition below (#2837).
+ * `work-classic` runs the classic driver — the path `work` ran before that change —
+ * with the classic flags, multi-issue grouping, the signal contract (exit 20/21) and
+ * the `.pi/work-state/` crash projections. It is a bridge through 1.0 only and is
+ * deleted in the first release after 1.0.
+ *
+ *   pi-rukas-headless work-classic <issue> [more issues] [--restart]
  *                          [--continue-pr] [--timeout <minutes>] [--json]
+ *
+ *   pi-rukas-headless plan | research | agents-md | lens-review | wiki …
  *
  * `--continue-pr` (#1468) continues the issue's open pull request instead of
  * stopping on it, so it takes exactly one issue.
@@ -24,13 +37,17 @@
  * stdout: one summary line, or with --json exactly one JSON document. The exit code is derived from the
  * state file (exit-code.ts).
  *
- * Ctrl-C (SIGINT) and SIGTERM interrupt the cycle: the driver records
+ * Ctrl-C (SIGINT) and SIGTERM interrupt a classic cycle: the driver records
  * `interrupted` at its next step boundary, and every child it started is killed
  * with its process group (exit 21). Interactive /work is unchanged: its
  * children stay in the terminal's group, so Ctrl-C reaches them as before.
  *
- * `work` runs as a child of a supervisor (supervise.ts, #1591), so a runner that
- * dies without writing its result still gets one, projected from the state files.
+ * The supervised composition (`superviseWork`, #1591) belongs to the CLASSIC
+ * path: it is the answer to a runner that dies without writing its result, and
+ * the answer is projected from the classic state files. `work` (lean) and
+ * `work-classic` are therefore the same two tiers with different projections,
+ * which is why the arms below differ only in what the guarantee's `work`
+ * callback calls and in which parser produced the arguments.
  *
  * `work` has no `--merge`: its merge authority comes only from the project's
  * AGENTS.md (judged by the policy judge), as it does for start_work_driver.
@@ -46,27 +63,27 @@ import { resolveRepoRoot } from "../work-entry.ts";
 import { runAgentsMdHeadless } from "./agents-md.ts";
 import { readBuildCommit, readBuildVersion } from "./build.ts";
 import { buildCapabilities } from "./capabilities.ts";
-import { withResultGuarantee } from "./ensure-result.ts";
 import { EXIT } from "./exit-code.ts";
 import { createVerbHost } from "./host.ts";
 import { runLensReviewVerb } from "./lens-review.ts";
 import { runPlanVerb } from "./plan.ts";
 import { runResearchVerb } from "./research.ts";
-import { runHeadless } from "./run.ts";
 import { type StderrCapture, captureStrayOutput } from "./stderr.ts";
-import { SUPERVISED_ENV, superviseWork } from "./supervise.ts";
 import type { VerbContext, VerbOutcome } from "./verb.ts";
 import { runWikiVerb } from "./wiki.ts";
+import { runWorkClassicVerb } from "./work-classic-verb.ts";
 import { runWorkLeanVerb } from "./work-lean.ts";
-import { workPathStdout } from "./work-path-stdout.ts";
 
-/** The S6 subcommands (#1021), keyed by verb. */
+/** The published verbs (#1021), keyed by verb. `work` and `work-lean` are the
+ * same entry (#2837): a second key with identical behaviour, not a second verb. */
 export const SUBCOMMANDS: Record<string, Subcommand> = {
+  work: runWorkLeanVerb,
+  "work-lean": runWorkLeanVerb,
+  "work-classic": runWorkClassicVerb,
   plan: runPlanVerb,
   research: runResearchVerb,
   "agents-md": runAgentsMdHeadless,
   "lens-review": runLensReviewVerb,
-  "work-lean": runWorkLeanVerb,
   wiki: runWikiVerb,
 };
 
@@ -86,6 +103,13 @@ export async function runSubcommand(
 ): Promise<number> {
   if (!run) throw new Error(`unknown subcommand "${verb}"`);
   const { exitCode, doc } = await run(argv, { repoRoot, host: createVerbHost(write) });
+  // A verb that wrote its OWN document (the supervised composition in
+  // `classic-run.ts`, whose one-document latch owns stdout) says so by leaving
+  // `doc` out, and this prints nothing. `runHeadless` answers with results it
+  // built and `withResultGuarantee` prints them; printing a second object here
+  // would put two documents on the host's stream — the property #1863 exists to
+  // keep. Every other verb returns a `doc` and stays on this path.
+  if (doc === undefined) return exitCode;
   const build = { buildCommit: readBuildCommit(), buildVersion: readBuildVersion() };
   process.stdout.write(`${JSON.stringify({ ...build, ...doc })}\n`);
   return exitCode;
@@ -148,8 +172,11 @@ export async function main(argv: readonly string[]): Promise<number> {
   // #1571 — this process runs the driver without the extension activating:
   // drop an inherited GIT_DIR & co. here too (git-env.ts).
   scrubGitLocation(process.env);
-  // Only `work-lean` reads the caller's merge word; no other verb's children may inherit it.
-  if (verb !== "work-lean") withoutCallerMerge(process.env);
+  // `work`, `work-lean` and a classic run's children may read the caller's
+  // merge word (`--merge`); no other verb's children may inherit it.
+  if (verb !== "work" && verb !== "work-lean" && verb !== "work-classic") {
+    withoutCallerMerge(process.env);
+  }
   // #1306 — `--capabilities` answers before any cycle, repo or network is
   // touched: the whole point is that a caller checks the build it is about
   // to run without paying for a run. It therefore dispatches before
@@ -162,98 +189,9 @@ export async function main(argv: readonly string[]): Promise<number> {
     capture = captureStrayOutput();
     return runSubcommand(verb, rest, await resolveRepoRoot(process.cwd()), capture.write);
   }
-  if (verb !== "work") {
-    process.stderr.write(
-      `usage: pi-rukas-headless work <issue...> [--restart] [--continue-pr] [--timeout <min>] [--json] | ${Object.keys(SUBCOMMANDS).join(" | ")} … | --capabilities\n`,
-    );
-    return EXIT.refused;
-  }
-  const args = parseHeadlessArgs(rest);
-  if ("error" in args) {
-    process.stdout.write(
-      `${JSON.stringify({ error: { code: "bad-arguments", message: args.error } })}\n`,
-    );
-    return EXIT.refused;
-  }
-  if (process.env[SUPERVISED_ENV] !== "1") {
-    // The child re-spawns `process.argv[1]`, so a caller that runs this module
-    // through another entry point (a test's wedge harness, a wrapper bin) gets
-    // that same entry point as its supervisor's child — nothing here has to
-    // know about it, and the CLI carries no test-only hook.
-    return superviseWork({
-      repoRoot: await resolveRepoRoot(process.cwd()),
-      issues: args.issues,
-      json: args.json,
-      command: [process.execPath, process.argv[1] as string, ...argv],
-    });
-  }
-  const cap = captureStrayOutput();
-  capture = cap;
-  // #1863 — the RESULT document's sink is the real stdout, not `cap.write`.
-  // `captureStrayOutput` exists to keep the NDJSON stream on stderr pure: every
-  // line it is handed becomes a `log` line (that is how a stray `trace`/`console`
-  // call is kept off stdout). The runner's own result document is not a stray
-  // line, and the first shape of this call routed it through that wrapper — so
-  // the one document `work --json` owes its host was written to stderr, stdout
-  // closed empty, and the supervisor above reported `crash — exited 30 without a
-  // result` for a run whose wedge document had in fact been printed. Measured:
-  // the wedge fired, `formatResultDocument` returned the JSON, the wrapper's
-  // `raw` was the original stderr write, and the supervisor's stdout buffer held
-  // zero chunks. Progress NDJSON still goes to `cap.write`; the document does not.
-  // The ONE work-path stdout writer. Both tiers call it and the latch is
-  // per-process, which is exactly what makes them compose: the inner tier's fd
-  // is the PIPE to its supervisor (and that process writes exactly one
-  // document), the supervisor's fd is the HOST's (and its latch admits one).
-  const writeResult = (s: string) => {
-    workPathStdout(s);
-  };
-  // #1863 — the result document is written by `withResultGuarantee` on EVERY
-  // path on which the runner terminates, including a driver whose promise never
-  // settles. The field shape: the adversarial round-review child was killed at
-  // its run bound, the driver stayed parked on the child's `exit` event (whose
-  // only ref'd backing, the child's own libuv handle, had been released), the
-  // loop drained, and the runner exited 0 with an EMPTY stdout — leaving the
-  // supervisor to report `crash — the runner process exited 0 without a result`
-  // for a cycle that had written a state file. The real fix is the bounded exit
-  // await in `spawn-exit-await.ts`; this is the contract that holds regardless:
-  // exactly one document, and never a silent 0.
-  //
-  // The guarantee WRAPS the repo resolution rather than sitting after it. The
-  // first draft awaited `resolveRepoRoot` here, and when it rejected — which it
-  // does for any cwd that is not inside a repository — the rejection escaped
-  // the guarantee, the process died with a stack trace, and the supervisor
-  // reported `crash` for a failure that had nothing to do with a wedge. The
-  // promise `work` returns is never allowed to reject: a throw becomes a wedge
-  // document that names it.
-  const repoRootPromise = resolveRepoRoot(process.cwd());
-  return withResultGuarantee({
-    json: args.json,
-    // The REAL repo root, read lazily: only the wedge path needs it, and by
-    // then the resolution has settled (or is the very thing that failed, and
-    // its rejection becomes the wedge document's message). The earlier `""`
-    // made the projection name a path inside no repository.
-    repoRoot: () => repoRootPromise,
-    issues: args.issues,
-    write: writeResult,
-    // #1863 round 2 — no wedge bound here, and none on `main`'s signature
-    // either. A second positional on the production entry point is a test hook
-    // wearing a library API: the only caller that ever passed it is the wedge
-    // harness, which now composes the guarantee itself (see
-    // smoke-tests/lib/headless-wedge-entry.ts). So `main` keeps the one thing
-    // only it knows — which stdout sink is the host's — and nothing that a
-    // caller could use to make a merely slow cycle report `driver-wedged`.
-    work: async () => {
-      const repoRoot = await repoRootPromise;
-      return runHeadless({
-        repoRoot,
-        issues: args.issues,
-        restart: args.restart,
-        continuePr: args.continuePr,
-        timeoutMs: args.timeoutMs,
-        write: cap.write,
-      });
-    },
-  });
+  const usage = `usage: pi-rukas-headless work <issue> [--json] [--timeout <min>] | work-classic <issue...> [--restart] [--continue-pr] [--timeout <min>] [--json] | ${Object.keys(SUBCOMMANDS).join(" | ")} … | --capabilities\n`;
+  process.stderr.write(usage);
+  return EXIT.refused;
 }
 
 // Run only when executed directly (bun cli.ts ...), never when imported by a

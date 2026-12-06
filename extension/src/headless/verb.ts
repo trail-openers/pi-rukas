@@ -14,7 +14,14 @@ import { EXIT } from "./exit-code.ts";
 
 export interface VerbOutcome {
   exitCode: number;
-  doc: Record<string, unknown>;
+  /**
+   * The document `runSubcommand` prints, spread over the build fields.
+   *
+   * `undefined` means the verb wrote its own document to stdout and this one is
+   * not to be printed — the supervised classic composition (`classic-run.ts`,
+   * #2837) is the only such verb: the guarantee owns its one document.
+   */
+  doc?: Record<string, unknown>;
 }
 
 /** What every subcommand runs with. `host` is the headless DriverHost. */

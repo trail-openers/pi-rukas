@@ -19,7 +19,7 @@ import {
   HEADLESS_FEATURES,
   HEADLESS_FILES,
   HEADLESS_INPUTS,
-  WORK_FLAGS,
+  WORK_CLASSIC_FLAGS,
   buildCapabilities,
 } from "../src/headless/capabilities.ts";
 import { SUBCOMMANDS } from "../src/headless/cli.ts";
@@ -94,23 +94,27 @@ assert(
   `NDJSON version matches the live NDJSON_VERSION (${caps.contracts.ndjson.version})`,
 );
 
-// ── verbs.work.flags matches the live WORK_FLAGS.
+// ── #2837 — `work` means lean: the verb publishes the lean flag list, and the
+// classic list now belongs to `work-classic` (a bridge through 1.0 only). Both
+// expectations are derived from the exported constants, never copied literals.
 assert(
-  deepEqual(caps.verbs.work.flags, [...WORK_FLAGS]),
-  "work flags match the live WORK_FLAGS array",
+  deepEqual(caps.verbs.work.flags, [...WORK_LEAN_FLAGS]),
+  "work flags match the live WORK_LEAN_FLAGS array",
 );
-assert(caps.verbs.work.flags.length >= 3, "work flags has at least --restart, --json, --timeout");
-assert(caps.verbs.work.flags.includes("--restart"), "work flags includes --restart");
-assert(caps.verbs.work.flags.includes("--json"), "work flags includes --json");
-assert(caps.verbs.work.flags.includes("--timeout"), "work flags includes --timeout");
-// #1468 — a headless caller checks for this flag before it asks for a refresh.
-assert(caps.verbs.work.flags.includes("--continue-pr"), "work flags includes --continue-pr");
+assert(
+  deepEqual(caps.verbs["work-classic"].flags, [...WORK_CLASSIC_FLAGS]),
+  "work-classic flags match the live WORK_CLASSIC_FLAGS array",
+);
+assert(
+  caps.verbs["work-classic"].flags.includes("--continue-pr"),
+  "work-classic flags include --continue-pr (#1468 lives on the bridge)",
+);
 
 // ── #1021 — the S6 subcommands are listed with the flags their parsers accept,
 // and every verb the CLI dispatches is listed (and nothing else).
 assert(
-  deepEqual(Object.keys(caps.verbs).sort(), ["work", ...Object.keys(SUBCOMMANDS)].sort()),
-  `verbs lists work plus every CLI subcommand (${Object.keys(caps.verbs).join(", ")})`,
+  deepEqual(Object.keys(caps.verbs).sort(), Object.keys(SUBCOMMANDS).sort()),
+  `verbs lists every CLI subcommand (${Object.keys(caps.verbs).join(", ")})`,
 );
 for (const [verb, flags] of [
   ["plan", PLAN_FLAGS],
@@ -180,7 +184,10 @@ assert(
   caps.features.repeatParkGuard === true,
   "features.repeatParkGuard is true (#1743: parks are remembered and a third identical start is refused)",
 );
-assert(CAPABILITIES_VERSION === 2, "--continue-pr is additive: CAPABILITIES_VERSION stays 2");
+assert(
+  CAPABILITIES_VERSION === 3,
+  "CAPABILITIES_VERSION is 3: a verb key was added to `verbs` (#2837), which is a shape change",
+);
 // #1883 — the `work-lean` verb is additive too: its flags and feature appear
 // under the same keys, and its children carry the /work-cycle trust stamp.
 assert(deepEqual(caps.verbs["work-lean"].flags, [...WORK_LEAN_FLAGS]), "work-lean flags are live");
