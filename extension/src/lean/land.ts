@@ -103,7 +103,7 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
       number,
       headOid: head,
       method: "squash",
-      subject: deps.mergeSubject?.(ctx.issue),
+      subject: deps.mergeSubject?.(ctx.repoRoot, ctx.issue),
     });
     const after = await deps.stateAfter(ctx.repoRoot, number);
     if (after !== "MERGED")
