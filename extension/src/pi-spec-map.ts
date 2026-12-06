@@ -37,8 +37,13 @@ export const PROBLEM_MAX_CHARS = 200;
 /** The most criteria a block carries; the size band still counts the original. */
 export const MAX_CRITERIA = 12;
 
-/** One criterion's text never renders longer than this. */
-export const CRITERION_MAX_CHARS = 200;
+/**
+ * One criterion's text never renders longer than this. 500 because a measurement
+ * over the 400 newest issues found that 500 covers 102 of the 104 tickets whose
+ * block was dropped for an over-long criterion, where 400 covered 97, and the extra
+ * width only costs the body fitter draft budget it can spare.
+ */
+export const CRITERION_MAX_CHARS = 500;
 
 /** The size bands the contract's `size` field reports. */
 const SIZE_SMALL_MAX = 3;

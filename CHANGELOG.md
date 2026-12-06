@@ -8,6 +8,40 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.16.11](https://github.com/trail-openers/pi-rukas/compare/v0.16.10...v0.16.11) (2026-12-05)
+
+
+### Features
+
+* **spawn:** let children skip compiling the extension from TypeScript ([#2826](https://github.com/trail-openers/pi-rukas/issues/2826)) ([1fdd139](https://github.com/trail-openers/pi-rukas/commit/1fdd139a082f37fafadb3a0b88d81fd8fd328870))
+
+
+### Bug Fixes
+
+* **merge-guard:** key the hold on the executed command word ([#2824](https://github.com/trail-openers/pi-rukas/issues/2824)) ([9427069](https://github.com/trail-openers/pi-rukas/commit/9427069ceabd4e57479f8ea8791567fd157149ca))
+* **plan:** raise the spec criterion bound to 500 and ask the drafter once before dropping the block ([#2821](https://github.com/trail-openers/pi-rukas/issues/2821)) ([0fd1bd6](https://github.com/trail-openers/pi-rukas/commit/0fd1bd609e51e3574c8c46acf128cf991f70c56f))
+* **spawn:** split a child's stdout on newline only ([#2819](https://github.com/trail-openers/pi-rukas/issues/2819)) ([3754bad](https://github.com/trail-openers/pi-rukas/commit/3754badf5da222e8a42e58eed70a3656f35d6463))
+
+## [0.16.10](https://github.com/trail-openers/pi-rukas/compare/v0.16.9...v0.16.10) (2026-12-04)
+
+
+### Features
+
+* **guard:** refuse a child running the headless driver from its shell ([#2816](https://github.com/trail-openers/pi-rukas/issues/2816)) ([acfa2cd](https://github.com/trail-openers/pi-rukas/commit/acfa2cde6b3e8cfb50e1df3d8e36c6e7a6e6d4b5))
+
+
+### Bug Fixes
+
+* **smoke:** hide the guard companion without moving a tracked file ([#2814](https://github.com/trail-openers/pi-rukas/issues/2814)) ([ed4e15e](https://github.com/trail-openers/pi-rukas/commit/ed4e15e30893525e89e4ca88c5490812345db953))
+
+## [0.16.9](https://github.com/trail-openers/pi-rukas/compare/v0.16.8...v0.16.9) (2026-12-04)
+
+
+### Bug Fixes
+
+* **smoke:** isolate the offline suite from the real forge ([#2798](https://github.com/trail-openers/pi-rukas/issues/2798)) ([9256c82](https://github.com/trail-openers/pi-rukas/commit/9256c823245e7be03f48475e8c384626beb9a138))
+* **verify:** report a chatty gate's output overflow as an overflow, not a timeout ([#2811](https://github.com/trail-openers/pi-rukas/issues/2811)) ([3467de6](https://github.com/trail-openers/pi-rukas/commit/3467de657473f5d378ca71e4dc1d0f061144372f))
+
 ## [0.16.8](https://github.com/trail-openers/pi-rukas/compare/v0.16.7...v0.16.8) (2026-12-03)
 
 

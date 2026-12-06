@@ -95,12 +95,15 @@ for (const cmd of [
 }
 for (const cmd of [
   "gh pr create --title x; gh pr merge 5",
-  "gh alias set m 'pr merge'",
   'gh pr create --title "x" --body "$(gh pr merge 5)"',
   "gh pr view 17 --title x && gh pr merge 5",
-  'gh pr comment 5 --body "please merge"',
-  "gh run list --workflow merge.yml",
-  "gh workflow run merge-release.yml",
+  // #2390 R12b: a `gh` subcommand that cannot land a PR is never a landing
+  // command, whatever its arguments or body file contain. The rows this list used
+  // to hold for their prose (`gh alias set m 'pr merge'`, `gh pr comment 5 --body
+  // "please merge"`, `gh run list --workflow merge.yml`, `gh workflow run
+  // merge-release.yml`) are released rows, asserted `none` in
+  // lib/merge-2390-released.ts. What stays here is a merge reached through a
+  // chain or an expansion, which is a real merge command in another segment.
 ]) {
   assert(
     kind(cmd) === "refused",

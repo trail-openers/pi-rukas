@@ -12,6 +12,7 @@
 import { OPEN_POINT_CHAR_CAP, OPEN_POINT_ENTRY_CAP } from "../src/open-points-reader.ts";
 import { openPointsSection } from "../src/plan-gap-disclosure.ts";
 import { GAP_RESOLUTION_PLACEHOLDER } from "../src/plan-gap-parse.ts";
+import { PI_SPEC_CRITERION_MAX_CHARS } from "../src/plan-pi-spec.ts";
 import type { PlanGap } from "../src/plan-types.ts";
 import {
   SPEC_ARTIFACT_GATE_VERSION,
@@ -124,12 +125,17 @@ const complete = (over: Partial<NormalisedSpec> = {}): NormalisedSpec => ({
 // [RESOLVED] after the topic answers the point too; a rule and the /plan omission line
 // in the section are not points; a real unresolved point beside them still parks.
 {
+  // The omission line is the shape an operator reads, and the gate reads the
+  // section line by line — so the line the placer writes, bound and all, must never
+  // read as an open point. Derived from the constant rather than transcribed, so it
+  // cannot rot when the bound moves.
+  const omissionLine = `pi-spec block omitted: criteria AC1 (${PI_SPEC_CRITERION_MAX_CHARS + 258} chars) is over the ${PI_SPEC_CRITERION_MAX_CHARS}-char bound`;
   const lines = [
     "- [CRITICAL] Which timeout wins [RESOLVED] - the shorter one",
     "- [CRITICAL][RESOLVED] Who sets it — the operator",
     "",
     "---",
-    "pi-spec block omitted: criteria AC1 (258 chars) is over the 200-char bound",
+    omissionLine,
   ];
   const later = finaliseSpecVerdict(complete(), body(...lines));
   assert(

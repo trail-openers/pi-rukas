@@ -25,9 +25,11 @@
  * never auto-discovered from `~/.pi/agent/extensions/`.
  */
 
+import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import type { Command } from "./agents-md/detect.ts";
+import { SRC_DIR } from "./extension-dir.ts";
 
 /**
  * The companion-extension load seam for the pre-pass dispatch — the exact
@@ -37,7 +39,7 @@ import type { Command } from "./agents-md/detect.ts";
  * role-tools.ts); the caller converts the wire format with
  * `agentFactsToDetectedFacts` (agents-md/detect.ts), never here.
  */
-export const FACTS_REPORTER_PATH = `${__dirname}/facts-reporter.ts`;
+export const FACTS_REPORTER_PATH = path.join(SRC_DIR, "facts-reporter.ts");
 export const FACTS_EXTRA_ARGS = ["--no-skills", "--extension", FACTS_REPORTER_PATH];
 
 /**

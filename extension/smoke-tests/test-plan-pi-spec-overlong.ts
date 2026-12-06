@@ -19,6 +19,7 @@ import { oneLine } from "../src/plan-pi-spec-text.ts";
  *     and says how many are unlisted.
  */
 import {
+  PI_SPEC_CRITERION_MAX_CHARS,
   PI_SPEC_HEADING,
   PI_SPEC_OMISSION_PREFIX,
   PI_SPEC_OMISSION_REASON_MAX_CHARS,
@@ -29,10 +30,59 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
 
 const form = (bullet: string): string => neutraliseFenceRuns(oneLine(bullet));
 
+/** Just over the bound — the shortest bullet the guard can refuse. */
+const OVER = `criterion ${"x".repeat(PI_SPEC_CRITERION_MAX_CHARS - 9)}`;
+/** Comfortably inside it, and long by any older measure. */
+const INSIDE = `criterion ${"x".repeat(300)}`;
+
+{
+  // #2793: an ordinary criterion of 300 characters is not an exception — it files.
+  // The bound is where the whole block used to be dropped for one long sentence.
+  const placed = placePiSpecSection(draftBody([INSIDE]), "feature", "t");
+  assert(
+    placed.spec !== undefined &&
+      !placed.body.includes(PI_SPEC_OMISSION_PREFIX) &&
+      placed.body.includes(PI_SPEC_HEADING),
+    `over-long criteria: a 300-char criterion files its block (omitted=${JSON.stringify(placed.omitted)})`,
+  );
+}
+
+{
+  // The bound is inclusive: a criterion of exactly `PI_SPEC_CRITERION_MAX_CHARS`
+  // files, and files as the bytes it was written with. The mapper's clip is a no-op
+  // at the bound, so a boundary that excluded it would silently drop the widest
+  // criterion a drafter is allowed to write.
+  const at = `criterion ${"x".repeat(PI_SPEC_CRITERION_MAX_CHARS - 10)}`;
+  const placed = placePiSpecSection(draftBody([at]), "feature", "t");
+  assert(
+    form(at).length === PI_SPEC_CRITERION_MAX_CHARS &&
+      placed.spec !== undefined &&
+      placed.spec.criteria[0]?.text === at &&
+      !placed.body.includes(PI_SPEC_OMISSION_PREFIX),
+    `over-long criteria: the criterion at exactly the bound files byte for byte (form ${form(at).length}, got ${JSON.stringify(placed.spec?.criteria[0]?.text)})`,
+  );
+}
+
+{
+  // The bound itself is the edge: one character over it, and the whole block goes.
+  const placed = placePiSpecSection(draftBody([OVER]), "feature", "t");
+  assert(
+    form(OVER).length === PI_SPEC_CRITERION_MAX_CHARS + 1 &&
+      placed.spec === undefined &&
+      !placed.body.includes(PI_SPEC_HEADING) &&
+      placed.body.includes(PI_SPEC_OMISSION_PREFIX),
+    `over-long criteria: a criterion at ${PI_SPEC_CRITERION_MAX_CHARS + 1} chars drops the whole block (form ${form(OVER).length})`,
+  );
+  assert(
+    (placed.omitted ?? "").includes(`${PI_SPEC_CRITERION_MAX_CHARS}-char bound`),
+    `over-long criteria: the disclosure names the bound it measured against (got ${JSON.stringify(placed.omitted)})`,
+  );
+}
+
 {
   // A short first criterion proves nothing about the rest: the guard walks the
   // whole bullet list, so it names AC2 and stays silent on the bullet that fit.
-  const long = `criterion ${"x".repeat(243)}`;
+  const long = OVER;
   const shortFirst = placePiSpecSection(draftBody(["a short one", long]), "feature", "t");
   assert(
     shortFirst.spec === undefined &&
@@ -45,8 +95,8 @@ const form = (bullet: string): string => neutraliseFenceRuns(oneLine(bullet));
 {
   // Every offender is named in one line: a drafter told about AC1 alone fixes it
   // and is refused again for AC3.
-  const one = `criterion ${"x".repeat(243)}`;
-  const two = `another ${"y".repeat(301)}`;
+  const one = OVER;
+  const two = `another ${"y".repeat(PI_SPEC_CRITERION_MAX_CHARS - 7)}`;
   const placed = placePiSpecSection(draftBody([one, "mid", two]), "feature", "t");
   assert(
     placed.spec === undefined &&
@@ -62,7 +112,7 @@ const form = (bullet: string): string => neutraliseFenceRuns(oneLine(bullet));
   // Coverage past the embedded cap: the 13th bullet is not in the block, so a
   // guard that only walked the embedded criteria would file a block over a
   // contract the drafter never made.
-  const long = `criterion ${"x".repeat(243)}`;
+  const long = OVER;
   const thirteen = placePiSpecSection(
     draftBody([...Array.from({ length: 12 }, (_, i) => `criterion ${i + 1}`), long]),
     "feature",
@@ -81,7 +131,7 @@ const form = (bullet: string): string => neutraliseFenceRuns(oneLine(bullet));
   // The reported length is the collapsed form's, never the raw bullet's: the
   // bound is applied after `oneLine`, so a bullet padded with internal runs is
   // shorter there than the raw line reads.
-  const padded = `criterion   with    lots\t\tof   padding\t${"z".repeat(210)}`;
+  const padded = `criterion   with    lots\t\tof   padding\t${"z".repeat(PI_SPEC_CRITERION_MAX_CHARS + 10)}`;
   const placed = placePiSpecSection(draftBody([padded]), "feature", "t");
   const collapsed = form(padded).length;
   assert(
@@ -96,7 +146,14 @@ const form = (bullet: string): string => neutraliseFenceRuns(oneLine(bullet));
   // Many offenders: the reason line stays inside the clip, names as many as fit,
   // and says how many it could not list — a truncated list would read as the
   // whole set of offenders.
-  const ten = Array.from({ length: 10 }, (_, i) => `criterion ${i + 1} ${"w".repeat(240)}`);
+  const ten = Array.from(
+    { length: 10 },
+    // Over the bound, and long enough that the whole offender list cannot ride the
+    // clipped reason line — which is what this row is about. The bound is read from
+    // the exported constant so the fixture tracks it.
+    (_, i) =>
+      `criterion ${i + 1} ${"w".repeat(PI_SPEC_CRITERION_MAX_CHARS - 13)}${"v".repeat(30)}`,
+  );
   const placed = placePiSpecSection(draftBody(ten), "feature", "t");
   const reason = placed.omitted ?? "";
   const named = (reason.match(/AC\d+ \(\d+ chars\)/g) ?? []).length;
@@ -117,7 +174,7 @@ const form = (bullet: string): string => neutraliseFenceRuns(oneLine(bullet));
   const point = { severity: "CRITICAL" as const, description: "who owns it", resolution: "ops" };
   for (const title of ["t", "  "]) {
     const filed = finalDraftBody(
-      draftBody([`criterion ${"x".repeat(243)}`]),
+      draftBody([OVER]),
       [],
       [point],
       undefined,

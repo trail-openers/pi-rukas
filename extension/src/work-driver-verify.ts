@@ -62,6 +62,12 @@ export async function execp(
     argv?: string[];
     env?: NodeJS.ProcessEnv;
     killGroup?: boolean;
+    /**
+     * #2799 — read past `maxBuffer` instead of killing a chatty project gate.
+     * The shell form passes it to `execTree`; the argv form (a git read) has no
+     * use for one, so it is dropped there rather than silently ignored.
+     */
+    drainOverflow?: boolean;
   },
 ): Promise<{ stdout: string; stderr?: string }> {
   // #1095 — a network call (killGroup set) runs through exec.ts's group-
@@ -98,6 +104,7 @@ export async function execp(
     timeout: rest.timeout,
     maxBuffer: rest.maxBuffer,
     env: rest.env,
+    ...(rest.drainOverflow === undefined ? {} : { drainOverflow: rest.drainOverflow }),
   });
 }
 

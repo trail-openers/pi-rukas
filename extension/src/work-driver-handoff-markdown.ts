@@ -15,6 +15,7 @@ import { causeForCycle } from "./work-driver-cause-for.ts";
 import { causeLeadMarkdown } from "./work-driver-cause-render.ts";
 import { causeSafeText } from "./work-driver-cause-scrub.ts";
 import { inlineCodeSafe } from "./work-driver-conflict-evidence.ts";
+import { MAX_REVIEW_ROUNDS } from "./work-driver-context.ts";
 import { formatCycleTotal } from "./work-driver-cycle-total.ts";
 import { draftPrHandoffLines } from "./work-driver-draft-pr-handoff.ts";
 import { explainCap } from "./work-driver-explain.ts";
@@ -55,9 +56,12 @@ export function renderHandoffMarkdown(state: WorkState, forge?: ForgeType): stri
   const ps = state.pipelineState;
   const issue = state.issue;
   const capHit = [...state.eventLog].reverse().find((e) => e.kind === "cap-hit");
+  // A cycle CAN reach handoff with no cap-hit recorded; that used to print
+  // `review-round (3 of 3)` — a gate with no producer, a name not in the cap
+  // taxonomy (the real one is `round-cap`), a budget the driver never runs.
   const capDescription = capHit
     ? (capHit as Extract<WorkEvent, { kind: "cap-hit" }>).cap
-    : "review-round (3 of 3)";
+    : `no cap recorded — the cycle reached handoff without a cap-hit event (review round at handoff: ${ps.reviewRound} of ${MAX_REVIEW_ROUNDS})`;
   const lastFindings = [...state.eventLog]
     .reverse()
     .find(

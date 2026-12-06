@@ -173,6 +173,33 @@ function assertSchemaVersion(raw: Record<string, unknown>, file: string): WorkSt
  */
 const writeChains = new Map<string, Promise<void>>();
 
+/**
+ * Await every write queued for one state file — including writes queued while this
+ * call was in flight — and return once its queue is empty.
+ *
+ * The queue is per-file and private, so a caller outside it has no handle on a write
+ * it merely *triggered*: the verify heartbeat's pump calls its registered callback
+ * with `void beat().catch(…)`, which hands a test nothing to await. Polling the file
+ * is not a substitute — a write queued moments ago is not yet ATTACHED to the chain,
+ * and an idle file looks identical to a write about to arrive — so only the queue
+ * that orders the write can say it has landed. `tick` is the caller's yield; it runs
+ * between rounds so a write queued during the await attaches before the next look.
+ */
+export async function drainStateWrites(
+  repoRoot: string,
+  issue: number,
+  tick: () => Promise<void>,
+  rounds = 200,
+): Promise<void> {
+  const file = workStateFile(repoRoot, issue);
+  for (let round = 0; round < rounds; round++) {
+    const chain = writeChains.get(file);
+    if (chain === undefined) return;
+    await chain;
+    await tick();
+  }
+}
+
 function enqueue<T>(file: string, task: () => Promise<T>): Promise<T> {
   const prev = writeChains.get(file) ?? Promise.resolve();
   const run = prev.then(task);

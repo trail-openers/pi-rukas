@@ -41,10 +41,10 @@
 
 import { statSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { enableChildCodemode } from "./child-codemode.ts";
 import { enableChildForgeRead, registerChildForgeReadTool } from "./child-forge-read-activation.ts";
+import { SRC_DIR } from "./extension-dir.ts";
 import { registerProviderEnvOverrides } from "./provider-env.ts";
 import { registerModeIndependentGuards } from "./subagent-guard-guards.ts";
 import { trace } from "./trace.ts";
@@ -52,17 +52,13 @@ import { registerDeletionGuard } from "./write-fence-deletion.ts";
 import { registerReviewerWriteGuard } from "./write-fence-reviewer.ts";
 import { registerWriteFence } from "./write-fence.ts";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
 /**
- * The child-guards companion path, resolved relative to this source file via
- * `path.dirname(fileURLToPath(import.meta.url))` (the same seam as
- * LENS_REPORTER_PATH in lens-review.ts — bare `__dirname` is not defined in
- * ESM and would only resolve under the jiti CJS shim). Loaded via
+ * The child-guards companion path, in the extension's source directory
+ * (extension-dir.ts, which also holds when this runs from a bundle). Loaded via
  * `--extension <path>` at spawn time — never auto-discovered from
  * `~/.pi/agent/extensions/`.
  */
-export const CHILD_GUARDS_PATH = path.join(__dirname, "child-guards.ts");
+export const CHILD_GUARDS_PATH = path.join(SRC_DIR, "child-guards.ts");
 
 /**
  * The `--extension` flags that load this companion into a child. Always

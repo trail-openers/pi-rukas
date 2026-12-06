@@ -102,6 +102,10 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   flag("ALLOW_DESTRUCTIVE_GIT", false),
   flag("ALLOW_DEVELOPER_PUSH", false),
   flag("ALLOW_DIRECT_ISSUE_CREATE", false),
+  // #2797 — a child's bash call that runs the headless driver is refused by the
+  // mode-independent headless-driver guard; `1` registers no hook, for an
+  // operator who needs a driver started from a helper of their own.
+  flag("ALLOW_HEADLESS_DRIVER", false),
   flag("ALLOW_LIVE_SPAWN", false, "test"),
   flag("ALLOW_UNREVIEWED_MERGE", false),
   list("ALLOWED_ROOTS", ":", null, "sandbox"),
@@ -123,6 +127,8 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   // The codemode worker cap stamped into a codemode child as Pi's
   // `PI_CODEMODE_MAX_WORKERS`. Reader: `childCodemodeWorkersEnv` (child-codemode.ts).
   int("CHILD_CODEMODE_MAX_WORKERS", 4),
+  // How a child gets the extension compiled. Readers: `linkWarmJitiCache`, `aotExtensionArgs` (child-extension-load.ts).
+  input("CHILD_EXTENSION_LOAD", "enum", "source", "cycle", { values: ["source", "warm", "aot"] }),
   // #2352 R11 — the stamp of the dispatched role into the child's own env. The
   // switch gates the WHOLE set of role-scoped child guards (the #1879 read-only
   // dependency rule, the #2200 deletion rule's roots and `ops` carve-out, the
