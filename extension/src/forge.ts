@@ -263,6 +263,12 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
         createOpts?.labels ?? [],
         run,
         withBodyFile,
+        // The env the GitLab create is exec'd with is the run's own, copied and
+        // added to — no strip, no redirected config root (see `glabCreateEnv`).
+        // Same pair the MR create passes, for the same reason: a create on a
+        // private project needs the operator's login, and `CI=1` plus
+        // `GIT_TERMINAL_PROMPT=0` are what answer "nobody is here".
+        () => ({ env: glabCreateEnv() }),
       );
     },
 

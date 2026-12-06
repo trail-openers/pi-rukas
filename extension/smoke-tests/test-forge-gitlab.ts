@@ -230,7 +230,10 @@ async function main() {
       }
       assert(rejected !== undefined, "should have thrown");
       assert(
-        rejected!.message.includes("could not parse"),
+        rejected!.message.includes("could not parse") ||
+          rejected!.message.includes("no issue URL"),
+        // Both refusals name the unreadable reply; the argv arm words it "no issue
+        // URL" because its read is anchored to the URL line.
         `wrong error: ${rejected!.message}`,
       );
     });

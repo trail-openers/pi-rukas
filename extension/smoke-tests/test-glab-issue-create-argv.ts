@@ -42,13 +42,14 @@ function assert(cond: unknown, msg: string) {
 interface Call {
   cmd: string;
   argv?: string[];
+  opts?: { env?: Record<string, string> };
 }
 
 /** Records every exec call — the command string AND the argv, if one was given. */
 function recorder(stdout: string): { fn: ForgeExecFn; calls: Call[] } {
   const calls: Call[] = [];
   const fn: ForgeExecFn = async (cmd, opts) => {
-    calls.push({ cmd, argv: opts?.argv });
+    calls.push({ cmd, argv: opts?.argv, opts: opts as Call["opts"] });
     return { stdout };
   };
   return { fn, calls };
@@ -155,6 +156,18 @@ const ISSUE_CREATE_FLAGS = GLAB_FLAGS["issue create"];
   );
   assert(issue.number === 42, `the number comes from the URL line glab prints (${issue.number})`);
   assert(issue.url === ISSUE_URL.trim(), `the url is that line (got ${issue.url})`);
+  // The create must be told nobody is here, exactly as the MR create is: `CI=1`
+  // and `GIT_TERMINAL_PROMPT=0` are the flags glab's prompt library and git
+  // respect, and the explicit env is also what carries the run's own credentials
+  // (test-glab-mr-create-creds-2342.ts pins the MR side). Removing the `{ env }`
+  // from the argv arm's run call fails this row.
+  const env = (call as { opts?: { env?: Record<string, string> } }).opts?.env;
+  assert(env !== undefined, "the create is given an explicit env");
+  assert(env?.CI === "1", `the env says non-interactive (CI=${String(env?.CI)})`);
+  assert(
+    env?.GIT_TERMINAL_PROMPT === "0",
+    `and git is told not to prompt (GIT_TERMINAL_PROMPT=${String(env?.GIT_TERMINAL_PROMPT)})`,
+  );
 }
 
 // ── 3. the reply read: plain URL in, everything else refused ────────────────
@@ -179,7 +192,8 @@ const ISSUE_CREATE_FLAGS = GLAB_FLAGS["issue create"];
     rejected = e as Error;
   });
   assert(
-    rejected !== undefined && /could not parse/.test(String(rejected?.message)),
+    rejected !== undefined &&
+      /could not parse|no issue URL/.test(String(rejected?.message)),
     `a JSON row with no number refuses by name (${String(rejected?.message).slice(0, 70)})`,
   );
 
@@ -193,10 +207,30 @@ const ISSUE_CREATE_FLAGS = GLAB_FLAGS["issue create"];
   const prose = `Warning: this duplicates https://gitlab.com/acme/widget/-/issues/99 already\n`;
   const { fn: proseFn } = recorder(prose);
   const forgeProse = createForge(glDetection("acme", "widget"), { execFn: proseFn });
-  const readProse = await forgeProse.issueCreate(TITLE, BODY);
+  // The read is anchored: a line must BE the issue URL to be the answer, not
+  // merely mention one. The unanchored read found `/issues/99` inside this
+  // sentence with `parsePrNumberFromResponse` and reported an issue this create
+  // never opened — the number the warning mentioned, in a reply that printed no
+  // URL at all. So a mention-only reply is a named refusal.
+  let rejectedProse: Error | undefined;
+  await forgeProse.issueCreate(TITLE, BODY).catch((e) => {
+    rejectedProse = e as Error;
+  });
   assert(
-    readProse.number === 99,
-    `a reply that is only a URL line is read, wherever in the line it sits (${readProse.number})`,
+    rejectedProse !== undefined && /no issue URL|could not parse/.test(String(rejectedProse?.message)),
+    `a prose line MENTIONING an issue URL is not accepted (${String(rejectedProse?.message).slice(0, 70)})`,
+  );
+
+  // …and when a real URL line also appears, the number is THAT one — the last
+  // line that IS a URL — not the number the prose mentioned.
+  const { fn: bothFn } = recorder(
+    `Warning: see https://gitlab.com/acme/widget/-/issues/99\n${ISSUE_URL}`,
+  );
+  const forgeBoth = createForge(glDetection("acme", "widget"), { execFn: bothFn });
+  const readBoth = await forgeBoth.issueCreate(TITLE, BODY);
+  assert(
+    readBoth.number === 42 && readBoth.url === ISSUE_URL.trim(),
+    `only the line that IS the URL is read, and the LAST such line wins (got ${readBoth.number} ${readBoth.url})`,
   );
 
   const { fn: junkFn } = recorder("some other output\n");
@@ -206,7 +240,8 @@ const ISSUE_CREATE_FLAGS = GLAB_FLAGS["issue create"];
     rejectedJunk = e as Error;
   });
   assert(
-    rejectedJunk !== undefined && /could not parse/.test(String(rejectedJunk?.message)),
+    rejectedJunk !== undefined &&
+      /could not parse|no issue URL/.test(String(rejectedJunk?.message)),
     `no parseable number is a named refusal, never number 0 (${String(rejectedJunk?.message).slice(0, 70)})`,
   );
 }
