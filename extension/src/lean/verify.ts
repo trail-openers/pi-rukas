@@ -61,6 +61,7 @@ import {
 } from "./verify-reads.ts";
 import { recheckAfterRuns } from "./verify-recheck.ts";
 import { redAttribution } from "./verify-red-attribution.ts";
+import { renderRosterCommand } from "./verify-roster-command.ts";
 import {
   type RosterArbitration,
   arbitrateTierWithRoster,
@@ -68,6 +69,7 @@ import {
   rosterHandbackReason,
 } from "./verify-roster.ts";
 import { type Executed, TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./verify-steps.ts";
+import { fullTierSatisfiedBy } from "./verify-suite-command.ts";
 import { tierRunStream } from "./verify-tier-rerun.ts";
 import { VerifyInfraError } from "./verify-types.ts";
 
@@ -210,6 +212,12 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
    * `tierResults`, so the attribution below cannot find it among the executed checks.
    */
   let armTier: string | undefined;
+  // The roster's own suite, when the roster passed no test. Its tier's exit 0 reports the verdicts the roster
+  // already read, which say nothing passed, so that exit is not a check (see the guard below).
+  const passlessSuite =
+    roster !== undefined && roster.passed.length === 0
+      ? renderRosterCommand(config.verify, wt)
+      : undefined;
   for (const [name, cmd] of tiers) {
     // The roster's head run covered this tier, failed nothing and exited 0 (`verify-roster.ts`).
     if (name === "full" && roster?.fullSatisfied === true) {
@@ -219,7 +227,14 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
     const one = await runTier(name, cmd, wt, deps.exec, deps.timeoutMs);
     if (one.kind === "pass") {
       tierResults.push(one);
-      tierPassed = true;
+      // `fullTierSatisfiedBy` is asked only whether the tier's words are the roster's command: the head's failures
+      // are the roster's own finding, and they are what makes this exit no evidence.
+      const isPasslessSuite =
+        name === "full" &&
+        passlessSuite !== undefined &&
+        "bin" in passlessSuite &&
+        fullTierSatisfiedBy(config.verify.full, passlessSuite, { failed: [] }, wt);
+      if (!isPasslessSuite) tierPassed = true;
       continue;
     }
     if (one.kind === "infra") {
@@ -363,10 +378,12 @@ export async function verifyOutcome(ctx: HandlerCtx, deps: VerifyDeps): Promise<
   if (afterCommands.kind === "red")
     return { kind: "red", reason: clipReason(afterCommands.reason), ...redRosterField };
 
-  // A green needs a check that ran and passed: a tier, a roster with a passing test, or a command criterion.
-  // Anything else is silence, and silence is not a pass: the run is handed back, not billed a build round.
+  // A green needs a check that ran and passed: a tier that passed (a real pass or a flake's green re-run, the
+  // roster's own suite excepted above), a roster test that passed, or a command criterion that executed. Anything
+  // else is silence, and silence is not a pass: the run is handed back, not billed a build round.
   const executed = Object.entries(commands.executed);
-  if (!tierPassed && (roster?.passed.length ?? 0) === 0 && executed.length === 0)
+  const passedCheck = tierPassed || (roster?.passed.length ?? 0) > 0;
+  if (!passedCheck && executed.length === 0)
     throw new VerifyInfraError(
       `no check ran or passed at ${head}: no project tier, roster test or command criterion executed and passed — nothing judged the work`,
     );

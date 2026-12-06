@@ -41,6 +41,6 @@ Unknown:
 
 ## [2026-12-06] verify never green without an executed check | trail-openers/pi-rukas lean
 
-- what: lean's `verify` step (`extension/src/lean/verify.ts`) now throws a handback, reason `no check ran`, instead of returning green when no check executed and passed: no tier configured or every tier excused over the base, no roster test passed at head, and no `command` criterion ran. A tier that passed on its HEAD re-run (a flake) counts as a passed check. The direct gate (`extension/src/lean-direct-verify.ts`) already answers `unknown` in that shape and is unchanged.
+- what: lean's `verify` step (`extension/src/lean/verify.ts`) now throws a `VerifyInfraError` handback, reason `no check ran or passed at <head>`, instead of returning green when no check passed. With a roster in hand the roster's passing tests are the check, and a tier's exit 0 beside a roster that passed nothing is not evidence: no tier configured or every tier excused over the base, no roster test passed at head, and no `command` criterion ran. A tier that passed on its HEAD re-run (a flake) counts as a passed check. The direct gate (`extension/src/lean-direct-verify.ts`) already answers `unknown` in that shape and is unchanged.
 - why: a gate checks executed evidence and silence is never a pass. A green over zero executed checks is a confident wrong answer that lands.
 - tests: `extension/smoke-tests/test-lean-verify-no-check-green.ts` (red before the fix, green after); `docs/lean.md` states the rule for the `verify` row.

@@ -41,7 +41,13 @@ const FILE = "tests/test-suite.sh";
 const NAME = "tests/test-suite.sh::passes";
 /** The roster's suite command as the fixture spells it, and the `full` tier that is that same command. */
 const RUNNER = "sh .lean-roster-suite.sh";
-const ALL_RED = { files: [FILE], headPassed: [], headFailed: [NAME], basePassed: [], baseFailed: [NAME] };
+const ALL_RED = {
+  files: [FILE],
+  headPassed: [],
+  headFailed: [NAME],
+  basePassed: [],
+  baseFailed: [NAME],
+};
 
 /** The hand-back's message, or the red/green reason when the step did not hand back. */
 function textOf(r: { threw?: Error; outcome?: { reason?: string } }): string {
@@ -54,9 +60,18 @@ const NO_CHECK = "no check ran or passed";
 // (a) Nothing configured and no `command` criterion: the step has no check to report green.
 {
   const r = await runVerify({ issue: 301, noCommand: true, implement: true, rosterOff: true });
-  assert(r.outcome?.kind !== "green", `(a) a run where no check ran is not green (got ${r.outcome?.kind ?? "throw"})`);
-  assert(r.threw instanceof VerifyInfraError, `(a) the hand-back is a VerifyInfraError (got ${String(r.threw)})`);
-  assert(textOf(r).includes("no check ran"), `(a) the hand-back says no check ran (${textOf(r).slice(0, 120)})`);
+  assert(
+    r.outcome?.kind !== "green",
+    `(a) a run where no check ran is not green (got ${r.outcome?.kind ?? "throw"})`,
+  );
+  assert(
+    r.threw instanceof VerifyInfraError,
+    `(a) the hand-back is a VerifyInfraError (got ${String(r.threw)})`,
+  );
+  assert(
+    textOf(r).includes("no check ran"),
+    `(a) the hand-back says no check ran (${textOf(r).slice(0, 120)})`,
+  );
 }
 
 // (b) The only tier is red at head and at base with the same names, so it is excused: nothing judged the head.
@@ -75,15 +90,32 @@ const NO_CHECK = "no check ran or passed";
     baseTierOutput: NAMES.join("\n"),
     headTierOutput: NAMES.join("\n"),
   } as never);
-  assert(r.outcome?.kind !== "green", `(b) an excused-only tier run is not green (got ${r.outcome?.kind ?? "throw"})`);
-  assert(r.threw instanceof VerifyInfraError, `(b) the hand-back is a VerifyInfraError (got ${String(r.threw)})`);
-  assert(textOf(r).includes(NO_CHECK), `(b) the hand-back says exactly "${NO_CHECK}" (${textOf(r).slice(0, 120)})`);
+  assert(
+    r.outcome?.kind !== "green",
+    `(b) an excused-only tier run is not green (got ${r.outcome?.kind ?? "throw"})`,
+  );
+  assert(
+    r.threw instanceof VerifyInfraError,
+    `(b) the hand-back is a VerifyInfraError (got ${String(r.threw)})`,
+  );
+  assert(
+    textOf(r).includes(NO_CHECK),
+    `(b) the hand-back says exactly "${NO_CHECK}" (${textOf(r).slice(0, 120)})`,
+  );
 }
 
 // (c) A tier that runs and passes is still green with the roster off.
 {
-  const r = await runVerify({ issue: 303, implement: true, rosterOff: true, config: { fast: PASS_TIER } });
-  assert(r.outcome?.kind === "green", `(c) a passing tier with the roster off is green (got ${r.outcome?.kind ?? r.threw?.message})`);
+  const r = await runVerify({
+    issue: 303,
+    implement: true,
+    rosterOff: true,
+    config: { fast: PASS_TIER },
+  });
+  assert(
+    r.outcome?.kind === "green",
+    `(c) a passing tier with the roster off is green (got ${r.outcome?.kind ?? r.threw?.message})`,
+  );
 }
 
 // (d) Pins the roster builder's refusal of a report that names no test, observed through verifyOutcome.
@@ -94,9 +126,18 @@ const NO_CHECK = "no check ran or passed";
     implement: true,
     roster: { files: [FILE], headReportXml: EMPTY_REPORT, baseReportXml: EMPTY_REPORT },
   });
-  assert(r.outcome?.kind !== "green", `(d) a roster that named no test is not green (got ${r.outcome?.kind ?? "throw"})`);
-  assert(r.threw instanceof VerifyInfraError, `(d) the hand-back is a VerifyInfraError (got ${String(r.threw)})`);
-  assert(/named no test/.test(textOf(r)), `(d) the hand-back says the report named no test (${textOf(r).slice(0, 120)})`);
+  assert(
+    r.outcome?.kind !== "green",
+    `(d) a roster that named no test is not green (got ${r.outcome?.kind ?? "throw"})`,
+  );
+  assert(
+    r.threw instanceof VerifyInfraError,
+    `(d) the hand-back is a VerifyInfraError (got ${String(r.threw)})`,
+  );
+  assert(
+    /named no test/.test(textOf(r)),
+    `(d) the hand-back says the report named no test (${textOf(r).slice(0, 120)})`,
+  );
 }
 
 // (e) Every head test fails and the base fails the same ones: the builder accepts the roster (nothing is newly
@@ -108,9 +149,18 @@ const NO_CHECK = "no check ran or passed";
     implement: true,
     roster: { files: [FILE], headReportXml: FAILING_REPORT, baseReportXml: FAILING_REPORT },
   });
-  assert(r.outcome?.kind !== "green", `(e) a roster whose every head test fails is not green (got ${r.outcome?.kind ?? "throw"})`);
-  assert(r.threw instanceof VerifyInfraError, `(e) the hand-back is a VerifyInfraError (got ${String(r.threw)})`);
-  assert(textOf(r).includes(NO_CHECK), `(e) the hand-back says exactly "${NO_CHECK}" (${textOf(r).slice(0, 120)})`);
+  assert(
+    r.outcome?.kind !== "green",
+    `(e) a roster whose every head test fails is not green (got ${r.outcome?.kind ?? "throw"})`,
+  );
+  assert(
+    r.threw instanceof VerifyInfraError,
+    `(e) the hand-back is a VerifyInfraError (got ${String(r.threw)})`,
+  );
+  assert(
+    textOf(r).includes(NO_CHECK),
+    `(e) the hand-back says exactly "${NO_CHECK}" (${textOf(r).slice(0, 120)})`,
+  );
 }
 
 // (f) The roster's every test fails at head and at base, and the only tier is the `full` tier that roster
@@ -124,16 +174,33 @@ const NO_CHECK = "no check ran or passed";
     suiteTier: RUNNER,
     roster: ALL_RED,
   });
-  assert(r.outcome?.kind !== "green", `(f) a full tier satisfied by an all-red roster is not green (got ${r.outcome?.kind ?? "throw"}; ${textOf(r).slice(0, 120)})`);
-  assert(r.threw instanceof VerifyInfraError, `(f) the hand-back is a VerifyInfraError (got ${String(r.threw)})`);
-  assert(textOf(r).includes(NO_CHECK), `(f) the hand-back says exactly "${NO_CHECK}" (${textOf(r).slice(0, 120)})`);
+  assert(
+    r.outcome?.kind !== "green",
+    `(f) a full tier satisfied by an all-red roster is not green (got ${r.outcome?.kind ?? "throw"}; ${textOf(r).slice(0, 120)})`,
+  );
+  assert(
+    r.threw instanceof VerifyInfraError,
+    `(f) the hand-back is a VerifyInfraError (got ${String(r.threw)})`,
+  );
+  assert(
+    textOf(r).includes(NO_CHECK),
+    `(f) the hand-back says exactly "${NO_CHECK}" (${textOf(r).slice(0, 120)})`,
+  );
 }
 
 // (g) A tier red on its first run and green on its re-run is a flake: a passed check, even with the roster off.
 {
   const counter = path.join(mkdtempSync(path.join(tmpdir(), "lean-flake-g-")), "n");
-  const r = await runVerify({ issue: 307, implement: true, rosterOff: true, config: { fast: flakeTier("flk", counter) } });
-  assert(r.outcome?.kind === "green", `(g) a flake with the roster off is green (got ${r.outcome?.kind ?? textOf(r)})`);
+  const r = await runVerify({
+    issue: 307,
+    implement: true,
+    rosterOff: true,
+    config: { fast: flakeTier("flk", counter) },
+  });
+  assert(
+    r.outcome?.kind === "green",
+    `(g) a flake with the roster off is green (got ${r.outcome?.kind ?? textOf(r)})`,
+  );
 }
 
 // (h) A flake beside a roster that greens: the green stands, and its reason keeps the flake clause.
@@ -145,8 +212,14 @@ const NO_CHECK = "no check ran or passed";
     config: { fast: flakeTier("flk", counter), test: "sh {file}" },
     roster: { files: [FILE], headPassed: [NAME], basePassed: [NAME] },
   });
-  assert(r.outcome?.kind === "green", `(h) a green roster beside a flake is green (got ${r.outcome?.kind ?? textOf(r)})`);
-  assert(/was red on its first run and green on the re-run/.test(r.outcome?.reason ?? ""), `(h) the green reason keeps the flake clause (${(r.outcome?.reason ?? "").slice(0, 160)})`);
+  assert(
+    r.outcome?.kind === "green",
+    `(h) a green roster beside a flake is green (got ${r.outcome?.kind ?? textOf(r)})`,
+  );
+  assert(
+    /was red on its first run and green on the re-run/.test(r.outcome?.reason ?? ""),
+    `(h) the green reason keeps the flake clause (${(r.outcome?.reason ?? "").slice(0, 160)})`,
+  );
 }
 
 if (exit !== 0) process.exit(exit);
