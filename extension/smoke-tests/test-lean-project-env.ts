@@ -150,10 +150,7 @@ assert(
   `the identity and default branch are carried (${gitconfig.replace(/\n/g, " ")})`,
 );
 assert(!/credential|helper/i.test(gitconfig), "no credential helper is carried");
-assert(
-  /directory = \/srv\/one[^]*directory = \/srv\/two/.test(gitconfig),
-  "every safe.directory is carried",
-);
+assert(!/safe|directory/i.test(gitconfig), "no safe.directory is carried");
 assert(
   env.GIT_SSH_COMMAND === "false",
   "git over SSH is refused, since ssh reads keys from the account",

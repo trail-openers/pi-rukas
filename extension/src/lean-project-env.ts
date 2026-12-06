@@ -16,8 +16,8 @@
  *     back to a stored login;
  *   - `HOME` is a directory of lean's own, so `~/.git-credentials`, `~/.netrc`, `~/.config/gh` and a
  *     credential helper in `~/.gitconfig` are not where a tool looks. Its `.gitconfig` carries only the
- *     operator's `user.name`, `user.email`, `init.defaultBranch` and `safe.directory`, so a suite that
- *     commits in a repository of its own still can (`lean-project-home.ts`); `XDG_CONFIG_HOME` follows
+ *     operator's `user.name`, `user.email` and `init.defaultBranch`, so a suite that commits in a
+ *     repository of its own still can, and not the operator's `safe.directory` trust (`lean-project-home.ts`); `XDG_CONFIG_HOME` follows
  *     `HOME`; git over SSH is refused (`GIT_SSH_COMMAND=false`, which also overrides a `core.sshCommand`),
  *     because ssh reads its keys from the account's home, not `$HOME`.
  *
