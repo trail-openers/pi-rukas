@@ -217,7 +217,6 @@ export async function drivePublish(opts: {
   const arm = opts.arm ?? "dead";
   const r = await runPublish({
     issue: 7,
-    verify: { kind: "green" },
     branch: opts.branch,
     // The tree stays checked out on a real lean ref: only the name the state file
     // names is under test, exactly as `test-lean-publish.ts` (l) does it.

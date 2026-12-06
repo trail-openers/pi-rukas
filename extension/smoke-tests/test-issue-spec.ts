@@ -426,7 +426,7 @@ const read = async (manifest: unknown, files: Record<string, Buffer> = { "spec.m
     };
   };
   const depsOver = { issueSpec: async () => approved, specBlock };
-  const created = await runPublish({ issue: 4801, verify: { kind: "green" }, depsOver });
+  const created = await runPublish({ issue: 4801, depsOver });
   assert(
     created.outcome?.kind === "ok",
     `publish with a spec creates the PR (${created.threw?.message})`,
@@ -441,7 +441,6 @@ const read = async (manifest: unknown, files: Record<string, Buffer> = { "spec.m
   );
   const reused = await runPublish({
     issue: 4802,
-    verify: { kind: "green" },
     openPrs: [fakePr(9, "https://github.com/o/r/pull/9", "lean/issue-4802")],
     viewIsDraft: { "9": false },
     depsOver,
@@ -449,7 +448,6 @@ const read = async (manifest: unknown, files: Record<string, Buffer> = { "spec.m
   assert(reused.outcome?.kind === "ok" && checks === 1, "a reused PR runs no check");
   const bad = await runPublish({
     issue: 4803,
-    verify: { kind: "green" },
     depsOver: { ...depsOver, specBlock: async () => ({ text: "not a block", dispatches: [row] }) },
   });
   assert(

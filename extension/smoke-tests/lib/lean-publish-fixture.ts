@@ -97,8 +97,6 @@ export interface PublishOpts extends PublishSeams, PublishRemoteSeeds {
 
   /** The fake forge's open PRs; `undefined` means "load none". */
   openPrs?: NormalizedPullRequest[];
-  /** The verify step to log; omit for a run that never reached a verdict. */
-  verify?: { kind: "green" | "red"; head?: string; reason?: string } | undefined;
   /**
    * The `preexistingFailures` the green verify recorded — the #2042 disclosure, so a
    * case can ask what a green whose tier was excused over the base commit still buys.

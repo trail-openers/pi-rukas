@@ -88,7 +88,7 @@ function unfenced(ls: string[], heading: string): boolean {
 
 // ------------------------------------------------- (a) green verify -> pushed, PR opened
 {
-  const r = await runPublish({ issue: 401, verify: { kind: "green" } });
+  const r = await runPublish({ issue: 401 });
   assert(
     r.outcome?.kind === "ok",
     `(a) a green verify at HEAD publishes (got ${r.outcome?.kind ?? `threw: ${r.threw?.message}`})`,
@@ -138,7 +138,7 @@ function unfenced(ls: string[], heading: string): boolean {
       { id: "AC2", text: "the operator confirms the alert", verify: "manual" },
     ],
   };
-  const r = await runPublish({ issue: 402, verify: { kind: "green" }, spec });
+  const r = await runPublish({ issue: 402, spec });
   assert(r.forge.prCreateCalls[0]?.draft === true, "(b) a manual criterion opens the PR as draft");
   assert(
     r.outcome?.draft === true,
@@ -177,7 +177,6 @@ function unfenced(ls: string[], heading: string): boolean {
   // no such field), and the VIEW — the only reply that does — says it is ready.
   const r = await runPublish({
     issue: 404,
-    verify: { kind: "green" },
     openPrs: [existing],
     viewIsDraft: { "9": false },
   });
@@ -200,7 +199,7 @@ function unfenced(ls: string[], heading: string): boolean {
 
 // ------------------------------------------------- (e) prList throws -> no duplicate
 {
-  const r = await runPublish({ issue: 405, verify: { kind: "green" }, listThrows: true });
+  const r = await runPublish({ issue: 405, listThrows: true });
   assert(
     r.threw instanceof PublishInfraError,
     `(e) a forge that cannot list is infrastructure (got ${r.threw?.name}: ${r.threw?.message})`,
@@ -214,7 +213,7 @@ function unfenced(ls: string[], heading: string): boolean {
 
 // ------------------------------------------------------------- (g) a dirty tree
 {
-  const r = await runPublish({ issue: 407, verify: { kind: "green" }, dirty: true, noPush: true });
+  const r = await runPublish({ issue: 407, dirty: true, noPush: true });
   assert(
     r.threw instanceof PublishInfraError && /not clean/.test(r.threw.message),
     `(g) uncommitted bytes are refused (got ${r.threw?.message})`,
@@ -297,7 +296,6 @@ for (const [issue, branch] of [
   const leanRef = `lean/issue-${issue}`;
   const r = await runPublish({
     issue,
-    verify: { kind: "green" },
     branch,
     worktreeBranch: leanRef,
     noPush: true,

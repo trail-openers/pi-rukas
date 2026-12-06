@@ -64,7 +64,6 @@ function assert(cond: boolean, msg: string): void {
 {
   const r = await runPublish({
     issue: 434,
-    verify: { kind: "green" },
     sshCommand: "ssh -i /k",
   });
   assert(
@@ -81,7 +80,7 @@ function assert(cond: boolean, msg: string): void {
 
 // ------------------------------------------ the step applies it to every git child
 {
-  const r = await runPublish({ issue: 430, verify: { kind: "green" } });
+  const r = await runPublish({ issue: 430 });
   assert(
     r.outcome?.kind === "ok",
     `(n) a push through the non-interactive env still succeeds (${r.threw?.message})`,
@@ -111,7 +110,6 @@ function assert(cond: boolean, msg: string): void {
 {
   const r = await runPublish({
     issue: 431,
-    verify: { kind: "green" },
     originForeign: true,
     openPrs: [fakePr(97, "https://forge.example/pull/97", "lean/issue-431")],
   });
@@ -135,7 +133,6 @@ function assert(cond: boolean, msg: string): void {
   const ready = fakePr(95, "https://forge.example/pull/95", "lean/issue-432", false);
   const r = await runPublish({
     issue: 432,
-    verify: { kind: "red" },
     noPush: true,
     openPrs: [ready],
     afterDraft: { 95: false },

@@ -77,7 +77,6 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
   // exactly where the step's own reading of the branch has to stop it.
   const r = await runPublish({
     issue: 408,
-    verify: { kind: "green" },
     originForeign: true,
     openPrs: [fakePr(88, "https://forge.example/pull/88", "lean/issue-408", false)],
   });
@@ -102,7 +101,6 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
 {
   const r = await runPublish({
     issue: 421,
-    verify: { kind: "green" },
     // Nothing seeded: the branch is absent on origin, so the stub's claim of a
     // new branch is a claim the post-push read can refute.
     noPush: true,
@@ -132,7 +130,7 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
 // number — which the first version had — leaves the stale branch in place and
 // the feature does nothing.
 {
-  const r = await runPublish({ issue: 422, verify: { kind: "green" }, originStale: true });
+  const r = await runPublish({ issue: 422, originStale: true });
   assertSeeded(r.seededSha, "(p)");
   assert(
     r.outcome?.kind === "ok",
@@ -149,7 +147,6 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
 {
   const r = await runPublish({
     issue: 424,
-    verify: { kind: "green" },
     originStale: "stale-branch",
   });
   assertSeeded(r.seededSha, "(p2)");
@@ -167,7 +164,6 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
 {
   const r = await runPublish({
     issue: 423,
-    verify: { kind: "green" },
     originStale: true,
     openPrs: [fakePr(91, "https://forge.example/pull/91", "lean/issue-423")],
   });
@@ -195,7 +191,7 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
 // before the step looks, so the no-push path is a fact about the ref, and the
 // reason a run that WROTE NOTHING prints must not claim it pushed.
 {
-  const r = await runPublish({ issue: 425, verify: { kind: "green" }, originAtHead: true });
+  const r = await runPublish({ issue: 425, originAtHead: true });
   assert(
     r.outcome?.kind === "ok",
     `(r) a remote branch equal to HEAD is a no-op push, not a refusal (got ${r.threw?.name}: ${r.threw?.message})`,
@@ -212,7 +208,7 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
   );
   // The converse, so the honesty above is not just "the string always says it":
   // a run that DID write keeps saying `published` and names no `already on origin`.
-  const didPush = await runPublish({ issue: 425, verify: { kind: "green" }, noPush: true });
+  const didPush = await runPublish({ issue: 425, noPush: true });
   assert(
     didPush.outcome?.reason?.includes("already on origin") === false &&
       (didPush.outcome?.prUrl ?? "").startsWith("https://"),
@@ -233,7 +229,6 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
   };
   const r = await runPublish({
     issue: 441,
-    verify: { kind: "green" },
     originStale: true,
     openPrs: [unattributed],
   });
@@ -260,7 +255,6 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
 {
   const r = await runPublish({
     issue: 443,
-    verify: { kind: "green" },
     originStale: true,
     openPrs: [fakePr(97, "https://forge.example/pull/97", "lean/issue-443 ")],
   });
@@ -285,7 +279,6 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
 {
   const r = await runPublish({
     issue: 427,
-    verify: { kind: "green" },
     originStale: "fast-forward",
   });
   assert(
@@ -311,7 +304,6 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
   // ref lands at head; the report it prints is then a fabricated rejection.
   const r = await runPublish({
     issue: 444,
-    verify: { kind: "green" },
     originStale: true,
     execOver: (cmd, opts) => {
       if (opts?.argv?.includes("push") !== true) return undefined;
@@ -344,7 +336,6 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
 {
   const r = await runPublish({
     issue: 429,
-    verify: { kind: "green" },
     originStale: "descendants-reach",
   });
   assertSeeded(r.seededSha, "(p3)");
@@ -360,7 +351,7 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
 
 // ------------------------------------- (t) a branch absent on origin -> created
 {
-  const r = await runPublish({ issue: 428, verify: { kind: "green" } });
+  const r = await runPublish({ issue: 428 });
   assert(
     r.outcome?.kind === "ok",
     `(t) a new lean/ branch is created (got ${r.threw?.name}: ${r.threw?.message})`,
@@ -384,7 +375,6 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
     const issue = 434 + i;
     const r = await runPublish({
       issue,
-      verify: { kind: "green" },
       originStale: true,
       openPrs: [fakePr(90 + i, `https://forge.example/pull/${90 + i}`, `lean/issue-${issue}`)],
       stateOver: state,
@@ -404,7 +394,6 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
     const number = 95 + i;
     const r = await runPublish({
       issue,
-      verify: { kind: "green" },
       originStale: true,
       openPrs: [fakePr(number, `https://forge.example/pull/${number}`, `lean/issue-${issue}`)],
       stateOver: state,
@@ -433,7 +422,6 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
   // must refuse the write.
   const r = await runPublish({
     issue: 426,
-    verify: { kind: "green" },
     originStale: true,
     noPush: true,
     moveRemoteDuringPush: true,
@@ -466,7 +454,7 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
 // An empty expected value is git's "must not exist" form: a branch that appeared
 // between the read and the push then refuses the push rather than being rewritten.
 {
-  const r = await runPublish({ issue: 445, verify: { kind: "green" }, noPush: true });
+  const r = await runPublish({ issue: 445, noPush: true });
   assert(
     r.outcome?.kind === "ok" && originHead(r.origin, "lean/issue-445") === r.head,
     `(s2) a new lean/ branch is created (got ${r.threw?.name}: ${r.threw?.message})`,

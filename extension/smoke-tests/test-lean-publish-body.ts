@@ -154,7 +154,7 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
 {
   const title =
     "lean publish titles a created PR with the issue's whole title | never cut at seventy-two characters";
-  const r = await runPublish({ issue: 434, verify: { kind: "green" }, issueTitle: title });
+  const r = await runPublish({ issue: 434, issueTitle: title });
   const got = r.forge.prCreateCalls[0]?.title;
   assert(
     got === `work-lean #434: ${title}`,
