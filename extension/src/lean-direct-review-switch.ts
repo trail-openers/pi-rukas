@@ -1,6 +1,7 @@
 import { directGreenOf } from "./lean-certified-head.ts";
 import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import type { DirectMoved } from "./lean-direct-fields.ts";
+import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
 /**
@@ -114,6 +115,9 @@ export function directReviewCause(steps: readonly Step[], onOrigin?: string): st
   if (!leanDirectReviewEnabled() || !isDirectOnlyRun(steps)) return undefined;
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const kind = review?.outcome?.kind;
+  const withheld = review?.outcome?.directCertificate?.causes ?? [];
+  if (leanDirectLandEnabled() && withheld.length > 0)
+    return `review's certificate withholds the direct head (${withheld.join(", ")}); it stays a draft`;
   // #2751: a proof fix loop ran, so its counts and the REMAINING findings lead the handback.
   const fix = /^direct proof review at [0-9a-f]{12}, (proof fix: .*?); findings=/.exec(
     review?.outcome?.reason ?? "",

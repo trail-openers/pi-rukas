@@ -153,7 +153,7 @@ await row(
   assert,
   "R12 autoMerge off and no spec",
   { body: "no spec", over: { loadConfig: async () => defaultConfig() } },
-  "criteria-unread,auto-merge-off",
+  "criteria-unread",
 );
 {
   const r = await run({ env: "0" });

@@ -50,3 +50,10 @@ Unknown:
 - what: lean's `verify` step (`extension/src/lean/verify.ts`) now throws a `VerifyInfraError` handback, reason `no check ran or passed at <head>`, instead of returning green when no check passed. While the roster passed no test, a `full` tier never counts as a passed check, pass or flake, and a `fast` tier counts as before: no tier configured or every tier excused over the base, no roster test passed at head, and no `command` criterion ran. A tier that passed on its HEAD re-run (a flake) counts as a passed check. The direct gate (`extension/src/lean-direct-verify.ts`) already answers `unknown` in that shape and is unchanged.
 - why: a gate checks executed evidence and silence is never a pass. A green over zero executed checks is a confident wrong answer that lands.
 - tests: `extension/smoke-tests/test-lean-verify-no-check-green.ts` (red before the fix, green after); `docs/lean.md` states the rule for the `verify` row.
+
+## [2026-12-06] certified direct head may land behind a switch | trail-openers/pi-rukas lean
+
+- what: `PI_ENSEMBLE_LEAN_DIRECT_LAND` (off unless the literal `1`) lets a direct-only run whose review certificate is clean be marked ready by `review` (before `ci`), reach `ci`, and be merged by `land` on the certified head. The certificate judges the head's own quality only (gate, proof review, criteria, head identity); the merge grant, merge author and gate files are still judged by `land`, and the certificate records them for disclosure only.
+- why: operator decision (noni decisions 2026-12-04-direct-head-may-land-on-its-certificate and 2026-12-06-direct-landing-certificate-vs-land-split). Off by default; default-on needs the bench land-rate and zero-harm evidence first.
+- docs: docs/lean.md (flow, shadow certificate, land), docs/configuration.md (the switch row).
+- still open: the unproven HIGH/CRITICAL proof-fix loop is off by default, so an unproven finding withholds the head rather than being proved first.

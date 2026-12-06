@@ -1,3 +1,5 @@
+import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
+import { certifiedHead } from "../lean-direct-land.ts";
 import { isDirectOnlyRun, leanDirectReviewEnabled } from "../lean-direct-review-switch.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
 /**
@@ -133,9 +135,15 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
 
     case "review":
       // A delivered direct head has no verified head for `ci`/`land` to stand on, and `verify` holds
-      // no frozen contract to run: the run reports what review judged, as a draft.
+      // no frozen contract to run: the run reports what review judged, as a draft. The one exception is
+      // a head whose certificate is clean, with `PI_ENSEMBLE_LEAN_DIRECT_LAND` on: it goes on to `ci`.
       // Asked of the record first: a switch turned off since must not send an unprepared run to `ci`.
-      if (isUnprepared(run.steps) || (leanDirectReviewEnabled() && isDirectOnlyRun(run.steps)))
+      if (isUnprepared(run.steps)) return to(run, "handback", { reviewDone: true });
+      if (
+        leanDirectReviewEnabled() &&
+        isDirectOnlyRun(run.steps) &&
+        !(leanDirectLandEnabled() && certifiedHead(outcome) !== undefined)
+      )
         return to(run, "handback", { reviewDone: true });
       if (outcome.kind === "done") return to(run, "ci", { reviewDone: true });
       if (outcome.kind === "fixed") return to(run, "verify", { reviewDone: true });

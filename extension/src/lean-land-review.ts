@@ -14,11 +14,13 @@
  * answer, or a CRITICAL it introduced, already ended that review as an error. What is left for this rule
  * is a row at the bar that the fix itself introduced, which the step discloses and returns on.
  */
+import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
+import { directLandRefusal, landableHead } from "./lean-direct-land.ts";
 import { permissionRefusal } from "./lean-land-grant.ts";
 import type { ReviewJudged } from "./lean-review-judged.ts";
 import type { LandDeps } from "./lean/land-deps.ts";
 import { atOrAboveBar } from "./lean/review-waves.ts";
-import { type Outcome, type Step, newestDecided } from "./lean/state.ts";
+import type { Outcome, Step } from "./lean/state.ts";
 import type { Severity } from "./lens-review-format.ts";
 import type { Finding } from "./lens-review-types.ts";
 
@@ -37,8 +39,11 @@ export function judgedBy(
 
 /** Why this log's review does not license merging `head`, or `undefined` when it does. */
 export function landReviewRefusal(steps: readonly Step[], head: string): string | undefined {
-  if (steps.some((s) => s.state === "direct" && s.outcome?.kind === "delivered"))
-    return "the head came from the direct step, and that route does not land";
+  if (steps.some((s) => s.state === "direct" && s.outcome?.kind === "delivered")) {
+    if (!leanDirectLandEnabled())
+      return "the head came from the direct step, and that route does not land";
+    return directLandRefusal(steps, head);
+  }
   // The newest ATTEMPT, decided or not: an older verdict never speaks for a review that died.
   const review = steps.filter((s) => s.state === "review").at(-1);
   if (review === undefined) return "no review step of this run judged the head";
@@ -92,7 +97,7 @@ export async function heldForReview(
  */
 export function landHeldCause(steps: Step[], newest: Step | undefined): string | undefined {
   if (newest?.state !== "land" || newest.outcome?.kind !== "refused") return undefined;
-  const head = newestDecided(steps, "verify")?.outcome?.verifiedHead;
+  const head = landableHead(steps);
   const why = head === undefined ? undefined : landReviewRefusal(steps, head);
   if (why === undefined) return permissionRefusal(newest.outcome.reason);
   const { draft, reason } = newest.outcome;

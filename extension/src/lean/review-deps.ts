@@ -56,6 +56,14 @@ export function reviewDeps(headless: boolean): ReviewDeps {
   // `runLensReview` can be wrong. Production never sets the field and gets `runLensReview`.
   const deps: ReviewDeps = {
     headless,
+    readyPr: async (repoRoot, branch) => {
+      const f = await forgeFor(repoRoot);
+      if (f === undefined) throw new Error("no forge adapter for this clone");
+      const rows = await f.prList({ state: "open", sourceBranch: branch });
+      const number = rows.find((row) => row?.headRefName === branch)?.number;
+      if (number === undefined) throw new Error(`no open PR on ${branch}`);
+      await f.prReady(number);
+    },
     // The push inside `fixRound` is the one git call in this step that leaves the clone,
     // so it gets the driver's non-interactive `netGitEnv` (`GIT_TERMINAL_PROMPT=0` plus
     // `-o BatchMode=yes`) — without it a lean review round could hang on a credential
