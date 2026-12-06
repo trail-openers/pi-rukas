@@ -69,8 +69,8 @@ import {
 import { layChecks, refsMoved, refsSnapshot } from "./lean-direct-proof-review-tree.ts";
 import { findWitnesses } from "./lean-direct-proof-witness.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
-import { isNoPassReason } from "./lean-roster-no-pass.ts";
 import { provisionWorktree } from "./lean-project-provision.ts";
+import { isNoPassReason } from "./lean-roster-no-pass.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
