@@ -272,7 +272,7 @@ async function main(): Promise<void> {
     // same reason every tier above does: the thing under test is the project's test,
     // and a headless driver's knobs must not decide what it sees. Lean's project env
     // (#2800) is that scrub plus the forge-credential strip (`lean-project-env.ts`).
-    ["lean/verify.ts", "projectCommandEnv(),"],
+    ["lean/verify-roster-edited.ts", "limits: { timeoutMs, env: projectCommandEnv() },"],
   ];
   const inheritedBy = new Set([
     // The one seam that legitimately reads a snapshot of the parent for the

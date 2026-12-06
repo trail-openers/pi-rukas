@@ -26,7 +26,7 @@
  * asked about. `test-verify-select-added-test-arm.ts` asserts the same row's answer and
  * states what this comparison therefore does not pin.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { withEnv } from "./lib/env-scope.ts";
 import {
@@ -244,8 +244,15 @@ const rows = GOLDEN_CHANGED_SETS.map((c) => [c.join("+"), c] as const);
     const added = got.tests.filter(
       (t) => !want.tests.includes(t) && !GATE_OWN_NAMES.has(t) && !TREE_INVENTORY_NAMES.has(t),
     );
+    // A golden name the tree no longer holds was deleted with the behaviour it pinned (the verify
+    // and review retirement), and a selection over this tree cannot name a file that is not there,
+    // so its absence is the tree's inventory, not a change to the answer. A name the tree DOES hold
+    // that the selector stopped returning is still a dropped name.
     const dropped = want.tests.filter(
-      (t) => !got.tests.includes(t) && !TREE_INVENTORY_NAMES.has(t),
+      (t) =>
+        !got.tests.includes(t) &&
+        !TREE_INVENTORY_NAMES.has(t) &&
+        existsSync(path.join(extensionDir, t)),
     );
     const sameShape = got.mode === want.mode && got.fallbackReason === want.fallbackReason;
     if (!sameShape || added.length > 0 || dropped.length > 0) mismatched.push(key);
