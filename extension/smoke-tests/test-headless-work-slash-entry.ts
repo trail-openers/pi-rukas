@@ -119,6 +119,7 @@ assert(
   assert(lean !== undefined && work !== undefined, "/work and /work-lean are both registered");
   assert(
     work !== undefined &&
+      lean !== undefined &&
       (work.description ?? "").includes("/work-classic") &&
       (lean.description ?? "").includes("lean"),
     "both descriptions name the lean engine, and /work's points the classic flags at /work-classic",

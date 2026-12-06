@@ -1,7 +1,12 @@
 #!/usr/bin/env bun
 /**
  * headless-wedge-entry — a TEST-OWNED entry point that runs the real headless
- * `work` runner with a short wedge bound (#1863 round 1).
+ * CLASSIC runner with a short wedge bound (#1863 round 1).
+ *
+ * #2837: the wedge projection is the classic tier's — `withResultGuarantee`
+ * reads `.pi/work-state/`, which the lean engine does not write. Since `work`
+ * means lean, this harness drives `work-classic`, the verb whose runner is the
+ * one the wedge backstop was written for.
  *
  * The shipped CLI has no `--wedge-ms`, and `main()` takes no bound parameter
  * either (#1863 round 2): a production knob whose only caller is a test is still
@@ -20,7 +25,7 @@
  * inner child that holds the wedge timer is this file again. Nothing outside the
  * tests can reach it.
  *
- * argv: [--wedge-ms <n>] <cli args, e.g. work 1863 --json>
+ * argv: [--wedge-ms <n>] <cli args, e.g. work-classic 1863 --json>
  */
 
 import { main, parseHeadlessArgs } from "../../src/headless/cli.ts";
@@ -59,21 +64,20 @@ const code = await runWorkVerb(argv).catch((err: unknown) => {
 });
 
 /**
- * The `work` verb, with the wedge bound applied by the harness.
+ * The CLASSIC verb, with the wedge bound applied by the harness.
  *
- * Mirrors `main`'s work branch rather than calling it, so the bound can be
- * injected at the seam `main` no longer exposes. The three things a run cannot
- * do without are all reproduced: the supervise tier (this process re-spawns
- * itself as the inner child), the stray-output capture that keeps the NDJSON
- * stream on stderr pure, and the ONE work-path stdout writer the result document
- * goes through.
+ * Mirrors `classicRun` rather than calling it, so the bound can be injected at
+ * the seam `main` no longer exposes. The three things a run cannot do without are
+ * all reproduced: the supervise tier (this process re-spawns itself as the inner
+ * child), the stray-output capture that keeps the NDJSON stream on stderr pure,
+ * and the ONE work-path stdout writer the result document goes through.
  *
- * Everything else — `--capabilities`, the S6 verbs, a malformed argv — is not
+ * Everything else — `--capabilities`, the other verbs, a malformed argv — is not
  * what the wedge test exercises and is handed straight back to the shipped CLI,
  * so this harness never drifts from it on those paths.
  */
 async function runWorkVerb(cliArgv: string[]): Promise<number> {
-  if (cliArgv[0] !== "work") return main(cliArgv);
+  if (cliArgv[0] !== "work-classic") return main(cliArgv);
   const args = parseHeadlessArgs(cliArgv.slice(1));
   if ("error" in args) return main(cliArgv);
   if (process.env[SUPERVISED_ENV] !== "1") {
