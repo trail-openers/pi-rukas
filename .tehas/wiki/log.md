@@ -38,3 +38,9 @@ Unknown:
 - why: operator decision 2026-12-06-frozen-test-route-retired-for-1-0-by-janni. Retire the old route for 1.0 and keep the direct route, deleting the old one with its docs and tests.
 - docs: docs/lean.md, docs/headless.md, docs/configuration.md and docs/troubleshooting.md describe the direct-only lean. overview.md has no lean flow, so it is unchanged.
 - still in code, for the follow-up change: the loader still parses `verify.freezeCheck`, `verify.format` and budget rows for `specify` and `challenge`, and the preflight probe-containment switch (`lean/preflight-probe-switch.ts`) is still read with no probe writer behind it.
+
+## [2026-12-06] verify never green without an executed check | trail-openers/pi-rukas lean
+
+- what: lean's `verify` step (`extension/src/lean/verify.ts`) now throws a handback, reason `no check ran`, instead of returning green when no check executed and passed: no tier configured or every tier excused over the base, no roster test passed at head, and no `command` criterion ran. A tier that passed on its HEAD re-run (a flake) counts as a passed check. The direct gate (`extension/src/lean-direct-verify.ts`) already answers `unknown` in that shape and is unchanged.
+- why: a gate checks executed evidence and silence is never a pass. A green over zero executed checks is a confident wrong answer that lands.
+- tests: `extension/smoke-tests/test-lean-verify-no-check-green.ts` (red before the fix, green after); `docs/lean.md` states the rule for the `verify` row.
