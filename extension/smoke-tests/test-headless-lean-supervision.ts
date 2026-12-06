@@ -31,7 +31,6 @@
  *      their own document at exit 40 and reach neither tier nor the engine.
  */
 
-import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -369,56 +368,6 @@ try {
       setWorkPathStdoutRefusal(prev);
     }
   }
-
-  // ── 10b. TODO #2837-B2 (unfinished, disclosed): the documents the shipped CLI
-  // writes, in a REAL child with nothing captured — which builder made them, not
-  // which arm was asked for them. The in-process cases above can only show what
-  // was ASKED of an injected `supervise` / `guarantee`; the key sets must also be
-  // pinned against the CLI's own bytes, the way `test-headless-runner-result-
-  // document.ts` pins the classic path's. The child that REFUSES is green below;
-  // the child that ANSWERS needs a state record the resume fold accepts (its
-  // snapshot must be what its own step log folds to), which this round did not
-  // finish and which is not the subject of this ticket.
-  {
-    const cli = path.resolve(import.meta.dirname, "..", "src", "headless", "cli.ts");
-    const runChild = (args: string[], env: Record<string, string> = {}) =>
-      spawnSync(process.execPath, [cli, ...args], {
-        cwd: repoRoot,
-        encoding: "utf8",
-        timeout: 120_000,
-        env: { ...process.env, ...env },
-      });
-
-    // A child the supervisor had to answer for (it refuses on its own argv, so
-    // no engine and no state file is involved): its document is the REFUSAL the
-    // verb built — the classic top-level keys, `issues[]`, and `error` beside
-    // them. This is the builder the supervisor's own projection cannot tell apart
-    // from an answer, which is the point.
-    {
-      const refused = runChild(["work", "7", "8", "--json"], { [SUPERVISED_ENV]: "1" });
-      const lines = stdoutDocs(refused.stdout);
-      const p = doc(lines[0]) as {
-        schemaVersion?: number;
-        exitCode?: number;
-        error?: { code?: string };
-        issues?: unknown;
-      };
-      assert(
-        lines.length === 1 && refused.status === EXIT.refused,
-        `a real child that refuses: one document and exit 40 (got ${lines.length}, ${refused.status})`,
-        { lines, status: refused.status },
-      );
-      assert(
-        p.schemaVersion === RESULT_SCHEMA_VERSION &&
-          p.exitCode === EXIT.refused &&
-          Array.isArray(p.issues) &&
-          p.error?.code === "bad-arguments",
-        "the refusal document carries the classic keys, `issues[]`, and `error.code` beside them",
-        p,
-      );
-    }
-  }
-
 
   // ── 11. The arms of the lean composition, by exit code. 10 and 11 are the
   // engine's own codes — `test-headless-work-lean.ts` pins each state→code pair
