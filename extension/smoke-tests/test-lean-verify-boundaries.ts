@@ -6,9 +6,6 @@
  * that line \342\200\224 they were split out of `test-lean-verify.ts`, whose subject is the step
  * as a whole, so the three stay readable next to each other:
  *
- *   - (r) a frozen test whose runner exits non-zero WITHOUT naming the file is a
- *     RED. The file was proven red-and-named at freeze time, so a later non-zero
- *     exit is that failure continuing, not a machine that failed to answer.
  *   - (s) a post-tier HEAD re-check whose `rev-parse` REJECTS is a THROW that
  *     blames the machine. Reporting it as "a verify tier moved HEAD" accuses the
  *     tier for git's silence, exactly as the porcelain re-check does not.
@@ -55,45 +52,14 @@ async function headOf(wt: string): Promise<string> {
   });
   return (ran.stdout ?? "").trim();
 }
-// --------- (r) a frozen test that fails WITHOUT naming itself -> red, not infra
-{
-  // The file was proven red-and-named at freeze time, so a later non-zero exit
-  // that never echoes the path is that same failure continuing — a verdict the
-  // developer can act on, not a machine that failed to answer. Reading it as
-  // infra handed the run back instead of routing a build round.
-  const r = await runVerify({
-    issue: 214,
-    config: { fast: PASS_TIER },
-    silentRunner: true,
-  });
-  assert(
-    r.outcome?.kind === "red",
-    `(r) a frozen test whose runner is silent is red, not infra (got ${r.outcome?.kind ?? `threw: ${r.threw?.message}`})`,
-  );
-  assert(
-    (r.outcome?.reason ?? "").includes("tests/AC1-retry.test.sh"),
-    `(r) the red still names the frozen file (${(r.outcome?.reason ?? "").slice(0, 140)})`,
-  );
-  assert(
-    (r.outcome?.reason ?? "").includes("output did not name it"),
-    `(r) the red says the output did not name it (${(r.outcome?.reason ?? "").slice(0, 140)})`,
-  );
-  assert(
-    /exit 1/.test(r.outcome?.reason ?? ""),
-    `(r) the red carries the exit code (${(r.outcome?.reason ?? "").slice(0, 140)})`,
-  );
-  assert(r.outcome?.verifiedHead === undefined, "(r) a red records no verified head");
-}
-
 // ------------- (s) the post-tier HEAD re-check: a FAILED read is infra, not "moved"
 {
   // A `rev-parse` that could not answer is not evidence a tier moved the head:
   // the same distinction the porcelain re-check makes, and blaming the tier for
   // git's silence would hand the run back with a verdict nobody observed.
   //
-  // `implement: true` is what makes this case reachable at all: the frozen test
-  // is red against the base commit, so without the implementation the step stops
-  // at the frozen tests and never gets to the post-tier re-checks.
+  // `implement: true` makes this case reachable: without an implementation the
+  // step stops before the post-tier re-checks.
   const r = await runVerify({
     issue: 215,
     implement: true,
@@ -175,7 +141,7 @@ for (const [label, opts] of [
   // The tiers run as shell commands IN the worktree, so a tier can put HEAD on
   // no branch while leaving the commit alone: `git checkout --detach` keeps the
   // sha the pre-tier read recorded, so the moved-HEAD re-check sees nothing and
-  // the frozen/dirty re-checks pass. The steps after this one push and compare
+  // the dirty re-check passes. The steps after this one push and compare
   // `run.branch`, so a green stamped on a detached tree is a verdict about a
   // branch nobody holds.
   //
