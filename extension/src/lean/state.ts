@@ -371,17 +371,25 @@ function retiredMessage(issue: unknown): string {
 
 /**
  * The steps of the six-lens and adversarial review, retired with the `verify` step it fed. A run it
- * recorded holds a `verify` step, or a `review` step carrying the six-lens tallies (`rounds`, `waves`)
- * or a fix wave's `fixed` outcome.
+ * recorded holds a `verify` step, a `review` step carrying its tallies (`review`, `rounds`, `waves`) or
+ * a fix wave's `fixed` outcome, or any step carrying the retired head pair (`reviewBound`, `preFixHead`).
  */
 const RETIRED_REVIEW_STATES: readonly string[] = ["verify"];
+
+/** The outcome keys only the retired review wrote, on any step. */
+const RETIRED_REVIEW_KEYS: readonly string[] = ["reviewBound", "preFixHead"];
 
 /** Whether a recorded step is one the retired review route wrote. */
 function retiredReviewStep(state: unknown, outcome: unknown): boolean {
   if (RETIRED_REVIEW_STATES.includes(state as string)) return true;
-  if (state !== "review" || typeof outcome !== "object" || outcome === null) return false;
-  const oc = outcome as { kind?: unknown; rounds?: unknown; waves?: unknown };
-  return oc.kind === "fixed" || (oc.kind === "done" && ("rounds" in oc || "waves" in oc));
+  if (typeof outcome !== "object" || outcome === null) return false;
+  if (RETIRED_REVIEW_KEYS.some((key) => key in outcome)) return true;
+  if (state !== "review") return false;
+  const oc = outcome as { kind?: unknown; rounds?: unknown; waves?: unknown; review?: unknown };
+  return (
+    oc.kind === "fixed" ||
+    (oc.kind === "done" && ("rounds" in oc || "waves" in oc || "review" in oc))
+  );
 }
 
 /** The refusal for a file the retired review route recorded: the cause, and the one file to remove. */
