@@ -546,8 +546,9 @@ certificate with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` goes to `ci`, anything else ha
 `PI_ENSEMBLE_DISPATCH_CAPS=0` the step clock is **inert** and carries the same "budget is inert"
 warning the child lever prints.
 
-A record written by the retired review still loads when it carries that review's `reviewBound` or
-`preFixHead` (they are ignored); a `done` review carrying its `rounds` or `waves` is refused by name.
+A record the retired review wrote is refused on load, by name: a decided `verify` step, a `fixed`
+review, a `review` step carrying its `rounds`, `waves` or `review` tallies, or any step carrying
+`reviewBound` or `preFixHead`. Remove the named state file and rerun.
 
 ## Running it
 
