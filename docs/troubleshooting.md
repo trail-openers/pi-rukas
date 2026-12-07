@@ -206,6 +206,8 @@ cycle that mounts only the repository writable cannot create anything there.
 **Fix:** upgrade to 0.15.4 or later. The probe trees now live under the repository, at
 `.worktrees/lean-<issue>-<kind>-base`, beside lean's own trees.
 
+## Platform support
+
 ### `./install.sh` fails on Windows — bash parse errors, or a half-finished install
 
 **Symptom:** you read the platform line ("Tested on macOS; should work on Linux"), run `./install.sh` from a Windows terminal, and get either a bash parse error (`command not found`, `/usr/bin/env: 'bash'` not found) or a partially completed install — a symlink or two landed, then the script died — with no indication of what went wrong or what would actually work.
