@@ -199,20 +199,17 @@ export function splitFlagCarryingGit(words: readonly Word[]): boolean {
 }
 
 /**
- * The words behind a split-string flag that stands BARE — with its operand in the next
- * word rather than glued to it — or `undefined` when no such flag is here.
- *
- * `env -S` / `env --split-string` take their string from the following word, so the
- * words after the flag ARE the payload and the caller judges them; that is the one arm
- * where a flag carrying no inline payload is not an unreadable one.
+ * The words behind a split-string flag that stands BARE — its operand in the next word
+ * rather than glued to it — or `undefined` when no such flag is here. env takes its
+ * string from the following word, so those words ARE the payload and the caller judges
+ * them: the one arm where a flag with no inline payload is not an unreadable one.
  */
 export function splitFlagBare(words: readonly Word[]): readonly Word[] | undefined {
-  for (const w of words) {
-    if (w === undefined || ASSIGNMENT_PREFIX.test(w.text)) continue;
-    if (w.text === "--split-string" || /^[A-Za-z0-9]*S$/.test(w.text.slice(1))) {
-      const at = words.indexOf(w);
-      return words.slice(at + 1);
-    }
-  }
-  return undefined;
+  const at = words.findIndex(
+    (w) => w !== undefined && !ASSIGNMENT_PREFIX.test(w.text) && BARE_FLAG.test(w.text),
+  );
+  return at < 0 ? undefined : words.slice(at + 1);
 }
+
+/** A split-string flag with no operand of its own: `env -S STRING`, `env --split-string STRING`. */
+const BARE_FLAG = /^(?:--split-string|[A-Za-z0-9]*S)$/;

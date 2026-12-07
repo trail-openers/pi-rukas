@@ -245,13 +245,11 @@ export function gitGlobalOptionSpan(argv: readonly string[]): GlobalSpan {
 }
 
 /**
- * Whether `args` carries `name`, as `--name`, `--name=value`, or a short option with
- * its value attached (`-fout.cfg`).
- *
- * The attached short spelling matters: a two-character short option carries its
- * value on its own letters, so `-f out.cfg` and `-fout.cfg` are the same redirect,
- * and a name-only comparison reads the second as absent — calling a redirected write
- * a shared-config write.
+ * Whether `args` carries `name`, as `--name`, `--name=value`, or a short option with its
+ * value attached (`-fout.cfg`). The attached short spelling matters: a two-character
+ * short option carries its value on its own letters, so `-f out.cfg` and `-fout.cfg` are
+ * the same redirect, and a name-only comparison reads the second as absent — calling a
+ * redirected write a shared-config write.
  */
 function hasOption(args: Word[], name: string): boolean {
   if (name.length === 2 && name[0] === "-" && name[1] !== "-") {
@@ -262,11 +260,15 @@ function hasOption(args: Word[], name: string): boolean {
   );
 }
 
-/** Whether a `git remote` argument list runs a subcommand that writes the configuration. */
+/**
+ * Whether a `git remote` argument list runs a subcommand that writes the configuration.
+ * A lone `git remote` lists remotes, so it reads, and a read subcommand anywhere in the
+ * words settles the answer before the write list is consulted.
+ */
 function remoteWrites(rest: Word[]): boolean {
   const ops = operandsWith(rest, REMOTE_VALUED);
   const head = ops[0]?.text;
-  if (head === undefined) return false; // `git remote` alone lists remotes: a read.
+  if (head === undefined) return false;
   if (REMOTE_READ_SUBS.includes(head) || ops.some((w) => REMOTE_READ_SUBS.includes(w.text))) {
     return false;
   }
@@ -274,12 +276,10 @@ function remoteWrites(rest: Word[]): boolean {
 }
 
 /**
- * Whether a `git config` argument list writes the repository's own configuration.
- *
- * A redirect or an out-of-scope source settles the answer before anything else
- * (`--file`, `-f`, `--blob`, `--global`, `--system`); then a write mode; then a read
- * mode; then the positional shape — a key AND a value with no mode at all is git's
- * set form.
+ * Whether a `git config` argument list writes the repository's own configuration. A
+ * redirect or an out-of-scope source settles the answer before anything else (`--file`,
+ * `-f`, `--blob`, `--global`, `--system`); then a write mode; then a read mode; then the
+ * positional shape — a key AND a value with no mode at all is git's set form.
  */
 function configWrites(rest: Word[]): boolean {
   if (CONFIG_NOT_SHARED.some((f) => hasOption(rest, f))) return false;
@@ -379,27 +379,18 @@ export function gitCalls(command: string): GitCallFound[] {
 
 /** The git invocations of one simple command's words, and of the shell bodies its head runs. */
 function collect(words: Word[], out: GitCallFound[]): void {
-  // `env -S <string>` — in every spelling of the flag (`--split-string STRING`,
-  // `--split-string=STRING`, `-SSTRING`, and a cluster like `-iS '…'`) — re-splits its
-  // operand and execs the words it gets, so the payload is a command line and not an
-  // argument. A scan that walked past the flag saw no git at all and every write typed
-  // inside it ran unchecked. The payload's assignments are the command's own (env
-  // applies them to the program it execs), so asking about the payload AS a command
-  // reports a `-S 'GIT_DIR=… git config …'` through the same command-word path the bare
-  // `GIT_DIR=… git …` spelling uses. Words after the payload become operands of the
-  // payload's own command: env execs one program, so nothing behind it is a command.
+  // `env -S <string>` — in every spelling, spaced, long, or GLUED into the flag itself —
+  // re-splits its operand and execs the words it gets, so the payload is a command line
+  // and not an argument, and asking about it AS a command reports the assignments it
+  // carries through the same path the bare `GIT_DIR=… git …` spelling uses. Words after
+  // it are operands of the payload's own command: env execs one program.
   const split = splitStringCommand(words);
   if (split !== undefined) {
     out.push(...gitCalls([split.payload, ...split.tail.map(quoteWord)].join(" ")));
     return;
   }
-  // A split-string flag this scan could NOT read into a payload is not a flag that ran
-  // nothing — env re-splits its operand and execs the words it gets, so the payload is a
-  // command line the scanner failed on. When that flag's own text names `git` the call
-  // is reported the way an unlexable one is: one `unlexable` call, which the caller
-  // refuses without inspecting it. An unforeseen spelling of this flag therefore costs a
-  // blocked call rather than a write into the shared config.
-  if (isEnvCall(words) && splitFlagCarryingGit(words)) {
+  // A flag unreadable as a payload, on an `env` call naming `git`, reports unlexable.
+  if (base(words[0]?.text ?? "") === "env" && splitFlagCarryingGit(words)) {
     out.push({ args: [], chdir: [], env: {}, dyn: true, unlexable: true });
     return;
   }
@@ -423,19 +414,6 @@ function collect(words: Word[], out: GitCallFound[]): void {
 
 /** Shell-quote one word, so the re-split payload sees it as the same single word. */
 const quoteWord = (w: Word): string => `'${w.text.replace(/'/g, "'\\''")}'`;
-
-/**
- * Whether the command word of these (unstripped) words is `env`.
- *
- * The split-string flag means what it means only on an `env` call; the same letters in
- * another command's arguments are that command's own business, and a guard that refused
- * them would refuse commands it has no rule about. `env` itself carries no options and
- * no assignments, so a `stripPrefix` that stopped at a first word still naming `env`
- * would be reading an argument position, not a command position.
- */
-function isEnvCall(words: readonly Word[]): boolean {
-  return words.some((w) => w !== undefined) && base(words[0]?.text ?? "") === "env";
-}
 
 /**
  * Whether a git global option consumes the word after it.
