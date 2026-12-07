@@ -48,9 +48,10 @@
  * their result. What differs is the guarantee's `work` callback (`runWorkLean`
  * for the lean verbs, `runHeadless` for the bridge) and where the tiers are
  * owned: `lean-run.ts` for `work` / `work-lean`, `classic-run.ts` for
- * `work-classic`. Both projections read `.pi/work-state/`, the only one that
- * exists today: until the lean-record projection ticket lands, a lean run that
- * died with no classic state projects the existing `not-started` answer.
+ * `work-classic`. Both projections ask the same per-issue question (#2836):
+ * `.pi/work-state/` or `.pi/lean-state/`, whichever record the issue's engine
+ * wrote, so a lean run that died reports the crash its own record describes
+ * rather than the `not-started` answer only a genuine absence earns.
  *
  * `work` has no `--merge`: its merge authority comes only from the project's
  * AGENTS.md (judged by the policy judge), as it does for start_work_driver.

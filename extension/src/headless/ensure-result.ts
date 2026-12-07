@@ -25,12 +25,7 @@ import { type ResourceReport, resourceReport } from "../resource-budget.ts";
 import { readBuildCommit, readBuildVersion } from "./build.ts";
 import { EXIT } from "./exit-code.ts";
 import { type ProjectionEngine, projectIssuesFromRecords } from "./lean-crash-projection.ts";
-import {
-  ERROR_PREFIX,
-  type IssueResult,
-  SUMMARY_PREFIX,
-  resultDocument,
-} from "./result.ts";
+import { ERROR_PREFIX, type IssueResult, SUMMARY_PREFIX, resultDocument } from "./result.ts";
 
 /**
  * How long the runner waits for its own driver before calling it wedged.

@@ -24,27 +24,29 @@
  *      guarantee's lean arm is the lean engine entry;
  *   3-5. an engine that throws, one that never settles, and a run that puts
  *      stray bytes on the stream: exactly ONE JSON document and one exit code;
- *   6. the crash projection for a lean run with no classic state is the existing
- *      not-started answer at schemaVersion 5, exit 30 — the decision's interim
- *      contract until the lean-record projection ticket lands;
+ *   6. a child that died with NO record of either engine still answers once: the
+ *      published not-started answer at schemaVersion 5, exit 30, no `driver` key,
+ *      and the state file naming the lean path because the lean composition named
+ *      its engine (#2836 decision (2));
+ *   12-15. the lean-record crash projection itself (#2836) — `test-headless-lean-
+ *      record-crash.ts`: the run's own engine killed mid-step through the real
+ *      `runLean`, the real `superviseWork` and the real `withResultGuarantee`;
+ *      unreadable records; each terminal record's own code; and the refusal
+ *      surviving the guarantee at 40.
  *   7-9. the refusals (multi-issue, unknown flag, bad `--timeout`) still print
  *      their own document at exit 40 and reach neither tier nor the engine.
  */
 
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { leanRun } from "../src/headless/lean-run.ts";
-import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { SUPERVISED_ENV } from "../src/headless/supervise.ts";
 import { setWorkPathStdoutRefusal } from "../src/headless/work-path-stdout.ts";
 import { runLean } from "../src/lean/engine.ts";
 import { LeanLockError } from "../src/lean/lock.ts";
-import { type LeanState, type Step, createRun } from "../src/lean/state.ts";
-import { leanLockFile } from "../src/lean/state-store.ts";
-import { CLOCK, FIXTURE_BASE_SHA, HAPPY, scripted } from "./lib/lean-engine-fixtures.ts";
-import { foldOf, withSteps, writeForged } from "./lib/lean-real-log-fixture.ts";
 import { CHILD_DOC, driveLeanRun } from "./lib/lean-supervision-fixture.ts";
 
 let exit = 0;
@@ -65,46 +67,6 @@ const stdoutDocs = (out: string | undefined): string[] =>
 
 const doc = (line: string | undefined): Record<string, unknown> =>
   JSON.parse(line ?? "{}") as Record<string, unknown>;
-
-/**
- * Write a lean record that reached a terminal state, as the engine's own `saveRun`
- * would have left it.
- *
- * `driveRun` cannot produce these on command — it drives to whatever the table says
- * and only `landed` is the HAPPY script's ending — and the terminal record this case
- * needs is the bytes a run that finished but never printed leaves behind. It is built
- * with `createRun` (the engine's own constructor) and one decided step per visit, so
- * the record is one `loadRun` accepts rather than a fixture's guess about the shape.
- */
-async function seedTerminalLeanRecord(
-  repoRoot: string,
-  issue: number,
-  state: LeanState,
-  code: number,
-): Promise<void> {
-  const base = createRun({
-    issue,
-    version: "test",
-    models: {},
-    baseSha: FIXTURE_BASE_SHA,
-    branch: `feature/issue-${issue}`,
-  });
-  const run = {
-    ...base,
-    state,
-    counters: { ...base.counters, buildAttempts: 1 },
-    steps: [
-      { key: `${issue}:ready:0`, state: "ready" as const, startedAt: CLOCK, endedAt: CLOCK + 1, outcome: { kind: "ok" as const } },
-    ],
-    result: { code, reason: `seeded ${state}` },
-  };
-  await mkdir(path.join(repoRoot, ".pi", "lean-state"), { recursive: true });
-  await writeFile(
-    path.join(repoRoot, ".pi", "lean-state", `${issue}.json`),
-    JSON.stringify(run, null, 2),
-    "utf8",
-  );
-}
 
 try {
   // ── 0. The composition is the lean verbs' OWN: any other verb is an error,
@@ -334,11 +296,7 @@ try {
       "with no record of either engine the issue projects the published not-started answer",
       entry,
     );
-    assert(
-      entry?.driver === undefined,
-      "the no-record arm claims no engine: no driver key",
-      entry,
-    );
+    assert(entry?.driver === undefined, "the no-record arm claims no engine: no driver key", entry);
     assert(
       entry?.stateFile?.endsWith(path.join(".pi", "lean-state", "7.json")) === true,
       "the lean verb's no-record arm names the lean state file, not the classic one",
@@ -440,182 +398,22 @@ try {
     );
   }
 
-  // ── 12. AC1/AC2 (#2836): the run's OWN engine is killed in the middle of a
-  // step, through the real `runLean` and the real `withResultGuarantee`. The
-  // record the engine wrote is a write-ahead with no outcome and no terminal
-  // stamp, the guarantee's run never answers, and the host reads exactly ONE
-  // document: exit 30, `failure.kind: "crashed"`, and `issues[0].driver: "lean"`
-  // because the projection read the lean record rather than missing a classic one.
+  // ── 12-15 (#2836) live in their own suite, `test-headless-lean-record-crash.ts`:
+  // the lean-record crash projection needs the real engine, the real guarantee and
+  // the real record on disk, which is a different set of seams from the composition
+  // routing this file owns. A refactor that deletes either file fails here and there.
   {
-    process.env[SUPERVISED_ENV] = "1";
-    const d = await drive({ killedAt: "direct", wedgeMs: 200, supervised: true });
-    assert(
-      d.docs.length === 1,
-      `a run killed mid-step writes exactly one result document (${d.docs.length})`,
-      d.docs,
-    );
-    assert(d.code === EXIT.crash, `the killed run exits 30 (got ${d.code})`, d.code);
-    const p = doc(d.docs[0]) as {
-      schemaVersion?: number;
-      exitCode?: number;
-      error?: { code?: string };
-      issues?: Array<{
-        issue?: number;
-        status?: string;
-        exitCode?: number;
-        driver?: string;
-        stateFile?: string;
-        failure?: { kind?: string; message?: string };
-      }>;
-    };
-    const entry = p.issues?.[0];
-    assert(
-      p.exitCode === EXIT.crash && entry?.exitCode === EXIT.crash,
-      "the document and its issue entry both carry 30",
-      { doc: p.exitCode, entry: entry?.exitCode },
+    const sibling = readFileSync(
+      path.join(import.meta.dirname, "test-headless-lean-record-crash.ts"),
+      "utf8",
     );
     assert(
-      entry?.failure?.kind === "crashed",
-      `failure.kind is crashed, read from the lean record (${JSON.stringify(entry?.failure)})`,
-      entry,
+      sibling.includes("killedAt:") &&
+        sibling.includes('failure?.kind === "crashed"') &&
+        sibling.includes("seedTerminalLeanRecord") &&
+        sibling.includes("LeanLockError"),
+      "the lean-record crash suite exists and keeps the kill, unreadable-record, terminal-record and refusal arms",
     );
-    assert(
-      entry?.driver === "lean",
-      "the entry says which engine ran: lean, because the lean record is what was read",
-      entry,
-    );
-    assert(
-      entry?.stateFile?.endsWith(path.join(".pi", "lean-state", "7.json")) === true,
-      "the projection names the lean record it read",
-      entry,
-    );
-    assert(
-      d.ranEngine && d.directCalls > 0,
-      "the real engine drove to the killed step (the record is one the engine wrote)",
-      { ranEngine: d.ranEngine, directCalls: d.directCalls },
-    );
-    delete process.env[SUPERVISED_ENV];
-  }
-
-  // ── 13. AC3 (#2836): an unreadable lean record answers the same crash, and
-  // nothing throws out of the guarantee. Garbage JSON and a record the validator
-  // refuses are separate cases: both are "a record exists", neither is "no run".
-  for (const [label, bytes] of [
-    ["garbage JSON", "{ not valid json"],
-    ["a schema violation", JSON.stringify({ schema: 1, issue: 13 })],
-  ] as const) {
-    const issue = 13;
-    await mkdir(path.join(repoRoot, ".pi", "lean-state"), { recursive: true });
-    await writeFile(path.join(repoRoot, ".pi", "lean-state", `${issue}.json`), bytes, "utf8");
-    process.env[SUPERVISED_ENV] = "1";
-    let threw: unknown;
-    let d: Awaited<ReturnType<typeof drive>> | undefined;
-    try {
-      d = await drive({ argv: [String(issue), "--json"], wedgeMs: 200, wedged: true, supervised: true });
-    } catch (err) {
-      threw = err;
-    }
-    assert(
-      threw === undefined,
-      `an unreadable lean record (${label}) throws nothing out of the guarantee`,
-      String(threw),
-    );
-    assert(
-      d?.docs.length === 1 && d.code === EXIT.crash,
-      `an unreadable lean record (${label}) still leaves one document at exit 30`,
-      { docs: d?.docs, code: d?.code },
-    );
-    const p = doc(d?.docs[0]) as {
-      exitCode?: number;
-      issues?: Array<{
-        issue?: number;
-        status?: string;
-        exitCode?: number;
-        driver?: string;
-        failure?: { kind?: string };
-      }>;
-    };
-    const entry = p.issues?.[0];
-    assert(
-      entry?.failure?.kind === "crashed" &&
-        entry.exitCode === EXIT.crash &&
-        entry.driver === "lean",
-      `the ${label} record is projected crashed/30 with driver lean, never not-started`,
-      entry,
-    );
-    await rm(path.join(repoRoot, ".pi", "lean-state", `${issue}.json`), { force: true });
-    delete process.env[SUPERVISED_ENV];
-  }
-
-  // ── 14. AC4 (#2836): a lean record that reached a terminal state answers with
-  // its OWN code, not the crash code. The wedge arm is what reads these — the run
-  // died after terminalizing but before printing — and each state keeps the code
-  // `exitCodeFor` stamps for it.
-  {
-    process.env[SUPERVISED_ENV] = "1";
-    const arms: Array<[LeanState, number, string]> = [
-      ["landed", EXIT.merged, "14"],
-      ["handed-back", EXIT.handoff, "15"],
-      ["not-ready", EXIT.clarification, "16"],
-    ];
-    for (const [state, code, issueText] of arms) {
-      const issue = Number(issueText);
-      await seedTerminalLeanRecord(repoRoot, issue, state, code);
-      const d = await drive({ argv: [String(issue), "--json"], wedgeMs: 200, wedged: true, supervised: true });
-      const p = doc(d.docs[0]) as {
-        exitCode?: number;
-        issues?: Array<{ issue?: number; status?: string; exitCode?: number; driver?: string }>;
-      };
-      const entry = p.issues?.[0];
-      assert(
-        d.docs.length === 1 &&
-          entry?.exitCode === code &&
-          entry.driver === "lean" &&
-          entry.issue === issue,
-      `a terminal ${state} record projects its own code ${code} with driver lean`,
-        { docs: d.docs, entry },
-      );
-      await rm(path.join(repoRoot, ".pi", "lean-state", `${issue}.json`), { force: true });
-    }
-    delete process.env[SUPERVISED_ENV];
-  }
-
-  // ── 15. AC7 (#2836): the verb's own refusal (exit 40) is not overwritten with
-  // crash/30 by either tier. A held lock is the refusal the ENGINE raises (a live
-  // run owns the issue), so it reaches the guarantee rather than being judged with
-  // the argv before any tier starts — and the guarantee's byte rule is what lets it
-  // through with its own code.
-  //
-  // The refusal is injected rather than produced by a lock file on disk: the real
-  // `runLean` steals a lock whose owner the liveness judge can prove dead and calls
-  // a live one its own, so there is no file that makes the engine refuse without
-  // also being the driver's own pid. `test-headless-work-lean-lock.ts` pins that
-  // `LeanLockError` is the whole refusal test; here the question is only what the
-  // guarantee does with a document the verb already printed at 40.
-  {
-    process.env[SUPERVISED_ENV] = "1";
-    const d = await drive({
-      wedgeMs: 200,
-      supervised: true,
-      throws: new LeanLockError("run already in progress (host 1 2 3) for issue 7"),
-    });
-    const p = doc(d.docs[0]) as { exitCode?: number; error?: { code?: string } };
-    assert(
-      d.docs.length === 1 && d.code === EXIT.refused && p.exitCode === EXIT.refused,
-      `a lean lock refusal keeps exit 40 through the guarantee (got ${d.code})`,
-      { code: d.code, docs: d.docs },
-    );
-    assert(
-      p.error?.code === "refused",
-      `the refusal is still a refusal, not a crash (${JSON.stringify(p.error)})`,
-      p.error,
-    );
-    assert(
-      !d.out.includes('"crash"'),
-      "no crash classification reached the host for a refused start",
-      d.out,
-    );
-    delete process.env[SUPERVISED_ENV];
   }
 } finally {
   delete process.env[SUPERVISED_ENV];

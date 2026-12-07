@@ -220,7 +220,7 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
           : opts.wedged === true
             ? // The wedge arm's run never answers, so the guarantee is the only
               // thing that can put a document on the stream.
-              (async () => new Promise<LeanRunOutcome>(() => undefined))
+              async () => new Promise<LeanRunOutcome>(() => undefined)
             : engine,
       ...(opts.supervised === undefined ? {} : { supervised: opts.supervised }),
       ...(opts.wedgeMs === undefined ? {} : { wedgeMs: opts.wedgeMs }),
@@ -305,4 +305,3 @@ type RunLeanSeam = (
   issue: number,
   opts?: { headless?: boolean; timeoutMs?: number },
 ) => Promise<LeanRunOutcome>;
-

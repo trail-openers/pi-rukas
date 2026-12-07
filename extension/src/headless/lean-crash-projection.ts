@@ -38,13 +38,13 @@
  * all, and it is a courtesy path for a person to open, not a host contract.
  */
 
+import { exitCodeFor } from "../lean/machine.ts";
+import { leanStateFile, loadRun } from "../lean/state-store.ts";
+import { isTerminal } from "../lean/state.ts";
 import { isTerminalState, readState, workStateFile } from "../workflow-state.ts";
 import { EXIT, exitCodeForState } from "./exit-code.ts";
 import type { ResultFailure } from "./failure.ts";
 import { type IssueResult, notStartedResult, projectIssue } from "./result.ts";
-import { exitCodeFor } from "../lean/machine.ts";
-import { isTerminal } from "../lean/state.ts";
-import { leanStateFile, loadRun } from "../lean/state-store.ts";
 import { leanIssueResult } from "./work-lean-result.ts";
 
 /** Which engine the caller was asked to run. Decides only the no-record arm's path. */
