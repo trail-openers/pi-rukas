@@ -29,7 +29,7 @@
  * help dispatch of its own, so the word behind them is the verb it will dispatch,
  * and `pi-rukas-headless --help plan` is a plan run with a stray flag. Anywhere
  * but first, even `--capabilities` is just a flag, which is why
- * `pi-rukas-headless --json --capabilities work` refuses.
+ * `pi-rukas-headless --json --capabilities work` refuses just as `work-lean` does.
  */
 import { isDriverVerb } from "./headless-driver-command.ts";
 

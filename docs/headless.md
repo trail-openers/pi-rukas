@@ -575,7 +575,7 @@ residuals: `ssh host`, `podman exec`, `docker exec`, `kubectl exec`, `nocorrect`
 every other word outside the strip list). The bound is not reachable by accident —
 at that depth the payload alone is hundreds of kilobytes of quoting, and real
 `bash` refuses the command for `ARG_MAX` long before it. A driver flag before the
-verb does not hide the call (the `work` verb and its `work-lean` key both, so `pi-rukas-headless --json work 5`, `bun <entry>
+verb does not hide the call (the `work` verb and its `work-lean` key both, so `pi-rukas-headless --json work 5` runs it as `work-lean`, `bun <entry>
 --timeout 30 plan 4`): the finder steps over the CLI's own switches and their
 operands. An unknown runner flag with an operand does not hide it either (`bun --cwd
 /tmp <entry> work 5`, `deno run --config d.json <entry> work 5`): the stepper skips the

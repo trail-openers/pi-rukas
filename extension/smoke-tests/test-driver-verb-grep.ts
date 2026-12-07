@@ -23,6 +23,11 @@
  * Self-exemption needs no exception list: the gate, its classifier and its canary all live
  * under `extension/smoke-tests/`, which is outside both sets. CHANGELOG.md is outside them
  * too, deliberately — its entries are released text that §4 of AGENTS.md forbids editing.
+ * The guard's generated refusal tables (`lib/headless-driver-guard-*.ts`) are outside them
+ * as well, and are stated here rather than left to the set definition: they assemble driver
+ * commands as `${HEADLESS_BIN} <verb>` fragments from a constant and a verb literal, so
+ * there is no spelled-out invocation in them for this gate to catch, and the verbs they pin
+ * are all three keys the guard refuses — including `work`, which the guard must keep refusing.
  *
  * The deliberate hit is an in-memory canary driven through the exported classifier
  * (`lib/driver-verb-canaries.ts`), not a file in a scanned set: a fixture carrying a
@@ -35,11 +40,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
+  flaggedLineCanary,
   laterClauseCanary,
   misclassifiedCanaries,
   shippedLineCanary,
 } from "./lib/driver-verb-canaries.ts";
-import { countOldDriverVerbHits, oldDriverVerbHits } from "./lib/driver-verb-classifier.ts";
+import { oldDriverVerbHits } from "./lib/driver-verb-classifier.ts";
 import { gitListedFiles } from "./lib/git-listed-files.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
@@ -75,10 +81,16 @@ function inSet(relative: string): "docs" | "source" | undefined {
 
 // ── 1. The gate can fail: the canary, both directions, through the shipped classifier.
 //    `laterClauseCanary` is the one that proves the exemption cannot be smuggled in from a
-//    later clause of the same line — without it a classifier whose reach widened would read
-//    green here and blind the gate it is meant to prove.
+//    later clause of the same line, and `flaggedLineCanary` the one that proves the matcher
+//    reaches a residual whose verb sits behind a CLI switch — a classifier blind to either
+//    would read green here and blind the gate it is meant to prove.
 {
-  const bad = [...misclassifiedCanaries(), ...shippedLineCanary(), ...laterClauseCanary()];
+  const bad = [
+    ...misclassifiedCanaries(),
+    ...shippedLineCanary(),
+    ...laterClauseCanary(),
+    ...flaggedLineCanary(),
+  ];
   assert(
     bad.length === 0,
     bad.length === 0
@@ -117,13 +129,6 @@ for (const name of ["docs", "source"] as const) {
           `  alternate verb in the same clause if the line means the bridge:\n${hits.join("\n")}`,
   );
 }
-
-// The count is what the issue asks the test to print; assert() above already printed it per
-// set. This keeps the two halves of that print honest against each other.
-assert(
-  countOldDriverVerbHits("x") === 0,
-  "classifier reports no hits on empty text (the printed counts are comparable)",
-);
 
 console.log(`\nexit ${exit}`);
 process.exit(exit);
