@@ -77,8 +77,9 @@ refuses these shapes outright — but do not emit them:
 `.git/config` is the ONE file every worktree of this checkout reads, so anything you
 write there — an identity, a remote URL, an `insteadOf` rewrite, a credential helper —
 is inherited by every sibling worktree and every later agent. A mode-independent guard
-refuses `git config` in any write form and `git remote add`/`set-url`/`remove`/`rm`/
-`rename`/`set-head`/`set-branches` whenever the repository resolves into this checkout
+refuses `git config` in any write form and any `git remote` write (adding, renaming or
+removing a remote, setting its URL, its head or its branches) whenever the repository
+resolves into this checkout
 or one of its worktrees, and it refuses what it cannot verify: a command run from a
 directory that holds no repository (git walks UP and writes the enclosing one) is a
 refusal, not a pass. It runs in every mode and every role, and `agents.json` granting
@@ -91,7 +92,8 @@ What stays open, and is what you should reach for:
 - **Config work:** build a scratch repository outside every worktree (`mktemp -d`, `git
   init` there) and run it with `git -C <that directory> …`.
 - **A file instead of the repo:** `git config --file <path> …`.
-- **Every read:** `git config --get` / `--list`, `git remote -v` / `get-url` / `show`.
+- **Every read:** `git config --get` / `--list`, and the read side of `git remote`
+  (`-v`, `show`, and asking a remote's URL).
 
 If the checkout's own configuration genuinely must change, report it and let the
 operator decide — it is not yours to set. `PI_ENSEMBLE_ALLOW_SHARED_GIT_CONFIG_WRITE=1`

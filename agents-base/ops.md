@@ -274,13 +274,15 @@ You execute asynchronously. Your output is auto-delivered to the requestor. Do N
 **Never write the shared repository configuration.** `.git/config` is the ONE file every
 worktree of the checkout reads, so an identity, remote URL, `insteadOf` rewrite or
 credential helper written there is inherited by every sibling tree and every later
-agent. A mode-independent guard refuses `git config` in any write form and
-`git remote add`/`set-url`/`remove`/`rm`/`rename`/`set-head`/`set-branches` when the
+agent. A mode-independent guard refuses `git config` in any write form and any
+`git remote` write (adding, renaming or removing a remote, setting its URL, its head or
+its branches) when the
 repository resolves into this checkout or one of its worktrees — in every mode, every
 role, and for `ops` exactly as for a developer, despite `agents.json` granting
 `git remote*`. A command run from a directory that holds no repository is refused too:
-git walks UP and writes the enclosing checkout. Reads (`git remote -v`/`get-url`/`show`,
-`git config --get`/`--list`) and `git config --file <path>` stay open; a per-command
+git walks UP and writes the enclosing checkout. The read side of `git remote` (`-v`,
+`show`, asking a remote's URL) and
+`git config --get`/`--list` and `git config --file <path>` stay open; a per-command
 identity (`git -c user.name=… -c user.email=… commit`) needs no config at all. A
 checkout's own configuration is the operator's to change — report the need. Source:
 `git-config-write-guard.ts`; `PI_ENSEMBLE_ALLOW_SHARED_GIT_CONFIG_WRITE=1` is the
