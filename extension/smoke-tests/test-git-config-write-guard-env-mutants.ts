@@ -242,7 +242,7 @@ async function hookBlocks(command: string): Promise<boolean> {
     ["env --split-st 'git config user.name j'", "main"],
     ["env --split-str 'git config user.name j'", "main"],
     ["env --split-strin 'git config user.name j'", "main"],
-  ].map(([c, role]) => [materialise(c, fx), role] as [string, string]);
+  ].map(([c = "", role = "main"]) => [materialise(c, fx), role] as [string, string]);
   let red = 0;
   for (const [command, role] of narrowed) {
     const cwd = role === "main" ? fx.main : fx.outside;
@@ -296,7 +296,7 @@ async function hookBlocks(command: string): Promise<boolean> {
     ["env -S'git remote add v https://example.invalid/r'", "main"],
     ["env --split-string='git config user.name j'", "main"],
     ["env -SGIT_DIR=@outside/.git git config user.name j", "outside"],
-  ].map(([c, role]) => [materialise(c, fx), role] as [string, string]);
+  ].map(([c = "", role = "main"]) => [materialise(c, fx), role] as [string, string]);
   let red = 0;
   for (const [command, role] of glued) {
     const cwd = role === "main" ? fx.main : fx.outside;
@@ -359,7 +359,7 @@ async function hookBlocks(command: string): Promise<boolean> {
     ["env --split-s='GIT_DIR=@outside/.git git config user.name j'", "outside"],
     ["env --split-stri=GIT_DIR=@outside/.git git config user.name j", "outside"],
     ["env --split-string='GIT_DIR=@outside/.git git config user.name j'", "outside"],
-  ].map(([c, role]) => [materialise(c, fx), role] as [string, string]);
+  ].map(([c = "", role = "main"]) => [materialise(c, fx), role] as [string, string]);
   let red = 0;
   for (const [command, role] of outsideRows) {
     const cwd = role === "main" ? fx.main : fx.outside;
