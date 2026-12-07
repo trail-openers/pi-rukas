@@ -226,28 +226,20 @@ for (const mutation of MUTATIONS) {
 //    test-live-suffix-convention.ts exists to close.
 // ---------------------------------------------------------------------------
 {
-  const self = readFileSync(
-    path.join(import.meta.dirname, "test-live-roster-offline.ts"),
-    "utf8",
-  );
+  const self = readFileSync(path.join(import.meta.dirname, "test-live-roster-offline.ts"), "utf8");
   // Built from char codes so this assertion's own source does not contain the
   // markers it forbids — the same reason live-suffix detection looks for a
   // call, not a word. A literal here would make the file look live to every
   // consumer of the convention, including the one below.
   const OP = String.fromCharCode(40);
-  const markers = [
-    `spawn${OP}`,
-    `spawnSync${OP}`,
-    `execSync${OP}`,
-    `spawnSpecialist${OP}`,
-  ];
+  const markers = [`spawn${OP}`, `spawnSync${OP}`, `execSync${OP}`, `spawnSpecialist${OP}`];
   const found = markers.filter((m) => self.includes(m));
   assert(
     found.length === 0,
     `this test spawns nothing (found: [${found}]) so the -live.ts exclusion cannot drop it`,
   );
   assert(
-    !self.includes("-live.ts" + String.fromCharCode(59)),
+    !self.includes(`-live.ts${String.fromCharCode(59)}`),
     "this test's own name does not carry the live suffix",
   );
 }
