@@ -453,6 +453,7 @@
     "smoke-tests/test-headless-lean-crash-projection-unreadable.ts",
     "smoke-tests/test-headless-docs-contract.ts",
     "smoke-tests/test-headless-supervised-env.ts",
+    "smoke-tests/test-headless-supervise-rig-guards.ts",
     "smoke-tests/test-headless-lean-documents.ts",
     "smoke-tests/test-headless-work-slash-entry.ts",
     "smoke-tests/test-review-store-guard.ts",
