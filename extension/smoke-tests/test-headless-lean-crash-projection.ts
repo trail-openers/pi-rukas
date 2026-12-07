@@ -122,11 +122,12 @@ let realChildMessage = "";
 const root = mkdtempSync(path.join(os.tmpdir(), "headless-lean-crash-"));
 try {
   // Only `.pi/lean-state/` is created up front, and `.pi/work-state/` is NOT —
-  // it is made by `seedClassicStateSync` just below. Pre-creating it would put a
-  // DIRECTORY where issue 203's classic read looks: `readState` gets EISDIR,
-  // throws, and the projection files 203 under "a classic record exists", so the
-  // lean record's unreadable bytes are swallowed by the both-records arm. That arm
-  // answers crashed/30 too, so the assertions below would stay green over a
+  // it is made by `seedClassicStateSync` just below. Pre-creating it and seeding a
+  // DIRECTORY at issue 203's record name would put the classic read at EISDIR — a
+  // failed read that is not an absence code — so the projection would file 203
+  // under "a classic record exists" and the lean record's unreadable bytes would
+  // be swallowed by the both-records arm. That
+  // arm answers crashed/30 too, so the assertions below would stay green over a
   // projection that had collapsed an unreadable lean record into the no-record
   // answer. With the directory genuinely absent, `readState` returns undefined
   // (ENOENT) and 203 reaches its own arm.

@@ -13,11 +13,26 @@
  * no-record answer fails here even though no host-visible document would change.
  *
  * The one arm that needs its own repository is the unreadable LEAN record with no
- * classic record: where `.pi/work-state/` exists as a directory, `readState` meets
- * EISDIR rather than ENOENT, throws, and the projection files the issue as "a
- * classic record exists" — handing it to the both-records arm, which answers
- * crashed/30 as well. Only a repository with no work-state directory at all lets
- * that arm's own answer be observed.
+ * classic record: where `.pi/work-state/` holds a DIRECTORY at the record's name,
+ * `readState` meets EISDIR rather than ENOENT, throws, and EISDIR is not an
+ * absence code — the projection files the issue as "a classic record exists",
+ * handing it to the both-records arm, which answers crashed/30 as well. Only a
+ * repository with no work-state directory at all lets that arm's own answer be
+ * observed.
+ *
+ * Absence is decided by errno on the classic side too, and the 304/305/306 rows
+ * pin the other half of #2836: `readState` swallows ENOENT itself and this module
+ * reads ENOTDIR (a parent that turned out to be a regular file) as absence — the
+ * same pair `loadRun` applies to the lean record. 304 is one unreadable lean
+ * record under a classic path whose parent is a regular file (ENOTDIR — no classic
+ * record, so the unreadable-LEAN arm answers); 305 is the same lean bytes under a
+ * record name that is a directory (EISDIR — a classic record exists, so the
+ * collision arm answers); 306 is the control that keeps 304 honest: a classic
+ * record whose read SUCCEEDS in a repo with no lean side at all, which the
+ * classic arm must still project. A classic record has no terminal status to
+ * report while it reads `running`, so the row pins the three fields only the
+ * classic arm writes — `driver: "classic"`, the classic `stateFile`, and the
+ * ABSENCE of the lean arm's `failure`.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -25,6 +40,7 @@ import os from "node:os";
 import path from "node:path";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { projectIssueFromRecords } from "../src/headless/lean-crash-projection.ts";
+import { initialState } from "../src/workflow-state.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string, actual?: unknown) {
@@ -40,6 +56,10 @@ const root = mkdtempSync(path.join(os.tmpdir(), "lean-proj-unreadable-"));
 // created inside the block, so a failure before it is made must not name a
 // binding that never got one.
 let leanOnlyRoot: string | undefined;
+/** A repo whose `.pi/work-state` is a regular file: the classic read gets ENOTDIR. */
+let notdirRoot: string | undefined;
+/** A repo with a readable classic record and no lean directory at all. */
+let notdirReadableRoot: string | undefined;
 try {
   mkdirSync(path.join(root, ".pi", "work-state"), { recursive: true });
   mkdirSync(path.join(root, ".pi", "lean-state"), { recursive: true });
@@ -53,8 +73,9 @@ try {
     writeFileSync(path.join(root, ".pi", dir, "301.json"), "{ not valid json", "utf8");
   }
   // 303 has NO classic directory at all. The eager `mkdirSync` above made one for
-  // 300/301, and a directory where `readState` looks is EISDIR, not ENOENT: it
-  // throws, the projection files the issue as "a classic record exists", and 303
+  // 300/301, and a DIRECTORY at a record's name makes `readState` meet EISDIR and
+  // throw — a failed read that is not an absence code — so the projection files the
+  // issue as "a classic record exists", and 303
   // would be answered by the both-records arm — which reports crashed/30 as well,
   // so deleting the unreadable-LEAN-only arm entirely would change nothing here.
   // Seeding 303 in its own repo is what makes its answer attributable to its own arm.
@@ -65,13 +86,47 @@ try {
     "{ not valid json",
     "utf8",
   );
+  // 304/305: one unreadable LEAN record whose classic read fails two different
+  // ways — ENOTDIR (absence, so the unreadable-LEAN arm answers) and EISDIR (a
+  // real record, so the collision arm answers). 306: a READABLE classic record
+  // with no lean side, the control that says a classic record is still read when
+  // nothing about it is ENOTDIR-shaped.
+  notdirRoot = mkdtempSync(path.join(os.tmpdir(), "lean-proj-notdir-"));
+  mkdirSync(path.join(notdirRoot, ".pi"), { recursive: true });
+  // `.pi/work-state` as a FILE: the classic record's name lives under it, so the
+  // classic read of that name is ENOTDIR whatever the record's bytes would be.
+  writeFileSync(path.join(notdirRoot, ".pi", "work-state"), "not a directory", "utf8");
+  mkdirSync(path.join(notdirRoot, ".pi", "lean-state"), { recursive: true });
+  writeFileSync(path.join(notdirRoot, ".pi", "lean-state", "304.json"), "{ not valid json", "utf8");
+  // 305 lives in the FIRST repo, where `.pi/work-state/` is a real directory, and
+  // its record NAME is a directory: the classic read of it is EISDIR, which is a
+  // record that exists, so the collision arm answers. Same lean bytes as 304.
+  mkdirSync(path.join(root, ".pi", "work-state", "305.json"));
+  writeFileSync(path.join(root, ".pi", "lean-state", "305.json"), "{ not valid json", "utf8");
+  notdirReadableRoot = mkdtempSync(path.join(os.tmpdir(), "lean-proj-classic-read-"));
+  mkdirSync(path.join(notdirReadableRoot, ".pi", "work-state"), { recursive: true });
+  writeFileSync(
+    path.join(notdirReadableRoot, ".pi", "work-state", "306.json"),
+    JSON.stringify({ ...initialState(306), eventLog: [] }),
+    "utf8",
+  );
+
   // 300: classic record unreadable, no lean record. 301: both unreadable.
   // 302: neither record exists. 303: lean record unreadable, no classic record.
+  // 304: lean record unreadable, classic read is ENOTDIR. 305: same, classic
+  // read is EISDIR. 306: a readable classic record, no lean record.
   const classicOnly = await projectIssueFromRecords(root, 300, "lean");
   const bothUnreadable = await projectIssueFromRecords(root, 301, "lean");
   const neither = await projectIssueFromRecords(root, 302, "classic");
   const leanOnly = leanOnlyRoot
     ? await projectIssueFromRecords(leanOnlyRoot, 303, "classic")
+    : undefined;
+  const enotdirLean = notdirRoot
+    ? await projectIssueFromRecords(notdirRoot, 304, "classic")
+    : undefined;
+  const eisdirLean = await projectIssueFromRecords(root, 305, "classic");
+  const classicOnlyEnotdirRepo = notdirReadableRoot
+    ? await projectIssueFromRecords(notdirReadableRoot, 306, "classic")
     : undefined;
 
   assert(
@@ -80,7 +135,7 @@ try {
       classicOnly.entry.driver === undefined &&
       classicOnly.entry.failure === undefined &&
       classicOnly.stateFile === path.join(root, ".pi", "work-state", "300.json"),
-    "an unreadable CLASSIC record keeps the classic arm's own answer: not-started/30, its own classic path, no driver, no failure",
+    "an unreadable CLASSIC record (garbage JSON — a failed read that is not an absence code) keeps the classic arm's own answer: not-started/30, its own classic path, no driver, no failure",
     classicOnly,
   );
   assert(
@@ -103,6 +158,40 @@ try {
     classicOnly.entry.status === neither.entry.status &&
       classicOnly.entry.exitCode === neither.entry.exitCode,
     "the two answers agree on status and code — the asymmetry is which record the projection read, not what the host does next",
+  );
+  // ── ENOTDIR on the CLASSIC read is absence, the same rule `loadRun` applies to
+  // the lean record. The mutant that reads any classic throw as "a record exists"
+  // takes 304 into the both-records collision: same code, same driver, so only
+  // the words name the arm — and a collision message always cites `work-state`.
+  assert(
+    enotdirLean?.entry.failure?.kind === "crashed" &&
+      enotdirLean.entry.exitCode === EXIT.crash &&
+      enotdirLean.entry.driver === "lean" &&
+      (enotdirLean.entry.failure.message ?? "").includes("cannot be read") &&
+      (enotdirLean.entry.failure.message ?? "").includes("304.json") &&
+      !(enotdirLean.entry.failure.message ?? "").includes("both the classic record") &&
+      enotdirLean.stateFile === path.join(notdirRoot ?? "", ".pi", "lean-state", "304.json"),
+    "an ENOTDIR classic read is NO classic record: the unreadable lean record alone answers its own arm (crashed/30, driver lean, naming the lean file), never the both-records collision",
+    enotdirLean,
+  );
+  assert(
+    eisdirLean.entry.failure?.kind === "crashed" &&
+      eisdirLean.entry.exitCode === EXIT.crash &&
+      eisdirLean.entry.driver === "lean" &&
+      (eisdirLean.entry.failure.message ?? "").includes("both the classic record") &&
+      (eisdirLean.entry.failure.message ?? "").includes("work-state") &&
+      (eisdirLean.entry.failure.message ?? "").includes("lean-state"),
+    "the same lean bytes under a work-state DIRECTORY are EISDIR, not absence: a classic record exists and the collision names both paths — the ENOTDIR rule did not widen to every failed read",
+    eisdirLean,
+  );
+  assert(
+    classicOnlyEnotdirRepo?.entry.driver === "classic" &&
+      classicOnlyEnotdirRepo.entry.failure === undefined &&
+      classicOnlyEnotdirRepo.entry.exitCode === EXIT.crash &&
+      classicOnlyEnotdirRepo.stateFile ===
+        path.join(notdirReadableRoot ?? "", ".pi", "work-state", "306.json"),
+    "a classic record whose read succeeds still takes the classic arm — driver classic, the classic path, and none of the lean arm's failure — so 304 cannot pass by every read being treated as absence",
+    classicOnlyEnotdirRepo,
   );
   // The arm the sibling suites cannot reach: an unreadable lean record with NO
   // classic record at all, asked for as the classic engine. It is the only shape
@@ -135,6 +224,8 @@ try {
 } finally {
   rmSync(root, { recursive: true, force: true });
   if (leanOnlyRoot) rmSync(leanOnlyRoot, { recursive: true, force: true });
+  if (notdirRoot) rmSync(notdirRoot, { recursive: true, force: true });
+  if (notdirReadableRoot) rmSync(notdirReadableRoot, { recursive: true, force: true });
 }
 
 process.exit(exit);

@@ -17,8 +17,11 @@
  * and the only thing a projection may assert about a run is what its own file
  * says. Three facts, one per arm:
  *
- *   - a classic record (readable or not) and no lean record → the classic
- *     projection, byte-unchanged, `driver: "classic"`;
+ *   - a classic record and no lean record → the classic projection,
+ *     byte-unchanged, `driver: "classic"`. A classic read that failed for any
+ *     reason other than `ENOENT`/`ENOTDIR` counts as a record, and
+ *     `ENOENT`/`ENOTDIR` are the absence codes (`readState` swallows the first
+ *     itself, this module reads the second);
  *   - a lean record and no classic record → this module's arms: a terminal run
  *     answers with its own code (0 / 10 / 11 through `leanIssueResult`), and a
  *     non-terminal one — the write-ahead a kill leaves — is `crashed` at 30. An
@@ -42,6 +45,11 @@
  * classic projection has never been able to say more about bytes it cannot
  * parse), while an unreadable LEAN record is `crashed`/30. The codes agree, so a
  * host's decision is the same either way; the divergence is the `status` word.
+ * Absence is decided by errno on both sides: on the classic side by this
+ * module's read (below), on the lean side by `loadRun`, and both read
+ * `ENOENT`/`ENOTDIR` — nothing at the path, or a parent that is a file — as
+ * "no record". Any other classic read failure is still a record, so a real
+ * fault is projected rather than reported as a run that never started.
  * `test-headless-lean-crash-projection-unreadable.ts` pins the two answers side
  * by side, and `test-headless-runner-result-document.ts` pins the classic one
  * through the shipped wedge projection, so neither answer is ever changed by an
@@ -79,6 +87,21 @@ function crashedFailure(message: string): ResultFailure {
 }
 
 /**
+ * Does a failed classic read mean there is no record at all?
+ *
+ * `ENOENT` (nothing at the path) and `ENOTDIR` (a parent turned out to be a
+ * file) are absence, the same pair `loadRun` returns `undefined` for on the
+ * lean side; every other errno says something went wrong while asking, which is
+ * not an answer about existence — so it stays a record and gets the classic
+ * arm's answer. `readState` itself only swallows `ENOENT`, so the `ENOTDIR`
+ * half reaches this module as a throw.
+ */
+function isAbsenceCode(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+/**
  * The crash entry for a lean issue whose record says the run never terminalized
  * — a non-terminal `run.state`, or a record the loader refused to read.
  *
@@ -111,15 +134,18 @@ export async function projectIssueFromRecords(
 ): Promise<Projection> {
   const classicFile = workStateFile(repoRoot, issue);
   const leanFile = leanStateFile(repoRoot, issue);
-  // `readState` throws on a classic file that is there and unreadable, and a
-  // throw here would cost the whole document — so an unreadable classic record
-  // still counts as a classic record (something wrote it) and is projected by the
-  // classic arm, which reports it `not-started` at 30 exactly as it always did.
-  // That word differs from the unreadable-LEAN arm's `crashed`, and stays the
-  // classic projection's own: pre-#2836 the classic arm could not say anything
-  // more about bytes it could not parse, and this module's rule is that a
-  // projection reports what its own file says. The code is 30 on both arms, so
-  // the host's action does not depend on the word.
+  // `readState` returns undefined only for `ENOENT`; a throw here would cost the
+  // whole document, and ENOTDIR (`.pi/work-state` or the issue name itself sits
+  // under a regular file, so there is no record to read) is as much an absence
+  // as ENOENT — the same pair `loadRun` treats as absence on the lean side. Any
+  // other failure (`EISDIR`, `EACCES`, garbage JSON, I/O) still counts as a
+  // classic record: something wrote it, and it is projected by the classic arm,
+  // which reports it `not-started` at 30 exactly as it always did. That word
+  // differs from the unreadable-LEAN arm's `crashed`, and stays the classic
+  // projection's own: pre-#2836 the classic arm could not say anything more about
+  // bytes it could not parse, and this module's rule is that a projection reports
+  // what its own file says. The code is 30 on both arms, so the host's action does
+  // not depend on the word.
   let classicExists = true;
   let classicEntry: IssueResult | undefined;
   try {
@@ -133,7 +159,7 @@ export async function projectIssueFromRecords(
       };
     }
   } catch (err) {
-    classicExists = (err as NodeJS.ErrnoException).code !== "ENOTDIR";
+    classicExists = !isAbsenceCode(err);
   }
   // `loadRun` returns undefined only when the file is not there at all. Anything
   // it throws — garbage JSON, a schema violation, an unreadable path — is a record
