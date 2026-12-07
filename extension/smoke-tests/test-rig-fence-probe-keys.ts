@@ -123,7 +123,9 @@ const json = (v: unknown): string => JSON.stringify(v);
     ["--work-tree=repo", "config", "user.name", "x"],
     ["--work-tree", "repo", "config", "user.name", "x"],
     ["--namespace", "ns", "config", "user.name", "x"],
-    ["--exec-path", "/usr/lib/git-core", "config", "user.name", "x"],
+    // Bare `--exec-path` takes no argument of its own (git's synopsis: `--exec-path[=<path>]`), so the
+    // path-bearing form has to be spelled with `=`; the separate-token form is pinned in block 6 below.
+    ["--exec-path=/usr/lib/git-core", "config", "user.name", "x"],
     ["--super-prefix", "", "config", "user.name", "x"],
     ["--config-env", "GIT_DIR=ENVVAR", "config", "user.name", "x"],
     ["--no-pager", "config", "user.name", "x"],
@@ -217,5 +219,75 @@ const json = (v: unknown): string => JSON.stringify(v);
     "an unclassifiable leading flag names no key, which the probe reads as unverified and never clean",
   );
 }
+
+// ── 5. An `alias.` definition on argv cannot be used to hide the verb. ──────────────────────
+//
+// Git resolves aliases AFTER the verb lookup, so `git -c alias.x=config x user.name y` RUNS a config
+// write while the classifier sees the verb `x` and calls it a read. Measured against the installed git:
+// the value lands in the local config. The fence therefore refuses any argv that DEFINES an alias on
+// its own command line — it does not resolve aliases, because a resolver would be a second git whose
+// answer can disagree with git's. See the module header of `hygiene-rig-config.ts` for what remains out
+// of reach.
+{
+  const aliasPrefixed: Array<readonly string[]> = [
+    ["-c", "alias.x=config", "x", "user.name", "y"],
+    ["-calias.x=config", "x", "user.name", "y"],
+    ["--config-env", "alias.x=ENVV", "x", "user.name", "y"],
+    ["--config-env=alias.x=ENVV", "x", "user.name", "y"],
+    // git's config keys are ASCII-case-insensitive, so the section name arrives upper-cased just as
+    // well and resolves to the same alias.
+    ["-c", "ALIAS.x=config", "x", "user.name", "y"],
+    ["-c", "Alias.x=config", "x", "user.name", "y"],
+  ];
+  for (const argv of aliasPrefixed) {
+    check(
+      writesRepoConfig(argv) === true,
+      `${json(argv)} defines an alias on argv, so it is refused as a write (${String(writesRepoConfig(argv))})`,
+    );
+    check(
+      keyOf(argv) === null,
+      `${json(argv)} names no key — an aliased verb is not a verb this file can key on (${json(keyOf(argv))})`,
+    );
+  }
+
+  // The rule is about `alias.`, not about `-c`. A fixture passes ordinary `-c` options on every commit
+  // it makes (`-c user.name=…`), and refusing those would stop the rigs rather than the escape.
+  check(
+    writesRepoConfig(["-c", "a.b=c", "log"]) === false,
+    `a NON-alias -c prefix still classifies by its verb (${String(writesRepoConfig(["-c", "a.b=c", "log"]))})`,
+  );
+  check(gitGlobalOptionSpan(["-c", "a.b=c", "log"]) === 2, "and still spans its two tokens");
+}
+// ── 6. `--exec-path` has an OPTIONAL value, so the bare form eats no token. ─────────────────
+//
+// git's own synopsis spells it `--exec-path[=<path>]`. Listed as value-taking, the bare form swallowed
+// the following verb as its "value", so `git --exec-path config user.name t` was classified by the token
+// AFTER the verb (`user.name`) and answered READ — the fence skipped it. The fence's direction is the one
+// that matters: a form git runs and the classifier calls a read is the escape, a form the classifier
+// calls a write only costs a refused fixture call.
+//
+// Both forms are therefore pinned as writes, and the reason each one is safe to refuse is measured
+// against the installed git rather than asserted: bare `--exec-path` prints the exec dir, exits 0 and
+// runs NO subcommand (so the argv writes nothing anywhere), and `--exec-path=<path>` runs the `config`
+// verb for real. Mutant: put `--exec-path` back in the value-taking table and the span rows answer 2 and
+// both write rows answer false — the bare form swallowing the verb, the `=<path>` form swallowing `config`.
+const optionalValueCases: Array<[readonly string[], number]> = [
+  [["--exec-path", "config"], 1],
+  [["--exec-path=/x", "config"], 1],
+];
+for (const [argv, want] of optionalValueCases) {
+  check(
+    gitGlobalOptionSpan(argv) === want,
+    `${json(argv)} spans ${String(want)} (${String(gitGlobalOptionSpan(argv))})`,
+  );
+}
+check(
+  writesRepoConfig(["--exec-path", "config", "user.name", "t"]) === true,
+  `git --exec-path config user.name t is refused as a config write (${String(writesRepoConfig(["--exec-path", "config", "user.name", "t"]))})`,
+);
+check(
+  writesRepoConfig(["--exec-path=/usr/lib/git-core", "config", "user.name", "t"]) === true,
+  "and so is the =<path> form, which git really does run",
+);
 
 process.exit(exit); /* the verdict of every row above */

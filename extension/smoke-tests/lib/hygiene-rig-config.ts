@@ -31,6 +31,11 @@
  *   mutant that removes only the proof reddens it through the symlinked-view case, where the target is
  *   a repository under another name. Neither removal is caught by the other's rows.
  *
+ * What stays OUT of the classifier's reach: an alias defined in a repository's own config files rather
+ * than on argv, which git resolves after the verb lookup and which this module cannot see without
+ * becoming a second git. The rigs build their own repositories and define no aliases, and the
+ * `GIT_CEILING_DIRECTORIES` ceiling above still bounds where such a write could land.
+ *
  * Lives in its own module because the rig, the listing rig and the fence's own suite all need it, and
  * the rig is at the size cap.
  */
@@ -82,11 +87,19 @@ export const REPO_CONFIG_WRITERS = ["config", "remote"];
  * Git parses global options before the verb, so `git -c k=v config user.name x` IS a config write and
  * `git -C dir remote set-url …` IS a remote write. Classifying on `argv[0]` alone calls both reads and
  * skips the fence, which is how a fixture could reach an enclosing config with a flag in front of it.
- * Value-taking globals are consumed with their value in both `--opt=value` and `--opt value` form.
+ * Value-taking globals are consumed with their value in both `--opt=value` and `--opt value` form. An
+ * option whose value is OPTIONAL in git's own synopsis (`--exec-path[=<path>]`) is valueless here, or
+ * the bare form swallows the verb and the call behind it is read as the value.
  *
  * FAILS CLOSED: a leading `-`-prefixed token this table does not know returns `null`, which every
  * caller reads as "assume the write" rather than "assume the read". A new global option therefore
  * costs a refused fixture call, never an ungated write.
+ *
+ * A `-c` / `--config-env` that DEFINES an alias returns `null` for the same reason. Git resolves aliases
+ * AFTER the verb lookup, so `git -c alias.x=config x user.name y` runs a config write while the verb the
+ * classifier can see is `x`; resolving it would mean reimplementing git's alias lookup, and a second git
+ * can disagree with the real one. Refusing every argv that carries its own alias definition costs a
+ * fixture that defines none (see the module header for what that leaves unguarded).
  */
 export function gitGlobalOptionSpan(argv: readonly string[]): number | null {
   let i = 0;
@@ -101,6 +114,9 @@ export function gitGlobalOptionSpan(argv: readonly string[]): number | null {
     if (short) {
       // `-pP` is two valueless flags; `-ca=b` is one flag with a glued value — both span this one token.
       const letter = token.slice(0, 2);
+      // The glued spelling of an alias definition (`-calias.x=config`) never reaches the long-option arm
+      // below, so it is refused here as well: one rule, both spellings, neither steppable past.
+      if (letter === "-c" && definesAlias(token.slice(2))) return null;
       if (
         !VALUE_TAKING_GLOBAL_OPTIONS.includes(letter) &&
         !VALUELESS_GLOBAL_OPTIONS.includes(letter)
@@ -115,8 +131,32 @@ export function gitGlobalOptionSpan(argv: readonly string[]): number | null {
       continue;
     }
     if (VALUE_TAKING_GLOBAL_OPTIONS.includes(name)) {
+      // An alias defined on the command line is not a global option the classifier can reason about — it
+      // renames the verb git will run. Checked before the span, so both the glued (`-calias.x=config`) and
+      // the separate (`-c alias.x=config`) spellings refuse, and neither can be stepped past.
+      // `-C`/`--super-prefix` take a path, never a config key, so only the two config globals are asked.
+      if (CONFIG_ALIAS_DEFINERS.includes(name)) {
+        // The assignment sits after `=` in this token (`-calias.x=c`, `--config-env=alias.x=E`), or in the
+        // whole next token (`-c alias.x=c`). The leading `-` filter above already rules out a following
+        // flag standing in for the value, so an absent one (end of argv) simply defines nothing.
+        const value = eq === -1 ? (argv[i + 1] ?? "") : token.slice(eq + 1);
+        if (definesAlias(value)) return null;
+      }
       // `--opt=value` carries its value in the token; `--opt value` carries it in the next one.
       i += token.includes("=") ? 1 : 2;
+      continue;
+    }
+    // `--exec-path` is spelled with an OPTIONAL value in git's synopsis — `--exec-path[=<path>]` — so it
+    // belongs to neither table: the `=<path>` form carries its value in the token and spans one token,
+    // and the bare form consumes no argument of its own, so whatever follows it is the verb as far as
+    // this classifier can tell. That is what makes `["--exec-path","config","user.name","t"]` a write;
+    // listing the option as value-taking made the bare form swallow the verb and report the call behind
+    // it as a read. git's own behaviour, measured against the installed git: the `=<path>` form runs the
+    // subcommand for real (it is the one that writes), and bare `--exec-path` prints the exec dir, exits
+    // 0 and runs NO subcommand, so the bare form with a verb behind it has no observable outcome to
+    // classify. Both are refused; only one of them could ever have written.
+    if (name === "--exec-path") {
+      i++;
       continue;
     }
     return null;
@@ -141,17 +181,33 @@ const VALUELESS_GLOBAL_OPTIONS = [
   "--no-advice",
 ];
 
-/** Globals whose value is the token after them, or sits after `=` in the same token. */
+/**
+ * Globals whose value is the token after them, or sits after `=` in the same token.
+ *
+ * `--exec-path` is spelled with an OPTIONAL value in git's synopsis — `--exec-path[=<path>]` — so it gets
+ * its own arm below rather than a place in either table: with `=` it carries the path and spans one
+ * token; bare it takes NO following token (git prints the exec dir and exits), and listing it as
+ * value-taking made the bare form swallow the verb and report the config write behind it as a read.
+ */
 const VALUE_TAKING_GLOBAL_OPTIONS = [
   "-c",
   "-C",
   "--git-dir",
   "--work-tree",
   "--namespace",
-  "--exec-path",
   "--super-prefix",
   "--config-env",
 ];
+
+/** The globals whose value is a config key, and can therefore define an alias. */
+const CONFIG_ALIAS_DEFINERS = ["-c", "--config-env"];
+
+/** Does this config assignment set a key in git's `alias.` section? Keys there are ASCII-case-insensitive. */
+function definesAlias(assignment: string): boolean {
+  // The glued short form (`-calias.x=c`) reaches here with its own `-c` still attached, because that
+  // spelling puts the value in the same token as the letter.
+  return assignment.replace(/^-c/, "").toLowerCase().startsWith("alias.");
+}
 
 /** Is this argv one of the calls that write a repository's own configuration?
  *
