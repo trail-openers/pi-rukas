@@ -154,10 +154,7 @@ function parked(reason: string): WorkState {
       resetVisibilityCacheForTests();
       const f = forge();
       const first = await run(dir, f.exec);
-      assert(
-        first.ok === true && f.remote.sha === FIRST,
-        "the first push publishes the branch",
-      );
+      assert(first.ok === true && f.remote.sha === FIRST, "the first push publishes the branch");
       assert(
         !f.remote.pushes[0]?.some((a) => a.startsWith("--force-with-lease")),
         "a branch this run never pushed is pushed without a lease (a plain push)",
