@@ -117,8 +117,8 @@ export async function projectIssueFromRecords(
         exitCode: isTerminalState(state) ? exitCodeForState(state) : EXIT.crash,
       };
     }
-  } catch {
-    classicExists = true;
+  } catch (err) {
+    classicExists = (err as NodeJS.ErrnoException).code !== "ENOTDIR";
   }
   // `loadRun` returns undefined only when the file is not there at all. Anything
   // it throws — garbage JSON, a schema violation, an unreadable path — is a record
