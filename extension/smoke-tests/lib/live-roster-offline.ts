@@ -93,10 +93,11 @@ const REGEXP_ESCAPES: Record<"s" | "S" | "n" | "(" | "{" | "b" | "/" | "*", stri
  * stays inside the body instead of eating the terminator. Slash is an ordinary
  * body character — the exclusion is the two-character terminator, never `/`
  * alone — so a URL, a `src/foo.ts` path or a nested opener inside the
- * documentation stays inside the body. The body is a negated `\s\S` class
- * under a lookahead, not the shorter character-class spelling of the same
- * exclusion: the latter would put the comment terminator itself into this
- * file and make it match its own scanner.
+ * documentation stays inside the body. The body is built as a lookahead over
+ * the escaped terminator plus a negated whitespace/non-whitespace class, not
+ * as the shorter character-class spelling of the same exclusion: the latter
+ * would write the comment terminator into this file and make it match its own
+ * scanner.
  */
 const BLOCK_OPEN = [REGEXP_ESCAPES["/"], REGEXP_ESCAPES["*"]].join("");
 const BLOCK_BODY = [
