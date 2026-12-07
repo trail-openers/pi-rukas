@@ -6,7 +6,7 @@
  * line under the 500-line limit, and a role-scoped registration does not
  * belong in the file that owns the verdict-resolution machinery anyway.
  *
- * ## Why the parent needs its own call for the hygiene guard
+ * ## Why the parent needs its own call for the hygiene and config-write guards
  *
  * `registerModeIndependentGuards` (subagent-guard-guards.ts) is the block the
  * CHILD entry points call — the companion (`child-guards.ts`, trust-mode
@@ -20,10 +20,18 @@
  * reach both sites (a strict child loaded with the full extension AND the
  * companion), the guard is idempotent per process — see its header, and
  * `test-public-hygiene-guard.ts`'s double-registration case.
+ *
+ * The shared-config write guard (#2880) needs the same two-site shape for the
+ * same reason: the issue commits to judging every role that has a bash, and the
+ * PM's bash is the one the child block never reaches. `registerPmBashGuard` is
+ * not the carrier — it is armed only while PM mode is active and judges
+ * allowlist membership, not this rule — so the guard is registered here, with the
+ * child block's copy behind the same per-process flag.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execp } from "./exec.ts";
+import { registerGitConfigWriteGuard } from "./git-config-write-guard.ts";
 import { registerPublicHygieneGuard } from "./public-hygiene-guard.ts";
 
 /**
@@ -38,4 +46,9 @@ export function registerParentGuards(pi: ExtensionAPI): void {
   // scan silently never ran, because a guard with no executor reports the push
   // range as "not read" and the pass-for-no-executor branch lets it through.
   registerPublicHygieneGuard(pi, { execFn: execp });
+  // #2880 — the same shared-config write rule the child block carries, for the
+  // parent session. One predicate, two sites, one hook per process: the flag in
+  // `git-config-write-guard.ts` is what keeps a strict child that reaches both
+  // sites from installing the rule twice.
+  registerGitConfigWriteGuard(pi);
 }
