@@ -6,11 +6,17 @@
  * fix has to be measured against, because the rule was reached through five rounds of
  * content-judging and each round had a shape that cleared a call the shipped guard refuses.
  *
- * All three narrow the flag by rewriting the WORDS the shipped scan reads — the only way to
+ * All four narrow the flag by rewriting the WORDS the shipped scan reads — the only way to
  * reach the pre-fix shape without editing the shipped module — and each leaves standing the
  * spellings the pre-fix matcher did know. A mutant that cleared everything would be no guard
  * rather than the pre-fix shape, so the rows that must stay refused are as much the check as
  * the rows that must clear.
+ *
+ * Three of the four take the long flag away in one of its forms (mutant 7 removes the rule,
+ * 8 the abbreviations, 10 the `=` form of an abbreviation); the fourth (9) takes away the
+ * glued operand. Their bodies share the shipped classifier, resolver and predicate and differ
+ * only in which spellings their `narrowTo*` rewrite hides, so a shared driver would be a
+ * single shape checked four times — four pre-fix shapes, four red sets, four controls.
  *
  * Each narrowing's regexes are matched against the command text the fixture materialised, so
  * a doubled escape in one of them would make it match nothing and the SHIPPED detector would
@@ -164,6 +170,59 @@ export async function judgeWithExactNameDetector(
   for (const call of gitCallsWithExactNameDetector(command)) {
     // Same faithful pre-fix reading as `judgeWithSplitRuleOff`: the narrowed detector had no
     // unreadable branch either, so a word it could not read was no flag and no refusal.
+    if (call.unlexable) continue;
+    if (gitConfigWriteCall(call.args).verdict !== "write") continue;
+    const r = await resolveTarget(call, cwd, ask, process.env, contextOf(main));
+    if (r.answer === "outside") continue;
+    return {
+      refused: {
+        reason: r.why ?? "refused",
+        token: r.answer === "inside" ? "git config/remote" : NOT_JUDGED,
+      },
+    };
+  }
+  return {};
+}
+
+/**
+ * Mutant 10 — the detector knows the `=` form of the EXACT name only.
+ *
+ * The shape immediately before this wave: the long arm carried the whole name with its
+ * operand glued (`/^--split-string=(.*)$/`) alongside the spaced prefix grammar, so real `env`
+ * — whose clap abbreviation matching takes the `=` form of EVERY abbreviation — execed
+ * `--split=VALUE`, `--sp=VALUE` and `--s=VALUE` while the detector saw no flag at all. The red
+ * is the `=`-of-abbreviation family alone: the spaced abbreviations, the exact `=` form and the
+ * bare cluster all stay refused under this matcher, which is what separates it from mutants 8
+ * and 9.
+ */
+export function gitCallsWithExactInlineName(command: string): GitCallFound[] {
+  throwIfNotShaped();
+  return gitCalls(narrowToExactInlineName(command));
+}
+
+/**
+ * The `=`-of-abbreviation spellings the exact-inline matcher never saw, written the way it
+ * read them: an ordinary option word with no operand, so the glued payload was never read.
+ * The spaced words (`--sp …`), the exact `--split-string=` and the clusters are left standing —
+ * those are the spellings this matcher still refuses.
+ */
+function narrowToExactInlineName(command: string): string {
+  return command.replace(/(^|\s)--s(?![\s=])(?:[^\s'"]+|'[^']*'|"[^"]*")/g, "$1-o");
+}
+
+/**
+ * The shipped predicate over the exact-inline detector: the rows the pre-wave shape cleared,
+ * with the shipped resolver and predicate doing the rest.
+ */
+export async function judgeWithExactInlineName(
+  command: string,
+  cwd: string,
+  main: string,
+): Promise<{ refused?: { reason: string; token: string } }> {
+  throwIfNotShaped();
+  const ask = shippedExecutor();
+  for (const call of gitCallsWithExactInlineName(command)) {
+    // Same faithful pre-fix reading as the other two: this matcher had no unreadable branch.
     if (call.unlexable) continue;
     if (gitConfigWriteCall(call.args).verdict !== "write") continue;
     const r = await resolveTarget(call, cwd, ask, process.env, contextOf(main));

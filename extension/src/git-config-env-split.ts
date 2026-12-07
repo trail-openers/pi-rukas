@@ -52,10 +52,12 @@
  * directory under the system temp dir, with a harmless payload only — no git was run for
  * this table. env accepts the flag as the short `-S` (alone, in a cluster before or after
  * `i`/`0`/`a`, glued to its value or spaced) and the long `--split-string` (bare, or with
- * its value glued after `=`). Its clap abbreviation matching accepts the spaced operand for
- * EVERY prefix down to `--s`, and accepts the `=` form for the exact name only. So the
- * detector below recognises the exact long name (bare or `=`), every `--s…` prefix of it,
- * and any short cluster carrying a capital `S`. A word the lexer marked dynamic is never
+ * its value glued after `=`). Its clap abbreviation matching accepts BOTH operand spellings
+ * — the spaced word and the value glued after `=` — for EVERY prefix down to `--s`, so
+ * `--split=VALUE` execs `VALUE` exactly as `--split-string=VALUE` does. So the detector below
+ * asks one question of any long word: is what precedes its `=` a prefix of `split-string`?
+ * That covers the exact name bare or `=`, every `--s…` prefix bare or `=`, and any short
+ * cluster carrying a capital `S`. A word the lexer marked dynamic is never
  * called the flag — env's option walk had already stopped at it, and the dynamic-option arm
  * above refuses that call instead.
  */
@@ -70,15 +72,13 @@ import { commandName } from "./write-fence-bash-split.ts";
  */
 const SPLIT_LONG = /^--s(?:p(?:l(?:i(?:t(?:-(?:s(?:t(?:r(?:i(?:n(?:g)?)?)?)?)?)?)?)?)?)?)?$/;
 
-/** The operand the long flag carries on its own letters. */
-const LONG_INLINE = /^--split-string=(.*)$/s;
-
 /**
  * Whether one word of env's option prefix is a split-string flag in some spelling.
  *
  * The word's TEXT is the whole question: an option word beginning with a capital `S`
  * carries everything after that `S` as the string env will split, and an abbreviation of
- * the long name takes its operand from the next word or after its own `=`.
+ * the long name takes its operand from the next word or after its own `=` — clap matches the
+ * `=` form for every abbreviation, not only the exact name.
  *
  * A dynamic word is never called the flag by name: a run-time value cannot be read as a
  * cluster, and env's option walk had already stopped at it. The call that carries such a
@@ -88,7 +88,11 @@ const LONG_INLINE = /^--split-string=(.*)$/s;
  */
 function splitFlagWord(text: string): boolean {
   if (text.includes("$") || text.includes("`")) return false;
-  if (text.startsWith("--")) return SPLIT_LONG.test(text) || LONG_INLINE.test(text);
+  // The `=` form is the same flag as the spaced one: env's clap matching takes any prefix of
+  // `split-string` down to `--s` with its operand glued, so the tail after `=` is dropped and
+  // the one prefix test below is asked of what precedes it. A word with no `=` is unchanged
+  // here and reads as itself.
+  if (text.startsWith("--")) return SPLIT_LONG.test(text.split("=")[0] ?? "");
   // A short cluster carrying `S` — `-S`, `-iS`, `-SVALUE`, `-iSVALUE`, `-0S`, `-Sn`, and the
   // one word the lexer produces for `env -S'git config x'`. An option word beginning with any
   // letter before `S` other than `S` itself (`-s`, `-v`, `-i`, `-0`) is env's own flag and

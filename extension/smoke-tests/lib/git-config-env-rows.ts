@@ -94,6 +94,40 @@ export const ENV_REFUSED: RefuseRow[] = [
     command: "env --split-string 'git config user.name x'",
     cwd: "nonrepo",
   },
+  // The `=` form of the abbreviations. Real `env` (measured from a throwaway under the system
+  // temp dir, /bin/echo payload only) takes the operand glued after `=` for EVERY prefix down
+  // to `--s`, so `env --split= 'git config …'` splits and execs it while a matcher that carried
+  // the exact long name sees no flag at all and reports no git call.
+  {
+    label: "the --split= form, refused by the flag alone",
+    command: "env --split= 'git config user.name j'",
+    cwd: "nonrepo",
+  },
+  {
+    label: "the --sp= form, refused by the flag alone",
+    command: "env --sp= 'git config user.name j'",
+    cwd: "nonrepo",
+  },
+  {
+    label: "the shortest abbreviation --s=, refused by the flag alone",
+    command: "env --s= 'git config user.name j'",
+    cwd: "nonrepo",
+  },
+  {
+    label: "the --split-strin= form, refused by the flag alone",
+    command: "env --split-strin= 'git config user.name j'",
+    cwd: "nonrepo",
+  },
+  {
+    label: "the whole long name with its value after =, refused by the flag alone",
+    command: "env --split-string= 'git config user.name j'",
+    cwd: "nonrepo",
+  },
+  {
+    label: "an abbreviation with its operand glued straight after =, no spaces at all",
+    command: "env --split='git config user.name j'",
+    cwd: "main",
+  },
   {
     // ACCEPTED OVER-REFUSAL, stated in the rule: the payload is never judged, so a call that
     // writes nothing and names no git is refused with the ones that do.

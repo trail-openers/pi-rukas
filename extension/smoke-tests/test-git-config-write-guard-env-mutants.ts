@@ -2,11 +2,15 @@
  * test-git-config-write-guard-env-mutants — the `env` split-string guard observed FAILING.
  *
  * The structural rule of `src/git-config-env-split.ts` refuses any `env` call carrying the
- * split-string flag, whatever its payload says. This file is the red that proves it: three
- * pre-fix shapes (`lib/git-config-guard-env-mutant.ts`) are asked the question the shipped
- * guard answers "refuse" for, and must NOT refuse. Each mutant changes one decision about
- * which spellings of the flag the scan can see; the classifier, the resolver and the
- * registered hook are the shipped ones.
+ * split-string flag, whatever its payload says. Four pre-fix shapes (`lib/git-config-guard-env-mutant.ts`) are
+ * asked the question the shipped guard answers "refuse" for, and must NOT refuse. Each mutant
+ * changes one decision about which spellings of the flag the scan can see; the classifier, the
+ * resolver and the registered hook are the shipped ones.
+ *
+ * The `E10` block at the end is the other half of the same question: it executes the grammar
+ * table of `lib/git-config-env-grammar.ts` against the shipped `isSplitStringFlag`, so a
+ * spelling the table claims and the function denies (or a non-flag the function grabs) reddens
+ * here instead of staying prose.
  *
  * Every red row carries its shipped control beside it — a mutant that clears a call the
  * shipped guard also clears is not a red, it is a row that tests nothing. Where a row needs
@@ -16,8 +20,11 @@
  */
 
 import { buildGitConfigFixture, materialise, removeGitConfigFixture } from "./lib/git-config-guard-fixture.ts";
+import { NOT_FLAGS, PREFIX_ONLY_ACCEPTED, SPLIT_ACCEPTED } from "./lib/git-config-env-grammar.ts";
+import { isSplitStringFlag } from "../src/git-config-env-split.ts";
 import {
   judgeWithExactNameDetector,
+  judgeWithExactInlineName,
   judgeWithSpacedOnlyDetector,
   judgeWithSplitRuleOff,
 } from "./lib/git-config-guard-env-mutant.ts";
@@ -316,6 +323,127 @@ async function hookBlocks(command: string): Promise<boolean> {
   check(
     spaced.refused !== undefined,
     "E9: the spaced spelling the narrowed detector knew is still refused",
+  );
+}
+
+// ============================================================
+// E10. Mutant 10: a detector that knows the `=` form of the EXACT name only.
+// ============================================================
+//
+// The true pre-wave shape of the long arm: `/^--split-string=(.*)$/` next to the spaced prefix
+// grammar. Real `env` (uutils coreutils 0.10, measured from a throwaway under the system temp
+// dir with an /bin/echo payload) accepts the `=` form of EVERY abbreviation, so
+// `--split=VALUE` split and execed VALUE while the detector saw no flag. The red is that
+// family alone — hence its own mutant, since mutants 8 and 9 already take the spaced
+// abbreviations and the glued cluster away and could not isolate this one.
+{
+  const eqRows = PREFIX_ONLY_ACCEPTED.filter((w) => w.includes("=")).map((w) => w.replace("=echo", "="));
+  check(eqRows.length >= 10, `E10: the table carries 10+ \`-form abbreviations (${eqRows.length})`);
+  // `env --split= 'git config …'` is the attack: with the flag unseen the classifier reports
+  // NO git call at all, which is exactly the miss this wave closes.
+  // The red rows are aimed at the VERIFIED throwaway and judged from the OUTSIDE directory —
+  // the measurement mutants 8 and 9 made: judged from the checkout the resolver answers
+  // `inside` for a call whose flag the pre-fix scan never saw, so the row would refuse under
+  // every mutant and test nothing. Aimed outside, the flag rule is the only thing between the
+  // call and `.git/config`. The payload is the split string env re-splits and execs.
+  const outsideRows: Array<[string, string]> = [
+    ["env --split=GIT_DIR=@outside/.git git config user.name j", "outside"],
+    ["env --sp='GIT_DIR=@outside/.git git config user.name j'", "outside"],
+    ["env --s=GIT_DIR=@outside/.git git config user.name j", "outside"],
+    ["env --split-strin='GIT_DIR=@outside/.git git config user.name j'", "outside"],
+    ["env --split-str=GIT_DIR=@outside/.git git config user.name j", "outside"],
+    ["env --split-st='GIT_DIR=@outside/.git git config user.name j'", "outside"],
+    ["env --spl=GIT_DIR=@outside/.git git config user.name j", "outside"],
+    ["env --spli='GIT_DIR=@outside/.git git config user.name j'", "outside"],
+    ["env --split-=GIT_DIR=@outside/.git git config user.name j", "outside"],
+    ["env --split-s='GIT_DIR=@outside/.git git config user.name j'", "outside"],
+    ["env --split-stri=GIT_DIR=@outside/.git git config user.name j", "outside"],
+    ["env --split-string='GIT_DIR=@outside/.git git config user.name j'", "outside"],
+  ].map(([c, role]) => [materialise(c, fx), role] as [string, string]);
+  let red = 0;
+  for (const [command, role] of outsideRows) {
+    const cwd = role === "main" ? fx.main : fx.outside;
+    const shippedVerdict = await shipped(command, cwd);
+    check(
+      shippedVerdict.refused !== undefined,
+      `E10 control: the shipped guard refuses ${JSON.stringify(command)}`,
+    );
+    check(
+      await hookBlocks(command),
+      `E10 control: the registered hook blocks ${JSON.stringify(command)}`,
+    );
+    const before = await judgeWithExactInlineName(command, cwd, fx.main);
+    if (before.refused === undefined) red++;
+    check(
+      before.refused === undefined,
+      `E10: the exact-inline detector clears the \`=-of-abbreviation call (observed red; ${JSON.stringify(command)})`,
+    );
+  }
+  check(red >= 10, `E10: the exact-inline detector is red on 10+ rows (observed ${red})`);
+  // The predicate's own answer for the typed form of the attack, both halves: `env --split=
+  // 'git config …'` carries a flag the pre-wave detector did not see, and the shipped
+  // classifier reports no git call at all once that flag is unseen.
+  for (const flag of eqRows) {
+    const command = materialise(`env ${flag} 'git config user.name j'`, fx);
+    const shippedVerdict = await shipped(command, fx.main);
+    check(
+      shippedVerdict.refused !== undefined,
+      `E10 control: the shipped guard refuses the typed form ${JSON.stringify(command)}`,
+    );
+    check(
+      await hookBlocks(command),
+      `E10 control: the registered hook blocks the typed form ${JSON.stringify(command)}`,
+    );
+    const before = await judgeWithExactInlineName(command, fx.main, fx.main);
+    check(
+      before.refused === undefined,
+      `E10: the exact-inline detector sees no flag in the typed form (observed red; ${JSON.stringify(command)})`,
+    );
+  }
+  // The controls that make this a pre-fix shape and not no guard: the spellings the exact-inline
+  // matcher still knew stay refused under it — the exact long name with its value glued after
+  // `=`, and the exact long name spaced. Each carries a `GIT_DIR=` naming the checkout, so
+  // something refuses it under this matcher too; the row is the evidence that the matcher still
+  // refuses the spellings it knew, and the reason for the refusal is the shipped resolver's.
+  for (const command of [
+    "env --split-string=GIT_DIR=@gitdir git config user.name j",
+    "env --split-string GIT_DIR=@gitdir git config user.name j",
+    // The spaced abbreviation and the spaced short cluster are NOT controls here: behind them the
+    // pre-wave scan saw `env git config …`, whose head is a program called `git config …` that no
+    // `env` can find — a miss of mutant 8's and 9's families, not of this one.
+  ].map((c) => materialise(c, fx))) {
+    const before = await judgeWithExactInlineName(command, fx.main, fx.main);
+    check(
+      before.refused !== undefined,
+      `E10: the spelling the exact-inline detector knew stays refused (${JSON.stringify(command)})`,
+    );
+  }
+}
+
+// ============================================================
+// E11. The grammar table is executed against the shipped detector.
+// ============================================================
+//
+// `lib/git-config-env-grammar.ts` is the measured grammar of the flag. Until this block it
+// was prose: nothing imported it, so a row could claim the flag in a spelling the function
+// denies, or claim a non-flag the function grabs, and the suite stayed green. Every entry of
+// each list is asked of `isSplitStringFlag` here.
+{
+  for (const word of SPLIT_ACCEPTED) {
+    check(
+      isSplitStringFlag(word),
+      `E11: SPLIT_ACCEPTED calls ${JSON.stringify(word)} the flag (real env accepts it)`,
+    );
+  }
+  for (const word of NOT_FLAGS) {
+    check(
+      !isSplitStringFlag(word),
+      `E11: NOT_FLAGS refuses to call ${JSON.stringify(word)} the flag (real env rejects it)`,
+    );
+  }
+  check(
+    SPLIT_ACCEPTED.length >= 30 && NOT_FLAGS.length >= 10,
+    `E11: both halves of the table are exercised (${SPLIT_ACCEPTED.length} flags, ${NOT_FLAGS.length} non-flags)`,
   );
 }
 
