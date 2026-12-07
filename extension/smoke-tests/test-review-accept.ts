@@ -21,6 +21,7 @@ import {
 } from "../scripts/review-accept.ts";
 import { registerReviewAcceptGuard, reviewStateRefusal } from "../src/review-accept-guard.ts";
 import { FINDINGS_FILE } from "../src/review-state-path.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import {
   type FindingRun,
   readBranchRows,
@@ -212,65 +213,92 @@ const D = String.fromCharCode(36);
 const bashRefused = (c: string): boolean =>
   reviewStateRefusal("bash", { command: c }) !== undefined;
 
-const STORE_PATH = `~/.pi/agent/${STATE_LEAF}/deadbeef01234567/${FINDINGS_FILE}`;
-for (const c of [
-  `cat ${STORE_PATH}`,
-  `cp /tmp/x ${STORE_PATH}`,
-  `echo ${FINDINGS_FILE}`,
-  // A path built in a variable is still the store's path (#1764 criterion 6).
-  `F=${STORE_PATH}; cat $F`,
-  `export F=~/.pi/agent/${STATE_LEAF}; ls ${D}{F}`,
-  // A runtime writing the store by its basename names the store, so the path
-  // guard refuses it — the row the old shell-semantics guard refused for a
-  // SHAPE, this one refuses for the NAME.
-  "node -e \"require('fs').writeFileSync('review-findings.json','{}')\"",
-]) {
-  assert(bashRefused(c), `guard: refuses a command naming the store — ${c.slice(0, 48)}`);
-}
-for (const c of [
-  "git status",
-  "bun test smoke-tests/test-review-accept.ts",
-  'git commit -m "feat: review-accept guard"',
-  'git commit -m "docs: review-accept flow"',
-  "git diff HEAD -- extension/src/review-accept-guard.ts",
-  // #1764 — the operator CLI spelled by an agent is NOT this guard's business: the
-  // script lives in the repository, so refusing its name would refuse the prose that
-  // discusses it (criterion 12). The CLI's own agent-context check refuses it, and
-  // test-review-accept-layers.ts asserts that layer.
-  "bun extension/scripts/review-accept.ts feat/x deadbeef --reason 'a reason that is long enough'",
-  "cd extension && bunx tsx scripts/review-accept.ts main 0123abcd --reason y",
-  "git show HEAD:README.md --output=/tmp/readme.txt",
-  'gh pr create --body "Adds the review-accept acceptance path"',
-  "echo review-acceptance-notes",
-  "gh pr view 1105",
-  "glab mr view 12",
-]) {
-  assert(
-    !bashRefused(c),
-    `guard: an ordinary command is never refused — ${c.slice(0, 48)}`,
-  );
-}
+// The `~`-relative spellings are refused only where they describe the store, so
+// the suite states the home the guard is judging rather than inheriting the
+// machine's: a `PI_AGENT_DIR` (or a `HOME`) the sandbox or an operator exported
+// elsewhere drops every `~/.pi/agent/...` spelling out of the root list, and the
+// rows below then fail on a host property instead of on the guard.
+const GUARD_HOME = mkdtempSync(path.join(os.tmpdir(), "review-accept-home-"));
+const AGENT_DIR = path.join(GUARD_HOME, ".pi", "agent");
+/** The store's root under the home this block builds, as the guard itself spells it. */
+const STATE_ROOT = path.join(AGENT_DIR, STATE_LEAF);
+const TILDE = "~";
+/**
+ * The rows with their own home pinned. Every command goes through here so no
+ * row is judged against a home this suite did not write: `HOME` is the home the
+ * guard expands `~`, `$HOME` and `${HOME}` against, and `PI_AGENT_DIR` the root
+ * it resolves the store to — this block makes them one and the same directory.
+ */
+const withGuardHome = async <T>(body: () => Promise<T> | T): Promise<T> =>
+  await withEnv({ HOME: GUARD_HOME, PI_AGENT_DIR: AGENT_DIR }, body);
 
-const handlers: Record<string, (e: unknown, c: unknown) => Promise<unknown>> = {};
-registerReviewAcceptGuard({
-  on: (ev: string, fn: (e: unknown, c: unknown) => Promise<unknown>) => {
-    handlers[ev] = fn;
-  },
-} as never);
-const verdict = (await handlers.tool_call?.(
-  {
-    toolName: "bash",
-    input: { command: `cat ~/.pi/agent/${STATE_LEAF}/k/t/${FINDINGS_FILE}` },
-  },
-  {},
-)) as { block?: boolean } | undefined;
-assert(
-  verdict?.block === true,
-  "guard: the tool_call hook blocks the agent bash invocation in every mode",
-);
-const allowed = (await handlers.tool_call?.({ toolName: "read", input: {} }, {})) as
-  | { block?: boolean }
-  | undefined;
-assert(allowed === undefined, "guard: non-bash tools pass through");
+const STORE_PATH = `${TILDE}/.pi/agent/${STATE_LEAF}/deadbeef01234567/${FINDINGS_FILE}`;
+await withGuardHome(async () => {
+  for (const c of [
+    `cat ${STORE_PATH}`,
+    `cp /tmp/x ${STORE_PATH}`,
+    `echo ${FINDINGS_FILE}`,
+    // A path built in a variable is still the store's path (#1764 criterion 6).
+    `F=${STORE_PATH}; cat $F`,
+    `export F=${TILDE}/.pi/agent/${STATE_LEAF}; ls ${D}{F}`,
+    // The same rule asked of the absolute spelling of the home this block built:
+    // what the store's own resolver calls it, not a literal the suite invented.
+    `export F=${STATE_ROOT}; ls ${D}{F}`,
+    // A runtime writing the store by its basename names the store, so the path
+    // guard refuses it — the row the old shell-semantics guard refused for a
+    // SHAPE, this one refuses for the NAME.
+    "node -e \"require('fs').writeFileSync('review-findings.json','{}')\"",
+  ]) {
+    assert(bashRefused(c), `guard: refuses a command naming the store — ${c.slice(0, 48)}`);
+  }
+
+  for (const c of [
+    "git status",
+    "bun test smoke-tests/test-review-accept.ts",
+    'git commit -m "feat: review-accept guard"',
+    'git commit -m "docs: review-accept flow"',
+    "git diff HEAD -- extension/src/review-accept-guard.ts",
+    // #1764 — the operator CLI spelled by an agent is NOT this guard's business: the
+    // script lives in the repository, so refusing its name would refuse the prose that
+    // discusses it (criterion 12). The CLI's own agent-context check refuses it, and
+    // test-review-accept-layers.ts asserts that layer.
+    "bun extension/scripts/review-accept.ts feat/x deadbeef --reason 'a reason that is long enough'",
+    "cd extension && bunx tsx scripts/review-accept.ts main 0123abcd --reason y",
+    "git show HEAD:README.md --output=/tmp/readme.txt",
+    'gh pr create --body "Adds the review-accept acceptance path"',
+    "echo review-acceptance-notes",
+    "gh pr view 1105",
+    "glab mr view 12",
+  ]) {
+    assert(
+      !bashRefused(c),
+      `guard: an ordinary command is never refused — ${c.slice(0, 48)}`,
+    );
+  }
+
+  const handlers: Record<string, (e: unknown, c: unknown) => Promise<unknown>> = {};
+  registerReviewAcceptGuard({
+    on: (ev: string, fn: (e: unknown, c: unknown) => Promise<unknown>) => {
+      handlers[ev] = fn;
+    },
+  } as never);
+  const verdict = (await handlers.tool_call?.(
+    {
+      toolName: "bash",
+      input: { command: `${TILDE}/.pi/agent/${STATE_LEAF}/k/t/${FINDINGS_FILE}` },
+    },
+    {},
+  )) as { block?: boolean } | undefined;
+  assert(
+    verdict?.block === true,
+    "guard: the tool_call hook blocks the agent bash invocation in every mode",
+  );
+  const allowed = (await handlers.tool_call?.({ toolName: "read", input: {} }, {})) as
+    | { block?: boolean }
+    | undefined;
+  assert(allowed === undefined, "guard: non-bash tools pass through");
+});
+
+rmSync(GUARD_HOME, { recursive: true, force: true });
 
 process.exit(exit);

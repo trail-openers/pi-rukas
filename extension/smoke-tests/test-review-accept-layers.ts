@@ -128,6 +128,18 @@ assert(
 
 const STATE_LEAF = "review-state";
 const D = String.fromCharCode(36);
+// The `~`-relative spellings are refused only where they describe the store, so
+// the guard's roots are resolved against a home THIS suite wrote: a
+// `PI_AGENT_DIR` (or a `HOME`) the sandbox or an operator exported elsewhere
+// drops every `~/.pi/agent/...` spelling from the root list, and the rows below
+// would then be decided by the machine rather than by the guard. The store is
+// resolved under the same pinned root, so the absolute spelling the rows name is
+// the directory the resolver itself uses.
+const GUARD_HOME = mkdtempSync(path.join(os.tmpdir(), "review-accept-layers-home-"));
+const AGENT_ROOT = path.join(GUARD_HOME, ".pi", "agent");
+process.env.HOME = GUARD_HOME;
+process.env.PI_AGENT_DIR = AGENT_ROOT;
+resetFindingsStateCache();
 const stateRoot = reviewStateRoots()[0] ?? "";
 const ROOTS = reviewStateRoots();
 const bashRefused = (c: string): boolean =>
@@ -160,6 +172,8 @@ for (const c of [
   `cat ${stateRoot}/${"k"}/${"t"}/review-findings.json`,
   `F=${storeFile}; cat $F`,
   `export P=~/.pi/agent/${STATE_LEAF}; ls ${D}{P}`,
+  // The same rule asked of the absolute spelling of the home this suite built.
+  `export P=${path.join(AGENT_ROOT, STATE_LEAF)}; ls ${D}{P}`,
   // A heredoc body naming the location is part of the command text, so it matches.
   `cat > /tmp/f <<EOF\n${storeFile}\nEOF`,
   'git commit -m "fix: note review-findings.json (#1)"',
@@ -195,6 +209,7 @@ assert(
 for (const c of ["git diff HEAD -- extension/src/review-accept-guard.ts", "gh pr view 1105"]) {
   assert(!bashRefused(c), `guard: a plain git/gh read is allowed — ${c.slice(0, 44)}`);
 }
+rmSync(GUARD_HOME, { recursive: true, force: true });
 
 // ── temp clone for the store-backed rules ───────────────────────────────────
 
