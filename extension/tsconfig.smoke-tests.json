@@ -470,6 +470,7 @@
     "smoke-tests/test-rig-fold-ledger.ts",
     "smoke-tests/test-rig-fence-probe-keys.ts",
     "smoke-tests/lib/git-config-guard-tables.ts",
+    "smoke-tests/lib/git-config-env-rows.ts",
     "smoke-tests/lib/git-config-command-env-cases.ts",
     "smoke-tests/lib/git-config-guard-fixture.ts",
     "smoke-tests/lib/git-config-guard-mutant.ts",

@@ -30,10 +30,14 @@
  *    resolver both run, but each call is handed as though the scan had read no
  *    `GIT_DIR=` off the command word, which is the pre-fix shape (the shared prefix
  *    strip removed the assignment before `gitInvocation()` could see it);
- * 7. the `env -S` payload is never judged — the shipped classifier runs, but the words
- *    behind `env -S` / `env --split-string` are reported as calling no git at all, which
- *    is the pre-fix shape (the option walk consumed the payload as a value and the
- *    write typed inside it ran unchecked).
+ * 7. the split-string fail-closed rule is not applied — the shipped classifier runs, but
+ *    every spelling of `env`'s split-string flag has been taken out of the text it reads,
+ *    which is the pre-#2880 shape (the option walk consumed the flag with its operand and
+ *    reported no git, while `env` re-split the operand and wrote the shared config);
+ * 8. the detector only knows the SPACED spelling — the pre-fix shape of the first round: a
+ *    matcher that knew the exact cluster and the exact long name, so the glued word the
+ *    lexer produces for `env -S'git config …'`, the abbreviated long names, and the bare
+ *    flag whose operand is an assignment word were all invisible to it.
  */
 
 import { readFileSync } from "node:fs";
@@ -225,52 +229,69 @@ export async function refusalWithoutCommandEnv(
 }
 
 /**
- * Mutant 7 — an `env -S` payload that is never judged as a command.
+ * Mutant 7 — the split-string fail-closed rule is not applied.
  *
- * The pre-fix shape: the option walk consumed `-S` with its value and reached the
- * command behind it, which for `env -S 'git config …'` is nothing at all — so the
- * classifier reported no git invocation and the predicate cleared the call while env
- * re-split the payload and ran the write. Only the payload's own words are dropped
- * here; every other path through the shipped classifier still runs, so the red is the
- * payload and nothing else.
+ * The pre-#2880 shape of this arm: the option walk consumed the flag and its operand,
+ * reached no command word behind them, and reported no git invocation at all. The shipped
+ * classifier and the shipped resolver both run; the ONLY difference is that the flag is not
+ * there to be seen. Reaching that shape without editing the shipped module is a rewrite of
+ * the words the shipped scan reads (`stripSplitFlagWords`), so every refused row of the
+ * family comes back a call the guard clears while real `env` re-splits the operand and
+ * writes `.git/config`.
  */
-export function gitCallsIgnoringSplitPayload(command: string): GitCallFound[] {
+export function gitCallsWithoutSplitRule(command: string): GitCallFound[] {
   throwIfNotShaped();
-  // The pre-fix shape: the option walk consumed `-S` / `--split-string` and its value,
-  // so no scan ever asked about the payload's words. Asking the shipped classifier the
-  // same question means taking the payload out of the command it reads — each spelling
-  // of the flag and its operand replaced by a bare `env`, which is what the walk
-  // reached in the pre-fix code.
-  return gitCalls(stripSplitOperands(command));
-}
-
-/** Every spelling of the flag and its operand, as `env` alone. */
-function stripSplitOperands(command: string): string {
-  return command
-    .replace(/--split-string=(?:'[^']*'|"[^"]*"|\S+)/g, "env")
-    .replace(/(?:--split-string|-\w*S\w*)(?:\s+(?:'[^']*'|"[^"]*"|\S+))?/g, (flag) =>
-      // `-0S` zeroes the output separator and is no split string; leave it standing.
-      flag.includes("0") ? flag : "env",
-    );
+  return gitCalls(stripSplitFlagWords(command));
 }
 
 /**
- * The shipped predicate over the pre-fix classifier's answer: every git invocation the
- * pre-fix scan found is asked as it would have been, and the payload's own words are
- * what the pre-fix scan never saw. One decision changed; the shipped predicate and the
- * shipped resolver do the rest.
+ * The words of env's option prefix, as the pre-fix option walk left them.
+ *
+ * A split-string flag word and the operand it carries both go: that is what the walk
+ * consumed, and what it handed on was `env` with nothing behind it. An abbreviation of the
+ * long name is recognised as a prefix of it (`--sp`, `--split`, the whole name), and a short
+ * cluster carrying the capital `S` is the flag whether or not it carries its operand glued.
  */
-export async function judgeWithSplitPayloadIgnored(
+function stripSplitFlagWords(command: string): string {
+  const ONE = "(?:\\s+(?:'[^']*'|\"[^\"]*\"|\\S+))?";
+  return (
+    command
+      // The long name with its value glued after `=`: name and value go together.
+      .replace(/(^|\s)--split-string=(?:'[^']*'|"[^"]*"|\S*)/g, " ")
+      // The spaced long name and its operand word.
+      .replace(new RegExp("(^|\\s)--split-string(?=\\s)" + ONE, "g"), " ")
+      // The abbreviations and the spaced words after them — env read them as its own
+      // options too, so the pre-fix walk saw a flag and an option value, nothing else.
+      .replace(new RegExp("(^|\\s)--(?:split|sp)(?:=(?:'[^']*'|\"[^\"]\"|\\S*))?" + ONE, "g"), " ")
+      // The short cluster carrying its operand glued, and the cluster with its operand as
+      // the next word.
+      .replace(/(^|\s)-[A-Za-z0-9]*S(?:'[^']*'|"[^"]*"|\S*)/g, " ")
+      .replace(new RegExp("(^|\\s)-[A-Za-z0-9]*S(?=\\s)" + ONE, "g"), " ")
+      // A payload word left standing alone (the last word of the line) is an ARGUMENT of
+      // the single program env execs, not a command the guard's scan reaches: the pre-fix
+      // walk consumed the flag and its operand and saw no program name behind them. It is
+      // dropped ONLY at the end of the line, so a `git` that is a real command of its own
+      // (`git status && env -S'git config …'`) is left for the shipped classifier.
+      .replace(/\bgit(?=\s*$)/g, " ")
+  );
+}
+
+/**
+ * The shipped predicate over a scan that never applies the fail-closed rule: what the
+ * guard cleared before the rule existed, with the shipped resolver doing the rest.
+ */
+export async function judgeWithSplitRuleOff(
   command: string,
   cwd: string,
   main: string,
 ): Promise<{ refused?: { reason: string; token: string } }> {
   throwIfNotShaped();
   const ask = shippedExecutor();
-  for (const call of gitCallsIgnoringSplitPayload(command)) {
-    if (call.unlexable) {
-      return { refused: { reason: "unreadable", token: NOT_JUDGED } };
-    }
+  // The pre-fix predicate had no unreadable branch: its option walk either reached a call
+  // or reached nothing, and reaching nothing meant allowed. That is the defect, so the
+  // mutant reads `unlexable` as no call rather than as a refusal.
+  for (const call of gitCallsWithoutSplitRule(command)) {
+    if (call.unlexable) continue;
     if (gitConfigWriteCall(call.args).verdict !== "write") continue;
     const r = await resolveTarget(call, cwd, ask, process.env, contextOf(main));
     if (r.answer === "outside") continue;
@@ -285,57 +306,64 @@ export async function judgeWithSplitPayloadIgnored(
 }
 
 /**
- * Mutant 8 — the GLUED split-string payload is never judged.
+ * Mutant 8 — the detector only knows the SPACED spelling.
  *
- * The pre-fix shape at the head this wave was cut from: the matcher required the WHOLE
- * word to be an option cluster (`/^-[A-Za-z]*S[A-Za-z]*$/`), so the one word the lexer
- * produces for `env -S'git config …'` — `-Sgit config …`, quotes already consumed — was
- * rejected, `splitStringCommand` returned nothing, and the scan reported no git at all
- * while env re-split the payload and ran the write. Reaching that shape without editing
- * the shipped module is one regex: the glued arm is removed, and the spaced spellings it
- * never reached keep being judged, so the red is the glued word and nothing else.
- *
- * Stripping the glued word from the text is what the pre-fix option walk did to it: the
- * matcher rejected the word, every later reader saw a bare `env` with nothing behind it,
- * and the operand was already consumed. A payload that keeps a `git` word in the
- * pre-fix text is NOT this mutant — the walk never saw those words — so the word and its
- * operand go together, `-0S` excepted because its `0` is env's own option and the
- * pre-fix code left it standing too.
+ * The pre-fix shape of the first round: the matcher required the WHOLE word to be a short
+ * cluster (`/^-[A-Za-z]*S[A-Za-z]*$/`) or the exact long name. The one word the lexer
+ * produces for `env -S'git config …'` (`-Sgit config …`, quotes already consumed), the
+ * abbreviated long names, and the glued `=` form were all invisible to it, while the spaced
+ * spellings it knew kept being refused. So the red is those other shapes and nothing else:
+ * the rows the first round cleared, and the spaced rows still refused under the mutant too.
  */
-export function gitCallsIgnoringGluedPayload(command: string): GitCallFound[] {
+export function gitCallsWithSpacedOnlyDetector(command: string): GitCallFound[] {
   throwIfNotShaped();
-  const stripped = stripGluedOperands(command);
-  if (gitCalls(stripped).some((c) => c.unlexable)) {
-    // The fail-closed arm is not the pre-fix shape — the code at that head had none, and
-    // an unreadable call refuses whatever its source. Asking the pre-fix classifier means
-    // asking it as the tree then was: a command whose glued word the scan simply did not
-    // see, so the word is dropped rather than replaced (the substitution above keeps the
-    // `git` of a payload the flag itself carried, which that tree never read).
-    return [];
-  }
-  return gitCalls(stripped);
-}
-
-/** Every glued spelling of the flag and its operand, as the pre-fix walk left it: `env`. */
-function stripGluedOperands(command: string): string {
-  return command.replace(/(^|\s)-[A-Za-z0-9]*S\S+/g, (flag) =>
-    // `-0S` zeroes the output separator and is no split string; leave it standing.
-    flag.includes("0") ? flag : " env",
-  );
+  return gitCalls(narrowToSpacedFlags(command));
 }
 
 /**
- * The shipped predicate over the pre-fix glued scan: what the guard cleared at the head
- * this wave was cut from, with the shipped resolver and predicate doing the rest.
+ * The shapes the narrowed matcher never saw, spelled the way it read them: an ordinary
+ * option word with no operand. A glued cluster loses its `S` and everything after it (the
+ * matcher rejected the word and the walk consumed it whole); an abbreviated long name loses
+ * its name and, when the value was glued after `=`, the value with it.
  */
-export async function judgeWithGluedPayloadIgnored(
+function narrowToSpacedFlags(command: string): string {
+  return command
+    // The glued `=` form: the whole-word matcher required the word to BE the flag, so the
+    // walk consumed the whole word (name and value together) as an ordinary option.
+    .replace(/(^|\s)--split-string=(?:'[^']*'|"[^"]*"|\S*)/g, " ")
+    // The spaced long name whose operand is an ASSIGNMENT word: the pre-fix walk knew the
+    // flag and took the word after it as the option's value, so an assignment there was
+    // never read as a command-line prefix and nothing after it was ever reached — while
+    // real env still split that word and ran the payload inside it.
+    .replace(/(^|\s)--split-string\s+[A-Za-z_][A-Za-z0-9_]*=\S*/g, " ")
+    // An abbreviation of the long name: the matcher carried the whole name only, so the
+    // flag itself was invisible to it. Its operand is NOT consumed here — the pre-fix
+    // walk, not finding the flag, read the value as the command word and handed it to the
+    // (still shipped) resolver. That is the exact pre-fix behaviour: an abbreviated flag
+    // was no match at all.
+    .replace(/(^|\s)--(?:split|sp)(?:=(?:'[^']*'|"[^"]*"|\S*))?/g, " ")
+    // A short cluster carrying letters before the flag: the matcher required the word to
+    // BE the cluster (`-iS…` was rejected), and the walk consumed it as an ordinary option.
+    .replace(/(^|\s)-[A-Za-z0-9]+S(?:'[^']*'|"[^"]*"|\S*)?/g, (_m, sep: string) => `${sep}-o`)
+    // The cluster with its operand GLUED (`-S'git config …'`, lexed to one word): the
+    // whole-word matcher rejected it, and the walk consumed the whole word as an option —
+    // so the payload was never read. The bare spaced cluster is left standing: that is the
+    // one spelling the pre-fix detector knew, and it stayed refused.
+    .replace(/(^|\s)-([A-Za-z0-9]*)S(?:'[^']*'|"[^"]*"|\S+)/g, "$1-$2");
+}
+
+/**
+ * The shipped predicate over the spaced-only detector: the rows the first round cleared,
+ * with the shipped resolver and predicate doing the rest.
+ */
+export async function judgeWithSpacedOnlyDetector(
   command: string,
   cwd: string,
   main: string,
 ): Promise<{ refused?: { reason: string; token: string } }> {
   throwIfNotShaped();
   const ask = shippedExecutor();
-  for (const call of gitCallsIgnoringGluedPayload(command)) {
+  for (const call of gitCallsWithSpacedOnlyDetector(command)) {
     if (call.unlexable) {
       return { refused: { reason: "unreadable", token: NOT_JUDGED } };
     }
@@ -383,14 +411,17 @@ const SHAPES: Array<[string, () => boolean]> = [
     () => /export function leadingAssignments/.test(read("git-config-command-env.ts")),
   ],
   [
-    "the split-string payload is judged as a command (so its absence is the mutant)",
-    () => /splitStringCommand\(words\)/.test(read("git-config-write-classify.ts")),
+    "the split-string fail-closed rule is applied (so its absence is mutant 7)",
+    () => /envSplitStringMentionsGit\(words\)/.test(read("git-config-write-classify.ts")),
   ],
   [
-    // Mutant 8's drift check: the glued arm must EXIST in the shipped scan, or the
-    // mutant that removes it is a copy of the shipped code and its red means nothing.
-    "the glued split-string spelling is read (so its absence is the mutant)",
-    () => /GLUED_PAYLOAD/.test(read("git-config-env-split.ts")),
+    // Mutant 8's drift check: the detector must know the glued and abbreviated spellings, or
+    // the mutant that narrows it to the spaced one is a copy of the shipped code and its red
+    // means nothing.
+    "the detector knows the glued cluster and the long-name abbreviations (so its absence is the mutant)",
+    () =>
+      /SPLIT_CLUSTER/.test(read("git-config-env-split.ts")) &&
+      /SPLIT_LONG/.test(read("git-config-env-split.ts")),
   ],
 ];
 

@@ -46,22 +46,17 @@ export const COMMAND_ENV_ROWS: CommandEnvRow[] = [
     value: "/abs/checkout/.git",
     dyn: false,
   },
-  // The `env -S` payload is a command line, so the assignment it carries is the
-  // command's own — delivered by asking about the payload as a command, not by reading
-  // through the option walk.
+  // The split-string flag is not scanned for assignments at all: an `env` call carrying it
+  // whose words mention `git` is refused as an unreadable call (`git-config-env-split.ts`),
+  // so no payload assignment is ever delivered. These two rows are the record of that
+  // change — the arm the payload judge used to deliver, and the value it no longer reads.
   {
-    label: "an assignment written inside an env -S payload",
+    label: "an assignment written inside an env -S payload: the call is refused, none delivered",
     command: "env -S 'GIT_DIR=/abs/checkout/.git git config user.name j'",
-    name: "GIT_DIR",
-    value: "/abs/checkout/.git",
-    dyn: false,
   },
   {
-    label: "an assignment inside the --split-string=VALUE spelling",
+    label: "the --split-string=VALUE spelling: the call is refused, none delivered",
     command: "env --split-string='GIT_DIR=/abs/checkout/.git git config user.name j'",
-    name: "GIT_DIR",
-    value: "/abs/checkout/.git",
-    dyn: false,
   },
   {
     label: "an assignment before and after the command word: the last one wins",
