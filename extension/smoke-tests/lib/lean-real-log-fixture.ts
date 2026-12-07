@@ -18,7 +18,7 @@
  * the guess.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { type LeanHandlers, runLean } from "../../src/lean/engine.ts";
 import { foldLog } from "../../src/lean/resume.ts";
 import {
@@ -32,6 +32,7 @@ import {
   leanStateFile,
   loadRun,
 } from "../../src/lean/state.ts";
+import { leanLockFile } from "../../src/lean/state-store.ts";
 import { CLOCK, FIXTURE_BASE_SHA, HAPPY, scripted } from "./lean-engine-fixtures.ts";
 
 /** The run's log, plus the run it came from (for its issue, branch and seed). */
@@ -90,6 +91,102 @@ export async function driveRun(
 
 /** How the snapshot sits beside a prefix: on the fold, or one step behind it. */
 export type SnapshotAt = "log" | "before";
+
+/**
+ * Drive a run whose process DIES inside a step, leaving the bytes a kill leaves.
+ *
+ * The engine writes one entry ahead before it calls a handler (`startStep`), so a
+ * process killed inside that call leaves the log up to that entry and NOTHING after
+ * it — no outcome, no terminal stamp, and its lock file still held by the pid that
+ * wrote it. `killedAt` is the state the handler was inside when the process died and
+ * `onStep` is called at exactly that moment, with the record as the engine had just
+ * persisted it.
+ *
+ * Two things make the bytes honest rather than hand-written. The handler becomes
+ * genuinely unreachable — its promise never settles — because `settle`'s `catch`
+ * turns a THROWN handler into an `error` outcome and stamps the run `handed-back`,
+ * which is what a crash the engine survived writes; a killing process records
+ * neither. And the caller's kill (`signal`) is aborted at the same instant, so the
+ * engine that is still looping stops at its next boundary the way a killed child's
+ * parent stops it, and no half-drive is left running behind the case.
+ *
+ * A killed child does not run its `finally` either, so the lock the killed drive held
+ * is dropped here once the case has read the record (`releaseHeld`): whether a lock a
+ * dead pid left behind may be reclaimed is the lock-reclaim ticket's question, not
+ * this fixture's.
+ */
+export async function driveUntilKilled(
+  dir: string,
+  issue: number,
+  killedAt: LeanState,
+  onStep: (saved: LeanRun, calls: Record<string, number>) => void | Promise<void>,
+): Promise<{ releaseHeld: () => void; calls: Record<string, number> }> {
+  const calls: Record<string, number> = {};
+  const handlers: LeanHandlers = {};
+  const killed = new AbortController();
+  for (const state of [
+    "ready",
+    "direct",
+    "publish",
+    "review",
+    "ci",
+    "land",
+    "handback",
+    "decline",
+  ] as LeanState[]) {
+    handlers[state] = async () => {
+      calls[state] = (calls[state] ?? 0) + 1;
+      if (state === killedAt) {
+        await onStep(loadRun(dir, issue) as LeanRun, calls);
+        // The process is gone: nothing below is ever reached, so no outcome is
+        // recorded and no terminal stamp is written. The controller keeps the
+        // engine from looping on a handler nobody is answering.
+        killed.abort();
+        return neverReturns();
+      }
+      const queue = structuredClone(HAPPY)[state];
+      const next = queue?.shift();
+      if (next === undefined) throw new Error(`no scripted outcome for ${state}`);
+      return next;
+    };
+  }
+  writeForged(dir, {
+    ...createRun({
+      issue,
+      version: "test",
+      models: {},
+      baseSha: FIXTURE_BASE_SHA,
+      branch: `feature/issue-${issue}`,
+    }),
+    result: undefined,
+  });
+  const held = runLean({
+    repoRoot: dir,
+    issue,
+    handlers,
+    now: () => CLOCK,
+    signal: killed.signal,
+    seed: {
+      version: "test",
+      baseSha: FIXTURE_BASE_SHA,
+      branch: `feature/issue-${issue}`,
+    },
+  });
+  // The drive settles on its own once the abort reaches the loop; dropping its
+  // result keeps a finished kill out of the case's way either way.
+  held.catch(() => undefined);
+  return {
+    calls,
+    releaseHeld: () => {
+      rmSync(leanLockFile(dir, issue), { force: true });
+    },
+  };
+}
+
+/** A handler whose process is dead: its promise is never settled, by anything. */
+function neverReturns(): Promise<never> {
+  return new Promise<never>(() => undefined);
+}
 
 /**
  * A prefix of a REAL run's log, written as a state file.

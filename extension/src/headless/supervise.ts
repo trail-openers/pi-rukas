@@ -72,19 +72,17 @@
  * whatever this variable says.
  */
 
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { resourceReport } from "../resource-budget.ts";
-import { isTerminalState, readState, workStateFile } from "../workflow-state.ts";
 import { readBuildCommit, readBuildVersion } from "./build.ts";
-import { EXIT, exitCodeForState } from "./exit-code.ts";
+import { EXIT } from "./exit-code.ts";
+import { type ProjectionEngine, projectIssuesFromRecords } from "./lean-crash-projection.ts";
 import {
   ERROR_PREFIX,
   type IssueResult,
   RESULT_SCHEMA_VERSION,
   type ResultDocument,
   SUMMARY_PREFIX,
-  notStartedResult,
-  projectIssue,
   resultDocument,
 } from "./result.ts";
 import { workPathStdout } from "./work-path-stdout.ts";
@@ -118,6 +116,22 @@ export interface SuperviseOptions {
   /** The child's argv: `[command, ...args]`. Defaults to re-running this CLI. */
   command: string[];
   write?: (s: string) => void;
+  /**
+   * Which engine the supervised verb runs. Like the guarantee's, it decides only
+   * the arm where an issue has no record of either engine; wherever a record
+   * exists the record decides. Omitted is `"classic"`.
+   */
+  engine?: ProjectionEngine;
+  /**
+   * @internal Test-only. Starts the child from `opts.command` and returns the
+   * handle; the default is this module's own `spawn` with the shipped env and
+   * stdio. The wait, the signal forwarding and the byte decision below are run on
+   * whatever handle comes back, so a rig that starts the child itself still has
+   * the tier reap THAT process and report its death — one process, observed twice
+   * — rather than the tier reaping one child while the rig reports another.
+   * Production callers never set it, so the shipped spawn is unchanged.
+   */
+  spawnChild?: (command: readonly string[]) => ChildProcess;
 }
 
 /**
@@ -226,20 +240,20 @@ export function proseLinesBefore(lines: string[], index: number): string {
   return prose.length === 0 ? "" : `${prose.join("\n")}\n`;
 }
 
-/** Each issue as its state file shows it; a non-terminal state exits 30. */
-async function projectFromState(repoRoot: string, issues: number[]): Promise<IssueResult[]> {
-  const out: IssueResult[] = [];
-  for (const issue of issues) {
-    const file = workStateFile(repoRoot, issue);
-    const state = await readState(repoRoot, issue).catch(() => undefined);
-    if (!state) {
-      out.push(notStartedResult(issue, file, EXIT.crash));
-      continue;
-    }
-    const code = isTerminalState(state) ? exitCodeForState(state) : EXIT.crash;
-    out.push({ ...projectIssue(state, file), exitCode: code });
-  }
-  return out;
+/**
+ * Each issue as its own engine's record shows it; a non-terminal state exits 30.
+ *
+ * Delegated to `lean-crash-projection.ts` (#2836) rather than read here: the
+ * supervisor used to hold a near-copy of `ensure-result.ts`'s classic-only
+ * projection, and a lean run writes `.pi/lean-state/`, so the copy could only
+ * ever answer `not-started` for it. Both call sites now ask the same function.
+ */
+async function projectFromState(
+  repoRoot: string,
+  issues: number[],
+  engine: ProjectionEngine,
+): Promise<IssueResult[]> {
+  return projectIssuesFromRecords(repoRoot, issues, engine);
 }
 
 /** Run `work` in a child and return the exit code to use. */
@@ -252,15 +266,22 @@ export async function superviseWork(opts: SuperviseOptions): Promise<number> {
   // offline test) sees the same single-document property the host gets.
   const write = opts.write ?? ((s: string) => workPathStdout(s));
   const [cmd, ...args] = opts.command as [string, ...string[]];
-  const child = spawn(cmd, args, {
-    env: { ...process.env, [SUPERVISED_ENV]: "1" },
-    stdio: ["inherit", "pipe", "inherit"],
-  });
+  const child =
+    opts.spawnChild?.(opts.command) ??
+    spawn(cmd, args, {
+      env: { ...process.env, [SUPERVISED_ENV]: "1" },
+      stdio: ["inherit", "pipe", "inherit"],
+    });
   const forward = (sig: NodeJS.Signals) => () => child.kill(sig);
   const handlers = FORWARDED.map((sig) => [sig, forward(sig)] as const);
   for (const [sig, h] of handlers) process.on(sig, h);
   const chunks: Buffer[] = [];
-  child.stdout.on("data", (c: Buffer) => chunks.push(c));
+  // The pipe the shipped `stdio` always provides. A handle from an injected
+  // `spawnChild` is typed as the general `ChildProcess`, whose `stdout` is
+  // nullable; a caller that hands over a handle with no pipe gets an empty buffer,
+  // which is exactly the stream-less child this function already treats as one that
+  // printed nothing — the crash projection, never a passthrough.
+  child.stdout?.on("data", (c: Buffer) => chunks.push(c));
   const exit = await new Promise<{ code: number | null; signal: string | null; error?: Error }>(
     (resolve) => {
       child.on("error", (error) => resolve({ code: null, signal: null, error }));
@@ -305,7 +326,7 @@ export async function superviseWork(opts: SuperviseOptions): Promise<number> {
       ? `died with ${exit.signal}`
       : `exited ${exit.code} without a result`;
   const message = `the runner process ${how}; each issue is projected from its state file`;
-  const results = await projectFromState(opts.repoRoot, opts.issues);
+  const results = await projectFromState(opts.repoRoot, opts.issues, opts.engine ?? "classic");
   if (opts.json) {
     const doc = resultDocument(
       { exitCode: EXIT.crash, results, error: { code: "crash", message } },

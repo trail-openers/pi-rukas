@@ -4132,9 +4132,18 @@ re-enters the lean composition rather than the classic bridge. The refusals (mul
 unknown flag, a `--timeout` that is not a positive number) are judged before any tier and
 answer at exit 40 with the verb's own document: re-spawning a child for argv the parser
 already rejected, or letting the guarantee project `not-started`/30 over a refusal, would
-turn an argument mistake into a crash. The crash projection still reads `.pi/work-state/` —
-until the lean-record projection ticket lands, a lean run that died with no classic state
-projects the existing `not-started` answer. Host contract: [headless.md → The two-tier
+turn an argument mistake into a crash. The crash projection now reads whichever record the
+issue's engine wrote (#2836): a lean run that died mid-step projects `crashed`/30 from its
+`.pi/lean-state/` record (the write-ahead a kill leaves, with `issues[].failure.kind:
+"crashed"` and `issues[].driver: "lean"`), a lean record whose bytes cannot be read — garbage
+JSON or a record the loader's schema check refuses — projects that same `crashed`/30 rather
+than collapsing into `not-started`, a terminal lean record answers with its own code (0, 10 or
+11), and an issue carrying records of both engines is `crashed`/30 naming both paths. Only an
+issue with no record of either engine keeps the existing `not-started` answer at 30, with no
+`driver` key. An unreadable `.pi/work-state/` file is the deliberate exception: it is still a
+classic record and keeps the classic arm's `not-started`/30, because that projection has never
+been able to say more about bytes it cannot parse — the code is 30 either way, so a host acts the
+same. Host contract: [headless.md → The two-tier
 composition](headless.md#the-two-tier-composition).
 
 **Tests:** `extension/smoke-tests/test-headless-lean-supervision.ts` drives the composition
@@ -4145,8 +4154,31 @@ for a run that throws, wedges, or emits stray bytes, and refusals at 40 with no 
 arms: the exact top-level key set of every document the composition can terminate with, and
 whether that document carries its own code (the plain shared refusal is the one that does not —
 its code is the process's 40). The tiers themselves stay pinned by
-`test-headless-supervise.ts` and `test-headless-runner-result-document.ts`, and the roster by
-`test-headless-work-verb-roster.ts`.
+`test-headless-supervise.ts` and `test-headless-runner-result-document.ts` (both with
+per-engine arms: a classic record projects `driver: "classic"`, a lean record `driver:
+"lean"`, and the wedge arm answers the same way), and the roster by
+`test-headless-work-verb-roster.ts`. The crash projection's own arms — kill mid-step, garbage
+record, schema violation, each terminal state, both records at once — are pinned in
+`test-headless-lean-record-crash.ts` against the real `superviseWork`, the real
+`withResultGuarantee` and the real `runLean`, and its arithmetic — both state
+directories, per engine, including the collision — by
+`test-headless-lean-crash-projection.ts`, whose every case spawns its own
+SIGKILLed child (`smoke-tests/lib/dying-child.ts`) and asserts that child's
+argv, the engine and repo of the request the shipped tier received, and the
+death the rig itself observed, while the document the case reads is compared
+against the projection the shipped projection computes for that same request —
+so a stale, canned or synthesized answer is a failed case rather than a green
+one. The two
+unreadable-record answers side by side — classic `not-started`/30, lean
+`crashed`/30 — are pinned by
+`test-headless-lean-crash-projection-unreadable.ts`, and the classic answer is
+pinned again through the function the shipped wedge arm calls, beside a readable
+classic record and a genuine absence, by
+`test-headless-runner-result-document.ts` (whose wedge case pins the readable
+classic record and the no-file answer), and the unreadable classic record beside
+a genuine absence and a readable one — through the shipped `projectFromStateFiles`
+and the wedge arm's own `wedgedRun`, checked byte-for-byte against each other — by
+`test-headless-lean-crash-projection-unreadable.ts`.
 
 ### Bounds
 

@@ -13,15 +13,16 @@
  *     the supervisor.
  *
  * Which bytes of a text-mode stream the host reads (the prose whitelist and the
- * byte-exact document line) are `test-headless-supervise-prose.ts`; the last
- * block below asserts that suite still exists.
+ * byte-exact document line) are `test-headless-supervise-prose.ts`; the pins that
+ * the sibling suites and the shared `lib/dying-child.ts` rig still hold their
+ * shape are `test-headless-supervise-rig-guards.ts`.
  */
 
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { EXIT } from "../src/headless/exit-code.ts";
 import { type RunOutcome, formatResultDocument } from "../src/headless/ensure-result.ts";
+import { EXIT } from "../src/headless/exit-code.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import {
   ERROR_PREFIX,
@@ -398,6 +399,30 @@ try {
       "no SUPERVISED_ENV exclusion anywhere near the entry-point guard",
     );
     assert(SUPERVISED_ENV === "PI_ENSEMBLE_HEADLESS_SUPERVISED", "the documented env name");
+    // The rig's `spawnChild` seam stays @internal. Both shipped compositions build
+    // their invocation by spreading the tier's own argument, so if either carried
+    // `spawnChild` the tier would reap a child a caller chose instead of the one it
+    // spawns — the property the rig exists to prove. Nothing but a test may pass it.
+    const superviseSrc = readFileSync(
+      path.join(import.meta.dirname, "../src/headless/supervise.ts"),
+      "utf8",
+    );
+    assert(
+      /\/\*\*\n[^]*@internal Test-only\. Starts the child[^]*\*\/\n  spawnChild\?:/.test(
+        superviseSrc,
+      ) &&
+        !superviseSrc.slice(superviseSrc.indexOf("export async function superviseWork")).includes("process.env["),
+      "spawnChild is an @internal test seam and nothing in the tier decides it from the environment",
+    );
+    assert(
+      !/spawnChild/.test(
+        readFileSync(path.join(import.meta.dirname, "../src/headless/lean-run.ts"), "utf8"),
+      ) &&
+        !/spawnChild/.test(
+          readFileSync(path.join(import.meta.dirname, "../src/headless/classic-run.ts"), "utf8"),
+        ),
+      "neither shipped composition passes spawnChild — the seam is unreachable from the CLI",
+    );
   }
 
   // ── producer ↔ consumer (#1866 lens round 2). `formatResultDocument` is the
@@ -430,24 +455,6 @@ try {
         found === 1,
       "the consumer keeps both prose lines and finds exactly one document",
       { answered, forwarded: proseLinesBefore(lines, answered?.index ?? -1), found },
-    );
-  }
-
-  // ── the text-mode prose rules live in their own suite (#1866 follow-up and
-  // the lens round-1 fixes): this file owns "did the child answer, and with what
-  // code", that one owns WHICH bytes of a text-mode stream the host reads. A
-  // refactor that silently deletes it must fail here as well as there.
-  {
-    const prose = readFileSync(
-      path.join(import.meta.dirname, "test-headless-supervise-prose.ts"),
-      "utf8",
-    );
-    assert(
-      prose.includes("superviseWork(") &&
-        prose.includes("parseResultLine") &&
-        prose.includes("proseLinesBefore") &&
-        prose.includes("resultDocument("),
-      "the prose-forwarding suite exists, exercises the locator and the whitelist, and builds its fixtures with the real resultDocument builder",
     );
   }
 } finally {

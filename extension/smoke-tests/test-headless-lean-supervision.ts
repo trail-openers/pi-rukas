@@ -24,25 +24,29 @@
  *      guarantee's lean arm is the lean engine entry;
  *   3-5. an engine that throws, one that never settles, and a run that puts
  *      stray bytes on the stream: exactly ONE JSON document and one exit code;
- *   6. the crash projection for a lean run with no classic state is the existing
- *      not-started answer at schemaVersion 5, exit 30 — the decision's interim
- *      contract until the lean-record projection ticket lands;
+ *   6. a child that died with NO record of either engine still answers once: the
+ *      published not-started answer at schemaVersion 5, exit 30, no `driver` key,
+ *      and the state file naming the lean path because the lean composition named
+ *      its engine (#2836 decision (2));
+ *   12-15. the lean-record crash projection itself (#2836) — `test-headless-lean-
+ *      record-crash.ts`: the run's own engine killed mid-step through the real
+ *      `runLean`, the real `superviseWork` and the real `withResultGuarantee`;
+ *      unreadable records; each terminal record's own code; and the refusal
+ *      surviving the guarantee at 40.
  *   7-9. the refusals (multi-issue, unknown flag, bad `--timeout`) still print
  *      their own document at exit 40 and reach neither tier nor the engine.
  */
 
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { leanRun } from "../src/headless/lean-run.ts";
-import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { SUPERVISED_ENV } from "../src/headless/supervise.ts";
 import { setWorkPathStdoutRefusal } from "../src/headless/work-path-stdout.ts";
 import { runLean } from "../src/lean/engine.ts";
-import { type Step, createRun } from "../src/lean/state.ts";
-import { CLOCK, FIXTURE_BASE_SHA, HAPPY, scripted } from "./lib/lean-engine-fixtures.ts";
-import { foldOf, withSteps, writeForged } from "./lib/lean-real-log-fixture.ts";
+import { LeanLockError } from "../src/lean/lock.ts";
 import { CHILD_DOC, driveLeanRun } from "./lib/lean-supervision-fixture.ts";
 
 let exit = 0;
@@ -253,11 +257,11 @@ try {
     delete process.env[SUPERVISED_ENV];
   }
 
-  // ── 6. A child that died without printing: the supervisor's arm projects the
-  // existing not-started answer at schema 5 / exit 30 (decision (c)'s interim
-  // contract — the lean-record read is the follow-up ticket's job). The drive
-  // takes no explicit `supervised`, so this is the shipped default arm — the
-  // supervisor tier — and the engine never runs in this process.
+  // ── 6. A child that died without printing, through the REAL `superviseWork`:
+  // one document, exit 30, and the issue read from the records on disk. With no
+  // record of either engine the answer is the published `not-started` at 30, with
+  // no `driver` key, and its `stateFile` names the LEAN path because the lean
+  // composition said which engine it runs (#2836 decision (2)).
   {
     const d = await drive({ childDies: true });
     assert(
@@ -269,7 +273,13 @@ try {
       schemaVersion?: number;
       exitCode?: number;
       error?: { code?: string };
-      issues?: Array<{ issue?: number; status?: string; exitCode?: number }>;
+      issues?: Array<{
+        issue?: number;
+        status?: string;
+        exitCode?: number;
+        driver?: string;
+        stateFile?: string;
+      }>;
     };
     assert(
       p.schemaVersion === 5 && p.exitCode === EXIT.crash,
@@ -283,8 +293,47 @@ try {
     const entry = p.issues?.[0];
     assert(
       entry?.issue === 7 && entry.status === "not-started" && entry.exitCode === EXIT.crash,
-      "with no classic state the issue projects the existing not-started answer",
+      "with no record of either engine the issue projects the published not-started answer",
       entry,
+    );
+    assert(entry?.driver === undefined, "the no-record arm claims no engine: no driver key", entry);
+    assert(
+      entry?.stateFile?.endsWith(path.join(".pi", "lean-state", "7.json")) === true,
+      "the lean verb's no-record arm names the lean state file, not the classic one",
+      entry,
+    );
+    // Every drive on this arm spawns its own child, so the REQUEST the supervisor
+    // was handed is this case's. Without this, an arm that answered from any
+    // earlier case's repo or issues would keep the suite green over a stale
+    // projection.
+    assert(
+      d.supervise?.repoRoot === repoRoot &&
+        d.supervise.issues.length === 1 &&
+        d.supervise.issues[0] === 7 &&
+        d.supervise.engine === "lean",
+      "the crash arm was asked about THIS case's repo, issue and engine",
+      d.supervise,
+    );
+    // And the child really died: the rig's own listener saw a process start and
+    // close on the signal, independent of what the supervisor decided to report.
+    // Without it, a drive that answered this arm from a document with no dead
+    // child behind it would look identical from here.
+    //
+    // And the document is the tier's own bytes: the rig keeps the stream
+    // `superviseWork` wrote to its sink and refuses the call when the host's stream
+    // is anything else. `expected` alone cannot prove that — the fixture computes it
+    // with the same `projectIssuesFromRecords` the tier calls, so a rig that
+    // discarded the sink and answered from its own projection satisfied every
+    // assertion below. This is the line that sees it.
+    assert(
+      d.supervisorWrote !== undefined && d.supervisorWrote.trim() !== "",
+      "the crash arm's document is the byte stream the shipped superviseWork wrote, not one the rig produced",
+      d.supervisorWrote,
+    );
+    assert(
+      d.spawned?.started === true && d.spawned.signal === "SIGKILL" && d.spawned.code === null,
+      "the crash arm's child was a real process this drive spawned, which died by SIGKILL",
+      d.spawned,
     );
   }
 
@@ -379,6 +428,24 @@ try {
       JSON.stringify(set) === JSON.stringify([0, EXIT.crash, EXIT.refused]),
       "the composition's arms publish {0,30,40}",
       set,
+    );
+  }
+
+  // ── 12-15 (#2836) live in their own suite, `test-headless-lean-record-crash.ts`:
+  // the lean-record crash projection needs the real engine, the real guarantee and
+  // the real record on disk, which is a different set of seams from the composition
+  // routing this file owns. A refactor that deletes either file fails here and there.
+  {
+    const sibling = readFileSync(
+      path.join(import.meta.dirname, "test-headless-lean-record-crash.ts"),
+      "utf8",
+    );
+    assert(
+      sibling.includes("killedAt:") &&
+        sibling.includes('failure?.kind === "crashed"') &&
+        sibling.includes("seedTerminalLeanRecord") &&
+        sibling.includes("LeanLockError"),
+      "the lean-record crash suite exists and keeps the kill, unreadable-record, terminal-record and refusal arms",
     );
   }
 } finally {

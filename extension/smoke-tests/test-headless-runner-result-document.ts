@@ -29,8 +29,8 @@
  *      settles the argument "the process exited before the printing code ran".
  */
 
-import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -42,9 +42,9 @@ import {
 } from "../src/headless/ensure-result.ts";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
-import { initialState } from "../src/workflow-state.ts";
 import { leanAnswerDocument, leanRefusalDocument } from "../src/headless/work-answer.ts";
 import { runWorkClassicVerb } from "../src/headless/work-classic-verb.ts";
+import { initialState } from "../src/workflow-state.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -187,6 +187,13 @@ try {
       join(repo, ".pi", "work-state", "1863.json"),
       JSON.stringify({ ...state, eventLog: [] }),
     );
+    // #2836 — the OTHER half of "a record exists": an unreadable CLASSIC record.
+    // Its three-way contrast (unreadable bytes / genuine absence / a readable
+    // classic record) is pinned in `test-headless-lean-crash-projection-
+    // unreadable.ts`, where it sits beside the lean arm it diverges from and
+    // beside the shipped projection function they both run through. What stays
+    // here is the half this file owns: a readable record keeps the classic
+    // projection's own code, and an issue with no file is never claimed a success.
     const run = await wedgedRun(repo, [1863, 4242], "test");
     const handoff = run.results.find((r) => r.issue === 1863);
     const missing = run.results.find((r) => r.issue === 4242);
@@ -265,12 +272,7 @@ try {
     const repo = await mkdtemp(join(tmpRoot, "latch-"));
     // THE CONTROL first: without the second attempt the stream carries exactly
     // one line, so the case below cannot pass because the run printed nothing.
-    const alone = await runCli(
-      ["work-classic", "1863", "--json"],
-      {},
-      repo,
-      latchFixture,
-    );
+    const alone = await runCli(["work-classic", "1863", "--json"], {}, repo, latchFixture);
     assert(
       docs(alone.stdout).length === 1,
       `the harness's own run prints one stdout line (got ${docs(alone.stdout).length}) — the control for the latch case`,
@@ -319,7 +321,17 @@ try {
           steps: [],
           resumable: false,
           driver: "lean",
-          usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cost: 0, turns: 0, toolCalls: 0, toolErrors: 0, byRole: {} },
+          usage: {
+            input: 1,
+            output: 2,
+            cacheRead: 3,
+            cacheWrite: 4,
+            cost: 0,
+            turns: 0,
+            toolCalls: 0,
+            toolErrors: 0,
+            byRole: {},
+          },
           gates: { verify: [] },
           branch: "feature/issue-2837-work-means-lean",
           prState: "ready",
@@ -346,7 +358,7 @@ try {
         typeof entry.branch === "string" &&
         entry.usage !== undefined &&
         entry.gates !== undefined,
-      "the issue entry carries driver \"lean\", the moved state and summary, and keeps branch / usage / gates",
+      'the issue entry carries driver "lean", the moved state and summary, and keeps branch / usage / gates',
     );
     // `prNumber` is CONDITIONAL in the projection (`leanIssueResult` writes it only
     // when a publish step recorded one), so the two halves are asserted through one
@@ -363,7 +375,13 @@ try {
           prNumber: 2840,
           branch: "b",
           driver: "lean",
-          usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, byRole: { developer: { input: 1 } } },
+          usage: {
+            input: 1,
+            output: 2,
+            cacheRead: 3,
+            cacheWrite: 4,
+            byRole: { developer: { input: 1 } },
+          },
         },
       ],
       state: "landed",
@@ -398,10 +416,7 @@ try {
     );
     // A run that recorded a PR keeps it: `prNumber` is conditional on the
     // projection, so this half is asserted against the shipped fixture bytes.
-    const shipped = readFileSync(
-      join(here, "..", "src", "headless", "work-answer.ts"),
-      "utf8",
-    );
+    const shipped = readFileSync(join(here, "..", "src", "headless", "work-answer.ts"), "utf8");
     assert(
       shipped.includes("[{ ...entry, state: answer.state, summary: answer.summary }]"),
       "the answered document keeps the projection's own fields (a prNumber a run recorded survives the move)",

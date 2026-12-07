@@ -14,8 +14,10 @@
  *      members come from the same `EXIT` object `--capabilities` publishes;
  *   2. that exit 20 and 21 are reachable ONLY through the bridge (its code names
  *      are `EXIT`'s, and the exclusive-to sentence names the bridge's own key);
- *   3. the crash projection for a lean run with no classic state is the existing
- *      NOT-STARTED answer (the interim contract of decision (c));
+ *   3. the crash projection reads whichever record the issue's engine wrote
+ *      (#2836): a lean record that never terminalized, or that cannot be read,
+ *      answers `crashed`/30, and only an issue with NO record of either engine
+ *      gets the `not-started` answer;
  *   4. the bridge is a bridge through 1.0 only, deleted in the first release
  *      after 1.0 — the operator's decision, stated in the verb reference and the
  *      capabilities row that a host reads before it depends on the verb existing.
@@ -77,7 +79,11 @@ assert(
 // ── 2. 20 and 21 belong to the bridge alone. Both halves: the digits as this
 // build publishes them, and the exclusivity sentence naming the bridge's key.
 has(
-  `Exit **${EXIT.aborted}** (` + "`aborted`" + `) and **${EXIT.interrupted}** (` + "`interrupted`" + `)`,
+  `Exit **${EXIT.aborted}** (` +
+    "`aborted`" +
+    `) and **${EXIT.interrupted}** (` +
+    "`interrupted`" +
+    `)`,
   "docs/headless.md names the two signal codes by the values EXIT publishes",
 );
 has(
@@ -99,20 +105,30 @@ assert(
   `EXIT publishes ${EXIT.aborted} as aborted and ${EXIT.interrupted} as interrupted`,
 );
 assert(
-  !LEAN_EXIT_SET.includes(String(EXIT.aborted)) && !LEAN_EXIT_SET.includes(String(EXIT.interrupted)),
+  !LEAN_EXIT_SET.includes(String(EXIT.aborted)) &&
+    !LEAN_EXIT_SET.includes(String(EXIT.interrupted)),
   "the lean verb's published set holds neither signal code",
 );
 
-// ── 3. The lean crash projection is the existing not-started answer (decision
-// (c)'s interim contract, and the sentence a host reads before it trusts a
-// projection it cannot reproduce).
+// ── 3. The lean crash projection reads the lean record (#2836). Both halves are
+// held: the crash for a record that exists, and the not-started answer for the
+// one arm that may still give it. A host reads these before it trusts a
+// projection it cannot reproduce.
 has(
-  "a lean run that died with no classic state projects the not-started answer",
-  "docs/headless.md states the lean crash projection is the not-started answer",
+  "a record that is not terminal — the write-ahead a kill leaves mid-step — is `crashed`/30",
+  "docs/headless.md states the lean crash projection is crashed/30 read from the lean record",
+);
+has(
+  "a record that cannot be read at all (garbage JSON, or one the loader's schema check refuses) gets that same crashed/30",
+  "docs/headless.md says an unreadable lean record is the same crash, never not-started",
+);
+has(
+  "an issue with a classic record AND a lean record is crashed/30 naming both paths",
+  "docs/headless.md states the both-records answer names both paths",
 );
 has(
   `existing \`not-started\` answer at exit ${EXIT.crash}`,
-  `the two-tier section gives the projection's code as ${EXIT.crash}`,
+  `the two-tier section gives the no-record projection's code as ${EXIT.crash}`,
 );
 assert(
   RESULT_SCHEMA_VERSION === 5,
