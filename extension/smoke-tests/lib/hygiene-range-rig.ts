@@ -32,7 +32,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { execp } from "../../src/exec.ts";
 import {
   type DenylistRead,
   readPublicDenylist,
@@ -43,7 +42,6 @@ import {
   resetPublicHygieneRegistrationForTests,
 } from "../../src/public-hygiene-guard.ts";
 import { scanPushRange } from "../../src/public-hygiene-push.ts";
-import { PUSH_SCAN_MAX_BUFFER, PUSH_SCAN_TIMEOUT_MS } from "../../src/public-hygiene-scan.ts";
 import type { ExecFn } from "../../src/worktree.ts";
 import { gitTestEnv } from "./git-test-env.ts";
 export {
@@ -109,15 +107,8 @@ export const groupOverflow = (stderr = ""): Error & Record<string, unknown> =>
     stderr,
   });
 
+
 const gitEnv = gitTestEnv();
-const gitIdentity = (): NodeJS.ProcessEnv =>
-  ({
-    ...gitEnv,
-    GIT_AUTHOR_NAME: "t",
-    GIT_AUTHOR_EMAIL: "t@example.invalid",
-    GIT_COMMITTER_NAME: "t",
-    GIT_COMMITTER_EMAIL: "t@example.invalid",
-  }) as NodeJS.ProcessEnv;
 
 /** The stage: one bare origin, one clone, one scratch denylist, made once. */
 const root = mkdtempSync(path.join(tmpdir(), "hygiene-range-"));
@@ -143,18 +134,25 @@ const denylistPathB = path.join(root, "denylist-b");
 writeFileSync(denylistPathB, `# synthetic terms\n${TERM_B}\n`, "utf8");
 export const listPathB = denylistPathB;
 
-/** argv git through the production executor, in `cwd`, with the scan's own bounds. */
-export function transport(cwd: string, maxBuffer = PUSH_SCAN_MAX_BUFFER): ExecFn {
-  return (cmd, opts) =>
-    execp(cmd, {
-      argv: opts?.argv,
-      cwd: opts?.cwd ?? cwd,
-      timeout: opts?.timeout ?? PUSH_SCAN_TIMEOUT_MS,
-      maxBuffer: opts?.maxBuffer ?? maxBuffer,
-      env: gitIdentity(),
-    }) as Promise<{ stdout: string }>;
-}
+/**
+ * The rig's OWN git transport, re-exported so the suites import one module: the bound on a call is
+ * the CALLER'S, and the rig's own scaffolding calls carry `RIG_GIT_TIMEOUT_MS`
+ * (`hygiene-rig-git.ts`). `rigGit` is the same call in argv-spread form, its optional trailing bag
+ * picking the directory and the bound.
+ */
+export { RIG_GIT_TIMEOUT_MS } from "./hygiene-rig-git.ts";
+/** The rig's transport, re-exported for the suites that compose an executor around it. */
+export const transport = rigTransport;
+import { RIG_GIT_TIMEOUT_MS, rigGit, rigTransport } from "./hygiene-rig-git.ts";
 
+/**
+ * git as the suites call it: the CALLER'S bound, and a failure that rejects to the caller.
+ *
+ * Two things the rig must not second-guess run through it: a setup step the row owns and may
+ * swallow (the branch and tag deletes of absent refs, `remote remove fork`), and a read a row
+ * drives itself and asserts on as a rejection. Rig setup that had to work goes through `rigGit`,
+ * which records a named failure instead of rejecting.
+ */
 export const git = (...args: string[]): Promise<string> =>
   transport(repo)("git", { argv: args }).then((r) => r.stdout);
 
@@ -220,18 +218,18 @@ export const denyOf = (): ReturnType<typeof readPublicDenylist> => {
   return readPublicDenylist(scanEnv());
 };
 
-await transport(root)("git", { argv: ["init", "-q", "--bare", "origin.git"] });
-await transport(root)("git", { argv: ["clone", "-q", path.join(root, "origin.git"), "work"] });
-await git("config", "user.email", "t@example.invalid");
-await git("config", "user.name", "tester");
-await git("branch", "-m", "main");
-await git("remote", "set-url", "origin", GIT_URL);
+await rigGit(root, "init", "-q", "--bare", "origin.git");
+await rigGit(root, "clone", "-q", path.join(root, "origin.git"), "work");
+await rigGit(repo, "config", "user.email", "t@example.invalid");
+await rigGit(repo, "config", "user.name", "tester");
+await rigGit(repo, "branch", "-m", "main");
+await rigGit(repo, "remote", "set-url", "origin", GIT_URL);
 writeFileSync(path.join(repo, "a.txt"), "hello\n", "utf8");
-await git("add", "a.txt");
-await git("commit", "-q", "-m", "chore: seed the repository");
-const seedSha = (await git("rev-parse", "HEAD")).trim();
-await git("update-ref", "refs/remotes/origin/main", seedSha);
-await git("update-ref", "refs/remotes/origin/HEAD", seedSha);
+await rigGit(repo, "add", "a.txt");
+await rigGit(repo, "commit", "-q", "-m", "chore: seed the repository");
+const seedSha = await rigGit(repo, "rev-parse", "HEAD");
+await rigGit(repo, "update-ref", "refs/remotes/origin/main", seedSha);
+await rigGit(repo, "update-ref", "refs/remotes/origin/HEAD", seedSha);
 
 export { seedSha };
 
@@ -245,9 +243,9 @@ export async function commitFiles(
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, content, "utf8");
   }
-  await git("add", "-A");
-  await git("commit", "-q", "-m", message);
-  return (await git("rev-parse", "HEAD")).trim();
+  await rigGit(repo, "add", "-A");
+  await rigGit(repo, "commit", "-q", "-m", message);
+  return await rigGit(repo, "rev-parse", "HEAD");
 }
 
 /** Commit one file with `message`; returns the new HEAD. */
@@ -257,23 +255,23 @@ export async function commitOne(file: string, content: string, message: string):
 
 /** Point every remote-tracking ref the scan excludes at `sha`. */
 export async function remoteHas(sha: string, branch = "main"): Promise<void> {
-  await git("update-ref", `refs/remotes/origin/${branch}`, sha);
-  await git("update-ref", "refs/remotes/origin/HEAD", sha);
+  await rigGit(repo, "update-ref", `refs/remotes/origin/${branch}`, sha);
+  await rigGit(repo, "update-ref", "refs/remotes/origin/HEAD", sha);
 }
 
 /** Back to the seed commit, with the remote-tracking refs and the tree to match. */
 export async function reset(): Promise<void> {
-  await git("reset", "-q", "--hard", seedSha);
+  await rigGit(repo, "reset", "-q", "--hard", seedSha);
   // A hard reset alone leaves the files earlier rows wrote sitting in the tree, where
   // the next row's `git add -A` sweeps them into ITS commit — every measured byte count
   // and chunk count would then describe a range nobody built.
-  await git("clean", "-qfd");
+  await rigGit(repo, "clean", "-qfd");
   await remoteHas(seedSha);
-  const names = (await git("branch", "--list", "--format=%(refname:short)"))
+  const names = (await rigGit(repo, "branch", "--list", "--format=%(refname:short)"))
     .split("\n")
     .filter((n) => n !== "" && n !== "main");
   for (const name of names) await git("branch", "-D", name).catch(() => {});
-  const tags = (await git("tag", "--list")).split("\n").filter(Boolean);
+  const tags = (await rigGit(repo, "tag", "--list")).split("\n").filter(Boolean);
   for (const tag of tags) await git("tag", "-d", tag).catch(() => {});
 }
 
@@ -306,8 +304,8 @@ export async function bulkCommit(
   if (revert) {
     // `-n` is git's own short form for the no-commit revert; the long form belongs to
     // the sequencer position and a `git revert` handed it dies with a usage error.
-    await git("revert", "-n", "HEAD^");
-    await git("commit", "-m", `chore: revert the bulk commit before ${commitTag}`);
+    await rigGit(repo, "revert", "-n", "HEAD^");
+    await rigGit(repo, "commit", "-m", `chore: revert the bulk commit before ${commitTag}`);
     return;
   }
   const batch: [string, string][] = [];
@@ -343,7 +341,7 @@ const PUSH_SCAN_RANGE_MAX_BUFFER_MEASURE = 128 * 1024 * 1024;
 
 /** The listing the scan's own reader would produce: `rangeCommits()` of these srcs. */
 export async function listedCommits(srcs: readonly string[]): Promise<string[]> {
-  const out = await git("rev-list", ...srcs, "--not", "--remotes");
+  const out = await rigGit(repo, "rev-list", ...srcs, "--not", "--remotes");
   return out
     .split("\n")
     .map((l) => l.trim())
@@ -493,5 +491,3 @@ export const inspectWith = (
     ...extra,
   });
 };
-
-export { execp };

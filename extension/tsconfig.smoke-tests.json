@@ -458,6 +458,8 @@
     "smoke-tests/lib/driver-verb-classifier.ts",
     "smoke-tests/lib/driver-verb-canaries.ts",
     "smoke-tests/test-driver-verb-grep.ts",
-    "smoke-tests/test-oo-prompt-hygiene.ts"
+    "smoke-tests/test-oo-prompt-hygiene.ts",
+    "smoke-tests/lib/hygiene-rig-git.ts",
+    "smoke-tests/test-hygiene-range-rig-cleanup.ts"
   ]
 }
