@@ -398,6 +398,30 @@ try {
       "no SUPERVISED_ENV exclusion anywhere near the entry-point guard",
     );
     assert(SUPERVISED_ENV === "PI_ENSEMBLE_HEADLESS_SUPERVISED", "the documented env name");
+    // The rig's `spawnChild` seam stays @internal. Both shipped compositions build
+    // their invocation by spreading the tier's own argument, so if either carried
+    // `spawnChild` the tier would reap a child a caller chose instead of the one it
+    // spawns — the property the rig exists to prove. Nothing but a test may pass it.
+    const superviseSrc = readFileSync(
+      path.join(import.meta.dirname, "../src/headless/supervise.ts"),
+      "utf8",
+    );
+    assert(
+      /\/\*\*\n[^]*@internal Test-only\. Starts the child[^]*\*\/\n  spawnChild\?:/.test(
+        superviseSrc,
+      ) &&
+        !superviseSrc.slice(superviseSrc.indexOf("export async function superviseWork")).includes("process.env["),
+      "spawnChild is an @internal test seam and nothing in the tier decides it from the environment",
+    );
+    assert(
+      !/spawnChild/.test(
+        readFileSync(path.join(import.meta.dirname, "../src/headless/lean-run.ts"), "utf8"),
+      ) &&
+        !/spawnChild/.test(
+          readFileSync(path.join(import.meta.dirname, "../src/headless/classic-run.ts"), "utf8"),
+        ),
+      "neither shipped composition passes spawnChild — the seam is unreachable from the CLI",
+    );
   }
 
   // ── producer ↔ consumer (#1866 lens round 2). `formatResultDocument` is the
@@ -465,14 +489,33 @@ try {
         // The child's argv reaches the tier from the SAME array the rig reports,
         // so there is no second copy of it a mutant could swap for a live child.
         rig.includes("command,\n") &&
-        // The death is observed by the rig's own listeners, not only by the tier.
+        // The child is started by THIS rig, on the request's own argv, and handed
+        // to the tier to reap — one process per call, so `spawned` evidences the
+        // death of the child the supervisor waited for and not of a second process.
+        rig.includes("function spawnChild(") &&
+        rig.includes("spawnChild: () => child") &&
+        // …and the rig hands over THAT handle unconditionally: no spread after the
+        // option, no caller-supplied override. A rig that let someone substitute a
+        // different child would report a death the tier never reaped.
+        !/\.\.\.opts/.test(rig.slice(rig.indexOf("superviseWork({"), rig.indexOf("const lines ="))) &&
+        // The tier's own default spawn must stay the shipped one — the rig spells
+        // its copy of the env/stdio, and `supervise.ts` keeps the production arm.
+        rig.includes("[SUPERVISED_ENV]: \"1\"") &&
+        // The death is observed by the rig's own listeners on that handle.
         rig.includes('child.once("spawn"') &&
         rig.includes('child.once("close"') &&
         rig.includes("spawned: { started:") &&
         // The document the case reads is checked against the caller's own
         // projection before the rig hands it over.
-        rig.includes("opts.expected"),
-      "the shared dying-child rig is the shipped superviseWork, carries the engine option, spawns and observes the child it reports, and verifies the document against the caller's projection",
+        rig.includes("opts.expected") &&
+        // The rig may not answer the call itself. `expected` is computed by the
+        // same shipped projection the tier calls, so a rig-built document matches
+        // it; only a capture of the sink the tier was handed tells the two apart,
+        // which is why the capture and BOTH comparisons must be spelled here.
+        rig.includes("supervisorWrote += s") &&
+        rig.includes("supervisorWrote.trim() === \"\"") &&
+        rig.includes("out !== supervisorWrote"),
+      "the shared dying-child rig is the shipped superviseWork, carries the engine option, spawns and observes the child it reports, verifies the document against the caller's projection, and refuses an answer the tier did not write",
     );
   }
 

@@ -18,6 +18,7 @@
  * the tier running.
  */
 
+import { existsSync } from "node:fs";
 import { withResultGuarantee } from "../../src/headless/ensure-result.ts";
 import { EXIT } from "../../src/headless/exit-code.ts";
 import { projectIssuesFromRecords } from "../../src/headless/lean-crash-projection.ts";
@@ -26,6 +27,7 @@ import { leanRun } from "../../src/headless/lean-run.ts";
 import type { VerbContext } from "../../src/headless/verb.ts";
 import type { LeanRunOutcome } from "../../src/headless/work-lean.ts";
 import { INITIAL_COUNTERS, type LeanState } from "../../src/lean/state.ts";
+import { leanLockFile } from "../../src/lean/state-store.ts";
 import { dyingChild } from "./dying-child.ts";
 import { driveUntilKilled } from "./lean-real-log-fixture.ts";
 
@@ -134,12 +136,25 @@ export interface Drive {
    */
   directCalls: number;
   /**
+   * `killedAt` arm: whether the lock file the killed drive left was gone once
+   * `releaseHeld` returned. `true` is a leftover lock, so the case that reads it
+   * cannot have been driven by an honest cleanup. `undefined` on every arm that
+   * does not run the real drive.
+   */
+  heldLock?: boolean;
+  /**
    * The child's death as the rig observed it (`childDies` arm): whether a process
    * started, and the `close` signal and code this process saw. `undefined` on
    * every arm that spawns no child, so a case cannot read a death from a drive
    * that caused none.
    */
   spawned?: { started: boolean; signal: string | null; code: number | null };
+  /**
+   * `childDies` arm: the byte stream the shipped `superviseWork` wrote to its own
+   * sink, which is what `out` is verified against inside the rig. Present means
+   * the document the case reads is the tier's bytes, not the rig's.
+   */
+  supervisorWrote?: string;
 }
 
 /** The context a driven verb runs with: its `print` goes to the host's stream. */
@@ -173,7 +188,14 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
   let ranEngine = false;
   let strayed = "";
   let directCalls = 0;
+  /**
+   * Whether the killed drive's lock file still existed after `releaseHeld` returned
+   * (`killedAt` arm). `false` is the drop doing its job; `true` means the fixture's
+   * cleanup was a no-op and the case passed on a record whose lock nobody released.
+   */
+  let heldLock: boolean | undefined;
   let spawned: Drive["spawned"];
+  let supervisorWrote: string | undefined;
   const realWrite = process.stdout.write.bind(process.stdout);
   const write = (s: string) => out.push(s);
   const ctx = verbContext(repoRoot, write);
@@ -206,7 +228,14 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
       const killed = await driveUntilKilled(repoRoot, issue, killedAt, (_saved, seen) => {
         directCalls = seen[killedAt] ?? 0;
       });
+      // Provenance, not bookkeeping: the drop is `releaseHeld`'s own job, so this
+      // rig verifies it happened rather than trusting it. A killed drive never runs
+      // its `finally`, so the lock file is still there when the drive returns; if the
+      // drop were a no-op it would stay there, later drives of the same issue would
+      // be refused by it, and every case on the `killedAt` arm would still read the
+      // record it wanted. `heldLock` is what makes that visible.
       killed.releaseHeld();
+      heldLock = existsSync(leanLockFile(repoRoot, issue));
       // The dead process has no answer to give, and inventing one would let the
       // guarantee take the run's own document instead of projecting the crash.
       return new Promise<LeanRunOutcome>(() => undefined);
@@ -264,6 +293,7 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
                 )
                 .then((seen) => {
                   spawned = seen.spawned;
+                  supervisorWrote = seen.supervisorWrote;
                   return seen.code;
                 });
             }
@@ -332,7 +362,9 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
     ranEngine,
     strayed,
     directCalls,
+    ...(heldLock === undefined ? {} : { heldLock }),
     ...(spawned === undefined ? {} : { spawned }),
+    ...(supervisorWrote === undefined ? {} : { supervisorWrote }),
   };
 }
 

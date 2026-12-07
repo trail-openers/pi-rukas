@@ -120,6 +120,17 @@ try {
       "the real engine drove to the killed step (the record is one the engine wrote)",
       { ranEngine: d.ranEngine, directCalls: d.directCalls },
     );
+    // The killed drive cannot clean up after itself — a dead process runs no
+    // `finally` — so the fixture drops the lock the dead pid held. Without this the
+    // drop is unobservable: replace it with a no-op and this case still reads the
+    // record it wants, while every later drive of the same issue inherits a lock
+    // whose owner this process can only judge dead (this host's own pid, which stole
+    // it), so the leftover silently poisons whichever case runs next.
+    assert(
+      d.heldLock === false,
+      "the lock the killed drive held is gone once the case read the record",
+      d.heldLock,
+    );
     delete process.env[SUPERVISED_ENV];
   }
 

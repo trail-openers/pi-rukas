@@ -72,7 +72,7 @@
  * whatever this variable says.
  */
 
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { resourceReport } from "../resource-budget.ts";
 import { readBuildCommit, readBuildVersion } from "./build.ts";
 import { EXIT } from "./exit-code.ts";
@@ -122,6 +122,16 @@ export interface SuperviseOptions {
    * exists the record decides. Omitted is `"classic"`.
    */
   engine?: ProjectionEngine;
+  /**
+   * @internal Test-only. Starts the child from `opts.command` and returns the
+   * handle; the default is this module's own `spawn` with the shipped env and
+   * stdio. The wait, the signal forwarding and the byte decision below are run on
+   * whatever handle comes back, so a rig that starts the child itself still has
+   * the tier reap THAT process and report its death — one process, observed twice
+   * — rather than the tier reaping one child while the rig reports another.
+   * Production callers never set it, so the shipped spawn is unchanged.
+   */
+  spawnChild?: (command: readonly string[]) => ChildProcess;
 }
 
 /**
@@ -256,15 +266,22 @@ export async function superviseWork(opts: SuperviseOptions): Promise<number> {
   // offline test) sees the same single-document property the host gets.
   const write = opts.write ?? ((s: string) => workPathStdout(s));
   const [cmd, ...args] = opts.command as [string, ...string[]];
-  const child = spawn(cmd, args, {
-    env: { ...process.env, [SUPERVISED_ENV]: "1" },
-    stdio: ["inherit", "pipe", "inherit"],
-  });
+  const child =
+    opts.spawnChild?.(opts.command) ??
+    spawn(cmd, args, {
+      env: { ...process.env, [SUPERVISED_ENV]: "1" },
+      stdio: ["inherit", "pipe", "inherit"],
+    });
   const forward = (sig: NodeJS.Signals) => () => child.kill(sig);
   const handlers = FORWARDED.map((sig) => [sig, forward(sig)] as const);
   for (const [sig, h] of handlers) process.on(sig, h);
   const chunks: Buffer[] = [];
-  child.stdout.on("data", (c: Buffer) => chunks.push(c));
+  // The pipe the shipped `stdio` always provides. A handle from an injected
+  // `spawnChild` is typed as the general `ChildProcess`, whose `stdout` is
+  // nullable; a caller that hands over a handle with no pipe gets an empty buffer,
+  // which is exactly the stream-less child this function already treats as one that
+  // printed nothing — the crash projection, never a passthrough.
+  child.stdout?.on("data", (c: Buffer) => chunks.push(c));
   const exit = await new Promise<{ code: number | null; signal: string | null; error?: Error }>(
     (resolve) => {
       child.on("error", (error) => resolve({ code: null, signal: null, error }));

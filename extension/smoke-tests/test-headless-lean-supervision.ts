@@ -318,6 +318,18 @@ try {
     // close on the signal, independent of what the supervisor decided to report.
     // Without it, a drive that answered this arm from a document with no dead
     // child behind it would look identical from here.
+    //
+    // And the document is the tier's own bytes: the rig keeps the stream
+    // `superviseWork` wrote to its sink and refuses the call when the host's stream
+    // is anything else. `expected` alone cannot prove that — the fixture computes it
+    // with the same `projectIssuesFromRecords` the tier calls, so a rig that
+    // discarded the sink and answered from its own projection satisfied every
+    // assertion below. This is the line that sees it.
+    assert(
+      d.supervisorWrote !== undefined && d.supervisorWrote.trim() !== "",
+      "the crash arm's document is the byte stream the shipped superviseWork wrote, not one the rig produced",
+      d.supervisorWrote,
+    );
     assert(
       d.spawned?.started === true && d.spawned.signal === "SIGKILL" && d.spawned.code === null,
       "the crash arm's child was a real process this drive spawned, which died by SIGKILL",
