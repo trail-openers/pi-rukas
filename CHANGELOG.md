@@ -8,6 +8,23 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.18.0](https://github.com/trail-openers/pi-rukas/compare/v0.17.0...v0.18.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **lean:** delete the leftovers of the retired review and verify routes ([#2862](https://github.com/trail-openers/pi-rukas/issues/2862))
+
+### Features
+
+* **headless:** project a lean run crash from the lean record ([#2871](https://github.com/trail-openers/pi-rukas/issues/2871)) ([075db11](https://github.com/trail-openers/pi-rukas/commit/075db11ea5ce3ad1a9b1c53c414aca72fa7f738d))
+* **lean:** excuse a red full tier that already fails the same way at the base ([#2869](https://github.com/trail-openers/pi-rukas/issues/2869)) ([60a5715](https://github.com/trail-openers/pi-rukas/commit/60a571524268fc3ea233f8cd2cf2afe5c7734870))
+
+
+### Code Refactoring
+
+* **lean:** delete the leftovers of the retired review and verify routes ([#2862](https://github.com/trail-openers/pi-rukas/issues/2862)) ([b996468](https://github.com/trail-openers/pi-rukas/commit/b9964684c87eb0203cfa7ebdd5db64cf08844485))
+
 ## [0.17.0](https://github.com/trail-openers/pi-rukas/compare/v0.16.13...v0.17.0) (2026-12-06)
 
 
