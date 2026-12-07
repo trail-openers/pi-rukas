@@ -18,7 +18,7 @@ import { fakeRun, verbRun } from "./lib/work-lean-verb-fixture.ts";
 
 const { assert, state } = makeAssert();
 
-/** The wait sentence `providerWaitNote` composes. */
+/** The wait sentence a provider-fault retry records in its step reason. */
 const NOTE = "waited 60s for a transient provider fault";
 
 /** The one projected issue of a verb run, typed for reading absent fields. */
