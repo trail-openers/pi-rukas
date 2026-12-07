@@ -17,14 +17,14 @@
  * case can ask what the composition handed a tier without the tier running.
  */
 
-import { EXIT } from "../../src/headless/exit-code.ts";
 import { withResultGuarantee } from "../../src/headless/ensure-result.ts";
+import { EXIT } from "../../src/headless/exit-code.ts";
 import type { GuaranteeInvocation, SuperviseInvocation } from "../../src/headless/lean-run.ts";
 import { leanRun } from "../../src/headless/lean-run.ts";
-import { superviseWork } from "../../src/headless/supervise.ts";
 import type { VerbContext } from "../../src/headless/verb.ts";
 import type { LeanRunOutcome } from "../../src/headless/work-lean.ts";
 import { INITIAL_COUNTERS, type LeanState } from "../../src/lean/state.ts";
+import { dyingChild } from "./dying-child.ts";
 import { driveUntilKilled } from "./lean-real-log-fixture.ts";
 
 /** A `RunLeanOutcome` shaped the way the verb's `wellFormed` demands. */
@@ -90,8 +90,10 @@ export interface DriveOpts {
   stray?: true;
   /**
    * The supervised child dies without printing (a native abort). The REAL
-   * `superviseWork` runs against a `bun -e process.abort()` child, so what the
-   * host reads is the shipped crash projection rather than a copy of it.
+   * `superviseWork` runs against `lib/dying-child.ts`'s aborting child, so what
+   * the host reads is the shipped crash projection rather than a copy of it, and
+   * the file pays that child's ~1.1 s crash-report cost once however many arms
+   * read it.
    */
   childDies?: true;
   /**
@@ -228,17 +230,19 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
         opts.childDies === true
           ? // The shipped tier, with a child that aborts the way a Bun thread
             // failure aborts: no byte on stdout. Everything the host reads here is
-            // `superviseWork`'s own projection of the records on disk.
+            // `superviseWork`'s own projection of the records on disk. The child
+            // itself is the file's one real abort — `lib/dying-child.ts` spawns it
+            // on the first `childDies` drive and replays its death for the rest, so
+            // a suite that reads this arm twice pays 1.1 s once.
             (o) => {
               supervise = o;
-              return superviseWork({
+              return dyingChild({
                 repoRoot: o.repoRoot,
                 issues: o.issues,
                 json: o.json,
-                command: [process.execPath, "-e", "process.abort()"],
                 write,
                 ...(o.engine === undefined ? {} : { engine: o.engine }),
-              });
+              }).then((seen) => seen.code);
             }
           : (o) => {
               supervise = o;

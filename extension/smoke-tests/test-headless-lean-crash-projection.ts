@@ -12,18 +12,21 @@
  * Each issue decides its own engine from the records on disk, and only the arm
  * with NEITHER record asks the caller which verb it was running (that is the
  * `engine` option, and it decides only the state file a person is pointed at).
- * Every case drives the real `superviseWork` with a child that aborts natively —
- * the same arm #1591 was filed for — so the document's bytes are the shipped
- * projection's own.
+ * Every case reads the answer the real `superviseWork` wrote for a child that
+ * aborted natively — the same arm #1591 was filed for — so the document's bytes
+ * are the shipped projection's own. The aborting child is a Bun crash-report
+ * path that costs about 1.1 s to walk, so the file kills ONE and reads both
+ * engines' answers from it (`lib/dying-child.ts`); the projection underneath is
+ * the shipped code and costs single-digit milliseconds.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { EXIT } from "../src/headless/exit-code.ts";
-import { superviseWork } from "../src/headless/supervise.ts";
 import { initialState } from "../src/workflow-state-update.ts";
 import { writeStateSync } from "../src/workflow-state.ts";
+import { dyingChild } from "./lib/dying-child.ts";
 import { nonTerminalLeanRecord, terminalLeanRecord } from "./lib/lean-record-fixture-records.ts";
 
 let exit = 0;
@@ -35,8 +38,6 @@ function assert(cond: boolean, msg: string, actual?: unknown) {
   }
 }
 
-const bun = process.execPath;
-
 interface Projected {
   issue: number;
   status?: string;
@@ -47,38 +48,38 @@ interface Projected {
 }
 
 /**
- * Run the shipped supervisor over one repo with both state directories seeded, in
- * one engine's name, and hand back its projection keyed by issue.
+ * The shipped supervisor's answer for one engine, keyed by issue.
  *
- * The child aborts natively (`process.abort()`) rather than being signalled: that
- * is the field shape #1591 was filed for, and it is the only arm that reaches the
- * projection at all.
+ * The child aborts natively rather than being signalled: that is the field shape
+ * #1591 was filed for, and it is the only arm that reaches the projection at
+ * all. `dyingChild` spawns it once for the file and replays what the shipped
+ * supervisor observed, so the code and document every case reads here are the
+ * ones `superviseWork` wrote for that one real death.
  */
 async function project(
   root: string,
   engine: "classic" | "lean",
   issues: number[],
 ): Promise<Map<number, Projected>> {
-  let out = "";
-  const code = await superviseWork({
-    repoRoot: root,
-    issues,
-    json: true,
-    engine,
-    command: [bun, "-e", "process.abort()"],
-    write: (s) => {
-      out += s;
-    },
-  });
-  const doc = JSON.parse(out.trim().split("\n")[0] ?? "{}") as {
-    exitCode?: number;
-    issues?: Projected[];
-  };
+  const seen = await dyingChild({ repoRoot: root, issues, engine });
   assert(
-    code === EXIT.crash && doc.exitCode === EXIT.crash,
+    seen.code === EXIT.crash && seen.doc.exitCode === EXIT.crash,
     `[${engine}] a dead child's projection exits 30 in both tiers`,
-    { code, out },
+    { code: seen.code, doc: seen.doc },
   );
+  assert(
+    seen.lines.length === 1,
+    `[${engine}] the dead child's answer is exactly one document`,
+    seen.lines,
+  );
+  if (seen.spawned) {
+    assert(
+      /SIGABRT/.test(seen.message),
+      "the file's one real aborting child died by the signal a Bun crash dies by",
+      seen.message,
+    );
+  }
+  const doc = seen.doc as { issues?: Projected[] };
   return new Map((doc.issues ?? []).map((r) => [r.issue, r]));
 }
 
@@ -169,21 +170,15 @@ try {
 
   // The default: a caller that says nothing gets the classic arm's bytes, which is
   // what `work-classic` shipped before this ticket — the option must not be a way
-  // to change a classic run's answer by accident.
+  // to change a classic run's answer by accident. Its own `dyingChild` call, with
+  // no engine stated and only the no-record issue in it, so the answer below is
+  // the supervisor's for THAT request and not the classic pass above.
   {
-    const out: string[] = [];
-    const code = await superviseWork({
-      repoRoot: root,
-      issues: [204],
-      json: true,
-      command: [bun, "-e", "process.abort()"],
-      write: (s) => out.push(s),
-    });
-    const entry = (
-      JSON.parse(out.join("").trim().split("\n")[0] ?? "{}") as { issues?: Projected[] }
-    ).issues?.[0];
+    const seen = await dyingChild({ repoRoot: root, issues: [204] });
+    const entry = (seen.doc as { issues?: Projected[] }).issues?.[0];
     assert(
-      code === EXIT.crash &&
+      seen.code === EXIT.crash &&
+        seen.doc.exitCode === EXIT.crash &&
         entry?.status === "not-started" &&
         entry.driver === undefined &&
         entry.stateFile?.endsWith(path.join(".pi", "work-state", "204.json")) === true,
