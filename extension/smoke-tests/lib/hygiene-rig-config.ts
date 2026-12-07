@@ -8,19 +8,27 @@
  * failed, was killed, or had not run yet), the walk leaves the temp tree and the fixture's identity and
  * synthetic remote URL land in the enclosing repository's config, unannounced.
  *
- * Two independent defences, because neither alone is sufficient:
+ * Two defences, and they are NOT interchangeable — which half carries which case is measured, and the
+ * rows in `test-hygiene-rig-write-fence.ts` reproduce each case inside one process:
  *
  *   - `GIT_CEILING_DIRECTORIES`, naming the target's parent, stops git's discovery at the rig's own
- *     directory. It is the only lever git offers for this, and it is a floor rather than a ceiling:
- *     it bounds the depth, not the identity, of the repository git decides to write.
+ *     directory. This is the half that blocks the write: with only this removed, an unfinished
+ *     directory inside a real repository resolves to that repository and the fixture's identity and
+ *     synthetic remote URL land in its `.git/config`. The ceiling is a floor rather than a ceiling: it
+ *     bounds the depth of the repository git finds, not its identity.
  *   - The proof below pins the identity. Before any config-writing call runs, `rev-parse --show-toplevel`
- *     — asked under the same ceiling, so an enclosing repository cannot answer for itself — must name
- *     the very directory the rig built. No answer means no repository, and an answer naming another
- *     directory means the rig's target is somebody else's tree. Either way the call is refused.
+ *     — asked under the same ceiling — must name the very directory the rig built. No answer means no
+ *     repository, and an answer naming another directory means the rig's target is somebody else's tree.
+ *     Either way the call is refused, and the refusal is a named failure rather than silence.
  *
- * The ceiling is a floor and the proof is an identity check, so the pair must hold at both layers: a
- * mutant that removes the ceiling is caught by the proof reddening, and a mutant that removes the proof
- * is caught by the enclosing config gaining a value it must never hold.
+ *   The proof's own contribution is the second case: a target that is a repository git reports under
+ *   another name — a path through a symlink, or a checkout of somebody else's tree — where no ceiling
+ *   would stop the write and only the identity comparison refuses it. Against the ordinary unfinished
+ *   directory the two collapse to one code path: the ceiling makes git answer "no repository", and the
+ *   proof reports that refusal. A mutant that removes only the ceiling therefore reddens this suite
+ *   through the enclosing config gaining values it must never hold (`rigConfigCase`), and a mutant that
+ *   removes only the proof reddens it through the foreign-path case (`rigForeignPathCase`). Neither
+ *   removal is caught by the other's rows.
  *
  * Lives in its own module because the rig, the listing rig and the fence's own suite all need it, and
  * the rig is at the size cap.
@@ -79,6 +87,10 @@ export function writesRepoConfig(argv: readonly string[]): boolean {
  * an accident has to be able to reproduce the conditions for it. `GIT_CEILING_DIRECTORIES` is deleted
  * from the environment rather than merely unset, so a harness that exports it cannot make the hazard
  * invisible and leave the suite green.
+ *
+ * The argv it is handed must not WRITE — the point of the helper is that its discovery is uncapped, so
+ * a `config` or `remote` through it can reach an enclosing repository. The fence's suite reaches for
+ * `uncappedWriteRejectedAsNotARepo` below rather than routing a write through here.
  */
 export async function gitToplevelUncapped(dir: string, argv: readonly string[]): Promise<string> {
   // Built from the pieces rather than by removing the ceiling from `gitIdentity()`: the point of the
@@ -103,9 +115,10 @@ export async function gitToplevelUncapped(dir: string, argv: readonly string[]):
 /**
  * Refuse a config-writing rig call that cannot be proven to target the rig's own repository.
  *
- * Returns `undefined` when the call may run, and the reason when it may not. The caller turns a reason
- * into a named failure; this function never throws, because its callers are fixtures and a fixture that
- * threw is a suite that died.
+ * `{ ok: true }` when the call may run, `{ ok: false, reason }` when it may not — the reason naming the
+ * call, the directory, and which of the two defences had nothing to say. The caller turns a reason into
+ * a named failure; this function never throws, because its callers are fixtures and a fixture that threw
+ * is a suite that died.
  */
 export async function rigWriteGate(
   tempRepo: string,
@@ -145,6 +158,58 @@ async function gitToplevel(dir: string): Promise<string> {
     env: cappedGitEnv(dir),
   });
   return stdout.trim();
+}
+
+/**
+ * A config-writing call as git would run it with the ceiling REMOVED, recorded under the ceiling.
+ *
+ * A row about the ceiling has to show what git does when it cannot see the ceiling, and it must not
+ * damage anything to do so. So the write is redirected with `--file` and the row's evidence is whether
+ * the ENCLOSED repository's own `.git/config` stayed byte-identical — a git that walked out of the temp
+ * tree answers 0; a git capped by the ceiling answers 128, "not a git repository".
+ *
+ * The redirect path is required to be absolute for that reason. `git config --file <path>` resolves a
+ * RELATIVE path against the repository git discovered, not against the cwd: a bare name handed to an
+ * uncapped git escaping the temp tree would write `<enclosing-repo>/leaked.cfg` instead of the
+ * throwaway under `dir`, and the probe would have dirtied the very repository the row is guarding.
+ */
+export async function uncappedWriteRejectedAsNotARepo(
+  dir: string,
+  redirectFile: string,
+): Promise<{ code: number | null; stderr: string }> {
+  if (!path.isAbsolute(redirectFile)) {
+    throw new Error(
+      "uncapped write probe needs an absolute --file target; a relative one is resolved inside the repository git discovers",
+    );
+  }
+  const argv = ["--file", redirectFile, "--add", "user.name", "tester"];
+  if (!writesRepoConfig(["config", ...argv])) {
+    throw new Error("uncapped write probe asked for argv that is not a config write");
+  }
+  try {
+    await gitToplevelUncapped(dir, ["config", ...argv]);
+    return { code: 0, stderr: "" };
+  } catch (err) {
+    const e = err as { code?: number | null; stderr?: string };
+    return { code: e.code ?? null, stderr: String(e.stderr ?? "") };
+  }
+}
+
+/**
+ * What `rev-parse --show-toplevel` answers for `dir` under the ceiling, or the rejection it raised.
+ *
+ * The gate swallows this answer into its own sentence, so a row that wants to know whether the proof
+ * really SAW a foreign toplevel — as opposed to failing earlier, when git named no repository at all —
+ * has to ask the question itself. `gitToplevel` is the gate's own read, ceiling and all.
+ */
+export async function cappedToplevelAnswer(
+  dir: string,
+): Promise<{ top: string } | { error: true }> {
+  try {
+    return { top: await gitToplevel(dir) };
+  } catch {
+    return { error: true };
+  }
 }
 
 /**

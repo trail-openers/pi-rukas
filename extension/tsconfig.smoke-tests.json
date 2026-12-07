@@ -460,6 +460,9 @@
     "smoke-tests/test-driver-verb-grep.ts",
     "smoke-tests/test-oo-prompt-hygiene.ts",
     "smoke-tests/lib/hygiene-rig-git.ts",
-    "smoke-tests/test-hygiene-range-rig-cleanup.ts"
+    "smoke-tests/test-hygiene-range-rig-cleanup.ts",
+    "smoke-tests/test-hygiene-rig-write-fence.ts",
+    "smoke-tests/lib/rig-fold-ledger.ts",
+    "smoke-tests/lib/rig-fence-probe.ts"
   ]
 }
