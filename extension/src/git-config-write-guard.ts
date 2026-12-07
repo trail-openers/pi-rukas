@@ -283,7 +283,7 @@ export async function sharedConfigWriteRefusal(
  * Refuse a bash call that writes the shared repository configuration.
  *
  * Call from `registerModeIndependentGuards` AND from `registerParentGuards`,
- * ahead of every bypass, or in practice it never runs. Idempotent per process.
+ * ahead of every bypass, or in practice it never runs. Idempotent per API object.
  */
 export function registerGitConfigWriteGuard(pi: ExtensionAPI, opts: GitConfigWriteOpts = {}): void {
   if (sharedConfigWriteAllowed()) {

@@ -118,6 +118,9 @@ export function registerModeIndependentGuards(pi: ExtensionAPI): void {
   // directory. The permission layer cannot carry this: `agents.json` grants
   // `git remote*` and the map is inert in the modes that are the default, so
   // the rule lives here — the one list every child loads, ahead of every
-  // bypass — beside the parent's own registration for the PM session.
+  // bypass — beside the parent's own registration for the PM session. The payload
+  // `env -S 'git config …'` is judged too: the classifier asks about an `env`
+  // split-string payload as a command of its own, since env re-splits it and execs
+  // what it gets (`git-config-env-split.ts`).
   registerGitConfigWriteGuard(pi);
 }

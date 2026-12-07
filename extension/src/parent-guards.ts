@@ -18,7 +18,7 @@
  * the publishes this guard exists to catch (three of the issues #598 closed were
  * PM-authored). So the parent registers it directly, and because a child can
  * reach both sites (a strict child loaded with the full extension AND the
- * companion), the guard is idempotent per process — see its header, and
+ * companion), the guard is idempotent per API object — see its header, and
  * `test-public-hygiene-guard.ts`'s double-registration case.
  *
  * The shared-config write guard (#2880) needs the same two-site shape for the
@@ -47,8 +47,9 @@ export function registerParentGuards(pi: ExtensionAPI): void {
   // range as "not read" and the pass-for-no-executor branch lets it through.
   registerPublicHygieneGuard(pi, { execFn: execp });
   // #2880 — the same shared-config write rule the child block carries, for the
-  // parent session. One predicate, two sites, one hook per process: the flag in
-  // `git-config-write-guard.ts` is what keeps a strict child that reaches both
-  // sites from installing the rule twice.
+  // parent session. One predicate, two sites, one hook per API object: the
+  // `WeakSet` in `git-config-write-guard.ts`, keyed on the `pi` it was handed, is
+  // what keeps a strict child that reaches both sites from installing the rule
+  // twice — and re-registers it when a fresh API object means a fresh session.
   registerGitConfigWriteGuard(pi);
 }

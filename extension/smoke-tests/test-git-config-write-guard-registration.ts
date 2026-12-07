@@ -246,6 +246,10 @@ for (const [mode, value] of [
     ["docs/troubleshooting.md", "git config"],
     ["docs/spec-agent-surface-baseline.md", "git config"],
     ["docs/headless.md", "git config"],
+    // The two residuals the review named, stated in present tense in the entry an
+    // agent reads before it retries a refusal through another route.
+    ["docs/troubleshooting.md", "GIT_CONFIG_GLOBAL"],
+    ["docs/troubleshooting.md", "judged spelling for a write aimed at an outside repository"],
   ] as const) {
     check(read(file).includes(needle), `R7: ${file} mentions ${needle}`);
   }
