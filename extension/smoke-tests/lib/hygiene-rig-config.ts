@@ -238,18 +238,20 @@ export async function gitToplevelUncapped(dir: string, argv: readonly string[]):
   // Built from the pieces rather than by removing the ceiling from `gitIdentity()`: the point of the
   // call is that no ceiling is in its environment, and a construction that cannot put one there says
   // that more honestly than setting it and taking it away again.
-  const env = {
+  // Named, and passed as `env: <name>`: `test-verify-loop-git-env.ts` credits a spawn with the scrub
+  // only when the call itself spells `env:` out, so a shorthand property would read as unscrubbed.
+  const uncappedProbeEnv: NodeJS.ProcessEnv = {
     ...gitTestEnv(),
     GIT_AUTHOR_NAME: "t",
     GIT_AUTHOR_EMAIL: "t@example.invalid",
     GIT_COMMITTER_NAME: "t",
     GIT_COMMITTER_EMAIL: "t@example.invalid",
-  } as NodeJS.ProcessEnv;
+  };
   const { stdout } = await execp("git", {
     argv: [...argv],
     cwd: dir,
     timeout: RIG_GIT_TIMEOUT_MS,
-    env,
+    env: uncappedProbeEnv,
   });
   return stdout.trim();
 }
