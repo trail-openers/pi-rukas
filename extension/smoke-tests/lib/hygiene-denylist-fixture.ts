@@ -24,7 +24,9 @@
  * the drift would show up as one suite asserting a weaker set than the other.
  *
  * Used by: `test-public-hygiene-no-leak.ts`,
- * `test-public-hygiene-push-source-refusal.ts`.
+ * `test-public-hygiene-push-source-refusal.ts`, and any driver suite whose block
+ * publishes text through `driverPublicTextCheck` and so reads the list
+ * ({@link pinned}).
  */
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -107,4 +109,30 @@ export const PUSH_VERB = ["pu", "sh"].join("");
 /** A new temp dir for one suite's scratch. */
 export function scratchDir(prefix: string): string {
   return mkdtempSync(path.join(tmpdir(), prefix));
+}
+
+/**
+ * The env that pins every public-text check in the block it wraps, plus the
+ * cache reset that makes the pin the first read rather than a stale one.
+ *
+ * The denylist read is cached process-wide on path + mtime + size, so a block
+ * that only sets `PI_ENSEMBLE_PUBLIC_DENYLIST` can be handed the previous
+ * block's entries — and a block that sets nothing is handed the operator's own
+ * list at its default path. The runner's isolated HOME does not shield that
+ * path, because the reader resolves it through `os.homedir()`. So one host entry
+ * can refuse a body write that the fixture means to allow, and the suite's
+ * verdict becomes a property of the machine. A suite that judges a publish
+ * therefore pins the list AND resets the cache, in one call.
+ *
+ * Terms stay assembled rather than literal (see the module header). A caller
+ * that needs its own text refused passes its own `terms`.
+ */
+export function pinned(
+  dir: string,
+  terms: readonly string[] = TERMS,
+): { env: Record<string, string>; file: string } {
+  const file = path.join(dir, "denylist");
+  writeFileSync(file, `${terms.join("\n")}\n`, "utf8");
+  resetDenylistCacheForTests();
+  return { env: { PI_ENSEMBLE_PUBLIC_DENYLIST: file }, file };
 }
