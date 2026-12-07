@@ -28,8 +28,9 @@ import {
   refusalWithTwoValuedContract,
   refusalWithoutCommandEnv,
   resolveIgnoringLinkedWorktrees,
-  judgeWithSplitRuleOff,
+  judgeWithExactNameDetector,
   judgeWithSpacedOnlyDetector,
+  judgeWithSplitRuleOff,
   shippedExecutor,
 } from "./lib/git-config-guard-mutant.ts";
 import { askHandlers, counter, fakePi } from "./lib/git-config-guard-harness.ts";
@@ -174,12 +175,24 @@ const fx = buildGitConfigFixture();
 
 // Mutant 7: the split-string fail-closed rule is not applied.
 //
-// The shipped scan refuses any `env` call carrying the flag whose words mention `git`;
+// The shipped scan refuses ANY `env` call carrying the flag, whatever its payload says;
 // the pre-#2880 scan consumed the flag with its operand and reported no git at all. The
 // RED is every refused spelling of the family: shipped refuses, the mutant clears, and
 // real `env` (verified in a throwaway under the system temp dir) wrote `.git/config`.
+// The first two rows are the ones the new rule buys: a payload that names nothing at all
+// (`env -S 'echo hello'`, `env -S ''`) is refused by the shipped guard and cleared by the
+// rule-off shape, which is what shows the refusal is the FLAG and not its content.
 {
   const refused = [
+    "env -S 'echo hello'",
+    "env -S ''",
+    "env --sp 'echo hello'",
+    'env -S "g\'\'it config user.name x"',
+    "env $F 'git status'",
+    "env -0S 'echo hello'",
+    "env --split-strin 'git config user.name x'",
+    "env --spl 'git config user.name x'",
+    "env --split 'git config user.name x'",
     // The proven CRITICAL: the bare flag whose operand is the assignment word. The three
     // spellings of it are NOT listed here — see the faithful-behaviour block below, which
     // shows why the pre-fix shape blocked them for a different reason.
@@ -332,44 +345,62 @@ const fx = buildGitConfigFixture();
     check(hook.blocked, `M/mutant 7 control: the registered hook blocks the built-word call ${JSON.stringify(command)}`);
   }
   check(builtRed >= 10, `M/mutant 7: the rule-off mutant is red on 10+ built-word rows (observed ${builtRed})`);
-  // The rule still clears what it must: a fully literal payload that names no git, under both
-  // readings, so the reds above are the rule and not a blanket.
-  const quiet2 = await judgeWithSplitRuleOff("env -S 'echo hello'", fx.main, fx.main);
-  check(quiet2.refused === undefined, "M/mutant 7: a literal env -S with no git stays allowed under the mutant too");
-  check(red >= 9, `M/mutant 7: the rule-off mutant is red on 9+ rows (observed ${red})`);
-  // The rule never touches a call it has no business judging: an `env -S` with no git in
-  // it stays allowed under BOTH readings, so the red above is the rule and not a blanket.
-  const quiet = await sharedConfigWriteRefusal(
-    "env -S 'echo hello'",
-    fx.main,
-    shippedExecutor(),
-    process.env,
-    contextOf(fx.main),
-  );
-  check(quiet.refused === undefined, "M/mutant 7 control: an env -S that mentions no git stays allowed");
-}
-
-// Mutant 8: a detector that only knows the SPACED spelling — the pre-fix shape of the
-// first round.
-//
-// The spaced `env -S 'git config …'` was judged then; the glued word the lexer produces
-// (`-Sgit config …`), the abbreviated long names, and the bare flag whose operand is an
-// assignment word were all invisible to it, and every write typed inside ran. Each
-// spelling below was observed writing `.git/config` in a throwaway repository.
-{
-  const notSpaced = [
-    "env -S'git config user.name j'",
-    'env -S"git config user.name j"',
-    "env -iS'git config user.name j'",
-    "env -SGIT_DIR=@gitdir git config user.name j",
-    "env --split-string='git config user.name j'",
-    "env -S'git remote add v https://example.invalid/r'",
-  ].map((c) => materialise(c, fx));
-  let red = 0;
-  for (const command of notSpaced) {
+  check(red >= 12, `M/mutant 7: the rule-off mutant is red on 12+ rows (observed ${red})`);
+  // The rule never touches a call it has no business judging: an `env` with no split flag,
+  // and env's own lower-case `-s`, stay allowed under BOTH readings, so the red above is the
+  // flag and not a blanket.
+  for (const command of ["env FOO=1 git status", "env -s 'git status'", "env -u X git status"]) {
     const shipped = await sharedConfigWriteRefusal(
       command,
       fx.main,
+      shippedExecutor(),
+      process.env,
+      contextOf(fx.main),
+    );
+    check(shipped.refused === undefined, `M/mutant 7 control: ${JSON.stringify(command)} stays allowed shipped`);
+    const before = await judgeWithSplitRuleOff(command, fx.main, fx.main);
+    check(before.refused === undefined, `M/mutant 7: ${JSON.stringify(command)} stays allowed under the mutant too`);
+  }
+}
+
+// Mutant 8: a detector that knows only the EXACT long name and the bare cluster — the
+// shape before the flag grammar was measured with real `env`.
+//
+// `env -S 'git config …'` and `env --split-string '…'` were judged then; every abbreviation of
+// the long name (`--s` … `--split-strin`, each of which real `env` accepts with a spaced
+// operand) and the one word the lexer produces for a glued payload were invisible to it.
+// The rows come from PREFIX_ONLY_ACCEPTED of lib/git-config-env-grammar.ts, so the red has
+// nowhere to come from but the abbreviations themselves; the aim is the NON-REPOSITORY role
+// so no independent arm (an assignment naming the checkout) can refuse them for its own
+// reason, which is what let a previous mutant of this kind survive.
+{
+  const narrowed: Array<[string, string]> = [
+    ["env -S'git config user.name j'", "main"],
+    ['env -S"git config user.name j"', "main"],
+    ["env -iS'git config user.name j'", "main"],
+    // The glued `=` form whose value is an assignment word aimed at the VERIFIED throwaway,
+    // judged with the OUTSIDE cwd — the row shape mutant 7 measured as the leak. The flag
+    // glued to its value is the spelling the pre-fix option walk swallowed whole, and with
+    // the aim VERIFIED outside there is no assignment arm and no checkout cwd left to refuse
+    // it, so nothing but the flag rule stands between this call and `.git/config`. Measured:
+    // judged with the checkout as cwd the resolver answers `inside` for the throwaway aim too,
+    // and the row would refuse under every mutant, which is a row that tests nothing.
+    ["env --split-string=GIT_DIR=@outside/.git git config user.name j", "outside"],
+    ["env -S'git remote add v https://example.invalid/r'", "main"],
+    ["env --sp 'git config user.name j'", "main"],
+    ["env --spl 'git config user.name j'", "main"],
+    ["env --split 'git config user.name j'", "main"],
+    ["env --split-s 'git config user.name j'", "main"],
+    ["env --split-st 'git config user.name j'", "main"],
+    ["env --split-str 'git config user.name j'", "main"],
+    ["env --split-strin 'git config user.name j'", "main"],
+  ].map(([c, role]) => [materialise(c, fx), role] as [string, string]);
+  let red = 0;
+  for (const [command, role] of narrowed) {
+    const cwd = role === "main" ? fx.main : fx.outside;
+    const shipped = await sharedConfigWriteRefusal(
+      command,
+      cwd,
       shippedExecutor(),
       process.env,
       contextOf(fx.main),
@@ -378,16 +409,74 @@ const fx = buildGitConfigFixture();
       shipped.refused !== undefined,
       `M/mutant 8 control: the shipped guard refuses ${JSON.stringify(command)}`,
     );
-    const before = await judgeWithSpacedOnlyDetector(command, fx.main, fx.main);
+    const before = await judgeWithExactNameDetector(command, cwd, fx.main);
     if (before.refused === undefined) red++;
     check(
       before.refused === undefined,
-      `M/mutant 8: a spaced-only detector clears it (observed red; ${JSON.stringify(command)})`,
+      `M/mutant 8: the exact-name detector clears it (observed red; ${JSON.stringify(command)})`,
     );
   }
-  check(red >= 6, `M/mutant 8: the spaced-only detector is red on 6+ rows (observed ${red})`);
-  // The spaced spelling the pre-fix detector DID know stays refused under the mutant too:
-  // a mutant that cleared everything would not be the pre-fix shape, it would be no guard.
+  check(red >= 10, `M/mutant 8: the exact-name detector is red on 10+ rows (observed ${red})`);
+  // The control for the red rows above: a call carrying the EXACT long name with a spaced
+  // operand must stay refused under this matcher too, or it cleared everything and is no
+  // guard rather than the pre-fix shape. The payload is an assignment word, so the shipped
+  // resolver still finds the checkout behind it — the refusal is the resolver's, and the row
+  // says so rather than claiming a detector answer it cannot give.
+  const stillRefused = await judgeWithExactNameDetector(
+    materialise("env --split-string GIT_DIR=@gitdir git config user.name j", fx),
+    fx.main,
+    fx.main,
+  );
+  check(
+    stillRefused.refused !== undefined,
+    "M/mutant 8: the exact long name stays refused (by the assignment the narrowed scan now sees)",
+  );
+}
+
+// Mutant 9: a detector that only knows the SPACED spelling — the shape in which a glued
+// operand was consumed as an ordinary option and its payload never reached the reader.
+//
+// The spaced `-S …` / `--split-string …` it knew stayed refused, so the red is the glued
+// family alone: the one word the lexer produces for `env -S'git config …'`, its
+// double-quoted twin, the cluster form, and the `=` form of the long name.
+{
+  // The glued family as `[command, role]` pairs, where `role` says which directory the guard
+  // is asked from — the same measurement mutant 8 had to make: a row judged from the checkout
+  // is refused by the resolver even with the flag unseen, so it cannot show what the detector
+  // knew. The `-SGIT_DIR=` row is aimed at the VERIFIED throwaway and judged from the outside
+  // directory, which is the one shape of the family with nothing but the flag rule in it.
+  const glued: Array<[string, string]> = [
+    ["env -S'git config user.name j'", "main"],
+    ["env -S\"git config user.name j\"", "main"],
+    ["env -iS'git config user.name j'", "main"],
+    ["env -S'git remote add v https://example.invalid/r'", "main"],
+    ["env --split-string='git config user.name j'", "main"],
+    ["env -SGIT_DIR=@outside/.git git config user.name j", "outside"],
+  ].map(([c, role]) => [materialise(c, fx), role] as [string, string]);
+  let red = 0;
+  for (const [command, role] of glued) {
+    const cwd = role === "main" ? fx.main : fx.outside;
+    const shipped = await sharedConfigWriteRefusal(
+      command,
+      cwd,
+      shippedExecutor(),
+      process.env,
+      contextOf(fx.main),
+    );
+    check(
+      shipped.refused !== undefined,
+      `M/mutant 9 control: the shipped guard refuses ${JSON.stringify(command)}`,
+    );
+    const before = await judgeWithSpacedOnlyDetector(command, cwd, fx.main);
+    if (before.refused === undefined) red++;
+    check(
+      before.refused === undefined,
+      `M/mutant 9: a spaced-only detector clears the glued form (observed red; ${JSON.stringify(command)})`,
+    );
+  }
+  check(red >= 5, `M/mutant 9: the spaced-only detector is red on 5+ rows (observed ${red})`);
+  // The spaced spelling the narrowed detector DID know stays refused under it too: a mutant
+  // that cleared everything would be no guard, not the pre-fix shape.
   const spaced = await judgeWithSpacedOnlyDetector(
     "env -S 'git config user.name j'",
     fx.main,
@@ -395,10 +484,9 @@ const fx = buildGitConfigFixture();
   );
   check(
     spaced.refused !== undefined,
-    "M/mutant 8: the spaced spelling the pre-fix detector knew is still refused",
+    "M/mutant 9: the spaced spelling the narrowed detector knew is still refused",
   );
 }
-
 // ============================================================
 // F. Fail-closed: a guard that cannot answer is a refusal, not a pass.
 // ============================================================

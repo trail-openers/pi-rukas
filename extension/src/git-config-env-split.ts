@@ -227,4 +227,3 @@ export function envSplitStringCall(words: readonly Word[]): boolean {
   // The flag arm first, then the arm that reads an unreadable option word as a possible flag.
   return own.some((w) => splitFlagWord(w.text)) || own.some((w) => dynamicWord(w));
 }
-
