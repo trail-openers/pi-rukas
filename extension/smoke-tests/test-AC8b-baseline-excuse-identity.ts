@@ -33,10 +33,6 @@ import {
   FAILURE_LINE_SCAN_MAX,
   classifyFailureLine as classify,
 } from "../src/work-driver-verify-failures.ts";
-import {
-  PREEXISTING_NAME_MAX_CHARS,
-  preexistingFailuresProblem,
-} from "../src/lean/state-outcome-maps.ts";
 import { baselineExcuse, failureLinesOf } from "../src/lean/verify-baseline-excuse.ts";
 import type { BaseProbe } from "../src/lean/verify-baseline.ts";
 
@@ -232,8 +228,8 @@ function excuseOf(headLines: string[], baseLines: string[], cmd = "sh -c 'pytest
   // A TAP runner numbers its checks in the order they ran, so a renumbered failure is a
   // different line, and no fold is left to place it.
   assert(
-    excuseOf(["not ok 3 - checkout - expected 3 got 4"], ["not ok 1 - checkout - expected 3 got 4"]).kind ===
-      "refused",
+    excuseOf(["not ok 3 - checkout - expected 3 got 4"], ["not ok 1 - checkout - expected 3 got 4"])
+      .kind === "refused",
     "(head-only) a renumbered TAP check refuses — the index is part of the line",
   );
 }
@@ -291,44 +287,6 @@ function excuseOf(headLines: string[], baseLines: string[], cmd = "sh -c 'pytest
     excuseOf([MID], [`not ok 1 - checkout - /somewhere/else/t/other.t is quoted mid-line`]).kind ===
       "refused",
     `(paths) and so a head line quoting its own tree refuses over a base that quoted another (${excuseOf([MID], [`not ok 1 - checkout - /somewhere/else/t/other.t is quoted mid-line`]).kind})`,
-  );
-}
-
-// ----------------------------------------------------------- (record) an over-long line
-{
-  // A line past the step log's bound cannot be persisted, and the log's own reader is
-  // what says so. `names` is a DISPLAY preview and is clipped here, where the excuse is
-  // still the caller's to forfeit; the record then goes to the reader that will judge it,
-  // and the two cannot disagree.
-  const LONG = `FAILED tests/${"d".repeat(240)}_test.py::test_a - AssertionError`;
-  assert(
-    LONG.length > PREEXISTING_NAME_MAX_CHARS,
-    `(record) the fixture line really is over the log's bound (${String(LONG.length)} chars)`,
-  );
-  assert(
-    preexistingFailuresProblem({
-      fast: { cmd: "c", names: [LONG], total: 1, baseSha: "a".repeat(40) },
-    }) !== undefined,
-    "(record) the log's own reader really does refuse that line (the two cannot disagree)",
-  );
-  const r = excuseOf([LONG], [LONG]);
-  assert(
-    r.kind === "excused",
-    `(record) a line both runs printed that fits the comparison still excuses (${r.kind})`,
-  );
-  assert(
-    r.kind === "excused" &&
-      r.record.names.every((n) => n.length <= PREEXISTING_NAME_MAX_CHARS) &&
-      preexistingFailuresProblem({ fast: r.record }) === undefined,
-    `(record) every DISPLAYED line is inside the bound and validates (${String(r.kind === "excused" ? r.record.names[0]?.length : -1)})`,
-  );
-  assert(
-    r.kind === "excused" && !("baseNames" in r.record),
-    `(record) the record carries no base name set for ci to replay (${JSON.stringify(Object.keys(r.kind === "excused" ? r.record : {}))})`,
-  );
-  assert(
-    r.kind === "excused" && r.record.total === 1,
-    `(record) the total counts the line, not the clip (${String(r.kind === "excused" ? r.record.total : -1)})`,
   );
 }
 

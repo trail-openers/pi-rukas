@@ -2,8 +2,8 @@
  * lean/land — the one irreversible act in a run, performed or refused.
  *
  * `machine.ts` lets exactly one edge into this state (`ci` + `green`) and
- * `engine.ts`'s arrival gate (`landEarned`) refuses an arrival whose newest
- * decided `verify` or `ci` is not green. Neither is restated here — a second
+ * `engine.ts`'s arrival gate (`landEarned`) refuses an arrival whose direct
+ * certificate or newest decided `ci` is not green. Neither is restated here — a second
  * copy of that judgement is the bloat this step exists to avoid. What is left is
  * the things only this step can observe:
  *
@@ -11,10 +11,11 @@
  *      `baseSha`, then the project's prose. A source that could not be READ refuses in its own words, since
  *      "declined" and "nobody could tell" send the operator to different files. A change to the rules
  *      themselves, or a PR not into the mainline, is held for a person whatever it answers (`landHold`).
- *   2. **Is it merging the head that was verified?** The forge's own merge
+ *   2. **Is it merging the head that was verified?** The head is the one the direct
+ *      certificate covers (`landableHead`, `lean-direct-land.ts`). The forge's own merge
  *      evidence (`gatherMergeEvidence`) reports the head the CI verdict was read
- *      at, from the same read as `mergeStateStatus`; it must equal the newest
- *      decided `verify`'s `verifiedHead`. Anything else → `refused`, naming both.
+ *      at, from the same read as `mergeStateStatus`; it must equal that head. Anything
+ *      else → `refused`, naming both.
  *   3. **May this author's PR be landed at all?** Asked when `.pi/merge-authors` exists at the run's
  *      `baseSha`; absent, every author passes. The same shared function (`heldForMergeAuthor`, via
  *      `deps.checkAuthor`) the `/work` driver and the merge guard call. An author it does not list or the
@@ -52,7 +53,7 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     kind: "refused",
     reason: `land refused: ${why}`,
   });
-  // The newest decided `verify`'s head, which is what the merge must be about.
+  // The head the direct certificate covers, which is what the merge must be about.
   const head = landableHead(ctx.steps);
   if (head === undefined)
     return refuse(

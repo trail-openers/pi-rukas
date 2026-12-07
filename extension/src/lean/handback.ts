@@ -92,24 +92,6 @@ function prUrlFromLog(steps: Step[]): string | undefined {
   return undefined;
 }
 
-/**
- * The newest review fix wave's range, from the saved pre-fix head to the head the wave pushed, or nothing when
- * no review recorded one. A resumed attempt whose own pass pushed no wave still carries the saved head with no
- * wave head of its own, so its range runs to the branch's head.
- */
-function fixRangeLines(steps: Step[]): string[] {
-  const oc = [...steps]
-    .reverse()
-    .find((s) => s.state === "review" && s.outcome?.preFixHead !== undefined)?.outcome;
-  const pre = oc?.preFixHead;
-  if (pre === undefined) return [];
-  const head = oc?.review?.waves.at(-1)?.head;
-  return [
-    `Pre-fix head: \`${pre}\` — fix range \`${pre}..${head ?? ""}\`${head ? "" : " (to the branch's head)"}`,
-    "",
-  ];
-}
-
 /** The comment body: what is needed, and where the work is. */
 export function handbackBody(
   issue: number,
@@ -118,7 +100,6 @@ export function handbackBody(
     branch: string;
     prUrl?: string;
     heads?: Heads;
-    fixRange?: string[];
   },
 ): string {
   return [
@@ -127,7 +108,6 @@ export function handbackBody(
     fenceText(opts.needed, REASON_CLIP),
     "",
     ...(headLines(opts.heads) ?? []),
-    ...(opts.fixRange ?? []),
     ...branchLine(opts.branch),
     `PR: ${opts.prUrl ?? "no PR yet"}`,
   ].join("\n");
@@ -213,25 +193,26 @@ export async function handbackOutcome(
     const facts: Heads = heads.shippedHead
       ? { render: true, shippedHead: heads.shippedHead, shippedVerified: false }
       : headFacts(originHead, noHeadReason ?? NOTHING_MOVED);
-    const { render, ...record } = facts;
+    const { render } = facts;
     body = handbackBody(ctx.issue, {
       needed: neededFromLog(ctx.steps, onOrigin),
       branch: ctx.run.branch,
       ...(prUrl === undefined ? {} : { prUrl }),
       ...(render ? { heads: facts } : {}),
-      fixRange: fixRangeLines(ctx.steps),
     });
     // First, so no clip of the report cuts it.
     body = [...unpreparedLines(ctx.steps), body].join("\n");
     await post(ctx.repoRoot, ctx.issue, body);
-    // `posted: true` is the only place the claim lives: the kind is `done` either way. `record` is spread
-    // LAST and `render` is stripped — the record carries only what `Outcome` declares.
+    // `posted: true` is the only place the claim lives: the kind is `done` either way. The record carries the
+    // shipped head and its verdict only; the rewind's reason is printed in the comment and recorded nowhere else.
     return {
       kind: "done",
       reason: "handback comment posted",
       posted: true,
       report: body,
-      ...record,
+      ...(facts.shippedHead === undefined
+        ? {}
+        : { shippedHead: facts.shippedHead, shippedVerified: facts.shippedVerified }),
     };
   } catch (err) {
     // The run ends here either way; the record says whether anyone was told.

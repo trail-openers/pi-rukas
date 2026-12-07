@@ -1,4 +1,3 @@
-import { landableHead } from "../lean-direct-land.ts";
 /**
  * lean/ci — the step that OBSERVES the pipeline: required checks plus the full tier.
  *
@@ -30,8 +29,8 @@ import { landableHead } from "../lean-direct-land.ts";
  * against the direct head the review certified, HEAD must still sit on the
  * run's branch, and the tree must pass lean's clean-tree gate (`assertTreeClean`).
  */
+import { landableHead } from "../lean-direct-land.ts";
 import type { CiDeps } from "./ci-deps.ts";
-import { CI_FULL_TIER, fullTierExcuse } from "./ci-excuse.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
 import { CI_POLL_MS } from "./ci-poll.ts";
 import { ciTierBudgetMs } from "./ci-tier-budget.ts";
@@ -45,9 +44,11 @@ import { RED_TIERS_MAX, RED_TIER_MAX_CHARS, clipNames } from "./state-outcome-ga
 import type { RedRecord } from "./state-outcome-gates.ts";
 import type { Outcome } from "./state.ts";
 import { budgetFor } from "./step-budget.ts";
-import { preexistingReason } from "./verify-baseline-excuse.ts";
 import { assertTreeClean } from "./verify-recheck.ts";
 import { VerifyInfraError } from "./verify-types.ts";
+
+/** The tier name the full tier's red is recorded under. */
+const CI_FULL_TIER = "full" as const;
 
 /**
  * The `ci` budget's minutes for one loaded config. One number feeds BOTH bounds of the
@@ -164,7 +165,7 @@ function guardsNeedTier(ctx: HandlerCtx): string {
  * since (`assertDiskAtVerifiedHead`).
  */
 export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome> {
-  // The newest decided `verify`'s full head, which is what CI must run against.
+  // The head the direct certificate covers, which is what CI must run against.
   const verified = landableHead(ctx.steps);
   if (verified === undefined)
     throw new VerifyInfraError("the step log records no verified head to run CI against");
@@ -252,31 +253,12 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   // still leaves, and the tier never starts when it leaves nothing — see
   // {@link ciTierBudgetMs}.
   const timeoutMs = ciTierBudgetMs(ctx, deps.tierTimeoutMs, ciMinutes(cfg));
-  const tier = await tierFailure(deps, full, wt, timeoutMs);
-  if (tier === undefined)
+  const tierRed = await tierFailure(deps, full, wt, timeoutMs);
+  if (tierRed === undefined)
     return {
       kind: "green",
       reason: `required checks CLEAN and the full verify tier passed at ${verified}`,
     };
-  // The full tier is red. Before red-ding the run, ask whether every test it named
-  // was already red at the run's base commit — the same verbatim rule `verify` applies
-  // to its own tiers, which `ci` pays for with its own probe of that base.
-  const excuse = await fullTierExcuse({
-    deps,
-    ctx,
-    full,
-    wt,
-    stream: tier.stream,
-    ran: tier.ran,
-  });
-  if (excuse === undefined)
-    return ciRed({
-      reason: tier.reason,
-      tiers: [CI_FULL_TIER],
-    });
-  return {
-    kind: "green",
-    reason: `required checks CLEAN at ${verified} — ${preexistingReason([CI_FULL_TIER])}`,
-    preexistingFailures: { full: excuse },
-  };
+  // A red full tier is a red: nothing is excused against the base commit on this route.
+  return ciRed({ reason: tierRed, tiers: [CI_FULL_TIER] });
 }

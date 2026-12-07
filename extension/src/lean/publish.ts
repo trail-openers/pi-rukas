@@ -45,7 +45,7 @@ import { specFor, specSource } from "./spec-for.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
 import { specifyBranch, specifyWorktreePath } from "./specify-tree.ts";
 import { PR_URL, PR_URL_MAX_CHARS } from "./state-outcome.ts";
-import { type Outcome, newestDecided } from "./state.ts";
+import type { Outcome } from "./state.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 
 /** Run git in `wt`, rejecting a read that cannot answer as infrastructure. */
@@ -317,13 +317,6 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         ...(commands.commandNotRunnable === undefined
           ? {}
           : { commandNotRunnable: commands.commandNotRunnable }),
-        // The tiers `ci` excused over the base commit, from the record — the body renders its
-        // disclosure from this and never from the reason prose. A newer `ci` verdict with no
-        // disclosure replaces an older one: the newest decided `ci` is the claim that stands.
-        ...(() => {
-          const excused = newestDecided(ctx.steps, "ci")?.outcome?.preexistingFailures ?? {};
-          return Object.keys(excused).length === 0 ? {} : { preexistingFailures: excused };
-        })(),
         // Read off the log, not a closure, so a resumed run prints the same line a live one would.
         // The readers' objects are WRAPPED here, never spread: spreading would hand `publishBody`
         // fields it never reads and drop the line without a sound.

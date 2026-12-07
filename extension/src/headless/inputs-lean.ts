@@ -105,11 +105,6 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // does. `0` symlinks dependencies only, as before. The reader is `leanRosterBaseSetupEnabled` in
   // lean/roster-base-setup-switch.ts.
   flag("LEAN_ROSTER_BASE_SETUP", true),
-  // The roster may judge a tier's failing line by the LOCATION of the test it names, not by its exact
-  // report label alone — the shape a pytest/cargo/go runner leaves unjudged today. `0` restores the
-  // label-only comparison byte for byte. The reader is `leanRosterTierLocationEnabled` in
-  // lean/project-roster-switch.ts; the rule is lean/verify-roster.ts.
-  flag("LEAN_ROSTER_TIER_LOCATION", true),
   // Set by the `work-lean` verb for as long as its run lasts, never by a host: a verb that finds it refuses
   // `--merge allowed` (lean-caller-merge.ts).
   flag("LEAN_RUN", false, "internal"),

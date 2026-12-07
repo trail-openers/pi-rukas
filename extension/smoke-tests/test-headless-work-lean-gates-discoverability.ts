@@ -14,6 +14,8 @@ import path from "node:path";
 import { HEADLESS_FEATURES, buildCapabilities } from "../src/headless/capabilities.ts";
 import { HEADLESS_INPUTS } from "../src/headless/inputs.ts";
 import { GATE_SEVERITIES } from "../src/lean/gate-severities.ts";
+import type { Step } from "../src/lean/state.ts";
+import { leanGates } from "../src/headless/work-lean-gates.ts";
 import { SEVERITIES } from "../src/review-threshold-types.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
@@ -72,16 +74,16 @@ const { assert, failures } = makeAssert();
     "docs/headless.md names the review-incomplete cap and the issues[].reviewComplete field",
   );
   assert(
-    host.includes("awaiting-human-merge` means `ready`") && host.includes("with every lens judged"),
-    "docs/headless.md qualifies the awaiting-human-merge-means-ready claim with every lens judged",
+    host.includes("returned `done` and no `publish` attempt follows it"),
+    "docs/headless.md states the reviewComplete rule: the newest review returned done and no publish follows",
   );
   // The row that makes that promise has to name BOTH answers the predicate reads, or it
   // over-claims: a `review` step that threw without recording a bound judged nothing, and
   // a row describing only the budget-stop arm would tell a host the cap proves lenses ran
   // when the record said nothing either way.
   assert(
-    host.includes("ended on a throw that recorded no verdict"),
-    "docs/headless.md names the review-died-without-a-record arm beside the stopped-with-lanes arm",
+    host.includes("died without answering"),
+    "docs/headless.md names the review-died-without-a-record arm",
   );
 }
 
@@ -89,7 +91,7 @@ const { assert, failures } = makeAssert();
 // is restated in `lean/gate-severities.ts` rather than imported (that file's jsdoc says
 // why). The restatement is only safe while something compares it to the original — so
 // this does, against `SEVERITIES` itself. Without it a fifth word at the layer silently
-// drops every finding filed under it from `gates.review.rounds`, which then loads clean
+// drops every finding filed under it from the published tally, which then loads clean
 // and prints as a whole tally.
 {
   assert(
@@ -103,6 +105,30 @@ const { assert, failures } = makeAssert();
   assert(
     JSON.stringify(published) === JSON.stringify(GATE_SEVERITIES),
     `--capabilities publishes the vocabulary the record is keyed by (${JSON.stringify(published)})`,
+  );
+}
+
+// The published shape of `issues[].gates` is pinned here, not only its documentation: `review` carries
+// its `kind` and nothing else, and `handback` carries exactly the three keys the projection emits.
+{
+  const steps: Step[] = [
+    { key: "1:review:1", state: "review", startedAt: 1, endedAt: 2, outcome: { kind: "done" } },
+    {
+      key: "1:handback:1",
+      state: "handback",
+      startedAt: 3,
+      endedAt: 4,
+      outcome: { kind: "done", reason: "handback comment posted", posted: true },
+    },
+  ];
+  const gates = leanGates(steps, (s) => s);
+  assert(
+    JSON.stringify(Object.keys(gates.review ?? {})) === '["kind"]' && gates.review?.kind === "done",
+    `gates.review is exactly { kind } (${JSON.stringify(gates.review)})`,
+  );
+  assert(
+    JSON.stringify(Object.keys(gates.handback).sort()) === '["head","reason","verified"]',
+    `gates.handback has exactly the keys the projection emits (${JSON.stringify(Object.keys(gates.handback).sort())})`,
   );
 }
 

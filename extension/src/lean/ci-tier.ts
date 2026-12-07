@@ -2,8 +2,7 @@
  * The `ci` step's two outside reads: the project's full verify tier, and the forge's own answer about
  * the PR/MR.
  *
- * This file runs the tier and turns a failed
- * exec into an infra throw or a red reason; {@link fullTierExcuse} owns the base-commit question. The forge
+ * This file runs the tier and turns a failed exec into an infra throw or a red reason. The forge
  * half is here so `readForge` owns both forges' argv and row grading while `ci.ts` keeps the decision.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
@@ -39,15 +38,14 @@ export async function ciConfig(deps: CiDeps, ctx: HandlerCtx): Promise<WorkConfi
  *
  * `undefined` is a pass. A kill, a timeout or a command that never started is an infrastructure fault —
  * the tier never got to answer, so the run hands back rather than taking a build round. Anything else
- * non-zero is a real red, with the reason a red step records, the stream the excuse parses, and the result
- * object `ciTierObserved` decides admissibility from.
+ * non-zero is a real red, with the reason a red step records.
  */
 export async function tierFailure(
   deps: CiDeps,
   cmd: string,
   wt: string,
   timeoutMs: number,
-): Promise<{ reason: string; stream: string; ran: unknown } | undefined> {
+): Promise<string | undefined> {
   const ran = await deps
     .exec(cmd, {
       cwd: wt,
@@ -72,11 +70,7 @@ export async function tierFailure(
   // The tail and bound are `verify`'s own: the step log is one JSON document and `build`'s re-entry pastes
   // a red reason into a prompt, so one long line must not carry a whole log into the record.
   const tail = tailLines(out, TIER_TAIL_LINES);
-  return {
-    reason: clipReason(`the full verify tier exited ${String(e.code)}: ${cmd}\n${tail}`),
-    stream: out,
-    ran: ran.err,
-  };
+  return clipReason(`the full verify tier exited ${String(e.code)}: ${cmd}\n${tail}`);
 }
 
 /**

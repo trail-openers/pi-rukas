@@ -8,7 +8,6 @@ import { directLandEarned, directLandRefusal, landableHead } from "../lean-direc
 import { isDirectOnlyRun } from "../lean-direct-review-switch.ts";
 import { UNPREPARED_LAND, isUnprepared } from "../lean-unprepared.ts";
 import { REPORT_FAILED_KIND, exitCodeFor } from "./machine.ts";
-import { unacceptedTestEdits, unacceptedTestEditsRefusal } from "./review-test-accept.ts";
 import { type LeanRun, type LeanState, type Outcome, isTerminal, newestDecided } from "./state.ts";
 
 /** The rules the most recent verdict recorded, for a report that could not deliver them. */
@@ -49,12 +48,11 @@ export function reasonFor(
 
 /**
  * Has this run earned the merge? A direct-only run earns it on its certificate and CI green
- * (`lean-direct-land.ts`), and no edited test may stand unaccepted on that head (`review-test-accept.ts`).
+ * (`lean-direct-land.ts`).
  */
 function landEarned(run: LeanRun): boolean {
   if (isUnprepared(run.steps)) return false;
-  if (!directLandEarned(run.steps)) return false;
-  return unacceptedTestEdits(run.steps).length === 0;
+  return directLandEarned(run.steps);
 }
 
 /** The reason the record gives for refusing the merge, for the handback line. */
@@ -63,8 +61,6 @@ function landRefusal(run: LeanRun): string {
   const direct = isDirectOnlyRun(run.steps) ? landableHead(run.steps) : undefined;
   const withheld = direct === undefined ? undefined : directLandRefusal(run.steps, direct);
   if (withheld !== undefined) return `land refused: ${withheld}`;
-  const unaccepted = unacceptedTestEdits(run.steps);
-  if (unaccepted.length > 0) return `land refused: ${unacceptedTestEditsRefusal(unaccepted)}`;
   const lastCi = newestDecided(run.steps, "ci");
   return `land refused: no certified direct head (last ci=${lastCi?.outcome?.kind ?? "none"})`;
 }

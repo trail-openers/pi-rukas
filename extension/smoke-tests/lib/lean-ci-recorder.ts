@@ -37,10 +37,7 @@ import type { CiDeps } from "../../src/lean/ci-deps.ts";
 import { ciOutcome } from "../../src/lean/ci.ts";
 import { defaultConfig } from "../../src/lean/config.ts";
 import type { Budget } from "../../src/lean/config.ts";
-import type {
-  PreexistingTierRecord,
-  ProjectRosterRecord,
-} from "../../src/lean/state-outcome-maps.ts";
+import type { ProjectRosterRecord } from "../../src/lean/state-outcome-maps.ts";
 import type { DerivedSpec } from "../../src/lean/state-derived-spec.ts";
 import type { Outcome } from "../../src/lean/state.ts";
 import { gitTestEnv } from "./git-test-env.ts";
@@ -162,14 +159,7 @@ export interface CiCase {
    *  step actually read. A `minutes: 0` row is what the shipped-default rule is
    *  caught by: read literally it is a wait that expired before it started. */
   ciBudget?: Budget;
-  /**
-   * A `preexistingFailures` record to carry on the newest decided verify. Nothing reuses
-   * it — `ci` always pays its own base probe — so what the cases declare with it are the
-   * PRE-#2100 step-log shapes (`cmd` plus a `baseNames` set nothing reads) that a resumed
-   * run still has to load and still has to buy a full probe.
-   */
-  reuseRecord?: PreexistingTierRecord | Record<string, unknown>;
-  /** A project-test roster on the newest decided verify, which `ci`'s excuse must consult. */
+  /** A project-test roster on the newest decided verify. */
   verifyRoster?: ProjectRosterRecord;
   /** What the base probe's full-tier run printed, for the re-probe cases. */
   baseTierOutput?: string;
@@ -298,16 +288,6 @@ export async function run(c: CiCase): Promise<Ran> {
   const ran: Ran = { cmds: [], slept: [], head: committed, tierRuns: 0, jobsReads: 0 };
   let viewReads = 0;
   let checksReads = 0;
-  // The legacy-record cases put `verify`'s disclosure on the newest decided verify — the
-  // one field of that record the case is allowed to own. The head it certified stays
-  // whatever `logOpts` built, because whether a record is about this head IS that fact.
-  if (c.reuseRecord !== undefined) {
-    const v = f.ctx.steps.find((s) => s.state === "ci");
-    if (v?.outcome !== undefined) {
-      const carried = { full: c.reuseRecord } as Record<string, PreexistingTierRecord>;
-      v.outcome = { ...v.outcome, preexistingFailures: carried };
-    }
-  }
   const marker = c.full ?? c.verifyCmd ?? "";
   const forgeAxis = c.forge ?? "github";
   const gitlab = forgeAxis === "gitlab" || forgeAxis === "self-hosted";
@@ -351,10 +331,7 @@ export async function run(c: CiCase): Promise<Ran> {
         // rather than by the project — so the base run of the same command gets the SAME
         // stamp. Two runs of one tier must print identical residue for the excuse to
         // compare them verbatim, and a stamp the base never printed is a head-only line.
-        if (
-          c.baseTierOutput !== undefined &&
-          String(o?.cwd ?? "").includes("-baseline-base")
-        )
+        if (c.baseTierOutput !== undefined && String(o?.cwd ?? "").includes("-baseline-base"))
           throw Object.assign(new Error(`Command failed: ${cmd}`), {
             code: 1,
             stdout: c.baseTierOutput,

@@ -31,7 +31,6 @@ import { type DerivedSpec, assertDerivedSpec } from "./state-derived-spec.ts";
 // what a step may report into it, `state-store.ts` says where it lives.
 import type { Outcome } from "./state-outcome-record.ts";
 export type { Outcome } from "./state-outcome-record.ts";
-export type { ReviewBoundRecord } from "./review-bound.ts";
 import { buildOutcome, outcomeProblem, progressProblem } from "./state-outcome.ts";
 // The store is re-exported so every caller of the record keeps one import site;
 // the layout of `.pi/lean-state/` is stated once, in `state-store.ts`.
@@ -372,18 +371,24 @@ function retiredMessage(issue: unknown): string {
 
 /**
  * The steps of the six-lens and adversarial review, retired with the `verify` step it fed. A run it
- * recorded holds a `verify` step, or a `review` step whose fix wave pushed (`fixed`).
+ * recorded holds a `verify` step, a `review` step carrying its tallies (`review`, `rounds`, `waves`) or
+ * a fix wave's `fixed` outcome, or any step carrying the retired head pair (`reviewBound`, `preFixHead`).
  */
 const RETIRED_REVIEW_STATES: readonly string[] = ["verify"];
+
+/** The outcome keys only the retired review wrote, on any step. */
+const RETIRED_REVIEW_KEYS: readonly string[] = ["reviewBound", "preFixHead"];
 
 /** Whether a recorded step is one the retired review route wrote. */
 function retiredReviewStep(state: unknown, outcome: unknown): boolean {
   if (RETIRED_REVIEW_STATES.includes(state as string)) return true;
+  if (typeof outcome !== "object" || outcome === null) return false;
+  if (RETIRED_REVIEW_KEYS.some((key) => key in outcome)) return true;
+  if (state !== "review") return false;
+  const oc = outcome as { kind?: unknown; rounds?: unknown; waves?: unknown; review?: unknown };
   return (
-    state === "review" &&
-    typeof outcome === "object" &&
-    outcome !== null &&
-    (outcome as { kind?: unknown }).kind === "fixed"
+    oc.kind === "fixed" ||
+    (oc.kind === "done" && ("rounds" in oc || "waves" in oc || "review" in oc))
   );
 }
 

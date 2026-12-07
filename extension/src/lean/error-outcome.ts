@@ -15,11 +15,7 @@
  * A leaf module: it imports no step and no engine type.
  */
 import { handlerErrorReason } from "../lean-handler-error-reason.ts";
-import {
-  DISPATCHES_MAX_ROWS,
-  validatedDispatches,
-  validatedReviewBound,
-} from "./state-dispatches.ts";
+import { DISPATCHES_MAX_ROWS, validatedDispatches } from "./state-dispatches.ts";
 import { DISPATCH_STATES } from "./state-outcome.ts";
 import type { LeanState, Outcome } from "./state.ts";
 
@@ -43,14 +39,8 @@ export function errorOutcome(state: LeanState, err: unknown): ErrorOutcome {
   const rows = recordsDispatches(state)
     ? validatedDispatches((err as { dispatches?: unknown })?.dispatches).slice(-DISPATCHES_MAX_ROWS)
     : [];
-  // A pass-1 step-clock stop has no verdict to carry its disclosure, so the throw holds it and the record is
-  // the only place it can be read; the field belongs to `review` alone.
   const out: ErrorOutcome = { kind: "error", message };
   if (rows.length > 0) out.dispatches = rows;
-  if (state === "review") {
-    out.reason = handlerErrorReason(state, message); // #2745: the run stamp's text, on the record too
-    const bound = validatedReviewBound((err as { reviewBound?: unknown })?.reviewBound);
-    if (bound !== undefined) out.reviewBound = bound;
-  }
+  if (state === "review") out.reason = handlerErrorReason(state, message); // #2745: the run stamp's text, on the record too
   return out;
 }

@@ -16,7 +16,6 @@
  */
 
 import { type DirectVerifyRecord, buildDirectVerify } from "../../src/lean-direct-fields.ts";
-import type { PreexistingTierRecord } from "../../src/lean/state-outcome-maps.ts";
 import type { Step } from "../../src/lean/state.ts";
 
 /** The acceptance test the run froze, committed at HEAD (the fixture writes the file). */
@@ -26,8 +25,6 @@ export const TEST_FILE_CONTENT = "#!/bin/sh\nexit 0\n";
 export function logFor(
   issue: number,
   o: {
-    commandCriteria?: Record<string, string>;
-    preexistingFailures?: Record<string, PreexistingTierRecord>;
     extraSteps?: Step[];
     /** A direct-delivered run: `ready` and the `direct` row carrying this gate record, nothing else. */
     directVerify?: Omit<DirectVerifyRecord, "verifiedHead">;
