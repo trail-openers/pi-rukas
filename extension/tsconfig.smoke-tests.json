@@ -468,6 +468,9 @@
     "smoke-tests/lib/rig-fold-ledger.ts",
     "smoke-tests/lib/rig-fence-probe.ts",
     "smoke-tests/test-rig-fold-ledger.ts",
-    "smoke-tests/test-rig-fence-probe-keys.ts"
+    "smoke-tests/test-rig-fence-probe-keys.ts",
+    "smoke-tests/lib/live-roster-lists.ts",
+    "smoke-tests/lib/live-roster-offline.ts",
+    "smoke-tests/test-live-roster-offline.ts"
   ]
 }
