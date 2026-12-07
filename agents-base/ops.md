@@ -115,7 +115,7 @@ This is prompt-layer doctrine, not mechanical enforcement. It is the weakest enf
 ### Never run the headless driver from your own shell (#2797)
 
 `pi-rukas-headless <verb>`, `bun extension/src/headless/cli.ts <verb>` and `pi-rukas run <verb>`
-start a real `/work`, `/plan`, `/research` or `/work-lean` cycle for the repo your shell sits in:
+start a real `/work`, `/work-lean`, `/work-classic`, `/plan` or `/research` cycle for the repo your shell sits in:
 they spawn children and post to the real forge — issue comments, PRs, merges. No child runs them,
 and `ops` is refused exactly as a developer is: the harness reads the command text only, so what
 it cannot see passes — a call inside a script file it never opens, a program word the shell builds
