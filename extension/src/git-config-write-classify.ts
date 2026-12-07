@@ -61,7 +61,7 @@
  */
 
 import { commandEnvAssignments } from "./git-config-command-env.ts";
-import { splitStringCommand } from "./git-config-env-split.ts";
+import { splitFlagCarryingGit, splitStringCommand } from "./git-config-env-split.ts";
 import { decodedBodies, execBodies } from "./headless-driver-bodies.ts";
 import type { Word } from "./write-fence-bash-lex.ts";
 import { lex } from "./write-fence-bash-lex.ts";
@@ -393,6 +393,16 @@ function collect(words: Word[], out: GitCallFound[]): void {
     out.push(...gitCalls([split.payload, ...split.tail.map(quoteWord)].join(" ")));
     return;
   }
+  // A split-string flag this scan could NOT read into a payload is not a flag that ran
+  // nothing — env re-splits its operand and execs the words it gets, so the payload is a
+  // command line the scanner failed on. When that flag's own text names `git` the call
+  // is reported the way an unlexable one is: one `unlexable` call, which the caller
+  // refuses without inspecting it. An unforeseen spelling of this flag therefore costs a
+  // blocked call rather than a write into the shared config.
+  if (isEnvCall(words) && splitFlagCarryingGit(words)) {
+    out.push({ args: [], chdir: [], env: {}, dyn: true, unlexable: true });
+    return;
+  }
   // The assignments are read from the words BEFORE the strip. `stripPrefix` drops
   // them (correctly, for every other guard of this family), and an assignment the
   // resolver never sees is a target the resolver never asked about.
@@ -413,6 +423,19 @@ function collect(words: Word[], out: GitCallFound[]): void {
 
 /** Shell-quote one word, so the re-split payload sees it as the same single word. */
 const quoteWord = (w: Word): string => `'${w.text.replace(/'/g, "'\\''")}'`;
+
+/**
+ * Whether the command word of these (unstripped) words is `env`.
+ *
+ * The split-string flag means what it means only on an `env` call; the same letters in
+ * another command's arguments are that command's own business, and a guard that refused
+ * them would refuse commands it has no rule about. `env` itself carries no options and
+ * no assignments, so a `stripPrefix` that stopped at a first word still naming `env`
+ * would be reading an argument position, not a command position.
+ */
+function isEnvCall(words: readonly Word[]): boolean {
+  return words.some((w) => w !== undefined) && base(words[0]?.text ?? "") === "env";
+}
 
 /**
  * Whether a git global option consumes the word after it.
