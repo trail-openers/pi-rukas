@@ -48,7 +48,7 @@ import { assertTreeClean } from "./verify-recheck.ts";
 import { VerifyInfraError } from "./verify-types.ts";
 
 /** The tier name the full tier's red is recorded under. */
-const CI_FULL_TIER = "full";
+const CI_FULL_TIER = "full" as const;
 
 /**
  * The `ci` budget's minutes for one loaded config. One number feeds BOTH bounds of the
