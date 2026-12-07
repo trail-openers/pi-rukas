@@ -34,7 +34,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { misclassifiedCanaries, shippedLineCanary } from "./lib/driver-verb-canaries.ts";
+import {
+  laterClauseCanary,
+  misclassifiedCanaries,
+  shippedLineCanary,
+} from "./lib/driver-verb-canaries.ts";
 import { countOldDriverVerbHits, oldDriverVerbHits } from "./lib/driver-verb-classifier.ts";
 import { gitListedFiles } from "./lib/git-listed-files.ts";
 
@@ -70,8 +74,11 @@ function inSet(relative: string): "docs" | "source" | undefined {
 }
 
 // ── 1. The gate can fail: the canary, both directions, through the shipped classifier.
+//    `laterClauseCanary` is the one that proves the exemption cannot be smuggled in from a
+//    later clause of the same line — without it a classifier whose reach widened would read
+//    green here and blind the gate it is meant to prove.
 {
-  const bad = [...misclassifiedCanaries(), ...shippedLineCanary()];
+  const bad = [...misclassifiedCanaries(), ...shippedLineCanary(), ...laterClauseCanary()];
   assert(
     bad.length === 0,
     bad.length === 0

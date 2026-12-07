@@ -564,7 +564,7 @@ prefix, `cd` chains, `VAR=` assignments). A wrapper is stripped BEFORE a payload
 decoded, so a call survives both layers: `bash -c` / `sh -c` / `zsh -c` / `dash -c` /
 `ksh -c` / `bash -lc` / `eval` / `script -c` / `su -c` bodies, `find … -exec CMD … ;`
 bodies (whose own words get the same wrapper strip, so the call survives both layers:
-`find . -exec sudo pi-rukas-headless work 5 \;` is the `work` verb, and the same under its `work-lean` key),
+`find . -exec sudo pi-rukas-headless work 5 \;` is `work-lean` under another spelling),
 and `parallel 'CMD' ::: …` templates,
 each followed 12 levels deep. What happens past that bound is two different claims and
 the docs keep them apart: a body nest past 12 levels of shells is REFUSED, on its words
@@ -606,8 +606,8 @@ that builds the program word at run time (`X=pi-rukas-headless; $X work 5`, `eva
 verb or its `work-lean` key, either one);
 `trap` and `coproc` bodies; a single-word payload handed to a program the walker does
 not re-split, so the `work` verb and its `work-lean` key are the same call:
-`watch 'pi-rukas-headless work 5'` is one `work` call and its `work-lean` key the same, and
-`echo 5 | xargs 'pi-rukas-headless work 5'` is the same call for the `work-lean` key too,
+`watch 'pi-rukas-headless work 5'` is `work-lean` under another spelling, and
+`echo 5 | xargs 'pi-rukas-headless work 5'` is `work-lean` under another spelling,
 which is the same residual the sibling memory-write guard records for its
 single-word `watch` body (whose verb text is assembled in its own source rather than
 spelled in a file the harness reads); and a call reached through `ssh`, `docker exec`, a

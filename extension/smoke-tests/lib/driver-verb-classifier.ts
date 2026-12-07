@@ -66,39 +66,69 @@ function isTableRow(line: string): boolean {
   return t.split("|").filter((c) => c.trim() !== "").length >= 2;
 }
 
+/** The offset of the first clause boundary in `text` at or after `from`, or `text.length`
+ * when there is none. A fresh regex per call: CLAUSE_BREAK is a shared literal (the sibling
+ * gate splits with it too), so these searches carry their own flags rather than borrow it. */
+function firstBreakFrom(text: string, from: number): number {
+  const m = new RegExp(CLAUSE_BREAK.source, CLAUSE_BREAK.flags).exec(text.slice(from));
+  return m === null ? text.length : from + m.index;
+}
+
+/** The offset just past the LAST clause boundary in `text` before `to`; 0 when there is none. */
+function lastBreakBefore(text: string, to: number): number {
+  const head = text.slice(0, to);
+  const re = new RegExp(CLAUSE_BREAK.source, `${CLAUSE_BREAK.flags.replace("g", "")}g`);
+  let past = 0;
+  for (let m = re.exec(head); m !== null; m = re.exec(head)) {
+    past = m.index + m[0].length;
+    if (m[0] === "") re.lastIndex += 1; // a zero-width match would spin forever
+  }
+  return past;
+}
+
 /** The clause a hit sits in.
  *
  * Two shapes, because the house boundary set treats a backtick as a delimiter and a doc
  * quotes the verb as one code span:
  *
- * - A hit INSIDE a code span is judged on that span and the prose up to the end of its
- *   enclosing bracket. Judging it on the bare boundary-split fragment would give the empty
- *   string — the character immediately before the verb is the span's own opening backtick,
- *   which is itself a boundary — and every quoted invocation would be a residual no matter
- *   what the sentence said about it. Widening to the span's tail is what lets the line the
- *   rename wrote (`\`pi-rukas-headless work 42\` is the lean verb, and its `work-lean` key
- *   too`) exempt itself.
- * - A hit in bare prose is judged on the house clause: the cell text back to the last
- *   boundary before it. That is the rule the issue states, and it is what keeps a hit whose
- *   sentence names no alternate a residual.
+ * - A hit INSIDE a code span is judged on that span plus the text that follows it up to the
+ *   first boundary (or the bracket the span sits in, whichever comes first). Judging it on
+ *   the bare boundary-split fragment would give the empty string — the character
+ *   immediately before the verb is the span's own opening backtick, which is itself a
+ *   boundary — and every quoted invocation would be a residual no matter what the sentence
+ *   said about it. Widening to the span's tail is what lets the line the rename wrote
+ *   (`\`pi-rukas-headless work 42\` is `work-lean` under another spelling`) exempt itself.
+ * - A hit in bare prose is judged on the house clause CONTAINING it: the cell text between
+ *   the last boundary before the hit and the first one after it. That is the rule the issue
+ *   states, and it is what keeps a hit whose sentence names no alternate a residual.
  *
- * Either way the reach stops at the enclosing bracket, so an alternate in a LATER sentence
- * of the same line never excuses an earlier hit. */
+ * The bound on the forward reach is the whole point of the rule: the exemption means THIS
+ * clause names which verb is which, not that anything further along the line may say so.
+ * So the reach stops at the first boundary AFTER the hit, or at the bracket the span sits
+ * in, whichever comes first — an alternate in a LATER clause of the same line never excuses
+ * an earlier hit. Both halves are measured, not assumed: the bare-prose branch once took the
+ * fragment after the FINAL boundary of the cell (judging a clause the hit is not in), and
+ * the span branch once reached to the LONGER of its bracket and boundary bounds (crossing
+ * the sentence end). Each let one later sentence naming `work-lean` launder a residual, and
+ * the later-clause rows in `driver-verb-canaries.ts` are what pin the fixed bound. */
 function clauseOf(line: string, at: number, end: number): string {
   const cell = cellOf(line, at);
   const open = cell.lastIndexOf("`", at);
   const close = cell.indexOf("`", end);
   if (open < 0 || close < 0 || close < end) {
-    return cell.split(CLAUSE_BREAK).pop() ?? "";
+    // The clause CONTAINING the hit: from the last boundary behind it to the first one
+    // ahead. Taking the fragment after the cell's final boundary judged a clause the hit
+    // does not sit in, so any later sentence naming an alternate exempted the residual.
+    return cell.slice(lastBreakBefore(cell, at), firstBreakFrom(cell, end));
   }
   const tail = cell.slice(close + 1);
-  // The clause's START, in the text after the span. Bounded by the character that opens
-  // what the span sits in — `(`, `[`, `{` or `"` — and otherwise by the first boundary
-  // after position 0. Bounding at 0 is wrong and measured: a sentence that opens with its
-  // own boundary (`… so the \`work-lean\` key included: \`<bin> work 5\;\``) had its whole
-  // preamble dropped and its quoted invocation read as a residual.
-  const at0 = /^[[{("]/.exec(tail) ? 1 : (tail.split(/[[{("]/)[0] ?? "").length;
-  const cut = Math.max(at0, (tail.split(CLAUSE_BREAK)[0] ?? "").length);
+  // Where the span's clause ENDS in the text after it: the first boundary after the span,
+  // or the character that opens what the span sits in — `(`, `[`, `{` or `"` — whichever
+  // comes FIRST. The old rule took the LONGER of the two reaches, which turned the bracket
+  // into a licence to read past the sentence end: with `(` sitting beyond the full stop, a
+  // later sentence naming an alternate reached into this clause and exempted it.
+  const stop = firstBreakFrom(tail, 0);
+  const cut = /^[[{("]/.test(tail) ? Math.min(stop, 1) : stop;
   return cell.slice(open, close + 1) + tail.slice(0, cut);
 }
 
