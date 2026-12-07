@@ -56,6 +56,18 @@ const OTHER = "FAIL src/other.test.ts > a different check";
   );
 }
 
+// ── (1b) lines that share their first 200 characters fold to one name, and the total counts names ──
+{
+  const stem = `FAIL ${"x".repeat(220)}`;
+  const out = `${stem}a\n${stem}b\n`;
+  const r = await run({ full: "tier", tierExit: 1, tierStdout: out, baseTierOutput: out });
+  const rec = r.outcome?.preexistingFailures?.full;
+  assert(
+    rec?.names.length === 1 && rec?.total === 1,
+    `(1b) the total counts the folded names (${JSON.stringify({ n: rec?.names.length, total: rec?.total })})`,
+  );
+}
+
 // ── (2) a head failure line the base did not print -> red ──
 {
   const r = await run({

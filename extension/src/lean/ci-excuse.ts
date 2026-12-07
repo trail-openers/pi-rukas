@@ -78,10 +78,13 @@ export async function fullTierExcuse(opts: {
   if (excuse.kind !== "excused") return undefined;
   // The same failures end the same way: a head that exits differently from the base did something else.
   if (tierExitCode(ran) !== probe.exitCode) return undefined;
-  // The names are clipped and deduplicated AFTER the comparison, so the record holds what the validator accepts;
-  // `total` is the true count the cap does not touch.
-  const names = [
-    ...new Set(excuse.failed.map((l) => l.slice(0, PREEXISTING_NAME_MAX_CHARS))),
-  ].slice(0, PREEXISTING_NAMES_CAP);
-  return { cmd: full, names, total: excuse.failed.length, baseSha };
+  // Clipped and deduplicated first, so the record holds what the validator accepts and `total` counts the
+  // same names the list does; only the cap of 20 may leave `total` above the list's length.
+  const folded = [...new Set(excuse.failed.map((l) => l.slice(0, PREEXISTING_NAME_MAX_CHARS)))];
+  return {
+    cmd: full,
+    names: folded.slice(0, PREEXISTING_NAMES_CAP),
+    total: folded.length,
+    baseSha,
+  };
 }
