@@ -122,6 +122,14 @@ export async function unpreparedRig(opts: {
   const base: Record<string, string | undefined> = {
     ...gitEnv(),
     PATH: `${bin}:${process.env.PATH ?? ""}`,
+    // The caller-verify and `--merge` options belong to whoever STARTS the process, and the verb refuses
+    // them for a process that carries a run's marks (`lean-caller-merge.ts`: `PI_ENSEMBLE_LEAN_RUN`, a
+    // child role, or subagent mode). This rig drives the verb AS the host that starts the run, so those
+    // marks come from this fixture and never from the session that happens to run the suite — otherwise
+    // every caller-flag argv is refused with exit 40 on an agent host and green on a plain one.
+    PI_ENSEMBLE_LEAN_RUN: undefined,
+    PI_ENSEMBLE_ROLE: undefined,
+    PI_ENSEMBLE_SUBAGENT_MODE: undefined,
     PI_ENSEMBLE_FORGE: opts.forge ?? "github",
     PI_ENSEMBLE_PI_BIN: pi,
     RIG_DIR: bin,
