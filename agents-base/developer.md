@@ -72,6 +72,31 @@ refuses these shapes outright — but do not emit them:
 - Credential prompts fail instead of waiting. If a push or fetch asks for
   credentials, report it — do not retry in a loop.
 
+### Never write the shared repository configuration
+
+`.git/config` is the ONE file every worktree of this checkout reads, so anything you
+write there — an identity, a remote URL, an `insteadOf` rewrite, a credential helper —
+is inherited by every sibling worktree and every later agent. A mode-independent guard
+refuses `git config` in any write form and `git remote add`/`set-url`/`remove`/`rm`/
+`rename`/`set-head`/`set-branches` whenever the repository resolves into this checkout
+or one of its worktrees, and it refuses what it cannot verify: a command run from a
+directory that holds no repository (git walks UP and writes the enclosing one) is a
+refusal, not a pass. It runs in every mode and every role, and `agents.json` granting
+`git remote*` does not open it.
+
+What stays open, and is what you should reach for:
+
+- **Identity for one commit:** `git -c user.name=<name> -c user.email=<email> commit …`
+  — nothing needs to be in a config file.
+- **Config work:** build a scratch repository outside every worktree (`mktemp -d`, `git
+  init` there) and run it with `git -C <that directory> …`.
+- **A file instead of the repo:** `git config --file <path> …`.
+- **Every read:** `git config --get` / `--list`, `git remote -v` / `get-url` / `show`.
+
+If the checkout's own configuration genuinely must change, report it and let the
+operator decide — it is not yours to set. `PI_ENSEMBLE_ALLOW_SHARED_GIT_CONFIG_WRITE=1`
+is the operator's switch and is never yours to set.
+
 When you run a long command yourself (the full gate, a CI watch), keep it
 under the watchdog: either split it into steps that each print output, or
 keep the wrapper `timeout` below `PI_ENSEMBLE_TOOL_INACTIVITY_TIMEOUT_MS`.

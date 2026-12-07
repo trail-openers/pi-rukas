@@ -361,9 +361,7 @@ async function askToplevel(
     // repository is what the set comparison needs, so resolve it and take its parent
     // as the working tree; for a bare repository the parent is one level out, which is
     // the same directory `--show-toplevel` reports for a bare repository.
-    const repository = path.isAbsolute(answer)
-      ? path.normalize(answer)
-      : path.resolve(dir, answer);
+    const repository = path.isAbsolute(answer) ? path.normalize(answer) : path.resolve(dir, answer);
     return { toplevel: path.dirname(repository) };
   } catch (err) {
     // The trace names the directory and the fault message, never anything from

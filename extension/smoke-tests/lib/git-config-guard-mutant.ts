@@ -74,13 +74,41 @@ export function contextOf(main: string): GuardContext {
  */
 export async function registerChildBlockWithoutGuard(pi: ExtensionAPI): Promise<void> {
   throwIfNotShaped();
+  // The block itself, not the whole companion. `child-guards.ts` registers the
+  // `#1655` fence beside the block, and that fence refuses a `git config` without
+  // `--file` outright — with it loaded the row would report "blocked" for the FENCE's
+  // reason and read as a pass while this guard was missing. `registerModeIndependentGuards`
+  // is the list this guard was added to, so the hatch-armed call there is exactly the
+  // pre-#2880 block: the same guards, in the same order, minus this one.
   process.env[HATCH] = "1";
   try {
-    const m = await import("../../src/child-guards.ts");
-    m.default(pi);
+    const m = await import("../../src/subagent-guard-guards.ts");
+    m.registerModeIndependentGuards(pi);
   } finally {
     delete process.env[HATCH];
   }
+}
+
+/**
+ * The hook count the hatch-armed child block produces — the control for mutant 1.
+ *
+ * A mutant that registered NOTHING would also let the write through, so "not blocked"
+ * alone cannot tell "this guard is gone" from "the companion silently loaded nothing".
+ * The count is what makes that distinction, and it is taken from the same call site
+ * the mutant uses.
+ */
+export async function childBlockHookCountUnderHatch(): Promise<number> {
+  throwIfNotShaped();
+  const handlers: unknown[] = [];
+  const pi = {
+    on: (event: string, h: unknown) => {
+      if (event === "tool_call") handlers.push(h);
+    },
+    registerTool: () => undefined,
+    registerCommand: () => undefined,
+  } as unknown as ExtensionAPI;
+  await registerChildBlockWithoutGuard(pi);
+  return handlers.length;
 }
 
 /**
@@ -142,7 +170,12 @@ export async function refusalWithTwoValuedContract(
 ): Promise<{ refused?: { reason: string; token: string } }> {
   throwIfNotShaped();
   const d = await sharedConfigWriteRefusal(command, cwd, shippedExecutor(), process.env, contextOf(main));
-  return { refused: d.refused?.reason.includes("could not be verified") ? undefined : d.refused };
+  // The two-valued reading answers only INSIDE or OUTSIDE, so a target that could not
+  // be reached is reported OUTSIDE — the write the incident performed is the one this
+  // mutant allows. The marker is the guard's own "not judged" token, which is the
+  // shape a real two-valued resolver produces rather than a phrase in a sentence that
+  // two arms happen to share.
+  return { refused: d.refused?.token === NOT_JUDGED ? undefined : d.refused };
 }
 
 /**

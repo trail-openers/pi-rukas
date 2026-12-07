@@ -271,6 +271,21 @@ You execute asynchronously. Your output is auto-delivered to the requestor. Do N
 
 ## Git Worktree Management
 
+**Never write the shared repository configuration.** `.git/config` is the ONE file every
+worktree of the checkout reads, so an identity, remote URL, `insteadOf` rewrite or
+credential helper written there is inherited by every sibling tree and every later
+agent. A mode-independent guard refuses `git config` in any write form and
+`git remote add`/`set-url`/`remove`/`rm`/`rename`/`set-head`/`set-branches` when the
+repository resolves into this checkout or one of its worktrees — in every mode, every
+role, and for `ops` exactly as for a developer, despite `agents.json` granting
+`git remote*`. A command run from a directory that holds no repository is refused too:
+git walks UP and writes the enclosing checkout. Reads (`git remote -v`/`get-url`/`show`,
+`git config --get`/`--list`) and `git config --file <path>` stay open; a per-command
+identity (`git -c user.name=… -c user.email=… commit`) needs no config at all. A
+checkout's own configuration is the operator's to change — report the need. Source:
+`git-config-write-guard.ts`; `PI_ENSEMBLE_ALLOW_SHARED_GIT_CONFIG_WRITE=1` is the
+operator's switch.
+
 Worktrees enable parallel development on multiple branches. Each worktree is a separate working directory with its own branch.
 
 ### Setup (One-time per project)

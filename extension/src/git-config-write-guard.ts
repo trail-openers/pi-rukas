@@ -41,15 +41,20 @@
  * exact spelling of the incident: git's answer there is "no repository here",
  * and the write lands in whatever encloses the directory.
  *
- * ## Registered twice, from one predicate, and idempotent per process
+ * ## Registered twice, from one predicate, and idempotent per API object
  *
  * Two sites, because the two entry sets are disjoint:
  * `registerModeIndependentGuards` (`subagent-guard-guards.ts`) for every child
  * role in every mode, and `registerParentGuards` (`parent-guards.ts`, beside
  * `registerPmBashGuard`) for the parent — the PM session, whose bash the child
  * block never reaches. A strict child loaded with both entry points reaches
- * both sites, so the hook is installed once per process on a `Symbol.for` flag
- * (`public-hygiene-guard.ts` carries the same seam).
+ * both sites with the same API object, so the hook is installed once per object
+ * (a `WeakSet` keyed on the `pi` it was handed). Per OBJECT and not per process
+ * because this extension's companion is deliberately loaded more than once in a
+ * host process — several children in one parent, and the smoke fixtures that
+ * compare what each mode registers. A process-wide flag made the guard vanish
+ * from every load after the first, which is the class of bug this issue exists
+ * to close.
  *
  * ## agents.json still grants these commands — this hook is the enforcement layer
  *
@@ -302,8 +307,17 @@ export function registerGitConfigWriteGuard(pi: ExtensionAPI, opts: GitConfigWri
   // parent. A guard that instead asked git from the command's own target directory
   // would report whatever repository the command aimed at as "the checkout", and
   // the throwaway the contract allows would be refused.
+  //
+  // `cwd` is honoured for the injected context too, and this is where it was wrong
+  // first: the option was read only when the context was defaulted, so a caller that
+  // passed `cwd` alongside a context got the process's own directory as the protected
+  // root. Every row aimed at the real host repository and the fixture's throwaway was
+  // refused.
   const context: GuardContext & { ready?: () => Promise<void> } =
     opts.context ?? processCheckoutContext(ask, opts.cwd ?? process.cwd());
+  // A caller that supplies its own context owns its readiness, and one that supplies
+  // a `cwd` owns the process checkout the context was resolved from: either way the
+  // first judgement must not race an unfinished worktree listing, so the hook waits.
   const settle = context.ready?.() ?? Promise.resolve();
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "bash") return;
@@ -317,7 +331,19 @@ export function registerGitConfigWriteGuard(pi: ExtensionAPI, opts: GitConfigWri
       return { block: true, reason: unreadableReason() };
     }
     if (command.trim() === "") return;
-    const cwd = opts.cwd ?? process.cwd();
+    // Pi hands every `tool_call` handler a context carrying the directory the call
+    // runs in, and that is the directory git discovers a repository FROM — the whole
+    // question this guard asks. Reading the process's own directory instead made
+    // every command look as though it ran in the checkout, so a write into a scratch
+    // repository outside every worktree — the one arm the contract must ALLOW — was
+    // refused, and the row is what caught it. The process directory is the fallback
+    // only when the host hands no cwd (an older Pi, or a driver calling the hook
+    // directly): same-directory is the fail-closed assumption, never same-as-target.
+    const ctxCwd =
+      typeof (ctx as { cwd?: unknown } | undefined)?.cwd === "string"
+        ? (ctx as { cwd: string }).cwd
+        : undefined;
+    const cwd = ctxCwd ?? opts.cwd ?? process.cwd();
     let decision: GitConfigWriteDecision;
     try {
       // Never judge before the checkout is known: an unfinished lookup would read
