@@ -284,6 +284,74 @@ export async function judgeWithSplitPayloadIgnored(
   return {};
 }
 
+/**
+ * Mutant 8 — the GLUED split-string payload is never judged.
+ *
+ * The pre-fix shape at the head this wave was cut from: the matcher required the WHOLE
+ * word to be an option cluster (`/^-[A-Za-z]*S[A-Za-z]*$/`), so the one word the lexer
+ * produces for `env -S'git config …'` — `-Sgit config …`, quotes already consumed — was
+ * rejected, `splitStringCommand` returned nothing, and the scan reported no git at all
+ * while env re-split the payload and ran the write. Reaching that shape without editing
+ * the shipped module is one regex: the glued arm is removed, and the spaced spellings it
+ * never reached keep being judged, so the red is the glued word and nothing else.
+ *
+ * Stripping the glued word from the text is what the pre-fix option walk did to it: the
+ * matcher rejected the word, every later reader saw a bare `env` with nothing behind it,
+ * and the operand was already consumed. A payload that keeps a `git` word in the
+ * pre-fix text is NOT this mutant — the walk never saw those words — so the word and its
+ * operand go together, `-0S` excepted because its `0` is env's own option and the
+ * pre-fix code left it standing too.
+ */
+export function gitCallsIgnoringGluedPayload(command: string): GitCallFound[] {
+  throwIfNotShaped();
+  const stripped = stripGluedOperands(command);
+  if (gitCalls(stripped).some((c) => c.unlexable)) {
+    // The fail-closed arm is not the pre-fix shape — the code at that head had none, and
+    // an unreadable call refuses whatever its source. Asking the pre-fix classifier means
+    // asking it as the tree then was: a command whose glued word the scan simply did not
+    // see, so the word is dropped rather than replaced (the substitution above keeps the
+    // `git` of a payload the flag itself carried, which that tree never read).
+    return [];
+  }
+  return gitCalls(stripped);
+}
+
+/** Every glued spelling of the flag and its operand, as the pre-fix walk left it: `env`. */
+function stripGluedOperands(command: string): string {
+  return command.replace(/(^|\s)-[A-Za-z0-9]*S\S+/g, (flag) =>
+    // `-0S` zeroes the output separator and is no split string; leave it standing.
+    flag.includes("0") ? flag : " env",
+  );
+}
+
+/**
+ * The shipped predicate over the pre-fix glued scan: what the guard cleared at the head
+ * this wave was cut from, with the shipped resolver and predicate doing the rest.
+ */
+export async function judgeWithGluedPayloadIgnored(
+  command: string,
+  cwd: string,
+  main: string,
+): Promise<{ refused?: { reason: string; token: string } }> {
+  throwIfNotShaped();
+  const ask = shippedExecutor();
+  for (const call of gitCallsIgnoringGluedPayload(command)) {
+    if (call.unlexable) {
+      return { refused: { reason: "unreadable", token: NOT_JUDGED } };
+    }
+    if (gitConfigWriteCall(call.args).verdict !== "write") continue;
+    const r = await resolveTarget(call, cwd, ask, process.env, contextOf(main));
+    if (r.answer === "outside") continue;
+    return {
+      refused: {
+        reason: r.why ?? "refused",
+        token: r.answer === "inside" ? "git config/remote" : NOT_JUDGED,
+      },
+    };
+  }
+  return {};
+}
+
 /** The shapes that define each mutant: a line that must hold for the mutant to be the pre-fix shape. */
 const SHAPES: Array<[string, () => boolean]> = [
   [
@@ -317,6 +385,12 @@ const SHAPES: Array<[string, () => boolean]> = [
   [
     "the split-string payload is judged as a command (so its absence is the mutant)",
     () => /splitStringCommand\(words\)/.test(read("git-config-write-classify.ts")),
+  ],
+  [
+    // Mutant 8's drift check: the glued arm must EXIST in the shipped scan, or the
+    // mutant that removes it is a copy of the shipped code and its red means nothing.
+    "the glued split-string spelling is read (so its absence is the mutant)",
+    () => /GLUED_PAYLOAD/.test(read("git-config-env-split.ts")),
   ],
 ];
 

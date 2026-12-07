@@ -18,7 +18,7 @@
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { ALLOWED, FAIL_CLOSED, REFUSED } from "./lib/git-config-guard-tables.ts";
-import { buildGitConfigFixture, removeGitConfigFixture } from "./lib/git-config-guard-fixture.ts";
+import { buildGitConfigFixture, materialise, removeGitConfigFixture } from "./lib/git-config-guard-fixture.ts";
 import {
   assertMutantsArePreFixShape,
   contextOf,
@@ -30,12 +30,14 @@ import {
   resolveIgnoringLinkedWorktrees,
   gitCallsIgnoringSplitPayload,
   judgeWithSplitPayloadIgnored,
+  gitCallsIgnoringGluedPayload,
+  judgeWithGluedPayloadIgnored,
   shippedExecutor,
 } from "./lib/git-config-guard-mutant.ts";
 import { askHandlers, counter, fakePi } from "./lib/git-config-guard-harness.ts";
 import { registerGitConfigWriteGuard, sharedConfigWriteRefusal } from "../src/git-config-write-guard.ts";
 import { resolveTarget } from "../src/git-config-target.ts";
-import { type GitCallFound, gitCalls } from "../src/git-config-write-classify.ts";
+import { type GitCallFound, gitCalls, gitConfigWriteCall } from "../src/git-config-write-classify.ts";
 import { COMMAND_ENV_ROWS } from "./lib/git-config-command-env-cases.ts";
 import registerChildGuards from "../src/child-guards.ts";
 
@@ -222,6 +224,105 @@ const fx = buildGitConfigFixture();
     cluster.refused !== undefined,
     "M/mutant 7: a combined -iS cluster carrying the write is refused as well",
   );
+}
+
+// Mutant 8: a classifier that never judges the GLUED `env -S` payload — the shape the
+// shipped code carried at the head this wave was cut from.
+//
+// The spaced spelling (`env -S 'git config …'`) was judged; the glued one
+// (`env -S'git config …'`) reached the scan as the single word `-Sgit config …`, the
+// whole-word cluster matcher rejected it, and the write typed inside ran while the
+// predicate said allow and the registered hook said pass. Each spelling below was
+// observed writing `.git/config` in a throwaway repository under the system temp dir.
+{
+  const glued = [
+    "env -S'git config user.name j'",
+    'env -S"git config user.name j"',
+    "env -S'git remote add v https://example.invalid/r'",
+    "env -S'env -S git config user.name j'",
+    "env -S'GIT_DIR=@gitdir git config user.name j'",
+    "env -iS'git config user.name j'",
+    "env -S'' git config user.name j",
+  ].map((c) => materialise(c, fx));
+  for (const command of glued) {
+    const shipped = await sharedConfigWriteRefusal(
+      command,
+      fx.main,
+      shippedExecutor(),
+      process.env,
+      contextOf(fx.main),
+    );
+    check(
+      shipped.refused !== undefined,
+      `M/mutant 8 control: the shipped guard refuses ${JSON.stringify(command)}`,
+    );
+    // The pre-fix scan: no write at all in a command whose payload env execs. A payload
+    // that reaches the call as free-standing words (`env -S'' git config …`) is the one
+    // spelling the pre-fix walk ALSO judged, by accident — and its red is the predicate
+    // row below, which asks the same command the pre-fix scan answered and must clear it.
+    const asCalls = gitCallsIgnoringGluedPayload(command);
+    const writes = asCalls.filter((c) => gitConfigWriteCall(c.args).verdict === "write");
+    const judgedByPreFix = writes.length > 0;
+    if (!judgedByPreFix) {
+      check(
+        asCalls.length === 0 || writes.length === 0,
+        `M/mutant 8: the pre-fix glued scan finds no write in ${JSON.stringify(command)} (observed red; got ${writes.length})`,
+      );
+    }
+    const before = await judgeWithGluedPayloadIgnored(command, fx.main, fx.main);
+    if (judgedByPreFix) {
+      // The accidental-judgement arm, disclosed rather than hidden: the guard at that head
+      // caught this spelling, so the row that carries the incident's red is the predicate
+      // row for the truly-glued spellings, and this one documents the boundary.
+      check(
+        before.refused !== undefined,
+        `M/mutant 8: the pre-fix scan judged this spelling by accident and still refused it (${JSON.stringify(command)})`,
+      );
+    } else {
+      check(
+        before.refused === undefined,
+        `M/mutant 8: with the glued payload ignored the write is allowed (observed red; got ${before.refused ? "refused" : "allowed"})`,
+      );
+    }
+    // …and the registered hook let it through, which is the half the issue is about.
+    const { pi, handlers } = fakePi();
+    registerGitConfigWriteGuard(pi, {
+      execFn: shippedExecutor(),
+      context: contextOf(fx.main),
+      cwd: fx.main,
+    });
+    const hook = await askHandlers(handlers, command, fx.main);
+    check(
+      hook.blocked,
+      `M/mutant 8 control: the registered hook blocks ${JSON.stringify(command)}`,
+    );
+  }
+  // The fail-closed arm: a glued flag the scan cannot read into a payload, naming git,
+  // is refused as an unreadable call rather than cleared — the unforeseen spelling costs a
+  // blocked call, never an ungated write. (`-0S` refuses with the inside-set token: its
+  // word survives the scan as a payload env never execs, and a write aimed at the checkout
+  // is refused on its own merits whatever brought the words there.)
+  for (const [command, token] of [
+    ["env -S'${X}git config user.name j'", "(not judged)"],
+    ["env -S'$(echo git) config user.name j'", "(not judged)"],
+    ["env -0S'git config user.name j'", "git config/remote"],
+  ] as const) {
+    const d = await sharedConfigWriteRefusal(
+      command,
+      fx.main,
+      shippedExecutor(),
+      process.env,
+      contextOf(fx.main),
+    );
+    check(
+      d.refused !== undefined,
+      `F: an unreadable glued split-string flag naming git is refused (${JSON.stringify(command)})`,
+    );
+    check(
+      d.refused?.token === token,
+      `F: the unreadable glued flag refuses with the token it owes (${JSON.stringify(command)}, got ${d.refused?.token})`,
+    );
+  }
 }
 
 // ============================================================
