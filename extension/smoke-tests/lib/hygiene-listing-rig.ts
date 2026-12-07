@@ -46,8 +46,8 @@ import {
 import { scanPushRange } from "../../src/public-hygiene-push.ts";
 import { PUSH_SCAN_MAX_BUFFER, PUSH_SCAN_TIMEOUT_MS } from "../../src/public-hygiene-scan.ts";
 import type { ExecFn } from "../../src/worktree.ts";
-import { gitTestEnv } from "./git-test-env.ts";
 import { buildTaggedHistory } from "./hygiene-many-refs.ts";
+import { cappedGitEnv, gitIdentity as gitIdentityOf } from "./hygiene-rig-config.ts";
 
 export const TERM = ["example", "private", "host"].join("-");
 export const GIT_URL = "https://github.com/example-owner/example-repo.git";
@@ -127,18 +127,19 @@ export const isHex = (s: string): boolean => /^[0-9a-f]{40,64}$/.test(s);
 export const rowsOf = (n: number, from = 0): string =>
   Array.from({ length: n }, (_, i) => sha(from + i + 1)).join("\n");
 
-const gitEnv = gitTestEnv();
-/** Identity on every git child, as every fixture in the suite carries it: the
- * isolated HOME has no config to fall back on, so a commit without it fails. */
-const gitIdentity = (): NodeJS.ProcessEnv => ({
-  ...gitEnv,
-  GIT_AUTHOR_NAME: "t",
-  GIT_AUTHOR_EMAIL: "t@example.invalid",
-  GIT_COMMITTER_NAME: "t",
-  GIT_COMMITTER_EMAIL: "t@example.invalid",
-});
-
-/** argv git through the production executor, with the scan's own bounds. */
+/**
+ * Identity on every git child, as every fixture in the suite carries it: the isolated HOME has no
+ * config to fall back on, so a commit without it fails.
+ */
+const gitIdentity = gitIdentityOf; /**
+ * argv git through the production executor, with the scan's own bounds.
+ *
+ * Capped per call at the directory it was aimed at, so a `git config` or `git remote set-url` aimed at
+ * a directory whose `git init` failed fails as "not a git repository" rather than writing the fixture's
+ * identity and synthetic remote URL into the enclosing repository's `.git/config`. The rig writes its
+ * clone's config by hand rather than through the guarded rig calls below, so the ceiling is the defence
+ * this transport has to carry itself; see `hygiene-rig-config.ts`.
+ */
 export function transport(cwd: string, maxBuffer = PUSH_SCAN_MAX_BUFFER): ExecFn {
   return (cmd, opts) =>
     execp(cmd, {
@@ -146,7 +147,7 @@ export function transport(cwd: string, maxBuffer = PUSH_SCAN_MAX_BUFFER): ExecFn
       cwd: opts?.cwd ?? cwd,
       timeout: opts?.timeout ?? PUSH_SCAN_TIMEOUT_MS,
       maxBuffer: opts?.maxBuffer ?? maxBuffer,
-      env: gitIdentity(),
+      env: cappedGitEnv(opts?.cwd ?? cwd),
     }) as Promise<{ stdout: string }>;
 }
 
@@ -203,7 +204,7 @@ const denylistPath = path.join(root, "denylist");
 writeFileSync(denylistPath, `# synthetic\n${TERM}\n`, "utf8");
 
 export const scanEnv = (): NodeJS.ProcessEnv =>
-  ({ ...gitEnv, PI_ENSEMBLE_PUBLIC_DENYLIST: denylistPath }) as NodeJS.ProcessEnv;
+  ({ ...gitIdentity(), PI_ENSEMBLE_PUBLIC_DENYLIST: denylistPath }) as NodeJS.ProcessEnv;
 
 const git = (...args: string[]): Promise<string> =>
   transport(repo)(GIT, { argv: args }).then((r) => r.stdout);

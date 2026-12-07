@@ -1,50 +1,48 @@
 /**
- * lib/hygiene-rig-git.ts — the range rig's OWN git transport, and the one place the rig's OWN
- * bound on a scaffolding call lives (#2875).
+ * lib/hygiene-rig-git.ts — the hygiene rigs' OWN git calls, and the fence on the ones that write.
  *
- * `rigTransport()` hands through the CALLER's bound and defaults none: a scan read keeps whatever
- * the production reader put on it — the bound the scan rows measure against — while a scaffolding
- * call passes `RIG_GIT_TIMEOUT_MS`, a fixture budget. The rig used to give every one of its own
- * calls the scan's 10 s, and on a loaded runner that bound took down the rig's own cleanup reset.
+ * The range and listing rigs build a throwaway clone and then spend most of their setup on git calls
+ * that are not the subject of any row: `init`, `clone`, `config`, `branch`, `clean`, `tag`. Two failure
+ * modes made those calls the most dangerous lines in the suite.
  *
- * `rigGitCall` wraps one such call. It records `rig <call> failed within <bound> ms in <dir>:
- * <reason>` through the same ✓/✗ recorder every suite in this directory uses, and RETURNS rather
- * than throwing, so the suite's remaining blocks still run and its exit code still comes from its
- * own `process.exit(exit)`. Before, a killed scaffolding call rejected outside any `await`, node
- * ended the process, and a truncated run and a passing run looked the same. The sentence names the
- * call, the bound, the directory and the reason, because "cleanup failed" would leave a reader
- * guessing which of the rig's dozen git calls died.
+ * First, a scaffolding call inherited the SCAN's bound. The scan's ten seconds is the right number for
+ * a read whose hang is the finding; a fixture's `git clean -qfd` has no such finding, and a machine that
+ * could not finish it in ten seconds reported a fixture as a product failure. These calls now carry the
+ * rig's own budget, `RIG_GIT_TIMEOUT_MS`, and the scan's bound stays exactly where the scan rows measure
+ * against it — nothing here defaults a scan read onto the fixture's budget.
  *
- * The runner and the bound are arguments — defaulting to real git at `RIG_GIT_TIMEOUT_MS` —
- * because the failure half cannot be shown any other way: a real git finishes inside almost any
- * bound a fixture could hand it, so "it did not complete" needs a runner that does not complete.
- * The rig's own calls take the defaults.
+ * Second, a failed cleanup was an unhandled rejection: `reset()` awaited a call that threw, the
+ * rejection escaped the test bodies, and the suite stopped answering. A rig call now runs to a
+ * conclusion and records a named failure instead, returning `""` so the fixture can limp on to the
+ * point where the missing state actually matters to a row.
  *
- * Deleting a branch or tag that may be absent is NOT this module's business: those stay
- * `git(...).catch(() => {})` at the call site, because "nothing to delete" is not a red row.
+ * Third, and the reason this module is load-bearing rather than tidy: `git config` and `git remote`
+ * resolve the repository they WRITE by walking up from the cwd. Aimed at a directory whose `git init`
+ * failed or was killed, they leave the temp tree and stamp the fixture's identity and synthetic remote
+ * URL onto the enclosing repository's `.git/config` — shared, for a worktree, by every worktree of that
+ * checkout. Every call here is capped with `GIT_CEILING_DIRECTORIES` so git cannot discover above the
+ * directory it was aimed at, and every config-writing call is refused, as a named failure, unless
+ * `rev-parse --show-toplevel` proves that directory is the repository the rig built. The two defences
+ * are independently necessary; see `hygiene-rig-config.ts` for why neither alone is enough.
  *
- * Split from `hygiene-range-rig.ts` only so that module stays under the line cap (AGENTS.md §12);
- * the rig re-exports this module's surface, so the suites that import the rig import one thing.
+ * The pure half — the classifier, the ceiling, the proof — lives in `hygiene-rig-config.ts`.
  */
 
 import { execp } from "../../src/exec.ts";
 import { PUSH_SCAN_MAX_BUFFER } from "../../src/public-hygiene-scan.ts";
 import type { ExecFn } from "../../src/worktree.ts";
-import { gitTestEnv } from "./git-test-env.ts";
 import { assert } from "./assert-rig.ts";
+import {
+  RIG_GIT_TIMEOUT_MS,
+  cappedGitEnv,
+  gitIdentity,
+  gitToplevelUncapped,
+  recordRigRefusal,
+  rigWriteGate,
+  writesRepoConfig,
+} from "./hygiene-rig-config.ts";
 
-/** The rig's own bound on a scaffolding git call — a fixture budget, not a product bound. */
-export const RIG_GIT_TIMEOUT_MS = 120_000;
-
-const gitEnv = gitTestEnv();
-const gitIdentity = (): NodeJS.ProcessEnv =>
-  ({
-    ...gitEnv,
-    GIT_AUTHOR_NAME: "t",
-    GIT_AUTHOR_EMAIL: "t@example.invalid",
-    GIT_COMMITTER_NAME: "t",
-    GIT_COMMITTER_EMAIL: "t@example.invalid",
-  }) as NodeJS.ProcessEnv;
+export { RIG_GIT_TIMEOUT_MS, writesRepoConfig };
 
 /**
  * argv git through the production executor, in `cwd`, at the caller's own bounds.
@@ -59,21 +57,38 @@ export function rigTransport(cwd: string, maxBuffer = PUSH_SCAN_MAX_BUFFER): Exe
       cwd: opts?.cwd ?? cwd,
       timeout: opts?.timeout,
       maxBuffer: opts?.maxBuffer ?? maxBuffer,
-      env: gitIdentity(),
+      // Capped per call, at the directory that call was aimed at: this transport is also the scan's
+      // executor over a clone the suites build themselves, and a ceiling fixed to the rig's own root
+      // would make that clone unfindable rather than merely uncapped.
+      env: cappedGitEnv(opts?.cwd ?? cwd),
     }) as Promise<{ stdout: string }>;
 }
+
+/**
+ * One rig git call with git's OWN upward discovery, for a fixture that needs the uncapped behaviour.
+ *
+ * Only a test of the fence itself has a reason to call this: it is how a row demonstrates that the
+ * hazard is real rather than theoretical. Nothing in a rig's scaffolding should reach for it.
+ */
+export const rigGitUncapped = (dir: string, argv: readonly string[]): Promise<string> =>
+  gitToplevelUncapped(dir, argv);
 
 /** What a rig call is run through: the same shape the scan's executor has. */
 export type RigRunner = (argv: readonly string[], bound: number) => Promise<{ stdout: string }>;
 
 /** The runner the rig uses for its own calls: real git, at the bound the caller names. */
-export const rigGitRunner = (cwd: string): RigRunner => (argv, bound) =>
-  rigTransport(cwd)("git", { argv: [...argv], timeout: bound });
+export const rigGitRunner =
+  (cwd: string): RigRunner =>
+  (argv, bound) =>
+    rigTransport(cwd)("git", { argv: [...argv], timeout: bound });
 
 /**
  * One of the rig's OWN git calls, awaited to a conclusion, and recorded as a named failure when it
  * does not reach one. Returns `""` on failure rather than throwing: the caller is a fixture, and a
  * fixture that threw is a suite that died.
+ *
+ * A call that WRITES the repository's configuration is refused before it runs unless git resolves the
+ * directory it was aimed at to that very directory — see the module header and `rigWriteGate`.
  */
 export async function rigGitCall(
   args: readonly string[],
@@ -82,6 +97,13 @@ export async function rigGitCall(
   run: RigRunner = rigGitRunner(cwd),
 ): Promise<string> {
   const name = `git ${args.join(" ")}`;
+  if (writesRepoConfig(args)) {
+    const gate = await rigWriteGate(cwd, args);
+    if (!gate.ok) {
+      recordRigRefusal(gate.reason);
+      return "";
+    }
+  }
   let out: { stdout: string } | undefined;
   let reason = "";
   try {

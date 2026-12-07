@@ -24,20 +24,16 @@ import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { gitTestEnv } from "./git-test-env.ts";
+import { cappedGitEnv } from "./hygiene-rig-config.ts";
 
 /** One commit of the fixture's history: its message, and the one file that makes it distinct. */
 export type TaggedCommit = { subject: string; file: string; content: string };
 
 /** The identity the fixture's commits carry: the one every git child in the rig is given. */
-const identity = (): NodeJS.ProcessEnv =>
-  ({
-    ...gitTestEnv(),
-    GIT_AUTHOR_NAME: "t",
-    GIT_AUTHOR_EMAIL: "t@example.invalid",
-    GIT_COMMITTER_NAME: "t",
-    GIT_COMMITTER_EMAIL: "t@example.invalid",
-  }) as NodeJS.ProcessEnv;
+// fast-import writes objects and refs into the repository it was pointed at; capping git's upward
+// discovery at that directory means a run aimed at a path that never became a repository fails as
+// "not a git repository" instead of writing into one that merely encloses it.
+const identity = (dir: string): NodeJS.ProcessEnv => cappedGitEnv(dir);
 
 /** A `filemodify` clause with its blob's inline data immediately after it — fast-import pairs them. */
 const filemodify = (path: string, content: string): string =>
@@ -158,7 +154,7 @@ function runFastImport(
       {
         cwd: repo,
         stdio: ["pipe", "pipe", "pipe"],
-        env: identity(),
+        env: identity(repo),
       },
     );
     let stderr = "";

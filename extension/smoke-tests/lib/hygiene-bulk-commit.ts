@@ -15,8 +15,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { gitTestEnv } from "./git-test-env.ts";
-import { RIG_GIT_TIMEOUT_MS } from "./hygiene-rig-git.ts";
+import { RIG_GIT_TIMEOUT_MS, cappedGitEnv } from "./hygiene-rig-config.ts";
 
 /** One file of a bulk commit: its path and its whole content. */
 export type BulkFile = [path: string, content: string];
@@ -76,7 +75,7 @@ function readConfig(repo: string, argv: readonly string[], fallback: string): Pr
     const child = spawn("git", [...argv], {
       cwd: repo,
       stdio: ["ignore", "pipe", "ignore"],
-      env: gitTestEnv() as NodeJS.ProcessEnv,
+      env: cappedGitEnv(repo),
     });
     let stdout = "";
     child.stdout?.on("data", (d) => {
@@ -113,7 +112,7 @@ function runFastImport(repo: string, stream: string): Promise<void> {
     const child = spawn("git", ["fast-import", "--quiet"], {
       cwd: repo,
       stdio: ["pipe", "pipe", "pipe"],
-      env: gitTestEnv() as NodeJS.ProcessEnv,
+      env: cappedGitEnv(repo),
     });
     let stderr = "";
     let settled = false;
