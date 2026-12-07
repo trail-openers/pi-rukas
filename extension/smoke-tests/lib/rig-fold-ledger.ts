@@ -43,7 +43,7 @@ let unaccounted = 0;
 
 /** Red rows forgiven and not yet verified — a suite must exit red while this is non-zero. */
 export function foldOutstanding(): number {
-  return forgiven - released;
+  return Math.max(0, forgiven - released);
 }
 /** Red rows the window forgave in total: the ledger the suite's own count must equal. */
 export function foldedRedRows(): number {
@@ -92,7 +92,16 @@ export function noteFailure(msg: string): boolean {
  * Verification means proved by something other than the guard's own account — for the fence's suite,
  * that the write landed nowhere, read back from git. Releasing can only move a row from "forgiven,
  * unverified" to "forgiven, verified"; it cannot forgive a row the window's tag did not already cover.
+ *
+ * The release is clamped to what the window actually forgave, and that clamp is load-bearing rather
+ * than tidy. Without it an over-release — a buggy or deliberate `foldProvenFailures(99)` — drove the
+ * balance negative, and a genuine refusal printed later still reconciled as `outstanding: 0`, so the
+ * suite went green over a row nothing verified. An over-release is the suite's OWN defect and has to
+ * stay visible: the surplus lands in the unaccounted tally, which no fold reaches and which every
+ * importing suite already exits red on. See `test-rig-fold-ledger.ts`.
  */
 export function foldProvenFailures(n: number): void {
-  released += n;
+  const surplus = Math.max(0, released + n - forgiven);
+  released = Math.min(forgiven, released + n);
+  unaccounted += surplus;
 }

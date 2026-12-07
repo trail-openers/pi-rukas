@@ -108,7 +108,6 @@ export const groupOverflow = (stderr = ""): Error & Record<string, unknown> =>
     stderr,
   });
 
-
 const gitEnv = gitTestEnv();
 
 /** The stage: one bare origin, one clone, one scratch denylist, made once. */

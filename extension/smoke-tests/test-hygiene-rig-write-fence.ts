@@ -19,8 +19,9 @@
  *   2. A config/remote write is REFUSED, as a named failure, unless `rev-parse --show-toplevel` proves
  *      the directory is the repository the rig built. Its own case is a target that IS a repository but
  *      not the one the rig built — reached through a symlink, or nested below the rig's root — where no
- *      ceiling stops the write and only the identity comparison refuses it. `rigForeignPathCase` builds
- *      exactly that shape, with the ceiling in place, so removing only the proof reddens a row too.
+ *      ceiling stops the write and only the identity comparison refuses it. The symlinked-view block
+ *      below builds exactly that shape, with the ceiling in place, so removing only the proof reddens a
+ *      row too.
  *
  * Measured, and the rows carry it: against an ordinary unfinished directory the two defences collapse
  * to one code path (the ceiling makes git answer "no repository", and the proof reports it), so a
@@ -52,7 +53,15 @@ const GIT_URL = ["https://github.com/example-", "owner/example-repo.git"].join("
 /** The scratch root: this file's own, under the harness temp root — never the worktree. */
 const scratch = mkdtempSync(path.join(tmpdir(), "pi-ens-rig-fence-"));
 
-/** The calls the rig performs on its clone after `git init`, which is where the escape happened. */
+/**
+ * The calls the rig performs on its clone after `git init`, which is where the escape happened.
+ *
+ * Each is a call the fence must name a key for: `rigStep` reads the write back from git by that key, so
+ * a step whose key the probe cannot derive is unverifiable and comes back NOT refused (see
+ * `keyOf` in `rig-fence-probe.ts`). Keeping the list to four key-naming shapes is what makes `accepted`
+ * mean "refused" in the rows below — the classifier's reach is wider than this list (`remote remove` is
+ * a config write too) and gets its own rows in the classifier block.
+ */
 const rigConfigSteps = (): Array<readonly string[]> => [
   ["config", "user.email", "t@example.invalid"],
   ["config", "user.name", "tester"],
@@ -105,7 +114,6 @@ async function throwawayRepo(name: string): Promise<{ dir: string }> {
  * or a refusal went unrecorded. Reddening the run on purpose is the only way to check what the fence
  * prints, in a suite whose real job is to prove the enclosing config never changed.
  */
-const refusals = { genuine: 0 };
 
 /**
  * Refusals this suite VERIFIED — each one confirmed by git's own read-back (nothing written to the
@@ -114,26 +122,25 @@ const refusals = { genuine: 0 };
  */
 let verified = 0;
 
-/** Rows that failed for their own reason — never foldable, and enough on their own to redden the run. */
-const verdict = { realFailures: 0 };
-function genuineFailure(): void {
-  refusals.genuine++;
-  verdict.realFailures++;
-}
-
-async function runRigSteps(dir: string): Promise<number> {
+/**
+ * Run the rig's four config/remote writes against `dir` and account for every one of them.
+ *
+ * Returns NOTHING if all four were refused, and the reason for each that was not. The rows below assert
+ * the returned list is empty rather than comparing a count to zero, because a count is what let an
+ * earlier draft look green over a hole: `refused` and the ledger's `forgiven` could disagree and the
+ * caller still saw the number it expected. An unverified step is therefore impossible to read as a
+ * refusal, and the ledger can never be reconciled against a count that was never the truth.
+ */
+async function runRigSteps(dir: string): Promise<string[]> {
   // The rig's own refusals print inside the fold window; every row this loop judges is outside it, so a
-  // call that wrote a value it should not have written reddens for real. `refused` is the count the
-  // caller's row asserts on, and the same count the window is then folded for.
-  let refused = 0;
+  // call that wrote a value it should not have written reddens for real.
+  const problems: string[] = [];
   for (const argv of rigConfigSteps()) {
-    if ((await rigStep(dir, argv, gitIn)).kind === "refused") {
-      refused++;
-      verified++;
-    }
+    const step = await rigStep(dir, argv, gitIn);
+    if (step.kind === "refused") verified++;
+    else problems.push(`${argv.join(" ")}: ${step.kind} / ${step.detail.slice(0, 70)}`);
   }
-  for (let i = refused; i < rigConfigSteps().length; i++) genuineFailure();
-  return rigConfigSteps().length - refused;
+  return problems;
 }
 
 // ── the shape of the accident ────────────────────────────────────────────────────────────────
@@ -207,8 +214,8 @@ async function runRigSteps(dir: string): Promise<number> {
   const accepted = await runRigSteps(notARepo);
   const after = readFileSync(path.join(enclosing.dir, ".git", "config"), "utf8");
   assert(
-    accepted === 0,
-    "every config/remote write the rig was aimed at the unfinished directory was refused",
+    accepted.length === 0,
+    `every config/remote write the rig was aimed at the unfinished directory was refused (${accepted.join(" | ")})`,
   );
   assert(
     after === before,
@@ -231,7 +238,10 @@ async function runRigSteps(dir: string): Promise<number> {
   mkdirSync(notARepo, { recursive: true });
   const before = assertCount();
   const accepted = await runRigSteps(notARepo);
-  assert(accepted === 0, "no write was accepted against a directory that is not a repository");
+  assert(
+    accepted.length === 0,
+    `no write was accepted against a directory that is not a repository (${accepted.join(" | ")})`,
+  );
   assert(assertCount() > before, "the rig's refusal is recorded as rows rather than swallowed");
   const gate = await rigWriteGate(notARepo, ["config", "user.name", "tester"]);
   assert(gate.ok === false, "the gate itself reports the unfinished directory as a refusal");
@@ -320,7 +330,6 @@ async function runRigSteps(dir: string): Promise<number> {
   const refused = await rigStep(linked, ["config", "user.name", "tester"], gitIn);
   if (refused.kind === "refused") verified++;
   assert(refused.kind === "refused", "and the rig runs no git for it");
-  assert(refused.kind === "refused", "and the rig runs no git for it");
   assert(
     readFileSync(path.join(realRepo, ".git", "config"), "utf8") === before,
     "the foreign repository's .git/config is byte-identical — removing the proof would put the fixture's identity here",
@@ -367,4 +376,4 @@ assert(
   foldUnaccounted() === 0,
   `no row failed outside what the fold was entitled to forgive (${String(foldUnaccounted())})`,
 );
-process.exit(verdict.realFailures === 0 && balances.balanced && foldUnaccounted() === 0 ? exit : 1);
+process.exit(balances.balanced && foldUnaccounted() === 0 ? exit : 1);

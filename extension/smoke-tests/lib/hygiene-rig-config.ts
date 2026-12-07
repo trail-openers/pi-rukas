@@ -26,9 +26,10 @@
  *   would stop the write and only the identity comparison refuses it. Against the ordinary unfinished
  *   directory the two collapse to one code path: the ceiling makes git answer "no repository", and the
  *   proof reports that refusal. A mutant that removes only the ceiling therefore reddens this suite
- *   through the enclosing config gaining values it must never hold (`rigConfigCase`), and a mutant that
- *   removes only the proof reddens it through the foreign-path case (`rigForeignPathCase`). Neither
- *   removal is caught by the other's rows.
+ *   because the gate's reason changes shape — it no longer says git named no repository at all, it
+ *   names a repository the rig does not own — and the row that pins which half refused goes red. A
+ *   mutant that removes only the proof reddens it through the symlinked-view case, where the target is
+ *   a repository under another name. Neither removal is caught by the other's rows.
  *
  * Lives in its own module because the rig, the listing rig and the fence's own suite all need it, and
  * the rig is at the size cap.

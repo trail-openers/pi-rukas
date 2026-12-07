@@ -463,6 +463,8 @@
     "smoke-tests/test-hygiene-range-rig-cleanup.ts",
     "smoke-tests/test-hygiene-rig-write-fence.ts",
     "smoke-tests/lib/rig-fold-ledger.ts",
-    "smoke-tests/lib/rig-fence-probe.ts"
+    "smoke-tests/lib/rig-fence-probe.ts",
+    "smoke-tests/test-rig-fold-ledger.ts",
+    "smoke-tests/test-rig-fence-probe-keys.ts"
   ]
 }
