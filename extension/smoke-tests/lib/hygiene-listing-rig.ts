@@ -46,7 +46,9 @@ import {
 import { scanPushRange } from "../../src/public-hygiene-push.ts";
 import { PUSH_SCAN_MAX_BUFFER, PUSH_SCAN_TIMEOUT_MS } from "../../src/public-hygiene-scan.ts";
 import type { ExecFn } from "../../src/worktree.ts";
-import { gitTestEnv } from "./git-test-env.ts";
+import { buildTaggedHistory } from "./hygiene-many-refs.ts";
+import { cappedGitEnv, gitIdentity as gitIdentityOf } from "./hygiene-rig-config.ts";
+import { rigGit } from "./hygiene-rig-git.ts";
 
 export const TERM = ["example", "private", "host"].join("-");
 export const GIT_URL = "https://github.com/example-owner/example-repo.git";
@@ -56,6 +58,7 @@ export const REV_LIST = "rev-list";
 export const BRANCHES = `${REV_LIST} --branches`;
 
 export const pushCommand = (rest = "origin main"): string => ["git", PUSH, rest].join(" ").trim();
+
 export const scanOpts = (command: string): { command: string; pushVerb: string } => ({
   command,
   pushVerb: PUSH,
@@ -125,18 +128,24 @@ export const isHex = (s: string): boolean => /^[0-9a-f]{40,64}$/.test(s);
 export const rowsOf = (n: number, from = 0): string =>
   Array.from({ length: n }, (_, i) => sha(from + i + 1)).join("\n");
 
-const gitEnv = gitTestEnv();
-/** Identity on every git child, as every fixture in the suite carries it: the
- * isolated HOME has no config to fall back on, so a commit without it fails. */
-const gitIdentity = (): NodeJS.ProcessEnv => ({
-  ...gitEnv,
-  GIT_AUTHOR_NAME: "t",
-  GIT_AUTHOR_EMAIL: "t@example.invalid",
-  GIT_COMMITTER_NAME: "t",
-  GIT_COMMITTER_EMAIL: "t@example.invalid",
-});
+/**
+ * Identity on every git child the listing rig spawns directly, as every fixture in the suite carries
+ * it: the isolated HOME has no config to fall back on, so a commit without it fails.
+ */
+const gitIdentity = gitIdentityOf;
 
-/** argv git through the production executor, with the scan's own bounds. */
+/**
+ * argv git through the scan's own executor, at the scan's own bounds.
+ *
+ * Capped per call at the directory it was aimed at, so git cannot discover above the directory the
+ * call was pointed at. The ceiling alone is NOT the fence — the proof in `hygiene-rig-config.ts` is
+ * what refuses a target that is somebody else's repository — and this transport is also the scan's
+ * executor, whose bound the suites measure, so it keeps both the scan's 10 s bound and the scan's
+ * rejecting semantics. The rig's OWN setup — its config, its remote, its seed commit — therefore goes
+ * through `rigGit` (see `hygiene-rig-git.ts`), which carries the rig's own budget, records a failed
+ * call as a named failure, and refuses a write it cannot prove belongs to the rig. What runs through
+ * this transport reads, and a read that escaped would merely have reported the wrong repository.
+ */
 export function transport(cwd: string, maxBuffer = PUSH_SCAN_MAX_BUFFER): ExecFn {
   return (cmd, opts) =>
     execp(cmd, {
@@ -144,7 +153,7 @@ export function transport(cwd: string, maxBuffer = PUSH_SCAN_MAX_BUFFER): ExecFn
       cwd: opts?.cwd ?? cwd,
       timeout: opts?.timeout ?? PUSH_SCAN_TIMEOUT_MS,
       maxBuffer: opts?.maxBuffer ?? maxBuffer,
-      env: gitIdentity(),
+      env: cappedGitEnv(opts?.cwd ?? cwd),
     }) as Promise<{ stdout: string }>;
 }
 
@@ -201,23 +210,23 @@ const denylistPath = path.join(root, "denylist");
 writeFileSync(denylistPath, `# synthetic\n${TERM}\n`, "utf8");
 
 export const scanEnv = (): NodeJS.ProcessEnv =>
-  ({ ...gitEnv, PI_ENSEMBLE_PUBLIC_DENYLIST: denylistPath }) as NodeJS.ProcessEnv;
+  ({ ...gitIdentity(), PI_ENSEMBLE_PUBLIC_DENYLIST: denylistPath }) as NodeJS.ProcessEnv;
 
 const git = (...args: string[]): Promise<string> =>
   transport(repo)(GIT, { argv: args }).then((r) => r.stdout);
 export const githubUrl = async (_remote: string): Promise<string> => GIT_URL;
 
-await transport(root)(GIT, { argv: ["init", "-q", "--bare", "origin.git"] });
-await transport(root)(GIT, { argv: ["clone", "-q", path.join(root, "origin.git"), "work"] });
-await git("config", "user.email", "t@example.invalid");
-await git("config", "user.name", "tester");
-await git("branch", "-m", "main");
-await git("remote", "set-url", "origin", GIT_URL);
+await rigGit(root, "init", "-q", "--bare", "origin.git");
+await rigGit(root, "clone", "-q", path.join(root, "origin.git"), "work");
+await rigGit(repo, "config", "user.email", "t@example.invalid");
+await rigGit(repo, "config", "user.name", "tester");
+await rigGit(repo, "branch", "-m", "main");
+await rigGit(repo, "remote", "set-url", "origin", GIT_URL);
 writeFileSync(path.join(repo, "a.txt"), "hello\n", "utf8");
-await git("add", "a.txt");
-await git("commit", "-q", "-m", "chore: seed the repository");
-const baseSha = (await git("rev-parse", "HEAD")).trim();
-await git("update-ref", "refs/remotes/origin/main", baseSha);
+await rigGit(repo, "add", "a.txt");
+await rigGit(repo, "commit", "-q", "-m", "chore: seed the repository");
+const baseSha = await rigGit(repo, "rev-parse", "HEAD");
+await rigGit(repo, "update-ref", "refs/remotes/origin/main", baseSha);
 
 /** A local branch whose extra commit carries TERM in its MESSAGE (added lines are private-tier only). */
 export async function branch(name: string, message: string): Promise<void> {
@@ -266,26 +275,29 @@ export { execp };
  * depends on it asserts on rather than assumes. */
 export async function buildManyRefClone(): Promise<{ rows: number }> {
   mkdirSync(manyRepo, { recursive: true });
-  const wideGit = (...args: string[]) => transport(manyRepo)(GIT, { argv: args });
-  await wideGit("init", "-q", "--initial-branch=main", manyRepo);
-  for (let i = 0; i < 40; i++) {
-    mkdirSync(path.join(manyRepo, `p${i}`), { recursive: true });
-    writeFileSync(path.join(manyRepo, `p${i}`, "m.txt"), `module ${i}\n`, "utf8");
-  }
-  await wideGit("add", "-A");
-  await wideGit("commit", "-q", "-m", "chore: many paths for a many-row listing");
-  // Each tag must cite a DIFFERENT commit or the listing collapses to the handful of
-  // rows the commits produced, and the precondition becomes a row count that passes
-  // while the whole listing stays small enough to read in one go.
-  for (let i = 0; i < 400; i++) {
-    writeFileSync(path.join(manyRepo, `tag-subject-${String(i)}.txt`), `tagged ${String(i)}\n`);
-    await wideGit("add", "-A");
-    await wideGit("commit", "-q", "-m", `chore: tag subject ${String(i)} for a many-row listing`);
-    await wideGit("tag", `tag-${String(i)}-carrying-a-long-ref-name-for-the-listing`);
-  }
-  const whole = await wideGit("rev-list", "--tags");
-  return { rows: whole.stdout.trim().split("\n").filter(Boolean).length };
+  await rigGit(manyRepo, "init", "-q", "--initial-branch=main", manyRepo);
+  await buildTaggedHistory(
+    manyRepo,
+    "main",
+    Array.from({ length: MANY_TAGS }, (_, i) => ({
+      subject: `chore: tag subject ${String(i)} for a many-row listing`,
+      file: `tag-subject-${String(i)}.txt`,
+      content: `tagged ${String(i)}\n`,
+    })),
+    (i) => `tag-${String(i)}-carrying-a-long-ref-name-for-the-listing`,
+    Array.from({ length: MANY_PATHS }, (_, p) => ({
+      subject: "",
+      file: `p${String(p)}/m.txt`,
+      content: `module ${String(p)}\n`,
+    })),
+  );
+  const whole = await rigGit(manyRepo, "rev-list", "--tags");
+  return { rows: whole.split("\n").filter(Boolean).length };
 }
+
+/** The many-ref clone's shape: enough tags that the whole listing breaches a page's bound. */
+const MANY_TAGS = 400;
+const MANY_PATHS = 40;
 
 /** A git runner for the many-ref clone held to one tight output bound. */
 export const narrowGit = (maxBuffer: number): ExecFn => transport(manyRepo, maxBuffer);

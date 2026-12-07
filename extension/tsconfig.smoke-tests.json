@@ -458,6 +458,16 @@
     "smoke-tests/lib/driver-verb-classifier.ts",
     "smoke-tests/lib/driver-verb-canaries.ts",
     "smoke-tests/test-driver-verb-grep.ts",
-    "smoke-tests/test-oo-prompt-hygiene.ts"
+    "smoke-tests/test-oo-prompt-hygiene.ts",
+    "smoke-tests/lib/hygiene-rig-git.ts",
+    "smoke-tests/lib/hygiene-rig-config.ts",
+    "smoke-tests/lib/hygiene-many-refs.ts",
+    "smoke-tests/lib/hygiene-bulk-commit.ts",
+    "smoke-tests/test-hygiene-range-rig-cleanup.ts",
+    "smoke-tests/test-hygiene-rig-write-fence.ts",
+    "smoke-tests/lib/rig-fold-ledger.ts",
+    "smoke-tests/lib/rig-fence-probe.ts",
+    "smoke-tests/test-rig-fold-ledger.ts",
+    "smoke-tests/test-rig-fence-probe-keys.ts"
   ]
 }
