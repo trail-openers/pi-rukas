@@ -30,14 +30,17 @@
  *    resolver both run, but each call is handed as though the scan had read no
  *    `GIT_DIR=` off the command word, which is the pre-fix shape (the shared prefix
  *    strip removed the assignment before `gitInvocation()` could see it);
- * 7. the split-string fail-closed rule is not applied — the shipped classifier runs, but
- *    every spelling of `env`'s split-string flag has been taken out of the text it reads,
- *    which is the pre-#2880 shape (the option walk consumed the flag with its operand and
- *    reported no git, while `env` re-split the operand and wrote the shared config);
- * 8. the detector only knows the SPACED spelling — the pre-fix shape of the first round: a
- *    matcher that knew the exact cluster and the exact long name, so the glued word the
- *    lexer produces for `env -S'git config …'`, the abbreviated long names, and the bare
- *    flag whose operand is an assignment word were all invisible to it.
+ * 7. the split-string rule is not applied — the shipped classifier runs, but every spelling
+ *    of `env`'s split-string flag has been taken out of the text it reads, which is the
+ *    pre-#2880 shape (the option walk consumed the flag with its operand and reported no git,
+ *    while `env` re-split the operand and wrote the shared config);
+ * 8. the detector knows only the EXACT long name and the bare cluster — the shape of the
+ *    rounds before the grammar was measured: the abbreviations of `--split-string` (`--sp`
+ *    … `--split-strin`) and the glued word the lexer produces for `env -S'…'` were invisible
+ *    to it, while the two spellings it knew kept being refused;
+ * 9. the detector only knows the SPACED spelling — the shape in which a glued operand
+ *    (`env -S'git config …'`, one word to the lexer) was consumed as an ordinary option, so
+ *    its payload was never read.
  */
 
 import { readFileSync } from "node:fs";
@@ -229,7 +232,7 @@ export async function refusalWithoutCommandEnv(
 }
 
 /**
- * Mutant 7 — the split-string fail-closed rule is not applied.
+ * Mutant 7 — the split-string rule is not applied.
  *
  * The pre-#2880 shape of this arm: the option walk consumed the flag and its operand,
  * reached no command word behind them, and reported no git invocation at all. The shipped
@@ -238,6 +241,10 @@ export async function refusalWithoutCommandEnv(
  * the words the shipped scan reads (`stripSplitFlagWords`), so every refused row of the
  * family comes back a call the guard clears while real `env` re-splits the operand and
  * writes `.git/config`.
+ *
+ * The rule this mutant removes refuses an `env` split-string call WHATEVER its payload says,
+ * so the pre-fix shape clears a call the shipped guard refuses even when the payload names
+ * nothing at all: `env -S 'echo hello'` is the red that does not depend on any word.
  */
 export function gitCallsWithoutSplitRule(command: string): GitCallFound[] {
   throwIfNotShaped();
@@ -306,14 +313,47 @@ export async function judgeWithSplitRuleOff(
 }
 
 /**
- * Mutant 8 — the detector only knows the SPACED spelling.
+ * Mutant 8 — the detector knows only the EXACT long name and the bare cluster.
  *
- * The pre-fix shape of the first round: the matcher required the WHOLE word to be a short
- * cluster (`/^-[A-Za-z]*S[A-Za-z]*$/`) or the exact long name. The one word the lexer
- * produces for `env -S'git config …'` (`-Sgit config …`, quotes already consumed), the
- * abbreviated long names, and the glued `=` form were all invisible to it, while the spaced
- * spellings it knew kept being refused. So the red is those other shapes and nothing else:
- * the rows the first round cleared, and the spaced rows still refused under the mutant too.
+ * The shape of the rounds before the flag grammar was measured with real `env`: a matcher
+ * whose long arm carried the whole name (`/^--split-string(=.*)?$/`) and whose short arm the
+ * bare cluster (`/^-S/`). Every abbreviation of `--split-string` — `--s` … `--split-strin`,
+ * each of which real env accepts with a spaced operand — and the one word the lexer produces
+ * for a glued payload (`-Sgit config …`) were invisible to it, while the two spellings it
+ * knew kept being refused. The red is exactly `PREFIX_ONLY_ACCEPTED` of the grammar table
+ * plus the glued word: the drift check below asserts the shipped detector really knows the
+ * abbreviation forms, so this mutant is not a copy of the shipped code.
+ */
+export function gitCallsWithExactNameDetector(command: string): GitCallFound[] {
+  throwIfNotShaped();
+  return gitCalls(narrowToExactName(command));
+}
+
+/**
+ * The abbreviations the narrowed matcher never saw, spelled the way it read them: the walk
+ * did not know the word, took it as the command name, and handed the operand behind it to the
+ * shipped resolver, which answers from the call's own directory. The exact long name and the
+ * bare `-S` are left standing — those are the spellings the narrowed matcher still refuses.
+ */
+function narrowToExactName(command: string): string {
+  return command
+    // An abbreviation of the long name, with or without its value glued after `=`: no match
+    // for a matcher that carried the whole name, so it is an ordinary word to the walk.
+    .replace(/(^|\s)--s(?:p(?:l(?:i(?:t(?:-(?:s(?:t(?:r(?:i(?:n(?:g)?)?)?)?)?)?)?)?)?)?)?)?(?:=(?:'[^']*'|"[^"]*"|\S+))?/g, "$1-o")
+    // The cluster with its operand GLUED (`-S'git config …'`, one word to the lexer): the
+    // bare-cluster matcher required the word to BE `-S…` with the operand glued to the flag,
+    // and this narrowing drops everything from the capital `S` on, leaving an option word.
+    .replace(/(^|\s)-([A-Za-z0-9]*)S(?:'[^']*'|"[^"]*"|\S+)/g, "$1-$2o");
+}
+
+/**
+ * Mutant 9 — the detector only knows the SPACED spelling.
+ *
+ * The shape in which a glued operand was consumed as an ordinary option: the matcher knew
+ * `-S <string>` and `--split-string <string>` as separate words and nothing where the flag
+ * and its operand were one word. So `-S'git config …'`, `-iS'…'` and the `=` form were
+ * invisible while the spaced spellings stayed refused — the red is the glued family and
+ * nothing else.
  */
 export function gitCallsWithSpacedOnlyDetector(command: string): GitCallFound[] {
   throwIfNotShaped();
@@ -321,35 +361,20 @@ export function gitCallsWithSpacedOnlyDetector(command: string): GitCallFound[] 
 }
 
 /**
- * The shapes the narrowed matcher never saw, spelled the way it read them: an ordinary
- * option word with no operand. A glued cluster loses its `S` and everything after it (the
- * matcher rejected the word and the walk consumed it whole); an abbreviated long name loses
- * its name and, when the value was glued after `=`, the value with it.
+ * The glued shapes the spaced-only matcher never saw, spelled the way it read them: an
+ * ordinary option word with no operand, so the payload behind it was never read. The spaced
+ * `-S` / `--split-string` with their operand as the NEXT word are left standing.
  */
 function narrowToSpacedFlags(command: string): string {
   return command
-    // The glued `=` form: the whole-word matcher required the word to BE the flag, so the
-    // walk consumed the whole word (name and value together) as an ordinary option.
+    // The glued `=` form: the walk required the word to BE the flag, so it consumed name and
+    // value together as an ordinary option.
     .replace(/(^|\s)--split-string=(?:'[^']*'|"[^"]*"|\S*)/g, " ")
-    // The spaced long name whose operand is an ASSIGNMENT word: the pre-fix walk knew the
-    // flag and took the word after it as the option's value, so an assignment there was
-    // never read as a command-line prefix and nothing after it was ever reached — while
-    // real env still split that word and ran the payload inside it.
-    .replace(/(^|\s)--split-string\s+[A-Za-z_][A-Za-z0-9_]*=\S*/g, " ")
-    // An abbreviation of the long name: the matcher carried the whole name only, so the
-    // flag itself was invisible to it. Its operand is NOT consumed here — the pre-fix
-    // walk, not finding the flag, read the value as the command word and handed it to the
-    // (still shipped) resolver. That is the exact pre-fix behaviour: an abbreviated flag
-    // was no match at all.
-    .replace(/(^|\s)--(?:split|sp)(?:=(?:'[^']*'|"[^"]*"|\S*))?/g, " ")
-    // A short cluster carrying letters before the flag: the matcher required the word to
-    // BE the cluster (`-iS…` was rejected), and the walk consumed it as an ordinary option.
+    // A cluster carrying letters before the flag (`-iS…`): rejected as a word, consumed whole.
     .replace(/(^|\s)-[A-Za-z0-9]+S(?:'[^']*'|"[^"]*"|\S*)?/g, (_m, sep: string) => `${sep}-o`)
-    // The cluster with its operand GLUED (`-S'git config …'`, lexed to one word): the
-    // whole-word matcher rejected it, and the walk consumed the whole word as an option —
-    // so the payload was never read. The bare spaced cluster is left standing: that is the
-    // one spelling the pre-fix detector knew, and it stayed refused.
-    .replace(/(^|\s)-([A-Za-z0-9]*)S(?:'[^']*'|"[^"]*"|\S+)/g, "$1-$2");
+    // The cluster with its operand GLUED (`-S'git config …'`, lexed to one word): the walk
+    // consumed the whole word as an option, so the payload never reached the reader.
+    .replace(/(^|\s)-S(?:'[^']*'|"[^"]*"|\S+)/g, "$1-o");
 }
 
 /**
@@ -412,16 +437,27 @@ const SHAPES: Array<[string, () => boolean]> = [
   ],
   [
     "the split-string fail-closed rule is applied (so its absence is mutant 7)",
-    () => /envSplitStringMentionsGit\(words\)/.test(read("git-config-write-classify.ts")),
+    () => /envSplitStringCall\(words\)/.test(read("git-config-write-classify.ts")),
   ],
   [
-    // Mutant 8's drift check: the detector must know the glued and abbreviated spellings, or
-    // the mutant that narrows it to the spaced one is a copy of the shipped code and its red
-    // means nothing.
-    "the detector knows the glued cluster and the long-name abbreviations (so its absence is the mutant)",
+    // Mutant 8's drift check: the shipped detector must match the real grammar (an optional
+    // tail after `g`, so `--s` … `--split-strin` are the flag), or the mutant that narrows it
+    // to the exact name is a copy of the shipped code and its red means nothing. The check is
+    // the DETECTOR's own regex, not a token that survives any rewrite of it.
+    "the detector knows the long-name abbreviations and the glued cluster (so its absence is the mutant)",
     () =>
-      /SPLIT_CLUSTER/.test(read("git-config-env-split.ts")) &&
-      /SPLIT_LONG/.test(read("git-config-env-split.ts")),
+      /\/\^--s\(\?:p\(\?:l\(\?:i\(\?:t\(\?:-\(\?:s\(\?:t\(\?:r\(\?:i\(\?:n\(\?:g\)\?)?\)?\)?\)?\)?\)?\)?\)?\)?\)?\$\/.test(
+        read("git-config-env-split.ts"),
+      ) && /return \/\^-\[A-Za-z0-9\]\*S\/\.test\(text\)/.test(read("git-config-env-split.ts")),
+  ],
+  [
+    // Mutant 9's drift check: the shipped detector must call a glued cluster the flag, or the
+    // spaced-only mutant is a copy of the shipped code.
+    "the detector calls a glued cluster the flag (so its absence is the mutant)",
+    () =>
+      /splitFlagWord\(text: string\)[\s\S]*?startsWith\("--"\)[\s\S]*?\^-\[A-Za-z0-9\]\*S/.test(
+        read("git-config-env-split.ts"),
+      ),
   ],
 ];
 

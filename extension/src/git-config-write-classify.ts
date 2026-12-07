@@ -61,7 +61,7 @@
  */
 
 import { commandEnvAssignments } from "./git-config-command-env.ts";
-import { envSplitStringMentionsGit } from "./git-config-env-split.ts";
+import { envSplitStringCall } from "./git-config-env-split.ts";
 import { decodedBodies, execBodies } from "./headless-driver-bodies.ts";
 import type { Word } from "./write-fence-bash-lex.ts";
 import { lex } from "./write-fence-bash-lex.ts";
@@ -353,10 +353,9 @@ export interface GitCallFound {
  * shell bodies (`bash -c '…'`, `eval`, `parallel '…'`, `su -c`) and `find -exec`
  * actions are decoded and asked as commands of their own, which is the shape a
  * word-stripping scan alone misses. An `env` call carrying the split-string flag
- * (`-S`, `--split-string`, glued or abbreviated) whose words mention `git` yields one
- * `unlexable` call too: env re-splits the flag's operand and execs the words it gets, so
- * that operand is a command line this scan does not read — a `git` anywhere near the flag
- * is refused, not judged (`git-config-env-split.ts`). A command that does not
+ * (`-S`, `--split-string`, glued or abbreviated) yields one `unlexable` call whatever its
+ * operand says: env re-splits it and execs the words it gets, so that operand is a command
+ * line this scan does not read at all (`git-config-env-split.ts`). A command that does not
  * lex (an unterminated quote, substitution or ANSI-C string) yields one `unlexable`
  * call: the caller refuses rather than guessing its shape, because a command that will
  * not parse is not a command the guard can clear.
@@ -382,12 +381,14 @@ export function gitCalls(command: string): GitCallFound[] {
 function collect(words: Word[], out: GitCallFound[]): void {
   // The fail-closed rule for `env`'s split-string flag: an `env` call (`env`, `/usr/bin/env`,
   // `command env`, `\env` — whatever `stripPrefix` below walks past) carrying the flag in ANY
-  // spelling and MENTIONING `git` anywhere in its words is an unreadable git call. The flag's
-  // operand is a command line env re-splits and execs, and a scan that JUDGED that operand was
-  // wrong four times over — spaced payload, glued payload, bare flag with an assignment word —
-  // each round finding a spelling whose payload read as nothing while env wrote `.git/config`.
-  // Nothing here reasons about what the payload runs; see `git-config-env-split.ts`.
-  if (envSplitStringMentionsGit(words)) {
+  // spelling is an unreadable git call, and so is one whose OPTION words hold a dynamic word
+  // where the flag could have stood. The flag's operand is a command line env re-splits and
+  // execs, and a scan that JUDGED that operand was wrong five times over — spaced payload,
+  // glued payload, bare flag with an assignment word, a run-time-built head word, and a quote
+  // pair env removes itself — each round finding a spelling whose payload read as nothing
+  // while env wrote `.git/config`. Nothing here reads the payload; see
+  // `git-config-env-split.ts`.
+  if (envSplitStringCall(words)) {
     out.push({ args: [], chdir: [], env: {}, dyn: true, unlexable: true });
     return;
   }

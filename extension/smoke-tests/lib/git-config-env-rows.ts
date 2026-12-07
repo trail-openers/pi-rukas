@@ -3,31 +3,32 @@
  *
  * `env -S <string>` / `env --split-string <string>` re-splits its operand and EXECS the
  * words it gets, so the flag's operand is a command line, and there is no reading it that
- * a word scan can trust. The shipped rule is therefore structural and fails closed: an
- * `env` call (bare, `/usr/bin/env`, `command env`, `\env`) carrying a split-string flag in
- * ANY spelling — spaced, glued into the flag, long, abbreviated, inside a cluster — whose
- * words mention `git` as a word or as a substring of a word is refused as an unreadable git
- * call. An `env -S` that mentions no `git` stays allowed, and every `env` call without the
- * flag is judged normally.
+ * a word scan can trust. The shipped rule asks nothing of the payload: ANY `env` call
+ * (bare, `/usr/bin/env`, `command env`, `\env`) carrying a split-string flag in ANY
+ * spelling — spaced, glued into the flag, long, abbreviated, inside a cluster — is refused,
+ * and so is an `env` call whose OPTION words hold a dynamic word, where the flag itself is
+ * unreadable. `env -S 'echo hello'` and `env -S ''` are refused with the rest; every `env`
+ * call without the flag and without a dynamic option is judged normally.
  *
- * Four rounds of this guard JUDGED the payload and four rounds found a spelling whose
- * payload the judge read as nothing: a spaced payload, a glued payload, and then the bare
- * flag followed by an assignment word (`env -S GIT_DIR=<checkout>/.git git config …`),
- * which env execs as a write into the checkout. The rows below are why the judging is gone:
- * each refused row is a spelling the pre-fix scan cleared.
+ * Six rounds of this guard JUDGED the payload and six rounds found a spelling whose payload
+ * the judge read as nothing: a spaced payload, a glued payload, the bare flag followed by an
+ * assignment word (`env -S GIT_DIR=<checkout>/.git git config …`, which env execs as a write
+ * into the checkout), a head word built at run time (`$G`, `$(echo gi)t`, `$'\x67it`), and
+ * last a quote pair env removes itself — `env -S "g''it config user.name x"` — whose typed
+ * text contains neither the word `git` nor any dynamic word. The rows below are why the
+ * reading is gone: each refused row is a spelling a text predicate cleared, and the whole
+ * family is refused without asking what it runs.
  *
- * The accepted, documented cost sits in the row labels: a READ through the flag
- * (`env -S 'git config --get user.name'`) is refused too, and so is a write the payload
- * aims at the VERIFIED repository outside every worktree — `env -S` exists for shebang
- * lines and is essentially never used by an agent, so the cost is one re-typed command.
- * A fifth round showed the word `git` itself can be BUILT at run time, so the text never
- * contains it (`G=git; env -S "$G config …"`, `env -S "$(echo gi)t config …"`,
- * `env -S $'\x67it config …'`, `env -S "$P"`, `env $F "$P"`): measured with real `env`
- * (uutils 0.10) and real `git` (2.53) in a throwaway repository under the system temp
- * directory, every one of those execs the payload and writes `.git/config`. The rule
- * therefore also refuses a split-string call with ANY dynamic word behind the flag, and a
- * call whose OPTION prefix is dynamic — the flag itself then unreadable. The over-refusal
- * that buys is a harmless dynamic operand (`env -S "echo $MSG"`), labelled as such below.
+ * The threat model the lead set: the guard defends against ACCIDENTAL writes — a plain
+ * `git config` / `git remote` write, or a probe whose cwd resolves up into the checkout.
+ * Deliberately obfuscated commands (hidden words, wrapper families, interpreters, indirect
+ * execution) are a documented residual: the runtime gate is a soft fence and confinement is
+ * the sandbox's job.
+ *
+ * The accepted cost is the over-refusal in the row labels: `env -S` exists for shebang lines
+ * and no agent here needs it, so the refusal text tells the caller to run the program
+ * directly. What the rule leaves open: `env -s` (env's own lower-case flag), git's own `-S`
+ * pickaxe, and the non-`-S` command-word assignment arm the resolver still judges.
  *
  * The rows are exported in the two arms the parent table sorts them into; each is driven
  * through BOTH the pure predicate and the registered hook, as every row of
@@ -37,16 +38,97 @@
 import type { AllowRow, RefuseRow } from "./git-config-guard-tables.ts";
 
 /**
- * Every spelling of the flag that carries `git`: refused as an unreadable git call,
- * whatever the payload says and wherever the payload aims. The `@gitdir` rows are the
- * proven CRITICAL — the bare flag whose operand is an assignment word, which the payload
- * judge saw no command in while real `env` wrote the checkout's config.
+ * Every spelling of the flag, whatever the payload says and wherever it aims, plus the
+ * dynamic-option arm. The `@gitdir` rows are the proven CRITICAL — the bare flag whose
+ * operand is an assignment word, which the payload judge saw no command in while real `env`
+ * wrote the checkout's config.
  */
 export const ENV_REFUSED: RefuseRow[] = [
+  // The fifth spelling: env removes the quote pair the shell already consumed, so the head
+  // word reaches execve as `git` while no typed word contains the substring `git` and none
+  // is dynamic. A text predicate over the payload cannot see it; the flag alone refuses.
+  {
+    label: "a write whose head word is quoted away inside a double-quoted payload",
+    command: 'env -S "g\'\'it config user.name x"',
+    cwd: "main",
+  },
+  {
+    label: "the same head word quoted away inside a single-quoted payload",
+    command: 'env -S \'g"i"t config user.name x\'',
+    cwd: "main",
+  },
+  {
+    label: "a remote write whose head word is quoted away",
+    command: 'env -S "g\'\'it remote add v https://example.invalid/r"',
+    cwd: "main",
+  },
+  {
+    label: "an --add write whose head word is quoted away",
+    command: 'env -S "g\'\'it config --add core.fsmonitor /x"',
+    cwd: "main",
+  },
+  // The flag alone refuses, with nothing else in the call giving a reason to: no GIT_DIR
+  // assignment, no git in the payload the rule does not read, and no dynamic word.
+  {
+    label: "the --sp abbreviation, refused by the flag alone",
+    command: "env --sp 'git config user.name x'",
+    cwd: "nonrepo",
+  },
+  {
+    label: "the --spl abbreviation, refused by the flag alone",
+    command: "env --spl 'git config user.name x'",
+    cwd: "nonrepo",
+  },
+  {
+    label: "the --split abbreviation, refused by the flag alone",
+    command: "env --split 'git config user.name x'",
+    cwd: "nonrepo",
+  },
+  {
+    label: "the --split-s abbreviation, refused by the flag alone",
+    command: "env --split-s 'git config user.name x'",
+    cwd: "nonrepo",
+  },
+  {
+    label: "the whole long name, refused by the flag alone",
+    command: "env --split-string 'git config user.name x'",
+    cwd: "nonrepo",
+  },
+  {
+    // ACCEPTED OVER-REFUSAL, stated in the rule: the payload is never judged, so a call that
+    // writes nothing and names no git is refused with the ones that do.
+    label: "a payload that only echoes: accepted over-refusal, no payload is judged",
+    command: "env -S 'echo hello'",
+    cwd: "main",
+  },
+  {
+    label: "an empty payload: accepted over-refusal, no payload is judged",
+    command: "env -S ''",
+    cwd: "main",
+  },
+  {
+    label: "a dynamic OPTION word, which could have been the flag",
+    command: "env $F 'git status'",
+    cwd: "main",
+  },
+  {
+    label: "the whole payload carried by one variable, quoted",
+    command: 'env -S "$P"',
+    cwd: "main",
+  },
+  {
+    label: "the whole payload carried by one variable, unquoted",
+    command: "env -S $P",
+    cwd: "main",
+  },
+  {
+    label: "the flag itself carried by a variable, and the payload by another",
+    command: 'env $F "$P"',
+    cwd: "main",
+  },
   // The proven CRITICAL: `env -S` bare, its operand an assignment word. The payload judge
   // read no command (the assignment is not a payload), so `call.env` was empty and the
-  // resolver answered from the scratch cwd. Verified against the real `env` in a throwaway
-  // under the system temp directory: `.git/config` was written.
+  // resolver answered from the scratch cwd.
   {
     label: "the bare -S flag whose operand is a GIT_DIR assignment into the checkout",
     command: "env -S GIT_DIR=@gitdir git config user.name j",
@@ -55,11 +137,6 @@ export const ENV_REFUSED: RefuseRow[] = [
   {
     label: "the --split-string spelling of a GIT_DIR assignment into the checkout",
     command: "env --split-string GIT_DIR=@gitdir git config user.name j",
-    cwd: "nonrepo",
-  },
-  {
-    label: "the abbreviated --split of a GIT_DIR assignment into the checkout",
-    command: "env --split GIT_DIR=@gitdir git config user.name j",
     cwd: "nonrepo",
   },
   {
@@ -153,19 +230,8 @@ export const ENV_REFUSED: RefuseRow[] = [
     cwd: "main",
   },
   {
-    // `env --` ends env's option parsing, so the real `env` here treats `-S` as the PROGRAM
-    // name and fails (`env: '-S': No such file or directory`, verified in a throwaway): the
-    // spelling writes nothing. It is refused because this module reads words and does not
-    // reason about which option env had already consumed — the same fail-closed cost as the
-    // `-0S` and `-Sn` rows, stated in the row rather than discovered at review.
-    label: "the flag after -- which ends env's options: refused though real env execs no payload",
-    command: "env -- -S 'git config user.name j'",
-    cwd: "main",
-  },
-  {
-    // ACCEPTED OVER-REFUSAL: a read through the flag writes nothing (verified: the real
-    // `env -S 'git config --get user.name'` only prints), and it is refused anyway — telling
-    // a read from a write is the payload judging this guard stopped doing. Use `git` directly.
+    // ACCEPTED OVER-REFUSAL: a read through the flag writes nothing, and it is refused
+    // anyway — telling a read from a write is the payload judging this guard stopped doing.
     label: "a READ through the flag: refused as an accepted over-refusal, run git directly",
     command: "env -S 'git config --get user.name'",
     cwd: "main",
@@ -173,8 +239,8 @@ export const ENV_REFUSED: RefuseRow[] = [
   {
     // ACCEPTED OVER-REFUSAL: the write below aimed at the VERIFIED repository outside every
     // worktree is allowed in its non-flag spelling (the `env GIT_DIR=… git …` row in the
-    // parent table) and refused here, because a word scan cannot tell which repository an
-    // assignment names. `env -S` is a shebang affordance, not a route an agent needs.
+    // ALLOWED list below) and refused here. `env -S` is a shebang affordance, not a route an
+    // agent needs.
     label: "a write through the flag aimed at the throwaway: refused as an accepted over-refusal",
     command: "env -S GIT_DIR=@outside/.git git config user.name j",
     cwd: "nonrepo",
@@ -186,10 +252,9 @@ export const ENV_REFUSED: RefuseRow[] = [
     cwd: "nonrepo",
   },
   {
-    // ACCEPTED OVER-REFUSAL: `env -0S` prints the environment and never execs the operand
-    // (real `env`, verified in a throwaway where `.git/config` stayed absent), and `-Sn`
-    // fails to find a program called `n`. Both are refused because a word this module cannot
-    // read into a meaning, in a call that names git, is a word it does not clear.
+    // ACCEPTED OVER-REFUSAL: `env -0S` prints the environment and never execs the operand,
+    // and `-Sn` fails to find a program called `n`. Both carry the flag in a cluster, which
+    // is the whole test.
     label: "a -0S cluster: env only prints it, refused as an accepted over-refusal",
     command: "env -0S 'git config user.name j'",
     cwd: "main",
@@ -199,44 +264,19 @@ export const ENV_REFUSED: RefuseRow[] = [
     command: "env -Sn 'git config user.name j'",
     cwd: "main",
   },
-  // The fifth round: the word `git` built at run time, so no word of the command text
-  // contains it. Each row below was measured writing `.git/config` in a throwaway
-  // repository under the system temp directory with the real `env` (uutils 0.10) and real
-  // `git` (2.53); the ones that write nothing (a backtick operand, a backslash operand) are
-  // refused for the same structural reason and labelled where they differ.
   {
-    label: "the payload head built by a variable the command itself assigns",
-    command: "G=git; env -S \"$G config user.name j\"",
-    cwd: "nonrepo",
-  },
-  {
-    label: "the payload head built by a command substitution",
-    command: "env -S \"$(echo gi)t config user.name j\"",
-    cwd: "nonrepo",
-  },
-  {
-    label: "the payload head built by a default-expansion parameter",
-    command: 'env -S "' + '${G:-git}' + ' config user.name j"',
-    cwd: "nonrepo",
-  },
-  {
-    label: "the payload head built by a bare variable with the rest of the payload typed",
-    command: "env -S $G config user.name j",
-    cwd: "nonrepo",
-  },
-  {
-    label: "the payload carried by a backtick substitution",
-    command: "env -S `git config user.name j`",
+    label: "a -0S cluster on a payload that names nothing: the flag alone refuses",
+    command: "env -0S 'echo hello'",
     cwd: "main",
   },
   {
-    label: "a backslash-built head in a single-quoted payload: refused, though this env errors",
+    label: "the flag after -- which ends env's options: refused though real env execs no payload",
+    command: "env -- -S 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "a backslash-built head in a single-quoted payload",
     command: "env -S 'gi\\t config user.name j'",
-    cwd: "main",
-  },
-  {
-    label: "a backslash-built head in a double-quoted payload: refused, though this env errors",
-    command: 'env -S "gi\\\\t config user.name j"',
     cwd: "main",
   },
   {
@@ -245,53 +285,37 @@ export const ENV_REFUSED: RefuseRow[] = [
     cwd: "main",
   },
   {
-    label: "the whole payload carried by one variable, quoted",
-    command: 'env -S "$P"',
-    cwd: "main",
+    label: "the payload head built by a command substitution",
+    command: "env -S \"$(echo gi)t config user.name j\"",
+    cwd: "nonrepo",
   },
   {
-    label: "the whole payload carried by one variable, unquoted",
-    command: "env -S $P",
-    cwd: "main",
+    label: "the payload head built by a variable the command itself assigns",
+    command: "G=git; env -S \"$G config user.name j\"",
+    cwd: "nonrepo",
   },
   {
-    label: "the flag itself carried by a variable, and the payload by another",
-    command: 'env $F "$P"',
-    cwd: "main",
-  },
-  {
-    label: "the flag itself carried by a variable, with the payload named",
-    command: "env $F 'git config user.name j'",
-    cwd: "main",
-  },
-  {
-    // ACCEPTED OVER-REFUSAL: measured with the real `env`, this writes nothing (it prints
-    // the value of `$MSG`). It is refused because a dynamic word behind a split flag is a
-    // word the scan cannot read into, and reading into it is the judging this guard stopped
-    // doing. (`$HOME` is the one name the lexer expands statically, so the row names another
-    // variable to be the dynamic word the rule refuses.)
-    label: "a dynamic but harmless operand: refused as an accepted over-refusal",
+    label: "a dynamic but harmless operand: the flag alone refuses it",
     command: 'env -S "echo $MSG"',
     cwd: "main",
   },
 ];
 
 /**
- * The arms that stay open: a split-string payload that mentions no `git`, and every `env`
- * call that carries no split-string flag — including the command-word assignment arm the
- * resolver still judges (`env GIT_DIR=… git config …`) and git's own `-S`, which is not an
- * env option because the scan stops at env's command word.
+ * The arms that stay open: every `env` call that carries NO split-string flag and no dynamic
+ * option word — including the command-word assignment arm the resolver still judges
+ * (`env GIT_DIR=… git config …`), env's own lower-case `-s`, and git's `-S` pickaxe, which is
+ * not an env option because the scan stops at env's command word.
  */
 export const ENV_ALLOWED: AllowRow[] = [
-  {label: "an env -S payload that runs no git", command: "env -S 'echo hello'", cwd: "main"},
-  {label: "an env -S payload whose words carry no command", command: "env -S ''", cwd: "main"},
-  {label: "an env -S payload that deletes outside the tree, judged by the deletion rule", command: "env -S 'rm -rf /tmp/nowhere'", cwd: "main"},
   {label: "a lower-case -s, which is no split-string flag at all", command: "env -s 'git status'", cwd: "main"},
   {label: "the non-flag env command-word assignment aimed at the throwaway", command: "env GIT_DIR=@outside/.git git config user.name j", cwd: "nonrepo"},
+  {label: "an env with a plain assignment and no flag", command: "env FOO=1 git status", cwd: "main"},
   {label: "git's own -S pickaxe flag is no env option", command: "git log -S foo", cwd: "main"},
   {label: "git's own -S with a dynamic value is no env option", command: 'git log -S "$X"', cwd: "main"},
   {label: "an assignment before git whose -S sits after the command word", command: "env FOO=1 git status -S", cwd: "main"},
   {label: "a write aimed at the throwaway by -C", command: "git -C @outside config user.name j", cwd: "main"},
   {label: "a read of the checkout's config", command: "git config --get user.name", cwd: "main"},
   {label: "an env with no flag at all", command: "env", cwd: "main"},
+  {label: "an env -u that clears an entry, with no flag", command: "env -u X git status", cwd: "main"},
 ];
