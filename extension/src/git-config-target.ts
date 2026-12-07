@@ -63,8 +63,34 @@ import { isInside, safeResolve } from "./write-fence-path.ts";
  * encloses the directory, and the resolver would report the enclosing
  * repository as the target rather than reporting `unresolved`.
  */
+/** One of the resolver's two git questions, with how it is asked. */
+export interface GitAskSpec {
+  cwd: string;
+  timeout: number;
+  maxBuffer: number;
+  argv: string[];
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * The environment for a question that must be answered by the directory it is asked
+ * FROM, and nothing above it.
+ *
+ * `GIT_CEILING_DIRECTORIES` stops git's upward discovery at `cwd`'s parent, so a
+ * directory that holds no repository cannot be rescued by an ancestor that does —
+ * the collision the open point of the issue named, and the reason a bare cwd in no
+ * repository is a refusal rather than a pass. A `--git-dir` question gets no ceiling
+ * for the same reason in reverse: the directory was NAMED, so the ceiling would stop
+ * git reading the very repository the agent pointed at, and a write an agent aims at
+ * a throwaway repository outside the checkout is the arm that must be allowed.
+ */
 export function targetAskEnv(cwd: string): NodeJS.ProcessEnv {
   return { GIT_CEILING_DIRECTORIES: path.dirname(path.resolve(cwd)) };
+}
+
+/** The environment for a question about a directory the command itself named. */
+export function namedAskEnv(): NodeJS.ProcessEnv {
+  return {};
 }
 
 /**
@@ -77,16 +103,7 @@ export function targetAskEnv(cwd: string): NodeJS.ProcessEnv {
  * production binding passes the argv form of `execp`, and a test scripts the
  * same shape.
  */
-export type GitAsk = (
-  cmd: string,
-  opts: {
-    cwd: string;
-    timeout: number;
-    maxBuffer: number;
-    argv: string[];
-    env?: NodeJS.ProcessEnv;
-  },
-) => Promise<{ stdout: string; stderr: string }>;
+export type GitAsk = (cmd: string, opts: GitAskSpec) => Promise<{ stdout: string; stderr: string }>;
 
 /** How long one of the resolver's two git questions may take before it counts as no answer. */
 export const GIT_TARGET_TIMEOUT_MS = 10_000;
@@ -109,6 +126,55 @@ export interface CheckoutSet {
   main: string;
   /** Real paths of every linked worktree, the main one included. */
   all: string[];
+}
+
+/**
+ * Where the protected checkout lives, and how the resolver learns it.
+ *
+ * The guard protects ONE checkout: the one the process it is loaded into belongs
+ * to. The two git questions are therefore asked of two different directories, and
+ * conflating them is the bug this interface makes impossible: `git worktree list
+ * --porcelain` answers the worktrees of whatever repository it is asked FROM, so
+ * asking it in the command's OWN target directory — a throwaway the contract
+ * permits writing — reported that repository as the checkout and refused the very
+ * write the guard exists to allow.
+ *
+ * `protectedRoot()` is the protected checkout's directory, from which its
+ * worktrees are listed. For a /work child that is its own worktree, and the
+ * listing then names the main checkout and every linked worktree of it. An empty
+ * string says this process sits in no repository at all, and the resolver reads
+ * that as `unresolved`: a guard with no checkout to compare against cannot clear
+ * a write either.
+ */
+export interface GuardContext {
+  /** The directory the protected checkout's worktrees are listed from. */
+  protectedRoot(): string;
+}
+
+/**
+ * The production context: the process's own directory, moved to its toplevel.
+ *
+ * The protected checkout is where this extension was loaded — the /work child's
+ * own worktree for a child, the session's directory for the parent — and its
+ * worktree listing is what names the main checkout and every sibling tree. The
+ * answer is settled by a `ready()` promise because it takes a git call: the hook
+ * waits for the first one before it judges anything, so there is no window in
+ * which an unfinished lookup is read as "not in a repository" and allows a write.
+ * A directory that is in no repository settles to the empty string, which the
+ * resolver turns into `unresolved`.
+ */
+export function processCheckoutContext(
+  ask: GitAsk,
+  cwd: string = process.cwd(),
+): GuardContext & { ready(): Promise<void> } {
+  let known: string | undefined;
+  const settled = askToplevel(ask, cwd).then((r) => {
+    known = r.toplevel ?? "";
+  });
+  return {
+    protectedRoot: () => known ?? "",
+    ready: () => settled,
+  };
 }
 
 /** Resolve a path the way the OS does, or `undefined` when it cannot be resolved (unreadable ancestor, symlink loop). */
@@ -165,7 +231,7 @@ function treeLocation(
   ambient: NodeJS.ProcessEnv,
   /** The directory the command runs in — what a relative `--git-dir` is relative to. */
   runDir: string,
-): { dir?: string; overrides: boolean; why?: string } {
+): { dir?: string; overrides: boolean; named?: boolean; why?: string } {
   const named: Array<{ value: string; dyn: boolean; glob: boolean; repository: boolean }> = [];
   for (const w of call.args) {
     const opt = /^(--git-dir|(--?)-?work-tree)=(.*)$/.exec(w.text);
@@ -215,7 +281,10 @@ function treeLocation(
   // runs in, which is the cwd after its `-C` options; the caller folds that in.
   const raw = chosen.value;
   const dir = path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(runDir, raw);
-  return { dir, overrides: true, why: undefined };
+  // Only a NAMED repository (`--git-dir` / `GIT_DIR=`) may be asked about without the
+  // ceiling; a `--work-tree` still leaves git to discover the repository, which is the
+  // discovery the ceiling exists to bound.
+  return { dir, overrides: true, named: repository !== undefined, why: undefined };
 }
 
 /**
@@ -228,36 +297,67 @@ function treeLocation(
  * caller's `unresolved` arm — never to `outside`.
  */
 /**
- * Ask git which repository contains `dir`, through the injected executor.
+ * Ask git which repository a directory IS or CONTAINS, through the injected executor.
  *
- * `git rev-parse --show-toplevel` answers the toplevel for a working tree and the
- * repository itself for a bare one. A non-zero exit, an unreadable directory and a
- * timeout are all "no answer" and belong to the caller's `unresolved` arm — never
- * to `outside`.
+ * The question differs by how the directory was obtained, because git answers the two
+ * differently and each question is wrong for the other case:
  *
- * Git's own "this directory is in no repository" answer is NOT a rejection, and
- * that is the arm the whole contract turns on: with git 2.x the command prints
- * `fatal: not a git repository …` on stderr and exits 128 while still printing an
- * empty line on stdout, which `promisify(execFile)` hands back as a rejection and
- * `promisify(exec)` would hand back as a resolve. A resolver that read stdout
- * alone would take the empty line as "a repository with no name" or as an answer,
- * and the incident's own spelling — a bare non-repo cwd — would be allowed. So
- * `cwd` must itself be inside a repository for this to answer at all: the ceiling
- * in {@link targetAskEnv} makes git's discovery stop at the command's own
- * directory, and the exit status is what decides, never the printed text.
+ * - **Discovered** (the call's own cwd, or a `-C`): `rev-parse --show-toplevel`, under
+ *   the ceiling in {@link targetAskEnv}. `--show-toplevel` prints nothing and exits
+ *   non-zero where git finds no repository, which is the answer the incident turned
+ *   on. Git 2.x prints `fatal: not a git repository …` on stderr while still printing
+ *   an empty line on stdout, so the EXIT STATUS decides and never the printed text: a
+ *   resolver that trusted stdout alone would take that empty line for a repository and
+ *   let the incident's own spelling — a bare non-repo cwd — through.
+ * - **Named** (`--git-dir`, `GIT_DIR=`): `rev-parse --git-dir`, with no ceiling.
+ *   `--show-toplevel` cannot be asked of a named repository because the named
+ *   directory usually IS the repository, and git answers that question with
+ *   `fatal: this operation must be run in a work tree` — a refusal that is not
+ *   evidence of anything, and which made the one write the issue requires to be
+ *   allowed (`git --git-dir=<throwaway>/.git config …`, aimed outside every
+ *   worktree) come back `unresolved` and refused. `--git-dir` answers for a bare
+ *   repository, for a linked worktree's admin directory, and for a plain checkout
+ *   alike, and its answer is the repository the write lands in, which is what the
+ *   comparison needs. A non-zero exit, an unreadable directory and a timeout are all
+ *   "no answer" for either question, and belong to the caller's `unresolved` arm —
+ *   never to `outside`.
  */
-async function askToplevel(ask: GitAsk, dir: string): Promise<{ toplevel?: string; why?: string }> {
+async function askToplevel(
+  ask: GitAsk,
+  dir: string,
+  /**
+   * True when the command NAMED this directory (`--git-dir`, `GIT_DIR=`), so git is
+   * reading a repository the agent pointed at rather than discovering one upward.
+   * A named ask runs without the ceiling: the ceiling exists to stop discovery, and
+   * there is nothing to stop here — with it, `git --git-dir=<throwaway>/.git config …`
+   * was refused as `unresolved` because git would not read a repository above the
+   * ceiling, which is the one arm the issue requires to be allowed.
+   */
+  named: boolean,
+): Promise<{ toplevel?: string; why?: string }> {
+  // The two questions, and what each one's answer has to be turned into.
+  // A discovered toplevel is the working-tree root; a named `--git-dir` is the
+  // repository itself, and its parent is the working tree git would have reported.
+  const argv = named ? ["rev-parse", "--git-dir"] : ["rev-parse", "--show-toplevel"];
   try {
     const { stdout } = await ask("git", {
-      argv: ["rev-parse", "--show-toplevel"],
+      argv,
       cwd: dir,
-      env: targetAskEnv(dir),
+      env: named ? namedAskEnv() : targetAskEnv(dir),
       timeout: GIT_TARGET_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
     });
-    const top = stdout.trim();
-    if (top === "") return { why: "git named no repository for that directory" };
-    return { toplevel: top };
+    const answer = stdout.trim();
+    if (answer === "") return { why: "git named no repository for that directory" };
+    if (!named) return { toplevel: answer };
+    // `--git-dir` may answer relative to `cwd` (git prints it as it was given). The
+    // repository is what the set comparison needs, so resolve it and take its parent
+    // as the working tree; for a bare repository the parent is one level out, which is
+    // the same directory `--show-toplevel` reports for a bare repository.
+    const repository = path.isAbsolute(answer)
+      ? path.normalize(answer)
+      : path.resolve(dir, answer);
+    return { toplevel: path.dirname(repository) };
   } catch (err) {
     // The trace names the directory and the fault message, never anything from
     // the agent's command text (the sibling guards' rule for a stderr line).
@@ -328,6 +428,7 @@ export async function resolveTarget(
   cwd: string,
   ask: GitAsk,
   env: NodeJS.ProcessEnv = process.env,
+  context: GuardContext = { protectedRoot: () => cwd },
 ): Promise<TargetResolution> {
   const located = targetDirectory(call, cwd, env);
   if (located.dir === undefined) {
@@ -340,7 +441,14 @@ export async function resolveTarget(
   if (target === undefined) {
     return { answer: "unresolved", why: "the target directory could not be resolved" };
   }
-  const asked = await askToplevel(ask, target);
+  const protectedRoot = real(context.protectedRoot());
+  if (protectedRoot === undefined || protectedRoot === "") {
+    // Nothing to compare against. A guard that cannot name the checkout it
+    // protects cannot clear a write, and "this session is in no repository" is
+    // not evidence that a config write is safe.
+    return { answer: "unresolved", why: "the protected checkout could not be located" };
+  }
+  const asked = await askToplevel(ask, target, located.named === true);
   if (asked.toplevel === undefined) {
     return { answer: "unresolved", why: asked.why ?? "git named no repository" };
   }
@@ -348,7 +456,9 @@ export async function resolveTarget(
   if (top === undefined) {
     return { answer: "unresolved", why: "the repository git named could not be resolved" };
   }
-  const set = await checkoutSet(ask, target);
+  // The worktrees of the PROTECTED checkout, never of the command's target: see
+  // {@link GuardContext}.
+  const set = await checkoutSet(ask, protectedRoot);
   if (set === undefined) {
     return { answer: "unresolved", why: "the checkout's worktree list could not be read" };
   }

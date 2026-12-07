@@ -80,7 +80,13 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execp } from "./exec.ts";
-import { type GitAsk, type TargetResolution, resolveTarget } from "./git-config-target.ts";
+import {
+  type GitAsk,
+  type GuardContext,
+  type TargetResolution,
+  processCheckoutContext,
+  resolveTarget,
+} from "./git-config-target.ts";
 import { type GitCallFound, gitCalls, gitConfigWriteCall } from "./git-config-write-classify.ts";
 import { bashCommandOf } from "./memory-write-guard.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -146,6 +152,8 @@ export interface GitConfigWriteOpts {
   cwd?: string;
   /** The env the resolver reads for `GIT_DIR` / `GIT_WORK_TREE`. Defaults to this process's. */
   env?: NodeJS.ProcessEnv;
+  /** The protected checkout. Defaults to the checkout this process sits in. */
+  context?: GuardContext;
 }
 
 /** The one-line identity form every refusal names. */
@@ -223,6 +231,7 @@ export async function sharedConfigWriteRefusal(
   cwd: string,
   ask: GitAsk,
   env: NodeJS.ProcessEnv = process.env,
+  context: GuardContext = { protectedRoot: () => process.cwd() },
 ): Promise<GitConfigWriteDecision> {
   let calls: GitCallFound[];
   try {
@@ -247,7 +256,7 @@ export async function sharedConfigWriteRefusal(
       };
     }
     if (verdict === "write") {
-      const resolution: TargetResolution = await resolveTarget(call, cwd, ask, env);
+      const resolution: TargetResolution = await resolveTarget(call, cwd, ask, env, context);
       if (resolution.answer === "inside") {
         return {
           refused: {
@@ -296,6 +305,14 @@ export function registerGitConfigWriteGuard(pi: ExtensionAPI, opts: GitConfigWri
   // show is a guard nobody can audit by reading the call.
   const ask: GitAsk = opts.execFn ?? gitAsk;
   const env = opts.env ?? process.env;
+  // The protected checkout is resolved ONCE, from the directory this extension was
+  // loaded into — a /work child's own worktree, the session's directory for the
+  // parent. A guard that instead asked git from the command's own target directory
+  // would report whatever repository the command aimed at as "the checkout", and
+  // the throwaway the contract allows would be refused.
+  const context: GuardContext & { ready?: () => Promise<void> } =
+    opts.context ?? processCheckoutContext(ask, opts.cwd ?? process.cwd());
+  const settle = context.ready?.() ?? Promise.resolve();
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "bash") return;
     let command: string;
@@ -311,7 +328,10 @@ export function registerGitConfigWriteGuard(pi: ExtensionAPI, opts: GitConfigWri
     const cwd = opts.cwd ?? process.cwd();
     let decision: GitConfigWriteDecision;
     try {
-      decision = await sharedConfigWriteRefusal(command, cwd, ask, env);
+      // Never judge before the checkout is known: an unfinished lookup would read
+      // as "no protected repository" and wave a write through.
+      await settle;
+      decision = await sharedConfigWriteRefusal(command, cwd, ask, env, context);
     } catch {
       decision = { faulted: true };
     }

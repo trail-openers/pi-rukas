@@ -30,7 +30,7 @@ import {
   materialise,
   removeGitConfigFixture,
 } from "./lib/git-config-guard-fixture.ts";
-import { shippedExecutor } from "./lib/git-config-guard-mutant.ts";
+import { contextOf, shippedExecutor } from "./lib/git-config-guard-mutant.ts";
 import {
   ALLOWED,
   CONTRACT_ARMS,
@@ -49,7 +49,7 @@ const fx = buildGitConfigFixture();
 
 /** The one question every row asks. */
 async function verdict(command: string, cwd: string): Promise<string> {
-  const d = await sharedConfigWriteRefusal(command, cwd, shippedExecutor());
+  const d = await sharedConfigWriteRefusal(command, cwd, shippedExecutor(), process.env, contextOf(fx.main));
   if (d.faulted === true) return "faulted";
   return d.refused === undefined ? "allowed" : "refused";
 }
@@ -115,6 +115,8 @@ for (const row of ALLOWED) {
     "git config user.name j",
     fx.main,
     shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
   );
   const reason = d.refused?.reason ?? "";
   assert(
@@ -149,6 +151,8 @@ for (const row of ALLOWED) {
     "git config --get user.name",
     fx.main,
     shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
   );
   assert(
     allowed.refused === undefined && allowed.faulted === undefined,
@@ -158,6 +162,8 @@ for (const row of ALLOWED) {
     `git config --file ${fx.main}/o.cfg user.name j`,
     fx.main,
     shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
   );
   assert(
     redirected.refused === undefined,
@@ -167,6 +173,8 @@ for (const row of ALLOWED) {
     "git config user.name j",
     fx.nonrepo,
     shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
   );
   assert(
     unresolved.refused?.token === "(not judged)",
@@ -225,11 +233,15 @@ for (const row of ALLOWED) {
     "git config user.name j",
     fx.main,
     shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
   );
   const two = await sharedConfigWriteRefusal(
     "git config user.name j",
     fx.main,
     shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
   );
   assert(
     one.refused?.reason === two.refused?.reason,

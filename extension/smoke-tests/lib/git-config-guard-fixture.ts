@@ -42,6 +42,8 @@ export interface GitConfigFixture {
   symlink: string;
   /** The main checkout's `.git` — what a `--git-dir` row names. */
   gitDir: string;
+  /** The throwaway repository's `.git`, for the aim rows that name a repository directly. */
+  outsideGitDir: string;
 }
 
 /**
@@ -81,6 +83,7 @@ export function buildGitConfigFixture(): GitConfigFixture {
     nested,
     symlink,
     gitDir: path.join(main, ".git"),
+    outsideGitDir: path.join(outside, ".git"),
   };
 }
 
@@ -97,6 +100,8 @@ export function materialise(command: string, fx: GitConfigFixture): string {
     .replace(/@worktree/g, fx.worktree)
     .replace(/@outside/g, fx.outside)
     .replace(/@nonrepo/g, fx.nonrepo)
+    .replace(/@gitdir/g, fx.gitDir)
+    .replace(/@outside\/\.git/g, fx.outsideGitDir)
     .replace(/@nested/g, fx.nested)
     .replace(/@symlink/g, fx.symlink);
 }

@@ -33,10 +33,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execp } from "../../src/exec.ts";
 import { gitConfigWriteCall, gitCalls } from "../../src/git-config-write-classify.ts";
-import {
-  type GitAsk,
-  resolveTarget,
-} from "../../src/git-config-target.ts";
+import { type GitAsk, type GuardContext, resolveTarget } from "../../src/git-config-target.ts";
 import { sharedConfigWriteRefusal } from "../../src/git-config-write-guard.ts";
 import { safeResolve } from "../../src/write-fence-path.ts";
 
@@ -60,6 +57,11 @@ export function shippedExecutor(): GitAsk {
       maxBuffer: opts.maxBuffer,
       env: opts.env,
     });
+}
+
+/** The context the shipped hook runs with: the protected checkout is the fixture's main checkout. */
+export function contextOf(main: string): GuardContext {
+  return { protectedRoot: () => main };
 }
 
 /**
@@ -98,7 +100,7 @@ export async function resolveIgnoringLinkedWorktrees(
   for (const call of gitCalls(command)) {
     if (call.unlexable) return "unresolved";
     if (gitConfigWriteCall(call.args).verdict !== "write") continue;
-    const r = await resolveTarget(call, cwd, ask);
+    const r = await resolveTarget(call, cwd, ask, process.env, contextOf(main));
     if (r.answer !== "inside") return r.answer;
     // The mutant: a toplevel naming a LINKED worktree rather than the main one is
     // no longer in the set, so the write is allowed.
@@ -118,9 +120,10 @@ export async function resolveIgnoringLinkedWorktrees(
 export async function refusalWithFailOpenUnresolved(
   command: string,
   cwd: string,
+  main: string,
 ): Promise<{ refused?: { reason: string; token: string } }> {
   throwIfNotShaped();
-  const d = await sharedConfigWriteRefusal(command, cwd, shippedExecutor());
+  const d = await sharedConfigWriteRefusal(command, cwd, shippedExecutor(), process.env, contextOf(main));
   return { refused: d.refused?.token === NOT_JUDGED ? undefined : d.refused };
 }
 
@@ -135,9 +138,10 @@ export async function refusalWithFailOpenUnresolved(
 export async function refusalWithTwoValuedContract(
   command: string,
   cwd: string,
+  main: string,
 ): Promise<{ refused?: { reason: string; token: string } }> {
   throwIfNotShaped();
-  const d = await sharedConfigWriteRefusal(command, cwd, shippedExecutor());
+  const d = await sharedConfigWriteRefusal(command, cwd, shippedExecutor(), process.env, contextOf(main));
   return { refused: d.refused?.reason.includes("could not be verified") ? undefined : d.refused };
 }
 

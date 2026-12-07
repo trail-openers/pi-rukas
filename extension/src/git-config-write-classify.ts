@@ -300,6 +300,13 @@ export function gitConfigWriteCall(args: readonly Word[]): GitConfigCall {
   if (span.span >= args.length) return { verdict: "unreadable", dyn: true };
   const sub = args[span.span]?.text ?? "";
   const rest = args.slice(span.span + 1);
+  // A word that still looks like an option where the subcommand belongs is a verb
+  // this module cannot name — `git -- -x config user.name y` reaches here with
+  // `-x` as its `sub` because `--` ended the globals and everything after it is
+  // literal. Git would reject the invocation, but a classifier that called an
+  // unrecognised verb a read is a classifier that lets a renamed write through, so
+  // the unknown verb is `unreadable` and the caller refuses.
+  if (sub.startsWith("-")) return { verdict: "unreadable", dyn: true };
   if (sub === "config") return { verdict: configWrites(rest) ? "write" : "read", sub, dyn };
   if (sub === "remote") return { verdict: remoteWrites(rest) ? "write" : "read", sub, dyn };
   return { verdict: "read", sub, dyn };
@@ -310,7 +317,14 @@ const base = (word: string): string => word.slice(word.lastIndexOf("/") + 1);
 
 /** A `git` invocation found inside a command, with the directories that locate it. */
 export interface GitCallFound {
-  /** The words after `git`, with the command's own `-C` folded into `chdir`. */
+  /**
+   * The words after `git`, verbatim, with each `-C <dir>` ALSO collected into
+   * `chdir`. A git global is kept in `args` rather than removed: the classifier's
+   * span counts words by position, and a word dropped here shifted every later
+   * global one place left, so `git -C d -c k=v config …` read `-c`'s "value" as the
+   * verb and called a config write a read. Both readers therefore see the same
+   * words, and neither has to guess what the other removed.
+   */
   args: Word[];
   /** Each `-C <dir>` the command applied, in order — the last one wins, as it does in git. */
   chdir: Word[];
@@ -368,30 +382,61 @@ function collect(words: Word[], out: GitCallFound[]): void {
 }
 
 /**
+ * Whether a git global option consumes the word after it.
+ *
+ * `VALUE_TAKING_GLOBAL` is the classifier's list; the split of the words reads the
+ * same list, so the two cannot disagree about where a value ends. A glued spelling
+ * (`--git-dir=X`) carries its own value and waits for none.
+ */
+function globalTakesValue(word: string): boolean {
+  if (word.includes("=")) return false;
+  return VALUE_TAKING_GLOBAL.includes(word);
+}
+
+/**
  * The `git` invocation one stripped word list carries.
  *
  * Words before the first option or operand that are environment assignments
  * (`GIT_DIR=… git config …`) belong to the command rather than to git's argument
  * parser, so they are recorded for the resolver and kept out of the argument list.
  * Each `-C <dir>` is collected in order — git applies them one after another, so the
- * last wins — and its value leaves the arguments, where it would otherwise read as
- * the subcommand.
+ * last wins — and BOTH its words leave the arguments, where they would otherwise read
+ * as the subcommand.
+ *
+ * Two rules the classifier's span depends on, both learned red:
+ *
+ * - A git global leaves in git's PAIR. Dropping `-C` but keeping its value (or the
+ *   reverse) shifted every later global one place left, so
+ *   `git -C d -c k=v config …` read `-c`'s "value" as the verb and called a config
+ *   write a read.
+ * - An assignment-looking word that is a global's VALUE is not an environment
+ *   assignment. `git -c k=v config …` is a config write, but `k=v` recorded as
+ *   `env["k"]` also left the list, and the same slide made the verb look like `-c`'s
+ *   value. Git sends a word to the environment only while it is still consuming
+ *   prefix, which means before the first option; from the first option on, a word is
+ *   an operand or a global's value. So an assignment is read as an assignment only
+ *   before the first option, and a value-taking global always carries its value with
+ *   it. Observed red on the `-c k=v` rows, for both single and `-C`-prefixed spellings.
  */
 function gitInvocation(args: Word[]): GitCallFound {
   const rest: Word[] = [];
   const dirs: Word[] = [];
   const env: Record<string, Word> = {};
-  let seenOperand = false;
+  let seenOptionOrOperand = false;
+  // True when the previous word was a global that takes a value, so this word is
+  // that value and git consumes it as part of the global.
+  let expectingValue = false;
   for (let k = 0; k < args.length; k++) {
     const a = args[k];
     if (a === undefined) break;
-    if (!seenOperand) {
+    if (!seenOptionOrOperand && !expectingValue) {
       const assign = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(a.text);
       if (assign?.[1] !== undefined && assign[2] !== undefined) {
         env[assign[1]] = { text: assign[2], dyn: a.dyn };
         continue;
       }
     }
+    expectingValue = globalTakesValue(a.text);
     if (a.text === "-C") {
       const dir = args[k + 1];
       if (dir !== undefined) dirs.push(dir);
@@ -402,7 +447,7 @@ function gitInvocation(args: Word[]): GitCallFound {
       dirs.push({ text: a.text.slice(2), dyn: a.dyn });
       continue;
     }
-    if (!a.text.startsWith("-")) seenOperand = true;
+    seenOptionOrOperand = true;
     rest.push(a);
   }
   return { args: rest, chdir: dirs, env, dyn: args.some((w) => w.dyn), unlexable: false };
