@@ -394,6 +394,24 @@ function assert(cond: boolean, msg: string) {
     verifyPrompt.includes("resolution-type: <concrete|instruction|research|operator-decision>"),
     "#1111 prompt: the verification round's CRITICAL lines carry the same resolution-type field",
   );
+  // The round-2 maintail: the two clauses that make scoped verification
+  // converge rather than re-flag. Without the supersede instruction the
+  // reviewer sees the pre-splice line PLUS the appended bullet and reports
+  // the pair as a fresh CRITICAL contradiction — the exact non-convergence
+  // the scoped-verification design exists to prevent (arXiv:2603.16244).
+  // Without the severity instruction round 2 re-reviews at HIGH/MEDIUM and
+  // the residual union churns. Both are prompt-level guarantees, so the
+  // contract test is the only pin: a silent deletion from the template must
+  // go red here.
+  assert(
+    /APPLIED RESOLUTIONS SUPERSEDE OLDER PROSE/.test(verifyPrompt) &&
+      /governing text/.test(verifyPrompt),
+    "round-2 maintail: applied resolutions are declared the governing text over older prose",
+  );
+  assert(
+    /Do not output GAP lines at any other severity/.test(verifyPrompt),
+    "round-2 maintail: the verification round accepts CRITICAL GAP lines only",
+  );
 }
 
 console.log(`\nexit ${exit}`);
