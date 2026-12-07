@@ -44,6 +44,7 @@ import {
 import { scanPushRange } from "../../src/public-hygiene-push.ts";
 import type { ExecFn } from "../../src/worktree.ts";
 import { gitTestEnv } from "./git-test-env.ts";
+import { bulkCommitFiles } from "./hygiene-bulk-commit.ts";
 export {
   gitFailure,
 
@@ -318,7 +319,12 @@ export async function bulkCommit(
       ).join("\n")}\n`,
     ]);
   }
-  await commitFiles(batch, `chore: bulk commit ${commitTag} over many paths`);
+  // One `git fast-import` for the whole commit. A commit is a tree over blobs and the rows read
+  // git's patch text, so the fixture has no use for the working tree or the index: `from <sha>`
+  // keeps the parent the CLI commit would have had, the tree is the same tree, and the bytes the
+  // rows measure come out of git's diff of it. The rig commits with its configured identity,
+  // which is what the import is given here rather than a fixture-local one.
+  await bulkCommitFiles(repo, "main", batch, `chore: bulk commit ${commitTag} over many paths`);
 }
 
 /**

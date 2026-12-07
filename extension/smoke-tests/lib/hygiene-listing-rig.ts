@@ -47,6 +47,7 @@ import { scanPushRange } from "../../src/public-hygiene-push.ts";
 import { PUSH_SCAN_MAX_BUFFER, PUSH_SCAN_TIMEOUT_MS } from "../../src/public-hygiene-scan.ts";
 import type { ExecFn } from "../../src/worktree.ts";
 import { gitTestEnv } from "./git-test-env.ts";
+import { buildTaggedHistory } from "./hygiene-many-refs.ts";
 
 export const TERM = ["example", "private", "host"].join("-");
 export const GIT_URL = "https://github.com/example-owner/example-repo.git";
@@ -56,6 +57,7 @@ export const REV_LIST = "rev-list";
 export const BRANCHES = `${REV_LIST} --branches`;
 
 export const pushCommand = (rest = "origin main"): string => ["git", PUSH, rest].join(" ").trim();
+
 export const scanOpts = (command: string): { command: string; pushVerb: string } => ({
   command,
   pushVerb: PUSH,
@@ -268,24 +270,28 @@ export async function buildManyRefClone(): Promise<{ rows: number }> {
   mkdirSync(manyRepo, { recursive: true });
   const wideGit = (...args: string[]) => transport(manyRepo)(GIT, { argv: args });
   await wideGit("init", "-q", "--initial-branch=main", manyRepo);
-  for (let i = 0; i < 40; i++) {
-    mkdirSync(path.join(manyRepo, `p${i}`), { recursive: true });
-    writeFileSync(path.join(manyRepo, `p${i}`, "m.txt"), `module ${i}\n`, "utf8");
-  }
-  await wideGit("add", "-A");
-  await wideGit("commit", "-q", "-m", "chore: many paths for a many-row listing");
-  // Each tag must cite a DIFFERENT commit or the listing collapses to the handful of
-  // rows the commits produced, and the precondition becomes a row count that passes
-  // while the whole listing stays small enough to read in one go.
-  for (let i = 0; i < 400; i++) {
-    writeFileSync(path.join(manyRepo, `tag-subject-${String(i)}.txt`), `tagged ${String(i)}\n`);
-    await wideGit("add", "-A");
-    await wideGit("commit", "-q", "-m", `chore: tag subject ${String(i)} for a many-row listing`);
-    await wideGit("tag", `tag-${String(i)}-carrying-a-long-ref-name-for-the-listing`);
-  }
+  await buildTaggedHistory(
+    manyRepo,
+    "main",
+    Array.from({ length: MANY_TAGS }, (_, i) => ({
+      subject: `chore: tag subject ${String(i)} for a many-row listing`,
+      file: `tag-subject-${String(i)}.txt`,
+      content: `tagged ${String(i)}\n`,
+    })),
+    (i) => `tag-${String(i)}-carrying-a-long-ref-name-for-the-listing`,
+    Array.from({ length: MANY_PATHS }, (_, p) => ({
+      subject: "",
+      file: `p${String(p)}/m.txt`,
+      content: `module ${String(p)}\n`,
+    })),
+  );
   const whole = await wideGit("rev-list", "--tags");
   return { rows: whole.stdout.trim().split("\n").filter(Boolean).length };
 }
+
+/** The many-ref clone's shape: enough tags that the whole listing breaches a page's bound. */
+const MANY_TAGS = 400;
+const MANY_PATHS = 40;
 
 /** A git runner for the many-ref clone held to one tight output bound. */
 export const narrowGit = (maxBuffer: number): ExecFn => transport(manyRepo, maxBuffer);
