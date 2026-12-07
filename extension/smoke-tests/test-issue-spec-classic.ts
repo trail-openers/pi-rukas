@@ -11,6 +11,12 @@
  * block on the body, and a body that cannot carry it halts; a host path in a
  * verdict does not stop a public-repo body write; without a spec every body
  * and prompt is unchanged.
+ *
+ * Every body write is a public publish, so it reads the denylist and asks the
+ * forge which repository it writes to. Both answers are pinned here — the list
+ * to synthetic scratch terms, the target to a fixture remote and a scripted
+ * visibility answer — so no assertion can be decided by what this machine's
+ * home config, `gh` or `git` happens to say.
  */
 
 import { execFileSync } from "node:child_process";
@@ -21,6 +27,8 @@ import path from "node:path";
 import { usageOf } from "../src/headless/result.ts";
 import { renderSpecBlock, specBlockProblem } from "../src/issue-spec-block.ts";
 import { APPROVED_SPEC_MARKER } from "../src/issue-spec.ts";
+import { resetDenylistCacheForTests } from "../src/public-denylist.ts";
+import { resetVisibilityCacheForTests } from "../src/public-hygiene-visibility.ts";
 import type { DispatchResult } from "../src/types.ts";
 import { discloseInPrBody } from "../src/work-driver-ci-verify.ts";
 import type { CycleContext } from "../src/work-driver-context.ts";
@@ -37,6 +45,7 @@ import { createEmitSink } from "../src/work-state-emit.ts";
 import { type WorkState, initialState } from "../src/workflow-state.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import { withEnv } from "./lib/env-scope.ts";
+import { pinned } from "./lib/hygiene-denylist-fixture.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -87,6 +96,24 @@ function repo(): string {
   mkdirSync(path.join(dir, "src"));
   writeFileSync(path.join(dir, "src", "a.ts"), "export {};\n");
   return dir;
+}
+
+// A body write is a PUBLIC publish: the driver reads the denylist and asks the
+// forge whether the target repository is private before it sends. Neither answer
+// may come from the host — an unpinned read falls back to the operator's own list
+// (resolved through the real home, which the runner's isolated HOME does not
+// shield) and to a real `gh`/`git` about a real remote, and either can decide an
+// assertion on this machine rather than on the fixture.
+const HOST = [["exam", "ple"].join("."), ["git", "hub"].join(".")].join("/");
+const PUBLISH_URL = `https://${HOST}/${["example", "owner"].join("-")}/${["example", "repo"].join("-")}.git`;
+/** The scratch list every body-write block pins; its terms are assembled, never literal. */
+const LIST = pinned(tmp);
+/** The env a body-write block pins: this scratch list, and nothing the host exports. */
+const bodyEnv: Record<string, string> = LIST.env;
+/** Pin the list, then forget every cached read of it and of any visibility answer. */
+function pinPublish(): void {
+  resetDenylistCacheForTests();
+  resetVisibilityCacheForTests();
 }
 
 const reply = (text: string): DispatchResult => ({
@@ -203,7 +230,8 @@ await withEnv({ PI_ENSEMBLE_EXTRA_IMAGE_DIRS: specDir() }, async () => {
 });
 
 // C2. A host path in a verdict: the block is cached as published, so a public-repo write keeps it.
-await withEnv({ PI_ENSEMBLE_EXTRA_IMAGE_DIRS: specDir() }, async () => {
+await withEnv({ ...bodyEnv, PI_ENSEMBLE_EXTRA_IMAGE_DIRS: specDir() }, async () => {
+  pinPublish();
   const root = repo();
   const c = cycle(
     root,
@@ -245,10 +273,18 @@ function forgeSpy(body: string, edits: string[]): ExecFn {
       edits.push(readFileSync(argv[argv.indexOf("--body-file") + 1] ?? "", "utf8"));
       return { stdout: "" };
     }
+    // The publish target the driver resolves for itself before it writes: the
+    // clone's remote, then the forge's visibility answer. Both are fixture bytes,
+    // and the answer is PUBLIC — a private target skips the check outright, and
+    // every assertion here is about what a public write keeps on the body.
+    if (cmd === "git" && argv[0] === "remote")
+      return { stdout: argv[1] === "get-url" ? `${PUBLISH_URL}\n` : "origin\n" };
+    if (cmd === "gh" && argv[1] === "api") return { stdout: "false\n" };
     throw new Error(`unexpected ${cmd} ${argv.join(" ")}`);
   }) as unknown as ExecFn;
 }
-await withEnv({ PI_ENSEMBLE_FORGE: "github" }, async () => {
+await withEnv({ ...bodyEnv, PI_ENSEMBLE_FORGE: "github" }, async () => {
+  pinPublish();
   const edits: string[] = [];
   const s = withPr(initialState(ISSUE), BLOCK);
   const out = await specBlockOnPr(prCtx, forgeSpy("an LLM-written body", edits), s);
@@ -274,7 +310,8 @@ await withEnv({ PI_ENSEMBLE_FORGE: "github" }, async () => {
     "a malformed cached block halts with step-failed:commit-pr and writes nothing",
   );
 });
-await withEnv({ PI_ENSEMBLE_FORGE: "gitlab" }, async () => {
+await withEnv({ ...bodyEnv, PI_ENSEMBLE_FORGE: "gitlab" }, async () => {
+  pinPublish();
   const edits: string[] = [];
   const halted = await specBlockOnPr(
     prCtx,
@@ -291,7 +328,8 @@ await withEnv({ PI_ENSEMBLE_FORGE: "gitlab" }, async () => {
 });
 
 // E. The attribution rewrite keeps the cached block.
-{
+await withEnv(bodyEnv, async () => {
+  pinPublish();
   const s = foldVerifyAttribution(withPr(initialState(ISSUE), BLOCK), {
     flaky: ["smoke-tests/test-flaky-a.ts"],
     baselineRed: [],
@@ -305,7 +343,7 @@ await withEnv({ PI_ENSEMBLE_FORGE: "gitlab" }, async () => {
       edits[0]?.includes(BLOCK) === true,
     "the attribution rewrite re-appends the cached block with the same sha256",
   );
-}
+});
 
 // F. Without a spec, bodies and prompts are exactly as before.
 {
