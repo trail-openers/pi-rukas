@@ -32,7 +32,19 @@
  *   3. **A broken scan must fail, not pass.** Both reads carry a lower bound
  *      (registrations found, names parsed from the lists): a regex that
  *      stops matching yields zero, and zero fails loudly instead of
- *      comparing two empty sets green.
+ *      comparing two empty sets green. A GLOBAL bound is not enough on its
+ *      own — a scan that reads only part of the tree, or stops at a comment,
+ *      still clears it — so `registrationsByFile` reports the per-file
+ *      picture and the gate demands a name from every file that carries a
+ *      real call site.
+ *
+ * The prefix between `pi.registerTool({` and `name:` therefore tolerates
+ * whitespace, `//` line comments and block comments (a JSDoc included): a
+ * call site documented that way is still a registration, and a scan that
+ * reads only the whitespace form contributes zero names for it while the call
+ * site still counts. No global bound notices that, and neither does the
+ * agreement assert with `registeredToolNames` — that scanner carries the same
+ * restriction, so the two blind scans agree.
  */
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -44,7 +56,68 @@ export const MIN_REGISTRATIONS = 15;
 /** Below this, the list parse found nothing to compare. */
 export const MIN_LISTED_NAMES = 15;
 
+/**
+ * The escapes a pattern built with `new RegExp` needs, as char-code constants,
+ * plus the plain quote/bracket characters the forms are assembled from.
+ *
+ * Neither obvious spelling of an escape is available in this file. A template
+ * literal such as `` `${BS}/` `` lets the literal itself eat the backslash and
+ * hands the pattern a bare `/`; a `BS + "/"` concatenation is the form biome's
+ * `useTemplate` rule rewrites back into that broken literal. Reading the escape
+ * out of this table is the seam both accept, and a source literal is out of the
+ * question regardless: a comment terminator written into this file would make
+ * it match its own scanner.
+ */
 const BS = String.fromCharCode(92);
+const DQ = String.fromCharCode(34);
+const SQ = String.fromCharCode(39);
+const LBRACK = String.fromCharCode(91);
+const RBRACK = String.fromCharCode(93);
+const STAR = String.fromCharCode(42);
+const SLASH = String.fromCharCode(47);
+const REGEXP_ESCAPES: Record<"s" | "n" | "(" | "{" | "b" | "/" | "*", string> = {
+  s: String.fromCharCode(92, 115),
+  n: String.fromCharCode(92, 110),
+  "(": String.fromCharCode(92, 40),
+  "{": String.fromCharCode(92, 123),
+  b: String.fromCharCode(92, 98),
+  "/": String.fromCharCode(92, 47),
+  "*": String.fromCharCode(92, 42),
+};
+
+/**
+ * One piece of the gap between `pi.registerTool({` and `name:`: whitespace, a
+ * `//` line comment (its newline terminator included, so the next line starts
+ * clean), or a block comment — which also covers a JSDoc. The block body is
+ * "any character that is not a star, or a star": it can only END where a real
+ * close follows, so a comment with no close matches nothing at all rather than
+ * swallowing the rest of the file, and a JSDoc line of stars stays inside the
+ * body instead of eating the terminator.
+ */
+const BLOCK_OPEN = [REGEXP_ESCAPES["/"], REGEXP_ESCAPES["*"]].join("");
+const BLOCK_BODY = ["(?:", LBRACK, "^", STAR, SLASH, RBRACK, "|", REGEXP_ESCAPES["*"], ")*"].join(
+  "",
+);
+const BLOCK_CLOSE = [REGEXP_ESCAPES["*"], REGEXP_ESCAPES["/"]].join("");
+const LINE_COMMENT = [
+  REGEXP_ESCAPES["/"],
+  REGEXP_ESCAPES["/"],
+  "[^",
+  REGEXP_ESCAPES.n,
+  "]*",
+  REGEXP_ESCAPES.n,
+].join("");
+const GAP_PIECES: readonly string[] = [
+  REGEXP_ESCAPES.s,
+  LINE_COMMENT,
+  BLOCK_OPEN + BLOCK_BODY + BLOCK_CLOSE,
+];
+
+/** The gap itself, quantified: any number of the pieces above. */
+const GAP = `(?:${GAP_PIECES.join("|")})*`;
+
+/** A tool name spelled as a quoted string — double or single quotes. */
+const QUOTED_NAME = `(?:${DQ}([^${DQ}]+)${DQ}|${SQ}([^${SQ}]+)${SQ})`;
 
 /**
  * A real call site: the statement itself, so `pi.registerTool({` at the
@@ -89,18 +162,56 @@ export function hasRealCallSite(text: string): boolean {
 }
 
 const LITERAL_FORM = new RegExp(
-  `registerTool${BS}(${BS}s*${BS}{${BS}s*${BS}n?${BS}s*name:${BS}s*"([^"]+)"`,
+  [
+    "registerTool",
+    REGEXP_ESCAPES["("],
+    `${REGEXP_ESCAPES.s}*`,
+    REGEXP_ESCAPES["{"],
+    GAP,
+    "name:",
+    `${REGEXP_ESCAPES.s}*`,
+    QUOTED_NAME,
+  ].join(""),
   "g",
 );
 const CONSTANT_FORM = new RegExp(
-  `registerTool${BS}(${BS}s*${BS}{${BS}s*${BS}n?${BS}s*name:${BS}s*([A-Z][A-Z0-9_]*)${BS}b`,
+  [
+    "registerTool",
+    REGEXP_ESCAPES["("],
+    `${REGEXP_ESCAPES.s}*`,
+    REGEXP_ESCAPES["{"],
+    GAP,
+    "name:",
+    `${REGEXP_ESCAPES.s}*`,
+    "([A-Z][A-Z0-9_]*)",
+    REGEXP_ESCAPES.b,
+  ].join(""),
   "g",
 );
 
+/** The same-file declaration of a constant name — double- or single-quoted. */
+function constantDeclaration(name: string): RegExp {
+  return new RegExp(
+    [
+      "const",
+      `${REGEXP_ESCAPES.s}+`,
+      name,
+      `${REGEXP_ESCAPES.s}*`,
+      "(?::[^=",
+      BS, // the class excludes `=` and a literal backslash
+      BS,
+      "]+)?=",
+      `${REGEXP_ESCAPES.s}*`,
+      QUOTED_NAME,
+    ].join(""),
+  );
+}
+
 /**
  * The tool names one file's source registers — the string-literal form and
- * the same-file `const` form, exactly the two `registeredToolNames` accepts.
- * A file without a real call site registers nothing.
+ * the same-file `const` form, the two spellings `registeredToolNames` accepts
+ * plus their single-quoted forms. A file without a real call site registers
+ * nothing.
  *
  * Exported for the gate's mutation canaries, which feed it mutated file
  * contents through an injected reader rather than editing `extension/src`.
@@ -108,15 +219,24 @@ const CONSTANT_FORM = new RegExp(
 export function registeredToolNamesOfText(text: string): Set<string> {
   const names = new Set<string>();
   if (!hasRealCallSite(text)) return names;
-  for (const m of text.matchAll(LITERAL_FORM)) names.add(m[1] as string);
+  for (const m of text.matchAll(LITERAL_FORM)) names.add((m[1] ?? m[2]) as string);
   for (const m of text.matchAll(CONSTANT_FORM)) {
-    const constName = m[1] as string;
-    const decl = new RegExp(`const${BS}s+${constName}${BS}s*(?::[^=]+)?=${BS}s*"([^"]+)"`).exec(
-      text,
-    );
-    if (decl?.[1]) names.add(decl[1]);
+    const decl = constantDeclaration(m[1] as string).exec(text);
+    const value = decl?.[1] ?? decl?.[2];
+    if (value) names.add(value);
   }
   return names;
+}
+
+/**
+ * The names one file registers, alongside whether that file carries a real
+ * call site at all. The gate needs the pair: a file whose call site the scan
+ * cannot read contributes zero names while still counting as a call site, and
+ * only the per-file comparison tells that apart from a file that genuinely
+ * registers nothing.
+ */
+export function registrationsByFile(text: string): { callSite: boolean; names: Set<string> } {
+  return { callSite: hasRealCallSite(text), names: registeredToolNamesOfText(text) };
 }
 
 /**

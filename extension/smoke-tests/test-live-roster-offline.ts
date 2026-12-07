@@ -35,7 +35,9 @@ import { COMPANION_TOOLS, EXPECTED_ROSTER } from "./lib/live-roster-lists.ts";
 import {
   MIN_LISTED_NAMES,
   MIN_REGISTRATIONS,
+  listTsFiles,
   registeredToolNamesOfText,
+  registrationsByFile,
   rosterDiff,
   scannedRegistrations,
 } from "./lib/live-roster-offline.ts";
@@ -141,6 +143,98 @@ assert(
   assert(
     names.length === 1 && names[0] === "real_tool",
     `a file mixing rendered text with one real call yields only the real name (got [${names}])`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 4b. A call site documented between `pi.registerTool({` and `name:` still
+//     registers its tool, AND every call-site file in the real tree yields at
+//     least one name.
+//
+//     The scan used to allow only whitespace there, so a comment line — the
+//     house style for a documented registration — made a real call site
+//     contribute zero names while `hasRealCallSite` still answered yes. The
+//     global lower bound did not notice (23 names from 20 files clears 15 on
+//     the strength of the other files), and neither did the agreement assert
+//     in block 2: `registeredToolNames` carries the same restriction, so the
+//     two blind scans agreed. A new tool whose registration grows a comment
+//     would have left both sides equal and the live test red unseen.
+//
+//     Two halves, therefore: the prefix tolerates comments, and this per-file
+//     bound is the sharper vacuity check that catches a scan which reads only
+//     part of what a file registers.
+// ---------------------------------------------------------------------------
+{
+  const star = String.fromCharCode(42);
+  const slash = String.fromCharCode(47);
+  const open = slash + star;
+  const close = star + slash;
+  const register = (gap: readonly string[], spelling: string): string =>
+    ["pi.registerTool({", ...gap, `  name: ${spelling},`, "});"].join(NL);
+  const quoted = (name: string): string => QUOTE + name + QUOTE;
+  const documented: readonly { readonly label: string; readonly text: string }[] = [
+    {
+      label: "a // line comment",
+      text: register([`${slash}${slash} registers the question tool`], quoted("q_tool")),
+    },
+    {
+      label: "a slash-star block comment",
+      text: register([`  ${open} documented ${close}`], quoted("b_tool")),
+    },
+    {
+      label: "a JSDoc, stars and all",
+      text: register(
+        [`  ${open}${star}`, `   ${star} describes the registration`, `   ${close}`],
+        quoted("j_tool"),
+      ),
+    },
+    {
+      label: "a block comment that itself mentions a registration",
+      text: register([`  ${open} e.g. name: "not_a_tool" ${close}`], quoted("m_tool")),
+    },
+    {
+      label: "a single-quoted name",
+      text: register([], quoted("s_tool")),
+    },
+  ];
+  for (const row of documented) {
+    const names = [...registeredToolNamesOfText(row.text)];
+    assert(
+      names.length === 1 && names[0] !== undefined && names[0].endsWith("_tool"),
+      `a call site documented by ${row.label} still yields its name (got [${names}])`,
+    );
+  }
+
+  // A call site whose name the scan cannot read must trip the per-file bound,
+  // not pass it. The widened prefix costs nothing in reach: a template literal,
+  // a spread or a wrapper call is still not a name this scanner promises, and
+  // the row below is what turns that limitation into a red gate instead of a
+  // silently empty roster.
+  {
+    const unreadable = ["pi.registerTool({", "  ...spread,", "});"].join(NL);
+    const { callSite, names } = registrationsByFile(unreadable);
+    assert(
+      callSite && names.size === 0,
+      `the per-file bound reddens a call site with an unrecognised name form (callSite: ${String(callSite)}, names: ${names.size}) — the shape the assertion above is armed for`,
+    );
+  }
+
+  // The per-file bound over the real tree: a file with a real call site that
+  // parses to no name is a scan hole, named here rather than averaged away.
+  const silent: string[] = [];
+  for (const file of listTsFiles(SRC_DIR)) {
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    const { callSite, names } = registrationsByFile(text);
+    if (callSite && names.size === 0) silent.push(path.relative(EXT_DIR, file));
+  }
+  assert(
+    silent.length === 0,
+    `every call-site file contributes a name — a documented registration the scan cannot read is a silent roster hole (call site, zero names: [${silent}])`,
   );
 }
 
