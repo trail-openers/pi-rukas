@@ -15,15 +15,27 @@
  *      branch's action is one that gets past the next push: the next commit-pr
  *      rebuilds the branch from the base and leases on the recorded sha, so the person
  *      deletes the remote branch and the record.
+ *
+ * The push is preceded by a publish check on the commit message, and that check
+ * reads the denylist and asks the forge whether the target is private. Both are
+ * pinned here: an unpinned list resolves through the real home (which the runner's
+ * isolated HOME does not shield), and an unpinned target sends this suite's fake
+ * executor a `git remote get-url` / `gh api` it never scripted. Either way the
+ * whole first block was red on a host whose own list matched the commit subject
+ * and green on one whose did not.
  */
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { resetDenylistCacheForTests } from "../src/public-denylist.ts";
+import { resetVisibilityCacheForTests } from "../src/public-hygiene-visibility.ts";
 import { causeForCycle } from "../src/work-driver-cause-for.ts";
 import { integrate } from "../src/work-driver-integrate.ts";
 import { pushRefusalKind } from "../src/work-driver-push-refusal.ts";
 import type { WorkState } from "../src/workflow-state.ts";
+import { withEnv } from "./lib/env-scope.ts";
+import { pinned } from "./lib/hygiene-denylist-fixture.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -40,6 +52,10 @@ const PICK = "3".repeat(40);
 const FIRST = "a".repeat(40);
 const SECOND = "b".repeat(40);
 const OTHER = "9".repeat(40);
+
+// The publish target the driver resolves for itself before it lets the push
+// happen, spelled from pieces so no host name is ever a literal here.
+const PUBLISH_URL = `https://${["exam", "ple"].join(".")}.${["git", "hub"].join(".")}/${["example", "owner"].join("-")}/${["example", "repo"].join("-")}.git`;
 
 /** A remote that refuses what GitHub refuses: a non-fast-forward, or a lease on a stale sha. */
 function forge() {
@@ -81,6 +97,13 @@ function forge() {
     if (line.startsWith("git rev-list --count ")) return { stdout: "1\n" };
     if (line.startsWith("git diff --cached --name-only")) return { stdout: "README.md\n" };
     if (line === "git rev-parse HEAD") return { stdout: `${head}\n` };
+    // The publish check that runs before the push resolves its own target: the
+    // clone's remote, then the forge's visibility answer. Fixture bytes for both,
+    // and the answer is PUBLIC — a private one skips the check outright, so the
+    // block below would never see it run.
+    if (cmd === "git" && argv[0] === "remote")
+      return { stdout: argv[1] === "get-url" ? `${PUBLISH_URL}\n` : "origin\n" };
+    if (cmd === "gh" && argv[1] === "api") return { stdout: "false\n" };
     return { stdout: "" };
   };
   const setHead = (s: string) => {
@@ -124,50 +147,58 @@ function parked(reason: string): WorkState {
 // 1 + 2. The run's own push, the lease push after it, and a branch someone else moved.
 {
   const dir = mkdtempSync(path.join(tmpdir(), "push-lease-"));
+  const LIST = pinned(dir);
   try {
-    const f = forge();
-    const first = await run(dir, f.exec);
-    assert(first.ok === true && f.remote.sha === FIRST, "the first push publishes the branch");
-    assert(
-      !f.remote.pushes[0]?.some((a) => a.startsWith("--force-with-lease")),
-      "a branch this run never pushed is pushed without a lease (a plain push)",
-    );
+    await withEnv(LIST.env, async () => {
+      resetDenylistCacheForTests();
+      resetVisibilityCacheForTests();
+      const f = forge();
+      const first = await run(dir, f.exec);
+      assert(
+        first.ok === true && f.remote.sha === FIRST,
+        "the first push publishes the branch",
+      );
+      assert(
+        !f.remote.pushes[0]?.some((a) => a.startsWith("--force-with-lease")),
+        "a branch this run never pushed is pushed without a lease (a plain push)",
+      );
 
-    f.setHead(SECOND);
-    const second = await run(dir, f.exec);
-    assert(second.ok === true, "the rewrite of the branch this run published is pushed");
-    assert(
-      f.remote.pushes[1]?.includes(`--force-with-lease=${BRANCH}:${FIRST}`) === true,
-      "#2393: the second push leases on the exact sha this run pushed",
-    );
-    assert(f.remote.sha === SECOND, "#2393: the remote now holds the rewritten branch");
+      f.setHead(SECOND);
+      const second = await run(dir, f.exec);
+      assert(second.ok === true, "the rewrite of the branch this run published is pushed");
+      assert(
+        f.remote.pushes[1]?.includes(`--force-with-lease=${BRANCH}:${FIRST}`) === true,
+        "#2393: the second push leases on the exact sha this run pushed",
+      );
+      assert(f.remote.sha === SECOND, "#2393: the remote now holds the rewritten branch");
 
-    // Someone else pushes to the branch. The run's next rewrite must not overwrite it.
-    f.remote.sha = OTHER;
-    f.setHead(FIRST);
-    const third = await run(dir, f.exec);
-    assert(
-      third.ok === false && third.failure === "push-refused",
-      "#2393: a branch someone else moved stays refused (the lease protects it)",
-    );
-    assert(f.remote.sha === OTHER, "#2393: the other person's commit is still on the remote");
-    assert(
-      f.remote.pushes[2]?.includes(`--force-with-lease=${BRANCH}:${SECOND}`) === true,
-      "#2393: the lease names the sha this run pushed last, not the remote's current tip",
-    );
-    const reason = third.ok ? "" : third.reason;
-    assert(pushRefusalKind(reason) === "moved", "#2393: a failed lease is classed as moved");
-    const verdict = causeForCycle(parked(reason));
-    assert(
-      /moved/i.test(verdict?.causeReason ?? "") &&
-        !/push protection/i.test(verdict?.causeReason ?? ""),
-      "#2393: the cause says the branch moved, not push protection",
-    );
-    assert(
-      /remote branch/i.test(verdict?.userAction ?? "") &&
-        !/allow the flagged content/i.test(verdict?.userAction ?? ""),
-      "#2393: the action is to look at the remote branch, not to allow flagged content",
-    );
+      // Someone else pushes to the branch. The run's next rewrite must not overwrite it.
+      f.remote.sha = OTHER;
+      f.setHead(FIRST);
+      const third = await run(dir, f.exec);
+      assert(
+        third.ok === false && third.failure === "push-refused",
+        "#2393: a branch someone else moved stays refused (the lease protects it)",
+      );
+      assert(f.remote.sha === OTHER, "#2393: the other person's commit is still on the remote");
+      assert(
+        f.remote.pushes[2]?.includes(`--force-with-lease=${BRANCH}:${SECOND}`) === true,
+        "#2393: the lease names the sha this run pushed last, not the remote's current tip",
+      );
+      const reason = third.ok ? "" : third.reason;
+      assert(pushRefusalKind(reason) === "moved", "#2393: a failed lease is classed as moved");
+      const verdict = causeForCycle(parked(reason));
+      assert(
+        /moved/i.test(verdict?.causeReason ?? "") &&
+          !/push protection/i.test(verdict?.causeReason ?? ""),
+        "#2393: the cause says the branch moved, not push protection",
+      );
+      assert(
+        /remote branch/i.test(verdict?.userAction ?? "") &&
+          !/allow the flagged content/i.test(verdict?.userAction ?? ""),
+        "#2393: the action is to look at the remote branch, not to allow flagged content",
+      );
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
