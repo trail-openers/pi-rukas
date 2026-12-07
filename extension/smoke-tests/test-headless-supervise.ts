@@ -437,8 +437,8 @@ try {
   // (`test-headless-lean-crash-projection.ts`): this file owns the child's answer
   // and its code, that one owns which record the projection reads. A refactor that
   // silently deletes it must fail here as well as there. The suite reaches
-  // `superviseWork` through `lib/dying-child.ts`, which spawns the aborting child
-  // once per file, so the guard pins that the engine option still travels to it.
+  // `superviseWork` through `lib/dying-child.ts`, which spawns a real dying child
+  // per call, so the guard pins that the engine option still travels to it.
   {
     const perEngine = readFileSync(
       path.join(import.meta.dirname, "test-headless-lean-crash-projection.ts"),
