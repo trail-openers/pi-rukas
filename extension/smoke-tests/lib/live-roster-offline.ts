@@ -71,12 +71,10 @@ export const MIN_LISTED_NAMES = 15;
 const BS = String.fromCharCode(92);
 const DQ = String.fromCharCode(34);
 const SQ = String.fromCharCode(39);
-const LBRACK = String.fromCharCode(91);
-const RBRACK = String.fromCharCode(93);
 const STAR = String.fromCharCode(42);
-const SLASH = String.fromCharCode(47);
-const REGEXP_ESCAPES: Record<"s" | "n" | "(" | "{" | "b" | "/" | "*", string> = {
+const REGEXP_ESCAPES: Record<"s" | "S" | "n" | "(" | "{" | "b" | "/" | "*", string> = {
   s: String.fromCharCode(92, 115),
+  S: String.fromCharCode(92, 83),
   n: String.fromCharCode(92, 110),
   "(": String.fromCharCode(92, 40),
   "{": String.fromCharCode(92, 123),
@@ -88,16 +86,30 @@ const REGEXP_ESCAPES: Record<"s" | "n" | "(" | "{" | "b" | "/" | "*", string> = 
 /**
  * One piece of the gap between `pi.registerTool({` and `name:`: whitespace, a
  * `//` line comment (its newline terminator included, so the next line starts
- * clean), or a block comment — which also covers a JSDoc. The block body is
- * "any character that is not a star, or a star": it can only END where a real
- * close follows, so a comment with no close matches nothing at all rather than
- * swallowing the rest of the file, and a JSDoc line of stars stays inside the
- * body instead of eating the terminator.
+ * clean), or a block comment — which also covers a JSDoc. The block body
+ * consumes any character that does not BEGIN the terminator: it can only END
+ * where a real close follows, so a comment with no close matches nothing at
+ * all rather than swallowing the rest of the file, and a JSDoc line of stars
+ * stays inside the body instead of eating the terminator. Slash is an ordinary
+ * body character — the exclusion is the two-character terminator, never `/`
+ * alone — so a URL, a `src/foo.ts` path or a nested opener inside the
+ * documentation stays inside the body. The body is a negated `\s\S` class
+ * under a lookahead, not the shorter character-class spelling of the same
+ * exclusion: the latter would put the comment terminator itself into this
+ * file and make it match its own scanner.
  */
 const BLOCK_OPEN = [REGEXP_ESCAPES["/"], REGEXP_ESCAPES["*"]].join("");
-const BLOCK_BODY = ["(?:", LBRACK, "^", STAR, SLASH, RBRACK, "|", REGEXP_ESCAPES["*"], ")*"].join(
-  "",
-);
+const BLOCK_BODY = [
+  "(?:",
+  "(?!",
+  REGEXP_ESCAPES["*"],
+  REGEXP_ESCAPES["/"],
+  ")[",
+  REGEXP_ESCAPES.s,
+  REGEXP_ESCAPES.S,
+  "])",
+  "*",
+].join("");
 const BLOCK_CLOSE = [REGEXP_ESCAPES["*"], REGEXP_ESCAPES["/"]].join("");
 const LINE_COMMENT = [
   REGEXP_ESCAPES["/"],
@@ -260,7 +272,7 @@ export function scannedRegistrations(srcDir: string): Set<string> {
 
 /** The two live lists as one set, with the lower bound the caller must
  * honour: an empty union means the lists were not read, not that they are
- * legitimately empty. */
+ * legitimately empty. Used by the gate in `test-live-roster-offline.ts`. */
 export function listedNames(
   expected: readonly string[],
   companion: ReadonlySet<string>,

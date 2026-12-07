@@ -36,6 +36,7 @@ import {
   MIN_LISTED_NAMES,
   MIN_REGISTRATIONS,
   listTsFiles,
+  listedNames,
   registeredToolNamesOfText,
   registrationsByFile,
   rosterDiff,
@@ -66,7 +67,7 @@ assert(
   `src scan found ${registered.size} registrations (lower bound ${MIN_REGISTRATIONS}) — a broken scan finds 0`,
 );
 
-const listed = new Set<string>([...EXPECTED_ROSTER, ...COMPANION_TOOLS]);
+const { listed } = listedNames(EXPECTED_ROSTER, COMPANION_TOOLS);
 assert(
   listed.size >= MIN_LISTED_NAMES,
   `the live lists parsed to ${listed.size} names (lower bound ${MIN_LISTED_NAMES}) — an unreadable list file is not an empty one`,
@@ -163,6 +164,16 @@ assert(
 //     Two halves, therefore: the prefix tolerates comments, and this per-file
 //     bound is the sharper vacuity check that catches a scan which reads only
 //     part of what a file registers.
+//
+//     Known residual of the per-file bound: it asks only whether a call-site
+//     file parsed ANY name, so a second unparseable registration in a file
+//     that already has one readable site is invisible here — only block 3's
+//     whole-tree set equality reddens that, and it names the tool rather than
+//     the file.
+//
+//     Known residual outside this diff: a registration written inside a
+//     template literal that begins a line at column 0 counts as a call site,
+//     since REAL_CALL_SITE can only see the line, not the lexical context.
 // ---------------------------------------------------------------------------
 {
   const star = String.fromCharCode(42);
@@ -191,6 +202,25 @@ assert(
     {
       label: "a block comment that itself mentions a registration",
       text: register([`  ${open} e.g. name: "not_a_tool" ${close}`], quoted("m_tool")),
+    },
+    {
+      label: "a block comment whose prose carries slashes",
+      text: register([`  ${open} retry on 429/503 before giving up ${close}`], quoted("p_tool")),
+    },
+    {
+      label: "a block comment with a URL (the slash-in-comment regression)",
+      text: register([`  ${open} see https://example.com/docs ${close}`], quoted("u_tool")),
+    },
+    {
+      label: "a JSDoc that cites a source path",
+      text: register(
+        [`  ${open}${star}`, `   ${star} implemented in src/foo.ts`, `   ${close}`],
+        quoted("d_tool"),
+      ),
+    },
+    {
+      label: "a block comment holding a nested opener and slash-heavy prose",
+      text: register([`  ${open} prose a/b/c ${open} nested ${close}`], quoted("n_tool")),
     },
     {
       label: "a single-quoted name",
