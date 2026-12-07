@@ -65,7 +65,7 @@ The headless-driver guard is registered from that same shared block, and from no
 parent path (`registerParentGuards`) does not register it, so the operator's terminal and the PM
 session keep running the driver. Reads of the build (`--capabilities`, `--help`) and prose that
 merely names the driver are not calls and stay open, behind a wrapper or a runner flag alike — but
-a driver flag that only *precedes* the verb (`pi-rukas-headless --json work 5`) is still a call,
+a driver flag that only *precedes* the verb (`pi-rukas-headless --json work-lean 5`) is still a call,
 and `--capabilities` keeps its exemption whatever follows it only because the entry dispatches it
 before the verb. Shell bodies are followed 12 levels deep, and a body nest past that
 bound is refused on its words; a call behind a program the guard does not strip (the

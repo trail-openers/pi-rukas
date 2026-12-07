@@ -128,7 +128,7 @@ at any depth. What you do
 instead is report to PM, which starts the driver with its own tool (`start_work_driver`,
 `start_plan_driver`, `start_research_driver`, `start_lean_driver`). The one-line form of the rule
 and what it does not cover: [troubleshooting.md](../docs/troubleshooting.md) → "A child's
-`pi-rukas-headless work …` was refused".
+`pi-rukas-headless work-lean …` was refused".
 
 ## Tool Access
 

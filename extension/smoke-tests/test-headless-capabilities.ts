@@ -445,7 +445,7 @@ assert(
   {
     const entry = troubleshooting
       .split("\n### ")
-      .find((s) => s.startsWith(`A child's \`pi-rukas-headless ${"work"} …\` was refused`));
+      .find((s) => s.startsWith(`A child's \`pi-rukas-headless ${"work-lean"} …\` was refused`));
     assert(entry !== undefined, "docs/troubleshooting.md still carries the child-refusal entry");
     if (entry === undefined) throw new Error("the child-refusal entry was removed from the docs");
     // The three refusal examples: a driver flag before the verb, a wrapper inside

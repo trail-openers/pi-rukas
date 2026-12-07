@@ -197,7 +197,7 @@ function execAction(argv: readonly string[], start: number): string[] {
  *
  * The body's words ARE a command, so they get the same wrapper strip the top-level
  * scan gives its own: `unwrap` runs on the body before it is handed back, which is
- * what makes `find . -exec sudo pi-rukas-headless work 5 \;` the same act as the
+ * what makes `find . -exec sudo pi-rukas-headless work-lean 5 \;` the same act as the
  * call without the `sudo`. `unwrap` only strips the LEADING wrappers, which is the
  * right scope here — an unstripped wrapper keeps its word in the list, and
  * `argvCall` reads a head that bash would have execed, not one the walker invented.
@@ -211,7 +211,7 @@ export function execBodies(argvs: readonly (readonly string[])[]): string[][] {
       const body = execAction(words, i + 1);
       if (body.length === 0) continue;
       const { argv, split } = unwrap(body);
-      // `env -S 'pi-rukas-headless work 5'` inside an exec: the payload is a
+      // `env -S 'pi-rukas-headless work-lean 5'` inside an exec: the payload is a
       // command line of its own, so its words are the body (the same reading the
       // walker gives at the top level).
       bodies.push(split ?? argv);

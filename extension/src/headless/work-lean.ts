@@ -1,6 +1,6 @@
 /**
- * headless/work-lean — the lean verb's entry: `pi-rukas-headless work <issue>`
- * and its identical second key `work-lean` (epic #1883, #2837). One run of the
+ * headless/work-lean — the lean verb's entry: `pi-rukas-headless work-lean <issue>`
+ * and its identical second key `work` (epic #1883, #2837). One run of the
  * lean /work engine (`runWorkLean`) on the headless DriverHost, so a host that
  * drives `work` drives the lean pipeline the same way.
  *

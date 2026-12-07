@@ -4,7 +4,7 @@
  * (headless S4, #1024). Entry point for `bin/pi-rukas-headless` and for
  * `pi-rukas run`, which execs it.
  *
- *   pi-rukas-headless work <issue> [--json] [--timeout <minutes>] [--merge <allowed|never>]
+ *   pi-rukas-headless work-lean <issue> [--json] [--timeout <minutes>] [--merge <allowed|never>]
  *                          [--spec-intake <require|derive>] [--unprepared <draft|refuse>]
  *                          [--verify-full <cmd>] [--verify-test <cmd>]
  *                          [--verify-roster <cmd>] [--test-dir <dir> --test-glob <glob>]
@@ -255,7 +255,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     capture = captureStrayOutput();
     return runLeanVerb(verb, rest, await resolveRepoRoot(process.cwd()), capture.write);
   }
-  const usage = `usage: pi-rukas-headless work <issue> [--json] [--timeout <min>] | work-classic <issue...> [--restart] [--continue-pr] [--timeout <min>] [--json] | ${Object.keys(SUBCOMMANDS).join(" | ")} … | --capabilities\n`;
+  const usage = `usage: pi-rukas-headless work-lean <issue> [--json] [--timeout <min>] | work-classic <issue...> [--restart] [--continue-pr] [--timeout <min>] [--json] | ${Object.keys(SUBCOMMANDS).join(" | ")} … | --capabilities\n`;
   process.stderr.write(usage);
   return EXIT.refused;
 }

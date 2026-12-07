@@ -2,8 +2,8 @@
  * headless-driver-guard — the mode-independent `tool_call` hook that refuses a
  * child bash call whose executed program is the headless driver (#2797).
  *
- * The field shape (2026-12-03): a developer child ran the headless work driver
- * for an issue number from its own shell as a probe, believing an environment
+ * The field shape (2026-12-03): a developer child ran the headless driver's work
+ * verb for an issue number from its own shell as a probe, believing an environment
  * variable would make the run safe. No such variable exists, and nothing
  * refused the call: the shared child guard block covered destructive git,
  * issue creation, merge, developer push, memory write, broadcast kill, public
@@ -34,7 +34,7 @@
  *
  * - The operator's own terminal and the PM session: the PARENT path
  *   (`registerPermissionGuard` → `registerParentGuards`) does not register this
- *   guard, so an operator running `pi-rukas-headless work 42` by hand is
+ *   guard, so an operator running `pi-rukas-headless work-lean 42` by hand is
  *   untouched, and the PM's `start_work_driver` / `start_plan_driver` /
  *   `start_research_driver` / `start_lean_driver` / `agents_md_run` /
  *   `dispatch_lens_review` tools run the driver in-process, never through bash.

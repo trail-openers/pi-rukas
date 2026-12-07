@@ -9,9 +9,10 @@
  *
  * ## Why a flag before the verb cannot end the search
  *
- * `pi-rukas-headless --json work 5` starts the work driver exactly as
- * `pi-rukas-headless work 5 --json` does: `main()` reads `argv[0]` as the verb
- * only to dispatch, and a caller may put its switches anywhere. A finder that
+ * `pi-rukas-headless --json work-lean 5` starts the work driver exactly as
+ * `pi-rukas-headless work-lean 5 --json` does: `main()` reads `argv[0]` as the verb
+ * only to dispatch (`work` is that verb's identical second key, so either spelling
+ * reaches the same entry), and a caller may put its switches anywhere. A finder that
  * stopped at the first `-` refused one spelling and passed the other, which is
  * how a flag hid the call. So every flag is stepped over, and a flag whose operand
  * is the following word ({@link CLI_VALUE_FLAGS}) steps over that too — an unknown
@@ -28,7 +29,7 @@
  * help dispatch of its own, so the word behind them is the verb it will dispatch,
  * and `pi-rukas-headless --help plan` is a plan run with a stray flag. Anywhere
  * but first, even `--capabilities` is just a flag, which is why
- * `pi-rukas-headless --json --capabilities work` refuses.
+ * `pi-rukas-headless --json --capabilities work` refuses just as `work-lean` does.
  */
 import { isDriverVerb } from "./headless-driver-command.ts";
 
@@ -50,8 +51,9 @@ export const READ_FLAGS = new Set(["--capabilities", "--help", "-h"]);
  * nothing (its operand is then a non-verb word, which is a pass either way); a
  * missed operand costs a real miss, because that operand then sits in verb
  * position while the CLI takes `argv[0]` as the verb —
- * `pi-rukas-headless --unprepared work 5` is the run `work 5` and the guard has
- * to read it that way.
+ * `pi-rukas-headless --unprepared work-lean 5` is the run `work-lean 5` and the guard has
+ * to read it that way (`work` and `work-lean` are the same verb, and the guard reads
+ * whichever word the caller typed).
  */
 export const CLI_VALUE_FLAGS = new Set([
   // work-lean (`WORK_LEAN_VALUE_FLAGS`, and the caller's verify options of #2806).
