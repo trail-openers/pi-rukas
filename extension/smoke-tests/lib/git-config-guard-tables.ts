@@ -32,7 +32,7 @@
  * issue's open point named, and the binding resolution settled.
  */
 
-import { ENV_ALLOWED, ENV_CLOSED, ENV_REFUSED } from "./git-config-env-rows.ts";
+import { ENV_ALLOWED, ENV_REFUSED } from "./git-config-env-rows.ts";
 
 /** The directory roles a row's `@<role>` placeholder can name. */
 export type TargetRole =
@@ -246,10 +246,10 @@ export const FAIL_CLOSED: RefuseRow[] = [
     command: "env -i GIT_DIR=@outside/.git git config user.name j",
     cwd: "outside",
   },
-  // The `env` split-string family lives in its own module: the payload is a command line,
-  // and its rows outnumber what this table can hold inside its cap.
+  // The `env` split-string family lives in its own module: the flag's operand is a command
+  // line the scan does not read, so its rows outnumber what this table can hold inside its
+  // cap, and every one of them is a fail-closed refusal or an allowed arm of the same rule.
   ...ENV_REFUSED,
-  ...ENV_CLOSED,
   {
     label: "a GIT_DIR naming a plain directory that holds no repository",
     command: "GIT_DIR=@nonrepo git config user.name j",

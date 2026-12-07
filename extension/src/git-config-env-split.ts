@@ -1,215 +1,191 @@
 /**
- * git-config-env-split — the `env -S` / `env --split-string` payload of a simple
- * command (#2880).
+ * git-config-env-split — the fail-closed rule for `env`'s split-string flag (#2880).
  *
- * `env -S <string>` re-splits its operand on whitespace and execs the words it gets,
- * so `env -S 'GIT_DIR=<checkout>/.git git config user.name x'` IS a shared-config
- * write. A word-scanner that treats the flag as an option taking a value walks past
- * the operand and sees no git at all: the write runs, unchecked. The payload is
- * therefore a command line, and the caller asks about it as one — see
- * {@link splitStringCommand} for what the caller receives and why.
+ * `env -S <string>` / `env --split-string <string>` re-splits its operand on whitespace
+ * and execs the words it gets, so `env -S GIT_DIR=<checkout>/.git git config user.name x`
+ * IS a shared-config write. The flag has no one shape: spaced (`env -S '…'`), glued
+ * (`env -S'…'`, which the shared lexer hands over as the single word `-Sgit config …`
+ * once it consumed the quotes), bare-flag-with-assignment-word (`env -S GIT_DIR=… git
+ * …`), long, abbreviated, and inside a cluster (`-iS`). Four rounds of this guard judged
+ * the payload — extracting it, un-quoting it, lexing it, asking its legs — and each round
+ * found another spelling whose payload the judge read as nothing: a spaced payload, a
+ * glued payload, and then the bare flag whose next word is an assignment, where the judge
+ * saw no command at all and env execs one. Judging the payload was the wrong abstraction.
  *
- * The scan stops at the FIRST payload it meets. `env` execs one program: words after
- * the payload are operands of the payload's own command, never commands of their own,
- * and a scan that read them as further options of `env` would be reading words `env`
- * already re-tokenised. The same scan serves the spaced spelling (`env -S 'git …'`) and
- * the glued one (`env -S'git …'`), so `env -sS 'git config …'` — which env really does
- * exec, its `-s` being the system-wide config flag — is judged as the write it is.
+ * The rule is now structural and asks nothing of the payload's MEANING:
  *
- * ## The glued spelling, and the arm that fails closed
+ * - scan env's own options, stopping at the first word that is neither an option nor an
+ *   `NAME=` assignment (that word is env's command, and anything after it is its argument —
+ *   `env FOO=1 git status -S` and `git log -S foo` carry no env flag);
+ * - a split-string flag in ANY spelling ends the scan — the spaced flag, an abbreviation
+ *   of `--split-string` down to `--sp`, or a short cluster carrying `S` (`-S`, `-iS`,
+ *   `-Sgit config …`);
+ * - if the same simple command — the flag word itself, every word after it, and the
+ *   flag's own operand text — mentions `git` as a word or as a substring of a word, the
+ *   call is an unreadable git call and the caller refuses it.
  *
- * The shared lexer consumes the quotes, so `env -S'git config user.name x'` arrives as
- * ONE word, `-Sgit config user.name x` — letters, then `S`, then a payload carrying its
- * own spaces. That word is the same flag with its operand written inline: the letters
- * before the `S` are env's own options (`-i`, `-0`, `-n` — none of them the start of an
- * operand), and everything after it is the payload, minus ONE matching pair of quotes
- * when the child typed one. It is judged exactly as the spaced spelling is, so a
- * `GIT_DIR=` or `-C` inside it counts, a nested `env -S` recurses, and a chain leg
- * inside it is judged leg by leg.
+ * An `env -S` whose command mentions no `git` stays allowed, and so does any `env` call
+ * without a split-string flag: the non-`-S` command-word assignment arm
+ * (`env GIT_DIR=… git config …`) is still resolved normally, by
+ * `commandEnvAssignments` in `git-config-command-env.ts`.
  *
- * A payload the scan CANNOT read — empty, or one opening on a `$`/quote the shell was
- * asked to substitute — is a different matter from no payload at all. `SPLIT_FLAG_SHAPE`
- * still says the word is a split-string flag, and when that word also names `git` the
- * call is reported unreadable (`{@link splitFlagCarryingGit}`) and the caller refuses
- * it. A flag this module knows can exec a command line, in a spelling it cannot read,
- * then costs a blocked call rather than an ungated write into the shared config.
+ * ## The accepted cost
+ *
+ * The rule reads words, not meaning, so it refuses a call that writes nothing. A read
+ * through the flag — `env -S'git config --get user.name'` — is refused; so is a write
+ * aimed at a verified repository outside the checkout (`env -S GIT_DIR=<outside>/.git
+ * git config …`), because a word-scan cannot tell which repository an assignment names.
+ * `env -S` exists for shebang lines and no agent here needs it, so the cost of the
+ * over-refusal is one re-typed command — `git` directly, or the spaced non-`-S` spelling
+ * the resolver does judge. The guard never pays the other price: a spelling it read as
+ * nothing while env wrote `.git/config`.
  */
 
 import type { Word } from "./write-fence-bash-lex.ts";
+import { commandName } from "./write-fence-bash-split.ts";
 
 /**
- * A short option cluster that carries `S`, the `--split-string` flag: `-S`, `-iS`,
- * `-0S`, in any order among the other letters — the reading env's own getopt gives a
- * cluster, and the same shape `ENV_SPLIT` in `bash-destructive-write.ts` uses.
+ * An abbreviation of `--split-string` that env accepts: a `--` prefix of the long name
+ * carrying at least `--sp`. A word past the real name (`--splitx`) is not a prefix of it,
+ * and env rejects the word rather than splitting anything.
  */
-const ENV_SPLIT_SHORT = /^-[A-Za-z]*S[A-Za-z]*$/;
+const SPLIT_LONG = /^--s(p(?:l(?:i(?:t(?:-(?:s(?:t(?:r(?:i(?:n(?:g)?)?)?)?)?)?)?)?)?)?)?$/;
 
 /**
- * The same flag with its operand GLUED to it, which is what the lexer hands over for
- * `env -S'git config user.name x'` once it consumed the quotes: the letters are env's
- * options, and the group after the `S` is the payload.
+ * A short cluster carrying `S` — the flag in any of its glued spellings: `-S`, `-iS`,
+ * `-SVALUE`, `-iSVALUE`, `-0S`, `-Sn`, and the one word the lexer produces for
+ * `env -S'git config x'`. An option word beginning with any letter before `S` other than
+ * `S` itself — `-s`, `-v`, `-i`, `-0`, `-n` — is env's own flag and mentions no operand.
  */
-const GLUED_PAYLOAD = /^-[A-Za-z0-9]*S(.+)$/s;
+const SPLIT_CLUSTER = /^-[A-Za-z0-9]*S/;
+
+/** The operand the long flag carries on its own letters. */
+const LONG_INLINE = /^--split-string=(.*)$/s;
 
 /**
- * Whether a word is a split-string flag at all, in any spelling and whether or not its
- * payload could be read — the question the fail-closed arm asks. The letters before the
- * `S` of a short cluster are env's own options and the letters after it are read as
- * options too, so the payload is what follows the FINAL `S` and is captured here.
+ * Whether one word of env's option prefix is a split-string flag in some spelling.
+ *
+ * The word's TEXT is the whole question: an option word beginning with a capital `S`
+ * carries everything after that `S` as the string env will split, and an abbreviation of
+ * the long name takes its operand from the next word or after its own `=`.
  */
-const SPLIT_FLAG_SHAPE = /^-[A-Za-z]*S(.*)$|^--split-string\b/;
-
-/** A leading `NAME=`: env assigns such a word and never reads it as one of its options. */
-const ASSIGNMENT_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*=/;
-
-/** One matching pair of quotes around a whole word — what the child typed, not what env saw. */
-const QUOTED_WHOLE = /^["'](.*)["']$/s;
-
-/** The long option, bare (`--split-string STRING`) or with its value after `=`. */
-const ENV_SPLIT_LONG = /^--split-string(?:=.*)?$/;
-
-/** A payload that opens with something the shell was asked to expand is not a literal command line. */
-const DYNAMIC_START = /^["'$`\\|&<>(){}\[\s]/;
-
-/** A word env reads as its OWN assignment (`GIT_DIR=x`) rather than a split string. */
-const ASSIGNMENT_SHAPE = /^[A-Za-z_][A-Za-z0-9_]*=[^\s]*$/;
-
-/** What {@link splitStringCommand} found: the payload to judge, and the words behind it. */
-export interface EnvSplitCommand {
-  /** The payload — a command line as its own text. */
-  payload: string;
-  /** The words after the payload, which are operands of the payload's command. */
-  tail: readonly Word[];
+function splitFlagWord(text: string): boolean {
+  return text.startsWith("--")
+    ? SPLIT_LONG.test(text) || LONG_INLINE.test(text)
+    : SPLIT_CLUSTER.test(text);
 }
 
+/** env options that take a separate word (`VALUE_OPTIONS.env`), whose value follows them. */
+const OPTION_WITH_VALUE = new Set([
+  "-u",
+  "--unset",
+  "-C",
+  "--chdir",
+  "-f",
+  "--file",
+  "-S",
+  "--split-string",
+  "-a",
+  "--argv0",
+]);
+
+/** Words before the command word that the shell never runs: an assignment, or a keyword. */
+const ASSIGNMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/** Keywords that precede a simple command without being one (`bash-destructive-write.ts`). */
+const SHELL_KEYWORD = new Set([
+  "if",
+  "then",
+  "else",
+  "elif",
+  "do",
+  "while",
+  "until",
+  "{",
+  "}",
+  "!",
+  "time",
+]);
+
+/** Runners that sit in front of a command without taking an operand of their own here. */
+const RUNNERS = new Set([
+  "command",
+  "builtin",
+  "exec",
+  "nohup",
+  "sudo",
+  "doas",
+  "nice",
+  "setsid",
+  "time",
+  "watch",
+]);
+
 /**
- * The command line an `env` split-string flag carries in these words, or `undefined`
- * when they carry none.
+ * The words of the simple command that are env's OWN: everything from the head through the
+ * last word of env's option prefix — options, `NAME=` assignments, and the split-string flag
+ * with its operand, spaced or glued — past the assignments, keywords and runner wrappers
+ * (`command`, `builtin`, `sudo`, …) that stand before a command word without being one. The
+ * scan stops at the first word that is neither an option nor an assignment: that word is the
+ * command env runs (or, behind a split-string flag, the first word of the payload's command
+ * line), and everything after it belongs to what env execs, not to env. Stopping there is
+ * what keeps `env FOO=1 git status -S` from reading git's own `-S` as an env flag.
  *
- * The payload is what the flag carries — after `=` in the long spelling, after the
- * letters in the short one — or the NEXT word when the flag stands bare. Three shapes
- * are no payload:
- *
- * - an EMPTY payload (`env -S ''`) execs nothing, so there is no command to judge;
- * - a payload opening with `$`, a backtick, a quote or a metacharacter is text the
- *   shell had been asked to expand, so the words env would exec are not settled by
- *   this scan — and lexing such a payload would produce a call whose `git` word is the
- *   literal `$HOME`, judged against a repository nobody typed;
- * - an `=` payload shaped like an assignment (`--split-string=GIT_DIR=x`) is a word
- *   env reads as an assignment of its OWN, never as a split string, so it execs no
- *   command line.
- *
- * What the scan could NOT read is not the same as what it read as nothing: the caller
- * asks {@link splitFlagCarryingGit} about those words and refuses the call. The bare
- * flag whose operand follows it is the one shape that is legitimately payload-less
- * (`{@link splitFlagBare}`), because env then re-splits the words the caller already
- * sees — a `git` among them is judged, and one after a flag env never execs (`-0S`,
- * `-Sn`) is not a write.
+ * `env` is recognised however it is named — bare, `/usr/bin/env`, `\env`.
  */
-export function splitStringCommand(words: readonly Word[]): EnvSplitCommand | undefined {
-  for (let k = 0; k < words.length; k++) {
-    const w = words[k];
-    if (w === undefined) break;
-    if (!w.text.startsWith("-")) continue;
-    if (ENV_SPLIT_LONG.test(w.text)) {
-      const value = w.text.slice("--split-string".length + 1);
-      if (w.text.includes("=")) {
-        if (isPayload(value)) return { payload: value, tail: words.slice(k + 1) };
-        continue;
-      }
-      // The bare flag takes its payload from the next word.
-      const next = words[k + 1];
-      if (next !== undefined && isPayload(next.text)) {
-        return { payload: next.text, tail: words.slice(k + 2) };
-      }
+function envOwnWords(words: readonly Word[]): Word[] {
+  const own: Word[] = [];
+  let k = 0;
+  // Words before the command: assignments and keywords the shell never runs, then runners
+  // (`command`, `builtin`, `sudo`, …) which take no operand of their own here, so
+  // `command env -S …` is the same `env` call. The walk stops at the command word, which
+  // must be env — however named — or this is not an `env` call at all.
+  while (k < words.length) {
+    const text = words[k]?.text ?? "";
+    if (ASSIGNMENT_WORD.test(text) || SHELL_KEYWORD.has(text) || RUNNERS.has(commandName(text))) {
+      k++;
       continue;
     }
-    if (!ENV_SPLIT_SHORT.test(w.text)) {
-      // The glued spelling: the lexer consumed the quotes, so the flag and its operand
-      // are one word. env reads the letters as its options and the text after the FINAL
-      // `S` as the string to split, and a scan that only matched a WHOLE-cluster word
-      // walked past the payload entirely — every write typed inside `env -S'git
-      // config …'` ran unchecked. The quotes the child typed are stripped, then the
-      // payload is judged as its own command line exactly as the spaced spelling is.
-      const glued = GLUED_PAYLOAD.exec(w.text)?.[1];
-      if (glued !== undefined) {
-        const inner = QUOTED_WHOLE.exec(glued)?.[1] ?? glued;
-        if (isPayload(inner)) return { payload: inner, tail: words.slice(k + 1) };
-      }
-      continue;
-    }
-    // The payload is everything after the final `S` of the cluster — including any
-    // letters, since `env -sS 'git …'` really does exec its operand (`-s` is env's own
-    // system-config flag). The cluster's LAST `S` is the flag, so the scan reads back
-    // from the end rather than matching an empty character class for “everything”.
-    const at = w.text.lastIndexOf("S");
-    const inline = at < 0 ? "" : w.text.slice(at + 1);
-    if (inline === "") {
-      // The bare flag takes its payload from the next word.
-      const next = words[k + 1];
-      if (next !== undefined && isPayload(next.text)) {
-        return { payload: next.text, tail: words.slice(k + 2) };
-      }
-      continue;
-    }
-    if (isPayload(inline)) return { payload: inline, tail: words.slice(k + 1) };
+    break;
   }
-  return undefined;
+  if (commandName(words[k]?.text ?? "") !== "env") return [];
+  const at = k;
+  for (; k < words.length; k++) {
+    const w = words[k] as Word;
+    own.push(w);
+    // The head is env itself; behind it run options and the assignments env applies. A
+    // valued option (`-u NAME`, `-C DIR`, `-S STRING`) contributes its value as the next
+    // word, an ordinary word the scan would stop at — so the option word that takes a
+    // value, and the word after it, both count as env's own. `-S` and `--split-string` sit
+    // on that list: their operand is env's own text, and the words behind it are the
+    // payload's command line.
+    if (k > at && !w.text.startsWith("-") && !ASSIGNMENT_WORD.test(w.text)) break;
+    if (k > at && OPTION_WITH_VALUE.has(w.text)) k++;
+  }
+  return own;
 }
 
-/** Whether this text is a command line env would exec, rather than nothing or an expansion. */
-function isPayload(value: string): boolean {
-  return value !== "" && !DYNAMIC_START.test(value) && !ASSIGNMENT_SHAPE.test(value);
-}
-
-/**
- * Whether these words carry a split-string flag whose text names `git`.
- *
- * The caller asks this only of an `env` call whose flag it could NOT turn into a
- * payload: env re-splits such a flag's operand and execs the words it gets, so an
- * unreadable payload is a command line the scanner failed on, not one that runs nothing,
- * and refusing it is the difference between a blocked call and an ungated write into the
- * shared config. Two shapes are excluded because env execs no command line there:
- *
- * - the bare flag whose operand follows it (`{@link splitFlagBare}`) — its words are
- *   visible, so the caller judges them rather than refusing them blind;
- * - a cluster whose payload is only more option letters (`-0S`, `-Sn`): `0` and `n` are
- *   env's own options, which is why the real `env -0S 'git config …'` prints the
- *   environment instead of writing it. The letters after the `S` are read as options
- *   too, so any other character there is the operand.
- *
- * A word env reads as its own assignment (`FOO=-Sgit`) is excluded as well: env never
- * reads it as an option, so it execs nothing.
- */
-export function splitFlagCarryingGit(words: readonly Word[]): boolean {
-  if (splitFlagBare(words) !== undefined) return false;
-  return words.some((w) => {
-    if (w === undefined || ASSIGNMENT_PREFIX.test(w.text)) return false;
-    if (w.text.startsWith("--")) {
-      return SPLIT_FLAG_SHAPE.test(w.text) && w.text.includes("git");
-    }
-    const afterS = /^-[A-Za-z0-9]*S(.+)$/s.exec(w.text)?.[1];
-    return (
-      afterS !== undefined &&
-      afterS !== "" &&
-      !/^[\w]*$/.test(afterS) && // only more option letters after the S: no operand at all
-      afterS.includes("git")
+export function envSplitStringMentionsGit(words: readonly Word[]): boolean {
+  if (envOwnWords(words).some((w) => splitFlagWord(w.text))) {
+    // The flag is here. The call's own words settle the answer: the flag word itself (which
+    // carries its operand when the quotes were glued), every word behind it (which the flag's
+    // command receives, including an assignment word standing bare after `-S`), and the
+    // operand the long flag carries after its own `=`.
+    return words.some(
+      (x) => x.text.includes("git") || LONG_INLINE.exec(x.text)?.[1]?.includes("git") === true,
     );
-  });
+  }
+  return false;
 }
 
 /**
- * The words behind a split-string flag that stands BARE — its operand in the next word
- * rather than glued to it — or `undefined` when no such flag is here. env takes its
- * string from the following word, so those words ARE the payload and the caller judges
- * them: the one arm where a flag with no inline payload is not an unreadable one.
+ * Whether one word is `env`'s split-string flag in any spelling: the long name, an
+ * abbreviation of it down to `--sp` (bare, or carrying its value after `=`), or a short
+ * cluster carrying `S` (`-S`, `-iS`, `-SVALUE`, `-iSVALUE`, and the glued word the lexer
+ * produces for `env -S'…'`). Exported for `leadingAssignments`
+ * (`git-config-command-env.ts`), which stops its scan where the flag is met: the words
+ * behind it are env's operand, re-tokenised by env and not words the shell wrote.
  */
-export function splitFlagBare(words: readonly Word[]): readonly Word[] | undefined {
-  const at = words.findIndex(
-    (w) => w !== undefined && !ASSIGNMENT_PREFIX.test(w.text) && BARE_FLAG.test(w.text),
-  );
-  return at < 0 ? undefined : words.slice(at + 1);
+export function isSplitStringFlag(text: string): boolean {
+  return text.startsWith("-") && splitFlagWord(text);
 }
-
-/** A split-string flag with no operand of its own: `env -S STRING`, `env --split-string STRING`. */
-const BARE_FLAG = /^(?:--split-string|[A-Za-z0-9]*S)$/;

@@ -61,7 +61,7 @@
  */
 
 import { commandEnvAssignments } from "./git-config-command-env.ts";
-import { splitFlagCarryingGit, splitStringCommand } from "./git-config-env-split.ts";
+import { envSplitStringMentionsGit } from "./git-config-env-split.ts";
 import { decodedBodies, execBodies } from "./headless-driver-bodies.ts";
 import type { Word } from "./write-fence-bash-lex.ts";
 import { lex } from "./write-fence-bash-lex.ts";
@@ -352,10 +352,11 @@ export interface GitCallFound {
  * commands by the fence's own splitter and each is stripped to its command word;
  * shell bodies (`bash -c '…'`, `eval`, `parallel '…'`, `su -c`) and `find -exec`
  * actions are decoded and asked as commands of their own, which is the shape a
- * word-stripping scan alone misses. An `env -S <string>` / `env --split-string
- * <string>` payload is a command line of its own — env re-splits its operand and execs
- * the words it gets, so `env -S 'GIT_DIR=… git config user.name x'` really does write
- * — and it is asked the same way, its own assignments included. A command that does not
+ * word-stripping scan alone misses. An `env` call carrying the split-string flag
+ * (`-S`, `--split-string`, glued or abbreviated) whose words mention `git` yields one
+ * `unlexable` call too: env re-splits the flag's operand and execs the words it gets, so
+ * that operand is a command line this scan does not read — a `git` anywhere near the flag
+ * is refused, not judged (`git-config-env-split.ts`). A command that does not
  * lex (an unterminated quote, substitution or ANSI-C string) yields one `unlexable`
  * call: the caller refuses rather than guessing its shape, because a command that will
  * not parse is not a command the guard can clear.
@@ -379,18 +380,14 @@ export function gitCalls(command: string): GitCallFound[] {
 
 /** The git invocations of one simple command's words, and of the shell bodies its head runs. */
 function collect(words: Word[], out: GitCallFound[]): void {
-  // `env -S <string>` — in every spelling, spaced, long, or GLUED into the flag itself —
-  // re-splits its operand and execs the words it gets, so the payload is a command line
-  // and not an argument, and asking about it AS a command reports the assignments it
-  // carries through the same path the bare `GIT_DIR=… git …` spelling uses. Words after
-  // it are operands of the payload's own command: env execs one program.
-  const split = splitStringCommand(words);
-  if (split !== undefined) {
-    out.push(...gitCalls([split.payload, ...split.tail.map(quoteWord)].join(" ")));
-    return;
-  }
-  // A flag unreadable as a payload, on an `env` call naming `git`, reports unlexable.
-  if (base(words[0]?.text ?? "") === "env" && splitFlagCarryingGit(words)) {
+  // The fail-closed rule for `env`'s split-string flag: an `env` call (`env`, `/usr/bin/env`,
+  // `command env`, `\env` — whatever `stripPrefix` below walks past) carrying the flag in ANY
+  // spelling and MENTIONING `git` anywhere in its words is an unreadable git call. The flag's
+  // operand is a command line env re-splits and execs, and a scan that JUDGED that operand was
+  // wrong four times over — spaced payload, glued payload, bare flag with an assignment word —
+  // each round finding a spelling whose payload read as nothing while env wrote `.git/config`.
+  // Nothing here reasons about what the payload runs; see `git-config-env-split.ts`.
+  if (envSplitStringMentionsGit(words)) {
     out.push({ args: [], chdir: [], env: {}, dyn: true, unlexable: true });
     return;
   }
@@ -411,9 +408,6 @@ function collect(words: Word[], out: GitCallFound[]): void {
     out.push(...gitCalls(body.map((t) => `'${t.replace(/'/g, "'\\''")}'`).join(" ")));
   }
 }
-
-/** Shell-quote one word, so the re-split payload sees it as the same single word. */
-const quoteWord = (w: Word): string => `'${w.text.replace(/'/g, "'\\''")}'`;
 
 /**
  * Whether a git global option consumes the word after it.
