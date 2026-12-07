@@ -17,7 +17,7 @@
 import { realpathSync } from "node:fs";
 import { FAILURE_LINE_SCAN_MAX, failureLines } from "../work-driver-verify-failures.ts";
 import { splitLines } from "../work-driver-verify-support.ts";
-import { clipName } from "./verify-baseline-arm.ts";
+import { PREEXISTING_NAME_MAX_CHARS } from "./state-outcome-maps.ts";
 import type { BaseProbe } from "./verify-baseline.ts";
 
 /**
@@ -192,7 +192,10 @@ export function baselineExcuse(opts: {
   const matched = failureLinesOf(headStream)
     .map((line) => stripRoot(line, headRoot))
     .filter((line) => line.length > 0);
-  if (matched.length === 0 || matched.some((line) => /\p{Cc}/u.test(clipName(line))))
+  if (
+    matched.length === 0 ||
+    matched.some((line) => /\p{Cc}/u.test(line.slice(0, PREEXISTING_NAME_MAX_CHARS)))
+  )
     return { kind: "refused" };
   return { kind: "excused" };
 }

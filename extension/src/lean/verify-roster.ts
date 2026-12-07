@@ -10,11 +10,11 @@ import { NO_HOOKS } from "./specify-reset.ts";
 import type { ProjectRosterRecord } from "./state-outcome-maps.ts";
 import {
   PREEXISTING_NAMES_CAP,
+  PREEXISTING_NAME_MAX_CHARS,
   ROSTER_FILES_CAP,
   ROSTER_NAMES_CAP,
   projectRosterProblem,
 } from "./state-outcome-maps.ts";
-import { clipName } from "./verify-baseline-arm.ts";
 import { probeWorktreePath } from "./verify-baseline.ts";
 import { listProjectTestFilesAtBase, undeliveredDeps } from "./verify-roster-base.ts";
 import {
@@ -304,7 +304,7 @@ function dedupe(names: readonly string[]): string[] {
   for (const name of names) {
     if (name === "" || seen.has(name)) continue;
     seen.add(name);
-    out.push(clipName(name));
+    out.push(name.slice(0, PREEXISTING_NAME_MAX_CHARS));
   }
   return out;
 }
