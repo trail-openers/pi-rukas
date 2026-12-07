@@ -31,6 +31,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { assertCount } from "./assert-rig.ts";
+import { gitGlobalOptionSpan } from "./hygiene-rig-config.ts";
 import { rigGitCall } from "./hygiene-rig-git.ts";
 import {
   foldOutstanding,
@@ -119,33 +120,41 @@ function captureRows<T>(
  * for the two verbs that write `remote.<name>.url`. Anything else is NO key — `null`, which the callers
  * below treat as "this call cannot be verified", never as "nothing was written".
  *
- * The accepted boundary, stated rather than left to a heuristic: a flag-prefixed config call
- * (`git config --global user.name t`, `git config --file <path> …`) is refused a key. Telling a key
- * apart from the value a value-taking flag carries needs git's own option table, and a wrong guess there
- * reproduces exactly the false "nothing was written" this helper must never produce. `null` is the safe
- * answer: the probe reports the call unverified. No rig performs such a call (see `rigConfigSteps` in
- * the fence's suite), and `test-rig-fence-probe-keys.ts` pins both the arms that DO name a key and the
- * flag forms that must not.
+ * The accepted boundary, stated rather than left to a heuristic: a config call carrying a flag AFTER
+ * the verb (`git config --global user.name t`, `git config --file <path> …`) is refused a key. Telling a
+ * key apart from the value a value-taking flag carries needs git's own option table, and a wrong guess
+ * there reproduces exactly the false "nothing was written" this helper must never produce. `null` is the
+ * safe answer: the probe reports the call unverified. No rig performs such a call (see `rigConfigSteps`
+ * in the fence's suite), and `test-rig-fence-probe-keys.ts` pins both the arms that DO name a key and the
+ * flag forms that must not. Git's GLOBAL options BEFORE the verb (`-c k=v`, `-C <dir>`) are different —
+ * they are skipped, so the key of `git -c a=b config user.name t` is still `user.name`; without the skip
+ * the read-back would probe nothing for the very calls the fence classifies as writes.
  */
 export function keyOf(argv: readonly string[]): string[] | null {
-  if (argv[0] === "config") {
+  // Git's global options come before the verb, so `-c k=v config user.name x` is a config call and a
+  // reader that keyed on argv[0] would never probe the key it writes. An unclassifiable leading flag
+  // gets no key, which `probe` reads as unverified — the conservative direction.
+  const span = gitGlobalOptionSpan(argv);
+  if (span === null) return null;
+  const rest = argv.slice(span);
+  if (rest[0] === "config") {
     // git's `--key=<value>` form is the unambiguous one, and where the call carries exactly one such
     // clause that is the key, whatever flags sit around it.
-    const assignments = argv.filter((a) => a.includes("="));
+    const assignments = rest.filter((a) => a.includes("="));
     if (assignments.length === 1) return [assignments[0] as string];
     // git's three-argument form: `config [<flags>] <key> <value>`, the key sitting immediately after
     // the verb. Anchored on the verb rather than on "the unflagged arguments", because a flag that TAKES
     // a value (`--file <path>`, `--blob <rev>`) puts an unflagged path in front of the key, and a
     // positional scan would hand that path back as a key git never writes.
-    const verb = argv[1];
+    const verb = rest[1];
     if (assignments.length === 0 && verb !== undefined && !verb.startsWith("-")) {
       return [verb];
     }
     return null;
   }
-  if (argv[0] === "remote") {
-    const verb = argv[1] ?? "";
-    const name = argv[2] ?? "";
+  if (rest[0] === "remote") {
+    const verb = rest[1] ?? "";
+    const name = rest[2] ?? "";
     return verb === "add" || verb === "set-url" ? [`remote.${name}.url`] : null;
   }
   return null;

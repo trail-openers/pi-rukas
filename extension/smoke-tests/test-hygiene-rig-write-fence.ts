@@ -183,6 +183,35 @@ async function runRigSteps(dir: string): Promise<string[]> {
     capped.kind === "refused",
     `capped, the rig runs no git at all against the unfinished directory and nothing lands anywhere (${capped.detail.slice(0, 80)} / ${capped.kind})`,
   );
+  // The same write with git's global options in front of it. The classifier used to read argv[0], saw
+  // `-c` and called it a read — the fence never ran and git walked out of the temp tree. A mutant that
+  // judges the subcommand at argv[0] reddens this row and nothing else here, because every other write
+  // in the file is spelled with its verb first. `rigStep` verifies the refusal through git's own read-back
+  // of `user.name` in the target and in the enclosing config, and the two rows below re-read the enclosing
+  // `.git/config` outright: git's bytes, not the rig's account, are the evidence.
+  const flagPrefixed = ["-c", "user.name=tester", "config", "user.name", "tester"];
+  const outsideBefore = readFileSync(path.join(enclosing.dir, ".git", "config"), "utf8");
+  const flagged = await rigStep(notARepo, flagPrefixed, gitIn);
+  if (flagged.kind === "refused") verified++;
+  assert(
+    flagged.kind === "refused",
+    `a config write behind git's global options is refused too, not waved through as a read (${flagged.kind} / ${flagged.detail.slice(0, 80)})`,
+  );
+  assert(
+    readFileSync(path.join(enclosing.dir, ".git", "config"), "utf8") === outsideBefore,
+    "and the flag-prefixed write left the enclosing .git/config byte-identical — argv[0] would have run it",
+  );
+  const flaggedDir = ["-C", notARepo, "config", "user.name", "tester"];
+  const flagged2 = await rigStep(notARepo, flaggedDir, gitIn);
+  if (flagged2.kind === "refused") verified++;
+  assert(
+    flagged2.kind === "refused",
+    `a config write behind -C <dir> is refused as well (${flagged2.kind} / ${flagged2.detail.slice(0, 80)})`,
+  );
+  assert(
+    readFileSync(path.join(enclosing.dir, ".git", "config"), "utf8") === outsideBefore,
+    "and after the -C form the enclosing .git/config is still byte-identical",
+  );
   assert(
     readFileSync(path.join(enclosing.dir, ".git", "config"), "utf8") === before,
     "and after both probes the enclosing repository's .git/config is still byte-identical",

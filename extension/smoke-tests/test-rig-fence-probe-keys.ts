@@ -24,6 +24,7 @@
  * green this file exists to refuse.
  */
 
+import { gitGlobalOptionSpan, writesRepoConfig } from "./lib/hygiene-rig-config.ts";
 import { keyOf, probe } from "./lib/rig-fence-probe.ts";
 
 let exit = 0;
@@ -103,6 +104,117 @@ const json = (v: unknown): string => JSON.stringify(v);
   check(
     (await probe("/tmp/d", ["config", "user.name", "tester"], quiet)) === null,
     "a named key with nothing written reads back null, which is what a genuine refusal looks like",
+  );
+}
+
+// ── 4. Git's global options before the verb do not hide a write. ───────────────────────────
+//
+// Git parses global options ahead of the subcommand, so the verb is not necessarily argv[0]. A
+// classifier that looked only at argv[0] called every call below a read and ran it ungated — the fence
+// skipped a config write because of a `-c` in front of it. The reads in the same block pin that the
+// skip is not just "anything starting with a dash is a write".
+{
+  const writes: Array<readonly string[]> = [
+    ["-c", "protocol.version=2", "config", "user.name", "x"],
+    ["-cuser.name=tester", "config", "user.name", "x"],
+    ["-C", "dir", "config", "user.name", "x"],
+    ["--git-dir=repo/.git", "config", "user.name", "x"],
+    ["--git-dir", "repo/.git", "config", "user.name", "x"],
+    ["--work-tree=repo", "config", "user.name", "x"],
+    ["--work-tree", "repo", "config", "user.name", "x"],
+    ["--namespace", "ns", "config", "user.name", "x"],
+    ["--exec-path", "/usr/lib/git-core", "config", "user.name", "x"],
+    ["--super-prefix", "", "config", "user.name", "x"],
+    ["--config-env", "GIT_DIR=ENVVAR", "config", "user.name", "x"],
+    ["--no-pager", "config", "user.name", "x"],
+    ["--paginate", "config", "user.name", "x"],
+    ["-p", "config", "user.name", "x"],
+    ["-P", "config", "user.name", "x"],
+    ["--no-replace-objects", "config", "user.name", "x"],
+    ["--bare", "config", "user.name", "x"],
+    ["--literal-pathspecs", "config", "user.name", "x"],
+    ["--glob-pathspecs", "config", "user.name", "x"],
+    ["--noglob-pathspecs", "config", "user.name", "x"],
+    ["--icase-pathspecs", "config", "user.name", "x"],
+    ["--no-optional-locks", "config", "user.name", "x"],
+    ["--no-lazy-fetch", "config", "user.name", "x"],
+    ["--no-advice", "config", "user.name", "x"],
+    ["-c", "a=b", "--no-pager", "-C", "d", "config", "user.name", "x"],
+    ["-C", "dir", "remote", "set-url", "origin", "https://example.invalid/o/r.git"],
+    ["--git-dir=repo/.git", "remote", "remove", "origin"],
+  ];
+  for (const argv of writes) {
+    check(
+      writesRepoConfig(argv) === true,
+      `${json(argv)} is a config-writing call (${String(writesRepoConfig(argv))})`,
+    );
+  }
+
+  const reads: Array<readonly string[]> = [
+    ["status"],
+    ["rev-parse", "--show-toplevel"],
+    ["-C", "dir", "status"],
+    ["-c", "a=b", "log"],
+    ["--no-pager", "rev-parse", "HEAD"],
+    ["-C", "dir", "rev-parse", "--show-toplevel"],
+    ["--git-dir", "repo/.git", "rev-list", "--tags"],
+  ];
+  for (const argv of reads) {
+    check(
+      writesRepoConfig(argv) === false,
+      `${json(argv)} is not a config-writing call (${String(writesRepoConfig(argv))})`,
+    );
+  }
+
+  // A leading flag the classifier does not know is REFUSED, i.e. treated as a write. Silencing a
+  // git option that turns out to write config is the expensive mistake; refusing a fixture call is
+  // a red row someone reads.
+  const unclassifiable: Array<readonly string[]> = [
+    ["--secrets", "config", "user.name", "x"],
+    ["--secrets=1", "remote", "set-url", "origin", "u"],
+    ["-Z", "config", "user.name", "x"],
+  ];
+  for (const argv of unclassifiable) {
+    check(
+      writesRepoConfig(argv) === true,
+      `${json(argv)} has a leading flag nobody knows, so it is refused as a write (${String(writesRepoConfig(argv))})`,
+    );
+  }
+
+  // The span is the shared half of the two helpers, so the probe's read-back keys the same call the
+  // fence gated. Without the skip, `keyOf` answers null for a flag-prefixed write and the probe
+  // reports "unverified" for the very call whose leak it exists to see.
+  check(
+    gitGlobalOptionSpan(["-c", "a=b", "config", "user.name", "x"]) === 2,
+    "-c <k=v> spans two tokens",
+  );
+  check(gitGlobalOptionSpan(["-ca=b", "config", "user.name"]) === 1, "-c<k=v> spans one token");
+  check(gitGlobalOptionSpan(["--git-dir=d", "config"]) === 1, "--git-dir=<d> spans one token");
+  check(gitGlobalOptionSpan(["--git-dir", "d", "config"]) === 2, "--git-dir <d> spans two tokens");
+  check(
+    gitGlobalOptionSpan(["--no-pager", "-C", "d", "config"]) === 3,
+    "a valueless global and a value-taking one both skip",
+  );
+  check(
+    gitGlobalOptionSpan(["--secrets", "config"]) === null,
+    "an unknown leading flag spans nothing classifiable",
+  );
+  // The key git would write, for the calls the fence now gates. The `=`-clause count is taken over the
+  // tokens AFTER the verb, so `-c`'s own `k=v` cannot be mistaken for the config key: with the skip in
+  // place exactly one clause remains and the key is named. Without it `keyOf` answers null for these
+  // calls and the read-back probes nothing for a write the fence just gated.
+  check(
+    json(keyOf(["-c", "protocol.version=2", "config", "user.name", "x"])) === json(["user.name"]),
+    "a -c-prefixed config write with an unambiguous key still names user.name",
+  );
+  check(
+    json(keyOf(["-C", "dir", "remote", "set-url", "origin", "https://example.invalid/o/r.git"])) ===
+      json(["remote.origin.url"]),
+    "a -C-prefixed remote set-url still names remote.origin.url",
+  );
+  check(
+    keyOf(["--secrets", "config", "user.name", "x"]) === null,
+    "an unclassifiable leading flag names no key, which the probe reads as unverified and never clean",
   );
 }
 

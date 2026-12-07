@@ -68,17 +68,102 @@ export function cappedGitEnv(dir: string): NodeJS.ProcessEnv {
 }
 
 /**
- * The argv git may not run outside the repository it was pointed at.
+ * The subcommands that WRITE a repository's configuration.
  *
- * `config` and `remote` are the two that WRITE a repository's configuration — `remote add` and
- * `remote set-url` write `remote.<name>.url`, and `config` writes whatever key it is handed. Every
- * other rig call reads, and a read that escaped merely reported the wrong repository.
+ * `config` and `remote` are the two — `remote add` and `remote set-url` write `remote.<name>.url`,
+ * and `config` writes whatever key it is handed. Every other rig call reads, and a read that escaped
+ * merely reported the wrong repository.
  */
-const WRITES_REPO_CONFIG = ["config", "remote"];
+export const REPO_CONFIG_WRITERS = ["config", "remote"];
 
-/** Is this argv one of the calls that write a repository's own configuration? */
+/**
+ * How many leading tokens of `argv` are git's own GLOBAL options, and so come before the subcommand.
+ *
+ * Git parses global options before the verb, so `git -c k=v config user.name x` IS a config write and
+ * `git -C dir remote set-url …` IS a remote write. Classifying on `argv[0]` alone calls both reads and
+ * skips the fence, which is how a fixture could reach an enclosing config with a flag in front of it.
+ * Value-taking globals are consumed with their value in both `--opt=value` and `--opt value` form.
+ *
+ * FAILS CLOSED: a leading `-`-prefixed token this table does not know returns `null`, which every
+ * caller reads as "assume the write" rather than "assume the read". A new global option therefore
+ * costs a refused fixture call, never an ungated write.
+ */
+export function gitGlobalOptionSpan(argv: readonly string[]): number | null {
+  let i = 0;
+  while (i < argv.length) {
+    const token = argv[i] ?? "";
+    if (!token.startsWith("-")) return i;
+    const eq = token.indexOf("=");
+    const name = eq === -1 ? token : token.slice(0, eq);
+    // A short option can glue its value to its letter (`-ca=b`, `-Cdir`), so its name is the first two
+    // characters however the rest of the token is spelled. A long option's name is everything before `=`.
+    const short = !token.startsWith("--") && token.length > 2;
+    if (short) {
+      // `-pP` is two valueless flags; `-ca=b` is one flag with a glued value — both span this one token.
+      const letter = token.slice(0, 2);
+      if (
+        !VALUE_TAKING_GLOBAL_OPTIONS.includes(letter) &&
+        !VALUELESS_GLOBAL_OPTIONS.includes(letter)
+      ) {
+        return null;
+      }
+      i++;
+      continue;
+    }
+    if (VALUELESS_GLOBAL_OPTIONS.includes(name)) {
+      i++;
+      continue;
+    }
+    if (VALUE_TAKING_GLOBAL_OPTIONS.includes(name)) {
+      // `--opt=value` carries its value in the token; `--opt value` carries it in the next one.
+      i += token.includes("=") ? 1 : 2;
+      continue;
+    }
+    return null;
+  }
+  return i;
+}
+
+/** Globals that take no value, so the token after them can be the subcommand. */
+const VALUELESS_GLOBAL_OPTIONS = [
+  "--no-pager",
+  "--paginate",
+  "-p",
+  "-P",
+  "--no-replace-objects",
+  "--bare",
+  "--literal-pathspecs",
+  "--glob-pathspecs",
+  "--noglob-pathspecs",
+  "--icase-pathspecs",
+  "--no-optional-locks",
+  "--no-lazy-fetch",
+  "--no-advice",
+];
+
+/** Globals whose value is the token after them, or sits after `=` in the same token. */
+const VALUE_TAKING_GLOBAL_OPTIONS = [
+  "-c",
+  "-C",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--exec-path",
+  "--super-prefix",
+  "--config-env",
+];
+
+/** Is this argv one of the calls that write a repository's own configuration?
+ *
+ * Fails closed: an argv whose leading flags cannot all be classified is answered `true`, because the
+ * cost of refusing a fixture call is one red row and the cost of calling a config write a read is the
+ * fixture's identity in somebody else's `.git/config`.
+ */
 export function writesRepoConfig(argv: readonly string[]): boolean {
-  return argv.length > 0 && WRITES_REPO_CONFIG.includes(argv[0] ?? "");
+  const span = gitGlobalOptionSpan(argv);
+  if (span === null) return true;
+  if (span >= argv.length) return false;
+  return REPO_CONFIG_WRITERS.includes(argv[span] ?? "");
 }
 
 /**

@@ -103,8 +103,9 @@ export async function buildTaggedHistory(
       `tag refs/tags/${tag(i)}`,
       `from ${markOf(i)}`,
       `tagger t <t@example.invalid> ${stamp}`,
-      // An annotated tag, not a pointer: `rev-list --tags` walks tag objects, and a symbolic ref to
-      // a commit would put that commit in the listing under a name the fixture never wrote.
+      // An annotated tag, not a pointer. `rev-list --tags` lists one row per commit reachable from the
+      // tag tips, so two tags citing the SAME commit collapse to a single row and the listing would come
+      // out short of the bound the fixture exists to breach — hence one distinct commit per tag above.
       dataLine(`tagged ${commit.subject}`),
     );
   });
