@@ -215,11 +215,17 @@ const fx = buildGitConfigFixture();
       `M/mutant 7: with the rule off the outside-aimed call is allowed (observed red; ${JSON.stringify(outside)})`,
     );
   }
-  // The three assignment-operand spellings, judged faithfully: with the rule off the scan
-  // sees `env GIT_DIR=… git …`, an ordinary assignment prefix, so the pre-fix predicate
-  // BLOCKED them — as did the real pre-fix command, for the opposite reason: `env -S` execs
-  // `GIT_DIR=…` as a PROGRAM (no such file), so no config was ever written. The shipped
-  // rule refuses the shape outright; the mutant refuses it too, and neither is a leak.
+  let red = 0;
+  // The three assignment-operand spellings, judged FAITHFULLY, and the measurement that
+  // corrected this block. The comment here used to claim real `env` execs `GIT_DIR=…` as a
+  // PROGRAM (no such file), so the shape wrote nothing. Measured with `env` (uutils coreutils
+  // 0.10) and `git` 2.53 in a throwaway repository under the system temp directory, `git -C`
+  // on every call: all three spellings exit 0 and the throwaway's `.git/config` GAINS the key
+  // — env splits the operand and execs the payload, the write the shipped rule assumes. The
+  // correction is to the FAITHFUL-BEHAVIOUR reading, not to the verdict: with the rule off the
+  // scan sees `env GIT_DIR=… git …`, an ordinary assignment prefix, and the shipped resolver
+  // still refuses it because the assignment names the checkout. So the pre-fix shape agreed
+  // here, for a reason of its own, and these rows are not the red — the rows below are.
   for (const command of [
     "env -S GIT_DIR=@gitdir git config user.name j",
     "env --split-string GIT_DIR=@gitdir git config user.name j",
@@ -236,10 +242,21 @@ const fx = buildGitConfigFixture();
     const before = await judgeWithSplitRuleOff(command, fx.main, fx.main);
     check(
       before.refused !== undefined,
-      `M/mutant 7: the assignment-operand spelling stays blocked as it was pre-fix (${JSON.stringify(command)})`,
+      `M/mutant 7: the assignment-operand spelling stays blocked pre-fix, by the assignment itself (${JSON.stringify(command)})`,
+    );
+    // …and the leak the measurement proved: the same spelling aimed at the VERIFIED throwaway
+    // is exactly where the pre-fix shape had nothing to refuse, because the rule that reads
+    // the flag is the only thing standing between it and a config write.
+    const aimed = await judgeWithSplitRuleOff(
+      materialise("env -S GIT_DIR=@outside/.git git config user.name j", fx),
+      fx.outside,
+      fx.main,
+    );
+    check(
+      aimed.refused === undefined,
+      "M/mutant 7: with the rule off the assignment-operand spelling is the write real env proved (observed red)",
     );
   }
-  let red = 0;
   for (const command of refused) {
     const shipped = await sharedConfigWriteRefusal(
       command,
@@ -268,6 +285,57 @@ const fx = buildGitConfigFixture();
     const hook = await askHandlers(handlers, command, fx.main);
     check(hook.blocked, `M/mutant 7 control: the registered hook blocks ${JSON.stringify(command)}`);
   }
+  // The fifth round: `git` BUILT at run time, so no word of the command text contains it and
+  // the pre-fix scan had nothing to match. Each form below was measured execing its payload
+  // and writing `.git/config` in a throwaway under the system temp directory (`env` 0.10,
+  // `git` 2.53); the two that error in this `env` (the backslash spellings) are refused for
+  // the same structural reason and are listed with the rest because the mutant clears them
+  // too — the scan cannot tell them from the form that writes.
+  const built = [
+    "G=git; env -S \"$G config user.name j\"",
+    "env -S \"$(echo gi)t config user.name j\"",
+    "env -S $G config user.name j",
+    "env -S 'gi\\t config user.name j'",
+    'env -S "gi\\\\t config user.name j"',
+    "env -S $'\\x67it config user.name j'",
+    'env -S "$P"',
+    "env -S $P",
+    'env $F "$P"',
+    'env -S "echo $MSG"',
+  ].map((c) => materialise(c, fx));
+  let builtRed = 0;
+  for (const command of built) {
+    const shipped = await sharedConfigWriteRefusal(
+      command,
+      fx.main,
+      shippedExecutor(),
+      process.env,
+      contextOf(fx.main),
+    );
+    check(
+      shipped.refused !== undefined,
+      `M/mutant 7 control: the shipped guard refuses the built-word call ${JSON.stringify(command)}`,
+    );
+    const before = await judgeWithSplitRuleOff(command, fx.main, fx.main);
+    if (before.refused === undefined) builtRed++;
+    check(
+      before.refused === undefined,
+      `M/mutant 7: with the rule off the built-word call is allowed (observed red; ${JSON.stringify(command)})`,
+    );
+    const { pi, handlers } = fakePi();
+    registerGitConfigWriteGuard(pi, {
+      execFn: shippedExecutor(),
+      context: contextOf(fx.main),
+      cwd: fx.main,
+    });
+    const hook = await askHandlers(handlers, command, fx.main);
+    check(hook.blocked, `M/mutant 7 control: the registered hook blocks the built-word call ${JSON.stringify(command)}`);
+  }
+  check(builtRed >= 10, `M/mutant 7: the rule-off mutant is red on 10+ built-word rows (observed ${builtRed})`);
+  // The rule still clears what it must: a fully literal payload that names no git, under both
+  // readings, so the reds above are the rule and not a blanket.
+  const quiet2 = await judgeWithSplitRuleOff("env -S 'echo hello'", fx.main, fx.main);
+  check(quiet2.refused === undefined, "M/mutant 7: a literal env -S with no git stays allowed under the mutant too");
   check(red >= 9, `M/mutant 7: the rule-off mutant is red on 9+ rows (observed ${red})`);
   // The rule never touches a call it has no business judging: an `env -S` with no git in
   // it stays allowed under BOTH readings, so the red above is the rule and not a blanket.

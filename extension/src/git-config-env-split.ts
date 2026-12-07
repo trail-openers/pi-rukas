@@ -22,23 +22,35 @@
  *   `-Sgit config …`);
  * - if the same simple command — the flag word itself, every word after it, and the
  *   flag's own operand text — mentions `git` as a word or as a substring of a word, the
- *   call is an unreadable git call and the caller refuses it.
+ *   call is an unreadable git call and the caller refuses it;
+ * - the word `git` can also be BUILT at run time (`G=git; env -S "$G config user.name x"`,
+ *   `env -S "$(echo gi)t config …"`, `$'\x67it …'`, `env -S "$P"`), so the text carries no
+ *   `git` for any scan to find. Measured with real `env` (uutils 0.10) and real `git`
+ *   (2.53) in a throwaway repository, each of those forms execs the payload and writes
+ *   `.git/config`. So a split-string flag plus ANY dynamic word after it — the operand and
+ *   everything behind it — is the same unreadable git call, whatever that word expands to.
+ * - a dynamic word in env's OPTION prefix (`env $F "$P"`, `env "$@"`) is treated as a
+ *   possible split flag, since the flag itself is then unreadable: the call is refused when
+ *   the rest of it mentions `git` or is dynamic.
  *
- * An `env -S` whose command mentions no `git` stays allowed, and so does any `env` call
- * without a split-string flag: the non-`-S` command-word assignment arm
- * (`env GIT_DIR=… git config …`) is still resolved normally, by
- * `commandEnvAssignments` in `git-config-command-env.ts`.
+ * An `env -S` whose command is fully literal and mentions no `git` stays allowed
+ * (`env -S 'echo hello'`), and so does any `env` call without a split-string flag: the
+ * non-`-S` command-word assignment arm (`env GIT_DIR=… git config …`) is still resolved
+ * normally, by `commandEnvAssignments` in `git-config-command-env.ts`.
  *
  * ## The accepted cost
  *
  * The rule reads words, not meaning, so it refuses a call that writes nothing. A read
  * through the flag — `env -S'git config --get user.name'` — is refused; so is a write
  * aimed at a verified repository outside the checkout (`env -S GIT_DIR=<outside>/.git
- * git config …`), because a word-scan cannot tell which repository an assignment names.
- * `env -S` exists for shebang lines and no agent here needs it, so the cost of the
- * over-refusal is one re-typed command — `git` directly, or the spaced non-`-S` spelling
- * the resolver does judge. The guard never pays the other price: a spelling it read as
- * nothing while env wrote `.git/config`.
+ * git config …`), because a word-scan cannot tell which repository an assignment names;
+ * and so is a split-string call whose operand is merely dynamic while harmless
+ * (`env -S "echo $HOME"`), because a word built at run time is a word this scan cannot
+ * read into, and reading into it is the judgement this guard stopped making. `env -S`
+ * exists for shebang lines and no agent here needs it, so the cost of the over-refusal is
+ * one re-typed command — `git` directly, or the spaced non-`-S` spelling the resolver does
+ * judge. The guard never pays the other price: a spelling it read as nothing while env
+ * wrote `.git/config`.
  */
 
 import type { Word } from "./write-fence-bash-lex.ts";
@@ -70,9 +82,41 @@ const LONG_INLINE = /^--split-string=(.*)$/s;
  * the long name takes its operand from the next word or after its own `=`.
  */
 function splitFlagWord(text: string): boolean {
+  // A run-time value cannot be read as a cluster, so a word carrying one is never called
+  // the flag (env's option walk already stopped there) — `env $F 'ls -l'` stays the plain
+  // `ls` it runs. Its OPTION-WORD case is judged below, where the rest of the call is read.
+  if (text.includes("$") || text.includes("`")) return false;
   return text.startsWith("--")
     ? SPLIT_LONG.test(text) || LONG_INLINE.test(text)
     : SPLIT_CLUSTER.test(text);
+}
+
+/** Whether a word names `git`, as a word or as a substring, in its own text or after `=`. */
+function mentionsGitText(text: string): boolean {
+  return text.includes("git") || LONG_INLINE.exec(text)?.[1]?.includes("git") === true;
+}
+
+/**
+ * Whether one word is unreadable at scan time. `dyn` is the lexer's own run-time marker
+ * (`$VAR`, `$(…)`, backticks, `~-`) and stays authoritative: a word the lexer cleared is
+ * literal text and the bytes it consumed (`\$`, `\x67`) are not searched for in it — real
+ * `env` refuses a `$HOME` inside a single-quoted split operand, so that word writes nothing.
+ * A word the lexer left a backslash or an ANSI-C `$'` in is a word whose letters the typed
+ * text never spelled (`gi\t config …`, `$'\x67it config …` inside an outer quoting), and
+ * a spaced word of that shape reaches env as a payload whose head nothing typed — measured
+ * in a throwaway, the payload form `env -S 'gi\t config user.name j'` errors in `env` while
+ * `env -S $'\x67it config …'` writes the config, and a scan cannot tell them apart.
+ */
+function dynamicWord(w: Word): boolean {
+  // A run-time value stands for a whole command line wherever it sits: `env -S "$P"` and
+  // `env -S $P` exec whatever `$P` holds, and a backtick operand leaves the lexer an empty
+  // word with the payload in the substitution reported beside it.
+  if (w.dyn) return true;
+  // A word the lexer left a backslash or an ANSI-C `$'` in is one whose head the typed text
+  // never spelled (`gi\t config …`, `$'\x67it config …` inside an outer quoting) — how `git`
+  // arrives unwritten. Some such spellings write nothing in this `env`, and a word scan
+  // cannot tell them from the one that writes, so the shape is refused whole.
+  return w.text.includes("\\") || (w.raw ?? w.text).includes("$'");
 }
 
 /** env options that take a separate word (`VALUE_OPTIONS.env`), whose value follows them. */
@@ -166,16 +210,28 @@ function envOwnWords(words: readonly Word[]): Word[] {
 }
 
 export function envSplitStringMentionsGit(words: readonly Word[]): boolean {
-  if (envOwnWords(words).some((w) => splitFlagWord(w.text))) {
+  const own = envOwnWords(words);
+  if (own.length === 0) return false;
+  // The tail env execs: everything from the end of its own option prefix, except that the
+  // operand a SPACED flag took as the next word (`-S` then `STRING`) stays in the tail — it
+  // is env's text and the payload's first word at once, and in `env -S $G config …` it is
+  // the very word that builds the head no other word names. A GLUED flag (`-Sgit config …`)
+  // carried its operand inside the flag word, so the tail starts after `own`.
+  const spaced = own.length > 1 && splitFlagWord((own[own.length - 2] as Word).text);
+  const after = words.slice(own.length - (spaced ? 1 : 0));
+  const mentionsGit = words.some((x) => mentionsGitText(x.text));
+  if (own.some((w) => splitFlagWord(w.text))) {
     // The flag is here. The call's own words settle the answer: the flag word itself (which
     // carries its operand when the quotes were glued), every word behind it (which the flag's
     // command receives, including an assignment word standing bare after `-S`), and the
-    // operand the long flag carries after its own `=`.
-    return words.some(
-      (x) => x.text.includes("git") || LONG_INLINE.exec(x.text)?.[1]?.includes("git") === true,
-    );
+    // operand the long flag carries after its own `=`. A dynamic word behind the flag counts
+    // as naming git, because `git` is exactly what a run-time expansion builds there.
+    return mentionsGit || after.some((x) => dynamicWord(x));
   }
-  return false;
+  // No flag reached: a dynamic word in env's OPTION prefix could HAVE been one (the flag
+  // itself in `env $F "$P"`), so the call is judged as if it carried the flag wherever the
+  // rest of it is unreadable too.
+  return own.some((w) => dynamicWord(w)) && (mentionsGit || after.some((x) => dynamicWord(x)));
 }
 
 /**
