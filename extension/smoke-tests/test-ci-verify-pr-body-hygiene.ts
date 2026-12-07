@@ -16,7 +16,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { discloseInPrBody } from "../src/work-driver-ci-verify.ts";
 import type { CycleContext } from "../src/work-driver-context.ts";
-import { resetDenylistCacheForTests } from "../src/public-denylist.ts";
 import { foldVerifyAttribution } from "../src/work-driver-verify-events.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import { initialState } from "../src/workflow-state.ts";
@@ -59,18 +58,8 @@ const bodyOf = (body: string | null) => JSON.stringify({ body });
 const dirtyTerm = "example-private-host";
 const dirtyList = path.join(root, "denylist");
 writeFileSync(dirtyList, `# synthetic\n${dirtyTerm}\n`, "utf8");
-// The pin must be paired with a cache reset, and the reset must run AFTER the
-// variable is set. The denylist read is cached on path plus mtime and size, so
-// a block that only assigns the variable can still be handed the previous
-// block's entries — here, the entries whatever ran earlier in this process read
-// from the operator's default path. The first block of this suite then judges a
-// body against a list it did not write, and whether its refusal fires is a
-// property of the machine rather than of the fixture. `pinned` writes the file
-// and resets in one call, which is the shape every publish suite uses for the
-// same reason.
 const prevDenylist = process.env.PI_ENSEMBLE_PUBLIC_DENYLIST;
 process.env.PI_ENSEMBLE_PUBLIC_DENYLIST = dirtyList;
-resetDenylistCacheForTests();
 try {
   const dirtyBody = `Intro mentioning ${dirtyTerm} and nothing else`;
   const edits: string[] = [];
