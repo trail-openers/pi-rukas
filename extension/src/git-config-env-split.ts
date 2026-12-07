@@ -97,6 +97,19 @@ function splitFlagWord(text: string): boolean {
 }
 
 /**
+ * Whether one word is `env`'s split-string flag in any spelling: the long name, an
+ * abbreviation of it down to `--s` (bare, or carrying its value after `=`), or a short
+ * cluster carrying `S` (`-S`, `-iS`, `-SVALUE`, `-iSVALUE`, and the glued word the lexer
+ * produces for `env -S'…'`). Exported for `leadingAssignments`
+ * (`git-config-command-env.ts`), which stops its scan where the flag is met: the words
+ * behind it are env's operand, re-tokenised by env and not words the shell wrote. Also the
+ * entry point the grammar table of `lib/git-config-env-grammar.ts` is checked against.
+ */
+export function isSplitStringFlag(text: string): boolean {
+  return text.startsWith("-") && splitFlagWord(text);
+}
+
+/**
  * Whether one word is unreadable at scan time. `dyn` is the lexer's own run-time marker
  * (`$VAR`, `$(…)`, backticks, `~-`) and stays authoritative: a word the lexer cleared is
  * literal text, and the bytes it consumed (`\$`, `\x67`) are not searched for in it. A word
@@ -215,14 +228,3 @@ export function envSplitStringCall(words: readonly Word[]): boolean {
   return own.some((w) => splitFlagWord(w.text)) || own.some((w) => dynamicWord(w));
 }
 
-/**
- * Whether one word is `env`'s split-string flag in any spelling: the long name, an
- * abbreviation of it down to `--s`, or a short cluster carrying `S` (`-S`, `-iS`, `-SVALUE`,
- * `-iSVALUE`, and the glued word the lexer produces for `env -S'…'`). Exported for
- * `leadingAssignments` (`git-config-command-env.ts`), which stops its scan where the flag is
- * met: the words behind it are env's operand, re-tokenised by env and not words the shell
- * wrote.
- */
-export function isSplitStringFlag(text: string): boolean {
-  return text.startsWith("-") && splitFlagWord(text);
-}

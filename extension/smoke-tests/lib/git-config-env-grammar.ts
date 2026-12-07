@@ -69,5 +69,5 @@ export const PREFIX_ONLY_ACCEPTED: string[] = [
   "--split-strin",
 ];
 
-/** Words that are NOT the flag: env's own lower-case flags, git's pickaxe, and an unknown long. */
-export const NOT_FLAGS: string[] = ["-s", "-i", "-u", "-0", "--splitx", "-S"];
+/** Words that are NOT the flag: env's own lower-case flags, and an unknown long name. */
+export const NOT_FLAGS: string[] = ["-s", "-i", "-u", "-0", "-C", "-a", "--splitx", "--sp-x"];
