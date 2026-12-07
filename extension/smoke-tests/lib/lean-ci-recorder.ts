@@ -163,6 +163,10 @@ export interface CiCase {
   verifyRoster?: ProjectRosterRecord;
   /** What the base probe's full-tier run printed, for the re-probe cases. */
   baseTierOutput?: string;
+  /** Make the base probe's run reject as given (a kill, an overflow, an exit with no code). */
+  baseTierFails?: unknown;
+  /** The base probe's exit code when `baseTierOutput` is given (default 1). */
+  baseTierExit?: number;
   /** The run's frozen contract, committed at the base AND the run's head and recorded
    *  on the step log (see `lib/lean-ci-land-fixture.ts`'s `frozenFile`). */
   frozenBytes?: { path: string; bytes: string; baseBytes: string };
@@ -331,9 +335,11 @@ export async function run(c: CiCase): Promise<Ran> {
         // rather than by the project — so the base run of the same command gets the SAME
         // stamp. Two runs of one tier must print identical residue for the excuse to
         // compare them verbatim, and a stamp the base never printed is a head-only line.
+        if (c.baseTierFails !== undefined && String(o?.cwd ?? "").includes("-baseline-base"))
+          throw c.baseTierFails;
         if (c.baseTierOutput !== undefined && String(o?.cwd ?? "").includes("-baseline-base"))
           throw Object.assign(new Error(`Command failed: ${cmd}`), {
-            code: 1,
+            code: c.baseTierExit ?? 1,
             stdout: c.baseTierOutput,
             stderr: "boom from the full tier\n",
           });

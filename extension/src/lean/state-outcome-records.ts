@@ -14,6 +14,7 @@ import { redRecordProblem } from "./state-outcome-gates.ts";
 import {
   commandCriteriaProblem,
   commandNotRunnableProblem,
+  preexistingFailuresProblem,
   projectRosterProblem,
 } from "./state-outcome-maps.ts";
 
@@ -27,6 +28,7 @@ export const RECORD_RULES: Readonly<Record<string, RecordRule>> = {
   directVerify: directVerifyProblem,
   directMoved: directMovedProblem,
   projectRoster: projectRosterProblem,
+  preexistingFailures: preexistingFailuresProblem,
   dispatches: dispatchesProblem,
   red: redRecordProblem,
   ...REFUSAL_RULES,

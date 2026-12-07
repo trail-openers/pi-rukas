@@ -13,7 +13,9 @@
  *
  * The second half is the reason `land` may trust `ci` at all: a run must not reach
  * the merge on the fast tier plus the frozen tests alone. With no full tier
- * configured this step returns `red` naming that gap.
+ * configured this step returns `red` naming that gap. A red full tier is excused
+ * only when the base commit printed every failure line the head printed
+ * (`ci-excuse.ts`), and the green records the excuse.
  *
  * A red is a verdict and the machine routes it (one fix round, then handback). A
  * throw is infrastructure — an unreadable `gh`, a killed or un-startable tier, checks
@@ -31,6 +33,7 @@
  */
 import { landableHead } from "../lean-direct-land.ts";
 import type { CiDeps } from "./ci-deps.ts";
+import { CI_FULL_TIER, fullTierExcuse } from "./ci-excuse.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
 import { CI_POLL_MS } from "./ci-poll.ts";
 import { ciTierBudgetMs } from "./ci-tier-budget.ts";
@@ -46,9 +49,6 @@ import type { Outcome } from "./state.ts";
 import { budgetFor } from "./step-budget.ts";
 import { assertTreeClean } from "./verify-recheck.ts";
 import { VerifyInfraError } from "./verify-types.ts";
-
-/** The tier name the full tier's red is recorded under. */
-const CI_FULL_TIER = "full" as const;
 
 /**
  * The `ci` budget's minutes for one loaded config. One number feeds BOTH bounds of the
@@ -253,12 +253,28 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   // still leaves, and the tier never starts when it leaves nothing — see
   // {@link ciTierBudgetMs}.
   const timeoutMs = ciTierBudgetMs(ctx, deps.tierTimeoutMs, ciMinutes(cfg));
-  const tierRed = await tierFailure(deps, full, wt, timeoutMs);
-  if (tierRed === undefined)
+  const tier = await tierFailure(deps, full, wt, timeoutMs);
+  if (tier === undefined)
     return {
       kind: "green",
       reason: `required checks CLEAN and the full verify tier passed at ${verified}`,
     };
-  // A red full tier is a red: nothing is excused against the base commit on this route.
-  return ciRed({ reason: tierRed, tiers: [CI_FULL_TIER] });
+  // A red full tier stands unless the base commit already printed every failure line the head printed: the
+  // excuse is judged on the tier's own output, and it is recorded so the green says what it excused. The base
+  // probe runs after the head tier, so its bound is re-read from the cycle clock now, not reused from above.
+  const excuse = await fullTierExcuse({
+    deps,
+    ctx,
+    full,
+    wt,
+    stream: tier.stream,
+    ran: tier.ran,
+    timeoutMs: ciTierBudgetMs(ctx, deps.tierTimeoutMs, ciMinutes(cfg)),
+  });
+  if (excuse === undefined) return ciRed({ reason: tier.reason, tiers: [CI_FULL_TIER] });
+  return {
+    kind: "green",
+    reason: `required checks CLEAN at ${verified}: the full verify tier was red, and the base commit ${excuse.baseSha.slice(0, 12)} already printed all ${String(excuse.total)} of its failure line(s) (excused)`,
+    preexistingFailures: { [CI_FULL_TIER]: excuse },
+  };
 }

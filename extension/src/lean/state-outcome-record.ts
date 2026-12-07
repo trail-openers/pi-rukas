@@ -12,6 +12,7 @@ import type { UnpreparedFields } from "../lean-unprepared.ts";
 import type { HandoffChannel } from "../work-driver-handoff-channel.ts";
 import type { DerivedSpec } from "./state-derived-spec.ts";
 import type { RedRecord } from "./state-outcome-gates.ts";
+import type { PreexistingTierRecord } from "./state-outcome-maps.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 /**
  * What a step's handler returned. The engine routes on `kind` and reads the rest
@@ -48,6 +49,8 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   channel?: HandoffChannel;
   /** `verify`/`ci` only, on a RED step: the failing tier(s) and the criterion ids the failing checks answer for — the two things a triaging host asks that the clipped first-failure `reason` cannot say. Absent on a green, and on a red whose gate could not name them. */
   red?: RedRecord;
+  /** `ci` only, on a GREEN: the full tier it excused over the base commit — the failures the base run also printed, and the base sha. Absent on every other outcome. */
+  preexistingFailures?: Record<string, PreexistingTierRecord>;
   /** `handback` only: the head origin's branch holds once this step finished — the verified one it moved back to, or the unverified one it left standing. Without it a run whose `fixed` review pushed and never re-verified reports a head no gate certified. Absent means nothing was moved and no head needed naming. */
   shippedHead?: string;
   /** `handback` only: whether `shippedHead` is a head this run's own gate certified — the typed answer to "did verify see what shipped", which no other field gives once a fix wave moved the branch. Written with `shippedHead`, and true when origin already held the certified head. */

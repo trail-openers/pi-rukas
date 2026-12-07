@@ -19,6 +19,7 @@ import { normaliseRelPath, pathProblem } from "./specify-path.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
 import { isCount, validatedDispatches } from "./state-dispatches.ts";
 import { buildRedRecord } from "./state-outcome-gates.ts";
+import { type PreexistingTierRecord, validatedPreexistingFailures } from "./state-outcome-maps.ts";
 import { RECORD_RULES } from "./state-outcome-records.ts";
 import { derivedSpecOutcomeFields } from "./state-outcome-spec-fields.ts";
 import type { LeanState, Outcome } from "./state.ts";
@@ -139,6 +140,9 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
   red: "ci",
+  // The full tier `ci` excused over the base commit: it licenses a GREEN over a tier that exited non-zero, so
+  // only the step that ran that tier may carry the record.
+  preexistingFailures: "ci",
   // The head facts of a handback that shipped a verified head.
   // `handback` alone: any other step carrying them would claim a move its own step never
   // made, and the rewind is the reporting step's act, not a gate's verdict.
@@ -242,6 +246,14 @@ export function progressProblem(
   return outcomeProblem({ ...fields, kind: "progress" }, state);
 }
 
+/** The disclosure of a full tier `ci` excused, rebuilt from the entries the load rule checked. */
+function preexistingField(oc: Record<string, unknown>): {
+  preexistingFailures?: Record<string, PreexistingTierRecord>;
+} {
+  const rebuilt = validatedPreexistingFailures(oc.preexistingFailures);
+  return rebuilt === undefined ? {} : { preexistingFailures: rebuilt };
+}
+
 /**
  * The validated outcome, rebuilt field by field. Rebuilt rather than cast: `assertRun`'s
  * whole claim is that a caller can trust every field it reads, and an `as Outcome` would
@@ -269,6 +281,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directCertificateField(oc, state),
     ...directMovedField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
+    ...preexistingField(oc),
     // `ready`'s two run-level facts, at the END of the spread: the key order above is what the
     // handback key-list case pins, and a field inserted mid-list rewrites those bytes. Only
     // `ready` may carry either field, and `outcomeProblem` has refused it anywhere else BEFORE
