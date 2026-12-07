@@ -112,6 +112,88 @@ export const PREEXISTING_NAMES_CAP = 20;
 /** How long one recorded test name may be. A longer token is not a name. */
 export const PREEXISTING_NAME_MAX_CHARS = 200;
 
+/** What one tier's pre-existing-failure disclosure records. */
+export interface PreexistingTierRecord {
+  /** The tier's command, verbatim, as the disclosure names it. */
+  cmd: string;
+  /** The head run's failing names, in stream order, capped at {@link PREEXISTING_NAMES_CAP}. */
+  names: string[];
+  /** The head run's TRUE failing count, which the cap above does not touch. */
+  total: number;
+  /** The commit the base run ran at — the run's `baseSha`. */
+  baseSha: string;
+}
+
+/** The only tier a disclosure may name: `ci`'s full tier, the one it excuses over the base commit. */
+const PREEXISTING_TIER = "full";
+
+/** Is this a recorded name — bounded text with no control character? */
+function recordedNameProblem(name: unknown): string | undefined {
+  if (typeof name !== "string") return "must be a string";
+  if (/\p{Cc}/u.test(name)) return "must not contain a control character";
+  if (name.length > PREEXISTING_NAME_MAX_CHARS)
+    return `must be at most ${PREEXISTING_NAME_MAX_CHARS} characters`;
+  return undefined;
+}
+
+/**
+ * Why a `preexistingFailures` map is not a disclosure this run may print, or undefined.
+ *
+ * The record licenses a GREEN over a tier that exited non-zero, so every field it asserts is checked: a name
+ * that could not have been printed is refused, a repeated name is refused, and a tier with no names is refused
+ * rather than rendered under a heading claiming failures exist.
+ */
+export function preexistingFailuresProblem(value: unknown): string | undefined {
+  if (notAMap(value)) return "outcome preexistingFailures must be an object";
+  if (Object.keys(value as object).join() !== PREEXISTING_TIER)
+    return `outcome preexistingFailures must name only the ${PREEXISTING_TIER} tier`;
+  const entry = (value as Record<string, unknown>)[PREEXISTING_TIER];
+  if (notAMap(entry)) return `outcome preexistingFailures.${PREEXISTING_TIER} must be an object`;
+  const e = entry as Record<string, unknown>;
+  if (typeof e.cmd !== "string" || e.cmd.trim() === "")
+    return `outcome preexistingFailures.${PREEXISTING_TIER}.cmd must be a non-empty string`;
+  if (typeof e.baseSha !== "string" || !/^[0-9a-f]{40}$/.test(e.baseSha))
+    return `outcome preexistingFailures.${PREEXISTING_TIER}.baseSha must be a 40-hex commit sha`;
+  if (!Array.isArray(e.names) || e.names.length === 0)
+    return `outcome preexistingFailures.${PREEXISTING_TIER}.names must be a non-empty string[]`;
+  if (e.names.length > PREEXISTING_NAMES_CAP)
+    return `outcome preexistingFailures.${PREEXISTING_TIER}.names must hold at most ${PREEXISTING_NAMES_CAP} names`;
+  if (!Number.isSafeInteger(e.total) || (e.total as number) < e.names.length)
+    return `outcome preexistingFailures.${PREEXISTING_TIER}.total must be an integer at least the names it sits beside`;
+  const seen = new Set<unknown>();
+  for (const name of e.names) {
+    const problem = recordedNameProblem(name);
+    if (problem !== undefined)
+      return `outcome preexistingFailures.${PREEXISTING_TIER} names entry ${problem}`;
+    if (seen.has(name))
+      return `outcome preexistingFailures.${PREEXISTING_TIER} names entry must not repeat ${JSON.stringify(name)}`;
+    seen.add(name);
+  }
+  return undefined;
+}
+
+/**
+ * The `preexistingFailures` map, rebuilt from the entries {@link preexistingFailuresProblem} checked.
+ * `undefined` for a map that fails any rule: the excuse is then not disclosed, never disclosed wrongly.
+ */
+export function validatedPreexistingFailures(
+  value: unknown,
+): Record<string, PreexistingTierRecord> | undefined {
+  if (preexistingFailuresProblem(value) !== undefined) return undefined;
+  const e = (value as Record<string, Record<string, unknown>>)[PREEXISTING_TIER] as Record<
+    string,
+    unknown
+  >;
+  return {
+    [PREEXISTING_TIER]: {
+      cmd: e.cmd as string,
+      names: [...(e.names as string[])],
+      total: e.total as number,
+      baseSha: e.baseSha as string,
+    },
+  };
+}
+
 /**
  * How many entries one roster set may RECORD. The comparison runs on the complete parsed sets
  * (`verify-roster`); this bounds only what is persisted and printed, so a 2 000-test suite

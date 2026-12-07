@@ -96,6 +96,11 @@ export interface GatesRed {
   newlyFailing: string[] | null;
   /** The full `newlyFailing` count before the print cut; `null` exactly when it is. */
   newlyFailingTotal: number | null;
+  /**
+   * On a `ci` GREEN that excused a red full tier: the failing names the base commit also printed, the true
+   * count, and the base sha. Absent on every other gate, so a host that never reads it sees no new key.
+   */
+  excused?: { names: string[]; total: number; baseSha: string };
 }
 
 /** The review step's account of what it judged, as published: the step's kind, and nothing else. */
@@ -178,6 +183,7 @@ function verifyGates(steps: Step[], redact: (s: string) => string): GatesRed[] {
           ? red.criteria.filter((c): c is string => typeof c === "string" && /^AC\d+$/.test(c))
           : null,
       );
+      const excused = step.outcome?.preexistingFailures?.full;
       out.push({
         state,
         kind,
@@ -189,6 +195,17 @@ function verifyGates(steps: Step[], redact: (s: string) => string): GatesRed[] {
         projectTestsRan: null,
         newlyFailing: null,
         newlyFailingTotal: null,
+        ...(excused === undefined
+          ? {}
+          : {
+              excused: {
+                names: excused.names
+                  .map((n) => textOf(n, redact))
+                  .filter((n): n is string => n !== null),
+                total: excused.total,
+                baseSha: excused.baseSha,
+              },
+            }),
       });
     }
   }

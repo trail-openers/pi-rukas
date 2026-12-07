@@ -158,7 +158,7 @@ export function baselineExcuse(opts: {
   headRoot: string;
   /** The probe's throwaway tree — where the base run's relative paths lived. */
   probeRoot: string;
-}): { kind: "excused" } | { kind: "refused" } {
+}): { kind: "excused"; failed: string[] } | { kind: "refused" } {
   if (opts.probe.status !== "red") return { kind: "refused" };
   const baseStream = opts.baseStream ?? "";
   const headStream = opts.headStream ?? "";
@@ -197,5 +197,5 @@ export function baselineExcuse(opts: {
     matched.some((line) => /\p{Cc}/u.test(line.slice(0, PREEXISTING_NAME_MAX_CHARS)))
   )
     return { kind: "refused" };
-  return { kind: "excused" };
+  return { kind: "excused", failed: matched };
 }

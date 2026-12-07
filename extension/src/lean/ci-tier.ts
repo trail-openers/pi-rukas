@@ -38,14 +38,15 @@ export async function ciConfig(deps: CiDeps, ctx: HandlerCtx): Promise<WorkConfi
  *
  * `undefined` is a pass. A kill, a timeout or a command that never started is an infrastructure fault —
  * the tier never got to answer, so the run hands back rather than taking a build round. Anything else
- * non-zero is a real red, with the reason a red step records.
+ * non-zero is a real red, with the reason a red step records, the stream the base excuse compares, and the
+ * result object `ciTierObserved` decides admissibility from.
  */
 export async function tierFailure(
   deps: CiDeps,
   cmd: string,
   wt: string,
   timeoutMs: number,
-): Promise<string | undefined> {
+): Promise<{ reason: string; stream: string; ran: unknown } | undefined> {
   const ran = await deps
     .exec(cmd, {
       cwd: wt,
@@ -70,7 +71,11 @@ export async function tierFailure(
   // The tail and bound are `verify`'s own: the step log is one JSON document and `build`'s re-entry pastes
   // a red reason into a prompt, so one long line must not carry a whole log into the record.
   const tail = tailLines(out, TIER_TAIL_LINES);
-  return clipReason(`the full verify tier exited ${String(e.code)}: ${cmd}\n${tail}`);
+  return {
+    reason: clipReason(`the full verify tier exited ${String(e.code)}: ${cmd}\n${tail}`),
+    stream: out,
+    ran: ran.err,
+  };
 }
 
 /**
