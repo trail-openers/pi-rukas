@@ -28,6 +28,7 @@
  */
 
 import type { ProjectionEngine } from "../../src/headless/lean-crash-projection.ts";
+import type { SuperviseInvocation } from "../../src/headless/lean-run.ts";
 import { superviseWork } from "../../src/headless/supervise.ts";
 
 /** The child that aborts the way Bun aborts when it cannot create a thread. */
@@ -55,6 +56,17 @@ export interface DyingChildAnswer extends DyingChildDeath {
   command: readonly string[];
   /** Was this call the file's one real spawn? */
   spawned: boolean;
+  /** The engine the caller asked for, as the shipped tier received it. */
+  requestedEngine?: ProjectionEngine;
+  /**
+   * The request the shipped `superviseWork` was actually handed. The rig reports
+   * the tier's own argument rather than its own `opts`, so a case can tell "the
+   * supervisor read my repo" from "something replayed an old answer": the replay
+   * reuses the DEATH, never the request, and this is where that is observable.
+   */
+  request: SuperviseInvocation;
+  /** The supervisor's words for THIS call, whether or not this call spawned. */
+  thisMessage: string;
 }
 
 let death: DyingChildDeath | undefined;
@@ -79,12 +91,15 @@ export async function dyingChild(opts: {
 }): Promise<DyingChildAnswer> {
   let out = "";
   const forward = opts.write;
-  const code = await superviseWork({
+  const request: SuperviseInvocation = {
     repoRoot: opts.repoRoot,
     issues: opts.issues,
     json: opts.json ?? true,
-    engine: opts.engine ?? "classic",
     command: [process.execPath, ...ABORT_CHILD],
+    ...(opts.engine === undefined ? {} : { engine: opts.engine }),
+  };
+  const code = await superviseWork({
+    ...request,
     write: (s) => {
       out += s;
       forward?.(s);
@@ -97,8 +112,9 @@ export async function dyingChild(opts: {
   // The FIRST call's death is the file's record of it: a later call runs the same
   // supervisor over its own records and replays what the real child did, rather
   // than paying the abort again.
+  const thisMessage = error?.message ?? "";
   if (death === undefined) {
-    death = { code, message: error?.message ?? "" };
+    death = { code, message: thisMessage };
   }
   return {
     ...death,
@@ -108,5 +124,8 @@ export async function dyingChild(opts: {
     errorCode: error?.code,
     command: [process.execPath, ...ABORT_CHILD],
     spawned,
+    request,
+    thisMessage,
+    requestedEngine: opts.engine,
   };
 }

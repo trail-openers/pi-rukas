@@ -62,6 +62,43 @@ async function project(
   issues: number[],
 ): Promise<Map<number, Projected>> {
   const seen = await dyingChild({ repoRoot: root, issues, engine });
+  // The projection a case reads must be the projection of THAT case's request:
+  // the death is replayed across the file, the request never is. Asserting the
+  // tier's own argument (not the rig's `opts`) is what makes a stale or shared
+  // replay visible — an arm that answered from an earlier case's repo, issues or
+  // engine fails here even while its bytes stay plausible.
+  assert(
+    seen.request.repoRoot === root &&
+      seen.request.engine === engine &&
+      seen.request.json === true &&
+      seen.request.issues.length === issues.length &&
+      seen.request.issues.every((n: number, i: number) => n === issues[i]),
+    `[${engine}] the supervisor was asked about this case's repo, issues and engine`,
+    seen.request,
+  );
+  const request = seen.request;
+  assert(
+    request.command.length > 1 && request.command[2] === "process.abort()",
+    `[${engine}] the crash arm's child is the aborting child, not a child that exits normally (${request.command.join(" ")})`,
+    request.command,
+  );
+  // The file's one real spawn is a fact the suite asserts, not one it trusts:
+  // `spawned` and the crash message travel together out of the rig, so a rig that
+  // reported `spawned: false` everywhere (or fabricated the first death) would
+  // otherwise leave this file green while "did a real child die by SIGABRT" is
+  // checked nowhere. The witness at the end of the file reads these.
+  if (seen.spawned) {
+    sawAbortingChild = true;
+    realChildMessage = seen.thisMessage;
+  }
+  // The child's death is a death by SIGNAL: a child that merely exited, or whose
+  // death was replayed rather than caused, is not the arm this projection exists
+  // for. Asserted per call so the claim travels with the answer it describes.
+  assert(
+    /SIGABRT|SIGTERM|SIGKILL|died with/.test(seen.thisMessage),
+    `[${engine}] the death the projection is built on is a death by signal (${seen.thisMessage})`,
+    seen.thisMessage,
+  );
   assert(
     seen.code === EXIT.crash && seen.doc.exitCode === EXIT.crash,
     `[${engine}] a dead child's projection exits 30 in both tiers`,
@@ -72,16 +109,14 @@ async function project(
     `[${engine}] the dead child's answer is exactly one document`,
     seen.lines,
   );
-  if (seen.spawned) {
-    assert(
-      /SIGABRT/.test(seen.message),
-      "the file's one real aborting child died by the signal a Bun crash dies by",
-      seen.message,
-    );
-  }
   const doc = seen.doc as { issues?: Projected[] };
   return new Map((doc.issues ?? []).map((r) => [r.issue, r]));
 }
+
+/** Has any `dyingChild` call in this file really spawned the aborting child? */
+let sawAbortingChild = false;
+/** The supervisor's words for that spawn, which is where the signal name comes from. */
+let realChildMessage = "";
 
 const root = mkdtempSync(path.join(os.tmpdir(), "headless-lean-crash-"));
 try {
@@ -176,6 +211,13 @@ try {
   {
     const seen = await dyingChild({ repoRoot: root, issues: [204] });
     const entry = (seen.doc as { issues?: Projected[] }).issues?.[0];
+    // The request itself carried no engine: an arm that dropped or rewrote the
+    // option here would silently project the other directory's records.
+    assert(
+      seen.requestedEngine === undefined,
+      "a caller that states no engine asks for no engine (the rig keeps the request the supervisor got)",
+      seen.requestedEngine,
+    );
     assert(
       seen.code === EXIT.crash &&
         seen.doc.exitCode === EXIT.crash &&
@@ -189,5 +231,15 @@ try {
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
+
+// The closing witness for the whole file, outside every `project()` call: at
+// least one call really spawned the aborting child, and the death it recorded
+// names the signal a Bun crash dies by. Deleting the guard that used to wrap the
+// SIGABRT assertion, or making the rig claim it never spawned, fails here.
+assert(
+  sawAbortingChild && /SIGABRT/.test(realChildMessage),
+  "the file paid for at least one real aborting child and it died by SIGABRT",
+  { sawAbortingChild, realChildMessage },
+);
 
 process.exit(exit);

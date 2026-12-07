@@ -236,6 +236,9 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
             // a suite that reads this arm twice pays 1.1 s once.
             (o) => {
               supervise = o;
+              // The rig hands the shipped tier the INVOCATION it was given, so a
+              // case can tell its own projection from a replayed one: the child's
+              // death is reused across the file, the request never is.
               return dyingChild({
                 repoRoot: o.repoRoot,
                 issues: o.issues,

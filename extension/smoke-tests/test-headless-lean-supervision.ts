@@ -302,6 +302,17 @@ try {
       "the lean verb's no-record arm names the lean state file, not the classic one",
       entry,
     );
+    // The reused child costs one spawn for the file; the REQUEST is never reused.
+    // Without this, an arm that answered from any earlier case's repo or issues
+    // would keep the suite green over a stale projection.
+    assert(
+      d.supervise?.repoRoot === repoRoot &&
+        d.supervise.issues.length === 1 &&
+        d.supervise.issues[0] === 7 &&
+        d.supervise.engine === "lean",
+      "the crash arm was asked about THIS case's repo, issue and engine (the death is reused, the request is not)",
+      d.supervise,
+    );
   }
 
   // ── 7. The multi-issue refusal: its own document at exit 40, naming the

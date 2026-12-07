@@ -4140,7 +4140,10 @@ JSON or a record the loader's schema check refuses — projects that same `crash
 than collapsing into `not-started`, a terminal lean record answers with its own code (0, 10 or
 11), and an issue carrying records of both engines is `crashed`/30 naming both paths. Only an
 issue with no record of either engine keeps the existing `not-started` answer at 30, with no
-`driver` key. Host contract: [headless.md → The two-tier
+`driver` key. An unreadable `.pi/work-state/` file is the deliberate exception: it is still a
+classic record and keeps the classic arm's `not-started`/30, because that projection has never
+been able to say more about bytes it cannot parse — the code is 30 either way, so a host acts the
+same. Host contract: [headless.md → The two-tier
 composition](headless.md#the-two-tier-composition).
 
 **Tests:** `extension/smoke-tests/test-headless-lean-supervision.ts` drives the composition
@@ -4159,7 +4162,12 @@ record, schema violation, each terminal state, both records at once — are pinn
 `test-headless-lean-record-crash.ts` against the real `superviseWork`, the real
 `withResultGuarantee` and the real `runLean`, and its arithmetic — both state
 directories, per engine, including the collision — by
-`test-headless-lean-crash-projection.ts`.
+`test-headless-lean-crash-projection.ts`, whose child is the file's one real
+`process.abort()` (`smoke-tests/lib/dying-child.ts`) and whose per-case request is
+asserted so a reused death can never carry a stale repo, issue or engine. The two
+unreadable-record answers side by side — classic `not-started`/30, lean
+`crashed`/30 — are pinned by
+`test-headless-lean-crash-projection-unreadable.ts`.
 
 ### Bounds
 

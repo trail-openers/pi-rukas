@@ -187,9 +187,48 @@ try {
       join(repo, ".pi", "work-state", "1863.json"),
       JSON.stringify({ ...state, eventLog: [] }),
     );
-    const run = await wedgedRun(repo, [1863, 4242], "test");
+    // #2836 — the deliberate other half of "a record exists". The classic driver
+    // has never been able to say more about bytes it cannot parse than
+    // `not-started`/30, and the lean arm's `crashed`/30 is this ticket's answer
+    // for ITS record. Both codes are the crash code, so a host acts the same on
+    // either; what is pinned here is that an unreadable CLASSIC record is still a
+    // record: it takes the classic arm, its own classic state file and its 30,
+    // rather than collapsing into the no-record answer a genuine absence earns.
+    // The neighbouring arms disambiguate the three shapes, all under the shipped
+    // projection: 4848 is a record whose bytes cannot be read; 4849 is no record
+    // at all and shares 4848's exact answer, which is why the byte-comparison
+    // below alone cannot tell them apart; 4850 is a classic record that IS
+    // readable and therefore projects `driver: "classic"`. An arm that treated a
+    // classic file whose read threw as absent takes 4848's issue into the
+    // no-record arm and the 4848-vs-4850 contrast stops holding.
+    await writeFile(join(repo, ".pi", "work-state", "4848.json"), "{ not valid json");
+    const readable = initialState(4850);
+    readable.pipelineState.status = "handoff";
+    await writeFile(
+      join(repo, ".pi", "work-state", "4850.json"),
+      JSON.stringify({ ...readable, eventLog: [] }),
+    );
+    const run = await wedgedRun(repo, [1863, 4242, 4848, 4850], "test");
     const handoff = run.results.find((r) => r.issue === 1863);
     const missing = run.results.find((r) => r.issue === 4242);
+    const unreadable = run.results.find((r) => r.issue === 4848);
+    const readableEntry = run.results.find((r) => r.issue === 4850);
+    assert(
+      unreadable?.status === "not-started" &&
+        unreadable.exitCode === EXIT.crash &&
+        unreadable.driver === undefined &&
+        unreadable.stateFile === join(repo, ".pi", "work-state", "4848.json"),
+      `an unreadable CLASSIC record is projected by the classic arm, naming its OWN classic state file at exit 30 (got ${JSON.stringify(unreadable)})`,
+    );
+    assert(
+      missing?.stateFile === join(repo, ".pi", "work-state", "4242.json"),
+      "the no-record arm names the classic path only because no lean record exists either",
+      missing?.stateFile,
+    );
+    assert(
+      readableEntry?.driver === "classic" && readableEntry.exitCode === EXIT.handoff,
+      `a READABLE classic record beside it still projects driver classic at its own code (got ${JSON.stringify([readableEntry?.driver, readableEntry?.exitCode])})`,
+    );
     assert(
       handoff?.status !== "not-started",
       `an issue whose state file is readable is projected from it (status=${handoff?.status}; a handoff state must not read not-started)`,

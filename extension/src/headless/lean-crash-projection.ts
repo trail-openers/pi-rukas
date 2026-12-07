@@ -36,6 +36,16 @@
  * was asked to run: `.pi/lean-state/<issue>.json` for the lean verb, the classic
  * path for the bridge. That is the one place the caller's engine is consulted at
  * all, and it is a courtesy path for a person to open, not a host contract.
+ *
+ * The asymmetry to read before comparing the two unreadable arms: an unreadable
+ * CLASSIC record keeps its own pre-#2836 answer (`not-started`/30, because the
+ * classic projection has never been able to say more about bytes it cannot
+ * parse), while an unreadable LEAN record is `crashed`/30. The codes agree, so a
+ * host's decision is the same either way; the divergence is the `status` word.
+ * `test-headless-lean-crash-projection-unreadable.ts` pins the two answers side
+ * by side, and `test-headless-runner-result-document.ts` pins the classic one
+ * through the shipped wedge projection, so neither answer is ever changed by an
+ * edit that means to move only the other one.
  */
 
 import { exitCodeFor } from "../lean/machine.ts";
@@ -105,6 +115,11 @@ export async function projectIssueFromRecords(
   // throw here would cost the whole document — so an unreadable classic record
   // still counts as a classic record (something wrote it) and is projected by the
   // classic arm, which reports it `not-started` at 30 exactly as it always did.
+  // That word differs from the unreadable-LEAN arm's `crashed`, and stays the
+  // classic projection's own: pre-#2836 the classic arm could not say anything
+  // more about bytes it could not parse, and this module's rule is that a
+  // projection reports what its own file says. The code is 30 on both arms, so
+  // the host's action does not depend on the word.
   let classicExists = true;
   let classicEntry: IssueResult | undefined;
   try {

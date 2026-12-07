@@ -449,6 +449,7 @@
     "smoke-tests/lib/lean-record-fixture-records.ts",
     "smoke-tests/test-headless-lean-record-crash.ts",
     "smoke-tests/test-headless-lean-crash-projection.ts",
+    "smoke-tests/test-headless-lean-crash-projection-unreadable.ts",
     "smoke-tests/test-headless-docs-contract.ts",
     "smoke-tests/test-headless-supervised-env.ts",
     "smoke-tests/test-headless-lean-documents.ts",
