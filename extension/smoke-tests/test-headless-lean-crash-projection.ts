@@ -18,12 +18,27 @@
  * own child (`lib/dying-child.ts`): a SIGKILLed child costs ~25 ms, so nothing
  * here is shared between cases and every death below is the death of the child
  * that case spawned.
+ *
+ * Three checks make "the answer came from this case's child, over this case's
+ * records" a fact rather than a property of the rig: `seen.spawned` is the rig's
+ * own observation that a real process started and died by a signal (an arm that
+ * fabricated the document, let the child exit normally, or never spawned one is
+ * visible there); `projectIssuesFromRecords`, called by the case on its own
+ * request, is the expected `issues[]` — the rig throws if the supervisor's
+ * document is anything else, so a canned document is a thrown error and not a
+ * passing case; and the engine travels inside the request handed to the shipped
+ * tier, where a missing option reads as `undefined` and fails an assertion that
+ * demands the engine the case asked for.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { EXIT } from "../src/headless/exit-code.ts";
+import {
+  type ProjectionEngine,
+  projectIssuesFromRecords,
+} from "../src/headless/lean-crash-projection.ts";
 import { initialState } from "../src/workflow-state-update.ts";
 import { writeStateSync } from "../src/workflow-state.ts";
 import type { WorkState } from "../src/workflow-state.ts";
@@ -59,10 +74,15 @@ interface Projected {
  */
 async function project(
   root: string,
-  engine: "classic" | "lean",
+  engine: ProjectionEngine,
   issues: number[],
 ): Promise<Map<number, Projected>> {
-  const seen = await dyingChild({ repoRoot: root, issues, engine });
+  // The answer this request MUST produce, computed here through the shipped
+  // projection. The rig compares the bytes the supervisor wrote against it and
+  // throws on any difference, so the document below cannot be a canned one, a
+  // projection of another case's records, or one the rig assembled itself.
+  const expected = await projectIssuesFromRecords(root, issues, engine);
+  const seen = await dyingChild({ repoRoot: root, issues, engine, expected });
   // The projection a case reads must be the projection of THAT case's request.
   // Asserting the tier's own argument (not the rig's `opts`) is what makes a
   // shared or stale answer visible — an arm that answered from an earlier case's
@@ -77,10 +97,29 @@ async function project(
     seen.request,
   );
   const request = seen.request;
+  // The ENGINE the case asked for, read out of the request the shipped tier was
+  // handed — not out of the rig's own options. An arm that dropped the option
+  // reads as `undefined`, one that rewrote it reads as the other word; neither
+  // passes while the case still believes it asked for `engine`.
+  assert(
+    seen.requestedEngine === engine && seen.request.engine === engine,
+    `[${engine}] the engine this case asked for is the engine the shipped tier received`,
+    { requested: seen.requestedEngine, request: seen.request.engine },
+  );
   assert(
     request.command.length > 1 && request.command[2] === KILL_SELF,
     `[${engine}] the crash arm's child kills itself, not a child that exits normally (${request.command.join(" ")})`,
     request.command,
+  );
+  // The rig's OWN observation, independent of the supervisor's conclusion: a
+  // process this call started, which died by the signal. A rig that handed back
+  // a document it had synthesized — or that let the child exit 0, or that never
+  // spawned one — reports `started: false` or a null signal here whatever its
+  // document claims, and the message assertion above cannot cover for it.
+  assert(
+    seen.spawned.started && seen.spawned.signal === SIGNAL && seen.spawned.code === null,
+    `[${engine}] a real child this call spawned died by ${SIGNAL} (observed ${JSON.stringify(seen.spawned)})`,
+    seen.spawned,
   );
   // The child's death is a death by SIGNAL — specifically the signal the rig's
   // child sends itself, in the supervisor's own words. A child that merely
@@ -232,7 +271,9 @@ try {
   // to change a classic run's answer by accident. Its own `dyingChild` call, so
   // the answer below is the supervisor's for THAT request, and its own child.
   {
-    const seen = await dyingChild({ repoRoot: root, issues: [204] });
+    const issues = [204];
+    const expected = await projectIssuesFromRecords(root, issues);
+    const seen = await dyingChild({ repoRoot: root, issues, expected });
     const entry = (seen.doc as { issues?: Projected[] }).issues?.[0];
     // The request itself carried no engine: an arm that dropped or rewrote the
     // option here would silently project the other directory's records.

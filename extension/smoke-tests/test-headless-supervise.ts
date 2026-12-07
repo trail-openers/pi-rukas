@@ -436,9 +436,11 @@ try {
   // ── #2836's per-engine crash projection lives in its own suite
   // (`test-headless-lean-crash-projection.ts`): this file owns the child's answer
   // and its code, that one owns which record the projection reads. A refactor that
-  // silently deletes it must fail here as well as there. The suite reaches
-  // `superviseWork` through `lib/dying-child.ts`, which spawns a real dying child
-  // per call, so the guard pins that the engine option still travels to it.
+  // silently deletes it must fail here as well as there. The guards are the
+  // BEHAVIOURAL spellings, not the option name: a file that merely mentions
+  // `engine` in a comment satisfies no assertion below, while one that stopped
+  // asking the projection per engine — or stopped reporting the death it caused —
+  // fails here even with the words still in it.
   {
     const perEngine = readFileSync(
       path.join(import.meta.dirname, "test-headless-lean-crash-projection.ts"),
@@ -446,15 +448,31 @@ try {
     );
     assert(
       perEngine.includes("dyingChild(") &&
-        perEngine.includes("engine") &&
-        perEngine.includes("driver") &&
-        perEngine.includes("lean-state"),
-      "the per-engine crash-projection suite exists and drives superviseWork with the engine option",
+        perEngine.includes("projectIssuesFromRecords") &&
+        perEngine.includes("seen.request.engine") &&
+        perEngine.includes("seen.spawned") &&
+        perEngine.includes("project(root, engine") &&
+        perEngine.includes('"lean-state"') &&
+        perEngine.includes("driver"),
+      "the per-engine crash-projection suite exists, derives its expected projection from the shipped projection, and asserts the engine of the request and the real child's death",
     );
     const rig = readFileSync(path.join(import.meta.dirname, "lib", "dying-child.ts"), "utf8");
     assert(
-      rig.includes("superviseWork({") && rig.includes("engine: opts.engine"),
-      "the shared dying-child rig is the shipped superviseWork, and it carries the engine option through",
+      rig.includes("superviseWork({") &&
+        // The engine option travels into the request the shipped tier receives —
+        // conditionally, so an unstated engine stays absent rather than `undefined`.
+        rig.includes("{ engine: opts.engine }") &&
+        // The child's argv reaches the tier from the SAME array the rig reports,
+        // so there is no second copy of it a mutant could swap for a live child.
+        rig.includes("command,\n") &&
+        // The death is observed by the rig's own listeners, not only by the tier.
+        rig.includes('child.once("spawn"') &&
+        rig.includes('child.once("close"') &&
+        rig.includes("spawned: { started:") &&
+        // The document the case reads is checked against the caller's own
+        // projection before the rig hands it over.
+        rig.includes("opts.expected"),
+      "the shared dying-child rig is the shipped superviseWork, carries the engine option, spawns and observes the child it reports, and verifies the document against the caller's projection",
     );
   }
 

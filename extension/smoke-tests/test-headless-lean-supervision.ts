@@ -314,6 +314,15 @@ try {
       "the crash arm was asked about THIS case's repo, issue and engine",
       d.supervise,
     );
+    // And the child really died: the rig's own listener saw a process start and
+    // close on the signal, independent of what the supervisor decided to report.
+    // Without it, a drive that answered this arm from a document with no dead
+    // child behind it would look identical from here.
+    assert(
+      d.spawned?.started === true && d.spawned.signal === "SIGKILL" && d.spawned.code === null,
+      "the crash arm's child was a real process this drive spawned, which died by SIGKILL",
+      d.spawned,
+    );
   }
 
   // ── 7. The multi-issue refusal: its own document at exit 40, naming the

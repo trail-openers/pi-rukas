@@ -4163,10 +4163,21 @@ record, schema violation, each terminal state, both records at once — are pinn
 `withResultGuarantee` and the real `runLean`, and its arithmetic — both state
 directories, per engine, including the collision — by
 `test-headless-lean-crash-projection.ts`, whose every case spawns its own
-SIGKILLed child (`smoke-tests/lib/dying-child.ts`) and whose per-case request is
-asserted so the answer can never carry a stale repo, issue or engine. The two
+SIGKILLed child (`smoke-tests/lib/dying-child.ts`) and asserts that child's
+argv, the engine and repo of the request the shipped tier received, and the
+death the rig itself observed, while the document the case reads is compared
+against the projection the shipped projection computes for that same request —
+so a stale, canned or synthesized answer is a failed case rather than a green
+one. The two
 unreadable-record answers side by side — classic `not-started`/30, lean
 `crashed`/30 — are pinned by
+`test-headless-lean-crash-projection-unreadable.ts`, and the classic answer is
+pinned again through the function the shipped wedge arm calls, beside a readable
+classic record and a genuine absence, by
+`test-headless-runner-result-document.ts` (whose wedge case pins the readable
+classic record and the no-file answer), and the unreadable classic record beside
+a genuine absence and a readable one — through the shipped `projectFromStateFiles`
+and the wedge arm's own `wedgedRun`, checked byte-for-byte against each other — by
 `test-headless-lean-crash-projection-unreadable.ts`.
 
 ### Bounds

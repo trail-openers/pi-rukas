@@ -20,6 +20,7 @@
 
 import { withResultGuarantee } from "../../src/headless/ensure-result.ts";
 import { EXIT } from "../../src/headless/exit-code.ts";
+import { projectIssuesFromRecords } from "../../src/headless/lean-crash-projection.ts";
 import type { GuaranteeInvocation, SuperviseInvocation } from "../../src/headless/lean-run.ts";
 import { leanRun } from "../../src/headless/lean-run.ts";
 import type { VerbContext } from "../../src/headless/verb.ts";
@@ -132,6 +133,13 @@ export interface Drive {
    * reached that boundary and died there — the injected-engine arms never call it.
    */
   directCalls: number;
+  /**
+   * The child's death as the rig observed it (`childDies` arm): whether a process
+   * started, and the `close` signal and code this process saw. `undefined` on
+   * every arm that spawns no child, so a case cannot read a death from a drive
+   * that caused none.
+   */
+  spawned?: { started: boolean; signal: string | null; code: number | null };
 }
 
 /** The context a driven verb runs with: its `print` goes to the host's stream. */
@@ -165,6 +173,7 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
   let ranEngine = false;
   let strayed = "";
   let directCalls = 0;
+  let spawned: Drive["spawned"];
   const realWrite = process.stdout.write.bind(process.stdout);
   const write = (s: string) => out.push(s);
   const ctx = verbContext(repoRoot, write);
@@ -238,13 +247,25 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
               supervise = o;
               // The rig hands the shipped tier the INVOCATION it was given, so a
               // case can check the supervisor read its own repo, issues and engine.
-              return dyingChild({
-                repoRoot: o.repoRoot,
-                issues: o.issues,
-                json: o.json,
-                write,
-                ...(o.engine === undefined ? {} : { engine: o.engine }),
-              }).then((seen) => seen.code);
+              // `expected` is the projection the shipped projection computes for
+              // THIS invocation: `dyingChild` throws unless the document on the
+              // stream carries exactly that `issues[]`, so this arm cannot be
+              // satisfied by a canned, synthesized or stale answer.
+              return projectIssuesFromRecords(o.repoRoot, o.issues, o.engine ?? "classic")
+                .then((expected) =>
+                  dyingChild({
+                    repoRoot: o.repoRoot,
+                    issues: o.issues,
+                    json: o.json,
+                    write,
+                    expected,
+                    ...(o.engine === undefined ? {} : { engine: o.engine }),
+                  }),
+                )
+                .then((seen) => {
+                  spawned = seen.spawned;
+                  return seen.code;
+                });
             }
           : (o) => {
               supervise = o;
@@ -302,7 +323,17 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
     .join("")
     .split("\n")
     .filter((l) => l.trim().startsWith("{"));
-  return { code, out: out.join(""), docs, supervise, guarantee, ranEngine, strayed, directCalls };
+  return {
+    code,
+    out: out.join(""),
+    docs,
+    supervise,
+    guarantee,
+    ranEngine,
+    strayed,
+    directCalls,
+    ...(spawned === undefined ? {} : { spawned }),
+  };
 }
 
 /** The verb's engine seam, in the shape `leanRun`'s `run` option takes. */

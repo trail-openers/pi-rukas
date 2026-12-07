@@ -33,11 +33,19 @@
  * report while it reads `running`, so the row pins the three fields only the
  * classic arm writes — `driver: "classic"`, the classic `stateFile`, and the
  * ABSENCE of the lean arm's `failure`.
+ *
+ * The 4848/4849/4850 rows then pin the same three classic shapes through the
+ * function the runner's own wedge arm calls (`projectFromStateFiles`, which
+ * `wedgedRun` delegates to), with a byte-for-byte check that the wedge document's
+ * `issues[]` ARE that function's output for the same repo and issues — so the
+ * asymmetry above can never be quietly changed on one call site while the other
+ * keeps the old answer.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { projectFromStateFiles, wedgedRun } from "../src/headless/ensure-result.ts";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { projectIssueFromRecords } from "../src/headless/lean-crash-projection.ts";
 import { initialState } from "../src/workflow-state.ts";
@@ -60,6 +68,8 @@ let leanOnlyRoot: string | undefined;
 let notdirRoot: string | undefined;
 /** A repo with a readable classic record and no lean directory at all. */
 let notdirReadableRoot: string | undefined;
+/** The repo the wedge-arm rows build, declared outside the `try` for the `finally`. */
+let wedgeRepo: string | undefined;
 try {
   mkdirSync(path.join(root, ".pi", "work-state"), { recursive: true });
   mkdirSync(path.join(root, ".pi", "lean-state"), { recursive: true });
@@ -221,11 +231,67 @@ try {
     "a genuine absence names the classic path and claims no engine and no failure, so the two answers cannot be the same arm",
     { unreadable: leanOnly?.entry, absent: neither.entry },
   );
+
+  // ── The same three classic shapes through the function the runner's OWN wedge
+  // arm projects with. `ensure-result.ts`'s `projectFromStateFiles` is what
+  // `wedgedRun` delegates to (#2836), so an edit that moved one call site to a
+  // different answer would leave the per-issue rows above green and this row red.
+  // 4848 is a record whose bytes cannot be read; 4849 is no record at all and
+  // shares 4848's status and code, differing only in the path it names — which is
+  // why the byte-equality check cannot do this row's work alone; 4850 is a classic
+  // record that IS readable, and so projects `driver: "classic"` at its own code.
+  {
+    const wedgeRoot = mkdtempSync(path.join(os.tmpdir(), "lean-proj-wedge-"));
+    wedgeRepo = wedgeRoot;
+    mkdirSync(path.join(wedgeRoot, ".pi", "work-state"), { recursive: true });
+    writeFileSync(path.join(wedgeRoot, ".pi", "work-state", "4848.json"), "{ not valid json");
+    const readable = initialState(4850);
+    readable.pipelineState.status = "handoff";
+    writeFileSync(
+      path.join(wedgeRoot, ".pi", "work-state", "4850.json"),
+      JSON.stringify({ ...readable, eventLog: [] }),
+    );
+    const issues = [4848, 4849, 4850];
+    const shipped = await projectFromStateFiles(wedgeRoot, issues);
+    const wedged = await wedgedRun(wedgeRoot, issues, "test");
+    assert(
+      JSON.stringify(wedged.results) === JSON.stringify(shipped),
+      "the wedge arm's issues[] are the shipped projection's bytes for the same repo and issues — the two call sites cannot answer differently",
+      { shipped, wedged: wedged.results },
+    );
+    const by = new Map(shipped.map((r) => [r.issue, r]));
+    assert(
+      by.get(4848)?.status === "not-started" &&
+        by.get(4848)?.exitCode === EXIT.crash &&
+        by.get(4848)?.driver === undefined &&
+        by.get(4848)?.stateFile === path.join(wedgeRoot, ".pi", "work-state", "4848.json"),
+      "an unreadable CLASSIC record is still a record: the classic arm answers it, naming its OWN unreadable path at exit 30",
+      by.get(4848),
+    );
+    assert(
+      by.get(4849)?.status === "not-started" &&
+        by.get(4849)?.exitCode === EXIT.crash &&
+        by.get(4849)?.driver === undefined &&
+        by.get(4849)?.stateFile === path.join(wedgeRoot, ".pi", "work-state", "4849.json"),
+      "the genuine absence beside it earns the same words and code but names its OWN path — so 4848's row is the failed read, not an absence",
+      by.get(4849),
+    );
+    assert(
+      by.get(4850)?.driver === "classic" && by.get(4850)?.exitCode === EXIT.handoff,
+      "a classic record whose bytes DO read still projects driver classic at its own code beside them",
+      by.get(4850),
+    );
+    assert(
+      wedged.exitCode === EXIT.crash,
+      `the wedge run's overall code is the crash code (got ${wedged.exitCode})`,
+    );
+  }
 } finally {
   rmSync(root, { recursive: true, force: true });
   if (leanOnlyRoot) rmSync(leanOnlyRoot, { recursive: true, force: true });
   if (notdirRoot) rmSync(notdirRoot, { recursive: true, force: true });
   if (notdirReadableRoot) rmSync(notdirReadableRoot, { recursive: true, force: true });
+  if (wedgeRepo) rmSync(wedgeRepo, { recursive: true, force: true });
 }
 
 process.exit(exit);
