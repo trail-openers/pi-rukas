@@ -80,7 +80,7 @@ export interface ClassicRunOptions {
 /** What the supervisor tier is asked to supervise — the same shape the lean tier is. */
 export type SuperviseInvocation = Pick<
   SuperviseOptions,
-  "repoRoot" | "issues" | "json" | "command"
+  "repoRoot" | "issues" | "json" | "command" | "engine"
 >;
 
 /**

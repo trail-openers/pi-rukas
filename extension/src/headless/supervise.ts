@@ -74,17 +74,15 @@
 
 import { spawn } from "node:child_process";
 import { resourceReport } from "../resource-budget.ts";
-import { isTerminalState, readState, workStateFile } from "../workflow-state.ts";
 import { readBuildCommit, readBuildVersion } from "./build.ts";
-import { EXIT, exitCodeForState } from "./exit-code.ts";
+import { EXIT } from "./exit-code.ts";
+import { type ProjectionEngine, projectIssuesFromRecords } from "./lean-crash-projection.ts";
 import {
   ERROR_PREFIX,
   type IssueResult,
   RESULT_SCHEMA_VERSION,
   type ResultDocument,
   SUMMARY_PREFIX,
-  notStartedResult,
-  projectIssue,
   resultDocument,
 } from "./result.ts";
 import { workPathStdout } from "./work-path-stdout.ts";
@@ -118,6 +116,12 @@ export interface SuperviseOptions {
   /** The child's argv: `[command, ...args]`. Defaults to re-running this CLI. */
   command: string[];
   write?: (s: string) => void;
+  /**
+   * Which engine the supervised verb runs. Like the guarantee's, it decides only
+   * the arm where an issue has no record of either engine; wherever a record
+   * exists the record decides. Omitted is `"classic"`.
+   */
+  engine?: ProjectionEngine;
 }
 
 /**
@@ -226,20 +230,20 @@ export function proseLinesBefore(lines: string[], index: number): string {
   return prose.length === 0 ? "" : `${prose.join("\n")}\n`;
 }
 
-/** Each issue as its state file shows it; a non-terminal state exits 30. */
-async function projectFromState(repoRoot: string, issues: number[]): Promise<IssueResult[]> {
-  const out: IssueResult[] = [];
-  for (const issue of issues) {
-    const file = workStateFile(repoRoot, issue);
-    const state = await readState(repoRoot, issue).catch(() => undefined);
-    if (!state) {
-      out.push(notStartedResult(issue, file, EXIT.crash));
-      continue;
-    }
-    const code = isTerminalState(state) ? exitCodeForState(state) : EXIT.crash;
-    out.push({ ...projectIssue(state, file), exitCode: code });
-  }
-  return out;
+/**
+ * Each issue as its own engine's record shows it; a non-terminal state exits 30.
+ *
+ * Delegated to `lean-crash-projection.ts` (#2836) rather than read here: the
+ * supervisor used to hold a near-copy of `ensure-result.ts`'s classic-only
+ * projection, and a lean run writes `.pi/lean-state/`, so the copy could only
+ * ever answer `not-started` for it. Both call sites now ask the same function.
+ */
+async function projectFromState(
+  repoRoot: string,
+  issues: number[],
+  engine: ProjectionEngine,
+): Promise<IssueResult[]> {
+  return projectIssuesFromRecords(repoRoot, issues, engine);
 }
 
 /** Run `work` in a child and return the exit code to use. */
@@ -305,7 +309,7 @@ export async function superviseWork(opts: SuperviseOptions): Promise<number> {
       ? `died with ${exit.signal}`
       : `exited ${exit.code} without a result`;
   const message = `the runner process ${how}; each issue is projected from its state file`;
-  const results = await projectFromState(opts.repoRoot, opts.issues);
+  const results = await projectFromState(opts.repoRoot, opts.issues, opts.engine ?? "classic");
   if (opts.json) {
     const doc = resultDocument(
       { exitCode: EXIT.crash, results, error: { code: "crash", message } },
