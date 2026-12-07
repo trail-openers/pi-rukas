@@ -71,7 +71,7 @@ git worktree add -b do/do-slug .worktrees/do-slug main
 | State file | `.pi/lean-state/<N>.json` | none |
 | Resumability | yes (re-running /work N reads its state file and resumes or answers the finished run) | no (each invocation is a fresh ask) |
 | Cap-hits | a handback: the cause and `failure.kind` on the issue, exit 10 | inline PM judgement; you decide when to stop and surface |
-| Handoff | structured tracker comment with recovery commands | chat-side prose summary |
+| Handoff | a handback comment on the issue: the cause, the branch and the PR | chat-side prose summary |
 | Quality gates | the lean engine's direct attempt, proof review and CI | `adversarial_loop` and `dispatch_lens_review`, run by the PM, plus target project's `AGENTS.md` |
 | Merge policy | the caller's `--merge` (headless only), then `.pi/work.json` `autoMerge`, then `AGENTS.md`; nothing lands unless `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` | target project's `AGENTS.md` |
 

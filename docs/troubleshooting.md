@@ -206,65 +206,6 @@ cycle that mounts only the repository writable cannot create anything there.
 **Fix:** upgrade to 0.15.4 or later. The probe trees now live under the repository, at
 `.worktrees/lean-<issue>-<kind>-base`, beside lean's own trees.
 
-### Symptom: a lean run hands back with `baseline red: tier <name> is red at the base commit`
-
-**Cause:** the project's own verify tier fails on the run's head AND on its base commit, and
-the two runs did not print the same failures. A tier red at HEAD re-runs once, and a still-red
-tier is re-run at the base in a throwaway checkout. There is ONE rule for excusing that red: take EVERY
-line each run printed — the ones the shared failure-line classifier reads and the ones it cannot
-alike — trim it, strip that run's own tree root from the front of its path, and the tier is graded
-green — with its failures recorded as `preexistingFailures` and disclosed in the PR body — only when
-EVERY head line is a line the base printed, verbatim. Nothing is folded, normalised or discounted
-beyond that, and no shape of line is exempt: two runs of one check print the same line, two checks
-print two lines, and a line nothing read is a defect nothing excused: the whole failure line is the
-unit of comparison, never a token read out of it. Any runner the classifier reads is excusable — pytest
-`FAILED path::name`, TAP/bats `not ok`, go `--- FAIL:`, a script tally, a `FAIL` header, the
-driver's own diagnostic dialect.
-
-Besides the rule itself, these refuse: any line past the classifier's own scan window on either
-side (a line no judge read whole is not evidence); a re-run or base run that observed nothing (a
-kill, a buffer overflow, an un-startable command); a base run whose red is the shape of a checkout
-whose dependencies were never linked (the probe's provisioning, not the commit's); a probe tree
-that resolves to the run's own tree; and a stream whose recognised set is empty on either side.
-
-What hands back, and is the accepted cost of one rule rather than a defect:
-
-- **A PR that adds passing tests to a suite already red at base.** Its runner summary
-  (`===== 1 failed, 5 passed =====` where the base printed `… 3 passed`) is a line the base never
-  printed, so the tier's red stands.
-- **Renumbered TAP/bats output, or any timing or duration line that moved.** `not ok 3 - x` is not
-  the line the base printed as `not ok 1 - x` — a runner numbers checks by the order they ran, so the
-  index is part of the line — and a `(0.31s)` that changed by a hundredth is a different line too.
-- **A line the classifier cannot read, printed only at head** — a bare `killed`, a bare
-  `Exit code: 1`, a jest `●` block, a `# not ok 9` TAP comment, a zero-width character inside a
-  name. Each is text the head printed and the base did not, so the red stands; the base's own copy of
-  the identical bytes settles it. The one exception is the executor's `Command failed: <cmd>` echo,
-  discounted only when it is the head's lone extra line AND quotes the very command both runs ran.
-- **A `$`-traced command line or a renumbered check** the base never printed.
-- **`ci`'s extra base probe.** A red full tier is judged on `ci`'s OWN probe of the base commit, so
-  a run whose verify already excused the same tier pays one more full-tier run rather than reusing
-  verify's record.
-
-Every one of these is a hand-back, never a green — the rule fails only in the safe direction.
-
-**Fix:** the run's verify reason names the tier and the hand-back; the head's capped failure lines,
-the base commit and the true total are on the verify/ci step's record in the step log
-(`preexistingFailures`), which is what the PR body's `## Pre-existing test failures` section renders.
-A head-only line is the run's own regression and belongs in a build round. If you believe the two
-runs really did fail identically, compare them by hand: the tier's command, run in the run's
-worktree and again in a throwaway checkout of the base sha, and diff every line either run printed.
-Anything you can only make match by ignoring part of a line is a genuine difference the rule is
-right to refuse. A tier that prints no recognised failure line cannot be excused at all — give the
-gate a runner that prints one failing-test line per test (`pytest -v`, `go test -v`, `prove`, a bats
-run). A base red shaped like a missing dependency tree means the dependency install is not
-reproducible from a bare checkout; make it so, or configure a tier that does not need the tree.
-A run whose every failure line the base also printed does NOT hand back: it is graded green, the
-failures are recorded, and the PR body's section carries the line `publish` renders for them —
-"Failing on the base commit too; not introduced by this change." — naming the tier, its command, the
-base commit, the capped failure lines and the true total.
-
-## Platform support
-
 ### `./install.sh` fails on Windows — bash parse errors, or a half-finished install
 
 **Symptom:** you read the platform line ("Tested on macOS; should work on Linux"), run `./install.sh` from a Windows terminal, and get either a bash parse error (`command not found`, `/usr/bin/env: 'bash'` not found) or a partially completed install — a symlink or two landed, then the script died — with no indication of what went wrong or what would actually work.
@@ -4729,7 +4670,7 @@ The channel: the driver creates a private `0700` temp dir per verify call and pa
 
 The variable is a driver-internal process contract, not operator configuration — deliberately **not** a `PI_ENSEMBLE_*` name and not in `HEADLESS_INPUTS`. There is no supported way to set it by hand, and a relative value is refused with a warning rather than written into the checkout under test.
 
-### Symptom: `work-lean` hands back with `land refused: the review …` and a draft PR
+### Symptom: `work` (lean, also `work-lean`) hands back with `land refused: the review …` and a draft PR
 
 **Symptom:** a `work-lean` run with `autoMerge: true` and green CI ends `handed-back` (exit 10), and the
 PR is a draft. The reason starts with `land refused: the review` or `land refused: no review step`.
@@ -4741,7 +4682,7 @@ commit is verified and green, and no review read it.
 **Fix:** review the PR yourself and merge it, or start the issue again. No environment variable makes
 lean merge it. See "What lets a run land" in [lean.md](lean.md#what-lets-a-run-land).
 
-### Symptom: `work-lean` hands back with `land refused: merge permission: …`
+### Symptom: `work` (lean, also `work-lean`) hands back with `land refused: merge permission: …`
 
 **Symptom:** a reviewed run with green CI ends `handed-back` (exit 10) with a ready PR.
 
@@ -4754,7 +4695,7 @@ For new runs, start them with `work-lean <issue> --merge allowed`, or commit `au
 resume can only lower the permission: `--merge never` counts, `--merge allowed` does not. See
 "Who may say that a run merges" in [lean.md](lean.md).
 
-### Symptom: `work-lean` hands back at once with `failure.kind: "setup"`
+### Symptom: `work` (lean, also `work-lean`) hands back at once with `failure.kind: "setup"`
 
 **Symptom:** a `work-lean` run ends `handed-back` (exit 10) after one `ready` step, posts nothing on
 the issue, and its headless result carries `issues[].failure.kind: "setup"`.

@@ -24,9 +24,6 @@ import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
-/** The lead every baseline-red reason carries, so a reader can tell it from a red. */
-export const BASELINE_RED_MARKER = "baseline red:";
-
 /** A base probe's answer: a colour, or the reason it has none. */
 export type BaseProbe =
   | { status: "green" }
