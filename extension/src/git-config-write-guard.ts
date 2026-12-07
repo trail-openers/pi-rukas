@@ -119,31 +119,23 @@ function sharedConfigWriteAllowed(): boolean {
   return process.env.PI_ENSEMBLE_ALLOW_SHARED_GIT_CONFIG_WRITE === "1";
 }
 
-/** The process-wide registration flag; `Symbol.for` so a second module copy cannot double-hook. */
-const INSTALLED_KEY = Symbol.for("pi-rukas.gitConfigWrite.installed");
-
-/** The process-wide record, created on first touch. */
-function installedFlag(): { value: boolean } {
-  const g = globalThis as Record<symbol, { value: boolean } | undefined>;
-  g[INSTALLED_KEY] ??= { value: false };
-  return g[INSTALLED_KEY] as { value: boolean };
-}
-
-/** Test seam: forget that this process registered the guard. */
-export function resetGitConfigWriteRegistrationForTests(): void {
-  installedFlag().value = false;
-}
-
 /**
- * Whether the hook is installed in this process.
+ * The per-`pi` registration set: the guard installs once for each `ExtensionAPI` it
+ * is handed, not once per process.
  *
- * Read by the rows that assert a registration, and by the same-process
- * double-entry canary: the two registration sites are reachable in one strict
- * child, and this flag is what makes that one hook rather than two.
+ * A process-wide flag was the first attempt and it is wrong here for the same reason
+ * it is right for some of the sibling guards: this extension's companion is loaded
+ * into several children in one host process, and the smoke tests deliberately call
+ * `registerChildGuards` more than once in a process to compare what each mode
+ * registers (the write-fence fixture does exactly that). A flag keyed on the process
+ * made the second of those loads register nothing, so the guard silently vanished
+ * from every hook-count assertion after the first — a guard that disappears when a
+ * second session starts in the same process is the failure mode this whole issue is
+ * about. Keyed on the `pi` it was handed, the guard is idempotent where idempotence
+ * is needed (the two registration sites, child and parent, are reached with the same
+ * API object) and re-registers where a fresh API object means a fresh session.
  */
-export function gitConfigWriteGuardInstalled(): boolean {
-  return installedFlag().value;
-}
+const INSTALLED = new WeakSet<object>();
 
 /** What the hook asks git, through the seam every sibling guard uses. */
 export interface GitConfigWriteOpts {
@@ -295,11 +287,11 @@ export function registerGitConfigWriteGuard(pi: ExtensionAPI, opts: GitConfigWri
     );
     return;
   }
-  if (installedFlag().value) {
-    trace("git-config-write-guard: already registered in this process — skipping the second hook");
+  if (INSTALLED.has(pi)) {
+    trace("git-config-write-guard: already registered on this API — skipping the second hook");
     return;
   }
-  installedFlag().value = true;
+  INSTALLED.add(pi);
   // The executor is named at the registration site (the #1788 lesson): a guard
   // whose production behaviour depends on an executor its call site does not
   // show is a guard nobody can audit by reading the call.
