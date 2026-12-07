@@ -168,7 +168,10 @@ export function processCheckoutContext(
   cwd: string = process.cwd(),
 ): GuardContext & { ready(): Promise<void> } {
   let known: string | undefined;
-  const settled = askToplevel(ask, cwd).then((r) => {
+  // The protected checkout is DISCOVERED from the process's own directory, so it is
+  // asked with the ceiling question (`--show-toplevel`), the same one a bare cwd's
+  // target is asked with.
+  const settled = askToplevel(ask, cwd, false).then((r) => {
     known = r.toplevel ?? "";
   });
   return {
@@ -199,12 +202,16 @@ function applyChdir(cwd: string, dir: string): string {
  * `undefined` — the caller's `unresolved` — when a value is a run-time expansion or
  * a glob, since a directory built from either is a directory the resolver cannot
  * name and must not guess.
+ *
+ * `named` says the directory came from `--git-dir` / `GIT_DIR=` rather than from
+ * discovery, which decides which of git's two questions the resolver asks — see
+ * {@link askToplevel}.
  */
 export function targetDirectory(
   call: GitCallFound,
   cwd: string,
   ambient: NodeJS.ProcessEnv = process.env,
-): { dir?: string; why?: string } {
+): { dir?: string; named?: boolean; why?: string } {
   let dir = cwd;
   for (const w of call.chdir) {
     if (w.dyn || w.glob) return { why: "a -C directory built from a run-time expansion" };

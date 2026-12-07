@@ -42,7 +42,9 @@ import { registerGitConfigWriteGuard } from "../src/git-config-write-guard.ts";
 
 /** The bash call's own directory for a row. */
 function dir(role: TargetRole, fx: ReturnType<typeof buildGitConfigFixture>): string {
-  return role === "cwd" ? fx.main : fx[role];
+  // A row aimed at the repository DIRECTORY runs from the checkout it belongs to:
+  // `--git-dir` is a location, not a place to work, and no agent's cwd is `.git`.
+  return role === "gitdir" ? fx.main : fx[role];
 }
 
 const fx = buildGitConfigFixture();
