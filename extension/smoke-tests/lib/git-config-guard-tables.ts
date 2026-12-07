@@ -210,6 +210,46 @@ export const FAIL_CLOSED: RefuseRow[] = [
     cwd: "nonrepo",
   },
   {
+    label: "GIT_DIR on the command word aims a scratch call at the main checkout",
+    command: "GIT_DIR=@gitdir git config user.name j",
+    cwd: "outside",
+  },
+  {
+    label: "GIT_WORK_TREE on the command word aims a scratch call at the main checkout",
+    command: "GIT_WORK_TREE=@main git config user.name j",
+    cwd: "outside",
+  },
+  {
+    label: "GIT_DIR on the command word aims a scratch call at the linked worktree",
+    command: "GIT_DIR=@worktree/.git git config user.name j",
+    cwd: "outside",
+  },
+  {
+    label: "the env spelling of a command-word GIT_DIR into the checkout",
+    command: "env GIT_DIR=@gitdir git config user.name j",
+    cwd: "outside",
+  },
+  {
+    label: "the last command-word GIT_DIR wins, and it aims at the checkout",
+    command: "GIT_DIR=@outside git GIT_DIR=@gitdir config user.name j",
+    cwd: "outside",
+  },
+  {
+    label: "a dynamic command-word GIT_DIR is refused rather than guessed at",
+    command: "GIT_DIR=$LOC git config user.name j",
+    cwd: "main",
+  },
+  {
+    label: "env -i clears the assignment, so its target is unknowable",
+    command: "env -i GIT_DIR=@outside/.git git config user.name j",
+    cwd: "outside",
+  },
+  {
+    label: "a GIT_DIR naming a plain directory that holds no repository",
+    command: "GIT_DIR=@nonrepo git config user.name j",
+    cwd: "nonrepo",
+  },
+  {
     label: "a --git-dir that names no repository",
     command: "git --git-dir=@nonrepo config user.name j",
     cwd: "main",
@@ -303,6 +343,9 @@ for (const [label, command, cwd] of [
   ],
   ["a remote set-url in the throwaway repository", "git remote set-url origin https://example.invalid/r", "outside"],
   ["a --git-dir naming the throwaway repository", "git --git-dir=@outside/.git config user.name j", "main"],
+  ["a command-word GIT_DIR naming the throwaway repository", "GIT_DIR=@outside/.git git config user.name j", "main"],
+  ["the env spelling of a command-word GIT_DIR naming the throwaway repository", "env GIT_DIR=@outside/.git git config user.name j", "main"],
+  ["a command-word GIT_WORK_TREE naming the throwaway working tree", "GIT_WORK_TREE=@outside git config user.name j", "main"],
   ["git status", "git status --porcelain", "main"],
   ["git log", "git log --oneline -3", "main"],
   ["git worktree list", "git worktree list --porcelain", "main"],

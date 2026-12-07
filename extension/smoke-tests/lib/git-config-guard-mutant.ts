@@ -25,7 +25,11 @@
  * 4. the three-valued contract is collapsed to two — anything not provably INSIDE
  *    is allowed, which is the reading the issue's open point named;
  * 5. the PM arm is not registered — the shipped parent path runs with the hatch
- *    armed, so the child half stays armed and the parent half is what is missing.
+ *    armed, so the child half stays armed and the parent half is what is missing;
+ * 6. the command-word environment is never delivered — the shipped classifier and
+ *    resolver both run, but each call is handed as though the scan had read no
+ *    `GIT_DIR=` off the command word, which is the pre-fix shape (the shared prefix
+ *    strip removed the assignment before `gitInvocation()` could see it).
  */
 
 import { readFileSync } from "node:fs";
@@ -33,6 +37,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execp } from "../../src/exec.ts";
 import { gitConfigWriteCall, gitCalls } from "../../src/git-config-write-classify.ts";
+import type { GitCallFound } from "../../src/git-config-write-classify.ts";
 import { type GitAsk, type GuardContext, resolveTarget } from "../../src/git-config-target.ts";
 import { sharedConfigWriteRefusal } from "../../src/git-config-write-guard.ts";
 import { safeResolve } from "../../src/write-fence-path.ts";
@@ -175,6 +180,46 @@ export async function registerParentWithoutConfigGuard(pi: ExtensionAPI): Promis
   }
 }
 
+/**
+ * Mutant 6 — the command-word environment is never delivered to the resolver.
+ *
+ * The pre-fix shape: `collect()` asked `stripPrefix()` for the command's words and
+ * passed only those to `gitInvocation()`, so every assignment the command word
+ * carried had already been dropped and `call.env` was empty. The shipped resolver
+ * runs against the stripped call, so the whole fallback path is the shipped one and
+ * the ONLY difference is that the assignment was never read.
+ *
+ * The question it must answer differently from the shipped guard is the ALLOW arm:
+ * `GIT_DIR=<throwaway>/.git git config …` from a directory outside the checkout is
+ * the write the contract permits, and with no assignment delivered the resolver
+ * judges it by the call's own directory. A refusal that the fallback also produces
+ * is not a red row, so the caller asks the arm the fallback cannot reach.
+ */
+export async function refusalWithoutCommandEnv(
+  command: string,
+  cwd: string,
+  main: string,
+): Promise<{ refused?: { reason: string; token: string } }> {
+  throwIfNotShaped();
+  const ask = shippedExecutor();
+  for (const call of gitCalls(command)) {
+    if (call.unlexable) {
+      return { refused: { reason: "unreadable", token: NOT_JUDGED } };
+    }
+    if (gitConfigWriteCall(call.args).verdict !== "write") continue;
+    const stripped: GitCallFound = { ...call, env: {} };
+    const r = await resolveTarget(stripped, cwd, ask, process.env, contextOf(main));
+    if (r.answer === "outside") return { refused: undefined };
+    return {
+      refused: {
+        reason: r.why ?? "refused",
+        token: r.answer === "inside" ? "git config/remote" : NOT_JUDGED,
+      },
+    };
+  }
+  return {};
+}
+
 /** The shapes that define each mutant: a line that must hold for the mutant to be the pre-fix shape. */
 const SHAPES: Array<[string, () => boolean]> = [
   [
@@ -196,6 +241,14 @@ const SHAPES: Array<[string, () => boolean]> = [
   [
     "the predicate refuses the unresolved arm",
     () => /resolution\.answer === "unresolved"/.test(read("git-config-write-guard.ts")),
+  ],
+  [
+    "the classifier reads the command-word assignments before the strip (so their absence is the mutant)",
+    () => /commandEnvAssignments\(words\)/.test(read("git-config-write-classify.ts")),
+  ],
+  [
+    "the scan that reads them exists (so a deleted scan is not the pre-fix shape but a broken tree)",
+    () => /export function leadingAssignments/.test(read("git-config-command-env.ts")),
   ],
 ];
 

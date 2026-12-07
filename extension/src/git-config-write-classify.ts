@@ -60,6 +60,7 @@
  * the troubleshooting entry, not silently omitted here.
  */
 
+import { commandEnvAssignments } from "./git-config-command-env.ts";
 import { decodedBodies, execBodies } from "./headless-driver-bodies.ts";
 import type { Word } from "./write-fence-bash-lex.ts";
 import { lex } from "./write-fence-bash-lex.ts";
@@ -328,7 +329,14 @@ export interface GitCallFound {
   args: Word[];
   /** Each `-C <dir>` the command applied, in order — the last one wins, as it does in git. */
   chdir: Word[];
-  /** Environment variables the command word itself assigned (`GIT_DIR=… git …`). */
+  /**
+   * Environment variables the command word itself assigned (`GIT_DIR=… git …`,
+   * and the `env GIT_DIR=… git …` spelling), read off the RAW words before the
+   * shared prefix strip took them — see `git-config-command-env.ts`. A repeated
+   * assignment keeps its last value, as the shell's does. Without these the
+   * resolver reads nothing, falls back to the call's own directory, and reports a
+   * write aimed at the checkout from a scratch directory as a scratch write.
+   */
   env: Record<string, Word>;
   /** True when any word involved is a run-time expansion the caller cannot resolve. */
   dyn: boolean;
@@ -367,10 +375,14 @@ export function gitCalls(command: string): GitCallFound[] {
 
 /** The git invocations of one simple command's words, and of the shell bodies its head runs. */
 function collect(words: Word[], out: GitCallFound[]): void {
+  // The assignments are read from the words BEFORE the strip. `stripPrefix` drops
+  // them (correctly, for every other guard of this family), and an assignment the
+  // resolver never sees is a target the resolver never asked about.
+  const assigned = commandEnvAssignments(words);
   const argv = stripPrefix(words).words;
   const head = argv[0]?.text;
   if (head !== undefined && base(head) === "git") {
-    out.push(gitInvocation(argv.slice(1)));
+    out.push(gitInvocation(argv.slice(1), assigned));
     return;
   }
   if (argv.length === 0) return;
@@ -399,6 +411,10 @@ function globalTakesValue(word: string): boolean {
  * Words before the first option or operand that are environment assignments
  * (`GIT_DIR=… git config …`) belong to the command rather than to git's argument
  * parser, so they are recorded for the resolver and kept out of the argument list.
+ * The command-WORD assignments (`GIT_DIR=… git …`, before the strip ran) are seeded
+ * in by the caller, and an assignment typed after the command word overrides one
+ * read before it — the shell's own last-wins rule, and the reason a later
+ * `GIT_DIR=` cannot re-open a target the earlier one settled.
  * Each `-C <dir>` is collected in order — git applies them one after another, so the
  * last wins — and BOTH its words leave the arguments, where they would otherwise read
  * as the subcommand.
@@ -418,10 +434,10 @@ function globalTakesValue(word: string): boolean {
  *   before the first option, and a value-taking global always carries its value with
  *   it. Observed red on the `-c k=v` rows, for both single and `-C`-prefixed spellings.
  */
-function gitInvocation(args: Word[]): GitCallFound {
+function gitInvocation(args: Word[], assigned: Record<string, Word> = {}): GitCallFound {
   const rest: Word[] = [];
   const dirs: Word[] = [];
-  const env: Record<string, Word> = {};
+  const env: Record<string, Word> = { ...assigned };
   let seenOptionOrOperand = false;
   // True when the previous word was a global that takes a value, so this word is
   // that value and git consumes it as part of the global.

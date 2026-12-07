@@ -26,6 +26,7 @@ import {
   registerParentWithoutConfigGuard,
   refusalWithFailOpenUnresolved,
   refusalWithTwoValuedContract,
+  refusalWithoutCommandEnv,
   resolveIgnoringLinkedWorktrees,
   shippedExecutor,
 } from "./lib/git-config-guard-mutant.ts";
@@ -33,6 +34,7 @@ import { askHandlers, counter, fakePi } from "./lib/git-config-guard-harness.ts"
 import { registerGitConfigWriteGuard, sharedConfigWriteRefusal } from "../src/git-config-write-guard.ts";
 import { resolveTarget } from "../src/git-config-target.ts";
 import { type GitCallFound, gitCalls } from "../src/git-config-write-classify.ts";
+import { COMMAND_ENV_ROWS } from "./lib/git-config-command-env-cases.ts";
 import registerChildGuards from "../src/child-guards.ts";
 
 const SRC = fileURLToPath(new URL("../src/", import.meta.url));
@@ -124,6 +126,50 @@ const fx = buildGitConfigFixture();
   check(c.blocked, "M/mutant 5 control: the child half stays armed while the parent half is missing");
 }
 
+// Mutant 6: a classifier that never delivers the command-word assignments.
+//
+// The shipped guard and this mutant differ ONLY in whether the `GIT_DIR=` typed on
+// the command word reached the resolver, so the row must ask an arm the fallback
+// cannot reach. Refusals are useless here — the fallback refuses the same commands
+// for its own reasons — so the RED is the arm the assignment OPENS: a command-word
+// `GIT_DIR=` naming a verified repository outside the checkout, which the shipped
+// guard allows and the mutant judges by the scratch directory.
+{
+  const shipped = await sharedConfigWriteRefusal(
+    `GIT_DIR=${fx.outsideGitDir} git config user.name j`,
+    fx.nonrepo,
+    shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
+  );
+  check(
+    shipped.refused === undefined,
+    `M/mutant 6 control: the shipped guard allows an assignment aimed at a verified outside repository (got ${shipped.refused ? "refused" : "allowed"})`,
+  );
+  const mutant = await refusalWithoutCommandEnv(
+    `GIT_DIR=${fx.outsideGitDir} git config user.name j`,
+    fx.nonrepo,
+    fx.main,
+  );
+  check(
+    mutant.refused !== undefined,
+    "M/mutant 6: with the assignment never delivered the allowed arm is lost (observed red)",
+  );
+  // And the shape the defect hid behind: the classifier's own answer, table-driven,
+  // so an empty `env` for a spelled assignment is red even where a verdict agrees.
+  let missedEnv = 0;
+  for (const row of COMMAND_ENV_ROWS) {
+    const calls = gitCalls(row.command);
+    const call = [...calls].reverse().find((c) => Object.keys(c.env).length > 0) ?? calls[0];
+    const got = row.name === undefined ? undefined : call?.env[row.name];
+    if (row.name === undefined ? got !== undefined : got?.text !== row.value || got?.dyn !== row.dyn) {
+      if (missedEnv < 3) console.log(`  M/mutant 6 env miss: ${row.label}`);
+      missedEnv++;
+    }
+  }
+  check(missedEnv === 0, `M/mutant 6: every command-word assignment is delivered (${missedEnv} missed)`);
+}
+
 // ============================================================
 // F. Fail-closed: a guard that cannot answer is a refusal, not a pass.
 // ============================================================
@@ -171,6 +217,14 @@ const fx = buildGitConfigFixture();
   check(REFUSED.length > 400, `T: the refused table is generated (${REFUSED.length} rows)`);
   check(ALLOWED.length > 250, `T: the allowed table is generated (${ALLOWED.length} rows)`);
   check(FAIL_CLOSED.length >= 15, `T: the fail-closed arms are enumerated (${FAIL_CLOSED.length})`);
+  // The command-word environment rows are their own contract: an assignment that
+  // never reaches the resolver is invisible to a verdict that agrees by accident.
+  check(COMMAND_ENV_ROWS.length >= 10, `T: the command-word env rows are enumerated (${COMMAND_ENV_ROWS.length})`);
+  const envNames = new Set(COMMAND_ENV_ROWS.map((r) => r.name ?? "(none)"));
+  check(
+    envNames.has("GIT_DIR") && envNames.has("GIT_WORK_TREE") && envNames.has("(none)"),
+    `T: the command-word env rows cover an assignment, the work-tree form and no assignment (${[...envNames].join(", ")})`,
+  );
 }
 
 removeGitConfigFixture(fx);

@@ -265,18 +265,39 @@ function treeLocation(
   }
   for (const name of ["GIT_DIR", "GIT_WORK_TREE"] as const) {
     const w = call.env[name];
-    if (w !== undefined && w.text !== "") {
+    if (w === undefined) continue;
+    if (w.text === "") {
+      // Two readings reach here and they are NOT the same command. `GIT_DIR= git
+      // config …` is no assignment at all — git ignores an empty one — so the call
+      // is judged by its directory, as if the word had not been written. An EMPTY
+      // value marked DYNAMIC is the scan's unknowable marker: an `env` option made
+      // the value unreadable, so the target is a question the resolver must not
+      // answer by falling back to the directory (which would call a write aimed at
+      // the checkout a scratch write). Failing open here is what let
+      // `env -i GIT_DIR=<checkout>/.git git config user.name x` through.
+      if (!w.dyn) continue;
       named.push({
-        value: w.text,
-        dyn: w.dyn,
+        value: "",
+        dyn: true,
         glob: w.glob === true,
         repository: name === "GIT_DIR",
       });
+      continue;
     }
+    named.push({
+      value: w.text,
+      dyn: w.dyn,
+      glob: w.glob === true,
+      repository: name === "GIT_DIR",
+    });
   }
+  // A named entry wins over a discovered directory, and an UNKNOWABLE one (the
+  // empty value the scan marks dynamic) wins over both: a target the scan could not
+  // read is not a target the resolver may answer from the call's own directory.
+  const unknowable = named.find((n) => n.dyn || n.glob);
   const repository = named.find((n) => n.repository && n.value !== "");
   const tree = named.find((n) => !n.repository && n.value !== "");
-  const chosen = repository ?? tree;
+  const chosen = unknowable ?? repository ?? tree;
   if (chosen === undefined) return { overrides: false };
   if (chosen.dyn || chosen.glob) {
     return {

@@ -1,0 +1,144 @@
+/**
+ * git-config-command-env — the environment assignments a simple command carries
+ * on its own command word (#2880).
+ *
+ * `GIT_DIR=<checkout>/.git git config user.name x` is the shared-config write the
+ * guard exists to refuse, and it is the ONE write form whose target lives OUTSIDE
+ * git's argument list: the assignment sits before the command word, where the
+ * shell — not git — reads it. The shared strip that every bash guard of this
+ * family uses (`stripPrefix` in `write-fence-bash-split.ts`) removes those words
+ * before any reader sees them, which is correct for a write-root or deletion rule
+ * (an assignment is not a path) and fatal for a target question: the resolver then
+ * reads an empty `call.env`, falls back to the call's own directory, and answers
+ * that a write aimed at the checkout from a scratch directory targets the scratch
+ * directory. A refusal that comes from the fallback reads exactly like a refusal
+ * that came from the assignment, so only the ARM the assignment opens — a verified
+ * repository outside the set, which is the one write this guard must ALLOW — is
+ * observably wrong.
+ *
+ * The fix lives here rather than in the shared strip, because the strip's
+ * behaviour is load-bearing for four other guards. This module reads the leading
+ * words off the RAW simple-command words — the same list `stripPrefix` was handed,
+ * before anything was taken from it — and keeps each assignment's own `dyn` flag so
+ * the caller can refuse a `GIT_DIR` whose value came from a variable or a
+ * substitution instead of guessing at it.
+ *
+ * ## What counts as an assignment, and where the scan stops
+ *
+ * - Leading words are assignments for as long as they look like one
+ *   (`NAME=…`, the same test the shared strip uses). The shell assigns them to the
+ *   command's own environment and the scan continues through KEYWORDS (`if`,
+ *   `while`, `!`, `time`, …) which precede a command without being one.
+ * - `env` continues the scan through its OWN assignments (it sets the environment
+ *   of the program it runs, so `env GIT_DIR=… git …` is the same write), but its
+ *   OPTIONS do not: a `env -i GIT_DIR=… git …` runs with a cleared environment
+ *   before the assignment is applied, so what the assignment would have said is
+ *   unknown and it is reported dynamic — refused, never reasoned about.
+ * - Every other wrapper (`sudo`, `nice`, `timeout`, …) stops the scan: `sudo`
+ *   resets the environment by policy, so an assignment before it is not reliably
+ *   the command's own.
+ * - A repeated assignment is git's own last-wins rule; the later word overwrites
+ *   the earlier one.
+ */
+
+import type { Word } from "./write-fence-bash-lex.ts";
+import { ASSIGNMENT, KEYWORDS } from "./write-fence-bash-split.ts";
+
+/** A `NAME=value` assignment read off the front of a simple command. */
+export interface CommandAssignment {
+  name: string;
+  word: Word;
+}
+
+/** The `NAME=` part of an assignment word, or `undefined` when it is a plain word. */
+function assignmentName(text: string): string | undefined {
+  if (!ASSIGNMENT.test(text)) return undefined;
+  return /^[A-Za-z_][A-Za-z0-9_]*(?==)/.exec(text)?.[0].replace(/=$/, "");
+}
+
+/**
+ * Every leading assignment of one simple command, in the order the command wrote
+ * them. The caller folds them left to right, so a repeated name keeps its LAST
+ * value — which is what the shell hands the process.
+ */
+export function leadingAssignments(words: readonly Word[]): CommandAssignment[] {
+  const out: CommandAssignment[] = [];
+  // An `env` whose own options were passed makes every assignment after it
+  // unknowable: `-i` clears the environment and `-u` removes named entries, and
+  // git — like the shell — applies the command's own assignments AFTER `env` has
+  // set up its environment, so a `GIT_DIR=` written after an `-i` really IS in
+  // force and must never be mistaken for "no assignment was written". `stripPrefix`
+  // consumes those options (and any value they take) to reach the command behind
+  // them, and `--split-string` re-splits its argument into further words, so the
+  // scan follows that walk and marks whatever it walked past rather than reading a
+  // word the shell may not have read at all.
+  let envOptionsSeen = false;
+  let sawEnv = false;
+  for (let k = 0; k < words.length; k++) {
+    const w = words[k];
+    if (w === undefined) break;
+    const name = assignmentName(w.text);
+    if (name !== undefined) {
+      out.push({
+        name,
+        word: envOptionsSeen
+          ? UNKNOWABLE_ASSIGNMENT
+          : { text: w.text.slice(name.length + 1), dyn: w.dyn, glob: w.glob },
+      });
+      continue;
+    }
+    if (w.text.startsWith("-")) {
+      // An option of `env` itself. Before any `env` word this is the command's own
+      // option (`git -C …`), which ends the assignment prefix.
+      if (!sawEnv) break;
+      envOptionsSeen = true;
+      if (ENV_VALUED_OPTIONS.includes(w.text) && words[k + 1] !== undefined) k++;
+      continue;
+    }
+    if (KEYWORDS.has(w.text)) continue;
+    if (w.text === "env") {
+      sawEnv = true;
+      continue;
+    }
+    // The command word, or a wrapper other than `env` (`sudo`, `nice`, `timeout`,
+    // …) which resets the environment by policy: what an assignment before it said
+    // is not reliably the command's own, so the scan stops and the resolver judges
+    // the call by its directory as it always has.
+    break;
+  }
+  return out;
+}
+
+/** `env` options that take a separate word (`VALUE_OPTIONS.env`) — the walk consumes their value. */
+const ENV_VALUED_OPTIONS = ["-u", "--unset", "-S", "--split-string"];
+
+/**
+ * The marker the resolver reads as UNRESOLVED: a value that is never a directory,
+ * so an `env` whose own options were passed makes the write's target a question no
+ * answer settles.
+ *
+ * The alternative — reporting no assignment at all — is a fail-OPEN. The resolver
+ * then falls back to the call's own directory, and a write from a scratch directory
+ * is judged by the scratch directory rather than by the repository the command
+ * named: `env -i GIT_DIR=<checkout>/.git git config user.name x` came back
+ * VERIFIED-REPOSITORY-OUTSIDE-SET and ALLOWED, and git — which applies `env`'s own
+ * `-i` before the command's assignments, exactly as the shell does — wrote the
+ * checkout's config. A word no path can equal is the only shape that cannot be
+ * mistaken for a resolution.
+ */
+export const UNKNOWABLE_ASSIGNMENT: CommandAssignment["word"] = {
+  text: "",
+  dyn: true,
+  glob: false,
+};
+
+/**
+ * The assignments folded into the map the resolver reads: the variable name to the
+ * word that named its value. A later assignment to the same name wins, exactly as a
+ * later shell assignment wins.
+ */
+export function commandEnvAssignments(words: readonly Word[]): Record<string, Word> {
+  const env: Record<string, Word> = {};
+  for (const { name, word } of leadingAssignments(words)) env[name] = word;
+  return env;
+}

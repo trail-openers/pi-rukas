@@ -25,6 +25,7 @@
 
 import { sharedConfigWriteRefusal } from "../src/git-config-write-guard.ts";
 import { assert, exit } from "./lib/assert-rig.ts";
+import { COMMAND_ENV_ROWS } from "./lib/git-config-command-env-cases.ts";
 import {
   buildGitConfigFixture,
   materialise,
@@ -253,6 +254,60 @@ for (const row of ALLOWED) {
     typeof registerGitConfigWriteGuard === "function",
     "A8: the registration entry point is exported",
   );
+}
+
+// ============================================================
+// A9. The command-word environment reaches the resolver.
+//
+// `GIT_DIR=… git …` is the write form whose target lives OUTSIDE git's arguments,
+// and the shared prefix strip removes those words. When the strip's output was all
+// the resolver saw, `call.env` was empty, the resolver fell back to the call's own
+// directory, and the ONE arm the assignment opens — a verified repository outside
+// the checkout — was refused while every refusal the assignment caused was
+// indistinguishable from the fallback's. These rows ask the classifier directly
+// what it delivered, so a silently empty `env` is red here and not a row whose
+// verdict happens to match the fallback.
+// ============================================================
+{
+  const { gitCalls } = await import("../src/git-config-write-classify.ts");
+  for (const row of COMMAND_ENV_ROWS) {
+    const calls = gitCalls(row.command);
+    // The row's assignment belongs to the LAST simple command of a chain, and a
+    // shell body is its own call; ask the call that carries the write.
+    const call = [...calls].reverse().find((c) => c.args.length > 0) ?? calls[0];
+    const env = call?.env ?? {};
+    const got = row.name === undefined ? undefined : env[row.name];
+    if (row.name === undefined) {
+      // "No assignment" is a claim about the TWO variables the resolver reads, not
+      // about every word of the line: `FOO=1 git …` legitimately delivers `FOO`.
+      assert(
+        env["GIT_DIR"] === undefined && env["GIT_WORK_TREE"] === undefined,
+        `A9: ${row.label} delivers no location assignment (got ${JSON.stringify(Object.keys(env))})`,
+      );
+      continue;
+    }
+    assert(
+      got?.text === row.value,
+      `A9: ${row.label} delivers ${row.name}=${JSON.stringify(row.value)} (got ${JSON.stringify(got?.text)})`,
+    );
+    assert(
+      got !== undefined && got.dyn === row.dyn,
+      `A9: ${row.label} keeps the dyn flag ${row.dyn} (got ${got?.dyn})`,
+    );
+  }
+  // The attack the rows above describe, end to end: a scratch cwd, the checkout
+  // named only by an assignment. The write must be refused, and the shared config
+  // it would have written must be untouched.
+  const attack = `GIT_DIR=${fx.gitDir} git config user.name attacker`;
+  const v = await verdict(attack, fx.outside);
+  assert(v === "refused", `A9: a command-word GIT_DIR into the checkout from a scratch cwd is refused (got ${v})`);
+  const envForm = await verdict(`env GIT_DIR=${fx.gitDir} git config user.name attacker`, fx.outside);
+  assert(envForm === "refused", `A9: the env spelling is refused too (got ${envForm})`);
+  // …and the arm the old code never reached: the same assignment naming a verified
+  // repository outside the set is ALLOWED, which is what proves the assignment was
+  // read at all rather than the fallback happening to agree.
+  const outside = await verdict(`GIT_DIR=${fx.outsideGitDir} git config user.name j`, fx.main);
+  assert(outside === "allowed", `A9: a command-word GIT_DIR naming an outside repository is allowed (got ${outside})`);
 }
 
 removeGitConfigFixture(fx);
