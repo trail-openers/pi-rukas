@@ -1,20 +1,31 @@
 /**
  * smoke-tests/lib/lean-supervision-fixture.ts — the drive rig for
- * `test-headless-lean-supervision.ts` (#2837 decision (c)).
+ * `test-headless-lean-supervision.ts` (#2837 decision (c), #2836 AC1).
  *
  * Split out so the suite reads as its assertions: this file only builds a run
  * and reports what the host's stream got. `leanRun`'s `supervise` / `guarantee`
  * / `run` seams are the injection points — the same role `classicRun`'s
- * `command` / `write` / `wedgeMs` play for the classic tier — so nothing here
- * spawns a process or reaches the real lean engine.
+ * `command` / `write` / `wedgeMs` play for the classic tier.
+ *
+ * Which tiers are real, and why. `childDies` drives the REAL `superviseWork`
+ * against a child that prints nothing, because the crash projection this fixture
+ * exists to observe is only the supervisor's own (#2836): a stand-in document
+ * written here would assert the fixture's bytes rather than the shipped
+ * projection's. `killedAt` is the other real-composition drive — the run's own
+ * engine, the guarantee, and a record the engine wrote before it died — and
+ * neither spawns a `cli.ts` child. The remaining arms keep injected tiers, so a
+ * case can ask what the composition handed a tier without the tier running.
  */
 
 import { EXIT } from "../../src/headless/exit-code.ts";
+import { withResultGuarantee } from "../../src/headless/ensure-result.ts";
 import type { GuaranteeInvocation, SuperviseInvocation } from "../../src/headless/lean-run.ts";
 import { leanRun } from "../../src/headless/lean-run.ts";
+import { superviseWork } from "../../src/headless/supervise.ts";
 import type { VerbContext } from "../../src/headless/verb.ts";
 import type { LeanRunOutcome } from "../../src/headless/work-lean.ts";
 import { INITIAL_COUNTERS, type LeanState } from "../../src/lean/state.ts";
+import { driveUntilKilled } from "./lean-real-log-fixture.ts";
 
 /** A `RunLeanOutcome` shaped the way the verb's `wellFormed` demands. */
 function fakeOutcome(state: LeanState, code: number): LeanRunOutcome {
@@ -68,12 +79,34 @@ export interface DriveOpts {
   wedgeMs?: number;
   /** The engine throws this. */
   throws?: unknown;
-  /** The engine never settles (the wedge shape). */
+  /**
+   * The engine never settles (the wedge shape). The injected tier keeps its own
+   * wedge stand-in here, because case 4 of the suite asserts THAT arm's bytes; the
+   * `wedged` option below takes the same never-answering run through the shipped
+   * guarantee and `wedgedRun` instead.
+   */
   neverSettles?: true;
   /** A run whose engine wrote stray bytes as well as answering. */
   stray?: true;
-  /** The supervised child dies without printing (a native abort). */
+  /**
+   * The supervised child dies without printing (a native abort). The REAL
+   * `superviseWork` runs against a `bun -e process.abort()` child, so what the
+   * host reads is the shipped crash projection rather than a copy of it.
+   */
   childDies?: true;
+  /**
+   * The run's own engine dies mid-step at `killedAt`: the REAL engine, the real
+   * guarantee and the real `workPathStdout` writer, so the lean record on disk is
+   * one the engine wrote and the projection is the one the shipped guarantee
+   * falls back on. No `cli.ts` child is spawned either way.
+   */
+  killedAt?: LeanState;
+  /**
+   * The wedge arm, through the REAL `wedgedRun` rather than an injected tier: the
+   * record(s) on disk decide the answer, and a case that injects the tier would
+   * assert its own projection. The run never answers, as in a real wedge.
+   */
+  wedged?: true;
   /** The engine returns a malformed outcome. */
   malformed?: true;
 }
@@ -91,6 +124,22 @@ export interface Drive {
   ranEngine: boolean;
   /** Bytes the run put on the process stdout rather than its own channel. */
   strayed: string;
+  /**
+   * How many times the engine's killed step ran. Non-zero means the real drive
+   * reached that boundary and died there — the injected-engine arms never call it.
+   */
+  directCalls: number;
+}
+
+/** The context a driven verb runs with: its `print` goes to the host's stream. */
+function verbContext(repoRoot: string, write: (s: string) => void): VerbContext {
+  return {
+    repoRoot,
+    host: { sendUserMessage: () => undefined, emit: () => undefined },
+    print: (d) => {
+      if (d !== undefined) write(`${JSON.stringify(d)}\n`);
+    },
+  };
 }
 
 /**
@@ -102,7 +151,9 @@ export interface Drive {
  * lean arm for the run, write only when the stream is still empty, and on a
  * bound that fires project the wedge — so the composition is exercised while
  * `test-headless-supervise.ts` and `test-headless-runner-result-document.ts`
- * pin the tiers themselves. `run` keeps the real engine out of every case.
+ * pin the tiers themselves. `run` keeps the real engine out of every case except
+ * the `killedAt` drive, which asks for the real one precisely because the record
+ * it writes is the fact under test.
  */
 export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Promise<Drive> {
   const out: string[] = [];
@@ -110,15 +161,10 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
   let guarantee: GuaranteeInvocation | undefined;
   let ranEngine = false;
   let strayed = "";
+  let directCalls = 0;
   const realWrite = process.stdout.write.bind(process.stdout);
   const write = (s: string) => out.push(s);
-  const ctx: VerbContext = {
-    repoRoot,
-    host: { sendUserMessage: () => undefined, emit: () => undefined },
-    print: (d) => {
-      if (d !== undefined) write(`${JSON.stringify(d)}\n`);
-    },
-  };
+  const ctx = verbContext(repoRoot, write);
   const engine = async (): Promise<LeanRunOutcome> => {
     ranEngine = true;
     if (opts.stray === true) {
@@ -131,6 +177,28 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
     if (opts.malformed === true)
       return { summary: "x", result: { code: 3, state: "landed" } } as never;
     return fakeOutcome("landed", 0);
+  };
+  /**
+   * The real engine, driven until it dies inside `killedAt`, then handed to the verb.
+   *
+   * The one drive is `driveUntilKilled` — the real loop, the real `saveRun`, a handler
+   * that becomes unreachable inside the step — so the record on disk is the write-ahead
+   * a kill leaves and nothing this file wrote. The verb's own engine call is the killed
+   * process: it answers nothing, which is exactly what the guarantee's wedge arm waits
+   * for and then projects. The killed drive's promise is dropped once the case has read
+   * the record (`releaseHeld`), so no half-finished drive is left pending here.
+   */
+  const realEngine = async (killedAt: LeanState): Promise<RunLeanSeam> => {
+    return async (_repoRoot, issue) => {
+      ranEngine = true;
+      const killed = await driveUntilKilled(repoRoot, issue, killedAt, (_saved, seen) => {
+        directCalls = seen[killedAt] ?? 0;
+      });
+      killed.releaseHeld();
+      // The dead process has no answer to give, and inventing one would let the
+      // guarantee take the run's own document instead of projecting the crash.
+      return new Promise<LeanRunOutcome>(() => undefined);
+    };
   };
   // Anything this process writes to the real stdout is a leak from the run, not
   // a document the host reads: capture it and let the caller assert against it.
@@ -146,51 +214,43 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
       repoRoot,
       ctx,
       write,
-      run: engine,
+      run:
+        opts.killedAt !== undefined
+          ? await realEngine(opts.killedAt)
+          : opts.wedged === true
+            ? // The wedge arm's run never answers, so the guarantee is the only
+              // thing that can put a document on the stream.
+              (async () => new Promise<LeanRunOutcome>(() => undefined))
+            : engine,
       ...(opts.supervised === undefined ? {} : { supervised: opts.supervised }),
       ...(opts.wedgeMs === undefined ? {} : { wedgeMs: opts.wedgeMs }),
-      supervise: (o) => {
-        supervise = o;
-        if (opts.childDies === true) {
-          // The real supervisor's arm: a child that died with no result gets the
-          // crash projection — one document, exit 30, each issue projected from
-          // its state file (the not-started answer when there is none). That
-          // projection is `test-headless-supervise.ts`'s contract; this fixture
-          // reports the same shape so the composition's arm is what is asserted.
-          write(
-            `${JSON.stringify({
-              schemaVersion: 5,
-              buildCommit: null,
-              buildVersion: "0.0.0-test",
-              exitCode: EXIT.crash,
-              issues: [
-                {
-                  issue: 7,
-                  status: "not-started",
-                  stateFile: ".pi/work-state/7.json",
-                  durationMs: 0,
-                  steps: [],
-                  exitCode: EXIT.crash,
-                  resumable: false,
-                },
-              ],
-              error: {
-                code: "crash",
-                message:
-                  "the runner process exited 0 without a result; each issue is projected from its state file",
-              },
-            })}\n`,
-          );
-          return EXIT.crash;
-        }
-        write(`${CHILD_DOC}\n`);
-        return EXIT.merged;
-      },
+      supervise:
+        opts.childDies === true
+          ? // The shipped tier, with a child that aborts the way a Bun thread
+            // failure aborts: no byte on stdout. Everything the host reads here is
+            // `superviseWork`'s own projection of the records on disk.
+            (o) => {
+              supervise = o;
+              return superviseWork({
+                repoRoot: o.repoRoot,
+                issues: o.issues,
+                json: o.json,
+                command: [process.execPath, "-e", "process.abort()"],
+                write,
+                ...(o.engine === undefined ? {} : { engine: o.engine }),
+              });
+            }
+          : (o) => {
+              supervise = o;
+              write(`${CHILD_DOC}\n`);
+              return EXIT.merged;
+            },
       guarantee: async (o) => {
         guarantee = o;
         if (opts.neverSettles === true) {
-          // The real guarantee races its own bound and projects the wedge from
-          // the state files; the lean arm never answers, so nothing else does.
+          // The injected tier's own wedge stand-in, which the suite's wedge case
+          // asserts the bytes of. The shipped guarantee is exercised on this arm by
+          // `wedged` / `killedAt` below, not by a stand-in.
           void o.work();
           if (out.join("").trim() === "")
             write(
@@ -202,6 +262,16 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
               })}\n`,
             );
           return EXIT.crash;
+        }
+        if (opts.killedAt !== undefined || opts.wedged === true) {
+          // The REAL guarantee, not a stand-in, on the arms where the run never
+          // answers: "exactly one document on the host's stream" (AC1) is this
+          // tier's own property, so a copy of its structure here would assert the
+          // copy. The killed process's promise never settles, and the race inside
+          // `withResultGuarantee` is what stops waiting and projects the crash from
+          // the record the engine left — which is the shipped `wedgedRun` arm, so
+          // the document's issues[] are the shipped projection's own bytes.
+          return withResultGuarantee({ ...o });
         }
         const run = await o.work();
         // The guarantee's own rule: bytes already on the stream win. A lean run
@@ -226,5 +296,13 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
     .join("")
     .split("\n")
     .filter((l) => l.trim().startsWith("{"));
-  return { code, out: out.join(""), docs, supervise, guarantee, ranEngine, strayed };
+  return { code, out: out.join(""), docs, supervise, guarantee, ranEngine, strayed, directCalls };
 }
+
+/** The verb's engine seam, in the shape `leanRun`'s `run` option takes. */
+type RunLeanSeam = (
+  repoRoot: string,
+  issue: number,
+  opts?: { headless?: boolean; timeoutMs?: number },
+) => Promise<LeanRunOutcome>;
+

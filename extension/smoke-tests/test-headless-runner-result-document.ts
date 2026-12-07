@@ -43,6 +43,7 @@ import {
 import { EXIT } from "../src/headless/exit-code.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { initialState } from "../src/workflow-state.ts";
+import { type LeanRun, createRun } from "../src/lean/state.ts";
 import { leanAnswerDocument, leanRefusalDocument } from "../src/headless/work-answer.ts";
 import { runWorkClassicVerb } from "../src/headless/work-classic-verb.ts";
 
@@ -203,6 +204,96 @@ try {
       formatResultDocument(run, false).includes("driver-wedged"),
       "the non-json form names the wedge too — hosts read both",
     );
+  }
+
+  /** A lean record that reached a terminal state, in the shape `loadRun` accepts. */
+  const leanRecord = (issue: number, state: LeanRun["state"], code: number): LeanRun => ({
+    ...createRun({
+      issue,
+      version: "test",
+      models: {},
+      baseSha: "0123456789abcdef0123456789abcdef01234567",
+      branch: `feature/issue-${issue}`,
+    }),
+    state,
+    steps: [
+      {
+        key: `${issue}:ready:0`,
+        state: "ready",
+        startedAt: 1,
+        endedAt: 2,
+        outcome: { kind: "ok" },
+      },
+    ],
+    result: { code, reason: `seeded ${state}` },
+  });
+
+  // ── 3b. The same wedge arm, per ENGINE (#2836 AC5). The projection is no longer
+  // the classic driver's alone: whichever record exists for an issue decides the
+  // engine, and `driver` is how the host sees which one was read. A lean record and
+  // a classic record for the SAME issue is a crash naming both paths — the
+  // projection never picks one silently.
+  {
+    const repo = await mkdtemp(join(tmpRoot, "state-engines-"));
+    await mkdir(join(repo, ".pi", "work-state"), { recursive: true });
+    await mkdir(join(repo, ".pi", "lean-state"), { recursive: true });
+    const classic = initialState(100);
+    classic.pipelineState.status = "handoff";
+    await writeFile(
+      join(repo, ".pi", "work-state", "100.json"),
+      JSON.stringify({ ...classic, eventLog: [] }),
+    );
+    await writeFile(
+      join(repo, ".pi", "lean-state", "101.json"),
+      JSON.stringify(leanRecord(101, "handed-back", 10)),
+    );
+    // Both engines wrote this issue number.
+    await writeFile(join(repo, ".pi", "work-state", "102.json"), JSON.stringify(initialState(102)));
+    await writeFile(
+      join(repo, ".pi", "lean-state", "102.json"),
+      JSON.stringify(leanRecord(102, "handed-back", 10)),
+    );
+    for (const engine of ["classic", "lean"] as const) {
+      const run = await wedgedRun(repo, [100, 101, 102, 103], "per-engine", engine);
+      const byIssue = new Map(run.results.map((r) => [r.issue, r]));
+      assert(
+        byIssue.get(100)?.driver === "classic",
+        `the wedge's ${engine} arm reads the classic record as classic (driver=${byIssue.get(100)?.driver})`,
+      );
+      assert(
+        byIssue.get(101)?.driver === "lean",
+        `the wedge's ${engine} arm reads the lean record as lean (driver=${byIssue.get(101)?.driver})`,
+      );
+      assert(
+        byIssue.get(101)?.exitCode === EXIT.handoff,
+        `a terminal lean record keeps its own code in the ${engine} arm (exit=${byIssue.get(101)?.exitCode})`,
+      );
+      const both = byIssue.get(102);
+      assert(
+        both?.exitCode === EXIT.crash && both.failure?.kind === "crashed",
+        `both records for one issue is crashed/30, never a silent pick (${JSON.stringify([both?.status, both?.exitCode, both?.failure?.kind])})`,
+      );
+      const missing = byIssue.get(103);
+      assert(
+        missing?.status === "not-started" &&
+          missing.exitCode === EXIT.crash &&
+          missing.driver === undefined,
+        `the ${engine} arm's no-record issue is not-started/30 with no driver key`,
+        missing,
+      );
+      assert(
+        missing?.stateFile?.endsWith(join(".pi", engine === "lean" ? "lean-state" : "work-state", "103.json")) === true,
+        `the ${engine} arm's no-record issue names the ${engine} state file (stateFile=${missing?.stateFile})`,
+      );
+      assert(
+        both?.stateFile !== undefined &&
+          run.results.some((r) => r.issue === 102) &&
+          (byIssue.get(102)?.failure?.message ?? "").includes("work-state") &&
+          (byIssue.get(102)?.failure?.message ?? "").includes("lean-state"),
+        `the both-records crash names BOTH paths so a person can see the collision`,
+        byIssue.get(102)?.failure,
+      );
+    }
   }
 
   // ── 4. END-TO-END: a real `bun cli.ts work-classic` process never exits 0

@@ -17,7 +17,7 @@
  * block below asserts that suite still exists.
  */
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { EXIT } from "../src/headless/exit-code.ts";
@@ -33,7 +33,8 @@ import {
   superviseWork,
 } from "../src/headless/supervise.ts";
 import { initialState } from "../src/workflow-state-update.ts";
-import { writeState } from "../src/workflow-state.ts";
+import { writeState, writeStateSync } from "../src/workflow-state.ts";
+import { createRun } from "../src/lean/state.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string, actual?: unknown) {
@@ -308,6 +309,125 @@ try {
       typeof doc.schemaVersion === "number" && doc.resources?.limits !== undefined,
       "the document carries the schema version and resources",
     );
+  }
+
+  // ── #2836: the crash projection is per ENGINE. A lean run writes
+  // `.pi/lean-state/`, not `.pi/work-state/`, so a supervisor that read only the
+  // classic directory could answer `not-started` for a cycle that had opened its PR.
+  // Each record decides its own engine, and only the arm with neither record asks
+  // the caller which verb it was running.
+  {
+    const root = mkdtempSync(path.join(os.tmpdir(), "headless-supervise-engines-"));
+    try {
+      mkdirSync(path.join(root, ".pi", "work-state"), { recursive: true });
+      mkdirSync(path.join(root, ".pi", "lean-state"), { recursive: true });
+      writeStateSync(root, { ...initialState(200), pipelineState: { ...initialState(200).pipelineState, status: "handoff" } });
+      writeFileSync(
+        path.join(root, ".pi", "lean-state", "201.json"),
+        JSON.stringify({
+          ...createRun({
+            issue: 201,
+            version: "test",
+            models: {},
+            baseSha: "0123456789abcdef0123456789abcdef01234567",
+            branch: "feature/issue-201",
+          }),
+          state: "handed-back",
+          steps: [
+            { key: "201:ready:0", state: "ready", startedAt: 1, endedAt: 2, outcome: { kind: "ok" } },
+          ],
+          result: { code: 10, reason: "seeded handed-back" },
+        }),
+      );
+      writeStateSync(root, initialState(202));
+      writeFileSync(
+        path.join(root, ".pi", "lean-state", "202.json"),
+        JSON.stringify({
+          ...createRun({
+            issue: 202,
+            version: "test",
+            models: {},
+            baseSha: "0123456789abcdef0123456789abcdef01234567",
+            branch: "feature/issue-202",
+          }),
+          state: "handed-back",
+          steps: [
+            { key: "202:ready:0", state: "ready", startedAt: 1, endedAt: 2, outcome: { kind: "ok" } },
+          ],
+          result: { code: 10, reason: "seeded handed-back" },
+        }),
+      );
+      // A record that exists but cannot be read is a record, not an absence.
+      writeFileSync(path.join(root, ".pi", "lean-state", "203.json"), "{ not valid json");
+      for (const engine of ["classic", "lean"] as const) {
+        let out = "";
+        const code = await superviseWork({
+          repoRoot: root,
+          issues: [200, 201, 202, 203, 204],
+          json: true,
+          engine,
+          // A child that aborts natively wrote nothing, which is the crash arm.
+          command: [bun, "-e", "process.abort()"],
+          write: (s) => {
+            out += s;
+          },
+        });
+        const parsed = JSON.parse(out.trim().split("\n")[0] ?? "{}") as {
+          exitCode?: number;
+          issues?: Array<{
+            issue: number;
+            status?: string;
+            exitCode?: number;
+            driver?: string;
+            stateFile?: string;
+            failure?: { kind?: string; message?: string };
+          }>;
+        };
+        const by = new Map(parsed.issues?.map((r) => [r.issue, r]));
+        assert(
+          code === EXIT.crash && parsed.exitCode === EXIT.crash,
+          `[${engine}] a dead child's projection exits 30 in both tiers`,
+          { code, out },
+        );
+        assert(
+          by.get(200)?.driver === "classic",
+          `[${engine}] the classic record is projected as classic (driver=${by.get(200)?.driver})`,
+        );
+        assert(
+          by.get(201)?.driver === "lean" && by.get(201)?.exitCode === EXIT.handoff,
+          `[${engine}] the lean record is projected as lean, with its own code (${JSON.stringify([by.get(201)?.driver, by.get(201)?.exitCode])})`,
+        );
+        assert(
+          by.get(202)?.failure?.kind === "crashed" && by.get(202)?.exitCode === EXIT.crash,
+          `[${engine}] both records for one issue is crashed/30, never a silent pick`,
+          by.get(202),
+        );
+        assert(
+          (by.get(202)?.failure?.message ?? "").includes("work-state") &&
+            (by.get(202)?.failure?.message ?? "").includes("lean-state"),
+          `[${engine}] the collision names BOTH state paths`,
+          by.get(202)?.failure,
+        );
+        assert(
+          by.get(203)?.failure?.kind === "crashed" &&
+            by.get(203)?.exitCode === EXIT.crash &&
+            by.get(203)?.driver === "lean",
+          `[${engine}] an unreadable lean record is a crash with driver lean, not not-started`,
+          by.get(203),
+        );
+        assert(
+          by.get(204)?.status === "not-started" &&
+            by.get(204)?.driver === undefined &&
+            by.get(204)?.stateFile?.endsWith(
+              path.join(".pi", engine === "lean" ? "lean-state" : "work-state", "204.json"),
+            ) === true,
+          `[${engine}] no record of either engine: not-started/30, no driver key, the ${engine} state file`,
+          by.get(204),
+        );
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 
   // ── without --json.
