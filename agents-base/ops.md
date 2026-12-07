@@ -293,7 +293,7 @@ lives ONLY in a throwaway clone with its own linked worktree (or a fresh
 repository) under the system temporary directory — never in a worktree of the
 real repository, and never as a scratch directory nested inside any worktree —
 and you never run `git config` or `git remote` against the real repository or
-its worktrees. The guard cannot see an experiment that writes git config from
+its worktrees. Proving that a guard can be bypassed means demonstrating the bypass in that throwaway, the protected path passed as a PARAMETER to the guard under test, and never by running the exploit against the real repository. The guard cannot see an experiment that writes git config from
 inside a test process, so this half of the rule is yours to keep.
 
 Worktrees enable parallel development on multiple branches. Each worktree is a separate working directory with its own branch.

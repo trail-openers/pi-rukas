@@ -287,18 +287,23 @@ for (const [mode, value] of [
     const sentences = built
       .replace(/\s+/g, " ")
       .split(/(?<=\.)\s+/)
-      .filter((s) => /throwaway clone/i.test(s));
+      .filter((s) => /throwaway clone|protected path passed as a PARAMETER/i.test(s));
+    // The rule is TWO sentences in one paragraph — where the experiment lives, and how a
+    // bypass of it gets proved — so the unit pinned is the pair, once each. A module loaded
+    // twice says both twice; a role that lost one says one.
     check(
-      sentences.length === 1,
-      `R7: ${role}: the built prompt states the throwaway-clone rule exactly once (got ${sentences.length})`,
+      sentences.length === 2,
+      `R7: ${role}: the built prompt states the throwaway-clone rule and its bypass-proof sentence exactly once each (got ${sentences.length})`,
     );
-    const line = sentences[0] ?? "";
+    const line = sentences.join(" ");
     for (const [needle, label] of [
       [/throwaway clone[^.]*linked worktree/i, "its own linked worktree"],
       [/under the system temporary directory/i, "the system temporary directory"],
       [/never in a worktree of the real repository/i, "never in a worktree of the real repository"],
       [/nested inside any worktree/i, "never nested inside a worktree"],
       [/never run `git config` or `git remote` against the real repository/i, "no git config or git remote against the real repository"],
+      [/protected path passed as a PARAMETER to the guard under test/i, "the protected path passed as a parameter to the guard under test"],
+      [/never by running the exploit against the real repository/i, "never running the exploit against the real repository"],
     ] as Array<[RegExp, string]>) {
       check(needle.test(line), `R7: ${role}: the throwaway-clone rule names ${label}`);
     }

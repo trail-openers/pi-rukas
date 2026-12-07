@@ -103,9 +103,24 @@ for (const role of ["code-review-specialist", "adversarial-developer"]) {
       /under the system temporary directory/i.test(prompt) &&
       /never in a worktree of the\s+real repository|never in a worktree of the real repository/i.test(prompt) &&
       /nested inside any worktree/i.test(prompt) &&
-      /never run `git config` or `git remote` against the real repository/i.test(prompt),
+      /never run `git config` or `git remote` against the real repository/i.test(prompt) &&
+      /protected path passed as a PARAMETER to the guard under test/i.test(prompt) &&
+      /never by running the exploit against the real repository/i.test(prompt),
     `${role}: built prompt states the throwaway-clone rule for mutation and probe experiments`,
   );
+}
+
+// The bypass-proof half of the same rule is one sentence per assembled prompt, in the two
+// reviewer prompts as well as the two developer-side ones (the R7 block of the registration
+// suite covers those). A module loaded twice would say it twice, and a role that silently
+// lost it would say it zero times; either way this row is where the count is pinned.
+for (const role of ["code-review-specialist", "adversarial-developer"]) {
+  const prompt = readFileSync(path.join(PROMPTS, `${role}.md`), "utf8");
+  const n = prompt
+    .replace(/\s+/g, " ")
+    .split(/(?<=\.)\s+/)
+    .filter((x) => /protected path passed as a PARAMETER/i.test(x)).length;
+  assert(n === 1, `${role}: the bypass-proof sentence appears exactly once in the built prompt (got ${n})`);
 }
 
 console.log(`\nexit ${exit}`);
