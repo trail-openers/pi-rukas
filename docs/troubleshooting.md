@@ -4739,7 +4739,7 @@ blocking finding on it. The reason says which. `the review judged X, not Y` is t
 commit is verified and green, and no review read it.
 
 **Fix:** review the PR yourself and merge it, or start the issue again. No environment variable makes
-lean merge it. See "A landing needs a completed review" in [lean.md](lean.md).
+lean merge it. See "What lets a run land" in [lean.md](lean.md#what-lets-a-run-land).
 
 ### Symptom: `work-lean` hands back with `land refused: merge permission: …`
 

@@ -32,10 +32,10 @@ ready, the run goes to `ci`, and `land` merges the certified head.
 | Step | Who | What it does |
 |---|---|---|
 | `ready` | driver | Proves the run's base is a commit, then judges the **repository's setup** there before the issue is read or any model is called: `.pi/work.json` present and loadable **at that sha**, `verify.test` set, and a roster that can get a report. A setup fault is the `setup` outcome: the run ends `handed-back` (exit 10) with no reporting step, so nothing is posted on the issue, and the headless result carries `failure.kind: "setup"` ([headless.md → The `failure` object](headless.md#the-failure-object)). Then it fetches the issue, parses its `pi-spec v1` block and judges readiness; a failure there, or a base that is not a commit, is a `fail` outcome. |
-| `direct` | builder (a `developer` child) | **The one attempt at the issue.** `ready`'s `ok` comes here: one developer seat reads the problem statement and the criteria text, and its brief says that no acceptance test of this run exists, and that a test file it writes is reverted, so the attempt ships source only. The fold keeps source only, so a path the project would call a test is reverted by the reset and named on the report rather than kept. A commit the fold made is **delivered** — to `publish` with the red marker set, so the PR goes out as a draft, and from there to `review`, which is the first verdict these bytes are judged by. The attempt's own gate runs as **telemetry on the step** and never routes: an unreadable tree, a toolchain canary that no longer judges, a roster that declines to grade or comes back red, a roster in which no test passed at head (`unknown`, never green, even when the base failed every one of the same tests: such a roster proves nothing about the head; the record counts the passing tests, and a stored green that cannot show one, including an older record whose failures reach the 200-name cap, certifies nothing, withholds the shadow certificate under `roster-no-pass` and is shown to the proof reviewer as `unknown`; the certificate's schema is 3, and a certificate stored under an older schema is dropped on load, never refused; in the proof-fix loop such a gate is read again for its test ids, and a round passes only when no id is new and every other leg says what it said before), a tier it could not start, a base probe it calls unusable and a command leg that could not run are each recorded with the leg's own words under `outcome.directVerify`, and the head is never discarded, never handed back, and never bills a builder for a red the mainline authored. Nothing kept — an empty answer, or a child that wrote only tests — **hands back** as `direct-empty` (exit 10, [headless.md](headless.md)). The round is billed as the build round it is (the edge entering `direct` spends `buildAttempts`, because a developer went on the wire), and a ceiling-stopped child is re-bought at most once and only while that purse still has a round; a child that died mid-flight still delivers whatever the fold could keep. Submodules the base carries are populated after every reset (`clean -fdx` de-populates them), and by default they come from the SUPERPROJECT — its module store under `.git/modules/<path>`, else its populated checkout — with the source computed by the harness and never read from the base's `.gitmodules`, so an offline host is not a reason to hand back; only the first level is seeded, a deeper one is used only where the superproject already holds it, and a submodule this host never had is not fetched but disclosed by path in the step's reason — bounded to eight paths with the rest collapsed to `(+N more)` so a long list cannot push the disclosure off the end of a clipped reason, worded as what the superproject itself holds, and marking separately the case where the state could not be read at all (an unreadable read is a failure disclosed as one, never the clean answer an empty one would be). A submodule the step was ASKED to populate and could not is the same hand-back. |
+| `direct` | builder (a `developer` child) | **The one attempt at the issue.** `ready`'s `ok` comes here: one developer seat reads the problem statement and the criteria text, and its brief says that no acceptance test of this run exists, and that a test file it writes is reverted, so the attempt ships source only. The fold keeps source only, so a path the project would call a test is reverted by the reset and named on the report rather than kept. A commit the fold made is **delivered** — to `publish` with the red marker set, so the PR goes out as a draft, and from there to `review`, which is the first verdict these bytes are judged by. The attempt's own gate runs as **telemetry on the step** and never routes: an unreadable tree, a toolchain canary that no longer judges, a roster that declines to grade or comes back red, a roster in which no test passed at head (`unknown`, never green, even when the base failed every one of the same tests: such a roster proves nothing about the head; the record counts the passing tests, and a stored green that cannot show one, including an older record whose failures reach the 200-name cap, certifies nothing, withholds the direct certificate under `roster-no-pass` and is shown to the proof reviewer as `unknown`; the certificate's schema is 4, and a certificate stored under an older schema is dropped on load, never refused; in the proof-fix loop such a gate is read again for its test ids, and a round passes only when no id is new and every other leg says what it said before), a tier it could not start, a base probe it calls unusable and a command leg that could not run are each recorded with the leg's own words under `outcome.directVerify`, and the head is never discarded, never handed back, and never bills a builder for a red the mainline authored. Nothing kept — an empty answer, or a child that wrote only tests — **hands back** as `direct-empty` (exit 10, [headless.md](headless.md)). The round is billed as the build round it is (the edge entering `direct` spends `buildAttempts`, because a developer went on the wire), and a ceiling-stopped child is re-bought at most once and only while that purse still has a round; a child that died mid-flight still delivers whatever the fold could keep. Submodules the base carries are populated after every reset (`clean -fdx` de-populates them), and by default they come from the SUPERPROJECT — its module store under `.git/modules/<path>`, else its populated checkout — with the source computed by the harness and never read from the base's `.gitmodules`, so an offline host is not a reason to hand back; only the first level is seeded, a deeper one is used only where the superproject already holds it, and a submodule this host never had is not fetched but disclosed by path in the step's reason — bounded to eight paths with the rest collapsed to `(+N more)` so a long list cannot push the disclosure off the end of a clipped reason, worded as what the superproject itself holds, and marking separately the case where the state could not be read at all (an unreadable read is a failure disclosed as one, never the clean answer an empty one would be). A submodule the step was ASKED to populate and could not is the same hand-back. |
 | `review` | driver | The proof review of the delivered direct head (`lean-direct-proof-review.ts`): one independent reviewer writes a check per finding, each check is run three times at the head (and at the base for a proven finding), and the certificate is written. A clean certificate with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` goes to `ci`; any other verdict hands back. |
-| `ci` | driver | Observes the pipeline: the forge's required-check verdict (`mergeStateStatus` + `gh pr checks`) read at the PR head, and the project's full tier run in the run's worktree — both about the direct head `review` certified, which the disk is re-read against immediately before the tier. The forge is **polled**, not read once: both reads re-issue every 60 s while any row is still running (`pending`/`queued`/`in_progress`/`waiting`, or a state this step has never seen), because a check that has not finished is not a check that failed and grading one red hands the run back on code that is not broken. `green` needs `mergeStateStatus` `CLEAN` with every row passing; `red` names the rows that actually failed or came in `skipped`/`neutral`, or reports a PR that is not `OPEN`, no rows at all, or a head that moved off the verified one — the head is re-read on every poll and the poll that sees the move settles the step. The wait is bounded by `budgets.ci.minutes` (the tier keeps its own separate bound of the same size afterwards), and a wait that expires — or reaches the run's cycle deadline — **throws** `VerifyInfraError` naming the checks that never finished, so the run hands back; a worktree that has moved off that head throws too.  A red full tier is excused by the same LINE rule `verify` applies — every WHOLE FAILURE LINE the shared classifier reads from the head run, trimmed and with its tree root stripped, printed verbatim by the base, from a tier run that observed the work: a killed, un-startable or buffer-overflowed full tier never excuses, it keeps its red. `ci` always re-probes the base in its own throwaway checkout and excuses only on that probe's output; it never replays a `verify` record, and no recorded `baseNames`-style set — not even a byte-identical command from the newest decided verify — buys it a shorter path; the newest verify's project-test roster can only refuse the excuse, for a name it saw passing (the `verify` row above says when that comparison fires). The cost is one extra tier run per red full tier. |
-| `land` | driver | The one irreversible act. Refuses unless the run may merge ([below](#who-may-say-that-a-run-merges)), no path a person has to merge changed, a review completed on that exact head and left no blocking finding, the forge's merge evidence is clean, and the PR head equals the verified head; then merges squashed through the adapter, pinned to that head, and reads the result back. `merged` or `refused`; it never throws. |
+| `ci` | driver | Observes the pipeline: the forge's required-check verdict (`mergeStateStatus` + `gh pr checks`) read at the PR head, and the project's full tier run in the run's worktree — both about the direct head `review` certified, which the disk is re-read against immediately before the tier. The forge is **polled**, not read once: both reads re-issue every 60 s while any row is still running (`pending`/`queued`/`in_progress`/`waiting`, or a state this step has never seen), because a check that has not finished is not a check that failed and grading one red hands the run back on code that is not broken. `green` needs `mergeStateStatus` `CLEAN` with every row passing; `red` names the rows that actually failed or came in `skipped`/`neutral`, or reports a PR that is not `OPEN`, no rows at all, or a head that moved off the verified one — the head is re-read on every poll and the poll that sees the move settles the step. The wait is bounded by `budgets.ci.minutes` (the tier keeps its own separate bound of the same size afterwards), and a wait that expires — or reaches the run's cycle deadline — **throws** `VerifyInfraError` naming the checks that never finished, so the run hands back; a worktree that has moved off that head throws too.  A red full tier stands: there is no base excuse on the direct route, and `ci` runs no base probe (`lean/ci-excuse.ts` returns no excuse, since the direct route records no project-test roster to tell an inherited failure from a new one). |
+| `land` | driver | The one irreversible act. Refuses unless the run may merge ([below](#who-may-say-that-a-run-merges)), no path a person has to merge changed, the direct head's certificate is clean for that exact head (no withholding cause, `lean-direct-certificate.ts`) with direct landing on, the forge's merge evidence is clean, and the merge is pinned to the certified head; then merges squashed through the adapter, pinned to that head, and reads the result back. `merged` or `refused`; it never throws. |
 | `handback` | driver | Ships the head the run delivered, unverified, then posts one issue comment saying what the run still needs and ends the run. |
 
 Three refusals sit beside the main line: `decline` posts the rules an unreadable,
@@ -47,8 +47,7 @@ The load-bearing rule: only `ci` + `green` enters `land`, and even then the engi
 log — the direct head's certificate must be clean for the head `land` merges, and no edited test may
 stand unaccepted on it. No gate of the run clears a draft by itself: the certificate does, through `review`.
 
-Every child lean dispatches — the `developer` seats (the direct builder, fixer),
-the `code-review-specialist` lenses, and the `adversarial-developer` pass — runs
+Every child lean dispatches — the `developer` seats (the direct builder, the proof reviewer and its fixer) — runs
 with no forge login of its own, whether or not the host holds a token: the process
 that dispatches the child binds a forge-read broker for every role but `ops`
 (`planChildPermissions` → `startForgeBroker`, `spawn-permission.ts`), so on a
@@ -115,7 +114,7 @@ does not infer scope, criteria or size from prose.
 
 | Field | Type | Notes |
 |---|---|---|
-| `problem` | string, non-empty | What the run is for. The lean review seats read it as the opening block of their criteria section, so a statement past the prose bound still reaches them ([`review`](#the-steps)). |
+| `problem` | string, non-empty | What the run is for. The proof reviewer reads it in the `## Problem` section of its contract (`lean-direct-proof-review-prompt.ts`). |
 | `criteria` | array, ≥1 | Each: `id` matching `AC1`, `AC2`, … ; `text` non-empty; `verify` one of `test`, `command`, `manual`; optional `command`. |
 | `scope` | optional object | `paths` (may touch) and `out` (must not), both `string[]`. |
 | `size` | `"S"`, `"M"` or `"L"` | `L` is refused: *"size L is too large for one run — split it"*. |
@@ -130,7 +129,7 @@ A minimal example:
 ````markdown
 ```pi-spec v1
 {
-  "problem": "work-lean ignores a project's configured test directory",
+  "problem": "work ignores a project's configured test directory",
   "criteria": [
     { "id": "AC1", "text": "a submitted test outside the configured dir is refused", "verify": "test" },
     { "id": "AC2", "text": "the config loader refuses a half-set pair", "verify": "test" }
@@ -279,7 +278,7 @@ it after the issue body, and with `spec.block: 1` the PR body ends in a `tehas:s
 block with one `met` / `not met` line per requirement; see
 [Approved spec for hosts](headless.md#approved-spec-for-hosts).
 
-**Headless.** `pi-rukas-headless work-lean <issue> --spec-intake require|derive`
+**Headless.** `pi-rukas-headless work <issue> --spec-intake require|derive`
 overrides both the env and the committed field for the one run; an invalid value is
 an argument error. It is written to the env as late as the parser allows, because
 `process.env` is process-wide and a stale value would arm the next run in the host.
@@ -295,7 +294,7 @@ and exit codes: [headless.md](headless.md). What follows is the shape of it.
 the working tree — so a run is not judged by bytes it wrote itself. **Absent
 is a setup refusal**: the loader still reads it as defaults, but the defaults
 name no `verify.test`, so `ready` refuses the run (`failure.kind: "setup"`).
-`work-lean --unprepared draft` is the way around it that needs no file
+`work <issue> --unprepared draft` is the way around it that needs no file
 ([below](#a-repository-with-no-verify-settings)), and the caller can
 [give the test commands](#test-commands-from-the-caller) instead.
 `PI_ENSEMBLE_LEAN_DETECT_VERIFY=1` (default off) detects a pytest or a
@@ -534,54 +533,40 @@ tokens levers use. The step ends as the `budget` verdict those levers already pr
 bounded by the outer wall alone. Sources: `extension/src/request-stall-policy.ts` (the switch and the window),
 `extension/src/lean-step-bound.ts` (the lean reserve, armed by `stepDispatchArms`), `extension/src/lean/step-budget.ts` (the arm and the verdict).
 
-**The review step's own clock.** Every lever above bounds ONE CHILD; the `review`
-step also bounds ITSELF, because it buys two adversarial passes, twelve lens
-children and one fixer serially and each child can sit inside its own bound while
-the step runs for hours. Two numbers, both visible in the step log (an ungated
-`traceWarn` at the stop) and in the host's document as `issues[].reviewBound`:
+**The review step's own clock.** Every lever above bounds ONE CHILD; the `review` step also bounds
+ITSELF, because it buys one proof reviewer, the checks the driver runs for it (three runs at the head,
+one at the base), and, only with `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX=1`, the proof-fix loop's rounds.
+Its bound is `budgets.review.minutes` (the same row the children are armed from), and its stop line is
+the handoff allowance (`PI_ENSEMBLE_HANDOFF_TIMEOUT_MS`) plus the 30 s a child needs
+(`lean-direct-proof-clock.ts`): publish has already run, so nothing else is held back. The clock is
+asked before every child and every check run. A stop leaves the review incomplete, an `error`, so the
+run **hands back**; the step's reason and warn line name the stop, and a stop whose per-child cause is
+already on the record keeps that cause line beside it. Routing is the review row's: a clean
+certificate with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` goes to `ci`, anything else hands back. Under
+`PI_ENSEMBLE_DISPATCH_CAPS=0` the step clock is **inert** and carries the same "budget is inert"
+warning the child lever prints.
 
-| Number | Where it comes from |
-|---|---|
-| the step bound | `budgets.review.minutes` — the SAME row the children are armed from. No separate knob. |
-| the deadline reserve | `PI_ENSEMBLE_HANDOFF_TIMEOUT_MS` (the handoff allowance) **+ `REVIEW_DEADLINE_RESERVE_MS` = 15 min** held for publish, ci and land. A direct-only run's proof review, which none of those steps follows, keeps the allowance and the 30 s a child needs (`lean-direct-proof-clock.ts`). |
-
-The step asks its clock **before each dispatch**, and once more **before the single retry of an
-incomplete re-review** — the reading taken before the fixer ran is not live by then: spent, it
-dispatches no further reviewer or fixer. What happens next depends on what had been reviewed — a stop
-before the first six-lens round completes **hands back** (nothing has been
-reviewed); a stop after a complete, unblocked first round **proceeds** to `ci`;
-a stop after the fixer pushed hands back, because origin holds a head the review has not re-read. The step records
-`outcome.reviewBound` — `{ wave: "full" | "fix", unreviewedLanes, reason }` — and, on the
-forge channel, posts **one PR comment** listing the lanes it never judged (a lane list,
-plus `adversarial re-review` where that pass never ran): `publish` runs *before*
-`review`, so the PR body cannot carry it. A pushed fix wave posts one more, naming its fix range
-(`leanPrefixHeadEnabled`, [configuration.md](configuration.md)). On `PI_ENSEMBLE_HANDOFF_CHANNEL=host` nothing is
-posted — the host owns every post, as it does for the two reporting steps — and the record
-and the warn line carry the stop. `reviewDone` is set whatever the answer,
-so a head whose only unjudged lanes are re-review lanes proceeds — disclosed —
-since every lane was judged once in the first pass. A stop whose per-child cause
-is already on the record keeps that cause line; the step-total stop is disclosed
-beside it, never instead of it. Under `PI_ENSEMBLE_DISPATCH_CAPS=0` the step clock
-is **inert** and carries the same "budget is inert" warning the child lever prints
-— a bound the runtime has disabled is never reported as one that held.
+No code constructs `outcome.reviewBound` or `outcome.preFixHead` any more: `error-outcome.ts` copies a
+`reviewBound` carried on a thrown error, and the loader, validators and projections still read both, so
+they stay declared (and `issues[].reviewBound` stays in the result document) until that code goes.
 
 ## Running it
 
-**Interactive.** `/work-lean <issue>` — one positional issue number, nothing
+**Interactive.** `/work <issue>` — one positional issue number, nothing
 else (the `--timeout` flag is the headless verb's; the interactive command takes
 the deadline from the environment, exactly as the headless one does). It seeds the
 run with the mainline sha, drives it to a terminal state and notifies one summary
-line: `work-lean #<issue>: handed-back (exit 10) — <reason>`.
+line: `work-lean #<issue>: handed-back (exit 10) — <reason>`, which is what `lean/command.ts` prints: the verb in it is the code's, not the one typed.
 
 **From an agent.** `start_lean_driver` is the tool an orchestrating agent calls to
-start the same engine `/work-lean` runs: it takes `issue`, optional `specIntake`
+start the same engine `/work` runs: it takes `issue`, optional `specIntake`
 (`require` or `derive`) and optional `timeoutMinutes`, which mean what
 `--spec-intake` and `--timeout` mean to the headless verb, and it launches the run
 in the background. The outcome arrives in the calling session as one
 `[ensemble:async]` steer naming the issue and one of `landed`, `handed-back`,
 `not-ready` or `crashed`. `specIntake` applies to that run only and never writes
 `PI_ENSEMBLE_LEAN_SPEC_INTAKE`. The run's trust mode is the session's, so it is
-gated exactly as `/work-lean` from that session. The tool refuses an issue whose
+gated exactly as `/work` from that session. The tool refuses an issue whose
 lock (`.pi/lean-state/<issue>.json.lock`) is held, and says whether the holder is a run
 it started or one it did not; for an issue whose state file already records a
 finished run it replies with that outcome and starts nothing. It has no merge
@@ -685,7 +670,7 @@ cap, and it does not earn it alone:
 **`awaiting-human-merge` means `ready` with a completed review on the head the PR now
 stands on**. The newest `review` step must have returned `done`, and no `publish`
 after it may leave a head the review did not judge. A review that stopped at its own
-clock records `reviewBound`; a log with no `review` step never reviewed; and an edited
+clock records `reviewBound` (no direct-route writer sets it today; see the review clock above); a log with no `review` step never reviewed; and an edited
 pre-existing test the review did not accept on that head is unfinished too. Any of
 these reports **`review-incomplete`** with `reviewComplete: false` instead (same exit 10,
 its own `awaiting-human-merge` cap). `reviewComplete` is `true` only where the step's own
@@ -784,16 +769,16 @@ about a head that gate did not read. Where origin was read, origin's head decide
 reading counts only for that very head. **Rollback:** a run that died mid-review after a move cannot be
 resumed by a binary older than this field; that binary refuses to load the run.
 
-**The handback's head.** A handback reads origin's branch once, after any review fix wave, and
+**The handback's head.** A handback reads origin's branch once, after any proof-fix round that pushed, and
 records the head origin holds as `shippedHead` with `shippedVerified: false`. Nothing vouches for
-a head a review did not complete on, and nothing is rewound: a fix wave's commits stay on origin,
+a head a review did not complete on, and nothing is rewound: a proof-fix round's commits stay on origin,
 named as unverified. The host's reading of the same fact is `issues[].gates.handback.verified`, a
 `boolean | null` whose `null` means the projection has no answer (`work-lean-gates.ts`), present only
 when `features.leanGates` is reported ([headless.md](headless.md)).
 
 ### Republishing to the PR the run's own `publish` opened
 
-A review fix wave that pushes routes a lean run back into `publish` again, and there the step finds origin holding the sha its own previous `publish` wrote, with the forge's single unsettled row for the branch being the PR that same run opened. The lease check has to tell that apart from a branch somebody else is working on.
+A `publish` that runs again finds origin holding the sha its own previous `publish` wrote, with the forge's single unsettled row for the branch being the PR that same run opened. The lease check has to tell that apart from a branch somebody else is working on.
 
 `pushLeaseTarget` (`lean/publish-republish.ts`) now compares three sources before it
 calls a row somebody else's: origin's ref for the branch, the `publishedHead` and
@@ -862,13 +847,13 @@ request wins — which is what makes an unreadable mainline a bounded round of c
 refusal rather than a publish step that never answers.
 
 **A handback comment** on the issue, in this order of usefulness: the newest
-budget breach **that no step other than a report (`handback`, `decline`) is newer than**, else the newest red `ci`, else the last error; then the review fix wave's
-`Pre-fix head:` and range when one was recorded, `Branch:` and `PR:` (or "no PR yet"). A comment that could not be posted is
+budget breach **that no step other than a report (`handback`, `decline`) is newer than**, else the newest red `ci`, else the last error; then the retired review fix wave's
+`Pre-fix head:` and range when an older record carries one, `Branch:` and `PR:` (or "no PR yet"). A comment that could not be posted is
 recorded; it never changes the verdict.
 
 ## A repository with no verify settings
 
-`work-lean <issue> --unprepared draft` runs lean where the base commit states no test command at all: no
+`work <issue> --unprepared draft` runs lean where the base commit states no test command at all: no
 `verify.fast`, `full`, `test` or `roster` in `.pi/work.json`, and no `.pi/verify-cmd`
 (`extension/src/lean-unprepared.ts`). The default, `refuse`, is the setup refusal. It is a flag of the headless
 verb only, and it is stored when the run is created, so a resume keeps it.
@@ -891,7 +876,7 @@ verb only, and it is stored when the run is created, so a resume keeps it.
 Whoever starts a headless run can give it the test commands, so the project needs no file:
 
 ```
-pi-rukas-headless work-lean 42 --verify-full "npm test" --verify-test "npx vitest run {file}" \
+pi-rukas-headless work 42 --verify-full "npm test" --verify-test "npx vitest run {file}" \
   --verify-roster "npx vitest run --reporter=junit --outputFile {report}" --test-dir test --test-glob "*.test.ts"
 ```
 
@@ -910,7 +895,7 @@ shell, the other two commands do not (`extension/src/lean-caller-verify.ts`).
   refused (exit 40, `callerCommands.differ` names the options) before a step runs, a `--merge never` it carries
   still stored. A setup refusal gives way to a run that brings commands. No variable, committed file, issue text
   or tool parameter gives them: a run record that git tracks cannot supply them, a record with no step in it is
-  no run and supplies no commands (its `--merge` and `--unprepared` are read as any record's), and a `work-lean`
+  no run and supplies no commands (its `--merge` and `--unprepared` are read as any record's), and a `work`
   started inside a run is refused them (exit 40). This is a rule, not a sandbox: a process with the same user's
   rights can write an untracked record with a step in it, and lean then takes its commands, as it takes
   `--merge`. A host that needs a boundary there runs lean in its own container.
@@ -957,11 +942,11 @@ ways to the operator's forge login that a tool finds on its own:
   URL: a header under `http.<url>.extraheader` (the form CI checkouts write) survives it, so lean also resets
   `http.https://github.com/.extraheader` and `http.https://gitlab.com/.extraheader`, plus both schemes of any
   enterprise host the environment names (`GH_HOST`, `GITHUB_SERVER_URL`, `GITLAB_HOST`, `GITLAB_URL`) — the
-  form GitHub Enterprise and self-hosted GitLab logins take; a URL-scoped header for a host nothing names,
-  or any other path, still reaches that URL.
+  form GitHub Enterprise and self-hosted GitLab logins take; and every other `http.<url>.extraheader` key git can see
+  from the repository is reset by its own key.
 - **Redirected:** `GH_CONFIG_DIR` and `GLAB_CONFIG_DIR` are an empty directory; `HOME`, `XDG_CONFIG_HOME` and
   git's global config are a directory of lean's own whose `.gitconfig` holds only your `user.name`,
-  `user.email`, `init.defaultBranch` and `safe.directory`, so `~/.git-credentials`, `~/.netrc`, `~/.config/gh`
+  `user.email` and `init.defaultBranch`, so `~/.git-credentials`, `~/.netrc`, `~/.config/gh`
   and a credential helper there are not where a tool looks. Git over SSH is refused (`GIT_SSH_COMMAND=false`,
   which also overrides a `core.sshCommand`).
 - **Kept:** `PATH`, `TMPDIR`, the locale, proxies and every other variable. Toolchain caches stay warm: the
@@ -1013,7 +998,7 @@ by the compiler's identity, not by the environment it ran in. Untrusted reposito
 
 `land` asks three sources, in this order (`landGrant`, `extension/src/lean-land-grant.ts`):
 
-1. **The caller.** `work-lean <issue> --merge allowed|never`, or `PI_ENSEMBLE_LEAN_MERGE` for a host that
+1. **The caller.** `work <issue> --merge allowed|never`, or `PI_ENSEMBLE_LEAN_MERGE` for a host that
    cannot pass a flag. No project file is needed. The value is stored on the run record when the run is
    created. A resume with `never` replaces it: the record is written and stderr says so before any step
    runs, and a write that fails stops the run. A resume never raises it: `allowed` given then changes
@@ -1054,7 +1039,7 @@ forge login the merge uses. Nothing in the checkout, the issue or a child can se
 
 - only the headless verb reads it, and it removes the variable from its environment before anything starts;
   every model child's environment is built without it, and no prompt carries it;
-- while a run lasts, its environment carries `PI_ENSEMBLE_LEAN_RUN`. A `work-lean` that finds it, or the
+- while a run lasts, its environment carries `PI_ENSEMBLE_LEAN_RUN`. A `work` run that finds it, or the
   marks of a model child, refuses `--merge allowed` (exit 40);
 - a run record that git tracks is the repository's word, so a stored `allowed` in one is refused. A state
   directory outside every repository is not tracked; a git that cannot answer refuses.
@@ -1063,42 +1048,38 @@ This is a rule, not a sandbox: a process with the same user's rights can clear a
 untracked record, as it can use the forge login directly. A host that needs a boundary runs lean in its
 own container.
 
-## A landing needs a completed review
+## What lets a run land
 
-With the permission, `land` merges only when the run's **newest** `review` step finished on exactly
-the head to be merged and left no blocking finding. One function decides it from the record's typed
-fields (`landReviewRefusal`, `extension/src/lean-land-review.ts`): the step's kind, `reviewBound`, the
-judged rounds, and `review.judged`, which names the full head the returning pass read and how many
-findings at the run's review threshold it left. It is asked of every visit to `land`, a resumed one
-included, and again right before the merge with the head the forge answered.
+Before `land` runs, the engine's arrival gate (`landEarned`, `lean/engine-facts.ts`) asks that the run is
+not unprepared, that its certificate is clean and `ci` green (`directLandEarned`), and that no edited
+pre-existing test whose base version fails stands unaccepted (`unacceptedTestEdits`). No direct-route
+seat can record such an acceptance, so a run that edited one cannot land and hands back; the
+certificate's `roster-land-rule` withholds the same head. This is a known gap, not a feature. `land`
+itself then merges only when each check below passes, in this order (`extension/src/lean/land.ts`):
 
-It refuses a review that is missing, recorded no verdict, errored, stopped at its own clock after a fix
-was pushed, judged another head, or left a finding at the threshold that its own fix introduced. A
-record written before this field existed is refused too. The PR goes back to draft, the run hands back
-at exit 10, and the comment and `failure.message` name the cause. If the forge will not make it a
-draft, nothing merges, the sentence says so, and a head `reviewCompleteOf` does not call complete keeps
-the `review-incomplete` cap.
+1. **A certified head.** `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` must be set and the run direct-only; the head is the one `direct` delivered (`landableHead`). Otherwise nothing lands.
+2. **The grant.** `landGrant`, as [above](#who-may-say-that-a-run-merges).
+3. **The certificate.** The newest `review` step must be `done`, and its direct certificate (`lean-direct-certificate.ts`) must carry no cause and cover that head (`landReviewRefusal`, `directLandRefusal`). A refusal puts the PR back to draft and hands the run back at exit 10, naming the cause.
+4. **The forge evidence and the head pin.** The PR must be open and its merge evidence readable, and the forge must answer `mergeStateStatus` `CLEAN` with no failing, still-running (pending, queued, in progress, waiting) or `skipped`/`neutral` required check. The PR head must equal the certified head, and the merge is pinned to it.
+5. **The merge-author gate.** `.pi/merge-authors`, when present, is read at the run's base.
+6. **The landing hold** (`landHold`). A change to a root or linked rules file, or to a protected path, and a PR not into the mainline, are held for a person whatever the grant says.
+7. **The certificate again**, asked against the head the forge answered, with nothing between that answer and the merge.
+
+Then the squash merge is read back. An unprepared run never reaches `land`: `review` hands it back. A refusal of the grant leaves the PR as it was.
 
 Three things follow:
 
-- **A CI fix round does not land.** It publishes a head no review read. The run hands back as a draft.
-- **Nothing switches this off.** Lean has no setting that skips the classic route's review, so there is
-  no "switched off" review to treat as complete. `PI_ENSEMBLE_ALLOW_UNREVIEWED_MERGE` and
-  `PI_ENSEMBLE_MERGE_AUTHORITY` govern the merge guard and `/work`, not lean's `land`: neither grants it.
-- **A run whose head the `direct` step delivered does not land**, unless `PI_ENSEMBLE_LEAN_DIRECT_LAND=1`
-  is set and that head's certificate is clean for it (the shadow certificate above). The merge grant,
-  the merge author, gate files and the forge's own evidence are still checked on that head.
+- **A red `ci` hands back.** There is no rebuild: the run reports the red and stops.
+- **Direct landing is off by default.** Without `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` a delivered head is reviewed and handed back as a draft; nothing lands.
+- **The classic switches do not reach lean.** `PI_ENSEMBLE_ALLOW_UNREVIEWED_MERGE` is read only by the classic merge guard (`merge-guard*.ts`); the one switch `land` reads is `PI_ENSEMBLE_LEAN_DIRECT_LAND`. `PI_ENSEMBLE_MERGE_AUTHORITY=0` grants nothing here (`lean-land-grant.ts`).
 
-Without the grant nothing was going to merge, so the PR is left as it was: a ready PR over an incomplete
-review keeps the `review-incomplete` cap. Pinned by
-`extension/smoke-tests/test-lean-land-needs-review.ts` and its `-held`, `-moved` and `-record` siblings.
+Pinned by the `test-lean-land-*`, `test-lean-direct-land.ts` and `test-lean-direct-land-switch.ts` smoke tests.
 
 ## Limits today
 
-- **`review` is a gate, not a grant.** It runs both gates against a commit read
-  from origin and can only return `done` or throw. `land` merges nothing a completed pass did not read, and a pass still has to clear `ci` and the `land` grant to merge — a cleared
-  review is not by itself a mergeable run, and a run that never earns the merge
-  leaves the PR and a handback.
+- **`review` is a gate, not a grant.** A clean certificate still has to clear `ci`
+  and the `land` grant to merge, and a run that never earns the merge leaves the PR
+  and a handback.
 - **A stale `origin/HEAD` refuses the landing.** `land` compares the PR's target
   branch with the mainline that name gives. After the default branch was renamed or
   changed on the forge, run `git remote set-head origin --auto`.
@@ -1111,5 +1092,4 @@ review keeps the `review-incomplete` cap. Pinned by
 - **The old `/work` driver is a separate program.** `extension/src/work-driver.ts`
   with state at `.pi/work-state/<issue>.json`; lean is
   `extension/src/lean/` with state at `.pi/lean-state/<issue>.json`. Neither
-  reads the other, and lean has no grouping, no explore, no plan step and no
-  merge-authority gate.
+  reads the other, and lean has no grouping, no explore and no plan step. Its merge-author gate is the shared one, read from `.pi/merge-authors` at the run's base.
