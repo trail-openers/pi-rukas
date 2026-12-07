@@ -90,28 +90,6 @@ export async function registerChildBlockWithoutGuard(pi: ExtensionAPI): Promise<
 }
 
 /**
- * The hook count the hatch-armed child block produces — the control for mutant 1.
- *
- * A mutant that registered NOTHING would also let the write through, so "not blocked"
- * alone cannot tell "this guard is gone" from "the companion silently loaded nothing".
- * The count is what makes that distinction, and it is taken from the same call site
- * the mutant uses.
- */
-export async function childBlockHookCountUnderHatch(): Promise<number> {
-  throwIfNotShaped();
-  const handlers: unknown[] = [];
-  const pi = {
-    on: (event: string, h: unknown) => {
-      if (event === "tool_call") handlers.push(h);
-    },
-    registerTool: () => undefined,
-    registerCommand: () => undefined,
-  } as unknown as ExtensionAPI;
-  await registerChildBlockWithoutGuard(pi);
-  return handlers.length;
-}
-
-/**
  * Mutant 2 — the worktree case is not resolved to the main checkout.
  *
  * The pre-fix shape asked only whether the target was THE MAIN worktree, so a

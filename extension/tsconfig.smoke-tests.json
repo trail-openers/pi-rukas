@@ -473,6 +473,8 @@
     "smoke-tests/lib/git-config-guard-fixture.ts",
     "smoke-tests/lib/git-config-guard-mutant.ts",
     "smoke-tests/test-git-config-write-guard.ts",
-    "smoke-tests/test-git-config-write-guard-registration.ts"
+    "smoke-tests/lib/git-config-guard-harness.ts",
+    "smoke-tests/test-git-config-write-guard-registration.ts",
+    "smoke-tests/test-git-config-write-guard-mutants.ts"
   ]
 }
