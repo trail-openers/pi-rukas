@@ -107,6 +107,11 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   // operator who needs a driver started from a helper of their own.
   flag("ALLOW_HEADLESS_DRIVER", false),
   flag("ALLOW_LIVE_SPAWN", false, "test"),
+  // #2880 — a bash call that writes the SHARED repository config is refused by the
+  // mode-independent git-config guard; only the exact `1` registers no hook, for the
+  // operator who sets it in their own shell. A guard hatch like its siblings above:
+  // read once at registration, never something a host sets for a run.
+  flag("ALLOW_SHARED_GIT_CONFIG_WRITE", false),
   flag("ALLOW_UNREVIEWED_MERGE", false),
   list("ALLOWED_ROOTS", ":", null, "sandbox"),
   // Read from the environment at request time and never written anywhere; the
