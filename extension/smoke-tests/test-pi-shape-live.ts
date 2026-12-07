@@ -49,9 +49,11 @@
  * test spawns a parent-shaped child: `--no-extensions` + explicit
  * `--extension` for pi-ensemble + the fixture.
  *
- * `EXPECTED_ROSTER` below is the single list the
- * assertion checks against, and a canary below fails the test if the
- * `pi.registerTool` sites in `extension/src` diverge from it.
+ * `EXPECTED_ROSTER` / `COMPANION_TOOLS` in
+ * `lib/live-roster-lists.ts` are the single list the assertion checks
+ * against, and `test-live-roster-offline.ts` fails the offline gate if the
+ * `pi.registerTool` sites in `extension/src` diverge from them (the live
+ * canary 5b below stays as the end-to-end half of the same invariant).
  */
 
 import { spawn } from "node:child_process";
@@ -59,6 +61,7 @@ import { readFileSync, readdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { COMPANION_TOOLS, EXPECTED_ROSTER } from "./lib/live-roster-lists.ts";
 import { checkToolResultShape } from "./lib/pi-toolresult-shape.ts";
 
 let exit = 0;
@@ -75,31 +78,8 @@ function assert(cond: boolean, msg: string) {
 // every field is narrowed at its assert site.
 type AnyEvent = Record<string, unknown>;
 
-// The single source of truth for the extension-registered tool roster.
-// MUST stay in sync with the `name:` at each `pi.registerTool` site in
-// extension/src (index.ts registers the parent-session tools; the companion
-// extensions under extension/src — report_finding, report_policy,
-// report_facts, report_plan_item, report_research_claim, report_workstream — separate
-// entrypoints loaded into child processes, not this parent child). The
-// canary at the end of this test fails if src registrations diverge from
-// this list.
-const EXPECTED_ROSTER = [
-  "agents_md_run",
-  "adversarial_loop",
-  "check_review_cap",
-  "dispatch_peek",
-  "dispatch_parallel",
-  "dispatch_lens_review",
-  "dispatch_specialist",
-  "dispatch_steer",
-  "dispatch_kill",
-  "dispatch_status",
-  "load_workflow_doctrine",
-  "start_work_driver",
-  "start_plan_driver",
-  "start_research_driver",
-  "question",
-] as const;
+// The roster lists live in `lib/live-roster-lists.ts` (the 500-line cap),
+// shared with the offline gate `test-live-roster-offline.ts`.
 
 // Codemode flag for this child. `PI_ENSEMBLE_CHILD_CODEMODE` defaults to ON
 // (the issue's production default); `=0` reproduces the pre-change argv.
@@ -443,7 +423,7 @@ assert(
   `native MCP (mcp__codebase_memory__*) present in live child toolset (got ${mcpTools.length}: [${mcpTools.slice(0, 3).join(", ")}])`,
 );
 
-// 5b. Canary: EXPECTED_ROSTER must match extension/src registrations.
+// 5b. Canary: the roster lists must match extension/src registrations.
 const registered: string[] = [];
 for (const file of readdirSync(extSrcDir)) {
   if (!file.endsWith(".ts")) continue;
@@ -453,13 +433,6 @@ for (const file of readdirSync(extSrcDir)) {
     registered.push(m[1]);
   }
 }
-const COMPANION_TOOLS = new Set([
-  "report_finding",
-  "report_policy",
-  "report_facts",
-  "report_plan_item",
-  "report_research_claim", "report_workstream",
-]);
 const expectedSet = new Set<string>([...EXPECTED_ROSTER, ...COMPANION_TOOLS]);
 const registeredSet = new Set(registered);
 const missingFromList = [...registeredSet].filter((n) => !expectedSet.has(n));
