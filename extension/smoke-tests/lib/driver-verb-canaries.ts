@@ -17,47 +17,47 @@ const BIN = "pi-rukas-headless";
 
 /** One canary: text, and the unexempted hit count the classifier must give it. */
 export interface DriverVerbCanary {
-	readonly name: string;
-	readonly text: string;
-	readonly hits: number;
+  readonly name: string;
+  readonly text: string;
+  readonly hits: number;
 }
 
 export const DRIVER_VERB_CANARIES: readonly DriverVerbCanary[] = [
-	{
-		name: "the old driver as the verb, no alternate",
-		text: `\`${BIN} work <issue> [--json]\``,
-		hits: 1,
-	},
-	{
-		name: "exempt: the clause names work-lean",
-		text: `\`${BIN} work-lean <issue>\` runs one issue, and \`${BIN} work-classic <issue>\` is the bridge`,
-		hits: 0,
-	},
-	{
-		name: "exempt: the clause names work-classic",
-		text: `the bridge \`${BIN} work-classic <issue> [--restart]\``,
-		hits: 0,
-	},
-	{
-		name: "a table row: one exempt cell does not exempt its sibling",
-		text: `| \`pi-rukas-headless work 5\` | run it as \`work-lean\` instead |`,
-		hits: 1,
-	},
-	{
-		name: "clean text naming neither verb",
-		text: `N headless workers share one ceiling, so the bound is host-wide`,
-		hits: 0,
-	},
+  {
+    name: "the old driver as the verb, no alternate",
+    text: `\`${BIN} work <issue> [--json]\``,
+    hits: 1,
+  },
+  {
+    name: "exempt: the clause names work-lean",
+    text: `\`${BIN} work-lean <issue>\` runs one issue, and \`${BIN} work-classic <issue>\` is the bridge`,
+    hits: 0,
+  },
+  {
+    name: "exempt: the clause names work-classic",
+    text: `the bridge \`${BIN} work-classic <issue> [--restart]\``,
+    hits: 0,
+  },
+  {
+    name: "a table row: one exempt cell does not exempt its sibling",
+    text: "| `pi-rukas-headless work 5` | run it as `work-lean` instead |",
+    hits: 1,
+  },
+  {
+    name: "clean text naming neither verb",
+    text: "N headless workers share one ceiling, so the bound is host-wide",
+    hits: 0,
+  },
 ];
 
 /** Rows whose reported count differs from the required one. */
 export function misclassifiedCanaries(): string[] {
-	const bad: string[] = [];
-	for (const row of DRIVER_VERB_CANARIES) {
-		const got = oldDriverVerbHits(row.text).length;
-		if (got !== row.hits) bad.push(`${row.name}: wanted ${row.hits}, got ${got}`);
-	}
-	return bad;
+  const bad: string[] = [];
+  for (const row of DRIVER_VERB_CANARIES) {
+    const got = oldDriverVerbHits(row.text).length;
+    if (got !== row.hits) bad.push(`${row.name}: wanted ${row.hits}, got ${got}`);
+  }
+  return bad;
 }
 
 /** A shipped line that must read clean, and the single rewrite of that SAME line that must
@@ -67,20 +67,20 @@ export function misclassifiedCanaries(): string[] {
 const SHIPPED_CLEAN_LINE = `\`${BIN} work-lean <issue> [--timeout <minutes>] [--json]\``;
 
 export function shippedLineMutant(): string {
-	return SHIPPED_CLEAN_LINE.replace(" work-lean ", " work ");
+  return SHIPPED_CLEAN_LINE.replace(" work-lean ", " work ");
 }
 
 export function shippedLineCanary(): string[] {
-	const bad: string[] = [];
-	if (oldDriverVerbHits(SHIPPED_CLEAN_LINE).length !== 0) {
-		bad.push("the shipped lean invocation line is itself flagged");
-	}
-	const mutant = shippedLineMutant();
-	if (mutant === SHIPPED_CLEAN_LINE) {
-		bad.push("the mutant did not apply — the shipped line no longer holds its shape");
-	} else {
-		const got = oldDriverVerbHits(mutant).length;
-		if (got !== 1) bad.push(`the mutant reads as ${got} hit(s), want 1`);
-	}
-	return bad;
+  const bad: string[] = [];
+  if (oldDriverVerbHits(SHIPPED_CLEAN_LINE).length !== 0) {
+    bad.push("the shipped lean invocation line is itself flagged");
+  }
+  const mutant = shippedLineMutant();
+  if (mutant === SHIPPED_CLEAN_LINE) {
+    bad.push("the mutant did not apply — the shipped line no longer holds its shape");
+  } else {
+    const got = oldDriverVerbHits(mutant).length;
+    if (got !== 1) bad.push(`the mutant reads as ${got} hit(s), want 1`);
+  }
+  return bad;
 }

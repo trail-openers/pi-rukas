@@ -23,10 +23,10 @@
  *
  * A word is a front only when it is the simple command's OWN head. The walkers
  * already strip `sudo`/`timeout`/`env`/`nohup`/`xargs`/`nice` and the `oo`
- * prefix, so `sudo pi-rukas-headless work 42` reaches the matcher with the bin AT
+ * prefix, so `sudo pi-rukas-headless work-lean 42` reaches the matcher with the bin AT
  * word 0; a bin that sits behind a word the strip rule does not know has not been
  * stripped, and bash would have run that word, not the driver. That is what keeps
- * prose open: `echo 'pi-rukas-headless work 42'` is the word `echo` with an
+ * prose open: `echo 'pi-rukas-headless work-lean 42'` is the word `echo` with an
  * argument, and the same is true inside a `bash -c` body the decoders hand over.
  *
  * The verb is what makes it a run: `--capabilities` is dispatched before any
@@ -37,20 +37,20 @@
  * ## The scan-not-anchor + strip-quoted doctrine, and the two ways it fails
  *
  * Same as `git-push-command.ts`, for the same reasons. Every agent command is a
- * chain (`cd x && pi-rukas-headless work 42`), so the front is SEARCHED for,
+ * chain (`cd x && pi-rukas-headless work-lean 42`), so the front is SEARCHED for,
  * never anchored at word 0, and every simple command of the line is asked —
  * through `publishCommandLines`, so `env`/`timeout`/`sudo`/`nohup`/`xargs`/`nice`
  * wrappers, `VAR=` assignments and the harness's own `oo` prefix are already
  * stripped by the one lexer (`simpleCommands`/`unwrap`) that owns those rules.
  * Quoted runs are stripped before the visible scan so a mention in prose cannot
- * forge a call (`echo "pi-rukas-headless work 42"`, a commit message, a PR
+ * forge a call (`echo "pi-rukas-headless work-lean 42"`, a commit message, a PR
  * comment); and because stripping removes what a shell WILL execute, the quoted
  * bodies of a shell-runner (`bash -c '…'`, `sh -c`, `eval`, `su -c`, `parallel
  * '…'`) are decoded and asked separately, and `find -exec` bodies are asked as the
  * WORD LISTS exec receives. Both readers live in `headless-driver-bodies.ts` and
  * both are handed the SAME stripped word lists this scan reads — asking the raw
  * words instead is how every call behind a wrapper and a `-c`
- * (`sudo bash -c 'pi-rukas-headless work 5'`) passed: the raw head is `sudo`, so the
+ * (`sudo bash -c 'pi-rukas-headless work-lean 5'`) passed: the raw head is `sudo`, so the
  * decoder decided there was no shell here, while the visible view had stripped
  * `sudo` and seen the shell but never opened its payload — the two views did not
  * overlap. A body is asked through this function itself, so a body inside a body
@@ -253,7 +253,7 @@ function argvCall(argv: readonly string[]): HeadlessDriverCall | undefined {
   // cannot exec as a program; a reserved word (`do`, `{`, `!`) is shell syntax,
   // not a program; and a body-carrying head (`eval …`, `sh -c …`) has its
   // payload judged by {@link decodedBodies}, never as a command of its own —
-  // which is what keeps `echo 'pi-rukas-headless work 42'` prose.
+  // which is what keeps `echo 'pi-rukas-headless work-lean 42'` prose.
   if (head === "" || head.includes(" ") || bodyCarryingHead(head)) return undefined;
   const headWord = base(head);
   // An interpreter arm: `bun <entry> <verb>` — the entry FILE is the program,
@@ -391,7 +391,7 @@ function runnerArgs(
  * Returns the match for the refusal, or undefined when the command runs no
  * driver. The visible scan reads the quote-stripped words (a mention cannot
  * forge a call); the body scan asks the decoded payloads of every shell-runner,
- * which is the only view in which `bash -c 'pi-rukas-headless work 42'` is the
+ * which is the only view in which `bash -c 'pi-rukas-headless work-lean 42'` is the
  * program the shell will run, and asks each `find -exec` body as the word list
  * exec receives. Both readers see the SAME stripped lists (see
  * `headless-driver-bodies.ts`). A body is asked through this function itself, so

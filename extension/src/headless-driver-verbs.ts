@@ -9,8 +9,8 @@
  *
  * ## Why a flag before the verb cannot end the search
  *
- * `pi-rukas-headless --json work 5` starts the work driver exactly as
- * `pi-rukas-headless work 5 --json` does: `main()` reads `argv[0]` as the verb
+ * `pi-rukas-headless --json work-lean 5` starts the work driver exactly as
+ * `pi-rukas-headless work-lean 5 --json` does: `main()` reads `argv[0]` as the verb
  * only to dispatch, and a caller may put its switches anywhere. A finder that
  * stopped at the first `-` refused one spelling and passed the other, which is
  * how a flag hid the call. So every flag is stepped over, and a flag whose operand
@@ -50,7 +50,7 @@ export const READ_FLAGS = new Set(["--capabilities", "--help", "-h"]);
  * nothing (its operand is then a non-verb word, which is a pass either way); a
  * missed operand costs a real miss, because that operand then sits in verb
  * position while the CLI takes `argv[0]` as the verb —
- * `pi-rukas-headless --unprepared work 5` is the run `work 5` and the guard has
+ * `pi-rukas-headless --unprepared work-lean 5` is the run `work-lean 5` and the guard has
  * to read it that way.
  */
 export const CLI_VALUE_FLAGS = new Set([

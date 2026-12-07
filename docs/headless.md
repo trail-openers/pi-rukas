@@ -3,7 +3,7 @@
 `pi-rukas-headless` runs `/work` cycles without an interactive Pi session. It is invoked as:
 
 ```
-pi-rukas-headless work <issue> [--json] [--timeout <minutes>]
+pi-rukas-headless work-lean <issue> [--json] [--timeout <minutes>]
 pi-rukas-headless work-lean <issue> [--timeout <minutes>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd>] [--verify-roster <cmd>] [--test-dir <dir> --test-glob <glob>] [--json]
 pi-rukas-headless work-classic <issue> [more issues] [--restart] [--continue-pr] [--timeout <minutes>] [--json]
 pi-rukas-headless plan <descriptor> (--dry-run | --file) [--type <t>] [--context <text>] [--reviewed-digest <d>] [--issue <n>] [--json]
@@ -563,8 +563,9 @@ The wrapper shapes the sibling guards already see through are seen through here 
 prefix, `cd` chains, `VAR=` assignments). A wrapper is stripped BEFORE a payload is
 decoded, so a call survives both layers: `bash -c` / `sh -c` / `zsh -c` / `dash -c` /
 `ksh -c` / `bash -lc` / `eval` / `script -c` / `su -c` bodies, `find … -exec CMD … ;`
-bodies (whose own words get the same wrapper strip, so `find . -exec sudo
-pi-rukas-headless work 5 \;` is the same call), and `parallel 'CMD' ::: …` templates,
+bodies (whose own words get the same wrapper strip, so the call survives both layers:
+`find . -exec sudo pi-rukas-headless work 5 \;` is the `work` verb, and the same under its `work-lean` key),
+and `parallel 'CMD' ::: …` templates,
 each followed 12 levels deep. What happens past that bound is two different claims and
 the docs keep them apart: a body nest past 12 levels of shells is REFUSED, on its words
 — the matcher no longer reads text that deep, so a body still carrying a shell head, a
@@ -574,7 +575,7 @@ residuals: `ssh host`, `podman exec`, `docker exec`, `kubectl exec`, `nocorrect`
 every other word outside the strip list). The bound is not reachable by accident —
 at that depth the payload alone is hundreds of kilobytes of quoting, and real
 `bash` refuses the command for `ARG_MAX` long before it. A driver flag before the
-verb does not hide the call (`pi-rukas-headless --json work 5`, `bun <entry>
+verb does not hide the call (the `work` verb and its `work-lean` key both, so `pi-rukas-headless --json work 5`, `bun <entry>
 --timeout 30 plan 4`): the finder steps over the CLI's own switches and their
 operands. An unknown runner flag with an operand does not hide it either (`bun --cwd
 /tmp <entry> work 5`, `deno run --config d.json <entry> work 5`): the stepper skips the
@@ -601,10 +602,13 @@ makes the hook inert for the whole session.
 It is a guardrail against a child's own bad judgement, not a security boundary. What
 passes, by design, because the predicate reads command strings and nothing else: a call
 hidden in a script FILE the child wrote; variable indirection or command substitution
-that builds the program word at run time (`X=pi-rukas-headless; $X work 5`, `eval $X`);
+that builds the program word at run time (`X=pi-rukas-headless; $X work 5`, `eval $X` — the `work`
+verb or its `work-lean` key, either one);
 `trap` and `coproc` bodies; a single-word payload handed to a program the walker does
-not re-split (`watch 'pi-rukas-headless work 5'`, `echo 5 | xargs 'pi-rukas-headless work
-5'`), which is the same residual the sibling memory-write guard records for its
+not re-split, so the `work` verb and its `work-lean` key are the same call:
+`watch 'pi-rukas-headless work 5'` is one `work` call and its `work-lean` key the same, and
+`echo 5 | xargs 'pi-rukas-headless work 5'` is the same call for the `work-lean` key too,
+which is the same residual the sibling memory-write guard records for its
 single-word `watch` body (whose verb text is assembled in its own source rather than
 spelled in a file the harness reads); and a call reached through `ssh`, `docker exec`, a
 container, or another interpreter's subprocess API (`python`, `node -e`) — the child's

@@ -34,9 +34,9 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { gitListedFiles } from "./lib/git-listed-files.ts";
-import { countOldDriverVerbHits, oldDriverVerbHits } from "./lib/driver-verb-classifier.ts";
 import { misclassifiedCanaries, shippedLineCanary } from "./lib/driver-verb-canaries.ts";
+import { countOldDriverVerbHits, oldDriverVerbHits } from "./lib/driver-verb-classifier.ts";
+import { gitListedFiles } from "./lib/git-listed-files.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 
@@ -53,39 +53,39 @@ const NEVER_SCANNED = new Set(["CHANGELOG.md"]);
 
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
-	if (cond) console.log(`✓ ${msg}`);
-	else {
-		console.error(`✗ ${msg}`);
-		exit = 1;
-	}
+  if (cond) console.log(`✓ ${msg}`);
+  else {
+    console.error(`✗ ${msg}`);
+    exit = 1;
+  }
 }
 
 function inSet(relative: string): "docs" | "source" | undefined {
-	if (NEVER_SCANNED.has(relative)) return undefined;
-	const segments = relative.split("/");
-	if (segments.some((s) => SKIP_DIRS.has(s))) return undefined;
-	if (DOC_DIRS.includes(segments[0] as (typeof DOC_DIRS)[number])) return "docs";
-	if (relative.startsWith(SRC_PREFIX)) return "source";
-	return undefined;
+  if (NEVER_SCANNED.has(relative)) return undefined;
+  const segments = relative.split("/");
+  if (segments.some((s) => SKIP_DIRS.has(s))) return undefined;
+  if (DOC_DIRS.includes(segments[0] as (typeof DOC_DIRS)[number])) return "docs";
+  if (relative.startsWith(SRC_PREFIX)) return "source";
+  return undefined;
 }
 
 // ── 1. The gate can fail: the canary, both directions, through the shipped classifier.
 {
-	const bad = [...misclassifiedCanaries(), ...shippedLineCanary()];
-	assert(
-		bad.length === 0,
-		bad.length === 0
-			? "canary: hits are reported and exemptions exempt, through the gate's own classifier"
-			: `canary misclassified:\n${bad.map((b) => `    ${b}`).join("\n")}`,
-	);
+  const bad = [...misclassifiedCanaries(), ...shippedLineCanary()];
+  assert(
+    bad.length === 0,
+    bad.length === 0
+      ? "canary: hits are reported and exemptions exempt, through the gate's own classifier"
+      : `canary misclassified:\n${bad.map((b) => `    ${b}`).join("\n")}`,
+  );
 }
 
 // ── 2. Enumerate both sets from git, failing closed on an empty roster.
 const listed = gitListedFiles(ROOT);
 const sets: Record<"docs" | "source", string[]> = { docs: [], source: [] };
 for (const relative of listed) {
-	const set = inSet(relative);
-	if (set !== undefined) sets[set].push(relative);
+  const set = inSet(relative);
+  if (set !== undefined) sets[set].push(relative);
 }
 // A set that enumerated no files would judge nothing and report green. Silence is never a
 // pass, so each set has to be non-empty in its own right.
@@ -94,28 +94,28 @@ assert(sets.source.length > 0, `source set enumerated ${sets.source.length} file
 
 // ── 3. Each set at zero unexempted hits, counted and printed on its own.
 for (const name of ["docs", "source"] as const) {
-	const hits: string[] = [];
-	for (const relative of sets[name]) {
-		for (const h of oldDriverVerbHits(readFileSync(path.join(ROOT, relative), "utf8"))) {
-			hits.push(`    ${relative}:${h.lineNo}: ${h.line.slice(0, 140)}`);
-		}
-	}
-	const total = hits.length;
-	console.log(`  ${name} set: ${sets[name].length} files, ${total} unexempted hit(s)`);
-	assert(
-		total === 0,
-		total === 0
-			? `${name} set names no old driver as the work verb`
-			: `${name} set has ${total} unexempted hit(s) — flip them to \`work-lean\`, or name the\n` +
-				`  alternate verb in the same clause if the line means the bridge:\n${hits.join("\n")}`,
-	);
+  const hits: string[] = [];
+  for (const relative of sets[name]) {
+    for (const h of oldDriverVerbHits(readFileSync(path.join(ROOT, relative), "utf8"))) {
+      hits.push(`    ${relative}:${h.lineNo}: ${h.line.slice(0, 140)}`);
+    }
+  }
+  const total = hits.length;
+  console.log(`  ${name} set: ${sets[name].length} files, ${total} unexempted hit(s)`);
+  assert(
+    total === 0,
+    total === 0
+      ? `${name} set names no old driver as the work verb`
+      : `${name} set has ${total} unexempted hit(s) — flip them to \`work-lean\`, or name the\n` +
+          `  alternate verb in the same clause if the line means the bridge:\n${hits.join("\n")}`,
+  );
 }
 
 // The count is what the issue asks the test to print; assert() above already printed it per
 // set. This keeps the two halves of that print honest against each other.
 assert(
-	countOldDriverVerbHits("x") === 0,
-	"classifier reports no hits on empty text (the printed counts are comparable)",
+  countOldDriverVerbHits("x") === 0,
+  "classifier reports no hits on empty text (the printed counts are comparable)",
 );
 
 console.log(`\nexit ${exit}`);

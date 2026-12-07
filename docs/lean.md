@@ -278,7 +278,7 @@ it after the issue body, and with `spec.block: 1` the PR body ends in a `tehas:s
 block with one `met` / `not met` line per requirement; see
 [Approved spec for hosts](headless.md#approved-spec-for-hosts).
 
-**Headless.** `pi-rukas-headless work <issue> --spec-intake require|derive`
+**Headless.** `pi-rukas-headless work-lean <issue> --spec-intake require|derive`
 overrides both the env and the committed field for the one run; an invalid value is
 an argument error. It is written to the env as late as the parser allows, because
 `process.env` is process-wide and a stale value would arm the next run in the host.
@@ -873,7 +873,7 @@ verb only, and it is stored when the run is created, so a resume keeps it.
 Whoever starts a headless run can give it the test commands, so the project needs no file:
 
 ```
-pi-rukas-headless work 42 --verify-full "npm test" --verify-test "npx vitest run {file}" \
+pi-rukas-headless work-lean 42 --verify-full "npm test" --verify-test "npx vitest run {file}" \
   --verify-roster "npx vitest run --reporter=junit --outputFile {report}" --test-dir test --test-glob "*.test.ts"
 ```
 
