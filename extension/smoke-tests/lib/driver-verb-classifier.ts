@@ -1,0 +1,80 @@
+/**
+ * driver-verb-classifier — the classifier behind the rename-completion gate
+ * (`test-driver-verb-grep.ts`): does this text still name the OLD driver as the
+ * main `work` verb?
+ *
+ * Exported as a module, rather than living inside the test file, so the gate's canary
+ * drives the EXACT function the shipped gate runs — a copy of the regex in the fixture
+ * would prove the fixture works, not the gate. The gate's file, this classifier and the
+ * canary all live under `extension/smoke-tests/`, outside both scan sets, so the pattern
+ * literals here can never be the hit they hunt.
+ *
+ * The rule is the issue's, stated once: a line is split into cells on `|` first (so a
+ * cell naming an alternate verb cannot exempt a neighbouring cell), each cell is split on
+ * the house clause boundary, and the cell containing a hit is exempt iff that clause
+ * names an alternate verb. A clause with no alternate is a residual: it still tells a
+ * reader the old driver is the verb.
+ *
+ * `CLAUSE_BREAK` is the house boundary, moved here from `test-oo-prompt-hygiene.ts` so the
+ * two gates share one definition and cannot drift.
+ */
+
+/** Clause boundaries inside a line: punctuation or a coordinating conjunction. */
+export const CLAUSE_BREAK = /[.,;:!?()]|\b(?:so|and|but|then|or|while|because)\b/i;
+
+/** The alternate verbs that exempt a clause, as whole argv tokens. The trailing class is
+ * not decoration: a word boundary ends at the hyphen too, so `\b` alone would let
+ * `work-classic 42` read as a bare `work-classic`. The bare `work` never exempts. */
+const ALTERNATE_VERB = /\bwork-(?:classic|lean)(?![\w-])/;
+
+/** The old driver named as the work verb: the bin word immediately before the bare verb.
+ *
+ * The lookbehind rejects a word character but allows the hyphen, because the bin is
+ * spelled `pi-rukas-headless` — a lookbehind that rejected `-` too matches nothing in the
+ * real invocation, which is how the first draft reported a clean tree that is not clean.
+ * The trailing lookahead is load-bearing the other way: a word boundary alone also matches
+ * at the hyphen of `work-lean`, so without it an alternate spelling is scored as a hit and
+ * a clause naming `work-lean` is held to be the very residual it exists to exempt. */
+const OLD_DRIVER_WORK_VERB = /(?<!\w)headless\s+work(?![-\w])(?=[\s;`)]|$)/;
+
+/** The cell a hit is judged in: a markdown table row is split on `|` FIRST, so a clause
+ * boundary inside one cell never reaches into another. Non-table lines are one cell. */
+function cellOf(line: string, at: number): string {
+	if (!line.includes("|")) return line;
+	let offset = 0;
+	for (const cell of line.split("|")) {
+		if (at < offset + cell.length + 1) return cell;
+		offset += cell.length + 1;
+	}
+	return "";
+}
+
+/** The clause a hit sits in: the cell text back to the last boundary before the hit. */
+function clauseOf(line: string, at: number): string {
+	return cellOf(line, at).split(CLAUSE_BREAK).pop() ?? "";
+}
+
+/** One unexempted hit: 1-based line number and the normalised line. */
+export interface DriverVerbHit {
+	lineNo: number;
+	line: string;
+}
+
+/** Every unexempted hit in a piece of text — the classifier the gate runs over each
+ * scanned file, and the canary runs over its in-memory fixture. At most one hit per line:
+ * the gate counts offending lines, not occurrences. */
+export function oldDriverVerbHits(text: string): DriverVerbHit[] {
+	const out: DriverVerbHit[] = [];
+	text.split("\n").forEach((raw, i) => {
+		const m = OLD_DRIVER_WORK_VERB.exec(raw);
+		if (m === null) return;
+		if (ALTERNATE_VERB.test(clauseOf(raw, m.index ?? 0))) return;
+		out.push({ lineNo: i + 1, line: raw.replace(/\s+/g, " ").trim() });
+	});
+	return out;
+}
+
+/** The unexempted hit count the gate prints for each scan set. */
+export function countOldDriverVerbHits(text: string): number {
+	return oldDriverVerbHits(text).length;
+}

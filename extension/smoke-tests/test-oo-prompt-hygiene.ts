@@ -26,6 +26,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { OO_PREFIXES } from "../src/oo-rewrite-guard.ts";
+import { CLAUSE_BREAK } from "./lib/driver-verb-classifier.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 const SCAN_DIRS = ["agents-base", "modules", "manifests", "pi-prompts"];
@@ -63,7 +64,8 @@ const NEGATION = /\b(?:not|never|no|don['’]t|do not|must not|avoid)\b/i;
 // A negation only exempts the `oo` mention when it sits in the same clause and
 // within the last NEGATION_WINDOW words before it ("Do NOT run oo git push"),
 // so "Don't skip the check and run oo cargo test" is still flagged.
-const CLAUSE_BREAK = /[.,;:!?()]|\b(?:so|and|but|then|or|while|because)\b/i;
+// CLAUSE_BREAK is imported from lib/driver-verb-classifier.ts: the same boundary the
+// driver-verb gate judges with, so the two gates cannot drift apart on where a clause ends.
 const NEGATION_WINDOW = 4;
 
 function isNegated(before: string): boolean {
