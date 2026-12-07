@@ -165,6 +165,8 @@ export interface CiCase {
   baseTierOutput?: string;
   /** Make the base probe's run reject as given (a kill, an overflow, an exit with no code). */
   baseTierFails?: unknown;
+  /** The base probe's exit code when `baseTierOutput` is given (default 1). */
+  baseTierExit?: number;
   /** The run's frozen contract, committed at the base AND the run's head and recorded
    *  on the step log (see `lib/lean-ci-land-fixture.ts`'s `frozenFile`). */
   frozenBytes?: { path: string; bytes: string; baseBytes: string };
@@ -337,7 +339,7 @@ export async function run(c: CiCase): Promise<Ran> {
           throw c.baseTierFails;
         if (c.baseTierOutput !== undefined && String(o?.cwd ?? "").includes("-baseline-base"))
           throw Object.assign(new Error(`Command failed: ${cmd}`), {
-            code: 1,
+            code: c.baseTierExit ?? 1,
             stdout: c.baseTierOutput,
             stderr: "boom from the full tier\n",
           });

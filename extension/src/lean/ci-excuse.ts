@@ -73,8 +73,11 @@ export async function fullTierExcuse(opts: {
     baseStream: probe.stream,
     headRoot: wt,
     probeRoot: baselineProbeWorktreePath(ctx.repoRoot, ctx.issue),
+    bothWays: true,
   });
   if (excuse.kind !== "excused") return undefined;
+  // The same failures end the same way: a head that exits differently from the base did something else.
+  if (tierExitCode(ran) !== probe.exitCode) return undefined;
   // The names are clipped and deduplicated AFTER the comparison, so the record holds what the validator accepts;
   // `total` is the true count the cap does not touch.
   const names = [

@@ -12,6 +12,7 @@
  *   (5) an excused name carrying a control character -> red
  *   (6) the disclosure record loads on a ci outcome and is refused elsewhere and when malformed
  *   (7) the head tier overflowed its output bound -> red, whatever the base printed
+ *   (2b) a line the base printed that the head did not, (2c) a different exit code -> red
  */
 import { buildOutcome, outcomeProblem } from "../src/lean/state-outcome.ts";
 import { failureLinesOf } from "../src/lean/verify-baseline-excuse.ts";
@@ -70,6 +71,35 @@ const OTHER = "FAIL src/other.test.ts > a different check";
   assert(
     r.outcome?.preexistingFailures === undefined,
     "(2) and nothing is disclosed as pre-existing",
+  );
+}
+
+// ── (2b) the base printed a failure the head did not: a head that stopped early hides checks -> red ──
+{
+  const r = await run({
+    full: "tier",
+    tierExit: 1,
+    tierStdout: `${FAIL}\n`,
+    baseTierOutput: `${FAIL}\n${OTHER}\n`,
+  });
+  assert(
+    r.outcome?.kind === "red",
+    `(2b) a base line the head did not print -> red (${JSON.stringify(r.outcome ?? r.threw?.message)})`,
+  );
+}
+
+// ── (2c) the same lines but a different exit code -> red ──
+{
+  const r = await run({
+    full: "tier",
+    tierExit: 1,
+    tierStdout: `${FAIL}\n`,
+    baseTierOutput: `${FAIL}\n`,
+    baseTierExit: 2,
+  });
+  assert(
+    r.outcome?.kind === "red",
+    `(2c) a base exit code unlike the head's -> red (${JSON.stringify(r.outcome ?? r.threw?.message)})`,
   );
 }
 

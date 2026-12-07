@@ -158,6 +158,11 @@ export function baselineExcuse(opts: {
   headRoot: string;
   /** The probe's throwaway tree — where the base run's relative paths lived. */
   probeRoot: string;
+  /**
+   * Also require every base line in the head's output. A merge rests on this answer, and a head that stops
+   * early prints a subset of the base's lines while hiding the checks it never ran.
+   */
+  bothWays?: boolean;
 }): { kind: "excused"; failed: string[] } | { kind: "refused" } {
   if (opts.probe.status !== "red") return { kind: "refused" };
   const baseStream = opts.baseStream ?? "";
@@ -187,6 +192,11 @@ export function baselineExcuse(opts: {
     base.map((line) => stripRoot(line, probeRoot)).filter((line) => !residue(line)),
   );
   if (!headKey.every((line) => baseKey.has(line))) return { kind: "refused" };
+  if (opts.bothWays === true) {
+    const headSet = new Set(headKey);
+    if (![...baseKey].every((line) => line.length === 0 || headSet.has(line)))
+      return { kind: "refused" };
+  }
   // The excuse names only failures the classifier could read, and it refuses a name the step log could
   // not hold (a control character) while the refusal is still cheap, rather than let it fail the run file.
   const matched = failureLinesOf(headStream)

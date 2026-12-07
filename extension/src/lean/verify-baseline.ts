@@ -92,7 +92,7 @@ export async function probeTierAtBase(opts: {
   cmd: string;
   timeoutMs: number;
   exec: VerifyExec;
-}): Promise<BaseProbe & { stream?: string }> {
+}): Promise<BaseProbe & { stream?: string; exitCode?: number }> {
   const { repoRoot, baseSha, cmd, timeoutMs, exec } = opts;
   const abs = baselineProbeWorktreePath(repoRoot, opts.issue);
   // The probe's OWN git calls are the driver's, so they keep `verifyHostEnv`'s knob; the
@@ -134,7 +134,9 @@ export async function probeTierAtBase(opts: {
     if (caller !== undefined) return caller;
     const e = ran as { stdout?: string; stderr?: string } | undefined;
     const stream = [e?.stdout, e?.stderr].filter((s) => typeof s === "string").join("\n");
-    return stream === "" ? verdict : { ...verdict, stream };
+    const exitCode = tierExitCode(ran);
+    const answer = exitCode === undefined ? verdict : { ...verdict, exitCode };
+    return stream === "" ? answer : { ...answer, stream };
   } finally {
     // Not swallowed: a tree git still holds makes the NEXT probe at this path refuse its add.
     await remove().catch((err: unknown) =>
