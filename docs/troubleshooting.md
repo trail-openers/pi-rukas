@@ -1073,6 +1073,8 @@ Also outside the rule: a command name that is itself an expansion, `cd -`, `GIT_
 
 **Operator switch:** `PI_ENSEMBLE_ALLOW_SHARED_GIT_CONFIG_WRITE=1` in the operator's own shell registers no hook for the session. Read once at registration, like its siblings; it is a guardrail, not a security boundary. The residuals it leaves: a config write reached through a program the classifier does not strip (`ssh host`, `docker exec`, `python -c`, a script FILE the agent wrote), and a repository discovered by a git invocation the guard never saw as one.
 
+**The half no hook can enforce:** a mutation or probe experiment that writes git config *itself* — a rig that runs `git config` inside its own process, or a test that shells out to git directly — is not a bash tool call, so no `tool_call` hook sees it. The same change therefore states the rule in the prompts of every role that runs such an experiment (developer, ops, and both reviewers): the experiment, and any repository it creates, lives ONLY in a throwaway clone with its own linked worktree (or a fresh repository) under the system temporary directory — never in a worktree of the real repository, and never as a scratch directory nested inside one — and the role never runs `git config` or `git remote` against the real repository or its worktrees. A prompt-contract row pins the sentence in all four BUILT prompts, so a role that silently loses it fails the offline gate rather than rediscovering the incident.
+
 ## Public repository hygiene (#1788)
 
 ### An agent's `gh` / `git commit` / `git push` was refused for "private text"

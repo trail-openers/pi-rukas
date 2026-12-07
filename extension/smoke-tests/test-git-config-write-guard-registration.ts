@@ -18,6 +18,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ALLOWED, REFUSED } from "./lib/git-config-guard-tables.ts";
 import {
@@ -257,6 +258,46 @@ for (const [mode, value] of [
     check(text.includes(".git/config"), `R7: ${file} names the file the rule protects`);
     check(text.includes("-c user.name"), `R7: ${file} shows the per-command identity form`);
     check(text.includes("--file"), `R7: ${file} shows the redirect that stays open`);
+  }
+
+  // #2880 — the rule a bash hook CANNOT enforce. A mutation or probe experiment
+  // that writes git config itself is not a bash tool call this guard sees, so the
+  // same change must put the throwaway-clone rule in the prompts of every role
+  // that runs such an experiment: the developer and ops (who run mutants and rigs)
+  // and the two reviewers (whose scratch probes were two of the three incidents).
+  // Asserted against the BUILT prompts — rebuilt here, the way the other prompt
+  // gates do, so the rows judge what the build actually assembled — and not the
+  // sources: a sentence in a module no manifest loads protects nothing, and a
+  // module loaded twice would say it twice.
+  execFileSync("bash", [repo + "build.sh"], {
+    cwd: repo,
+    env: { ...process.env, PI_ENSEMBLE_BASE: repo, PROMPTS_DIR: repo + "dist/prompts" },
+    stdio: "ignore",
+  });
+  for (const role of ["developer", "ops", "adversarial-developer", "code-review-specialist"]) {
+    const built = read(`dist/prompts/standard/${role}.md`);
+    check(built !== "", `R7: the built prompt for ${role} exists (run bun run build)`);
+    // The rule is ONE sentence and a prose-wrapped one, so the unit is the
+    // sentence, not the line: a row that matched per line failed whenever the
+    // source wrapped, which is how a prompt gate ends up pinning formatting.
+    const sentences = built
+      .replace(/\s+/g, " ")
+      .split(/(?<=\.)\s+/)
+      .filter((s) => /throwaway clone/i.test(s));
+    check(
+      sentences.length === 1,
+      `R7: ${role}: the built prompt states the throwaway-clone rule exactly once (got ${sentences.length})`,
+    );
+    const line = sentences[0] ?? "";
+    for (const [needle, label] of [
+      [/throwaway clone[^.]*linked worktree/i, "its own linked worktree"],
+      [/under the system temporary directory/i, "the system temporary directory"],
+      [/never in a worktree of the real repository/i, "never in a worktree of the real repository"],
+      [/nested inside any worktree/i, "never nested inside a worktree"],
+      [/never run `git config` or `git remote` against the real repository/i, "no git config or git remote against the real repository"],
+    ] as Array<[RegExp, string]>) {
+      check(needle.test(line), `R7: ${role}: the throwaway-clone rule names ${label}`);
+    }
   }
 
   // The hatch is a single name and appears nowhere as a default-on value.

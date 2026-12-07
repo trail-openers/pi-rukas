@@ -89,5 +89,24 @@ for (const role of ["developer", "ops"]) {
   );
 }
 
+// The throwaway-clone rule for experiments that themselves write git config
+// (#2880) is a fourth obligation of this module, so the two reviewer assertions
+// above cover it. It is NOT reviewer-only — the developer and ops roles carry the
+// same sentence in their own shared-config sections, because they run the mutants
+// and rigs — and the #2880 registration suite is what pins it in all four built
+// prompts. What must NOT leak to those two roles is the rest of this module, which
+// the two `$HOME` / 50 MB assertions above already pin.
+for (const role of ["code-review-specialist", "adversarial-developer"]) {
+  const prompt = readFileSync(path.join(PROMPTS, `${role}.md`), "utf8");
+  assert(
+    /throwaway clone[^.]*linked worktree/i.test(prompt) &&
+      /under the system temporary directory/i.test(prompt) &&
+      /never in a worktree of the\s+real repository|never in a worktree of the real repository/i.test(prompt) &&
+      /nested inside any worktree/i.test(prompt) &&
+      /never run `git config` or `git remote` against the real repository/i.test(prompt),
+    `${role}: built prompt states the throwaway-clone rule for mutation and probe experiments`,
+  );
+}
+
 console.log(`\nexit ${exit}`);
 process.exit(exit);

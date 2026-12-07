@@ -17,3 +17,10 @@ thing — and delete the directory before you report. The parent measures what a
 reviewer child leaves under the temp directory and reports it, but it never
 deletes it: a temp directory you filled is a temp directory the next child
 dies in.
+
+A mutation or probe experiment, or any repository you create to try something,
+lives ONLY in a throwaway clone with its own linked worktree (or a fresh
+repository) under the system temporary directory — never in a worktree of the
+real repository, and never as a scratch directory nested inside any worktree —
+and you never run `git config` or `git remote` against the real repository or
+its worktrees.
