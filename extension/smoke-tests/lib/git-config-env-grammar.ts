@@ -24,7 +24,7 @@
  *
  * `SPLIT_ACCEPTED` is every spelling that flag is; `PREFIX_ONLY_ACCEPTED` is the set a
  * detector that knew only the exact long name (or only the spaced spelling) would clear, and
- * the mutants in `git-config-guard-mutant.ts` are driven over exactly those rows — the red of
+ * the mutants in `git-config-guard-env-mutant.ts` are driven over exactly those rows — the red of
  * a narrowed detector has nowhere else to come from. `NOT_FLAGS` names what the detector must
  * not call the flag, since an over-broad one would refuse `env -s` and git's own pickaxe.
  */
