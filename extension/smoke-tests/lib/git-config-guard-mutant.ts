@@ -29,7 +29,11 @@
  * 6. the command-word environment is never delivered — the shipped classifier and
  *    resolver both run, but each call is handed as though the scan had read no
  *    `GIT_DIR=` off the command word, which is the pre-fix shape (the shared prefix
- *    strip removed the assignment before `gitInvocation()` could see it).
+ *    strip removed the assignment before `gitInvocation()` could see it);
+ * 7. the `env -S` payload is never judged — the shipped classifier runs, but the words
+ *    behind `env -S` / `env --split-string` are reported as calling no git at all, which
+ *    is the pre-fix shape (the option walk consumed the payload as a value and the
+ *    write typed inside it ran unchecked).
  */
 
 import { readFileSync } from "node:fs";
@@ -220,6 +224,66 @@ export async function refusalWithoutCommandEnv(
   return {};
 }
 
+/**
+ * Mutant 7 — an `env -S` payload that is never judged as a command.
+ *
+ * The pre-fix shape: the option walk consumed `-S` with its value and reached the
+ * command behind it, which for `env -S 'git config …'` is nothing at all — so the
+ * classifier reported no git invocation and the predicate cleared the call while env
+ * re-split the payload and ran the write. Only the payload's own words are dropped
+ * here; every other path through the shipped classifier still runs, so the red is the
+ * payload and nothing else.
+ */
+export function gitCallsIgnoringSplitPayload(command: string): GitCallFound[] {
+  throwIfNotShaped();
+  // The pre-fix shape: the option walk consumed `-S` / `--split-string` and its value,
+  // so no scan ever asked about the payload's words. Asking the shipped classifier the
+  // same question means taking the payload out of the command it reads — each spelling
+  // of the flag and its operand replaced by a bare `env`, which is what the walk
+  // reached in the pre-fix code.
+  return gitCalls(stripSplitOperands(command));
+}
+
+/** Every spelling of the flag and its operand, as `env` alone. */
+function stripSplitOperands(command: string): string {
+  return command
+    .replace(/--split-string=(?:'[^']*'|"[^"]*"|\S+)/g, "env")
+    .replace(/(?:--split-string|-\w*S\w*)(?:\s+(?:'[^']*'|"[^"]*"|\S+))?/g, (flag) =>
+      // `-0S` zeroes the output separator and is no split string; leave it standing.
+      flag.includes("0") ? flag : "env",
+    );
+}
+
+/**
+ * The shipped predicate over the pre-fix classifier's answer: every git invocation the
+ * pre-fix scan found is asked as it would have been, and the payload's own words are
+ * what the pre-fix scan never saw. One decision changed; the shipped predicate and the
+ * shipped resolver do the rest.
+ */
+export async function judgeWithSplitPayloadIgnored(
+  command: string,
+  cwd: string,
+  main: string,
+): Promise<{ refused?: { reason: string; token: string } }> {
+  throwIfNotShaped();
+  const ask = shippedExecutor();
+  for (const call of gitCallsIgnoringSplitPayload(command)) {
+    if (call.unlexable) {
+      return { refused: { reason: "unreadable", token: NOT_JUDGED } };
+    }
+    if (gitConfigWriteCall(call.args).verdict !== "write") continue;
+    const r = await resolveTarget(call, cwd, ask, process.env, contextOf(main));
+    if (r.answer === "outside") continue;
+    return {
+      refused: {
+        reason: r.why ?? "refused",
+        token: r.answer === "inside" ? "git config/remote" : NOT_JUDGED,
+      },
+    };
+  }
+  return {};
+}
+
 /** The shapes that define each mutant: a line that must hold for the mutant to be the pre-fix shape. */
 const SHAPES: Array<[string, () => boolean]> = [
   [
@@ -249,6 +313,10 @@ const SHAPES: Array<[string, () => boolean]> = [
   [
     "the scan that reads them exists (so a deleted scan is not the pre-fix shape but a broken tree)",
     () => /export function leadingAssignments/.test(read("git-config-command-env.ts")),
+  ],
+  [
+    "the split-string payload is judged as a command (so its absence is the mutant)",
+    () => /splitStringCommand\(words\)/.test(read("git-config-write-classify.ts")),
   ],
 ];
 

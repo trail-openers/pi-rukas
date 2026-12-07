@@ -61,6 +61,7 @@
  */
 
 import { commandEnvAssignments } from "./git-config-command-env.ts";
+import { splitStringCommand } from "./git-config-env-split.ts";
 import { decodedBodies, execBodies } from "./headless-driver-bodies.ts";
 import type { Word } from "./write-fence-bash-lex.ts";
 import { lex } from "./write-fence-bash-lex.ts";
@@ -351,10 +352,13 @@ export interface GitCallFound {
  * commands by the fence's own splitter and each is stripped to its command word;
  * shell bodies (`bash -c '…'`, `eval`, `parallel '…'`, `su -c`) and `find -exec`
  * actions are decoded and asked as commands of their own, which is the shape a
- * word-stripping scan alone misses. A command that does not lex (an unterminated
- * quote, substitution or ANSI-C string) yields one `unlexable` call: the caller
- * refuses rather than guessing its shape, because a command that will not parse is
- * not a command the guard can clear.
+ * word-stripping scan alone misses. An `env -S <string>` / `env --split-string
+ * <string>` payload is a command line of its own — env re-splits its operand and execs
+ * the words it gets, so `env -S 'GIT_DIR=… git config user.name x'` really does write
+ * — and it is asked the same way, its own assignments included. A command that does not
+ * lex (an unterminated quote, substitution or ANSI-C string) yields one `unlexable`
+ * call: the caller refuses rather than guessing its shape, because a command that will
+ * not parse is not a command the guard can clear.
  */
 export function gitCalls(command: string): GitCallFound[] {
   const lexed = lex(command);
@@ -375,6 +379,20 @@ export function gitCalls(command: string): GitCallFound[] {
 
 /** The git invocations of one simple command's words, and of the shell bodies its head runs. */
 function collect(words: Word[], out: GitCallFound[]): void {
+  // `env -S <string>` — in every spelling of the flag (`--split-string STRING`,
+  // `--split-string=STRING`, `-SSTRING`, and a cluster like `-iS '…'`) — re-splits its
+  // operand and execs the words it gets, so the payload is a command line and not an
+  // argument. A scan that walked past the flag saw no git at all and every write typed
+  // inside it ran unchecked. The payload's assignments are the command's own (env
+  // applies them to the program it execs), so asking about the payload AS a command
+  // reports a `-S 'GIT_DIR=… git config …'` through the same command-word path the bare
+  // `GIT_DIR=… git …` spelling uses. Words after the payload become operands of the
+  // payload's own command: env execs one program, so nothing behind it is a command.
+  const split = splitStringCommand(words);
+  if (split !== undefined) {
+    out.push(...gitCalls([split.payload, ...split.tail.map(quoteWord)].join(" ")));
+    return;
+  }
   // The assignments are read from the words BEFORE the strip. `stripPrefix` drops
   // them (correctly, for every other guard of this family), and an assignment the
   // resolver never sees is a target the resolver never asked about.
@@ -392,6 +410,9 @@ function collect(words: Word[], out: GitCallFound[]): void {
     out.push(...gitCalls(body.map((t) => `'${t.replace(/'/g, "'\\''")}'`).join(" ")));
   }
 }
+
+/** Shell-quote one word, so the re-split payload sees it as the same single word. */
+const quoteWord = (w: Word): string => `'${w.text.replace(/'/g, "'\\''")}'`;
 
 /**
  * Whether a git global option consumes the word after it.

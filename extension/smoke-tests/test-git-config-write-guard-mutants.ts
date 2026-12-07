@@ -28,6 +28,8 @@ import {
   refusalWithTwoValuedContract,
   refusalWithoutCommandEnv,
   resolveIgnoringLinkedWorktrees,
+  gitCallsIgnoringSplitPayload,
+  judgeWithSplitPayloadIgnored,
   shippedExecutor,
 } from "./lib/git-config-guard-mutant.ts";
 import { askHandlers, counter, fakePi } from "./lib/git-config-guard-harness.ts";
@@ -168,6 +170,58 @@ const fx = buildGitConfigFixture();
     }
   }
   check(missedEnv === 0, `M/mutant 6: every command-word assignment is delivered (${missedEnv} missed)`);
+}
+
+// Mutant 7: a classifier that never judges the `env -S` payload.
+//
+// The shipped scan asks about the payload of `-S` / `--split-string` as a command of
+// its own; the pre-fix scan consumed the flag with its value and saw no git behind it.
+// The RED is the predicate on the payload's own write: shipped refuses, the mutant
+// clears it — env would still have re-split the payload and run the write.
+{
+  const payload = "env -S 'git config user.name j'";
+  const shipped = await sharedConfigWriteRefusal(
+    payload,
+    fx.main,
+    shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
+  );
+  check(
+    shipped.refused !== undefined,
+    "M/mutant 7 control: the shipped guard refuses a write inside an env -S payload",
+  );
+  const before = await judgeWithSplitPayloadIgnored(payload, fx.main, fx.main);
+  const asCommand = gitCallsIgnoringSplitPayload(payload);
+  check(
+    asCommand.length === 0,
+    `M/mutant 7: the pre-fix scan finds no git in the payload (observed red; got ${asCommand.length})`,
+  );
+  check(
+    before.refused === undefined,
+    `M/mutant 7: with the payload ignored the write is allowed (observed red; got ${before.refused ? "refused" : "allowed"})`,
+  );
+  // The same red through the registered hook: the guard must block where the mutant
+  // lets the call through.
+  const { pi, handlers } = fakePi();
+  registerGitConfigWriteGuard(pi, {
+    execFn: shippedExecutor(),
+    context: contextOf(fx.main),
+    cwd: fx.main,
+  });
+  const hook = await askHandlers(handlers, payload, fx.main);
+  check(hook.blocked, "M/mutant 7 control: the registered hook blocks the payload write too");
+  const cluster = await sharedConfigWriteRefusal(
+    "env -iS 'git config user.name j'",
+    fx.main,
+    shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
+  );
+  check(
+    cluster.refused !== undefined,
+    "M/mutant 7: a combined -iS cluster carrying the write is refused as well",
+  );
 }
 
 // ============================================================

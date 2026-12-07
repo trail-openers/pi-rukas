@@ -244,6 +244,54 @@ export const FAIL_CLOSED: RefuseRow[] = [
     command: "env -i GIT_DIR=@outside/.git git config user.name j",
     cwd: "outside",
   },
+  // The `env -S` family: env re-splits its operand and execs the words it gets, so a
+  // config write typed inside the payload is a config write. Each row below was ALLOWED
+  // before the payload was judged as a command of its own.
+  {
+    label: "a write inside an env -S payload into the checkout",
+    command: "env -S 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "a remote write inside an env -S payload",
+    command: "env -S 'git remote set-url origin https://example.invalid/r'",
+    cwd: "main",
+  },
+  {
+    label: "the --split-string spelling of a write into the checkout",
+    command: "env --split-string 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "the --split-string=VALUE spelling of a write into the checkout",
+    command: "env --split-string='git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "a combined -iS cluster carrying a write into the checkout",
+    command: "env -iS 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "a GIT_DIR written inside the payload aims the write at the checkout",
+    command: "env -S 'GIT_DIR=@gitdir git config user.name j'",
+    cwd: "outside",
+  },
+  {
+    label: "a -C written inside the payload aims the write at the checkout",
+    command: "env -S 'git -C @main config user.name j'",
+    cwd: "outside",
+  },
+  {
+    label: "a write behind env -S and the second leg of a chain",
+    command: "git status && env -S 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "a write in the payload of an env -S run from a bare non-repo cwd",
+    command: "env -S 'git config user.name j'",
+    cwd: "nonrepo",
+  },
   {
     label: "a GIT_DIR naming a plain directory that holds no repository",
     command: "GIT_DIR=@nonrepo git config user.name j",
@@ -346,6 +394,32 @@ for (const [label, command, cwd] of [
   ["a command-word GIT_DIR naming the throwaway repository", "GIT_DIR=@outside/.git git config user.name j", "main"],
   ["the env spelling of a command-word GIT_DIR naming the throwaway repository", "env GIT_DIR=@outside/.git git config user.name j", "main"],
   ["a command-word GIT_WORK_TREE naming the throwaway working tree", "GIT_WORK_TREE=@outside git config user.name j", "main"],
+  // An `env -S` payload is judged as a command of its own: a non-git payload stays
+  // allowed, and a write aimed at a VERIFIED repository outside every worktree — by the
+  // call's own directory or by a `-C` inside the payload — stays allowed.
+  ["an env -S payload that runs no git", "env -S 'echo hello'", "main"],
+  ["an env -S payload whose words carry no command", "env -S ''", "main"],
+  [
+    "a write in an env -S payload aimed at the throwaway repository by its cwd",
+    "env -S 'git config user.name j'",
+    "outside",
+  ],
+  [
+    "a remote write in an env -S payload aimed at the throwaway repository",
+    "env -S 'git remote add origin https://example.invalid/r'",
+    "outside",
+  ],
+  [
+    "a -C inside the payload naming the throwaway repository",
+    "env -S 'git -C @outside config user.name j'",
+    "main",
+  ],
+  [
+    "a GIT_DIR inside the payload naming the throwaway repository",
+    "env -S 'GIT_DIR=@outside/.git git config user.name j'",
+    "main",
+  ],
+  ["a read inside an env -S payload", "env -S 'git config --get user.name'", "main"],
   ["git status", "git status --porcelain", "main"],
   ["git log", "git log --oneline -3", "main"],
   ["git worktree list", "git worktree list --porcelain", "main"],

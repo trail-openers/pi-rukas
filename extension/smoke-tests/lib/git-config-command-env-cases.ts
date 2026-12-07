@@ -46,6 +46,23 @@ export const COMMAND_ENV_ROWS: CommandEnvRow[] = [
     value: "/abs/checkout/.git",
     dyn: false,
   },
+  // The `env -S` payload is a command line, so the assignment it carries is the
+  // command's own — delivered by asking about the payload as a command, not by reading
+  // through the option walk.
+  {
+    label: "an assignment written inside an env -S payload",
+    command: "env -S 'GIT_DIR=/abs/checkout/.git git config user.name j'",
+    name: "GIT_DIR",
+    value: "/abs/checkout/.git",
+    dyn: false,
+  },
+  {
+    label: "an assignment inside the --split-string=VALUE spelling",
+    command: "env --split-string='GIT_DIR=/abs/checkout/.git git config user.name j'",
+    name: "GIT_DIR",
+    value: "/abs/checkout/.git",
+    dyn: false,
+  },
   {
     label: "an assignment before and after the command word: the last one wins",
     command: "GIT_DIR=/a git GIT_DIR=/b config user.name j",

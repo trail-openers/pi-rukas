@@ -34,6 +34,15 @@
  *   OPTIONS do not: a `env -i GIT_DIR=… git …` runs with a cleared environment
  *   before the assignment is applied, so what the assignment would have said is
  *   unknown and it is reported dynamic — refused, never reasoned about.
+ * - `env -S …` / `env --split-string …` stop the scan where the flag is MET, and no
+ *   assignment is read from the words behind it. env re-splits its operand and execs
+ *   the words it gets — the whole command line, options and assignments alike — so the
+ *   words after the flag are not the words the shell wrote, and an `NAME=` word among
+ *   them is indistinguishable from an option cluster. The payload's OWN assignments do
+ *   belong to the command env, and the caller gets them by asking about the payload as
+ *   a command of its own (`splitStringCommand` in `git-config-env-split.ts`, used by
+ *   `gitCalls`); reading them through here would be reading a word env may have read
+ *   differently or not at all.
  * - Every other wrapper (`sudo`, `nice`, `timeout`, …) stops the scan: `sudo`
  *   resets the environment by policy, so an assignment before it is not reliably
  *   the command's own.
@@ -69,9 +78,8 @@ export function leadingAssignments(words: readonly Word[]): CommandAssignment[] 
   // set up its environment, so a `GIT_DIR=` written after an `-i` really IS in
   // force and must never be mistaken for "no assignment was written". `stripPrefix`
   // consumes those options (and any value they take) to reach the command behind
-  // them, and `--split-string` re-splits its argument into further words, so the
-  // scan follows that walk and marks whatever it walked past rather than reading a
-  // word the shell may not have read at all.
+  // them, so the scan follows that walk and marks whatever it walked past rather
+  // than reading a word the shell may not have read at all.
   let envOptionsSeen = false;
   let sawEnv = false;
   for (let k = 0; k < words.length; k++) {
@@ -91,6 +99,7 @@ export function leadingAssignments(words: readonly Word[]): CommandAssignment[] 
       // An option of `env` itself. Before any `env` word this is the command's own
       // option (`git -C …`), which ends the assignment prefix.
       if (!sawEnv) break;
+      if (isSplitStringFlag(w.text)) break;
       envOptionsSeen = true;
       if (ENV_VALUED_OPTIONS.includes(w.text) && words[k + 1] !== undefined) k++;
       continue;
@@ -111,6 +120,16 @@ export function leadingAssignments(words: readonly Word[]): CommandAssignment[] 
 
 /** `env` options that take a separate word (`VALUE_OPTIONS.env`) — the walk consumes their value. */
 const ENV_VALUED_OPTIONS = ["-u", "--unset", "-S", "--split-string"];
+
+/**
+ * Whether this word is `env`'s split-string flag — `-S` in any cluster (`-iS`), or
+ * `--split-string` bare or carrying its value after `=`. The words after such a flag
+ * are re-tokenised by env, so this scan reads no assignment from them: the payload is
+ * judged as a command by `gitCalls` (`git-config-write-classify.ts`).
+ */
+function isSplitStringFlag(text: string): boolean {
+  return /^--split-string(?:=.*)?$/.test(text) || /^-[A-Za-z]*S[A-Za-z]*$/.test(text);
+}
 
 /**
  * The marker the resolver reads as UNRESOLVED: a value that is never a directory,
