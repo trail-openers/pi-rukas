@@ -20,8 +20,8 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { EXIT } from "../src/headless/exit-code.ts";
 import { type RunOutcome, formatResultDocument } from "../src/headless/ensure-result.ts";
+import { EXIT } from "../src/headless/exit-code.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import {
   ERROR_PREFIX,
@@ -436,18 +436,25 @@ try {
   // ── #2836's per-engine crash projection lives in its own suite
   // (`test-headless-lean-crash-projection.ts`): this file owns the child's answer
   // and its code, that one owns which record the projection reads. A refactor that
-  // silently deletes it must fail here as well as there.
+  // silently deletes it must fail here as well as there. The suite reaches
+  // `superviseWork` through `lib/dying-child.ts`, which spawns the aborting child
+  // once per file, so the guard pins that the engine option still travels to it.
   {
     const perEngine = readFileSync(
       path.join(import.meta.dirname, "test-headless-lean-crash-projection.ts"),
       "utf8",
     );
     assert(
-      perEngine.includes("superviseWork(") &&
-        perEngine.includes('engine,') &&
+      perEngine.includes("dyingChild(") &&
+        perEngine.includes("engine") &&
         perEngine.includes("driver") &&
         perEngine.includes("lean-state"),
       "the per-engine crash-projection suite exists and drives superviseWork with the engine option",
+    );
+    const rig = readFileSync(path.join(import.meta.dirname, "lib", "dying-child.ts"), "utf8");
+    assert(
+      rig.includes("superviseWork({") && rig.includes("engine: opts.engine"),
+      "the shared dying-child rig is the shipped superviseWork, and it carries the engine option through",
     );
   }
 

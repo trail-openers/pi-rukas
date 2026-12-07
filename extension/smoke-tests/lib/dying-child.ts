@@ -13,12 +13,11 @@
  * projection over six seeded records underneath it measured 1–5 ms.
  *
  * So one file pays it ONCE. The first `dyingChild()` call spawns the aborting
- * child through the real `superviseWork`, keeps the child's argv and the two
- * crash facts only the child itself can supply — the exit code and the signal
- * message — and every later call re-runs the shipped supervisor against the
- * caller's own repo, issues and engine with that same argv, without spawning
- * again. A suite that reads the crash arm three times therefore costs 1.1 s, not
- * 3.3 s.
+ * child through the real `superviseWork` and keeps the two crash facts only a
+ * real child can supply — the exit code and the signal message — and every later
+ * call re-runs the shipped supervisor against the caller's own repo, issues and
+ * engine without spawning again. A suite that reads the crash arm three times
+ * therefore costs 1.1 s, not 3.3 s.
  *
  * What is reused is the DEATH and nothing else. The projection, the document's
  * bytes, and the exit code the host reads are all written by `superviseWork` on
@@ -110,9 +109,4 @@ export async function dyingChild(opts: {
     command: [process.execPath, ...ABORT_CHILD],
     spawned,
   };
-}
-
-/** Forget the recorded death, so the next call really spawns again. */
-export function resetDyingChild(): void {
-  death = undefined;
 }
