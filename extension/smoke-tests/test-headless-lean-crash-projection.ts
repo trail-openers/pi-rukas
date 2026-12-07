@@ -13,11 +13,11 @@
  * with NEITHER record asks the caller which verb it was running (that is the
  * `engine` option, and it decides only the state file a person is pointed at).
  * Every case reads the answer the real `superviseWork` wrote for a child that
- * aborted natively — the same arm #1591 was filed for — so the document's bytes
- * are the shipped projection's own. The aborting child is a Bun crash-report
- * path that costs about 1.1 s to walk, so the file kills ONE and reads both
- * engines' answers from it (`lib/dying-child.ts`); the projection underneath is
- * the shipped code and costs single-digit milliseconds.
+ * died by a signal and printed nothing — the same arm #1591 was filed for — so
+ * the document's bytes are the shipped projection's own. Each case spawns its
+ * own child (`lib/dying-child.ts`): a SIGKILLed child costs ~25 ms, so nothing
+ * here is shared between cases and every death below is the death of the child
+ * that case spawned.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -51,11 +51,11 @@ interface Projected {
 /**
  * The shipped supervisor's answer for one engine, keyed by issue.
  *
- * The child aborts natively rather than being signalled: that is the field shape
+ * The child is killed by a signal rather than exiting: that is the field shape
  * #1591 was filed for, and it is the only arm that reaches the projection at
- * all. `dyingChild` spawns it once for the file and replays what the shipped
- * supervisor observed, so the code and document every case reads here are the
- * ones `superviseWork` wrote for that one real death.
+ * all. `dyingChild` spawns a fresh child for this call, so the code and the
+ * document every case reads here are the ones `superviseWork` wrote for the
+ * child THIS case died.
  */
 async function project(
   root: string,
@@ -63,11 +63,10 @@ async function project(
   issues: number[],
 ): Promise<Map<number, Projected>> {
   const seen = await dyingChild({ repoRoot: root, issues, engine });
-  // The projection a case reads must be the projection of THAT case's request:
-  // the death is replayed across the file, the request never is. Asserting the
-  // tier's own argument (not the rig's `opts`) is what makes a stale or shared
-  // replay visible — an arm that answered from an earlier case's repo, issues or
-  // engine fails here even while its bytes stay plausible.
+  // The projection a case reads must be the projection of THAT case's request.
+  // Asserting the tier's own argument (not the rig's `opts`) is what makes a
+  // shared or stale answer visible — an arm that answered from an earlier case's
+  // repo, issues or engine fails here even while its bytes stay plausible.
   assert(
     seen.request.repoRoot === root &&
       seen.request.engine === engine &&
@@ -79,25 +78,19 @@ async function project(
   );
   const request = seen.request;
   assert(
-    request.command.length > 1 && request.command[2] === "process.abort()",
-    `[${engine}] the crash arm's child is the aborting child, not a child that exits normally (${request.command.join(" ")})`,
+    request.command.length > 1 && request.command[2] === KILL_SELF,
+    `[${engine}] the crash arm's child kills itself, not a child that exits normally (${request.command.join(" ")})`,
     request.command,
   );
-  // The file's one real spawn is a fact the suite asserts, not one it trusts:
-  // `spawned` and the crash message travel together out of the rig, so a rig that
-  // reported `spawned: false` everywhere (or fabricated the first death) would
-  // otherwise leave this file green while "did a real child die by SIGABRT" is
-  // checked nowhere. The witness at the end of the file reads these.
-  if (seen.spawned) {
-    sawAbortingChild = true;
-    realChildMessage = seen.thisMessage;
-  }
-  // The child's death is a death by SIGNAL: a child that merely exited, or whose
-  // death was replayed rather than caused, is not the arm this projection exists
-  // for. Asserted per call so the claim travels with the answer it describes.
+  // The child's death is a death by SIGNAL — specifically the signal the rig's
+  // child sends itself, in the supervisor's own words. A child that merely
+  // exited, or whose death was reported rather than caused, is not the arm this
+  // projection exists for. Asserted per call so the claim travels with the answer
+  // it describes, which is what makes "a real child died for THIS case" checked.
   assert(
-    /SIGABRT|SIGTERM|SIGKILL|died with/.test(seen.thisMessage),
-    `[${engine}] the death the projection is built on is a death by signal (${seen.thisMessage})`,
+    seen.thisMessage ===
+      `the runner process died with ${SIGNAL}; each issue is projected from its state file`,
+    `[${engine}] the death the projection is built on is this case's child dying by ${SIGNAL}`,
     seen.thisMessage,
   );
   assert(
@@ -114,10 +107,9 @@ async function project(
   return new Map((doc.issues ?? []).map((r) => [r.issue, r]));
 }
 
-/** Has any `dyingChild` call in this file really spawned the aborting child? */
-let sawAbortingChild = false;
-/** The supervisor's words for that spawn, which is where the signal name comes from. */
-let realChildMessage = "";
+/** The signal the rig's child sends itself, and the argv that sends it. */
+const SIGNAL = "SIGKILL";
+const KILL_SELF = `process.kill(process.pid, '${SIGNAL}')`;
 
 const root = mkdtempSync(path.join(os.tmpdir(), "headless-lean-crash-"));
 try {
@@ -237,9 +229,8 @@ try {
 
   // The default: a caller that says nothing gets the classic arm's bytes, which is
   // what `work-classic` shipped before this ticket — the option must not be a way
-  // to change a classic run's answer by accident. Its own `dyingChild` call, with
-  // no engine stated and only the no-record issue in it, so the answer below is
-  // the supervisor's for THAT request and not the classic pass above.
+  // to change a classic run's answer by accident. Its own `dyingChild` call, so
+  // the answer below is the supervisor's for THAT request, and its own child.
   {
     const seen = await dyingChild({ repoRoot: root, issues: [204] });
     const entry = (seen.doc as { issues?: Projected[] }).issues?.[0];
@@ -263,15 +254,5 @@ try {
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
-
-// The closing witness for the whole file, outside every `project()` call: at
-// least one call really spawned the aborting child, and the death it recorded
-// names the signal a Bun crash dies by. Deleting the guard that used to wrap the
-// SIGABRT assertion, or making the rig claim it never spawned, fails here.
-assert(
-  sawAbortingChild && /SIGABRT/.test(realChildMessage),
-  "the file paid for at least one real aborting child and it died by SIGABRT",
-  { sawAbortingChild, realChildMessage },
-);
 
 process.exit(exit);

@@ -4162,9 +4162,9 @@ record, schema violation, each terminal state, both records at once — are pinn
 `test-headless-lean-record-crash.ts` against the real `superviseWork`, the real
 `withResultGuarantee` and the real `runLean`, and its arithmetic — both state
 directories, per engine, including the collision — by
-`test-headless-lean-crash-projection.ts`, whose child is the file's one real
-`process.abort()` (`smoke-tests/lib/dying-child.ts`) and whose per-case request is
-asserted so a reused death can never carry a stale repo, issue or engine. The two
+`test-headless-lean-crash-projection.ts`, whose every case spawns its own
+SIGKILLed child (`smoke-tests/lib/dying-child.ts`) and whose per-case request is
+asserted so the answer can never carry a stale repo, issue or engine. The two
 unreadable-record answers side by side — classic `not-started`/30, lean
 `crashed`/30 — are pinned by
 `test-headless-lean-crash-projection-unreadable.ts`.

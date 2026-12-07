@@ -302,15 +302,16 @@ try {
       "the lean verb's no-record arm names the lean state file, not the classic one",
       entry,
     );
-    // The reused child costs one spawn for the file; the REQUEST is never reused.
-    // Without this, an arm that answered from any earlier case's repo or issues
-    // would keep the suite green over a stale projection.
+    // Every drive on this arm spawns its own child, so the REQUEST the supervisor
+    // was handed is this case's. Without this, an arm that answered from any
+    // earlier case's repo or issues would keep the suite green over a stale
+    // projection.
     assert(
       d.supervise?.repoRoot === repoRoot &&
         d.supervise.issues.length === 1 &&
         d.supervise.issues[0] === 7 &&
         d.supervise.engine === "lean",
-      "the crash arm was asked about THIS case's repo, issue and engine (the death is reused, the request is not)",
+      "the crash arm was asked about THIS case's repo, issue and engine",
       d.supervise,
     );
   }

@@ -8,13 +8,14 @@
  * `command` / `write` / `wedgeMs` play for the classic tier.
  *
  * Which tiers are real, and why. `childDies` drives the REAL `superviseWork`
- * against a child that prints nothing, because the crash projection this fixture
- * exists to observe is only the supervisor's own (#2836): a stand-in document
- * written here would assert the fixture's bytes rather than the shipped
- * projection's. `killedAt` is the other real-composition drive — the run's own
- * engine, the guarantee, and a record the engine wrote before it died — and
- * neither spawns a `cli.ts` child. The remaining arms keep injected tiers, so a
- * case can ask what the composition handed a tier without the tier running.
+ * against a child that prints nothing and kills itself with a signal, because
+ * the crash projection this fixture exists to observe is only the supervisor's
+ * own (#2836): a stand-in document written here would assert the fixture's bytes
+ * rather than the shipped projection's. `killedAt` is the other real-composition
+ * drive — the run's own engine, the guarantee, and a record the engine wrote
+ * before it died — and neither spawns a `cli.ts` child. The remaining arms keep
+ * injected tiers, so a case can ask what the composition handed a tier without
+ * the tier running.
  */
 
 import { withResultGuarantee } from "../../src/headless/ensure-result.ts";
@@ -89,11 +90,11 @@ export interface DriveOpts {
   /** A run whose engine wrote stray bytes as well as answering. */
   stray?: true;
   /**
-   * The supervised child dies without printing (a native abort). The REAL
-   * `superviseWork` runs against `lib/dying-child.ts`'s aborting child, so what
-   * the host reads is the shipped crash projection rather than a copy of it, and
-   * the file pays that child's ~1.1 s crash-report cost once however many arms
-   * read it.
+   * The supervised child dies without printing (it kills itself with SIGKILL).
+   * The REAL `superviseWork` runs against `lib/dying-child.ts`'s dying child, so
+   * what the host reads is the shipped crash projection rather than a copy of it.
+   * The child costs a few tens of milliseconds, so every drive on this arm spawns
+   * its own and no death is shared between cases.
    */
   childDies?: true;
   /**
@@ -228,17 +229,15 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
       ...(opts.wedgeMs === undefined ? {} : { wedgeMs: opts.wedgeMs }),
       supervise:
         opts.childDies === true
-          ? // The shipped tier, with a child that aborts the way a Bun thread
-            // failure aborts: no byte on stdout. Everything the host reads here is
-            // `superviseWork`'s own projection of the records on disk. The child
-            // itself is the file's one real abort — `lib/dying-child.ts` spawns it
-            // on the first `childDies` drive and replays its death for the rest, so
-            // a suite that reads this arm twice pays 1.1 s once.
+          ? // The shipped tier, with a child that kills itself with SIGKILL and
+            // prints nothing: no byte on stdout. Everything the host reads here is
+            // `superviseWork`'s own projection of the records on disk. The child is
+            // this drive's own — `lib/dying-child.ts` spawns one per call — so the
+            // death behind the document is the death this case caused.
             (o) => {
               supervise = o;
               // The rig hands the shipped tier the INVOCATION it was given, so a
-              // case can tell its own projection from a replayed one: the child's
-              // death is reused across the file, the request never is.
+              // case can check the supervisor read its own repo, issues and engine.
               return dyingChild({
                 repoRoot: o.repoRoot,
                 issues: o.issues,

@@ -1,49 +1,34 @@
 /**
- * smoke-tests/lib/dying-child.ts — the "runner died without printing" child,
- * paid for once per file (#2836).
+ * smoke-tests/lib/dying-child.ts — the "runner died without printing" child.
  *
  * `superviseWork` decides whether a child answered from its BYTES, so a suite
  * that wants the shipped crash projection has to hand it a child that really
- * dies. Bun's native abort (`process.abort()`) is the honest way for such a
- * child to die: it is what a container at its `pids.max` produces, and it leaves
- * the signal and the empty stdout the supervisor's crash arm reads. It is also,
- * on this host, ~1.1 s per spawn — measured 1112–1142 ms for the abort against
- * 4–19 ms for a child that exits normally or dies by a non-coredumping signal.
- * The cost is Bun's crash-report path, not the suite's arithmetic: the
- * projection over six seeded records underneath it measured 1–5 ms.
+ * dies. The child kills itself with SIGKILL: the supervisor's crash arm reads a
+ * `signal`-terminated exit and an empty stdout, which is what a child that died
+ * natively gives it, and it pays nothing extra for it. A Bun abort
+ * (`process.abort()`) answers the same arm, but it walks Bun's crash-report path
+ * first — measured ~1.14 s per spawn here against ~25 ms for the SIGKILL child —
+ * and a suite that reads the crash arm several times pays that per spawn, which
+ * is what pushed two of these files past the CI per-test ceiling.
  *
- * So one file pays it ONCE. The first `dyingChild()` call spawns the aborting
- * child through the real `superviseWork` and keeps the two crash facts only a
- * real child can supply — the exit code and the signal message — and every later
- * call re-runs the shipped supervisor against the caller's own repo, issues and
- * engine without spawning again. A suite that reads the crash arm three times
- * therefore costs 1.1 s, not 3.3 s.
- *
- * What is reused is the DEATH and nothing else. The projection, the document's
- * bytes, and the exit code the host reads are all written by `superviseWork` on
- * every call, from the records the case actually seeded — a case that seeds a
- * different repo still reads a projection built from that repo. What the reuse
- * costs is stated plainly: the crash message (the signal, the reason) is the one
- * the file's real aborting child produced, replayed for the calls after it.
+ * Every call is therefore a REAL spawn: nothing is cached, nothing is replayed,
+ * and the code, the signal message and the projected document each call returns
+ * are what the shipped `superviseWork` wrote for the child that call spawned.
+ * What the reuse it replaces used to cost — a crash message from an earlier
+ * case's child — is simply gone, because there is no reuse.
  */
 
 import type { ProjectionEngine } from "../../src/headless/lean-crash-projection.ts";
 import type { SuperviseInvocation } from "../../src/headless/lean-run.ts";
 import { superviseWork } from "../../src/headless/supervise.ts";
 
-/** The child that aborts the way Bun aborts when it cannot create a thread. */
-export const ABORT_CHILD = ["-e", "process.abort()"] as const;
-
-/** The two facts about the child that only a real child can answer with. */
-export interface DyingChildDeath {
-  /** The exit code the supervisor returns for a child that died. */
-  code: number;
-  /** The supervisor's own words for how the child died, naming its signal. */
-  message: string;
-}
+/** The child that dies by a signal and prints nothing, without a core dump. */
+export const DYING_CHILD = ["-e", "process.kill(process.pid, 'SIGKILL')"] as const;
 
 /** One call's answer: the child's death, and what the supervisor projected. */
-export interface DyingChildAnswer extends DyingChildDeath {
+export interface DyingChildAnswer {
+  /** The exit code `superviseWork` returned for this call's child. */
+  code: number;
   /** The whole stream the crash arm wrote — the one document, with its newline. */
   out: string;
   /** The one document the crash arm wrote, parsed. */
@@ -52,34 +37,27 @@ export interface DyingChildAnswer extends DyingChildDeath {
   lines: string[];
   /** `error.code` of that document. */
   errorCode?: string;
-  /** The child's argv — what the first call actually spawned. */
+  /** The child's argv — what this call spawned. */
   command: readonly string[];
-  /** Was this call the file's one real spawn? */
-  spawned: boolean;
   /** The engine the caller asked for, as the shipped tier received it. */
   requestedEngine?: ProjectionEngine;
   /**
    * The request the shipped `superviseWork` was actually handed. The rig reports
    * the tier's own argument rather than its own `opts`, so a case can tell "the
-   * supervisor read my repo" from "something replayed an old answer": the replay
-   * reuses the DEATH, never the request, and this is where that is observable.
+   * supervisor read my repo" from "something handed me an old answer".
    */
   request: SuperviseInvocation;
-  /** The supervisor's words for THIS call, whether or not this call spawned. */
+  /** The supervisor's words for how THIS call's child died, naming its signal. */
   thisMessage: string;
 }
-
-let death: DyingChildDeath | undefined;
 
 /**
  * Ask the shipped supervisor what it answers for a child that died without
  * printing, over the caller's repo, issues and engine.
  *
- * The first call in a process pays the aborting child's crash-report cost and
- * records the death it produced; later calls run the same supervisor with the
- * same argv over their own records and replay that death, so the crash message
- * every case reads is one a real child caused and the projection every case
- * reads is freshly written from the files that case seeded.
+ * One real spawn per call: the child dies by SIGKILL, the supervisor sees its
+ * signal and its empty stdout, and the document returned is the projection of
+ * the records this caller seeded.
  */
 export async function dyingChild(opts: {
   repoRoot: string;
@@ -95,7 +73,7 @@ export async function dyingChild(opts: {
     repoRoot: opts.repoRoot,
     issues: opts.issues,
     json: opts.json ?? true,
-    command: [process.execPath, ...ABORT_CHILD],
+    command: [process.execPath, ...DYING_CHILD],
     ...(opts.engine === undefined ? {} : { engine: opts.engine }),
   };
   const code = await superviseWork({
@@ -108,24 +86,15 @@ export async function dyingChild(opts: {
   const lines = out.trim().split("\n");
   const doc = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
   const error = doc.error as { code?: string; message?: string } | undefined;
-  const spawned = death === undefined;
-  // The FIRST call's death is the file's record of it: a later call runs the same
-  // supervisor over its own records and replays what the real child did, rather
-  // than paying the abort again.
-  const thisMessage = error?.message ?? "";
-  if (death === undefined) {
-    death = { code, message: thisMessage };
-  }
   return {
-    ...death,
+    code,
     out,
     doc,
     lines,
     errorCode: error?.code,
-    command: [process.execPath, ...ABORT_CHILD],
-    spawned,
+    command: [process.execPath, ...DYING_CHILD],
     request,
-    thisMessage,
+    thisMessage: error?.message ?? "",
     requestedEngine: opts.engine,
   };
 }
