@@ -73,13 +73,16 @@ function stableKey(line: string): string {
 }
 
 /**
- * A line with the interpreter's object addresses blanked inside Python's object notation only
- * (`<x.Ctx object at 0x7b27a58b7390>`, `<function f at 0x…>`): pytest prints them for every fixture or
- * object a failing assertion shows, and they differ on every run. The class name stays; a bare hex value
- * the test printed is compared as printed.
+ * A line with the interpreter's object addresses blanked inside CPython's own repr shapes only
+ * (`<x.Ctx object at 0x7b27a58b7390>`, `<function f at 0x…>`, `<built-in method m of x.Y object at 0x…>`): pytest prints them for every fixture or
+ * object a failing assertion shows, and they differ on every run. The class name stays; a bare hex value,
+ * or any other `<… at 0x…>` text the test printed, is compared as printed.
  */
 function withoutAddresses(line: string): string {
-  return line.replace(/(<[^<>]* at )0x[0-9a-f]{4,}>/g, "$1<addr>>");
+  return line.replace(
+    /(<(?:[\w.]+ object|function [\w.<>]+|built-in method [\w.]+ of [\w.]+ object) at )0x[0-9a-f]{6,16}>/g,
+    "$1<addr>>",
+  );
 }
 
 /**

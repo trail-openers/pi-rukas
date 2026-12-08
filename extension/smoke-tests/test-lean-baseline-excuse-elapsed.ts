@@ -116,6 +116,12 @@ assert(
   judge(repr("0x7b27a58b7390", undefined, "0x11"), repr("0x730a5f3bb750")).kind === "refused",
   "a bare hex value the test printed is compared as printed",
 );
+const own = (hex: string): string =>
+  `${FAIL}\nE   assert <pointer at ${hex}> is None\n1 failed in 0.20s\n`;
+assert(
+  judge(own("0xdeadbeef"), own("0xcafebabe")).kind === "refused",
+  "an address-shaped value outside CPython's own repr is compared as printed",
+);
 
 // The blanking builds the comparison key only: the excuse names what the run printed.
 const named = judge(
