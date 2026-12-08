@@ -10,8 +10,9 @@
  * line nobody recognised still has to appear at the base. The rule is DEFAULT-REFUSE in both directions of
  * ignorance: a line past {@link FAILURE_LINE_SCAN_MAX} refuses either side, and a head-only line refuses with
  * no allow-list of shapes that may be head-only. The accepted cost — a PR adding passing tests to a suite
- * already red at base, renumbered TAP output, a moved timing line — is a hand-back, never a green. Both
- * sides must be non-empty, every head line must equal a base line verbatim, the trees must be two trees,
+ * already red at base, renumbered TAP output — is a hand-back, never a green. The runner's clock is the one
+ * exception: two honest runs never print it alike, so it is blanked where runners print it
+ * ({@link timeless}). Both sides must be non-empty, every head line must equal a base line verbatim, the trees must be two trees,
  * and a base red shaped like a missing dependency tree is the probe's provisioning, not the commit's.
  */
 import { realpathSync } from "node:fs";
@@ -59,6 +60,24 @@ function harnessResidue(line: string, cmd: string, headRoot: string, probeRoot: 
   return spellings.some(
     (c) => c === stripRoot(echoed, headRoot) || c === stripRoot(echoed, probeRoot),
   );
+}
+
+/** pytest's tally words, the only words its summary line is made of. */
+const PYTEST_TALLY = String.raw`\d+ (?:failed|passed|skipped|errors?|xfailed|xpassed|deselected|warnings?|rerun)`;
+const PYTEST_CLOCK = String.raw` in \d+(?:\.\d+)?s(?: \(\d+:\d{2}:\d{2}\))?`;
+
+/**
+ * A line with the runner's clock blanked, only on the summary lines a runner prints itself: pytest's tally
+ * (`1 failed, 536 passed in 3.64s`, bare or inside its `=` padding), mocha's tally rows (`12 passing (34ms)`)
+ * and jest's `Time:` line. A per-test line or a failure message carries the test's own data, durations
+ * included, and is compared as printed.
+ */
+function timeless(line: string): string {
+  const pytest = new RegExp(`^(=+ |)(${PYTEST_TALLY}(?:, ${PYTEST_TALLY})*)${PYTEST_CLOCK}( =+|)$`);
+  return line
+    .replace(pytest, "$1$2 in <time>$3")
+    .replace(/^(\s*\d+ (?:passing|failing|pending)) \(\d+(?:\.\d+)?m?s\)$/, "$1 (<time>)")
+    .replace(/^(Time:\s+)\d+(?:\.\d+)? ?m?s\s*$/, "$1<time>");
 }
 
 /**
@@ -187,9 +206,13 @@ export function baselineExcuse(opts: {
   const residue = (line: string): boolean => harnessResidue(line, opts.cmd, headRoot, probeRoot);
   const headKey = head
     .map((line) => stripRoot(line, headRoot))
-    .filter((line) => line.length > 0 && !residue(line));
+    .filter((line) => line.length > 0 && !residue(line))
+    .map(timeless);
   const baseKey = new Set(
-    base.map((line) => stripRoot(line, probeRoot)).filter((line) => !residue(line)),
+    base
+      .map((line) => stripRoot(line, probeRoot))
+      .filter((line) => !residue(line))
+      .map(timeless),
   );
   if (!headKey.every((line) => baseKey.has(line))) return { kind: "refused" };
   if (opts.bothWays === true) {
