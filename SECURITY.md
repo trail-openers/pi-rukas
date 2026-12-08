@@ -6,7 +6,7 @@
 |---------|-----------|
 | latest  | ✅        |
 
-pi-rukas is a pre-1.0 alpha maintained by a single maintainer at hobby cadence. Only the current release line receives security attention.
+pi-rukas is maintained by a single maintainer at hobby cadence. Only the current release line receives security attention.
 
 ## Reporting a vulnerability
 
