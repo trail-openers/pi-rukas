@@ -60,8 +60,7 @@ interface NarrowAsk {
 
 /** The report pair the roster's own rendering appends; not part of a node id, so not an operand. */
 const REPORT_WORD = /--junit-?xml=/;
-/** A whole-suite ask: the tree word, and no node id anywhere in the argv. */
-/** A whole-suite ask: no node id anywhere in the argv, and the tree or runner word still there. */
+/** A whole-suite ask: no node id anywhere in the argv, and the tree word still there. */
 const WHOLE_SUITE = (argv: readonly string[]): boolean =>
   !argv.some((w) => w.includes("::")) && argv.some((w) => w.endsWith("tests"));
 
@@ -204,7 +203,7 @@ function check(name: string, r: Row, verdict: string, runs: string, full: boolea
   assert(r.verify.baseSkipped === true, "(green) the record says the base suite did not run");
   const legs = (r.reloaded.legSeconds ?? {}) as Record<string, number>;
   assert(
-    Object.keys(legs).join(" ") === "roster rosterHead fast commands" &&
+    Object.keys(legs).sort().join(" ") === "commands fast roster rosterHead rosterEdited" &&
       (legs.roster ?? 0) > 0 &&
       (legs.rosterHead ?? 0) > 0 &&
       (legs.fast ?? 0) > 0,
@@ -251,6 +250,8 @@ function check(name: string, r: Row, verdict: string, runs: string, full: boolea
 {
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const r = await gate({ "roster@head": { ...red, failing: [FAILING_ID] }, "full@head": red });
+  // The roster's head run names ONE failing test, so the base leg is narrowed to its node id and the
+  // gate never pays for the suite a second time — the saving this chore is for.
   check(
     "new failure",
     r,
@@ -349,7 +350,7 @@ function check(name: string, r: Row, verdict: string, runs: string, full: boolea
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const notPytest = await gate(
     { "roster@head": { ...red, failing: ["a"] }, "full@head": red },
-    { test: "sh ./run-all.sh {file}", roster: "bash ./run-all.sh {dir} {report}" },
+    { test: "sh ./run-all.sh {file}" },
   );
   assert(
     notPytest.runs === "roster@head roster@base fast@head full@head full@head full@base",
