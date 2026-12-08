@@ -57,7 +57,11 @@
  * `--split=VALUE` execs `VALUE` exactly as `--split-string=VALUE` does. So the detector below
  * asks one question of any long word: is what precedes its `=` a prefix of `split-string`?
  * That covers the exact name bare or `=`, every `--s…` prefix bare or `=`, and any short
- * cluster carrying a capital `S`. A word the lexer marked dynamic is never
+ * cluster carrying a capital `S`. The whole name may also carry its operand glued directly —
+ * measured `env --split-string'echo hi'` execs `hi` — which is the one word the shared lexer
+ * hands over for that spelling, so any long word that BEGINS with the full name is the flag.
+ * A glued ABBREVIATION (`--split'echo hi'`) is no flag: real `env` rejects that word, and the
+ * prefix test below is what says so. A word the lexer marked dynamic is never
  * called the flag — env's option walk had already stopped at it, and the dynamic-option arm
  * above refuses that call instead.
  */
@@ -76,9 +80,10 @@ const SPLIT_LONG = /^--s(?:p(?:l(?:i(?:t(?:-(?:s(?:t(?:r(?:i(?:n(?:g)?)?)?)?)?)?
  * Whether one word of env's option prefix is a split-string flag in some spelling.
  *
  * The word's TEXT is the whole question: an option word beginning with a capital `S`
- * carries everything after that `S` as the string env will split, and an abbreviation of
- * the long name takes its operand from the next word or after its own `=` — clap matches the
- * `=` form for every abbreviation, not only the exact name.
+ * carries everything after that `S` as the string env will split, the whole long name carries
+ * everything after it as that string, and an abbreviation of the long name takes its operand
+ * from the next word or after its own `=` — clap matches the `=` form for every abbreviation,
+ * not only the exact name.
  *
  * A dynamic word is never called the flag by name: a run-time value cannot be read as a
  * cluster, and env's option walk had already stopped at it. The call that carries such a
@@ -92,7 +97,8 @@ function splitFlagWord(text: string): boolean {
   // `split-string` down to `--s` with its operand glued, so the tail after `=` is dropped and
   // the one prefix test below is asked of what precedes it. A word with no `=` is unchanged
   // here and reads as itself.
-  if (text.startsWith("--")) return SPLIT_LONG.test(text.split("=")[0] ?? "");
+  if (text.startsWith("--"))
+    return text.startsWith("--split-string") || SPLIT_LONG.test(text.split("=")[0] ?? "");
   // A short cluster carrying `S` — `-S`, `-iS`, `-SVALUE`, `-iSVALUE`, `-0S`, `-Sn`, and the
   // one word the lexer produces for `env -S'git config x'`. An option word beginning with any
   // letter before `S` other than `S` itself (`-s`, `-v`, `-i`, `-0`) is env's own flag and
