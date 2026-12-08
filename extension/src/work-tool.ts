@@ -17,7 +17,18 @@
  * all of them are reachable without four redundant registrations.
  *
  * `start_work_driver` is the real gap, because `/work` is not prose: it is a
- * compiled state machine that must actually be invoked.
+ * compiled state machine that must actually be invoked. Since #2837 `/work`
+ * means the lean engine, so the tool runs the lean engine too — the SAME entry
+ * the slash command calls (`runWorkLean`, through `lean-tool.ts`'s one start) —
+ * and reaches the classic driver only on the one argument that IS the classic
+ * driver's own: `--restart`, which the lean verb refuses — and whose cycle says
+ * in its own answer that it is the bridge, not `/work`. A manager session
+ * that called this tool and got the classic step table was measuring the wrong
+ * driver, which is the defect this closes.
+ *
+ * The `run` a test injects travels as a member the published schema does not
+ * name (Pi validates the arguments against the schema before `execute` runs),
+ * the same seam `registerLeanTool` keeps.
  *
  * `plan` is the SECOND compiled driver exclusion (#598). It used to be loadable
  * prose: PM could hand itself the 473-line /plan body and re-implement the
@@ -34,7 +45,7 @@
  * `AGENTS.md` that the judge verifies by citation. The same holds for
  * `--allow-protected` (#1090): a grant to edit the files that define
  * verification is the cycle grading its own work, so there is no parameter for
- * it either, and the invocation forces it empty.
+ * it either, and the classic path forces it empty.
  *
  * Tools receive an `ExtensionContext` as their fifth `execute` parameter — the
  * same object the command handler uses — so `ctx.cwd` is available and the
@@ -46,7 +57,10 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "@sinclair/typebox";
 import { setJobIssues } from "./async-jobs-registry.ts";
 import { startJob } from "./async-jobs.ts";
-import { type SlashCommand, expandArgs, loadPromptBody } from "./commands.ts";
+import type { SlashCommand } from "./commands.ts";
+import { expandArgs, loadPromptBody } from "./commands.ts";
+import { type RunLean, startLeanRun } from "./lean-tool.ts";
+import { classicFlagRefusal } from "./lean/classic-flags.ts";
 import { armPmMode } from "./pm-mode.ts";
 import { trace } from "./trace.ts";
 import { piSessionHost } from "./work-driver-host.ts";
@@ -100,31 +114,96 @@ const _doctrineCoversEveryProseCommand: Exclude<
   : never = true;
 void _doctrineCoversEveryProseCommand;
 
+/** The shape the tool publishes; the engine seam travels on the raw arguments. */
+interface StartWorkParams {
+  issues: number[];
+  restart?: boolean;
+}
+
+/** The issues as the operator would type them to the slash command. */
+const issueText = (issues: number[]): string =>
+  issues.length === 1 ? `${issues[0]}` : issues.join(" ");
+
 export function registerWorkTools(pi: ExtensionAPI) {
   pi.registerTool({
     name: "start_work_driver",
     label: "Start /work Cycle",
     description:
-      "Start the compiled /work driver for one or more GitHub issues — the same pipeline the /work slash command runs (explore → plan → branch → develop → adversarial → commit-pr → lens-review → ci → merged/handoff), with its state file, queue, handoff artifact and review-cap timer. This tool returns a launch notification; the cycle runs in the background and delivers its outcome via a steer message. Do not poll .pi/work-state/ or run /work-status to check progress; the steer arriving in your session is the result, not this notification. NEVER reconstruct these steps by hand with dispatch tools — a hand-rolled cycle has none of the above guarantees. Merge authority is operator-only and cannot be requested here.",
+      "Start the compiled /work driver for one or more GitHub issues — the same engine the /work slash command runs: the lean engine (ready → direct → publish → review → ci → land), driven by the issue's pi-spec v1 contract, with its state file at .pi/lean-state/<issue>.json and a per-issue lock. This tool returns a launch notification; the run continues in the background and delivers its outcome (landed, handed-back, not-ready, or crashed) via a steer message. Do not poll .pi/lean-state/ or run /work-status to check progress; the steer arriving in your session is the result, not this notification. NEVER reconstruct these steps by hand with dispatch tools — a hand-rolled cycle has none of the above guarantees. One issue per lean run; a second issue, or the classic-only arguments (--restart, --merge, --allow-protected), is refused with a message naming the classic verb /work-classic, which is typed by an operator and has no agent-callable tool. Merge authority is operator-only and cannot be requested here.",
     parameters: Type.Object({
       issues: Type.Array(Type.Integer({ minimum: 1 }), {
         minItems: 1,
         description:
-          "Issue numbers. More than one runs the grouping pass first: related issues share a PR, unrelated ones become separate cycles.",
+          "The issue number. The lean /work runs ONE issue per cycle — a second number is refused with the classic-verb message, because grouping several issues into a queue is what /work-classic does.",
       }),
       restart: Type.Optional(
         Type.Boolean({
           description:
-            "Wipe prior state and start a clean cycle. Required to re-run an issue whose previous cycle ended terminally, or one labelled needs-human-attention — and only after the reason for that label has actually been addressed.",
+            "Classic only: it runs the classic `/work-classic` cycle, which is the sole way this tool reaches the older driver, and the answer names that verb. The lean /work has no restart — it resumes the position its own state file records.",
         }),
       ),
     }),
     async execute(_id, raw, _signal, _onUpdate, ctx: ExtensionContext) {
-      const params = raw as { issues: number[]; restart?: boolean };
-      const parsed = parseWorkArgs(
-        [...params.issues.map(String), params.restart ? "--restart" : ""].join(" "),
-        { repoRoot: await resolveRepoRoot(ctx.cwd) },
-      );
+      const p = raw as StartWorkParams;
+      armPmMode();
+      // One issue, and no classic argument, is what `/work` takes: that run is
+      // launched by the SAME start the agent-callable lean tool runs, so the two
+      // entries cannot drift apart again.
+      if (p.restart !== true && p.issues.length === 1) {
+        const repoRoot = await resolveRepoRoot(ctx.cwd);
+        const issue = p.issues[0] as number;
+        const started = await startLeanRun(
+          pi,
+          repoRoot,
+          { issue },
+          !ctx.hasUI,
+          // Pi validates the published schema before `execute` runs, so a test's
+          // engine seam arrives as a member the schema does not publish.
+          (raw as { run?: RunLean }).run,
+        );
+        if (started.jobId === undefined)
+          return {
+            content: [{ type: "text", text: `start_work_driver refused: ${started.detail ?? ""}` }],
+            details: { started: false, reason: started.notice },
+          };
+        trace(`start_work_driver → job ${started.jobId} for #${issue} (lean)`);
+        return {
+          content: [
+            {
+              type: "text",
+              text: `pi-rukas: /work lean run started for #${issue} (jobId: ${started.jobId}). Its outcome — landed, handed-back, not-ready, or crashed — arrives as one [ensemble:async] steer naming this job. Until then there is no outcome to quote; do not poll .pi/lean-state/ or run /work-status to check progress.`,
+            },
+          ],
+          details: {
+            started: true,
+            jobId: started.jobId,
+            // #1295 — the async-result contract every report-delivering tool keeps.
+            async: true,
+            issues: [issue],
+            engine: "lean",
+          },
+        };
+      }
+
+      // Anything else is the classic driver's own shape — a queue of issues, or
+      // `--restart`, which the lean engine has no switch for. A queue is refused
+      // with the sentence `/work` gives (nothing is silently dropped); only
+      // `--restart`, whose meaning only the classic driver implements, starts a
+      // classic cycle, and says in its own answer that it is the bridge.
+      if (p.restart !== true)
+        return {
+          content: [
+            {
+              type: "text",
+              text: `start_work_driver refused: ${classicFlagRefusal("--merge", issueText(p.issues))}`,
+            },
+          ],
+          details: { started: false, reason: "classic-argument" },
+        };
+
+      const parsed = parseWorkArgs([...p.issues.map(String), "--restart"].join(" "), {
+        repoRoot: await resolveRepoRoot(ctx.cwd),
+      });
       if ("error" in parsed) {
         return { content: [{ type: "text", text: parsed.error }], details: { started: false } };
       }
@@ -138,11 +217,9 @@ export function registerWorkTools(pi: ExtensionAPI) {
         headless: !ctx.hasUI,
       };
 
-      armPmMode();
       const repoRoot = await resolveRepoRoot(ctx.cwd);
       const presence = await doctrinePresence(repoRoot);
-
-      const handle = startJob(pi, {
+      const runDriverHandle = startJob(pi, {
         label: "work-driver",
         role: "work-driver",
         skipDeck: true,
@@ -155,28 +232,25 @@ export function registerWorkTools(pi: ExtensionAPI) {
           }),
       });
 
-      setJobIssues(handle.jobId, params.issues);
+      setJobIssues(runDriverHandle.jobId, p.issues);
 
-      const issueText =
-        params.issues.length === 1
-          ? `issue #${params.issues[0]}`
-          : `issues #${params.issues.join(", #")}`;
-
-      trace(`start_work_driver → job ${handle.jobId} for ${issueText}`);
+      const issues = issueText(p.issues);
+      trace(`start_work_driver → job ${runDriverHandle.jobId} for ${issues} (classic)`);
 
       return {
         content: [
           {
             type: "text",
-            text: `pi-rukas: /work driver started for ${issueText} (jobId: ${handle.jobId}). A structured report will be delivered via steer when complete. ${mergeAuthorityNotice(presence)} Do not poll .pi/work-state/ or run /work-status to check progress.`,
+            text: `pi-rukas: /work-classic driver started for ${issues} (jobId: ${runDriverHandle.jobId}) — --restart is the classic driver's argument, so this is the bridge cycle, not the lean /work. A structured report will be delivered via steer when complete. ${mergeAuthorityNotice(presence)} Do not poll .pi/work-state/ or run /work-status to check progress.`,
           },
         ],
         details: {
           started: true,
-          jobId: handle.jobId,
+          jobId: runDriverHandle.jobId,
           // #1295 — the async-result contract every report-delivering tool keeps.
           async: true,
           issues: parsed.issues,
+          engine: "classic",
           mergeGrant: false,
           protectedGrant: [],
         },

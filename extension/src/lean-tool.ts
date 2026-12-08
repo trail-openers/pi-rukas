@@ -1,25 +1,30 @@
 /**
- * lean-tool — `start_lean_driver`, the agent-callable start of the lean /work engine.
+ * lean-tool — the agent-callable start of the lean /work engine.
  *
- * `/work-lean` and `pi-rukas-headless work-lean` are the operator's two ways in; an orchestrating
- * agent had only `start_work_driver`, which runs the other engine. This tool calls the SAME entry
- * point the slash command calls (`runWorkLean`) inside a background job, and the run's outcome
- * arrives as one `[ensemble:async]` steer — the contract `start_work_driver` and
- * `start_research_driver` keep.
+ * `/work` and `/work-lean` are the operator's two ways in; an orchestrating
+ * agent reaches the same engine through `start_work_driver` (work-tool.ts). Both
+ * tools run the ONE start below — the argument rule, the lock and finished-run
+ * answers, the background job and its `[ensemble:async]` steer — because two
+ * copies of a start is how the entries came to mean different things. Each tool
+ * owns only its own parameter shape and the sentence it answers a classic
+ * argument with.
  *
- * It adds no policy. The trust mode is the session's (`headless: !ctx.hasUI`, as
- * `start_work_driver` passes it), so a tool-launched run is gated exactly as `/work-lean` from the
- * same session. There is no merge parameter: the project's own permission at the run's base decides
- * (`lean-land-grant.ts`), and nothing an LLM writes reaches it. `specIntake` travels as a value into this
- * run's resolver and never touches `process.env`, which would arm every later run in the host.
+ * It adds no policy. The trust mode is the session's (`headless: !ctx.hasUI`), so
+ * a tool-launched run is gated exactly as `/work-lean` from the same session.
+ * There is no merge parameter: the project's own permission at the run's base
+ * decides (`lean-land-grant.ts`), and nothing an LLM writes reaches it.
+ * `specIntake` travels as a value into this run's resolver and never touches
+ * `process.env`, which would arm every later run in the host.
  *
- * Three answers come back without a launch: a lock this tool's own run holds, a lock some other
- * run holds (the slash command, another session, another process), and a state file that already
- * records a finished run. The lock check is a courtesy read; `acquireLock` inside the engine stays
- * the authority, so a run that starts in between is refused there and reported as a crash.
+ * Three answers come back without a launch: a lock this tool's own run holds, a
+ * lock some other run holds (the slash command, another session, another
+ * process), and a state file that already records a finished run. The lock check
+ * is a courtesy read; `acquireLock` inside the engine stays the authority, so a
+ * run that starts in between is refused there and reported as a crash.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
+import type { DispatchHost } from "./async-jobs-lifecycle.ts";
 import { setJobIssues } from "./async-jobs-registry.ts";
 import { startJob } from "./async-jobs.ts";
 import { refusalIsStale } from "./lean-refusal.ts";
@@ -38,16 +43,21 @@ import { resolveRepoRoot } from "./work-entry.ts";
 /** The run seam: `runWorkLean`'s signature, so a test drives the tool without spawning children. */
 export type RunLean = typeof runWorkLean;
 
-interface LeanToolParams {
+export interface LeanToolParams {
   issue: number;
   specIntake?: SpecIntake;
   timeoutMinutes?: number;
 }
 
-const refused = (text: string, reason: string) => ({
-  content: [{ type: "text" as const, text: `start_lean_driver refused: ${text}` }],
-  details: { started: false, reason },
-});
+/** What the start decided, so each tool renders the answer in its own words. */
+export interface LeanStart {
+  /** The job's id, when a run was launched. */
+  jobId?: string;
+  /** Why nothing launched, or `launched`; the tool's refusal prefix is its own. */
+  notice: "launched" | "bad-arguments" | "in-progress" | "finished" | "jobs-saturated";
+  /** The reason text (a lock holder, a finished run's record, the saturation error). */
+  detail?: string;
+}
 
 /** The argument rules of the headless verb, stated once for the tool's three inputs. */
 function argumentProblem(p: LeanToolParams): string | undefined {
@@ -62,9 +72,115 @@ function argumentProblem(p: LeanToolParams): string | undefined {
   return undefined;
 }
 
+/** Issues whose run a start in this process launched and that has not settled yet → jobId.
+ * Hoisted above `startLeanRun` (a `const` this module's own function reads at call time). */
+const running = new Map<number, string>();
+
+/** The two tools' shared start: judge, refuse, or launch the run in a background job.
+ * `run` is the engine seam, so a test drives the start without spawning children. */
+export async function startLeanRun(
+  pi: DispatchHost,
+  repoRoot: string,
+  p: LeanToolParams,
+  headless: boolean,
+  run: RunLean = runWorkLean,
+): Promise<LeanStart> {
+  // An absent seam is the real engine, whichever entry passed one or none: a
+  // default on the caller's signature would leave the entry that omits it
+  // running whatever the other entry injected.
+  const engine = run ?? runWorkLean;
+  const problem = argumentProblem(p);
+  if (problem !== undefined) return { notice: "bad-arguments", detail: problem };
+  const { issue } = p;
+  const lock = leanLockFile(repoRoot, issue);
+  const ours = running.get(issue);
+  if (ours !== undefined)
+    return {
+      notice: "in-progress",
+      detail: `#${issue} is already running — a run this tool started in this session (job ${ours}) holds ${lock}`,
+    };
+  const holder = lockHolder(repoRoot, issue);
+  if (holder !== undefined)
+    return {
+      notice: "in-progress",
+      detail: `#${issue} is already running — ${lock} is held by a run this tool did not start (the /work-lean command, another session or another process; owner ${holder})`,
+    };
+  // A finished run is answered from its record, judged as the engine judges it: the stamped
+  // result is a cache, so it counts only when the step log replays to it. Anything else
+  // (unreadable, inconsistent, unearned) is launched, and the engine's refusal is the steer. So is a
+  // refusal whose ticket changed since: the engine judges it again.
+  const file = leanStateFile(repoRoot, issue);
+  let finished: { state: string; result: { code: number; reason: string } } | undefined;
+  try {
+    const run = loadRun(repoRoot, issue);
+    const state = run?.result && verifiedPosition(file, run).state;
+    if (
+      run?.result &&
+      state &&
+      !engineFacts.stampedResultRefusal(file, state, run) &&
+      !(await refusalIsStale(run, () => fetchIssueBody(repoRoot, issue)))
+    )
+      finished = { state, result: run.result };
+  } catch {
+    finished = undefined;
+  }
+  if (finished !== undefined) {
+    return {
+      notice: "finished",
+      detail: `lean run #${issue} already finished: ${finished.state} (exit ${finished.result.code}) — ${oneLine(finished.result.reason, 300)}. Recorded in ${file}; nothing was started.`,
+    };
+  }
+  const opts = {
+    headless,
+    ...(p.specIntake === undefined ? {} : { specIntake: p.specIntake }),
+    ...(p.timeoutMinutes === undefined ? {} : { timeoutMs: p.timeoutMinutes * MINUTE_MS }),
+  };
+  const report = (ok: boolean, text: string, killed = false) => ({
+    role: "lean-driver",
+    ok: ok && !killed,
+    text,
+    toolUses: [],
+    ms: 0,
+    exitCode: killed ? 143 : ok ? 0 : 1,
+    ...(killed ? { killCause: "abort" as const } : {}),
+  });
+  let jobId: string;
+  try {
+    jobId = startJob(pi, {
+      label: "lean-driver",
+      role: "lean-driver",
+      subject: `#${issue}`,
+      reportKind: "driver",
+      reportWhere: `the lean state file ${leanStateFile(repoRoot, issue)}`,
+      // The job's kill reaches the engine's step boundaries; the run still settles, so its
+      // handed-back record is what the steer reports, and the job reads as killed unless the
+      // run landed before the kill reached it.
+      work: async (signal) => {
+        try {
+          const { summary, result } = await engine(repoRoot, issue, { ...opts, signal });
+          return report(
+            true,
+            `lean run #${issue}: ${result.state} — ${summary}`,
+            signal.aborted && result.state !== "landed",
+          );
+        } catch (err) {
+          const why = oneLine(err instanceof Error ? err.message : String(err), 300);
+          return report(false, `lean run #${issue}: crashed — ${why}`);
+        } finally {
+          running.delete(issue);
+        }
+      },
+    }).jobId;
+  } catch (err) {
+    return { notice: "jobs-saturated", detail: err instanceof Error ? err.message : String(err) };
+  }
+  running.set(issue, jobId);
+  setJobIssues(jobId, [issue]);
+  trace(`lean start → job ${jobId} for #${issue}`);
+  return { jobId, notice: "launched" };
+}
+
 export function registerLeanTool(pi: ExtensionAPI, run: RunLean = runWorkLean): void {
-  /** Issues whose run this tool started in this session and that have not settled yet → jobId. */
-  const running = new Map<number, string>();
   pi.registerTool({
     name: "start_lean_driver",
     label: "Start /work-lean Run",
@@ -88,105 +204,24 @@ export function registerLeanTool(pi: ExtensionAPI, run: RunLean = runWorkLean): 
     }),
     async execute(_id, raw, _signal, _onUpdate, ctx: ExtensionContext) {
       const p = raw as LeanToolParams;
-      const problem = argumentProblem(p);
-      if (problem !== undefined) return refused(problem, "bad-arguments");
-      const { issue } = p;
       const repoRoot = await resolveRepoRoot(ctx.cwd);
-      const lock = leanLockFile(repoRoot, issue);
-      const ours = running.get(issue);
-      if (ours !== undefined)
-        return refused(
-          `#${issue} is already running — a run this tool started in this session (job ${ours}) holds ${lock}`,
-          "in-progress",
-        );
-      const holder = lockHolder(repoRoot, issue);
-      if (holder !== undefined)
-        return refused(
-          `#${issue} is already running — ${lock} is held by a run this tool did not start (the /work-lean command, another session or another process; owner ${holder})`,
-          "in-progress",
-        );
-      // A finished run is answered from its record, judged as the engine judges it: the stamped
-      // result is a cache, so it counts only when the step log replays to it. Anything else
-      // (unreadable, inconsistent, unearned) is launched, and the engine's refusal is the steer. So is a
-      // refusal whose ticket changed since: the engine judges it again.
-      const file = leanStateFile(repoRoot, issue);
-      let finished: { state: string; result: { code: number; reason: string } } | undefined;
-      try {
-        const run = loadRun(repoRoot, issue);
-        const state = run?.result && verifiedPosition(file, run).state;
-        if (
-          run?.result &&
-          state &&
-          !engineFacts.stampedResultRefusal(file, state, run) &&
-          !(await refusalIsStale(run, () => fetchIssueBody(repoRoot, issue)))
-        )
-          finished = { state, result: run.result };
-      } catch {
-        finished = undefined;
-      }
-      if (finished !== undefined) {
-        const text = `lean run #${issue} already finished: ${finished.state} (exit ${finished.result.code}) — ${oneLine(finished.result.reason, 300)}. Recorded in ${file}; nothing was started.`;
+      const started = await startLeanRun(pi, repoRoot, p, !ctx.hasUI, run);
+      if (started.jobId === undefined)
         return {
-          content: [{ type: "text", text }],
-          details: { started: false, reason: "finished" },
+          content: [
+            { type: "text" as const, text: `start_lean_driver refused: ${started.detail ?? ""}` },
+          ],
+          details: { started: false, reason: started.notice },
         };
-      }
-      const opts = {
-        headless: !ctx.hasUI,
-        ...(p.specIntake === undefined ? {} : { specIntake: p.specIntake }),
-        ...(p.timeoutMinutes === undefined ? {} : { timeoutMs: p.timeoutMinutes * MINUTE_MS }),
-      };
-      const report = (ok: boolean, text: string, killed = false) => ({
-        role: "lean-driver",
-        ok: ok && !killed,
-        text,
-        toolUses: [],
-        ms: 0,
-        exitCode: killed ? 143 : ok ? 0 : 1,
-        ...(killed ? { killCause: "abort" as const } : {}),
-      });
-      let jobId: string;
-      try {
-        jobId = startJob(pi, {
-          label: "lean-driver",
-          role: "lean-driver",
-          subject: `#${issue}`,
-          reportKind: "driver",
-          reportWhere: `the lean state file ${leanStateFile(repoRoot, issue)}`,
-          // The job's kill reaches the engine's step boundaries; the run still settles, so its
-          // handed-back record is what the steer reports, and the job reads as killed unless the
-          // run landed before the kill reached it.
-          work: async (signal) => {
-            try {
-              const { summary, result } = await run(repoRoot, issue, { ...opts, signal });
-              return report(
-                true,
-                `lean run #${issue}: ${result.state} — ${summary}`,
-                signal.aborted && result.state !== "landed",
-              );
-            } catch (err) {
-              const why = oneLine(err instanceof Error ? err.message : String(err), 300);
-              return report(false, `lean run #${issue}: crashed — ${why}`);
-            } finally {
-              running.delete(issue);
-            }
-          },
-        }).jobId;
-      } catch (err) {
-        return refused(err instanceof Error ? err.message : String(err), "jobs-saturated");
-      }
-      running.set(issue, jobId);
-      setJobIssues(jobId, [issue]);
-      trace(`start_lean_driver → job ${jobId} for #${issue}`);
       return {
         content: [
           {
             type: "text",
-            text: `pi-rukas: lean run started for #${issue} (jobId: ${jobId}). Its outcome — landed, handed-back, not-ready, or crashed — arrives as one [ensemble:async] steer naming this job. Until then there is no outcome to quote; end your turn, and do not poll .pi/lean-state/ or re-call to check progress.`,
+            text: `pi-rukas: lean run started for #${p.issue} (jobId: ${started.jobId}). Its outcome — landed, handed-back, not-ready, or crashed — arrives as one [ensemble:async] steer naming this job. Until then there is no outcome to quote; end your turn, and do not poll .pi/lean-state/ or re-call to check progress.`,
           },
         ],
         // #1295 — the async-result contract every report-delivering tool keeps.
-        details: { started: true, async: true, jobId, issue },
+        details: { started: true, async: true, jobId: started.jobId, issue: p.issue },
       };
     },
   });
