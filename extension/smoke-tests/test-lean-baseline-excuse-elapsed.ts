@@ -70,4 +70,21 @@ assert(
   "mocha's trailing clock is blanked",
 );
 
+// The blanking builds the comparison key only: the names an excuse records stay as the run printed them.
+const named = baselineExcuse({
+  tierName: "full",
+  cmd: "tier",
+  baseSha: "a".repeat(40),
+  probe: { status: "red" },
+  headStream: "FAIL src/a.test.ts > adds (12ms)\n1 failing\n",
+  baseStream: "FAIL src/a.test.ts > adds (15ms)\n1 failing\n",
+  headRoot: "/var/tmp/excuse-head",
+  probeRoot: "/var/tmp/excuse-base",
+  bothWays: true,
+});
+assert(
+  named.kind === "excused" && named.failed.includes("FAIL src/a.test.ts > adds (12ms)"),
+  `the excused name keeps the head's own clock (${JSON.stringify(named)})`,
+);
+
 process.exit(exit);
