@@ -149,5 +149,5 @@ for (const line of ["Findings:", "Findings", "**Findings**", "### Findings"]) {
   assert(denied && ms < 1000, `(S6) a 100 000-character line is read in ${ms} ms`);
 }
 
-if (failures.length > 0) process.exit(1);
+if (failures() > 0) process.exit(1);
 console.log("All lean-direct-proof-denial checks passed.");
