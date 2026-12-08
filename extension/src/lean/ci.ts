@@ -46,6 +46,8 @@ import { RED_TIERS_MAX, RED_TIER_MAX_CHARS, clipNames } from "./state-outcome-ga
 import type { RedRecord } from "./state-outcome-gates.ts";
 import type { Outcome } from "./state.ts";
 import { budgetFor } from "./step-budget.ts";
+import { oneLine } from "./text-fence.ts";
+import { clipReason } from "./verify-deps.ts";
 import { assertTreeClean } from "./verify-recheck.ts";
 import { VerifyInfraError } from "./verify-types.ts";
 
@@ -126,6 +128,9 @@ async function assertDiskAtVerifiedHead(
     );
   await assertTreeClean(deps.exec, wt, "ci");
 }
+
+/** How much of the base excuse's refusal the red reason quotes: one line, the line it names included. */
+const EXCUSE_WHY_CHARS = 400;
 
 /**
  * What a red `ci` records about the gate that failed, beside its reason.
@@ -270,10 +275,19 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
     ran: tier.ran,
     timeoutMs: ciTierBudgetMs(ctx, deps.tierTimeoutMs, ciMinutes(cfg)),
   });
-  if (excuse === undefined) return ciRed({ reason: tier.reason, tiers: [CI_FULL_TIER] });
+  // A refusal says why on the red, so a hand-back on a red the base also had reads differently from a
+  // probe that never ran; the appended line is re-clipped with the rest.
+  if (excuse.kind === "refused")
+    return ciRed({
+      reason: clipReason(
+        `${tier.reason}\nbase excuse refused: ${oneLine(excuse.why, EXCUSE_WHY_CHARS)}`,
+      ),
+      tiers: [CI_FULL_TIER],
+    });
+  const record = excuse.record;
   return {
     kind: "green",
-    reason: `required checks CLEAN at ${verified}: the full verify tier was red, and the base commit ${excuse.baseSha.slice(0, 12)} already printed all ${String(excuse.total)} of its failure line(s) (excused)`,
-    preexistingFailures: { [CI_FULL_TIER]: excuse },
+    reason: `required checks CLEAN at ${verified}: the full verify tier was red, and the base commit ${record.baseSha.slice(0, 12)} already printed all ${String(record.total)} of its failure line(s) (excused)`,
+    preexistingFailures: { [CI_FULL_TIER]: record },
   };
 }

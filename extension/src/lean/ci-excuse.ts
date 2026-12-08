@@ -52,9 +52,13 @@ export async function fullTierExcuse(opts: {
   stream: string;
   ran: unknown;
   timeoutMs: number;
-}): Promise<PreexistingTierRecord | undefined> {
+}): Promise<{ kind: "excused"; record: PreexistingTierRecord } | { kind: "refused"; why: string }> {
   const { deps, ctx, full, wt, stream, ran, timeoutMs } = opts;
-  if (!ciTierObserved(ran)) return undefined;
+  if (!ciTierObserved(ran))
+    return {
+      kind: "refused",
+      why: "the head tier's run was not observed (killed, overflowed, or no exit code)",
+    };
   const baseSha = ctx.run.baseSha;
   const probe = await probeTierAtBase({
     repoRoot: ctx.repoRoot,
@@ -75,16 +79,23 @@ export async function fullTierExcuse(opts: {
     probeRoot: baselineProbeWorktreePath(ctx.repoRoot, ctx.issue),
     bothWays: true,
   });
-  if (excuse.kind !== "excused") return undefined;
+  if (excuse.kind !== "excused") return { kind: "refused", why: excuse.why };
   // The same failures end the same way: a head that exits differently from the base did something else.
-  if (tierExitCode(ran) !== probe.exitCode) return undefined;
+  if (tierExitCode(ran) !== probe.exitCode)
+    return {
+      kind: "refused",
+      why: `the base exited ${String(probe.exitCode ?? 0)} and the head exited ${String(tierExitCode(ran) ?? 0)}`,
+    };
   // Clipped and deduplicated first, so the record holds what the validator accepts and `total` counts the
   // same names the list does; only the cap of 20 may leave `total` above the list's length.
   const folded = [...new Set(excuse.failed.map((l) => l.slice(0, PREEXISTING_NAME_MAX_CHARS)))];
   return {
-    cmd: full,
-    names: folded.slice(0, PREEXISTING_NAMES_CAP),
-    total: folded.length,
-    baseSha,
+    kind: "excused",
+    record: {
+      cmd: full,
+      names: folded.slice(0, PREEXISTING_NAMES_CAP),
+      total: folded.length,
+      baseSha,
+    },
   };
 }
