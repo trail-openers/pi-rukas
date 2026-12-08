@@ -84,11 +84,13 @@ spawnSync("git", ["init", "-q", slashRepo]);
 const tools: Tool[] = [];
 const commands: Record<string, FakeCmd> = {};
 const notices: string[] = [];
+/** Every set the launch gave `setActiveTools`, so the PM-tool strip is observed, not assumed. */
+const activeSets: string[][] = [];
 const pi = {
   registerTool: (t: Tool) => void tools.push(t),
   registerCommand: (name: string, opts: FakeCmd) => void (commands[name] = opts),
   on: () => undefined,
-  setActiveTools: () => undefined,
+  setActiveTools: (names: string[]) => void activeSets.push(names),
   getAllTools: () => [{ name: "read" }, { name: "edit" }, { name: "write" }],
   ...makeJobDeliverer(),
 } as never;
@@ -227,6 +229,19 @@ try {
   // ── A launched run's session is in PM mode, and the write tools are stripped.
   const pmLaunch = await callTool({ issue: 9 }, true);
   assert(isPmModeActive(), "a successful launch leaves the session in PM mode");
+  // The mode alone is not the fence: `armPmMode` only sets a flag, and the write
+  // tools leave the session through `stripPmTools`' `setActiveTools` call. The stub
+  // records what it was given, so a launch that armed the mode and kept `edit` and
+  // `write` active reddens here instead of reporting a clean launch.
+  const lastSet = activeSets.at(-1);
+  assert(
+    lastSet !== undefined &&
+      !lastSet.includes("edit") &&
+      !lastSet.includes("write") &&
+      lastSet.includes("read"),
+    "the launch set the active tools down to no write tool, read still present",
+    activeSets,
+  );
   hold?.resolve({ summary: "s", result: { state: "landed" } } as never);
   await waitForJobReport(String(pmLaunch.details.jobId));
 
