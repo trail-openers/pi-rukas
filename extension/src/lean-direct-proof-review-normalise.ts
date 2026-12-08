@@ -170,6 +170,15 @@ const upperSeverity = (line: string): string =>
 const deniedLine = (line: string): boolean =>
   isDenialLine(line) || isDenialLine(upperSeverity(unbold(line)));
 
+/** The lines a reply may skip as denials. A denial counts only while it is the reply's ONLY such line:
+ *  a sentinel beside another line shaped like a finding keeps the reply unreadable, so it can never
+ *  launder a dropped finding into a clean review. The strict parser and the evidence counter share this
+ *  one function, which is the fixed point the re-ask's `heldTo` is judged against. */
+export function denialExemption(lines: readonly string[]): ReadonlySet<string> {
+  const denials = lines.filter(deniedLine);
+  return new Set(denials.length === 1 ? denials : []);
+}
+
 /**
  * The one skippable heading: `Findings`, `Findings:`, `Findings (...):` or `Findings, ...:`, the last
  * two closed by the colon or the bold. Nothing may follow an inner colon (`Findings (n): x leaks:`),
@@ -242,7 +251,7 @@ export function normaliseProofLines(
   // shaped like a finding — grammar-valid or not — the keyword keeps the shape that makes the reply
   // unreadable, so a sentinel can never launder a finding into a clean review.
   const shaped = (l: string): boolean => LOOKS_LIKE_FINDING.test(l) || FINDING_TABLE_ROW.test(l);
-  const denials = lines.filter((l) => isDenialLine(l) || isDenialLine(upperSeverity(unbold(l))));
+  const denials = lines.filter(deniedLine);
   const onlyDenial =
     denials.length === 1 && lines.filter(shaped).length === 1 ? (denials[0] as string) : undefined;
   if (
