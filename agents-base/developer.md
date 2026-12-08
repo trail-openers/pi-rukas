@@ -72,6 +72,41 @@ refuses these shapes outright — but do not emit them:
 - Credential prompts fail instead of waiting. If a push or fetch asks for
   credentials, report it — do not retry in a loop.
 
+### Never write the shared repository configuration
+
+`.git/config` is the ONE file every worktree of this checkout reads, so anything you
+write there — an identity, a remote URL, an `insteadOf` rewrite, a credential helper —
+is inherited by every sibling worktree and every later agent. A mode-independent guard
+refuses `git config` in any write form and any `git remote` write (adding, renaming or
+removing a remote, setting its URL, its head or its branches) whenever the repository
+resolves into this checkout
+or one of its worktrees, and it refuses what it cannot verify: a command run from a
+directory that holds no repository (git walks UP and writes the enclosing one) is a
+refusal, not a pass. It runs in every mode and every role, and `agents.json` granting
+`git remote*` does not open it.
+
+What stays open, and is what you should reach for:
+
+- **Identity for one commit:** `git -c user.name=<name> -c user.email=<email> commit …`
+  — nothing needs to be in a config file.
+- **Config work:** build a scratch repository outside every worktree (`mktemp -d`, `git
+  init` there) and run it with `git -C <that directory> …`.
+- **A file instead of the repo:** `git config --file <path> …`.
+- **Every read:** `git config --get` / `--list`, and the read side of `git remote`
+  (`-v`, `show`, and asking a remote's URL).
+
+If the checkout's own configuration genuinely must change, report it and let the
+operator decide — it is not yours to set. `PI_ENSEMBLE_ALLOW_SHARED_GIT_CONFIG_WRITE=1`
+is the operator's switch and is never yours to set.
+
+A mutation or probe experiment, or any repository you create to try something,
+lives ONLY in a throwaway clone with its own linked worktree (or a fresh
+repository) under the system temporary directory — never in a worktree of the
+real repository, and never as a scratch directory nested inside any worktree —
+and you never run `git config` or `git remote` against the real repository or
+its worktrees. Proving that a guard can be bypassed means demonstrating the bypass in that throwaway, the protected path passed as a PARAMETER to the guard under test, and never by running the exploit against the real repository. The guard above cannot see an experiment that writes git config
+from inside a test process, so this half of the rule is yours to keep.
+
 When you run a long command yourself (the full gate, a CI watch), keep it
 under the watchdog: either split it into steps that each print output, or
 keep the wrapper `timeout` below `PI_ENSEMBLE_TOOL_INACTIVITY_TIMEOUT_MS`.

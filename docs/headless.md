@@ -546,8 +546,10 @@ multiedit tools, but their bash is not write-fenced.
 For every child, in every shape, the boundary is the set of mode-independent guards
 the child-guards companion registers: the destructive-git guard, the issue-creation
 guard, the merge guard, the developer push guard, the headless-driver guard, the
-destructive vipune write guard, and the write fence (which itself applies only where
-`PI_ENSEMBLE_WRITE_ROOT` is set).
+destructive vipune write guard, the shared git-config write guard (which refuses a
+`git config` / `git remote` write into the checkout's `.git/config`, and is the same
+rule the parent path registers for the session that spawned this child), and the write
+fence (which itself applies only where `PI_ENSEMBLE_WRITE_ROOT` is set).
 The protected-path halt, the merge authority and the review ledger run in the driver.
 
 The headless-driver guard (`extension/src/headless-driver-guard.ts`; the Pi-free

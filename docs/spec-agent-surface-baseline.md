@@ -56,6 +56,14 @@ trust/sandbox short-circuit, so no overlay and no trust level disables them:
 | issue-creation | `registerIssueCreationGuard()` (`extension/src/issue-creation-guard.ts`) | may a subagent open a ticket itself instead of reporting to PM? | `PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_CREATE=1` |
 | merge (#912) | `registerMergeGuard()` (`extension/src/merge-guard.ts`) | may a PR merge without a passing review ledger? | `PI_ENSEMBLE_ALLOW_UNREVIEWED_MERGE=1` |
 | headless-driver guard (#2797) | `registerHeadlessDriverGuard()` (`extension/src/headless-driver-guard.ts`, predicate in `headless-driver-command.ts`) | may a child run the headless driver (work / plan / research / work-lean / agents-md / lens-review / wiki) from its own shell, and post to the real forge? | `PI_ENSEMBLE_ALLOW_HEADLESS_DRIVER=1` |
+| shared git-config write guard (#2880) | `registerGitConfigWriteGuard()` (`extension/src/git-config-write-guard.ts`, classifier in `git-config-write-classify.ts`, resolver in `git-config-target.ts`) | may anything write `.git/config` — the one file every worktree of the checkout reads — through `git config` or `git remote`? A target the resolver cannot verify is refused, not allowed. | `PI_ENSEMBLE_ALLOW_SHARED_GIT_CONFIG_WRITE=1` |
+
+The config-write guard is the one guard in this table registered at **two** sites: the shared
+block below, and `registerParentGuards()` (`extension/src/parent-guards.ts`), because the PM session's
+bash is reached by neither and the incident it closes was a parent-side write. Both sites pass the same
+API object in a strict child, so the hook installs once (keyed on the object, not the process: the
+companion is deliberately loaded several times in one host process, and a process-wide flag made the
+guard vanish from every load after the first).
 
 The first three run from one block — `registerModeIndependentGuards()`
 (`extension/src/subagent-guard-guards.ts`) — called both by `registerSubagentGuard()` (strict /
