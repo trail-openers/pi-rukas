@@ -12,7 +12,7 @@ Is it a backronym? Technically, Pie Is Ready — Users Keep Adding Steps. But ho
 
 A multi-specialist orchestrator extension for [Pi](https://pi.dev) — the terminal AI coding agent. Spawns role-specialised child Pi processes in parallel, isolates them in git worktrees, runs a mandatory adversarial gate before commit (`/work-classic`, `/do`), and gates merge on review evidence: the lean `/work` engine lands only a head whose proof-review certificate is clean and whose CI is green, while `/work-classic` gates on its six-pass code review (security, error handling, type safety, performance, architecture, simplicity).
 
-> **Status: alpha.** The interfaces work and the workflow runs end-to-end, but the API will change before `1.0`. Use on disposable repos until you've kicked the tires. Run whatever Pi version you like — [docs/pi-compatibility.md](docs/pi-compatibility.md) carries the single maintained "last verified against" line (the version to fall back to if you hit trouble on a newer Pi) and the full list of version-claim sites.
+> **Status: 1.0.** The interfaces are stable within 1.x; a breaking change moves the major version. Run whatever Pi version you like — [docs/pi-compatibility.md](docs/pi-compatibility.md) carries the single maintained "last verified against" line (the version to fall back to if you hit trouble on a newer Pi) and the full list of version-claim sites.
 
 ## What you get
 
@@ -178,7 +178,7 @@ MCP servers are configured natively — Pi 1.0.0 ships built-in MCP that reads `
 
 The 28 modules under `modules/` (vipune memory patterns, output standards, async-task discipline, workflows, etc.) compose into per-role system prompts via `manifests/<role>.manifest`. To change behaviour for a role: edit the module (e.g. `modules/core/vipune-baseline.md`) or add a new one referenced in a manifest, run `bun run build` from the repo root, and re-launch Pi — children pick up the new prompts on next spawn. `pi-prompts/*.md` (slash-command bodies) are read at runtime — no rebuild needed.
 
-## Caveats (alpha)
+## Caveats
 
 - **Three permission modes.** **Sandbox** (recommended): container fence IS the trust boundary; no per-call gating. **Interactive host**: also no per-call gating by default — the agent runs as your UID with the same FS / network / creds as you, so per-call prompts at runtime volumes are theatre. **Headless** (`pi -p`) or **`PI_ENSEMBLE_STRICT_PERMISSIONS=1`**: 3-tier allow/deny/ask policy applies (`agents.json` + per-host and per-project overlays); headless hard-denies on ask. Use sandbox for confined execution, interactive host when you trust the agent, headless or strict-opt-in for automation / paranoia.
 - **Cost.** Six-pass review on a typical PR is roughly 6 × ~2K tokens output per child plus context — order of `$0.02–$0.10` per cycle on an economical provider tier, more on a premium one.

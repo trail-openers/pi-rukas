@@ -37,7 +37,7 @@ The master specification for the `/audit` command. This document defines:
 - Failure handling and fallback behavior
 - v1/v2 boundaries
 
-**Status**: Active — `/audit` ships in pi-rukas alpha. v2 boundary work tracked separately under Epic #31.
+**Status**: Active — `/audit` ships in pi-rukas. v2 boundary work tracked separately under Epic #31.
 
 ### [audit-vipune-policy.md](audit-vipune-policy.md)
 Explicit vipune usage policy for `/audit`. This document defines:
