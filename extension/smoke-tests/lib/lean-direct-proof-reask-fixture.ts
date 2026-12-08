@@ -14,6 +14,9 @@ export const FINDING = `FINDING: HIGH | ${CHECK} | sh ${CHECK} | a is no longer 
 /** The c55 conan reply's shape, with text after the parenthesis: a heading the normaliser will not
  *  skip, so the parser reads it as a malformed finding line. */
 export const HEADED = `I wrote one check.\n\nFindings (all red at base too - gaps in the fix, not proven regressions; base has no validation at all) and notes:\n${FINDING}\nREVIEW: DONE`;
+/** #2910: the field reviewer's denial — the none sentinel wearing its own commentary after a dash. */
+export const NONE_SENTINEL =
+  "FINDING: none - no defect provable red at head and green at base";
 export const SESSION = "/sessions/proof-reviewer.jsonl";
 export const USAGE = { input: 11, output: 7, cacheRead: 0, cacheWrite: 0, cost: 0.01, turns: 1 };
 /** What a stub reviewer adds to its result so the step has a session to resume. */

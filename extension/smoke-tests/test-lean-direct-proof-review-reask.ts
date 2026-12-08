@@ -21,6 +21,7 @@ import {
   CHECK,
   FINDING,
   HEADED,
+  NONE_SENTINEL,
   SESSION,
   USAGE,
   seam,
@@ -31,6 +32,7 @@ import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 const invariants = (tag: string, r: ProofRow) => holds(assert, tag, r);
+const done = (body: string): string => `${body}\nREVIEW: DONE`;
 
 /** One headed (or other) first reply, re-asked into `answer`. */
 async function reasked(first: string, answer: string) {
@@ -309,6 +311,56 @@ for (const [tag, answer] of [
     r.outcome?.kind === "done" && /findings=2/.test(reason),
     `(N4) a swapped restatement of two findings on one check is accepted (${reason})`,
   );
+}
+
+// (N5) #2910: the field reply — the none sentinel with its commentary, then the done line — is done with
+// no finding and spends NO re-ask. Before the exemption the sentinel line was an unreadable finding line,
+// the re-ask's honest none lost to its finding-shape, and the review died `review incomplete`, which is
+// what put `review-incomplete` on the certificate.
+{
+  const s = seam({ ok: true, text: "REVIEW: DONE", usage: USAGE, ms: 9 });
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, done(NONE_SENTINEL), withSession), {
+    continueSession: s.fn,
+  });
+  invariants("N5 field reply", r);
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "done" &&
+      /findings=0 proven=0/.test(reason) &&
+      !/review incomplete/i.test(reason),
+    `(N5) the field reply is done, not review incomplete (${r.outcome?.kind}: ${reason})`,
+  );
+  assert(!/reask=true/.test(reason), `(N5) no re-ask was spent (${reason})`);
+  assert(s.asks.length === 0, `(N5) the seam was never asked (got ${s.asks.length})`);
+  assert((r.outcome?.dispatches ?? []).length === 1, "(N5) one cost row, the reviewer alone");
+}
+
+// (N5b) the same denial under a findings heading: the heading, not the sentinel, is the line refused, so
+// the two rules cannot trade places silently and the reply still goes to the one re-ask.
+{
+  const { r, s, reason } = await reasked(`Findings:\n${NONE_SENTINEL}\nREVIEW: DONE`, "REVIEW: DONE");
+  invariants("N5b heading over the sentinel", r);
+  assert(
+    r.outcome?.kind === "error" &&
+      /an unreadable finding line: Findings:/.test(reason) &&
+      /reaskFirstShaped=1/.test(reason) &&
+      !/reask=true/.test(reason),
+    `(N5b) a heading over the sentinel is refused on the heading line, not the denial (${reason})`,
+  );
+  assert(s.asks.length === 1, "(N5b) the heading still spends the one re-ask");
+}
+
+// (N6) the sentinel does not become a way to launder a dropped finding: a first reply that is unreadable
+// for ANOTHER reason keeps its re-ask, and the honest none still loses to it.
+{
+  const { r, s, reason } = await reasked(HEADED, "REVIEW: DONE");
+  invariants("N6 honest none over shaped lines", r);
+  assert(
+    r.outcome?.kind === "error" &&
+      /it reported no finding over a first reply with 2 finding-shaped line/.test(reason),
+    `(N6) a finding-shaped first reply still refuses an empty answer (${reason})`,
+  );
+  assert(s.asks.length === 1, "(N6) the one re-ask was spent");
 }
 
 cleanupRoots();
