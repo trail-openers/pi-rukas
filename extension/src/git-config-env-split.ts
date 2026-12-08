@@ -190,19 +190,19 @@ function envOwnWords(words: readonly Word[]): Word[] {
     // value, and the word after it, both count as env's own. `-S` and `--split-string` sit
     // on that list: their operand is env's own text.
     if (k > 0 && !w.text.startsWith("-") && !ASSIGNMENT.test(w.text)) break;
-    // env's valued options, read off the shared table the strip reads — `VALUE_OPTIONS.env`.
-    // A glued spelling (`--split-string=VALUE`) carries its own value and waits for none.
+    // env's valued options consume the word after them; see `ENV_VALUED_OPTIONS` below.
     if (k > 0 && ENV_VALUED_OPTIONS.includes(w.text) && !w.text.includes("=")) k++;
   }
   return own;
 }
 
 /**
- * `env` options that take a SEPARATE word, so the walk consumes their value too. The list is
- * env's own option grammar and is wider than the write strip's `VALUE_OPTIONS.env`, which names
- * only the options a REMOVER can hide behind: dropping `-C DIR`/`-f FILE`/`-a NAME` here made
- * the word behind one of them read as env's command word, and `env -C /tmp -S '<payload>'` —
- * a real split-string call — was no longer the flag call this rule refuses.
+ * `env` options that take a SEPARATE word, so the option walk consumes their value too — a
+ * glued spelling (`--split-string=VALUE`) carries its own value and waits for none. The list is
+ * env's own option grammar and is deliberately wider than the write strip's `VALUE_OPTIONS.env`,
+ * which names only the options a REMOVER can hide behind: dropping `-C DIR` / `-f FILE` /
+ * `-a NAME` here made the word behind one of them read as env's command word, and
+ * `env -C /tmp -S '<payload>'` — a real split-string call — was no longer refused.
  */
 const ENV_VALUED_OPTIONS = [
   "-u",
