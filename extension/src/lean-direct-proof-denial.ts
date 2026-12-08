@@ -17,10 +17,26 @@
 
 import { ASIDE_ALLOW_LIST, has } from "./lean-direct-proof-denial-words.ts";
 
+/** A word that denies a finding outright: what a clause must open with before the rest of it can be an
+ *  aside. A value whose first word is not one of these (`x`, `the cache leaks`) states something, so no
+ *  reading of it denies — otherwise the allow-list would clear a valueless value by vacuity. */
+const SENTINEL = [
+  "0",
+  "n/a",
+  "na",
+  "neither",
+  "nil",
+  "no",
+  "none",
+  "not",
+  "nothing",
+  "zero",
+];
+
 /** Whether a group of words reads as a denial: a sentinel, then only words that say it holds. The first
  *  word is the sentinel itself, so it is exempt from the list and every word after it must be recognised. */
 function wordsDeny(cs: readonly string[]): boolean {
-  return cs.length === 0 || asideIsSafe(cs.slice(1));
+  return cs.length === 0 || (has(SENTINEL, cs[0] as string) && asideIsSafe(cs.slice(1)));
 }
 /** A whole value that is a lone denial sentinel: `none`, `0`, `n/a`, `nothing to report`. */
 const BARE_DENIAL =
