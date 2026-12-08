@@ -174,6 +174,12 @@ const stubExec = async (cmd: string): Promise<{ stdout: string }> => {
     // posts to the real forge, so a child that got only this block would still be
     // judged. It is role agnostic on purpose — `ops` runs the driver too.
     "registerHeadlessDriverGuard",
+    // #2880 — the shared repository configuration write refusal. Same placement
+    // reasoning as the headless-driver guard: the modes it must fire in are the
+    // defaults, and `agents.json` grants `git remote*`, so a child that got only this
+    // block would otherwise write the one config file every worktree reads. It is role
+    // agnostic, and it is additionally registered on the parent path for the PM session.
+    "registerGitConfigWriteGuard",
   ];
   // The companion delegates to the shared block — the single list.
   assert(

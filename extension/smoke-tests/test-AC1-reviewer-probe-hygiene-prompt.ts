@@ -89,5 +89,39 @@ for (const role of ["developer", "ops"]) {
   );
 }
 
+// The throwaway-clone rule for experiments that themselves write git config
+// (#2880) is a fourth obligation of this module, so the two reviewer assertions
+// above cover it. It is NOT reviewer-only — the developer and ops roles carry the
+// same sentence in their own shared-config sections, because they run the mutants
+// and rigs — and the #2880 registration suite is what pins it in all four built
+// prompts. What must NOT leak to those two roles is the rest of this module, which
+// the two `$HOME` / 50 MB assertions above already pin.
+for (const role of ["code-review-specialist", "adversarial-developer"]) {
+  const prompt = readFileSync(path.join(PROMPTS, `${role}.md`), "utf8");
+  assert(
+    /throwaway clone[^.]*linked worktree/i.test(prompt) &&
+      /under the system temporary directory/i.test(prompt) &&
+      /never in a worktree of the\s+real repository|never in a worktree of the real repository/i.test(prompt) &&
+      /nested inside any worktree/i.test(prompt) &&
+      /never run `git config` or `git remote` against the real repository/i.test(prompt) &&
+      /protected path passed as a PARAMETER to the guard under test/i.test(prompt) &&
+      /never by running the exploit against the real repository/i.test(prompt),
+    `${role}: built prompt states the throwaway-clone rule for mutation and probe experiments`,
+  );
+}
+
+// The bypass-proof half of the same rule is one sentence per assembled prompt, in the two
+// reviewer prompts as well as the two developer-side ones (the R7 block of the registration
+// suite covers those). A module loaded twice would say it twice, and a role that silently
+// lost it would say it zero times; either way this row is where the count is pinned.
+for (const role of ["code-review-specialist", "adversarial-developer"]) {
+  const prompt = readFileSync(path.join(PROMPTS, `${role}.md`), "utf8");
+  const n = prompt
+    .replace(/\s+/g, " ")
+    .split(/(?<=\.)\s+/)
+    .filter((x) => /protected path passed as a PARAMETER/i.test(x)).length;
+  assert(n === 1, `${role}: the bypass-proof sentence appears exactly once in the built prompt (got ${n})`);
+}
+
 console.log(`\nexit ${exit}`);
 process.exit(exit);

@@ -402,8 +402,10 @@ assert(fallthrough === "ask", "Issue #168: catch-all `*: ask` fires when no wild
     // #598 issue-creation + #600 PM bash allowlist + #912 merge guard).
     // #1105 adds the review-accept guard as a fourth mode-independent handler,
     // and #1788 the public hygiene guard as the fifth on the parent path.
+    // #2880 adds the sixth: the shared git-config write guard, registered on the
+    // same parent path ahead of the short-circuit so a sandboxed parent is covered.
     assert(
-      toolCallHandlers.length === 5,
+      toolCallHandlers.length === 6,
       `L8: PI_ENSEMBLE_SANDBOX_MODE=1 short-circuits the legacy permission handler — only the mode-independent guards remain (${toolCallHandlers.length} tool_call handler(s))`,
     );
 

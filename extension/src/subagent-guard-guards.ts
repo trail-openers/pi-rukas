@@ -12,6 +12,7 @@ import { registerBroadcastKillGuard } from "./broadcast-kill-guard.ts";
 import { registerForgeReadGuard } from "./child-forge-read-guard.ts";
 import { registerDeveloperPushGuard } from "./developer-push-guard.ts";
 import { execp } from "./exec.ts";
+import { registerGitConfigWriteGuard } from "./git-config-write-guard.ts";
 import { registerHeadlessDriverGuard } from "./headless-driver-guard.ts";
 import { registerIssueCreationGuard } from "./issue-creation-guard.ts";
 import { registerMemoryWriteGuard } from "./memory-write-guard.ts";
@@ -109,4 +110,17 @@ export function registerModeIndependentGuards(pi: ExtensionAPI): void {
   // protected set is refused rather than trusted, which is the only answer that
   // cannot be reached by forgetting a spawn-time step.
   registerForgeReadGuard(pi);
+  // #2880 — a write into the SHARED repository configuration. Three identity
+  // leaks into `.git/config` in one day (a rig whose `git init` had not run, a
+  // reviewer's scratch probe in a directory that was not a repository, an
+  // ad-hoc agent's placeholder identity), and every one of them was a `git
+  // config` whose repository git found by walking UP out of the agent's own
+  // directory. The permission layer cannot carry this: `agents.json` grants
+  // `git remote*` and the map is inert in the modes that are the default, so
+  // the rule lives here — the one list every child loads, ahead of every
+  // bypass — beside the parent's own registration for the PM session. The payload
+  // `env -S 'git config …'` is judged too: the classifier asks about an `env`
+  // split-string payload as a command of its own, since env re-splits it and execs
+  // what it gets (`git-config-env-split.ts`).
+  registerGitConfigWriteGuard(pi);
 }

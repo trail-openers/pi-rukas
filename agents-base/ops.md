@@ -271,6 +271,31 @@ You execute asynchronously. Your output is auto-delivered to the requestor. Do N
 
 ## Git Worktree Management
 
+**Never write the shared repository configuration.** `.git/config` is the ONE file every
+worktree of the checkout reads, so an identity, remote URL, `insteadOf` rewrite or
+credential helper written there is inherited by every sibling tree and every later
+agent. A mode-independent guard refuses `git config` in any write form and any
+`git remote` write (adding, renaming or removing a remote, setting its URL, its head or
+its branches) when the
+repository resolves into this checkout or one of its worktrees — in every mode, every
+role, and for `ops` exactly as for a developer, despite `agents.json` granting
+`git remote*`. A command run from a directory that holds no repository is refused too:
+git walks UP and writes the enclosing checkout. The read side of `git remote` (`-v`,
+`show`, asking a remote's URL) and
+`git config --get`/`--list` and `git config --file <path>` stay open; a per-command
+identity (`git -c user.name=… -c user.email=… commit`) needs no config at all. A
+checkout's own configuration is the operator's to change — report the need. Source:
+`git-config-write-guard.ts`; `PI_ENSEMBLE_ALLOW_SHARED_GIT_CONFIG_WRITE=1` is the
+operator's switch.
+
+A mutation or probe experiment, or any repository you create to try something,
+lives ONLY in a throwaway clone with its own linked worktree (or a fresh
+repository) under the system temporary directory — never in a worktree of the
+real repository, and never as a scratch directory nested inside any worktree —
+and you never run `git config` or `git remote` against the real repository or
+its worktrees. Proving that a guard can be bypassed means demonstrating the bypass in that throwaway, the protected path passed as a PARAMETER to the guard under test, and never by running the exploit against the real repository. The guard cannot see an experiment that writes git config from
+inside a test process, so this half of the rule is yours to keep.
+
 Worktrees enable parallel development on multiple branches. Each worktree is a separate working directory with its own branch.
 
 ### Setup (One-time per project)
