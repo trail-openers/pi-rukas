@@ -10,10 +10,11 @@
  * line nobody recognised still has to appear at the base. The rule is DEFAULT-REFUSE in both directions of
  * ignorance: a line past {@link FAILURE_LINE_SCAN_MAX} refuses either side, and a head-only line refuses with
  * no allow-list of shapes that may be head-only. The accepted cost — a PR adding passing tests to a suite
- * already red at base, renumbered TAP output — is a hand-back, never a green. The runner's clock is the one
- * exception: two honest runs never print it alike, so it is blanked where runners print it
- * ({@link timeless}). Both sides must be non-empty, every head line must equal a base line verbatim, the trees must be two trees,
- * and a base red shaped like a missing dependency tree is the probe's provisioning, not the commit's.
+ * already red at base, renumbered TAP output — is a hand-back, never a green. Two things honest runs never
+ * print alike are blanked ({@link stableKey}): the runner's clock where the runner prints it, and the
+ * interpreter's object addresses. Both sides must be non-empty, every head line must equal a base line
+ * verbatim, the trees must be two trees, and a base red shaped like a missing dependency tree is the
+ * probe's provisioning, not the commit's.
  */
 import { realpathSync } from "node:fs";
 import { FAILURE_LINE_SCAN_MAX, failureLines } from "../work-driver-verify-failures.ts";
@@ -66,13 +67,28 @@ function harnessResidue(line: string, cmd: string, headRoot: string, probeRoot: 
 const PYTEST_TALLY = String.raw`\d+ (?:failed|passed|skipped|errors?|xfailed|xpassed|deselected|warnings?|rerun)`;
 const PYTEST_CLOCK = String.raw` in \d+(?:\.\d+)?s(?: \(\d+:\d{2}:\d{2}\))?`;
 
+/** A line as the comparison keys it: the runner's clock and the interpreter's object addresses blanked. */
+function stableKey(line: string): string {
+  return withoutAddresses(clockless(line));
+}
+
+/**
+ * A line with the interpreter's object addresses blanked inside Python's object notation only
+ * (`<x.Ctx object at 0x7b27a58b7390>`, `<function f at 0x…>`): pytest prints them for every fixture or
+ * object a failing assertion shows, and they differ on every run. The class name stays; a bare hex value
+ * the test printed is compared as printed.
+ */
+function withoutAddresses(line: string): string {
+  return line.replace(/(<[^<>]* at )0x[0-9a-f]{4,}>/g, "$1<addr>>");
+}
+
 /**
  * A line with the runner's clock blanked, only on the summary lines a runner prints itself: pytest's tally
  * (`1 failed, 536 passed in 3.64s`, bare or inside its `=` padding), mocha's tally rows (`12 passing (34ms)`)
  * and jest's `Time:` line. A per-test line or a failure message carries the test's own data, durations
  * included, and is compared as printed.
  */
-function timeless(line: string): string {
+function clockless(line: string): string {
   const pytest = new RegExp(`^(=+ |)(${PYTEST_TALLY}(?:, ${PYTEST_TALLY})*)${PYTEST_CLOCK}( =+|)$`);
   return line
     .replace(pytest, "$1$2 in <time>$3")
@@ -207,12 +223,12 @@ export function baselineExcuse(opts: {
   const headKey = head
     .map((line) => stripRoot(line, headRoot))
     .filter((line) => line.length > 0 && !residue(line))
-    .map(timeless);
+    .map(stableKey);
   const baseKey = new Set(
     base
       .map((line) => stripRoot(line, probeRoot))
       .filter((line) => !residue(line))
-      .map(timeless),
+      .map(stableKey),
   );
   if (!headKey.every((line) => baseKey.has(line))) return { kind: "refused" };
   if (opts.bothWays === true) {

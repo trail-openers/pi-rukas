@@ -100,6 +100,23 @@ for (const [what, head, base] of [
 ] as const)
   assert(judge(head, base).kind === "refused", `${what} is refused`);
 
+// A Python object's address is the interpreter's, not the test's: pytest prints it in every failing
+// assertion that shows a fixture or object, and it differs on every run.
+const repr = (addr: string, cls = "fromager.context.WorkContext", hex = "0x10"): string =>
+  `${FAIL}\ntmp_context = <${cls} object at ${addr}>\nE   assert ${hex} == 0x20\n1 failed, 9 passed in 0.20s\n`;
+assert(
+  judge(repr("0x7b27a58b7390"), repr("0x730a5f3bb750")).kind === "excused",
+  "an object repr whose address differs is excused",
+);
+assert(
+  judge(repr("0x7b27a58b7390", "a.Ctx"), repr("0x730a5f3bb750", "b.Ctx")).kind === "refused",
+  "an object repr whose class differs is refused",
+);
+assert(
+  judge(repr("0x7b27a58b7390", undefined, "0x11"), repr("0x730a5f3bb750")).kind === "refused",
+  "a bare hex value the test printed is compared as printed",
+);
+
 // The blanking builds the comparison key only: the excuse names what the run printed.
 const named = judge(
   pytest("1 failed, 536 passed in 3.64s"),
