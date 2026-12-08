@@ -11,11 +11,11 @@
  * `work-classic` is not registered here — `commands.ts` owns that bridge and its parser.
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { RunLean } from "../lean-tool.ts";
 // The rule lives in a leaf so the agent-callable start (`../lean-tool.ts`) judges its own
 // arguments by the same list and answers with the same sentence.
 import { classicFlagRefusal, classifyWorkArgs } from "./classic-flags.ts";
 import { runWorkLean } from "./command.ts";
-import type { RunLean } from "../lean-tool.ts";
 
 export { classifyWorkArgs } from "./classic-flags.ts";
 
