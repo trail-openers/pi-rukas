@@ -8,19 +8,39 @@ set -euo pipefail
 # 3. Installs extension deps and registers the extension with Pi.
 # 4. Pulls (or builds, opt-in) the sandbox Docker image.
 #
+# The installer moves this checkout onto a channel BEFORE it builds, links,
+# writes any config or pulls an image, so a checkout left on a stale commit
+# cannot produce a half-installed host: the channel step is the first thing that
+# can fail, and it fails while the install has still written nothing.
+#   release (default)  fetch tags, check out the newest v<MAJOR>.<MINOR>.<PATCH>
+#                      release tag. Updating is re-running this script.
+#   --edge             check out the tip of the remote's default branch — the
+#                      behaviour this installer had before channels existed.
 # Flags:
-#   --build       Force a local image build instead of pulling from GHCR.
-#                 Use when you're iterating on the Dockerfile.
-#   --pull-only   Hard-fail if the registry pull doesn't work — no fallback build.
-
+#   --edge          Install the edge channel (the mainline tip) instead of the
+#                   newest release tag.
+#   --build         Force a local image build instead of pulling from GHCR.
+#                   Use when you're iterating on the Dockerfile.
+#   --pull-only     Hard-fail if the registry pull doesn't work — no fallback build.
+#   --help, -h      Print this text.
+#
+# The line below is the --help scraper's stop line, so every flag the usage
+# text has to name is documented above it.
 IMAGE_MODE="auto"  # auto | force-build | force-pull
+INSTALL_CHANNEL="release"  # release | edge — the channel names live in install-channel.sh
 for arg in "$@"; do
   case "$arg" in
+    --edge) INSTALL_CHANNEL="edge" ;;
     --build) IMAGE_MODE="force-build" ;;
     --pull-only) IMAGE_MODE="force-pull" ;;
     --help|-h)
       sed -n '1,/^IMAGE_MODE=/p' "$0" | grep -E '^# ?' | sed 's/^# \{0,1\}//'
       exit 0
+      ;;
+    *)
+      echo "!! Unknown flag: $arg" >&2
+      sed -n '1,/^IMAGE_MODE=/p' "$0" | grep -E '^# ?' | sed 's/^# \{0,1\}//' >&2
+      exit 1
       ;;
   esac
 done
@@ -67,6 +87,23 @@ fi
 echo "==> pi-rukas install"
 echo "    ensemble dir: $ENSEMBLE_DIR"
 echo "    pi agent dir: $PI_AGENT_DIR"
+
+# ---- 0a. Move the checkout onto its install channel ---------------------------
+
+# Everything above this line only prints and checks; nothing below it has
+# written to disk yet (see the marker at the skills link). The channel step
+# therefore sits here: when tag resolution fails, or the tree is dirty, the
+# installer stops with the host untouched and the checkout still on the commit
+# it was on, rather than installing a half-built prompt set out of the wrong
+# commit. The helper is sourced, not inlined, so test-install-channel.ts can
+# drive it against fixture repositories the way test-pi-min-version.ts drives
+# the preflight helper.
+source "$ENSEMBLE_DIR/install-channel.sh"
+
+install_checkout_channel "$INSTALL_CHANNEL" || {
+  echo "!! Install stopped before any change was made — resolve the cause above and re-run."
+  exit 1  # still before the first write
+}
 
 # ---- 0. Preflight: required CLIs ---------------------------------------------
 
