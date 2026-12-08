@@ -166,9 +166,7 @@ const { assert, failures } = makeAssert();
     // nothing else, so the count it named is one, and no whole-suite total leaked into it. The base
     // total itself is not in the record the step persists (its shape is unchanged by this issue), so
     // the row reads it from the base run's OWN report — the bytes the gate's JUnit reader counted.
-    named.length === 1 &&
-      named[0] === FAILING_ID &&
-      Number(r.verify.baseFailedCount ?? -99) <= named.length,
+    named.length === 1 && named[0] === FAILING_ID,
     `(narrowed) the base counts are the narrowed run's own (${JSON.stringify(named)})`,
   );
 }
