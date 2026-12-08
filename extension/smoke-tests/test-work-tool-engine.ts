@@ -181,11 +181,13 @@ try {
   await waitForJobReport(String(intakeLaunch.details.jobId));
 
   // ── AC4: every classic-only argument and a queue is refused naming /work-classic.
+  // A classic FLAG answers with the shared sentence for that flag; a QUEUE answers
+  // with its own sentence, built from the issues the caller passed, so neither names
+  // an option the caller never sent.
   // The two forced grants (#408 merge authority, #1090 the protected-path grant)
   // are UNREACHABLE, which is what the next block pins; they are not classic
   // arguments the caller may type, so they are not in this refusal table either.
   for (const [params, flag] of [
-    [{ issues: [7, 8] }, "--merge"],
     [{ issue: 7, restart: true }, "--restart"],
     [{ issue: 7, merge: true }, "--merge"],
     [{ issue: 7, allowProtected: ".github" }, "--allow-protected"],
@@ -204,6 +206,34 @@ try {
       r.content[0]?.text,
     );
     assert(calls.length === before, `…and the refusal started no job (${JSON.stringify(params)})`);
+  }
+
+  // The queue's own sentence: the operand is the caller's issues, the sentence says
+  // one issue per call, and it names NO flag — `--merge` belongs to the flag case, and
+  // a caller who passed a queue never passed it.
+  {
+    const before = calls.length;
+    const r = await tool.execute(
+      "id",
+      { issues: [7, 8], run: spy },
+      undefined,
+      undefined,
+      { cwd: repo, hasUI: false },
+    );
+    const text = r.content[0]?.text ?? "";
+    assert(
+      r.details.started === false &&
+        text.includes("/work-classic 7 8") &&
+        text.includes("one issue per call"),
+      "refuses a queue with its own sentence naming /work-classic and the issues it passed",
+      text,
+    );
+    assert(
+      !text.includes("--merge"),
+      "…and the queue refusal names no flag the caller did not send",
+      text,
+    );
+    assert(calls.length === before, "…and the queue refusal started no job");
   }
 
   // ── The whole-name rule, both directions. `restartFoo` is not the classic

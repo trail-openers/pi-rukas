@@ -104,7 +104,7 @@ export function registerWorkTools(pi: ExtensionAPI) {
     name: "start_work_driver",
     label: "Start /work Cycle",
     description:
-      "Start the compiled /work driver for one GitHub issue — the same engine the /work slash command runs: the lean engine (ready → direct → publish → review → ci → land), driven by the issue's pi-spec v1 contract, with its state file at .pi/lean-state/<issue>.json and a per-issue lock. This tool returns a launch notification; the run continues in the background and delivers its outcome (landed, handed-back, not-ready, or crashed) via a steer message. Do not poll .pi/lean-state/ or run /work-status to check progress; the steer arriving in your session is the result, not this notification. NEVER reconstruct these steps by hand with dispatch tools — a hand-rolled cycle has none of the above guarantees. One issue per run; a second issue, or any classic-only argument (--restart, --merge, --allow-protected, --continue-pr), is refused with a message naming the classic verb /work-classic — that bridge driver is typed by an operator and has no agent-callable start, so report to the operator what a classic cycle is needed for. Merge authority is operator-only and cannot be requested here; the land step reads the autoMerge setting of the work config at the run's base.",
+      "Start the compiled /work driver for one GitHub issue — the same engine the /work slash command runs: the lean engine (ready → direct → publish → review → ci → land), driven by the issue's pi-spec v1 contract, with its state file at .pi/lean-state/<issue>.json and a per-issue lock. This tool returns a launch notification; the run continues in the background and delivers its outcome (landed, handed-back, not-ready, or crashed) via a steer message. Do not poll .pi/lean-state/ or run /work-status to check progress; the steer arriving in your session is the result, not this notification. NEVER reconstruct these steps by hand with dispatch tools — a hand-rolled cycle has none of the above guarantees. One issue per run; a second issue, or any classic-only argument (--restart, --merge, --allow-protected, --continue-pr), is refused with a message naming the classic verb /work-classic — that bridge driver is typed by an operator and has no agent-callable start, so report to the operator what a classic cycle is needed for. Merge authority is operator-only and cannot be requested here; the land step asks three sources at the run's base — the word the headless caller stored on the run record, then .pi/work.json autoMerge, then the project's own prose in root AGENTS.md / CLAUDE.md through the judge — and no parameter here reaches any of them.",
     parameters: Type.Object({
       issue: Type.Integer({
         minimum: 1,
@@ -135,13 +135,27 @@ export function registerWorkTools(pi: ExtensionAPI) {
           CLASSIC_FLAGS.includes(classicFlagOf(k) as (typeof CLASSIC_FLAGS)[number]) ||
           k === "continuePr",
       );
-      if (classicName !== undefined || (Array.isArray(p.issues) && p.issues.length > 0)) {
-        const flag = classicName === undefined ? "--merge" : classicFlagOf(classicName);
+      if (classicName !== undefined) {
         return {
           content: [
             {
               type: "text",
-              text: `start_work_driver refused: ${classicFlagRefusal(flag, `${p.issue ?? ""}`)}`,
+              text: `start_work_driver refused: ${classicFlagRefusal(classicFlagOf(classicName), `${p.issue ?? ""}`)}`,
+            },
+          ],
+          details: { started: false, reason: "classic-argument" },
+        };
+      }
+      // A queue is the bridge's other shape, and it names no flag: the sentence is
+      // built from what the caller actually passed, so it never tells the caller it
+      // refused an option they did not send, and it hands them the operand to type.
+      if (Array.isArray(p.issues) && p.issues.length > 0) {
+        const queue = p.issues.join(" ");
+        return {
+          content: [
+            {
+              type: "text",
+              text: `start_work_driver refused: a queue of issues belongs to the classic driver — run /work-classic ${queue} (the lean /work runs one issue per call)`,
             },
           ],
           details: { started: false, reason: "classic-argument" },
@@ -173,7 +187,7 @@ export function registerWorkTools(pi: ExtensionAPI) {
         content: [
           {
             type: "text",
-            text: `pi-rukas: /work lean run started for #${p.issue} (jobId: ${started.jobId}). Its outcome — landed, handed-back, not-ready, or crashed — arrives as one [ensemble:async] steer naming this job. The land step reads the autoMerge setting of .pi/work.json at the run's base; no parameter here can grant it. Until then there is no outcome to quote; do not poll .pi/lean-state/ or run /work-status to check progress.`,
+            text: `pi-rukas: /work lean run started for #${p.issue} (jobId: ${started.jobId}). Its outcome — landed, handed-back, not-ready, or crashed — arrives as one [ensemble:async] steer naming this job. The land step asks three sources at the run's base — the word the headless caller stored on the run record, then .pi/work.json autoMerge, then the project's own prose in root AGENTS.md / CLAUDE.md through the judge; no parameter here can grant it. Until then there is no outcome to quote; do not poll .pi/lean-state/ or run /work-status to check progress.`,
           },
         ],
         details: {

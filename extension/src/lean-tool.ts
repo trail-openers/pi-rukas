@@ -185,7 +185,7 @@ export function registerLeanTool(pi: ExtensionAPI, run: RunLean = runWorkLean): 
     name: "start_lean_driver",
     label: "Start /work-lean Run",
     description:
-      "Start the lean /work engine for ONE issue — the same engine the /work-lean slash command runs (ready → direct → review, driven by the issue's pi-spec v1 contract). Returns a launch notice at once; the run continues in the background and its outcome (landed, handed-back, not-ready, or crashed) arrives as one [ensemble:async] steer naming the issue. Do not poll .pi/lean-state/ and do not re-call to check progress. Refuses an issue whose lean run is already in progress. Merge authority is not a parameter: the land step reads .pi/work.json autoMerge at the run's base.",
+      "Start the lean /work engine for ONE issue — the same engine the /work-lean slash command runs (ready → direct → review, driven by the issue's pi-spec v1 contract). Returns a launch notice at once; the run continues in the background and its outcome (landed, handed-back, not-ready, or crashed) arrives as one [ensemble:async] steer naming the issue. Do not poll .pi/lean-state/ and do not re-call to check progress. Refuses an issue whose lean run is already in progress. Merge authority is not a parameter: the land step asks three sources at the run's base — the word the headless caller stored on the run record, then .pi/work.json autoMerge, then the project's own prose in root AGENTS.md / CLAUDE.md through the judge.",
     parameters: Type.Object({
       issue: Type.Integer({ minimum: 1, description: "The issue number. One issue per run." }),
       specIntake: Type.Optional(
