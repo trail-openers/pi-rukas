@@ -24,6 +24,7 @@ import {
   runProjectSuite,
 } from "./verify-roster-command.ts";
 import { editedTestFiles, runEditedBaseVersions } from "./verify-roster-edited.ts";
+import { failingIdOperands, idAskProblem } from "./verify-roster-ids.ts";
 import { fullTierSatisfiedBy } from "./verify-suite-command.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
@@ -55,10 +56,12 @@ async function runProjectSuiteAtBase(opts: {
   timeoutMs: number;
   command: { bin: string; args: string[]; report: string };
   headTree: string;
+  /** The head run's failing ids, when the base leg may be asked for them by name rather than run whole. */
+  ids?: readonly string[];
 }): Promise<SuiteRun> {
   const { exec, repoRoot, baseSha, timeoutMs } = opts;
   const abs = probeWorktreePath(repoRoot, opts.issue, "roster");
-  const run = retargetRosterCommand(opts.command, opts.headTree, abs);
+  const run = retargetRosterCommand(opts.command, opts.headTree, abs, opts.ids);
   const hostEnv = verifyHostEnv();
   const remove = () =>
     exec("git", {
@@ -137,6 +140,19 @@ async function runProjectSuiteAtBase(opts: {
   }
 }
 
+/** Seconds one roster leg took, to two decimals — the figure the gate records per leg. */
+function secondsOf(at: number): number {
+  return Math.max(0, Math.round((Date.now() - at) / 10) / 100);
+}
+
+/** What one roster leg cost, as the roster says it to the gate: the head run, the base run, and the
+ *  edited files' base re-runs. A leg that never ran says nothing — silence is the absence of a figure,
+ *  never a zero a reader could mistake for a run that took no time. */
+export type RosterLegSeconds = { head?: number; base?: number; edited?: number };
+
+/** The roster reports its own legs, because only it knows where its runs begin and end. */
+export type RosterLegSink = (seconds: RosterLegSeconds) => void;
+
 export async function buildProjectRoster(opts: {
   exec: VerifyExec;
   repoRoot: string;
@@ -147,6 +163,8 @@ export async function buildProjectRoster(opts: {
   config: VerifyRosterConfig;
   /** The project's `verify.full` tier, verbatim, for {@link fullTierSatisfiedBy}. */
   fullTier?: string;
+  /** Called with each project-suite leg's seconds as it ends, so the gate can record them apart. */
+  legSeconds?: RosterLegSink;
 }): Promise<ProjectRosterOutcome> {
   const { exec, repoRoot, wt, baseSha, timeoutMs, config } = opts;
   const loc = testLocationOf(config);
@@ -167,7 +185,11 @@ export async function buildProjectRoster(opts: {
 
   const rendered = renderRosterCommand(config, wt);
   if ("reason" in rendered) return none(rendered.reason);
+  // One derived-command check for both questions the base leg asks of its runner: whether the roster is
+  // the derived one this gate knows how to hand node ids to, and whether that runner speaks pytest.
+  const derivedAsk = idAskProblem(config);
 
+  const headAt = Date.now();
   const head = await runProjectSuite(exec, {
     cwd: wt,
     bin: rendered.bin,
@@ -177,6 +199,7 @@ export async function buildProjectRoster(opts: {
     // Read from the WORKTREE: the probe tree is removed before the caller reads anything.
     reportCwd: wt,
   });
+  opts.legSeconds?.({ head: secondsOf(headAt) });
   if (!head.ran) return none(`at head: ${head.reason}`);
   // Deduped ONCE, so the two red arms below and the roster's own `failed` list cannot disagree.
   const headFailed = dedupe(head.failed);
@@ -186,6 +209,14 @@ export async function buildProjectRoster(opts: {
   // leaves a base run nothing to decide, and the suite would be paid for twice for two empty sets.
   // The condition is the ACCEPTED run, not a quiet report: a run that handed back still hands back.
   const skipBase = head.failed.length === 0;
+  // THE BASE-LEG NARROWING. Both red arms range over the head's own failing ids, so the base leg can
+  // be asked for exactly those instead of paying the whole suite a second time — but only for the
+  // roster this gate derived from `verify.test`, whose shape it knows takes node ids after the tree.
+  // Any doubt at all (a configured `verify.roster`, a runner that is not pytest, one id the template
+  // cannot express, a failure set the record could not name in full) runs the WHOLE suite, so a base
+  // verdict is never taken from a partial ask.
+  const narrowed = skipBase || derivedAsk !== undefined ? undefined : failingIdOperands(headFailed);
+  const baseAt = Date.now();
   const base: SuiteRun = skipBase
     ? { ran: true, passed: [], failed: [] }
     : await runProjectSuiteAtBase({
@@ -196,7 +227,9 @@ export async function buildProjectRoster(opts: {
         timeoutMs,
         command: rendered,
         headTree: wt,
+        ...(narrowed === undefined ? {} : { ids: narrowed }),
       });
+  if (!skipBase) opts.legSeconds?.({ base: secondsOf(baseAt) });
   if (!base.ran) return none(`at the base commit: ${base.reason}`);
 
   // What the suite did on both sides, recorded BEFORE the red arms: a roster red carries it, so the
@@ -251,6 +284,7 @@ export async function buildProjectRoster(opts: {
       "this run edited pre-existing test files and no verify.test runner template is configured, so their base versions cannot be run",
     );
 
+  const editedAt = Date.now();
   const baseVersions = await runEditedBaseVersions({
     exec,
     repoRoot,
@@ -260,6 +294,9 @@ export async function buildProjectRoster(opts: {
     timeoutMs,
     edited,
   });
+  // The figure is said whether or not anything was re-run: an unedited run paid nothing, and a leg
+  // that took no time is a different fact from a leg that was never asked.
+  opts.legSeconds?.({ edited: secondsOf(editedAt) });
   if (!baseVersions.ok) return none(baseVersions.reason);
   // A failing base version is not builder-fixable — no build round makes the old expectation pass —
   // so it is RECORDED for review to accept or withhold, and land refuses it unaccepted. A list past

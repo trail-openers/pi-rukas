@@ -30,6 +30,7 @@ import { certifiedReview as reviewOutcome, type ReviewDeps } from "../../src/lea
 import { renderPiSpec } from "../../src/lean/spec.ts";
 import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
 import { type Outcome, type Step, leanStateFile } from "../../src/lean/state.ts";
+import { commitAsChild, writeAsChild, type ChildWrites } from "./lean-direct-rows.ts";
 import type { DispatchResult, DispatchSpec } from "../../src/types.ts";
 import { foldCounters } from "./lean-direct-crash.ts";
 import { caseArms, childResult, collapsedReply, gateExec, recordingForge } from "./lean-direct-forge.ts";
@@ -53,9 +54,6 @@ export const ON_SPEC_BODY = renderPiSpec({
   criteria: [{ id: "AC1", text: "retries a transient failure twice", verify: "test" }],
 });
 
-/** What a case wants its fake child to leave on the tree: `path → contents`. */
-export type ChildWrites = Record<string, string>;
-
 /** The result of one driven visit. */
 export interface DirectCaseRun {
   result: RunLeanResult;
@@ -74,26 +72,6 @@ export interface DirectCaseRun {
   /** The repository this visit drove: the same handle a resume is handed back, so the chain shares
    *  one clone, and its `dispose` is the case's cleanup. */
   repository: ReturnType<typeof originRepo>;
-}
-
-/**
- * The child's hand: write the case's files into the worktree, the way a real seat leaves them —
- * untracked and unstaged. A case that wants to prove the fold REVERTS something can additionally
- * commit it first (`commitAsChild`), which is the only state a real child can hand the fold.
- */
-export function writeAsChild(wt: string, writes: ChildWrites): void {
-  for (const [rel, contents] of Object.entries(writes)) {
-    const abs = path.join(wt, rel);
-    mkdirSync(path.dirname(abs), { recursive: true });
-    writeFileSync(abs, contents);
-  }
-}
-
-/** The child committed its work itself (a real seat may): staged and committed on the run's branch. */
-export function commitAsChild(wt: string, writes: ChildWrites): void {
-  writeAsChild(wt, writes);
-  spawnGit(wt, "add", "--", ...Object.keys(writes));
-  spawnGit(wt, "commit", "-q", "-m", "child work");
 }
 
 /**
@@ -173,6 +151,13 @@ export async function runDirectCase(opts: {
   suiteFiles?: string[];
   /** Text the issue carries beside its spec block. */
   issueProse?: string;
+  /**
+   * Commit a `.pi/worktree-setup` at the base, so the roster's base checkout is provisioned through
+   * the HOOK path a real project's checkout goes through. The hook's body defaults to a no-op,
+   * which is what a row that only asks how the base's runner was addressed needs: a hook the
+   * fixture cannot answer would refuse the base run before the ask was ever submitted.
+   */
+  setupHook?: string;
   /** Drive `review` through this handler instead of the scripted verdict (a real review step). */
   review?: LeanHandlers["review"];
 }): Promise<DirectCaseRun> {
@@ -200,10 +185,20 @@ export async function runDirectCase(opts: {
           ...(opts.suiteFiles === undefined
             ? {}
             : {
-                files: Object.fromEntries(opts.suiteFiles.map(suiteFile)),
+                files: {
+                  ...Object.fromEntries(opts.suiteFiles.map(suiteFile)),
+                  // A row that asks how the base checkout's RUNNER was addressed still needs its
+                  // base checkout provisioned, so the hook it commits defaults to a no-op.
+                  ...(opts.setupHook === undefined
+                    ? {}
+                    : { ".pi/worktree-setup": `#!/bin/sh\n${opts.setupHook}\n` }),
+                },
                 // A suite is executable or the tier cannot start it; the mode is part of the base
                 // commit, not a later chmod, because the gate runs the base's own checkout too.
-                executable: opts.suiteFiles,
+                executable: [
+                  ...opts.suiteFiles,
+                  ...(opts.setupHook === undefined ? [] : [".pi/worktree-setup"]),
+                ],
               }),
         })
       : opts.resumeFrom.repository;
@@ -398,6 +393,10 @@ export async function runDirectCase(opts: {
           : {
               verifyDeps: {
                 ...((opts.telemetry as Record<string, unknown>) ?? {}),
+                // A case that brings its own executor still gets the base-probe answer it asked
+                // for: without this, a case that both names its gate executor and wants the tier
+                // probe answered green silently gets the raw executor, and its base tier runs for
+                // real rather than reading green.
                 ...(opts.baseTierGreen !== true
                   ? {}
                   : { exec: gateExec(opts.telemetry as { exec: never }) }),

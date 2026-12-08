@@ -85,8 +85,15 @@ export function recordingForge(
   });
 }
 
-/** A project command asked inside the base probe's own throwaway checkout. */
+/** A project command asked inside the base probe's own throwaway checkout.
+ *
+ *  The tree's name alone does not tell the tier's probe checkout apart from the ROSTER's base checkout:
+ *  both sit under `.worktrees/` ending `-base`, and only one of them is a tier probe the harness answers
+ *  without running. A roster run is the only base call that carries an `argv` (its rendered report
+ *  command), so a call with one goes through to the case's own executor. Without that, the wrapper
+ *  swallows the roster's base run and no row can observe what the base's runner was asked for. */
 function isBaseProbeCall(o: Record<string, unknown> | undefined): boolean {
+  if ((o as { argv?: unknown })?.argv !== undefined) return false;
   return String((o as { cwd?: string })?.cwd ?? "").includes("-base");
 }
 
