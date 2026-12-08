@@ -100,7 +100,7 @@ const { assert, failures } = makeAssert();
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const whole = await gate(
     { "roster@head": { ...red, failing: [FAILING_ID] }, "full@head": red },
-    { roster: "bash ./run-all.sh {dir} {report}" },
+    { verify: { roster: "bash ./run-all.sh {dir} {report}" } },
   );
   assert(
     whole.runs === "roster@head roster@base fast@head full@head full@head full@base",
@@ -123,7 +123,7 @@ const { assert, failures } = makeAssert();
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const notPytest = await gate(
     { "roster@head": { ...red, failing: [FAILING_ID] }, "full@head": red },
-    { test: "sh ./run-all.sh {file}" },
+    { verify: { test: "sh ./run-all.sh {file}" } },
   );
   assert(
     notPytest.runs === "roster@head roster@base fast@head full@head full@head full@base",

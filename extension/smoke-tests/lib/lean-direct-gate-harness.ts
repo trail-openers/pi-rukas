@@ -62,9 +62,9 @@ export const FULL = "pytest -q tests";
 
 export async function gate(
   answers: Partial<Record<Leg, Answer>>,
-  verify: Record<string, string> = {},
-  /** A base-commit `.pi/worktree-setup` body, for the rows whose base checkout must be provisioned. */
-  setupHook?: string,
+  /** The row's own `.pi/work.json` words beside the harness default, and a base-commit
+   *  `.pi/worktree-setup` body for the rows whose base checkout must be provisioned. */
+  opts: { verify?: Record<string, string>; setupHook?: string } = {},
 ): Promise<{
   runs: string;
   verify: Record<string, unknown>;
@@ -156,7 +156,7 @@ export async function gate(
             // `undefined` key, so a row cannot fall back by naming the absent one.
             test: "pytest -q {file}",
             testGlob: "*_test.ts",
-            ...verify,
+            ...opts.verify,
           },
           testDir: "tests",
         },
@@ -166,7 +166,7 @@ export async function gate(
           fetchIssueBody: async () => ON_SPEC_BODY,
         },
         suiteFiles: suiteFilesOf("tests/retry_test.ts"),
-        ...(setupHook === undefined ? {} : { setupHook }),
+        ...(opts.setupHook === undefined ? {} : { setupHook: opts.setupHook }),
       }),
   );
   const of = (steps: readonly { state: string; outcome?: unknown }[] | undefined) =>
@@ -191,7 +191,7 @@ export async function gate(
     runs: seen.join(" "),
     verify: direct,
     reloaded: of(loadRun(ran.repoRoot, ON_ISSUE)?.steps),
-    roster: (direct.directVerify ?? {}) as Record<string, unknown>,
+    roster: (of(ran.result.run.steps).projectRoster ?? {}) as Record<string, unknown>,
     baseAsk: {
       argv: ask,
       operands: ask.filter((w) => !REPORT_WORD.test(w) && w !== FULL.split(" ")[0]),

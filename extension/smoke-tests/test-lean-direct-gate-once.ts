@@ -13,7 +13,14 @@
  */
 import { buildDirectVerify, directVerifyProblem } from "../src/lean-direct-fields.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { FAILING_ID, checkRow, gate, type Row } from "./lib/lean-direct-gate-harness.ts";
+import {
+  FAILING_ID,
+  REPORT_WORD,
+  WHOLE_SUITE,
+  checkRow,
+  gate,
+  type Row,
+} from "./lib/lean-direct-gate-harness.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -63,7 +70,7 @@ const { assert, failures } = makeAssert();
     `(covering) (${String(covering.reloaded.fullSatisfiedBy)}: ${String(covering.verify.reason)})`,
   );
   const same = "pytest -q --junitxml=.lean-roster-report.xml tests";
-  const identical = await gate({}, { roster: same, full: same });
+  const identical = await gate({}, { verify: { roster: same, full: same } });
   checkRow(
     assert,
     "identical",
@@ -158,7 +165,7 @@ const { assert, failures } = makeAssert();
     // The narrowed base run named only the id it was handed, so the record's base figures are THAT
     // run's own: it names the failing id and its total is the count the narrowed run reported, not a
     // whole-suite total and not the number of ids the gate asked for.
-    isCount(roster.baseTotal) &&
+    Number.isSafeInteger(roster.baseTotal) &&
       roster.baseTotal >= 1 &&
       roster.baseTotal < 3 &&
       Number(r.verify.baseFailedCount ?? -99) <= roster.baseTotal,
@@ -187,7 +194,7 @@ const { assert, failures } = makeAssert();
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const whole = await gate(
     { "roster@head": { ...red, failing: [FAILING_ID] }, "full@head": red },
-    { roster: "bash ./run-all.sh {dir} {report}" },
+    { verify: { roster: "bash ./run-all.sh {dir} {report}" } },
   );
   assert(
     whole.runs === "roster@head roster@base fast@head full@head full@head full@base",
@@ -210,7 +217,7 @@ const { assert, failures } = makeAssert();
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const notPytest = await gate(
     { "roster@head": { ...red, failing: [FAILING_ID] }, "full@head": red },
-    { test: "sh ./run-all.sh {file}" },
+    { verify: { test: "sh ./run-all.sh {file}" } },
   );
   assert(
     notPytest.runs === "roster@head roster@base fast@head full@head full@head full@base",
@@ -263,7 +270,7 @@ const { assert, failures } = makeAssert();
 {
   const r = await gate(
     { "full@head": { code: 1, out: "FAILED tests/y.py::z" } },
-    { roster: "pytest -q unit --junitxml {report} {dir}", full: "pytest -q" },
+    { verify: { roster: "pytest -q unit --junitxml {report} {dir}", full: "pytest -q" } },
   );
   checkRow(
     assert,
