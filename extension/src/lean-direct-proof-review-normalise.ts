@@ -16,7 +16,11 @@
  * meaning: an unlabelled `Regression: x` or "this change drops data" is not seen.
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
-import { deniesFindingKeywordLine, deniesFindingValue } from "./lean-direct-proof-denial.ts";
+import {
+  deniesFindingKeywordLine,
+  deniesFindingValue,
+  isDenialLine,
+} from "./lean-direct-proof-denial.ts";
 
 /** What the repair did to a reply, and the lines it skipped, as written. */
 export interface ProofNormalised {
@@ -74,10 +78,13 @@ const FOUND_NOTHING =
   /^[-*\s]*I (?:checked|read|reviewed|ran|tested|inspected) (?:(?!\b(?:which|that|but|because|where|is|are|was|were)\b)[^.,;:!?])* and found (?:nothing|no (?:findings?|defects?|issues?|bugs?|problems?))\.?$/i;
 
 /** A value that is one of the four severities: what a severity label leaves when it names nothing,
- *  which is a heading (`### HIGH`), not a denial. */
+ *  which is a heading (`### HIGH`), not a denial. A line that leaves nothing to run is not a clean
+ *  review, so such a value states a finding rather than denying one. */
 const BARE_LABEL = /^[\W_]*(?:critical|high|medium|low|blocker|p[0-4]|sev[- ]?[0-4])[\W_]*$/i;
 /** Whether a line opens (after a bullet, a list number or emphasis) with the finding keyword. */
 const LOOKS_LIKE_FINDING = /^\W*(?:\d+[.)]\s*(?:\*+\s*)?)?(?:critical\s+)?findings?\b/i;
+/** A markdown table row that names a finding — shaped like one, however it is dressed. */
+const FINDING_TABLE_ROW = /^\s*\|.*finding/i;
 /** `Issue #7 (high priority) is delivered correctly.`: the issue under review, and nothing else. */
 const ISSUE_DONE = new RegExp(
   `^[-*\\s]*Issue #?\\d+ [([]${LEVEL} priority[)\\]] is (?:delivered|done|fixed|implemented|resolved)(?: (?:correctly|fully|as asked))?\\.?$`,
@@ -91,20 +98,12 @@ const ISSUE_DONE = new RegExp(
  * states a finding.
  */
 export function statesFinding(line: string): boolean {
-  // Only a keyword that a value follows on the same line denies (`Findings: none - no defect
-  // provable`). A keyword that ends the line (`Findings:`, `**Findings`) is a heading, and what it
-  // states is whatever stands under it — a heading never clears a reply by itself.
-  // Only a keyword that carries a value on its own line denies (`Findings: none - no defect
-  // provable`). A keyword that ends the line (`Findings:`, `**Findings`) is a heading, and what it
-  // states is whatever stands under it: a heading never clears a reply by itself.
+  // A keyword that ends the line carries no value of its own, so it matches nothing below: `Findings:`
+  // and `**Findings` are headings, and what a heading states is whatever stands under it. A keyword
+  // whose whole value is a bare severity (`Findings: HIGH`) leaves no check to run and is held too.
   if (LOOKS_LIKE_FINDING.test(line)) {
     const value = KEYWORD_VALUE.exec(line)?.[1];
-    if (
-      value !== undefined &&
-      !BARE_LABEL.test(value) &&
-      !LABEL_END.test(line) &&
-      deniesFindingValue(value)
-    )
+    if (value !== undefined && !BARE_LABEL.test(value) && !deniesFindingKeywordLine(line))
       return false;
   }
   const led = LED.exec(line) ?? GRADED.exec(line);
@@ -114,8 +113,7 @@ export function statesFinding(line: string): boolean {
     // (`CRITICAL: none, HIGH: 0`), or the sentinel with the reviewer's commentary after it (`Low:
     // nothing to report.`, `HIGH: none - no defect provable`). A value that asserts behaviour
     // (`HIGH: none - the parser drops x`, `HIGH: x`) states a finding.
-    if (TALLY.test(value) || (deniesFindingValue(value) && !BARE_LABEL.test(value)))
-      return false;
+    if (TALLY.test(value) || (deniesFindingValue(value) && !BARE_LABEL.test(value))) return false;
   }
   if (FOUND_NOTHING.test(line) || ISSUE_DONE.test(line)) return false;
   return led !== null || [KIND_LED, TAG, TOLD].some((shape) => shape.test(line));
@@ -166,6 +164,11 @@ const upperSeverity = (line: string): string =>
   line.replace(/^FINDING: (?:critical|high|medium|low)(?= \|)/i, (m) =>
     m.startsWith("FINDING: ") ? m.toUpperCase() : m,
   );
+
+/** Whether a would-be denial is one once the closed repairs are applied: bold and case come off a line
+ *  before it is judged, so `**FINDING:** none` is a denial only with the bold around it gone. */
+const deniedLine = (line: string): boolean =>
+  isDenialLine(line) || isDenialLine(upperSeverity(unbold(line)));
 
 /**
  * The one skippable heading: `Findings`, `Findings:`, `Findings (...):` or `Findings, ...:`, the last
@@ -228,18 +231,29 @@ export function normaliseProofLines(
   const lines = raw.map((line) => {
     const plain = unbold(line);
     const fixed = upperSeverity(plain);
-    if (fixed === line || !reads(fixed)) return line;
+    if (fixed === line || (!reads(fixed) && !deniedLine(fixed))) return line;
     if (plain !== line) kinds.add("bold");
     if (fixed !== plain) kinds.add("case");
     return fixed;
   });
   const skipped: string[] = [];
   const at = lines.findIndex(isHeading);
-  if (at >= 0 && coversOnlyFindings(lines, at, reads, done)) {
+  // The one denial that clears a reply is the reply's ONLY finding-shaped line: beside any other line
+  // shaped like a finding — grammar-valid or not — the keyword keeps the shape that makes the reply
+  // unreadable, so a sentinel can never launder a finding into a clean review.
+  const shaped = (l: string): boolean => LOOKS_LIKE_FINDING.test(l) || FINDING_TABLE_ROW.test(l);
+  const denials = lines.filter((l) => isDenialLine(l) || isDenialLine(upperSeverity(unbold(l))));
+  const onlyDenial =
+    denials.length === 1 && lines.filter(shaped).length === 1 ? (denials[0] as string) : undefined;
+  if (
+    at >= 0 &&
+    (lines[at] as string) !== onlyDenial &&
+    coversOnlyFindings(lines, at, reads, done)
+  ) {
     kinds.add("heading");
     skipped.push(...lines.splice(at, 1));
   }
-  const denied = lines.some(reads) ? undefined : deniedSection(lines);
+  const denied = lines.some(reads) || onlyDenial !== undefined ? undefined : deniedSection(lines);
   if (denied !== undefined) {
     kinds.add("heading");
     skipped.push(...lines.splice(...denied).filter((l) => l !== ""));
@@ -266,6 +280,4 @@ export function normalisedNote(notes: readonly (ProofNormalised | undefined)[]):
 /** The finding keyword, the punctuation that announces a value, and the value after it (`Findings: none
  *  - no defect provable`). A keyword that ends the line carries no value and matches nothing. */
 const KEYWORD_VALUE =
-  /^\W*(?:\d+[.)]\s*(?:\*+\s*)?)?(?:critical\s+)?findings?\b[*_\s]*[:\-\u2013\u2014]([^]*[^]*?)$/;
-/** A line whose value is closed by the keyword's own punctuation and nothing else (`Findings:`). */
-const LABEL_END = /^\W*(?:\d+[.)]\s*(?:\*+\s*)?)?(?:critical\s+)?findings?\b[*_\s]*[:\-\u2013\u2014][\W_]*$/i;
+  /^\W*(?:\d+[.)]\s*(?:\*+\s*)?)?(?:critical\s+)?findings?\b[*_\s]*[:\-\u2013\u2014](.+)$/;

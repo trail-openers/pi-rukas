@@ -18,8 +18,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } fr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { FORGE_CONFIG_DIR_VARS } from "./child-forge-env.ts";
-import { isDenialLine } from "./lean-direct-proof-denial.ts";
 import { execp } from "./exec.ts";
+import { isDenialLine } from "./lean-direct-proof-denial.ts";
 import { type ProofRunRecord, runRecord } from "./lean-direct-proof-record.ts";
 import {
   type ProofNormalised,
@@ -104,11 +104,15 @@ export function parseProofReply(text: string): ProofReply {
   const last = [...raw].reverse().find((l) => l !== "");
   if (last !== REVIEW_DONE) return { ok: false, why: `the last line is not "${REVIEW_DONE}"` };
   const { lines, normalised } = normaliseProofLines(raw, inGrammar, REVIEW_DONE);
+  // The keyword with the none sentinel as its value denies the finding outright. It is read as no
+  // finding only while it is the reply's only denial line: a second line shaped like a finding that the
+  // grammar cannot read keeps the reply unreadable, and a line whose value asserts behaviour is never a
+  // denial at all. A grammar-valid finding beside the sentinel is read and run, so it never launders.
+  const denials = lines.filter(isDenialLine);
+  const exempt = new Set(denials.length === 1 ? denials : []);
   const findings: ProofFinding[] = [];
   for (const line of lines) {
-    // The finding keyword with the none sentinel as its value denies the finding outright, so the
-    // grammar is not asked to read it. One word that asserts behaviour and the line stays a finding.
-    if (isDenialLine(line) || !shapedLikeFinding(line)) continue;
+    if (exempt.has(line) || !shapedLikeFinding(line)) continue;
     const finding = readFindingLine(line);
     if (finding === undefined)
       return { ok: false, why: `an unreadable finding line: ${line.slice(0, 160)}` };
@@ -160,8 +164,12 @@ export function proofReplyEvidence(text: string): {
   const valid: ProofFinding[] = [];
   const raw = text.split("\n").map((l) => l.trim());
   const { lines, normalised } = normaliseProofLines(raw, inGrammar, REVIEW_DONE);
+  // The same one-denial rule as `parseProofReply`, in the same words, so the two readers can never
+  // disagree on what is finding-shaped — the fixed point the re-ask's `heldTo` is judged against.
+  const denials = lines.filter(isDenialLine);
+  const exempt = new Set(denials.length === 1 ? denials : []);
   for (const line of lines) {
-    if (isDenialLine(line) || !shapedLikeFinding(line)) continue;
+    if (exempt.has(line) || !shapedLikeFinding(line)) continue;
     shaped++;
     const finding = readFindingLine(line);
     if (finding !== undefined) valid.push(finding);
