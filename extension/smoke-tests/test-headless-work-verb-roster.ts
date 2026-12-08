@@ -227,11 +227,24 @@ assert(
     path.resolve(import.meta.dirname, "..", "src", "lean", "command-work-registration.ts"),
     "utf8",
   );
+  // #2932 — the classic-flag rule moved to the leaf both lean entries share
+  // (`lean/classic-flags.ts`), so the agent-callable start judges its arguments
+  // by the same list and answers with the same sentence. Two copies of the list
+  // is how one entry began accepting what the other refused.
+  const classicFlagsSource = readFileSync(
+    path.resolve(import.meta.dirname, "..", "src", "lean", "classic-flags.ts"),
+    "utf8",
+  );
   assert(
     /pi\.registerCommand\("work"/.test(leanSource) &&
       /pi\.registerCommand\("work-lean"/.test(leanSource) &&
-      /const CLASSIC_ONLY = \["--restart", "--merge", "--allow-protected"\]/.test(leanSource),
-    "the lean work registration registers /work and /work-lean and refuses the classic flags",
+      /import \{ classicFlagRefusal, classifyWorkArgs \} from "\.\/classic-flags\.ts"/.test(
+        leanSource,
+      ) &&
+      /const CLASSIC_ONLY = \["--restart", "--merge", "--allow-protected"\]/.test(
+        classicFlagsSource,
+      ),
+    "the lean work registration registers /work and /work-lean and refuses the classic flags (the rule and the refusal sentence live in lean/classic-flags.ts)",
   );
   assert(
     /name === "work-classic"/.test(commandsSource) && /case "work-classic":/.test(commandsSource),

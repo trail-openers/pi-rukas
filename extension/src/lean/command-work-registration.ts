@@ -14,7 +14,7 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 // The rule lives in a leaf so the agent-callable start (`../lean-tool.ts`) judges its own
 // arguments by the same list and answers with the same sentence.
 import { classicFlagRefusal, classifyWorkArgs } from "./classic-flags.ts";
-import { runWorkLean } from "./command.ts";
+import { type RunLean, runWorkLean } from "./command.ts";
 
 export { classifyWorkArgs } from "./classic-flags.ts";
 
@@ -28,6 +28,15 @@ export { classifyWorkArgs } from "./classic-flags.ts";
  * naming `/work-classic`, because the lean engine has no such switch; all three
  * belong to the bridge verb, whose parser is unchanged.
  */
+// #2932 — the slash arm's engine seam. `runLeanCommand` resolves `runWorkLean`
+// through this module-level indirection so the two entries can be driven by ONE
+// injected runner: a test installs a spy here and restores it when done. An
+// unset binding is the real engine, so nothing but a test can change what runs.
+let liveRunWorkLean: RunLean | undefined;
+const engineForTests: RunLean = (repoRoot, issue, opts) =>
+  (liveRunWorkLean ?? runWorkLean)(repoRoot, issue, opts);
+
+/** Registers the `/work` and `/work-lean` handlers over the seam above. */
 export function registerWorkLeanCommand(pi: ExtensionAPI): void {
   pi.registerCommand("work-lean", {
     description: "<issue> [--timeout <minutes>] — run the lean /work engine (pi-spec v1 contract).",
@@ -62,6 +71,11 @@ export function registerWorkLeanCommand(pi: ExtensionAPI): void {
   });
 }
 
+/** Installs a spy as the slash arm's engine, so one runner can drive both entries. */
+export function installSlashRunForTests(run: RunLean | undefined): void {
+  liveRunWorkLean = run;
+}
+
 /** One interactive lean run, driven from a slash command's argument string. */
 async function runLeanCommand(
   args: string,
@@ -93,7 +107,7 @@ async function runLeanCommand(
   const { resolveRepoRoot } = await import("../work-entry.ts");
   const repoRoot = await resolveRepoRoot(ctx.cwd);
   try {
-    const { summary } = await runWorkLean(repoRoot, issue, { timeoutMs });
+    const { summary } = await engineForTests(repoRoot, issue, { timeoutMs });
     ctx.ui.notify(summary, "info");
   } catch (err) {
     ctx.ui.notify(`work-lean #${issue} failed: ${(err as Error).message}`, "error");

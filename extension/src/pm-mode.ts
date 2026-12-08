@@ -29,8 +29,8 @@ let pmModeActive = false;
  * full doctrine adds nothing.
  *
  * Tool stripping (setActiveTools) is handled by `stripPmTools` in commands.ts,
- * called immediately after armPmMode in every caller.  This separation keeps
- * pm-mode.ts free of ExtensionAPI dependencies.
+ * called immediately after armPmMode in every caller — including
+ * `start_work_driver`, which arms both before it launches its lean run.
  */
 export function armPmMode(): void {
   if (!pmModeActive) doctrineFirstTurnPending = true;
