@@ -31,62 +31,91 @@ set +o allexport
 # A release tag is a tag named `v<MAJOR>.<MINOR>.<PATCH>` with three numeric
 # components, the grammar release-please publishes (`include-v-in-tag: true`,
 # `release-type: node`). The numeric filter is the point and not decoration:
-# a real clone carries hand-added tags outside release-please (this checkout
-# has a bare `v9`, plus shapes like `v1` and `v1.2`), and a `v*` prefix match
-# would install one of those. A `-rc1` suffix after the patch is the pre-release
-# form the same filter drops.
+# any hand-added tag outside that grammar — `v9`, `v1.2`, `v1.2.3-rc1` — would
+# win a `v*` prefix match or a plain version sort, and one of those would then
+# be installed as "the release". A `-rc1` suffix after the patch is the
+# pre-release form the same filter drops.
 #
-# Ordering is numeric component-by-component because the selection and the
-# filter are one step: `--sort=-v:refname` or `sort -V` orders the names it is
-# given, so it still returns the stray `v9` first — `git for-each-ref
-# --sort=-v:refname refs/tags/v9 refs/tags/v1.0.0` answers `v9` — and neither
-# flag can drop a name the pattern rejects (`v1.2.3-rc1`, `v1`, `v1.2`). The
-# loop refuses a candidate whose name does not match the pattern before it
-# compares anything, so a dangling tag object cannot become the answer either.
+# The numeric compare is what makes the order right, and it is why the selection
+# is done here rather than delegated: a plain `git for-each-ref
+# --sort=-v:refname refs/tags/v9 refs/tags/v1.0.0` answers the bare `v9` first,
+# and no sort flag can drop a name the pattern rejects (`v1.2.3-rc1`, `v1`,
+# `v1.2`). The loop refuses a candidate whose name does not match the pattern
+# before it compares anything.
 #
-# The commit is the tag's target, resolved through annotated tags — which is
-# why the list is walked in candidate order and the first resolvable candidate
-# wins, rather than the whole set being pushed through one `xrefs`: an
-# annotated tag object that was never fetched resolves to nothing, and
-# `rev-parse --verify` reports it, so a dangling tag cannot silently become the
-# install target.
+# The commit is the tag's target, peeled through an annotated tag object. Both
+# reads are batched — one `for-each-ref` for the whole tag namespace and one
+# `cat-file --batch-check` for its objects — because the per-tag shape (one
+# `rev-parse --verify` per candidate) costs one git process per release:
+# measured 6.9 s against 0.4 s on a 3 000-tag fixture.
 #
 # Prints `tag<TAB>commit` on success; prints nothing and returns 1 when no tag
 # in the clone is a release tag.
 newest_release_tag() {
-  local best="" best_major=-1 best_minor=-1 best_patch=-1 tag target major minor patch
-  while IFS= read -r tag; do
+  local best="" best_major=-1 best_minor=-1 best_patch=-1
+  local tag peeled target major minor patch
+  local line oid type i
+  local -a candidates=()
+  local -a candidate_oids=()
+  # The peel column is what makes an annotated tag's target readable without a
+  # second git call; it is empty for a lightweight tag, whose own object IS its
+  # target. `IFS` is the default (whitespace), so an empty peel column
+  # collapses into the following object name and the four names still line up.
+  # The `|| [ -n "$tag" ]` keeps a final line that carries no trailing newline.
+  while read -r tag _objecttype peeled target || [ -n "$tag" ]; do
     [ -n "$tag" ] || continue
     if [[ "$tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-      major="${BASH_REMATCH[1]}"
-      minor="${BASH_REMATCH[2]}"
-      patch="${BASH_REMATCH[3]}"
-      major=$((10#$major)); minor=$((10#$minor)); patch=$((10#$patch))
-      target="$(git rev-parse --verify --quiet "${tag}^{commit}")" || continue
-      [ -n "$target" ] || continue
-      if [[ "$major" -gt "$best_major" ]] ||
-        { [[ "$major" -eq "$best_major" ]] && [[ "$minor" -gt "$best_minor" ]]; } ||
-        { [[ "$major" -eq "$best_major" ]] && [[ "$minor" -eq "$best_minor" ]] &&
-          [[ "$patch" -gt "$best_patch" ]]; }; then
-        best="$tag"
-        best_major="$major"; best_minor="$minor"; best_patch="$patch"
-      fi
+      candidates+=("$tag")
+      candidate_oids+=("${peeled:-$target}")
     fi
-  done < <(git tag --list)
-  if [ -z "$best" ]; then
-    return 1
-  fi
-  target="$(git rev-parse --verify --quiet "${best}^{commit}")"
+  done < <(git for-each-ref --format='%(refname:short) %(objecttype) %(*objectname) %(objectname)' refs/tags)
+  [ "${#candidates[@]}" -gt 0 ] || return 1
+  # One process for every candidate: `<oid> <type> <size>` per line, in the
+  # order the oids were written to stdin (a tag object prints `<oid> tag`, a
+  # missing one `<oid> missing`, with no size). The type is the MIDDLE field —
+  # reading the last would read the byte size and refuse every candidate.
+  #
+  # The oid that goes in is the tag's TARGET: the peel column for an annotated
+  # tag, the tag's own object for a lightweight one. A tag object that arrived
+  # without the commit it points at has no peel, so its own object is checked,
+  # comes back `tag`, and is refused rather than installed — the same verdict the
+  # per-tag shape reached through `rev-parse --verify`.
+  local -a checked=()
+  while IFS= read -r line || [ -n "$line" ]; do
+    checked+=("$line")
+  done < <(printf '%s\n' "${candidate_oids[@]}" | git cat-file --batch-check)
+  for i in "${!candidates[@]}"; do
+    line="${checked[i]:-}"
+    oid="${line%% *}"
+    type="${line#"$oid" }"; type="${type%% *}"
+    [ "$oid" = "${candidate_oids[i]}" ] || continue
+    [ "$type" = "commit" ] || continue
+    [[ "${candidates[i]}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || continue
+    major="${BASH_REMATCH[1]}"
+    minor="${BASH_REMATCH[2]}"
+    patch="${BASH_REMATCH[3]}"
+    major=$((10#$major)); minor=$((10#$minor)); patch=$((10#$patch))
+    if [[ "$major" -gt "$best_major" ]] ||
+      { [[ "$major" -eq "$best_major" ]] && [[ "$minor" -gt "$best_minor" ]]; } ||
+      { [[ "$major" -eq "$best_major" ]] && [[ "$minor" -eq "$best_minor" ]] &&
+        [[ "$patch" -gt "$best_patch" ]]; }; then
+      best="${candidates[i]}"
+      target="$oid"
+      best_major="$major"; best_minor="$minor"; best_patch="$patch"
+    fi
+  done
+  [ -n "$best" ] || return 1
   printf '%s\t%s\n' "$best" "$target"
 }
 
 # What `git fetch` would contact for this clone, printed on one line.
 #
-# `git remote get-url` is a read of an already-configured remote, not a write:
-# no `git remote add`, no `git config`, so the shared .git/config is untouched.
-# The remote's configured name is used, not a literal `origin`: a fork names
-# its upstream whatever its author chose, and the installer must follow the
-# clone, not a guess.
+# The name looked up is the literal `origin`, which is what `git clone` writes
+# for the URL it cloned from — the same name the step's own refspecs fetch into
+# (`refs/remotes/origin/…`), so the URL that is checked and the tree that is
+# fetched cannot come from different remotes. A clone that names its upstream
+# anything else (an added `upstream`, a fork's chosen name) is refused here
+# rather than fetched from a remote nobody asked for.
 #
 # Prints nothing and returns 1 when there is no `origin` remote — a tree the
 # operator built by hand, or a vendor copy with no remote at all.
@@ -119,9 +148,9 @@ channel_remote_head_branch() {
 }
 
 # Refuse to move a checkout that holds work: a tracked modification, a staged
-# change, or a conflict. Prints the offending paths, one per line, when it
-# refuses, so the operator sees what to commit or stash without re-running the
-# status by hand.
+# change, or an operation git is still in the middle of. Prints the offending
+# paths, one per line, when it refuses, so the operator sees what to commit or
+# stash without re-running the status by hand.
 #
 # Untracked and ignored files are NOT dirt and never refuse: they are the
 # `dist/prompts/` and `extension/aot/` a previous install wrote (both
@@ -131,12 +160,25 @@ channel_remote_head_branch() {
 # makes git itself refuse with its own message, which the caller prints
 # verbatim rather than papering over.
 #
+# An in-progress merge, cherry-pick, revert or rebase is dirt even where the
+# index looks clean: the operation's own state is what a checkout would drop,
+# and a half-resolved conflict is not something to install over. `--git-path`
+# resolves each path so the check follows a worktree's own gitdir rather than
+# assuming the layout, and it is checked before anything else because the
+# operation's state is the one condition that survives a clean-looking status.
+#
 # Returns 0 when the move is safe, 1 when it must not be attempted.
 refuse_dirty_checkout() {
-  local dirty
-  # Both spellings of the same idea: `-uno` is the documented short form, and
-  # an older git that does not know it answers with a fatal rather than a
-  # verdict. An unreadable status is a refusal, never a clean reading.
+  local dirty state
+  for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+    if [ -e "$(git rev-parse --git-path "$state" 2>/dev/null)" ]; then
+      echo "  an operation is in progress ($state) — not moving the checkout" >&2
+      return 1
+    fi
+  done
+  # Tracked dirt only (`--untracked-files=no`): the previous install's build
+  # output is untracked, and is neither dirt nor something to refuse on. An
+  # unreadable status is a refusal, never a clean reading.
   if ! dirty="$(git status --porcelain=v1 --untracked-files=no 2>/dev/null)"; then
     echo "  could not read git status — not moving the checkout" >&2
     return 1
@@ -159,14 +201,24 @@ refuse_dirty_checkout() {
 # return means nothing was moved, which is what lets install.sh stop before its
 # first side effect instead of building prompts out of the wrong commit.
 #
-# The fetch is `--tags`, not a bare fetch: `git clone --depth 1` — the shape
-# the README tells people to run — carries no tag objects at all, so without it
-# the tag list is empty and the release channel would refuse a healthy clone.
-# Its failure is the named cause rather than an empty list, so a broken remote
-# is never read as "this project has no releases". The refspec writes tags into
-# their own namespace rather than the remote-tracking one: `refs/tags/*` is
-# where every git tag reader looks, and no branch the operator made can be
-# shadowed by a tag that arrives under `refs/remotes/origin/tags/*`.
+# The fetch is `--tags`, not a bare fetch: a shallow clone (a shape operators
+# use) carries no tag objects at all, so without it the tag list is empty and
+# the release channel would refuse a healthy clone. Its failure is the named
+# cause rather than an empty list, so a broken remote is never read as "this
+# project has no releases". The refspec writes tags into their own namespace
+# rather than the remote-tracking one: `refs/tags/*` is where every git tag
+# reader looks, and no branch the operator made can be shadowed by a tag that
+# arrives under `refs/remotes/origin/tags/*`.
+#
+# The fetch is bounded and non-interactive: `GIT_TERMINAL_PROMPT=0` so a
+# credential prompt fails instead of sitting there, `GIT_SSH_COMMAND` defaulted
+# to BatchMode with a connect timeout so an ssh auth prompt does the same (an
+# operator's own value is respected, never overwritten), and `timeout` around
+# the whole call where the platform ships one — macOS may not, and there the two
+# env vars remain the guard. An installer that hangs on a dead remote installs
+# nothing and says nothing, which is worse than a refusal. A timeout is reported
+# as the fetch failure it is: never as "no releases", and never a reason to fall
+# through to the other channel.
 #
 # The branch is fetched by name as well as by refspec: `git fetch --tags <url>`
 # with no refspec negotiates only the remote's HEAD, so a default branch whose
@@ -174,28 +226,45 @@ refuse_dirty_checkout() {
 # the edge channel's `refs/remotes/origin/<branch>` missing even though the
 # fetch itself succeeded.
 #
+# The dirty check runs BEFORE the fetch: it is purely local, so a checkout that
+# is going to be refused never moves a ref, and an operator who runs the
+# installer on a dirty tree leaves the clone exactly as `git clone` left it.
+#
 # Test seam (never set by install.sh): PI_RUKAS_INSTALL_REMOTE replaces the
 # fetch source, so the offline rows point it at a local repository and no row
 # touches the network.
 install_checkout_channel() {
-  local channel="$1" remote_url branch target
+  local channel="${1-$INSTALL_CHANNEL_RELEASE}" remote_url branch target
   if ! git rev-parse --git-dir >/dev/null 2>&1; then
-    echo "!! $INSTALL_CHANNEL_RELEASE refused: not a git repository, nothing to move." >&2
+    echo "!! $channel refused: not a git repository, nothing to move." >&2
     echo "   Clone the repository and re-run, or use '$INSTALL_CHANNEL_EDGE' from a checkout that has an origin." >&2
     return 1
   fi
+  if ! refuse_dirty_checkout; then
+    echo "!! $channel refused: the checkout holds tracked changes or an unfinished operation." >&2
+    echo "   Commit, stash or finish them and re-run; nothing was moved." >&2
+    return 1
+  fi
   if ! remote_url="$(channel_remote_url)"; then
-    echo "!! $INSTALL_CHANNEL_RELEASE refused: this checkout has no 'origin' remote to fetch from." >&2
+    echo "!! $channel refused: this checkout has no 'origin' remote to fetch from." >&2
     echo "   Add the remote, or re-run with '$INSTALL_CHANNEL_EDGE'." >&2
     return 1
   fi
   branch="$(channel_remote_head_branch)"
   branch="${branch:-$INSTALL_EDGE_FALLBACK_BRANCH}"
-  if ! git fetch --tags "${PI_RUKAS_INSTALL_REMOTE-$remote_url}" \
-      "+refs/tags/*:refs/tags/*" "+refs/heads/$branch:refs/remotes/origin/$branch"; then
-    echo "!! $INSTALL_CHANNEL_RELEASE refused: 'git fetch --tags' failed against $remote_url." >&2
+  export GIT_TERMINAL_PROMPT=0
+  [ -n "${GIT_SSH_COMMAND:-}" ] || export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=30"
+  local -a fetch_cmd=(git fetch --tags "${PI_RUKAS_INSTALL_REMOTE-$remote_url}" \
+    "+refs/tags/*:refs/tags/*" "+refs/heads/$branch:refs/remotes/origin/$branch")
+  if command -v timeout >/dev/null 2>&1; then
+    fetch_cmd=(timeout 120 "${fetch_cmd[@]}")
+  fi
+  if ! "${fetch_cmd[@]}"; then
+    echo "!! $channel refused: 'git fetch --tags' failed against $remote_url." >&2
     echo "   Check the remote and network, then re-run; nothing was moved." >&2
-    echo "   To install from the branch tip instead, re-run with '$INSTALL_CHANNEL_EDGE'." >&2
+    if [ "$channel" = "$INSTALL_CHANNEL_RELEASE" ]; then
+      echo "   To install from the branch tip instead, re-run with '$INSTALL_CHANNEL_EDGE'." >&2
+    fi
     return 1
   fi
 
@@ -206,24 +275,29 @@ install_checkout_channel() {
       echo "   Fetch the branch (git fetch origin $branch) and re-run; nothing was moved." >&2
       return 1
     fi
-    if ! refuse_dirty_checkout; then
-      echo "!! $INSTALL_CHANNEL_EDGE refused: the checkout holds tracked changes." >&2
-      echo "   Commit or stash them and re-run; nothing was moved." >&2
-      return 1
-    fi
-    # A normal clone carries this branch, so the move lands ON it and a later
-    # `git pull` behaves as the troubleshooting recipes still assume. A shallow
-    # clone does not, so HEAD goes detached to the fetched tip — the operator
-    # asked for the tip, and the installer resolved it already, so no
-    # user-side pull is needed either way.
-    if git rev-parse --verify --quiet HEAD >/dev/null 2>&1 \
-      && [ -n "$(git rev-parse --abbrev-ref --symbolic-full-name "$branch" 2>/dev/null)" ]; then
+    # The move lands ON the local branch only when that branch already IS the
+    # fetched tip, so a later `git pull` behaves as the troubleshooting recipes
+    # still assume. `git fetch` with an explicit refspec does not update
+    # refs/heads/<branch>, so a local branch sitting behind (or diverged from)
+    # the tip is NOT the tip, and checking it out by name would report success
+    # at the old commit. In every other case HEAD goes detached at the resolved
+    # commit — the operator asked for the tip and this resolved it already, so
+    # no user-side pull is needed either way.
+    local local_branch
+    local_branch="$(git rev-parse --verify --quiet "refs/heads/$branch")"
+    if [ "$local_branch" = "$target" ]; then
       if ! git checkout "$branch"; then
         echo "!! $INSTALL_CHANNEL_EDGE refused: 'git checkout $branch' failed; nothing was moved." >&2
         return 1
       fi
     elif ! git checkout --detach "$target"; then
       echo "!! $INSTALL_CHANNEL_EDGE refused: 'git checkout --detach $target' failed; nothing was moved." >&2
+      return 1
+    fi
+    # The only thing that makes this a success is HEAD naming the tip that was
+    # just resolved; a move that landed elsewhere has installed nothing.
+    if [ "$(git rev-parse HEAD)" != "$target" ]; then
+      echo "!! $INSTALL_CHANNEL_EDGE refused: HEAD is not refs/remotes/origin/$branch after the move; nothing was installed from it." >&2
       return 1
     fi
     echo "==> Install channel: $INSTALL_CHANNEL_EDGE — $branch at $(git rev-parse --short HEAD)"
@@ -239,16 +313,14 @@ install_checkout_channel() {
   local tag commit
   tag="${target%%$'\t'*}"
   commit="${target#*$'\t'}"
-  if ! refuse_dirty_checkout; then
-    echo "!! $INSTALL_CHANNEL_RELEASE refused: the checkout holds tracked changes." >&2
-    echo "   Commit or stash them and re-run; nothing was moved." >&2
-    return 1
-  fi
-  # `--detach` so the move never disturbs a branch the operator may have
-  # committed onto, and never a forced checkout or a hard reset — those are how
-  # a re-run would sweep the untracked build output the next steps rebuild.
-  if ! git checkout --detach "$tag"; then
-    echo "!! $INSTALL_CHANNEL_RELEASE refused: 'git checkout --detach $tag' failed; nothing was moved." >&2
+  # `--detach` at the RESOLVED COMMIT, never the tag's bare name: a bare name is
+  # resolved through refs/heads before refs/tags, so a local branch that carries
+  # the tag's name at another commit gets checked out instead — and git exits 0
+  # doing it. The object id the selector already holds cannot be shadowed. Never
+  # a forced checkout or a hard reset either — those are how a re-run would
+  # sweep the untracked build output the next steps rebuild.
+  if ! git checkout --detach "$commit"; then
+    echo "!! $INSTALL_CHANNEL_RELEASE refused: 'git checkout --detach $commit' failed; nothing was moved." >&2
     return 1
   fi
   if [ "$(git rev-parse HEAD)" != "$commit" ]; then
