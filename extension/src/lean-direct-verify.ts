@@ -194,8 +194,18 @@ export async function directVerifyOutcome(
     const why = clock.why();
     return refused(name, also === undefined ? why : `${why}; ${also}`);
   };
-  // Seconds per leg that started: opening a leg closes the one before it.
+  // Seconds per leg that started: opening a leg closes the one before it. The roster's own three
+  // figures (head run, base run, edited-file base re-runs) are said by the roster as each ends, so a
+  // reader can tell a head-red gate's base run from one that was never paid for.
   const legSeconds: Record<string, number> = {};
+  const rosterLeg = (seconds: { head?: number; base?: number; edited?: number }): void => {
+    for (const [which, value] of Object.entries(seconds)) {
+      if (value === undefined) continue;
+      // The combined `roster` figure stays what it was — the whole leg, as every reader before the
+      // split wrote it — and the three figures beside it say which part of it cost what.
+      legSeconds[`roster${which[0]?.toUpperCase() ?? ""}${which.slice(1)}`] = value;
+    }
+  };
   let open: { name: string; at: number } | undefined;
   const mark = (name?: string): void => {
     if (open !== undefined)
@@ -255,6 +265,7 @@ export async function directVerifyOutcome(
       timeoutMs: Math.max(1, Math.min(timeoutMs, Math.floor(left() / 2))),
       config: config.verify,
       fullTier: config.verify.full,
+      legSeconds: rosterLeg,
     }).catch((err: unknown) => ({
       status: "none" as const,
       reason: (err as Error)?.message ?? String(err),

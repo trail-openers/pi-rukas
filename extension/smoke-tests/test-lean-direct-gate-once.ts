@@ -42,42 +42,81 @@ interface Answer {
   killed?: boolean;
   /** The report's failing tests; `a` and `b` are the suite. `null` writes no report. */
   failing?: string[] | null;
+  /** A base leg whose report names `a`/`b` rather than the ids it was handed. */
+  ids?: boolean;
   out?: string;
 }
 type Leg = "roster@head" | "roster@base" | "fast@head" | "full@head" | "full@base";
 
-const ROSTER = "pytest -q --junitxml {report} {dir}";
+/** One narrowing shape: the ids the narrowed base run was ASKED to run, as its argv carries them. */
+interface NarrowAsk {
+  /** The runner words, in order, with the report pair removed by the harness. */
+  operands: string[];
+  /** The whole argv, so a row can see WHERE the ids sit beside the report flag. */
+  argv: string[];
+  /** How many times the project's runner was asked in the base checkout. */
+  asks: number;
+}
+
+/** The report pair the roster's own rendering appends; not part of a node id, so not an operand. */
+const REPORT_WORD = /--junit-?xml=/;
+/** A whole-suite ask: the tree word, and no node id anywhere in the argv. */
+/** A whole-suite ask: no node id anywhere in the argv, and the tree or runner word still there. */
+const WHOLE_SUITE = (argv: readonly string[]): boolean =>
+  !argv.some((w) => w.includes("::")) && argv.some((w) => w.endsWith("tests"));
+
+/** The head run's red test, in the shape a pytest report names it. */
+const FAILING_ID = "tests/t.py::a";
 const FULL = "pytest -q tests";
 
 async function gate(
   answers: Partial<Record<Leg, Answer>>,
   verify: Record<string, string> = {},
+  /** A base-commit `.pi/worktree-setup` body, for the rows whose base checkout must be provisioned. */
+  setupHook?: string,
 ): Promise<{
   runs: string;
   verify: Record<string, unknown>;
   reloaded: Record<string, unknown>;
+  /** What the base checkout's runner was asked, once its report pair is taken out. */
+  baseAsk: NarrowAsk;
 }> {
   const seen: Leg[] = [];
+  /** The argv of every call the stub answered, in the order it saw them. */
+  const argvSeen: string[][] = [];
   const exec = async (cmd: string, o: Record<string, unknown> = {}): Promise<unknown> => {
     if (cmd === "git") return gitExec(cmd, o);
     const argv = o.argv as string[] | undefined;
+    argvSeen.push(argv === undefined ? [cmd] : [...argv]);
     const cwd = String(o.cwd);
     const kind = argv !== undefined ? "roster" : cmd === "lint" ? "fast" : "full";
     const leg = `${kind}@${cwd.endsWith("-base") ? "base" : "head"}` as Leg;
     seen.push(leg);
     const a = answers[leg] ?? {};
     const report = argv?.find((w) => w.endsWith(".xml"));
-    if (report !== undefined && a.failing !== null)
+    if (report !== undefined && a.failing !== null) {
+      // The narrowed base run is asked NODE IDS; its report names the id it was handed, in the shape
+      // a pytest report splits it — the file in `classname`, the case in `name`.
+      const names =
+        leg === "roster@base" && a.ids !== true && argv?.some((w) => w.includes("::")) === true
+          ? (argv ?? []).filter((w) => !w.startsWith("-") && !w.endsWith(".xml") && w !== cwd)
+          : ["a", "b"];
+      const caseOf = (n: string): [string, string] => {
+        const cut = n.lastIndexOf("::");
+        return cut <= 0 ? ["t", n] : [n.slice(0, cut), n.slice(cut + 2)];
+      };
       writeFileSync(
         path.resolve(cwd, report.replace(/^--junitxml=/, "")),
-        `<testsuite>${["a", "b"]
-          .map((n) =>
-            a.failing?.includes(n)
-              ? `<testcase classname="t" name="${n}"><failure/></testcase>`
-              : `<testcase classname="t" name="${n}"/>`,
-          )
+        `<testsuite>${names
+          .map((n) => {
+            const [classname, name] = caseOf(n);
+            return a.failing?.includes(n)
+              ? `<testcase classname="${classname}" name="${name}"><failure/></testcase>`
+              : `<testcase classname="${classname}" name="${name}"/>`;
+          })
           .join("")}</testsuite>`,
       );
+    }
     // Long enough that a leg that ran is told from one that did not.
     await new Promise((r) => setTimeout(r, 60));
     if (a.killed === true)
@@ -97,8 +136,10 @@ async function gate(
           verify: {
             fast: "lint",
             full: FULL,
+            // The default names NO `verify.roster`: the command the gate DERIVES from `verify.test`
+            // is the one the narrowed base leg can be asked with, and `JSON.stringify` drops an
+            // `undefined` key, so a row cannot fall back by naming the absent one.
             test: "pytest -q {file}",
-            roster: ROSTER,
             testGlob: "*_test.ts",
             ...verify,
           },
@@ -110,15 +151,28 @@ async function gate(
           fetchIssueBody: async () => ON_SPEC_BODY,
         },
         suiteFiles: suiteFilesOf("tests/retry_test.ts"),
+        ...(setupHook === undefined ? {} : { setupHook }),
       }),
   );
   const of = (steps: readonly { state: string; outcome?: unknown }[] | undefined) =>
     ((steps?.find((s) => s.state === "direct")?.outcome as Record<string, unknown> | undefined)
       ?.directVerify ?? {}) as Record<string, unknown>;
+  // The base checkout's runner invocations: its argv per ask, so a row counts the asks and reads
+  // what the last one carried.
+  const baseAsks = seen
+    .map((leg, i) => (leg === "roster@base" ? i : -1))
+    .filter((i) => i >= 0)
+    .map((i) => argvSeen[i] ?? []);
+  const ask = baseAsks[0] ?? [];
   return {
     runs: seen.join(" "),
     verify: of(ran.result.run.steps),
     reloaded: of(loadRun(ran.repoRoot, ON_ISSUE)?.steps),
+    baseAsk: {
+      argv: ask,
+      operands: ask.filter((w) => !REPORT_WORD.test(w) && w !== FULL.split(" ")[0]),
+      asks: baseAsks.length,
+    },
   };
 }
 type Row = Awaited<ReturnType<typeof gate>>;
@@ -150,10 +204,15 @@ function check(name: string, r: Row, verdict: string, runs: string, full: boolea
   assert(r.verify.baseSkipped === true, "(green) the record says the base suite did not run");
   const legs = (r.reloaded.legSeconds ?? {}) as Record<string, number>;
   assert(
-    Object.keys(legs).join(" ") === "roster fast commands" &&
+    Object.keys(legs).join(" ") === "roster rosterHead fast commands" &&
       (legs.roster ?? 0) > 0 &&
+      (legs.rosterHead ?? 0) > 0 &&
       (legs.fast ?? 0) > 0,
     `(green) seconds per leg that ran, reloaded from disk (${JSON.stringify(r.reloaded.legSeconds)})`,
+  );
+  assert(
+    legs.rosterBase === undefined && legs.rosterEdited === undefined,
+    `(green) a head-green record names no base figure and no edited-file figure (${JSON.stringify(r.reloaded.legSeconds)})`,
   );
   assert(
     r.reloaded.fullSatisfied === true && r.reloaded.baseSkipped === true,
@@ -191,7 +250,7 @@ function check(name: string, r: Row, verdict: string, runs: string, full: boolea
 // A test that passed at the base and fails at head is red, and the tier still runs.
 {
   const red = { code: 1, out: "FAILED tests/x.py::a" };
-  const r = await gate({ "roster@head": { ...red, failing: ["a"] }, "full@head": red });
+  const r = await gate({ "roster@head": { ...red, failing: [FAILING_ID] }, "full@head": red });
   check(
     "new failure",
     r,
@@ -200,6 +259,143 @@ function check(name: string, r: Row, verdict: string, runs: string, full: boolea
     false,
   );
   assert(r.verify.baseSkipped === false, "(new failure) the record says the base suite ran");
+}
+
+// #2893: a head-red gate asks the base's runner for the head's FAILING ids, in one invocation, and
+// pays one fewer suite execution than the whole-suite base leg did. The ids are the head report's
+// own failing names, the record still says the base ran as many tests as it named, and the leg
+// figures say which base leg was paid for.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const r = await gate({ "roster@head": { ...red, failing: [FAILING_ID] }, "full@head": red });
+  assert(
+    r.runs === "roster@head roster@base fast@head full@head full@head full@base",
+    `(narrowed) one base runner invocation, not two whole suites (${r.runs})`,
+  );
+  assert(
+    r.baseAsk.asks === 1,
+    `(narrowed) the base's runner was asked exactly once (${String(r.baseAsk.asks)})`,
+  );
+  assert(
+    JSON.stringify(r.baseAsk.operands) === JSON.stringify([FAILING_ID]),
+    `(narrowed) the ask carries the head run's failing id as a node id (${JSON.stringify(r.baseAsk.argv)})`,
+  );
+  assert(
+    r.baseAsk.argv.some((w) => REPORT_WORD.test(w)) &&
+      r.baseAsk.argv.some((w) => w.endsWith("tests")),
+    `(narrowed) the ask keeps the roster's own report pair and tree (${JSON.stringify(r.baseAsk.argv)})`,
+  );
+  const legs = (r.reloaded.legSeconds ?? {}) as Record<string, number>;
+  assert(
+    (legs.roster ?? 0) > 0 &&
+      (legs.rosterHead ?? 0) > 0 &&
+      (legs.rosterBase ?? 0) > 0 &&
+      legs.rosterEdited === undefined,
+    `(narrowed) a head-red record names a head figure and a base figure (${JSON.stringify(r.reloaded.legSeconds)})`,
+  );
+  assert(
+    r.verify.baseSkipped === false,
+    "(narrowed) the record still says the base leg ran",
+  );
+  const roster = (r.reloaded.projectRoster ?? {}) as Record<string, unknown>;
+  assert(
+    JSON.stringify(roster.baseFailed) === JSON.stringify(["tests/t.py::a"]) &&
+      roster.baseTotal === 1,
+    `(narrowed) the base counts are the narrowed run's own (${JSON.stringify([roster.baseFailed, roster.baseTotal])})`,
+  );
+}
+
+// A head id the base never named is `unexplained` the same way whether the base was run whole or
+// narrowed: the narrowed ask cannot invent a passing verdict for a test it does not hold.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const r = await gate({
+    "roster@head": { ...red, failing: [FAILING_ID] },
+    "roster@base": { ids: true, failing: [FAILING_ID] },
+    "full@head": red,
+  });
+  assert(
+    String(r.verify.reason).includes("the base run never ran"),
+    `(narrowed, absent at base) the verdict is the unexplained arm (${String(r.verify.reason).slice(0, 180)})`,
+  );
+}
+
+// #2893, fallback 1 (an explicit `verify.roster`): the base leg runs the whole suite as before, and
+// the split figures are the derived path's alone.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const whole = await gate(
+    { "roster@head": { ...red, failing: ["a"] }, "full@head": red },
+    { roster: "bash ./run-all.sh {dir} {report}" },
+  );
+  assert(
+    whole.runs === "roster@head roster@base fast@head full@head full@head full@base",
+    `(explicit roster) the base leg still runs the whole suite (${whole.runs})`,
+  );
+  assert(
+    WHOLE_SUITE(whole.baseAsk.argv),
+    `(explicit roster) no node id reaches the base's argv (${JSON.stringify(whole.baseAsk.argv)})`,
+  );
+  const legs = (whole.reloaded.legSeconds ?? {}) as Record<string, number>;
+  assert(
+    (legs.rosterHead ?? 0) > 0 && (legs.rosterBase ?? 0) > 0,
+    `(explicit roster) the whole-suite base leg says its own figure (${JSON.stringify(whole.reloaded.legSeconds)})`,
+  );
+}
+
+// #2893, fallback 2 (a runner that is not pytest): the derived template may hand ids to nothing, so
+// the base leg stays the project's own whole-suite command.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const notPytest = await gate(
+    { "roster@head": { ...red, failing: ["a"] }, "full@head": red },
+    { test: "sh ./run-all.sh {file}", roster: "bash ./run-all.sh {dir} {report}" },
+  );
+  assert(
+    notPytest.runs === "roster@head roster@base fast@head full@head full@head full@base",
+    `(not pytest) the base leg still runs the whole suite (${notPytest.runs})`,
+  );
+  assert(
+    WHOLE_SUITE(notPytest.baseAsk.argv),
+    `(not pytest) the base's argv is the project's own command (${JSON.stringify(notPytest.baseAsk.argv)})`,
+  );
+}
+
+// #2893, fallback 3 (an id the template cannot express as an ask): any doubt about any id sends the
+// whole base leg back to the suite, so no partial ask is ever recorded.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const doubtful = await gate({
+    "roster@head": { ...red, failing: [FAILING_ID, "a name with spaces"] },
+    "full@head": red,
+  });
+  assert(
+    doubtful.runs === "roster@head roster@base fast@head full@head full@head full@base",
+    `(inexpressible id) the base leg runs the whole suite instead of a partial ask (${doubtful.runs})`,
+  );
+  assert(
+    WHOLE_SUITE(doubtful.baseAsk.argv),
+    `(inexpressible id) no partial ask is recorded (${JSON.stringify(doubtful.baseAsk.argv)})`,
+  );
+}
+
+// #2893, fallback 4 (the head failures reach the names cap): the whole suite answers a failure set
+// the record cannot name in full, so no partial ask is ever taken down to the cap.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = Array.from({ length: 200 }, (_, i) => `tests/t${String(i)}.py::test`);
+  const capped = await gate({
+    "roster@head": { ...red, failing: many },
+    "full@head": red,
+  });
+  assert(
+    capped.runs === "roster@head roster@base fast@head full@head full@head full@base",
+    `(names cap) 200 failing ids fall back to the whole suite (${capped.runs})`,
+  );
+  assert(
+    WHOLE_SUITE(capped.baseAsk.argv),
+    `(names cap) no capped ask is ever recorded (${JSON.stringify(capped.baseAsk.argv.slice(0, 4))})`,
+  );
 }
 
 // A roster over one directory never answers for a `full` over the tree.
