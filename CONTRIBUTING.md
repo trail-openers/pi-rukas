@@ -1,7 +1,6 @@
 # Contributing to pi-rukas
 
-Thanks for the interest. This is an alpha-status project — the API will change
-before 1.0, and the maintainer (one person, hobby cadence) reserves the right
+Thanks for the interest. The maintainer (one person, hobby cadence) reserves the right
 to redirect any contribution toward the project's existing shape.
 
 ## Dev setup
@@ -291,7 +290,7 @@ To add a new skill: drop a directory under `skill/<skill-name>/` with a
 
 ## Releases
 
-Versioning is automated by release-please; see AGENTS.md §9 for the pre-1.0 bump model.
+Versioning is automated by release-please; see AGENTS.md §9 for the commit types that drive the bump.
 
 One piece of setup is required and is easy to lose: the repository secret **`RELEASE_PAT`**, a fine-grained PAT with `Contents: write` and `Pull requests: write` on this repo. `release-please-action` uses it via its `token:` input so the release PR carries a real identity.
 
