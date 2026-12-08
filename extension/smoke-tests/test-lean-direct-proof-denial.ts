@@ -7,7 +7,9 @@
  *
  * The exemption is one whole-value predicate over the value after the finding keyword, consulted by BOTH
  * readers of a reply, so parser and evidence counter agree. It fails closed: the key is the WHOLE value,
- * never the word `none` inside it, and a heading (`Findings:`) is never a denial.
+ * never the word `none` inside it, a heading (`Findings:`) is never a denial, and the prose after the
+ * sentinel is a denial only while EVERY one of its words is on the closed allow-list of review-meta words
+ * in `lean-direct-proof-denial-words.ts` — `FINDING: none - sql injection` is held, not read as denial.
  */
 import { isDenialLine } from "../src/lean-direct-proof-denial.ts";
 import { parseProofReply, proofReplyEvidence } from "../src/lean-direct-proof-review-checks.ts";
@@ -65,11 +67,25 @@ const kept = [
   "FINDING: none. The parser drops x",
   "FINDING: none - auth is bypassed",
   "FINDING: none - no defects found by the validator are reported",
+  "FINDING: none - sql injection",
+  "FINDING: none - token check skipped",
+  "FINDING: none - exec",
+  "FINDING: none - rce",
+  "FINDING: none - sql injection found",
+  "FINDING: none - the parser skipped the check",
+  "FINDING: none - not validated",
+  "FINDING: none - input unchecked",
+  "FINDING: none - no defect, the suite hangs",
 ];
 for (const line of kept) {
   assert(!isDenialLine(line), `(S2) ${JSON.stringify(line)} is not a denial`);
-  const r = parseProofReply(done(line));
+  const reply = done(line);
+  const r = parseProofReply(reply);
   assert(!r.ok, `(S2) and it stays unreadable: ${JSON.stringify(line)} (${JSON.stringify(r)})`);
+  assert(
+    proofReplyEvidence(reply).shaped >= 1,
+    `(S2) and the evidence counts it: ${JSON.stringify(line)}`,
+  );
 }
 
 // (S3) a grammar-valid finding whose fields merely contain `none` is still one finding, still shaped.

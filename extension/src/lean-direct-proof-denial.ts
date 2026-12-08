@@ -9,46 +9,18 @@
  * second assertion (`none, but auth is bypassed`) or anywhere asserts behaviour states a finding, so an
  * exemption here can never launder a dropped finding into a clean review.
  *
- * The word classes live in `lean-direct-proof-denial-words.ts` and are consulted as array scans.
+ * The prose after the sentinel is accepted on a CLOSED ALLOW-LIST, never a deny-list: it is a denial only
+ * while EVERY one of its words is review-meta vocabulary that cannot name behaviour of the change, so a
+ * word nobody recognised holds the line as an unreadable finding. The words live in
+ * `lean-direct-proof-denial-words.ts` and are consulted as array scans.
  */
 
-import {
-  ASSERTS,
-  CLAIM_START,
-  DENIAL_COPY,
-  DENIAL_OBJECT,
-  DENIAL_QUANT,
-  DENIAL_WORD,
-  META,
-  has,
-} from "./lean-direct-proof-denial-words.ts";
+import { ASIDE_ALLOW_LIST, has } from "./lean-direct-proof-denial-words.ts";
 
-/** A determiner on its own: safe inside an aside naming what was checked (`see the notes below`). */
-const DETERMINER = [
-  "a",
-  "all",
-  "an",
-  "any",
-  "both",
-  "each",
-  "every",
-  "some",
-  "the",
-  "this",
-  "those",
-];
-
-/** Whether a group of words reads as a denial: a sentinel, or a sentinel plus words that say it holds. */
+/** Whether a group of words reads as a denial: a sentinel, then only words that say it holds. The first
+ *  word is the sentinel itself, so it is exempt from the list and every word after it must be recognised. */
 function wordsDeny(cs: readonly string[]): boolean {
-  if (cs.length === 0) return true;
-  return (
-    has(DENIAL_WORD, cs[0] as string) &&
-    cs
-      .slice(1)
-      .every(
-        (w) => has(DENIAL_COPY, w) || has(DENIAL_OBJECT, w) || has(DENIAL_QUANT, w) || has(META, w),
-      )
-  );
+  return cs.length === 0 || asideIsSafe(cs.slice(1));
 }
 /** A whole value that is a lone denial sentinel: `none`, `0`, `n/a`, `nothing to report`. */
 const BARE_DENIAL =
@@ -85,16 +57,11 @@ function carriesDash(clause: string): boolean {
  * `\s` to keep it free of a character a quantifier could re-enter, which keeps the scan linear.
  */
 const BREAK = /[.!?;:](?![)\]]*[^\S\r\n]*[-\u2013\u2014\u2026])[^\S\r\n]*[A-Za-z0-9]/;
-/** The words a clause may carry after a dash without claiming anything: never an assertion, never a
- *  relator, never a connective that opens a further claim. */
+/** Whether EVERY word of a clause is on the allow-list. An unknown word fails closed: a reviewer's own
+ *  prose names nothing until the list says it names nothing, so `none - sql injection` is held. */
 function asideIsSafe(cs: readonly string[]): boolean {
   for (const w of cs) {
-    // A judging adjective of a bare denial (`provable`, `found`) is not an assertion about behaviour.
-    if (has(ASSERTS, w) && !has(DENIAL_COPY, w)) return false;
-    // The aside may name what was checked (`no defect provable`), but it may not open a claim about it:
-    // a connective or relator (`but auth is bypassed`, `of the inputs`) is a claim's opening, while a
-    // determiner merely pointing at a noun (`see the notes below`) says nothing about the change.
-    if (has(CLAIM_START, w) && !has(DETERMINER, w)) return false;
+    if (!has(ASIDE_ALLOW_LIST, w)) return false;
   }
   return true;
 }
@@ -104,9 +71,8 @@ function clauseDenies(clause: string, leading: boolean): boolean {
   const cs = words(clause);
   if (cs.length === 0) return true;
   if (wordsDeny(cs)) return true;
-  // The group that carries the sentinel must be made of denial words: a word outside the classes in it
-  // is a claim the reviewer is making (`none, x`). Only a dash inside that group splits the sentinel
-  // from an aside, which is then judged on its words alone and tolerates one nobody recognises.
+  // The group that carries the sentinel must read as denial through and through: one word the allow-list
+  // does not recognise makes the clause a claim, exactly as before the sentinel wore prose.
   if (!leading || !carriesDash(clause)) return false;
   return asideIsSafe(cs);
 }
