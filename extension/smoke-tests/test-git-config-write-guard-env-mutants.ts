@@ -2,10 +2,12 @@
  * test-git-config-write-guard-env-mutants — the `env` split-string guard observed FAILING.
  *
  * The structural rule of `src/git-config-env-split.ts` refuses any `env` call carrying the
- * split-string flag, whatever its payload says. Four pre-fix shapes (`lib/git-config-guard-env-mutant.ts`) are
- * asked the question the shipped guard answers "refuse" for, and must NOT refuse. Each mutant
- * changes one decision about which spellings of the flag the scan can see; the classifier, the
- * resolver and the registered hook are the shipped ones.
+ * split-string flag, whatever its payload says. Four pre-fix shapes
+ * (`lib/git-config-guard-env-mutant.ts`) are asked the question the shipped guard answers
+ * "refuse" for, and must NOT refuse. Each mutant changes one decision about which spellings of
+ * the flag the scan can see; the classifier, the resolver and the registered hook are the
+ * shipped ones. A fifth pre-fix shape — the walk from the front of the command to `env`, which
+ * is what reads the flag at all — is `test-git-config-write-guard-runner-mutants.ts`.
  *
  * The `E10` block at the end is the other half of the same question: it executes the grammar
  * table of `lib/git-config-env-grammar.ts` against the shipped `isSplitStringFlag`, so a

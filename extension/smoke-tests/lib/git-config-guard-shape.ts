@@ -68,6 +68,15 @@ const SHAPES: Array<[string, () => boolean]> = [
       /\/\^-\[A-Za-z0-9\]\*S/.test(read("git-config-env-split.ts")),
   ],
   [
+    // Mutant 11's drift check: the shipped walk must read the wrappers through the shared strip
+    // walk, or the zero-operand-runner mutant is a copy of the shipped code and its red means
+    // nothing. Quoting the call the shared walk is, not a name that survives any rewrite of it.
+    "the env option walk steps the front of the command with the shared wrapper walk (so its absence is the mutant)",
+    () =>
+      /wrapperArgCount\(name, argv\.slice\(1\), \[\]\)/.test(read("git-config-env-split.ts")) &&
+      /isWrapper\(name\)/.test(read("git-config-env-split.ts")),
+  ],
+  [
     // Mutant 9's drift check: the shipped detector must call a glued cluster the flag, or the
     // spaced-only mutant is a copy of the shipped code.
     "the detector calls a glued cluster the flag (so its absence is the mutant)",
