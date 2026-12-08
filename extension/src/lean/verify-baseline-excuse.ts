@@ -10,7 +10,8 @@
  * line nobody recognised still has to appear at the base. The rule is DEFAULT-REFUSE in both directions of
  * ignorance: a line past {@link FAILURE_LINE_SCAN_MAX} refuses either side, and a head-only line refuses with
  * no allow-list of shapes that may be head-only. The accepted cost — a PR adding passing tests to a suite
- * already red at base, renumbered TAP output, a moved timing line — is a hand-back, never a green. Both
+ * already red at base, renumbered TAP output — is a hand-back, never a green. Elapsed time is the one
+ * exception: two honest runs never print it alike, so it is blanked on both sides ({@link timeless}). Both
  * sides must be non-empty, every head line must equal a base line verbatim, the trees must be two trees,
  * and a base red shaped like a missing dependency tree is the probe's provisioning, not the commit's.
  */
@@ -59,6 +60,16 @@ function harnessResidue(line: string, cmd: string, headRoot: string, probeRoot: 
   return spellings.some(
     (c) => c === stripRoot(echoed, headRoot) || c === stripRoot(echoed, probeRoot),
   );
+}
+
+/**
+ * A line with its elapsed-time tokens blanked (`3.64s`, `120ms`, pytest's `(0:01:15)`): a runner's clock
+ * differs between two runs of the same tests, and every count and other character still has to match.
+ */
+function timeless(line: string): string {
+  return line
+    .replace(/\(\d+:\d{2}:\d{2}\)/g, "(<time>)")
+    .replace(/\b\d+(?:\.\d+)?(?:ms|s)\b/g, "<time>");
 }
 
 /**
@@ -187,9 +198,13 @@ export function baselineExcuse(opts: {
   const residue = (line: string): boolean => harnessResidue(line, opts.cmd, headRoot, probeRoot);
   const headKey = head
     .map((line) => stripRoot(line, headRoot))
-    .filter((line) => line.length > 0 && !residue(line));
+    .filter((line) => line.length > 0 && !residue(line))
+    .map(timeless);
   const baseKey = new Set(
-    base.map((line) => stripRoot(line, probeRoot)).filter((line) => !residue(line)),
+    base
+      .map((line) => stripRoot(line, probeRoot))
+      .filter((line) => !residue(line))
+      .map(timeless),
   );
   if (!headKey.every((line) => baseKey.has(line))) return { kind: "refused" };
   if (opts.bothWays === true) {
