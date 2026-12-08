@@ -20,18 +20,65 @@ import {
   channel,
   cloneOf,
   extractFn,
-
   makeAssert,
   put,
   readFileSync,
   refuse,
   runGit,
   seedRepo,
+  stubGit,
+  withPath,
 } from "./lib/install-channel-fixture.ts";
 import { rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 const { assert, failed } = makeAssert();
+
+/**
+ * Rewrite the extracted channel step, refusing to build a mutant that matched
+ * nothing — a mutant that silently equals production is a green row that tested
+ * nothing.
+ */
+function mutateStep(label: string, edits: [string, string][]): string {
+  let body = extractFn("install_checkout_channel");
+  for (const [from, to] of edits) {
+    if (!body.includes(from)) {
+      throw new Error(`mutant ${label}: pattern not found in install_checkout_channel() — ${from}`);
+    }
+    body = body.replace(from, to);
+  }
+  return body;
+}
+
+/** Run a rewritten step over `dir` on one channel, with the helper's collaborators. */
+function stepWith(
+  mutatedStep: string,
+  dir: string,
+  name: string,
+): { stdout: string; stderr: string; status: number | null } {
+  const body = [
+    extractFn("newest_release_tag"),
+    extractFn("channel_remote_url"),
+    extractFn("channel_remote_head_branch"),
+    extractFn("refuse_dirty_checkout"),
+    mutatedStep,
+    `install_checkout_channel '${name}'`,
+  ].join("\n");
+  return bash(body, dir);
+}
+
+/** Rewrite one extracted collaborator, refusing a mutant that matched nothing. */
+function mutateGuard(fn: string, label: string, edits: [string, string][]): string {
+  let body = extractFn(fn);
+  for (const [from, to] of edits) {
+    if (!body.includes(from)) {
+      throw new Error(`mutant ${label}: pattern not found in ${fn}() — ${from}`);
+    }
+    body = body.replace(from, to);
+  }
+  return body;
+}
 
 // ---------------------------------------------------------------- the move
 
@@ -254,6 +301,242 @@ const { assert, failed } = makeAssert();
   assert(r.status === 1, `no origin remote stops the channel step (status ${r.status})`);
   assert(r.stderr.includes("origin"), "the refusal names the missing remote");
   assert(runGit(dir, ["rev-parse", "HEAD"]) === before, "the missing-remote stop moved nothing");
+}
+
+{
+  // A clone whose LOCAL branch of the default-branch name sits behind the
+  // fetched tip is the shape the edge channel used to get wrong: `git fetch`
+  // with an explicit refspec does not update refs/heads/<branch>, so checking
+  // that branch out by name reported success at the OLD commit. The tip is what
+  // must be installed, and a move that lands elsewhere must refuse rather than
+  // call an old commit the edge.
+  const { dir, remote } = seedRepo("edge-stale", 2, [
+    { name: "v1.0.0", at: 1 },
+    { name: "v1.1.0", at: 2 },
+  ]);
+  const tip = runGit(dir, ["rev-parse", "--verify", "main"]);
+  const clone = cloneOf(remote);
+  runGit(clone, ["reset", "-q", "--hard", "HEAD~1"]);
+  const stale = runGit(clone, ["rev-parse", "--verify", "HEAD"]);
+  assert(stale !== tip, "the fixture's local main sits behind the remote's tip");
+  const r = channel(clone, "edge");
+  assert(
+    r.status === 0 && runGit(clone, ["rev-parse", "HEAD"]) === tip,
+    `a stale local branch does not become the edge: HEAD ends at origin's tip (status ${r.status}, HEAD ${runGit(clone, ["rev-parse", "--short", "HEAD"])}, tip ${tip.slice(0, 7)})`,
+  );
+
+  // The mutant: resolve the tip from the LOCAL branch instead of the fetched
+  // ref — the pre-fix shape, which read `main` rather than `origin/main` — and
+  // drop the post-move verification that catches it. Together they are the
+  // attack the review reproduced: success reported at the OLD commit.
+  const bodyNoGuard = mutateStep("edge-no-guard", [
+    ['target="$(git rev-parse --verify --quiet "refs/remotes/origin/$branch")"', 'target="$(git rev-parse --verify --quiet "refs/heads/$branch")"'],
+    ['if [ "$(git rev-parse HEAD)" != "$target" ]; then', "    if false; then"],
+  ]);
+  const stale2 = cloneOf(remote);
+  runGit(stale2, ["reset", "-q", "--hard", "HEAD~1"]);
+  const m = stepWith(bodyNoGuard, stale2, "edge");
+  assert(
+    m.status === 0 && runGit(stale2, ["rev-parse", "HEAD"]) === stale,
+    `mutant: without the post-move verification a stale local branch installs at the OLD commit and exits 0 (status ${m.status}, HEAD ${runGit(stale2, ["rev-parse", "--short", "HEAD"])})`,
+  );
+
+  const trustLocal = mutateStep("edge-trusts-branch", [
+    ['if [ "$local_branch" = "$target" ]; then', "    if true; then"],
+  ]);
+  const stale3 = cloneOf(remote);
+  runGit(stale3, ["reset", "-q", "--hard", "HEAD~1"]);
+  const m2 = stepWith(trustLocal, stale3, "edge");
+  assert(
+    m2.status === 1 && m2.stderr.includes("nothing was installed"),
+    `mutant: trusting the local branch, the guard refuses naming the cause instead of the old commit (status ${m2.status}, stderr ${JSON.stringify(m2.stderr)})`,
+  );
+}
+
+{
+  // A LOCAL branch whose name collides with the winning tag's is the shape that
+  // makes a bare `git checkout <name>` resolve through refs/heads first: git
+  // checks out the wrong commit and exits 0. The step must move to the
+  // resolved object id, which nothing can shadow.
+  const { dir, remote } = seedRepo("tag-shadow", 3, [
+    { name: "v1.0.0", at: 1 },
+    { name: "v2.0.0", at: 3 },
+  ]);
+  const tagCommit = runGit(dir, ["rev-parse", "--verify", "refs/tags/v2.0.0^{commit}"]);
+  // The operator's own local branch, named exactly like the newest release tag
+  // and sitting at a different commit — the shape that makes a bare
+  // `git checkout <name>` resolve through refs/heads before refs/tags.
+  const shadowBranch = (): string => {
+    const c = cloneOf(remote);
+    runGit(c, ["branch", "v2.0.0", "main~1"]);
+    return c;
+  };
+  const clone = shadowBranch();
+  const branchCommit = runGit(clone, ["rev-parse", "--verify", "refs/heads/v2.0.0"]);
+  assert(
+    tagCommit !== branchCommit &&
+      runGit(clone, ["rev-parse", "--verify", "refs/tags/v2.0.0^{commit}"]) === tagCommit,
+    "the clone holds a local branch and a tag of the same name at two different commits",
+  );
+  const r = channel(clone, "release");
+  assert(
+    r.status === 0 && runGit(clone, ["rev-parse", "HEAD"]) === tagCommit,
+    `the install lands on the tag's commit, not the colliding branch's (status ${r.status}, HEAD ${runGit(clone, ["rev-parse", "--short", "HEAD"])}, tag ${tagCommit.slice(0, 7)}, branch ${branchCommit.slice(0, 7)})`,
+  );
+  assert(
+    r.stdout.includes("checked out v2.0.0"),
+    `the success line still names the tag the operator asked for (stdout ${JSON.stringify(r.stdout)})`,
+  );
+
+  // The mutant that checks out by name: with the post-move guard removed this is
+  // the silent wrong-commit install the review reproduced.
+  const byName = mutateStep("release-detach-by-name", [
+    ['if ! git checkout --detach "$release_commit"; then', 'if ! git checkout --detach "$release_tag" 2>/dev/null; then'],
+    ['if [ "$(git rev-parse HEAD)" != "$release_commit" ]; then', "    if false; then"],
+  ]);
+  const clone2 = shadowBranch();
+  const m = stepWith(byName, clone2, "release");
+  assert(
+    m.status === 0 && runGit(clone2, ["rev-parse", "HEAD"]) === branchCommit,
+    `mutant: detach by tag NAME installs the colliding branch's commit and exits 0 (status ${m.status}, HEAD ${runGit(clone2, ["rev-parse", "--short", "HEAD"])})`,
+  );
+}
+
+{
+  // The fetch is the installer's one network child, so it must never be able to
+  // ask a human a question: the row drives it through a stub git that records
+  // its own environment, which is the only way to pin what was EXPORTED rather
+  // than what the code appears to export.
+  const { remote } = seedRepo("fetch-env", 1, [{ name: "v1.0.0" }]);
+  const clone = cloneOf(remote, { stripTags: true });
+  const stub = stubGit({ failFetch: true });
+  const r = channel(clone, "release", undefined, {
+    ...withPath(stub.bin),
+    ...stub.env,
+    GIT_TERMINAL_PROMPT: "",
+    GIT_SSH_COMMAND: "",
+  });
+  const recorded = readFileSync(stub.log, "utf8");
+  assert(
+    r.status === 1 && r.stderr.includes("fetch"),
+    `a fetch that fails is a refusal naming the fetch (status ${r.status})`,
+  );
+  assert(
+    r.stderr.includes("edge"),
+    `the release channel's fetch refusal offers the edge channel (stderr ${JSON.stringify(r.stderr)})`,
+  );
+  assert(
+    recorded.includes("GIT_TERMINAL_PROMPT=0"),
+    `the fetch runs with GIT_TERMINAL_PROMPT=0 exported (recorded ${JSON.stringify(recorded)})`,
+  );
+  assert(
+    /GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=30/.test(recorded),
+    `the fetch runs with a BatchMode GIT_SSH_COMMAND default (recorded ${JSON.stringify(recorded)})`,
+  );
+  assert(
+    /timeout=(present|absent)/.test(recorded),
+    `the fetch is wrapped in timeout where the platform ships one (recorded ${JSON.stringify(recorded)})`,
+  );
+
+  // The same stub on the edge channel: the refusal names the CALLER's channel
+  // and does not offer a flag the operator already passed.
+  const stubEdge = stubGit({ failFetch: true });
+  const cloneEdge = cloneOf(remote);
+  const rEdge = channel(cloneEdge, "edge", undefined, {
+    ...withPath(stubEdge.bin),
+    ...stubEdge.env,
+  });
+  assert(
+    rEdge.status === 1 && rEdge.stderr.includes("edge refused"),
+    `the edge channel's fetch refusal names the edge channel (stderr ${JSON.stringify(rEdge.stderr)})`,
+  );
+  assert(
+    !rEdge.stderr.includes("--edge"),
+    `the edge channel's refusal does not offer --edge to someone who asked for it (stderr ${JSON.stringify(rEdge.stderr)})`,
+  );
+
+  // A dirty tree refuses BEFORE the fetch: a refusal that moved refs would make
+  // "nothing was moved" false, so the stub records whether git was ever asked.
+  const stubDirty = stubGit({ failFetch: false });
+  const cloneDirty = cloneOf(remote, { stripTags: true });
+  put(cloneDirty, "f.txt", "operator work\n");
+  const rDirty = channel(cloneDirty, "release", undefined, {
+    ...withPath(stubDirty.bin),
+    ...stubDirty.env,
+  });
+  assert(
+    rDirty.status === 1 && !existsSync(stubDirty.log),
+    `a dirty tree is refused with no fetch at all — no ref moved (status ${rDirty.status}, fetch invoked: ${existsSync(stubDirty.log)})`,
+  );
+  assert(
+    runGit(cloneDirty, ["tag", "--list"]) === "",
+    "the clone still has no tags — the fetch never ran",
+  );
+}
+
+{
+  // An in-progress merge, cherry-pick or rebase is dirt even where the status
+  // looks clean: the operation's state is what the move would drop.
+  const { remote } = seedRepo("inprogress", 3, [{ name: "v1.0.0", at: 3 }]);
+  const clone = cloneOf(remote);
+  runGit(clone, ["checkout", "-q", "-b", "side"]);
+  put(clone, "s.txt", "side\n");
+  runGit(clone, ["add", "-A"]);
+  runGit(clone, ["commit", "-q", "-m", "side"]);
+  runGit(clone, ["checkout", "-q", "main"]);
+  runGit(clone, ["merge", "--no-ff", "--no-commit", "side"]);
+  assert(
+    runGit(clone, ["rev-parse", "--git-path", "MERGE_HEAD"]) !== "" &&
+      existsSync(path.join(clone, ".git", "MERGE_HEAD")),
+    "the fixture is mid-merge",
+  );
+  const before = runGit(clone, ["rev-parse", "HEAD"]);
+  const r = channel(clone, "release");
+  assert(
+    r.status === 1 && r.stderr.includes("in progress"),
+    `an in-progress merge refuses the move and names the state (status ${r.status}, stderr ${JSON.stringify(r.stderr)})`,
+  );
+  assert(
+    runGit(clone, ["rev-parse", "HEAD"]) === before,
+    "the merge was neither completed nor discarded by the refusal",
+  );
+
+  // The mutant that removes the state check: with a clean-looking index only
+  // this guard stands between a half-merged tree and an install. The guard lives
+  // in the extracted collaborator, so the mutant rewrites that function.
+  const noStateBody = [
+    extractFn("newest_release_tag"),
+    extractFn("channel_remote_url"),
+    extractFn("channel_remote_head_branch"),
+    mutateGuard("refuse_dirty_checkout", "no-state-check", [
+      ['if [ -e "$(git rev-parse --git-path "$state" 2>/dev/null)" ]; then', "    if false; then"],
+    ]),
+    extractFn("install_checkout_channel"),
+    "install_checkout_channel 'release'",
+  ].join("\n");
+  const clone2 = cloneOf(remote);
+  runGit(clone2, ["checkout", "-q", "-b", "side2"]);
+  // The side branch touches only a file mainline does NOT touch, so the merge is
+  // conflict-free and stages no new path: MERGE_HEAD is written while the status
+  // stays empty, which is the only shape where the state check, and nothing
+  // else, refuses the move.
+  runGit(clone2, ["commit", "-q", "--amend", "-m", "side2 no new files"]);
+  runGit(clone2, ["checkout", "-q", "main"]);
+  runGit(clone2, ["merge", "--no-ff", "--no-commit", "side2"]);
+  // `--absolute-git-dir`, not `.git`: a fixture clone's gitdir is where the row
+  // cannot guess, and a literal `.git/MERGE_HEAD` that does not exist turns a
+  // green behaviour into a red assertion about a path.
+  const gitDir = runGit(clone2, ["rev-parse", "--absolute-git-dir"]);
+  assert(
+    existsSync(path.join(gitDir, "MERGE_HEAD")) &&
+      runGit(clone2, ["status", "--porcelain=v1", "-uno"]) === "",
+    `the mutant's fixture is mid-merge with nothing the dirt check can see (MERGE_HEAD at ${gitDir}, status ${JSON.stringify(runGit(clone2, ["status", "--porcelain=v1", "-uno"]))})`,
+  );
+  const m = bash(noStateBody, clone2);
+  assert(
+    m.status === 0,
+    `mutant: without the state check a mid-merge checkout is moved anyway (status ${m.status}, stderr ${JSON.stringify(m.stderr)})`,
+  );
 }
 
 process.exit(failed() === 0 ? 0 : 1);

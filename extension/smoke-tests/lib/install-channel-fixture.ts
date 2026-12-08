@@ -8,12 +8,23 @@
  * `pick_ext_registration()`. install.sh is never sourced, so no install side
  * effect can run from a row here.
  *
+ * The exports a row file uses:
+ *
+ *   - `extractFn` / `readHelper` / `readInstall` — the source under test;
+ *   - `bash` / `newestReleaseTag` / `refuse` / `channel` — run a function, the
+ *     tag selector, the dirty-tree guard, or the whole channel step;
+ *   - `seedRepo` / `cloneOf` / `put` / `runGit` / `readFileSync` — build a
+ *     mirror remote, a clone of it, and the files a row asserts on;
+ *   - `stubGit` / `withPath` — a `git` that records the environment its
+ *     children see and can be made to fail, and a PATH that puts it first;
+ *   - `makeAssert` — the row file's own pass/fail counter and exit code.
+ *
  * Two things the rows must get right, both supplied once:
  *
  *   - the git view is isolated from the host (#1145) and every commit carries
  *     its identity on the command line, so a fixture cannot depend on what the
  *     machine's `~/.gitconfig` says;
- *   - the fetch never touches the network. `fixture()` builds a real mirror
+ *   - the fetch never touches the network. `seedRepo` builds a real mirror
  *     repository under a temp dir and hands it over as the clone's `origin`, and
  *     `channel()` can point the helper's `PI_RUKAS_INSTALL_REMOTE` seam at any
  *     local path, including an unreachable one.
@@ -25,7 +36,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gitTestEnv, trackedTempDir } from "./git-test-env.ts";
 
@@ -105,13 +116,14 @@ export function extractFn(name: string, source = readHelper()): string {
 export function bash(
   body: string,
   cwd: string,
+  extraEnv: Record<string, string> = {},
 ): { stdout: string; stderr: string; status: number | null } {
   const preamble =
     'INSTALL_CHANNEL_RELEASE="release"\nINSTALL_CHANNEL_EDGE="edge"\nINSTALL_EDGE_FALLBACK_BRANCH="main"\n';
   const run = spawnSync("bash", ["-c", `${preamble}\n${body}`], {
     cwd,
     encoding: "utf8",
-    env: GIT_ENV,
+    env: { ...GIT_ENV, ...extraEnv },
   });
   return { stdout: run.stdout ?? "", stderr: run.stderr ?? "", status: run.status };
 }
@@ -145,6 +157,7 @@ export function channel(
   dir: string,
   name: string,
   remoteOverride?: string,
+  extraEnv: Record<string, string> = {},
 ): { stdout: string; stderr: string; status: number | null } {
   const seam =
     remoteOverride === undefined ? "" : `export PI_RUKAS_INSTALL_REMOTE='${remoteOverride}'\n`;
@@ -156,7 +169,52 @@ export function channel(
     extractFn("install_checkout_channel"),
     `${seam}install_checkout_channel '${name}'`,
   ].join("\n");
-  return bash(body, dir);
+  return bash(body, dir, extraEnv);
+}
+
+/**
+ * A `git` that records the environment its children see, for the rows that pin
+ * how the step's own `git fetch` is run.
+ *
+ * Only the `fetch` verb is intercepted — every other call is forwarded to the
+ * real git, so a row keeps driving real clones and real checkouts. `failFetch`
+ * makes the intercepted fetch exit non-zero, which is how a row pins that a
+ * fetch failure is a refusal rather than an empty tag list.
+ *
+ * Returns the bin dir (put it first on PATH with `withPath`) and the log file
+ * the stub appends one `KEY=value` line per fetch to. The log path travels in
+ * `STUB_LOG`, so the row owns it and reads it back with `readFileSync`.
+ */
+export function stubGit(opts: {
+  failFetch?: boolean;
+  /** What to record; defaults to the two non-interactive knobs. */
+  record?: string[];
+}): { bin: string; log: string; env: Record<string, string> } {
+  const root = trackedTempDir("install-channel-stubgit-");
+  const bin = path.join(root, "bin");
+  mkdirSync(bin, { recursive: true });
+  const log = path.join(root, "fetch.log");
+  const record = opts.record ?? ["GIT_TERMINAL_PROMPT", "GIT_SSH_COMMAND", "timeout"];
+  const lines = [
+    "#!/usr/bin/env bash",
+    'if [ "${1:-}" = fetch ]; then',
+    '  { for a in "$@"; do [ "$a" = timeout ] && HAS_TIMEOUT=1; done',
+    '    if [ "${HAS_TIMEOUT:-0}" = 1 ]; then echo "timeout=present"; else echo "timeout=absent"; fi',
+    '    for k in ' + record.filter((k) => k !== "timeout").join(" ") + '; do',
+    '      echo "$k=${!k-<unset>}"',
+    "    done; } >> \"${STUB_LOG:?}\"",
+    opts.failFetch ? "  exit 99" : "  exit 0",
+    "fi",
+    'exec /usr/bin/git "$@"',
+  ];
+  writeFileSync(path.join(bin, "git"), lines.join("\n") + "\n");
+  chmodSync(path.join(bin, "git"), 0o755);
+  return { bin, log, env: { STUB_LOG: log } };
+}
+
+/** The env that puts a stub dir first on PATH. */
+export function withPath(bin: string): Record<string, string> {
+  return { PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` };
 }
 
 /**
@@ -181,11 +239,19 @@ function bareFrom(dir: string, name: string): string {
  * `at` puts a tag on an earlier commit — the shape that separates version order
  * from git's own tag order, since the highest version is then not the newest
  * commit.
+ *
+ * `branches` writes extra local branches at a given commit — the shape where a
+ * branch's NAME collides with a tag's name, which is what makes a bare
+ * `git checkout <name>` ambiguous. A branch on the remote reaches a clone as
+ * `refs/heads/<name>` only through a fetch that asks for it, so the rows that
+ * need the collision pass `remoteBranches` and clone with the refspec that
+ * carries it.
  */
 export function seedRepo(
   label: string,
   commits: number,
   tags: { name: string; at?: number }[],
+  opts: { branches?: { name: string; at?: number }[] } = {},
 ): { dir: string; remote: string } {
   const root = trackedTempDir(`install-channel-${label}-`);
   const dir = path.join(root, "repo");
@@ -198,20 +264,31 @@ export function seedRepo(
     for (const tag of tags.filter((t) => (t.at ?? commits) === i)) {
       runGit(dir, ["tag", tag.name]);
     }
+    for (const b of (opts.branches ?? []).filter((x) => (x.at ?? commits) === i)) {
+      runGit(dir, ["branch", b.name]);
+    }
   }
+  // Branches are written INSIDE the commit loop (see above), so the mirror that
+  // stands in for `origin` carries them, and a clone can be given a local branch
+  // whose name collides with a tag — the shape that makes a bare checkout name
+  // ambiguous.
   return { dir, remote: bareFrom(dir, `${label}-remote`) };
 }
 
 /**
  * A fresh clone of `remote` — the shape a real host's checkout has.
  *
- * With `depth: 1` it is the shape the README tells operators to run, and
- * `stripTags` models the tag objects such a clone never received: the remote has
- * releases and the clone cannot see them until the installer fetches.
+ * With `depth: 1` it is the shape a shallow clone has, and `stripTags` models
+ * the tag objects such a clone never received: the remote has releases and the
+ * clone cannot see them until the installer fetches.
+ *
+ * `remoteBranches` fetches named branches into `refs/heads/*` after the clone,
+ * which is the only way a clone ends up with a LOCAL branch whose name collides
+ * with a tag: git's default clone would have made it a remote-tracking ref.
  */
 export function cloneOf(
   remote: string,
-  opts: { depth?: number; stripTags?: boolean } = {},
+  opts: { depth?: number; stripTags?: boolean; remoteBranches?: string[] } = {},
 ): string {
   const dir = trackedTempDir("install-channel-clone-");
   const args = ["clone", "-q"];
@@ -223,11 +300,26 @@ export function cloneOf(
       runGit(dir, ["tag", "-d", tag]);
     }
   }
+  for (const branch of opts.remoteBranches ?? []) {
+    // A MIRROR resolves a tag name before the branch of the same name (its refs
+    // live directly under refs/heads, so the shortcut resolves to the tag), so
+    // the oid is read from the fully-qualified ref and the clone's own ref is
+    // pinned with update-ref — the only way a clone ends up holding a LOCAL
+    // branch whose name collides with a tag.
+    const [oid] = runGit(remote, ["for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`]).split(/\s+/);
+    if (!/^[0-9a-f]{40}$/.test(oid ?? "")) {
+      throw new Error(`cloneOf: ${remote} carries no refs/heads/${branch}`);
+    }
+    runGit(dir, ["update-ref", `refs/heads/${branch}`, oid]);
+  }
   return dir;
 }
 
 /** An assertion counter, so each row file owns its own exit code. */
-export function makeAssert(): { assert: (cond: boolean, msg: string) => void; failed: () => number } {
+export function makeAssert(): {
+  assert: (cond: boolean, msg: string) => void;
+  failed: () => number;
+} {
   let failed = 0;
   const assert = (cond: boolean, msg: string): void => {
     if (cond) console.log(`\u2713 ${msg}`);

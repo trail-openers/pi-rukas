@@ -53,22 +53,30 @@ set +o allexport
 # in the clone is a release tag.
 newest_release_tag() {
   local best="" best_major=-1 best_minor=-1 best_patch=-1
-  local tag peeled target major minor patch
+  local ref peeled target major minor patch
   local line oid type i
   local -a candidates=()
   local -a candidate_oids=()
+  # The pattern is matched against the FULL refname, not the short name, and the
+  # reason is a shape this suite once got silently wrong: a lightweight tag's
+  # short name is ambiguous whenever any other ref ends in the same three
+  # numbers — a branch `v2.0.0/v1.0.0` prints the short name `v1.0.0`, which the
+  # version pattern cannot tell from the tag. `refs/tags/<grammar>` has exactly
+  # one namespace, so `git for-each-ref … refs/tags` plus the anchored pattern
+  # can only name tags.
+  #
   # The peel column is what makes an annotated tag's target readable without a
   # second git call; it is empty for a lightweight tag, whose own object IS its
   # target. `IFS` is the default (whitespace), so an empty peel column
   # collapses into the following object name and the four names still line up.
-  # The `|| [ -n "$tag" ]` keeps a final line that carries no trailing newline.
-  while read -r tag _objecttype peeled target || [ -n "$tag" ]; do
-    [ -n "$tag" ] || continue
-    if [[ "$tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-      candidates+=("$tag")
+  # The `|| [ -n "$ref" ]` keeps a final line that carries no trailing newline.
+  while read -r ref _objecttype peeled target || [ -n "$ref" ]; do
+    [ -n "$ref" ] || continue
+    if [[ "$ref" =~ ^refs/tags/v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+      candidates+=("${ref#refs/tags/}")
       candidate_oids+=("${peeled:-$target}")
     fi
-  done < <(git for-each-ref --format='%(refname:short) %(objecttype) %(*objectname) %(objectname)' refs/tags)
+  done < <(git for-each-ref --format='%(refname) %(objecttype) %(*objectname) %(objectname)' refs/tags)
   [ "${#candidates[@]}" -gt 0 ] || return 1
   # One process for every candidate: `<oid> <type> <size>` per line, in the
   # order the oids were written to stdin (a tag object prints `<oid> tag`, a
@@ -310,23 +318,28 @@ install_checkout_channel() {
     echo "   Re-run with '$INSTALL_CHANNEL_EDGE' to install the branch tip instead; nothing was moved." >&2
     return 1
   fi
-  local tag commit
-  tag="${target%%$'\t'*}"
-  commit="${target#*$'\t'}"
+  # `release_tag`/`release_commit`, not `tag`/`commit`: `newest_release_tag`
+  # declares `local tag` and `local target`, and bash reaches through the
+  # CALLER's scope for those names — a name shared here would be written by the
+  # callee and read after it returned, which is how a selector result can be
+  # silently replaced. Nothing in this function reuses the callee's names.
+  local release_tag release_commit
+  release_tag="${target%%$'\t'*}"
+  release_commit="${target#*$'\t'}"
   # `--detach` at the RESOLVED COMMIT, never the tag's bare name: a bare name is
   # resolved through refs/heads before refs/tags, so a local branch that carries
   # the tag's name at another commit gets checked out instead — and git exits 0
   # doing it. The object id the selector already holds cannot be shadowed. Never
   # a forced checkout or a hard reset either — those are how a re-run would
   # sweep the untracked build output the next steps rebuild.
-  if ! git checkout --detach "$commit"; then
-    echo "!! $INSTALL_CHANNEL_RELEASE refused: 'git checkout --detach $commit' failed; nothing was moved." >&2
+  if ! git checkout --detach "$release_commit"; then
+    echo "!! $INSTALL_CHANNEL_RELEASE refused: 'git checkout --detach $release_commit' failed; nothing was moved." >&2
     return 1
   fi
-  if [ "$(git rev-parse HEAD)" != "$commit" ]; then
-    echo "!! $INSTALL_CHANNEL_RELEASE refused: HEAD is not $tag after the move; nothing was installed from it." >&2
+  if [ "$(git rev-parse HEAD)" != "$release_commit" ]; then
+    echo "!! $INSTALL_CHANNEL_RELEASE refused: HEAD is not $release_tag after the move; nothing was installed from it." >&2
     return 1
   fi
-  echo "==> Install channel: $INSTALL_CHANNEL_RELEASE — checked out $tag ($(git rev-parse --short HEAD))"
+  echo "==> Install channel: $INSTALL_CHANNEL_RELEASE — checked out $release_tag ($(git rev-parse --short HEAD))"
   return 0
 }

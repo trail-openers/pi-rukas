@@ -157,13 +157,24 @@ function selectWith(body: string, dir: string) {
   // A `v*` prefix match accepts the names production refuses. BASH_REMATCH is
   // empty for a name with no numeric parts, so the mutant reads the components as
   // zero rather than failing the arithmetic — that is the mutant's shape.
+  // The prefix mutant keeps the component read alive by defaulting the three
+  // numbers to zero — the shape a `v*` match really has, since BASH_REMATCH is
+  // empty for a name with no numeric parts.
   const body = mutateFn(
     "newest_release_tag",
     [
-      ['[[ "$tag" =~ ^v([0-9]+)\\.([0-9]+)\\.([0-9]+)$ ]]', '[[ "$tag" == v* ]]'],
-      ['major="${BASH_REMATCH[1]}"', 'major="${BASH_REMATCH[1]:-0}"'],
-      ['minor="${BASH_REMATCH[2]}"', 'minor="${BASH_REMATCH[2]:-0}"'],
-      ['patch="${BASH_REMATCH[3]}"', 'patch="${BASH_REMATCH[3]:-0}"'],
+      [
+        'if [[ "$ref" =~ ^refs/tags/v([0-9]+)\\.([0-9]+)\\.([0-9]+)$ ]]; then\n      candidates+=',
+        'if [[ "$ref" == refs/tags/v* ]]; then\n      candidates+=',
+      ],
+      [
+        'major="${BASH_REMATCH[1]}"\n    minor="${BASH_REMATCH[2]}"\n    patch="${BASH_REMATCH[3]}"',
+        'major="${BASH_REMATCH[1]:-0}"\n    minor="${BASH_REMATCH[2]:-0}"\n    patch="${BASH_REMATCH[3]:-0}"',
+      ],
+      [
+        '[[ "${candidates[i]}" =~ ^v([0-9]+)\\.([0-9]+)\\.([0-9]+)$ ]] || continue',
+        '[[ "${candidates[i]}" =~ ^v([0-9]+)\\.([0-9]+)\\.([0-9]+)$ ]] || true',
+      ],
     ],
     "v*-prefix",
   );
@@ -188,13 +199,71 @@ function selectWith(body: string, dir: string) {
   );
   const body = mutateFn(
     "newest_release_tag",
-    [['  if [ -z "$best" ]; then\n    return 1\n  fi', '  if [ -z "$best" ]; then\n    printf "\\t\\n"\n    return 0\n  fi']],
+    [
+      ['  [ "${#candidates[@]}" -gt 0 ] || return 1', '  : # the empty list is no longer a refusal'],
+      ['  [ -n "$best" ] || return 1', '  if [ -z "$best" ]; then\n    printf "\\t\\n"\n    return 0\n  fi'],
+    ],
     "empty-is-success",
   );
   const r = selectWith(body, dir);
   assert(
     r.status === 0,
     `mutant: reporting success on an empty tag list fails this row (mutant status ${r.status})`,
+  );
+}
+
+{
+  // The selector's pattern is matched against the FULL refname because the short
+  // name is not unique: a branch whose last segment looks like a release version
+  // prints the same short name as a tag, and a suffix-only match selects it as a
+  // release the project never published. This is the row that pins the anchor.
+  const { dir } = seedRepo("refname-lookalike", 3, [{ name: "v1.0.0", at: 1 }]);
+  // `refs/heads/v2.0.0/v9.9.9` — a branch, not a tag, whose last segment is the
+  // highest-looking version in the clone. `for-each-ref` prints its short name as
+  // `v2.0.0/v9.9.9`, but a pattern anchored only at `v` matches its tail.
+  runGit(dir, ["branch", "v2.0.0/v9.9.9"]);
+  assert(
+    runGit(dir, ["tag", "--list"]) === "v1.0.0" &&
+      runGit(dir, ["for-each-ref", "--format=%(refname)", "refs/heads"]) ===
+        "refs/heads/main\nrefs/heads/v2.0.0/v9.9.9",
+    `the fixture holds one real tag and a branch whose last segment reads v9.9.9 (tags ${JSON.stringify(runGit(dir, ["tag", "--list"]))}, heads ${JSON.stringify(runGit(dir, ["for-each-ref", "--format=%(refname)", "refs/heads"]))})`,
+  );
+  const r = newestReleaseTag(dir);
+  assert(
+    r.status === 0 && r.out.startsWith("v1.0.0\t"),
+    `a branch whose name ENDS in a release version is not a release (got ${JSON.stringify(r.out)})`,
+  );
+
+  // The mutant: drop the `refs/tags/` anchor (keep the `^`), and any ref whose
+  // name IS a version is selected — here the branch `refs/tags/v9.9.9` that the
+  // row's second half creates. The selector's own ref-namespace filter is what
+  // makes the anchor redundant in production and load-bearing in the mutant.
+  const body = mutateFn(
+    "newest_release_tag",
+    [
+      [
+        '  done < <(git for-each-ref --format=\'%(refname) %(objecttype) %(*objectname) %(objectname)\' refs/tags)',
+        '  done < <(git for-each-ref --format=\'%(refname) %(objecttype) %(*objectname) %(objectname)\')',
+      ],
+      [
+        'if [[ "$ref" =~ ^refs/tags/v([0-9]+)\\.([0-9]+)\\.([0-9]+)$ ]]; then\n      candidates+=("${ref#refs/tags/}")',
+        'if [[ "$ref" =~ /v([0-9]+)\\.([0-9]+)\\.([0-9]+)$ ]]; then\n      candidates+=("${ref##*/}")',
+      ],
+    ],
+    "unanchored-name",
+  );
+  // A ref whose full name is a version, in a namespace the selector must not
+  // read: a tag written under a nested path so its refname is not `refs/tags/v…`.
+  runGit(dir, ["update-ref", "refs/pi-rukas-fake/v9.9.9", runGit(dir, ["rev-parse", "main"])]);
+  const m = selectWith(body, dir);
+  assert(
+    m.status === 0 && m.stdout.startsWith("v9.9.9\t"),
+    `mutant: without the namespace filter a non-tag ref named like a release becomes the release (mutant answered ${JSON.stringify(m.stdout.trim())})`,
+  );
+  const real = newestReleaseTag(dir);
+  assert(
+    real.status === 0 && real.out.startsWith("v1.0.0\t"),
+    `the real selector still answers the only real tag for the same fixture (got ${JSON.stringify(real.out)})`,
   );
 }
 
