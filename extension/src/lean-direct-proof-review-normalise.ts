@@ -78,9 +78,16 @@ const FOUND_NOTHING =
   /^[-*\s]*I (?:checked|read|reviewed|ran|tested|inspected) (?:(?!\b(?:which|that|but|because|where|is|are|was|were)\b)[^.,;:!?])* and found (?:nothing|no (?:findings?|defects?|issues?|bugs?|problems?))\.?$/i;
 
 /** A value that is one of the four severities: what a severity label leaves when it names nothing,
- *  which is a heading (`### HIGH`), not a denial. A line that leaves nothing to run is not a clean
- *  review, so such a value states a finding rather than denying one. */
+ *  which is a heading (`### HIGH`), not a denial. Nothing is left to run, so it states a finding. */
 const BARE_LABEL = /^[\W_]*(?:critical|high|medium|low|blocker|p[0-4]|sev[- ]?[0-4])[\W_]*$/i;
+/** A denial whose denied thing is never named: `none`, `0`, `n/a`, `nothing`. A bare count leaves the
+ *  reader no way to tell a denial from a finding count, so it is held; the named forms (`no defects
+ *  found`) and the sentinel with its commentary are denials. */
+/** Whether a label's value is a lone word that denies a finding: what `### HIGH` and `HIGH: none` share
+ *  — a shape with nothing under it, so no check is named and nothing would be run. A denial that NAMES
+ *  its object (`no defects found`), a tally (`CRITICAL: none, HIGH: 0`) or the sentinel with the
+ *  reviewer's commentary after a dash says more than that and is read as a denial. */
+const LONE_DENIAL = /^[\W_]*(?:none|zero|nil|nothing|neither|0|n\/a|na)[\W_]*$/i;
 /** Whether a line opens (after a bullet, a list number or emphasis) with the finding keyword. */
 const LOOKS_LIKE_FINDING = /^\W*(?:\d+[.)]\s*(?:\*+\s*)?)?(?:critical\s+)?findings?\b/i;
 /** A markdown table row that names a finding — shaped like one, however it is dressed. */
@@ -100,20 +107,24 @@ const ISSUE_DONE = new RegExp(
 export function statesFinding(line: string): boolean {
   // A keyword that ends the line carries no value of its own, so it matches nothing below: `Findings:`
   // and `**Findings` are headings, and what a heading states is whatever stands under it. A keyword
-  // whose whole value is a bare severity (`Findings: HIGH`) leaves no check to run and is held too.
+  // whose value is a bare severity (`Findings: HIGH`) names no check to run, so the shape rules below
+  // still hold it: only a value that DENIES clears the line.
   if (LOOKS_LIKE_FINDING.test(line)) {
     const value = KEYWORD_VALUE.exec(line)?.[1];
-    if (value !== undefined && !BARE_LABEL.test(value) && !deniesFindingKeywordLine(line))
+    if (value !== undefined && !BARE_LABEL.test(value) && deniesFindingKeywordLine(line))
       return false;
   }
   const led = LED.exec(line) ?? GRADED.exec(line);
   if (led !== null) {
     const value = line.slice(led[0].length);
-    // A severity label denies only on a value that says nothing: a tally of one denial per severity
+    // A severity label denies only on a value that says something: a tally of one denial per severity
     // (`CRITICAL: none, HIGH: 0`), or the sentinel with the reviewer's commentary after it (`Low:
     // nothing to report.`, `HIGH: none - no defect provable`). A value that asserts behaviour
-    // (`HIGH: none - the parser drops x`, `HIGH: x`) states a finding.
-    if (TALLY.test(value) || (deniesFindingValue(value) && !BARE_LABEL.test(value))) return false;
+    // (`HIGH: none - the parser drops x`, `HIGH: x`) states a finding, and so does a value that leaves
+    // no check to run — a bare severity label (`### HIGH`) or a lone sentinel (`HIGH: none`): a shape
+    // with nothing under it is held, because a reply that names no check is not a clean review.
+    if (BARE_LABEL.test(value) || LONE_DENIAL.test(value)) return true;
+    if (TALLY.test(value) || deniesFindingValue(value)) return false;
   }
   if (FOUND_NOTHING.test(line) || ISSUE_DONE.test(line)) return false;
   return led !== null || [KIND_LED, TAG, TOLD].some((shape) => shape.test(line));
