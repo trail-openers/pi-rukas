@@ -62,16 +62,22 @@ function harnessResidue(line: string, cmd: string, headRoot: string, probeRoot: 
   );
 }
 
+/** pytest's tally words, the only words its summary line is made of. */
+const PYTEST_TALLY = String.raw`\d+ (?:failed|passed|skipped|errors?|xfailed|xpassed|deselected|warnings?|rerun)`;
+const PYTEST_CLOCK = String.raw` in \d+(?:\.\d+)?s(?: \(\d+:\d{2}:\d{2}\))?`;
+
 /**
- * A line with the runner's clock blanked, only where runners print it: pytest's trailing
- * `in 3.64s (0:01:15)` (inside its `=` padding), a trailing `(34ms)` (mocha), jest's `Time:` line. A
- * duration anywhere else, a failure message's included, is the test's own data and compared verbatim.
+ * A line with the runner's clock blanked, only on the summary lines a runner prints itself: pytest's tally
+ * (`1 failed, 536 passed in 3.64s`, bare or inside its `=` padding), mocha's tally rows (`12 passing (34ms)`)
+ * and jest's `Time:` line. A per-test line or a failure message carries the test's own data, durations
+ * included, and is compared as printed.
  */
 function timeless(line: string): string {
+  const pytest = new RegExp(`^(=+ |)(${PYTEST_TALLY}(?:, ${PYTEST_TALLY})*)${PYTEST_CLOCK}( =+|)$`);
   return line
-    .replace(/ in \d+(?:\.\d+)?s(?: \(\d+:\d{2}:\d{2}\))?(?= =*$|$)/, " in <time>")
-    .replace(/ \(\d+(?:\.\d+)?m?s\)$/, " (<time>)")
-    .replace(/^(Time:\s+)\d+(?:\.\d+)? ?m?s\b/, "$1<time>");
+    .replace(pytest, "$1$2 in <time>$3")
+    .replace(/^(\s*\d+ (?:passing|failing|pending)) \(\d+(?:\.\d+)?m?s\)$/, "$1 (<time>)")
+    .replace(/^(Time:\s+)\d+(?:\.\d+)? ?m?s\s*$/, "$1<time>");
 }
 
 /**
