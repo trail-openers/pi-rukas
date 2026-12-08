@@ -31,14 +31,18 @@ set +o allexport
 # A release tag is a tag named `v<MAJOR>.<MINOR>.<PATCH>` with three numeric
 # components, the grammar release-please publishes (`include-v-in-tag: true`,
 # `release-type: node`). The numeric filter is the point and not decoration:
-# a real clone carries hand-added tags outside release-please (a bare `v9`
-# that sorts ABOVE `v1.0.0` under `--sort=-v:refname`, a `t0`, a `v1`), and
-# any of those is what a `v*` prefix match would install. A `-rc1` suffix after
-# the patch is the pre-release form the same filter drops.
+# a real clone carries hand-added tags outside release-please (this checkout
+# has a bare `v9`, plus shapes like `v1` and `v1.2`), and a `v*` prefix match
+# would install one of those. A `-rc1` suffix after the patch is the pre-release
+# form the same filter drops.
 #
-# Ordering is numeric component-by-component, never lexical (`sort -V` and
-# `--sort=-v:refname` are both lexical over the name, so v0.9.0 beats v0.10.0
-# and v9 beats everything) and never git's own tag order.
+# Ordering is numeric component-by-component because the selection and the
+# filter are one step: `--sort=-v:refname` or `sort -V` orders the names it is
+# given, so it still returns the stray `v9` first — `git for-each-ref
+# --sort=-v:refname refs/tags/v9 refs/tags/v1.0.0` answers `v9` — and neither
+# flag can drop a name the pattern rejects (`v1.2.3-rc1`, `v1`, `v1.2`). The
+# loop refuses a candidate whose name does not match the pattern before it
+# compares anything, so a dangling tag object cannot become the answer either.
 #
 # The commit is the tag's target, resolved through annotated tags — which is
 # why the list is walked in candidate order and the first resolvable candidate

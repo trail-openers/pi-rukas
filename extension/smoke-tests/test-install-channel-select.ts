@@ -4,10 +4,14 @@
  *
  * A release tag is `v` + three numeric components, the grammar release-please
  * publishes. The numeric filter is the whole point: a real clone carries
- * hand-added tags outside release-please (`v9`, `t0`, `v1`) and `v9` sorts ABOVE
- * `v1.0.0` under every lexical ordering, so a `v*` prefix match installs a tag
- * that is not a release. Ordering is numeric component-by-component, never
- * lexical — `sort -V` and `git --sort=-v:refname` both put v0.9.0 over v0.10.0.
+ * hand-added tags outside release-please — this checkout has a bare `v9` — and
+ * a `v*` prefix match installs one of those, or a pre-release, as the release.
+ * The selector compares the three numeric components itself rather than
+ * delegating to `sort -V` or `git --sort=-v:refname`: those order the names they
+ * are given, so `v9` still sorts first (`git for-each-ref --sort=-v:refname
+ * refs/tags/v9 refs/tags/v1.0.0` answers `v9`), and neither can reject
+ * `v1.2.3-rc1`, `v1` or `v1.2`. `v0.10.0` beating `v0.9.0` is the row the
+ * numeric compare has to get right.
  *
  * Each behavioural row is paired with the mutant that must go red on it
  * (AGENTS.md §6). The mutants are built here by rewriting the extracted source,
@@ -48,8 +52,8 @@ function selectWith(body: string, dir: string) {
 // ------------------------------------------------------- behavioural rows
 
 {
-  // v0.10.0 must beat v0.9.x — the row a lexical sort loses by putting v0.9.0
-  // first.
+  // v0.10.0 must beat v0.9.x — the row a component compare gets wrong when it
+  // treats the version as one string.
   const { dir } = seedRepo("order", 2, [
     { name: "v0.9.0", at: 1 },
     { name: "v0.10.0", at: 2 },
@@ -86,14 +90,13 @@ function selectWith(body: string, dir: string) {
     { name: "v0.9.0", at: 1 },
     { name: "v1.0.0", at: 2 },
     { name: "v9", at: 2 },
-    { name: "t0", at: 2 },
     { name: "v1", at: 2 },
     { name: "v1.2", at: 2 },
   ]);
   const r = newestReleaseTag(dir);
   assert(
     r.status === 0 && r.out.startsWith("v1.0.0\t"),
-    `a stray v9 / v1 / v1.2 / t0 is not a release version (got ${JSON.stringify(r.out)})`,
+    `a stray v9 / v1 / v1.2 is not a release version (got ${JSON.stringify(r.out)})`,
   );
 }
 
