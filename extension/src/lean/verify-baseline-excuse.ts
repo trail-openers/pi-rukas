@@ -10,9 +10,9 @@
  * line nobody recognised still has to appear at the base. The rule is DEFAULT-REFUSE in both directions of
  * ignorance: a line past {@link FAILURE_LINE_SCAN_MAX} refuses either side, and a head-only line refuses with
  * no allow-list of shapes that may be head-only. The accepted cost — a PR adding passing tests to a suite
- * already red at base, renumbered TAP output — is a hand-back, never a green. Elapsed time is the one
- * exception: two honest runs never print it alike, so it is blanked on both sides ({@link timeless}). Both
- * sides must be non-empty, every head line must equal a base line verbatim, the trees must be two trees,
+ * already red at base, renumbered TAP output — is a hand-back, never a green. The runner's clock is the one
+ * exception: two honest runs never print it alike, so it is blanked where runners print it
+ * ({@link timeless}). Both sides must be non-empty, every head line must equal a base line verbatim, the trees must be two trees,
  * and a base red shaped like a missing dependency tree is the probe's provisioning, not the commit's.
  */
 import { realpathSync } from "node:fs";
@@ -63,13 +63,15 @@ function harnessResidue(line: string, cmd: string, headRoot: string, probeRoot: 
 }
 
 /**
- * A line with its elapsed-time tokens blanked (`3.64s`, `120ms`, pytest's `(0:01:15)`): a runner's clock
- * differs between two runs of the same tests, and every count and other character still has to match.
+ * A line with the runner's clock blanked, only where runners print it: pytest's trailing
+ * `in 3.64s (0:01:15)` (inside its `=` padding), a trailing `(34ms)` (mocha), jest's `Time:` line. A
+ * duration anywhere else, a failure message's included, is the test's own data and compared verbatim.
  */
 function timeless(line: string): string {
   return line
-    .replace(/\(\d+:\d{2}:\d{2}\)/g, "(<time>)")
-    .replace(/\b\d+(?:\.\d+)?(?:ms|s)\b/g, "<time>");
+    .replace(/ in \d+(?:\.\d+)?s(?: \(\d+:\d{2}:\d{2}\))?(?= =*$|$)/, " in <time>")
+    .replace(/ \(\d+(?:\.\d+)?m?s\)$/, " (<time>)")
+    .replace(/^(Time:\s+)\d+(?:\.\d+)? ?m?s\b/, "$1<time>");
 }
 
 /**

@@ -48,4 +48,26 @@ assert(
   "a different failure count is still refused",
 );
 
+// A duration inside a failure message is the test's own data, not the runner's clock: compared verbatim.
+const withMessage = (msg: string): string =>
+  `......F. [ 50%]\nFAILED tests/test_r.py::test_retry - ${msg}\n1 failed, 9 passed in 0.20s\n`;
+assert(
+  baselineExcuse({
+    tierName: "full",
+    cmd: "tier",
+    baseSha: "a".repeat(40),
+    probe: { status: "red" },
+    headStream: withMessage("AssertionError: expected 5s, got 10s"),
+    baseStream: withMessage("AssertionError: expected 5s, got 2s"),
+    headRoot: "/var/tmp/excuse-head",
+    probeRoot: "/var/tmp/excuse-base",
+    bothWays: true,
+  }).kind === "refused",
+  "a failure message differing only in a duration is still refused",
+);
+assert(
+  judge("12 passing (34ms)\n1 failing", "12 passing (41ms)\n1 failing") === "excused",
+  "mocha's trailing clock is blanked",
+);
+
 process.exit(exit);
