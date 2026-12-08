@@ -16,6 +16,7 @@
  * meaning: an unlabelled `Regression: x` or "this change drops data" is not seen.
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
+import { deniesFindingKeywordLine, deniesFindingValue } from "./lean-direct-proof-denial.ts";
 
 /** What the repair did to a reply, and the lines it skipped, as written. */
 export interface ProofNormalised {
@@ -72,6 +73,11 @@ const TALLY = new RegExp(
 const FOUND_NOTHING =
   /^[-*\s]*I (?:checked|read|reviewed|ran|tested|inspected) (?:(?!\b(?:which|that|but|because|where|is|are|was|were)\b)[^.,;:!?])* and found (?:nothing|no (?:findings?|defects?|issues?|bugs?|problems?))\.?$/i;
 
+/** A value that is one of the four severities: what a severity label leaves when it names nothing,
+ *  which is a heading (`### HIGH`), not a denial. */
+const BARE_LABEL = /^[\W_]*(?:critical|high|medium|low|blocker|p[0-4]|sev[- ]?[0-4])[\W_]*$/i;
+/** Whether a line opens (after a bullet, a list number or emphasis) with the finding keyword. */
+const LOOKS_LIKE_FINDING = /^\W*(?:\d+[.)]\s*(?:\*+\s*)?)?(?:critical\s+)?findings?\b/i;
 /** `Issue #7 (high priority) is delivered correctly.`: the issue under review, and nothing else. */
 const ISSUE_DONE = new RegExp(
   `^[-*\\s]*Issue #?\\d+ [([]${LEVEL} priority[)\\]] is (?:delivered|done|fixed|implemented|resolved)(?: (?:correctly|fully|as asked))?\\.?$`,
@@ -79,12 +85,38 @@ const ISSUE_DONE = new RegExp(
 
 /**
  * Whether a line has one of the shapes above that state a finding outside the grammar. A denial
- * counts only when it is the WHOLE value (`HIGH: none`, `CRITICAL: none, HIGH: 0`) or the whole line:
- * one more word (`HIGH: none of the inputs ...`) and the line states a finding.
+ * counts when it is the WHOLE value (`HIGH: none`, `CRITICAL: none, HIGH: 0`), or the whole value with
+ * nothing after the sentinel but the reviewer's own commentary on its review (`FINDING: none - no
+ * defect provable`): one word that asserts behaviour (`HIGH: none of the inputs ...`) and the line
+ * states a finding.
  */
 export function statesFinding(line: string): boolean {
+  // Only a keyword that a value follows on the same line denies (`Findings: none - no defect
+  // provable`). A keyword that ends the line (`Findings:`, `**Findings`) is a heading, and what it
+  // states is whatever stands under it — a heading never clears a reply by itself.
+  // Only a keyword that carries a value on its own line denies (`Findings: none - no defect
+  // provable`). A keyword that ends the line (`Findings:`, `**Findings`) is a heading, and what it
+  // states is whatever stands under it: a heading never clears a reply by itself.
+  if (LOOKS_LIKE_FINDING.test(line)) {
+    const value = KEYWORD_VALUE.exec(line)?.[1];
+    if (
+      value !== undefined &&
+      !BARE_LABEL.test(value) &&
+      !LABEL_END.test(line) &&
+      deniesFindingValue(value)
+    )
+      return false;
+  }
   const led = LED.exec(line) ?? GRADED.exec(line);
-  if (led !== null && TALLY.test(line.slice(led[0].length))) return false;
+  if (led !== null) {
+    const value = line.slice(led[0].length);
+    // A severity label denies only on a value that says nothing: a tally of one denial per severity
+    // (`CRITICAL: none, HIGH: 0`), or the sentinel with the reviewer's commentary after it (`Low:
+    // nothing to report.`, `HIGH: none - no defect provable`). A value that asserts behaviour
+    // (`HIGH: none - the parser drops x`, `HIGH: x`) states a finding.
+    if (TALLY.test(value) || (deniesFindingValue(value) && !BARE_LABEL.test(value)))
+      return false;
+  }
   if (FOUND_NOTHING.test(line) || ISSUE_DONE.test(line)) return false;
   return led !== null || [KIND_LED, TAG, TOLD].some((shape) => shape.test(line));
 }
@@ -230,3 +262,10 @@ export function normalisedNote(notes: readonly (ProofNormalised | undefined)[]):
     skipped: skipped.length === 0 ? "" : `; SKIPPED: ${skipped.join(" / ")}`,
   };
 }
+
+/** The finding keyword, the punctuation that announces a value, and the value after it (`Findings: none
+ *  - no defect provable`). A keyword that ends the line carries no value and matches nothing. */
+const KEYWORD_VALUE =
+  /^\W*(?:\d+[.)]\s*(?:\*+\s*)?)?(?:critical\s+)?findings?\b[*_\s]*[:\-\u2013\u2014]([^]*[^]*?)$/;
+/** A line whose value is closed by the keyword's own punctuation and nothing else (`Findings:`). */
+const LABEL_END = /^\W*(?:\d+[.)]\s*(?:\*+\s*)?)?(?:critical\s+)?findings?\b[*_\s]*[:\-\u2013\u2014][\W_]*$/i;

@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } fr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { FORGE_CONFIG_DIR_VARS } from "./child-forge-env.ts";
+import { isDenialLine } from "./lean-direct-proof-denial.ts";
 import { execp } from "./exec.ts";
 import { type ProofRunRecord, runRecord } from "./lean-direct-proof-record.ts";
 import {
@@ -105,7 +106,9 @@ export function parseProofReply(text: string): ProofReply {
   const { lines, normalised } = normaliseProofLines(raw, inGrammar, REVIEW_DONE);
   const findings: ProofFinding[] = [];
   for (const line of lines) {
-    if (!shapedLikeFinding(line)) continue;
+    // The finding keyword with the none sentinel as its value denies the finding outright, so the
+    // grammar is not asked to read it. One word that asserts behaviour and the line stays a finding.
+    if (isDenialLine(line) || !shapedLikeFinding(line)) continue;
     const finding = readFindingLine(line);
     if (finding === undefined)
       return { ok: false, why: `an unreadable finding line: ${line.slice(0, 160)}` };
@@ -158,7 +161,7 @@ export function proofReplyEvidence(text: string): {
   const raw = text.split("\n").map((l) => l.trim());
   const { lines, normalised } = normaliseProofLines(raw, inGrammar, REVIEW_DONE);
   for (const line of lines) {
-    if (!shapedLikeFinding(line)) continue;
+    if (isDenialLine(line) || !shapedLikeFinding(line)) continue;
     shaped++;
     const finding = readFindingLine(line);
     if (finding !== undefined) valid.push(finding);
