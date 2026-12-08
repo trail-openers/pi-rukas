@@ -219,6 +219,12 @@ const unread: [string, string][] = [
   ["a severity with no label above", `One HIGH defect has no check.\n\nFindings:\n${W}`],
   ["a severity after the findings", `Findings:\n${W}\nAlso, HIGH: auth is bypassed.`],
   ["a defect above the heading", `Defect 1 (High): x\n\nFindings:\n${V}`],
+  // The same hold when the section below the heading is the field run's own denial: a stated defect
+  // above it is no answer to the sentinel, so the denial cannot launder the reply into a clean review.
+  [
+    "a defect above a heading whose denial is none",
+    `Defect 1 (High): x\n\nFindings:\nFINDING: none - no defect provable red at head and green at base`,
+  ],
   ["unknown severity", V.replace("HIGH", "severe")],
   ["bold unknown severity", bold(V.replace("HIGH", "Blocker"))],
   ["half-bold", V.replace("FINDING:", "**FINDING:**")],

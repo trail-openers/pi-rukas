@@ -20,18 +20,7 @@ import { ASIDE_ALLOW_LIST, has } from "./lean-direct-proof-denial-words.ts";
 /** A word that denies a finding outright: what a clause must open with before the rest of it can be an
  *  aside. A value whose first word is not one of these (`x`, `the cache leaks`) states something, so no
  *  reading of it denies — otherwise the allow-list would clear a valueless value by vacuity. */
-const SENTINEL = [
-  "0",
-  "n/a",
-  "na",
-  "neither",
-  "nil",
-  "no",
-  "none",
-  "not",
-  "nothing",
-  "zero",
-];
+const SENTINEL = ["0", "n/a", "na", "neither", "nil", "no", "none", "not", "nothing", "zero"];
 
 /** Whether a group of words reads as a denial: a sentinel, then only words that say it holds. The first
  *  word is the sentinel itself, so it is exempt from the list and every word after it must be recognised. */
