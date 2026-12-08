@@ -3,13 +3,14 @@
  * Release-tag selection (#2919) — which tag the release channel installs.
  *
  * A release tag is `v` + three numeric components, the grammar release-please
- * publishes. The numeric filter is the whole point: a real clone carries
- * hand-added tags outside release-please — this checkout has a bare `v9` — and
- * a `v*` prefix match installs one of those, or a pre-release, as the release.
- * The selector compares the three numeric components itself rather than
+ * publishes. The numeric filter is the whole point: any hand-added tag outside
+ * that grammar (for example `v9`, `v1.2`, `v1.2.3-rc1`) would win a `v*` prefix
+ * match or a plain version sort, and one of those would then be installed as the
+ * release. The selector compares the three numeric components itself rather than
  * delegating to `sort -V` or `git --sort=-v:refname`: those order the names they
- * are given, so `v9` still sorts first (`git for-each-ref --sort=-v:refname
- * refs/tags/v9 refs/tags/v1.0.0` answers `v9`), and neither can reject
+ * are given, so a bare `v9` sorts before `v1.0.0` (`git for-each-ref
+ * --sort=-v:refname refs/tags/v9 refs/tags/v1.0.0` answers `v9` — the synthetic
+ * tag the rows build is where that is measured), and neither can reject
  * `v1.2.3-rc1`, `v1` or `v1.2`. `v0.10.0` beating `v0.9.0` is the row the
  * numeric compare has to get right.
  *

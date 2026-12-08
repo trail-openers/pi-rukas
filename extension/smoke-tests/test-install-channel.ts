@@ -83,9 +83,11 @@ function mutateGuard(fn: string, label: string, edits: [string, string][]): stri
 // ---------------------------------------------------------------- the move
 
 {
-  // The release path from a SHALLOW clone with no tag objects — the shape the
-  // README tells operators to run. The fetch has to be the first move, and its
-  // success is what makes the tag list non-empty at all.
+  // The release path from a SHALLOW clone with no tag objects — a shape
+  // operators use, and the reason the step must fetch tags itself: a shallow
+  // clone carries no tag objects, so the tag list would otherwise be empty and
+  // a healthy clone would be refused. The fetch has to be the first move, and
+  // its success is what makes the tag list non-empty at all.
   const { remote } = seedRepo("release-flow", 2, [
     { name: "v0.9.0", at: 1 },
     { name: "v0.10.0", at: 2 },

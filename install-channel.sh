@@ -31,9 +31,9 @@ set +o allexport
 # A release tag is a tag named `v<MAJOR>.<MINOR>.<PATCH>` with three numeric
 # components, the grammar release-please publishes (`include-v-in-tag: true`,
 # `release-type: node`). The numeric filter is the point and not decoration:
-# any hand-added tag outside that grammar — `v9`, `v1.2`, `v1.2.3-rc1` — would
-# win a `v*` prefix match or a plain version sort, and one of those would then
-# be installed as "the release". A `-rc1` suffix after the patch is the
+# any hand-added tag outside that grammar (for example `v9`, `v1.2`, `v1.2.3-rc1`)
+# would win a `v*` prefix match or a plain version sort, and one of those would
+# then be installed as "the release". A `-rc1` suffix after the patch is the
 # pre-release form the same filter drops.
 #
 # The numeric compare is what makes the order right, and it is why the selection

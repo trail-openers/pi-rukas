@@ -288,21 +288,30 @@ The checkout is where it was and nothing under `~/.pi/agent/` changed.
 ### Cause
 
 The installer's first step moves the checkout onto its install channel, and that
-step refuses rather than installing an arbitrary commit. The four refusals, each
-named on stderr by the message it printed:
+step refuses rather than installing an arbitrary commit. The six refusals, each
+named on stderr by the message it printed (the first four are the release
+channel's; `refs/remotes/origin/<branch> does not name a commit` and
+`HEAD is not … after the move` are the edge channel's):
 
 - **`no release tag (v<MAJOR>.<MINOR>.<PATCH>) is reachable`** — the fetch
   succeeded and brought back no tag git could read as a release. Tags outside
   that grammar are hand-added and are never installed.
 - **`'git fetch --tags' failed against …`** — the remote or the network is
-  unreachable. An empty tag list and a broken fetch are different failures and
-  print different messages, so a network fault is never read as "no releases".
-- **`the checkout holds tracked changes`** — the tree has a modification or a
-  staged change the move would strand; the message lists the files. Untracked
-  build output (`dist/prompts/`, `extension/aot/`) is not dirt and never
-  refuses.
+  unreachable, including a fetch that asked for credentials or hung past its
+  bound. An empty tag list and a broken fetch are different failures and print
+  different messages, so a network fault is never read as "no releases".
+- **`the checkout holds tracked changes or an unfinished operation`** — the tree
+  has a modification or a staged change the move would strand (the message lists
+  the files), or git is mid-merge, mid-cherry-pick, mid-revert or mid-rebase.
+  Untracked build output (`dist/prompts/`, `extension/aot/`) is not dirt and
+  never refuses.
 - **`this checkout has no 'origin' remote`** — a vendored copy has nothing to
   fetch from.
+- **`refs/remotes/origin/<branch> does not name a commit`** — the edge channel's
+  branch was not resolved; fetch it and re-run.
+- **`HEAD is not … after the move`** — the checkout did not land on the commit
+  the step resolved, so the step reports that nothing was installed rather than
+  calling whatever is checked out a success.
 
 ### Fix
 
