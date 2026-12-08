@@ -158,6 +158,13 @@ export const ENV_REFUSED: RefuseRow[] = [
     cwd: "outside",
   },
   {
+    // The `=` spelling of the same merged word, which the exact-inline detector knew — the
+    // control beside the row above, so that row's refusal is the merged word and not the aim.
+    label: "the whole long name with = and a GIT_DIR assignment aimed at the throwaway",
+    command: "env --split-string=GIT_DIR=@outside/.git git config user.name j",
+    cwd: "outside",
+  },
+  {
     // ACCEPTED OVER-REFUSAL, stated in the rule: the payload is never judged, so a call that
     // writes nothing and names no git is refused with the ones that do.
     label: "a payload that only echoes: accepted over-refusal, no payload is judged",
