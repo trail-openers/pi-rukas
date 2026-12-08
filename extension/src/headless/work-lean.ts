@@ -37,16 +37,11 @@
  *       collides again.
  */
 
-import { type CallerMerge, asLeanRun, takeCallerMerge } from "../lean-caller-merge.ts";
-import {
-  assertSameCaller,
-  callerCommandsOf,
-  callerDiffers,
-  takeCallerVerify,
-} from "../lean-caller-verify-args.ts";
+import { type CallerMerge, asLeanRun } from "../lean-caller-merge.ts";
+import { assertSameCaller, callerCommandsOf, callerDiffers } from "../lean-caller-verify-args.ts";
 import { CALLER_FLAGS, type CallerVerify } from "../lean-caller-verify.ts";
 import { publicWords } from "../lean-public-words.ts";
-import { type Unprepared, takeUnprepared } from "../lean-unprepared.ts";
+import type { Unprepared } from "../lean-unprepared.ts";
 import { runWorkLean } from "../lean/command.ts";
 // The single-line rules for everything this verb prints, in one module: see its
 // header for why the bounds live there and are re-exported from here.
@@ -61,24 +56,15 @@ import {
   traceLabel,
 } from "./work-lean-trace.ts";
 export { MESSAGE_MAX, NAME_MAX, TRACE_MAX } from "./work-lean-trace.ts";
-import { MINUTE_MS } from "../lean/deadline.ts";
 import type { RunLeanResult } from "../lean/engine.ts";
 import { LeanLockError } from "../lean/lock.ts";
 import { EXIT_CODES, exitCodeFor } from "../lean/machine.ts";
-import { applySpecIntakeFlag } from "../lean/spec-intake-switch.ts";
-import { validPrUrl } from "../lean/state-outcome.ts";
-import { type Step, newestDecided } from "../lean/state.ts";
+import { newestDecided } from "../lean/state.ts";
 import { oneLine } from "../lean/text-fence.ts";
 import { traceWarn } from "../trace.ts";
 import { ensureGitExclude } from "../work-driver-git-exclude.ts";
 import { EXIT } from "./exit-code.ts";
-import {
-  type VerbContext,
-  type VerbOutcome,
-  badArguments,
-  emitVerbDoc,
-  parseFlags,
-} from "./verb.ts";
+import { type VerbContext, type VerbOutcome, emitVerbDoc } from "./verb.ts";
 import { leanAnswerDocument } from "./work-answer.ts";
 import { type LeanVerbPlan, planLeanVerb } from "./work-lean-plan.ts";
 import { leanResultDocument } from "./work-lean-result.ts";
@@ -176,23 +162,6 @@ export function leanFailureDocument(
     exitCode: refused ? EXIT.refused : EXIT.crash,
     error: { code: refused ? "refused" : "crash", message },
   };
-}
-
-/**
- * The newest DECIDED `publish` step's URL, if the run got that far.
- *
- * `newestDecided` is the log's own rule (an outcome-less step is a crash
- * mid-step and has said nothing), so a newer `publish` that decided without a
- * URL reports no URL — reading one from an earlier publish would hand the host
- * the address of a PR this run replaced.
- *
- * The value is then re-checked with the load-time rule `handback` applies, not
- * trusted: the log a verb sees is a `Step[]`, and the loader is not the only
- * thing that hands one over. A URL that breaks the shape is not a link the host
- * should open, so the answer is the same as "no publish step recorded one".
- */
-function prUrlOf(steps: Step[]): string | undefined {
-  return validPrUrl(newestDecided(steps, "publish")?.outcome?.prUrl);
 }
 
 /**

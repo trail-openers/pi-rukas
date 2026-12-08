@@ -165,12 +165,7 @@ async function provisionTree(
 }
 
 /** The step's dependencies in production form: the seams the other steps use, wired for this run. */
-export function directDeps(
-  headless: boolean,
-  repoRoot: string,
-  issue: number,
-  ctx: HandlerCtx,
-): DirectStepDeps {
+export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx): DirectStepDeps {
   return {
     exec: (cmd: string, o?: Parameters<BuildExec>[1]) => execp(cmd, o ?? {}),
     ensureTree: (o) => ensureSpecifyWorktreeWithProvision(execp, o),

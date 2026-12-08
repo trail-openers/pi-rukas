@@ -322,7 +322,7 @@ export async function runFreshCase(opts: {
             directOutcome(
               ctx,
               {
-                ...(directDeps(false, repoRoot, FRESH_ISSUE, ctx) as DirectStepDeps),
+                ...(directDeps(false, repoRoot, ctx) as DirectStepDeps),
                 exec: (cmd, o) => gitExec(cmd, { ...(o ?? {}) }) as never,
                 // The tree primitive is the production one AND runs through the fixture's git view, so a
                 // case can watch the argv the step's own provisioning issued rather than reason about

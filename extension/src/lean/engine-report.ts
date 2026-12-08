@@ -72,8 +72,9 @@ export interface ReportRequest {
   keyFor: (state: LeanState, n: number) => string;
   /** Attach an outcome to one step — the runner's `withOutcome`. */
   attach: (run: LeanRun, key: string, outcome: Outcome, endedAt: number) => LeanRun;
-  /** Stamp the terminal result and persist — the runner's `endRun`. */
-  finish: (run: LeanRun, state: LeanState, reason: string) => LeanRun;
+  /** Stamp the terminal result and persist — the runner's `endRun`. It always stamps `handed-back`,
+   * the one state a routed report can end in, so the member needs no state argument. */
+  finish: (run: LeanRun, reason: string) => LeanRun;
 }
 
 /**
@@ -135,7 +136,7 @@ export async function runHandbackReport(req: ReportRequest): Promise<LeanRun | u
   // The visit, then its verdict, then the result — one save, one record.
   const visit: Step = { key, state: "handback", startedAt };
   const reported = req.attach({ ...run, steps: [...run.steps, visit] }, key, outcome, now());
-  return req.finish(reported, "handed-back", reportReason(stoppedAt, req.cause, outcome));
+  return req.finish(reported, reportReason(stoppedAt, req.cause, outcome));
 }
 
 /**
@@ -208,7 +209,7 @@ export async function stopAtBoundary(stop: BoundaryStop): Promise<LeanRun> {
       boundMs: handoffReportBoundMs(),
       keyFor: stop.request.keyFor,
       attach: stop.request.attach,
-      finish: (r, state, reason) => stop.end(r, reason),
+      finish: stop.end,
     };
     const reported = await runHandbackReport(req);
     // The report could not be run at all, or could not be run IN TIME. Either way the run is

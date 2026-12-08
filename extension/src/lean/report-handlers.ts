@@ -13,7 +13,6 @@
  * are the LAST thing a run does, and a host can move `PI_ENSEMBLE_HANDOFF_CHANNEL` between the two.
  * What each report says, and how it is delivered, is `lean-report.ts`.
  */
-import { execp } from "../exec.ts";
 import { forgeDecline, forgeHandback, hostDecline, hostHandback } from "../lean-report.ts";
 import { handoffChannel } from "../work-driver-handoff-channel.ts";
 import type { HandlerCtx, LeanHandlers } from "./engine.ts";

@@ -368,7 +368,7 @@ export async function runDirectCase(opts: {
     // The step under test, wired to this case's fake child, real fold and stubbed telemetry gate.
     direct: (ctx) =>
       directOutcome(ctx, {
-        ...(directDeps(false, repo.repoRoot, ON_ISSUE, ctx) as DirectStepDeps),
+        ...(directDeps(false, repo.repoRoot, ctx) as DirectStepDeps),
         // The fold commits through the step's executor; a child of this process needs the
         // harness's git identity in its env or `git commit` refuses for want of a committer.
         exec: (cmd: string, o?: Parameters<DirectStepDeps["exec"]>[1]) =>

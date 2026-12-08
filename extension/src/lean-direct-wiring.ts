@@ -9,10 +9,6 @@ import { directDeps, directOutcome } from "./lean-direct-handler.ts";
 import type { LeanHandlers } from "./lean/engine.ts";
 
 /** The one `direct` entry of the handler table, in the shape `command.ts` writes its rows. */
-export function directHandlerEntry(
-  headless: boolean,
-  repoRoot: string,
-  issue: number,
-): LeanHandlers["direct"] {
-  return (ctx) => directOutcome(ctx, directDeps(headless, repoRoot, issue, ctx));
+export function directHandlerEntry(headless: boolean, repoRoot: string): LeanHandlers["direct"] {
+  return (ctx) => directOutcome(ctx, directDeps(headless, repoRoot, ctx));
 }

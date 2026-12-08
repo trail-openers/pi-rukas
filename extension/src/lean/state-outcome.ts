@@ -17,7 +17,7 @@ import { unpreparedFields } from "../lean-unprepared.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
 import { normaliseRelPath, pathProblem } from "./specify-path.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
-import { isCount, validatedDispatches } from "./state-dispatches.ts";
+import { validatedDispatches } from "./state-dispatches.ts";
 import { buildRedRecord } from "./state-outcome-gates.ts";
 import { type PreexistingTierRecord, validatedPreexistingFailures } from "./state-outcome-maps.ts";
 import { RECORD_RULES } from "./state-outcome-records.ts";

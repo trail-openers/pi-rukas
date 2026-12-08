@@ -144,9 +144,6 @@ export interface DirectVerdict {
   dispatches?: DispatchUsageRow[];
 }
 
-/** The seat's budget role in the arms' and trace's words. */
-const DIRECT_ROLE = "direct";
-
 /**
  * Run the direct attempt: dispatch, fold, ask the head's own gate.
  *

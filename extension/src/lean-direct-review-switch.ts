@@ -2,7 +2,6 @@ import { directGreenOf } from "./lean-certified-head.ts";
 import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import type { DirectMoved } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
-import { ReviewInfraError } from "./lean/review-errors.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
 /**
  * lean-direct-review-switch — the ONE reader of the switch that lets `review` judge a delivered
@@ -13,7 +12,6 @@ import { type Step, newestDecided } from "./lean/state.ts";
  * ends at `handback` after a review verdict unless its certificate is clean and direct landing is on
  * (`lean/machine.ts`).
  */
-import type { DispatchUsageRow } from "./lean/step-budget.ts";
 
 /** A run whose head came from the direct step: the runs the proof review covers. */
 export function isDirectOnlyRun(steps: readonly Step[]): boolean {

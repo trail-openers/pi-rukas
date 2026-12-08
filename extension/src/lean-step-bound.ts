@@ -41,7 +41,7 @@ import { leanStepDeadlineBoundEnabled } from "./lean-step-deadline-bound-switch.
 import type { Budget } from "./lean/config.ts";
 import { REVIEW_DEADLINE_RESERVE_MS } from "./lean/review-bound.ts";
 import type { Outcome } from "./lean/state.ts";
-import { type BudgetArms, type BudgetOpts, armBudget } from "./lean/step-budget.ts";
+import { type BudgetArms, armBudget } from "./lean/step-budget.ts";
 import type { StallArms } from "./request-stall-policy.ts";
 import { capsEnabled, childBoundGraceMs } from "./spawn-child-bound.ts";
 import { traceWarn } from "./trace.ts";
