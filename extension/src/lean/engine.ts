@@ -162,7 +162,7 @@ function reportWriters(drive: Drive, opts: RunLeanOpts, now: () => number): Repo
     handler: opts.handlers.handback as HandbackHandler | undefined,
     keyFor: (state: LeanState, n: number) => stepKey(opts.issue, state, n),
     attach: withOutcome,
-    finish: (run: LeanRun, state: LeanState, reason: string) => endRun(drive, run, state, reason),
+    finish: (run: LeanRun, reason: string) => endRun(drive, run, "handed-back", reason),
   };
 }
 

@@ -79,7 +79,7 @@ const seats: { cwd: string; role: string }[] = [];
 
 /** The step's deps, with every outside call the row can see: the seat, the tree, the fold's git. */
 function deps(): DirectStepDeps {
-  const d = directDeps(true, repoRoot, ISSUE, ctx(""));
+  const d = directDeps(true, repoRoot, ctx(""));
   return {
     ...d,
     exec: (cmd, o) => gitExec(cmd, { ...(o ?? {}) }) as never,

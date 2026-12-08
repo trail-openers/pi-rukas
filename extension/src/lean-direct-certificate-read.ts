@@ -26,7 +26,6 @@ import { certifiedHead } from "./lean-direct-land.ts";
 import { type ProofFixFacts, blockingOf, isBlockingSeverity } from "./lean-direct-proof-fix.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
-import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";

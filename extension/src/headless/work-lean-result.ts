@@ -49,22 +49,19 @@ import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
 import { eachText, publicWords } from "../lean-public-words.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
 import { type LeanRun, type Outcome, type Step, newestDecided } from "../lean/state.ts";
-import type { DispatchUsageRow } from "../lean/step-budget.ts";
 import { leanUsage } from "../lean/usage-sum.ts";
 import { type HeadlessCap, capStep } from "./caps.ts";
 import type { ResultFailure } from "./failure.ts";
 import {
-  type HandoffResult,
   type IssueResult,
   RESULT_SCHEMA_VERSION,
   type ResultUsage,
   type StepTiming,
-  handoffOf,
 } from "./result.ts";
 import { type LeanOnly, leanFields } from "./work-lean-fields.ts";
 import { leanGates } from "./work-lean-gates.ts";
 import { leanHandoff } from "./work-lean-handoff.ts";
-import { prStateOf, prUrlOf, publishedHeadOf, reviewCompleteOf } from "./work-lean-pr.ts";
+import { prStateOf, prUrlOf, reviewCompleteOf } from "./work-lean-pr.ts";
 
 /** What `work` reports for a finished PR waiting on a person (#1675's vocabulary). */
 const AWAITING = "awaiting-human-merge";

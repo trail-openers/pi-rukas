@@ -17,8 +17,7 @@ import { inertWarning, requestStallUnarmed, stallLever } from "../request-stall-
 import { traceWarn } from "../trace.ts";
 import type { DispatchResult, DispatchUsage } from "../types.ts";
 import type { Budget, WorkConfig } from "./config.ts";
-import { DISPATCHES_MAX_ROWS } from "./state-dispatches.ts";
-import type { LeanState, Outcome } from "./state.ts";
+import type { LeanState } from "./state.ts";
 
 /** Which ceiling was crossed, with what it was and what the child used. */
 export interface BudgetFired {

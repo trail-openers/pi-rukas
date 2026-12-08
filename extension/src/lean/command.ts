@@ -336,7 +336,7 @@ export function phase1Handlers(
   };
   handlers.ready = (ctx) =>
     bindRefusal(repoRoot, d.fetchBody, (fetchBody) => ready(ctx, fetchBody));
-  handlers.direct = directHandlerEntry(headless, repoRoot, issue);
+  handlers.direct = directHandlerEntry(headless, repoRoot);
   // The two post-publish steps, in the same one-line shape as the ones above: the step body is
   // the algorithm and `<step>Deps()` is the production wiring.
   Object.assign(handlers, ciLandHandlers(repoRoot, issue, headless), publishHandler(headless));
