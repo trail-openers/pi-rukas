@@ -22,6 +22,7 @@ import { execp } from "./exec.ts";
 import { type ProofRunRecord, runRecord } from "./lean-direct-proof-record.ts";
 import {
   type ProofNormalised,
+  denialExemption,
   normaliseProofLines,
   unmatchedStatements,
 } from "./lean-direct-proof-review-normalise.ts";
@@ -103,9 +104,14 @@ export function parseProofReply(text: string): ProofReply {
   const last = [...raw].reverse().find((l) => l !== "");
   if (last !== REVIEW_DONE) return { ok: false, why: `the last line is not "${REVIEW_DONE}"` };
   const { lines, normalised } = normaliseProofLines(raw, inGrammar, REVIEW_DONE);
+  // The keyword with the none sentinel as its value denies the finding outright, and reads as no
+  // finding only while it is the reply's only denial line: another line shaped like a finding keeps the
+  // reply unreadable, and a value that asserts behaviour is no denial at all. One predicate
+  // (`isDenialLine`) decides it, consulted here and in `proofReplyEvidence` in the same words.
+  const exempt = denialExemption(lines);
   const findings: ProofFinding[] = [];
   for (const line of lines) {
-    if (!shapedLikeFinding(line)) continue;
+    if (exempt.has(line) || !shapedLikeFinding(line)) continue;
     const finding = readFindingLine(line);
     if (finding === undefined)
       return { ok: false, why: `an unreadable finding line: ${line.slice(0, 160)}` };
@@ -157,8 +163,11 @@ export function proofReplyEvidence(text: string): {
   const valid: ProofFinding[] = [];
   const raw = text.split("\n").map((l) => l.trim());
   const { lines, normalised } = normaliseProofLines(raw, inGrammar, REVIEW_DONE);
+  // The same one-denial rule as `parseProofReply`, through the same one function, so the two readers can
+  // never disagree on what is finding-shaped — the fixed point the re-ask's `heldTo` is judged against.
+  const exempt = denialExemption(lines);
   for (const line of lines) {
-    if (!shapedLikeFinding(line)) continue;
+    if (exempt.has(line) || !shapedLikeFinding(line)) continue;
     shaped++;
     const finding = readFindingLine(line);
     if (finding !== undefined) valid.push(finding);
