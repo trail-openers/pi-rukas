@@ -77,12 +77,6 @@ const TALLY = new RegExp(
 const FOUND_NOTHING =
   /^[-*\s]*I (?:checked|read|reviewed|ran|tested|inspected) (?:(?!\b(?:which|that|but|because|where|is|are|was|were)\b)[^.,;:!?])* and found (?:nothing|no (?:findings?|defects?|issues?|bugs?|problems?))\.?$/i;
 
-/** A value that is one of the four severities: what a severity label leaves when it names nothing,
- *  which is a heading (`### HIGH`), not a denial. Nothing is left to run, so it states a finding. */
-const BARE_LABEL = /^[\W_]*(?:critical|high|medium|low|blocker|p[0-4]|sev[- ]?[0-4])[\W_]*$/i;
-/** A denial whose denied thing is never named: `none`, `0`, `n/a`, `nothing`. A bare count leaves the
- *  reader no way to tell a denial from a finding count, so it is held; the named forms (`no defects
- *  found`) and the sentinel with its commentary are denials. */
 /** Whether a line opens (after a bullet, a list number or emphasis) with the finding keyword. */
 const LOOKS_LIKE_FINDING = /^\W*(?:\d+[.)]\s*(?:\*+\s*)?)?(?:critical\s+)?findings?\b/i;
 /** A markdown table row that names a finding — shaped like one, however it is dressed. */
@@ -106,8 +100,7 @@ export function statesFinding(line: string): boolean {
   // still hold it: only a value that DENIES clears the line.
   if (LOOKS_LIKE_FINDING.test(line)) {
     const value = KEYWORD_VALUE.exec(line)?.[1];
-    if (value !== undefined && !BARE_LABEL.test(value) && deniesFindingKeywordLine(line))
-      return false;
+    if (value !== undefined && deniesFindingKeywordLine(line)) return false;
   }
   const led = LED.exec(line) ?? GRADED.exec(line);
   if (led !== null) {
