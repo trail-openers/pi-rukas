@@ -8,6 +8,32 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [1.0.0](https://github.com/trail-openers/pi-rukas/compare/v0.18.0...v1.0.0) (2026-12-08)
+
+
+### Features
+
+* **guards:** refuse git config writes into the shared checkout ([#2881](https://github.com/trail-openers/pi-rukas/issues/2881)) ([e90b01b](https://github.com/trail-openers/pi-rukas/commit/e90b01b72316da2ebdcf51f7e7e452c853df7223))
+* **lean:** run the roster base leg over the failing test ids only ([#2901](https://github.com/trail-openers/pi-rukas/issues/2901)) ([2cb1f70](https://github.com/trail-openers/pi-rukas/commit/2cb1f702dba5169837b4836503a8aaf9488652f1))
+
+
+### Bug Fixes
+
+* **guards:** a work tree must not move the config write target ([#2891](https://github.com/trail-openers/pi-rukas/issues/2891)) ([a6eab4d](https://github.com/trail-openers/pi-rukas/commit/a6eab4db7934be599d9f2b2921b6f22600ce85a9)), closes [#2889](https://github.com/trail-openers/pi-rukas/issues/2889)
+* **lean:** blank CPython object addresses in the base excuse comparison ([#2896](https://github.com/trail-openers/pi-rukas/issues/2896)) ([621e15b](https://github.com/trail-openers/pi-rukas/commit/621e15bdb734478cff9ff00d959ba9f7a98fc8b0))
+* **lean:** blank the runner clock in the base excuse comparison ([#2888](https://github.com/trail-openers/pi-rukas/issues/2888)) ([287b842](https://github.com/trail-openers/pi-rukas/commit/287b8422417d4cbaa8ef0caee1b3c20efd273a44))
+* **lean:** keep a requested change out of the proof review's regressions ([#2884](https://github.com/trail-openers/pi-rukas/issues/2884)) ([19b45ab](https://github.com/trail-openers/pi-rukas/commit/19b45abb2e627deace85bbcbe4fe6cba559cb338)), closes [#2885](https://github.com/trail-openers/pi-rukas/issues/2885)
+
+
+### Performance Improvements
+
+* **smoke-tests:** split the caller-verify run test under the ceiling ([#2898](https://github.com/trail-openers/pi-rukas/issues/2898)) ([0938df2](https://github.com/trail-openers/pi-rukas/commit/0938df2fd304c6c5a3f25b9bf3abb2da6b069463))
+
+
+### Documentation
+
+* mark pi-rukas stable for 1.0 ([#2900](https://github.com/trail-openers/pi-rukas/issues/2900)) ([3b7a9bb](https://github.com/trail-openers/pi-rukas/commit/3b7a9bb00f5b3445d712b29490e75f50a2c6bddf))
+
 ## [0.18.0](https://github.com/trail-openers/pi-rukas/compare/v0.17.0...v0.18.0) (2026-12-07)
 
 
