@@ -19,6 +19,8 @@
  * | `--split-string=VALUE`                    | splits, execs       | yes      |
  * | `--sp`…`--split-strin VALUE` (every prefix of the long name, spaced) | splits | yes |
  * | `--sp=x`…`--split-strin=x` (`=` form of an abbreviation) | splits, execs | yes |
+ * | `--split-stringVALUE` (operand glued to the FULL name) | splits, execs   | yes      |
+ * | `--splitVALUE`, `--spVALUE` (operand glued to an abbreviation) | rejects the word | no |
  * | `--splitx VALUE`                          | rejects the word    | no       |
  * | `-s VALUE`                                | rejects `-s`        | no       |
  *
@@ -55,6 +57,12 @@ export const SPLIT_ACCEPTED: string[] = [
   "--split-str",
   "--split-stri",
   "--split-strin",
+  // The whole name with its operand glued straight to it — no `=` and no space. Measured with
+  // real `env` from a throwaway under the system temp dir, /bin/echo payload only: it splits
+  // and execs. This is the one word the shared lexer produces for `env --split-string'…'`, and
+  // the one long spelling that takes a glued operand — a glued ABBREVIATION is no flag (see
+  // NOT_FLAGS).
+  "--split-stringecho",
   // The `=` form of the same abbreviations — measured with real `env` from a throwaway
   // directory under the system temp dir, with an /bin/echo payload only: each splits and
   // execs, exactly as the spaced spelling does.
@@ -113,6 +121,12 @@ export const NOT_FLAGS: string[] = [
   "--splitx",
   "--sp-x",
   "--splitx=1",
+  // A glued ABBREVIATION. Real env rejects the whole merged word (`unexpected argument
+  // '--splitecho hi'`, exit 125) where it accepts the glued FULL name, so a long word is the
+  // flag on its prefix down to the real name only — never past it.
+  "--splitecho",
+  "--specho",
+  "--splitstringecho",
   "--sp-x=1",
   "--silent=1",
   "--debug=1",

@@ -135,11 +135,17 @@ export function gitCallsWithExactNameDetector(command: string): GitCallFound[] {
 /**
  * The spellings the exact-name matcher never saw, written the way it read them: an ordinary
  * option word with no operand, so the payload behind the flag was never read and an `NAME=`
- * word glued behind it never reached the assignment scan. The exact long name and the spaced
- * `-S` are left standing — those are the spellings this matcher still refuses.
+ * word glued behind it never reached the assignment scan. The spaced exact long name and the
+ * spaced `-S` are left standing — those are the spellings this matcher still refuses.
  */
 function narrowToExactName(command: string): string {
   return command
+    // Any long word that begins with the EXACT name but is not exactly it: the `=` form
+    // (`--split-string=VALUE`) and the merged word the lexer produces for a quoted operand
+    // (`--split-string'git config …'` → `--split-stringgit config …`). Real env accepts both; a
+    // matcher that carried `--split-string` and `--split-string=` as whole words saw neither, so
+    // its walk met an ordinary option where the flag stood.
+    .replace(/(^|\s)--split-string(?=[^\s=])(?:[^\s'"]+|'[^']*'|"[^"]*")/g, "$1-o")
     // An ABBREVIATION of the long name with its operand (spaced, quoted, or glued after
     // `=`): no match for a matcher that carried the whole name, so the walk saw an ordinary
     // word where the flag stood. The `(?![\s=])` guard is what keeps the EXACT long name —
@@ -207,7 +213,12 @@ export function gitCallsWithExactInlineName(command: string): GitCallFound[] {
  * those are the spellings this matcher still refuses.
  */
 function narrowToExactInlineName(command: string): string {
-  return command.replace(/(^|\s)--s(?![\s=])(?:[^\s'"]+|'[^']*'|"[^"]*")/g, "$1-o");
+  return command
+    // The merged word: the exact name with its operand glued straight after it and no `=`.
+    // Real env splits and execs it; a matcher that knew only the bare and the `=` spellings of
+    // the name read it as one ordinary option and reported no git call at all.
+    .replace(/(^|\s)--split-string(?=[^\s=])(?:[^\s'"]+|'[^']*'|"[^"]*")/g, "$1-o")
+    .replace(/(^|\s)--s(?![\s=])(?:[^\s'"]+|'[^']*'|"[^"]*")/g, "$1-o");
 }
 
 /**
@@ -258,6 +269,10 @@ export function gitCallsWithSpacedOnlyDetector(command: string): GitCallFound[] 
  */
 function narrowToSpacedFlags(command: string): string {
   return command
+    // The merged word of the FULL name (`--split-stringgit config …`, one word to the lexer):
+    // the walk required the word to BE the flag, so it consumed flag and operand together as
+    // one ordinary option and the payload was never read.
+    .replace(/(^|\s)--split-string(?!\s)(?:[^\s'"]+|'[^']*'|"[^"]*")/g, "$1-o")
     // The glued `=` form: the walk required the word to BE the flag, so it consumed name and
     // value together as one ordinary option and the operand was never read.
     .replace(/(^|\s)--split-string=(?:[^\s'"]+|'[^']*'|"[^"]*")/g, "$1-o")

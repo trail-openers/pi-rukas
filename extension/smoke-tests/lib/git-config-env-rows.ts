@@ -128,6 +128,35 @@ export const ENV_REFUSED: RefuseRow[] = [
     command: "env --split='git config user.name j'",
     cwd: "main",
   },
+  // The merged word the shared lexer hands over for the WHOLE name with a quoted operand:
+  // `env --split-string'git config user.name j'` is one word, `--split-stringgit config
+  // user.name j`, and real env accepts the full name with its operand glued to it (measured
+  // with an /bin/echo payload from a throwaway under the system temp dir). A matcher that
+  // tested the long word against `SPLIT_LONG` after stripping only what precedes an `=` read
+  // the whole merged word, found no `=`, and saw no flag at all.
+  {
+    label: "the whole long name with a single-quoted operand glued to it",
+    command: "env --split-string'git config user.name j'",
+    cwd: "nonrepo",
+  },
+  {
+    label: "the whole long name with a double-quoted operand glued to it",
+    command: 'env --split-string"git config user.name j"',
+    cwd: "nonrepo",
+  },
+  {
+    label: "a remote write whose operand is glued to the whole long name",
+    command: "env --split-string'git remote add v https://example.invalid/r'",
+    cwd: "nonrepo",
+  },
+  {
+    // The merged spelling of the leak the narrow detectors measure: the flag word and its
+    // operand are ONE word to the lexer, aimed at the VERIFIED throwaway, so only the flag
+    // rule stands between the call and its `.git/config`.
+    label: "the whole long name merged with a quoted GIT_DIR assignment aimed at the throwaway",
+    command: "env --split-string'GIT_DIR=@outside/.git git config user.name j'",
+    cwd: "outside",
+  },
   {
     // ACCEPTED OVER-REFUSAL, stated in the rule: the payload is never judged, so a call that
     // writes nothing and names no git is refused with the ones that do.
