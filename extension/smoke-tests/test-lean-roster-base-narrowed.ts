@@ -47,7 +47,7 @@ const { assert, failures } = makeAssert();
       REPORT_WORD.test(r.baseAsk.argv[1] ?? "") &&
       (r.baseAsk.argv[2] ?? "").endsWith("-base") &&
       r.baseAsk.argv[r.baseAsk.argv.length - 1] === FAILING_ID &&
-      !r.baseAsk.argv[1].includes("::"),
+      !(r.baseAsk.argv[1] ?? "").includes("::"),
     `(narrowed) the ask is the roster's command with the failing node id appended (${JSON.stringify(r.baseAsk.argv)})`,
   );
   assert(
