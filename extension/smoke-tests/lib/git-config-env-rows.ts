@@ -369,6 +369,67 @@ export const ENV_REFUSED: RefuseRow[] = [
     command: 'env -S "echo $MSG"',
     cwd: "main",
   },
+  // The wrapper families. The predicate used to walk the words before the command with its own
+  // short list of zero-operand runners, so it stopped at the first wrapper that takes an operand
+  // of its own (`nice -n 5`, `timeout 10`, `stdbuf -o0`, …) and never reached env — while the
+  // classifier's strip walked past the same wrapper, landed on the payload word, and reported
+  // ZERO git calls: allowed. Each row below is that disagreement, and the wrapper carries its
+  // operand precisely so a second list cannot know it.
+  {
+    label: "the flag behind nice's valued -n",
+    command: "nice -n 5 env -S 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "the flag behind timeout's duration",
+    command: "timeout 10 env -S 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "the flag behind stdbuf's attached -o",
+    command: "stdbuf -o0 env -S 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "the flag behind ionice's attached -c",
+    command: "ionice -c3 env -S 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "the flag behind xargs' attached -I replacement",
+    command: "xargs -I@ env -S 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "the flag behind watch's valued -n",
+    command: "watch -n 1 env -S 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "the flag behind busybox",
+    command: "busybox env -S 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "the flag behind two stacked wrappers",
+    command: "nohup nice -n 5 env -S 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "the long flag behind nice's valued -n",
+    command: "nice -n 5 env --split-string 'git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "the long flag with = behind nice's valued -n",
+    command: "nice -n 5 env --split-string='git config user.name j'",
+    cwd: "main",
+  },
+  {
+    label: "the flag behind a runner that sits after another wrapper",
+    command: "nice -n 5 command env -S 'git config user.name j'",
+    cwd: "main",
+  },
 ];
 
 /**
@@ -388,4 +449,11 @@ export const ENV_ALLOWED: AllowRow[] = [
   {label: "a read of the checkout's config", command: "git config --get user.name", cwd: "main"},
   {label: "an env with no flag at all", command: "env", cwd: "main"},
   {label: "an env -u that clears an entry, with no flag", command: "env -u X git status", cwd: "main"},
+  // The controls beside the wrapper rows: the same wrappers standing in front of a read, of an
+  // `env` that carries no flag, and of git's own `-S`, all still allowed, so the refusals above
+  // are the flag behind the wrapper and not the wrapper.
+  {label: "a read behind a wrapper", command: "nice -n 5 git status", cwd: "main"},
+  {label: "an env with an assignment behind a wrapper, no flag", command: "timeout 10 env FOO=1 git status", cwd: "main"},
+  {label: "env's own lower-case -s behind a wrapper", command: "nice -n 5 env -s 'git status'", cwd: "main"},
+  {label: "git's -S pickaxe behind a wrapper", command: "nice -n 5 git log -S foo", cwd: "main"},
 ];

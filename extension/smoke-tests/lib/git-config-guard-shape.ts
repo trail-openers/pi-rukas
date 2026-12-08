@@ -58,8 +58,14 @@ const SHAPES: Array<[string, () => boolean]> = [
     // to the exact name is a copy of the shipped code and its red means nothing.
     "the detector knows the long-name abbreviations and the glued cluster (so its absence is the mutant)",
     () =>
-      //\^--s\(\?:p\(\?:l\(\?:i\(\?:t\(\?:-\(\?:s\(\?:t\(\?:r\(\?:i\(\?:n\(\?:g\)\?\)\?\)\?\)\?\)\?\)\?\)\?\)\?\)\?\)\?\)\?\$//.test(read("git-config-env-split.ts")) &&
-/return \/\^-\[A-Za-z0-9\]\*S\/\.test\(text\)/.test(read("git-config-env-split.ts")),
+      // Both terms of the shipped grammar, each OBSERVED RED on the mutant that narrows it: the
+      // prefix chain whose final `g` is itself optional (an exact-name detector has no
+      // `(?:g)?` at all, which is the half mutant 8 takes away), and the cluster arm (which a
+      // spaced-only detector does not carry).
+      /\^--s\(\?:p\(\?:l\(\?:i\(\?:t\(\?:-\(\?:s\(\?:t\(\?:r\(\?:i\(\?:n\(\?:g\)\?/.test(
+        read("git-config-env-split.ts"),
+      ) &&
+      /\/\^-\[A-Za-z0-9\]\*S/.test(read("git-config-env-split.ts")),
   ],
   [
     // Mutant 9's drift check: the shipped detector must call a glued cluster the flag, or the
