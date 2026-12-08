@@ -26,10 +26,11 @@
  *   symlink   — a symlinked view of the main checkout, for the real-path comparison
  */
 
-import { mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { gitIn, ensureGitIdentity } from "./git-worktree-fixture.ts";
-import { trackedTempDir } from "./git-test-env.ts";
+import { gitTestEnv, trackedTempDir } from "./git-test-env.ts";
 
 /** Every directory the fixture built, keyed by the role a table row names. */
 export interface GitConfigFixture {
@@ -44,6 +45,8 @@ export interface GitConfigFixture {
   gitDir: string;
   /** The throwaway repository's `.git`, for the aim rows that name a repository directly. */
   outsideGitDir: string;
+  /** A path no row creates: a work-tree override naming a directory that does not exist. */
+  nonexistent: string;
 }
 
 /**
@@ -58,6 +61,7 @@ export function buildGitConfigFixture(): GitConfigFixture {
   const worktree = path.join(root, "linked");
   const outside = path.join(root, "throwaway");
   const nonrepo = path.join(root, "not-a-repo");
+  const nonexistent = path.join(root, "no-such-tree");
   const nested = path.join(main, "scratch", "probe");
   const symlink = path.join(root, "view");
 
@@ -84,7 +88,42 @@ export function buildGitConfigFixture(): GitConfigFixture {
     symlink,
     gitDir: path.join(main, ".git"),
     outsideGitDir: path.join(outside, ".git"),
+    // Deliberately never created: a row naming it aims a work tree at nothing.
+    nonexistent,
   };
+}
+
+/**
+ * Where one real `git config` write landed: the roles whose `.git/config` now carries `key`.
+ *
+ * The rows that pin git's OWN behaviour need this — a guard and its model of git can
+ * agree and both be wrong, and the only honest reading of a write is the file it
+ * touched. The location variables go on the COMMAND WORD (`env NAME=value git …`), never
+ * into the child's environment: `gitTestEnv()` deletes every location variable from the
+ * env it hands a git child, so an inherited `GIT_WORK_TREE` would be scrubbed and the
+ * row would test nothing. Every git call here carries a throwaway cwd, never a
+ * repository of this project.
+ */
+export function writeLandedIn(
+  fx: GitConfigFixture,
+  cwd: string,
+  env: Record<string, string>,
+  key: string,
+): string[] {
+  const name = key.replace(/[^A-Za-z0-9._-]/g, "");
+  execFileSync("env", [...Object.entries(env).map(([k, v]) => `${k}=${v}`), "git", "config", `marker.${name}`, "1"], {
+    cwd,
+    encoding: "utf8",
+    env: gitTestEnv(),
+  });
+  const carries = (dir: string): boolean => {
+    try {
+      return readFileSync(path.join(dir, ".git", "config"), "utf8").includes(name);
+    } catch {
+      return false;
+    }
+  };
+  return ["main", "worktree", "outside"].filter((role) => carries(fx[role as "main" | "worktree" | "outside"]));
 }
 
 /** Remove a fixture built earlier in the process (the mutant rows rebuild one). */
@@ -100,6 +139,7 @@ export function materialise(command: string, fx: GitConfigFixture): string {
     .replace(/@worktree/g, fx.worktree)
     .replace(/@outside/g, fx.outside)
     .replace(/@nonrepo/g, fx.nonrepo)
+    .replace(/@nonexistent/g, fx.nonexistent)
     .replace(/@gitdir/g, fx.gitDir)
     .replace(/@outside\/\.git/g, fx.outsideGitDir)
     .replace(/@nested/g, fx.nested)

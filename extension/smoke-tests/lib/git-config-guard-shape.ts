@@ -37,6 +37,25 @@ const SHAPES: Array<[string, () => boolean]> = [
     () => /answer: "unresolved"/.test(read("git-config-target.ts")),
   ],
   [
+    // Mutant 12's drift check (#2889): the shipped chooser must NOT take a work tree
+    // over the run directory, or the restored-arm mutant is a copy of the shipped code
+    // and its red means nothing. This is the mutant's pre-fix detector: the pre-#2889
+    // resolver picked `unknowable ?? repository ?? tree`.
+    "the resolver never chooses a work tree over the run directory (so the tree arm is the mutant)",
+    () =>
+      // Both readings of the chooser must hold: no work-tree entry reaches the chooser at
+      // all, AND the chooser is the two-term fallback. A tree that restored the
+      // three-term arm fails here AND reddens the row that observes the mutant answering
+      // `outside` for a write the shipped resolver reports `inside`.
+      // Every reading of the chooser must hold: no work-tree entry reaches it at all,
+      // and the fallback has two terms. A tree that restored the three-term arm fails
+      // here AND reddens the row that observes the mutant answering `outside` for a
+      // write the shipped resolver reports `inside`.
+      !/const tree = named\.find/.test(read("git-config-target.ts")) &&
+      /const chosen = unknowable \?\? repository\s*;/.test(read("git-config-target.ts")) &&
+      !/\?\? tree/.test(read("git-config-target.ts")),
+  ],
+  [
     "the predicate refuses the unresolved arm",
     () => /resolution\.answer === "unresolved"/.test(read("git-config-write-guard.ts")),
   ],

@@ -34,8 +34,9 @@
  * ## Every directory git would use is resolved, the way git resolves it
  *
  * The bash call's cwd; each `-C <dir>` applied in order (an absolute one restarts
- * the walk, as it does in git); `--git-dir` / `--work-tree` in both spellings; and
- * `GIT_DIR=` / `GIT_WORK_TREE=` assignments on the command word itself. Values are
+ * the walk, as it does in git); and the `--git-dir` / `GIT_DIR=` that names the
+ * repository. A `--work-tree` / `GIT_WORK_TREE=` moves nothing on its own — see
+ * {@link treeLocation}. Values are
  * compared by REAL path on both sides — the checkout set and the target — because
  * `git worktree list --porcelain` answers symlink-resolved paths while the caller
  * may name either form, and a symlinked view of the checkout is the case a prefix
@@ -194,10 +195,9 @@ function applyChdir(cwd: string, dir: string): string {
 }
 
 /**
- * The directory the invocation would run in: the call's cwd with each `-C` applied
- * in order, then the command's own `--git-dir` / `--work-tree` (a `--work-tree`
- * locates the working tree git discovers from; a `--git-dir` names the repository
- * directly), then the `GIT_DIR` / `GIT_WORK_TREE` the command word assigned.
+ * Where the invocation's repository lives: the call's cwd with each `-C` applied in
+ * order, or the `--git-dir` / `GIT_DIR=` the command named. A work tree names no
+ * repository and moves nothing.
  *
  * `undefined` — the caller's `unresolved` — when a value is a run-time expansion or
  * a glob, since a directory built from either is a directory the resolver cannot
@@ -224,14 +224,15 @@ export function targetDirectory(
 }
 
 /**
- * The repository the command points git at directly, if it points it anywhere.
+ * The repository the command points git at, if it points it anywhere.
  *
- * `--git-dir` (in either spelling), `--work-tree`, and the command word's own
- * `GIT_DIR=` / `GIT_WORK_TREE=` assignments. A `--git-dir` is the repository
- * itself, so it is resolved as the target; a `--work-tree` names the working tree
- * and git still has to find the repository, so it becomes the directory to ask from.
- * An assignment whose value is empty is no assignment (git ignores it), and a value
- * that is dynamic or a glob is `unresolved` rather than a guess.
+ * A `--git-dir` (either spelling) or a command-word `GIT_DIR=` names the repository
+ * and answers for the target; a `--work-tree` / `GIT_WORK_TREE=` moves nothing, since
+ * git discovers the repository it writes from the run directory while
+ * `rev-parse --show-toplevel` prints such an override verbatim — even for a path
+ * holding no repository — so asking the tree answers for a repository the write never
+ * touches. An empty assignment is none (git ignores it); a dynamic or globbed value
+ * is `unresolved` rather than a guess.
  */
 function treeLocation(
   call: GitCallFound,
@@ -291,13 +292,14 @@ function treeLocation(
       repository: name === "GIT_DIR",
     });
   }
-  // A named entry wins over a discovered directory, and an UNKNOWABLE one (the
-  // empty value the scan marks dynamic) wins over both: a target the scan could not
-  // read is not a target the resolver may answer from the call's own directory.
+  // An UNKNOWABLE entry (one the scan could not read) wins over everything, and a
+  // NAMED git directory over the run directory. A work tree is never `chosen`: git
+  // discovers the repository it writes from the run directory, so asking the tree
+  // would answer for a repository the write never touches — and `--show-toplevel`
+  // prints the tree verbatim, whether or not it exists.
   const unknowable = named.find((n) => n.dyn || n.glob);
   const repository = named.find((n) => n.repository && n.value !== "");
-  const tree = named.find((n) => !n.repository && n.value !== "");
-  const chosen = unknowable ?? repository ?? tree;
+  const chosen = unknowable ?? repository;
   if (chosen === undefined) return { overrides: false };
   if (chosen.dyn || chosen.glob) {
     return {
@@ -305,13 +307,13 @@ function treeLocation(
       why: `a ${repository === undefined ? "--work-tree" : "--git-dir"} built from a run-time expansion`,
     };
   }
-  // A relative `--git-dir` / `--work-tree` is relative to the directory the command
-  // runs in, which is the cwd after its `-C` options; the caller folds that in.
+  // A relative `--git-dir` is relative to the directory the command runs in, which is
+  // the cwd after its `-C` options; the caller folds that in.
   const raw = chosen.value;
   const dir = path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(runDir, raw);
-  // Only a NAMED repository (`--git-dir` / `GIT_DIR=`) may be asked about without the
-  // ceiling; a `--work-tree` still leaves git to discover the repository, which is the
-  // discovery the ceiling exists to bound.
+  // Only a NAMED repository (`--git-dir` / `GIT_DIR=`) is asked about without the
+  // ceiling; the run directory's repository is discovered, which is what the ceiling
+  // in {@link targetAskEnv} exists to bound.
   return { dir, overrides: true, named: repository !== undefined, why: undefined };
 }
 

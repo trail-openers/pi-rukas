@@ -28,14 +28,25 @@
  * 6. the command-word environment is never delivered — the shipped classifier and
  *    resolver both run, but each call is handed as though the scan had read no
  *    `GIT_DIR=` off the command word, which is the pre-fix shape (the shared prefix
- *    strip removed the assignment before `gitInvocation()` could see it).
+ *    strip removed the assignment before `gitInvocation()` could see it);
+ * 12. a work-tree override moves the target — the pre-#2889 resolver, which chose
+ *    `--work-tree` / `GIT_WORK_TREE=` over the run directory when no git directory
+ *    was given, so the write into the checkout was read as a write into a throwaway.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import path from "node:path";
 import { execp } from "../../src/exec.ts";
 import { gitConfigWriteCall, gitCalls } from "../../src/git-config-write-classify.ts";
 import type { GitCallFound } from "../../src/git-config-write-classify.ts";
-import { type GitAsk, type GuardContext, resolveTarget } from "../../src/git-config-target.ts";
+import {
+  GIT_TARGET_TIMEOUT_MS,
+  type GitAsk,
+  type GuardContext,
+  checkoutSet,
+  resolveTarget,
+  targetAskEnv,
+} from "../../src/git-config-target.ts";
 import { sharedConfigWriteRefusal } from "../../src/git-config-write-guard.ts";
 import { safeResolve } from "../../src/write-fence-path.ts";
 import { throwIfNotShaped } from "./git-config-guard-shape.ts";
@@ -224,4 +235,55 @@ export async function refusalWithoutCommandEnv(
     };
   }
   return {};
+}
+
+/**
+ * Mutant 12 — a work-tree override moves the target (#2889, the pre-fix resolver).
+ *
+ * The pre-fix {@link targetDirectory} collected `--work-tree` / `GIT_WORK_TREE=`
+ * alongside `--git-dir` and chose the tree when no git directory was given, so the
+ * resolver asked `rev-parse --show-toplevel` with its cwd set to the tree the command
+ * named. Git prints such an override verbatim — even for a path holding no repository
+ * — while the write itself lands in the repository found from the run directory, so
+ * the guard cleared a write into the checkout by reading the path of a throwaway. This
+ * mutant restores that arm around the shipped resolver and asks what it reports for
+ * the command text; the shipped resolver must report `inside` where this reports
+ * `outside`.
+ */
+export async function targetChosenOverRunDir(
+  command: string,
+  cwd: string,
+  main: string,
+): Promise<string> {
+  // The module-wide drift check runs once for the whole suite (the other mutants call
+  // it first); this function's own pre-fix arm is what the row observes, so a tree
+  // that restored the arm must not be turned into a thrown error before the
+  // comparison that constitutes the row's evidence.
+  const ask = shippedExecutor();
+  for (const call of gitCalls(command)) {
+    if (gitConfigWriteCall(call.args).verdict !== "write") continue;
+    const tree =
+      call.env["GIT_WORK_TREE"]?.text ??
+      call.args.find((w) => /^--work-tree=/.test(w.text))?.text.slice("--work-tree=".length) ??
+      undefined;
+    if (tree === undefined || tree === "") return (await resolveTarget(call, cwd, ask, process.env, contextOf(main))).answer;
+    const named = call.env["GIT_DIR"]?.text || call.args.some((w) => /^--git-dir=/.test(w.text));
+    if (named) return (await resolveTarget(call, cwd, ask, process.env, contextOf(main))).answer;
+    // The pre-fix arm: the tree is the directory git is asked about, overrides and
+    // un-named, exactly as `treeLocation` returned it before #2889.
+    const asTree = path.isAbsolute(tree) ? path.normalize(tree) : path.resolve(cwd, tree);
+    const asked = await ask("git", {
+      argv: ["rev-parse", "--show-toplevel"],
+      cwd: asTree,
+      env: targetAskEnv(asTree),
+      timeout: GIT_TARGET_TIMEOUT_MS,
+      maxBuffer: 1024 * 1024,
+    });
+    const top = asked.stdout.trim();
+    if (top === "") return "unresolved";
+    const set = await checkoutSet(ask, main);
+    if (set === undefined) return "unresolved";
+    return set.all.some((w) => top === w || top.startsWith(w + path.sep)) ? "inside" : "outside";
+  }
+  return "none";
 }
