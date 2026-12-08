@@ -117,6 +117,12 @@ const TREE_INVENTORY_NAMES = new Set([
   "smoke-tests/test-lean-specify-gap-handback.ts",
   "smoke-tests/test-lean-specify-preflight-off.ts",
   "smoke-tests/test-lean-specify-silent-reprompt-off.ts",
+  // #2893: the gate reached src/lean-direct-verify.ts and src/lean/verify-roster.ts directly, and
+  // reaches them through ./lib/lean-direct-gate-harness.ts now. The helper is a `smoke-tests/lib/`
+  // row of its own (the selector answers `smoke-tests/lib/…` with the helper's importers), so the
+  // test is still selected — just not through these two nodes. Same reasoning as the entries above:
+  // the tree's importer graph moved, the answer the rows pin did not.
+  "smoke-tests/test-lean-direct-gate-once.ts",
 ]);
 
 /** The selector's answer, without the tree's always-run set (see the header). */
