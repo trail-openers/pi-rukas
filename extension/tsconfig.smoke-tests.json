@@ -482,6 +482,7 @@
     "smoke-tests/lib/git-config-guard-harness.ts",
     "smoke-tests/test-git-config-write-guard-registration.ts",
     "smoke-tests/test-git-config-write-guard-mutants.ts",
+    "smoke-tests/test-git-config-write-guard-worktree.ts",
     "smoke-tests/test-git-config-write-guard-env-mutants.ts",
     "smoke-tests/lib/live-roster-lists.ts",
     "smoke-tests/lib/live-roster-offline.ts",

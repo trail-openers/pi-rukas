@@ -217,9 +217,9 @@ export const FAIL_CLOSED: RefuseRow[] = [
     cwd: "outside",
   },
   {
-    label: "GIT_WORK_TREE on the command word aims a scratch call at the main checkout",
-    command: "GIT_WORK_TREE=@main git config user.name j",
-    cwd: "outside",
+    label: "a work tree that is itself a linked worktree still leaves the run directory the target",
+    command: "git -C @nonrepo --work-tree=@worktree config user.name j",
+    cwd: "main",
   },
   {
     label: "GIT_DIR on the command word aims a scratch call at the linked worktree",
@@ -278,6 +278,29 @@ export const FAIL_CLOSED: RefuseRow[] = [
   {
     label: "an unknown leading global is refused rather than guessed past",
     command: "git --brand-new-flag config user.name j",
+    cwd: "main",
+  },
+  // A work tree given with NO git directory never moves the target: the repository is
+  // the one found from the run directory, so these spellings are refusals however far
+  // outside the tree points (real git writes the run directory's repository too).
+  {
+    label: "a command-word GIT_WORK_TREE cannot move a checkout write outside the checkout",
+    command: "GIT_WORK_TREE=@outside git config user.name j",
+    cwd: "main",
+  },
+  {
+    label: "the --work-tree option spelling of the same write from the checkout",
+    command: "git --work-tree=@outside config user.name j",
+    cwd: "main",
+  },
+  {
+    label: "the --work-tree option spelling of a checkout write whose tree names the throwaway",
+    command: "git --work-tree=@nonexistent config user.name j",
+    cwd: "main",
+  },
+  {
+    label: "a nonexistent command-word work tree still resolves to the run directory",
+    command: "GIT_WORK_TREE=@nonexistent git config user.name j",
     cwd: "main",
   },
   {
@@ -351,7 +374,36 @@ for (const [label, command, cwd] of [
   ["a --git-dir naming the throwaway repository", "git --git-dir=@outside/.git config user.name j", "main"],
   ["a command-word GIT_DIR naming the throwaway repository", "GIT_DIR=@outside/.git git config user.name j", "main"],
   ["the env spelling of a command-word GIT_DIR naming the throwaway repository", "env GIT_DIR=@outside/.git git config user.name j", "main"],
-  ["a command-word GIT_WORK_TREE naming the throwaway working tree", "GIT_WORK_TREE=@outside git config user.name j", "main"],
+  [
+    "env hands the work tree to git, which still writes the repository of the run directory",
+    "env GIT_WORK_TREE=@main git config user.name j",
+    "outside",
+  ],
+  [
+    "a work tree beside a named git directory leaves that repository the target",
+    "git --git-dir=@outside/.git --work-tree=@main config user.name j",
+    "main",
+  ],
+  [
+    "a command-word work tree beside a command-word GIT_DIR leaves that repository the target",
+    "GIT_DIR=@outside/.git GIT_WORK_TREE=@main git config user.name j",
+    "main",
+  ],
+  [
+    "a command-word work tree cannot move a write in the throwaway into the checkout",
+    "GIT_WORK_TREE=@main config user.name j",
+    "outside",
+  ],
+  [
+    "a work-tree-only write in the throwaway, its tree naming a path that does not exist",
+    "GIT_WORK_TREE=@nonexistent git config user.name j",
+    "outside",
+  ],
+  [
+    "a -C into the throwaway with a work tree aimed at the checkout is judged by the -C directory",
+    "git -C @outside --work-tree=@main config user.name j",
+    "main",
+  ],
   ["git status", "git status --porcelain", "main"],
   ["git log", "git log --oneline -3", "main"],
   ["git worktree list", "git worktree list --porcelain", "main"],

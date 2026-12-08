@@ -29,6 +29,7 @@ import {
   refusalWithoutCommandEnv,
   resolveIgnoringLinkedWorktrees,
   shippedExecutor,
+  targetChosenOverRunDir,
 } from "./lib/git-config-guard-mutant.ts";
 import { assertMutantsArePreFixShape } from "./lib/git-config-guard-shape.ts";
 import { askHandlers, counter, fakePi } from "./lib/git-config-guard-harness.ts";
@@ -169,6 +170,69 @@ const fx = buildGitConfigFixture();
     }
   }
   check(missedEnv === 0, `M/mutant 6: every command-word assignment is delivered (${missedEnv} missed)`);
+}
+
+// Mutant 12 (#2889): a resolver that lets a work-tree override move the target.
+//
+// The flipped rows are the two command texts the pre-fix guard ALLOWED from the
+// checkout directory: the assignment spelling and the option spelling. The shipped
+// resolver reports them `inside` (a refusal, the control row); the mutant asks git
+// about the tree the override names and reports `outside`, which is how a write into
+// the shared `.git/config` was cleared.
+{
+  for (const command of [
+    `GIT_WORK_TREE=${fx.outside} git config user.name j`,
+    `git --work-tree=${fx.outside} config user.name j`,
+  ]) {
+    const shipped = await resolveTarget(
+      gitCalls(command)[0] as GitCallFound,
+      fx.main,
+      shippedExecutor(),
+      process.env,
+      contextOf(fx.main),
+    );
+    check(
+      shipped.answer === "inside",
+      `M/mutant 12 control: the shipped resolver resolves the tree override into the checkout (got ${shipped.answer})`,
+    );
+    // The pre-fix arm, restored exactly as `treeLocation` chose it before #2889:
+  // `chosen = unknowable ?? repository ?? tree`, asked un-named so the tree becomes
+  // the directory git is asked about.
+  const pre = await targetChosenOverRunDir(command, fx.main, fx.main);
+    check(
+      pre === "outside",
+      `M/mutant 12: a resolver that asks the tree answers outside the checkout (got ${pre})`,
+    );
+    const shippedVerdict = await sharedConfigWriteRefusal(
+      command,
+      fx.main,
+      shippedExecutor(),
+      process.env,
+      contextOf(fx.main),
+    );
+    check(
+      shippedVerdict.refused !== undefined,
+      `M/mutant 12 control: the shipped guard refuses the flipped row (got ${shippedVerdict.refused ? "refused" : "allowed"})`,
+    );
+  }
+  // The arm the fix must not break: with an explicit git directory the named
+  // repository still wins, and the unknowable marker still refuses.
+  const named = await resolveTarget(
+    gitCalls(`git --git-dir=${fx.outsideGitDir} --work-tree=${fx.main} config user.name j`)[0] as GitCallFound,
+    fx.main,
+    shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
+  );
+  check(named.answer === "outside", `M/mutant 12: a work tree beside a git directory leaves the named repository outside (got ${named.answer})`);
+  const dynamic = await resolveTarget(
+    gitCalls("GIT_WORK_TREE=$LOC git config user.name j")[0] as GitCallFound,
+    fx.outside,
+    shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
+  );
+  check(dynamic.answer === "unresolved", `M/mutant 12: a dynamic work tree stays unresolved rather than falling back to the run directory (got ${dynamic.answer})`);
 }
 
 // ============================================================

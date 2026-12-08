@@ -250,6 +250,10 @@ for (const [mode, value] of [
     // agent reads before it retries a refusal through another route.
     ["docs/troubleshooting.md", "GIT_CONFIG_GLOBAL"],
     ["docs/troubleshooting.md", "judged spelling for a write aimed at an outside repository"],
+    // #2889 — the rule the resolver enforces, in the operator-facing copy of it. Both
+    // the troubleshooting entry and the escape-hatch row in configuration.md state it.
+    ["docs/troubleshooting.md", "never moves the target of a config or remote write"],
+    ["docs/configuration.md", "never moves the target of the write"],
   ] as const) {
     check(read(file).includes(needle), `R7: ${file} mentions ${needle}`);
   }
