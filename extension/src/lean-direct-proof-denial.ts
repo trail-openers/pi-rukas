@@ -29,7 +29,8 @@ const BARE_DENIAL =
 const TALLY_GROUP =
   /(?:critical|high|medium|low)[*_]*[:|][*_\s]*(?:none(?:\s+found)?|0|n\/a|na|nil|neither|nothing(?:\s+found|\s+to\s+report)?|no\s+(?:findings?|defects?|issues?|bugs?|problems?)(?:\s+found|\s+to\s+report)?)/gi;
 
-/** The words of a clause: a run of letters or digits, so punctuation carries no weight. */
+/** The words of a clause: a run of letters or digits, so punctuation carries no weight. `n/a` is read as
+ *  the one word `na`, which is the sentinel the allow-list also carries. */
 const WORD = /[A-Za-z0-9]+/g;
 const words = (clause: string): string[] =>
   [...clause.matchAll(WORD)].map((x) => (x[0] as string).toLowerCase());
