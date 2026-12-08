@@ -67,7 +67,13 @@
  */
 
 import type { Word } from "./write-fence-bash-lex.ts";
-import { commandName } from "./write-fence-bash-split.ts";
+import {
+  ASSIGNMENT,
+  KEYWORDS,
+  commandName,
+  isWrapper,
+  wrapperArgCount,
+} from "./write-fence-bash-split.ts";
 
 /**
  * A prefix of `--split-string` that env accepts as the flag: anything from `--s` up to the
@@ -132,8 +138,73 @@ function dynamicWord(w: Word): boolean {
   return w.text.includes("\\") || (w.raw ?? w.text).includes("$'");
 }
 
-/** env options that take a separate word (`VALUE_OPTIONS.env`), whose value follows them. */
-const OPTION_WITH_VALUE = new Set([
+/**
+ * The words of the simple command that are env's OWN: the head and its option prefix —
+ * options, `NAME=` assignments, and the split-string flag with its operand, spaced or glued.
+ * Everything that stands IN FRONT of the command word (assignments, keywords, and every
+ * wrapper that runs its operand as the command, with its valued options and durations —
+ * `nice -n 5`, `timeout 10`, `stdbuf -o0`, `ionice -c3`, `xargs -I@`, `watch -n 1`, `sudo`,
+ * `nohup`, `command`) is stepped over by the SAME walk the classifier's strip uses —
+ * `wrapperArgCount` in `write-fence-bash-split.ts`, the function `stripPrefix` calls to reach
+ * the command behind a wrapper, and which `collect()` in `git-config-write-classify.ts` runs
+ * over these very words. The walk STOPS at `env` rather than consuming it, because env is the
+ * call this rule is about and its `-S` operand is env's own text, not a command line — taking
+ * the strip's own answer would have `env -S '…'` arrive as no words at all. From env, the scan
+ * stops at the first word that is neither an option nor an assignment: that word is the command
+ * env runs, and everything after it belongs to what env execs. Stopping there is what keeps
+ * `env FOO=1 git status -S` from reading git's own `-S` as an env flag.
+ *
+ * There is deliberately NO second list of wrapper names here. An earlier shape carried its own
+ * short list of zero-operand runners and stopped at the first wrapper that takes an operand of
+ * its own, so `nice -n 5 env -S '<payload>'` was not an env call to this rule while the
+ * classifier's strip walked straight past `nice -n 5` and reported no git call at all — two
+ * lists disagreeing in the permissive direction. One list, read through the shared walk, cannot
+ * disagree with itself.
+ *
+ * `env` is recognised however it is named — bare, `/usr/bin/env`, `\env` — and however many
+ * wrappers stand in front of it.
+ */
+function envOwnWords(words: readonly Word[]): Word[] {
+  let argv: readonly Word[] = words;
+  for (;;) {
+    const head = argv[0]?.text ?? "";
+    // The strip's own front-of-command words: an assignment may be the command's rather than
+    // env's, and a keyword precedes a command without being one — both steps of the same walk.
+    if (argv.length > 0 && (ASSIGNMENT.test(head) || KEYWORDS.has(head))) {
+      argv = argv.slice(1);
+      continue;
+    }
+    const name = commandName(head);
+    // The walk stops at the command it reaches: here it must be env, or this is no env call.
+    if (name === "env" || !isWrapper(name)) break;
+    argv = argv.slice(1 + wrapperArgCount(name, argv.slice(1), []));
+  }
+  if (commandName(argv[0]?.text ?? "") !== "env") return [];
+  const own: Word[] = [];
+  for (let k = 0; k < argv.length; k++) {
+    const w = argv[k] as Word;
+    own.push(w);
+    // The head is env itself; behind it run options and the assignments env applies. A
+    // valued option (`-u NAME`, `-C DIR`, `-S STRING`) contributes its value as the next
+    // word, an ordinary word the scan would stop at — so the option word that takes a
+    // value, and the word after it, both count as env's own. `-S` and `--split-string` sit
+    // on that list: their operand is env's own text.
+    if (k > 0 && !w.text.startsWith("-") && !ASSIGNMENT.test(w.text)) break;
+    // env's valued options, read off the shared table the strip reads — `VALUE_OPTIONS.env`.
+    // A glued spelling (`--split-string=VALUE`) carries its own value and waits for none.
+    if (k > 0 && ENV_VALUED_OPTIONS.includes(w.text) && !w.text.includes("=")) k++;
+  }
+  return own;
+}
+
+/**
+ * `env` options that take a SEPARATE word, so the walk consumes their value too. The list is
+ * env's own option grammar and is wider than the write strip's `VALUE_OPTIONS.env`, which names
+ * only the options a REMOVER can hide behind: dropping `-C DIR`/`-f FILE`/`-a NAME` here made
+ * the word behind one of them read as env's command word, and `env -C /tmp -S '<payload>'` —
+ * a real split-string call — was no longer the flag call this rule refuses.
+ */
+const ENV_VALUED_OPTIONS = [
   "-u",
   "--unset",
   "-C",
@@ -144,82 +215,7 @@ const OPTION_WITH_VALUE = new Set([
   "--split-string",
   "-a",
   "--argv0",
-]);
-
-/** Words before the command word that the shell never runs: an assignment, or a keyword. */
-const ASSIGNMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;
-
-/** Keywords that precede a simple command without being one (`bash-destructive-write.ts`). */
-const SHELL_KEYWORD = new Set([
-  "if",
-  "then",
-  "else",
-  "elif",
-  "do",
-  "while",
-  "until",
-  "{",
-  "}",
-  "!",
-  "time",
-]);
-
-/** Runners that sit in front of a command without taking an operand of their own here. */
-const RUNNERS = new Set([
-  "command",
-  "builtin",
-  "exec",
-  "nohup",
-  "sudo",
-  "doas",
-  "nice",
-  "setsid",
-  "time",
-  "watch",
-]);
-
-/**
- * The words of the simple command that are env's OWN: everything from the head through the
- * last word of env's option prefix — options, `NAME=` assignments, and the split-string flag
- * with its operand, spaced or glued — past the assignments, keywords and runner wrappers
- * (`command`, `builtin`, `sudo`, …) that stand before a command word without being one. The
- * scan stops at the first word that is neither an option nor an assignment: that word is the
- * command env runs (or, behind a split-string flag, the first word of the payload's command
- * line), and everything after it belongs to what env execs, not to env. Stopping there is
- * what keeps `env FOO=1 git status -S` from reading git's own `-S` as an env flag.
- *
- * `env` is recognised however it is named — bare, `/usr/bin/env`, `\env`.
- */
-function envOwnWords(words: readonly Word[]): Word[] {
-  const own: Word[] = [];
-  let k = 0;
-  // Words before the command: assignments and keywords the shell never runs, then runners
-  // (`command`, `builtin`, `sudo`, …) which take no operand of their own here, so
-  // `command env -S …` is the same `env` call. The walk stops at the command word, which
-  // must be env — however named — or this is not an `env` call at all.
-  while (k < words.length) {
-    const text = words[k]?.text ?? "";
-    if (ASSIGNMENT_WORD.test(text) || SHELL_KEYWORD.has(text) || RUNNERS.has(commandName(text))) {
-      k++;
-      continue;
-    }
-    break;
-  }
-  if (commandName(words[k]?.text ?? "") !== "env") return [];
-  const at = k;
-  for (; k < words.length; k++) {
-    const w = words[k] as Word;
-    own.push(w);
-    // The head is env itself; behind it run options and the assignments env applies. A
-    // valued option (`-u NAME`, `-C DIR`, `-S STRING`) contributes its value as the next
-    // word, an ordinary word the scan would stop at — so the option word that takes a
-    // value, and the word after it, both count as env's own. `-S` and `--split-string` sit
-    // on that list: their operand is env's own text.
-    if (k > at && !w.text.startsWith("-") && !ASSIGNMENT_WORD.test(w.text)) break;
-    if (k > at && OPTION_WITH_VALUE.has(w.text)) k++;
-  }
-  return own;
-}
+];
 
 /**
  * Whether an `env` call is one this guard refuses without reading: it carries the
