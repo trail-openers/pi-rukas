@@ -160,16 +160,16 @@ const { assert, failures } = makeAssert();
     r.verify.baseSkipped === false,
     "(narrowed) the record still says the base leg ran",
   );
-  const roster = r.roster;
+  const named = r.baseAsk.baseNamed;
   assert(
-    // The narrowed base run named only the id it was handed, so the record's base figures are THAT
-    // run's own: it names the failing id and its total is the count the narrowed run reported, not a
-    // whole-suite total and not the number of ids the gate asked for.
-    Number.isSafeInteger(roster.baseTotal) &&
-      roster.baseTotal >= 1 &&
-      roster.baseTotal < 3 &&
-      Number(r.verify.baseFailedCount ?? -99) <= roster.baseTotal,
-    `(narrowed) the base counts are the narrowed run's own (${JSON.stringify(roster)})`,
+    // The narrowed base run is the run whose counts the record carries: it named the failing id and
+    // nothing else, so the count it named is one, and no whole-suite total leaked into it. The base
+    // total itself is not in the record the step persists (its shape is unchanged by this issue), so
+    // the row reads it from the base run's OWN report — the bytes the gate's JUnit reader counted.
+    named.length === 1 &&
+      named[0] === FAILING_ID &&
+      Number(r.verify.baseFailedCount ?? -99) <= named.length,
+    `(narrowed) the base counts are the narrowed run's own (${JSON.stringify(named)})`,
   );
 }
 
@@ -179,8 +179,12 @@ const { assert, failures } = makeAssert();
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const r = await gate({
     "roster@head": { ...red, failing: [FAILING_ID] },
-    "roster@base": { ids: true, failing: [FAILING_ID] },
     "full@head": red,
+    // The base's report names the suite's OWN cases (`t::a`, `t::b`) rather than the node id it was
+    // handed: what pytest at the base does with an id it never collected. Whole or narrowed, the base
+    // named no such test, so the verdict is the unexplained arm — `t::b` is the green that keeps the
+    // base run a run.
+    "roster@base": { ids: true, failing: ["a"] },
   });
   assert(
     String(r.verify.reason).includes("the base run never ran"),
@@ -229,12 +233,14 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// #2893, fallback 3 (an id the template cannot express as an ask): any doubt about any id sends the
-// whole base leg back to the suite, so no partial ask is ever recorded.
+// #2893, fallback 3 (an id the template cannot express as an ask): the head run's ONE failing test is
+// named with a name no ask can carry, so the base leg must be the WHOLE suite rather than a partial
+// ask over the ids that could be expressed. The argv is what the row judges: it carries the roster's
+// own report pair and tree, and no node id — a narrowed run would end in one.
 {
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const doubtful = await gate({
-    "roster@head": { ...red, failing: [FAILING_ID, "a name with spaces"] },
+    "roster@head": { code: 1, failing: ["a name with spaces"] },
     "full@head": red,
   });
   assert(
@@ -244,6 +250,12 @@ const { assert, failures } = makeAssert();
   assert(
     WHOLE_SUITE(doubtful.baseAsk.argv),
     `(inexpressible id) no partial ask is recorded (${JSON.stringify(doubtful.baseAsk.argv)})`,
+  );
+  assert(
+    doubtful.baseAsk.asks === 1 &&
+      doubtful.baseAsk.argv.some((w) => REPORT_WORD.test(w)) &&
+      doubtful.baseAsk.argv.some((w) => w.endsWith("-base")),
+    `(inexpressible id) the base's ask is the roster's own whole-suite command, once (${JSON.stringify(doubtful.baseAsk.argv)})`,
   );
 }
 

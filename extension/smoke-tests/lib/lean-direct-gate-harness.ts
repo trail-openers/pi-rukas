@@ -48,6 +48,10 @@ export interface NarrowAsk {
   baseReport: string;
   /** How many times the project's runner was asked in the base checkout. */
   asks: number;
+  /** Every test the base run's own report named, as the gate's reader joins it (`classname::name`).
+   *  Captured as the stub wrote it — the gate deletes the report when the run ends — so these ARE
+   *  the counts the base run named, which is what the narrowed run's own base counts must equal. */
+  baseNamed: string[];
 }
 
 /** The report pair the roster's own rendering appends; not part of a node id, so not an operand. */
@@ -77,6 +81,8 @@ export async function gate(
   const seen: Leg[] = [];
   /** The argv of every call the stub answered, in the order it saw them. */
   const argvSeen: string[][] = [];
+  /** The tests named in each base-leg report, as the stub wrote them. */
+  const baseReports: string[][] = [];
   const exec = async (cmd: string, o: Record<string, unknown> = {}): Promise<unknown> => {
     if (cmd === "git") return gitExec(cmd, o);
     const argv = o.argv as string[] | undefined;
@@ -101,31 +107,48 @@ export async function gate(
     // A red roster row must be red in the REPORT, not only on the stream: the roster's verdicts come
     // from the report, so a row naming a failing id writes the `<testcase>` for that id — in the
     // `classname::name` shape the gate's own reader joins — beside the green ones it always names.
-    const reported = (answered.failing ?? []).filter((n) => n.includes("::"));
+    // A name with no `::` in it is an id the template CANNOT express, and the row that asks for the
+    // whole-suite fallback needs it reported red like any other, so nothing is filtered out here.
+    const reported = answered.failing ?? [];
     if (report !== undefined && answered.failing !== null) {
-      // The narrowed base run is asked NODE IDS; its report names the id it was handed, in the shape
-      // a pytest report splits it — the file in `classname`, the case in `name`.
-      const names =
+      // The failing names as the gate's reader would join them, so a `<testcase>` is marked red by
+      // comparing like with like.
+      const failing = (answered.failing ?? []).map(gateNamed);
+      // The cases one run's report names, mirroring what a real runner runs. A base run ASKED node
+      // ids names exactly those — the shape a pytest report splits them into, the file in `classname`
+      // and the case in `name`. Every other run is the project's own whole suite and reports every
+      // failing name the row gave, beside its two standing cases — which is what makes a head-red row
+      // red in the REPORT and not only on the stream, and what keeps a narrowed base run's OWN counts
+      // distinguishable from the whole suite's: the narrowed run names only the ids it was handed.
+      const askedNodeIds =
         leg === "roster@base" &&
         answered.ids !== true &&
-        argv?.some((w) => w.includes("::")) === true
-          ? (argv ?? []).filter((w) => !w.startsWith("-") && !w.endsWith(".xml") && w !== cwd)
-          : ["a", "b", ...reported];
+        argv?.some((w) => w.includes("::")) === true;
+      const cases = askedNodeIds
+        ? ((argv ?? []).filter(
+            (w) => !w.startsWith("-") && !w.endsWith(".xml") && w !== cwd,
+          ) as string[])
+        : ["a", "b", ...reported];
+      const names = [...new Set(cases)];
       const caseOf = (n: string): [string, string] => {
         const cut = n.lastIndexOf("::");
+        // An id with no `::` in it is one the template cannot EXPRESS, and the roster's own reader
+        // joins `name` whatever it holds. Splitting such a name on a space would invent two cases out
+        // of one test, so the whole name stays the case and `t` is its class, as `gateNamed` says.
         return cut <= 0 ? ["t", n] : [n.slice(0, cut), n.slice(cut + 2)];
       };
-      writeFileSync(
-        path.resolve(cwd, report.replace(/^--junitxml=/, "")),
-        `<testsuite>${names
-          .map((n) => {
-            const [classname, name] = caseOf(n);
-            return answered.failing?.map(gateNamed).includes(n)
-              ? `<testcase classname="${classname}" name="${name}"><failure/></testcase>`
-              : `<testcase classname="${classname}" name="${name}"/>`;
-          })
-          .join("")}</testsuite>`,
-      );
+      const xml = `<testsuite>${names
+        .map((n) => {
+          const [classname, name] = caseOf(n);
+          return failing.includes(gateNamed(n))
+            ? `<testcase classname="${classname}" name="${name}"><failure/></testcase>`
+            : `<testcase classname="${classname}" name="${name}"/>`;
+        })
+        .join("")}</testsuite>`;
+      writeFileSync(path.resolve(cwd, report.replace(/^--junitxml=/, "")), xml);
+      // The gate removes its report before the row can read it, so the harness keeps what the base
+      // leg wrote — the same join the gate's own reader applies to those bytes: `classname::name`.
+      if (leg === "roster@base") baseReports.push(names.map((n) => caseOf(n).join("::")));
     }
     // Long enough that a leg that ran is told from one that did not.
     await new Promise((r) => setTimeout(r, 60));
@@ -186,6 +209,9 @@ export async function gate(
     ask
       .find((w) => REPORT_WORD.test(w))
       ?.replace(/^--junit-?xml=/, "") ?? `tree-missing-report`;
+  // What the base leg's own report named, taken from the last base ask the stub answered (a row that
+  // fell back to the suite has the whole suite here; a narrowed row has exactly the ids it was handed).
+  const baseNamed = baseReports.at(-1) ?? [];
   const direct = of(ran.result.run.steps);
   return {
     runs: seen.join(" "),
@@ -198,6 +224,7 @@ export async function gate(
       baseTree: treeWord,
       baseReport: reportPath,
       asks: baseAsks.length,
+      baseNamed,
     },
   };
 }
