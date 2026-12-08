@@ -191,7 +191,7 @@ export function registerWorkTools(pi: ExtensionAPI) {
     name: "load_workflow_doctrine",
     label: "Load Workflow Doctrine",
     description:
-      "Return the full instructions for a pi-rukas workflow command (research, review, audit, start, do) as text, so you can follow them without the user having to type the slash command. Use this when you need to run one of these workflows yourself. For /work use start_work_driver and for /plan use start_plan_driver — both are compiled drivers, not prose, and their bodies are deliberately not loadable here.",
+      "Return the full instructions for a pi-rukas workflow command (research, review, audit, start, do) as text, so you can follow them without the user having to type the slash command. Use this when you need to run one of these workflows yourself. For /work use start_work_driver (it runs the lean engine the /work verb runs) and for /plan use start_plan_driver — both are compiled drivers, not prose, and their bodies are deliberately not loadable here.",
     parameters: Type.Object({
       name: Type.Union(
         [

@@ -14,7 +14,8 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 // The rule lives in a leaf so the agent-callable start (`../lean-tool.ts`) judges its own
 // arguments by the same list and answers with the same sentence.
 import { classicFlagRefusal, classifyWorkArgs } from "./classic-flags.ts";
-import { type RunLean, runWorkLean } from "./command.ts";
+import { runWorkLean } from "./command.ts";
+import type { RunLean } from "../lean-tool.ts";
 
 export { classifyWorkArgs } from "./classic-flags.ts";
 

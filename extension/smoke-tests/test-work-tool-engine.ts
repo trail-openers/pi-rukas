@@ -179,6 +179,9 @@ try {
   await waitForJobReport(String(intakeLaunch.details.jobId));
 
   // ── AC4: every classic-only argument and a queue is refused naming /work-classic.
+  // The two forced grants (#408 merge authority, #1090 the protected-path grant)
+  // are UNREACHABLE, which is what the next block pins; they are not classic
+  // arguments the caller may type, so they are not in this refusal table either.
   for (const [params, flag] of [
     [{ issues: [7, 8] }, "--merge"],
     [{ issue: 7, restart: true }, "--restart"],
@@ -199,6 +202,26 @@ try {
       r.content[0]?.text,
     );
     assert(calls.length === before, `…and the refusal started no job (${JSON.stringify(params)})`);
+  }
+
+  // ── The whole-name rule, both directions. `restartFoo` is not the classic
+  // `restart` and `mergeGrant` is not `--merge`: a name that merely CONTAINS a
+  // classic word is not a classic argument, and refusing it as one would be
+  // prose the caller cannot act on. Neither grant is ever echoed back as given.
+  {
+    const r = await callTool({ issue: 21, restartFoo: true });
+    assert(
+      r.details.started === true,
+      "a parameter that merely contains a classic word is not refused as one",
+      r.content[0]?.text,
+    );
+    assert(
+      !JSON.stringify(r.details).includes("mergeGrant") &&
+        !JSON.stringify(r.details).includes("protectedGrant"),
+      "canary: neither forced grant is echoed back as granted",
+    );
+    hold?.resolve({ summary: "s", result: { state: "landed" } } as never);
+    await waitForJobReport(String(r.details.jobId));
   }
 
   // ── A launched run's session is in PM mode, and the write tools are stripped.

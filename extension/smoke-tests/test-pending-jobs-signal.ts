@@ -401,10 +401,10 @@ wire.length = 0;
     "dispatch.ts": 2,
     "lens-review-tool.ts": 1,
     "adversarial-tool.ts": 1,
-    // #2932 — work-tool.ts lost its classic launch path: the tool now reaches
-    // the lean engine through lean-tool.ts's ONE start, so exactly one result in
-    // the file carries the async contract and the classic `startJob` is gone.
-    "work-tool.ts": 1,
+    // #2932 — work-tool.ts no longer starts a job of its own: the tool reaches the
+    // lean engine through lean-tool.ts's ONE start, which is the file pinned below.
+    // Its async contract (`details.async` + `jobId`) is still asserted, in
+    // test-work-tool-engine.ts, against the launched run's own result.
     // #1044 — the two compiled plan/research drivers joined the async set: a
     // dry-run spec or a research artifact is 5–45 minutes of work, and holding
     // the PM's turn for it locked the operator out of the session.
