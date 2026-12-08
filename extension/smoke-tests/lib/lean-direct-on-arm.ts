@@ -174,10 +174,10 @@ export async function runDirectCase(opts: {
   /** Text the issue carries beside its spec block. */
   issueProse?: string;
   /**
-   * Commit a `.pi/worktree-setup` at the base, so the roster's base checkout is HOOK-provisioned the
-   * way a real project's is. The hook's body defaults to a no-op, which is what a row that only asks
-   * how the base's runner was addressed needs: a hook the fixture cannot answer would refuse the base
-   * run before the ask was ever submitted.
+   * Commit a `.pi/worktree-setup` at the base, so the roster's base checkout is provisioned through
+   * the HOOK path a real project's checkout goes through. The hook's body defaults to a no-op,
+   * which is what a row that only asks how the base's runner was addressed needs: a hook the
+   * fixture cannot answer would refuse the base run before the ask was ever submitted.
    */
   setupHook?: string;
   /** Drive `review` through this handler instead of the scripted verdict (a real review step). */
@@ -415,6 +415,10 @@ export async function runDirectCase(opts: {
           : {
               verifyDeps: {
                 ...((opts.telemetry as Record<string, unknown>) ?? {}),
+                // A case that brings its own executor still gets the base-probe answer it asked
+                // for: without this, a case that both names its gate executor and wants the tier
+                // probe answered green silently gets the raw executor, and its base tier runs for
+                // real rather than reading green.
                 ...(opts.baseTierGreen !== true
                   ? {}
                   : { exec: gateExec(opts.telemetry as { exec: never }) }),

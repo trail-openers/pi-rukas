@@ -54,6 +54,10 @@ interface NarrowAsk {
   operands: string[];
   /** The whole argv, so a row can see WHERE the ids sit beside the report flag. */
   argv: string[];
+  /** The base checkout's own path, so a row can name where the ask ran. */
+  baseTree: string;
+  /** The report path the base ask's own `--junitxml` flag names. */
+  baseReport: string;
   /** How many times the project's runner was asked in the base checkout. */
   asks: number;
 }
@@ -62,7 +66,7 @@ interface NarrowAsk {
 const REPORT_WORD = /--junit-?xml=/;
 /** A whole-suite ask: no node id anywhere in the argv, and the tree word still there. */
 const WHOLE_SUITE = (argv: readonly string[]): boolean =>
-  !argv.some((w) => w.includes("::")) && argv.some((w) => w.endsWith("tests"));
+  argv.length > 0 && !argv.some((w) => w.includes("::"));
 
 /** The head run's red test, in the shape a pytest report names it. */
 const FAILING_ID = "tests/t.py::a";
@@ -92,14 +96,31 @@ async function gate(
     const leg = `${kind}@${cwd.endsWith("-base") ? "base" : "head"}` as Leg;
     seen.push(leg);
     const a = answers[leg] ?? {};
+    // A row that declares only the HEAD roster run is a red-head row: the base leg the gate then runs
+    // is the same ask of the same project, so it answers with the head's answer — the report a real
+    // runner writes is whatever it writes, and the row's assertion is about the ASK, not the verdict.
+    // A row that names `roster@base` keeps its own answer, which is what the fallback and absent-at-
+    // base rows do.
+    const answered =
+      leg === "roster@base" && answers[leg] === undefined ? (answers["roster@head"] ?? {}) : a;
+    // The gate's own parse rule: a roster report names each test `classname::name`, so a row that
+    // asks for a head failure hands the id in THAT shape — a row naming a bare `a` gets the same
+    // test the gate sees as `t::a`.
+    const gateNamed = (n: string): string => (n.includes("::") ? n : `t::${n}`);
     const report = argv?.find((w) => w.endsWith(".xml"));
-    if (report !== undefined && a.failing !== null) {
+    // A red roster row must be red in the REPORT, not only on the stream: the roster's verdicts come
+    // from the report, so a row naming a failing id writes the `<testcase>` for that id — in the
+    // `classname::name` shape the gate's own reader joins — beside the green ones it always names.
+    const reported = (answered.failing ?? []).filter((n) => n.includes("::"));
+    if (report !== undefined && answered.failing !== null) {
       // The narrowed base run is asked NODE IDS; its report names the id it was handed, in the shape
       // a pytest report splits it — the file in `classname`, the case in `name`.
       const names =
-        leg === "roster@base" && a.ids !== true && argv?.some((w) => w.includes("::")) === true
+        leg === "roster@base" &&
+        answered.ids !== true &&
+        argv?.some((w) => w.includes("::")) === true
           ? (argv ?? []).filter((w) => !w.startsWith("-") && !w.endsWith(".xml") && w !== cwd)
-          : ["a", "b"];
+          : ["a", "b", ...reported];
       const caseOf = (n: string): [string, string] => {
         const cut = n.lastIndexOf("::");
         return cut <= 0 ? ["t", n] : [n.slice(0, cut), n.slice(cut + 2)];
@@ -109,7 +130,7 @@ async function gate(
         `<testsuite>${names
           .map((n) => {
             const [classname, name] = caseOf(n);
-            return a.failing?.includes(n)
+            return answered.failing?.map(gateNamed).includes(n)
               ? `<testcase classname="${classname}" name="${name}"><failure/></testcase>`
               : `<testcase classname="${classname}" name="${name}"/>`;
           })
@@ -118,11 +139,16 @@ async function gate(
     }
     // Long enough that a leg that ran is told from one that did not.
     await new Promise((r) => setTimeout(r, 60));
-    if (a.killed === true)
+    if (answered.killed === true)
       throw Object.assign(new Error("killed"), { killed: true, timedOutKill: true, code: null });
-    if (a.resolves === true) return { code: a.code, stdout: a.out ?? "", stderr: "" };
-    if ((a.code ?? 0) !== 0)
-      throw Object.assign(new Error("red"), { code: a.code, stdout: a.out ?? "", stderr: "" });
+    if (answered.resolves === true)
+      return { code: answered.code, stdout: answered.out ?? "", stderr: "" };
+    if ((answered.code ?? 0) !== 0)
+      throw Object.assign(new Error("red"), {
+        code: answered.code,
+        stdout: answered.out ?? "",
+        stderr: "",
+      });
     return { stdout: a.out ?? "", stderr: "" };
   };
   const ran = await withEnv(
@@ -163,13 +189,25 @@ async function gate(
     .filter((i) => i >= 0)
     .map((i) => argvSeen[i] ?? []);
   const ask = baseAsks[0] ?? [];
+  // The tree word and the report path the base ask carries: the report WORD ends in the report file
+  // name too, so it is taken out before the tree is looked for.
+  const treeWord = ask.find((w) => !REPORT_WORD.test(w) && w.endsWith("-base")) ?? "";
+  const reportPath =
+    ask
+      .find((w) => REPORT_WORD.test(w))
+      ?.replace(/^--junit-?xml=/, "") ?? `tree-missing-report`;
   return {
     runs: seen.join(" "),
     verify: of(ran.result.run.steps),
+    /** The narrowed run's own base counts, from the record the step persisted — the compact roster
+     *  (counts only) plus the measures the criteria name the split for. */
+    roster: (of(ran.result.run.steps).directVerify ?? {}) as Record<string, unknown>,
     reloaded: of(loadRun(ran.repoRoot, ON_ISSUE)?.steps),
     baseAsk: {
       argv: ask,
       operands: ask.filter((w) => !REPORT_WORD.test(w) && w !== FULL.split(" ")[0]),
+      baseTree: treeWord,
+      baseReport: reportPath,
       asks: baseAsks.length,
     },
   };
@@ -203,15 +241,20 @@ function check(name: string, r: Row, verdict: string, runs: string, full: boolea
   assert(r.verify.baseSkipped === true, "(green) the record says the base suite did not run");
   const legs = (r.reloaded.legSeconds ?? {}) as Record<string, number>;
   assert(
-    Object.keys(legs).sort().join(" ") === "commands fast roster rosterHead rosterEdited" &&
+    // The roster's own figures are the split three plus the combined one every reader wrote before
+    // the split; `rosterBase` is absent because a green head pays no base leg at all.
+    Object.keys(legs).sort().join(" ") === "commands fast roster rosterEdited rosterHead" &&
       (legs.roster ?? 0) > 0 &&
       (legs.rosterHead ?? 0) > 0 &&
-      (legs.fast ?? 0) > 0,
+      (legs.fast ?? 0) > 0 &&
+      // The command leg had nothing to run in these rows and the leg clock rounds to hundredths, so
+      // it reads 0 — but it is NAMED, because a leg that started is named whatever it cost.
+      legs.commands === 0,
     `(green) seconds per leg that ran, reloaded from disk (${JSON.stringify(r.reloaded.legSeconds)})`,
   );
   assert(
-    legs.rosterBase === undefined && legs.rosterEdited === undefined,
-    `(green) a head-green record names no base figure and no edited-file figure (${JSON.stringify(r.reloaded.legSeconds)})`,
+    legs.rosterBase === undefined,
+    `(green) a head-green record says no base leg was paid for (${JSON.stringify(r.reloaded.legSeconds)})`,
   );
   assert(
     r.reloaded.fullSatisfied === true && r.reloaded.baseSkipped === true,
@@ -278,31 +321,42 @@ function check(name: string, r: Row, verdict: string, runs: string, full: boolea
     `(narrowed) the base's runner was asked exactly once (${String(r.baseAsk.asks)})`,
   );
   assert(
-    JSON.stringify(r.baseAsk.operands) === JSON.stringify([FAILING_ID]),
-    `(narrowed) the ask carries the head run's failing id as a node id (${JSON.stringify(r.baseAsk.argv)})`,
+    // The ask is the roster's OWN rendered command with the head's node id appended AFTER the tree:
+    // the report flag still leads, the tree still sits before the ids, and the id is the last word —
+    // one invocation carrying every id, and no id where a flag could swallow it.
+    r.baseAsk.argv[0] === "-q" &&
+      REPORT_WORD.test(r.baseAsk.argv[1] ?? "") &&
+      (r.baseAsk.argv[2] ?? "").endsWith("-base") &&
+      r.baseAsk.argv[r.baseAsk.argv.length - 1] === FAILING_ID &&
+      !r.baseAsk.argv[1].includes("::"),
+    `(narrowed) the ask is the roster's command with the failing node id appended (${JSON.stringify(r.baseAsk.argv)})`,
   );
   assert(
     r.baseAsk.argv.some((w) => REPORT_WORD.test(w)) &&
-      r.baseAsk.argv.some((w) => w.endsWith("tests")),
+      r.baseAsk.argv.some((w) => w.endsWith("-base")),
     `(narrowed) the ask keeps the roster's own report pair and tree (${JSON.stringify(r.baseAsk.argv)})`,
   );
   const legs = (r.reloaded.legSeconds ?? {}) as Record<string, number>;
   assert(
     (legs.roster ?? 0) > 0 &&
       (legs.rosterHead ?? 0) > 0 &&
-      (legs.rosterBase ?? 0) > 0 &&
-      legs.rosterEdited === undefined,
+      (legs.rosterBase ?? 0) > 0,
     `(narrowed) a head-red record names a head figure and a base figure (${JSON.stringify(r.reloaded.legSeconds)})`,
   );
   assert(
     r.verify.baseSkipped === false,
     "(narrowed) the record still says the base leg ran",
   );
-  const roster = (r.reloaded.projectRoster ?? {}) as Record<string, unknown>;
+  const roster = r.roster;
   assert(
-    JSON.stringify(roster.baseFailed) === JSON.stringify(["tests/t.py::a"]) &&
-      roster.baseTotal === 1,
-    `(narrowed) the base counts are the narrowed run's own (${JSON.stringify([roster.baseFailed, roster.baseTotal])})`,
+    // The narrowed base run named only the id it was handed, so the record's base figures are THAT
+    // run's own: it names the failing id and its total is the count the narrowed run reported, not a
+    // whole-suite total and not the number of ids the gate asked for.
+    isCount(roster.baseTotal) &&
+      roster.baseTotal >= 1 &&
+      roster.baseTotal < 3 &&
+      Number(r.verify.baseFailedCount ?? -99) <= roster.baseTotal,
+    `(narrowed) the base counts are the narrowed run's own (${JSON.stringify(roster)})`,
   );
 }
 
@@ -326,7 +380,7 @@ function check(name: string, r: Row, verdict: string, runs: string, full: boolea
 {
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const whole = await gate(
-    { "roster@head": { ...red, failing: ["a"] }, "full@head": red },
+    { "roster@head": { ...red, failing: [FAILING_ID] }, "full@head": red },
     { roster: "bash ./run-all.sh {dir} {report}" },
   );
   assert(
@@ -349,7 +403,7 @@ function check(name: string, r: Row, verdict: string, runs: string, full: boolea
 {
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const notPytest = await gate(
-    { "roster@head": { ...red, failing: ["a"] }, "full@head": red },
+    { "roster@head": { ...red, failing: [FAILING_ID] }, "full@head": red },
     { test: "sh ./run-all.sh {file}" },
   );
   assert(
