@@ -144,6 +144,7 @@
     "smoke-tests/lib/toolchain-canary-support.ts",
     "smoke-tests/lib/toolchain-canary-assert.ts",
     "smoke-tests/test-lean-baseline-excuse-elapsed.ts",
+    "smoke-tests/test-lean-ci-excuse-refusal-reason.ts",
     "smoke-tests/test-lean-spec.ts",
     "smoke-tests/test-plan-pi-spec.ts",
     "smoke-tests/test-plan-pi-spec-filing.ts",

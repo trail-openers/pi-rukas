@@ -201,25 +201,32 @@ export function baselineExcuse(opts: {
    * early prints a subset of the base's lines while hiding the checks it never ran.
    */
   bothWays?: boolean;
-}): { kind: "excused"; failed: string[] } | { kind: "refused" } {
-  if (opts.probe.status !== "red") return { kind: "refused" };
+}): { kind: "excused"; failed: string[] } | { kind: "refused"; why: string } {
+  if (opts.probe.status !== "red") {
+    const said = "reason" in opts.probe ? `: ${opts.probe.reason}` : "";
+    return { kind: "refused", why: `the base run was not red (${opts.probe.status}${said})` };
+  }
   const baseStream = opts.baseStream ?? "";
   const headStream = opts.headStream ?? "";
   // EVERY line each run printed, not only those the classifier recognises.
   const head = allLinesOf(headStream);
   const base = allLinesOf(baseStream);
   // A line past the classifier's window is judged on a clipped view.
-  if (hasOverWindowLine(headStream) || hasOverWindowLine(baseStream)) return { kind: "refused" };
+  if (hasOverWindowLine(headStream) || hasOverWindowLine(baseStream))
+    return { kind: "refused", why: "a line is longer than the comparison window" };
   // A probe tree that IS the run's own tree compares against nothing — every line is its own echo.
   const headRoot = treeRoot(opts.headRoot);
   const probeRoot = treeRoot(opts.probeRoot);
-  if (headRoot === probeRoot) return { kind: "refused" };
+  if (headRoot === probeRoot)
+    return { kind: "refused", why: "the base probe ran in the run's own tree" };
   // A bare checkout whose dependencies were never linked fails every command: that red is the probe's
   // provisioning, not the commit's. Judged per FAILURE LINE, not anywhere in the stream.
-  if (baseRedIsMissingDeps(baseStream)) return { kind: "refused" };
+  if (baseRedIsMissingDeps(baseStream))
+    return { kind: "refused", why: "the base run's red is a missing dependency, not the commit's" };
   // The RAW stream's lines, both sides: the residue discount runs after this, so a head left with nothing
   // but residue is refused here as an empty key set.
-  if (head.length === 0 || base.length === 0) return { kind: "refused" };
+  if (head.length === 0 || base.length === 0)
+    return { kind: "refused", why: "the head or the base printed nothing" };
   // One key per side: each line with ITS OWN tree's prefix out, keeping every digit — a moved pass count or
   // a renumbered TAP check hands the run back rather than granting a green.
   const residue = (line: string): boolean => harnessResidue(line, opts.cmd, headRoot, probeRoot);
@@ -233,21 +240,23 @@ export function baselineExcuse(opts: {
       .filter((line) => !residue(line))
       .map(stableKey),
   );
-  if (!headKey.every((line) => baseKey.has(line))) return { kind: "refused" };
+  const headOnly = headKey.find((line) => !baseKey.has(line));
+  if (headOnly !== undefined)
+    return { kind: "refused", why: `the head printed a line the base did not: ${headOnly}` };
   if (opts.bothWays === true) {
     const headSet = new Set(headKey);
-    if (![...baseKey].every((line) => line.length === 0 || headSet.has(line)))
-      return { kind: "refused" };
+    const baseOnly = [...baseKey].find((line) => line.length > 0 && !headSet.has(line));
+    if (baseOnly !== undefined)
+      return { kind: "refused", why: `the base printed a line the head did not: ${baseOnly}` };
   }
   // The excuse names only failures the classifier could read, and it refuses a name the step log could
   // not hold (a control character) while the refusal is still cheap, rather than let it fail the run file.
   const matched = failureLinesOf(headStream)
     .map((line) => stripRoot(line, headRoot))
     .filter((line) => line.length > 0);
-  if (
-    matched.length === 0 ||
-    matched.some((line) => /\p{Cc}/u.test(line.slice(0, PREEXISTING_NAME_MAX_CHARS)))
-  )
-    return { kind: "refused" };
+  if (matched.length === 0)
+    return { kind: "refused", why: "the head printed no failure line the classifier reads" };
+  if (matched.some((line) => /\p{Cc}/u.test(line.slice(0, PREEXISTING_NAME_MAX_CHARS))))
+    return { kind: "refused", why: "a failure line carries a control character" };
   return { kind: "excused", failed: matched };
 }
