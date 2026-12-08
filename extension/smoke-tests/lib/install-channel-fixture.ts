@@ -307,7 +307,7 @@ export function cloneOf(
     // pinned with update-ref — the only way a clone ends up holding a LOCAL
     // branch whose name collides with a tag.
     const [oid] = runGit(remote, ["for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`]).split(/\s+/);
-    if (!/^[0-9a-f]{40}$/.test(oid ?? "")) {
+    if (oid === undefined || !/^[0-9a-f]{40}$/.test(oid)) {
       throw new Error(`cloneOf: ${remote} carries no refs/heads/${branch}`);
     }
     runGit(dir, ["update-ref", `refs/heads/${branch}`, oid]);
