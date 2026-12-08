@@ -83,11 +83,6 @@ const BARE_LABEL = /^[\W_]*(?:critical|high|medium|low|blocker|p[0-4]|sev[- ]?[0
 /** A denial whose denied thing is never named: `none`, `0`, `n/a`, `nothing`. A bare count leaves the
  *  reader no way to tell a denial from a finding count, so it is held; the named forms (`no defects
  *  found`) and the sentinel with its commentary are denials. */
-/** Whether a label's value is a lone word that denies a finding: what `### HIGH` and `HIGH: none` share
- *  — a shape with nothing under it, so no check is named and nothing would be run. A denial that NAMES
- *  its object (`no defects found`), a tally (`CRITICAL: none, HIGH: 0`) or the sentinel with the
- *  reviewer's commentary after a dash says more than that and is read as a denial. */
-const LONE_DENIAL = /^[\W_]*(?:none|zero|nil|nothing|neither|0|n\/a|na)[\W_]*$/i;
 /** Whether a line opens (after a bullet, a list number or emphasis) with the finding keyword. */
 const LOOKS_LIKE_FINDING = /^\W*(?:\d+[.)]\s*(?:\*+\s*)?)?(?:critical\s+)?findings?\b/i;
 /** A markdown table row that names a finding — shaped like one, however it is dressed. */
@@ -117,13 +112,13 @@ export function statesFinding(line: string): boolean {
   const led = LED.exec(line) ?? GRADED.exec(line);
   if (led !== null) {
     const value = line.slice(led[0].length);
-    // A severity label denies only on a value that says something: a tally of one denial per severity
-    // (`CRITICAL: none, HIGH: 0`), or the sentinel with the reviewer's commentary after it (`Low:
-    // nothing to report.`, `HIGH: none - no defect provable`). A value that asserts behaviour
-    // (`HIGH: none - the parser drops x`, `HIGH: x`) states a finding, and so does a value that leaves
-    // no check to run — a bare severity label (`### HIGH`) or a lone sentinel (`HIGH: none`): a shape
-    // with nothing under it is held, because a reply that names no check is not a clean review.
-    if (BARE_LABEL.test(value) || LONE_DENIAL.test(value)) return true;
+    // A severity label denies on a value that says something: a tally of one denial per severity
+    // (`CRITICAL: none, HIGH: 0`), the whole-value sentinel (`HIGH: none`, `P0: n/a`, `Low: nothing to
+    // report.`), or the sentinel with the reviewer's commentary after it (`HIGH: none - no defect
+    // provable`). A value that asserts behaviour (`HIGH: none - the parser drops x`, `HIGH: x`) states a
+    // finding, and so does a line whose label carries NO value at all (`### HIGH`, `HIGH`): nothing names
+    // a check, so the line is held for the reviewer to complete rather than read as a denial.
+    if (value === "") return true;
     if (TALLY.test(value) || deniesFindingValue(value)) return false;
   }
   if (FOUND_NOTHING.test(line) || ISSUE_DONE.test(line)) return false;
@@ -181,13 +176,18 @@ const upperSeverity = (line: string): string =>
 const deniedLine = (line: string): boolean =>
   isDenialLine(line) || isDenialLine(upperSeverity(unbold(line)));
 
-/** The lines a reply may skip as denials. A denial counts only while it is the reply's ONLY such line:
- *  a sentinel beside another line shaped like a finding keeps the reply unreadable, so it can never
- *  launder a dropped finding into a clean review. The strict parser and the evidence counter share this
- *  one function, which is the fixed point the re-ask's `heldTo` is judged against. */
+/** The lines a reply may skip as denials. A denial counts only while it is the reply's ONLY line that
+ *  looks like a finding at all — grammar-valid, unreadable, or another sentinel: beside any of them the
+ *  sentinel keeps its own finding-shape and the reply stays unreadable, so it can never launder a dropped
+ *  finding into a clean review. The strict parser and the evidence counter share this one function, which
+ *  is the fixed point the re-ask's `heldTo` is judged against. */
 export function denialExemption(lines: readonly string[]): ReadonlySet<string> {
   const denials = lines.filter(deniedLine);
-  return new Set(denials.length === 1 ? denials : []);
+  if (denials.length !== 1) return new Set();
+  const denial = denials[0] as string;
+  const looksFinding = (l: string): boolean =>
+    l !== denial && (LOOKS_LIKE_FINDING.test(l) || FINDING_TABLE_ROW.test(l) || statesFinding(l));
+  return lines.some(looksFinding) ? new Set() : new Set([denial]);
 }
 
 /**
@@ -258,13 +258,10 @@ export function normaliseProofLines(
   });
   const skipped: string[] = [];
   const at = lines.findIndex(isHeading);
-  // The one denial that clears a reply is the reply's ONLY finding-shaped line: beside any other line
-  // shaped like a finding — grammar-valid or not — the keyword keeps the shape that makes the reply
-  // unreadable, so a sentinel can never launder a finding into a clean review.
-  const shaped = (l: string): boolean => LOOKS_LIKE_FINDING.test(l) || FINDING_TABLE_ROW.test(l);
-  const denials = lines.filter(deniedLine);
-  const onlyDenial =
-    denials.length === 1 && lines.filter(shaped).length === 1 ? (denials[0] as string) : undefined;
+  // The exemption is the one shared rule: a denial clears the reply only while no OTHER line is shaped
+  // like a finding, and the heading path must agree with it — `Findings: none` is both a heading and the
+  // denial, and its disclosure (the SKIPPED row) belongs to the section path below.
+  const onlyDenial = denialExemption(lines).values().next().value as string | undefined;
   if (
     at >= 0 &&
     (lines[at] as string) !== onlyDenial &&
@@ -273,7 +270,7 @@ export function normaliseProofLines(
     kinds.add("heading");
     skipped.push(...lines.splice(at, 1));
   }
-  const denied = lines.some(reads) || onlyDenial !== undefined ? undefined : deniedSection(lines);
+  const denied = lines.some(reads) ? undefined : deniedSection(lines);
   if (denied !== undefined) {
     kinds.add("heading");
     skipped.push(...lines.splice(...denied).filter((l) => l !== ""));

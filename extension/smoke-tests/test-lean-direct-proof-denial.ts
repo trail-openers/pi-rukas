@@ -90,21 +90,26 @@ for (const line of [
   );
 }
 
-// (S4) a sentinel beside a finding never launders it: the finding survives, and another line the grammar
-// cannot read still makes the reply unreadable.
+// (S4) a sentinel beside a finding never launders it. A second line shaped like a finding holds the
+// sentinel to its own shape, so the reply stays unreadable whether that line is off the grammar
+// (`FINDING: SEVERE | …`) or in it — a `none` line can never stand in for a finding the reviewer wrote.
 {
-  const real = "FINDING: HIGH | a.sh | sh a.sh | the parser drops x";
-  const mixed = parseProofReply(done(`${FIELD}\n${real}`));
-  assert(
-    mixed.ok && mixed.findings.length === 1 && mixed.findings[0]?.check === "a.sh",
-    `(S4) a sentinel beside a real finding keeps the finding (${JSON.stringify(mixed)})`,
-  );
-  const mixedShaped = proofReplyEvidence(done(`${FIELD}\n${real}`));
-  assert(mixedShaped.shaped === 1, `(S4) the sentinel adds no shape beside it (${mixedShaped.shaped})`);
   const besideUnreadable = parseProofReply(done(`${FIELD}\nFINDING: SEVERE | x | y | z`));
   assert(
     !besideUnreadable.ok,
     `(S4) a sentinel beside another unreadable line keeps the reply unreadable (${JSON.stringify(besideUnreadable)})`,
+  );
+  const besideShaped = proofReplyEvidence(done(`${FIELD}\nFINDING: SEVERE | x | y | z`));
+  assert(
+    besideShaped.shaped === 2,
+    `(S4) beside an unreadable line the sentinel counts as shaped (${besideShaped.shaped})`,
+  );
+  const besideGrammar = parseProofReply(
+    done(`${FIELD}\nFINDING: HIGH | a.sh | sh a.sh | the parser drops x`),
+  );
+  assert(
+    !besideGrammar.ok,
+    `(S4) a sentinel beside a grammar finding keeps the reply unreadable (${JSON.stringify(besideGrammar)})`,
   );
   const besideStated = parseProofReply(done(`${FIELD}\nHIGH: auth is bypassed`));
   assert(

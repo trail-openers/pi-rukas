@@ -335,15 +335,16 @@ for (const [tag, answer] of [
   assert((r.outcome?.dispatches ?? []).length === 1, "(N5) one cost row, the reviewer alone");
 }
 
-// (N5b) the same denial under a findings heading: the heading, not the sentinel, is the line refused, so
-// the two rules cannot trade places silently and the reply still goes to the one re-ask.
+// (N5b) the same denial under a findings heading: BOTH lines are finding-shaped, so the sentinel is no
+// longer the reply's only one and neither line may be skipped — the reply is refused on the line the
+// parser meets first, and the re-ask is held to two finding-shaped lines.
 {
   const { r, s, reason } = await reasked(`Findings:\n${NONE_SENTINEL}\nREVIEW: DONE`, "REVIEW: DONE");
   invariants("N5b heading over the sentinel", r);
   assert(
     r.outcome?.kind === "error" &&
       /an unreadable finding line: Findings:/.test(reason) &&
-      /reaskFirstShaped=1/.test(reason) &&
+      /reaskFirstShaped=2/.test(reason) &&
       !/reask=true/.test(reason),
     `(N5b) a heading over the sentinel is refused on the heading line, not the denial (${reason})`,
   );
