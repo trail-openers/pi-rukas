@@ -277,6 +277,44 @@ The child compiles the pi-rukas TypeScript from scratch: jiti's compile cache li
 
 Set `PI_ENSEMBLE_CHILD_EXTENSION_LOAD=warm` to reuse the parent's cache, or `aot` after `cd extension && bun run build:aot` to load prebuilt bundles ([configuration](configuration.md#child-extension-load)). If the delay stays, look for a `child-extension-load: … not used/linked (…)` warning: it names why the child fell back to `source`, most often bundles older than the sources after a pull. A bare `pi -p` (a sandboxed factory worker) or an interactive pi has no such warning to look for: it pays the compile for the copy Pi discovers in its agent dir, which no `--extension` argument or mode controls. `./install.sh` registers the bundles when `bun run build:aot` completed, so re-run it (with bun available) — a hand-run `build:aot` after a pull does not move the registration, and a stale registered bundle runs silently. `PI_ENSEMBLE_REGISTER=source` keeps the registration on the TypeScript deliberately; unset it if a sandbox image carried it.
 
+## `./install.sh` stops before building anything
+
+### Symptom
+
+`./install.sh` prints `!! release refused: …` followed by
+`Install stopped before any change was made`, and exits before the prompt build.
+The checkout is where it was and nothing under `~/.pi/agent/` changed.
+
+### Cause
+
+The installer's first step moves the checkout onto its install channel, and that
+step refuses rather than installing an arbitrary commit. The four refusals, each
+named on stderr by the message it printed:
+
+- **`no release tag (v<MAJOR>.<MINOR>.<PATCH>) is reachable`** — the fetch
+  succeeded and brought back no tag git could read as a release. Tags outside
+  that grammar are hand-added and are never installed.
+- **`'git fetch --tags' failed against …`** — the remote or the network is
+  unreachable. An empty tag list and a broken fetch are different failures and
+  print different messages, so a network fault is never read as "no releases".
+- **`the checkout holds tracked changes`** — the tree has a modification or a
+  staged change the move would strand; the message lists the files. Untracked
+  build output (`dist/prompts/`, `extension/aot/`) is not dirt and never
+  refuses.
+- **`this checkout has no 'origin' remote`** — a vendored copy has nothing to
+  fetch from.
+
+### Fix
+
+Act on the cause the message names, then re-run `./install.sh` — it fetches and
+resolves the commit itself, so there is no `git pull` step to run first.
+
+To leave the channel question aside entirely, install the branch tip:
+
+```bash
+./install.sh --edge
+```
+
 ## Subagents fail to start after updating pi-rukas
 
 ### Symptom
@@ -371,7 +409,7 @@ This is **independent of the LLM backend**: across recent runs on more than one 
 ### Fix
 
 ```bash
-cd ~/.config/opencode/pi-rukas && git pull && ./install.sh
+cd ~/.config/opencode/pi-rukas && ./install.sh
 ```
 
 Post-#236 (retuned by #295), `install.sh` writes `retry.provider` defaults into `~/.pi/agent/settings.json` (10 min per request, 3 retries with backoff), plus the top-level `httpIdleTimeoutMs` (300000). If you have non-default settings you want to keep, they're preserved — install.sh only writes the retry block when it's missing, with these exceptions, all our own footprints: the old #236 value of exactly `180000` (3 min) is repaired to the new default, a `maxRetryDelayMs` of exactly `10000` is repaired to `60000`, and a `retry.provider.httpIdleTimeoutMs` (a key Pi never reads, #1347) is removed, its value moved to the top level unless it is our old `120000`.
@@ -1390,7 +1428,7 @@ hands it to a `pre-push` hook, and it prints locations, never terms.
 **Fix:** Pull the latest pi-rukas repo + rerun install.
 
 ```bash
-cd ~/.config/opencode/pi-rukas && git pull && ./install.sh
+cd ~/.config/opencode/pi-rukas && ./install.sh
 ```
 
 The pull should finish in ~10-20s on broadband. If it falls back to a local build, see the next entry.
@@ -1449,7 +1487,7 @@ line 36: /Users/you/.local/bin/lib-pi-rukas-shell.sh: No such file or directory
 **Fix:** Pull the latest pi-rukas and re-run `./install.sh`. The script now resolves its own real directory once near the top — following any chain of symlinks (absolute or relative targets, builtins + `readlink` + `cd -P`, macOS-portable) — and sources the helper from that resolved directory; `ensure_image` / `rebuild` reuse the same resolution instead of ad-hoc `readlink -f` blocks. Covered by the offline smoke test `extension/smoke-tests/test-pi-rukas-symlink.ts` — absolute symlink, two-level relative chain, direct invocation, and a canary proving the pre-fix line still fails.
 
 ```bash
-cd ~/projects/pi-rukas && git pull && ./install.sh
+cd ~/projects/pi-rukas && ./install.sh
 pi-rukas --help   # exits 0, no "No such file or directory"
 ```
 
@@ -1544,7 +1582,7 @@ If empty: the var isn't reaching the sandbox.
 **Fix:** Refresh.
 
 ```bash
-cd ~/.config/opencode/pi-rukas && git pull && ./install.sh
+cd ~/.config/opencode/pi-rukas && ./install.sh
 ```
 
 Post-#228 the wrapper forwards the entire host shell env (less a small conflict-blocklist — see [docs/configuration.md](configuration.md), env-vars table). Any var you `export` in your shell rc reaches the sandbox. Verify post-refresh: `pi-rukas shell` → `echo "$SOME_DB_URI"` prints the URI.
@@ -1596,7 +1634,7 @@ PR: [#203](https://github.com/trail-openers/pi-rukas/pull/203)
 **Fix:** Refresh.
 
 ```bash
-cd ~/.config/opencode/pi-rukas && git pull && ./install.sh
+cd ~/.config/opencode/pi-rukas && ./install.sh
 ```
 
 Then relaunch `pi-rukas` (no env vars) and `/mcp` should show the docker-based MCP servers connected. Spawned MCP containers are siblings on the host's daemon — visible in the host's `docker ps`.
@@ -1647,7 +1685,7 @@ Outbound `ssh` then fails with `Permission denied (publickey,...)` even though y
 
 **Cause:** Two sub-cases:
 
-1. **Stale wrapper (pre-#220).** The wrapper didn't bind-mount `~/.ssh/` or forward `$SSH_AUTH_SOCK`. Fix: `cd ~/.config/opencode/pi-rukas && git pull && ./install.sh`.
+1. **Stale wrapper (pre-#220).** The wrapper didn't bind-mount `~/.ssh/` or forward `$SSH_AUTH_SOCK`. Fix: `cd ~/.config/opencode/pi-rukas && ./install.sh`.
 2. **Broken agent forward (pre-#227).** Wrapper attempted the forward but Docker created an empty **directory** at `/run/host-ssh-auth.sock` instead of a usable socket — common on macOS Docker Desktop where the host's `$SSH_AUTH_SOCK` is a launchd-managed path Docker can't bind-mount cleanly. SSH then loops on "Error connecting to agent" even though on-disk keys at `~/.ssh/` would work. **Post-#227 the entrypoint detects this and unsets `SSH_AUTH_SOCK`** so SSH falls back to your on-disk keys cleanly. Refresh with `./install.sh`.
 
 **Diagnose your case (inside the sandbox):**
@@ -1661,7 +1699,7 @@ ls -la ~/.ssh/                              # on-disk keys + known_hosts + confi
 **Fix:**
 
 ```bash
-cd ~/.config/opencode/pi-rukas && git pull && ./install.sh
+cd ~/.config/opencode/pi-rukas && ./install.sh
 ```
 
 Then relaunch `pi-rukas`. Inside, `ssh-add -l` either lists your forwarded identities (working forward) or reports "Could not open a connection to your authentication agent" CLEANLY (broken forward → fell back to disk keys). `ssh remote-host` should succeed via one path or the other.
@@ -1815,7 +1853,7 @@ PR: [#207](https://github.com/trail-openers/pi-rukas/pull/207)
 
 **Cause:** Pre-#217 the container name was deterministic per project, so two concurrent sessions in the same project collided on `docker run --name`.
 
-**Fix:** Pull + rebuild — `cd ~/.config/opencode/pi-rukas && git pull && ./install.sh`. Post-#217 each `pi-rukas` invocation gets a unique 8-hex run-suffix; concurrent sessions in the same project Just Work.
+**Fix:** Re-install — `cd ~/.config/opencode/pi-rukas && ./install.sh` (it fetches and moves the checkout itself; no `git pull` first). Post-#217 each `pi-rukas` invocation gets a unique 8-hex run-suffix; concurrent sessions in the same project Just Work.
 
 PR: [#217](https://github.com/trail-openers/pi-rukas/pull/217)
 
