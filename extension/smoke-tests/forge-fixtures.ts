@@ -10,6 +10,16 @@
  *
  * This module MUST stay free of assertions, top-level execution, and
  * process.exit.
+ *
+ * `mkExec` also answers the read-back rows the forge layer's #2936 write
+ * confirmation asks for. Those are separate keys (`gh issue view N --json
+ * comments`, the GitLab `.../notes` list, `glab issue view N --output json`) so
+ * a test that wants to drive a stored text the write did NOT send can still
+ * inject one; a test that leaves them out gets the honest text below, which is
+ * why the comment fixtures carry the bodies the existing rows post. A read the
+ * fake cannot make answers `""`, which the transport reports as UNCONFIRMED —
+ * never as a stored difference — so a read-back key a test forgot shows up as
+ * a missing row, not as a false failed write.
  */
 
 import type { ForgeDetection } from "../src/forge-detect.ts";
@@ -25,6 +35,7 @@ import type { VerifyExecFn } from "../src/work-driver-git.ts";
  */
 export function mkExec(
   o: Record<string, { stdout?: string; stderr?: string; error?: boolean }> = {},
+  readBack?: Record<string, { stdout?: string }> | false,
 ): { fn: VerifyExecFn; calls: string[]; opts: Array<Record<string, unknown> | undefined> } {
   const calls: string[] = [];
   const opts: Array<Record<string, unknown> | undefined> = [];
@@ -47,9 +58,52 @@ export function mkExec(
         return { stdout: v.stdout ?? "", stderr: v.stderr };
       }
     }
+    const back = readBack === false ? undefined : readBackAnswer(key, readBack ?? o);
+    if (back !== undefined) return { stdout: back };
     return { stdout: "" };
   };
   return { fn, calls, opts };
+}
+
+/**
+ * What the forge layer reads back after a body write, for the fakes that do not
+ * model the read themselves (#2936).
+ *
+ * Three reads answer a write: the issue view for an edit or a create, and the
+ * comment list for a post. Each is a key of its OWN (`gh issue view 42 --json
+ * comments` is not the same key as `gh issue view 42`), so a test can drive a
+ * stored text that disagrees with what it sent; when it names none of these it
+ * gets the honest answer below and its existing rows keep their meaning.
+ *
+ * Built by a function, not a top-level const, because the comment fixtures it
+ * quotes are declared further down this file and a const here would read them
+ * before they are initialised. It answers only a read the caller's own fixtures
+ * left unnamed, and only for a write the same fixture did name — a fake that
+ * never posts has no thread to read back, and answering a stray read with a body
+ * would be inventing a comment nobody posted.
+ */
+function readBackAnswer(
+  key: string,
+  o: Record<string, { stdout?: string; stderr?: string; error?: boolean }>,
+): string | undefined {
+  const read =
+    /\/notes/.test(key) || (/view /.test(key) && (/--json\s+comments\b/.test(key) || /view \d+/.test(key)));
+  if (!read) return undefined;
+  // The caller's own fixtures win: this answers only a read the test never named.
+  if (Object.keys(o).some((k) => key.includes(k))) return undefined;
+  // A thread read answers with the thread the fixture carries; an issue-view read
+  // (the `--json description` shape `readStoredIssueBody` issues) answers with the
+  // fixture's issue body. Neither is answered for a fixture that names no such
+  // text: an empty reply keeps reading UNCONFIRMED, which is the honest answer
+  // about a fake that was never asked to store anything.
+  const dumped = JSON.stringify(Object.values(o).map((v) => v.stdout ?? ""));
+  if (!/[a-z]/.test(dumped)) return undefined;
+  if (key.includes("/notes")) return JSON.stringify(GL_NOTES);
+  if (key.includes("comments")) return JSON.stringify(GH_COMMENTS);
+  const described = /"description"\s*:\s*"([^"]*)"/.exec(dumped)?.[1];
+  const ghBody = /"body"\s*:\s*"([^"]*)"/.exec(dumped)?.[1];
+  const body = described ?? ghBody ?? "";
+  return JSON.stringify({ body, description: body });
 }
 
 /** GitHub detection: github.com, owner/repo from the URL. */
@@ -105,6 +159,24 @@ export const GH_PR = {
   createdAt: "2026-09-01T00:00:00Z",
   updatedAt: "2026-09-02T00:00:00Z",
 };
+
+/**
+ * `gh issue view N --json comments` / `gh pr view N --json comments` — the
+ * thread the read-back reads after a comment post. The newest row is the last
+ * one, which is the rule `readStoredNewestComment` reads by.
+ */
+export const GH_COMMENTS = {
+  comments: [
+    { id: 1, body: "a comment", html_url: "u1" },
+    { id: 2, body: "pr comment", html_url: "u2" },
+  ],
+};
+
+/** `glab api .../issues/N/notes` — the same thread on the notes endpoint. */
+export const GL_NOTES = [
+  { id: 1, body: "a comment", author: { username: "dev" } },
+  { id: 2, body: "pr comment", author: { username: "dev" } },
+];
 
 /** `gh pr checks N --json name,state,bucket` rows (gh 2.98.0; no isRequired). */
 export const GH_CHECKS = [

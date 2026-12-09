@@ -25,6 +25,7 @@ import { COMMENT_RETENTION_PATHS } from "../../src/comment-retention.ts";
 import { forgeReadOffGuardEnabled } from "../../src/forge-read-off-switch.ts";
 import { commandWordExemptionEnabled } from "../../src/merge-command-word.ts";
 import { glabMrCreateArgvEnabled } from "../../src/gl-mr-create-switch.ts";
+import { forgeBodyTransportGuardsEnabled } from "../../src/forge-body-transport-switch.ts";
 import { glabIssueCreateArgvEnabled } from "../../src/gl-issue-create-switch.ts";
 import { hostSpawnCap, hostSpawnWaitMs } from "../../src/host-spawn-slots.ts";
 import { leanStepDeadlineBoundEnabled } from "../../src/lean-step-deadline-bound-switch.ts";
@@ -239,6 +240,10 @@ export const LIVE_INPUTS: [string, () => unknown][] = [
   // arm's byte-identity and the docs row are pinned by
   // test-glab-issue-create-argv.ts.
   ["PI_ENSEMBLE_GLAB_ISSUE_CREATE", glabIssueCreateArgvEnabled],
+  // #2936 — the forge write path's two body guarantees. The reader is `v !== "0"`,
+  // so the LIVE loop (env deleted) pins "unset means on"; the refusal, the
+  // read-back and the off arm are pinned by test-forge-body-transport.ts.
+  ["PI_ENSEMBLE_FORGE_BODY_TRANSPORT", forgeBodyTransportGuardsEnabled],
   ["PI_ENSEMBLE_LOOP_DETECTOR", loopDetectorEnabled],
   ["PI_ENSEMBLE_MERGE_AUTHORITY", mergeAuthorityEnabled],
   // #2390 — the command-word exemption. The reader is `v !== "0"`, so the gate's

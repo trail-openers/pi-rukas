@@ -130,6 +130,11 @@ async function main() {
         stdout: JSON.stringify({ ...GL_ISSUE, labels: [{ name: "bug", color: "d73a4a" }] }),
       },
       "glab api -X PUT": { stdout: JSON.stringify(GL_ISSUE) },
+      // #2936 — the edit's verdict comes from the stored description, read back
+      // through the issue view rather than from the PUT's own reply.
+      "glab issue view 42 --output json": {
+        stdout: JSON.stringify({ ...GL_ISSUE, description: "edited" }),
+      },
     });
     const forge = createForge(det, { execFn: fn });
     await check("issueView normalizes iid→number, description→body, opened→OPEN", async () => {
@@ -172,6 +177,11 @@ async function main() {
   {
     const { fn, calls, opts } = mkExec({
       glab: { stdout: JSON.stringify(GL_ISSUE) },
+      // #2936 — the read-back for a create is the created issue's own view, and it
+      // is keyed apart from the create so the row can name what was stored.
+      "glab issue view 42 --output json": {
+        stdout: JSON.stringify({ ...GL_ISSUE, description: "the body" }),
+      },
     });
     const forge = createForge(det, { execFn: fn });
     await check("issueCreate passes -t title and the body as one -d argv element", async () => {
