@@ -101,16 +101,30 @@ export interface ForgeApi {
  * `/usr/local/bin/Glab API …` is the same call as `glab api …`.
  */
 export function forgeSubcommand(segment: Segment): ForgeApi | undefined {
+  // The program is what the shell EXECUTES, so it must be a word and not the bytes bash
+  // was going to write there: `glab${SHELL} api <collection> -f title=x` is the same
+  // call with its binary hidden. A view whose program is unreadable reads no `api` call,
+  // and the caller's program arm refuses that shape rather than excusing it.
+  if (unreadable(segment.program)) return undefined;
   const cliTok = segment.program.toLowerCase();
   if (cliTok !== "gh" && cliTok !== "glab") return undefined;
   const cli: ForgeCli = cliTok;
   const tokens = segment.args;
-  // Both CLIs spell the subcommand before its arguments (`gh [-R o/r] api <path>`,
-  // `glab [-h HOST] api <path> [-X POST]`), and gh's own body flags (`-f`, `-F`,
-  // `--field`) are only ever arguments of `api` — never global options. So the
-  // subcommand is the FIRST non-option word, and no global flag can swallow it.
+  // Both CLIs spell the subcommand before their `api` arguments (`gh [-R o/r] api
+  // <path>`, `glab [-h HOST] api <path> [-X POST]`), and gh's own body flags (`-f`,
+  // `-F`, `--field`) are only ever arguments of `api` — never global options. So the
+  // subcommand is the first non-option word, where an option that takes its value in
+  // the NEXT word also takes that word: `gh -R trail-openers/pi-rukas api o/r/issues`
+  // names `api`, not the repository. Skipping only the flag word made the repo the
+  // subcommand and the whole call read as something that was not `api` at all.
   let i = 0;
-  while (i < tokens.length && (tokens[i] ?? "").startsWith("-")) i++;
+  while (i < tokens.length) {
+    const w = tokens[i] ?? "";
+    if (!w.startsWith("-")) break;
+    // A `--flag=value` carries its own value and consumes nothing; a flag at the end of
+    // the argv consumes nothing either, and the scan stops rather than running off.
+    i += takesOperand(w) && (tokens[i + 1] ?? "").length > 0 ? 2 : 1;
+  }
   const sub = tokens[i] ?? "";
   if (sub === "") return undefined;
   const rest = tokens.slice(i + 1);
@@ -257,6 +271,17 @@ export function isBodyFlag(t: string): boolean {
  * with a blank title, and excusing the empty spelling was a one-token bypass of the
  * whole door.
  */
+/**
+ * Does this field flag spell a field, or the NAME of one, in bytes this session cannot
+ * read? `-f $FIELD=x`, `-f title=$TITLE`, `-f $SPEC open` and `--field $SPEC` do;
+ * `-f state=open` — the doctrine's backlog filter — does not, and stays unmarked.
+ */
+function unreadableField(flag: string, next: string | undefined): boolean {
+  if (unreadable(flag)) return true;
+  if (flag.includes("=")) return unreadable(flag.slice(0, flag.indexOf("=")));
+  return next !== undefined && !next.startsWith("-") && unreadable(next);
+}
+
 function bodyOperand(flag: string, next: string | undefined): boolean {
   if (flag.includes("=")) return true;
   return next !== undefined && !next.startsWith("-") && !unreadable(next);
@@ -336,7 +361,15 @@ export function parseApiCall(argv: string[]): ApiCall {
       // An unreadable method operand states no method, and the stated method is one
       // of the two positions an expansion decides: refuse rather than fall back to
       // whichever CLI default happens to be the read.
-      if (nxt !== undefined && !nxt.startsWith("-") && unreadable(nxt)) unresolved = true;
+      // An unreadable operand states no method: the CLI gets whatever the variable held,
+      // and a call whose verb a `$VARIABLE` decides is not a read the door can vouch
+      // for. It marks the call and sets NO method, so no view reads it as the GET its
+      // own text never stated.
+      if (nxt !== undefined && !nxt.startsWith("-") && unreadable(nxt)) {
+        unresolved = true;
+        i += 1;
+        continue;
+      }
       const m = methodOf(flag, t, isOperand(nxt) ? nxt : undefined);
       if (m.method !== undefined) method = m.method;
       i += m.span - 1;
@@ -353,6 +386,9 @@ export function parseApiCall(argv: string[]): ApiCall {
       // take it back. `||`, not `=` — an overwrite made the LAST field flag decide a
       // call that several of them described.
       if (bodyOperand(t, argv[i + 1])) hasBody = true;
+      // A field whose NAME or VALUE the shell was going to write is decisive: the walk
+      // marks it, and the caller refuses once the call names the collection.
+      if (unreadableField(t, argv[i + 1])) unresolved = true;
     }
     // Consume the operand only when it is a real operand: a word starting with `-`
     // belongs to the next flag, and the endpoint is never any flag's value.

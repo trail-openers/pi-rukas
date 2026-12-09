@@ -238,7 +238,7 @@ function splitWords(
       const q = segment[i.at + 1] ?? "'";
       const close = segment.indexOf(q, i.at + 2);
       if (close === -1) return { words: segment.split(/\s+/), firstUnresolved: -1 };
-      addFragment(cur, unquote(segment.slice(i.at + 2, close)));
+      addFragment(cur, unquote(segment.slice(i.at + 2, close)), false);
       i.at = close + 1;
       continue;
     }
@@ -259,7 +259,7 @@ function splitWords(
     if (ch === "'" || ch === '"') {
       const close = closingRun(segment, i.at, ch);
       if (close === -1) return { words: segment.split(/\s+/), firstUnresolved: -1 };
-      addFragment(cur, unquote(segment.slice(i.at + 1, close)));
+      addFragment(cur, unquote(segment.slice(i.at + 1, close)), false);
       i.at = close + 1;
       continue;
     }
@@ -270,9 +270,15 @@ function splitWords(
   return { words, firstUnresolved };
 }
 
-/** A fragment contributes its content; an inert contribution marks the word unreadable. */
-function addFragment(word: Fragments, content: string): void {
-  if (INERT.has(content)) word.hadExpansion = true;
+/**
+ * A fragment contributes its content. Only bytes the SHELL was going to write make the
+ * word unreadable — a quoted run the door chose to blank (a `--jq` program, a body, an
+ * empty `''`) contributes an inert placeholder and leaves the word readable, so quoting
+ * a filter in the doctrine's own backlog read cannot mark the whole command unreadable,
+ * and `-X PO''ST` keeps the verb its fragments spell.
+ */
+function addFragment(word: Fragments, content: string, shell: boolean): void {
+  if (shell && INERT.has(content)) word.hadExpansion = true;
   word.text += content;
 }
 
