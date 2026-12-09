@@ -258,23 +258,32 @@ function legacySwitch(name: string): Record<string, string> {
   // that did not normalise it would fail EVERY write, so this row is the one a
   // removed `stripTrailingNewline` reddens.
   const body = "the body as sent";
-  // The CLI ends a body with one line ending the author did not write: the bytes
-  // handed the transport carry none and the stored text carries one (the fake
-  // models the CLI's own echo, not the adapter's temp file). A comparison that
-  // stripped nothing reddens this row — and a second newline is NOT absorbed, as
-  // the row below shows.
-  const { fn } = rig({
-    write: () =>
-      JSON.stringify({
-        id: 1,
-        body: `${body}\n`,
-        created_at: "2026-01-01T00:00:00Z",
-      }),
-    read: () => JSON.stringify([{ id: 1, body: `${body}\n\n`, author: { username: "bot" } }]),
-  });
-  const forge = createForge(glDetection("acme", "widget"), { execFn: fn });
-  const err = await refusalOf(() => forge.issueComment(7, body));
-  assert(err === undefined, `one trailing newline is the CLI's, not a disagreement (${String(err).slice(0, 70)})`);
+  // One trailing newline is the CLIs, not the author's: the bytes handed the
+  // transport carry none and the stored text carries one. A comparison that
+  // stripped nothing reddens the FIRST row below, and a comparison that stripped
+  // EVERYTHING reddens the second — so the normalisation is pinned in both
+  // directions rather than only in the permissive one.
+  for (const [storedSuffix, mustPost, label] of [
+    ["\n", true, "one trailing newline is the CLI's, not a disagreement"],
+    ["\n\n", false, "two trailing newlines are more than the CLI's and ARE a disagreement"],
+  ] as Array<[string, boolean, string]>) {
+    const { fn } = rig({
+      write: () =>
+        JSON.stringify({
+          id: 1,
+          body: `${body}${storedSuffix}`,
+          created_at: "2026-01-01T00:00:00Z",
+        }),
+      read: () =>
+        JSON.stringify([{ id: 1, body: `${body}${storedSuffix}`, author: { username: "bot" } }]),
+    });
+    const forge = createForge(glDetection("acme", "widget"), { execFn: fn });
+    const err = await refusalOf(() => forge.issueComment(7, body));
+    assert(
+      mustPost ? err === undefined : err !== undefined && /write failed/.test(err),
+      `${label} (${String(err).slice(0, 70)})`,
+    );
+  }
 }
 
 // ── AC2: a read the forge will not answer is a NAMED SKIP, never a pass/failed write ──
