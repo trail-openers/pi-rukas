@@ -65,7 +65,17 @@ export function withoutMarkerLine(text: string): string {
 type CommentRow = { body: string; author: string | undefined };
 
 /**
- * The marked comment bodies of a thread reply, written by `issueAuthor`.
+ * The ONE marked comment body a thread reply contributes, written by `issueAuthor`.
+ *
+ * BOTH the writer and the reader keep exactly one overflow comment: `fileIssue`
+ * posts the full text as the issue's FIRST comment, so a thread that carries two
+ * author-marked rows is a thread where something else was appended after our
+ * contract — and a reassembly that concatenated both would hand `parsePiSpec` two
+ * `pi-spec v1` blocks, which it refuses outright. Two rows means the contract could
+ * not be read at all, where the first row is the one that was filed with the issue.
+ * So the FIRST author-marked row in the order the thread answers is the answer, and
+ * every later one contributes nothing. It is returned as a one-element array (or
+ * none) because the caller's reassembly takes a list.
  *
  * Both shapes the forges answer are read apart rather than guessed: GitHub's
  * `gh issue view --json comments` answers an object carrying `comments` whose rows
@@ -110,8 +120,7 @@ export function markedCommentBodies(
     }
   };
   const out: string[] = [];
-  for (const raw of rows) {
-    const row = read(raw);
+  for (const raw of rows) {    const row = read(raw);
     if (row === undefined || !hasOverflowMarker(row.body)) continue;
     // A marker whose author is not the issue's author is somebody else quoting the
     // line — and the issue's own author is the only party that ever posts it. When
@@ -120,11 +129,11 @@ export function markedCommentBodies(
     // when it is whole, and a stranger must not be able to supply it.
     if (issueAuthor === undefined || row.author === undefined) continue;
     if (row.author !== issueAuthor) continue;
-    out.push(row.body);
+    // The first author-marked row is the whole answer — see the docstring.
+    return [row.body];
   }
   return out;
 }
-
 /**
  * A GitHub comment row's author login.
  *

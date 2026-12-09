@@ -20,7 +20,7 @@
 import * as cmds from "./forge-commands.ts";
 import type { ForgeType } from "./forge-detect.ts";
 import { asRecord } from "./forge-mapping.ts";
-import { issueText, markedCommentBodies } from "./forge-overflow.ts";
+import { issueText, markedCommentBodies, overflowMarker } from "./forge-overflow.ts";
 import type { ReadBackRun } from "./forge-read-back.ts";
 
 /** The thread read's bound: the same one the comment confirmation uses. */
@@ -54,13 +54,33 @@ function descriptionAndAuthor(
 }
 
 /**
- * The issue's full text: its description plus the marked overflow comments the
+ * Does this description say its full text lives in the marked first comment?
+ *
+ * A compact filing's description ends with a pointer line naming the marker, so the
+ * description alone is a promise about a comment, not a contract. The check is on
+ * the marker text rather than the pointer's prose, because the pointer is written
+ * from {@link overflowMarker} and the marker is the only string both sides share.
+ */
+function pointsAtComment(body: string): boolean {
+  return body.includes(overflowMarker());
+}
+
+/**
+ * The issue's full text: its description plus the marked overflow comment the
  * issue's author posted.
  *
  * Two reads, in the only order that is not two moments of a moving forge
  * presented as one answer: the description is read FIRST, and its author is what
  * the thread rows are compared against. Reading the thread first would let a
  * comment posted between the two reads decide which rows counted.
+ *
+ * A thread read that FAILS is swallowed ONLY when the description did not point at
+ * a comment: an unpointed description is the whole contract, and a thread we cannot
+ * read costs nothing. When it DID point at one, the missing half is the contract
+ * itself, and returning the description alone would answer a partial text as
+ * complete — the builder would then plan from a spec with its criteria cut out.
+ * That case throws, so the caller reads an error where a half spec used to read as
+ * an answer.
  */
 export async function readIssueText(
   forge: ForgeType,
@@ -80,8 +100,13 @@ export async function readIssueText(
   const body = view?.body ?? "";
   const thread = await run(cmds.issueCommentsCmd(forge, number), (stdout) => stdout, {
     maxBuffer: THREAD_MAX_BUFFER,
-  }).catch(() => "");
-  const marked = markedCommentBodies(forge, thread, view?.author);
+  }).catch(() => undefined);
+  if (thread === undefined && pointsAtComment(body)) {
+    throw new Error(
+      `issue ${String(number)}'s description says its full spec is the first comment marked "${overflowMarker()}", but the comment read did not answer — refusing to pass the description alone off as the issue's full text`,
+    );
+  }
+  const marked = markedCommentBodies(forge, thread ?? "", view?.author);
   // A thread the forge answered with nothing is no thread at all, and one marked
   // row equal to the description is the same bytes twice (a forge that echoes the
   // body into its own first note): the description alone is the answer either way.

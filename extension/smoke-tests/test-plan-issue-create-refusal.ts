@@ -36,6 +36,9 @@ const HTML_413 =
 /** A page that carries no number anywhere: prose only. */
 const HTML_NO_STATUS =
   "<html><body><h1>Request blocked by the security gateway</h1><p>The gateway refused this request.</p></body></html>";
+/** A page that names a status fewer bytes cannot fix — the class review round 1 found retried. */
+const HTML_429 =
+  "<html><head><title>429 Too Many Requests</title></head><body>slow down 429</body></html>";
 
 /** An executor-shaped rejection: the CLI wrote a page on stdout and exited 1. */
 function pageRejection(page: string, code = 1): unknown {
@@ -84,14 +87,18 @@ function emptyRejection(code = 1): unknown {
 }
 
 {
+  // #2940 review round 1 (A1): a page is a SIZE refusal only when it names 403 or
+  // 413. A page with no number, or one naming a status fewer bytes cannot fix, is a
+  // create error — retrying it can file a duplicate the criteria forbid.
   const r = classifyForgeRejection(pageRejection(HTML_NO_STATUS, 1), 500);
-  assert(r.kind === "html-refusal", "a page with no number is still a refusal");
+  assert(r.kind === "create-error", `a page with no number is not size-shaped (got ${r.kind})`);
   assert(r.httpStatus === undefined, "no status is invented from prose");
-  assert(r.statusUnreadable === true, "the refusal says no status was readable");
   assert(
-    refusalDetailLines(r, false).includes("no HTTP status was readable"),
-    "the detail states no status was readable",
+    r.detail.includes("security gateway") === false,
+    "the page itself is still never quoted in the detail",
   );
+  const rate = classifyForgeRejection(pageRejection(HTML_429, 1), 500);
+  assert(rate.kind === "create-error", `an HTML 429 page is not size-shaped (got ${rate.kind})`);
 }
 
 {

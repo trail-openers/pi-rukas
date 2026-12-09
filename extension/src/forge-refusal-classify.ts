@@ -13,21 +13,28 @@
  *
  * Rules, in the order they are applied:
  *
- *   1. **HTML is the classification, not the content.** A reply whose text reads as
- *      an HTML document (or is empty, which is what a refusal with no page looks
- *      like) is reported as a proxy or body-too-large refusal. The page itself is
- *      NEVER quoted — a proxy's error page carries host names, request ids and
- *      sometimes credentials, and none of it helps a reader who already knows the
- *      request was refused.
- *   2. **A status only when the page names one plainly.** `403`/`413` as a bare
+ *   1. **SIZE is the classification, and only SIZE.** A reply is a body-too-large
+ *      refusal when it is an HTML DOCUMENT that names `403` or `413` as a number, or
+ *      the empty reply a proxy leaves when it drops an over-large request. Nothing
+ *      else qualifies: `401`/`404`/`422` say something about the request that has no
+ *      remedy in fewer bytes, `429`/`5xx` say the transport is unhappy for reasons
+ *      unrelated to us, and a reply that merely CONTAINS the words a refusal page
+ *      carries (`Forbidden`, `too large`, `gateway`) is the CLI's own complaint, not
+ *      a page. Retrying any of those can file a duplicate in public — the first create
+ *      may have landed — so the vocabulary list this classifier used to carry is
+ *      gone, and a word alone can never make a refusal size-shaped.
+ *   2. **HTML is the shape, not the content.** A page is never quoted — a proxy's
+ *      error page carries host names, request ids and sometimes credentials, and none
+ *      of it helps a reader who already knows the request was refused.
+ *   3. **A status only when the page names one plainly.** `403`/`413` as a bare
  *      number is the page's own report and is carried; `Forbidden`, `HTTP/1.1 403
  *      Forbidden`, or `status=403` are the page's prose, and a report that lifted
  *      digits out of them would state a status the page never gave as a number.
  *      When no plain number appears, the report says no status was readable.
- *   3. **Bounded and redacted the way `probe-cause.ts` bounds its causes** —
+ *   4. **Bounded and redacted the way `probe-cause.ts` bounds its causes** —
  *      redact, bind, redact the bound — and markdown/marker characters are
  *      neutralised, because this text lands in an operator-facing report.
- *   4. **Anything that is not a refusal stays a create error** and is never
+ *   5. **Anything that is not a size refusal stays a create error** and is never
  *      retried: a generic create failure can mean the issue exists and only the
  *      read-back failed, and a retry on that files a duplicate in public.
  */
@@ -67,9 +74,15 @@ const HTML_DOC = /^\s*(?:<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>])/i;
 /** The page's own numeric status, and nothing else: a bare 3-digit number on its own. */
 const PLAIN_STATUS = /(?<![\d.])(4\d\d|5\d\d)(?![\d.])/;
 
-/** Words a refusal page carries that make an empty reply still read as a refusal. */
-const REFUSAL_WORDS =
-  /\b(?:forbidden|unauthorized|payment required|too large|payload|request entity|gateway|bad gateway|service unavailable)\b/i;
+/**
+ * The statuses that say the SIZE of the body was the problem.
+ *
+ * `403` is the shape the field run's proxy answered with; `413` is what a transport
+ * says outright. Every other status a page might name — `401`/`403`-adjacent auth,
+ * `404`, `422`, `429`, the `5xx` family — describes something fewer bytes cannot
+ * fix, so classifying one as a size refusal would buy a duplicate issue.
+ */
+const SIZE_STATUSES: readonly string[] = ["403", "413"];
 
 /** The single tag a truncated page can still carry, when the doc shape did not survive. */
 const HTML_TAG = /<(?:html|head|body|title|doctype)\b/i;
@@ -132,37 +145,36 @@ function messageText(err: unknown, e: Rejection): string {
   return String(err ?? "create failed");
 }
 
-/** Is this reply a refusal PAGE, rather than the caller's own CLI complaint? */
-function isHtmlRefusal(text: string): boolean {
+/** Is this reply an HTML page — a document, or a truncated page that kept one tag? */
+function isHtmlPage(text: string): boolean {
   if (text === "") return false;
-  return HTML_DOC.test(text) || HTML_TAG.test(text) || REFUSAL_WORDS.test(text);
+  return HTML_DOC.test(text) || HTML_TAG.test(text);
 }
+
+/**
+ * The Node banner `promisify(exec)` puts on a rejection whose command failed.
+ *
+ * It is FRAMING, not content: every `exec` rejection in the codebase carries it,
+ * and it says only that the child exited non-zero. A rejection whose entire reply
+ * is that banner said nothing, and the shape it leaves is the one a proxy that
+ * drops an over-large request without a page leaves — so it is stripped before the
+ * reply is asked whether it is empty, and its prose can never contribute a status.
+ */
+const NODE_FAIL_BANNER = /^Command failed:/i;
 
 /**
  * The shape of a create that answered nothing at all.
  *
- * A CLI that exits non-zero and writes neither stdout nor stderr left the driver
- * with no reply — the shape a proxy that drops the request, or a forge that
- * refuses a body over its size limit without a page, actually leaves. A rejection
- * that carries TEXT is the CLI's own complaint (an auth failure, a missing binary,
- * a parse error) and is not a refusal we can classify, whatever words it happens
- * to contain: misreading one as a size refusal would retry a create that may have
- * landed, and the retry files a duplicate in public.
- */
-/**
- * The shape of a create that answered nothing at all.
- *
  * A CLI that exits non-zero and writes no reply anywhere — no stdout, no stderr,
- * and no message of its own — left the driver with no answer, which is the shape
- * a proxy that drops an over-large request without a page actually leaves. An
- * empty reply is reported as a refusal because that is what it is, and it is the
- * one case a status genuinely cannot be read from it.
+ * and no message of its own beyond the shell's own banner — left the driver with no
+ * answer, which is the shape a proxy that drops an over-large request without a
+ * page actually leaves. An empty reply is reported as a refusal because that is what
+ * it is, and it is the one case a status genuinely cannot be read from it.
  */
 function emptyReply(e: Rejection, err: unknown): boolean {
-  return (
-    replyText(e, err) === "" &&
-    (err instanceof Error ? err.message.trim() === "" : messageText(err, e).trim() === "")
-  );
+  const message = (err instanceof Error ? err.message : messageText(err, e)).trim();
+  const stripped = NODE_FAIL_BANNER.test(message) ? "" : message;
+  return replyText(e, err) === "" && stripped === "";
 }
 
 /**
@@ -189,10 +201,12 @@ export function classifyForgeRejection(err: unknown, bytesSent: number): ForgeRe
   const code = typeof e.code === "number" ? e.code : undefined;
   const text = replyText(e, err);
   const plain = messageText(err, e);
-  const refusal = emptyReply(e, err) || isHtmlRefusal(text);
-  // A rejection that is neither a page nor the empty-reply shape is an ordinary
-  // create error: an auth failure, a missing CLI, a timeout. Those are never
-  // retried, because the create may have landed and only the read-back failed.
+  // Two shapes, and only two: the page that NAMES a size status, and the silence a
+  // proxy leaves when it drops the request. Everything else — an auth page, a rate
+  // limit, a `5xx`, the CLI's own complaint — is an ordinary create error, because
+  // fewer bytes are not its remedy and the create may have landed anyway.
+  const status = text === "" ? undefined : plainStatusOf(text);
+  const refusal = emptyReply(e, err) || (isHtmlPage(text) && status !== undefined && SIZE_STATUSES.includes(status));
   if (!refusal) {
     return {
       kind: "create-error",
@@ -201,10 +215,6 @@ export function classifyForgeRejection(err: unknown, bytesSent: number): ForgeRe
       detail: bound(neutralise(plain.split("\n").find((l) => l.trim() !== "") ?? "create failed")),
     };
   }
-  // The status is read from the PAGE alone. A CLI's `HTTP 403` in its own message
-  // is not a page naming its status, and lifting that number would report the
-  // proxy's verdict on bytes the proxy may never have seen.
-  const status = text === "" ? undefined : plainStatusOf(text);
   // The page's own words, minus the page: one line, neutralised, redacted, bound.
   // Nothing here quotes markup — the shape the reader acts on is the
   // classification, not the document.

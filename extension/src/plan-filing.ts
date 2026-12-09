@@ -48,7 +48,11 @@ import {
 } from "./forge-refusal-classify.ts";
 import type { FileIssueOpts, NormalizedIssue } from "./forge-types.ts";
 import type { Forge } from "./forge.ts";
-import { planFiledBodies, utf8Bytes } from "./plan-body-budget.ts";
+import {
+  type FiledBodiesFits,
+  planFiledBodies,
+  utf8Bytes,
+} from "./plan-body-budget.ts";
 import { discardKeptSpec, planRunSuffix, writeKeptClaim, writeKeptSpec } from "./plan-kept-spec.ts";
 import { PROVENANCE_MARKER_PREFIX } from "./plan-provenance.ts";
 import { trace } from "./trace.ts";
@@ -146,9 +150,7 @@ export interface FilingResult {
 }
 
 /** One create attempt's outcome, kept rather than thrown so the caller chooses the reason. */
-type CreateAttempt =
-  | { ok: true; issue: NormalizedIssue }
-  | { ok: false; refusal: ForgeRefusal; placeholder?: { url: string; number?: number } };
+type CreateAttempt = { ok: true; issue: NormalizedIssue } | { ok: false; refusal: ForgeRefusal };
 
 /** The create call, classified: the issue, or the refusal and any issue it left behind. */
 async function tryCreate(
@@ -231,6 +233,16 @@ export async function fileIssue(
   await writeKeptClaim(repoRoot, suffix, { title, at: new Date().toISOString() });
   const kept = await writeKeptSpec(repoRoot, title, body, suffix);
   const bodies = planFiledBodies(body, overflowMarker());
+  if (bodies.body === undefined) {
+    // The budget cannot hold a description that is still a contract. Nothing was
+    // sent, so this is the operator's own knob at fault: the detail names both
+    // numbers and what to do about them. The kept spec is named like every other
+    // failure, because the drafted bytes are on disk and are not lost.
+    return failureResult({
+      reason: "body-too-large",
+      detail: `the body budget cannot hold a description that is still a contract (the smallest one this filing can send is ${String(bodies.minimumBytes)} bytes, the budget is ${String(bodies.budgetBytes)}) — nothing was filed (raise PI_ENSEMBLE_PLAN_BODY_BYTES above ${String(bodies.minimumBytes)} or re-run with the default)`,
+    }, kept);
+  }
   // The compact description is assembled from the drafted body's contract parts, and
   // the disclosure the drafter appended after its provenance marker (the compaction
   // note, the NEVER-CLAIM block) is not one of them. `planFiledBodies` carried that
@@ -252,8 +264,6 @@ export async function fileIssue(
         reason: "empty-url",
         detail: "the forge returned an issue with an empty url field",
       },
-      title,
-      body,
       kept,
     );
   }
@@ -262,10 +272,10 @@ export async function fileIssue(
     // problem, and the compact body is the smallest description this seam files.
     // A second retry would be a guess, and a guess costs a duplicate issue.
     const second = await tryCreate(resolved, title, fallbackBody(bodies, note), opts);
-    return settle(resolved, second, bodies, title, body, kept, true);
+    return settle(resolved, second, bodies, kept, true);
   }
-  if (!first.ok) return failureOf(first.refusal, title, body, kept, false);
-  const done = await settle(resolved, first, bodies, title, body, kept, false);
+  if (!first.ok) return failureOf(first.refusal, kept, false);
+  const done = await settle(resolved, first, bodies, kept, false);
   // The filing landed: the rerun has nothing to recover, and a file left behind
   // here would file a COMPLETED plan's stale draft to a later run.
   if (done.url !== undefined && kept !== undefined) await discardKeptSpec(kept);
@@ -295,12 +305,8 @@ function failureResult(
     issueUrl?: string;
     issueNumber?: number;
   },
-  title: string,
-  body: string,
   kept: string | undefined,
 ): FilingResult {
-  void title;
-  void body;
   return {
     ...(kept === undefined ? {} : { keptSpec: kept }),
     failure: {
@@ -345,13 +351,13 @@ function appendAfterMarker(body: string, note: string): string {
 }
 
 /** The description a refused create is retried with: the compact body, always. */
-function fallbackBody(bodies: ReturnType<typeof planFiledBodies>, note: string): string {
+function fallbackBody(bodies: FiledBodiesFits, note: string): string {
   // A body already under the budget has nothing left to shed here, and the retry
   // is still worth exactly one call: a proxy that refused at the threshold often
   // accepts the same text once, and a refusal that repeats costs one create.
   const compact =
     bodies.overflow === undefined
-      ? planFiledBodies(bodies.body, overflowMarker(), 1).body
+      ? (planFiledBodies(bodies.body, overflowMarker(), 1).body ?? bodies.body)
       : bodies.body;
   return note === "" || compact.includes(note) ? compact : appendAfterMarker(compact, note);
 }
@@ -360,13 +366,11 @@ function fallbackBody(bodies: ReturnType<typeof planFiledBodies>, note: string):
 async function settle(
   forge: Forge,
   attempt: CreateAttempt,
-  bodies: ReturnType<typeof planFiledBodies>,
-  title: string,
-  body: string,
+  bodies: FiledBodiesFits,
   kept: string | undefined,
   retried: boolean,
 ): Promise<FilingResult> {
-  if (!attempt.ok) return failureOf(attempt.refusal, title, body, kept, retried);
+  if (!attempt.ok) return failureOf(attempt.refusal, kept, retried);
   const { issue } = attempt;
   if (!issue.url) {
     return failureResult(
@@ -374,8 +378,6 @@ async function settle(
         reason: "empty-url",
         detail: `the forge returned an issue with an empty url field${retriedNote(retried)}`,
       },
-      title,
-      body,
       kept,
     );
   }
@@ -398,8 +400,6 @@ async function settle(
       issueUrl: issue.url,
       issueNumber: issue.number,
     },
-    title,
-    body,
     kept,
   );
   // The issue EXISTS, so the file is not a rerun's source — re-filing would
@@ -411,8 +411,6 @@ async function settle(
 /** The classified create failure, with the kept-spec path it must name. */
 async function failureOf(
   refusal: ForgeRefusal,
-  title: string,
-  body: string,
   kept: string | undefined,
   retried: boolean,
 ): Promise<FilingResult> {
@@ -423,7 +421,7 @@ async function failureOf(
     detail: `${refusalDetailLines(refusal, retried)}${retriedNote(retried)}`,
   };
   trace(`plan-driver: forge issueCreate failed: ${failure.detail}`);
-  return failureResult(failure, title, body, kept);
+  return failureResult(failure, kept);
 }
 
 /**

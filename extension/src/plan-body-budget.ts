@@ -69,8 +69,27 @@ export const COMPACT_CRITERIA_MAX = 5;
  * ticket could end up with a block of 10 and a description of 5: two contracts on
  * one issue, agreeing only by luck. A block over the ceiling is rebuilt from its
  * own first five, so the description and the machine block are one contract.
+ *
+ * It is a `let`, not a `const`, because the byte budget can force it lower: when
+ * even the smallest legitimate contract will not fit the description, the block's
+ * criteria are shed one at a time below this ceiling (`fitToBudget`) rather than a
+ * description over the budget is filed. Five is what a 4 KB description carries
+ * alongside the scope section; a 200-byte budget cannot, and a budget that small is
+ * what an operator sets with `PI_ENSEMBLE_PLAN_BODY_BYTES`.
  */
-export const COMPACT_BLOCK_CRITERIA_MAX = COMPACT_CRITERIA_MAX;
+export let compactBlockCriteriaMax = COMPACT_CRITERIA_MAX;
+
+/** The criteria a compacted block may carry, as the byte budget allowed it. */
+export function blockCriteriaCeiling(): number {
+  return compactBlockCriteriaMax;
+}
+
+/** Narrow the block's ceiling for one compaction pass; returns the prior value. */
+function lowerBlockCeiling(to: number): number {
+  const prior = compactBlockCriteriaMax;
+  compactBlockCriteriaMax = to;
+  return prior;
+}
 
 /**
  * The ceiling a DRAFTED block may carry at all (`pi-spec-map.ts`), exported so a
@@ -102,10 +121,10 @@ function fitBlock(block: string): string {
   // `criteria` field is not a contract, and spreading one would invent a shape.
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return block;
   const criteria = (parsed as { criteria?: unknown }).criteria;
-  if (!Array.isArray(criteria) || criteria.length <= COMPACT_BLOCK_CRITERIA_MAX) return block;
+  if (!Array.isArray(criteria) || criteria.length <= compactBlockCriteriaMax) return block;
   const kept = JSON.stringify({
     ...parsed,
-    criteria: criteria.slice(0, COMPACT_BLOCK_CRITERIA_MAX),
+    criteria: criteria.slice(0, compactBlockCriteriaMax),
   });
   return `${block.slice(0, open + 1)}${kept}${block.slice(close)}`;
 }
@@ -258,7 +277,7 @@ function sectionOf(body: string, heading: string): string {
  * would be a heading that promises a contract nobody wrote.
  */
 function criteriaSection(body: string, kept: number, moved: number): string {
-  const bullets = criteriaBullets(body).slice(0, kept);
+  const bullets = criteriaBullets(body).slice(0, Math.min(kept, COMPACT_CRITERIA_MAX));
   if (bullets.length === 0) return "";
   const note =
     moved > 0
@@ -273,12 +292,20 @@ function criteriaSection(body: string, kept: number, moved: number): string {
  * Written by THIS module after every other part is chosen, so nothing downstream
  * can trim it, and it is the only thing telling a reader of the description alone
  * that the full text is a comment carrying a fixed marker.
+ *
+ * The count states what actually moved, and drops the clause when nothing did: a
+ * body that kept every drafted criterion (five or fewer) and is compacted only for
+ * its scope and tail sections must not read as "0 acceptance criteria are there" —
+ * a reader would conclude the comment holds no contract, and the comment does hold
+ * the whole drafted text. The section is what was dropped, so the section is what
+ * the pointer names.
  */
 function pointerLine(criteriaMoved: number, marker: string): string {
-  return (
-    `_[pi-rukas: the full spec is the issue's first comment, marked \`${marker}\`; ` +
-    `${String(criteriaMoved)} acceptance criteria and the remaining sections are there.]_`
-  );
+  const movedClause =
+    criteriaMoved > 0
+      ? `${String(criteriaMoved)} acceptance criteria and the remaining sections are there.`
+      : "the remaining sections are there.";
+  return `_[pi-rukas: the full spec is the issue's first comment, marked \`${marker}\`; ${movedClause}]_`;
 }
 
 /**
@@ -345,27 +372,64 @@ function provenanceWrapper(body: string): {
  * the pointer would file a ticket whose contract lives only in a comment nobody told
  * the reader about.
  */
-function compactParts(body: string, marker: string): string[] {
+function compactParts(body: string, marker: string, kept: number): string[] {
   const all = criteriaOf(body);
-  const kept = Math.min(all.length, COMPACT_CRITERIA_MAX);
-  const moved = all.length - kept;
+  const keptCount = Math.min(all.length, kept);
+  const moved = all.length - keptCount;
   return [
     specBlockOf(body),
     sectionOf(body, "## Context & motivation"),
-    criteriaSection(body, kept, moved),
+    criteriaSection(body, keptCount, moved),
     pointerLine(moved, marker),
   ].filter((p) => p.trim() !== "");
 }
 
+/** The criteria a compacted body's block may carry at its widest. */
+export const COMPACT_BLOCK_CRITERIA_MAX = COMPACT_CRITERIA_MAX;
+
+/**
+ * The bytes the compact body MUST carry, before the budget is refused.
+ *
+ * A description is not merely small: it is small and still a contract. Once the
+ * shed below has taken the scope section, every criterion it can take, and the
+ * block down to nothing, the parts left are the pointer line, the criteria heading,
+ * the block's heading and fences, and the wrapper's own lines. If even those will
+ * not fit, the caller's budget is not a description budget, and filing text that
+ * large anyway is what the lens found — the transport refuses the over-budget bytes
+ * and the retry is refused for the same reason. So the budget is refused, honestly
+ * and measurably, rather than exceeded.
+ */
+export const MINIMUM_COMPACT_BODY_BYTES = 240;
+
+/** Why one compaction refused to produce a description. */
+export interface BudgetRefusal {
+  /** The smallest description this module can honestly assemble, in bytes. */
+  minimumBytes: number;
+  /** The budget it did not fit. */
+  budgetBytes: number;
+}
+
+/** The bytes of an over-narrow budget, in the arm no caller may file. */
+export interface FiledBodiesTooLarge extends BudgetRefusal {
+  /** The description this module refuses to hand over: nothing. */
+  body?: undefined;
+  /** Nothing fits, so there is no overflow either — the caller files nothing. */
+  overflow?: undefined;
+  criteriaMoved: 0;
+}
+
 /** What one filing sends: the description, and the full text for its first comment. */
-export interface FiledBodies {
-  /** The description the create call carries. */
+export interface FiledBodiesFits {
+  /** The description the create call carries — always within the budget, in BYTES. */
   body: string;
   /** The full spec, when the whole text did not fit and travels as the first comment. */
   overflow?: string;
   /** How many acceptance criteria moved from the body to the comment. */
   criteriaMoved: number;
 }
+
+/** What a compaction answers: a description within the budget, or the reason it refused. */
+export type FiledBodies = FiledBodiesFits | FiledBodiesTooLarge;
 
 /**
  * The two bodies one filing sends.
@@ -396,27 +460,45 @@ export function planFiledBodies(
   // block/section readers see the drafted body's own structure and the assembled
   // description cannot lose its first and last lines to the byte cut.
   const wrap = provenanceWrapper(body);
-  const parts = compactParts(wrap.inner, marker);
   const scope = sectionOf(wrap.inner, "## Context & motivation");
-  const noteBytes = wrap.note === "" ? 0 : utf8Bytes(wrap.note) + 2;
-  const chosen =
-    utf8Bytes(parts.join("\n\n")) + wrapperBytes(wrap) + noteBytes <= maxBytes
-      ? parts
-      : parts.filter((p) => p !== scope);
-  return {
-    body: wrapAround(wrap, chosen.join("\n\n")),
-    overflow: body,
-    criteriaMoved: criteriaOf(wrap.inner).slice(COMPACT_CRITERIA_MAX).length,
-  };
-}
-
-/** The bytes the wrapper adds around the compact description (its joins included). */
-function wrapperBytes(wrap: { first: string; last: string; note: string }): number {
-  return (
-    (wrap.first === "" ? 0 : utf8Bytes(wrap.first) + 2) +
-    (wrap.last === "" ? 0 : utf8Bytes(wrap.last) + 2) +
-    (wrap.note === "" ? 0 : utf8Bytes(wrap.note) + 2)
+  const criteriaMoved = criteriaOf(wrap.inner).slice(COMPACT_CRITERIA_MAX).length;
+  // The shed, in the order a reader can spare it: the scope section first (the one
+  // part AC11 does not require in the body), then the block's criteria and the kept
+  // criteria together, one at a time, down to a block with no criteria at all. Each
+  // step rebuilds the description and measures the ASSEMBLED bytes — wrapper and
+  // disclosures included — because the estimate the parts join to is exactly the
+  // number the transport measures, and the round-1 defect was a shed whose estimate
+  // did not include what it wrapped.
+  const priorCeiling = compactBlockCriteriaMax;
+  try {
+    for (let kept = COMPACT_CRITERIA_MAX; ; kept -= 1) {
+      lowerBlockCeiling(kept);
+      const parts = compactParts(wrap.inner, marker, kept);
+      for (const candidate of [parts, parts.filter((p) => p !== scope)]) {
+        const assembled = wrapAround(wrap, candidate.join("\n\n"));
+        if (utf8Bytes(assembled) <= maxBytes) {
+          return { body: assembled, overflow: body, criteriaMoved };
+        }
+      }
+      // A block with no criteria and no criteria section is the smallest description
+      // this module can assemble; below that it would be a pointer with no contract.
+      if (kept === 0) break;
+    }
+  } finally {
+    compactBlockCriteriaMax = priorCeiling;
+  }
+  // The budget cannot hold a description that is still a contract. Refusing here is
+  // the honest arm: a description over the budget is what the transport refuses, and
+  // a retry of the same bytes is refused for the same reason — the operator is owed
+  // the two numbers, not a filing that cannot land.
+  trace(
+    `plan-body-budget: no description fits ${String(maxBytes)} bytes (the smallest honest one is ${String(MINIMUM_COMPACT_BODY_BYTES)}) — the filing is refused rather than filed over budget`,
   );
+  return {
+    minimumBytes: MINIMUM_COMPACT_BODY_BYTES,
+    budgetBytes: maxBytes,
+    criteriaMoved: 0,
+  };
 }
 
 /**
