@@ -338,10 +338,14 @@ function pathToken(token: string): string {
   return unquoteLiteral(token) ?? token;
 }
 
-/** The path inside a wholly-quoted literal token (`'/projects/1/issues'`), or undefined. */
+/**
+ * The path inside a wholly-quoted literal token (`'/projects/1/issues'`, or its
+ * ANSI-C spelling `$'repos/o/r/issues'` — bash hands the CLI the bytes either way),
+ * or undefined.
+ */
 function unquoteLiteral(token: string): string | undefined {
-  const m = /^(["'])([^"']*)\1$/.exec(token);
-  return m?.[2] !== undefined ? quotedPathFragment(m[2]) : undefined;
+  const m = /^(\$?)(['"])([^"']*)\2$/.exec(token);
+  return m?.[3] !== undefined ? quotedPathFragment(m[3]) : undefined;
 }
 
 /**
@@ -351,10 +355,7 @@ function unquoteLiteral(token: string): string | undefined {
  * The subcommand comparison is case-folded: `Glab API …` is the same call as
  * `glab api …`, and an option or verb copied out of a doc is often capitalised.
  */
-function forgeApiOf(
-  segment: Segment | undefined,
-  quoted: boolean,
-): ForgeApi | undefined {
+function forgeApiOf(segment: Segment | undefined, quoted: boolean): ForgeApi | undefined {
   if (segment === undefined) return undefined;
   const api = forgeSubcommand(segment, quoted);
   return api !== undefined && api.sub.toLowerCase() === "api" ? api : undefined;

@@ -90,9 +90,7 @@ const FORGE_WORD = /\b(?:gh|glab)\b/i;
  * followed by `issue create`. Hoisted out of the function so the per-call regular
  * expression it used to build on every bash tool call becomes one compile.
  */
-const COMMAND_DOOR = new RegExp(
-  "(?:^|[;&|]|\\s)(?:oo\\s+)?(?:gh|glab)\\s+issue\\s+create(?:\\s|$)",
-);
+const COMMAND_DOOR = /(?:^|[;&|]|\s)(?:oo\s+)?(?:gh|glab)\s+issue\s+create(?:\s|$)/;
 
 /**
  * Does the stripped command still carry the quote bytes a program word was hidden in?

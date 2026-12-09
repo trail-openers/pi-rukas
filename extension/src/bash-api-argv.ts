@@ -106,17 +106,15 @@ const D = String.fromCharCode(36);
 const EXPANSION = /\$\{|\$\(|\$[A-Za-z_]|`[^`]*`/;
 
 /** A byte the shell would have taken off, had there been a shell. */
-const ESCAPE_OR_QUOTE = new RegExp("[" + Q + SQ + BS + BT + "]");
+const ESCAPE_OR_QUOTE = new RegExp(`[${Q}${SQ}${BS}${BT}]`);
 
 /** A quote byte and an expansion byte in the same word — bytes no read of it can settle. */
 const MIXED_QUOTE = new RegExp(
-  "[" + Q + SQ + BT + "][^" + Q + SQ + BT + "]*[" + D + BT + "]|[" + D + BT + "][^" + Q + SQ + BT + "]*[" + Q + SQ + BT + "]",
+  `[${Q}${SQ}${BT}][^${Q}${SQ}${BT}]*[${D}${BT}]|[${D}${BT}][^${Q}${SQ}${BT}]*[${Q}${SQ}${BT}]`,
 );
 
 /** A word that is nothing but endpoint material inside its quotes. */
-const WHOLE_QUOTED_PATH = new RegExp(
-  "^[" + Q + SQ + "]([A-Za-z0-9._~%" + D + "/-]+)[" + Q + SQ + "]$",
-);
+const WHOLE_QUOTED_PATH = new RegExp(`^[${Q}${SQ}]([A-Za-z0-9._~%${D}/-]+)[${Q}${SQ}]$`);
 
 /**
  * The endpoint inside a wholly-quoted token, as the argv arm's grammar sees it.
@@ -168,10 +166,7 @@ export interface ForgeApi {
  * `quoted` is the argv arm's mark (see `unreadable`): the shell arm never passes it,
  * so its behaviour is byte-for-byte what it was before the argv arm existed.
  */
-export function forgeSubcommand(
-  segment: Segment,
-  quoted = false,
-): ForgeApi | undefined {
+export function forgeSubcommand(segment: Segment, quoted = false): ForgeApi | undefined {
   // The program is what the shell EXECUTES, so it must be a word and not the bytes bash
   // was going to write there: an expansion in the program position is the same call
   // with its binary hidden. A view whose program is unreadable reads no `api` call, and
@@ -223,11 +218,7 @@ export function forgeSubcommand(
  * Mirrors `parseApiCall`'s own walk: the first non-option word that is not a bare
  * HTTP verb is the endpoint, and that is the word whose bytes matter.
  */
-function decisiveWordUnreadable(
-  sub: string,
-  rest: readonly string[],
-  quoted: boolean,
-): boolean {
+function decisiveWordUnreadable(sub: string, rest: readonly string[], quoted: boolean): boolean {
   if (unreadable(sub, quoted)) return true;
   for (let i = 0; i < rest.length; i++) {
     const t = rest[i] ?? "";
@@ -342,11 +333,7 @@ export function isBodyFlag(t: string): boolean {
  * with a blank title, and excusing the empty spelling was a one-token bypass of the
  * whole door.
  */
-function bodyOperand(
-  flag: string,
-  next: string | undefined,
-  quoted: boolean,
-): boolean {
+function bodyOperand(flag: string, next: string | undefined, quoted: boolean): boolean {
   if (flag.includes("=")) return true;
   return next !== undefined && !next.startsWith("-") && !unreadable(next, quoted);
 }
@@ -356,11 +343,7 @@ function bodyOperand(
  * read? `-f $FIELD=x`, `-f title=$TITLE`, `-f $SPEC open` and `--field $SPEC` do;
  * `-f state=open` — the doctrine's backlog filter — does not, and stays unmarked.
  */
-function unreadableField(
-  flag: string,
-  next: string | undefined,
-  quoted: boolean,
-): boolean {
+function unreadableField(flag: string, next: string | undefined, quoted: boolean): boolean {
   if (unreadable(flag, quoted)) return true;
   if (flag.includes("=")) return unreadable(flag.slice(0, flag.indexOf("=")), quoted);
   return next !== undefined && !next.startsWith("-") && unreadable(next, quoted);
@@ -432,8 +415,7 @@ export function parseApiCall(argv: string[], quoted = false): ApiCall {
       // because a whole-quoted path carries a quote byte too.
       if (
         quoted &&
-        (MIXED_QUOTE.test(t) ||
-          (ESCAPE_OR_QUOTE.test(t) && quotedEndpointShape(t) === undefined))
+        (MIXED_QUOTE.test(t) || (ESCAPE_OR_QUOTE.test(t) && quotedEndpointShape(t) === undefined))
       ) {
         // A verb or endpoint the CLI will receive with its quotes or its escape byte on:
         // unreadable, and never read as the word its inner text happens to spell.
