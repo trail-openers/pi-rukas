@@ -49,6 +49,13 @@
  *     REFUSES the command (fail closed) rather than guessing; where it sits in a
  *     value nobody reads, the command text genuinely does not carry the verb and no
  *     classifier over text can catch it;
+ *   - the residual that costs the most: an expansion that carries the COLLECTION NAME
+ *     itself (`glab api $ENDPOINT -X POST -f title=x`, or the same shape through the
+ *     program word as `glab${SHELL} api …`). No readable word lands where the tail test
+ *     reads and no word that IS read names a collection, so the call is not held; closing
+ *     it would hold the doctrine's own backlog reads with it. Its full list, and its
+ *     fail-closed counterpart (a quoted run in the verb position, which IS held), belong
+ *     to the `PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_REST` row of `docs/configuration.md`;
  *   - `gh api graphql` is out of scope entirely: a GraphQL `createIssue` mutation
  *     files an issue through a POST to `/graphql` that carries no issues-collection
  *     path at all, so no rule here names it. The verb door and the plan driver are
@@ -452,19 +459,16 @@ const identity: QuotedRun = (inner) => inner;
  * refusal in either is enough, which is the direction a creation gate takes.
  */
 function segmentViews(command: string): Segment[] {
-  // Both readings, judged together. `tokenisedSegments` is the view whose words are
-  // what bash hands the CLI (fragments merged, quoted content resolved); the raw word
-  // list is the view `simpleCommands` + `unwrap` produce, which carries a quoted
-  // operand as ONE word holding its own text — the shape an interpreter payload such
-  // as `bash -c 'glab api …'` survives in. A command is refused if either reading
-  // says it posts.
-  //
-  // The raw view drops the QUOTES around a run and keeps its text, so a quoted run can
-  // leave `$GET` where the verb belongs — bytes nobody typed, which no read of the
-  // command may vouch for. `quotedRawSegments` marks those words, and a mark in a
-  // decisive position is a refusal. The tokenizer view still resolves a whole run that
-  // is nothing but a literal word (`'GET'`, `$'POST'`) or a path, so those commands are
-  // judged on their bytes there and the raw mark decides nothing.
+  // Both readings, judged together. `tokenisedSegments` is the view whose words are what
+  // bash hands the CLI (fragments merged, quoted content resolved); the raw word list is
+  // `simpleCommands` + `unwrap`, which carries a quoted operand as ONE word holding its own
+  // text — the shape an interpreter payload such as `bash -c 'glab api …'` survives in. A
+  // command is refused if either reading says it posts. That raw view also drops the QUOTES
+  // around a run and keeps its text, so a quoted run can leave `$GET` where the verb belongs
+  // — bytes nobody typed, which no read of the command may vouch for; `quotedRawSegments`
+  // marks those words and a mark in a decisive position is a refusal. The tokenizer view
+  // resolves a run that is only a literal word (`'GET'`, `$'POST'`) or a path, so those
+  // calls are judged on their bytes there and the raw mark decides nothing.
   return [...tokenisedSegments(command, inertRun), ...quotedRawSegments(command, inertRun)];
 }
 
