@@ -222,6 +222,11 @@ async function confirmPost(
   reply: string,
   opts: { replyField?: string; readStored?: () => Promise<string[] | undefined> },
 ): Promise<void> {
+  // The switch is consulted BEFORE the fallback read, not after it: with the
+  // guarantees off this seam must issue exactly the command it issued before the
+  // read-back existed, and a read awaited ahead of the check leaves one extra command
+  // on the unguarded baseline the switch is supposed to reproduce byte for byte.
+  if (!readBackEnabled()) return;
   const stored =
     opts.replyField === undefined
       ? undefined

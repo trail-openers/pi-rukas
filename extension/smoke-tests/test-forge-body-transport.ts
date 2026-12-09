@@ -432,10 +432,27 @@ function legacySwitch(name: string): Record<string, string> {
     // endpoint (`prCommentsCmd`) or the issue notes list with its page parameter
     // (`issueCommentsCmd`) — not on a shape that no read of either seam can ever
     // produce, which would assert nothing at all.
+    const off = rig({
+      write: () => "https://gitlab.com/acme/widget/-/issues/7#note_1",
+      read: () => JSON.stringify([{ id: 1, body: POINTER, author: { username: "bot" } }]),
+    });
+    const offForge = createForge(glDetection("acme", "widget"), { execFn: off.fn });
+    const offErr = await refusalOf(() => offForge.issueComment(7, POINTER));
     assert(
-      !calls.some((c) => /merge_requests\/\d+\/notes\"|$\/notes\?per_page=100/.test(c)),
-      `…and no read-back command is issued with the guarantees off (${calls
-        .filter((c) => /per_page=100|merge_requests\/\d+\/notes\"$/.test(c))
+      offErr === undefined,
+      `…a stored pointer is no verdict with the switch off (${String(offErr).slice(0, 60)})`,
+    );
+    // The rig above answers the write with a note row that CARRIES the stored text, so
+    // a read-back still in force short-circuits on that reply and never issues a thread
+    // read — the row would pass on the reply alone. This second rig answers the write
+    // with the URL line a real post prints (no stored text), so any read-back still
+    // wired must issue its own command to have a verdict at all. The pattern names the
+    // command this seam's own read-back builds (`issueCommentsCmd`), not a shape no
+    // read of either seam can produce, which would assert nothing at all.
+    assert(
+      !off.calls.some((c) => /notes\?per_page=100/.test(c)),
+      `…and no read-back command is issued with the guarantees off (${off.calls
+        .filter((c) => /per_page=100/.test(c))
         .join(" | ")})`,
     );
   });
