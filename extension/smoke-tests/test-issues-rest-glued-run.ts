@@ -33,8 +33,6 @@ let exit = 0;
 function assert(cond: boolean, msg: string) {
   if (cond) console.log(`✓ ${msg}`);
   else {
-    // Every row here is a bypass this issue is open for, so a red row is the expected
-    // state of the file and prints on stdout. Run with --gate to have a red row fail.
     console.log(`✗ ${msg}`);
     exit = 1;
   }
@@ -59,6 +57,9 @@ for (const cmd of [
   'gh api repos/o/r/issues/labels" -f name=x"',
   // A body flag the classifier never sees because its bytes sit in the run.
   'glab api /projects/1/issues" --input body.json"',
+  // A field flag is a body, and a body makes gh POST — with or without a quoted `--jq`
+  // program beside it. The doctrine's backlog read reaches for `gh issue list` now.
+  'gh api repos/o/r/issues -f state=opened --jq ".[].number"',
   // The glued run holding a read verb: held, because the run decides the verb.
   'gh api repos/o/r/issues" -X PUT"',
 ]) {
@@ -133,13 +134,19 @@ for (const [command, argv] of [
 // The rule is that an inert run is DATA only as the operand of a value flag, never as
 // the endpoint, a positional verb, a method operand or a field word. A quoted `--jq`
 // program is the operand of a value flag and stays a read.
+//
+// The row that used to sit here — `gh api repos/o/r/issues -f state=opened --jq ".[].number"` —
+// was wrong, and the brief for this round states the fact that settles it: any `-f`/`-F` is a
+// request body, gh switches itself to POST the moment one is present, and the collection
+// answers by filing an issue. It is held (see the held half), and its read twin — the same
+// read with the field flag dropped, so `state` is a query parameter and gh answers a GET —
+// is what stays open here.
 for (const cmd of [
   'glab api /projects/1/issues --method GET --jq ".body"',
   "gh api repos/o/r/issues --paginate",
   'gh api repos/o/r/issues/123 --jq ".title"',
   "glab api /projects/1/issues/456/notes --method GET",
   "gh issue list --state open --limit 30",
-  'gh api repos/o/r/issues -f state=opened --jq ".[].number"',
   "glab api /projects/1/issues --method GET --cache 60",
 ]) {
   assert(createsIssue(cmd) === undefined, `allowed — a read with quoted data: ${cmd}`);
@@ -159,10 +166,6 @@ for (const [command, argv] of [
 }
 
 console.log(`\nexit ${exit}`);
-// RED BY DESIGN at the commit that adds it: every glued-run row is the bypass this issue
-// exists to close, so the gate is observed failing on it and the file also documents the
-// shapes that must STAY open. The `--gate` flag is for the change that closes the bypass —
-// it then demands ZERO failures, so the same file becomes the green proof and nobody can
-// merge the bypass back in.
-const gate = process.argv.includes("--gate");
-process.exit(gate && exit === 1 ? 1 : 0);
+// Every row is a plain assertion: the glued-run shapes this file pins are held, the
+// doctrine's reads are open, and a red row is a failure — exit 0 means all of them passed.
+process.exit(exit);

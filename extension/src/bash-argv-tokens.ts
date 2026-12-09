@@ -82,6 +82,18 @@ export interface Tokenised {
   tokens: string[];
   /** -1 when every word is literal; else the index of the first unreadable word. */
   unresolved: number;
+  /**
+   * Which words carry a quoted run whose content is more than one word for the CLI.
+   *
+   * The tokenizer's only report about WHERE a word's bytes came from, and the classifier needs
+   * it for one question: is this word the single argument bash was handed, or the several words
+   * the CLI will read out of one quoted run? `glab api "/projects/1/issues"` and
+   * `glab api "/projects/1/issues/7/move"` reach the classifier as the same readable path word —
+   * the run's content is path material either way — and the difference between the read `glab
+   * api --help` documents and a positional-verb POST to a child endpoint is not visible in
+   * either word's text. Only the run knew.
+   */
+  runs: boolean[];
 }
 
 /**
@@ -93,18 +105,23 @@ export interface Tokenised {
  */
 export function tokenise(command: string, unquote: QuotedRun): Tokenised {
   const tokens: string[] = [];
+  const runs: boolean[] = [];
   let unresolved = -1;
   for (const segment of splitSegments(command)) {
     if (tokens.length > 0) {
       tokens.push(SEPARATOR);
+      runs.push(false);
     }
-    const { words, firstUnresolved } = splitWords(segment, unquote);
-    for (const w of words) tokens.push(w);
+    const { words, firstUnresolved, runGap } = splitWords(segment, unquote);
+    for (let k = 0; k < words.length; k++) {
+      tokens.push(words[k] ?? "");
+      runs.push(runGap[k] === true);
+    }
     if (unresolved === -1 && firstUnresolved !== -1) {
       unresolved = tokens.length - words.length + firstUnresolved;
     }
   }
-  return { tokens, unresolved };
+  return { tokens, unresolved, runs };
 }
 
 /** The command split on every separator that is neither quoted nor escaped. */
@@ -189,6 +206,8 @@ function matchParen(src: string, open: number): number {
 interface Fragments {
   text: string;
   hadExpansion: boolean;
+  /** Any fragment of this word came out of a quoted run (see `Tokenised.runs`). */
+  fromRun: boolean;
 }
 
 /**
@@ -201,10 +220,11 @@ interface Fragments {
 function splitWords(
   segment: string,
   unquote: QuotedRun,
-): { words: string[]; firstUnresolved: number } {
+): { words: string[]; firstUnresolved: number; runGap: boolean[] } {
   const words: string[] = [];
+  const runGap: boolean[] = [];
   let firstUnresolved = -1;
-  let cur: Fragments = { text: "", hadExpansion: false };
+  let cur: Fragments = { text: "", hadExpansion: false, fromRun: false };
   let started = false;
   const push = (): void => {
     // `started` records that the scanner is mid-word. A word made ONLY of quoted runs sets
@@ -213,8 +233,9 @@ function splitWords(
     // literal bytes set would drop the whole word here — and with it its run provenance.
     if (!started) return;
     words.push(cur.text);
+    runGap.push(cur.fromRun);
     if (cur.hadExpansion && firstUnresolved === -1) firstUnresolved = words.length - 1;
-    cur = { text: "", hadExpansion: false };
+    cur = { text: "", hadExpansion: false, fromRun: false };
     started = false;
   };
   const i = { at: 0 };
@@ -239,8 +260,8 @@ function splitWords(
       // `$'…'` / `$"…"`: the run is quoted away, so its content is literal bytes.
       const q = segment[i.at + 1] ?? "'";
       const close = segment.indexOf(q, i.at + 2);
-      if (close === -1) return { words: segment.split(/\s+/), firstUnresolved: -1 };
-      addFragment(cur, unquote(segment.slice(i.at + 2, close)), false);
+      if (close === -1) return { words, firstUnresolved, runGap };
+      addFragment(cur, unquote(segment.slice(i.at + 2, close)), false, true);
       i.at = close + 1;
       continue;
     }
@@ -260,8 +281,9 @@ function splitWords(
     }
     if (ch === "'" || ch === '"') {
       const close = closingRun(segment, i.at, ch);
-      if (close === -1) return { words: segment.split(/\s+/), firstUnresolved: -1 };
-      addFragment(cur, unquote(segment.slice(i.at + 1, close)), false);
+      // An unterminated run is judged on raw bytes, so no provenance survives the fall-back.
+      if (close === -1) return { words: segment.split(/\s+/), firstUnresolved, runGap };
+      addFragment(cur, unquote(segment.slice(i.at + 1, close)), false, true);
       i.at = close + 1;
       continue;
     }
@@ -269,7 +291,7 @@ function splitWords(
     i.at++;
   }
   push();
-  return { words, firstUnresolved };
+  return { words, firstUnresolved, runGap };
 }
 
 /**
@@ -279,8 +301,13 @@ function splitWords(
  * a filter in the doctrine's own backlog read cannot mark the whole command unreadable,
  * and `-X PO''ST` keeps the verb its fragments spell.
  */
-function addFragment(word: Fragments, content: string, shell: boolean): void {
+function addFragment(word: Fragments, content: string, shell: boolean, run: boolean): void {
   if (shell && INERT.has(content)) word.hadExpansion = true;
+  // A run whose CONTENT is more than one word for the CLI — a space the shell protected — is
+  // the fact the classifier cannot recover from the assembled word, so it is recorded on the
+  // word rather than inferred from it: `glab api "/projects/1/issues POST"` reaches the CLI as
+  // one argument whose bytes the CLI then reads as a path and a positional verb.
+  if (run && !/^[^\s]*$/.test(content)) word.fromRun = true;
   word.text += content;
 }
 

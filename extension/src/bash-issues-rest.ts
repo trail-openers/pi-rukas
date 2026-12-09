@@ -87,6 +87,12 @@ import {
   pathToken,
   quotedPathFragment,
 } from "./bash-api-policy.ts";
+import {
+  apiNamesCollection,
+  firstEndpointWord,
+  namesIssuesPath,
+  unresolvedProgram,
+} from "./bash-api-refusals.ts";
 import { INERT_OTHER, type QuotedRun } from "./bash-argv-tokens.ts";
 
 export type { ForgeCli } from "./bash-api-policy.ts";
@@ -149,59 +155,6 @@ function segmentPosts(api: ForgeApi): boolean {
   // endpoint word it could not read, so it kept the bytes that made it unreadable and
   // the tail test then matches nothing.
   return verdict(api.cli, call, api.unresolved);
-}
-
-/**
- * The fallback judgement for a call with no readable path: does any word the classifier
- * DID read name an issues collection?
- *
- * `glab api /projects/1/$(printf issues) -X POST` is the case this exists for — the
- * readable prefix of the path says "issue", and the unreadable suffix is what the shell
- * fills in. Field flags are skipped: their names are an issue's FIELDS, and a variable in
- * a field position says nothing about the endpoint. Method flags and their operands are
- * skipped for the same reason — `POST` is not a path.
- *
- * `verb` skips one more word: when the word the walk would have taken as the VERB is
- * itself the unreadable one (`glab api "$EP" POST -f title=x`), a bare verb is not a path
- * and the collection cannot be named by it. Without the skip, a call whose endpoint nobody
- * read would be refused on the strength of its own verb word.
- */
-function apiNamesCollection(api: ForgeApi, skipVerb: boolean): boolean {
-  let expectingOperand = false;
-  let seenEndpoint = false;
-  let verb = skipVerb;
-  for (const t of api.argv) {
-    if (t === "") continue;
-    if (expectingOperand) {
-      expectingOperand = false;
-      continue;
-    }
-    if (t.startsWith("-")) {
-      expectingOperand = takesOperand(t);
-      continue;
-    }
-    if (bareVerb(t) !== undefined) continue;
-    // The first bare non-verb word is the endpoint; the one after it is the positional
-    // verb (`glab api <path> POST`), and a verb never names a collection.
-    if (verb && seenEndpoint) {
-      verb = false;
-      continue;
-    }
-    seenEndpoint = true;
-    // Both shapes of an unreadable endpoint, and both are this walk's business. A
-    // WHOLLY-quoted endpoint arrives with its quotes as bytes only on the argv arm
-    // (`execFile` sends them), and `pathToken` is the same reading `verdict` applies —
-    // without it the quoted path is the one word neither the tail test nor this walk
-    // can name, and the call walks out unjudged. An endpoint whose bytes are an
-    // EXPANSION carries its quotes inside those bytes: `decodeURIComponent` leaves an
-    // undecodable run alone (the fail-closed side of a creation gate), so its own text
-    // still shows which collection the CLI is about to be pointed at.
-    const word = pathToken(t) ?? decodeEndpoint(t);
-    if (issuesCollectionTail(normalisePath(word), api.cli) !== undefined) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -324,9 +277,13 @@ export function createsIssueViaRest(command: string, argv?: string[]): string | 
     // duplicates `argv[0]` whenever `argv` spells the whole call — prepending it read the
     // executable twice and the subcommand landed on the duplicate. The comparison is by
     // BASENAME, because `cmd` is what `execFile` resolves (`/usr/local/bin/glab`) while
-    // `argv[0]` is what the child sees (`glab`).
+    // `argv[0]` is what the child sees (`glab`), and CASE-FOLDED, because the program word is
+    // matched case-folded everywhere else in this door (`forgeSubcommand` folds it): `cmd` =
+    // `Glab` with `argv[0]` = `glab` is ONE call, and a byte-exact comparison read it as a
+    // call whose subcommand landed on a prepended duplicate — which then named no `api`.
     const tokens =
-      argv.length > 0 && programName(argv[0] ?? "") === programName(command)
+      argv.length > 0 &&
+      programName(argv[0] ?? "").toLowerCase() === programName(command).toLowerCase()
         ? argv
         : [command, ...argv];
     // The list is judged as a list, never rejoined into a command line: joining puts
@@ -348,7 +305,14 @@ export function createsIssueViaRest(command: string, argv?: string[]): string | 
           api.unreadableEndpoint ||
           parseApiCall(api.argv, true).unresolved ||
           parseApiCall(api.argv, true).inertDecisive) &&
-        apiNamesCollection(api, api.inertVerb)
+        (apiNamesCollection(api, api.inertVerb) ||
+          // The glued run on this arm is not blanked — `execFile` is handed the bytes
+          // `/projects/1/issues" POST"` and sends them, quotes and all, to a CLI that reads
+          // the space inside them as an argument boundary. No word names the collection to
+          // the tail test, so the door asks the coarser question of the word's own bytes:
+          // an unreadable decisive token whose text still spells an issues path is a write
+          // this session cannot vouch for.
+          (api.unreadableEndpoint && apiWordsNameIssues(api)))
       ) {
         return `${api.cli} api`;
       }
@@ -381,20 +345,18 @@ export function createsIssueViaRest(command: string, argv?: string[]): string | 
 }
 
 /**
- * The word to name the call by: the endpoint, which is the first bare non-verb word the
- * grammar's walk takes as the path.
+ * Does any word of an argv `api` call spell an issues path in its RAW bytes?
  *
- * A blanked run is never that word — its bytes were erased, so printing it would name the
- * refusal on a placeholder — and the word after the endpoint is a positional verb, not a
- * path. Both are skipped so the reason string always carries a real endpoint.
+ * The argv arm's version of `apiNamesCollection`, for the one shape that arm has and the
+ * shell arm does not: a token whose bytes are the endpoint PLUS the verb
+ * (`/projects/1/issues" POST"`). `execFile` does not re-read the token, but the CLI reads the
+ * whitespace inside it as an argument boundary, so the request the forge receives is aimed at
+ * the issues collection while no reading of the single token matches the endpoint grammar. The
+ * question is therefore asked of the word as text, not as a path — the coarse `issues` test,
+ * which is what an unreadable word leaves to ask.
  */
-function firstEndpointWord(argv: readonly string[]): string | undefined {
-  for (const t of argv) {
-    if (t.startsWith("-") || t.length === 0 || bareVerb(t) !== undefined) continue;
-    if (hasInertPlaceholder(t)) continue;
-    return t;
-  }
-  return undefined;
+function apiWordsNameIssues(api: ForgeApi): boolean {
+  return api.argv.some((t) => !t.startsWith("-") && /issues/i.test(t));
 }
 
 /**
@@ -419,31 +381,4 @@ const argvUnquoted: QuotedRun = (inner) => inner;
  */
 function segmentViews(command: string): Segment[] {
   return [...tokenisedSegments(command, inertRun), ...quotedRawSegments(command, inertRun)];
-}
-
-/**
- * Does any word of a non-`api` segment spell an issues collection path? The coarse
- * companion to `issuesCollectionTail`, used only for the fail-closed case where the
- * word that would have been the verb or the path was unreadable.
- */
-function namesIssuesPath(segment: Segment): boolean {
-  return segment.args.some((t) => /issues/i.test(t) && !t.startsWith("-"));
-}
-
-/**
- * A segment whose program is neither a forge CLI nor a resolvable word, yet which
- * carries a forge CLI word followed later by `api`.
- *
- * `glab${SHELL} api …` names no program the classifier can read, and `sudo glab api
- * …` whose wrapper table missed a shape reads the same way. Where the words still
- * spell a forge call — a `gh`/`glab` token with an `api` token after it — the command
- * is refused: the door does not get to conclude "not a forge call" from a program it
- * could not resolve.
- */
-function unresolvedProgram(segment: Segment): boolean {
-  const p = segment.program;
-  if (p === "" || /^[A-Za-z0-9._+/-]+$/.test(p)) return false;
-  const rest = [p, ...segment.args].map((t) => t.toLowerCase());
-  const cli = rest.findIndex((t) => /^(?:\/\S*\/)?(?:gh|glab)$/.test(t) || /^(?:gh|glab)$/.test(t));
-  return cli !== -1 && rest.slice(cli + 1).includes("api");
 }
