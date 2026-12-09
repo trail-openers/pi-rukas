@@ -38,26 +38,31 @@ import {
   GH_PR,
   GH_PR_COMMENTS,
   GH_PR_LIST,
-  GH_PR_REVIEWS,
   GH_REPO,
   GH_RUN_DONE,
-  GH_RUN_FAILED_LOG,
-  GH_RUN_JOBS,
   GL_ISSUE,
   GL_ISSUE_NOTES,
   GL_ISSUE_LIST,
-  GL_JOB_TRACE,
   GL_MR,
-  GL_MR_APPROVALS,
   GL_MR_LIST,
   GL_MR_NOTES,
   GL_PIPELINE_DONE,
-  GL_PIPELINE_JOBS,
   GL_PROJECT,
   ghDetection,
   glDetection,
   mkExec,
 } from "./forge-fixtures.ts";
+// The generated list rows live beside their siblings in lib/forge-list-rows.ts,
+// which imports from ./forge-fixtures.ts — re-exporting them through the fixtures
+// module would be a cycle.
+import {
+  GH_PR_REVIEWS,
+  GH_RUN_FAILED_LOG,
+  GH_RUN_JOBS,
+  GL_JOB_TRACE,
+  GL_MR_APPROVALS,
+  GL_PIPELINE_JOBS,
+} from "./lib/forge-list-rows.ts";
 import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
 
 const JSON_ = (v: unknown): string => JSON.stringify(v);

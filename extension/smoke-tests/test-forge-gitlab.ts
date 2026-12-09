@@ -3,6 +3,7 @@
 
 import { composeGlReadiness, createForge, forgeCommands } from "../src/forge.ts";
 import { GL_JOBS_PAGE } from "../src/forge-pipeline.ts";
+import { bodyEcho } from "./lib/forge-body-echo.ts";
 import { GL_ISSUE, GL_JOBS, GL_MR, GL_MR_CHECKING, GL_MR_VIEW, GL_PIPELINE_DONE, GL_PIPELINE_RUNNING, GL_PROJECT, glDetection, mkExec } from "./forge-fixtures.ts";
 
 /** What a real `glab mr create` prints on success: a progress line, then the URL. */
@@ -125,12 +126,31 @@ async function main() {
   // ── Issue operations ────────────────────────────────────────────────────
   console.log("issues:");
   {
-    const { fn, calls } = mkExec({
-      "glab issue view 42": {
-        stdout: JSON.stringify({ ...GL_ISSUE, labels: [{ name: "bug", color: "d73a4a" }] }),
+    // #2936 — the edit's verdict comes from the stored description. The PUT is
+    // modelled rather than canned: the fake reads the file `--field
+    // "description=@<file>"` names and answers the issue view with exactly those
+    // bytes, so agreement is evidence the transport carried the TEXT — and a body
+    // that reached the forge as a pointer fails its own write, as it did in the
+    // field run. The PUT's reply is deliberately NOT a row carrying the
+    // description: a row is a normalisation, and the comparison reads the bytes the
+    // forge kept.
+    const { fn, calls } = mkExec(
+      {
+        "glab issue view 42": {
+          stdout: JSON.stringify({ ...GL_ISSUE, labels: [{ name: "bug", color: "d73a4a" }] }),
+        },
+        // #2936 — the PUT answers the row it created, which on GitLab IS the
+        // confirmation's source: the write's own reply, read at the moment the forge
+        // answered rather than at a later moment the description may have moved. So
+        // the row carries the text this row posts, and the row below is what a
+        // transport that carried the POINTER instead would answer — a stored `@path`
+        // is a failed write, which is the defect this issue exists to catch.
+        "glab api -X PUT": {
+          stdout: JSON.stringify({ ...GL_ISSUE, description: "edited" }),
+        },
       },
-      "glab api -X PUT": { stdout: JSON.stringify(GL_ISSUE) },
-    });
+      (cmd, argv) => bodyEcho(cmd, argv),
+    );
     const forge = createForge(det, { execFn: fn });
     await check("issueView normalizes iid→number, description→body, opened→OPEN", async () => {
       const issue = await forge.issueView(42);
@@ -170,9 +190,18 @@ async function main() {
   }
 
   {
-    const { fn, calls, opts } = mkExec({
-      glab: { stdout: JSON.stringify(GL_ISSUE) },
-    });
+    // #2936 — the argv arm's verdict comes from the created issue's OWN view, so
+    // this row drives that shape too: the fake answers the view with the bytes the
+    // create carried (the model in `lib/forge-read-back-model.ts`), which is what
+    // makes agreement evidence about the transport rather than about a fixture. The
+    // create's reply is the plain URL line it really prints — `glab issue create` has
+    // no `--output json` — and the JSON tolerance is its own row below.
+    const { fn, calls, opts } = mkExec(
+      {
+        "glab issue create": { stdout: "https://gitlab.com/acme/widget/-/issues/42\n" },
+      },
+      (cmd, argv) => bodyEcho(cmd, argv),
+    );
     const forge = createForge(det, { execFn: fn });
     await check("issueCreate passes -t title and the body as one -d argv element", async () => {
       const issue = await forge.issueCreate("A new issue", "the body");
@@ -214,7 +243,11 @@ async function main() {
       assert(issue.number === 42, `number ${issue.number}`);
       assert(issue.title === "A GitLab issue", `title ${issue.title}`);
       assert(issue.state === "OPEN", `state ${issue.state}`);
-      assert(issue.body === "the issue body", `body ${issue.body}`);
+      // #2936 — `body` is the one field of a create's row that does NOT come from the
+      // reply: neither CLI's create answers a description, and the confirmation
+      // compares the bytes the transport carried. So the row carries what was SENT —
+      // here the string this row handed the create, not the fixture's description.
+      assert(issue.body === "the body", `body ${issue.body}`);
     });
     // A non-URL, non-JSON stdout must reject — NOT map silently to number 0.
     const { fn: fnGarbage } = mkExec({

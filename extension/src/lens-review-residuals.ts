@@ -44,6 +44,8 @@ import { execp } from "./exec.ts";
 import * as cmds from "./forge-commands.ts";
 import { postPrComment } from "./forge-comments.ts";
 import { detectForge } from "./forge-detect.ts";
+import { readStoredNewestComment } from "./forge-read-back.ts";
+import type { ReadBackRun } from "./forge-read-back.ts";
 import { memoryDisclosureSections, severityLabel, suppressedSection } from "./lens-residuals.ts";
 import { advisorySection } from "./lens-review-advisory.ts";
 import { deltaFallbackText } from "./lens-review-delta-disclose.ts";
@@ -398,6 +400,23 @@ async function doPost(
         } finally {
           rmSync(dir, { recursive: true, force: true });
         }
+      },
+      // The disclosure post is the ONE artefact the round-cap merge guard's
+      // disclosure condition is decided against, so this is the post whose stored
+      // bytes matter most — and the one the field run silently stored as `@path`.
+      // The MR's notes endpoint is the same read the guard itself issues, so the
+      // confirmation and the guard ask the same question of the same forge.
+      readStoredComment: () => {
+        // Widened to the adapter's generic `run` shape rather than narrowed to the
+        // mapper this call happens to pass: the seam is `ReadBackRun`, and a local
+        // signature that only fits one mapper is a cast waiting to drift.
+        const readRun: ReadBackRun = (cmd, map) =>
+          execFn(cmd, { cwd, maxBuffer: 256 * 1024, timeout: 30_000 }).then(({ stdout }) =>
+            map(stdout),
+          );
+        return readStoredNewestComment(detection.forge, readRun, "pr", prNumber).catch(
+          () => undefined,
+        );
       },
     },
     prNumber,

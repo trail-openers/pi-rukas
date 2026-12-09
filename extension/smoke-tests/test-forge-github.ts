@@ -130,6 +130,9 @@ async function main() {
   {
     const { fn } = mkExec({
       "gh issue create": { stdout: "https://github.com/acme/widget/issues/42\n" },
+      // #2936 — the write's own verdict comes from this read, so the fake states
+      // what it stored: the text the create was handed, not the fixture's body.
+      "gh issue view 42 --json": { stdout: JSON.stringify({ body: "the body" }) },
     });
     const forge = createForge(det, { execFn: fn });
     await check("issueCreate maps a plain-text URL stdout (number 42, full url)", async () => {
@@ -141,6 +144,7 @@ async function main() {
   {
     const { fn } = mkExec({
       "gh issue create": { stdout: "\n  https://github.com/acme/widget/issues/99\n  \n" },
+      "gh issue view 99 --json": { stdout: JSON.stringify({ body: "the body" }) },
     });
     const forge = createForge(det, { execFn: fn });
     await check("issueCreate tolerates surrounding whitespace/blank lines", async () => {
@@ -230,6 +234,8 @@ async function main() {
   {
     const { fn, calls } = mkExec({
       "gh issue create": { stdout: JSON.stringify(GH_ISSUE) },
+      // #2936 — the create's verdict comes from the created issue's own view.
+      "gh issue view 42 --json": { stdout: JSON.stringify({ body: "the body" }) },
     });
     const forge = createForge(det, { execFn: fn });
     await check("issueCreate passes --title and --body-file (temp path)", async () => {
@@ -249,6 +255,8 @@ async function main() {
   {
     const { fn, calls } = mkExec({
       "gh issue edit 42": { stdout: JSON.stringify(GH_ISSUE) },
+      // #2936 — the read-back compares the stored description with the bytes sent.
+      "gh issue view 42 --json": { stdout: JSON.stringify({ body: "edited body" }) },
     });
     const forge = createForge(det, { execFn: fn });
     await check("issueEdit writes body to a temp file", async () => {
@@ -266,6 +274,10 @@ async function main() {
   {
     const { fn } = mkExec({
       "gh issue comment 42": { stdout: "https://github.com/acme/widget/issues/42#issuecomment-1" },
+      // #2936 — a comment post is confirmed by the thread read's newest row.
+      "gh issue view 42 --json comments": {
+        stdout: JSON.stringify({ comments: [{ id: 1, body: "a comment" }] }),
+      },
     });
     const forge = createForge(det, { execFn: fn });
     await check("issueComment returns the URL", async () => {
