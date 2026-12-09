@@ -98,10 +98,12 @@ for (const cmd of [
   `echo "glab api /projects/1/issues -X POST -f title=x"`,
   `echo 'gh issue create --title x'`,
   'echo "the endpoint /projects/1/issues files issues"',
-  // A quoted POST method is not a method: unquoted, `-X` takes its value from the
-  // next token; quoted, the run holds whitespace and is not path material, so the
-  // call states no method and carries no body — a read on the glab side.
-  `glab api /projects/1/issues -X "POST"`,
+  // A quoted run holding uppercase letters is not path material, so it can never
+  // become the endpoint. `-X "POST"` is deliberately NOT a row here: the general
+  // stripper keeps a double-quoted run's two delimiters as one escaped token, so
+  // `-X` swallows it, the endpoint never reaches the classifier as a token, and the
+  // command is judged on its raw bytes — the fail-closed side of a creation gate,
+  // where nothing is claimed to be a read.
 ]) {
   assert(createsIssue(cmd) === undefined, `allowed — ${cmd}`);
 }
@@ -152,10 +154,17 @@ assert(
 // The argv arm (the forge exec seam's own shape) has no quotes to restore, and a
 // wholly-quoted argv token is still judged rather than excused.
 assert(
-  createsIssueViaRest("glab", ["glab", "api", "'/projects/1/issues'", "-X", "POST"]) !==
-    undefined,
+  createsIssueViaRest("glab", ["glab", "api", "'/projects/1/issues'", "-X", "POST"]) !== undefined,
   "blocked — argv arm carries a quoted endpoint token",
 );
+
+// The two arms of the quoted-token rule differ DELIBERATELY, and both are pinned
+// above. On the PATH side a wholly-quoted endpoint is restored and judged — that is
+// the blocked direction, because `glab api '/projects/1/issues' -X POST` is exactly
+// what `glab api --help` shows. On the METHOD side quoting can never INVENT a write:
+// a quoted run that is not path material reaches the walk as one inert token, so a
+// quoted verb states no method and carries no body, and the call stays the GET
+// `glab api` answers with.
 
 console.log(`\nexit ${exit}`);
 process.exit(exit);

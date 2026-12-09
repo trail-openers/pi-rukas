@@ -177,5 +177,91 @@ for (const cmd of [
   );
 }
 
+// ---------------------------------------------- the two doors arm independently
+
+// The hatch used to be read once, before the hook was registered, and returned: the
+// one variable opened BOTH doors and nothing could arm the REST half alone, so the
+// REST door had no observable behaviour of its own. These rows drive the registered
+// hook under each combination, with the verdicts read from the hook rather than from
+// the source text.
+
+{
+  type Handler = (event: unknown, ctx: unknown) => Promise<{ block?: boolean } | undefined>;
+  const { registerIssueCreationGuard } = await import("../src/issue-creation-guard.ts");
+  const { withEnv } = await import("./lib/env-scope.ts");
+
+  const handlerUnder = async (env: Record<string, string | undefined>) =>
+    withEnv(env, async () => {
+      const handlers: Handler[] = [];
+      registerIssueCreationGuard({
+        on: (name: string, fn: Handler) => {
+          if (name === "tool_call") handlers.push(fn);
+        },
+      } as never);
+      const ask = async (command: string) => {
+        const results = await Promise.all(
+          handlers.map((h) => h({ toolName: "bash", input: { command } }, {})),
+        );
+        return results.some((r) => r?.block === true);
+      };
+      return {
+        verb: await ask("gh issue create --title t"),
+        rest: await ask("gh api repos/o/r/issues -f title=x"),
+        // The plan driver files through the forge exec seam's argv arm and never
+        // passes a tool_call at all, so no hatch and no door can affect it: its verb
+        // is `issue create`, which the REST arm never matches.
+        planFiling: await ask("gh issue create --title t --body-file tmp/b.md"),
+        restArgv: await ask("glab api /projects/1/issues -X POST -f title=x"),
+      };
+    });
+
+  const armed = await handlerUnder({
+    PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_CREATE: undefined,
+    PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_REST: undefined,
+  });
+  assert(armed.verb && armed.rest && armed.restArgv, "both doors closed: verb and REST refused");
+
+  const both = await handlerUnder({
+    PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_CREATE: "1",
+    PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_REST: undefined,
+  });
+  assert(
+    !both.verb && !both.rest && !both.restArgv,
+    "hatch: PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_CREATE=1 opens the command door AND the REST door",
+  );
+
+  const restHalf = await handlerUnder({
+    PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_CREATE: undefined,
+    PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_REST: "1",
+  });
+  assert(
+    restHalf.verb,
+    "hatch: arming only the REST half leaves the COMMAND door closed (the verb still refused)",
+  );
+  assert(
+    !restHalf.rest && !restHalf.restArgv,
+    "hatch: arming only the REST half opens the REST door on both arm shapes",
+  );
+
+  // The plan filing path is unaffected by either door: the driver's own exec never
+  // reaches this hook, and the argv it builds is judged only by the REST arm, whose
+  // matcher cannot name the `issue create` verb at all.
+  const { createsIssueViaRest } = await import("../src/bash-issues-rest.ts");
+  assert(
+    createsIssueViaRest("glab", ["glab", "issue", "create", "-t", "x", "-d", "body"]) ===
+      undefined &&
+      createsIssueViaRest("gh", [
+        "gh",
+        "issue",
+        "create",
+        "--title",
+        "x",
+        "--body-file",
+        "tmp/b.md",
+      ]) === undefined,
+    "the plan driver's filing argv is refused by neither door, armed or not",
+  );
+}
+
 console.log(`\nexit ${exit}`);
 process.exit(exit);

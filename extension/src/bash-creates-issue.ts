@@ -23,10 +23,24 @@
 import { stripQuotedSegments } from "./bash-command-parser.ts";
 import { createsIssueViaRest } from "./bash-issues-rest.ts";
 
-export function createsIssue(command: string): string | undefined {
-  const c = stripQuotedSegments(command);
-  const FORGE = "(?:^|[;&|]|\\s)(?:oo\\s+)?(?:gh|glab)\\s+";
-  const issueCreate = new RegExp(`${FORGE}issue\\s+create(?:\\s|$)`).exec(c);
-  if (issueCreate?.[0]) return issueCreate[0].trim();
-  return createsIssueViaRest(command);
+/**
+ * Which doors the caller has armed. Both are open by default — the guard asks for
+ * nothing — and the escape hatches in `issue-creation-guard.ts` close ONE of them,
+ * so a run can arm the REST door alone (`PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_REST=1`)
+ * with the verb door still refused. The default is the closed-hatch state, which is
+ * the fail-closed direction: a caller that passes nothing gets both doors.
+ */
+export interface IssueDoors {
+  commandDoor?: boolean;
+  restDoor?: boolean;
+}
+
+export function createsIssue(command: string, doors: IssueDoors = {}): string | undefined {
+  if (doors.commandDoor !== false) {
+    const c = stripQuotedSegments(command);
+    const FORGE = "(?:^|[;&|]|\\s)(?:oo\\s+)?(?:gh|glab)\\s+";
+    const issueCreate = new RegExp(`${FORGE}issue\\s+create(?:\\s|$)`).exec(c);
+    if (issueCreate?.[0]) return issueCreate[0].trim();
+  }
+  return doors.restDoor === false ? undefined : createsIssueViaRest(command);
 }

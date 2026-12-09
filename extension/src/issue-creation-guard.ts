@@ -40,9 +40,27 @@ import { createsIssue } from "./bash-creates-issue.ts";
 import { registerReviewAcceptGuard } from "./review-accept-guard.ts";
 import { trace } from "./trace.ts";
 
-/** Opt-out for an operator who genuinely wants to file tickets by hand. */
-function directIssueCreateAllowed(): boolean {
+/**
+ * The two escape hatches, each arming ONE door.
+ *
+ * `PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_CREATE=1` opens both — the verb door and the REST
+ * door — which is what an operator who wants to file tickets by hand asked for.
+ * `PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_REST=1` arms the REST door ALONE, so a run can
+ * exercise a `gh api`/`glab api` write to the collection while `gh issue create`
+ * stays refused. Reading both here, rather than once at registration and returning,
+ * is what makes the two independent: a hatch consulted before the hook is registered
+ * switches off the other door with it, and a gate that can only be armed whole cannot
+ * be tested half-armed.
+ */
+function commandDoorOpen(): boolean {
   return process.env.PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_CREATE === "1";
+}
+
+function restDoorOpen(): boolean {
+  return (
+    process.env.PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_REST === "1" ||
+    process.env.PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_CREATE === "1"
+  );
 }
 
 export function registerIssueCreationGuard(pi: ExtensionAPI): void {
@@ -50,7 +68,8 @@ export function registerIssueCreationGuard(pi: ExtensionAPI): void {
   // mode-independent refusals: this function is already the one registration
   // both the parent guard and the subagent guards call, in every mode.
   registerReviewAcceptGuard(pi);
-  if (directIssueCreateAllowed()) {
+  // Both hatches are read INSIDE the hook, so arming one leaves the other closed.
+  if (commandDoorOpen() && restDoorOpen()) {
     trace(
       "issue-creation-guard: PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_CREATE=1 — direct issue creation permitted",
     );
@@ -59,7 +78,10 @@ export function registerIssueCreationGuard(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event, _ctx) => {
     if (event.toolName !== "bash") return;
     const command = (event.input as { command?: string })?.command ?? "";
-    const creating = createsIssue(command);
+    const creating = createsIssue(command, {
+      commandDoor: !commandDoorOpen(),
+      restDoor: !restDoorOpen(),
+    });
     if (!creating) return;
     trace(`issue-creation-guard: BLOCKED issue creation (mode-independent) — ${creating}`);
     return {
