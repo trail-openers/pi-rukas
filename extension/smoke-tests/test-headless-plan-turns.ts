@@ -34,7 +34,7 @@ import {
   DUP_NONE,
   GAP_CRITICAL,
   GAP_HIGH,
-  REPO,
+  FILING_ROOT,
   installNoPlanCacheStub,
   installOfflineVipuneStub,
   setPlanDispatch,
@@ -121,7 +121,7 @@ function reset() {
 async function cutOffSession(
   digest?: string,
 ): Promise<{ id: string; title: string; spec: string }> {
-  const r = await runVerb("plan", [DESC, "--start"], REPO);
+  const r = await runVerb("plan", [DESC, "--start"], await FILING_ROOT);
   const sid = (r.doc.session as Session).id ?? "";
   const s = await readSession(dir, sid);
   if (typeof s === "object") {
@@ -145,7 +145,7 @@ type Question = { id?: string; question?: string; options?: unknown[] };
 
 // A thin descriptor: the first turn asks, and nothing is dispatched.
 reset();
-const first = await runVerb("plan", ["fix login bug", "--start", "--json"], REPO);
+const first = await runVerb("plan", ["fix login bug", "--start", "--json"], await FILING_ROOT);
 const id = (first.doc.session as Session | undefined)?.id ?? "";
 {
   assert(first.violations.length === 0, `start: output contract (${first.violations.join("; ")})`);
@@ -164,7 +164,7 @@ const id = (first.doc.session as Session | undefined)?.id ?? "";
 
 // The answer continues the same session and reaches the pipeline.
 reset();
-const second = await runVerb("plan", ["--resume", id, "--answer", await answerFile(ANSWER)], REPO);
+const second = await runVerb("plan", ["--resume", id, "--answer", await answerFile(ANSWER)], await FILING_ROOT);
 {
   assert(
     second.violations.length === 0,
@@ -187,7 +187,7 @@ const second = await runVerb("plan", ["--resume", id, "--answer", await answerFi
 
 // Confirm files exactly the shown bytes, once.
 reset();
-const confirm = await runVerb("plan", ["--resume", id, "--confirm"], REPO);
+const confirm = await runVerb("plan", ["--resume", id, "--confirm"], await FILING_ROOT);
 {
   assert(
     confirm.violations.length === 0,
@@ -207,7 +207,7 @@ const confirm = await runVerb("plan", ["--resume", id, "--confirm"], REPO);
 }
 
 reset();
-const again = await runVerb("plan", ["--resume", id, "--confirm"], REPO);
+const again = await runVerb("plan", ["--resume", id, "--confirm"], await FILING_ROOT);
 {
   assert(again.code === 0 && again.doc.alreadyFiled === true, "second confirm: 0, alreadyFiled");
   assert(again.doc.url === "https://github.com/test/test/issues/7", "second confirm: the same url");
@@ -218,7 +218,7 @@ reset();
 const late = await runVerb(
   "plan",
   ["--resume", id, "--answer", await answerFile("one more thing")],
-  REPO,
+  await FILING_ROOT,
 );
 assert(
   late.code === 40 && (late.doc.error as { code?: string })?.code === "already-filed",
@@ -227,9 +227,9 @@ assert(
 
 // A confirm before anything was shown is refused.
 reset();
-const thin = await runVerb("plan", ["fix login bug", "--start"], REPO);
+const thin = await runVerb("plan", ["fix login bug", "--start"], await FILING_ROOT);
 const thinId = (thin.doc.session as Session).id ?? "";
-const early = await runVerb("plan", ["--resume", thinId, "--confirm"], REPO);
+const early = await runVerb("plan", ["--resume", thinId, "--confirm"], await FILING_ROOT);
 {
   assert(
     early.violations.length === 0,
@@ -249,7 +249,7 @@ reset();
   const c = await cutOffSession();
   forge.found.push({ number: 9, title: c.title, body: c.spec });
   forge.found.push({ number: 3, title: c.title, body: `mentions ${c.id} in passing` });
-  const r = await runVerb("plan", ["--resume", c.id, "--confirm"], REPO);
+  const r = await runVerb("plan", ["--resume", c.id, "--confirm"], await FILING_ROOT);
   assert(r.code === 0 && r.doc.recovered === true, "cut-off: confirm exits 0, recovered");
   assert(r.doc.url === urlOf(9), "cut-off: the issue whose body carries the session marker");
   assert(
@@ -264,18 +264,18 @@ reset();
 {
   const c = await cutOffSession();
   forge.searchFails = true;
-  const r = await runVerb("plan", ["--resume", c.id, "--confirm"], REPO);
+  const r = await runVerb("plan", ["--resume", c.id, "--confirm"], await FILING_ROOT);
   const reason = (r.doc.failure as { reason?: string } | undefined)?.reason;
   assert(r.code === 40 && reason === "filing-unverified", "search failed: 40 filing-unverified");
   assert(forge.created.length === 0, "search failed: nothing filed");
   forge.searchFails = false;
   forge.resolves = false;
-  const r2 = await runVerb("plan", ["--resume", c.id, "--confirm"], REPO);
+  const r2 = await runVerb("plan", ["--resume", c.id, "--confirm"], await FILING_ROOT);
   const reason2 = (r2.doc.failure as { reason?: string } | undefined)?.reason;
   assert(r2.code === 40 && reason2 === "filing-unverified", "no forge: 40 filing-unverified");
   forge.resolves = true;
   forge.found.push({ number: 9, title: c.title, body: c.spec });
-  const r3 = await runVerb("plan", ["--resume", c.id, "--confirm"], REPO);
+  const r3 = await runVerb("plan", ["--resume", c.id, "--confirm"], await FILING_ROOT);
   assert(
     r3.code === 0 && r3.doc.recovered === true,
     "the marker survived: a later confirm recovers",
@@ -287,7 +287,7 @@ reset();
 reset();
 {
   const c = await cutOffSession();
-  const r = await runVerb("plan", ["--resume", c.id, "--confirm"], REPO);
+  const r = await runVerb("plan", ["--resume", c.id, "--confirm"], await FILING_ROOT);
   assert(r.code === 0 && r.doc.recovered === undefined, "nothing found: filed");
   assert(forge.created.length === 1, "nothing found: exactly one issue created");
 }
@@ -297,7 +297,7 @@ reset();
 {
   const c = await cutOffSession("an-earlier-digest");
   forge.found.push({ number: 9, title: c.title, body: c.spec });
-  const r = await runVerb("plan", ["--resume", c.id, "--confirm"], REPO);
+  const r = await runVerb("plan", ["--resume", c.id, "--confirm"], await FILING_ROOT);
   const code = (r.doc.error as { code?: string } | undefined)?.code;
   assert(r.code === 40 && code === "earlier-plan-filed", "earlier plan: 40 earlier-plan-filed");
   assert(r.doc.url === urlOf(9), "earlier plan: names the issue found");
@@ -317,7 +317,7 @@ reset();
 const lost = await runVerb(
   "plan",
   ["--resume", "00000000-0000-4000-8000-000000000000", "--answer", await answerFile("hello")],
-  REPO,
+  await FILING_ROOT,
 );
 {
   assert(lost.violations.length === 0, `lost: output contract (${lost.violations.join("; ")})`);
@@ -329,7 +329,7 @@ const lost = await runVerb(
 // A CRITICAL gap the gate could not close is shown as a question.
 reset();
 gateReply = GAP_CRITICAL;
-const crit = await runVerb("plan", [DESC, "--start"], REPO);
+const crit = await runVerb("plan", [DESC, "--start"], await FILING_ROOT);
 {
   assert(crit.code === 12, `open point: the plan is still shown (got ${crit.code})`);
   const q = crit.doc.questions as Question[];
@@ -342,12 +342,12 @@ const crit = await runVerb("plan", [DESC, "--start"], REPO);
 // Duplicate risk ends the turn with nothing shown.
 reset();
 dupReply = "DUPLICATE_RISK: high — duplicates #5 which is still open";
-const dup = await runVerb("plan", [DESC, "--start"], REPO);
+const dup = await runVerb("plan", [DESC, "--start"], await FILING_ROOT);
 assert(dup.code === 10 && dup.doc.status === "duplicate-risk", "duplicate risk: 10");
 
 // --retry runs the turn again in the same session, with no new answer.
 reset();
-const retry = await runVerb("plan", ["--resume", thinId, "--retry"], REPO);
+const retry = await runVerb("plan", ["--resume", thinId, "--retry"], await FILING_ROOT);
 assert(retry.violations.length === 0, `retry: output contract (${retry.violations.join("; ")})`);
 assert(
   retry.code === 11 && (retry.doc.session as Session).turn === 2,
@@ -368,7 +368,7 @@ for (const [lock, busyExpected, what] of [
 ] as const) {
   reset();
   await writeFile(lockFile, typeof lock === "string" ? lock : JSON.stringify(lock));
-  const r = await runVerb("plan", ["--resume", thinId, "--retry"], REPO);
+  const r = await runVerb("plan", ["--resume", thinId, "--retry"], await FILING_ROOT);
   const busy = r.code === 40 && (r.doc.error as { code?: string })?.code === "session-busy";
   assert(busy === busyExpected, `lock held by ${what}: ${busyExpected ? "busy" : "taken over"}`);
   await rm(lockFile, { force: true });
@@ -384,7 +384,7 @@ for (const argv of [
   ["--resume", id, DESC, "--confirm"],
 ]) {
   reset();
-  const r = await runVerb("plan", argv, REPO);
+  const r = await runVerb("plan", argv, await FILING_ROOT);
   assert(
     r.code === 40 && (r.doc.error as { code?: string })?.code === "bad-arguments",
     `bad arguments [${argv.join(" ")}] → 40`,
@@ -404,7 +404,7 @@ for (const [body, expected, what] of [
   reset();
   angleKind = "edge-case";
   forge.found.push({ number: 42, title: "Export duplicates rows", body });
-  const r = await runVerb("plan", [DESC, "--start", "--issue", "42"], REPO);
+  const r = await runVerb("plan", [DESC, "--start", "--issue", "42"], await FILING_ROOT);
   assert(
     r.code === expected,
     `--issue ${what} criteria in the body: exit ${expected} (got ${r.code})`,
@@ -414,7 +414,7 @@ for (const [body, expected, what] of [
 }
 reset();
 forge.resolves = false;
-const unread = await runVerb("plan", [DESC, "--start", "--issue", "42"], REPO);
+const unread = await runVerb("plan", [DESC, "--start", "--issue", "42"], await FILING_ROOT);
 assert(
   unread.violations.length === 0,
   `--issue unreadable: output contract (${unread.violations.join("; ")})`,

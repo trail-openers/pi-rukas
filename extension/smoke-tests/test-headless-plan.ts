@@ -17,7 +17,7 @@ import {
   DESC,
   DUP_NONE,
   GAP_HIGH,
-  REPO,
+  FILING_ROOT,
   forgeStub,
   installCountingDispatch,
   installForgeStub,
@@ -40,7 +40,7 @@ function reset(dup = DUP_NONE) {
 
 {
   reset();
-  const r = await runVerb("plan", [DESC, "--dry-run", "--json"], REPO);
+  const r = await runVerb("plan", [DESC, "--dry-run", "--json"], await FILING_ROOT);
   assert(r.violations.length === 0, `dry run: output contract (${r.violations.join("; ")})`);
   assert(r.code === 0, `dry run exits 0 (got ${r.code})`);
   assert(r.doc.status === "dry-run" && r.doc.mode === "dry-run", "dry run: status and mode");
@@ -52,7 +52,7 @@ function reset(dup = DUP_NONE) {
 
 {
   reset();
-  const r = await runVerb("plan", [DESC, "--file"], REPO);
+  const r = await runVerb("plan", [DESC, "--file"], await FILING_ROOT);
   assert(r.violations.length === 0, `file: output contract (${r.violations.join("; ")})`);
   assert(r.code === 0, `file exits 0 (got ${r.code})`);
   assert(r.doc.status === "filed" && r.doc.filed === true, "file: status filed");
@@ -62,7 +62,7 @@ function reset(dup = DUP_NONE) {
 
 {
   reset();
-  const r = await runVerb("plan", ["fix login bug", "--dry-run"], REPO);
+  const r = await runVerb("plan", ["fix login bug", "--dry-run"], await FILING_ROOT);
   assert(r.violations.length === 0, `clarification: output contract (${r.violations.join("; ")})`);
   assert(r.code === 11, `needs-clarification exits 11 (got ${r.code})`);
   assert(r.doc.status === "needs-clarification", "clarification: status");
@@ -78,7 +78,7 @@ function reset(dup = DUP_NONE) {
 
 {
   reset("DUPLICATE_RISK: high — duplicates #5 which is still open");
-  const r = await runVerb("plan", [DESC, "--file"], REPO);
+  const r = await runVerb("plan", [DESC, "--file"], await FILING_ROOT);
   assert(r.violations.length === 0, `duplicate: output contract (${r.violations.join("; ")})`);
   assert(r.code === 10, `duplicate-risk exits 10 (got ${r.code})`);
   assert(r.doc.status === "duplicate-risk", "duplicate: status");
@@ -92,7 +92,7 @@ function reset(dup = DUP_NONE) {
   // The same reply, with the issue being planned named by --issue, is not a
   // duplicate of anything and must reach drafting (exit 0 for a dry run).
   reset("DUPLICATE_RISK: high — this is #1856 (OPEN) restated verbatim");
-  const r = await runVerb("plan", [DESC, "--dry-run", "--issue", "1856"], REPO);
+  const r = await runVerb("plan", [DESC, "--dry-run", "--issue", "1856"], await FILING_ROOT);
   assert(r.violations.length === 0, `self-duplicate: output contract (${r.violations.join("; ")})`);
   assert(r.code === 0, `a self-only HIGH reaches drafting, not exit 10 (got ${r.code})`);
   assert(r.doc.status === "dry-run", "self-duplicate: status is a dry run");
@@ -105,7 +105,7 @@ function reset(dup = DUP_NONE) {
 
   // The paired halt: --issue present, but the HIGH names a different OPEN issue.
   reset("DUPLICATE_RISK: high — #5 is an open issue that already covers this scope");
-  const halt = await runVerb("plan", [DESC, "--file", "--issue", "1856"], REPO);
+  const halt = await runVerb("plan", [DESC, "--file", "--issue", "1856"], await FILING_ROOT);
   assert(halt.code === 10, `a duplicate of another issue still exits 10 (got ${halt.code})`);
   assert(halt.doc.status === "duplicate-risk", "self-duplicate pair: status stays duplicate-risk");
   assert(log.gate === 0, "self-duplicate pair: the gate never ran on the genuine halt");
@@ -115,7 +115,7 @@ function reset(dup = DUP_NONE) {
 {
   reset();
   forgeStub.mode = "throw";
-  const r = await runVerb("plan", [DESC, "--file"], REPO);
+  const r = await runVerb("plan", [DESC, "--file"], await FILING_ROOT);
   assert(r.violations.length === 0, `create-error: output contract (${r.violations.join("; ")})`);
   assert(r.code === 40, `create-error exits 40 (got ${r.code})`);
   const f = r.doc.failure as { reason?: string; detail?: string } | undefined;
@@ -124,7 +124,7 @@ function reset(dup = DUP_NONE) {
 
 for (const argv of [[DESC], [DESC, "--dry-run", "--file"], [DESC, "--dry-run", "--merge"], []]) {
   reset();
-  const r = await runVerb("plan", argv, REPO);
+  const r = await runVerb("plan", argv, await FILING_ROOT);
   assert(
     r.code === 40 && (r.doc.error as { code?: string })?.code === "bad-arguments",
     `bad arguments [${argv.slice(1).join(" ")}] → 40 bad-arguments`,

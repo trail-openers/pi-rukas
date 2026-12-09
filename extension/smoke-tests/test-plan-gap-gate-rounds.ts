@@ -26,6 +26,7 @@ import {
   forgeStub,
   gatePrompts,
   installForgeStub,
+  FILING_ROOT,
   installNoPlanCacheStub,
   installOfflineVipuneStub,
   makeDispatchStub,
@@ -74,7 +75,7 @@ installNoPlanCacheStub();
   const r1 = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension" },
-    process.cwd(),
+    await FILING_ROOT,
   );
 
   const gateDispatchCount = gatePrompts.length - gatePromptsBefore;
@@ -106,7 +107,7 @@ installNoPlanCacheStub();
   const r1 = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension" },
-    process.cwd(),
+    await FILING_ROOT,
   );
 
   const gateDispatchCount = gatePrompts.length - gatePromptsBefore;
@@ -174,7 +175,7 @@ installNoPlanCacheStub();
   const r1 = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension" },
-    process.cwd(),
+    await FILING_ROOT,
   );
 
   assert(r1.filed === true, `UNION: filed (got filed=${r1.filed})`);
@@ -237,7 +238,7 @@ installNoPlanCacheStub();
   const r1 = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension" },
-    process.cwd(),
+    await FILING_ROOT,
   );
 
   const gateDispatchCount = gatePrompts.length - gatePromptsBefore;
@@ -304,7 +305,7 @@ installNoPlanCacheStub();
   const r1 = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension" },
-    process.cwd(),
+    await FILING_ROOT,
   );
 
   const descs = (r1.residualForDisclosure ?? []).map((g) => g.description);
