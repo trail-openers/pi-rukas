@@ -30,6 +30,7 @@ import { reporterPathFromArgs, statReporterPath } from "./reporter-preflight.ts"
 import type { SlowWatchInput } from "./slow-notice.ts";
 import { feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
 import { lensChildBoundMs } from "./spawn-child-bound.ts";
+import { unregisterKeyedChild } from "./spawn-kill.ts";
 import { spawnSpecialist } from "./spawn.ts";
 import { trace } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
@@ -310,11 +311,13 @@ export async function runLensChild(opts: {
               feedSlowProgress(deckKey, state);
             },
             onRawEvent: stopSlow.onRawEvent ?? slowRaw,
-            onStdin: (stdin) => {
+            onStdin: (stdin, child) => {
               // #799 — register the stdin against the DECK KEY (the id
               // dispatch_peek shows) so the child is steerable directly,
               // not only through the orchestrator's active-child path.
-              registerChildHandle(deckKey, stdin, slowLabel, slowRole, () => kill.abort());
+              // The child handle too: a kill of the deck key signals the process,
+              // not only the controller the child may ignore.
+              registerChildHandle(deckKey, stdin, slowLabel, slowRole, () => kill.abort(), child);
               // #952 — capture the handle for the onSteer closure below.
               lensStdin = stdin;
             },
@@ -396,6 +399,7 @@ export async function runLensChild(opts: {
     dispatchDeck.clearEntry(deckKey);
     stopSlow.stop();
     childHandles.delete(deckKey);
+    unregisterKeyedChild(deckKey);
     runOpts.signal?.removeEventListener("abort", onBatchAbort);
   }
 

@@ -26,13 +26,13 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "@sinclair/typebox";
 import type { DispatchHost } from "./async-jobs-lifecycle.ts";
 import { setJobIssues } from "./async-jobs-registry.ts";
-import { startJob } from "./async-jobs.ts";
+import { jobIsRunning, startJob } from "./async-jobs.ts";
 import { refusalIsStale } from "./lean-refusal.ts";
 import { runWorkLean } from "./lean/command.ts";
 import { MINUTE_MS } from "./lean/deadline.ts";
 import { engineFacts } from "./lean/engine-facts.ts";
 import { fetchIssueBody } from "./lean/io.ts";
-import { lockHolder } from "./lean/lock.ts";
+import { clearStaleLock, judgeLock } from "./lean/lock.ts";
 import { verifiedPosition } from "./lean/resume.ts";
 import { SPEC_INTAKE_VALUES, type SpecIntake } from "./lean/spec-intake-switch.ts";
 import { leanLockFile, leanStateFile, loadRun } from "./lean/state.ts";
@@ -76,6 +76,58 @@ function argumentProblem(p: LeanToolParams): string | undefined {
  * Hoisted above `startLeanRun` (a `const` this module's own function reads at call time). */
 const running = new Map<number, string>();
 
+/**
+ * Does this registry row still name a run?
+ *
+ * The row is the tool's own answer to "is #N running", and it is only that while the job it names
+ * still owes a settle. `killJob` aborts the job's controller, and a child that ignored the abort
+ * used to leave the work promise pending forever: the row kept answering "already running" for an
+ * issue nothing was working, and no later start — restart option or not — could be made. A row
+ * whose job has settled is the corpse of a run, not a run, and the start drops it.
+ *
+ * The question is asked of the job registry, never of this map: this map is the thing whose
+ * staleness is in question, so a row that outlived its job must not be what answers it.
+ *
+ * The lock keeps its own judgement of a live owner (`lockAnswerFor`): this row only ever names a
+ * run THIS process launched, so a settled row plus a dead-owner lock is a free issue.
+ */
+function registryRowIsRunning(jobId: string): boolean {
+  return jobIsRunning(jobId);
+}
+
+/**
+ * The start's answer about a lock it does not hold: refuse, or clear a corpse and say whose.
+ *
+ * Only a lock whose owner this process can PROVE alive refuses. A dead-owner lock is what a killed
+ * run leaves behind when its kill was aimed at a pid that no longer existed, and replacing it is
+ * the one way the issue ever starts again — the answer names the pid that was found, so a reader
+ * can tell a swept corpse from a sweep that was wrong. An unreadable body is nobody's clearance to
+ * delete, and `acquireLock` inside the engine stays the authority over the same bytes.
+ */
+function lockAnswerFor(repoRoot: string, issue: number, lock: string): LeanStart | undefined {
+  const verdict = judgeLock(repoRoot, issue);
+  if (verdict.state === "free") return undefined;
+  if (verdict.state === "stale") {
+    // Replace it rather than route around it: a corpse left in place would have `acquireLock` sweep
+    // the same lock moments later, and a start that quietly worked around a lock nobody could see
+    // is a start whose refusal could not be reproduced.
+    clearStaleLock(repoRoot, issue);
+    return {
+      notice: "launched",
+      detail: `replaced the stale lock ${lock} — its owner ${verdict.owner} is not alive`,
+    };
+  }
+  if (verdict.state === "unreadable")
+    return {
+      notice: "in-progress",
+      detail: `#${issue} is already running — ${lock} ${verdict.detail}, so it cannot be judged`,
+    };
+  return {
+    notice: "in-progress",
+    detail: `#${issue} is already running — ${lock} is held by a run this tool did not start (the /work-lean command, another session or another process; owner ${verdict.owner})`,
+  };
+}
+
 /** The two tools' shared start: judge, refuse, or launch the run in a background job.
  * `run` is the engine seam, so a test drives the start without spawning children. */
 export async function startLeanRun(
@@ -94,17 +146,19 @@ export async function startLeanRun(
   const { issue } = p;
   const lock = leanLockFile(repoRoot, issue);
   const ours = running.get(issue);
-  if (ours !== undefined)
-    return {
-      notice: "in-progress",
-      detail: `#${issue} is already running — a run this tool started in this session (job ${ours}) holds ${lock}`,
-    };
-  const holder = lockHolder(repoRoot, issue);
-  if (holder !== undefined)
-    return {
-      notice: "in-progress",
-      detail: `#${issue} is already running — ${lock} is held by a run this tool did not start (the /work-lean command, another session or another process; owner ${holder})`,
-    };
+  if (ours !== undefined) {
+    if (registryRowIsRunning(ours))
+      return {
+        notice: "in-progress",
+        detail: `#${issue} is already running — a run this tool started in this session (job ${ours}) holds ${lock}`,
+      };
+    // A row naming a job that has settled answers nothing. Dropping it is what lets the start below
+    // reach the lock, which is the only real answer to "is this issue being worked on".
+    running.delete(issue);
+  }
+  const lockAnswer = lockAnswerFor(repoRoot, issue, lock);
+  // A "launched" answer here is the stale-lock sweep: nothing launched and the start goes on.
+  if (lockAnswer !== undefined && lockAnswer.notice !== "launched") return lockAnswer;
   // A finished run is answered from its record, judged as the engine judges it: the stamped
   // result is a cache, so it counts only when the step log replays to it. Anything else
   // (unreadable, inconsistent, unearned) is launched, and the engine's refusal is the steer. So is a

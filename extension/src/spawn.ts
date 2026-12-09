@@ -20,6 +20,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { preflightChildGuards } from "./child-guards.ts";
+import { armParentChannelExit } from "./child-parent-channel.ts";
 import { ChildProgress } from "./child-progress.ts";
 import { withHostSpawnSlot } from "./host-spawn-slots.ts";
 import { type ResolvedModelChoice, resolveModel } from "./models.ts";
@@ -189,6 +190,10 @@ async function spawnSpecialistInner(
   // so without this listener the kickoff write, end(), or any later steer becomes
   // an uncaughtException. Must precede onStdin.
   attachStdinErrorGuard(child.stdin, spec.role);
+  // A child whose parent pipe closed has no driver left to answer: EOF on the RPC
+  // stdin ends it, on a bound (child-parent-channel.ts). Armed next to the stdin
+  // guard so the same handle carries both halves of "this pipe is dead".
+  armParentChannelExit(child);
   const start = Date.now();
   // Bounded per-spawn buffers: unbounded `events[]` / `stderr +=` accumulators
   // caused parent OOM at ~3.7GB during long /work cycles (V8 SlowFlatten on the
@@ -210,8 +215,10 @@ async function spawnSpecialistInner(
 
   // Hand the stdin handle to the caller (#153) BEFORE writing the kickoff
   // prompt — this lets the dispatch_steer registry observe a stdin for the
-  // child's entire lifetime, not just after the initial prompt.
-  opts.onStdin?.(child.stdin);
+  // child's entire lifetime, not just after the initial prompt. The child
+  // handle rides along so the same registry can KILL the process it launched
+  // rather than a pid the caller recorded for itself (spawn-kill.ts `liveByKey`).
+  opts.onStdin?.(child.stdin, child);
 
   // Send the kickoff prompt via the RPC channel (Pi's first user turn). With
   // `spec.cwd`, a runtime note names the concrete working directory from line

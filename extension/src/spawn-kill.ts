@@ -66,6 +66,49 @@ const groupPolicy = new WeakMap<ChildProcess, boolean>();
 const liveGroups = new Set<ChildProcess>();
 
 /**
+ * The LAST live child handle each key was seen at, so a kill aimed at a key can
+ * reach the process rather than a pid recorded elsewhere.
+ *
+ * A run records one pid — the process that created its lock — and that pid is not
+ * the child. Killing the recorded pid of a run whose child outlived its driver is
+ * how a detached develop child kept working after being "killed": nobody
+ * signalled it. The registry keeps the handle of the child it actually launched,
+ * and a kill of the key goes to the group this map names.
+ *
+ * Keyed by the caller's id, the same id `childHandles` uses for a child that owns
+ * no job, and `registerChildHandle` — not this module — decides when a key's
+ * child is over: a settled dispatch has nothing left to signal.
+ */
+const liveByKey = new Map<string, ChildProcess>();
+
+/** Signal the process group this key's live child leads, or its leader alone. */
+export function killKeyedChild(key: string, signal: NodeJS.Signals): boolean {
+  const child = liveByKey.get(key);
+  if (child === undefined) return false;
+  signalChild(child, signal, isGroupChild(child));
+  return true;
+}
+
+/**
+ * Record a child as the live child of one registry key (see `liveByKey`). The
+ * call site is the spawn's own stdin hand-off, so the key is one the kill surface
+ * already accepts; `unregisterKeyedChild` clears it when the dispatch settles.
+ */
+export function registerKeyedChild(key: string, child: ChildProcess): void {
+  liveByKey.set(key, child);
+}
+
+/** Drop a key's live child — the dispatch settled, so there is nothing to signal. */
+export function unregisterKeyedChild(key: string): void {
+  liveByKey.delete(key);
+}
+
+/** The keys with a live child — the drain set a test's registry reset uses. */
+export function liveKeyedChildIds(): string[] {
+  return [...liveByKey.keys()];
+}
+
+/**
  * Record a child's group policy at spawn time. A group child is also tracked
  * until it exits (see killLiveProcessGroups). Call before any kill can happen.
  */

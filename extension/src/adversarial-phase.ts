@@ -20,6 +20,7 @@ import type { RunningState } from "./progress.ts";
 import { adversarialChildBoundMs, isReviewerRole } from "./review-bounds.ts";
 import { type OnSlowCallback, feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
+import { unregisterKeyedChild } from "./spawn-kill.ts";
 import { spawnSpecialist } from "./spawn.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -225,7 +226,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
             onBudgetProgress?.(state);
           },
           onRawEvent: stopSlow.onRawEvent ?? slowRaw,
-          onStdin: (stdin) => {
+          onStdin: (stdin, child) => {
             // Publish this inner spawn as the orchestrator's active child so
             // PM's peek/steer calls against the orchestrator jobId resolve
             // to this stdin. Updated on each round; cleared in the finally.
@@ -236,7 +237,9 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
               stdin,
             });
             // #799 — also registered under the deck key (steer from the peek id).
-            registerChildHandle(deckKey, stdin, label, role, () => kill.abort());
+            // The child handle is the fourth reason: a kill of the deck key has to
+            // reach the process, not just abort a controller the child may ignore.
+            registerChildHandle(deckKey, stdin, label, role, () => kill.abort(), child);
           },
         },
       );
@@ -246,6 +249,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
       stopSlow.stop();
       dispatchDeck.clearEntry(deckKey);
       childHandles.delete(deckKey);
+      unregisterKeyedChild(deckKey);
       setOrchestratorActiveChild(orchestratorJobId, null);
     }
   };

@@ -74,6 +74,50 @@ export function lockHolder(repoRoot: string, issue: number): string | undefined 
 }
 
 /**
+ * The one judgement the start path makes about a lock, and the only place a launcher decides
+ * whether a body is somebody's run.
+ *
+ * `acquireLock` keeps its own copy of the rule because it is the authority and a launcher's read
+ * is a courtesy; this is the launcher's, and the two agree because both ask `judgeOwner` the same
+ * question of the same bytes. "Dead" is the one answer that clears: a lock whose owner this
+ * process can name and cannot find is a corpse the previous run left behind, and a start replaces
+ * it naming the pid it found. Every other answer — `alive`, `foreign`, an unreadable or
+ * unparseable body — is somebody's run, and refusing over one is the direction the module has
+ * always taken.
+ */
+export type LockVerdict =
+  | { state: "free" }
+  | { state: "held"; owner: string }
+  | { state: "unreadable"; detail: string }
+  | { state: "stale"; owner: string };
+
+export function judgeLock(repoRoot: string, issue: number): LockVerdict {
+  const body = readLockBody(leanLockFile(repoRoot, issue));
+  if (body === undefined) return { state: "free" };
+  if (body === "unreadable") return { state: "unreadable", detail: "its bytes could not be read" };
+  const holder = judgeOwner(parseIdentity(body), selfIdentity());
+  // An unparseable body parses to `undefined`, which `judgeOwner` answers `foreign` for: not an
+  // identity, so not a corpse anyone may clear.
+  return holder === "dead" ? { state: "stale", owner: body } : { state: "held", owner: body };
+}
+
+/**
+ * Replace a lock whose owner `judgeOwner` proves dead, from OUTSIDE the engine's own acquire.
+ *
+ * `acquireLock` does this itself for the lock it is trying to take; a launcher needs the same move
+ * because a stale lock is the reason it refused, and leaving it in place would have the engine's
+ * acquire sweep the same bytes moments later — two answers, neither of them the one the operator
+ * read. It goes through `stealStale`, so the rename-then-unlink race rule holds here exactly as it
+ * does inside the acquire path, and a lock a live run took in between survives this call.
+ */
+export function clearStaleLock(repoRoot: string, issue: number): void {
+  // A body this process cannot judge is left exactly where it is: a corpse is an identity with a
+  // dead pid, and anything else is somebody's run.
+  if (judgeLock(repoRoot, issue).state !== "stale") return;
+  stealStale(leanLockFile(repoRoot, issue));
+}
+
+/**
  * Link a pid-bearing temp file into the lock path. True means we hold it.
  *
  * `link` fails with EEXIST when the target exists; every other errno is a real error, reported as one.

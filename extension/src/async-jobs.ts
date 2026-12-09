@@ -25,6 +25,7 @@ import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
 import * as sessionAutosave from "./session-autosave.ts";
 import { feedSlowProgress } from "./slow-notice.ts";
+import { registerKeyedChild, unregisterKeyedChild } from "./spawn-kill.ts";
 import { trace } from "./trace.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
 
@@ -49,6 +50,7 @@ export {
 export {
   type JobStatusRow,
   clearJobsForTesting,
+  jobIsRunning,
   jobStatusSnapshot,
   killAllJobs,
   killJob,
@@ -162,8 +164,11 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
       feedSlowProgress(jobId, progress);
     },
     onRawEvent: slow.hooks.onRawEvent,
-    onStdin: (stdin) => {
+    onStdin: (stdin, child) => {
       childHandles.set(jobId, { stdin, label: input.label, role: input.role });
+      // The kill of a job signals the child this job launched, not a pid the
+      // caller recorded for itself (see `liveByKey` in spawn-kill.ts).
+      if (child !== undefined) registerKeyedChild(jobId, child);
     },
     jobId,
   };
@@ -183,6 +188,7 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
         try {
           jobs.delete(jobId);
           childHandles.delete(jobId);
+          unregisterKeyedChild(jobId);
           clearJobIssues(jobId);
           slow.stop();
           // #916 — record the settle outcome for the live view (kill → killed,
@@ -328,6 +334,7 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
         try {
           jobs.delete(jobId);
           childHandles.delete(jobId);
+          unregisterKeyedChild(jobId);
           clearJobIssues(jobId);
           slow.stop();
           // #916 — settle outcome for the live view (rejection = failed).

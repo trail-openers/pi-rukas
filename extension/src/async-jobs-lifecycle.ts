@@ -14,6 +14,7 @@ import { exitOrigin } from "./exit-cause.ts";
 import { incrementNotice } from "./notice-counter.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
 import { markSessionShutdown } from "./session-shutdown.ts";
+import { killKeyedChild, liveKeyedChildIds, unregisterKeyedChild } from "./spawn-kill.ts";
 import { trace, traceWarn } from "./trace.ts";
 
 /** The narrow host surface startJob / dispatch need: steer delivery only. */
@@ -212,12 +213,32 @@ export function killJob(jobId: string): boolean {
   const job = jobs.get(jobId);
   if (job) {
     job.abort.abort();
+    // The abort is the polite half and the child may ignore it: the process this
+    // job launched gets the group kill too, so "killed" means signalled rather
+    // than asked (the child's own exit await bounds how long that takes).
+    killKeyedChild(jobId, "SIGTERM");
     return true;
   }
-  const kill = childHandles.get(jobId)?.kill;
-  if (!kill) return false;
-  kill();
-  return true;
+  const handle = childHandles.get(jobId);
+  if (handle?.kill) {
+    handle.kill();
+    return true;
+  }
+  return killKeyedChild(jobId, "SIGTERM");
+}
+
+/**
+ * Is this job still owed a settle? True while `startJob`'s settle handlers have
+ * not run for it.
+ *
+ * A caller that keeps a jobId as its own "already running" answer needs this
+ * rather than "is the map non-empty": a job whose work promise never settles
+ * leaves its row behind, and a registry that only ever answers "still running"
+ * turns one wedged run into an issue that can never be started again. Absence is
+ * the settle having happened — the answer that lets a launch through.
+ */
+export function jobIsRunning(jobId: string): boolean {
+  return jobs.has(jobId);
 }
 
 /** Kill everything in flight. Called from session_shutdown so we don't orphan children. */
@@ -261,6 +282,7 @@ export function clearJobsForTesting(): void {
   for (const job of jobs.values()) job.abort.abort();
   jobs.clear();
   childHandles.clear();
+  for (const key of liveKeyedChildIds()) unregisterKeyedChild(key);
   // #799 — the deck mirrors the job state (one entry per job); drain it so a
   // drained test leaves the render surface empty. Quiet mode included — the
   // entries map holds data independent of the widget (see updateEntry).

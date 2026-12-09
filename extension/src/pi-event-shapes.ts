@@ -191,7 +191,10 @@ export interface SpawnOptions extends WriteFenceOpt {
    * stdin on agent_end (done-detection) or process exit; downstream code
    * MUST handle EPIPE / closed-stream errors gracefully.
    */
-  onStdin?: (stdin: import("node:stream").Writable) => void;
+  onStdin?: (
+    stdin: import("node:stream").Writable,
+    child?: import("node:child_process").ChildProcess,
+  ) => void;
   /**
    * #543 F2/F6 — steer callback for driver-owned caps. Called with the steer
    * message and source tag when the token budget (F6) — or, in the future, the

@@ -3,7 +3,9 @@
  * `childHandles` maps plus the orchestrator active-child helpers that
  * dispatch_peek / dispatch_steer use to resolve a jobId to live state.
  */
+import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
+import { registerKeyedChild } from "./spawn-kill.ts";
 import { liveCycleIssues } from "./work-driver-registry.ts";
 
 export type JobKind = "single" | "batch-member" | "batch-orchestrator";
@@ -179,8 +181,12 @@ export function registerChildHandle(
   label: string,
   role: string,
   kill?: () => void,
+  child?: ChildProcess,
 ): void {
   childHandles.set(id, { stdin, label, role, ...(kill ? { kill } : {}) });
+  // The handle, not just the stdin: a kill of this id signals the process it
+  // launched (see `liveByKey` in spawn-kill.ts).
+  if (child !== undefined) registerKeyedChild(id, child);
 }
 
 /** Test-only: drop the registered parent api (the module singleton is shared
