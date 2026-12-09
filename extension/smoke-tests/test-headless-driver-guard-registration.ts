@@ -137,7 +137,7 @@ const GUARD_ENV = {
       );
       const route = ROUTES[verb];
       assert(
-        route !== undefined
+        route !== undefined && route !== ""
           ? reason.includes(route)
           : reason.includes("no project manager tool"),
         `B reason names the open route for \`${verb}\` (${label})`,

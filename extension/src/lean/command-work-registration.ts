@@ -11,41 +11,13 @@
  * `work-classic` is not registered here — `commands.ts` owns that bridge and its parser.
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { RunLean } from "../lean-tool.ts";
+// The rule lives in a leaf so the agent-callable start (`../lean-tool.ts`) judges its own
+// arguments by the same list and answers with the same sentence.
+import { classicFlagRefusal, classifyWorkArgs } from "./classic-flags.ts";
 import { runWorkLean } from "./command.ts";
 
-/** The arguments `/work` refuses because only the classic driver implements them. */
-const CLASSIC_ONLY = ["--restart", "--merge", "--allow-protected"] as const;
-
-/**
- * What one `/work` argument string is: a classic flag, an unknown token, or a run.
- *
- * `/work` publishes one flag (`--timeout <minutes>`) and one positional (an
- * issue number), so the judgement is done on the WHOLE token — `--restart-foo`
- * is unknown, not the classic `--restart`, and a substring match here would
- * refuse a token the lean parser would simply not recognise, with prose that
- * sends the operator to a verb which refuses it as well. `known` is unused by
- * the caller and is not part of this contract, so only what is read is returned.
- */
-export function classifyWorkArgs(args: string): { classic?: string; unknown?: string } {
-  const tokens = args
-    .trim()
-    .split(/\s+/)
-    .filter((t) => t !== "");
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i] as string;
-    const classic = CLASSIC_ONLY.find((flag) => tok === flag);
-    if (classic !== undefined) return { classic };
-    if (/^\d+$/.test(tok)) continue;
-    if (tok === "--timeout") {
-      // The minutes are the flag's value, not a token of its own — judging it
-      // here would call `5` an unknown argument for a flag that takes it.
-      i++;
-      continue;
-    }
-    return { unknown: tok };
-  }
-  return {};
-}
+export { classifyWorkArgs } from "./classic-flags.ts";
 
 /**
  * Register the lean work commands: `/work`, `/work-lean` (the same entry, #2837)
@@ -57,6 +29,15 @@ export function classifyWorkArgs(args: string): { classic?: string; unknown?: st
  * naming `/work-classic`, because the lean engine has no such switch; all three
  * belong to the bridge verb, whose parser is unchanged.
  */
+// #2932 — the slash arm's engine seam. `runLeanCommand` resolves `runWorkLean`
+// through this module-level indirection so the two entries can be driven by ONE
+// injected runner: a test installs a spy here and restores it when done. An
+// unset binding is the real engine, so nothing but a test can change what runs.
+let liveRunWorkLean: RunLean | undefined;
+const engineForTests: RunLean = (repoRoot, issue, opts) =>
+  (liveRunWorkLean ?? runWorkLean)(repoRoot, issue, opts);
+
+/** Registers the `/work` and `/work-lean` handlers over the seam above. */
 export function registerWorkLeanCommand(pi: ExtensionAPI): void {
   pi.registerCommand("work-lean", {
     description: "<issue> [--timeout <minutes>] — run the lean /work engine (pi-spec v1 contract).",
@@ -76,10 +57,7 @@ export function registerWorkLeanCommand(pi: ExtensionAPI): void {
       // refuses it too. Exact match on the split, and nothing else.
       const classic = classifyWorkArgs(args);
       if (classic.classic !== undefined) {
-        ctx.ui.notify(
-          `${classic.classic} belongs to the classic driver — run /work-classic ${args.trim()} (the lean /work takes one issue number)`,
-          "warning",
-        );
+        ctx.ui.notify(classicFlagRefusal(classic.classic, args), "warning");
         return;
       }
       if (classic.unknown !== undefined) {
@@ -92,6 +70,11 @@ export function registerWorkLeanCommand(pi: ExtensionAPI): void {
       await runLeanCommand(args, ctx, "/work");
     },
   });
+}
+
+/** Installs a spy as the slash arm's engine, so one runner can drive both entries. */
+export function installSlashRunForTests(run: RunLean | undefined): void {
+  liveRunWorkLean = run;
 }
 
 /** One interactive lean run, driven from a slash command's argument string. */
@@ -125,7 +108,7 @@ async function runLeanCommand(
   const { resolveRepoRoot } = await import("../work-entry.ts");
   const repoRoot = await resolveRepoRoot(ctx.cwd);
   try {
-    const { summary } = await runWorkLean(repoRoot, issue, { timeoutMs });
+    const { summary } = await engineForTests(repoRoot, issue, { timeoutMs });
     ctx.ui.notify(summary, "info");
   } catch (err) {
     ctx.ui.notify(`work-lean #${issue} failed: ${(err as Error).message}`, "error");

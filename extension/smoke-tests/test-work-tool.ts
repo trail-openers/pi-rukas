@@ -14,12 +14,10 @@
  * such parameter, and no path through it can set the grant.
  */
 
-import { readFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { mkdtempSync } from "node:fs";
-import { registerWorkTools, mergeAuthorityNotice } from "../src/work-tool.ts";
-import { doctrinePresence, DOCTRINE_FILES } from "../src/work-driver-policy.ts";
+import { registerWorkTools } from "../src/work-tool.ts";
+import { DOCTRINE_FILES } from "../src/work-driver-policy.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -71,8 +69,12 @@ registerWorkTools(fakePi);
     `canary: no protected-path grant parameter exists (#1090) — params are ${props.join(", ")}`,
   );
   assert(
-    props.includes("issues") && props.includes("restart"),
-    "...but issues and restart do, so the tool is actually usable",
+    props.includes("issue"),
+    "...but the single issue parameter does, so the tool is actually usable",
+  );
+  assert(
+    !props.includes("issues") && !props.includes("restart"),
+    `the classic parameters left the schema — #2932 (${props.join(", ")})`,
   );
   assert(
     /operator-only|cannot be requested/i.test(work?.description ?? ""),
@@ -88,72 +90,42 @@ registerWorkTools(fakePi);
     "the description does NOT claim blocking behavior (the tool returns a launch notification)",
   );
   assert(
-    /state file|work-state/i.test(descText),
-    "the anti-polling directive names .pi/work-state/ as the file not to poll",
+    /lean-state/i.test(descText),
+    "the anti-polling directive names .pi/lean-state/ as the file not to poll (the tool runs lean)",
   );
   assert(
     /steer|background/i.test(descText),
     "the description correctly communicates the async / background nature",
   );
 
-  // The source must force it off rather than merely omit it: `parseWorkArgs`
-  // reads `--merge`, and an issues array is stringified into that same parser.
+  // The tool no longer reaches the classic driver at all: no forced-grant
+  // invocation and no `runDriver` call survive in it (#2932), which is the
+  // strongest form of "nothing an LLM writes can reach them".
   const src = readFileSync(path.resolve(import.meta.dirname, "..", "src", "work-tool.ts"), "utf8");
   assert(
-    /mergeGrant:\s*false/.test(src),
-    "canary: mergeGrant is forced to false, not just left unset",
+    !/mergeGrant/.test(src) && !/runDriver\(/.test(src),
+    "canary: no merge grant is built or forced anywhere in the tool — it cannot reach the classic driver",
   );
   // #1090 — the protected-path grant is operator-only for the same reason.
   assert(
-    /protectedGrant:\s*\[\]/.test(src),
-    "canary: protectedGrant is forced empty, not just left unset",
+    !/protectedGrant/.test(src) && !/allow-protected",/.test(src),
+    "canary: no protected-path grant is built or forced in the tool",
   );
   assert(
-    !src.includes("Merge authority was NOT granted"),
-    "canary: the hardcoded 'NOT granted' launch-notice literal is gone — the notice reflects actual doctrine presence",
+    !src.includes("Merge authority was NOT granted") &&
+      !src.includes("the policy judge decides merge authority"),
+    "canary: neither the old hardcoded notice nor the classic judge-decides sentence is emitted for a lean run",
   );
 }
 
 // ----------------- #860 — launch notice reflects doctrine presence (no judge)
 
 {
-  const dir = mkdtempSync(path.join(tmpdir(), "work-tool-notice-"));
-  const run = async (shape: "present" | "absent" | "unreadable") => {
-    const repo = path.join(dir, shape);
-    mkdirSync(repo);
-    if (shape !== "absent") {
-      writeFileSync(path.join(repo, "AGENTS.md"), "# AGENTS.md\n");
-      if (shape === "unreadable")
-        (await import("node:fs")).default.chmodSync(path.join(repo, "AGENTS.md"), 0);
-    }
-    const p = await doctrinePresence(repo);
-    return mergeAuthorityNotice(p);
-  };
-  const present = await run("present");
-  assert(
-    present.includes("project doctrine present (AGENTS.md)") &&
-      present.includes("the policy judge decides merge authority at the merged step") &&
-      !present.includes("NOT granted"),
-    "AGENTS.md present → judge-decides wording, no 'NOT granted': " + present,
-  );
-  const absent = await run("absent");
-  assert(
-    absent === "no AGENTS.md/CLAUDE.md found — auto-merge is off; the cycle will park as awaiting-human-merge",
-    "neither file present → auto-merge off / will park wording: " + absent,
-  );
-  if (process.getuid?.() !== 0) {
-    const unreadable = await run("unreadable");
-    assert(
-      unreadable === "doctrine file unreadable (AGENTS.md) — the policy judge will retry at merge time",
-      "unreadable file → retry-at-merge wording (not 'will park'): " + unreadable,
-    );
-  } else {
-    console.log("- unreadable case skipped: running as root, chmod 000 is ineffective");
-  }
-  rmSync(dir, { recursive: true, force: true });
-
-  // The helper spans all of DOCTRINE_FILES and probes each file (stat, plus
-  // a bounded read-probe for the unreadable branch) without loading contents.
+  // #2932 — the doctrine-presence merge notice belongs to the classic driver alone.
+  // A lean run's launch notice names the autoMerge read at its base, and the
+  // helper that still serves the classic path spans all of DOCTRINE_FILES and
+  // probes each file (stat, plus a bounded read-probe for the unreadable branch)
+  // without loading contents.
   const helper = readFileSync(path.resolve(import.meta.dirname, "..", "src", "work-driver-policy.ts"), "utf8");
   const helperBody = helper.slice(
     helper.indexOf("export async function doctrinePresence"),

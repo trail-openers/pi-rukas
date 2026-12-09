@@ -296,10 +296,22 @@ const isProtectedFailure = (f: string) => /protected path/.test(f);
 // ------------------------------------------- the tool path cannot carry one
 
 {
+  // #2932 — the tool runs lean and publishes no grant parameter at all: the canary
+  // moved from "the classic invocation forces it empty" to "the argument is refused
+  // by name", which is where the surviving entry keeps it (test-work-tool-engine.ts).
+  // The forced-empty invocation itself still belongs to the classic slash path.
   const src = readFileSync(path.resolve(import.meta.dirname, "..", "src", "work-tool.ts"), "utf8");
   assert(
-    /protectedGrant:\s*\[\]/.test(src) && !/allow-protected"/.test(src),
-    "start_work_driver forces the grant empty and never builds the flag",
+    !/protectedGrant/.test(src) && !/allow-protected",/.test(src),
+    "start_work_driver publishes no protected-path grant for the lean run",
+  );
+  assert(
+    /--allow-protected/.test(src) &&
+      readFileSync(
+        path.resolve(import.meta.dirname, "..", "src", "lean", "classic-flags.ts"),
+        "utf8",
+      ).includes("--allow-protected"),
+    "the classic grant stays a refused classic argument named by the shared rule",
   );
 }
 

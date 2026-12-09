@@ -192,10 +192,20 @@ try {
     /const flags = \{ \.\.\.rest, signal \}/.test(entry),
     "4: runDriver threads its signal into both paths",
   );
+  // #2932 — the tool's classic launch path is gone, so the signal contract lives on
+  // the ONE lean start both agent entries share: the job's signal reaches the engine
+  // through `startLeanRun`, and work-tool.ts no longer calls `runDriver` at all.
   const tool = readFileSync(path.join(SRC, "work-tool.ts"), "utf8");
   assert(
-    /runDriver\(piSessionHost\(pi\), \{[^}]*\}[^)]*signal,?\s*\}\)/.test(tool),
-    "4: start_work_driver passes the job signal",
+    !/runDriver\(/.test(tool),
+    "4: start_work_driver no longer reaches the classic driver",
+  );
+  const leanTool = readFileSync(path.join(SRC, "lean-tool.ts"), "utf8");
+  assert(
+    /work: async \(signal\) => \{[\s\S]{0,200}engine\(repoRoot, issue, \{ \.\.\.opts, signal \}\)/.test(
+      leanTool,
+    ),
+    "4: the ONE lean start the tools share passes the job signal to the engine",
   );
 } finally {
   setStdinTTY(originalTTY);

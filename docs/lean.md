@@ -17,8 +17,10 @@ a model's recollection of what happened.
 Lean is what `work` means (#2837). `work` and `work-lean` are the same verb
 entered two ways — same entry (`runWorkLean`), same flags, same document — and
 `/work` and `/work-lean` open the same window. The classic driver is no longer
-what `work` runs: it survives as the separate verb `work-classic` / `/work-classic`
-/ `start_work_driver`, a bridge through 1.0 only, **deleted in the first release
+what `work` runs: it survives as the separate verb `work-classic` / `/work-classic`,
+reachable only through those two slash verbs — the agent-callable start
+(`start_work_driver`) runs the lean engine, not the bridge. The bridge is
+through 1.0 only, **deleted in the first release
 after 1.0** — its flags (`--restart`, `--continue-pr`) and its multi-issue form
 are unknown to the lean verb, which refuses them naming `work-classic`. A host
 detects the bridge with `verbs["work-classic"]` and `features.workLeanVerb`.
@@ -558,8 +560,9 @@ the deadline from the environment, exactly as the headless one does). It seeds t
 run with the mainline sha, drives it to a terminal state and notifies one summary
 line: `work-lean #<issue>: handed-back (exit 10) — <reason>`, which is what `lean/command.ts` prints: the verb in it is the code's, not the one typed.
 
-**From an agent.** `start_lean_driver` is the tool an orchestrating agent calls to
-start the same engine `/work` runs: it takes `issue`, optional `specIntake`
+**From an agent.** `start_work_driver` (and its sibling `start_lean_driver`) is
+the tool an orchestrating agent calls to start the same engine `/work` runs:
+it takes `issue`, optional `specIntake`
 (`require` or `derive`) and optional `timeoutMinutes`, which mean what
 `--spec-intake` and `--timeout` mean to the headless verb, and it launches the run
 in the background. The outcome arrives in the calling session as one

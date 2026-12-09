@@ -146,8 +146,10 @@ assert(
   "`work-classic` is not the lean entry — it is the classic path",
 );
 assert(
-  DRIVER_ROUTES["work-classic"] === "start_work_driver",
-  "`work-classic` routes to the classic driver tool",
+  // #2932 — the classic bridge names no tool: the agent-callable start runs lean,
+  // so the refusal for a child's `work-classic` call says the route names nothing.
+  DRIVER_ROUTES["work-classic"] === "",
+  "`work-classic` names no agent-callable tool (the classic driver is operator-typed only)",
 );
 assert(
   typeof runWorkLean === "function",

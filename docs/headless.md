@@ -601,8 +601,8 @@ while catching nothing that runs.
 The refusal names the route that stays open for the verb it matched — the project
 manager starts the driver with `start_work_driver`, `start_plan_driver`,
 `start_research_driver`, `start_lean_driver`, `agents_md_run` or `dispatch_lens_review`,
-and `wiki` has no project-manager tool — and quotes the matched span, never a path the
-child typed. The operator's own terminal and the PM session are unaffected: the parent
+and `work-classic` and `wiki` have no project-manager tool — and quotes the matched
+span, never a path the child typed. The operator's own terminal and the PM session are unaffected: the parent
 registration path does not carry this guard, and the driver's own spawns are exec calls,
 not tool calls, so they cannot reach the hook. `PI_ENSEMBLE_ALLOW_HEADLESS_DRIVER=1`
 makes the hook inert for the whole session.
