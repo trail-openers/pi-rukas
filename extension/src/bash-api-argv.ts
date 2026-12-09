@@ -18,17 +18,21 @@
  * wrappers is how the REST door came to be invisible to `sudo glab api …`: the door
  * asks the two owners instead.
  *
- * The interpreter rule is REUSED too: `firstForgeReadInInlineCode`
- * (`child-forge-read-programs.ts`) owns which programs run an operand as a command
- * line (`bash -c`, `sh -c`, `perl -e`, `deno eval`, …) and the same word/code-letter
- * tables are the ones the forge read guard trusts. A door that judged only the
- * interpreter itself never saw the forge call written inside its argument.
+ * The interpreter rule is REUSED too: the same word/code-letter tables the forge read
+ * guard trusts (`child-forge-read-programs.ts`) decide which programs run an operand
+ * as a command line. A door that judged only the interpreter itself never saw the
+ * forge call written inside its argument.
  */
 
 import path from "node:path";
-import { pushSegment, quoteWord } from "./bash-api-segments.ts";
+import { argvSegments, pushSegment, quoteWord } from "./bash-api-segments.ts";
 import { INERT, type QuotedRun } from "./bash-argv-tokens.ts";
-export { commandSegments, quotedRawSegments, tokenisedSegments } from "./bash-api-segments.ts";
+export {
+  argvSegments,
+  commandSegments,
+  quotedRawSegments,
+  tokenisedSegments,
+} from "./bash-api-segments.ts";
 
 /** The forge CLI a segment starts with. */
 export type ForgeCli = "gh" | "glab";
@@ -61,9 +65,68 @@ const VALUE_FLAGS = new Set([
   "--host",
 ]);
 
-/** A word no view can read as data: a run the tokenizer replaced, or an expansion. */
-function unreadable(t: string): boolean {
-  return INERT.has(t) || /\$\{|\$\(|\$[A-Za-z_0-9]|`/.test(t);
+/**
+ * Does this word carry bytes no read of it can vouch for?
+ *
+ * An expansion always does. A QUOTE or backslash byte does only where the shell never
+ * takes them off — the argv arm, which reaches the CLI through `execFile` and sends
+ * the bytes verbatim — so `quoted` is true for that arm alone. The shell arm passes
+ * false and keeps its existing behaviour exactly: its tokenizer has already merged
+ * `-X 'GET'` and `-X PO''ST` into the literal word bash builds, and a quoted `--jq`
+ * program or field value is still the readable data it always was.
+ *
+ * On the argv arm one quoted word is read rather than refused: a wholly-quoted
+ * ENDPOINT, which is what `glab api --help` documents and what the policy half judges
+ * through `pathToken`. A wholly-quoted VERB is no such thing — `execFile` sends the
+ * quotes and the CLI receives them — so it stays unreadable, fail closed.
+ *
+ * On the shell arm one shape is still refused: a word that MIXES a quote with an
+ * expansion. The dollar test needs a name character after the dollar and a quote is
+ * not one, so a mixed word is caught by this rule instead.
+ */
+function unreadable(t: string, quoted = false): boolean {
+  if (INERT.has(t) || EXPANSION.test(t)) return true;
+  return quoted
+    ? ESCAPE_OR_QUOTE.test(t) && quotedEndpointShape(t) === undefined
+    : MIXED_QUOTE.test(t);
+}
+
+const Q = String.fromCharCode(34);
+const SQ = String.fromCharCode(39);
+const BT = String.fromCharCode(96);
+const BS = String.fromCharCode(92);
+const D = String.fromCharCode(36);
+
+/**
+ * An expansion no word-level read can resolve: `${…}`, `$(…)`, `$NAME`, or a backtick.
+ * The backtick is its own character class — a lone quote or backslash byte is NOT an
+ * expansion (that is `ESCAPE_OR_QUOTE`'s business), so a word quoted with the shell's
+ * own `$'…'` spelling is judged on its bytes rather than refused outright.
+ */
+const EXPANSION = /\$\{|\$\(|\$[A-Za-z_]|`[^`]*`/;
+
+/** A byte the shell would have taken off, had there been a shell. */
+const ESCAPE_OR_QUOTE = new RegExp("[" + Q + SQ + BS + BT + "]");
+
+/** A quote byte and an expansion byte in the same word — bytes no read of it can settle. */
+const MIXED_QUOTE = new RegExp(
+  "[" + Q + SQ + BT + "][^" + Q + SQ + BT + "]*[" + D + BT + "]|[" + D + BT + "][^" + Q + SQ + BT + "]*[" + Q + SQ + BT + "]",
+);
+
+/** A word that is nothing but endpoint material inside its quotes. */
+const WHOLE_QUOTED_PATH = new RegExp(
+  "^[" + Q + SQ + "]([A-Za-z0-9._~%" + D + "/-]+)[" + Q + SQ + "]$",
+);
+
+/**
+ * The endpoint inside a wholly-quoted token, as the argv arm's grammar sees it.
+ *
+ * The same shape test the policy half applies to a quoted path (`pathToken` in
+ * `bash-issues-rest.ts`), kept next to the pattern so the two sites cannot disagree
+ * about which quoted words count as a readable endpoint.
+ */
+function quotedEndpointShape(token: string): string | undefined {
+  return WHOLE_QUOTED_PATH.exec(token)?.[1];
 }
 
 /** What an `api` call's argv says about itself. */
@@ -91,6 +154,8 @@ export interface ForgeApi {
   sub: string;
   argv: string[];
   unresolved: boolean;
+  /** True for the argv arm, where a quote byte is a byte the CLI itself receives. */
+  quoted: boolean;
 }
 
 /**
@@ -99,13 +164,19 @@ export interface ForgeApi {
  *
  * The program arrives path-stripped (`commandWord`) and is compared case-folded, so
  * `/usr/local/bin/Glab API …` is the same call as `glab api …`.
+ *
+ * `quoted` is the argv arm's mark (see `unreadable`): the shell arm never passes it,
+ * so its behaviour is byte-for-byte what it was before the argv arm existed.
  */
-export function forgeSubcommand(segment: Segment): ForgeApi | undefined {
+export function forgeSubcommand(
+  segment: Segment,
+  quoted = false,
+): ForgeApi | undefined {
   // The program is what the shell EXECUTES, so it must be a word and not the bytes bash
-  // was going to write there: `glab${SHELL} api <collection> -f title=x` is the same
-  // call with its binary hidden. A view whose program is unreadable reads no `api` call,
-  // and the caller's program arm refuses that shape rather than excusing it.
-  if (unreadable(segment.program)) return undefined;
+  // was going to write there: an expansion in the program position is the same call
+  // with its binary hidden. A view whose program is unreadable reads no `api` call, and
+  // the caller's program arm refuses that shape rather than excusing it.
+  if (unreadable(segment.program, quoted)) return undefined;
   const cliTok = segment.program.toLowerCase();
   if (cliTok !== "gh" && cliTok !== "glab") return undefined;
   const cli: ForgeCli = cliTok;
@@ -132,18 +203,17 @@ export function forgeSubcommand(segment: Segment): ForgeApi | undefined {
     cli,
     sub,
     argv: rest,
-    // The words that decide the verdict must be readable: the subcommand itself (it
-    // settles whether this is an `api` call at all) and the endpoint, the first
-    // non-option word after it. A quoted `--jq` program, a field value or a commit
-    // message is unreadable data the verdict never reads, so it must not mark the
-    // call — that is how a plain doctrine read with a jq filter stays open.
-    unresolved: decisiveWordUnreadable(sub, rest),
-    // Only the words the verdict READS have to be readable: the subcommand, the
-    // endpoint, and the verb (a positional verb word or a method flag's operand).
+    // Only the words the verdict READS have to be readable: the subcommand (it settles
+    // whether this is an `api` call at all), the endpoint, and the verb — a positional
+    // verb word or a method flag's operand. A quoted `--jq` program, a field value or a
+    // commit message is unreadable data the verdict never reads, so it must not mark the
+    // call: that is how a plain doctrine read with a jq filter stays open.
     // `segment.unresolved` is the tokenizer's own report and is deliberately NOT
-    // consulted here — it names the first unreadable word anywhere in the segment,
-    // which would let a quoted `--jq` program in the doctrine's own backlog read
-    // block a GET. `parseApiCall` records the same condition from inside its walk.
+    // consulted here — it names the first unreadable word anywhere in the segment, which
+    // would let a quoted `--jq` program in the doctrine's own backlog read block a GET.
+    // `parseApiCall` records the same condition from inside its walk.
+    unresolved: decisiveWordUnreadable(sub, rest, quoted),
+    quoted,
   };
 }
 
@@ -153,8 +223,12 @@ export function forgeSubcommand(segment: Segment): ForgeApi | undefined {
  * Mirrors `parseApiCall`'s own walk: the first non-option word that is not a bare
  * HTTP verb is the endpoint, and that is the word whose bytes matter.
  */
-function decisiveWordUnreadable(sub: string, rest: readonly string[]): boolean {
-  if (mentionsExpansion(sub)) return true;
+function decisiveWordUnreadable(
+  sub: string,
+  rest: readonly string[],
+  quoted: boolean,
+): boolean {
+  if (unreadable(sub, quoted)) return true;
   for (let i = 0; i < rest.length; i++) {
     const t = rest[i] ?? "";
     if (t === "") continue;
@@ -163,29 +237,30 @@ function decisiveWordUnreadable(sub: string, rest: readonly string[]): boolean {
     // marks the call. A quoted `--jq` program is neither: it falls to the next loop
     // step as an ordinary flag, and the call stays judged on the words it states.
     if (methodFlagOf(t) !== undefined || isBodyFlag(t)) {
-      if (mentionsExpansion(rest[i + 1] ?? "")) return true;
+      if (unreadable(rest[i + 1] ?? "", quoted)) return true;
       continue;
     }
     // A flag the walk skips entirely (a `--jq` switch, whatever its operand is) can
     // never become the verb, so its operand is not decisive either.
     if (t.startsWith("-")) {
-      if (takesOperand(t) && mentionsExpansion(rest[i + 1] ?? "")) return true;
+      if (takesOperand(t) && unreadable(rest[i + 1] ?? "", quoted)) return true;
       continue;
     }
     if (bareVerb(t) !== undefined) continue;
-    return mentionsExpansion(t);
+    return unreadable(t, quoted);
   }
   return false;
 }
 
-/** Does a word carry an expansion the tokenizer could not resolve? */
-export function mentionsExpansion(t: string): boolean {
-  return unreadable(t);
-}
-
 /** Could this token be a flag's operand — i.e. is it a real word, not another flag? */
-function isOperand(next: string | undefined): boolean {
-  return next !== undefined && next !== "" && !next.startsWith("-") && !INERT.has(next);
+function isOperand(next: string | undefined, quoted = false): boolean {
+  return (
+    next !== undefined &&
+    next !== "" &&
+    !next.startsWith("-") &&
+    !INERT.has(next) &&
+    !(quoted && ESCAPE_OR_QUOTE.test(next))
+  );
 }
 
 /** Does this flag carry its value inline (`--method=POST`)? */
@@ -236,10 +311,15 @@ export function methodFlagOf(t: string): string | undefined {
 }
 
 /**
- * The body flags the two CLIs implement: gh's `-f`/`-F`/`--field`/`--raw-field`/
- * `--input` and glab's `-f`/`-F`/`--field`. `--input` and `--raw-field` are gh-only
- * options, but a body flag states a body wherever it appears, which is the safe
- * direction for a creation gate.
+ * The body flags the two CLIs implement, read from their own help: gh's
+ * `-f`/`--raw-field`, `-F`/`--field` and `--input`; glab's `-f`/`--raw-field`,
+ * `-F`/`--field`, `--input` and `--form`. Every one of them puts a body on the wire —
+ * both CLIs' help says a parameter flips the default method to POST — so a body flag
+ * states a WRITE wherever it appears, which is the safe direction for a creation gate.
+ *
+ * Neither CLI has a `-d`/`--data`/`--data-raw`, and neither has a short host flag
+ * (`--hostname` on gh and `--hostname` on glab are long-only, and `-h` is help on
+ * both), so neither joins this vocabulary or `VALUE_FLAGS`.
  */
 export function isBodyFlag(t: string): boolean {
   const head = (t.split("=")[0] ?? "").toLowerCase();
@@ -248,19 +328,10 @@ export function isBodyFlag(t: string): boolean {
     head === "-F" ||
     head === "--field" ||
     head === "--raw-field" ||
-    head === "--input"
+    head === "--input" ||
+    head === "--form"
   );
 }
-
-/**
- * Does this field flag carry a VALUE, rather than name one and stop?
- *
- * `-f title=x`, `-F body=y`, `--input body.json` and their `=` forms carry one; a
- * bare `-f`/`--field` names a field whose value the next word would have to supply,
- * and an unreadable next word (`` `-f` `$V` ``) is not a value either. A value-less
- * `-f title=` STILL carries its `=` and so still states a body — gh posts an issue
- * with a blank title, and excusing the empty spelling was a one-token bypass.
- */
 
 /**
  * Does this field flag, with the word after it, carry a VALUE?
@@ -271,20 +342,28 @@ export function isBodyFlag(t: string): boolean {
  * with a blank title, and excusing the empty spelling was a one-token bypass of the
  * whole door.
  */
+function bodyOperand(
+  flag: string,
+  next: string | undefined,
+  quoted: boolean,
+): boolean {
+  if (flag.includes("=")) return true;
+  return next !== undefined && !next.startsWith("-") && !unreadable(next, quoted);
+}
+
 /**
  * Does this field flag spell a field, or the NAME of one, in bytes this session cannot
  * read? `-f $FIELD=x`, `-f title=$TITLE`, `-f $SPEC open` and `--field $SPEC` do;
  * `-f state=open` — the doctrine's backlog filter — does not, and stays unmarked.
  */
-function unreadableField(flag: string, next: string | undefined): boolean {
-  if (unreadable(flag)) return true;
-  if (flag.includes("=")) return unreadable(flag.slice(0, flag.indexOf("=")));
-  return next !== undefined && !next.startsWith("-") && unreadable(next);
-}
-
-function bodyOperand(flag: string, next: string | undefined): boolean {
-  if (flag.includes("=")) return true;
-  return next !== undefined && !next.startsWith("-") && !unreadable(next);
+function unreadableField(
+  flag: string,
+  next: string | undefined,
+  quoted: boolean,
+): boolean {
+  if (unreadable(flag, quoted)) return true;
+  if (flag.includes("=")) return unreadable(flag.slice(0, flag.indexOf("=")), quoted);
+  return next !== undefined && !next.startsWith("-") && unreadable(next, quoted);
 }
 
 /** A bare token that states an HTTP verb, or undefined. */
@@ -318,8 +397,10 @@ export function isReadOnlyVerb(method: string): boolean {
  * the next word is not itself an option, so `-X` before `-f` states no method and
  * `-f` before `-X` still states a body. The alternative let an agent hide a method
  * flag behind the operand position of the flag in front of it.
+ *
+ * `quoted` is the argv arm's mark (see `unreadable`): the shell arm never passes it.
  */
-export function parseApiCall(argv: string[]): ApiCall {
+export function parseApiCall(argv: string[], quoted = false): ApiCall {
   let method: string | undefined;
   let hasBody = false;
   let endpoint: string | undefined;
@@ -338,7 +419,24 @@ export function parseApiCall(argv: string[]): ApiCall {
       // guess them (which also rules out reading a `$VARIABLE` as "not a verb").
       // Everywhere else (`--jq '…'`, a commit message, a field value) an unreadable
       // word is data the verdict never reads, so it cannot make a read a write.
-      if (unreadable(t)) {
+      if (unreadable(t, quoted)) {
+        unresolved = true;
+        continue;
+      }
+      // The two quote shapes a word can carry in the executor's list, kept apart.
+      // A word that MIXES a quote with an expansion byte (`$'repos/o/r/issues'`) is
+      // unreadable outright — the dollar test above needs a name character after the
+      // dollar, and a quote is not one, so the mixed shape is caught here. A word that
+      // is nothing but a quoted PATH (`quotedEndpointShape`) is the endpoint an agent
+      // pasted, and is read. `ESCAPE_OR_QUOTE` alone cannot make that distinction,
+      // because a whole-quoted path carries a quote byte too.
+      if (
+        quoted &&
+        (MIXED_QUOTE.test(t) ||
+          (ESCAPE_OR_QUOTE.test(t) && quotedEndpointShape(t) === undefined))
+      ) {
+        // A verb or endpoint the CLI will receive with its quotes or its escape byte on:
+        // unreadable, and never read as the word its inner text happens to spell.
         unresolved = true;
         continue;
       }
@@ -347,10 +445,15 @@ export function parseApiCall(argv: string[]): ApiCall {
         method = verb;
         continue;
       }
-      endpoint ??= t;
+      // A quoted ENDPOINT keeps its quotes in the WORD, not in this walk's view of it:
+      // `execFile` hands the CLI `'/projects/1/issues'` with the quotes intact, so the
+      // endpoint to match is what `quotedEndpointShape` sees inside them. Without this
+      // the token is neither a verb nor a path the tail test names, and the call walks
+      // out as a call with no endpoint at all.
+      endpoint ??= quoted && ESCAPE_OR_QUOTE.test(t) ? (quotedEndpointShape(t) ?? t) : t;
       continue;
     }
-    if (unreadable(t)) {
+    if (unreadable(t, quoted)) {
       // An unreadable FLAG word is not data the verdict reads and is not a verb
       // either: it is skipped without marking the call.
       continue;
@@ -358,19 +461,25 @@ export function parseApiCall(argv: string[]): ApiCall {
     const flag = methodFlagOf(t);
     if (flag !== undefined) {
       const nxt = argv[i + 1];
-      // An unreadable method operand states no method, and the stated method is one
-      // of the two positions an expansion decides: refuse rather than fall back to
-      // whichever CLI default happens to be the read.
       // An unreadable operand states no method: the CLI gets whatever the variable held,
       // and a call whose verb a `$VARIABLE` decides is not a read the door can vouch
       // for. It marks the call and sets NO method, so no view reads it as the GET its
       // own text never stated.
-      if (nxt !== undefined && !nxt.startsWith("-") && unreadable(nxt)) {
+      if (nxt !== undefined && !nxt.startsWith("-") && unreadable(nxt, quoted)) {
         unresolved = true;
         i += 1;
         continue;
       }
-      const m = methodOf(flag, t, isOperand(nxt) ? nxt : undefined);
+      if (nxt === undefined || nxt === "") {
+        // The flag is the LAST word the executor was handed, so nothing in this argv
+        // states the verb: the CLI falls back to its own default, and a default nobody
+        // typed is not a read a creation gate can vouch for. Marked like an unreadable
+        // operand — the caller refuses once the call names an issue endpoint — and no
+        // method is set, so no view reads the call as the GET its text never stated.
+        unresolved = true;
+        continue;
+      }
+      const m = methodOf(flag, t, isOperand(nxt, quoted) ? nxt : undefined);
       if (m.method !== undefined) method = m.method;
       i += m.span - 1;
       continue;
@@ -385,14 +494,14 @@ export function parseApiCall(argv: string[]): ApiCall {
       // `hasBody` is a monotone flag: once any word states a body, no later word can
       // take it back. `||`, not `=` — an overwrite made the LAST field flag decide a
       // call that several of them described.
-      if (bodyOperand(t, argv[i + 1])) hasBody = true;
+      if (bodyOperand(t, argv[i + 1], quoted)) hasBody = true;
       // A field whose NAME or VALUE the shell was going to write is decisive: the walk
       // marks it, and the caller refuses once the call names the collection.
-      if (unreadableField(t, argv[i + 1])) unresolved = true;
+      if (unreadableField(t, argv[i + 1], quoted)) unresolved = true;
     }
     // Consume the operand only when it is a real operand: a word starting with `-`
     // belongs to the next flag, and the endpoint is never any flag's value.
-    if (takesOperand(t) && isOperand(argv[i + 1])) i += 1;
+    if (takesOperand(t) && isOperand(argv[i + 1], quoted)) i += 1;
   }
   return { endpoint, method, hasBody, unresolved };
 }
@@ -400,10 +509,4 @@ export function parseApiCall(argv: string[]): ApiCall {
 /** The basename of a program word — the argv arm's comparison runs on this. */
 export function programName(word: string): string {
   return path.basename(word);
-}
-
-/** The two forge CLIs, compared on the basename the shell resolved. */
-export function isForgeCli(word: string): boolean {
-  const name = word.toLowerCase();
-  return name === "gh" || name === "glab" || name.endsWith("/gh") || name.endsWith("/glab");
 }

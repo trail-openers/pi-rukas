@@ -67,6 +67,7 @@ import {
   type ForgeApi,
   type ForgeCli,
   type Segment,
+  argvSegments,
   bareVerb,
   commandSegments,
   forgeSubcommand,
@@ -154,20 +155,11 @@ function normalisePath(path: string): string {
 }
 
 /**
- * Does this `…/api …` argv POST to the issues collection (or an issue-creating
- * child endpoint)? `cli` decides the method model: gh POSTs on any body flag,
- * glab only when a method says so.
- */
-export function postsToIssuesCollection(cli: ForgeCli, argv: string[]): boolean {
-  return verdict(cli, parseApiCall(argv), false);
-}
-
-/**
  * The same judgement for one `api` segment, carrying the grammar's own report that a
  * decisive word (the subcommand, the endpoint, the verb) was unreadable.
  */
 function segmentPosts(api: ForgeApi): boolean {
-  const call = parseApiCall(api.argv);
+  const call = parseApiCall(api.argv, api.quoted);
   // An unreadable word where the PATH belongs reads as "no endpoint", and "no endpoint"
   // is how the tail test says "not an issue call". The CLI receives the variable's
   // value at that exact position, so the call is refused whenever its OWN words name an
@@ -176,8 +168,11 @@ function segmentPosts(api: ForgeApi): boolean {
   // quoted `--jq` filter, a field's value) marks nothing, so the doctrine's backlog read
   // with a filter still runs.
   if (call.endpoint === undefined && (api.unresolved || call.unresolved)) {
-    return namesCollectionInWords(api);
+    return apiNamesCollection(api);
   }
+  // The same fail-closed question for the OTHER unreadable shape: the walk found an
+  // endpoint word it could not read, so it kept the bytes that made it unreadable and
+  // the tail test then matches nothing.
   return verdict(api.cli, call, api.unresolved);
 }
 
@@ -191,7 +186,7 @@ function segmentPosts(api: ForgeApi): boolean {
  * a field position says nothing about the endpoint. Method flags and their operands are
  * skipped for the same reason — `POST` is not a path.
  */
-function namesCollectionInWords(api: ForgeApi): boolean {
+function apiNamesCollection(api: ForgeApi): boolean {
   let expectingOperand = false;
   for (const t of api.argv) {
     if (t === "") continue;
@@ -204,7 +199,16 @@ function namesCollectionInWords(api: ForgeApi): boolean {
       continue;
     }
     if (bareVerb(t) !== undefined) continue;
-    if (issuesCollectionTail(normalisePath(decodeEndpoint(t)), api.cli) !== undefined) {
+    // Both shapes of an unreadable endpoint, and both are this walk's business. A
+    // WHOLLY-quoted endpoint arrives with its quotes as bytes only on the argv arm
+    // (`execFile` sends them), and `pathToken` is the same reading `verdict` applies —
+    // without it the quoted path is the one word neither the tail test nor this walk
+    // can name, and the call walks out unjudged. An endpoint whose bytes are an
+    // EXPANSION carries its quotes inside those bytes: `decodeURIComponent` leaves an
+    // undecodable run alone (the fail-closed side of a creation gate), so its own text
+    // still shows which collection the CLI is about to be pointed at.
+    const word = pathToken(t) ?? decodeEndpoint(t);
+    if (issuesCollectionTail(normalisePath(word), api.cli) !== undefined) {
       return true;
     }
   }
@@ -347,11 +351,13 @@ function unquoteLiteral(token: string): string | undefined {
  * The subcommand comparison is case-folded: `Glab API …` is the same call as
  * `glab api …`, and an option or verb copied out of a doc is often capitalised.
  */
-function forgeApiOf(segment: Segment | undefined): ForgeApi | undefined {
+function forgeApiOf(
+  segment: Segment | undefined,
+  quoted: boolean,
+): ForgeApi | undefined {
   if (segment === undefined) return undefined;
-  const api = forgeSubcommand(segment);
-  if (api === undefined || api.sub.toLowerCase() !== "api") return undefined;
-  return api;
+  const api = forgeSubcommand(segment, quoted);
+  return api !== undefined && api.sub.toLowerCase() === "api" ? api : undefined;
 }
 
 /**
@@ -364,27 +370,16 @@ function forgeApiOf(segment: Segment | undefined): ForgeApi | undefined {
  *
  * ## The two regexes this replaces, and the mutant that proves the replacement
  *
- * The shipped classifier was two regexes, one per forge, each anchored on one
- * endpoint spelling and each requiring the method or a field flag to sit behind
- * its own whitespace-delimited token:
- *
- *   - gh:   `api\s+(repos/[^\s]+)`  — a bare `o/r/issues`, a leading slash, or a
- *     version prefix matched nothing, so the call was never even considered;
- *   - glab: `api\s+(/projects/[^\s]+)/issues` — a bare project id, an encoded
- *     namespace, or a flag before the path likewise matched nothing.
- *
- * Restoring those two regexes in place of `parseApiCall` + `issuesCollectionTail`
- * is the mutant the golden table is red on, and the shapes it lets through are the
- * seven the issue names: bare project id, version prefix, encoded namespace,
- * missing leading slash, raw `-F` field, `--input` file, flag-before-path, and the
- * move/related-issue endpoint. Every one of those rows is held by this function and
- * missed by the regexes, which is what makes the table a test rather than a
- * transcription of the implementation.
- *
- * Quoting is the eighth shape, and `bash-argv-tokens.ts` owns the reasoning for it:
- * `glab api '/projects/1/issues' -X POST` is what `glab api --help` documents and
- * what an agent pastes, and the general stripper takes the one argument that decides
- * the verdict.
+ * Restoring the two shipped regexes — gh `api\s+(repos/[^\s]+)` and glab
+ * `api\s+(/projects/[^\s]+)/issues`, each anchored on one endpoint spelling and each
+ * needing its method or field flag behind a whitespace-delimited token — in place of
+ * `parseApiCall` + `issuesCollectionTail` is the mutant the golden table is red on. The
+ * shapes it lets through are the eight the issue names: bare project id, version prefix,
+ * encoded namespace, missing leading slash, raw `-F` field, `--input` file,
+ * flag-before-path, the move/related-issue endpoint, and a wholly-quoted path (what
+ * `glab api --help` documents and the general stripper deletes — see
+ * `bash-argv-tokens.ts`). Every one is held by this function and missed by the regexes,
+ * which is what makes the table a test rather than a transcription of the implementation.
  */
 export function createsIssueViaRest(command: string, argv?: string[]): string | undefined {
   // The argv arm is the forge exec seam's own call shape (`execp(cmd, { argv })`
@@ -396,42 +391,46 @@ export function createsIssueViaRest(command: string, argv?: string[]): string | 
   if (argv !== undefined) {
     // The shape the executor takes (`ForgeArgvCmd`): `cmd` names the executable and
     // `argv` carries its arguments INCLUDING the argv[0] the child sees, so `command`
-    // is a duplicate of `argv[0]` whenever `argv` spells the whole call. Prepending
-    // the cmd there read the executable twice, the subcommand landed on the
-    // duplicate, and `glab api /projects/1/issues -X POST` answered "not an api" —
-    // the exec-seam shape this arm exists to judge. The comparison is by BASENAME:
-    // `cmd` is what `execFile` resolves (`/usr/local/bin/glab`) and `argv[0]` is what
-    // the child sees (`glab`), and requiring them to be byte-equal read the
-    // absolute-path shape as arguments-only, so the program appeared twice and the
-    // subcommand never did.
+    // duplicates `argv[0]` whenever `argv` spells the whole call — prepending it read the
+    // executable twice and the subcommand landed on the duplicate. The comparison is by
+    // BASENAME, because `cmd` is what `execFile` resolves (`/usr/local/bin/glab`) while
+    // `argv[0]` is what the child sees (`glab`).
     const tokens =
       argv.length > 0 && programName(argv[0] ?? "") === programName(command)
         ? argv
         : [command, ...argv];
-    // `simpleCommands` wants a command LINE, and `argv` already IS the word list the
-    // executor hands `execFile` — so it is joined and read once, with the same
-    // wrapper pass the shell arm gets.
-    const api = forgeApiOf(commandSegments(tokens.join(" "), identity)[0]);
-    return api !== undefined && segmentPosts(api) ? `${api.cli} api` : undefined;
+    // The list is judged as a list, never rejoined into a command line: joining puts
+    // the executor's OWN words back through a shell reader that has to guess where one
+    // argument ends, so `sh -c "glab api …"` re-splits, the carrier reads `glab` as the
+    // code it runs, and the write goes out. The boundaries are already facts in the list,
+    // so `argvSegments` reads them there and every segment is judged.
+    for (const segment of argvSegments(tokens, argvUnquoted)) {
+      const api = forgeApiOf(segment, true);
+      if (api === undefined) continue;
+      if (segmentPosts(api)) return `${api.cli} api`;
+      // Fail closed on a decisive word the grammar could not read: `execFile` gets those
+      // bytes verbatim, so a call whose readable words name a collection is not a read
+      // this session can vouch for.
+      if ((api.unresolved || parseApiCall(api.argv, true).unresolved) && apiNamesCollection(api)) {
+        return `${api.cli} api`;
+      }
+    }
+    return undefined;
   }
-  // Every view of every segment is judged. The two views read the same command for
-  // different reasons — `commandSegments` reaches the program through a runner prefix
-  // or an interpreter payload, `tokenisedSegments` merges bash's fragments and names
-  // the words an expansion wrote — and a command is refused if EITHER view says it
-  // posts. The other direction matters just as much: a view that loses the endpoint
-  // (a quoted payload, an inert token) reports no endpoint, and "no endpoint" is
-  // never a pass for the view that has it.
+  // Every view of every segment is judged: the two views read the same command for
+  // different reasons (see `segmentViews`), and a command is refused if EITHER view
+  // says it posts — while a view that lost the endpoint never vouches for a read the
+  // other view has.
   for (const segment of segmentViews(command)) {
-    const api = forgeApiOf(segment);
+    const api = forgeApiOf(segment, false);
     if (api === undefined) {
       // A segment whose program position cannot be resolved, but which spells a
       // forge CLI followed later by `api`, states nothing about its own program: it
       // is refused rather than excused.
       if (unresolvedProgram(segment)) return `${segment.program} api`;
       // The grammar read no `api` call, but a decisive word of this segment was
-      // unreadable and the segment does name the collection: the verb, the method or
-      // the path was a `$VARIABLE`, and the door does not get to conclude "not a
-      // creation" from a word it could not read.
+      // unreadable and the segment names the collection: the door does not conclude
+      // "not a creation" from a word it could not read.
       if (segment.unresolved >= 0 && namesIssuesPath(segment)) return `${segment.program} api`;
       continue;
     }
@@ -445,30 +444,27 @@ export function createsIssueViaRest(command: string, argv?: string[]): string | 
   return undefined;
 }
 
-/** A token that is its own content: the argv arm has no quoting to resolve. */
-const identity: QuotedRun = (inner) => inner;
+/**
+ * The token view of the argv arm: a token is its own content. Quote bytes are the
+ * argv arm's own business — `execFile` sends them, so a decisive token still wrapped
+ * in quotes states nothing this session can read, and `unreadable`/`pathToken` refuse
+ * or read it accordingly.
+ */
+const argvUnquoted: QuotedRun = (inner) => inner;
 
 /**
  * The segments of one command line, judged on the union of the two readings.
  *
- * Two views, for the two things a segment needs. `commandSegments` (via
- * `simpleCommands` + `unwrap`) is what reaches the program position through every
- * runner prefix; `tokenisedSegments` is what carries the tokenizer's report of an
- * unresolvable word and its fragment merge. A command is judged on every segment
- * either view found, so neither pass can lose the endpoint the other saw — and a
- * refusal in either is enough, which is the direction a creation gate takes.
+ * `tokenisedSegments` is the view whose words are what bash hands the CLI (fragments
+ * merged, quoted content resolved) and carries the tokenizer's unreadable-word report;
+ * `quotedRawSegments` is the raw word list, which keeps a quoted operand as ONE word
+ * holding its own text — the shape an interpreter payload such as `bash -c 'glab api
+ * …'` survives in — and marks every word that came out of a quoted run it cannot read,
+ * so a mark in a decisive position is a refusal. A command is judged on every segment
+ * either view found, and a refusal in either is enough: the direction a creation gate
+ * takes.
  */
 function segmentViews(command: string): Segment[] {
-  // Both readings, judged together. `tokenisedSegments` is the view whose words are what
-  // bash hands the CLI (fragments merged, quoted content resolved); the raw word list is
-  // `simpleCommands` + `unwrap`, which carries a quoted operand as ONE word holding its own
-  // text — the shape an interpreter payload such as `bash -c 'glab api …'` survives in. A
-  // command is refused if either reading says it posts. That raw view also drops the QUOTES
-  // around a run and keeps its text, so a quoted run can leave `$GET` where the verb belongs
-  // — bytes nobody typed, which no read of the command may vouch for; `quotedRawSegments`
-  // marks those words and a mark in a decisive position is a refusal. The tokenizer view
-  // resolves a run that is only a literal word (`'GET'`, `$'POST'`) or a path, so those
-  // calls are judged on their bytes there and the raw mark decides nothing.
   return [...tokenisedSegments(command, inertRun), ...quotedRawSegments(command, inertRun)];
 }
 

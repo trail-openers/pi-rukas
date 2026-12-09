@@ -55,10 +55,6 @@ export const INERT = new Set([INERT_EMPTY, INERT_OTHER]);
 /** The token standing for a command separator, so a segment boundary survives tokenizing. */
 export const SEPARATOR = "\u0000sep";
 
-/** A command that carries no quote at all, or one whose quoted run closed. */
-const NO_QUOTE = /^[^'"]*$/;
-const CLOSED_RUN = /['"][^'"]*['"]/;
-
 /** An expansion no token-level read can resolve: `$VAR`, `${…}`, `$(…)`, a backtick. */
 const EXPANSION = /\$\{|\$\(|\$[A-Za-z_]|`/;
 
@@ -310,17 +306,4 @@ function closingRun(src: string, open: number, quote: string): number {
     else if (ch === quote) return i;
   }
   return -1;
-}
-
-/**
- * The argument list bash would hand the CLI, as the classifier needs it.
- *
- * Kept as the plain-token view for callers that only want the words; the issue
- * classifier uses `tokenise`, which also reports the first unreadable word.
- */
-export function shellTokens(raw: string, unquote: QuotedRun): string[] {
-  // Nothing quoted, or quoting that does not parse: the raw split, which is the
-  // fail-closed direction a creation gate wants (see the module header).
-  if (NO_QUOTE.test(raw) ? false : !CLOSED_RUN.test(raw)) return raw.split(/\s+/);
-  return tokenise(raw, unquote).tokens;
 }

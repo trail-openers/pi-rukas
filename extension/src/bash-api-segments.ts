@@ -33,13 +33,91 @@ const quoteWord = (w: string): string => `'${w.replace(/'/g, "'\\''")}'`;
  * position the prefix rule covers (it drops assignments only at the head and knows
  * nothing of this harness's verbose runner), so the program word comes from
  * `commandWord`, which runs that rule over the unwrapped list.
+ *
+ * The control words are stripped BEFORE that rule runs, because `for i in 1 2; do gh
+ * api …; done` reaches here as the word list `do gh api …`: `unwrap`'s keyword pass is
+ * a `while` loop that only consumes a leading word while the next word is a known
+ * wrapper, and `gh` is not one, so `do` survives into the program position and the
+ * forge CLI is never the program at all. A reserved word standing where the program
+ * belongs is not the program — the NEXT word is.
  */
 function unwrapWords(words: string[]): UnwrappedArgs {
-  const { argv, split } = unwrap(words);
+  const { argv, split } = unwrap(stripControlWords(words));
   if (argv.length === 0) return { argv, split };
   const rest = argv.slice(commandPrefixLength(argv));
   return { argv: rest.length > 0 ? rest : argv, split };
 }
+
+/**
+ * The shell reserved words that prefix a simple command.
+ *
+ * `fi` and `done` are deliberately NOT here: they END a compound command, so a word
+ * list that opens with one has no command to judge (`done` is the residue of
+ * `… ; done`), and stripping it would read whatever follows as a command. `in` is not
+ * here either — it is the loop variable separator, so `for i in gh api …` would lose
+ * the word `in` and read `gh` as the program of a word list bash never runs.
+ */
+const CONTROL_WORDS = new Set([
+  "!",
+  "{",
+  "}",
+  "if",
+  "then",
+  "else",
+  "elif",
+  "do",
+  "while",
+  "until",
+]);
+
+/**
+ * The leading control words of one word list, plus the unspaced brace group.
+ *
+ * Stripping is one-way and stops at the first word that is not a control word: only
+ * the PROGRAM position is what a control word occupies, and a word that merely equals
+ * one later in the list (`gh issue create -m do`) is an argument.
+ *
+ * `{glab api …;}` is the shape a word-list strip cannot see on its own: bash requires
+ * space after `{`, so `{glab` is ONE word — neither a separator nor a known program —
+ * and the whole group vanishes from the door. The leading word therefore also has its
+ * own group brace trimmed, which is safe precisely because bash makes a brace a
+ * delimiter only when whitespace follows it: `{glab` becomes `glab`, and gh's endpoint
+ * placeholder `/repos/o/r/issues/{N}` — every `gh api`/`glab api` doctrine example —
+ * has a letter after its `{` and keeps its word. The trailing `}` needs no handling:
+ * `simpleCommands` already cuts `…;}` into its own word, which the loop above strips.
+ */
+function stripControlWords(words: string[]): string[] {
+  let start = 0;
+  while (start < words.length && CONTROL_WORDS.has(words[start] ?? "")) start++;
+  if (start === words.length) return words;
+  const head = words[start] ?? "";
+  const tail = words[words.length - 1] ?? "";
+  // The `{glab api …;}` group: bash requires space after `{`, so `{glab` is ONE word
+  // and the whole group is invisible to every program-position rule. A word that OPENS
+  // with a brace and does not close one cannot be a path placeholder — `/issues/{N}`
+  // closes — so its brace is the group's and comes off.
+  const headTrimmed =
+    head.length > 1 && head[0] === "{" && !head.includes("}") ? head.slice(1) : head;
+  // The trailing brace needs the delimiter test instead: `…;}` is already its own word
+  // and `title=x}` is a field value whose brace is not a delimiter at all. Only a brace
+  // that bash itself could have read as one — whitespace or a separator on its inner
+  // side, and no `{` anywhere in the word — comes off.
+  const tailTrimmed =
+    tail.length > 1 &&
+    tail[tail.length - 1] === "}" &&
+    !tail.includes("{") &&
+    BRACE_BOUNDARY.test(tail[tail.length - 2] ?? "")
+      ? tail.slice(0, -1)
+      : tail;
+  if (headTrimmed === head && tailTrimmed === tail) return words.slice(start);
+  const out = words.slice(start);
+  out[0] = headTrimmed;
+  out[out.length - 1] = tailTrimmed;
+  return out;
+}
+
+/** What bash requires on the inner side of a group brace: whitespace or a separator. */
+const BRACE_BOUNDARY = /[\s;&|()<>]/;
 
 /** The unwrapped words of one segment, or the `env -S` payload split. */
 interface UnwrappedArgs {
@@ -160,8 +238,51 @@ export function quotedRawSegments(raw: string, unquote: QuotedRun): Segment[] {
  * The `unresolved` index comes from the tokenizer, so a word whose bytes bash would
  * rewrite (`$VAR`, `$(…)`, a backtick) survives as a refusal rather than as text.
  */
+/**
+ * The segments of a word list the executor will hand `execFile`, cut at the separator
+ * WORDS the list itself carries (`;`, `&&`, `||`, `|`).
+ *
+ * The argv arm cannot join its list and read it back through the shell reader: joining
+ * destroys the argument boundaries, and an interpreter operand such as
+ * `sh -c "glab api …"` then re-splits so that the carrier reads the wrong word as the
+ * code it runs, and the forge call is lost. The boundaries are already facts in the
+ * list, so they are read here rather than guessed at again.
+ */
+export function argvSegments(tokens: string[], unquote: QuotedRun): Segment[] {
+  const out: Segment[] = [];
+  let current: string[] = [];
+  const flush = (): void => {
+    if (current.length === 0) return;
+    // The mark is the INDEX of the first unreadable word, never the word itself: the
+    // policy half matches words by identity across the two views, so substituting a
+    // placeholder here would mark every other word that carries the same placeholder
+    // (a quoted `--jq` program in the doctrine's own read) as unreadable too.
+    const mark = current.findIndex((t) => INERT.has(t));
+    pushSegment(out, current, unquote, mark);
+    current = [];
+  };
+  for (const t of tokens) {
+    if (t === ";" || t === "&&" || t === "||" || t === "|" || t === "&") flush();
+    else current.push(t);
+  }
+  flush();
+  return out;
+}
+
 export function tokenisedSegments(raw: string, unquote: QuotedRun): Segment[] {
-  const { tokens, unresolved } = tokenise(raw, unquote);
+  const { tokens, unresolved: expansionAt } = tokenise(raw, unquote);
+  // A control word the segment builder is about to strip must not take the
+  // tokenizer's unreadable mark with it: `do $PROGRAM api …` names no readable
+  // program, and the door refuses that rather than reading the segment as clean.
+  // So a mark that lands on a control word moves to the word the shell would have
+  // put in that slot — the next one — which is the word `pushSegment` now reads as
+  // the program.
+  const shift = (i: number): number => {
+    let k = i;
+    while (CONTROL_WORDS.has(tokens[k] ?? "")) k++;
+    return k;
+  };
+  const unresolved = expansionAt === -1 ? -1 : shift(expansionAt);
   const out: Segment[] = [];
   let current: string[] = [];
   let start = 0;
@@ -177,6 +298,7 @@ export function tokenisedSegments(raw: string, unquote: QuotedRun): Segment[] {
       start = i + 1;
       continue;
     }
+    if (CONTROL_WORDS.has(t)) continue;
     if (current.length === 0) start = i;
     current.push(t);
   }
