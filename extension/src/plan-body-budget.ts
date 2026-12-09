@@ -1,6 +1,3 @@
-import { sectionLines } from "./plan-pi-spec-descriptor.ts";
-import { PI_SPEC_HEADING, PI_SPEC_READINESS_PREFIX } from "./plan-pi-spec.ts";
-import { PROVENANCE_MARKER_PREFIX } from "./plan-provenance.ts";
 /**
  * plan-body-budget — the byte budget a filed issue BODY may carry, and the two
  * bodies a filing sends when the drafted spec is over it.
@@ -36,6 +33,9 @@ import { PROVENANCE_MARKER_PREFIX } from "./plan-provenance.ts";
  * the comment is never a second source of truth.
  */
 import { MAX_CRITERIA } from "./pi-spec-map.ts";
+import { sectionLines } from "./plan-pi-spec-descriptor.ts";
+import { PI_SPEC_HEADING, PI_SPEC_READINESS_PREFIX } from "./plan-pi-spec.ts";
+import { PROVENANCE_MARKER_PREFIX } from "./plan-provenance.ts";
 import { AC_FALLBACK } from "./plan-validate.ts";
 import { trace } from "./trace.ts";
 /**
@@ -98,6 +98,9 @@ function fitBlock(block: string): string {
   } catch {
     return block;
   }
+  // Only a JSON OBJECT is a block this may rewrite: an array or a scalar carrying a
+  // `criteria` field is not a contract, and spreading one would invent a shape.
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return block;
   const criteria = (parsed as { criteria?: unknown }).criteria;
   if (!Array.isArray(criteria) || criteria.length <= COMPACT_BLOCK_CRITERIA_MAX) return block;
   const kept = JSON.stringify({
@@ -230,10 +233,12 @@ function specBlockOf(body: string): string {
   // The cap is applied HERE rather than where the parts are joined: the block is
   // read as one string by every caller, so a block trimmed downstream would leave
   // this function answering something other than what the description carries.
-  return fitBlock(`${lines
-    .slice(0, closes + 1)
-    .join("\n")
-    .trimEnd()}${tail}`);
+  return fitBlock(
+    `${lines
+      .slice(0, closes + 1)
+      .join("\n")
+      .trimEnd()}${tail}`,
+  );
 }
 
 /** The heading line of a section, and every line under it. */
@@ -293,15 +298,15 @@ function pointerLine(criteriaMoved: number, marker: string): string {
 function provenanceWrapper(body: string): { first: string; last: string; inner: string } {
   const lines = body.split("\n");
   const first = lines[0]?.trim() ?? "";
-  const last = lines[lines.length - 1]?.trim() ?? "";
-  const hasMarker = last.startsWith(PROVENANCE_MARKER_PREFIX) && last.endsWith("-->");
+  const markerAt = lines.findIndex((l) => l.trim().startsWith(PROVENANCE_MARKER_PREFIX));
+  const hasMarker = markerAt >= 0;
   if (!hasMarker) return { first: "", last: "", inner: body };
-  const hasLine = /^_.*_$/.test(first) && first.length > 2;
+  const hasLine = /^_.*_$/.test(first) && first.length > 2 && markerAt > 0;
   return {
     first: hasLine ? first : "",
-    last,
+    last: lines.slice(markerAt).join("\n").trim(),
     inner: lines
-      .slice(hasLine ? 1 : 0, lines.length - 1)
+      .slice(hasLine ? 1 : 0, markerAt)
       .join("\n")
       .trim(),
   };
@@ -389,7 +394,19 @@ function wrapperBytes(wrap: { first: string; last: string }): number {
   );
 }
 
-/** Put the provenance lines back where the drafted body had them: first, and last. */
+/**
+ * Put the provenance lines back where the drafted body had them: first, and last.
+ *
+ * Anything the drafter appended AFTER its provenance marker (a compaction note, a
+ * NEVER-CLAIM disclosure) travels with the tail line, not before it: the marker line
+ * must stay the last line of the description a reader sees, and a note appended above
+ * it would push the attribution out of the position every reader and every test looks
+ * for. Under the budget the body is returned UNCHANGED, so this function's only job is
+ * to rebuild what the compact path assembled.
+ */
+/**
+ * Put the provenance lines back where the drafted body had them: first, and last.
+ */
 function wrapAround(wrap: { first: string; last: string }, inner: string): string {
   const head = wrap.first === "" ? "" : `${wrap.first}\n\n`;
   const tail = wrap.last === "" ? "" : `\n\n${wrap.last}`;

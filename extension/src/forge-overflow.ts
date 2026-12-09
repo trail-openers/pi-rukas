@@ -25,14 +25,40 @@ export function overflowMarker(): string {
   return "[pi-rukas: full spec]";
 }
 
-/** The overflow comment a filing posts: the marker line, then the full text. */
+/**
+ * The comment's own text: the marker line, then EVERY byte of the full drafted spec.
+ *
+ * The marker is transport framing — the line that says "this comment is the rest of
+ * the ticket's contract, written by its author" — and everything after it is the
+ * body verbatim, written by ONE writer on each side of the seam. `full` is the
+ * drafted text and nothing else: a comment that carried a heading, a rewrite or a
+ * note of its own could not be reassembled into the bytes the operator reviewed,
+ * which is the equivalence AC10 pins.
+ */
 export function overflowComment(full: string): string {
-  return `${overflowMarker()}\n\n${full}`;
+  return `${overflowMarker()}
+
+${full}`;
 }
 
 /** Is this comment text one of ours? */
 export function hasOverflowMarker(text: string): boolean {
   return text.trimStart().startsWith(overflowMarker());
+}
+
+/**
+ * The comment's own text, with the marker line removed.
+ *
+ * The marker is TRANSPORT FRAMING — the line that says "this comment is the rest of
+ * the ticket's contract, written by its author" — and it is not part of the contract
+ * itself. A reassembly that kept it would hand the builder a byte string no single
+ * body ever contained, and the split filing would parse differently from the same
+ * spec filed whole, which is the equivalence the read exists to guarantee.
+ */
+export function withoutMarkerLine(text: string): string {
+  const trimmed = text.trimStart();
+  if (!trimmed.startsWith(overflowMarker())) return text;
+  return trimmed.slice(overflowMarker().length).replace(/^\s+/, "");
 }
 
 /** One comment row of either forge's thread reply. */
@@ -134,6 +160,6 @@ function glAuthor(o: Record<string, unknown>): string | undefined {
  * reader, so a spec split across two writes parses identically to one write.
  */
 export function issueText(body: string, marked: string[]): string {
-  const parts = marked.map((m) => m.trim()).filter((m) => m !== "");
+  const parts = marked.map((m) => withoutMarkerLine(m)).filter((m) => m.trim() !== "");
   return parts.length === 0 ? body : `${body}\n\n${parts.join("\n\n")}`;
 }

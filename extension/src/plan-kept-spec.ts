@@ -151,10 +151,7 @@ export async function discardKeptSpec(file: string): Promise<void> {
  * the newest kept draft of the same title is the one the failed filing wrote, and
  * "newest" is decided by mtime because the suffix's tail is random.
  */
-export async function findKeptSpec(
-  repoRoot: string,
-  title: string,
-): Promise<string | undefined> {
+export async function findKeptSpec(repoRoot: string, title: string): Promise<string | undefined> {
   const dir = keptSpecDir(repoRoot);
   const names = await readdir(dir).catch(() => [] as string[]);
   const prefix = `${slugOf(title)}-`;

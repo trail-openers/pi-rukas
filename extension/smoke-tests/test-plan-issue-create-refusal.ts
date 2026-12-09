@@ -187,7 +187,7 @@ const resolver = (forge: Forge) => () => Promise.resolve(forge);
   assert(r.url === "https://github.com/test/test/issues/1", "the retried filing filed ONE issue");
   assert(comments.length === 1, "and posted ONE full-text comment");
   assert(
-    comments[0]?.startsWith(overflowMarker()),
+    comments[0]?.startsWith(overflowMarker()) === true,
     "the comment carries the fixed marker line",
   );
   assert(

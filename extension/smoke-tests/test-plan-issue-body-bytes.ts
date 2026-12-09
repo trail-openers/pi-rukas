@@ -255,7 +255,7 @@ const repo = await mkdtemp(`${tmpdir()}/plan-2940-`);
   );
   assert(comments.length === 1, "the full text was posted as the issue's first comment");
   assert(
-    comments[0]?.body.startsWith(MARKER),
+    comments[0]?.body.startsWith(MARKER) === true,
     "the comment opens with the fixed marker line",
   );
   assert(

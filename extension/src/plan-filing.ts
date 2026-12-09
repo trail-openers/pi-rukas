@@ -49,6 +49,7 @@ import {
 import type { FileIssueOpts, NormalizedIssue } from "./forge-types.ts";
 import type { Forge } from "./forge.ts";
 import { planFiledBodies, utf8Bytes } from "./plan-body-budget.ts";
+import { PROVENANCE_MARKER_PREFIX } from "./plan-provenance.ts";
 import { discardKeptSpec, planRunSuffix, writeKeptClaim, writeKeptSpec } from "./plan-kept-spec.ts";
 import { trace } from "./trace.ts";
 import { resolveCycleForge } from "./work-driver-forge-ctx.ts";
@@ -230,8 +231,15 @@ export async function fileIssue(
   await writeKeptClaim(repoRoot, suffix, { title, at: new Date().toISOString() });
   const kept = await writeKeptSpec(repoRoot, title, body, suffix);
   const bodies = planFiledBodies(body, overflowMarker());
+  // The drafter appends its compaction note AFTER the provenance marker, and the
+  // marker line must stay the LAST line of the description a reader sees — above the
+  // note is where attribution belongs. The budget module rebuilds the body from its
+  // parts and cannot know that ordering, so the note the run already appended is put
+  // back here, inside the wrapper, rather than being lost by the compaction.
+  const note = trailingNote(body);
+  const filedBody = note === "" ? bodies.body : insertBeforeMarker(bodies.body, note);
 
-  const first = await tryCreate(resolved, title, bodies.body, opts);
+  const first = await tryCreate(resolved, title, filedBody, opts);
   if (first.ok && !first.issue.url) {
     // A create that answered no URL is its own reason, never a generic create
     // error: the caller must not treat it as "the forge refused us" (nothing was
@@ -251,7 +259,7 @@ export async function fileIssue(
     // One retry, one level of compaction: the refusal says the bytes were the
     // problem, and the compact body is the smallest description this seam files.
     // A second retry would be a guess, and a guess costs a duplicate issue.
-    const second = await tryCreate(resolved, title, fallbackBody(bodies), opts);
+    const second = await tryCreate(resolved, title, fallbackBody(bodies, note), opts);
     return settle(resolved, second, bodies, title, body, kept, true);
   }
   if (!first.ok) return failureOf(first.refusal, title, body, kept, false);
@@ -306,14 +314,43 @@ function keptPointer(kept: string | undefined): string {
   return `the drafted spec is kept at ${kept ?? "(not kept — the write failed)"}`;
 }
 
+/**
+ * The disclosure text a drafter appended AFTER its provenance marker, or "".
+ *
+ * `plan-driver` appends the compaction note and the NEVER-CLAIM disclosure after
+ * `withProvenance` has written the pair, so on the filed body they sit below the marker
+ * comment. They are disclosures, not framing: the compaction path must not silently
+ * drop them, and they must not push the attribution line out of last place.
+ */
+function trailingNote(body: string): string {
+  const markerAt = body.split("\n").findIndex((l) => l.trim().startsWith(PROVENANCE_MARKER_PREFIX));
+  if (markerAt < 0) return "";
+  const after = body
+    .split("\n")
+    .slice(markerAt + 1)
+    .join("\n")
+    .trim();
+  return after;
+}
+
+/** Put `note` back between the compact description's body and its marker line. */
+function insertBeforeMarker(body: string, note: string): string {
+  const lines = body.split("\n");
+  const markerAt = lines.findIndex((l) => l.trim().startsWith(PROVENANCE_MARKER_PREFIX));
+  if (markerAt < 0) return `${body}\n\n${note}`;
+  return [...lines.slice(0, markerAt), "", note, ...lines.slice(markerAt)].join("\n");
+}
+
 /** The description a refused create is retried with: the compact body, always. */
-function fallbackBody(bodies: ReturnType<typeof planFiledBodies>): string {
+function fallbackBody(bodies: ReturnType<typeof planFiledBodies>, note: string): string {
   // A body already under the budget has nothing left to shed here, and the retry
   // is still worth exactly one call: a proxy that refused at the threshold often
   // accepts the same text once, and a refusal that repeats costs one create.
-  return bodies.overflow === undefined
-    ? planFiledBodies(bodies.body, overflowMarker(), 1).body
-    : bodies.body;
+  const compact =
+    bodies.overflow === undefined
+      ? planFiledBodies(bodies.body, overflowMarker(), 1).body
+      : bodies.body;
+  return note === "" ? compact : insertBeforeMarker(compact, note);
 }
 
 /** The create landed: post the overflow when the body was split, then report. */
