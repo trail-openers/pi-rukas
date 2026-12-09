@@ -155,11 +155,11 @@ REST endpoint `/repos/{owner}/{repo}/issues/{number}` avoids GraphQL `projectCar
 For multiple issues, two separate bare tool calls:
 
 1. Derive `{owner}` and `{repo}` from `git remote get-url origin` (same as above).
-2. List open issues. PM and ops only — a helper lists with `forge_read` (`issue_list`).
+2. List open issues with the `issue list` verb — not the REST collection. PM and ops only — a helper lists with `forge_read` (`issue_list`).
 
    ```bash
    # PM and ops only — the helper's listing is `forge_read` (`issue_list`).
-   gh api repos/{owner}/{repo}/issues -f state=open -f per_page=100
+   gh issue list --state open --limit 100 --json number,title --jq '.[] | "\(.number): \(.title)"'
    ```
 
-Read the JSON response and extract `number` + `title` per entry from the tool result — no `jq` pipe needed. Use for listing issues when `gh issue list` encounters `projectCards` deprecation errors; a helper lists the same rows with `forge_read`.
+Read the rows straight from the tool result. Use this when `gh issue list` itself is unavailable; a helper lists the same rows with `forge_read`. **Never** list through `gh api repos/{owner}/{repo}/issues -f state=open`: a `-f`/`-F` body flag makes `gh api` POST, so that command files an issue instead of reading one, and the issue-creation guard refuses it. The single-issue REST fallback above (`…/issues/{number}`, no body flag) is a GET and stays allowed.
