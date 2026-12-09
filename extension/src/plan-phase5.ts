@@ -110,7 +110,7 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
         }
         const gate = await labelGate(labels, forge);
         if (gate) return { failure: gate };
-        return fileIssue(args.title, args.finalBody, () => Promise.resolve(forge), {
+        return fileIssue(args.repoRoot, args.title, args.finalBody, () => Promise.resolve(forge), {
           labels,
         });
       });

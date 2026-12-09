@@ -197,8 +197,14 @@ async function tryComment(forge: Forge, number: number, full: string): Promise<s
  * silently). The adapter renders one `--label` per label on gh, `--label a,b`
  * on glab, and the created issue's number travels back on the result so a
  * caller does not have to parse the URL itself.
+ *
+ * `repoRoot` is the project the filing belongs to: it is where the kept spec and
+ * its claim marker are written (under the same git-excluded kept-artefact tree as
+ * the dropped-items file), so the path the report names is a path in the tree the
+ * operator is holding, not in whatever directory the process happened to start in.
  */
 export async function fileIssue(
+  repoRoot: string,
   title: string,
   body: string,
   resolveForge: () => Promise<Forge | undefined>,
@@ -221,8 +227,8 @@ export async function fileIssue(
   // suffix for everything this filing writes — the claim marker and the kept spec
   // — so two filings in flight cannot land on one another's files.
   const suffix = planRunSuffix();
-  await writeKeptClaim(suffix, { title, at: new Date().toISOString() });
-  const kept = await writeKeptSpec(title, body, suffix);
+  await writeKeptClaim(repoRoot, suffix, { title, at: new Date().toISOString() });
+  const kept = await writeKeptSpec(repoRoot, title, body, suffix);
   const bodies = planFiledBodies(body, overflowMarker());
 
   const first = await tryCreate(resolved, title, bodies.body, opts);
@@ -253,7 +259,10 @@ export async function fileIssue(
   // The filing landed: the rerun has nothing to recover, and a file left behind
   // here would file a COMPLETED plan's stale draft to a later run.
   if (done.url !== undefined && kept !== undefined) await discardKeptSpec(kept);
-  return done;
+  // The kept path is named on the SUCCESS arm too: the description may be a
+  // compaction of these bytes, and a reader of the ticket is owed the file that
+  // holds the uncompacted text the operator reviewed.
+  return kept === undefined || done.keptSpec !== undefined ? done : { ...done, keptSpec: kept };
 }
 
 /** The suffix a retried create adds to a failure's detail. */

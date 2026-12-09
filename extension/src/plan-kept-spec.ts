@@ -33,7 +33,7 @@
  * directory, under one writer (`work-driver-git-exclude.ts`).
  */
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { DROPPED_ARTIFACT_DIR } from "./plan-dropped-budget.ts";
 import { trace } from "./trace.ts";
 import { ensureGitExclude } from "./work-driver-git-exclude.ts";
@@ -43,9 +43,18 @@ export function planRunSuffix(): string {
   return `${String(process.pid)}.${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** Where kept specs live: beside the other kept plan artefacts, under `.pi/`. */
-export function keptSpecDir(): string {
-  return join(DROPPED_ARTIFACT_DIR, "plan-kept");
+/** Where kept specs live: beside the other kept plan artefacts, under `.pi/`.
+ *
+ * The kept-artefact directory is project-relative, so the tree it sits in is a
+ * parameter. A RELATIVE root is refused rather than honoured: the caller's cwd is
+ * nobody's notion of the project, and a relative override under a name that reads
+ * as absolute is the bug class this module exists to avoid. */
+export function keptSpecDir(repoRoot: string): string {
+  if (repoRoot.trim() === "" || !isAbsolute(repoRoot)) {
+    trace(`plan-kept-spec: refusing the relative project root "${repoRoot}"`);
+    return join(process.cwd(), DROPPED_ARTIFACT_DIR, "plan-kept");
+  }
+  return join(repoRoot, DROPPED_ARTIFACT_DIR, "plan-kept");
 }
 
 /** A title → a filename slug; the human half of "findable from the report". */
@@ -68,12 +77,13 @@ interface KeptFile {
 }
 
 /** The directory, created on demand. A directory we cannot make is no kept file. */
-async function ensureDir(): Promise<boolean> {
+async function ensureDir(repoRoot: string): Promise<boolean> {
+  const dir = keptSpecDir(repoRoot);
   try {
-    await mkdir(keptSpecDir(), { recursive: true });
+    await mkdir(dir, { recursive: true });
     return true;
   } catch (err) {
-    trace(`plan-kept-spec: cannot create ${keptSpecDir()} (${(err as Error).message})`);
+    trace(`plan-kept-spec: cannot create ${dir} (${(err as Error).message})`);
     return false;
   }
 }
@@ -84,23 +94,28 @@ async function ensureDir(): Promise<boolean> {
  * filing that could not keep is still a filing, and the report says so.
  */
 export async function writeKeptSpec(
+  repoRoot: string,
   title: string,
   spec: string,
   suffix: string,
 ): Promise<string | undefined> {
-  if (!(await ensureDir())) return undefined;
-  const file = join(keptSpecDir(), `${slugOf(title)}-${suffix}.json`);
+  if (!(await ensureDir(repoRoot))) return undefined;
+  const file = join(keptSpecDir(repoRoot), `${slugOf(title)}-${suffix}.json`);
   const payload: KeptFile = { v: 1, title, spec, writtenAt: Date.now() };
   try {
     await writeFile(file, JSON.stringify(payload));
-    // Same excluded tree the dropped-items artefact uses, so a kept spec never
-    // dirties the project's `git status` for the /work branch step.
-    await ensureGitExclude(process.cwd(), [`${DROPPED_ARTIFACT_DIR}/`]);
-    return file;
+    // The kept file must EXIST before the path is named: a report that points at a
+    // file the write never produced is the false promise this module exists to
+    // remove, and a caller has no way to tell the two apart. So the name is
+    // returned only after the bytes landed.
+    return (await stat(file)) ? file : undefined;
   } catch (err) {
     trace(`plan-kept-spec: write failed (${(err as Error).message})`);
     await rm(file, { force: true }).catch(() => undefined);
     return undefined;
+  } finally {
+    // Best-effort hygiene, never a reason to refuse the kept file.
+    await ensureGitExclude(repoRoot, [`${DROPPED_ARTIFACT_DIR}/`]);
   }
 }
 
@@ -111,11 +126,12 @@ export async function writeKeptSpec(
  * suffix included, for the same reason the kept file is per-run.
  */
 export async function writeKeptClaim(
+  repoRoot: string,
   suffix: string,
   info: { title: string; at: string },
 ): Promise<void> {
-  if (!(await ensureDir())) return;
-  const file = join(keptSpecDir(), `claim-${slugOf(info.title)}-${suffix}.json`);
+  if (!(await ensureDir(repoRoot))) return;
+  const file = join(keptSpecDir(repoRoot), `claim-${slugOf(info.title)}-${suffix}.json`);
   try {
     await writeFile(file, JSON.stringify({ v: 1, ...info }));
   } catch (err) {
@@ -135,15 +151,19 @@ export async function discardKeptSpec(file: string): Promise<void> {
  * the newest kept draft of the same title is the one the failed filing wrote, and
  * "newest" is decided by mtime because the suffix's tail is random.
  */
-export async function findKeptSpec(title: string): Promise<string | undefined> {
-  const names = await readdir(keptSpecDir()).catch(() => [] as string[]);
+export async function findKeptSpec(
+  repoRoot: string,
+  title: string,
+): Promise<string | undefined> {
+  const dir = keptSpecDir(repoRoot);
+  const names = await readdir(dir).catch(() => [] as string[]);
   const prefix = `${slugOf(title)}-`;
   let newest: { file: string; mtimeMs: number } | undefined;
   for (const name of names) {
     if (!name.startsWith(prefix) || !name.endsWith(".json") || name.includes(".claimed.")) {
       continue;
     }
-    const file = join(keptSpecDir(), name);
+    const file = join(dir, name);
     const mtimeMs = (await stat(file).catch(() => undefined))?.mtimeMs;
     if (mtimeMs === undefined) continue;
     if (newest === undefined || mtimeMs > newest.mtimeMs) newest = { file, mtimeMs };

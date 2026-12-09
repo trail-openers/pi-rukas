@@ -401,7 +401,7 @@ async function fileClaimed(
     number: issueNumber,
     failure,
     keptSpec,
-  } = await fileIssue(title, spec, () => Promise.resolve(forge), {
+  } = await fileIssue(repoRoot, title, spec, () => Promise.resolve(forge), {
     labels,
   }).catch(async (err: unknown) => {
     await claimed.release();
@@ -459,7 +459,7 @@ async function fileKeptSpec(
     classifyPlanType(input.descriptor, input.type),
     input.title,
   );
-  const file = await findKeptSpec(title);
+  const file = await findKeptSpec(repoRoot, title);
   if (file === undefined) return undefined;
   const kept = await claimKeptSpec(file);
   if (kept === undefined) return undefined;
@@ -468,7 +468,7 @@ async function fileKeptSpec(
     url,
     number: issueNumber,
     failure,
-  } = await fileIssue(kept.title, kept.spec, () => Promise.resolve(forge), {
+  } = await fileIssue(repoRoot, kept.title, kept.spec, () => Promise.resolve(forge), {
     labels: input.labels ?? [],
   });
   return buildPlanResult({

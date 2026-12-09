@@ -35,6 +35,7 @@ import { PROVENANCE_MARKER_PREFIX } from "./plan-provenance.ts";
  * that reassembles the text behind it is ONE read per forge (`Forge.issueText`), so
  * the comment is never a second source of truth.
  */
+import { MAX_CRITERIA } from "./pi-spec-map.ts";
 import { AC_FALLBACK } from "./plan-validate.ts";
 import { trace } from "./trace.ts";
 /**
@@ -57,6 +58,54 @@ export const PLAN_BODY_BYTES_ENV = "PI_ENSEMBLE_PLAN_BODY_BYTES";
  * line; the rest travel in the full-text comment and the body says how many.
  */
 export const COMPACT_CRITERIA_MAX = 5;
+
+/**
+ * The criteria a compacted body's `pi-spec v1` block carries.
+ *
+ * The block is what lean's engine parses, and the criteria put it in the BODY
+ * whatever the overflow carries — so it can never hold more criteria than the
+ * description section beside it. `MAX_CRITERIA` (12, `pi-spec-map.ts`) is what a
+ * drafted block may carry today and nothing caps it lower, which is how a filed
+ * ticket could end up with a block of 10 and a description of 5: two contracts on
+ * one issue, agreeing only by luck. A block over the ceiling is rebuilt from its
+ * own first five, so the description and the machine block are one contract.
+ */
+export const COMPACT_BLOCK_CRITERIA_MAX = COMPACT_CRITERIA_MAX;
+
+/**
+ * The ceiling a DRAFTED block may carry at all (`pi-spec-map.ts`), exported so a
+ * row can name what the drafter was allowed rather than restate it as a literal.
+ */
+export const DRAFTED_BLOCK_CEILING = MAX_CRITERIA;
+
+/**
+ * The block's criteria field shrunk to the cap, every other field carried through.
+ *
+ * A block already under the cap is returned UNCHANGED: the compact path never
+ * re-renders a contract the drafter wrote. A block whose JSON cannot be read is
+ * also returned unchanged — a compaction that rewrote bytes it could not parse
+ * would be inventing a contract rather than trimming one.
+ */
+function fitBlock(block: string): string {
+  const at = block.indexOf("```pi-spec v1");
+  if (at < 0) return block;
+  const open = block.indexOf("\n", at);
+  const close = block.indexOf("\n```", open + 1);
+  if (open < 0 || close < 0) return block;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(block.slice(open + 1, close));
+  } catch {
+    return block;
+  }
+  const criteria = (parsed as { criteria?: unknown }).criteria;
+  if (!Array.isArray(criteria) || criteria.length <= COMPACT_BLOCK_CRITERIA_MAX) return block;
+  const kept = JSON.stringify({
+    ...parsed,
+    criteria: criteria.slice(0, COMPACT_BLOCK_CRITERIA_MAX),
+  });
+  return `${block.slice(0, open + 1)}${kept}${block.slice(close)}`;
+}
 
 /** The UTF-8 bytes of a string — the unit every budget in this module counts. */
 export function utf8Bytes(text: string): number {
@@ -178,10 +227,13 @@ function specBlockOf(body: string): string {
     .slice(closes + 1)
     .find((l) => (l as string).trim().startsWith(PI_SPEC_READINESS_PREFIX));
   const tail = readiness === undefined ? "" : `\n${readiness.trim()}`;
-  return `${lines
+  // The cap is applied HERE rather than where the parts are joined: the block is
+  // read as one string by every caller, so a block trimmed downstream would leave
+  // this function answering something other than what the description carries.
+  return fitBlock(`${lines
     .slice(0, closes + 1)
     .join("\n")
-    .trimEnd()}${tail}`;
+    .trimEnd()}${tail}`);
 }
 
 /** The heading line of a section, and every line under it. */

@@ -326,7 +326,7 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
   }
   s.filing = { startedAt: new Date().toISOString(), digest };
   await writeSession(dir, s);
-  const r = await fileIssue(shown.title, shown.spec, () => Promise.resolve(forge));
+  const r = await fileIssue(ctx.repoRoot, shown.title, shown.spec, () => Promise.resolve(forge));
   if (r.url) {
     s.filed = { url: r.url, number: r.number, at: new Date().toISOString(), digest };
     s.filing = undefined;

@@ -29,7 +29,7 @@ function throwingForge(throwable: unknown): Forge {
 
 {
   // A non-Error throw (a plain string, as CLIs and JSON parsers actually throw).
-  const r = await fileIssue("title", "body", () =>
+  const r = await fileIssue(process.cwd(), "title", "body", () =>
     Promise.resolve(throwingForge("gh: HTTP 403 (rate limit)")),
   );
   assert(r.url === undefined, "non-Error throw: no url");
@@ -45,7 +45,7 @@ function throwingForge(throwable: unknown): Forge {
 
 {
   // A real Error still works (no regression).
-  const r = await fileIssue("title", "body", () =>
+  const r = await fileIssue(process.cwd(), "title", "body", () =>
     Promise.resolve(throwingForge(new Error("gh: auth expired"))),
   );
   assert(

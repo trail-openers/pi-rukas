@@ -423,18 +423,18 @@ async function fileWith(labels: string[], existing: string[] | null, truncated =
     issueCreate: () =>
       Promise.resolve({ url: "https://github.com/acme/widget/issues/42", number: 42 }),
   } as never;
-  const ok = await fileIssue("t", "b", () => Promise.resolve(okForge), { labels: ["a"] });
+  const ok = await fileIssue(process.cwd(), "t", "b", () => Promise.resolve(okForge), { labels: ["a"] });
   assert(
     ok.url?.endsWith("/issues/42") && ok.number === 42,
     "fileIssue: number comes from the forge",
   );
   const noNumber = { issueCreate: () => Promise.resolve({ url: "https://x/issues/7" }) } as never;
-  const partial = await fileIssue("t", "b", () => Promise.resolve(noNumber));
+  const partial = await fileIssue(process.cwd(), "t", "b", () => Promise.resolve(noNumber));
   assert(
     partial.url?.endsWith("/issues/7") && partial.number === undefined,
     "fileIssue: a response with no number keeps the url and omits the number",
   );
-  const empty = await fileIssue("t", "b", () => Promise.resolve(undefined));
+  const empty = await fileIssue(process.cwd(), "t", "b", () => Promise.resolve(undefined));
   assert(
     empty.failure?.reason === "forge-unresolved",
     "fileIssue: an unresolved forge still discriminates",
