@@ -168,11 +168,14 @@ function legacySwitch(name: string): Record<string, string> {
     // A mention is not a path: no separator.
     [MENTION, false],
     ["@all", false],
-    ["@here", false],
     // Whitespace inside the token is prose, not one token.
     ["@/tmp/a b", false],
     // A token with no at-sign is nothing.
     ["/tmp/a/b.md", false],
+    // A Windows pointer is the same lost body as a POSIX one: `\` is the Windows
+    // separator, and a mention never contains one.
+    ["@C:\\Users\\x\\body.md", true],
+    ["@\\\\host\\share\\body.md", true],
   ];
   for (const [body, mustRefuse] of shapes) {
     const refused = (await refusalOf(() => forge.issueComment(7, body))) !== undefined;
@@ -256,16 +259,22 @@ function legacySwitch(name: string): Record<string, string> {
 {
   // The forge stores the body plus the CLI's own trailing newline. A comparison
   // that did not normalise it would fail EVERY write, so this row is the one a
-  // removed `stripTrailingNewline` reddens.
+  // removed normalisation reddens. Each CLI adds its own line ending and the two
+  // differ — one newline or two, LF or CRLF — so a comparison that stripped exactly
+  // ONE newline reported a body ending in two as a failed write, and a false failure
+  // costs a public post: the retry publishes what already landed.
   const body = "the body as sent";
   // One trailing newline is the CLIs, not the author's: the bytes handed the
   // transport carry none and the stored text carries one. A comparison that
-  // stripped nothing reddens the FIRST row below, and a comparison that stripped
-  // EVERYTHING reddens the second — so the normalisation is pinned in both
-  // directions rather than only in the permissive one.
+  // stripped nothing reddens the FIRST row below, and one that stripped leading
+  // whitespace, interior newlines or trailing spaces reddens the last two — so the
+  // normalisation is pinned in both directions rather than only in the permissive one.
   for (const [storedSuffix, mustPost, label] of [
     ["\n", true, "one trailing newline is the CLI's, not a disagreement"],
-    ["\n\n", false, "two trailing newlines are more than the CLI's and ARE a disagreement"],
+    ["\n\n", true, "a run of trailing newlines is the CLI's, not a disagreement"],
+    ["\r\n\n", true, "CRLF and a run of trailing newlines are the CLI's, not a disagreement"],
+    [" \n", false, "a trailing SPACE is content and IS a disagreement"],
+    ["\n \n", false, "an interior space line is content and IS a disagreement"],
   ] as Array<[string, boolean, string]>) {
     const { fn } = rig({
       write: () =>

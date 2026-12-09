@@ -21,8 +21,9 @@
  *      upstream of the forge, and posting it files bytes nobody wrote.
  *
  *   2. `readBackStoredText` reads the stored text back from the forge after the
- *      write and compares it with the bytes that were sent (a trailing newline
- *      normalised, because both CLIs end a body with one). A write the forge did
+ *      write and compares it with the bytes that were sent (line endings and the
+ *      run of trailing newlines normalised, because the CLIs differ in how many
+ *      they add and in whether they end the line with CR). A write the forge did
  *      not honour is reported as a failed write naming both lengths, never as a
  *      success — the original defect answered 201 and printed a URL, so exit status
  *      was never the evidence.
@@ -54,6 +55,11 @@ import { forgeBodyTransportGuardsEnabled } from "./forge-body-transport-switch.t
  * extension would be the wrong requirement and any character that can appear in a
  * real path — `:` for a Windows drive, `()`, `[]`, `%` for the names build tools
  * give a directory — has to be allowed.
+ *
+ * Both separators count. `\` is the Windows one, and a lost body on a Windows host
+ * is the same defect as a lost body on a POSIX one (`@C:\Users\x\body.md`, or an UNC
+ * pointer `@\\host\share\body.md`): a mention never contains a backslash, so
+ * accepting it as a separator costs nothing that the mention exemption protects.
  */
 const PATH_TOKEN = /^@([^\s]+)$/;
 
@@ -68,8 +74,10 @@ const PATH_TOKEN = /^@([^\s]+)$/;
 export function isPathTokenBody(body: string): boolean {
   const token = PATH_TOKEN.exec(body.trim())?.[1];
   // A name with no separator is a mention, not a file: glab's own `@` convention
-  // reads a FILE, and a token that cannot name one cannot have come from it.
-  return token?.includes("/") ?? false;
+  // reads a FILE, and a token that cannot name one cannot have come from it. Both
+  // separators name one — see `PATH_TOKEN` for why the backslash is not a mention
+  // character. The `??` is for the non-matching case, where there is no token.
+  return token?.includes("/") === true || token?.includes("\\") === true;
 }
 
 /**
@@ -142,11 +150,16 @@ export type ReadBack = {
 /**
  * Compare what the forge stores with what was sent.
  *
- * `readStored` is the seam's one forge read — it returns the stored text, or throws
- * / rejects. A read the forge would not answer is the forge saying NOTHING, never a
- * failed write. Three outcomes, never a fourth:
+ * `readStored` is the seam's one forge read — it returns the stored text (or, for a
+ * thread read, every text on the page it answered), or throws / rejects. A read the
+ * forge would not answer is the forge saying NOTHING, never a failed write. Three
+ * outcomes, never a fourth:
  *
- *   - equal (a trailing newline normalised): `ok`.
+ *   - equal to what was sent (line endings and trailing newlines normalised), or
+ *     MATCHED by any row of a thread page: `ok`. One row is enough because the page
+ *     is the forge's own answer for the thread, and a foreign comment posted while
+ *     the confirmation ran must not turn a good post into a failed one — a false
+ *     failure costs a public post, because the caller retries and publishes twice.
  *   - the stored text is itself a path token: a failed write naming it, because
  *     that is precisely the original defect and a success line would be the lie
  *     this module exists to stop.
@@ -160,9 +173,9 @@ export type ReadBack = {
 export async function readBackStoredText(
   writer: BodyWriter,
   sent: string,
-  readStored: () => string | Promise<string>,
+  readStored: () => string | string[] | Promise<string | string[]>,
 ): Promise<ReadBack> {
-  let stored: string;
+  let stored: string | string[];
   try {
     stored = await readStored();
   } catch (err) {
@@ -173,31 +186,50 @@ export async function readBackStoredText(
       })`,
     };
   }
-  const want = stripTrailingNewline(sent);
-  const got = stripTrailingNewline(stored);
-  if (want === got) return { ok: true };
-  if (isPathTokenBody(got)) {
+  const want = normaliseStoredText(sent);
+  const got = (Array.isArray(stored) ? stored : [stored]).map(normaliseStoredText);
+  // A page with no text rows is the read saying nothing — not a disagreement with
+  // texts that were never there.
+  if (got.length === 0) {
+    return {
+      ok: undefined,
+      reason: `forge ${writer}: stored text not confirmed — the read-back answered no text`,
+    };
+  }
+  if (got.includes(want)) return { ok: true };
+  // The page's newest row is the forge's most recent word, so it is the row whose
+  // length a reader compares with the one they sent.
+  const last = got[got.length - 1] ?? "";
+  if (isPathTokenBody(last)) {
     return {
       ok: false,
       reason:
         `forge ${writer}: write failed — the forge stored the path reference ` +
-        `"${got.slice(0, 120)}" instead of the ${sent.length}-character body that was sent ` +
-        `(${got.length} characters stored)`,
+        `"${last.slice(0, 120)}" instead of the ${sent.length}-character body that was sent ` +
+        `(${last.length} characters stored)`,
     };
   }
   return {
     ok: false,
     reason:
       `forge ${writer}: write failed — the stored text differs from what was sent ` +
-      `(sent ${sent.length} characters, stored ${got.length})`,
+      `(sent ${sent.length} characters, stored ${last.length})`,
   };
 }
 
 /**
- * One trailing newline is the CLIs, not the author: `glab api` answers the note it
- * just created with the body plus a line ending, and `gh` does the same on the
- * write side. Everything longer is a real difference.
+ * The transport's side of the comparison: line endings and the run of trailing
+ * newlines are the CLIs', not the author's.
+ *
+ * Each CLI is free to add its own line ending to a body it stores, and the two do
+ * it differently — one newline or two, LF or CRLF — so a comparison that stripped
+ * exactly ONE newline reported a body ending in two as a failed write, and a false
+ * failure costs a public post: the retry re-publishes what already landed. The
+ * normalisation is deliberately one-directional in what it may remove: CR inside a
+ * line is content and a leading space, an interior blank line or a trailing space
+ * all still count as a difference. Everything the transport might have lost is
+ * therefore still visible.
  */
-function stripTrailingNewline(text: string): string {
-  return text.endsWith("\n") ? text.slice(0, -1) : text;
+export function normaliseStoredText(text: string): string {
+  return text.replace(/\r\n/g, "\n").replace(/\n+$/, "");
 }
