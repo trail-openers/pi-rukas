@@ -416,7 +416,7 @@ async function runPipelineOn(
   // reason including the forge stderr without requiring PI_ENSEMBLE_DEBUG. The
   // cap-skip routing and the single filing pass live in plan-phase5.ts (the seam the
   // 500-line cap asked for), keeping the driver's orchestration visible here.
-  const { issueUrl, issueNumber, filingFailure } = await phase5FilingFailure({
+  const { issueUrl, issueNumber, filingFailure, keptSpec } = await phase5FilingFailure({
     capReason,
     dryRun: asDryRun,
     title,
@@ -469,6 +469,9 @@ async function runPipelineOn(
     failedAngles,
     compacted,
     issueNumber,
+    // #2940: the kept spec is named by the report whatever the create did, so a
+    // refused filing points at the bytes on disk instead of losing them.
+    keptSpec,
     // #1854: the run's destination, plus the digest inputs the builder folds into
     // the reviewedDigest (plan-driver-result.ts).
     targetIdentity,

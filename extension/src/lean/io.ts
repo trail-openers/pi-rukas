@@ -38,12 +38,23 @@ export async function fetchIssueBody(repoRoot: string, issue: number): Promise<s
   return s === undefined ? body : withApprovedSpec(body, s);
 }
 
-/** The issue body: the adapter when there is one, raw `gh` when there is not. */
+/**
+ * The issue's text: the adapter's ONE full-text read when there is one, raw `gh`
+ * when there is not.
+ *
+ * The adapter's read is deliberately not `issueView` here: a plan filing over the
+ * byte budget files a compact description and posts the rest of the spec as the
+ * issue's first comment under a fixed marker, and this is the read every lean step
+ * takes its contract from. Reading the description alone would hand the direct
+ * prompt and the direct certificate's spec reader half a contract, and the two
+ * seats would disagree with each other about what the ticket says. `issueText`
+ * returns body plus our own marked comment(s), so a spec split across two writes
+ * reads exactly as one written whole.
+ */
 async function fetchLiveIssueBody(repoRoot: string, issue: number): Promise<string> {
   const forge = await forgeFor(repoRoot);
   if (forge) {
-    const viewed = await forge.issueView(issue);
-    if (typeof viewed.body === "string") return viewed.body;
+    return forge.issueText(issue);
   }
   const { stdout } = await execp("gh", {
     argv: ["issue", "view", String(issue), "--json", "body"],

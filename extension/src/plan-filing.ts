@@ -1,11 +1,12 @@
+import { overflowComment, overflowMarker } from "./forge-overflow.ts";
 /**
  * plan-filing — Phase 5 of the compiled /plan pipeline.
  *
  * Split out of plan-driver.ts at the same seam as forge-ci.ts / plan-gaps.ts
  * (the 500-line hard limit, AGENTS.md §12). Owns:
  *
- *   - `fileIssue`: the filing seam (forge resolve → issueCreate → discriminated
- *     failure reasons),
+ *   - `fileIssue`: the filing seam (forge resolve → kept spec on disk → byte
+ *     budget → discriminated failure reasons),
  *   - `planForgeFor`: forge adapter resolution (the driver's shared guarded
  *     detection, `resolveCycleForge`),
  *   - `setPlanForge`: the injectable forge-resolution seam (tests),
@@ -21,9 +22,34 @@
  * The `FilingFailure.reason` union is declared ONCE here and re-exported;
  * `PlanResult.filingFailure` (plan-types.ts) references this type, so a
  * reason added on the filing side is forced onto the type side.
+ *
+ * ## What a filing does, in order
+ *
+ * 1. Keep the drafted spec on disk, uncompacted, before touching the forge
+ *    (`plan-kept-spec.ts`) — the artefact a rerun files when the create fails,
+ *    and the reason a refused plan run no longer pays its investigation twice.
+ * 2. Measure the description in UTF-8 bytes against the issue-body budget
+ *    (`plan-body-budget.ts`). Under it, the body is filed UNCHANGED. Over it, the
+ *    description is the compact body and the full text becomes the issue's first
+ *    comment.
+ * 3. On a refusal the transport classified as a proxy / body-too-large refusal
+ *    (`forge-refusal-classify.ts`), retry the create ONCE with the compact body.
+ *    An unclassified create error is NEVER retried: it can mean the issue exists
+ *    and only the read-back failed, and a retry files a duplicate in public.
+ * 4. Report a distinct outcome for each thing that can go wrong — nothing filed,
+ *    filed but the full text not posted, a placeholder left behind — never one
+ *    collapsed error, because the remedies differ.
  */
-import type { FileIssueOpts } from "./forge-types.ts";
+import {
+  type ForgeRefusal,
+  classifyForgeRejection,
+  refusalDetailLines,
+  retryableRefusal,
+} from "./forge-refusal-classify.ts";
+import type { FileIssueOpts, NormalizedIssue } from "./forge-types.ts";
 import type { Forge } from "./forge.ts";
+import { planFiledBodies, utf8Bytes } from "./plan-body-budget.ts";
+import { discardKeptSpec, planRunSuffix, writeKeptClaim, writeKeptSpec } from "./plan-kept-spec.ts";
 import { trace } from "./trace.ts";
 import { resolveCycleForge } from "./work-driver-forge-ctx.ts";
 
@@ -31,7 +57,7 @@ import { resolveCycleForge } from "./work-driver-forge-ctx.ts";
  * A filing failure (or deliberate skip) with enough detail to diagnose it
  * WITHOUT setting PI_ENSEMBLE_DEBUG. Before D7, "filing failed or was
  * blocked" covered at least four situations (forge unresolved, create threw,
- * empty url, all-angles-failed skip) and the forge stderr reached only a
+ * empty url, all-angles-failed skip) and the forge's stderr reached only a
  * trace() call behind PI_ENSEMBLE_DEBUG=1.
  *
  * `needs-clarification` and `draft-invalid` are the two DETERMINISTIC
@@ -51,11 +77,34 @@ import { resolveCycleForge } from "./work-driver-forge-ctx.ts";
  * than one page either CLI can enumerate). Reporting a failure to read as a
  * verdict about the labels would send the operator to fix a problem that does
  * not exist.
+ *
+ * `create-refused` is a create the transport refused with a CLASSIFIED proxy or
+ * body-too-large page. It is not folded into `create-error` because the two have
+ * different remedies: a refusal is a size problem the operator can act on (and
+ * which the filing already retried once, compact), while a generic create error
+ * is unknown and must not be retried at all.
+ *
+ * `created-comment-failed` is the filing that DID file the issue and could not
+ * post the full text beside it. It is neither of the above: an issue exists, it
+ * carries the contract, and the missing half is the overflow comment. Folding it
+ * into a create error invites a retry that files a second issue.
+ *
+ * `placeholder-created` is the failure that left an issue behind: the create
+ * reported success and the check afterwards refused it. The report says an issue
+ * was created and NAMES it, because "nothing was filed" would be false and the
+ * operator has to go and close it.
+ *
+ * #1541 review (MEDIUM) — `cancelled` is the job aborted between phases. Not a
+ * filing policy and not a forge fault: nothing was reviewed or drafted to the end,
+ * and the only remedy is to run it again.
  */
 export interface FilingFailure {
   reason:
     | "forge-unresolved"
     | "create-error"
+    | "create-refused"
+    | "created-comment-failed"
+    | "placeholder-created"
     | "empty-url"
     | "skipped-all-angles-failed"
     | "gate-unavailable"
@@ -67,13 +116,17 @@ export interface FilingFailure {
     | "filing-in-progress"
     | "label-missing"
     | "label-list-unreadable"
-    /**
-     * #1541 review (MEDIUM) — the job was aborted between phases. Not a filing
-     * policy and not a forge fault: nothing was reviewed or drafted to the end,
-     * and the only remedy is to run it again.
-     */
     | "cancelled";
   detail?: string;
+  /** The issue that exists despite the failure, when one does. */
+  issueUrl?: string;
+  issueNumber?: number;
+  /**
+   * The kept-spec file this filing wrote, named by every failure report (and by
+   * the success, whose description may be a compaction of these bytes). The
+   * `FilingResult.keptSpec` twin is what the driver's result carries.
+   */
+  keptSpecFile?: string;
 }
 
 export interface FilingResult {
@@ -85,6 +138,43 @@ export interface FilingResult {
    */
   number?: number;
   failure?: FilingFailure;
+  /** The kept-spec path, on the SUCCESS arm too — the operator can find the bytes. */
+  keptSpec?: string;
+  /** How many acceptance criteria moved to the overflow comment (0 = unsplit filing). */
+  criteriaMoved?: number;
+}
+
+/** One create attempt's outcome, kept rather than thrown so the caller chooses the reason. */
+type CreateAttempt =
+  | { ok: true; issue: NormalizedIssue }
+  | { ok: false; refusal: ForgeRefusal; placeholder?: { url: string; number?: number } };
+
+/** The create call, classified: the issue, or the refusal and any issue it left behind. */
+async function tryCreate(
+  forge: Forge,
+  title: string,
+  body: string,
+  opts: FileIssueOpts,
+): Promise<CreateAttempt> {
+  let issue: NormalizedIssue;
+  try {
+    issue = await forge.issueCreate(title, body, opts);
+  } catch (err) {
+    return { ok: false, refusal: classifyForgeRejection(err, utf8Bytes(body)) };
+  }
+  // An empty url is a create that answered nothing usable. It is reported here
+  // rather than thrown so the caller keeps the bytes it sent for the report.
+  return { ok: true, issue };
+}
+
+/** Post the full text as the issue's first comment. Failure is the caller's to classify. */
+async function tryComment(forge: Forge, number: number, full: string): Promise<string | undefined> {
+  try {
+    await forge.issueComment(number, overflowComment(full));
+    return undefined;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
 }
 
 /**
@@ -119,26 +209,172 @@ export async function fileIssue(
     trace("plan-driver: no forge resolved — issue filing skipped");
     return { failure: { reason: "forge-unresolved" } };
   }
-  try {
-    const issue = await resolved.issueCreate(title, body, opts);
-    const url = issue.url;
-    if (!url) {
-      return {
-        failure: {
-          reason: "empty-url",
-          detail: "the forge returned an issue with an empty url field",
-        },
-      };
-    }
-    return { url, number: issue.number };
-  } catch (err) {
-    // A non-Error throw (a plain string, as CLIs and JSON parsers throw)
-    // has no `.message` — casting to Error would leave the detail silently
-    // empty, degrading exactly the path D7 hardened. String() the fallback.
-    const msg = err instanceof Error ? err.message : String(err);
-    trace(`plan-driver: forge issueCreate failed: ${msg}`);
-    return { failure: { reason: "create-error", detail: msg } };
+  // The kept spec is written BEFORE the create, not after it fails. A rerun that
+  // finds one files those bytes verbatim with no second investigation, and the
+  // bytes it needs are the ones THIS run drafted — a file written only on the
+  // failure arm would be written by the very code path whose failure it exists to
+  // recover from, and a filing that died before reaching it would keep nothing.
+  // What is kept is the FULL drafted text, never the compact description, so the
+  // compact transform stays a property of the create and not of the artefact.
+  // A filing that SUCCEEDED removes its own file (below): a rerun must find the
+  // bytes of a filing that failed, never a stale draft of one that landed. One
+  // suffix for everything this filing writes — the claim marker and the kept spec
+  // — so two filings in flight cannot land on one another's files.
+  const suffix = planRunSuffix();
+  await writeKeptClaim(suffix, { title, at: new Date().toISOString() });
+  const kept = await writeKeptSpec(title, body, suffix);
+  const bodies = planFiledBodies(body, overflowMarker());
+
+  const first = await tryCreate(resolved, title, bodies.body, opts);
+  if (first.ok && !first.issue.url) {
+    // A create that answered no URL is its own reason, never a generic create
+    // error: the caller must not treat it as "the forge refused us" (nothing was
+    // refused — an issue may well exist) and must not retry it. The bytes exist
+    // nowhere else, so this filing keeps them too.
+    return failureResult(
+      {
+        reason: "empty-url",
+        detail: "the forge returned an issue with an empty url field",
+      },
+      title,
+      body,
+      kept,
+    );
   }
+  if (!first.ok && retryableRefusal(first.refusal)) {
+    // One retry, one level of compaction: the refusal says the bytes were the
+    // problem, and the compact body is the smallest description this seam files.
+    // A second retry would be a guess, and a guess costs a duplicate issue.
+    const second = await tryCreate(resolved, title, fallbackBody(bodies), opts);
+    return settle(resolved, second, bodies, title, body, kept, true);
+  }
+  if (!first.ok) return failureOf(first.refusal, title, body, kept, false);
+  const done = await settle(resolved, first, bodies, title, body, kept, false);
+  // The filing landed: the rerun has nothing to recover, and a file left behind
+  // here would file a COMPLETED plan's stale draft to a later run.
+  if (done.url !== undefined && kept !== undefined) await discardKeptSpec(kept);
+  return done;
+}
+
+/** The suffix a retried create adds to a failure's detail. */
+function retriedNote(retried: boolean): string {
+  return retried ? " (after one compact retry)" : "";
+}
+
+/**
+ * Report a filing that did not land, naming the kept spec it left behind.
+ *
+ * The file was written before the create, so a failure at any point — including
+ * one that never reached this function — still has bytes on disk. A write that
+ * failed is never the failure the operator hears about: the create's own reason
+ * is, and the detail says the spec could not be kept.
+ */
+function failureResult(
+  failure: {
+    reason: FilingFailure["reason"];
+    detail: string;
+    issueUrl?: string;
+    issueNumber?: number;
+  },
+  title: string,
+  body: string,
+  kept: string | undefined,
+): FilingResult {
+  void title;
+  void body;
+  return {
+    ...(kept === undefined ? {} : { keptSpec: kept }),
+    failure: {
+      ...failure,
+      detail: `${failure.detail}; ${keptPointer(kept)}`,
+      ...(kept === undefined ? {} : { keptSpecFile: kept }),
+    },
+  };
+}
+
+/** The kept-spec pointer every failed filing's report carries. */
+function keptPointer(kept: string | undefined): string {
+  return `the drafted spec is kept at ${kept ?? "(not kept — the write failed)"}`;
+}
+
+/** The description a refused create is retried with: the compact body, always. */
+function fallbackBody(bodies: ReturnType<typeof planFiledBodies>): string {
+  // A body already under the budget has nothing left to shed here, and the retry
+  // is still worth exactly one call: a proxy that refused at the threshold often
+  // accepts the same text once, and a refusal that repeats costs one create.
+  return bodies.overflow === undefined
+    ? planFiledBodies(bodies.body, overflowMarker(), 1).body
+    : bodies.body;
+}
+
+/** The create landed: post the overflow when the body was split, then report. */
+async function settle(
+  forge: Forge,
+  attempt: CreateAttempt,
+  bodies: ReturnType<typeof planFiledBodies>,
+  title: string,
+  body: string,
+  kept: string | undefined,
+  retried: boolean,
+): Promise<FilingResult> {
+  if (!attempt.ok) return failureOf(attempt.refusal, title, body, kept, retried);
+  const { issue } = attempt;
+  if (!issue.url) {
+    return failureResult(
+      {
+        reason: "empty-url",
+        detail: `the forge returned an issue with an empty url field${retriedNote(retried)}`,
+      },
+      title,
+      body,
+      kept,
+    );
+  }
+  if (bodies.overflow === undefined) {
+    return { url: issue.url, number: issue.number, criteriaMoved: 0 };
+  }
+  const commentError = await tryComment(forge, issue.number, bodies.overflow);
+  if (commentError === undefined) {
+    return { url: issue.url, number: issue.number, criteriaMoved: bodies.criteriaMoved };
+  }
+  // The issue exists and carries the contract; only the full text is missing, and
+  // the only complete copy of it left is the file this filing kept before the
+  // create. A reader must be able to tell that from "nothing filed", so it is its
+  // own outcome, naming the issue and the kept spec rather than a create error.
+  trace(`plan-filing: issue ${issue.url} filed, its full-text comment failed (${commentError})`);
+  const reported = failureResult(
+    {
+      reason: "created-comment-failed",
+      detail: `the issue was filed as ${issue.url} with its compact description, but the full-text comment could not be posted (${commentError})`,
+      issueUrl: issue.url,
+      issueNumber: issue.number,
+    },
+    title,
+    body,
+    kept,
+  );
+  // The issue EXISTS, so the file is not a rerun's source — re-filing would
+  // duplicate it. It is still named, because it holds the full text the comment
+  // was meant to carry, and a reader with the report and nothing else can post it.
+  return { ...reported, url: issue.url, number: issue.number };
+}
+
+/** The classified create failure, with the kept-spec path it must name. */
+async function failureOf(
+  refusal: ForgeRefusal,
+  title: string,
+  body: string,
+  kept: string | undefined,
+  retried: boolean,
+): Promise<FilingResult> {
+  const failure = {
+    reason: (refusal.kind === "html-refusal" ? "create-refused" : "create-error") as
+      | "create-refused"
+      | "create-error",
+    detail: `${refusalDetailLines(refusal, retried)}${retriedNote(retried)}`,
+  };
+  trace(`plan-driver: forge issueCreate failed: ${failure.detail}`);
+  return failureResult(failure, title, body, kept);
 }
 
 /**

@@ -56,12 +56,14 @@ import {
   withinPlanCacheTtl,
   writeInvestigationCache,
 } from "./plan-investigation-cache.ts";
+import { claimKeptSpec, findKeptSpec } from "./plan-kept-spec.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
 import {
   type PlanDriverInput,
   type PlanGap,
   type PlanPhaseTiming,
   type PlanResult,
+  classifyPlanType,
   planTitle,
 } from "./plan-types.ts";
 import { validateFinalSpec } from "./plan-validate.ts";
@@ -151,13 +153,33 @@ export async function confirmVerbatim(
 ): Promise<{ result?: PlanResult; missReason?: string }> {
   if (input.dryRun) return {};
   const digest = input.reviewedDigest;
+  // #2940 — the kept spec is the rerun's source when NOTHING ELSE can answer it.
+  // A filing that died at the create kept its drafted bytes on disk precisely so a
+  // confirm of the same descriptor files them instead of paying the 8–50-minute
+  // investigation again — which is what the field run's eight refused plans needed.
+  //
+  // It is consulted in ONE situation: the lineage has NO cache entry, so there is
+  // nothing the operator could have confirmed. Every other miss is the cache's own
+  // answer and must stay the cache's answer. An entry that EXISTS but is refused
+  // (a wrong digest, a hand-edited body, a malformed provenance marker, a
+  // NEVER CLAIM phrase, a body over the forge cap) is a `verbatimMissReason` the
+  // operator is owed, and filing a kept file there would both bury that reason and
+  // — the load-bearing half — file bytes no validator ever admitted under the
+  // operator's own digest. A call with no digest is not a rerun of anything, so it
+  // never files a kept spec at all: that would post a stale draft nobody asked for.
+  const keptWhenCacheAbsent = async (): Promise<PlanResult | undefined> => {
+    if (digest === undefined) return undefined;
+    if (git && inputs && (await entryExists(git.cacheDir, inputs))) return undefined;
+    return fileKeptSpec(input, repoRoot, finishTimings, targetIdentity);
+  };
   if (!git || !inputs) {
-    return digest === undefined
-      ? {}
-      : {
-          missReason:
-            "the plan cache is unavailable (no origin/<default> commit to key on, or caching disabled)",
-        };
+    if (digest === undefined) return {};
+    const kept = await keptWhenCacheAbsent();
+    if (kept) return { result: kept };
+    return {
+      missReason:
+        "the plan cache is unavailable (no origin/<default> commit to key on, or caching disabled)",
+    };
   }
   const result = await fileReviewedDryRun(
     git.cacheDir,
@@ -171,7 +193,14 @@ export async function confirmVerbatim(
     targetIdentity,
   );
   if (result || digest === undefined) return { result };
+  const kept = await keptWhenCacheAbsent();
+  if (kept) return { result: kept };
   return { missReason: await verbatimMissReason(git.cacheDir, inputs, digest, targetIdentity) };
+}
+
+/** Does this lineage have a cache entry at all? Absence is what opens the kept path. */
+async function entryExists(cacheDir: string, inputs: CacheInputs): Promise<boolean> {
+  return (await readEntryAt(entryFile(cacheDir, inputs))) !== undefined;
 }
 
 /**
@@ -371,6 +400,7 @@ async function fileClaimed(
     url,
     number: issueNumber,
     failure,
+    keptSpec,
   } = await fileIssue(title, spec, () => Promise.resolve(forge), {
     labels,
   }).catch(async (err: unknown) => {
@@ -394,6 +424,64 @@ async function fileClaimed(
     filingFailure: failure,
     failedAngles,
     filedFromDryRun: url ? { ageMs: claimed.ageMs } : undefined,
+    // #2940: the kept-spec path is the report's pointer to the bytes on disk.
+    keptSpec,
+    timings: finishTimings(),
+  });
+}
+
+/**
+ * #2940 — file the kept spec of a filing that failed before it could consume it.
+ *
+ * Reached only from a confirm, and only where the cache's own verbatim path did
+ * not answer: the operator's digest says "file this", and a previous filing of the
+ * same descriptor kept its bytes because its own create failed. Filing them is the
+ * whole point of keeping them — the rerun files verbatim and pays no investigation,
+ * no drafting and no gate. Returns undefined when nothing was kept for this title
+ * (the ordinary case), which sends the call to the pipeline exactly as before.
+ *
+ * The file is CLAIMED, not read ({@link claimKeptSpec}): its bytes belong to the one
+ * run that kept them, and a file left on disk would let any later call with the same
+ * descriptor file somebody else's draft.
+ *
+ * The compact transform is NOT applied here — it happens inside `fileIssue`, after
+ * either source (cache or kept file) has produced the text, so a kept spec is
+ * filed by the same rule a freshly drafted one is.
+ */
+async function fileKeptSpec(
+  input: PlanDriverInput,
+  repoRoot: string,
+  finishTimings: () => PlanPhaseTiming[],
+  currentTarget?: string,
+): Promise<PlanResult | undefined> {
+  const title = planTitle(
+    input.descriptor,
+    classifyPlanType(input.descriptor, input.type),
+    input.title,
+  );
+  const file = await findKeptSpec(title);
+  if (file === undefined) return undefined;
+  const kept = await claimKeptSpec(file);
+  if (kept === undefined) return undefined;
+  const forge = (await (getPlanForge() ?? (() => planForgeFor(repoRoot)))()) ?? undefined;
+  const {
+    url,
+    number: issueNumber,
+    failure,
+  } = await fileIssue(kept.title, kept.spec, () => Promise.resolve(forge), {
+    labels: input.labels ?? [],
+  });
+  return buildPlanResult({
+    type: classifyPlanType(input.descriptor, input.type),
+    title: kept.title,
+    spec: kept.spec,
+    ...(currentTarget ? { targetRepository: currentTarget } : {}),
+    gaps: [],
+    priorContext: [],
+    issueUrl: url,
+    issueNumber,
+    filingFailure: failure,
+    keptSpec: file,
     timings: finishTimings(),
   });
 }

@@ -40,6 +40,11 @@ export interface Phase5Result {
   /** #1377: the filed issue's number, when the forge response carried one. */
   issueNumber?: number;
   filingFailure?: FilingFailure;
+  /**
+   * #2940: the file the drafted spec was kept at before the create call, named by
+   * every failure report so a refused filing is recoverable.
+   */
+  keptSpec?: string;
 }
 
 /**
@@ -55,6 +60,7 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
   let issueUrl: string | undefined;
   let issueNumber: number | undefined;
   let filingFailure: FilingFailure | undefined;
+  let keptSpec: string | undefined;
   // The cap-based skips set filingFailure REGARDLESS of dryRun: they are
   // policy, and the NOT-FILEABLE head + FILING STATUS must render on a dry
   // run too (hiding a halt behind dryRun is the #647 C1 defect).
@@ -111,7 +117,8 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
       issueUrl = fr.url;
       issueNumber = fr.number;
       filingFailure = fr.failure;
+      keptSpec = fr.keptSpec;
     }
   }
-  return { issueUrl, issueNumber, filingFailure };
+  return { issueUrl, issueNumber, filingFailure, keptSpec };
 }

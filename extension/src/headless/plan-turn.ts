@@ -63,6 +63,9 @@ const TURN_EXIT: Record<TurnStatus, number> = {
   question: EXIT.clarification,
   shown: EXIT.shown,
   "duplicate-risk": EXIT.handoff,
+  // #2940: an issue exists and only the overflow comment is missing — a handoff,
+  // not a refusal: the remedy is to post the kept spec, never to re-file.
+  "filed-comment-failed": EXIT.handoff,
   failed: EXIT.refused,
 };
 
@@ -228,6 +231,10 @@ function outcomeOf(
     return { status: "question", questions: numbered(pre.questions.map((q) => ({ question: q }))) };
   }
   if (reason === "duplicate-risk") return { status: "duplicate-risk", questions: [] };
+  // #2940: the filing that filed the issue and lost the comment is its own status.
+  if (reason === "created-comment-failed") {
+    return { status: "filed-comment-failed", questions: [] };
+  }
   if (reason !== undefined || !r.reviewedDigest) return { status: "failed", questions: [] };
   // A shown plan asks what the gate left for the operator: CRITICAL gaps and either/or choices.
   const open = r.gaps.filter(
@@ -253,6 +260,10 @@ function textOf(status: TurnStatus, r: PlanResult, questions: PlanQuestion[]): s
         : `Drafted plan: ${r.title}. Ask for changes, or confirm to file it.`;
     case "duplicate-risk":
       return "The plan looks like a duplicate of open work. Answer to explain why it is not, or stop here.";
+    case "filed-comment-failed":
+      return `The plan was filed as ${r.issueUrl ?? "an issue"} but its full-text comment could not be posted${
+        r.keptSpec ? `; the complete spec is kept at ${r.keptSpec}` : ""
+      }. Do not file it again — post the kept spec as a comment on the issue.`;
     case "failed":
       return `The turn failed (${r.filingFailure?.reason ?? "no reviewed spec"}). Run it again with --retry.`;
   }
@@ -321,7 +332,10 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
     s.filing = undefined;
     await writeSession(dir, s);
     ctx.host.sendUserMessage(`plan: session ${s.id} filed ${r.url}`, { deliverAs: "steer" });
-    return filedOutcome(s, {});
+    // #2940: the issue exists even when the full-text comment did not land, so the
+    // session records it as filed and the outcome names what is missing. Re-running
+    // this confirm would file a second issue.
+    return filedOutcome(s, r.failure ? { filing: r.failure } : {});
   }
   // The create call failed, but it may have created the issue: the marker stays.
   return failedOutcome(s, r.failure ?? { reason: "empty-url" });

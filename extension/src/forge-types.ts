@@ -254,6 +254,19 @@ export interface Forge {
   issueComments(number: number): Promise<NormalizedComment[]>;
   /** The bodies of the issue comments this account wrote itself. */
   ownIssueComments(number: number): Promise<string[]>;
+  /**
+   * #2940 — the ONE read of an issue's full text: its description plus the
+   * overflow comment(s) the issue's own author posted under the fixed
+   * full-spec marker (the comment a compact filing carries the rest of the spec
+   * in). Implemented per forge behind this seam, and the only read that answers
+   * "what text does this ticket carry?": the bytes lean's direct prompt and the
+   * direct certificate's spec reader see are these, so a spec filed as a compact
+   * body plus an overflow comment reads identically to one filed as a single
+   * body. A marker posted by another author contributes nothing — anyone can
+   * write the line, and a reader that trusted the text alone would let a stranger
+   * replace a ticket's contract.
+   */
+  issueText(number: number): Promise<string>;
   /** `allStates` (#1471) searches closed issues too; the default is open ones only. */
   issueSearch(query: string, opts?: { allStates?: boolean }): Promise<NormalizedIssue[]>;
   /**

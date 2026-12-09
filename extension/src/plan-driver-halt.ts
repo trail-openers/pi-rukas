@@ -56,6 +56,12 @@ export interface PlanResultFields {
    * and bounds and promises no location.
    */
   droppedListFile?: string;
+  /**
+   * #2940: the file the drafted spec was kept at before the create call. Named by
+   * every failure report (the bytes a refused filing lost) and by a success (the
+   * uncompacted text the description may have been compacted from).
+   */
+  keptSpec?: string;
   reviewedDigest?: string;
   investigationReused?: { ageMs: number };
   filedFromDryRun?: { ageMs: number };
@@ -103,6 +109,9 @@ export function buildPlanResult(f: PlanResultFields): PlanResult {
     failedAngles: f.failedAngles?.length ? f.failedAngles : undefined,
     compacted: f.compacted || undefined,
     droppedListFile: f.droppedListFile,
+    // #2940: forwarded by name, like every other field — a builder that dropped it
+    // would report a failure whose kept spec nobody can name.
+    keptSpec: f.keptSpec,
     reviewedDigest: f.reviewedDigest,
     investigationReused: f.investigationReused,
     filedFromDryRun: f.filedFromDryRun,

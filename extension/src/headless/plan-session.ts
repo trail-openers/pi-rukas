@@ -37,7 +37,17 @@ export interface PlanQuestion {
 }
 
 /** What a turn ended in. */
-export type TurnStatus = "question" | "shown" | "duplicate-risk" | "failed";
+export type TurnStatus =
+  | "question"
+  | "shown"
+  | "duplicate-risk"
+  | "failed"
+  /**
+   * #2940: the issue was filed and its full-text comment was not. An issue
+   * EXISTS, so this is not `failed` — a caller that retried a failure would file a
+   * duplicate — and not `shown`: there is nothing left to confirm.
+   */
+  | "filed-comment-failed";
 
 export interface PlanSession {
   v: typeof PLAN_SESSION_VERSION;

@@ -201,6 +201,14 @@ export interface PlanResult {
    * the omission line states counts and bounds and promises no location.
    */
   droppedListFile?: string;
+  /**
+   * #2940: the file the drafted spec was kept at before the create call, named by
+   * every failure report so a filing the forge refused is recoverable — and by a
+   * success too, since the kept bytes are the uncompacted ones the description may
+   * have been compacted from. Absent when the write failed or the run never
+   * reached filing.
+   */
+  keptSpec?: string;
   /** Per-phase wall-clock durations, always present on a completed run. */
   timings?: PlanPhaseTiming[];
 }
