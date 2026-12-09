@@ -35,10 +35,13 @@ import type { VerifyExecFn } from "../src/work-driver-git.ts";
  */
 export function mkExec(
   o: Record<string, { stdout?: string; stderr?: string; error?: boolean }> = {},
-  readBack?: Record<string, { stdout?: string }> | false,
+  readBack?: (cmd: string, argv?: string[]) => string | undefined,
 ): { fn: VerifyExecFn; calls: string[]; opts: Array<Record<string, unknown> | undefined> } {
   const calls: string[] = [];
   const opts: Array<Record<string, unknown> | undefined> = [];
+  // The bodies this fake saw handed to the CLI, oldest first (#2936): a write
+  // records what it carried, and a confirmation read answers with those bytes.
+  const sent: string[] = [];
   const fn: VerifyExecFn = async (cmd, o2) => {
     // An argv call is recorded as `cmd` + its argv, so a fixture can key on the
     // whole command (`mkExec` matches on `cmd` alone, and an argv exec's `cmd` is
@@ -46,8 +49,18 @@ export function mkExec(
     // call to the same binary). The string form is recorded unchanged, so the
     // existing consumers' keys are unaffected.
     const key = o2?.argv ? [cmd, ...(o2.argv as string[])].join(" ") : cmd;
+    const argvFor = o2?.argv as string[] | undefined;
     calls.push(key);
     opts.push(o2 as Record<string, unknown> | undefined);
+    // #2936 — the confirmation reads are answered by the model BEFORE the caller's
+    // canned stdout. A fixture keyed on `glab issue view 42` matches that read as
+    // literally as it matches the row's own `issueView`, and letting the canned row
+    // answer the confirmation would compare the write against a string the fixture
+    // invented — agreement bought from the fixture, not earned from the transport.
+    if (readBack !== undefined) {
+      const modelled = readBackAnswer(key, o, readBack, argvFor, sent);
+      if (modelled !== undefined) return { stdout: modelled };
+    }
     for (const [k, v] of Object.entries(o)) {
       if (key.includes(k)) {
         if (v.error) {
@@ -55,10 +68,19 @@ export function mkExec(
           e.stderr = v.stderr;
           throw e;
         }
+        // A write records the bytes it was handed, so the read that follows can
+        // answer with them. Only a command that CARRIES a body counts: a read (the
+        // view or the notes list) whose canned reply happens to contain a `body=` /
+        // `-d` token is not somebody publishing a body, and logging it would let a
+        // row's own fixture text masquerade as the forge's stored text.
+        if (!readBackIsRead(cmd, argvFor)) {
+          const carried = readBack?.(cmd, argvFor);
+          if (carried !== undefined) sent.push(carried);
+        }
         return { stdout: v.stdout ?? "", stderr: v.stderr };
       }
     }
-    const back = readBack === false ? undefined : readBackAnswer(key, readBack ?? o);
+    const back = readBackAnswer(key, o, readBack, argvFor, sent);
     if (back !== undefined) return { stdout: back };
     return { stdout: "" };
   };
@@ -82,13 +104,89 @@ export function mkExec(
  * never posts has no thread to read back, and answering a stray read with a body
  * would be inventing a comment nobody posted.
  */
+/**
+ * True for the reads a body write's confirmation issues (the issue view, the
+ * comment list, the GitLab notes endpoint) — never for a write. Kept apart from
+ * `readBackAnswer`'s own detection because the two questions differ: this one
+ * decides whether a command's `body=` / `-d` token is a body somebody PUBLISHED
+ * (a write) or a fixture's own text sitting in a read's command line.
+ */
+function readBackIsRead(cmd: string, argv?: string[]): boolean {
+  const tokens = ` ${argv ? [cmd, ...argv].join(" ") : cmd} `;
+  const write =
+    / create /.test(tokens) ||
+    / edit /.test(tokens) ||
+    / comment /.test(tokens) ||
+    / merge /.test(tokens) ||
+    / --method /.test(tokens) ||
+    / -X /.test(tokens);
+  if (write) return false;
+  return /\/notes/.test(tokens) || / view /.test(tokens);
+}
+
 function readBackAnswer(
   key: string,
   o: Record<string, { stdout?: string; stderr?: string; error?: boolean }>,
+  echo?: (cmd: string, argv?: string[]) => string | undefined,
+  argv?: string[],
+  thread: string[] = [],
 ): string | undefined {
+  // The three reads a write's confirmation issues: the issue view for an edit or a
+  // create, the comment list for a post, and the GitLab notes endpoint. A write is
+  // never one of them, so the label/CI `glab api` calls cannot be mistaken for a
+  // read and quietly answered with a body.
+  // #2936 — the model answers the three reads a write's confirmation issues, and
+  // it does so for the plain view too (`glab issue view 42 …`), whose canned row a
+  // test may well key on for its own row: the confirmation must not be answered by
+  // text the fixture invented. A WRITE is never one of these, so the label/CI
+  // `glab api` calls cannot be mistaken for a read and quietly answered with a body.
+  const tokens = ` ${key} `;
+  const write =
+    / create /.test(tokens) ||
+    / edit /.test(tokens) ||
+    / comment /.test(tokens) ||
+    / merge /.test(tokens) ||
+    / --method /.test(tokens) ||
+    / -X /.test(tokens);
   const read =
-    /\/notes/.test(key) || (/view /.test(key) && (/--json\s+comments\b/.test(key) || /view \d+/.test(key)));
+    !write &&
+    (/\/notes/.test(key) ||
+      / view /.test(tokens) ||
+      // The GitLab issue-view read carries no `view …--json` shape to recognise:
+      // `glab api "/projects/:id/issues/42" --output json`.
+      /\/issues\/\d+$/.test(key.trim()) ||
+      /\/merge_requests\/\d+$/.test(key.trim()));
   if (!read) return undefined;
+  // The thread this fake saw posted: the newest row is what the last write put
+  // there, so agreement means the transport carried the text and not the pointer.
+  const latest = thread[thread.length - 1];
+  if (latest !== undefined && (write || true)) {
+    const text = latest.endsWith("\n") ? latest.slice(0, -1) : latest;
+    if (key.includes("/notes")) {
+      return JSON.stringify(
+        thread.map((t, i) => ({ id: i + 1, body: t.endsWith("\n") ? t.slice(0, -1) : t, author: { username: "bot" } })),
+      );
+    }
+    if (/--json\s+comments\b/.test(key)) {
+      return JSON.stringify({
+        comments: thread.map((t, i) => ({ id: i + 1, body: t.endsWith("\n") ? t.slice(0, -1) : t })),
+      });
+    }
+    return JSON.stringify({ body: text, description: text });
+  }
+  // A fake that models what the CLI was handed answers the read with those bytes,
+  // so agreement is evidence about the transport rather than a fixture's assertion.
+  const echoed = echo?.(key, argv);
+  if (echoed !== undefined) {
+    const text = echoed.endsWith("\n") ? echoed.slice(0, -1) : echoed;
+    if (key.includes("/notes")) {
+      return JSON.stringify([{ id: 1, body: text, author: { username: "bot" } }]);
+    }
+    if (/--json\s+comments\b/.test(key)) {
+      return JSON.stringify({ comments: [{ id: 1, body: text }] });
+    }
+    return JSON.stringify({ body: text, description: text });
+  }
   // The caller's own fixtures win: this answers only a read the test never named.
   if (Object.keys(o).some((k) => key.includes(k))) return undefined;
   // A thread read answers with the thread the fixture carries; an issue-view read

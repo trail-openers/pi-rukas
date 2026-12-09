@@ -46,11 +46,25 @@ interface Call {
   opts?: { env?: Record<string, string> };
 }
 
+/** The last body a recorder saw handed to a create, so its read-back can echo it. */
+let lastBody: string | undefined;
+
 /** Records every exec call — the command string AND the argv, if one was given. */
 function recorder(stdout: string): { fn: ForgeExecFn; calls: Call[] } {
   const calls: Call[] = [];
   const fn: ForgeExecFn = async (cmd, opts) => {
-    calls.push({ cmd, argv: opts?.argv, opts: opts as Call["opts"] });
+    const argv = opts?.argv as string[] | undefined;
+    const key = argv ? [cmd, ...argv].join(" ") : cmd;
+    // #2936 — the create's reply is the URL line, but the write's VERDICT comes
+    // from the created issue's own view, and that read must answer with the bytes
+    // this create was handed (or, for the pointer-shaped rows, the pointer itself
+    // — which is what makes a path-instead-of-text create a failed write).
+    if (/issue view \d+ --output json/.test(key)) {
+      return { stdout: JSON.stringify({ ...GL_ISSUE, description: lastBody ?? "" }) };
+    }
+    const d = argv?.[argv.indexOf("-d") + 1];
+    if (d !== undefined) lastBody = d;
+    calls.push({ cmd, argv, opts: opts as Call["opts"] });
     return { stdout };
   };
   return { fn, calls };
