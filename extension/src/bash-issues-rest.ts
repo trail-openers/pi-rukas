@@ -149,7 +149,15 @@ function normalisePath(path: string): string {
  * glab only when a method says so.
  */
 export function postsToIssuesCollection(cli: ForgeCli, argv: string[]): boolean {
-  return verdict(cli, parseApiCall(argv));
+  return verdict(cli, parseApiCall(argv), false);
+}
+
+/**
+ * The same judgement for one `api` segment, carrying the grammar's own report that a
+ * decisive word (the subcommand, the endpoint, the verb) was unreadable.
+ */
+function segmentPosts(api: ForgeApi): boolean {
+  return verdict(api.cli, parseApiCall(api.argv), api.unresolved);
 }
 
 /**
@@ -167,14 +175,23 @@ export function postsToIssuesCollection(cli: ForgeCli, argv: string[]): boolean 
  * both stay open, which is what keeps the PM doctrine's backlog-read examples
  * running.
  */
-function verdict(cli: ForgeCli, call: ApiCall): boolean {
-  // An expansion in the method, verb or endpoint position is a refusal, never a
-  // guess: the bytes that decide the verdict are not in the command text.
-  if (call.unresolved) return true;
+function verdict(cli: ForgeCli, call: ApiCall, unreadableDecisive: boolean): boolean {
   if (call.endpoint === undefined) return false;
   const path = normalisePath(decodeEndpoint(call.endpoint));
   const tail = issuesCollectionTail(path, cli);
   if (tail === undefined) return false;
+  // A readable verb is a READ, and an unreadable word elsewhere in the call (a quoted
+  // `--jq` program, a field value) does not turn it into a write. The exception is a
+  // body flag beside a verb that can write: PUT/PATCH on the collection are not valid
+  // updates, so a field there stays held whatever `-X` claims.
+  const readableRead =
+    call.method !== undefined && isReadOnlyVerb(call.method) && !call.hasBody;
+  if (readableRead) return false;
+  // From here the command is an issue-creating call, and an unreadable word in the
+  // verb, endpoint or field position means the bytes that settle the verdict are not
+  // in the text at all: REFUSE, rather than guess the method or read a `$VARIABLE` as
+  // "not a verb".
+  if (call.unresolved || unreadableDecisive) return true;
   if (call.method !== undefined) {
     if (call.method === "post") return true;
     // A read verb is a read only when no body flag contradicts it on the
@@ -232,7 +249,26 @@ function quotedPathFragment(inner: string): string | undefined {
  * the only quoted bytes that ever reach the classifier are runs that are wholly a
  * path — so quoting can neither invent a method nor a body flag.
  */
-const inertRun: QuotedRun = (inner) => quotedPathFragment(inner) ?? (inner.length === 0 ? "" : INERT_OTHER);
+const inertRun: QuotedRun = (inner) => pathFragment(inner) ?? INERT_OTHER;
+
+/**
+ * The literal bytes a quoted run contributes.
+ *
+ * Two spellings qualify. A run that is nothing but path material is the endpoint an
+ * agent pasted (`'/projects/1/issues'`), which is what the general stripper deletes
+ * and what this door must keep. A run of pure word characters — letters, digits, `_`,
+ * `.` and `-` — is a literal word that quoting only protected from the shell
+ * (`-X PO''ST`, `$'POST'`, `"POST"`): bash hands the CLI its bytes and the method
+ * word must be read as spelled. Anything else (whitespace, `;`, `$`, a redirect) is
+ * somebody else's argument — a commit message, a `--jq` program — and contributes an
+ * inert token instead, so quoting can neither invent a method nor a body flag.
+ */
+function pathFragment(inner: string): string | undefined {
+  return quotedPathFragment(inner) ?? (WORD_LIKE.test(inner) ? inner : undefined);
+}
+
+/** A quoted run whose whole content is a literal word (a verb, a flag name, a path). */
+const WORD_LIKE = /^[A-Za-z0-9._-]+$/;
 
 /**
  * The path form of an argv token: the path inside a wholly-quoted token, else the
@@ -326,7 +362,7 @@ export function createsIssueViaRest(command: string, argv?: string[]): string | 
     // executor hands `execFile` — so it is joined and read once, with the same
     // wrapper pass the shell arm gets.
     const api = forgeApiOf(commandSegments(tokens.join(" "), identity)[0]);
-    return api !== undefined && postsToIssuesCollection(api.cli, api.argv)
+    return api !== undefined && segmentPosts(api)
       ? `${api.cli} api`
       : undefined;
   }
@@ -344,9 +380,14 @@ export function createsIssueViaRest(command: string, argv?: string[]): string | 
       // forge CLI followed later by `api`, states nothing about its own program: it
       // is refused rather than excused.
       if (unresolvedProgram(segment)) return `${segment.program} api`;
+      // The grammar read no `api` call, but a decisive word of this segment was
+      // unreadable and the segment does name the collection: the verb, the method or
+      // the path was a `$VARIABLE`, and the door does not get to conclude "not a
+      // creation" from a word it could not read.
+      if (segment.unresolved >= 0 && namesIssuesPath(segment)) return `${segment.program} api`;
       continue;
     }
-    if (postsToIssuesCollection(api.cli, api.argv)) {
+    if (segmentPosts(api)) {
       const path = api.argv.find(
         (t) => !t.startsWith("-") && t.length > 0 && bareVerb(t) === undefined,
       );
@@ -370,7 +411,22 @@ const identity: QuotedRun = (inner) => inner;
  * refusal in either is enough, which is the direction a creation gate takes.
  */
 function segmentViews(command: string): Segment[] {
-  return [...commandSegments(command, inertRun), ...tokenisedSegments(command, inertRun)];
+  // Both readings, judged together. `tokenisedSegments` is the view whose words are
+  // what bash hands the CLI (fragments merged, quoted content resolved); the raw word
+  // list is the view `simpleCommands` + `unwrap` produce, which carries a quoted
+  // operand as ONE word holding its own text — the shape an interpreter payload such
+  // as `bash -c 'glab api …'` survives in. A command is refused if either reading
+  // says it posts.
+  return [...tokenisedSegments(command, inertRun), ...commandSegments(command, inertRun)];
+}
+
+/**
+ * Does any word of a non-`api` segment spell an issues collection path? The coarse
+ * companion to `issuesCollectionTail`, used only for the fail-closed case where the
+ * word that would have been the verb or the path was unreadable.
+ */
+function namesIssuesPath(segment: Segment): boolean {
+  return segment.args.some((t) => /issues/i.test(t) && !t.startsWith("-"));
 }
 
 /**

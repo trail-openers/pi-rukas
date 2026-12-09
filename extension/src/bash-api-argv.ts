@@ -72,7 +72,7 @@ export interface ApiCall {
   endpoint?: string;
   method?: string;
   hasBody: boolean;
-  /** A token in the verb, method or endpoint position carried an unreadable expansion. */
+  /** The verb, method or method-operand position carried an unreadable expansion. */
   unresolved: boolean;
 }
 
@@ -254,11 +254,45 @@ export function forgeSubcommand(segment: Segment): ForgeApi | undefined {
     cli,
     sub,
     argv: rest,
-    // The two words that decide whether this is an `api` call at all — the
-    // subcommand and everything after it — must be readable.
-    unresolved:
-      segment.unresolved >= 0 || mentionsExpansion(sub) || rest.some((t) => mentionsExpansion(t)),
+    // The words that decide the verdict must be readable: the subcommand itself (it
+    // settles whether this is an `api` call at all) and the endpoint, the first
+    // non-option word after it. A quoted `--jq` program, a field value or a commit
+    // message is unreadable data the verdict never reads, so it must not mark the
+    // call — that is how a plain doctrine read with a jq filter stays open.
+    unresolved: decisiveWordUnreadable(sub, rest),
+    // Only the words the verdict READS have to be readable: the subcommand, the
+    // endpoint, and the verb (a positional verb word or a method flag's operand).
+    // `segment.unresolved` is the tokenizer's own report and is deliberately NOT
+    // consulted here — it names the first unreadable word anywhere in the segment,
+    // which would let a quoted `--jq` program in the doctrine's own backlog read
+    // block a GET. `parseApiCall` records the same condition from inside its walk.
   };
+}
+
+/**
+ * Is the subcommand, or the word the walk would take as the endpoint, unreadable?
+ *
+ * Mirrors `parseApiCall`'s own walk: the first non-option word that is not a bare
+ * HTTP verb is the endpoint, and that is the word whose bytes matter.
+ */
+function decisiveWordUnreadable(sub: string, rest: readonly string[]): boolean {
+  if (mentionsExpansion(sub)) return true;
+  for (let i = 0; i < rest.length; i++) {
+    const t = rest[i] ?? "";
+    if (t === "") continue;
+    // The method flag's operand, a field flag's value, and the endpoint are the
+    // positions whose bytes decide the verdict, so an unreadable word in any of them
+    // marks the call. A quoted `--jq` program is neither: it falls to the next loop
+    // step as an ordinary flag, and the call stays judged on the words it states.
+    if (methodFlagOf(t) !== undefined || isBodyFlag(t)) {
+      if (mentionsExpansion(rest[i + 1] ?? "")) return true;
+      continue;
+    }
+    if (t.startsWith("-")) continue;
+    if (bareVerb(t) !== undefined) continue;
+    return mentionsExpansion(t);
+  }
+  return false;
 }
 
 /** Does a word carry an expansion the tokenizer could not resolve? */
@@ -335,6 +369,30 @@ export function isBodyFlag(t: string): boolean {
   );
 }
 
+/**
+ * Does this field flag carry a VALUE, rather than name one and stop?
+ *
+ * `-f title=x`, `-F body=y`, `--input body.json` and their `=` forms carry one; a
+ * bare `-f`/`--field` names a field whose value the next word would have to supply,
+ * and an unreadable next word (`` `-f` `$V` ``) is not a value either. A value-less
+ * `-f title=` STILL carries its `=` and so still states a body — gh posts an issue
+ * with a blank title, and excusing the empty spelling was a one-token bypass.
+ */
+
+/**
+ * Does this field flag, with the word after it, carry a VALUE?
+ *
+ * `-f title=x`, `-F body=y`, `--input body.json` and their `=` forms carry one; a
+ * bare `-f`/`--field` followed by nothing states nothing on its own. A value-less
+ * `-f title=` STILL carries its `=` and so still states a body — gh posts an issue
+ * with a blank title, and excusing the empty spelling was a one-token bypass of the
+ * whole door.
+ */
+function bodyOperand(flag: string, next: string | undefined): boolean {
+  if (flag.includes("=")) return true;
+  return next !== undefined && !next.startsWith("-") && !unreadable(next);
+}
+
 /** A bare token that states an HTTP verb, or undefined. */
 export function bareVerb(t: string): string | undefined {
   const lower = t.toLowerCase();
@@ -371,13 +429,21 @@ export function parseApiCall(argv: string[]): ApiCall {
   let method: string | undefined;
   let hasBody = false;
   let endpoint: string | undefined;
+  // An unreadable word in the verb or endpoint position. It is a REFUSAL only for a
+  // call that names an issue endpoint, which is the caller's `verdict` to decide —
+  // that ordering is what keeps a quoted `--jq` program from blocking a read.
   let unresolved = false;
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i] ?? "";
     if (t === "") continue;
+
     if (!t.startsWith("-")) {
-      // The verb and the endpoint are the two positions an expansion decides, so an
-      // unreadable word in either is a refusal rather than a guess.
+      // The VERB and the ENDPOINT are the two positions an expansion can rewrite.
+      // An unreadable word in either is refused outright — the bytes that settle the
+      // verdict are not in the command text, and the classifier does not get to
+      // guess them (which also rules out reading a `$VARIABLE` as "not a verb").
+      // Everywhere else (`--jq '…'`, a commit message, a field value) an unreadable
+      // word is data the verdict never reads, so it cannot make a read a write.
       if (unreadable(t)) {
         unresolved = true;
         continue;
@@ -391,23 +457,34 @@ export function parseApiCall(argv: string[]): ApiCall {
       continue;
     }
     if (unreadable(t)) {
-      // An unreadable FLAG word (`` `--jq`$x ``, a `$flag`) is not data the verdict
-      // rests on, but it is not nothing either: it is recorded so a call that does
-      // name an issue endpoint is refused. A quoted `--jq` program alone never makes
-      // a read look like a write, because the verdict still needs an endpoint.
-      unresolved = true;
+      // An unreadable FLAG word is not data the verdict reads and is not a verb
+      // either: it is skipped without marking the call.
       continue;
     }
     const flag = methodFlagOf(t);
     if (flag !== undefined) {
       const nxt = argv[i + 1];
-      if (nxt !== undefined && !nxt.startsWith("-") && mentionsExpansion(nxt)) unresolved = true;
+      // An unreadable method operand states no method, and the stated method is one
+      // of the two positions an expansion decides: refuse rather than fall back to
+      // whichever CLI default happens to be the read.
+      if (nxt !== undefined && !nxt.startsWith("-") && unreadable(nxt)) unresolved = true;
       const m = methodOf(flag, t, isOperand(nxt) ? nxt : undefined);
       if (m.method !== undefined) method = m.method;
       i += m.span - 1;
       continue;
     }
-    if (isBodyFlag(t)) hasBody = true;
+    if (isBodyFlag(t)) {
+      // A field flag states a body — but only a flag that CARRIES one counts. gh's
+      // backlog reads are `-f state=open -f per_page=30`: those are query parameters
+      // gh appends to a GET, not the issue's fields, and gh only switches itself to
+      // POST once a value-bearing field is present. A value-less field (`-f title=`)
+      // still states a body: gh posts an issue with a blank title, so excusing the
+      // empty spelling was a one-token bypass of the whole door.
+      // `hasBody` is a monotone flag: once any word states a body, no later word can
+      // take it back. `||`, not `=` — an overwrite made the LAST field flag decide a
+      // call that several of them described.
+      if (bodyOperand(t, argv[i + 1])) hasBody = true;
+    }
     // Consume the operand only when it is a real operand: a word starting with `-`
     // belongs to the next flag, and the endpoint is never any flag's value.
     if (takesOperand(t) && isOperand(argv[i + 1])) i += 1;
