@@ -14,13 +14,14 @@
  *         the glab creates): the whole-trimmed-body `@`-path token is refused
  *         BEFORE any command is built, with a message naming the cause and the
  *         writer. A real body that merely CONTAINS an at-path still posts. The
- *         token shape is pinned both ways — an extension-less temp path refuses,
- *         a mention does not.
+ *         token shape is pinned both ways — an extension-less temp path (POSIX or
+ *         Windows) refuses, a mention does not.
  *   AC2 — after a comment, note or issue write the stored text is compared with
- *         the CHECKED string handed to the body-to-file seam (trailing newline
- *         normalised). A stored path token, or any other difference, is a failed
- *         write naming both lengths; a read the forge would not answer is a NAMED
- *         SKIP (two reasons) that is never a passed row and never a failed write.
+ *         the CHECKED string handed to the body-to-file seam. Its rows live in
+ *         `test-forge-body-read-back.ts` (split at the §12 size cap along the rule's
+ *         own seam: the refusal BEFORE the command stays here, the confirmation AFTER
+ *         it is there); the AC4/mech switch-off rows below are the read-back's
+ *         baseline and so stay with the writer rows they judge.
  *   AC3 — the merge guard's round-cap disclosure condition: a path-only body in
  *         the comment list does NOT count as a disclosure (the marker is absent),
  *         and the real marker text does.
@@ -33,9 +34,9 @@
  */
 
 import { createForge } from "../src/forge.ts";
-import type { ForgeExecFn } from "../src/forge-types.ts";
 import { ghDetection, glDetection } from "./forge-fixtures.ts";
 import { withEnv } from "./lib/env-scope.ts";
+import { MENTION, POINTER, PROSE, refusalOf, rig } from "./lib/forge-body-transport-rig.ts";
 
 let exit = 0;
 function assert(cond: unknown, msg: string): void {
@@ -46,48 +47,6 @@ function assert(cond: unknown, msg: string): void {
   }
 }
 
-/** The pointer the field run stored: the forge's own extension-less temp path. */
-const POINTER = "@/tmp/forge-comment-Ab12Cd/body.md";
-/** A body that merely mentions such a path — prose, and it must post. */
-const PROSE = "see @src/foo.ts and the note about @/tmp/x/y.md for context";
-/** A mention-shaped token: no separator, so not a path. */
-const MENTION = "@reviewer";
-
-/** Records the commands the adapter issued, and answers per rule. */
-function rig(rules: {
-  /** What a write's own reply answers. */
-  write: (cmd: string, argv?: string[]) => string;
-  /** What a read-back answers, or throws to model an unreadable forge. */
-  read: (cmd: string, argv?: string[]) => string;
-}): { fn: ForgeExecFn; calls: string[] } {
-  const calls: string[] = [];
-  const fn: ForgeExecFn = async (cmd, o) => {
-    const argv = o?.argv as string[] | undefined;
-    const key = argv ? [cmd, ...argv].join(" ") : cmd;
-    calls.push(key);
-    const words = argv ?? cmd.split(/\s+/);
-    const isRead =
-      !words.includes("create") &&
-      !words.includes("edit") &&
-      !words.includes("comment") &&
-      !words.includes("--method") &&
-      !words.includes("-X") &&
-      (words.includes("view") || words.some((w) => /\/notes/.test(w)));
-    return { stdout: isRead ? rules.read(cmd, argv) : rules.write(cmd, argv) };
-  };
-  return { fn, calls };
-}
-
-/** Ran the write and got its refusal, or undefined when it posted. */
-async function refusalOf(run: () => Promise<unknown>): Promise<string | undefined> {
-  try {
-    await run();
-    return undefined;
-  } catch (e) {
-    return (e as Error).message;
-  }
-}
-
 /** Every writer reachable through the adapter, with the call that reaches it. */
 const WRITERS: Array<{
   name: string;
@@ -95,19 +54,63 @@ const WRITERS: Array<{
   /** The adapter call under test, with the body the row drives. */
   invoke: (forge: ReturnType<typeof createForge>, body: string) => Promise<unknown>;
 }> = [
-  { name: "issue comment (github)", detection: () => ghDetection("acme", "widget"), invoke: (f, b) => f.issueComment(7, b) },
-  { name: "issue comment (gitlab)", detection: () => glDetection("acme", "widget"), invoke: (f, b) => f.issueComment(7, b) },
-  { name: "issue edit (github)", detection: () => ghDetection("acme", "widget"), invoke: (f, b) => f.issueEdit(7, b) },
-  { name: "issue edit (gitlab)", detection: () => glDetection("acme", "widget"), invoke: (f, b) => f.issueEdit(7, b) },
-  { name: "pull request comment (github)", detection: () => ghDetection("acme", "widget"), invoke: (f, b) => f.prComment(17, b) },
-  { name: "merge request comment (gitlab)", detection: () => glDetection("acme", "widget"), invoke: (f, b) => f.prComment(17, b) },
-  { name: "issue create (github, body file)", detection: () => ghDetection("acme", "widget"), invoke: (f, b) => f.issueCreate("T", b) },
-  { name: "pull request create (github, body file)", detection: () => ghDetection("acme", "widget"), invoke: (f, b) => f.prCreate("T", "feature/x", b, {}) },
-  { name: "pull request create (gitlab, argv arm)", detection: () => glDetection("acme", "widget"), invoke: (f, b) => f.prCreate("T", "feature/x", b, {}) },
+  {
+    name: "issue comment (github)",
+    detection: () => ghDetection("acme", "widget"),
+    invoke: (f, b) => f.issueComment(7, b),
+  },
+  {
+    name: "issue comment (gitlab)",
+    detection: () => glDetection("acme", "widget"),
+    invoke: (f, b) => f.issueComment(7, b),
+  },
+  {
+    name: "issue edit (github)",
+    detection: () => ghDetection("acme", "widget"),
+    invoke: (f, b) => f.issueEdit(7, b),
+  },
+  {
+    name: "issue edit (gitlab)",
+    detection: () => glDetection("acme", "widget"),
+    invoke: (f, b) => f.issueEdit(7, b),
+  },
+  {
+    name: "pull request comment (github)",
+    detection: () => ghDetection("acme", "widget"),
+    invoke: (f, b) => f.prComment(17, b),
+  },
+  {
+    name: "merge request comment (gitlab)",
+    detection: () => glDetection("acme", "widget"),
+    invoke: (f, b) => f.prComment(17, b),
+  },
+  {
+    name: "issue create (github, body file)",
+    detection: () => ghDetection("acme", "widget"),
+    invoke: (f, b) => f.issueCreate("T", b),
+  },
+  {
+    name: "pull request create (github, body file)",
+    detection: () => ghDetection("acme", "widget"),
+    invoke: (f, b) => f.prCreate("T", "feature/x", b, {}),
+  },
+  {
+    name: "pull request create (gitlab, argv arm)",
+    detection: () => glDetection("acme", "widget"),
+    invoke: (f, b) => f.prCreate("T", "feature/x", b, {}),
+  },
   // The legacy file arms of the glab creates share the seam and get the refusal
   // (no read-back: they are pending deletion).
-  { name: "issue create (gitlab, legacy file arm)", detection: () => glDetection("acme", "widget"), invoke: (f, b) => f.issueCreate("T", b) },
-  { name: "pull request create (gitlab, legacy file arm)", detection: () => glDetection("acme", "widget"), invoke: (f, b) => f.prCreate("T", "feature/x", b, {}) },
+  {
+    name: "issue create (gitlab, legacy file arm)",
+    detection: () => glDetection("acme", "widget"),
+    invoke: (f, b) => f.issueCreate("T", b),
+  },
+  {
+    name: "pull request create (gitlab, legacy file arm)",
+    detection: () => glDetection("acme", "widget"),
+    invoke: (f, b) => f.prCreate("T", "feature/x", b, {}),
+  },
 ];
 
 // ── AC1: one row per writer — refused before any command is built ──────────
@@ -124,7 +127,9 @@ for (const w of WRITERS) {
         // The publish check's visibility read (`gh api repos/o/r --jq .private`) and
         // any view/notes READ are reads, not writes; only a command that could put
         // bytes on the forge counts here.
-        !/api repos\/[^ ]* --jq|\/notes| issue view | pr view |\/-\/issues\/|\/-\/merge_requests\//.test(c),
+        !/api repos\/[^ ]* --jq|\/notes| issue view | pr view |\/-\/issues\/|\/-\/merge_requests\//.test(
+          c,
+        ),
     ).length;
   const run = async () => {
     const { fn, calls } = rig({ write: () => "", read: () => "" });
@@ -143,12 +148,17 @@ for (const w of WRITERS) {
     refused !== undefined && /@/.test(refused),
     `${w.name}: …and names the cause (the @ transport), not a generic error`,
   );
-  assert(posts === 0, `${w.name}: and refusal happens BEFORE any write command is built (${posts} posts)`);
+  assert(
+    posts === 0,
+    `${w.name}: and refusal happens BEFORE any write command is built (${posts} posts)`,
+  );
 }
 
 /** The switch that puts one create's legacy file arm back. */
 function legacySwitch(name: string): Record<string, string> {
-  return name.startsWith("issue") ? { PI_ENSEMBLE_GLAB_ISSUE_CREATE: "0" } : { PI_ENSEMBLE_GLAB_MR_CREATE: "0" };
+  return name.startsWith("issue")
+    ? { PI_ENSEMBLE_GLAB_ISSUE_CREATE: "0" }
+    : { PI_ENSEMBLE_GLAB_MR_CREATE: "0" };
 }
 
 // ── AC1 (token shape): the pointer shape pinned both ways ───────────────────
@@ -195,7 +205,10 @@ function legacySwitch(name: string): Record<string, string> {
   });
   const forge = createForge(glDetection("acme", "widget"), { execFn: fn });
   const err = await refusalOf(() => forge.issueComment(7, PROSE));
-  assert(err === undefined, `a body containing an at-path is NOT refused (${String(err).slice(0, 70)})`);
+  assert(
+    err === undefined,
+    `a body containing an at-path is NOT refused (${String(err).slice(0, 70)})`,
+  );
   assert(
     calls.some((c) => c.includes("/notes")),
     "…and it was posted",
@@ -217,145 +230,6 @@ function legacySwitch(name: string): Record<string, string> {
   });
 }
 
-// ── AC2: a stored path token is a FAILED write, never a success ─────────────
-
-{
-  // The GitLab notes write answers 201 with a row whose body IS the pointer —
-  // exactly what the field run's forge returned.
-  const { fn, calls } = rig({
-    write: () => JSON.stringify({ id: 1, body: POINTER, created_at: "2026-01-01T00:00:00Z" }),
-    read: () => JSON.stringify([{ id: 1, body: POINTER, author: { username: "bot" } }]),
-  });
-  const forge = createForge(glDetection("acme", "widget"), { execFn: fn });
-  const err = await refusalOf(() => forge.issueComment(7, "the prose that was meant to land"));
-  assert(
-    err !== undefined && /write failed/.test(err) && /path reference/.test(err),
-    `a stored @-path is reported as a failed write (${String(err).slice(0, 70)})`,
-  );
-  assert(
-    err !== undefined && /characters/.test(err) && /\d+/.test(err),
-    "…naming both lengths (sent and stored)",
-  );
-  assert(calls.length > 0, "…and the post did reach the forge (the failure is the read-back's verdict)");
-}
-
-// ── AC2: any other stored difference is a failed write with both lengths ────
-
-{
-  const { fn } = rig({
-    write: () => JSON.stringify({ id: 1, body: "tru", created_at: "2026-01-01T00:00:00Z" }),
-    read: () => JSON.stringify([{ id: 1, body: "tru", author: { username: "bot" } }]),
-  });
-  const forge = createForge(glDetection("acme", "widget"), { execFn: fn });
-  const err = await refusalOf(() => forge.issueComment(7, "a longer body than three characters"));
-  assert(
-    err !== undefined && /write failed/.test(err) && /sent \d+ characters, stored 3/.test(err),
-    `a rewritten stored text is a failed write carrying both lengths (${String(err).slice(0, 90)})`,
-  );
-}
-
-// ── AC2: the baseline is the CHECKED text, with the trailing newline absorbed ──
-
-{
-  // The forge stores the body plus the CLI's own trailing newline. A comparison
-  // that did not normalise it would fail EVERY write, so this row is the one a
-  // removed normalisation reddens. Each CLI adds its own line ending and the two
-  // differ — one newline or two, LF or CRLF — so a comparison that stripped exactly
-  // ONE newline reported a body ending in two as a failed write, and a false failure
-  // costs a public post: the retry publishes what already landed.
-  const body = "the body as sent";
-  // One trailing newline is the CLIs, not the author's: the bytes handed the
-  // transport carry none and the stored text carries one. A comparison that
-  // stripped nothing reddens the FIRST row below, and one that stripped leading
-  // whitespace, interior newlines or trailing spaces reddens the last two — so the
-  // normalisation is pinned in both directions rather than only in the permissive one.
-  for (const [storedSuffix, mustPost, label] of [
-    ["\n", true, "one trailing newline is the CLI's, not a disagreement"],
-    ["\n\n", true, "a run of trailing newlines is the CLI's, not a disagreement"],
-    ["\r\n\n", true, "CRLF and a run of trailing newlines are the CLI's, not a disagreement"],
-    [" \n", false, "a trailing SPACE is content and IS a disagreement"],
-    ["\n \n", false, "an interior space line is content and IS a disagreement"],
-  ] as Array<[string, boolean, string]>) {
-    const { fn } = rig({
-      write: () =>
-        JSON.stringify({
-          id: 1,
-          body: `${body}${storedSuffix}`,
-          created_at: "2026-01-01T00:00:00Z",
-        }),
-      read: () =>
-        JSON.stringify([{ id: 1, body: `${body}${storedSuffix}`, author: { username: "bot" } }]),
-    });
-    const forge = createForge(glDetection("acme", "widget"), { execFn: fn });
-    const err = await refusalOf(() => forge.issueComment(7, body));
-    assert(
-      mustPost ? err === undefined : err !== undefined && /write failed/.test(err),
-      `${label} (${String(err).slice(0, 70)})`,
-    );
-  }
-}
-
-// ── AC2: a read the forge will not answer is a NAMED SKIP, never a pass/failed write ──
-
-{
-  for (const reason of ["HTTP 502: comments unreadable", "the notes list answered nothing"]) {
-    const { fn, calls } = rig({
-      write: () => JSON.stringify({ id: 1, body: "the prose", created_at: "2026-01-01T00:00:00Z" }),
-      read: () => {
-        throw new Error(reason);
-      },
-    });
-    const forge = createForge(glDetection("acme", "widget"), { execFn: fn });
-    let threw: string | undefined;
-    try {
-      await forge.issueComment(7, "the prose");
-    } catch (e) {
-      threw = (e as Error).message;
-    }
-    assert(
-      threw === undefined,
-      `a read that faults (${reason.slice(0, 24)}) is NOT a failed write (${String(threw).slice(0, 60)})`,
-    );
-    assert(calls.length > 0, "…and the post itself still went out");
-  }
-}
-
-{
-  // A forge that answers the read with NO text at all is the second named skip
-  // reason (`no forge adapter` / an unanswered read) — and an empty answer must
-  // never be read as "the forge stored an empty body", which would be a false
-  // failed write.
-  const { fn } = rig({
-    write: () => JSON.stringify({ id: 1, body: "the prose", created_at: "2026-01-01T00:00:00Z" }),
-    read: () => "",
-  });
-  const forge = createForge(glDetection("acme", "widget"), { execFn: fn });
-  let threw: string | undefined;
-  try {
-    await forge.issueComment(7, "the prose");
-  } catch (e) {
-    threw = (e as Error).message;
-  }
-  assert(
-    threw === undefined,
-    `a read that answers nothing is a skip, not a failed write (${String(threw).slice(0, 60)})`,
-  );
-}
-
-// ── AC2: PR create may be a named skip — the write still reports its row ─────
-
-{
-  const { fn } = rig({
-    write: () => "https://github.com/acme/widget/pull/17\n",
-    read: () => {
-      throw new Error("no read seam for a created PR");
-    },
-  });
-  const forge = createForge(ghDetection("acme", "widget"), { execFn: fn });
-  const pr = await forge.prCreate("T", "feature/x", "the body", {}).catch(() => undefined);
-  assert(pr !== undefined && pr.number === 17, "a PR create whose read-back cannot run still reports its row");
-}
-
 // ── AC3: the merge guard does NOT count a path-only body as a disclosure ────
 
 {
@@ -364,14 +238,16 @@ function legacySwitch(name: string): Record<string, string> {
   );
   const good = {
     branch: "feature/x",
-    kind: "lens",
+    // `as const` on the two unions: this block moved out of the file whose type
+    // context narrowed it, and `LedgerEntry` narrows both to unions, not `string`.
+    kind: "lens" as const,
     patchId: "p1",
     passed: false,
     at: 2,
     detail: "ISSUES_FOUND",
     hasCritical: false,
     blockingCounts: { CRITICAL: 0, HIGH: 1, MEDIUM: 0 },
-    blockingBar: "MEDIUM",
+    blockingBar: "MEDIUM" as const,
     headSha: "a".repeat(40),
     round: 3,
   };
@@ -394,7 +270,13 @@ function legacySwitch(name: string): Record<string, string> {
   );
   // Positive row: the real marker text satisfies it.
   const marker = lensResidualsMarker("feature/x", "p1");
-  const positive = evaluateRoundCapMerge([good], "feature/x", "p1", [`residual findings\n${marker}`], sha);
+  const positive = evaluateRoundCapMerge(
+    [good],
+    "feature/x",
+    "p1",
+    [`residual findings\n${marker}`],
+    sha,
+  );
   assert(
     positive.applies === true && positive.allowed === true,
     "a comment carrying the real marker IS a disclosure (the row is not vacuously red)",
@@ -422,7 +304,10 @@ function legacySwitch(name: string): Record<string, string> {
     });
     const forge = createForge(glDetection("acme", "widget"), { execFn: fn });
     const err = await refusalOf(() => forge.issueComment(7, POINTER));
-    assert(err === undefined, `with the switch off, the path-token body is NOT refused (${String(err).slice(0, 60)})`);
+    assert(
+      err === undefined,
+      `with the switch off, the path-token body is NOT refused (${String(err).slice(0, 60)})`,
+    );
     assert(
       calls.some((c) => c.includes("/notes")),
       "…and it reaches the forge — the unguarded baseline the rows above are observed red on",

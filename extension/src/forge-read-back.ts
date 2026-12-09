@@ -18,7 +18,11 @@
  *     comment back through the list read the adapter already builds.
  *   - a read that throws, or answers no text at all, is the forge saying nothing.
  *     It returns `undefined` — never `""`, which the rule would read as a body
- *     stored empty and report as a failed write when the truth is "unconfirmed".
+ *     stored empty and report as a failed write when the truth is "unconfirmed". A
+ *     read that was never answered at all (a stub executor, a forge with no such
+ *     route) is the same absence and returns the same `undefined`: it has not failed
+ *     to read, there was nothing to read, and an absence that surfaced as a throw
+ *     came back as a create error whose retry files a duplicate in public.
  *
  * Split from `forge.ts` at the 500-line cap (AGENTS.md §12), in the same shape
  * `forge-comments.ts` and `forge-label-ops.ts` take: it receives the adapter's
@@ -95,8 +99,12 @@ export async function readStoredIssueBody(
   return run(cmds.issueViewCmd(forge, number), (stdout) => {
     // A CLI that answered nothing at all is a read that did not happen, not an issue
     // whose description is empty: reported as `undefined` (UNCONFIRMED), so a silent
-    // or empty answer can never be read as a stored difference from the sent body.
-    if (stdout.trim() === "") throw new Error("the issue view answered with no bytes");
+    // or empty answer can never be read as a stored difference from the sent body —
+    // and never as a create error whose retry files a duplicate in public. RETURNED,
+    // not thrown: an adapter that answers a command it was never given with no bytes (a
+    // stub exec, a forge with no such route) has said NOTHING, which is the named skip,
+    // and a throw here escapes the transport's skip arm as a create error.
+    if (stdout.trim() === "") return undefined;
     const o = row(stdout);
     if (o === undefined) return undefined;
     // GitLab names the field `description` and `mapGlIssue` normalises it to
