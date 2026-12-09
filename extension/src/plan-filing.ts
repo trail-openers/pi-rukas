@@ -239,9 +239,7 @@ export async function fileIssue(
   // below the marker line — the position the drafter gave it — rather than lost.
   const note = trailingNote(body);
   const filedBody =
-    note === "" || bodies.body.includes(note)
-      ? bodies.body
-      : appendAfterMarker(bodies.body, note);
+    note === "" || bodies.body.includes(note) ? bodies.body : appendAfterMarker(bodies.body, note);
 
   const first = await tryCreate(resolved, title, filedBody, opts);
   if (first.ok && !first.issue.url) {
@@ -355,9 +353,7 @@ function fallbackBody(bodies: ReturnType<typeof planFiledBodies>, note: string):
     bodies.overflow === undefined
       ? planFiledBodies(bodies.body, overflowMarker(), 1).body
       : bodies.body;
-  return note === "" || compact.includes(note)
-    ? compact
-    : appendAfterMarker(compact, note);
+  return note === "" || compact.includes(note) ? compact : appendAfterMarker(compact, note);
 }
 
 /** The create landed: post the overflow when the body was split, then report. */

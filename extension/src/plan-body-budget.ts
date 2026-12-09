@@ -320,10 +320,13 @@ function provenanceWrapper(body: string): {
   // driver writes those after `withProvenance` closed the pair. It comes off
   // here and goes back with the tail, BELOW the marker, where the drafter put
   // it — so the compaction cannot drop a disclosure and cannot move one.
-  const tail = lines.slice(markerAt + 1).join("\n").trim();
+  const tail = lines
+    .slice(markerAt + 1)
+    .join("\n")
+    .trim();
   return {
     first: hasLine ? first : "",
-    last: lines[markerAt].trim(),
+    last: lines[markerAt]?.trim() ?? "",
     inner: lines
       .slice(hasLine ? 1 : 0, markerAt)
       .join("\n")
