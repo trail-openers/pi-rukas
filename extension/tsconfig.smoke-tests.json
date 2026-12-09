@@ -22,6 +22,8 @@
     "src/**/*",
     "scripts/**/*",
     "smoke-tests/lib/install-channel-fixture.ts",
+    "smoke-tests/test-issues-rest-quoted-endpoint.ts",
+    "smoke-tests/test-issues-rest-golden-table.ts",
     "smoke-tests/test-install-channel.ts",
     "smoke-tests/test-install-channel-refusals.ts",
     "smoke-tests/test-install-channel-select.ts",
