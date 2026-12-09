@@ -17,11 +17,20 @@
  * permission layer, but the unchained shape is pinned by test-forge-*.ts).
  */
 
+import type { BodyWriter } from "./forge-body-transport.ts";
+import {
+  pathTokenBodyRefusal,
+  readBackEnabled,
+  readBackStoredText,
+  refusePathTokenBody,
+} from "./forge-body-transport.ts";
 import * as cmds from "./forge-commands.ts";
 import type { ForgeType } from "./forge-detect.ts";
 import { asArray, asRecord, mapGhComment, mapGlComment } from "./forge-mapping.ts";
+import { storedTextFromReply } from "./forge-read-back.ts";
 import type { NormalizedComment } from "./forge-types.ts";
 import type { ForgeExecFn } from "./forge.ts";
+import { trace } from "./trace.ts";
 
 /**
  * What the forge's public-text check decided about one piece of text.
@@ -50,6 +59,17 @@ export interface CommentSeamDeps {
     body: string,
     withFile: (file: string) => Promise<T>,
   ) => Promise<T>;
+  /**
+   * The read the read-back consults when a post's own reply carries no stored
+   * text — every GitHub post, which prints the comment's URL and nothing else.
+   *
+   * REQUIRED, and consulted unconditionally: a seam that could be left out is a
+   * seam a caller forgets, and the PR comment posted through this path is the
+   * artefact the merge guard's disclosure condition is decided against. A caller
+   * whose forge cannot be read passes a function that returns `undefined`, which
+   * the transport reports as a NAMED SKIP rather than a confirmed write.
+   */
+  readStoredComment: () => Promise<string | undefined>;
   /**
    * #1788 — the forge's public-text check, threaded from `createForge` so a
    * comment posted through this seam is held to the same rule as one posted
@@ -143,15 +163,50 @@ export async function postPrComment(
   // target repository's visibility — a seam a caller cannot forget awaiting is
   // a comment posted unchecked, which is exactly what this line exists to stop.
   const checked = await deps.checkPublicText("pull request comment", body);
-  return deps.withBodyFile(`pr-comment-${number}`, checked.text, (file) =>
-    deps.run(cmds.prCommentCmd(deps.forge, number, file), (stdout) => {
-      if (deps.forge === "github") return stdout.trim();
-      try {
-        const o = asRecord(stdout);
-        return (o.web_url as string) ?? stdout.trim();
-      } catch {
-        return stdout.trim();
-      }
-    }),
-  );
+  // The same fence as the adapter's other body writers: refused before a command
+  // is built, then confirmed against the stored text. `writer` names this seam so
+  // a refusal and a failed confirmation both say which post path produced them —
+  // per forge, because `gh pr comment` and the MR notes endpoint are different
+  // commands and a reader chasing a lost body needs the one that ran.
+  const writer: BodyWriter =
+    deps.forge === "gitlab" ? "merge request comment" : "pull request comment";
+  if (refusePathTokenBody(checked.text))
+    throw new Error(pathTokenBodyRefusal(writer, checked.text));
+  return deps.withBodyFile(`pr-comment-${number}`, checked.text, async (file) => {
+    const stdout = await deps.run(cmds.prCommentCmd(deps.forge, number, file), (s) => s);
+    // The thread read, at most once, and only when the read-back asks for it: with
+    // the guarantees off this seam must issue exactly the command it issued before
+    // this module existed, which is what makes the switch a baseline rather than a
+    // different shape of the same code.
+    let missingRead: Promise<string | undefined> | undefined;
+    // Memoised so a read-back that reads the thread pays for it once, whatever the
+    // reply carried.
+    const threadRead = async (): Promise<string | undefined> => {
+      if (missingRead === undefined) missingRead = deps.readStoredComment();
+      return missingRead;
+    };
+    // The read-back reads BEFORE the post is reported: the thread read is a command,
+    // and with the guarantees off the seam must issue exactly the command it issued
+    // before this module existed — that is what makes the switch a baseline.
+    const back = readBackEnabled()
+      ? await readBackStoredText(writer, checked.text, async () => {
+          // The write's own reply first, and the thread read only when it carried no
+          // text at all: a reply that carried text and disagrees is already a verdict,
+          // and re-reading a mutable note a moment later could turn a real disagreement
+          // into an agreement. `undefined` therefore means "the reply said nothing".
+          const found = storedTextFromReply(deps.forge, stdout, "body") ?? (await threadRead());
+          if (found === undefined) throw new Error("the forge gave no stored text for this post");
+          return found;
+        })
+      : { ok: true as const };
+    if (back.ok === false) throw new Error(back.reason);
+    if (back.ok !== true) trace(`${back.reason} (comment reported as posted)`);
+    if (deps.forge === "github") return stdout.trim();
+    try {
+      const o = asRecord(stdout);
+      return (o.web_url as string) ?? stdout.trim();
+    } catch {
+      return stdout.trim();
+    }
+  });
 }

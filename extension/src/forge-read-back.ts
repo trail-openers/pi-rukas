@@ -1,0 +1,153 @@
+/**
+ * forge-read-back — the seam that asks the forge what it stored for a write that
+ * just landed.
+ *
+ * `forge-body-transport.ts` holds the RULE (equal after a trailing newline, a
+ * stored path token is a failed write, an unreadable forge is a named skip). This
+ * module holds the READS that rule consults, and why each seam's read is the one
+ * it is:
+ *
+ *   - a GitLab `glab api` write answers with the row it created, and that row
+ *     carries the stored `body` / `description`. It is the same reply the write
+ *     already paid for, so confirming a GitLab post costs NO extra call — which is
+ *     also why it is trusted first: a second read of a mutable comment is a second
+ *     moment, and this one is the moment the forge answered.
+ *   - GitHub has no such reply. `gh issue comment` and `gh pr comment` print the
+ *     comment's canonical URL and nothing else; `gh issue edit` answers JSON but the
+ *     adapter's own field list is the view's, not the body's. So GitHub reads the
+ *     comment back through the list read the adapter already builds.
+ *   - a read that throws, or answers no text at all, is the forge saying nothing.
+ *     It returns `undefined` — never `""`, which the rule would read as a body
+ *     stored empty and report as a failed write when the truth is "unconfirmed".
+ *
+ * Split from `forge.ts` at the 500-line cap (AGENTS.md §12), in the same shape
+ * `forge-comments.ts` and `forge-label-ops.ts` take: it receives the adapter's
+ * `run` seam so every read goes through the one executor, its cwd, its buffer
+ * bound and its timeout.
+ */
+
+import * as cmds from "./forge-commands.ts";
+import type { ForgeType } from "./forge-detect.ts";
+import { asArray, mapGlComment, mapGlIssue } from "./forge-mapping.ts";
+
+/** The adapter's `run` seam, as `createForge` closes over it. */
+export type ReadBackRun = <T>(
+  cmd: string,
+  map: (stdout: string) => T,
+  extra?: { env?: NodeJS.ProcessEnv; maxBuffer?: number },
+) => Promise<T>;
+/** The text a read found, or `undefined` when the forge said nothing usable. */
+function storedField(raw: unknown, field: string): string | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const value = (raw as Record<string, unknown>)[field];
+  return typeof value === "string" ? value : undefined;
+}
+
+/** Parse a reply into a row, or `undefined` for bytes that are not one.
+ *
+ * `asRecord` throws on bytes that are not JSON — and a CLI that answers a write
+ * with a URL line, a banner, or nothing at all is ordinary, not an error. These
+ * reads answer "the forge said nothing" for unreadable bytes so the transport
+ * reports an UNCONFIRMED write; a parse failure that escaped would surface as a
+ * failed write whose message is the parser's, which is a confident wrong answer
+ * about a post that may well have landed. */
+function row(stdout: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(stdout);
+    return typeof parsed === "object" && parsed !== null
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The GitLab reply to a write: the body the created/updated row carries.
+ *
+ * `field` is `body` for a note and `description` for an issue — the two names the
+ * two endpoints use for the same text.
+ */
+export function storedTextFromWriteReply(stdout: string, field: string): string | undefined {
+  return storedField(row(stdout), field);
+}
+
+/**
+ * The write's own reply as the confirmation's source: `undefined` when the reply
+ * carries no stored text (GitHub, or a GitLab reply that is not JSON), which sends
+ * the caller to the read below rather than reporting a difference nobody read.
+ */
+export function storedTextFromReply(
+  forge: ForgeType,
+  stdout: string,
+  field: string,
+): string | undefined {
+  if (forge !== "gitlab") return undefined;
+  return storedTextFromWriteReply(stdout, field);
+}
+
+/** The issue's stored description, read back after an edit. */
+export async function readStoredIssueBody(
+  forge: ForgeType,
+  run: ReadBackRun,
+  number: number,
+): Promise<string | undefined> {
+  return run(cmds.issueViewCmd(forge, number), (stdout) => {
+    // A CLI that answered nothing at all is a read that did not happen, not an issue
+    // whose description is empty: reported as `undefined` (UNCONFIRMED), so a silent
+    // or empty answer can never be read as a stored difference from the sent body.
+    if (stdout.trim() === "") throw new Error("the issue view answered with no bytes");
+    const o = row(stdout);
+    if (o === undefined) return undefined;
+    // GitLab names the field `description` and `mapGlIssue` normalises it to
+    // `body`; GitHub's `--json` field list already asks for `body`. One mapper
+    // per forge, so the read agrees with every other issue read in the adapter.
+    if (forge === "github") return storedField(o, "body");
+    try {
+      return mapGlIssue(o).body;
+    } catch {
+      return undefined;
+    }
+  });
+}
+
+/**
+ * The newest comment's stored body, read back after a post.
+ *
+ * The list builders are the adapter's own, so the read is the same command the
+ * idempotency check issues — one shape, one set of fixtures. Both forges order the
+ * thread oldest first, so the last row is the comment this post created; a thread
+ * whose newest row is not a text row answers `undefined` (unconfirmed) rather than
+ * comparing the post against somebody else's comment.
+ */
+export async function readStoredNewestComment(
+  forge: ForgeType,
+  run: ReadBackRun,
+  target: "issue" | "pr",
+  number: number,
+): Promise<string | undefined> {
+  const cmd =
+    target === "issue" ? cmds.issueCommentsCmd(forge, number) : cmds.prCommentsCmd(forge, number);
+  return run(cmd, (stdout) => {
+    // GitHub answers one object carrying `comments`; GitLab's notes endpoint
+    // answers a bare array. The two shapes are read apart rather than guessed at
+    // from the forge, because a forge that answers the other shape is reported
+    // unconfirmed rather than compared against nothing.
+    const trimmed = stdout.trim();
+    if (trimmed.startsWith("[")) {
+      try {
+        const rows = asArray(stdout);
+        if (rows.length === 0) return undefined;
+        return forge === "gitlab"
+          ? mapGlComment(rows[rows.length - 1]).body
+          : storedField(rows[rows.length - 1], "body");
+      } catch {
+        return undefined;
+      }
+    }
+    const o = row(stdout);
+    const rows = o === undefined ? undefined : o.comments;
+    if (!Array.isArray(rows) || rows.length === 0) return undefined;
+    return storedField(rows[rows.length - 1], "body");
+  });
+}
