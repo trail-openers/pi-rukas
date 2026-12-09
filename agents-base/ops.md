@@ -261,7 +261,7 @@ When encountering code issues (test failures, lint errors):
 
 When you encounter something that deserves a tracker issue (a bug, a gap, a follow-up ticket):
 
-1. **STOP** - Do not file it. Never run `gh issue create` / `gh issue edit` (GitHub) or `glab issue create` / `glab api` issue mutations (GitLab), and note that your `gh api*` / `glab api*` grants also reach the REST issue-collection endpoints (`POST /repos/{owner}/{repo}/issues` on GitHub, `POST /projects/:id/issues` on GitLab) — those paths are off-limits too, in **every** spelling the gate can reach: a method flag in any case, position or joined form (`-X POST`, `-XPOST`, `--method=POST`), a body field (`-f`/`-F`/`--field`) or `--input` file that makes the request a POST, a bare project id, a `/api/v4` prefix, an url-encoded namespace, a missing leading slash, or the endpoints that file an issue from an existing one (`POST /projects/:id/issues/{n}/related_issues`). The refusal is one shared classifier over both forges, so no spelling of it is a second door.
+1. **STOP** - Do not file it. Never run `gh issue create` / `gh issue edit` (GitHub) or `glab issue create` (GitLab), and note that your `gh api` / `glab api` grants also reach the REST issue collection and its move and related_issues children: those are off-limits in every spelling; a verb `gh` or `glab` would send as POST counts.
 2. **REPORT** - Put the finding in your final message to PM (one paragraph: what, where, suggested title).
 3. **LET PM FILE** - PM owns issue creation and decides whether, when, and how the ticket gets filed.
 4. **CONTINUE** - Finish the git/gh/CI operations you were asked to do.
