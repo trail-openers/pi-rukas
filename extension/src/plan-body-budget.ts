@@ -37,7 +37,6 @@ import { PROVENANCE_MARKER_PREFIX } from "./plan-provenance.ts";
  */
 import { AC_FALLBACK } from "./plan-validate.ts";
 import { trace } from "./trace.ts";
-
 /**
  * The documented default: the most UTF-8 BYTES the plan driver puts in an issue
  * description.
@@ -91,75 +90,34 @@ function bulletText(line: string): string {
 }
 
 /**
- * The same text shrunk until it fits `maxBytes`, cut on a whole code point.
+ * The `## Acceptance criteria` bullets, in order, as the drafter wrote them.
  *
- * The compact description must fit a BYTE budget, and the criteria section is
- * never dropped, so when it alone would overflow the budget its bullets are the
- * only thing left to shrink. The cut is a prefix of the original bullet — never a
- * rewording — and the text names what it dropped, so a reader sees a shortened
- * criterion rather than mistaking a fragment for the whole promise.
+ * The read is the drafter's own fence-aware walk over the same heading
+ * ({@link sectionLines}), so the criteria the compact body keeps are exactly the
+ * criteria the machine block was derived from — a description that kept a bullet
+ * the block refused would put two contracts on one ticket. The status/placeholder
+ * filter is the drafter's: an italic line, the `AC_FALLBACK` notice or a `...`
+ * stub is not a criterion and never counts toward the cap.
  */
-function fitText(text: string, maxBytes: number): string {
-  if (utf8Bytes(text) <= maxBytes) return text;
-  const note = (dropped: number): string => ` […${String(dropped)} characters kept in the comment]`;
-  const chars = Array.from(text);
-  let low = 0;
-  let high = chars.length;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (utf8Bytes(`${chars.slice(0, mid).join("")}${note(chars.length - mid)}`) <= maxBytes) {
-      low = mid;
-    } else high = mid - 1;
-  }
-  return low === 0
-    ? note(chars.length)
-    : `${chars.slice(0, low).join("")}${note(chars.length - low)}`;
-}
-
-/**
- * A body's acceptance-criteria section read fence-aware, as `[line, inUnclosedSample]`.
- *
- * The drafter's own reader ({@link criteriaBullets}) and this one are the same walk
- * over the same heading, so the criteria the compact body keeps are exactly the
- * criteria the machine block was derived from — a description that kept a bullet the
- * block refused would put two contracts on one ticket.
- */
-function acSection(body: string): [string, boolean][] {
-  return sectionLines(body, "Acceptance criteria");
-}
-
-/** The section's bullets, in order, with the drafter's status/placeholder filter. */
-function acBullets(body: string): string[] {
-  return acSection(body)
+function criteriaOf(body: string): string[] {
+  return sectionLines(body, "Acceptance criteria")
     .map(([l]) => l.trim())
-    .filter((l) => /^[-*]\s+/.test(l))
+    .filter((l) => /^(?:[-*]|\d+[.)])\s+/.test(l))
     .map(bulletText)
     .filter(
       (l) => l !== "" && !l.startsWith("_") && !l.startsWith(AC_FALLBACK) && !l.startsWith("..."),
     );
 }
 
-/**
- * The `## Acceptance criteria` bullets, in order.
- *
- * The fence-aware read is primary; the plain scan is the fallback for the one shape
- * it cannot answer — a body whose LAST code fence was never closed, where the walk
- * reads the tail as sample text and yields nothing. On such a body the fallback
- * keeps the criteria that are plainly there rather than filing a compact description
- * whose contract lives only in the comment.
- */
-function criteriaOf(body: string): string[] {
-  const fenced = acBullets(body);
-  if (fenced.length > 0) return fenced;
-  const lines = body.split("\n");
-  const at = lines.findIndex((l) => l.trim() === "## Acceptance criteria");
-  if (at < 0) return [];
-  const out: string[] = [];
-  for (const line of lines.slice(at + 1)) {
-    if (/^##\s/.test(line)) break;
-    if (/^[-*]\s+/.test(line)) out.push(bulletText(line));
-  }
-  return out;
+/** The bullet lines of the criteria section, in order, with their markers intact. */
+function criteriaBullets(body: string): string[] {
+  return sectionLines(body, "Acceptance criteria")
+    .map(([l]) => l)
+    .filter((l) => /^(?:[-*]|\d+[.)])\s+/.test(l.trim()))
+    .filter((l) => {
+      const t = bulletText(l.trim());
+      return t !== "" && !t.startsWith("_") && !t.startsWith(AC_FALLBACK) && !t.startsWith("...");
+    });
 }
 
 /** Every `## ` section of the body, in order, heading included. */
@@ -193,14 +151,29 @@ function specBlockOf(body: string): string {
   // fence belongs to another section and does not belong in the description —
   // except the readiness line, which belongs to the block and is kept with it.
   const lines = block.split("\n");
+  let opens = -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (/^```/.test((lines[i] as string).trim())) {
+      opens = i;
+      break;
+    }
+  }
+  if (opens < 0) return "";
   let closes = -1;
-  for (let i = 2; i < lines.length; i++) {
+  for (let i = opens + 1; i < lines.length; i++) {
     if ((lines[i] as string).trim() === "```") {
       closes = i;
       break;
     }
   }
   if (closes < 0) return "";
+  // A fenced run with nothing inside it is not a contract: filing an empty block
+  // would read as a spec the machine can parse and the drafter never wrote.
+  const fenced = lines
+    .slice(opens + 1, closes)
+    .join("\n")
+    .trim();
+  if (fenced === "") return "";
   const readiness = lines
     .slice(closes + 1)
     .find((l) => (l as string).trim().startsWith(PI_SPEC_READINESS_PREFIX));
@@ -217,45 +190,24 @@ function sectionOf(body: string, heading: string): string {
 }
 
 /**
- * The compact body's acceptance-criteria section.
+ * The compact body's acceptance-criteria section: the first `kept` bullets, verbatim.
  *
- * The kept bullets are the section's own lines — the drafter's markdown survives
- * compaction (a `*` bullet stays a `*` bullet) — and the status/placeholder filter
- * decides which of them are criteria, so the section a reader sees is a PREFIX of
- * the section the operator reviewed. `kept` is the same slice of the same filter
- * this function applies, so the count the pointer line reports is the count the
- * section dropped. When the body carries no criteria at all there is no section to
- * keep: an empty one would be a heading that promises a contract nobody wrote.
+ * The kept bullets are the section's OWN lines — the drafter's markdown survives
+ * compaction (a `*` bullet stays a `*` bullet) — so the section a reader sees is a
+ * PREFIX of the section the operator reviewed, never a paraphrase of it. The
+ * criteria the body keeps and the criteria the pointer counts are the same slice of
+ * the same filter, so the number the body states is the number the section dropped.
+ * When the body carries no criteria at all there is no section to keep: an empty one
+ * would be a heading that promises a contract nobody wrote.
  */
-function criteriaSection(body: string, kept: number, moved: number, maxBytes: number): string {
-  const bullets = acSection(body)
-    .map(([l]) => l)
-    .filter((l) => /^[-*]\s+/.test(l.trim()))
-    .filter((l) => {
-      const t = bulletText(l.trim());
-      return t !== "" && !t.startsWith("_") && !t.startsWith(AC_FALLBACK) && !t.startsWith("...");
-    })
-    .slice(0, kept);
+function criteriaSection(body: string, kept: number, moved: number): string {
+  const bullets = criteriaBullets(body).slice(0, kept);
   if (bullets.length === 0) return "";
   const note =
     moved > 0
       ? `\n\n_${String(moved)} further acceptance criteria are in the issue's first comment._`
       : "";
-  // Each bullet gets its fair share of what is left after the heading, the note
-  // and the join between bullets; the budget is the caller's, so a criteria section
-  // can never be the part that blows the description past it.
-  const per = Math.max(
-    32,
-    Math.floor(
-      (maxBytes - utf8Bytes(`## Acceptance criteria\n\n${note}`)) / Math.max(1, bullets.length),
-    ) - 2,
-  );
-  const keptLines = bullets.map((l) => fitText(l.trim(), per));
-  const section = `## Acceptance criteria\n\n${keptLines.join("\n")}${note}`;
-  // A budget too small for the heading and the note is a budget that carries no
-  // criteria: filing the pointer alone is honest, filing a heading with nothing
-  // under it is a contract that promises nothing.
-  return utf8Bytes(section) <= maxBytes ? section : "";
+  return `## Acceptance criteria\n\n${bullets.map((l) => l.trim()).join("\n")}${note}`;
 }
 
 /**
@@ -273,18 +225,6 @@ function pointerLine(criteriaMoved: number, marker: string): string {
 }
 
 /**
- * The shortest description this seam will file: the pointer line whole, plus one
- * character of slack for the join between parts.
- *
- * The pointer is the smallest a compact body can be and still tell a reader the
- * full text is a comment, so it is the floor the criteria section budgets
- * against. Anything smaller would file a description that hides the overflow.
- */
-function pointerFloor(marker: string): number {
-  return utf8Bytes(pointerLine(0, marker)) + 2;
-}
-
-/**
  * The two lines the provenance wrapper put around the drafted body, if it put any.
  *
  * They are appended AFTER the render-budget fitter (`withProvenance`), so the
@@ -292,71 +232,48 @@ function pointerFloor(marker: string): number {
  * commissioned the ticket and a trailing `<!-- pi-rukas:provenance v1 … -->` are
  * what make a filed issue attributable, and a compaction that dropped them would
  * silently strip attribution from exactly the large specs that get compacted. The
- * wrapper is recognised by its own shape rather than by being handed the input —
- * this seam is called with the body the driver assembled, and it must not need to
- * know who called it.
+ * wrapper is recognised by its marker alone — the marker comment is the proof that
+ * this body carries a pi-rukas wrapper, and a first line that merely happens to be
+ * italic (a drafter's emphasis) is never stripped as one. When the marker is present
+ * both rendered lines are dropped: `withProvenance` writes the pair, so a body that
+ * carries one carries the other.
  */
 function provenanceWrapper(body: string): { first: string; last: string; inner: string } {
   const lines = body.split("\n");
   const first = lines[0]?.trim() ?? "";
   const last = lines[lines.length - 1]?.trim() ?? "";
-  const hasLine = /^_.*_$/.test(first) && first.length > 2;
   const hasMarker = last.startsWith(PROVENANCE_MARKER_PREFIX) && last.endsWith("-->");
-  if (!hasLine && !hasMarker) return { first: "", last: "", inner: body };
+  if (!hasMarker) return { first: "", last: "", inner: body };
+  const hasLine = /^_.*_$/.test(first) && first.length > 2;
   return {
     first: hasLine ? first : "",
-    last: hasMarker ? last : "",
+    last,
     inner: lines
-      .slice(hasLine ? 1 : 0, lines.length - (hasMarker ? 1 : 0))
+      .slice(hasLine ? 1 : 0, lines.length - 1)
       .join("\n")
       .trim(),
   };
 }
 
 /**
- * The driver's compaction disclosure line, if the drafted body carries one.
- *
- * The fitter appends `> Compacted to fit …` to the body and the provenance wrapper
- * closes the body after it, so recognising the line by its own shape is what keeps
- * it inside the description: a filing that cut it would hand the operator a
- * cut-down body that no longer says it was cut down.
- */
-function compactionDisclosure(body: string): string {
-  const line = body
-    .split("\n")
-    .map((l) => l.trim())
-    .find((l) => l.startsWith("> Compacted to fit"));
-  return line ?? "";
-}
-
-/**
  * The parts a compact description carries, in the order they appear.
  *
- * The driver's own compaction disclosure (the `> Compacted to fit …` note the
- * renderer appends to the drafted body) is carried through as a part of its own:
- * it is a sentence about the body, so it belongs INSIDE the provenance wrapper, and
- * a compaction that dropped it would file a cut-down description that no longer says
- * it was cut down.
+ * The contract parts are NEVER droppable: the `pi-spec v1` block, the first five
+ * criteria and the pointer line are what AC11 puts in the body whatever the
+ * overflow carries. The scope section is the one part a reader can do without, so it
+ * is the first thing an over-tight budget sheds; a description that could not carry
+ * the pointer would file a ticket whose contract lives only in a comment nobody told
+ * the reader about.
  */
-function compactParts(body: string, marker: string, maxBytes: number): string[] {
+function compactParts(body: string, marker: string): string[] {
   const all = criteriaOf(body);
   const kept = Math.min(all.length, COMPACT_CRITERIA_MAX);
   const moved = all.length - kept;
-  const disclosure = compactionDisclosure(body);
-  // What the criteria section may use is the budget less the other parts and the
-  // blank lines between them — the reserve is measured, not guessed, so the
-  // assembled description cannot overshoot because the section was generous. It
-  // never goes below the pointer's own width, so the section is always given
-  // something to fit into and the pointer is always afforded.
-  const others = [specBlockOf(body), sectionOf(body, "## Context & motivation"), disclosure].filter(
-    (p) => p.trim() !== "",
-  );
-  const pointer = pointerLine(moved, marker);
-  const reserve = others.reduce((n, p) => n + utf8Bytes(p) + 2, 0) + utf8Bytes(pointer) + 2;
   return [
-    ...others,
-    criteriaSection(body, kept, moved, Math.max(pointerFloor(marker), maxBytes - reserve)),
-    pointer,
+    specBlockOf(body),
+    sectionOf(body, "## Context & motivation"),
+    criteriaSection(body, kept, moved),
+    pointerLine(moved, marker),
   ].filter((p) => p.trim() !== "");
 }
 
@@ -382,13 +299,12 @@ export interface FiledBodies {
  * recover every byte the drafter wrote.
  *
  * The compact body is assembled from the spec block, the scope section, the kept
- * criteria and the pointer line; when even that does not fit, the parts a reader
- * can do without (the block, then the scope) are dropped and the criteria plus the
- * pointer remain — a description that cannot carry the pointer would file a ticket
- * whose contract lives only in a comment nobody told the reader about. Any
- * provenance wrapper the drafted body carried is put back WHOLE around the result
- * (`provenanceWrapper`): those two lines are the body's attribution, and they are
- * the one part of a filing no compaction may touch.
+ * criteria and the pointer line; when even that does not fit, the ONE part a reader
+ * can do without — the scope section — is dropped, and the block, the criteria and
+ * the pointer remain: AC11 puts those three in the body whatever the overflow
+ * carries. Any provenance wrapper the drafted body carried is put back WHOLE around
+ * the result (`provenanceWrapper`): those two lines are the body's attribution, and
+ * they are the one part of a filing no compaction may touch.
  */
 export function planFiledBodies(
   body: string,
@@ -400,19 +316,12 @@ export function planFiledBodies(
   // block/section readers see the drafted body's own structure and the assembled
   // description cannot lose its first and last lines to the byte cut.
   const wrap = provenanceWrapper(body);
-  const parts = compactParts(wrap.inner, marker, Math.max(0, maxBytes - wrapperBytes(wrap)));
-  // The droppable parts, in the order a reader can best afford to lose them. The
-  // criteria section and the pointer line are never candidates: the first is the
-  // contract the description exists to carry, the second is how anyone finds the
-  // rest.
+  const parts = compactParts(wrap.inner, marker);
   const scope = sectionOf(wrap.inner, "## Context & motivation");
-  const block = specBlockOf(wrap.inner);
-  const chosen = [...parts];
-  for (const droppable of [block, scope]) {
-    if (utf8Bytes(chosen.join("\n\n")) + wrapperBytes(wrap) <= maxBytes) break;
-    const at = chosen.indexOf(droppable);
-    if (at >= 0) chosen.splice(at, 1);
-  }
+  const chosen =
+    utf8Bytes(parts.join("\n\n")) + wrapperBytes(wrap) <= maxBytes
+      ? parts
+      : parts.filter((p) => p !== scope);
   return {
     body: wrapAround(wrap, chosen.join("\n\n")),
     overflow: body,

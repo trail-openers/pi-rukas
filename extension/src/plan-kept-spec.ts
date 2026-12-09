@@ -1,0 +1,184 @@
+/**
+ * plan-kept-spec — the drafted spec a filing keeps BEFORE it touches the forge.
+ *
+ * The field run's eight refused plans each paid an eight-to-fifty-minute
+ * investigation and then lost the drafted bytes: the only persisted copy of a
+ * spec was the investigation-cache entry, and the function that resolves the git
+ * state answers `undefined` — no cache at all — when there is no `origin/<default>`
+ * commit or the cache is switched off. A filing whose create was refused therefore
+ * had nothing to file and nothing to keep, and the rerun paid the whole plan again.
+ *
+ * So a filing writes the drafted spec itself, before the create, and removes it
+ * only when the filing landed. It is the load-bearing artefact: the report names
+ * its path on every failure, and a confirm whose create failed files those bytes
+ * instead of re-investigating. The investigation cache stays an optimisation —
+ * consulted only when the git state answered — and this module is what makes the
+ * failure arm survivable with or without it.
+ *
+ * Two rules the shape enforces:
+ *
+ *   1. **One file per filing.** Every name this module writes carries a per-run
+ *      suffix, so two filings in flight cannot land on one another's bytes. A
+ *      fixed path here is the defect AC5 names.
+ *   2. **Claimed, not read.** A kept spec is filed by exactly one rerun: claiming
+ *      renames it away, so a second confirm of the same descriptor finds nothing
+ *      rather than filing somebody else's draft twice.
+ *
+ * It never throws and never refuses a filing: the kept file is what makes a
+ * refusal recoverable, and a read-only or full checkout degrades to a report that
+ * says the spec could not be kept — still honest, just without a path.
+ *
+ * There is deliberately no knob for the directory. The kept artefacts a filing
+ * writes live beside the dropped-items artefact, in the same git-excluded
+ * directory, under one writer (`work-driver-git-exclude.ts`).
+ */
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DROPPED_ARTIFACT_DIR } from "./plan-dropped-budget.ts";
+import { trace } from "./trace.ts";
+import { ensureGitExclude } from "./work-driver-git-exclude.ts";
+
+/** The suffix one filing puts on everything it writes (claim marker + kept spec). */
+export function planRunSuffix(): string {
+  return `${String(process.pid)}.${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Where kept specs live: beside the other kept plan artefacts, under `.pi/`. */
+export function keptSpecDir(): string {
+  return join(DROPPED_ARTIFACT_DIR, "plan-kept");
+}
+
+/** A title → a filename slug; the human half of "findable from the report". */
+function slugOf(title: string): string {
+  return (
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48) || "plan"
+  );
+}
+
+/** The bytes a kept file holds: enough to re-file, and to say what was filed. */
+interface KeptFile {
+  v: 1;
+  title: string;
+  spec: string;
+  writtenAt: number;
+}
+
+/** The directory, created on demand. A directory we cannot make is no kept file. */
+async function ensureDir(): Promise<boolean> {
+  try {
+    await mkdir(keptSpecDir(), { recursive: true });
+    return true;
+  } catch (err) {
+    trace(`plan-kept-spec: cannot create ${keptSpecDir()} (${(err as Error).message})`);
+    return false;
+  }
+}
+
+/**
+ * Write the drafted spec before the create and return its path, or `undefined`
+ * when the bytes could not be kept (traced). The caller keeps filing either way: a
+ * filing that could not keep is still a filing, and the report says so.
+ */
+export async function writeKeptSpec(
+  title: string,
+  spec: string,
+  suffix: string,
+): Promise<string | undefined> {
+  if (!(await ensureDir())) return undefined;
+  const file = join(keptSpecDir(), `${slugOf(title)}-${suffix}.json`);
+  const payload: KeptFile = { v: 1, title, spec, writtenAt: Date.now() };
+  try {
+    await writeFile(file, JSON.stringify(payload));
+    // Same excluded tree the dropped-items artefact uses, so a kept spec never
+    // dirties the project's `git status` for the /work branch step.
+    await ensureGitExclude(process.cwd(), [`${DROPPED_ARTIFACT_DIR}/`]);
+    return file;
+  } catch (err) {
+    trace(`plan-kept-spec: write failed (${(err as Error).message})`);
+    await rm(file, { force: true }).catch(() => undefined);
+    return undefined;
+  }
+}
+
+/**
+ * The marker naming a filing that is in flight. It carries no spec bytes — the
+ * kept file does — so a reader can tell "a filing of this title is running" from
+ * "a filing of this title left bytes behind" without opening either. Per-run
+ * suffix included, for the same reason the kept file is per-run.
+ */
+export async function writeKeptClaim(
+  suffix: string,
+  info: { title: string; at: string },
+): Promise<void> {
+  if (!(await ensureDir())) return;
+  const file = join(keptSpecDir(), `claim-${slugOf(info.title)}-${suffix}.json`);
+  try {
+    await writeFile(file, JSON.stringify({ v: 1, ...info }));
+  } catch (err) {
+    trace(`plan-kept-spec: claim marker not written (${(err as Error).message})`);
+  }
+}
+
+/** Remove a filing's own kept file once the create landed. Best-effort. */
+export async function discardKeptSpec(file: string): Promise<void> {
+  await rm(file, { force: true }).catch(() => undefined);
+}
+
+/**
+ * The kept file a rerun of this title should file, or `undefined`.
+ *
+ * The name carries the run suffix, so a lookup is a directory scan for the slug:
+ * the newest kept draft of the same title is the one the failed filing wrote, and
+ * "newest" is decided by mtime because the suffix's tail is random.
+ */
+export async function findKeptSpec(title: string): Promise<string | undefined> {
+  const names = await readdir(keptSpecDir()).catch(() => [] as string[]);
+  const prefix = `${slugOf(title)}-`;
+  let newest: { file: string; mtimeMs: number } | undefined;
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !name.endsWith(".json") || name.includes(".claimed.")) {
+      continue;
+    }
+    const file = join(keptSpecDir(), name);
+    const mtimeMs = (await stat(file).catch(() => undefined))?.mtimeMs;
+    if (mtimeMs === undefined) continue;
+    if (newest === undefined || mtimeMs > newest.mtimeMs) newest = { file, mtimeMs };
+  }
+  return newest?.file;
+}
+
+/**
+ * The most recent kept spec for this title, CLAIMED (renamed away) so exactly one
+ * rerun can file it. `undefined` when nothing is kept, or the file is not a
+ * well-formed kept spec — a file that is not one is no kept spec, and the caller
+ * runs the pipeline as it did before.
+ */
+export async function claimKeptSpec(
+  file: string,
+): Promise<{ title: string; spec: string } | undefined> {
+  const claimed = `${file}.claimed.${planRunSuffix()}`;
+  try {
+    await rename(file, claimed);
+  } catch {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(await readFile(claimed, "utf8")) as Partial<KeptFile>;
+    if (parsed.v !== 1 || typeof parsed.spec !== "string" || typeof parsed.title !== "string") {
+      trace(`plan-kept-spec: ${file} is not a kept spec — ignored`);
+      return undefined;
+    }
+    return { title: parsed.title, spec: parsed.spec };
+  } catch (err) {
+    trace(`plan-kept-spec: ${file} unreadable (${(err as Error).message})`);
+    return undefined;
+  } finally {
+    // The bytes were either read or refused; either way the rerun has consumed
+    // this file and a second confirm must not find it again.
+    await rm(claimed, { force: true }).catch(() => undefined);
+  }
+}
