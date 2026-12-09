@@ -25,6 +25,7 @@ import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
 import * as sessionAutosave from "./session-autosave.ts";
 import { feedSlowProgress } from "./slow-notice.ts";
+import { registerKeyedChild, unregisterKeyedChild } from "./spawn-kill.ts";
 import { trace } from "./trace.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
 
@@ -49,6 +50,7 @@ export {
 export {
   type JobStatusRow,
   clearJobsForTesting,
+  jobIsRunning,
   jobStatusSnapshot,
   killAllJobs,
   killJob,
@@ -121,6 +123,9 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
     );
   }
   const jobId = newJobId();
+  // The child this job's spawn handed us, kept so the settle can unregister its
+  // OWN entry (see `unregisterKeyedChild` in spawn-kill.ts).
+  const keyed = new Map<string, import("node:child_process").ChildProcess>();
   const abort = new AbortController();
   const state: SingleJobState = {
     kind: "single",
@@ -162,8 +167,16 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
       feedSlowProgress(jobId, progress);
     },
     onRawEvent: slow.hooks.onRawEvent,
-    onStdin: (stdin) => {
+    onStdin: (stdin, child) => {
       childHandles.set(jobId, { stdin, label: input.label, role: input.role });
+      // The kill of a job signals the child this job launched, not a pid the
+      // caller recorded for itself (see `liveByKey` in spawn-kill.ts). The
+      // handle is remembered beside the registration so the settle below can
+      // drop its OWN entry: an old dispatch settling late must not delete the
+      // key a newer child has just taken, which is how a running child became
+      // the unkillable one.
+      keyed.set(jobId, child);
+      registerKeyedChild(jobId, child ?? undefined);
     },
     jobId,
   };
@@ -183,6 +196,8 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
         try {
           jobs.delete(jobId);
           childHandles.delete(jobId);
+          unregisterKeyedChild(jobId, keyed.get(jobId));
+          keyed.delete(jobId);
           clearJobIssues(jobId);
           slow.stop();
           // #916 — record the settle outcome for the live view (kill → killed,
@@ -328,6 +343,8 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
         try {
           jobs.delete(jobId);
           childHandles.delete(jobId);
+          unregisterKeyedChild(jobId, keyed.get(jobId));
+          keyed.delete(jobId);
           clearJobIssues(jobId);
           slow.stop();
           // #916 — settle outcome for the live view (rejection = failed).

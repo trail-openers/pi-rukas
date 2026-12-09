@@ -23,6 +23,7 @@ import {
 } from "../work-driver-deadline.ts";
 import { deadlineStopsSteps, leanDeadline } from "./deadline.ts";
 import { engineFacts } from "./engine-facts.ts";
+import { killCause, settleHandler } from "./engine-kill.ts";
 import { type HandbackHandler, stopAtBoundary } from "./engine-report.ts";
 import { errorOutcome } from "./error-outcome.ts";
 import { acquireLock } from "./lock.ts";
@@ -100,9 +101,16 @@ export interface RunLeanOpts {
   /**
    * The caller's kill (`start_lean_driver`'s job signal). Once aborted, the next step boundary
    * stops the run as the deadline does — handed-back, reporting steps exempt — and a step
-   * already running finishes first: the engine never cuts a step mid-way.
+   * already running gets {@link KILL_ESCALATION_GRACE_MS} to answer it: past that the step is
+   * cut and the run stops the same way, so a kill is a bound and not a request.
    */
   signal?: AbortSignal;
+  /**
+   * The grace a running step gets once the kill has arrived, before it is cut. Injectable for
+   * the reason `now` is: production reads `KILL_ESCALATION_GRACE_MS` and a case has to watch it
+   * fire without waiting half a minute for it.
+   */
+  stepKillGraceMs?: number;
   /** Asked of a finished record, under the lock: `true` drops it and starts fresh (`lean-refusal.ts`). */
   isStale?: (run: LeanRun) => Promise<boolean>;
 }
@@ -275,16 +283,38 @@ async function settle(
     drive.save(current);
   };
   try {
-    outcome = await handler({
-      repoRoot: opts.repoRoot,
-      issue: opts.issue,
-      // The handler sees the caller's copy: what a handler reads is "the log before this visit".
-      run,
-      steps: run.steps,
-      stepKey: key,
-      now,
-      noteProgress,
-    });
+    const settled = await settleHandler(
+      state,
+      handler,
+      {
+        repoRoot: opts.repoRoot,
+        issue: opts.issue,
+        // The handler sees the caller's copy: what a handler reads is "the log before this visit".
+        run,
+        steps: run.steps,
+        stepKey: key,
+        now,
+        noteProgress,
+      },
+      opts.signal,
+      opts.stepKillGraceMs,
+    );
+    if (settled === "cut") {
+      // The step never answered. Save the log as it stands — the open entry is what makes a
+      // resume re-run this one step and nothing else — and stop the run the way the boundary
+      // would have, so a kill cannot leave a run registered as running behind a wedged child.
+      drive.save(current);
+      return await stopAtBoundary({
+        end: (r, reason) => endRun(drive, r, "handed-back", reason),
+        request: reportWriters(drive, opts, now),
+        run: current,
+        stoppedAt: state,
+        cause: killCause(current, state),
+        reportCause: "job killed",
+        now,
+      });
+    }
+    outcome = settled;
   } catch (err) {
     outcome = errorOutcome(state, err);
   }
@@ -418,7 +448,7 @@ async function driveLoop(
         request: reportWriters(drive, opts, now),
         run,
         stoppedAt: state,
-        cause: timedOut ? `cycle deadline ${deadline} reached` : "job killed",
+        cause: timedOut ? `cycle deadline ${deadline} reached` : killCause(run, state),
         reportCause: timedOut ? "cycle deadline reached" : "job killed",
         now,
       });

@@ -20,6 +20,7 @@ import type { RunningState } from "./progress.ts";
 import { adversarialChildBoundMs, isReviewerRole } from "./review-bounds.ts";
 import { type OnSlowCallback, feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
+import { unregisterKeyedChild } from "./spawn-kill.ts";
 import { spawnSpecialist } from "./spawn.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -133,6 +134,10 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
     // #1827 — set true by the spawn the first time one of the reviewer's
     // killing bounds (the re-read kill, the post-verdict stop) arms.
     let boundArmed = false;
+    // The child THIS round registered under `deckKey`, kept so the finally drops
+    // only its own keyed entry (a later round's child must survive an earlier
+    // round's teardown).
+    let keyedChild: import("node:child_process").ChildProcess | undefined;
     const onLoopAbort = () => kill.abort();
     if (signal.aborted) kill.abort();
     else signal.addEventListener("abort", onLoopAbort, { once: true });
@@ -225,7 +230,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
             onBudgetProgress?.(state);
           },
           onRawEvent: stopSlow.onRawEvent ?? slowRaw,
-          onStdin: (stdin) => {
+          onStdin: (stdin, child) => {
             // Publish this inner spawn as the orchestrator's active child so
             // PM's peek/steer calls against the orchestrator jobId resolve
             // to this stdin. Updated on each round; cleared in the finally.
@@ -236,7 +241,8 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
               stdin,
             });
             // #799 — also registered under the deck key (steer from the peek id).
-            registerChildHandle(deckKey, stdin, label, role, () => kill.abort());
+            registerChildHandle(deckKey, stdin, label, role, () => kill.abort(), child);
+            keyedChild = child;
           },
         },
       );
@@ -246,6 +252,11 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
       stopSlow.stop();
       dispatchDeck.clearEntry(deckKey);
       childHandles.delete(deckKey);
+      // Only the child THIS round registered: the key is shared across the loop's
+      // rounds and a finally from an old round must not drop a newer child's
+      // entry (see `unregisterKeyedChild`).
+      if (keyedChild !== undefined) unregisterKeyedChild(deckKey, keyedChild);
+      keyedChild = undefined;
       setOrchestratorActiveChild(orchestratorJobId, null);
     }
   };

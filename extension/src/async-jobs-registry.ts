@@ -3,7 +3,10 @@
  * `childHandles` maps plus the orchestrator active-child helpers that
  * dispatch_peek / dispatch_steer use to resolve a jobId to live state.
  */
+import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
+import { registerKeyedChild } from "./spawn-kill.ts";
+import { traceWarn } from "./trace.ts";
 import { liveCycleIssues } from "./work-driver-registry.ts";
 
 export type JobKind = "single" | "batch-member" | "batch-orchestrator";
@@ -81,6 +84,16 @@ export interface BatchMemberJobState {
    * caller. Optional because a member owns no other lifecycle flag today.
    */
   killedBySetupFailure?: boolean;
+  /**
+   * The process this member's spawn handed us, recorded by `onStdin`.
+   *
+   * The release path needs the handle and not merely the key: `childHandles`
+   * says a member registered but not WHICH child registered, and a teardown that
+   * unregisters by key alone drops the entry a newer child under the same id
+   * just took. Optional because a member whose work never started a child has
+   * none.
+   */
+  child?: ChildProcess;
 }
 
 export interface BatchOrchestratorJobState {
@@ -179,8 +192,17 @@ export function registerChildHandle(
   label: string,
   role: string,
   kill?: () => void,
+  child?: ChildProcess,
 ): void {
   childHandles.set(id, { stdin, label, role, ...(kill ? { kill } : {}) });
+  // The handle, not just the stdin: a kill of this id signals the process it
+  // launched (see `liveByKey` in spawn-kill.ts). A key that still names a live
+  // child KEEPS it — overwriting would make the incumbent unkillable — and the
+  // refusal is traced rather than swallowed, because two live children under one
+  // deck key is a bug in whoever registered them.
+  if (child !== undefined && !registerKeyedChild(id, child)) {
+    traceWarn(`spawn-kill: refused to replace the live child keyed as ${id}`);
+  }
 }
 
 /** Test-only: drop the registered parent api (the module singleton is shared

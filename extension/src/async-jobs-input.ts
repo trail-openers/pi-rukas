@@ -15,6 +15,7 @@
  * narrower dependency for a batch to have: it needs the hook shapes, not the
  * job registry.
  */
+import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
 import type { GitLineFor } from "./git-state.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
@@ -41,8 +42,19 @@ export interface WorkHooks {
    * before the kickoff prompt is written. Work functions pass this through
    * to spawnSpecialist's onStdin option so the async-jobs registry can
    * record the handle for dispatch_steer lookups.
+   *
+   * The child handle beside the stdin is what a KILL of this job reads: a run
+   * records a pid of its own (its lock owner) which is not the process it
+   * launched, so a kill aimed at that pid leaves a detached child working. The
+   * registry maps the job to the handle so the kill signals the group instead.
+   *
+   * The parameter is REQUIRED, and deliberately not optional: an optional
+   * parameter is satisfied by a callback that drops it, so the whole kill path
+   * silently goes empty — `registerKeyedChild` never runs and a kill of the job
+   * reports success over a live child. With it required, a producer that stops
+   * passing the handle is a type error.
    */
-  onStdin: (stdin: Writable) => void;
+  onStdin: (stdin: Writable, child: ChildProcess) => void;
   /**
    * Orchestrator-shaped work functions (adversarial_loop) need to know their
    * own job id so they can register the currently-running inner child via

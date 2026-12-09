@@ -35,6 +35,9 @@ interface BunNamespace {
     stderr: string | Uint8Array;
     exitCode: number | null;
   };
+  /** The bounded sleep the #2954 kill tests poll with — `setTimeout` under
+   * another name, declared here for the same reason as `spawnSync` above. */
+  sleep(ms: number): Promise<void>;
 }
 
 declare var Bun: BunNamespace;

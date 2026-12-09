@@ -26,17 +26,18 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "@sinclair/typebox";
 import type { DispatchHost } from "./async-jobs-lifecycle.ts";
 import { setJobIssues } from "./async-jobs-registry.ts";
-import { startJob } from "./async-jobs.ts";
+import { jobIsRunning, startJob } from "./async-jobs.ts";
 import { refusalIsStale } from "./lean-refusal.ts";
 import { runWorkLean } from "./lean/command.ts";
 import { MINUTE_MS } from "./lean/deadline.ts";
 import { engineFacts } from "./lean/engine-facts.ts";
 import { fetchIssueBody } from "./lean/io.ts";
-import { lockHolder } from "./lean/lock.ts";
+import { clearStaleLock, judgeLock } from "./lean/lock.ts";
 import { verifiedPosition } from "./lean/resume.ts";
 import { SPEC_INTAKE_VALUES, type SpecIntake } from "./lean/spec-intake-switch.ts";
 import { leanLockFile, leanStateFile, loadRun } from "./lean/state.ts";
 import { oneLine } from "./lean/text-fence.ts";
+import { formatIdentity, parseIdentity } from "./process-liveness.ts";
 import { trace } from "./trace.ts";
 import { resolveRepoRoot } from "./work-entry.ts";
 
@@ -76,6 +77,49 @@ function argumentProblem(p: LeanToolParams): string | undefined {
  * Hoisted above `startLeanRun` (a `const` this module's own function reads at call time). */
 const running = new Map<number, string>();
 
+/**
+ * The start's answer about a lock it does not hold: refuse, or clear a corpse and say whose.
+ *
+ * Only a lock whose owner this process can PROVE alive refuses. A dead-owner lock is what a killed
+ * run leaves behind when its kill was aimed at a pid that no longer existed, and replacing it is
+ * the one way the issue ever starts again — the answer names the pid that was found, so a reader
+ * can tell a swept corpse from a sweep that was wrong. An unreadable body is nobody's clearance to
+ * delete, and `acquireLock` inside the engine stays the authority over the same bytes.
+ */
+function lockAnswerFor(repoRoot: string, issue: number, lock: string): LeanStart | undefined {
+  const verdict = judgeLock(repoRoot, issue);
+  if (verdict.state === "free") return undefined;
+  if (verdict.state === "stale") {
+    // Replace it rather than route around it: a corpse left in place would have `acquireLock` sweep
+    // the same lock moments later, and a start that quietly worked around a lock nobody could see
+    // is a start whose refusal could not be reproduced.
+    clearStaleLock(repoRoot, issue);
+    return {
+      notice: "launched",
+      // The identity as `formatIdentity` writes it, not the raw bytes: what the
+      // operator reads is the owner the sweep judged, and a raw body carries
+      // whatever the file held (a legacy pid-only shape reads as one bare
+      // number, which says nothing about whose run it was).
+      detail: `replaced the stale lock ${lock} — its owner ${formatIdentityOf(verdict.owner)} is not alive`,
+    };
+  }
+  if (verdict.state === "unreadable")
+    return {
+      notice: "in-progress",
+      detail: `#${issue} is already running — ${lock} ${verdict.detail}, so it cannot be judged`,
+    };
+  return {
+    notice: "in-progress",
+    detail: `#${issue} is already running — ${lock} is held by a run this tool did not start (the /work-lean command, another session or another process; owner ${formatIdentityOf(verdict.owner)})`,
+  };
+}
+
+/** The lock body rendered as an identity, so an operator reads host/pid/ns/start. */
+function formatIdentityOf(body: string): string {
+  const parsed = parseIdentity(body);
+  return parsed === undefined ? body : formatIdentity(parsed);
+}
+
 /** The two tools' shared start: judge, refuse, or launch the run in a background job.
  * `run` is the engine seam, so a test drives the start without spawning children. */
 export async function startLeanRun(
@@ -94,17 +138,25 @@ export async function startLeanRun(
   const { issue } = p;
   const lock = leanLockFile(repoRoot, issue);
   const ours = running.get(issue);
-  if (ours !== undefined)
-    return {
-      notice: "in-progress",
-      detail: `#${issue} is already running — a run this tool started in this session (job ${ours}) holds ${lock}`,
-    };
-  const holder = lockHolder(repoRoot, issue);
-  if (holder !== undefined)
-    return {
-      notice: "in-progress",
-      detail: `#${issue} is already running — ${lock} is held by a run this tool did not start (the /work-lean command, another session or another process; owner ${holder})`,
-    };
+  if (ours !== undefined) {
+    // The registry row answers one question: does the job this tool launched
+    // still owe a settle? While it does, the row names a live run and the start
+    // refuses — that is #2954's stuck slot. When it does not, the row is the
+    // corpse of a run and answers nothing: dropping it is what lets the start
+    // below reach the LOCK, which is the only real answer to "is this issue
+    // being worked on", and the lock answer the start goes on to consult refuses
+    // a run this tool did not launch. A row is never allowed to be the reason an
+    // issue looks busy once the job behind it has settled.
+    if (jobIsRunning(ours))
+      return {
+        notice: "in-progress",
+        detail: `#${issue} is already running — a run this tool started in this session (job ${ours}) holds ${lock}`,
+      };
+    running.delete(issue);
+  }
+  const lockAnswer = lockAnswerFor(repoRoot, issue, lock);
+  // A "launched" answer here is the stale-lock sweep: nothing launched and the start goes on.
+  if (lockAnswer !== undefined && lockAnswer.notice !== "launched") return lockAnswer;
   // A finished run is answered from its record, judged as the engine judges it: the stamped
   // result is a cache, so it counts only when the step log replays to it. Anything else
   // (unreadable, inconsistent, unearned) is launched, and the engine's refusal is the steer. So is a

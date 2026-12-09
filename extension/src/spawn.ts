@@ -20,6 +20,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { preflightChildGuards } from "./child-guards.ts";
+import { armParentChannelExit } from "./child-parent-channel.ts";
 import { ChildProgress } from "./child-progress.ts";
 import { withHostSpawnSlot } from "./host-spawn-slots.ts";
 import { type ResolvedModelChoice, resolveModel } from "./models.ts";
@@ -35,6 +36,7 @@ import { capKillAttribution } from "./spawn-caps.ts";
 import { applyChildBound } from "./spawn-child-bound.ts";
 import { buildChildEnv } from "./spawn-child-env.ts";
 import { installExitKillSeam, startExitWait } from "./spawn-exit-await-session.ts";
+import { parentEndStdin } from "./spawn-stdin-close.ts";
 
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
 import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";
@@ -189,6 +191,10 @@ async function spawnSpecialistInner(
   // so without this listener the kickoff write, end(), or any later steer becomes
   // an uncaughtException. Must precede onStdin.
   attachStdinErrorGuard(child.stdin, spec.role);
+  // A child whose parent pipe closed has no driver left to answer: EOF on the RPC
+  // stdin ends it, on a bound (child-parent-channel.ts), and only for a group
+  // leader — the shape no other kill path can reach (its jsdoc is the rule).
+  if (leadsGroup) armParentChannelExit(child);
   const start = Date.now();
   // Bounded per-spawn buffers: unbounded `events[]` / `stderr +=` accumulators
   // caused parent OOM at ~3.7GB during long /work cycles (V8 SlowFlatten on the
@@ -210,8 +216,10 @@ async function spawnSpecialistInner(
 
   // Hand the stdin handle to the caller (#153) BEFORE writing the kickoff
   // prompt — this lets the dispatch_steer registry observe a stdin for the
-  // child's entire lifetime, not just after the initial prompt.
-  opts.onStdin?.(child.stdin);
+  // child's entire lifetime, not just after the initial prompt. The child
+  // handle rides along so the same registry can KILL the process it launched
+  // rather than a pid the caller recorded for itself (spawn-kill.ts `liveByKey`).
+  opts.onStdin?.(child.stdin, child);
 
   // Send the kickoff prompt via the RPC channel (Pi's first user turn). With
   // `spec.cwd`, a runtime note names the concrete working directory from line
@@ -232,7 +240,7 @@ async function spawnSpecialistInner(
   // its two read seams are `createPromptCompletion`'s (spawn-segments.ts, §12 cap):
   // a double `agent_end` completes once, and the bound's reap arms off the same flag.
   const prompt = createPromptCompletion({
-    endStdin: () => child.stdin?.end(),
+    endStdin: parentEndStdin(child),
     onReported: () => childBound.onReported(), // #1521: reap it if it does not exit
   });
   // #1827 — one-way flag: a KILLING bound has armed, so the four advisory steer
