@@ -200,7 +200,10 @@ interface Fragments {
  * here is the word the CLI is handed — which is the only reason `-X PO''ST` and
  * `-X P\OST` can be judged at all.
  */
-function splitWords(segment: string, unquote: QuotedRun): { words: string[]; firstUnresolved: number } {
+function splitWords(
+  segment: string,
+  unquote: QuotedRun,
+): { words: string[]; firstUnresolved: number } {
   const words: string[] = [];
   let firstUnresolved = -1;
   let cur: Fragments = { text: "", hadExpansion: false };

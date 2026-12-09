@@ -55,8 +55,11 @@
  *     what route GraphQL filing.
  */
 
-import { INERT, INERT_OTHER, type QuotedRun } from "./bash-argv-tokens.ts";
 import {
+  type ApiCall,
+  type ForgeApi,
+  type ForgeCli,
+  type Segment,
   bareVerb,
   commandSegments,
   forgeSubcommand,
@@ -64,11 +67,8 @@ import {
   parseApiCall,
   programName,
   tokenisedSegments,
-  type ApiCall,
-  type ForgeApi,
-  type ForgeCli,
-  type Segment,
 } from "./bash-api-argv.ts";
+import { INERT, INERT_OTHER, type QuotedRun } from "./bash-argv-tokens.ts";
 
 export type { ForgeCli } from "./bash-api-argv.ts";
 
@@ -184,8 +184,7 @@ function verdict(cli: ForgeCli, call: ApiCall, unreadableDecisive: boolean): boo
   // `--jq` program, a field value) does not turn it into a write. The exception is a
   // body flag beside a verb that can write: PUT/PATCH on the collection are not valid
   // updates, so a field there stays held whatever `-X` claims.
-  const readableRead =
-    call.method !== undefined && isReadOnlyVerb(call.method) && !call.hasBody;
+  const readableRead = call.method !== undefined && isReadOnlyVerb(call.method) && !call.hasBody;
   if (readableRead) return false;
   // From here the command is an issue-creating call, and an unreadable word in the
   // verb, endpoint or field position means the bytes that settle the verdict are not
@@ -362,9 +361,7 @@ export function createsIssueViaRest(command: string, argv?: string[]): string | 
     // executor hands `execFile` — so it is joined and read once, with the same
     // wrapper pass the shell arm gets.
     const api = forgeApiOf(commandSegments(tokens.join(" "), identity)[0]);
-    return api !== undefined && segmentPosts(api)
-      ? `${api.cli} api`
-      : undefined;
+    return api !== undefined && segmentPosts(api) ? `${api.cli} api` : undefined;
   }
   // Every view of every segment is judged. The two views read the same command for
   // different reasons — `commandSegments` reaches the program through a runner prefix
@@ -446,4 +443,3 @@ function unresolvedProgram(segment: Segment): boolean {
   const cli = rest.findIndex((t) => /^(?:\/\S*\/)?(?:gh|glab)$/.test(t) || /^(?:gh|glab)$/.test(t));
   return cli !== -1 && rest.slice(cli + 1).includes("api");
 }
-
