@@ -79,8 +79,6 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   // install from a helper — it lifts the stubs, not the read guard. The refusal the
   // stubs print travels by env (`_REASON`) so the script holds no prose of its own
   // and cannot spell the rule a second time.
-  flag("FORGE_CLI_GUARD", true),
-  str("FORGE_CLI_GUARD_REASON", null, "internal"),
   // #2936 — the two guarantees the forge write path holds about every body it
   // publishes (a body whose whole text is an `@`-prefixed path token is refused
   // before a command is built; after a write the stored text is read back and
@@ -90,6 +88,8 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   // forge-body-transport-switch.ts; the rule itself lives in
   // forge-body-transport.ts.
   flag("FORGE_BODY_TRANSPORT", true),
+  flag("FORGE_CLI_GUARD", true),
+  str("FORGE_CLI_GUARD_REASON", null, "internal"),
   flag("FORGE_PROBE", null),
   // #2638 — the two homes the parent published beside the set above: its `HOME`
   // and its passwd entry, colon-joined. A helper's own `HOME` may be a scratch tree
