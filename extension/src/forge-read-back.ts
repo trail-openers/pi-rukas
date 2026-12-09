@@ -137,27 +137,27 @@ export async function readStoredNewestComment(
   return run(
     cmd,
     (stdout) => {
-    // GitHub answers one object carrying `comments`; GitLab's notes endpoint
-    // answers a bare array. The two shapes are read apart rather than guessed at
-    // from the forge, because a forge that answers the other shape is reported
-    // unconfirmed rather than compared against nothing.
-    const trimmed = stdout.trim();
-    if (trimmed.startsWith("[")) {
-      try {
-        const rows = asArray(stdout);
-        if (rows.length === 0) return undefined;
-        return forge === "gitlab"
-          ? mapGlComment(rows[rows.length - 1]).body
-          : storedField(rows[rows.length - 1], "body");
-      } catch {
-        return undefined;
+      // GitHub answers one object carrying `comments`; GitLab's notes endpoint
+      // answers a bare array. The two shapes are read apart rather than guessed at
+      // from the forge, because a forge that answers the other shape is reported
+      // unconfirmed rather than compared against nothing.
+      const trimmed = stdout.trim();
+      if (trimmed.startsWith("[")) {
+        try {
+          const rows = asArray(stdout);
+          if (rows.length === 0) return undefined;
+          return forge === "gitlab"
+            ? mapGlComment(rows[rows.length - 1]).body
+            : storedField(rows[rows.length - 1], "body");
+        } catch {
+          return undefined;
+        }
       }
-    }
-    const o = row(stdout);
-    const rows = o === undefined ? undefined : o.comments;
-    if (!Array.isArray(rows) || rows.length === 0) return undefined;
-    return storedField(rows[rows.length - 1], "body");
-  },
+      const o = row(stdout);
+      const rows = o === undefined ? undefined : o.comments;
+      if (!Array.isArray(rows) || rows.length === 0) return undefined;
+      return storedField(rows[rows.length - 1], "body");
+    },
     { maxBuffer },
   );
 }

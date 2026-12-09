@@ -107,7 +107,7 @@ async function confirm(
 ): Promise<void> {
   // The named mutant switch: with it off, the read-back is not run at all and the
   // write reports as posted on the forge's word alone — the state the field run sat
-  // in, where a 201 and a URL were the only evidence anybody had. `test-forge-#2936-
+  // in, where a 201 and a URL were the only evidence anybody had. `test-forge-
   // body-transport.ts` drives it to prove the rows below are the read-back's and not
   // decoration.
   if (!readBackEnabled()) return;
