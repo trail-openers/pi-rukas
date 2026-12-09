@@ -194,8 +194,7 @@ export async function postPrComment(
           // text at all: a reply that carried text and disagrees is already a verdict,
           // and re-reading a mutable note a moment later could turn a real disagreement
           // into an agreement. `undefined` therefore means "the reply said nothing".
-          const found =
-            storedTextFromReply(deps.forge, stdout, "body") ?? (await threadRead());
+          const found = storedTextFromReply(deps.forge, stdout, "body") ?? (await threadRead());
           if (found === undefined) throw new Error("the forge gave no stored text for this post");
           return found;
         })

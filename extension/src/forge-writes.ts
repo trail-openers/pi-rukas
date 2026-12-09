@@ -233,8 +233,7 @@ async function confirmPost(
   // nothing", never "the reply was unreadable". The fallback read answers the whole
   // thread's texts (a single text from a write's own reply is the one row it kept),
   // and the rule below is satisfied by ANY row that equals what was sent.
-  const found: string[] | undefined =
-    stored === undefined ? await opts.readStored?.() : [stored];
+  const found: string[] | undefined = stored === undefined ? await opts.readStored?.() : [stored];
   // The write's own verdict comes first, from the raw bytes: a stored path reference
   // or any other disagreement throws whatever the mapper made of the reply.
   await confirm(writer, body, async () => requireStored(found), "write reported as posted");
