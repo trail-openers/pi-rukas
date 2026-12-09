@@ -30,22 +30,21 @@
  * match the driver's `issue create` verb at all.
  *
  * The method model, per CLI (they differ, and the difference is why the two arms
- * are not one function):
- *   - `gh api` defaults to POST as soon as a body flag (`-f`/`-F`/`--field`/
- *     `--input`) is present, and is a GET otherwise. So a POST on the collection
- *     is either an explicit method or any body flag.
- *   - `glab api` never defaults: it sends GET unless `-X`/`--method` says
- *     otherwise. Body flags do not change the method on their own, so an
- *     unqualified `glab api /projects/1/issues` stays the read it is.
- *
- * Out of scope, deliberately: a bypass that needs shell indirection the guards
- * already refuse — a variable holding the verb (`V=POST; gh api … -X $V`), a
- * command substitution (`gh api "$EP"`), `bash -c`, `eval`, or an alias. Those
- * shapes carry `$`/backticks and are refused by the chain and injection rules
- * before this predicate is reached.
+ * are not one function): `gh api` defaults to POST as soon as a body flag
+ * (`-f`/`-F`/`--field`/`--input`) is present and is a GET otherwise, so a POST on the
+ * collection is either an explicit method or any body flag. `glab api` never
+ * defaults: it sends GET unless `-X`/`--method` says otherwise.
+ * The documented limit, stated rather than hidden: a bypass that needs shell
+ * indirection is NOT caught here. A verb or a path held in a shell variable
+ * (`V=POST; gh api repos/o/r/issues -X $V`), or produced by command substitution
+ * (`gh api "$EP"`), reaches the CLI as bytes this predicate never sees, because no
+ * text in the command states the method or the collection. The guards refuse most of
+ * those shapes for other reasons, but the limit is real and the PR states it: this is
+ * a classifier over command TEXT, and text that does not carry its own verb is
+ * outside it.
  */
 
-import { stripQuotedSegments } from "./bash-command-parser.ts";
+import { INERT, INERT_EMPTY, INERT_OTHER, SEPARATOR, shellTokens } from "./bash-argv-tokens.ts";
 
 /** The forge CLI a segment starts with. */
 export type ForgeCli = "gh" | "glab";
@@ -117,6 +116,31 @@ function isBodyFlag(t: string): boolean {
   return head === "-f" || head === "-F" || head === "--field" || head === "--input";
 }
 
+/**
+ * A bare token that states an HTTP verb, or undefined.
+ *
+ * Only these six words, and only as a whole token: `…/issues/labels` is a path that
+ * contains no verb, and a path is what almost every bare token is.
+ */
+function bareVerb(t: string): string | undefined {
+  const lower = t.toLowerCase();
+  return HTTP_VERBS.has(lower) ? lower : undefined;
+}
+
+const HTTP_VERBS = new Set(["get", "post", "put", "patch", "delete", "head", "options"]);
+
+/**
+ * What a deleted non-path argument becomes: ONE token that is neither a path, a
+ * flag, nor a verb, so it holds the argument's SLOT without putting any of the
+ * deleted text in front of the classifier.
+ *
+ * It must be a single token with no path character in it. A two-word filler put
+ * `<deleted` in the endpoint slot — the first bare token the walk takes as the path
+ * — and `glab api "" /projects/1/issues -X POST -f title=x` answered "not an issue
+ * endpoint", because the endpoint that decides the verdict never gets looked at once
+ * some token earlier has claimed the slot.
+ */
+
 /** What an `api` call's argv says about itself. */
 export interface ApiCall {
   endpoint?: string;
@@ -162,6 +186,12 @@ function takesOperand(t: string): boolean {
  * Flags may precede or follow the path and some take their value in a separate
  * token, so a positional read of `argv[0]` is precisely what let
  * `glab api -X POST 1/issues` through: there the path is the third token.
+ *
+ * A token that spells an HTTP verb is never the endpoint. `glab api` takes its
+ * method POSITIONALLY — `glab api /projects/1/issues POST -f title=x` is how the
+ * CLI's own help shows a verb call — and a walk that took the first bare token as
+ * the path read that call as `…/issues POST`: a path no rule matched, so the
+ * creation went out. The verb reads as the method instead, wherever it sits.
  */
 export function parseApiCall(argv: string[]): ApiCall {
   let method: string | undefined;
@@ -169,9 +199,14 @@ export function parseApiCall(argv: string[]): ApiCall {
   let endpoint: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i] ?? "";
-    if (t === "") continue;
+    if (t === "" || INERT.has(t)) continue;
     if (!t.startsWith("-")) {
-      endpoint ??= t;
+      const verb = bareVerb(t);
+      if (verb !== undefined) {
+        method = verb;
+        continue;
+      }
+      endpoint ??= pathToken(t);
       continue;
     }
     const flag = methodFlagOf(t);
@@ -202,20 +237,27 @@ export function parseApiCall(argv: string[]): ApiCall {
 }
 
 /**
- * The issue-creating tail of an endpoint, or undefined. Three shapes create an
+ * The issue-creating tail of an endpoint, or undefined. Four shapes create an
  * issue: the collection itself (`…/issues`), gh's sub-resource POST on the bare
  * collection (`…/issues/labels`, `…/issues/assignees` — GitHub files a NEW issue
- * through those), and a child endpoint that creates an issue out of an existing
- * one (GitLab's `POST …/issues/{n}/related_issues`, which links and files).
+ * through those), GitLab's `move` (it files the issue again in another project),
+ * and a child endpoint that creates an issue out of an existing one (GitLab's
+ * `POST …/issues/{n}/related_issues`, which links and files).
  *
  * What is NOT a creation, and the rows that keep it that way: a numbered issue on
  * its own (`…/issues/{n}`, a read/edit target) and that issue's own annotations —
- * `notes`/`comments`/`labels`/`subscribe`/`assignees` — which describe an issue
- * that already exists. The collection and one-issue sub-resources share a spelling
- * (`…/issues/labels` on the collection vs `…/issues/1/labels` on one issue) and
- * only the first files an issue, so the number in the path is what settles it and
- * the two child tables are keyed by forge as well: `related_issues` is a GitLab
- * endpoint and gh's collection sub-resources are GitHub's.
+ * `notes`/`comments`/`labels`/`subscribe`/`assignees`/`links`/`awards` — which
+ * describe an issue that already exists. The collection and one-issue sub-resources
+ * share a spelling (`…/issues/labels` on the collection vs `…/issues/1/labels` on
+ * one issue) and only the first files an issue, so the number in the path is what
+ * settles it and the two child tables are keyed by forge as well: `related_issues`
+ * and `move` are GitLab endpoints and gh's collection sub-resources are GitHub's.
+ *
+ * A GitLab `move` is refused on BOTH spellings — the numbered form
+ * (`/projects/1/issues/7/move`) and the numberless one (`/projects/1/issues/move`,
+ * which is how `glab api` documents the call when the id comes from the URL tail).
+ * A bare `move` under no `issues` segment at all is some other resource and stays
+ * open, so `…/merge_requests/4/move` is not caught by this rule.
  */
 export function issuesCollectionTail(path: string, cli: ForgeCli = "glab"): string | undefined {
   const bare = path.replace(/\/+$/, "");
@@ -223,19 +265,37 @@ export function issuesCollectionTail(path: string, cli: ForgeCli = "glab"): stri
   if (!m) return undefined;
   const child = m[2] ?? "";
   if (m[1] === undefined) {
-    // The bare collection, or (gh only) one of its issue-filing sub-resources.
+    // The bare collection, GitLab's move, or (gh only) one of its issue-filing
+    // sub-resources.
     if (child === "") return "collection";
-    return cli === "gh" && GH_COLLECTION_SUB.test(child) ? child.toLowerCase() : undefined;
+    return ghCollectionSub(cli, child) ?? glabCreatesChild(cli, child);
   }
-  // A numbered issue: only GitLab's related-issue create files anything.
+  // A numbered issue: only GitLab's move and related-issue create file anything.
+  return glabCreatesChild(cli, child);
+}
+
+/** The GitLab child of an issue whose POST files an issue, or undefined. */
+function glabCreatesChild(cli: ForgeCli, child: string): string | undefined {
   return cli === "glab" && CREATES_ISSUE_CHILD.test(child) ? child.toLowerCase() : undefined;
+}
+
+/** gh's collection sub-resource whose POST files a new issue, or undefined. */
+function ghCollectionSub(cli: ForgeCli, child: string): string | undefined {
+  return cli === "gh" && GH_COLLECTION_SUB.test(child) ? child.toLowerCase() : undefined;
 }
 
 /** gh's collection sub-resources whose POST files a new issue. */
 const GH_COLLECTION_SUB = /^(labels|assignees)$/i;
 
-/** Child endpoints of ONE issue whose POST creates an issue rather than annotating it. */
-const CREATES_ISSUE_CHILD = /^related_issues$/i;
+/**
+ * GitLab child endpoints whose POST creates an issue rather than annotating one:
+ * `related_issues` files a linked issue, and `move` files the issue in another
+ * project (`…/issues/{n}/move` and the numberless form both). Every other child of
+ * an issue — notes, comments, labels, links, related-issue LISTs on a numbered
+ * issue's own link collection, assignees, subscribe, awards — describes an issue
+ * that already exists and stays open.
+ */
+const CREATES_ISSUE_CHILD = /^(related_issues|move)$/i;
 
 /**
  * Normalise an endpoint's path for matching: drop the query/fragment, a leading
@@ -264,6 +324,9 @@ export function postsToIssuesCollection(cli: ForgeCli, argv: string[]): boolean 
   // repos/o/r/issues` is a POST because that is what gh does, `glab api
   // /projects/1/issues` is the GET GitLab answers with and stays open.
   if (call.method !== undefined) return call.method === "post";
+  // A body flag states the CLI's own default on BOTH forges: gh flips to POST, and
+  // glab PUTs — a write, and the direction a creation gate keeps whatever the verb
+  // happened to be.
   if (call.hasBody) return true;
   return cli === "gh";
 }
@@ -298,9 +361,6 @@ function decodeEndpoint(endpoint: string): string {
  */
 const WHOLE_QUOTED_PATH = /^["']([A-Za-z0-9._~%/-]+)["']$/;
 
-/** Every quoted run of the raw command, whole, in order. */
-const QUOTED_RUN = /["'][^"']*["']/g;
-
 /** The REST path inside a wholly-quoted endpoint token, with its quotes removed. */
 function unquotePath(token: string): string | undefined {
   const m = WHOLE_QUOTED_PATH.exec(token);
@@ -308,9 +368,36 @@ function unquotePath(token: string): string | undefined {
 }
 
 /**
+ * What `shellTokens` makes of one quoted run's CONTENT: the path, when the whole run
+ * is path material, else one inert token. The raw command is READ and never judged —
+ * the only quoted bytes that ever reach the classifier are runs that are wholly a
+ * path — so quoting can neither invent a method nor a body flag.
+ */
+function inertRun(inner: string): string {
+  return unquotePath(`'${inner}'`) ?? (inner.length === 0 ? INERT_EMPTY : INERT_OTHER);
+}
+
+/**
+ * The path form of an argv token: the path inside a wholly-quoted token, else the
+ * token itself.
+ *
+ * Both arms need it. A shell string reaches the classifier with its quoted path
+ * already unquoted (by `shellTokens`) because the general stripper deleted it; an
+ * argv call carries the quotes as LITERAL bytes — `execFile` hands
+ * `'/projects/1/issues'` to the CLI with them intact — so the same rule must apply
+ * there too, or the argv arm loses the argument the shell arm was handed.
+ */
+function pathToken(token: string): string {
+  return unquotePath(token) ?? token;
+}
+
+/**
  * The command-level judgement: does this shell command POST an issue through the
- * REST path? Scans every `;`/`&&`/`||`/`|`-separated segment, so a chained command
- * is caught exactly like `discardsUncommittedWork` catches a chained `git` verb.
+ * REST path? The command is split on the UNQUOTED separators only, so a `|` inside
+ * somebody's `--jq` program or commit message stays part of its argument instead of
+ * cutting the segment in half and taking the CLI name from a fragment. A chained
+ * command is caught exactly like `discardsUncommittedWork` catches a chained `git`
+ * verb.
  *
  * ## The two regexes this replaces, and the mutant that proves the replacement
  *
@@ -331,11 +418,10 @@ function unquotePath(token: string): string | undefined {
  * missed by the regexes, which is what makes the table a test rather than a
  * transcription of the implementation.
  *
- * Judged on the quote-stripped command, with a whole-quoted endpoint restored (see
- * `WHOLE_QUOTED_PATH`) so the classifier sees the path bash and the stripper both
- * removed. A command whose quoting does not parse is judged on its raw bytes —
- * `stripQuotedSegments` fails closed and returns them, which is the direction a
- * creation gate wants.
+ * Quoting is the eighth shape, and `bash-argv-tokens.ts` owns the reasoning for it:
+ * `glab api '/projects/1/issues' -X POST` is what `glab api --help` documents and
+ * what an agent pastes, and the general stripper takes the one argument that decides
+ * the verdict.
  */
 export function createsIssueViaRest(command: string, argv?: string[]): string | undefined {
   // The argv arm is the forge exec seam's own call shape (`execp(cmd, { argv })`
@@ -345,49 +431,42 @@ export function createsIssueViaRest(command: string, argv?: string[]): string | 
   // needs no exemption here: its verb is `issue create`, which this function never
   // matches, and it never passes a `tool_call` at all.
   if (argv !== undefined) {
-    const api = forgeSubcommand(argv[0] === command ? argv : [command, ...argv]);
+    // The shape the executor takes (`ForgeArgvCmd`): `cmd` names the executable and
+    // `argv` carries its arguments INCLUDING the argv[0] the child sees, so `command`
+    // is a duplicate of `argv[0]` whenever `argv` spells the whole call. Prepending
+    // the cmd there read the executable twice, the subcommand landed on the
+    // duplicate, and `glab api /projects/1/issues -X POST` answered "not an api" —
+    // the exec-seam shape this arm exists to judge. So the argv list IS the whole
+    // call when its first token is the executable, and the cmd is the executable for
+    // an argv list that carries only the arguments.
+    const tokens = argv.length > 0 && argv[0] === command ? argv : [command, ...argv];
+    const api = forgeSubcommand(tokens);
     return api !== undefined && api.sub === "api" && postsToIssuesCollection(api.cli, api.argv)
       ? `${api.cli} api`
       : undefined;
   }
-  const stripped = stripQuotedSegments(command);
-  const c = restoreQuotedEndpoints(stripped, command);
-  for (const segment of c.split(/[;&|\n]+/)) {
-    const tokens = segment.trim().split(/\s+/).filter(Boolean);
+  const toks = shellTokens(command, inertRun);
+  let segment: string[] = [];
+  const segments: string[][] = [];
+  for (const t of toks) {
+    if (t === SEPARATOR) {
+      segments.push(segment);
+      segment = [];
+      continue;
+    }
+    segment.push(t);
+  }
+  segments.push(segment);
+  for (const tokens of segments) {
     if (tokens.length === 0) continue;
     const api = forgeSubcommand(tokens);
     if (!api || api.sub !== "api") continue;
     if (postsToIssuesCollection(api.cli, api.argv)) {
-      const path = api.argv.find((t) => !t.startsWith("-")) ?? "";
-      return `${api.cli} api ${path}`.trim();
+      const path = api.argv.find((t) => !t.startsWith("-") && !INERT.has(t)) ?? "";
+      return `${api.cli} api ${pathToken(path)}`.trim();
     }
   }
   return undefined;
-}
-
-/**
- * Put back the quoted endpoints `stripQuotedSegments` deleted.
- *
- * The stripper leaves the two spaces the deleted run sat between, so each run of
- * two-or-more spaces is one deleted argument, filled from the raw command's quoted
- * runs in order. Only a run that is wholly a path is restored (see
- * `WHOLE_QUOTED_PATH`); the raw command is read for those runs and never judged,
- * so a command with nothing to restore comes back byte-identical.
- */
-function restoreQuotedEndpoints(stripped: string, raw: string): string {
-  const runs = raw.match(QUOTED_RUN) ?? [];
-  if (runs.length === 0) return stripped;
-  let out = "";
-  let rest = stripped;
-  let used = 0;
-  for (let gap = / {2,}/.exec(rest); gap !== null && used < runs.length; gap = / {2,}/.exec(rest)) {
-    // One space survives either side of the restored path, so the path is its own
-    // token rather than a suffix of the token before it.
-    const path = unquotePath(runs[used++] ?? "") ?? "";
-    out += `${rest.slice(0, gap.index)} ${path} `;
-    rest = rest.slice(gap.index + gap[0].length);
-  }
-  return out + rest;
 }
 
 /**
