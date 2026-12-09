@@ -29,220 +29,48 @@
  * than guarded; the seam's own arm is judged by `createsIssueViaRest`, which cannot
  * match the driver's `issue create` verb at all.
  *
+ * The argv grammar — which word is the program behind its wrappers, which is the
+ * subcommand, how the method flags read, which flag takes an operand — is
+ * `bash-api-argv.ts`. This file owns the POLICY half: which endpoint shape files an
+ * issue, what each CLI's own default method is, and the fail-closed refusals.
+ *
  * The method model, per CLI (they differ, and the difference is why the two arms
- * are not one function): `gh api` defaults to POST as soon as a body flag
- * (`-f`/`-F`/`--field`/`--input`) is present and is a GET otherwise, so a POST on the
- * collection is either an explicit method or any body flag. `glab api` never
- * defaults: it sends GET unless `-X`/`--method` says otherwise.
- * The documented limit, stated rather than hidden: a bypass that needs shell
- * indirection is NOT caught here. A verb or a path held in a shell variable
- * (`V=POST; gh api repos/o/r/issues -X $V`), or produced by command substitution
- * (`gh api "$EP"`), reaches the CLI as bytes this predicate never sees, because no
- * text in the command states the method or the collection. The guards refuse most of
- * those shapes for other reasons, but the limit is real and the PR states it: this is
- * a classifier over command TEXT, and text that does not carry its own verb is
- * outside it.
- */
-
-import { INERT, INERT_EMPTY, INERT_OTHER, SEPARATOR, shellTokens } from "./bash-argv-tokens.ts";
-
-/** The forge CLI a segment starts with. */
-export type ForgeCli = "gh" | "glab";
-
-/** The `oo` wrapper plus the forge CLIs, so callers that walk argv share one shape. */
-const FORGE_TOKENS = new Set(["oo", "gh", "glab"]);
-
-/**
- * Flags whose operand is always a value in its own token, never the endpoint.
- * Anything not listed here is treated as a switch, so `--paginate issues` still
- * reads `issues` as the path.
- */
-const VALUE_FLAGS = new Set([
-  "--method",
-  "-x",
-  "-f",
-  "-F",
-  "--field",
-  "--input",
-  "--jq",
-  "--cache",
-  "--hostname",
-  "--output",
-  "--repo",
-  "-r",
-  "--host",
-]);
-
-/** The method a `-X`/`--method` token states, and how many tokens it spans. */
-interface Method {
-  method?: string;
-  span: number;
-}
-
-/**
- * Read a method token in all three spellings. The old classifier read only the
- * split form (`-X POST`), so `-XPOST` and `--method=POST` stated nothing to it
- * and the call went out as the POST it was.
- */
-function methodOf(flag: string, token: string, next: string | undefined): Method {
-  const eq = token.indexOf("=");
-  if (eq !== -1) return { method: token.slice(eq + 1).toLowerCase(), span: 1 };
-  // `-XPOST`: only the short form joins its value, so a token longer than the
-  // flag itself carries that value; a bare flag takes the next token.
-  if (token.length > flag.length) {
-    return { method: token.slice(flag.length).toLowerCase(), span: 1 };
-  }
-  if (next === undefined) return { span: 1 };
-  return { method: next.toLowerCase(), span: 2 };
-}
-
-/**
- * The method flag a token spells, in any case. `-x`/`-X` and `--method` are the
- * same flag to both CLIs (`gh api -x POST` posts, `glab api --method POST`
- * posts), and an option name is never case-folded by an agent that typed it
- * from a doc — so the match is case-insensitive and the value is lower-cased
- * before it is compared.
- */
-function methodFlagOf(t: string): string | undefined {
-  const head = (t.split("=")[0] ?? "").toLowerCase();
-  if (head === "--method") return "--method";
-  if (/^-x[a-z]*$/.test(head)) return "-x";
-  return undefined;
-}
-
-/** gh and glab both take fields with `-f`/`-F`/`--field`; gh also `--input`. */
-function isBodyFlag(t: string): boolean {
-  const head = (t.split("=")[0] ?? "").toLowerCase();
-  return head === "-f" || head === "-F" || head === "--field" || head === "--input";
-}
-
-/**
- * A bare token that states an HTTP verb, or undefined.
+ * are not one function): `gh api` is a GET unless a body flag
+ * (`-f`/`-F`/`--field`/`--raw-field`/`--input`) is present, at which point gh itself
+ * switches to POST, so a POST on the collection is either an explicit method or any
+ * body flag. `glab api` never defaults: it sends GET unless `-X`/`--method` says
+ * otherwise.
  *
- * Only these six words, and only as a whole token: `…/issues/labels` is a path that
- * contains no verb, and a path is what almost every bare token is.
- */
-function bareVerb(t: string): string | undefined {
-  const lower = t.toLowerCase();
-  return HTTP_VERBS.has(lower) ? lower : undefined;
-}
-
-const HTTP_VERBS = new Set(["get", "post", "put", "patch", "delete", "head", "options"]);
-
-/**
- * What a deleted non-path argument becomes: ONE token that is neither a path, a
- * flag, nor a verb, so it holds the argument's SLOT without putting any of the
- * deleted text in front of the classifier.
- *
- * It must be a single token with no path character in it. A two-word filler put
- * `<deleted` in the endpoint slot — the first bare token the walk takes as the path
- * — and `glab api "" /projects/1/issues -X POST -f title=x` answered "not an issue
- * endpoint", because the endpoint that decides the verdict never gets looked at once
- * some token earlier has claimed the slot.
+ * The documented limits, stated rather than hidden:
+ *   - a verb or a path held in a shell variable (`V=POST; gh api repos/o/r/issues
+ *     -X $V`), or produced by command substitution (`gh api "$EP"`), reaches the
+ *     CLI as bytes no text in the command states. Where such an expansion sits in
+ *     the method, verb or endpoint position of a forge `api` call the classifier
+ *     REFUSES the command (fail closed) rather than guessing; where it sits in a
+ *     value nobody reads, the command text genuinely does not carry the verb and no
+ *     classifier over text can catch it;
+ *   - `gh api graphql` is out of scope entirely: a GraphQL `createIssue` mutation
+ *     files an issue through a POST to `/graphql` that carries no issues-collection
+ *     path at all, so no rule here names it. The verb door and the plan driver are
+ *     what route GraphQL filing.
  */
 
-/** What an `api` call's argv says about itself. */
-export interface ApiCall {
-  endpoint?: string;
-  method?: string;
-  hasBody: boolean;
-}
+import { INERT, INERT_OTHER, type QuotedRun } from "./bash-argv-tokens.ts";
+import {
+  bareVerb,
+  commandSegments,
+  forgeSubcommand,
+  isReadOnlyVerb,
+  parseApiCall,
+  programName,
+  tokenisedSegments,
+  type ApiCall,
+  type ForgeApi,
+  type ForgeCli,
+  type Segment,
+} from "./bash-api-argv.ts";
 
-/**
- * The forge CLI and subcommand of one command segment, or undefined when the
- * segment is not a forge CLI call.
- */
-export function forgeSubcommand(
-  tokens: string[],
-): { cli: ForgeCli; sub: string; argv: string[] } | undefined {
-  let i = 0;
-  while (i < tokens.length && FORGE_TOKENS.has(tokens[i] ?? "")) i++;
-  if (i === 0) return undefined;
-  const cliTok = (tokens[i - 1] ?? "").toLowerCase();
-  if (cliTok !== "gh" && cliTok !== "glab") return undefined;
-  const cli: ForgeCli = cliTok;
-  // Global flags before the subcommand (`gh --repo o/r api …`); a value-taking
-  // flag consumes its operand so that never reads as the subcommand.
-  while (i < tokens.length && (tokens[i] ?? "").startsWith("-")) {
-    const t = tokens[i] ?? "";
-    i += takesOperand(t) ? 2 : 1;
-  }
-  const sub = tokens[i] ?? "";
-  if (sub === "") return undefined;
-  return { cli, sub, argv: tokens.slice(i + 1) };
-}
-
-/** Does this flag take its value in the NEXT token (`--method POST`, not `--method=POST`)? */
-function takesOperand(t: string): boolean {
-  if (t.includes("=")) return false;
-  const head = (t.split("=")[0] ?? "").toLowerCase();
-  return VALUE_FLAGS.has(head);
-}
-
-/**
- * Partition an `api` call's argv into the endpoint it names, the method it states
- * and whether it carries a body.
- *
- * Flags may precede or follow the path and some take their value in a separate
- * token, so a positional read of `argv[0]` is precisely what let
- * `glab api -X POST 1/issues` through: there the path is the third token.
- *
- * A token that spells an HTTP verb is never the endpoint. `glab api` takes its
- * method POSITIONALLY — `glab api /projects/1/issues POST -f title=x` is how the
- * CLI's own help shows a verb call — and a walk that took the first bare token as
- * the path read that call as `…/issues POST`: a path no rule matched, so the
- * creation went out. The verb reads as the method instead, wherever it sits.
- */
-export function parseApiCall(argv: string[]): ApiCall {
-  let method: string | undefined;
-  let hasBody = false;
-  let endpoint: string | undefined;
-  for (let i = 0; i < argv.length; i++) {
-    const t = argv[i] ?? "";
-    if (t === "" || INERT.has(t)) continue;
-    if (!t.startsWith("-")) {
-      // A token that spells an HTTP verb is the method wherever it sits (glab takes
-      // it positionally); anything else is the endpoint the walk is looking for.
-      const verb = bareVerb(t);
-      if (verb !== undefined) {
-        method = verb;
-        continue;
-      }
-      endpoint ??= pathToken(t);
-      continue;
-    }
-    const flag = methodFlagOf(t);
-    if (flag !== undefined) {
-      const nxt = argv[i + 1];
-      // A quoted method reaches here as one INERT token, and a flag whose operand
-      // was inert states NO method — an agent that writes `-X "POST"` has not told
-      // `glab api` to post, and glab sends what it always sends: a GET. Claiming the
-      // inert token as the value would read a quoted verb as a method word, which is
-      // the direction the quoted-token rule must not move in.
-      const m = methodOf(flag, t, nxt !== undefined && INERT.has(nxt) ? undefined : nxt);
-      if (m.method !== undefined) method = m.method;
-      i += m.span - 1;
-      continue;
-    }
-    if (isBodyFlag(t)) {
-      // A field flag is a write on BOTH forges, whatever its value.
-      //
-      // `gh api` switches its own default to POST the moment one appears, and an
-      // empty value does not un-make it a body flag: `gh api repos/o/r/issues
-      // -f title=` posts an issue with a blank title. Excusing an empty value
-      // would be a one-token bypass of the whole door.
-      //
-      // The `@file` form is a value like any other: `glab api -F title=@t.md` is
-      // how GitLab documents putting a FILE's bytes in a field, and gh accepts
-      // `@`-prefixed values the same way. Treating `@` as "no method" was the
-      // second way past the REST door — an agent that learned `@file` was a read
-      // only had to name its payload with an `@`.
-      hasBody = true;
-    }
-    i += takesOperand(t) ? 1 : 0;
-  }
-  return { endpoint, method, hasBody };
-}
+export type { ForgeCli } from "./bash-api-argv.ts";
 
 /**
  * The issue-creating tail of an endpoint, or undefined. Four shapes create an
@@ -321,22 +149,46 @@ function normalisePath(path: string): string {
  * glab only when a method says so.
  */
 export function postsToIssuesCollection(cli: ForgeCli, argv: string[]): boolean {
-  const call = parseApiCall(argv);
+  return verdict(cli, parseApiCall(argv));
+}
+
+/**
+ * The policy half: given what the grammar read, is this an issue-creating call?
+ *
+ * The rule is deliberately asymmetric about the stated verb. A field flag states a
+ * WRITE on both forges — gh flips its own default to POST, glab puts a body on the
+ * wire whatever the verb — so a body flag on the COLLECTION is held unless the
+ * command states a verb that cannot create anything (GET/HEAD/OPTIONS). An explicit
+ * `-X PUT`/`-X PATCH` does NOT cancel that hold: PUT/PATCH on the collection path
+ * itself is not a valid update, so a body flag beside it is indistinguishable from
+ * an agent that meant POST. A call that states neither a method nor a body falls
+ * back to the CLI's documented default: `gh api repos/o/r/issues` is the GET gh
+ * answers with, and `glab api /projects/1/issues` is the GET GitLab answers with —
+ * both stay open, which is what keeps the PM doctrine's backlog-read examples
+ * running.
+ */
+function verdict(cli: ForgeCli, call: ApiCall): boolean {
+  // An expansion in the method, verb or endpoint position is a refusal, never a
+  // guess: the bytes that decide the verdict are not in the command text.
+  if (call.unresolved) return true;
   if (call.endpoint === undefined) return false;
   const path = normalisePath(decodeEndpoint(call.endpoint));
-  if (issuesCollectionTail(path, cli) === undefined) return false;
-  // A field flag states the CLI's own default method — gh posts, glab puts — and
-  // is held either way (the shipped rule, and the safe direction for a creation
-  // gate). An explicit `-X`/`--method` decides on its own value, and a call that
-  // states nothing falls back to the CLI's documented default: `gh api
-  // repos/o/r/issues` is a POST because that is what gh does, `glab api
-  // /projects/1/issues` is the GET GitLab answers with and stays open.
-  if (call.method !== undefined) return call.method === "post";
+  const tail = issuesCollectionTail(path, cli);
+  if (tail === undefined) return false;
+  if (call.method !== undefined) {
+    if (call.method === "post") return true;
+    // A read verb is a read only when no body flag contradicts it on the
+    // collection; PUT/PATCH on the collection are not valid updates, so a body
+    // flag there stays held.
+    if (call.hasBody && !isReadOnlyVerb(call.method)) return true;
+    return false;
+  }
   // A body flag states the CLI's own default on BOTH forges: gh flips to POST, and
-  // glab PUTs — a write, and the direction a creation gate keeps whatever the verb
-  // happened to be.
+  // glab PUTs — a write, and the direction a creation gate keeps.
   if (call.hasBody) return true;
-  return cli === "gh";
+  // Neither a method nor a body: the CLI's documented default, which is a GET on
+  // both (`gh api` only switches itself to POST once a body flag is present).
+  return false;
 }
 
 /**
@@ -360,43 +212,60 @@ function decodeEndpoint(endpoint: string): string {
  * '/projects/1/issues' -X POST` stripped to `glab api  -X POST` and the path the
  * gate must judge was gone before the classifier saw it — a quoted path is
  * exactly what `glab api --help` shows and what an agent emits when it pastes an
- * endpoint. A token qualifies only when quotes wrap the WHOLE token and every
+ * endpoint. A fragment qualifies only when quotes wrap the WHOLE fragment and every
  * character inside is path material (letters, digits, `. _ - ~ %` and `/`): a run
  * holding whitespace, `;`, `$`, a quote or a redirect is somebody else's argument
- * (a commit message, a `--jq` program), so it is deleted as before and can never
- * be read as the endpoint. Unquoted commands are unaffected, so this cannot widen
- * what any other guard sees.
+ * (a commit message, a `--jq` program), so it contributes an inert token and can
+ * never be read as the endpoint. Unquoted commands are unaffected, so this cannot
+ * widen what any other guard sees.
  */
-const WHOLE_QUOTED_PATH = /^["']([A-Za-z0-9._~%/-]+)["']$/;
+const WHOLE_QUOTED_PATH = /^([A-Za-z0-9._~%/-]+)$/;
 
-/** The REST path inside a wholly-quoted endpoint token, with its quotes removed. */
-function unquotePath(token: string): string | undefined {
-  const m = WHOLE_QUOTED_PATH.exec(token);
-  return m?.[1];
+/** The REST path inside a wholly-path fragment, when the fragment is nothing but one. */
+function quotedPathFragment(inner: string): string | undefined {
+  return WHOLE_QUOTED_PATH.test(inner) ? inner : undefined;
 }
 
 /**
- * What `shellTokens` makes of one quoted run's CONTENT: the path, when the whole run
- * is path material, else one inert token. The raw command is READ and never judged —
+ * What the tokenizer makes of one run's CONTENT: the path, when the whole run is
+ * path material, else one inert token. The raw command is READ and never judged —
  * the only quoted bytes that ever reach the classifier are runs that are wholly a
  * path — so quoting can neither invent a method nor a body flag.
  */
-function inertRun(inner: string): string {
-  return unquotePath(`'${inner}'`) ?? (inner.length === 0 ? INERT_EMPTY : INERT_OTHER);
-}
+const inertRun: QuotedRun = (inner) => quotedPathFragment(inner) ?? (inner.length === 0 ? "" : INERT_OTHER);
 
 /**
  * The path form of an argv token: the path inside a wholly-quoted token, else the
  * token itself.
  *
- * Both arms need it. A shell string reaches the classifier with its quoted path
- * already unquoted (by `shellTokens`) because the general stripper deleted it; an
- * argv call carries the quotes as LITERAL bytes — `execFile` hands
- * `'/projects/1/issues'` to the CLI with them intact — so the same rule must apply
- * there too, or the argv arm loses the argument the shell arm was handed.
+ * Both arms need it. A shell string reaches the classifier already unquoted (by the
+ * tokenizer) because the general stripper deleted it; an argv call carries the quotes
+ * as LITERAL bytes — `execFile` hands `'/projects/1/issues'` to the CLI with them
+ * intact — so the same rule must apply there too, or the argv arm loses the argument
+ * the shell arm was handed.
  */
 function pathToken(token: string): string {
-  return unquotePath(token) ?? token;
+  return unquoteLiteral(token) ?? token;
+}
+
+/** The path inside a wholly-quoted literal token (`'/projects/1/issues'`), or undefined. */
+function unquoteLiteral(token: string): string | undefined {
+  const m = /^(["'])([^"']*)\1$/.exec(token);
+  return m?.[2] !== undefined ? quotedPathFragment(m[2]) : undefined;
+}
+
+/**
+ * The policy for one `api` segment: the CLI, subcommand and `api` arguments, or
+ * undefined when the segment names no forge CLI or a subcommand that is not `api`.
+ *
+ * The subcommand comparison is case-folded: `Glab API …` is the same call as
+ * `glab api …`, and an option or verb copied out of a doc is often capitalised.
+ */
+function forgeApiOf(segment: Segment | undefined): ForgeApi | undefined {
+  if (segment === undefined) return undefined;
+  const api = forgeSubcommand(segment);
+  if (api === undefined || api.sub.toLowerCase() !== "api") return undefined;
+  return api;
 }
 
 /**
@@ -444,48 +313,81 @@ export function createsIssueViaRest(command: string, argv?: string[]): string | 
     // is a duplicate of `argv[0]` whenever `argv` spells the whole call. Prepending
     // the cmd there read the executable twice, the subcommand landed on the
     // duplicate, and `glab api /projects/1/issues -X POST` answered "not an api" —
-    // the exec-seam shape this arm exists to judge. So the argv list IS the whole
-    // call when its first token is the executable, and the cmd is the executable for
-    // an argv list that carries only the arguments.
-    const tokens = argv.length > 0 && argv[0] === command ? argv : [command, ...argv];
-    const api = forgeSubcommand(tokens);
-    return api !== undefined && api.sub === "api" && postsToIssuesCollection(api.cli, api.argv)
+    // the exec-seam shape this arm exists to judge. The comparison is by BASENAME:
+    // `cmd` is what `execFile` resolves (`/usr/local/bin/glab`) and `argv[0]` is what
+    // the child sees (`glab`), and requiring them to be byte-equal read the
+    // absolute-path shape as arguments-only, so the program appeared twice and the
+    // subcommand never did.
+    const tokens =
+      argv.length > 0 && programName(argv[0] ?? "") === programName(command)
+        ? argv
+        : [command, ...argv];
+    // `simpleCommands` wants a command LINE, and `argv` already IS the word list the
+    // executor hands `execFile` — so it is joined and read once, with the same
+    // wrapper pass the shell arm gets.
+    const api = forgeApiOf(commandSegments(tokens.join(" "), identity)[0]);
+    return api !== undefined && postsToIssuesCollection(api.cli, api.argv)
       ? `${api.cli} api`
       : undefined;
   }
-  const toks = shellTokens(command, inertRun);
-  let segment: string[] = [];
-  const segments: string[][] = [];
-  for (const t of toks) {
-    if (t === SEPARATOR) {
-      segments.push(segment);
-      segment = [];
+  // Every view of every segment is judged. The two views read the same command for
+  // different reasons — `commandSegments` reaches the program through a runner prefix
+  // or an interpreter payload, `tokenisedSegments` merges bash's fragments and names
+  // the words an expansion wrote — and a command is refused if EITHER view says it
+  // posts. The other direction matters just as much: a view that loses the endpoint
+  // (a quoted payload, an inert token) reports no endpoint, and "no endpoint" is
+  // never a pass for the view that has it.
+  for (const segment of segmentViews(command)) {
+    const api = forgeApiOf(segment);
+    if (api === undefined) {
+      // A segment whose program position cannot be resolved, but which spells a
+      // forge CLI followed later by `api`, states nothing about its own program: it
+      // is refused rather than excused.
+      if (unresolvedProgram(segment)) return `${segment.program} api`;
       continue;
     }
-    segment.push(t);
-  }
-  segments.push(segment);
-  for (const tokens of segments) {
-    if (tokens.length === 0) continue;
-    const api = forgeSubcommand(tokens);
-    if (!api || api.sub !== "api") continue;
     if (postsToIssuesCollection(api.cli, api.argv)) {
-      const path = api.argv.find((t) => !t.startsWith("-") && !INERT.has(t)) ?? "";
-      return `${api.cli} api ${pathToken(path)}`.trim();
+      const path = api.argv.find(
+        (t) => !t.startsWith("-") && t.length > 0 && bareVerb(t) === undefined,
+      );
+      return `${api.cli} api ${pathToken(path ?? "")}`.trim();
     }
   }
   return undefined;
 }
 
+/** A token that is its own content: the argv arm has no quoting to resolve. */
+const identity: QuotedRun = (inner) => inner;
+
 /**
- * The forge exec seam, stated rather than exported. `createForge` issues its issue
- * create through `execp` (`exec.ts`), whose argv arm is `execFile(cmd, argv)` — one
- * token per argument, NO shell re-parse — while the shell arm is `execShell(cmd)`.
- * The plan driver files through the argv arm and never passes a `tool_call`, so the
- * gate holds nothing of its filing: the builder is `issueCreateCmd`
- * (`forge-commands-issue-create.ts`), whose verb is `issue create`, which this file
- * never matches. The argv arm is still judged by `createsIssueViaRest`, so an agent
- * that reaches the CLI with argv gets the same verdict as one who types a shell
- * string — an argv call is either an `api` the adapter itself built or a
- * `gh`/`glab` the agent wrote, and only the latter can name the collection.
+ * The segments of one command line, judged on the union of the two readings.
+ *
+ * Two views, for the two things a segment needs. `commandSegments` (via
+ * `simpleCommands` + `unwrap`) is what reaches the program position through every
+ * runner prefix; `tokenisedSegments` is what carries the tokenizer's report of an
+ * unresolvable word and its fragment merge. A command is judged on every segment
+ * either view found, so neither pass can lose the endpoint the other saw — and a
+ * refusal in either is enough, which is the direction a creation gate takes.
  */
+function segmentViews(command: string): Segment[] {
+  return [...commandSegments(command, inertRun), ...tokenisedSegments(command, inertRun)];
+}
+
+/**
+ * A segment whose program is neither a forge CLI nor a resolvable word, yet which
+ * carries a forge CLI word followed later by `api`.
+ *
+ * `glab${SHELL} api …` names no program the classifier can read, and `sudo glab api
+ * …` whose wrapper table missed a shape reads the same way. Where the words still
+ * spell a forge call — a `gh`/`glab` token with an `api` token after it — the command
+ * is refused: the door does not get to conclude "not a forge call" from a program it
+ * could not resolve.
+ */
+function unresolvedProgram(segment: Segment): boolean {
+  const p = segment.program;
+  if (p === "" || /^[A-Za-z0-9._+/-]+$/.test(p)) return false;
+  const rest = [p, ...segment.args].map((t) => t.toLowerCase());
+  const cli = rest.findIndex((t) => /^(?:\/\S*\/)?(?:gh|glab)$/.test(t) || /^(?:gh|glab)$/.test(t));
+  return cli !== -1 && rest.slice(cli + 1).includes("api");
+}
+

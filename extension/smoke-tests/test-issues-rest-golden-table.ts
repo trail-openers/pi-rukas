@@ -44,7 +44,9 @@ function assert(cond: boolean, msg: string) {
 const GH_BLOCKED = [
   "gh api repos/o/r/issues -f title=x",
   "gh api /repos/o/r/issues -f title=x",
-  "gh api repos/o/r/issues",
+  // `gh api repos/o/r/issues` with no method and no body flag is NOT here: gh sends
+  // a GET unless a body field is present, and the PM doctrine's backlog-read
+  // examples use exactly that shape. It sits in the allowed half below.
   "gh api repos/o/r/issues --method POST",
   "gh api repos/o/r/issues -X POST",
   "gh api repos/o/r/issues -XPOST",
@@ -108,7 +110,13 @@ assert(GLAB_BLOCKED.length >= 20, `the GitLab half carries ≥20 spellings (${GL
  */
 for (const cmd of [
   // A GET on the collection — on glab that is the CLI's own default, so an
-  // unqualified call is the read GitLab answers with.
+  // unqualified call is the read GitLab answers with. On gh it is the default too:
+  // `gh api` only switches itself to POST once a body flag is present, so the
+  // doctrine's `gh api repos/o/r/issues` backlog read is a read.
+  "gh api repos/o/r/issues",
+  "gh api repos/o/r/issues --paginate",
+  "gh api repos/o/r/issues -X HEAD",
+  "gh api repos/o/r/issues -X OPTIONS",
   "gh api repos/o/r/issues --method GET",
   "gh api repos/o/r/issues --method GET -f state=open",
   "glab api /projects/1/issues",

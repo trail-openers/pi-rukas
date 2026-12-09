@@ -234,7 +234,21 @@ export function firstForgeReadInCopyLike(
 const CODE_LETTERS = /^-[A-Za-z]*([ceri])[A-Za-z]*$/;
 /** Options whose next word is code, spelled in full (`deno eval`, `bun run`, `node --eval`). */
 const CODE_WORDS = new Set(["eval", "--eval", "--print", "run", "-e", "-c", "--command"]);
-const INTERPRETERS = new Set([
+/**
+ * Does this word introduce code (`sh -c`, `perl -e`, `deno eval`)? Exported for the
+ * one other reader that must re-enter an interpreter's payload — the forge `api`
+ * classifier (`bash-api-argv.ts`) — so the rule for "this word's operand is a
+ * command line" has a single owner.
+ */
+export function isCodeOperand(text: string): boolean {
+  if (/[0-9]/.test(text)) return false;
+  return CODE_LETTERS.test(text) || CODE_WORDS.has(text);
+}
+/**
+ * The programs that run a word as code. Exported with {@link isCodeOperand} for the
+ * same reason: a second list of interpreters is how a door misses `bash -c 'glab …'`.
+ */
+export const INTERPRETERS = new Set([
   "python",
   "python3",
   "python2",
