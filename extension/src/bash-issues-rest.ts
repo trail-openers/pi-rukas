@@ -79,80 +79,23 @@ import {
   takesOperand,
   tokenisedSegments,
 } from "./bash-api-argv.ts";
+import {
+  decodeEndpoint,
+  issuesCollectionTail,
+  normalisePath,
+  pathToken,
+  quotedPathFragment,
+} from "./bash-api-policy.ts";
 import { INERT_OTHER, type QuotedRun } from "./bash-argv-tokens.ts";
 
-export type { ForgeCli } from "./bash-api-argv.ts";
+export type { ForgeCli } from "./bash-api-policy.ts";
 
 /**
- * The issue-creating tail of an endpoint, or undefined. Four shapes create an
- * issue: the collection itself (`…/issues`), gh's sub-resource POST on the bare
- * collection (`…/issues/labels`, `…/issues/assignees` — GitHub files a NEW issue
- * through those), GitLab's `move` (it files the issue again in another project),
- * and a child endpoint that creates an issue out of an existing one (GitLab's
- * `POST …/issues/{n}/related_issues`, which links and files).
- *
- * What is NOT a creation, and the rows that keep it that way: a numbered issue on
- * its own (`…/issues/{n}`, a read/edit target) and that issue's own annotations —
- * `notes`/`comments`/`labels`/`subscribe`/`assignees`/`links`/`awards` — which
- * describe an issue that already exists. The collection and one-issue sub-resources
- * share a spelling (`…/issues/labels` on the collection vs `…/issues/1/labels` on
- * one issue) and only the first files an issue, so the number in the path is what
- * settles it and the two child tables are keyed by forge as well: `related_issues`
- * and `move` are GitLab endpoints and gh's collection sub-resources are GitHub's.
- *
- * A GitLab `move` is refused on BOTH spellings — the numbered form
- * (`/projects/1/issues/7/move`) and the numberless one (`/projects/1/issues/move`,
- * which is how `glab api` documents the call when the id comes from the URL tail).
- * A bare `move` under no `issues` segment at all is some other resource and stays
- * open, so `…/merge_requests/4/move` is not caught by this rule.
+ * The endpoint policy (`issuesCollectionTail`, `normalisePath`, `decodeEndpoint`,
+ * `pathToken`, `quotedPathFragment`) lives in `bash-api-policy.ts`; this file keeps the
+ * judgement built on top of it — which verb, body flag or unreadable word makes a call
+ * that names one of those endpoints a creation.
  */
-export function issuesCollectionTail(path: string, cli: ForgeCli = "glab"): string | undefined {
-  const bare = path.replace(/\/+$/, "");
-  const m = /(?:^|\/)issues(?:\/(\d+))?(?:\/([A-Za-z_]+))?$/i.exec(bare);
-  if (!m) return undefined;
-  const child = m[2] ?? "";
-  if (m[1] === undefined) {
-    // The bare collection, GitLab's move, or (gh only) one of its issue-filing
-    // sub-resources.
-    if (child === "") return "collection";
-    return ghCollectionSub(cli, child) ?? glabCreatesChild(cli, child);
-  }
-  // A numbered issue: only GitLab's move and related-issue create file anything.
-  return glabCreatesChild(cli, child);
-}
-
-/** The GitLab child of an issue whose POST files an issue, or undefined. */
-function glabCreatesChild(cli: ForgeCli, child: string): string | undefined {
-  return cli === "glab" && CREATES_ISSUE_CHILD.test(child) ? child.toLowerCase() : undefined;
-}
-
-/** gh's collection sub-resource whose POST files a new issue, or undefined. */
-function ghCollectionSub(cli: ForgeCli, child: string): string | undefined {
-  return cli === "gh" && GH_COLLECTION_SUB.test(child) ? child.toLowerCase() : undefined;
-}
-
-/** gh's collection sub-resources whose POST files a new issue. */
-const GH_COLLECTION_SUB = /^(labels|assignees)$/i;
-
-/**
- * GitLab child endpoints whose POST creates an issue rather than annotating one:
- * `related_issues` files a linked issue, and `move` files the issue in another
- * project (`…/issues/{n}/move` and the numberless form both). Every other child of
- * an issue — notes, comments, labels, links, related-issue LISTs on a numbered
- * issue's own link collection, assignees, subscribe, awards — describes an issue
- * that already exists and stays open.
- */
-const CREATES_ISSUE_CHILD = /^(related_issues|move)$/i;
-
-/**
- * Normalise an endpoint's path for matching: drop the query/fragment, a leading
- * slash (gh's `/repos/o/r/issues` and glab's `/projects/1/issues` both carry one,
- * and neither is more than decoration), and GitLab's `/api/v4` version prefix.
- */
-function normalisePath(path: string): string {
-  const clean = path.split("?")[0]?.split("#")[0] ?? "";
-  return clean.replace(/^\/+/, "").replace(/^api\/v\d+\//i, "");
-}
 
 /**
  * The same judgement for one `api` segment, carrying the grammar's own report that a
@@ -263,41 +206,6 @@ function verdict(cli: ForgeCli, call: ApiCall, unreadableDecisive: boolean): boo
 }
 
 /**
- * Percent-decodes an endpoint so an encoded namespace (`projects%2Fgroup%2Fproj`)
- * matches the same rule as the plain one. A stray `%` that is not a valid escape
- * is left alone — an endpoint that cannot be decoded is judged on its raw bytes,
- * which is the fail-closed direction for a creation gate.
- */
-function decodeEndpoint(endpoint: string): string {
-  try {
-    return decodeURIComponent(endpoint);
-  } catch {
-    return endpoint;
-  }
-}
-
-/**
- * A quoted run, and only whole runs that are nothing but an endpoint.
- *
- * `stripQuotedSegments` DELETES a single-quoted argument, so `glab api
- * '/projects/1/issues' -X POST` stripped to `glab api  -X POST` and the path the
- * gate must judge was gone before the classifier saw it — a quoted path is
- * exactly what `glab api --help` shows and what an agent emits when it pastes an
- * endpoint. A fragment qualifies only when quotes wrap the WHOLE fragment and every
- * character inside is path material (letters, digits, `. _ - ~ %` and `/`): a run
- * holding whitespace, `;`, `$`, a quote or a redirect is somebody else's argument
- * (a commit message, a `--jq` program), so it contributes an inert token and can
- * never be read as the endpoint. Unquoted commands are unaffected, so this cannot
- * widen what any other guard sees.
- */
-const WHOLE_QUOTED_PATH = /^([A-Za-z0-9._~%/-]+)$/;
-
-/** The REST path inside a wholly-path fragment, when the fragment is nothing but one. */
-function quotedPathFragment(inner: string): string | undefined {
-  return WHOLE_QUOTED_PATH.test(inner) ? inner : undefined;
-}
-
-/**
  * What the tokenizer makes of one run's CONTENT: the path, when the whole run is
  * path material, else one inert token. The raw command is READ and never judged —
  * the only quoted bytes that ever reach the classifier are runs that are wholly a
@@ -323,30 +231,6 @@ function pathFragment(inner: string): string | undefined {
 
 /** A quoted run whose whole content is a literal word (a verb, a flag name, a path). */
 const WORD_LIKE = /^[A-Za-z0-9._-]+$/;
-
-/**
- * The path form of an argv token: the path inside a wholly-quoted token, else the
- * token itself.
- *
- * Both arms need it. A shell string reaches the classifier already unquoted (by the
- * tokenizer) because the general stripper deleted it; an argv call carries the quotes
- * as LITERAL bytes — `execFile` hands `'/projects/1/issues'` to the CLI with them
- * intact — so the same rule must apply there too, or the argv arm loses the argument
- * the shell arm was handed.
- */
-function pathToken(token: string): string {
-  return unquoteLiteral(token) ?? token;
-}
-
-/**
- * The path inside a wholly-quoted literal token (`'/projects/1/issues'`, or its
- * ANSI-C spelling `$'repos/o/r/issues'` — bash hands the CLI the bytes either way),
- * or undefined.
- */
-function unquoteLiteral(token: string): string | undefined {
-  const m = /^(\$?)(['"])([^"']*)\2$/.exec(token);
-  return m?.[3] !== undefined ? quotedPathFragment(m[3]) : undefined;
-}
 
 /**
  * The policy for one `api` segment: the CLI, subcommand and `api` arguments, or

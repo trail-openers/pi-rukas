@@ -25,6 +25,7 @@
  */
 
 import path from "node:path";
+import type { ForgeCli } from "./bash-api-policy.ts";
 import { argvSegments, pushSegment, quoteWord } from "./bash-api-segments.ts";
 import { INERT, type QuotedRun } from "./bash-argv-tokens.ts";
 export {
@@ -34,8 +35,7 @@ export {
   tokenisedSegments,
 } from "./bash-api-segments.ts";
 
-/** The forge CLI a segment starts with. */
-export type ForgeCli = "gh" | "glab";
+export type { ForgeCli } from "./bash-api-policy.ts";
 
 /**
  * Flags whose operand is always a value in its own token, never the endpoint.
@@ -488,7 +488,7 @@ export function parseApiCall(argv: string[], quoted = false): ApiCall {
   return { endpoint, method, hasBody, unresolved };
 }
 
-/** The basename of a program word — the argv arm's comparison runs on this. */
+/** The basename of a program word — the argv arm's dedup comparison runs on this. */
 export function programName(word: string): string {
   return path.basename(word);
 }
