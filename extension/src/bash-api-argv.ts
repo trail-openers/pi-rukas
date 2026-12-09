@@ -28,7 +28,7 @@
 import path from "node:path";
 import { pushSegment, quoteWord } from "./bash-api-segments.ts";
 import { INERT, type QuotedRun } from "./bash-argv-tokens.ts";
-export { commandSegments, tokenisedSegments } from "./bash-api-segments.ts";
+export { commandSegments, quotedRawSegments, tokenisedSegments } from "./bash-api-segments.ts";
 
 /** The forge CLI a segment starts with. */
 export type ForgeCli = "gh" | "glab";

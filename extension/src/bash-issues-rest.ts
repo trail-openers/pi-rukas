@@ -67,10 +67,11 @@ import {
   isReadOnlyVerb,
   parseApiCall,
   programName,
+  quotedRawSegments,
   takesOperand,
   tokenisedSegments,
 } from "./bash-api-argv.ts";
-import { INERT, INERT_OTHER, type QuotedRun } from "./bash-argv-tokens.ts";
+import { INERT_OTHER, type QuotedRun } from "./bash-argv-tokens.ts";
 
 export type { ForgeCli } from "./bash-api-argv.ts";
 
@@ -457,7 +458,14 @@ function segmentViews(command: string): Segment[] {
   // operand as ONE word holding its own text — the shape an interpreter payload such
   // as `bash -c 'glab api …'` survives in. A command is refused if either reading
   // says it posts.
-  return [...tokenisedSegments(command, inertRun), ...commandSegments(command, inertRun)];
+  //
+  // The raw view drops the QUOTES around a run and keeps its text, so a quoted run can
+  // leave `$GET` where the verb belongs — bytes nobody typed, which no read of the
+  // command may vouch for. `quotedRawSegments` marks those words, and a mark in a
+  // decisive position is a refusal. The tokenizer view still resolves a whole run that
+  // is nothing but a literal word (`'GET'`, `$'POST'`) or a path, so those commands are
+  // judged on their bytes there and the raw mark decides nothing.
+  return [...tokenisedSegments(command, inertRun), ...quotedRawSegments(command, inertRun)];
 }
 
 /**

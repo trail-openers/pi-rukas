@@ -130,6 +130,30 @@ export function commandSegments(raw: string, unquote: QuotedRun): Segment[] {
 }
 
 /**
+ * The raw view's segments, marked at every word whose bytes came out of a quoted run.
+ *
+ * `commandSegments` reads the command the way `simpleCommands` does: it drops the QUOTES
+ * around a run and keeps its text. That is what lets an interpreter payload survive, and
+ * it is also what lets a quoted run leave `$GET` where the verb belongs — bytes nobody
+ * typed, which no read of the command may vouch for. Each such word is marked with the
+ * index of the first one, so the policy half can refuse a call whose decisive word came
+ * out of a run it cannot read, while a run it reads as a literal word or a path (see the
+ * caller's `QuotedRun`) contributes nothing to mark.
+ */
+export function quotedRawSegments(raw: string, unquote: QuotedRun): Segment[] {
+  const marks = new Set<string>();
+  for (const t of tokenise(raw, unquote).tokens) {
+    if (INERT.has(t)) marks.add(t);
+  }
+  return commandSegments(raw, unquote).map((segment) => {
+    const quoted = segment.args.findIndex((t) => marks.has(t));
+    return quoted === -1
+      ? segment
+      : { ...segment, unresolved: Math.min(quoted, segment.unresolved) };
+  });
+}
+
+/**
  * The tokenised segments of a raw command line: the tokenizer's words, cut at the
  * separators it carries, each unwrapped to its program and arguments.
  *

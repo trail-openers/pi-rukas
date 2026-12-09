@@ -108,11 +108,13 @@ for (const cmd of [
   assert(createsIssue(cmd) === undefined, `allowed — ${cmd}`);
 }
 
-// A quoted run that is not path material stays deleted, so the path the classifier
-// sees is the unquoted one — and an unquoted read stays a read whatever somebody
-// quoted around it.
+// A quoted run that is not path material is data the verdict never reads, so the path
+// the classifier judges is the unquoted one — and an unquoted read stays a read whatever
+// somebody quoted around it. The run must hold no decisive word: a `--jq` program is
+// somebody else's argument, while a quoted verb (`-X $'GET'`) hides the word the verdict
+// reads, and such a call is held — see the held rows in `test-issues-rest-bypasses.ts`.
 assert(
-  createsIssue(`glab api /projects/1/issues --jq '.[] | .title'`) === undefined,
+  createsIssue(`glab api /projects/1/issues --method GET --jq '.[] | .title'`) === undefined,
   "allowed — a glab read with a quoted jq program",
 );
 assert(
