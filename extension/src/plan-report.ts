@@ -50,8 +50,7 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
   // (#2940): there an issue exists, so "Nothing was filed" would be false and
   // the head has to name it.
   const filedButIncomplete =
-    !!r.filingFailure &&
-    r.filingFailure.reason === "created-comment-failed";
+    !!r.filingFailure && r.filingFailure.reason === "created-comment-failed";
   const halted = !r.filed && !!r.filingFailure && !filedButIncomplete;
   const baseHead = halted
     ? `PLAN ${dryRun ? "DRY-RUN — " : ""}NOT FILEABLE AS-IS (${r.filingFailure?.reason}). Nothing was filed${dryRun ? ", and re-calling without dryRun would NOT file this spec either" : ""} — see the FILING STATUS section below before showing this to the operator.`
@@ -61,11 +60,11 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
         : "PLAN DRY-RUN (nothing filed). Show this spec to the operator; on their confirmation re-call start_plan_driver with dryRun omitted to file."
       : r.filingFailure?.reason === "created-comment-failed"
         ? `PLAN FILED WITH A GAP — ${r.issueUrl}: the compact description landed, the full-text comment did not. See the FILING STATUS section — it names the kept spec that holds the complete text.`
-          : r.filed
-            ? r.filedFromDryRun
-              ? `PLAN FILED FROM REVIEWED DRY RUN (age ${fmtMs(r.filedFromDryRun.ageMs)}) — ${r.issueUrl}. The spec below is the dry run's reviewed body, filed verbatim: no investigation, drafting or gap gate ran. NOT re-checked: the duplicate-risk check against live forge state, and the NEVER CLAIM directives.`
-              : `PLAN FILED — ${r.issueUrl}`
-            : "PLAN COMPLETED — filing failed or was blocked; see the FILING STATUS section below. The spec is still valid to review.";
+        : r.filed
+          ? r.filedFromDryRun
+            ? `PLAN FILED FROM REVIEWED DRY RUN (age ${fmtMs(r.filedFromDryRun.ageMs)}) — ${r.issueUrl}. The spec below is the dry run's reviewed body, filed verbatim: no investigation, drafting or gap gate ran. NOT re-checked: the duplicate-risk check against live forge state, and the NEVER CLAIM directives.`
+            : `PLAN FILED — ${r.issueUrl}`
+          : "PLAN COMPLETED — filing failed or was blocked; see the FILING STATUS section below. The spec is still valid to review.";
   // #1224: the confirmation covered the reviewed spec, not this re-drafted one.
   const changed = r.reviewedSpecChanged
     ? `PLAN NOT FILED — THE REVIEWED SPEC CHANGED. The reviewed dry run could not be filed verbatim (${r.reviewedSpecChanged.reason}), so the full pipeline re-ran and drafted a DIFFERENT spec (below). Nothing was filed: the operator's confirmation does not cover this spec — show it to them and ask again.${r.reviewedDigest ? ` On their confirmation re-call start_plan_driver with dryRun omitted and reviewedDigest: "${r.reviewedDigest}" to file this exact spec verbatim.` : ""}`

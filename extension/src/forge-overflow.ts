@@ -1,3 +1,4 @@
+import { authorNameOf } from "./forge-author.ts";
 /**
  * forge-overflow — the one marker and the one read for the full text a compact
  * filing puts in an issue's first comment.
@@ -112,11 +113,11 @@ export function markedCommentBodies(
     const o = raw as Record<string, unknown>;
     const body = typeof o.body === "string" ? o.body : undefined;
     if (body === undefined) return undefined;
-    if (forge === "github") return { body, author: mapGhAuthor(o) };
+    if (forge === "github") return { body, author: rowAuthor(forge, o) };
     try {
-      return { body: mapGlComment(o).body, author: glAuthor(o) };
+      return { body: mapGlComment(o).body, author: rowAuthor(forge, o) };
     } catch {
-      return { body, author: glAuthor(o) };
+      return { body, author: rowAuthor(forge, o) };
     }
   };
   const out: string[] = [];
@@ -136,29 +137,13 @@ export function markedCommentBodies(
   return out;
 }
 /**
- * A GitHub comment row's author login.
- *
- * The `--json comments` view carries an author on a THREAD comment, and an
- * EVENT row carries none; a row without one can never be matched to the issue's
- * author, so it contributes nothing. A plain string is accepted as well as the
- * `{login}` object because the two views spell it differently.
+ * A thread row's author, through the ONE author reader (`forge-author.ts`) — the
+ * same reader the issue's own row goes through, so the author rule compares like
+ * with like. A GitHub row without one (an EVENT row) can never be matched to the
+ * issue's author, so it contributes nothing.
  */
-function mapGhAuthor(o: Record<string, unknown>): string | undefined {
-  const a = o.author ?? o.user;
-  if (typeof a === "string") return a;
-  if (typeof a === "object" && a !== null) {
-    const login = (a as Record<string, unknown>).login;
-    return typeof login === "string" ? login : undefined;
-  }
-  return undefined;
-}
-
-/** A GitLab note row's author username. */
-function glAuthor(o: Record<string, unknown>): string | undefined {
-  const a = o.author;
-  if (typeof a !== "object" || a === null) return undefined;
-  const username = (a as Record<string, unknown>).username;
-  return typeof username === "string" ? username : undefined;
+function rowAuthor(forge: ForgeType, o: Record<string, unknown>): string | undefined {
+  return authorNameOf(forge, o);
 }
 
 /**

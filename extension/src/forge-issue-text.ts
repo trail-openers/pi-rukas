@@ -1,3 +1,4 @@
+import { authorNameOf } from "./forge-author.ts";
 /**
  * forge-issue-text — the ONE read that answers "what text does this issue
  * carry?", implemented per forge behind the adapter's seam.
@@ -27,17 +28,20 @@ import type { ReadBackRun } from "./forge-read-back.ts";
 const THREAD_MAX_BUFFER = 4 * 1024 * 1024;
 
 /**
- * The issue's description and its author, read apart rather than mapped whole.
+ * The issue's description and its author.
  *
- * NOT the adapter's issue mappers: `mapGhIssue`/`mapGlIssue` REQUIRE `state`,
- * `url`/`web_url` (and `iid` for GitLab), and a thread reply — `gh issue view
- * --json comments`, or the notes endpoint — answers the description and the
- * author alone. Mapping such a row whole threw, the throw was swallowed, and the
- * whole text of a compactly filed issue read back as empty: exactly the failure
- * this seam exists to prevent, and invisible to a fake that answers one canned
- * row. What the read needs is the two fields the author rule and the body are
- * made of, so it reads just those. The author is spelled per forge (`login` on
- * GitHub, `username` on GitLab) because that IS the per-forge shape.
+ * NOT the adapter's issue mappers, and deliberately so — see the 'Declined with
+ * reason' entry in this PR: `mapGhIssue`/`mapGlIssue` REQUIRE `state`, `url`/
+ * `web_url` (and `iid` for GitLab), and a thread reply — `gh issue view --json
+ * comments`, or the notes endpoint — answers the description and the author alone.
+ * Mapping such a row whole threw, the throw was swallowed, and the whole text of a
+ * compactly filed issue read back as empty: exactly the failure this seam exists to
+ * prevent, and invisible to a fake that answers one canned row. What the read needs
+ * is the two fields the body and the author rule are made of, so it reads just
+ * those. The AUTHOR, though, comes from the one shared reader (`forge-author.ts`) the
+ * thread rows go through as well: the author rule's comparison is only as good as
+ * both sides spelling an author the same way, and that half of the duplication is
+ * what this module no longer carries.
  */
 function descriptionAndAuthor(
   forge: ForgeType,
@@ -45,11 +49,9 @@ function descriptionAndAuthor(
 ): { body: string; author: string | undefined } {
   const o = asRecord(stdout);
   const text = forge === "github" ? o.body : o.description;
-  const who = o.author as Record<string, unknown> | null | undefined;
-  const login = forge === "github" ? who?.login : who?.username;
   return {
     body: typeof text === "string" ? text : "",
-    author: typeof login === "string" ? login : undefined,
+    author: authorNameOf(forge, o),
   };
 }
 
