@@ -36,6 +36,8 @@
  * dry run are not part of the key and are not re-read: the spec was already
  * drafted and reviewed, and filing it does not depend on the tree.
  */
+import { stat as fsStat } from "node:fs/promises";
+import { basename, join } from "node:path";
 import type { MechanicalInventory } from "./plan-draft.ts";
 import { buildPlanResult, haltResult } from "./plan-driver-halt.ts";
 import {
@@ -56,7 +58,18 @@ import {
   withinPlanCacheTtl,
   writeInvestigationCache,
 } from "./plan-investigation-cache.ts";
-import { claimKeptSpec, findKeptSpec } from "./plan-kept-spec.ts";
+import {
+  CLAIM_PREFIX,
+  claimKeptSpec,
+  claimName,
+  discardKeptArtifact,
+  findKeptSpec,
+  keptSlug,
+  keptSpecDir,
+  planRunSuffix,
+  writeKeptClaim,
+} from "./plan-kept-spec.ts";
+import { labelGate } from "./plan-labels.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
 import {
   type PlanDriverInput,
@@ -169,7 +182,20 @@ export async function confirmVerbatim(
   // never files a kept spec at all: that would post a stale draft nobody asked for.
   const keptWhenCacheAbsent = async (): Promise<PlanResult | undefined> => {
     if (digest === undefined) return undefined;
-    if (git && inputs && (await entryExists(git.cacheDir, inputs))) return undefined;
+    if (git && inputs) {
+      let entry = false;
+      try {
+        entry = await entryExists(git.cacheDir, inputs);
+      } catch (err) {
+        // The cache could not answer the question at all (its directory is gone).
+        // That is not the cache REFUSING this confirm — the refusal the operator is
+        // owed comes from an entry that exists — so the kept path may answer.
+        trace(
+          `plan-confirm: the plan cache could not be consulted (${(err as Error).message}) — the kept spec is asked instead`,
+        );
+      }
+      if (entry) return undefined;
+    }
     return fileKeptSpec(input, repoRoot, finishTimings, targetIdentity);
   };
   if (!git || !inputs) {
@@ -198,8 +224,21 @@ export async function confirmVerbatim(
   return { missReason: await verbatimMissReason(git.cacheDir, inputs, digest, targetIdentity) };
 }
 
-/** Does this lineage have a cache entry at all? Absence is what opens the kept path. */
+/**
+ * Does this lineage have a cache entry at all? Absence is what opens the kept path.
+ *
+ * A cache directory that does not exist CANNOT hold this lineage's entry, and saying
+ * so without asking is what made the kept arm unreachable in the case it exists for:
+ * the field run that needed it had no cache at all, and `readEntryAt` folds "no
+ * directory" into the same undefined as "no entry". So the directory is asked first,
+ * and a missing one is reported as an unreadable cache — which the caller treats as
+ * "this is not a cache question", and the kept spec gets its chance to file.
+ */
 async function entryExists(cacheDir: string, inputs: CacheInputs): Promise<boolean> {
+  const dirPresent = await fsStat(cacheDir)
+    .then(() => true)
+    .catch(() => false);
+  if (!dirPresent) throw new Error(`the plan cache directory ${cacheDir} does not exist`);
   return (await readEntryAt(entryFile(cacheDir, inputs))) !== undefined;
 }
 
@@ -447,6 +486,19 @@ async function fileClaimed(
  * The compact transform is NOT applied here — it happens inside `fileIssue`, after
  * either source (cache or kept file) has produced the text, so a kept spec is
  * filed by the same rule a freshly drafted one is.
+ *
+ * Two gates the first cut of this path skipped, both of which every other filing
+ * pass runs:
+ *
+ *   - **The label gate** (`plan-labels.ts`). A kept spec is filed with the confirm's
+ *     own labels, and the pre-filing existence check refuses labels the repo does
+ *     not have BEFORE any create — a rerun that skipped it could create an issue
+ *     carrying labels the driver is built to refuse.
+ *   - **The claim marker** (`writeKeptClaim`). Claiming the FILE makes a second
+ *     confirm find nothing; it does not make a second confirm of a filing already IN
+ *     FLIGHT see that. The marker is what a concurrent or repeated confirm is refused
+ *     against, the same way the cache path refuses with `concurrentFilingOf` —
+ *     without it, two confirms of one kept spec reached the forge twice.
  */
 async function fileKeptSpec(
   input: PlanDriverInput,
@@ -461,16 +513,79 @@ async function fileKeptSpec(
   );
   const file = await findKeptSpec(repoRoot, title);
   if (file === undefined) return undefined;
+  const suffix = planRunSuffix();
+  // A filing of this kept spec is already in flight — its marker is on disk, it
+  // carries this filing's OWN run suffix, and no create has answered yet. A marker
+  // left by a process that died, or one another filing of the same title wrote under
+  // its own suffix, is not this filing's in-flight signal: only the exact name this
+  // rerun would write is. Refuse the second copy the way the cache path refuses one,
+  // rather than starting a create that would file the same spec twice.
   const kept = await claimKeptSpec(file);
   if (kept === undefined) return undefined;
+  // The marker is written BEFORE the create and removed only when the create
+  // answered, so there is no moment in which a second confirm of these same bytes
+  // can start a create of its own. A filing that could not write its marker refuses
+  // rather than filing unguarded — an unguarded filing is the duplicate this is for.
+  // The claim is what makes a second confirm of these same bytes refuse: the marker
+  // is written BEFORE the create, and the filed marker stays after it lands, so
+  // neither an in-flight sibling nor a confirm arriving after the filing can start a
+  // create of its own — the pair `concurrentFilingOf` is for the cache path. A filing
+  // that could not write its marker refuses rather than filing unguarded.
+  const claim = await openKeptClaim(repoRoot, suffix, kept.title);
+  if (claim === "in-flight") {
+    return keptRefusal(
+      input,
+      finishTimings,
+      currentTarget,
+      kept,
+      "an identical confirm filed this kept spec, or is filing it now — refusing a second copy",
+    );
+  }
+  if (claim === "no-marker") {
+    // `fileIssue` writes a marker of its own under this same suffix; clear it so a
+    // refusal does not strand the kept spec behind a 10-minute claim.
+    await discardKeptClaim(repoRoot, suffix, kept.title).catch(() => undefined);
+    await restoreKeptSpec(file, kept);
+    return keptRefusal(
+      input,
+      finishTimings,
+      currentTarget,
+      kept,
+      "this filing could not write its in-flight marker, so it refused to file a kept spec that a concurrent identical confirm could not see",
+    );
+  }
   const forge = (await (getPlanForge() ?? (() => planForgeFor(repoRoot)))()) ?? undefined;
+  const labels = input.labels ?? [];
+  if (forge) {
+    const gate = await labelGate(labels, forge);
+    if (gate) {
+      // Nothing reached the forge, so the bytes go back: this is a policy refusal,
+      // not a consumed filing, and the operator fixes the label and confirms again.
+      await discardKeptClaim(repoRoot, suffix, kept.title).catch(() => undefined);
+      await restoreKeptSpec(file, kept);
+      return keptRefusal(input, finishTimings, currentTarget, kept, gate.detail ?? "", gate.reason);
+    }
+  }
   const {
     url,
     number: issueNumber,
     failure,
   } = await fileIssue(repoRoot, kept.title, kept.spec, () => Promise.resolve(forge), {
-    labels: input.labels ?? [],
+    labels,
+    claimSuffix: suffix,
   });
+  // Both markers go whichever way the create answered: `fileIssue` writes one of its
+  // own under this same suffix, and a claim left standing after a FAILED create would
+  // make the very rerun this path exists to enable refuse itself as concurrent. A
+  // filing that landed needs no claim either — its bytes are on the forge.
+  await discardKeptClaim(repoRoot, suffix, kept.title).catch(() => undefined);
+  if (url !== undefined) await markKeptFiled(repoRoot, suffix, kept.title);
+  if (url === undefined) {
+    // The create did not land. The kept file is this rerun's only copy of the bytes,
+    // so it is put back and a further confirm files them again — the whole recovery
+    // the field run's eight refused plans needed.
+    await restoreKeptSpec(file, kept);
+  }
   return buildPlanResult({
     type: classifyPlanType(input.descriptor, input.type),
     title: kept.title,
@@ -482,6 +597,105 @@ async function fileKeptSpec(
     issueNumber,
     filingFailure: failure,
     keptSpec: file,
+    timings: finishTimings(),
+  });
+}
+
+/**
+ * Is a filing of this title in flight? Its marker carries the same slug, so a marker
+ * row beside the kept row is the one signal a second confirm must see.
+ */
+/**
+ * Claim this rerun's marker, or say why it cannot file.
+ *
+ * `in-flight` — a marker for this exact rerun is on disk (its create has not
+ * answered) or its filed marker is inside the freshness window, so a second confirm
+ * of the same bytes is refused. `no-marker` — the write did not land, and filing
+ * without one would let a concurrent confirm file the same spec unseen. `claimed` —
+ * go ahead.
+ */
+type KeptClaim = "claimed" | "in-flight" | "no-marker";
+
+async function openKeptClaim(repoRoot: string, suffix: string, title: string): Promise<KeptClaim> {
+  if (await keptClaimInFlight(repoRoot, title)) return "in-flight";
+  const wrote = await writeKeptClaim(repoRoot, suffix, { title, at: new Date().toISOString() });
+  if (!wrote) return "no-marker";
+  return "claimed";
+}
+
+/** Record that this rerun's create landed, so a later confirm of it is refused too. */
+async function markKeptFiled(repoRoot: string, suffix: string, title: string): Promise<void> {
+  const { writeFile } = await import("node:fs/promises");
+  const file = `${keptSpecDir(repoRoot)}/${claimName(title, suffix)}.filed`;
+  await writeFile(file, JSON.stringify({ v: 1, title, at: new Date().toISOString() })).catch(
+    (err: unknown) =>
+      trace(`plan-confirm: kept filed marker not written (${(err as Error).message})`),
+  );
+}
+
+async function keptClaimInFlight(repoRoot: string, title: string): Promise<boolean> {
+  const { readdir } = await import("node:fs/promises");
+  const dir = keptSpecDir(repoRoot);
+  const prefix = `${CLAIM_PREFIX}${keptSlug(title)}-`;
+  const names = await readdir(dir).catch(() => [] as string[]);
+  for (const name of names) {
+    // A filing in flight holds `claim-<slug>-<suffix>.json`; the filing that landed
+    // leaves `claim-<slug>-<suffix>.json.filed`. Either row, inside the window, is a
+    // confirm of these same bytes that a second create must not join — the pair
+    // `concurrentFilingOf` reads for the cache path, and the reason one kept spec
+    // cannot be filed twice. A row older than the window belongs to a process that
+    // died, and must not refuse this title forever.
+    if (!name.startsWith(prefix)) continue;
+    if (!name.endsWith(".json") && !name.endsWith(".json.filed")) continue;
+    const st = await fsStat(`${dir}/${name}`).catch(() => undefined);
+    // The same freshness window the cache path's claim uses: a marker older than
+    // that belongs to a process that died, and must not refuse a rerun forever. The
+    // `.filed` twin is what refuses a confirm that arrives AFTER the filing landed —
+    // the pair `concurrentFilingOf` reads for the cache path, and the reason a second
+    // confirm of a kept spec cannot file it twice.
+    if (st !== undefined && Date.now() - st.mtimeMs <= RECENT_KEPT_CLAIM_MS) return true;
+  }
+  return false;
+}
+
+/** How long a kept-spec claim marker refuses a second confirm (see {@link keptClaimInFlight}). */
+const RECENT_KEPT_CLAIM_MS = 10 * 60_000;
+
+/** Put a claimed kept file back so a later confirm can file it. Best-effort. */
+async function restoreKeptSpec(file: string, kept: { title: string; spec: string }): Promise<void> {
+  const { writeFile } = await import("node:fs/promises");
+  await writeFile(
+    file,
+    JSON.stringify({ v: 1, title: kept.title, spec: kept.spec, writtenAt: Date.now() }),
+  ).catch((err: unknown) =>
+    trace(`plan-confirm: kept spec could not be restored (${(err as Error).message})`),
+  );
+}
+
+/** Remove this filing's own claim marker. Best-effort, and never blocks the report. */
+async function discardKeptClaim(repoRoot: string, suffix: string, title: string): Promise<void> {
+  const dir = keptSpecDir(repoRoot);
+  const file = join(dir, claimName(title, suffix));
+  trace(`plan-confirm: clearing claim marker ${file}`);
+  const removed = await discardKeptArtifact(file);
+  if (!removed) trace(`plan-confirm: kept claim marker ${file} could not be removed`);
+}
+
+/** The refusal a kept filing returns without ever reaching the forge. */
+function keptRefusal(
+  input: PlanDriverInput,
+  finishTimings: () => PlanPhaseTiming[],
+  currentTarget: string | undefined,
+  kept: { title: string; spec: string },
+  detail: string,
+  reason: FilingFailure["reason"] = "filing-in-progress",
+): PlanResult {
+  return haltResult({
+    type: classifyPlanType(input.descriptor, input.type),
+    title: kept.title,
+    spec: `(not filed — ${detail})`,
+    priorContext: [],
+    failure: { reason, detail },
     timings: finishTimings(),
   });
 }

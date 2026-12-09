@@ -48,11 +48,7 @@ import {
 } from "./forge-refusal-classify.ts";
 import type { FileIssueOpts, NormalizedIssue } from "./forge-types.ts";
 import type { Forge } from "./forge.ts";
-import {
-  type FiledBodiesFits,
-  planFiledBodies,
-  utf8Bytes,
-} from "./plan-body-budget.ts";
+import { type FiledBodiesFits, planFiledBodies, utf8Bytes } from "./plan-body-budget.ts";
 import { discardKeptSpec, planRunSuffix, writeKeptClaim, writeKeptSpec } from "./plan-kept-spec.ts";
 import { PROVENANCE_MARKER_PREFIX } from "./plan-provenance.ts";
 import { trace } from "./trace.ts";
@@ -94,11 +90,6 @@ import { resolveCycleForge } from "./work-driver-forge-ctx.ts";
  * carries the contract, and the missing half is the overflow comment. Folding it
  * into a create error invites a retry that files a second issue.
  *
- * `placeholder-created` is the failure that left an issue behind: the create
- * reported success and the check afterwards refused it. The report says an issue
- * was created and NAMES it, because "nothing was filed" would be false and the
- * operator has to go and close it.
- *
  * #1541 review (MEDIUM) — `cancelled` is the job aborted between phases. Not a
  * filing policy and not a forge fault: nothing was reviewed or drafted to the end,
  * and the only remedy is to run it again.
@@ -109,7 +100,6 @@ export interface FilingFailure {
     | "create-error"
     | "create-refused"
     | "created-comment-failed"
-    | "placeholder-created"
     | "empty-url"
     | "skipped-all-angles-failed"
     | "gate-unavailable"
@@ -228,8 +218,10 @@ export async function fileIssue(
   // A filing that SUCCEEDED removes its own file (below): a rerun must find the
   // bytes of a filing that failed, never a stale draft of one that landed. One
   // suffix for everything this filing writes — the claim marker and the kept spec
-  // — so two filings in flight cannot land on one another's files.
-  const suffix = planRunSuffix();
+  // — so two filings in flight cannot land on one another's files. A caller that owns
+  // a claim of its own (the kept-spec rerun) passes its suffix in, so the marker it
+  // refuses or restores is the marker this filing actually wrote.
+  const suffix = opts.claimSuffix ?? planRunSuffix();
   await writeKeptClaim(repoRoot, suffix, { title, at: new Date().toISOString() });
   const kept = await writeKeptSpec(repoRoot, title, body, suffix);
   const bodies = planFiledBodies(body, overflowMarker());
@@ -238,10 +230,13 @@ export async function fileIssue(
     // sent, so this is the operator's own knob at fault: the detail names both
     // numbers and what to do about them. The kept spec is named like every other
     // failure, because the drafted bytes are on disk and are not lost.
-    return failureResult({
-      reason: "body-too-large",
-      detail: `the body budget cannot hold a description that is still a contract (the smallest one this filing can send is ${String(bodies.minimumBytes)} bytes, the budget is ${String(bodies.budgetBytes)}) — nothing was filed (raise PI_ENSEMBLE_PLAN_BODY_BYTES above ${String(bodies.minimumBytes)} or re-run with the default)`,
-    }, kept);
+    return failureResult(
+      {
+        reason: "body-too-large",
+        detail: `the body budget cannot hold a description that is still a contract (the smallest one this filing can send is ${String(bodies.minimumBytes)} bytes, the budget is ${String(bodies.budgetBytes)}) — nothing was filed (raise PI_ENSEMBLE_PLAN_BODY_BYTES above ${String(bodies.minimumBytes)} or re-run with the default)`,
+      },
+      kept,
+    );
   }
   // The compact description is assembled from the drafted body's contract parts, and
   // the disclosure the drafter appended after its provenance marker (the compaction

@@ -159,10 +159,18 @@ const resolver = (forge: Forge) => () => Promise.resolve(forge);
 {
   const body = draftedBody(3, 40_000);
   const out = planFiledBodies(body, MARKER);
-  assert(utf8Bytes(out.body) <= DEFAULT_PLAN_BODY_BYTES, "a 40 KB body files within the budget");
-  assert(out.body.includes(MARKER), "the pointer line names the comment's marker");
+  assert(out.body !== undefined, "a 40 KB body still files a description");
+  if (out.body === undefined) {
+    console.error("✗ a 40 KB body must file, not refuse");
+    exitCode = 1;
+  }
   assert(
-    out.body.includes("the full spec is the issue's first comment"),
+    out.body !== undefined && utf8Bytes(out.body) <= DEFAULT_PLAN_BODY_BYTES,
+    "a 40 KB body files within the budget",
+  );
+  assert(out.body?.includes(MARKER) === true, "the pointer line names the comment's marker");
+  assert(
+    out.body?.includes("the full spec is the issue's first comment") === true,
     "the pointer line says where the full text is",
   );
   assert(out.overflow === body, "the comment carries the WHOLE drafted text");
@@ -185,8 +193,11 @@ const resolver = (forge: Forge) => () => Promise.resolve(forge);
 {
   const body = draftedBody(10, 30_000);
   const out = planFiledBodies(body, MARKER);
-  assert(utf8Bytes(out.body) <= 4000, `a 24 KB-class body filed ${String(utf8Bytes(out.body))} bytes`);
-  const acSection = out.body.split("## Acceptance criteria")[1] ?? "";
+  assert(
+    out.body !== undefined && utf8Bytes(out.body) <= 4000,
+    `a 24 KB-class body filed ${String(out.body === undefined ? 1 / 0 : utf8Bytes(out.body))} bytes`,
+  );
+  const acSection = (out.body ?? "").split("## Acceptance criteria")[1] ?? "";
   const bullets = acSection
     .split("\n")
     .map((l) => l.trim())
@@ -201,16 +212,16 @@ const resolver = (forge: Forge) => () => Promise.resolve(forge);
     `the filing counts 5 moved criteria (got ${String(out.criteriaMoved)})`,
   );
   assert(
-    out.body.includes("5 further acceptance criteria are in the issue's first comment"),
+    out.body?.includes("5 further acceptance criteria are in the issue's first comment") === true,
     "the compact body STATES how many criteria moved",
   );
   // AC11: block and criteria 1-5 stay in the body; the overflow carries only what moved.
   assert(
-    out.body.includes("## Spec (pi-spec v1)") && out.body.includes("```pi-spec v1"),
+    out.body?.includes("## Spec (pi-spec v1)") === true && out.body?.includes("```pi-spec v1") === true,
     "the pi-spec block stayed in the body",
   );
   const blockCriteria = JSON.parse(
-    /```pi-spec v1\n([\s\S]*?)\n```/.exec(out.body)?.[1] ?? "{}",
+    /```pi-spec v1\n([\s\S]*?)\n```/.exec(out.body ?? "")?.[1] ?? "{}",
   ) as PiSpec;
   assert(
     blockCriteria.criteria.length === COMPACT_CRITERIA_MAX,
@@ -221,7 +232,7 @@ const resolver = (forge: Forge) => () => Promise.resolve(forge);
     `the block kept AC1-AC5 (got ${blockCriteria.criteria.map((c) => c.id).join(",")})`,
   );
   assert(
-    !out.body.includes("Criterion 6 is checkable"),
+    out.body?.includes("Criterion 6 is checkable") === false,
     "criterion 6 is not in the description",
   );
   assert(

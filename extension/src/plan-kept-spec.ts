@@ -124,24 +124,70 @@ export async function writeKeptSpec(
  * kept file does — so a reader can tell "a filing of this title is running" from
  * "a filing of this title left bytes behind" without opening either. Per-run
  * suffix included, for the same reason the kept file is per-run.
+ *
+ * Answers whether the marker is ON DISK, not whether the call returned: a kept-spec
+ * rerun files only behind its marker, so a caller that could not write one must not
+ * file unguarded — that is the concurrent duplicate the marker exists to refuse.
  */
 export async function writeKeptClaim(
   repoRoot: string,
   suffix: string,
   info: { title: string; at: string },
-): Promise<void> {
-  if (!(await ensureDir(repoRoot))) return;
-  const file = join(keptSpecDir(repoRoot), `claim-${slugOf(info.title)}-${suffix}.json`);
+): Promise<boolean> {
+  if (!(await ensureDir(repoRoot))) return false;
+  const file = join(keptSpecDir(repoRoot), claimName(info.title, suffix));
   try {
     await writeFile(file, JSON.stringify({ v: 1, ...info }));
+    // The name is reported as written only after the bytes landed, the way
+    // `writeKeptSpec` returns its path: a caller files behind this marker, and a
+    // marker the write never produced is an unguarded filing.
+    await stat(file);
+    return true;
   } catch (err) {
     trace(`plan-kept-spec: claim marker not written (${(err as Error).message})`);
+    return false;
   }
+}
+
+/**
+ * The name of one filing's claim marker.
+ *
+ * ONE function writes the name and one removes it, so a filing can always clear its
+ * own marker: the slug rule is the kept file's slug rule, and the `claim-` prefix is
+ * what `findKeptSpec` skips by name.
+ */
+export function claimName(title: string, suffix: string): string {
+  return `claim-${slugOf(title)}-${suffix}.json`;
+}
+
+/** The name prefix every claim marker carries — `findKeptSpec` skips rows by it. */
+export const CLAIM_PREFIX = "claim-";
+
+/** A title → a filename slug; exported so a reader of a kept name can name it back. */
+export function keptSlug(title: string): string {
+  return slugOf(title);
 }
 
 /** Remove a filing's own kept file once the create landed. Best-effort. */
 export async function discardKeptSpec(file: string): Promise<void> {
-  await rm(file, { force: true }).catch(() => undefined);
+  await discardKeptArtifact(file);
+}
+
+/**
+ * Remove one file this directory holds. Best-effort, and the ONLY remover here: a
+ * caller resolves the name it wants gone and hands the path over, so nothing outside
+ * this module reaches into the directory with its own `rm`.
+ */
+export async function discardKeptArtifact(file: string): Promise<boolean> {
+  try {
+    await rm(file);
+    return !(await stat(file).then(
+      () => true,
+      () => false,
+    ));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -150,6 +196,13 @@ export async function discardKeptSpec(file: string): Promise<void> {
  * The name carries the run suffix, so a lookup is a directory scan for the slug:
  * the newest kept draft of the same title is the one the failed filing wrote, and
  * "newest" is decided by mtime because the suffix's tail is random.
+ *
+ * A claim marker is skipped BY NAME, not by opening it: markers live in this same
+ * directory, end in `.json`, and carry the same slug a filing of that title wrote.
+ * A scan that considered one would either answer "nothing was kept" for a title that
+ * has a kept file, or hand the caller a row with no spec in it — the two shapes of
+ * the same defect. `slugOf` can also make a kept file's name and a marker's name
+ * collide at the prefix, so the prefix is the only rule that separates them.
  */
 export async function findKeptSpec(repoRoot: string, title: string): Promise<string | undefined> {
   const dir = keptSpecDir(repoRoot);
@@ -157,7 +210,12 @@ export async function findKeptSpec(repoRoot: string, title: string): Promise<str
   const prefix = `${slugOf(title)}-`;
   let newest: { file: string; mtimeMs: number } | undefined;
   for (const name of names) {
-    if (!name.startsWith(prefix) || !name.endsWith(".json") || name.includes(".claimed.")) {
+    if (
+      !name.startsWith(prefix) ||
+      !name.endsWith(".json") ||
+      name.includes(".claimed.") ||
+      name.startsWith(CLAIM_PREFIX)
+    ) {
       continue;
     }
     const file = join(dir, name);

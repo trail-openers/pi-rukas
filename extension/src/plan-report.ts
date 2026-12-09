@@ -51,8 +51,7 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
   // the head has to name it.
   const filedButIncomplete =
     !!r.filingFailure &&
-    (r.filingFailure.reason === "created-comment-failed" ||
-      r.filingFailure.reason === "placeholder-created");
+    r.filingFailure.reason === "created-comment-failed";
   const halted = !r.filed && !!r.filingFailure && !filedButIncomplete;
   const baseHead = halted
     ? `PLAN ${dryRun ? "DRY-RUN — " : ""}NOT FILEABLE AS-IS (${r.filingFailure?.reason}). Nothing was filed${dryRun ? ", and re-calling without dryRun would NOT file this spec either" : ""} — see the FILING STATUS section below before showing this to the operator.`
@@ -62,8 +61,6 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
         : "PLAN DRY-RUN (nothing filed). Show this spec to the operator; on their confirmation re-call start_plan_driver with dryRun omitted to file."
       : r.filingFailure?.reason === "created-comment-failed"
         ? `PLAN FILED WITH A GAP — ${r.issueUrl}: the compact description landed, the full-text comment did not. See the FILING STATUS section — it names the kept spec that holds the complete text.`
-        : r.filingFailure?.reason === "placeholder-created"
-          ? `PLAN ISSUE CREATED BUT NOT VERIFIED — ${r.issueUrl}. See the FILING STATUS section below.`
           : r.filed
             ? r.filedFromDryRun
               ? `PLAN FILED FROM REVIEWED DRY RUN (age ${fmtMs(r.filedFromDryRun.ageMs)}) — ${r.issueUrl}. The spec below is the dry run's reviewed body, filed verbatim: no investigation, drafting or gap gate ran. NOT re-checked: the duplicate-risk check against live forge state, and the NEVER CLAIM directives.`

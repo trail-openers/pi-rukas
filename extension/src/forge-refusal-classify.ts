@@ -112,7 +112,6 @@ function bound(text: string): string {
   return redactSecrets(safe).text;
 }
 
-/** The reply's text: whatever the CLI wrote, on whichever stream it wrote it. */
 /**
  * The rejection's REPLY — what the forge or the proxy answered, on whichever
  * stream the CLI put it on, or as the whole thrown value.
@@ -206,7 +205,9 @@ export function classifyForgeRejection(err: unknown, bytesSent: number): ForgeRe
   // limit, a `5xx`, the CLI's own complaint — is an ordinary create error, because
   // fewer bytes are not its remedy and the create may have landed anyway.
   const status = text === "" ? undefined : plainStatusOf(text);
-  const refusal = emptyReply(e, err) || (isHtmlPage(text) && status !== undefined && SIZE_STATUSES.includes(status));
+  const refusal =
+    emptyReply(e, err) ||
+    (isHtmlPage(text) && status !== undefined && SIZE_STATUSES.includes(status));
   if (!refusal) {
     return {
       kind: "create-error",

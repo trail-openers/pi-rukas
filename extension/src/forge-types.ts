@@ -36,6 +36,15 @@ export type MergeReadiness = "CLEAN" | "DIRTY" | "UNKNOWN";
 export interface FileIssueOpts {
   /** Labels to create the issue with, in the one forge call. */
   labels?: string[];
+  /**
+   * The suffix this filing's claim marker and kept file carry.
+   *
+   * A caller that owns a claim of its own — the kept-spec rerun, which must be able
+   * to refuse or restore the exact marker it wrote — passes its suffix in so the two
+   * filings write ONE marker, removable by the owner. Absent, the filing mints its
+   * own, exactly as before.
+   */
+  claimSuffix?: string;
 }
 
 /**

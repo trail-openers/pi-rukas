@@ -120,7 +120,8 @@ export function markedCommentBodies(
     }
   };
   const out: string[] = [];
-  for (const raw of rows) {    const row = read(raw);
+  for (const raw of rows) {
+    const row = read(raw);
     if (row === undefined || !hasOverflowMarker(row.body)) continue;
     // A marker whose author is not the issue's author is somebody else quoting the
     // line — and the issue's own author is the only party that ever posts it. When
