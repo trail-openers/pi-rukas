@@ -23,6 +23,24 @@ import { execp } from "../../src/exec.ts";
 import { createForge } from "../../src/forge.ts";
 import type { ForgeExecFn } from "../../src/forge-types.ts";
 import { glDetection } from "../forge-fixtures.ts";
+import { readBackIsRead } from "../forge-fixtures.ts";
+
+/** A GitLab issue row the `issue view` mapper can read, for the confirmation read. */
+const GL_ISSUE_ROW = {
+  iid: 42,
+  title: "feat(glab): file the issue",
+  description: "",
+  state: "opened",
+  web_url: "https://gitlab.com/acme/widget/-/issues/42",
+  author: { username: "bot" },
+  labels: [] as string[],
+  created_at: "2026-09-03T00:00:00Z",
+};
+
+/** Text as the forge stores it: one trailing newline is the CLI's, not the author's. */
+function stored(text: string): string {
+  return text.endsWith("\n") ? text.slice(0, -1) : text;
+}
 
 /** One create, invoked however the arm spells it, on the given forge. */
 export type ArmInvoke = (
@@ -131,12 +149,35 @@ export async function send(
   let argv: string[] = [];
   let file: string | undefined;
   const fn: ForgeExecFn = async (cmd, o) => {
-    calls++;
-    argv = (o?.argv as string[] | undefined) ?? [];
-    if (opts.fileFlag) {
-      const token = new RegExp(`${opts.fileFlag} ('[^']+'|\\S+)`).exec(cmd)?.[1];
-      const path = unshq(token);
-      file = path === undefined ? undefined : readFileSync(path, "utf8");
+    const asArgv = (o?.argv as string[] | undefined) ?? [];
+    // #2936 — this battery's subject is what the CLIP put on the wire, so the write
+    // is answered as the forge answered it and the confirmation read that follows is
+    // answered with those same bytes: a row about the clip must not fail because the
+    // adapter asked the honest question this issue adds. The clip's own evidence is
+    // captured from the WRITE below, never from a reply, so the confirmation cannot
+    // put words in the clip's mouth.
+    const read = readBackIsRead(cmd, asArgv);
+    if (!read) {
+      calls++;
+      argv = asArgv;
+      if (opts.fileFlag) {
+        const token = new RegExp(`${opts.fileFlag} ('[^']+'|\\S+)`).exec(cmd)?.[1];
+        const path = unshq(token);
+        file = path === undefined ? undefined : readFileSync(path, "utf8");
+      }
+    }
+    if (read) {
+      const carried = argv[argv.indexOf("-d") + 1] ?? file;
+      // The notes endpoint answers a THREAD (a bare array); the issue view answers
+      // one object. The two shapes are answered apart for the same reason the
+      // production reader reads them apart: an array where an object belongs is
+      // reported unconfirmed rather than compared against nothing.
+      const text = carried === undefined ? undefined : stored(carried);
+      if (text === undefined) return { stdout: opts.stdout ?? arm.stdout ?? "" };
+      if (/\/notes/.test(cmd)) {
+        return { stdout: JSON.stringify([{ id: 1, body: text, author: { username: "bot" } }]) };
+      }
+      return { stdout: JSON.stringify({ ...GL_ISSUE_ROW, description: text }) };
     }
     return { stdout: opts.stdout ?? arm.stdout ?? "" };
   };

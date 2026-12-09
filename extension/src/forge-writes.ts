@@ -244,6 +244,15 @@ export function forgeWrites(deps: ForgeWritesDeps) {
      * path-token body reaches neither CLI; the confirmation reads the created issue
      * back, the only read that answers for both create arms (the argv arm's reply is
      * a bare URL line, and so is the file arm's).
+     *
+     * The created issue's `body` is the SENT text rather than the reply's, and that
+     * is what the confirmation compares: `gh issue create` and `glab issue create`
+     * both answer a bare URL line, so a reply carries no description to compare, and
+     * a mapper's `body: ""` is a normalisation — comparing one against the sent text
+     * would compare two different things. The argv arm's body is the CLIPPED element
+     * (an over-long body is posted truncated, with a note that says so, and the forge
+     * keeps exactly those bytes); the file arms' is the whole checked string. A
+     * created issue that answers no description at all stays an UNCONFIRMED file.
      */
     issueCreate: async (title: string, body: string, createOpts?: FileIssueOpts) => {
       // #1788 — title and body are checked before anything is written or exec'd, so
@@ -255,15 +264,6 @@ export function forgeWrites(deps: ForgeWritesDeps) {
       const checkedBody = (await checkPublicText("issue body", body)).text;
       if (refusePathTokenBody(checkedBody))
         throw new Error(pathTokenBodyRefusal("issue create", checkedBody));
-      // The confirmation is the created issue's own view: the create's reply is a
-      // bare URL line on BOTH arms (`gh issue create` has no `--json`, `glab issue
-      // create` no `--output json`), and its mapper turns that into `makeMinimalIssue`,
-      // whose `body` is `""` — a mapped value is a normalisation, so comparing one
-      // against the sent text would compare two different things. Reading the stored
-      // description back from the forge is the read that answers for both arms and
-      // for the legacy file arm, which is why it lives here rather than beside a
-      // single command shape. A created issue that says no description is an
-      // UNCONFIRMED file, never a confirmed one.
       const created = await createIssue(
         forge,
         checkedTitle,
@@ -277,7 +277,7 @@ export function forgeWrites(deps: ForgeWritesDeps) {
       );
       await confirm(
         "issue create",
-        checkedBody,
+        created.body,
         async () => {
           const stored = await readStoredIssueBody(forge, readRun, created.number);
           if (stored === undefined)

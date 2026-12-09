@@ -125,10 +125,18 @@ export async function readStoredNewestComment(
   run: ReadBackRun,
   target: "issue" | "pr",
   number: number,
+  // The thread read can be arbitrarily large — a PR with nine 64 KB comments is
+  // 573 KB of JSON, over the adapter's ordinary 512 KB output bound — and this read
+  // is a CONFIRMATION, not the feature. A bound it cannot carry would make the read
+  // fail, and a failed read is an unconfirmed post, never a failed one; so the read
+  // that answers "what did you store?" gets the larger bound the thread itself needs.
+  maxBuffer = 4 * 1024 * 1024,
 ): Promise<string | undefined> {
   const cmd =
     target === "issue" ? cmds.issueCommentsCmd(forge, number) : cmds.prCommentsCmd(forge, number);
-  return run(cmd, (stdout) => {
+  return run(
+    cmd,
+    (stdout) => {
     // GitHub answers one object carrying `comments`; GitLab's notes endpoint
     // answers a bare array. The two shapes are read apart rather than guessed at
     // from the forge, because a forge that answers the other shape is reported
@@ -149,5 +157,7 @@ export async function readStoredNewestComment(
     const rows = o === undefined ? undefined : o.comments;
     if (!Array.isArray(rows) || rows.length === 0) return undefined;
     return storedField(rows[rows.length - 1], "body");
-  });
+  },
+    { maxBuffer },
+  );
 }

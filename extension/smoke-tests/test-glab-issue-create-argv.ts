@@ -60,7 +60,18 @@ function recorder(stdout: string): { fn: ForgeExecFn; calls: Call[] } {
     // this create was handed (or, for the pointer-shaped rows, the pointer itself
     // — which is what makes a path-instead-of-text create a failed write).
     if (/issue view \d+ --output json/.test(key)) {
-      return { stdout: JSON.stringify({ ...GL_ISSUE, description: lastBody ?? "" }) };
+      // The create's row carries no description (neither CLI's create answers one),
+      // and the adapter's baseline for the comparison is that row's `body` — the
+      // bytes the transport carried. Answering the view with something else would be
+      // the fake disagreeing with itself, so the two always carry the same text.
+      return {
+        stdout: JSON.stringify({
+          ...GL_ISSUE,
+          title: TITLE,
+          description: lastBody ?? "",
+          body: lastBody ?? "",
+        }),
+      };
     }
     const d = argv?.[argv.indexOf("-d") + 1];
     if (d !== undefined) lastBody = d;

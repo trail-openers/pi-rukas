@@ -32,12 +32,9 @@ import { FORGE_RAW_TEXT_CAP_BYTES, executeForgeRead } from "../src/forge-read-ex
 import {
   ghDetection,
   glDetection,
-  ghIssueRows,
-  ghPrRows,
-  glIssueRows,
-  glMrRows,
   mkExec,
 } from "./forge-fixtures.ts";
+import { ghIssueRows, ghPrRows, glIssueRows, glMrRows } from "./lib/forge-list-rows.ts";
 import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
 
 const JSON_ = (v: unknown): string => JSON.stringify(v);

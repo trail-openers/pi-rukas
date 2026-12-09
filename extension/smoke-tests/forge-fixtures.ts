@@ -24,6 +24,10 @@
 
 import type { ForgeDetection } from "../src/forge-detect.ts";
 import type { VerifyExecFn } from "../src/work-driver-git.ts";
+import { bodyEcho } from "./lib/forge-body-echo.ts";
+import { readBackAnswer, readBackIsRead } from "./lib/forge-read-back-model.ts";
+
+export { readBackIsRead } from "./lib/forge-read-back-model.ts";
 
 /**
  * A `mkExec`-style command-substring fake, with a calls array.
@@ -43,6 +47,16 @@ export function mkExec(
   // records what it carried, and a confirmation read answers with those bytes.
   const sent: string[] = [];
   const fn: VerifyExecFn = async (cmd, o2) => {
+    // #2936 — the confirmation's baseline is the string the layer handed the
+    // transport, and the fake's own canned stdout is never that string. So the
+    // command that CARRIES a body (a file behind `--body-file` / `--field`, or one
+    // `-d` element) is recorded once, and every confirmation read afterwards answers
+    // with exactly those bytes: agreement means the transport carried the text, and a
+    // command that carried the pointer instead fails its own write — the field run's
+    // defect, visible in the fake. A test that wants a stored text that DISAGREES
+    // keys the read command itself, and its key wins. Recorded at the point the
+    // command is answered (below), so a write whose reply the test made unreadable
+    // never logs bytes the forge never got.
     // An argv call is recorded as `cmd` + its argv, so a fixture can key on the
     // whole command (`mkExec` matches on `cmd` alone, and an argv exec's `cmd` is
     // the bare executable — keying on that would let it collide with every other
@@ -61,6 +75,16 @@ export function mkExec(
       const modelled = readBackAnswer(key, o, readBack, argvFor, sent);
       if (modelled !== undefined) return { stdout: modelled };
     }
+    // #2936 — with no per-test model supplied, the bytes the write carried answer
+    // the confirmation, unless the test named this read itself (its key wins, so a
+    // row can drive a stored text that disagrees).
+    if (readBack === undefined && sent.length > 0 && readBackIsRead(cmd, argvFor)) {
+      const named = Object.keys(o).some((k) => key.includes(k));
+      if (!named) {
+        const modelled = readBackAnswer(key, o, undefined, argvFor, sent);
+        if (modelled !== undefined) return { stdout: modelled };
+      }
+    }
     for (const [k, v] of Object.entries(o)) {
       if (key.includes(k)) {
         if (v.error) {
@@ -69,12 +93,15 @@ export function mkExec(
           throw e;
         }
         // A write records the bytes it was handed, so the read that follows can
-        // answer with them. Only a command that CARRIES a body counts: a read (the
-        // view or the notes list) whose canned reply happens to contain a `body=` /
-        // `-d` token is not somebody publishing a body, and logging it would let a
-        // row's own fixture text masquerade as the forge's stored text.
-        if (!readBackIsRead(cmd, argvFor)) {
-          const carried = readBack?.(cmd, argvFor);
+        // answer with them. Only a command that CARRIES a body counts, and only one
+        // whose reply this fake did not carry a body for itself: a read (the view or
+        // the notes list) whose canned reply happens to hold a `body=` / `-d` token is
+        // not somebody publishing a body, and logging it would let a row's own fixture
+        // text masquerade as the forge's stored text. Keyed on the ANSWER, not the
+        // command: a broad key like `glab` matches the write too, and excluding keyed
+        // commands there would leave the write with nothing to record.
+        if (!readBackIsRead(cmd, argvFor) && !/"(body|description)"\s*:/.test(v.stdout ?? "")) {
+          const carried = readBack?.(cmd, argvFor) ?? bodyEcho(cmd, argvFor);
           if (carried !== undefined) sent.push(carried);
         }
         return { stdout: v.stdout ?? "", stderr: v.stderr };
@@ -85,123 +112,6 @@ export function mkExec(
     return { stdout: "" };
   };
   return { fn, calls, opts };
-}
-
-/**
- * What the forge layer reads back after a body write, for the fakes that do not
- * model the read themselves (#2936).
- *
- * Three reads answer a write: the issue view for an edit or a create, and the
- * comment list for a post. Each is a key of its OWN (`gh issue view 42 --json
- * comments` is not the same key as `gh issue view 42`), so a test can drive a
- * stored text that disagrees with what it sent; when it names none of these it
- * gets the honest answer below and its existing rows keep their meaning.
- *
- * Built by a function, not a top-level const, because the comment fixtures it
- * quotes are declared further down this file and a const here would read them
- * before they are initialised. It answers only a read the caller's own fixtures
- * left unnamed, and only for a write the same fixture did name — a fake that
- * never posts has no thread to read back, and answering a stray read with a body
- * would be inventing a comment nobody posted.
- */
-/**
- * True for the reads a body write's confirmation issues (the issue view, the
- * comment list, the GitLab notes endpoint) — never for a write. Kept apart from
- * `readBackAnswer`'s own detection because the two questions differ: this one
- * decides whether a command's `body=` / `-d` token is a body somebody PUBLISHED
- * (a write) or a fixture's own text sitting in a read's command line.
- */
-function readBackIsRead(cmd: string, argv?: string[]): boolean {
-  const tokens = ` ${argv ? [cmd, ...argv].join(" ") : cmd} `;
-  const write =
-    / create /.test(tokens) ||
-    / edit /.test(tokens) ||
-    / comment /.test(tokens) ||
-    / merge /.test(tokens) ||
-    / --method /.test(tokens) ||
-    / -X /.test(tokens);
-  if (write) return false;
-  return /\/notes/.test(tokens) || / view /.test(tokens);
-}
-
-function readBackAnswer(
-  key: string,
-  o: Record<string, { stdout?: string; stderr?: string; error?: boolean }>,
-  echo?: (cmd: string, argv?: string[]) => string | undefined,
-  argv?: string[],
-  thread: string[] = [],
-): string | undefined {
-  // The three reads a write's confirmation issues: the issue view for an edit or a
-  // create, the comment list for a post, and the GitLab notes endpoint. A write is
-  // never one of them, so the label/CI `glab api` calls cannot be mistaken for a
-  // read and quietly answered with a body.
-  // #2936 — the model answers the three reads a write's confirmation issues, and
-  // it does so for the plain view too (`glab issue view 42 …`), whose canned row a
-  // test may well key on for its own row: the confirmation must not be answered by
-  // text the fixture invented. A WRITE is never one of these, so the label/CI
-  // `glab api` calls cannot be mistaken for a read and quietly answered with a body.
-  const tokens = ` ${key} `;
-  const write =
-    / create /.test(tokens) ||
-    / edit /.test(tokens) ||
-    / comment /.test(tokens) ||
-    / merge /.test(tokens) ||
-    / --method /.test(tokens) ||
-    / -X /.test(tokens);
-  const read =
-    !write &&
-    (/\/notes/.test(key) ||
-      / view /.test(tokens) ||
-      // The GitLab issue-view read carries no `view …--json` shape to recognise:
-      // `glab api "/projects/:id/issues/42" --output json`.
-      /\/issues\/\d+$/.test(key.trim()) ||
-      /\/merge_requests\/\d+$/.test(key.trim()));
-  if (!read) return undefined;
-  // The thread this fake saw posted: the newest row is what the last write put
-  // there, so agreement means the transport carried the text and not the pointer.
-  const latest = thread[thread.length - 1];
-  if (latest !== undefined && (write || true)) {
-    const text = latest.endsWith("\n") ? latest.slice(0, -1) : latest;
-    if (key.includes("/notes")) {
-      return JSON.stringify(
-        thread.map((t, i) => ({ id: i + 1, body: t.endsWith("\n") ? t.slice(0, -1) : t, author: { username: "bot" } })),
-      );
-    }
-    if (/--json\s+comments\b/.test(key)) {
-      return JSON.stringify({
-        comments: thread.map((t, i) => ({ id: i + 1, body: t.endsWith("\n") ? t.slice(0, -1) : t })),
-      });
-    }
-    return JSON.stringify({ body: text, description: text });
-  }
-  // A fake that models what the CLI was handed answers the read with those bytes,
-  // so agreement is evidence about the transport rather than a fixture's assertion.
-  const echoed = echo?.(key, argv);
-  if (echoed !== undefined) {
-    const text = echoed.endsWith("\n") ? echoed.slice(0, -1) : echoed;
-    if (key.includes("/notes")) {
-      return JSON.stringify([{ id: 1, body: text, author: { username: "bot" } }]);
-    }
-    if (/--json\s+comments\b/.test(key)) {
-      return JSON.stringify({ comments: [{ id: 1, body: text }] });
-    }
-    return JSON.stringify({ body: text, description: text });
-  }
-  // The caller's own fixtures win: this answers only a read the test never named.
-  if (Object.keys(o).some((k) => key.includes(k))) return undefined;
-  // A thread read answers with the thread the fixture carries; an issue-view read
-  // (the `--json description` shape `readStoredIssueBody` issues) answers with the
-  // fixture's issue body. Neither is answered for a fixture that names no such
-  // text: an empty reply keeps reading UNCONFIRMED, which is the honest answer
-  // about a fake that was never asked to store anything.
-  const dumped = JSON.stringify(Object.values(o).map((v) => v.stdout ?? ""));
-  if (!/[a-z]/.test(dumped)) return undefined;
-  if (key.includes("/notes")) return JSON.stringify(GL_NOTES);
-  if (key.includes("comments")) return JSON.stringify(GH_COMMENTS);
-  const described = /"description"\s*:\s*"([^"]*)"/.exec(dumped)?.[1];
-  const ghBody = /"body"\s*:\s*"([^"]*)"/.exec(dumped)?.[1];
-  const body = described ?? ghBody ?? "";
-  return JSON.stringify({ body, description: body });
 }
 
 /** GitHub detection: github.com, owner/repo from the URL. */
@@ -531,102 +441,3 @@ export const GL_MR_LIST = [
     labels: [],
   },
 ];
-
-/**
- * `n` well-formed rows of each list reply, for the cap tests: a list read that
- * answers EXACTLY its page size is the one case the child must be told about,
- * and hand-writing a hundred rows is not how anyone writes that case.
- */
-export function ghIssueRows(n: number): unknown[] {
-  return Array.from({ length: n }, (_unused, i) => ({
-    number: 100 + i,
-    title: `issue ${i}`,
-    state: "OPEN",
-    url: `https://github.com/acme/widget/issues/${100 + i}`,
-  }));
-}
-
-/** `n` `gh pr list` rows. */
-export function ghPrRows(n: number): unknown[] {
-  return Array.from({ length: n }, (_unused, i) => ({
-    number: 100 + i,
-    title: `pr ${i}`,
-    body: "",
-    state: "OPEN",
-    url: `https://github.com/acme/widget/pull/${100 + i}`,
-    headRefName: `feature/issue-${i}`,
-    baseRefName: "main",
-    labels: [],
-  }));
-}
-
-/** `n` `glab issue list` rows (snake_case). */
-export function glIssueRows(n: number): unknown[] {
-  return Array.from({ length: n }, (_unused, i) => ({
-    iid: 100 + i,
-    title: `issue ${i}`,
-    description: "",
-    state: "opened",
-    web_url: `https://gitlab.com/acme/widget/-/issues/${100 + i}`,
-    author: { username: "dev" },
-    labels: [],
-  }));
-}
-
-/** `n` `glab mr list` rows (snake_case). */
-export function glMrRows(n: number): unknown[] {
-  return Array.from({ length: n }, (_unused, i) => ({
-    iid: 100 + i,
-    title: `mr ${i}`,
-    description: "",
-    state: "opened",
-    web_url: `https://gitlab.com/acme/widget/-/merge_requests/${100 + i}`,
-    source_branch: `feature/issue-${i}`,
-    target_branch: "main",
-    author: { username: "dev" },
-    labels: [],
-  }));
-}
-
-/** `gh pr view N --json reviews` — one object carrying `reviews`. */
-export const GH_PR_REVIEWS = {
-  reviews: [
-    {
-      id: 51,
-      author: { login: "reviewer" },
-      state: "APPROVED",
-      body: "LGTM",
-      submittedAt: "2026-09-05T00:00:00Z",
-    },
-    {
-      id: 52,
-      author: { login: "second" },
-      state: "CHANGES_REQUESTED",
-      body: "",
-      submittedAt: "2026-09-05T01:00:00Z",
-    },
-  ],
-};
-
-/** `glab api /projects/:id/merge_requests/:iid/approvals`. */
-export const GL_MR_APPROVALS = {
-  approved_by: [{ user: { username: "reviewer" }, created_at: "2026-09-05T00:00:00Z" }],
-};
-
-/** `gh api /repos/o/r/actions/runs/:id/jobs` rows (snake_case). */
-export const GH_RUN_JOBS = [
-  { id: 7001, name: "build", status: "completed", conclusion: "failure" },
-  { id: 7002, name: "lint", status: "completed", conclusion: "success" },
-];
-
-/** The concatenated failed-job log `gh run view --log-failed` prints. */
-export const GH_RUN_FAILED_LOG = "build  | error: expected 1 to be 2\n";
-
-/** `glab api /projects/:id/pipelines/:pid/jobs` rows. */
-export const GL_PIPELINE_JOBS = [
-  { id: 8001, name: "build", status: "failed" },
-  { id: 8002, name: "lint", status: "success" },
-];
-
-/** One GitLab job's trace rows (`glab api /projects/:id/jobs/:id/trace`). */
-export const GL_JOB_TRACE = { id: 8001, name: "build", trace: "TRACE-MARKER-8001 FAILED test_x\n" };

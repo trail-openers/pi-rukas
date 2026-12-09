@@ -190,13 +190,15 @@ async function main() {
   }
 
   {
+    // #2936 — the argv arm's verdict comes from the created issue's OWN view, so
+    // this row drives that shape too: the fake answers the view with the bytes the
+    // create carried (the model in `lib/forge-read-back-model.ts`), which is what
+    // makes agreement evidence about the transport rather than about a fixture. The
+    // create's reply is the plain URL line it really prints — `glab issue create` has
+    // no `--output json` — and the JSON tolerance is its own row below.
     const { fn, calls, opts } = mkExec(
       {
-        // #2936 — a row whose verdict comes from what the forge ANSWERED needs that
-        // answer to be readable, so this one drives the create's tolerated JSON
-        // shape; the view is asked and left unanswered, which is an UNCONFIRMED
-        // write, never a failed one. The argv assertions below are unaffected.
-        glab: { stdout: JSON.stringify(GL_ISSUE) },
+        "glab issue create": { stdout: "https://gitlab.com/acme/widget/-/issues/42\n" },
       },
       (cmd, argv) => bodyEcho(cmd, argv),
     );
@@ -241,7 +243,11 @@ async function main() {
       assert(issue.number === 42, `number ${issue.number}`);
       assert(issue.title === "A GitLab issue", `title ${issue.title}`);
       assert(issue.state === "OPEN", `state ${issue.state}`);
-      assert(issue.body === "the issue body", `body ${issue.body}`);
+      // #2936 — `body` is the one field of a create's row that does NOT come from the
+      // reply: neither CLI's create answers a description, and the confirmation
+      // compares the bytes the transport carried. So the row carries what was SENT —
+      // here the string this row handed the create, not the fixture's description.
+      assert(issue.body === "the body", `body ${issue.body}`);
     });
     // A non-URL, non-JSON stdout must reject — NOT map silently to number 0.
     const { fn: fnGarbage } = mkExec({
