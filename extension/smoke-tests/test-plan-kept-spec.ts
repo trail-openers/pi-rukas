@@ -121,6 +121,35 @@ const bigBody = `${"## Acceptance criteria\n\n- 汉字 criterion\n".repeat(200)}
     rendered.includes("KEPT SPEC"),
     "the report labels the line so it is not mistaken for spec text",
   );
+  // The kept file is the ONLY complete copy of the overflow text until the comment is
+  // posted, and the remedy is to POST it as the issue's first comment — not to file
+  // again. An operator holding a gap report and no other instruction has refiled
+  // duplicates from these files, so the one place they read has to say what to do.
+  const posted = renderPlanResult(
+    {
+      filed: false,
+      title: "Overlow comment failed",
+      spec: bigBody,
+      type: "bug",
+      gaps: [],
+      priorContext: [],
+      filingFailure: {
+        reason: "created-comment-failed",
+        detail: "the issue exists; the overflow comment did not post",
+        keptSpecFile: "/tmp/plan-kept/kept.json",
+      },
+      keptSpec: "/tmp/plan-kept/kept.json",
+      issueUrl: "https://gitlab.example/-/issues/9",
+      issueNumber: 9,
+    } as never,
+    false,
+  );
+  assert(
+    posted.includes("do NOT re-file") &&
+      posted.includes("first comment") &&
+      posted.includes("/tmp/plan-kept/kept.json"),
+    "a `created-comment-failed` report tells the operator to post the kept text as the issue's first comment, not to re-file",
+  );
 }
 
 // ------------------------------------------- AC5: two concurrent filings, two files

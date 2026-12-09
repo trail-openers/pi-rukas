@@ -167,6 +167,13 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
     if (kept !== undefined) {
       filingStatus += `\nKEPT SPEC (the drafted body on disk, uncompacted): ${kept}`;
     }
+    if (f.reason === "created-comment-failed" && kept !== undefined) {
+      // The kept file is the ONLY complete copy of the overflow text until the
+      // comment is posted, and the remedy is to post it — not to file again. Say so
+      // in the one place an operator with a gap report reads, so the file is not
+      // thrown away as "the leftovers of a failed run" or used to refile a duplicate.
+      filingStatus += `\nWHAT TO DO: post the text in that file as the issue's first comment — it is the only complete copy of the full spec, and the issue above already exists, so do NOT re-file this spec.`;
+    }
     if (f.issueUrl !== undefined) {
       filingStatus += `\nAN ISSUE WAS CREATED: ${f.issueUrl} — re-filing the same spec would create a duplicate.`;
     }
