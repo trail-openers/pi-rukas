@@ -17,7 +17,15 @@
  * `process-liveness.ts` gives: a pid in a namespace this process cannot see into proves nothing either way.
  */
 import { randomUUID } from "node:crypto";
-import { linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import { formatIdentity, judgeOwner, parseIdentity, selfIdentity } from "../process-liveness.ts";
 import { leanLockFile } from "./state.ts";
@@ -50,7 +58,7 @@ export function acquireLock(repoRoot: string, issue: number): () => void {
       // all mean "somebody's run I cannot judge", so refuse.
       if (judgeOwner(parseIdentity(body), selfIdentity()) !== "dead")
         throw new LeanLockError(`run already in progress (${body}) for issue ${issue}`);
-      stealStale(file);
+      stealStale(file, body);
     } else {
       // The path is there but unreadable — a permission or I/O problem, not a stale run.
       throw new LeanLockError(`lock unreadable: ${file}`);
@@ -121,19 +129,28 @@ export function judgeLock(repoRoot: string, issue: number): LockVerdict {
  * acquire sweep the same bytes moments later — two answers, neither of them the one the operator
  * read. It goes through `stealStale`, so the rename-then-unlink race rule holds here exactly as it
  * does inside the acquire path, and a lock a live run took in between survives this call.
+ *
+ * `afterJudge` is a test seam, and nothing else: it runs in the window between
+ * judging the bytes and claiming the inode, which is synchronous and therefore
+ * unreachable from a test otherwise. Production passes nothing.
  */
-export function clearStaleLock(repoRoot: string, issue: number): void {
+export function clearStaleLock(
+  repoRoot: string,
+  issue: number,
+  afterJudge?: (file: string) => void,
+): void {
   const file = leanLockFile(repoRoot, issue);
   // A body this process cannot judge is left exactly where it is: a corpse is an identity with a
   // dead pid, and anything else is somebody's run.
   const verdict = judgeLock(repoRoot, issue);
   if (verdict.state !== "stale") return;
-  // The judged bytes, re-read INSIDE the steal. Between the judgement above and
-  // the rename below a live run can take the path — and a stealer that renames
-  // on the strength of a judgement it made against bytes that are no longer
-  // there deletes somebody's live lock. So `stealStale` compares the bytes at
-  // the path with what was judged and refuses when they differ, exactly as
-  // `stealStale`'s own rename-then-unlink rule refuses a racer's fresh lock.
+  afterJudge?.(file);
+  // The judged bytes go INTO the steal. Between the judgement above and the
+  // rename inside `stealStale` a live run can take the path, and a stealer that
+  // renamed on the strength of a judgement about bytes that are no longer there
+  // would delete somebody's live lock. The body is what lets the steal compare
+  // the bytes of the file it actually claimed against the bytes it judged, and
+  // put back anything else.
   stealStale(file, verdict.owner);
 }
 
@@ -176,10 +193,6 @@ function tryLink(file: string, body: string): boolean {
  * and an unreadable one is refused rather than guessed at.
  */
 function stealStale(file: string, expected?: string): void {
-  if (expected !== undefined) {
-    const now = readLockBody(file);
-    if (now !== expected) return; // Replaced, unreadable, or gone — none is ours to remove.
-  }
   const moved = `${file}.stale-${process.pid}-${randomUUID()}`;
   try {
     renameSync(file, moved);
@@ -189,6 +202,42 @@ function stealStale(file: string, expected?: string): void {
     if (code !== "ENOENT")
       throw new LeanLockError(`cannot clear the stale lock ${file}: ${(err as Error).message}`);
     return;
+  }
+  if (expected !== undefined) {
+    // The comparison is made AFTER the rename, against the bytes the claimed
+    // inode actually carries. `rename` is the atomic claim — exactly one of two
+    // concurrent stealers moves a given inode — so the bytes that arrive with it
+    // are the only evidence of what was taken. Reading the PATH instead is the
+    // TOCTOU: a competitor can put the judged bytes back at the path and a live
+    // run can write there, and a path-read calls that "still the corpse" and
+    // unlinks a lock that is alive.
+    let claimed: string | undefined;
+    try {
+      claimed = readFileSync(moved, "utf8").trim();
+    } catch {
+      claimed = undefined;
+    }
+    // Our claim is the file OUR rename produced, at the name it produced. If that
+    // name is empty and the lock path is occupied again, then what we would be
+    // deleting is not the inode we claimed: a competitor moved our target away
+    // and somebody wrote a fresh file at the path. Deleting it is the TOCTOU in
+    // its plainest form — an act aimed at bytes read earlier, performed on a file
+    // that existed only after the read. So the claim is void, not the path's.
+    if (!existsSync(moved) && existsSync(file)) claimed = undefined;
+    if (claimed !== expected) {
+      // Not the corpse we judged, so somebody's live lock: put the claim back
+      // where it came from rather than deleting it. A path that has since been
+      // taken keeps what it holds — restoring into it would be the same mistake
+      // pointed the other way.
+      if (claimed !== undefined && !existsSync(file)) {
+        try {
+          renameSync(moved, file);
+        } catch {
+          /* a claim that cannot be restored is left in place, never deleted */
+        }
+      }
+      return;
+    }
   }
   try {
     unlinkSync(moved);

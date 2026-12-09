@@ -176,7 +176,7 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
       // key a newer child has just taken, which is how a running child became
       // the unkillable one.
       keyed.set(jobId, child);
-      registerKeyedChild(jobId, child);
+      registerKeyedChild(jobId, child ?? undefined);
     },
     jobId,
   };

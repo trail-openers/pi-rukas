@@ -500,6 +500,12 @@
     "smoke-tests/lib/live-roster-lists.ts",
     "smoke-tests/lib/live-roster-offline.ts",
     "smoke-tests/test-live-roster-offline.ts",
-    "smoke-tests/test-kill-surface-contract-2954.ts"
+    "smoke-tests/test-kill-surface-contract-2954.ts",
+    "smoke-tests/test-mut-stdin-probe-2954.ts",
+    "smoke-tests/test-keyed-child-kill-2954.ts",
+    "smoke-tests/test-lean-kill-step-cut-2954.ts",
+    "smoke-tests/test-lean-running-row-2954.ts",
+    "smoke-tests/test-lean-stale-lock-sweep-2954.ts",
+    "smoke-tests/test-parent-channel-arm-2954.ts"
   ]
 }

@@ -139,31 +139,19 @@ export async function startLeanRun(
   const lock = leanLockFile(repoRoot, issue);
   const ours = running.get(issue);
   if (ours !== undefined) {
-    // Two questions, and the registry row answers only the first.
-    //
-    // `jobIsRunning` says whether the job this tool launched still owes a
-    // settle. When it does, the row names a live run and the start refuses.
-    // When it does not, the row is the corpse of a run — but a corpse is not
-    // proof the ISSUE is free: the engine may still hold the lock under a
-    // different owner (a resumed run, the slash command, another session). So
-    // the row is dropped only when the lock also says free or names a dead
-    // owner; while the lock reports a live holder the row stays, because a
-    // start that deleted it would be deleting the record of a run that is
-    // running, and the lock refusal below is the honest answer either way.
+    // The registry row answers one question: does the job this tool launched
+    // still owe a settle? While it does, the row names a live run and the start
+    // refuses — that is #2954's stuck slot. When it does not, the row is the
+    // corpse of a run and answers nothing: dropping it is what lets the start
+    // below reach the LOCK, which is the only real answer to "is this issue
+    // being worked on", and the lock answer the start goes on to consult refuses
+    // a run this tool did not launch. A row is never allowed to be the reason an
+    // issue looks busy once the job behind it has settled.
     if (jobIsRunning(ours))
       return {
         notice: "in-progress",
         detail: `#${issue} is already running — a run this tool started in this session (job ${ours}) holds ${lock}`,
       };
-    const verdict = judgeLock(repoRoot, issue);
-    if (verdict.state === "held")
-      return {
-        notice: "in-progress",
-        detail: `#${issue} is already running — ${lock} is held by a live owner (${formatIdentityOf(verdict.owner)}) although job ${ours} has settled`,
-      };
-    // A row whose job has settled AND whose lock is free or stale answers
-    // nothing. Dropping it is what lets the start below reach the lock, which
-    // is the only real answer to "is this issue being worked on".
     running.delete(issue);
   }
   const lockAnswer = lockAnswerFor(repoRoot, issue, lock);

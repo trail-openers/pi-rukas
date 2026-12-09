@@ -114,8 +114,14 @@ export function killKeyedChild(key: string): boolean {
  * handle and a kill of the key would reach the newcomer. The loser of the
  * collision is reported by `false` so the caller can log it; the incumbent stays
  * reachable. An incumbent that has already exited is a corpse and is replaced.
+ *
+ * `false` also answers a call with no child at all: the parameter is required by
+ * every `onStdin` signature, but the seam reaches this side of it through callers
+ * that have no process to hand over, and a registration of `undefined` would be
+ * an entry no kill can signal.
  */
-export function registerKeyedChild(key: string, child: ChildProcess): boolean {
+export function registerKeyedChild(key: string, child: ChildProcess | undefined): boolean {
+  if (child === undefined) return false;
   const incumbent = liveByKey.get(key);
   if (incumbent !== undefined && incumbent !== child && stillRunning(incumbent)) return false;
   liveByKey.set(key, child);

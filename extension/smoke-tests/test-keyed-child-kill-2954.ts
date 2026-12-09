@@ -19,10 +19,11 @@
  * plain `signalChildTree(child, "SIGTERM")`) reddens case 1 — the trapping child
  * is still alive at the bound.
  */
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { ChildProcess } from "node:child_process";
 import {
   killKeyedChild,
   registerChild,
@@ -53,24 +54,21 @@ const dir = mkdtempSync(path.join(tmpdir(), "keyed-kill-2954-"));
  * kill would orphan; it is reaped by the same group signal, so its death is
  * observable through the group rather than through a pid nobody tracked.
  */
-function spawnTermTrap(): { pid: number; kill: () => void; handle: never } {
-  const child = Bun.spawn(["sh", "-c", `exec sh -c 'trap "" TERM; sleep 120 & wait'`], {
+function spawnTermTrap(): { pid: number; kill: () => void; handle: FakeHandle } {
+  const child = spawn("sh", ["-c", `exec sh -c 'trap "" TERM; sleep 120 & wait'`], {
     cwd: dir,
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
     detached: true,
-    env: { ...process.env },
-  } as never) as unknown as { pid: number; kill: (s?: string) => void };
+    stdio: "ignore",
+  });
   return {
-    pid: child.pid,
+    pid: child.pid as number,
     // A registry handle: the real child's pid, with its `exitCode` read live so
     // the live-incumbent guard sees the truth about whether it still runs, and
     // an `exit` listener the test drives by hand.
-    handle: fakeHandle(child.pid),
+    handle: fakeHandle(child.pid as number) as unknown as FakeHandle,
     kill: () => {
       try {
-        process.kill(-child.pid, "SIGKILL");
+        process.kill(-(child.pid as number), "SIGKILL");
       } catch {
         /* already gone */
       }
@@ -93,10 +91,13 @@ async function groupGone(pid: number, boundMs: number): Promise<boolean> {
   const end = Date.now() + boundMs;
   while (Date.now() < end) {
     if (!pidAlive(pid) && !groupAlive(pid)) return true;
-    await Bun.sleep(25);
+    await sleep(25);
   }
   return !pidAlive(pid) && !groupAlive(pid);
 }
+
+/** A wall-clock sleep, so the polls below are bounded and not spin loops. */
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /**
  * A `ChildProcess`-shaped registry handle for a real pid.
@@ -107,13 +108,9 @@ async function groupGone(pid: number, boundMs: number): Promise<boolean> {
  * the live-incumbent guard judges the process as it is rather than as the
  * fixture last set it; the recorded listeners let a case fire the exit itself.
  */
-export function fakeHandle(pid: number): {
-  pid: number;
-  readonly exitCode: number | null;
-  signalCode: string | null;
-  once: (ev: string, fn: () => void) => unknown;
-  fireExit: () => void;
-} {
+type FakeHandle = ChildProcess;
+
+export function fakeHandle(pid: number): ChildProcess {
   const listeners: (() => void)[] = [];
   let forced = false;
   const handle = {
@@ -147,7 +144,7 @@ async function gone(pid: number, boundMs: number): Promise<boolean> {
   const end = Date.now() + boundMs;
   while (Date.now() < end) {
     if (!pidAlive(pid)) return true;
-    await Bun.sleep(25);
+    await sleep(25);
   }
   return !pidAlive(pid);
 }
@@ -160,7 +157,7 @@ try {
   // The group policy is registered at the SPAWN, not by the kill: every kill
   // site reads that one decision through the seam (see `registerChild`). The
   // fixture spawns `detached`, so this is the leader shape a headless child has.
-  registerChild(trapped.handle as never, true);
+  registerChild(trapped.handle as unknown as ChildProcess, true);
   const keyed = killKeyedChild("job-trap");
   assert(keyed, "1: the keyed kill reports it acted on a live child");
   // KILL_GRACE_MS is the group escalation; the bound is that plus slack for the
@@ -204,7 +201,7 @@ try {
   );
   // The incumbent stays reachable: a kill of the key must strike IT, not the
   // newcomer whose registration was refused.
-  registerChild(incumbent.handle as never, true);
+  registerChild(incumbent.handle as unknown as ChildProcess, true);
   assert(killKeyedChild("job-clash") === true, "3: the keyed kill acts on the incumbent");
   const incumbentGone = await groupGone(incumbent.pid, 8_000);
   const newcomerAlive = pidAlive(newcomer.pid);
@@ -220,7 +217,7 @@ try {
     unregisterKeyedChild("job-own", other.handle) === false,
     "4: a caller holding a different handle cannot drop the entry",
   );
-  registerChild(owner.handle as never, true);
+  registerChild(owner.handle as unknown as ChildProcess, true);
   assert(killKeyedChild("job-own") === true, "4: the entry is still the owner's");
   await groupGone(owner.pid, 8_000);
   assert(
@@ -232,35 +229,21 @@ try {
   // ── 5. a child's own exit drops its entry ─────────────────────────────
   // A run that ends leaves no keyed child behind, so a later kill of the key
   // answers `false` rather than reporting a kill over a corpse.
-  const short = Bun.spawn(["sh", "-c", "exit 0"], {
-    cwd: dir,
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
-    detached: true,
-  } as never) as unknown as { pid: number; exited: Promise<number> };
-  const handle = {
-    pid: short.pid,
-    exitCode: null,
-    signalCode: null,
-    once: (_ev: string, fn: () => void) => {
-      void short.exited.then(() => {
-        handle.exitCode = 0;
-        fn();
-      });
-    },
-  } as never;
+  const short = spawn("sh", ["-c", "exit 0"], { cwd: dir, stdio: "ignore" });
+  const shortExited = new Promise<number>((r) => short.once("exit", () => r(0)));
+  const handle = fakeHandle(short.pid as number);
   registerKeyedChild("job-exited", handle);
-  await short.exited;
-  await Bun.sleep(30);
+  await shortExited;
+  // The exit the real process just had, delivered to the handle's listener —
+  // the same event Node raises for a spawn, and the one that drops the entry.
+  (handle as unknown as { fireExit: () => void }).fireExit();
+  await sleep(30);
   assert(
     killKeyedChild("job-exited") === false,
     "5: an exited child is no longer keyed — the entry went with its exit",
   );
 } finally {
   rmSync(dir, { recursive: true, force: true });
-  // Nothing here may leave a group behind, whatever the assertions decided.
-  spawnSync("sh", ["-c", "true"]);
 }
 
 process.exit(exit);

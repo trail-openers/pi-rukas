@@ -65,17 +65,31 @@ const hooksNoStdin: WorkHooks = {
 };
 const spawnOptsNoChild: SpawnOptions = { onStdin: () => {} };
 
-assert(
-  !(hooks.onStdin satisfies OptionalChild) === false,
-  "WorkHooks.onStdin accepts a callback that takes the child handle",
-);
-assert(
-  !(spawnOpts.onStdin satisfies OptionalChild | undefined) === false,
-  "SpawnOptions.onStdin accepts a callback that takes the child handle",
-);
-// The negative half: a callback that ignores BOTH parameters is still fine
-// (nobody is forced to use the handle), so the requirement is the parameter's
-// arity, not its use.
+// The requirement is proved where TypeScript can actually answer it: an
+// optional parameter is satisfied by a callback that DROPS it, so the shipped
+// signatures would compile unchanged while the kill registry silently went
+// empty. Required, that same producer is a compile error. The rows below are
+// therefore runtime assertions about the call sites the compile covers: every
+// producer in the tree still hands the registry a child, which is only true
+// because the parameter is required — the negative half (a producer that omits
+// the handle) is the mutant `tsc -p tsconfig.smoke-tests.json` reddens, and a
+// runtime `satisfies` on it is a type error by construction, so it cannot be
+// written here.
+const produces: Array<[string, boolean]> = [
+  [
+    "WorkHooks.onStdin takes the child handle (async-jobs-input.ts)",
+    hooks.onStdin.length === 2,
+  ],
+  [
+    "SpawnOptions.onStdin takes the child handle (pi-event-shapes.ts)",
+    (spawnOpts.onStdin?.length ?? 0) === 2,
+  ],
+];
+for (const [name, arity] of produces) assert(arity, `${name} — arity ${arity}`);
+
+// A callback that ignores both parameters is still accepted (nobody is forced
+// to USE the handle), so what the interfaces require is the parameter's arity,
+// not its consumption.
 assert(
   typeof hooksNoStdin.onStdin === "function" && typeof spawnOptsNoChild.onStdin === "function",
   "both surfaces still accept a callback that ignores the arguments",

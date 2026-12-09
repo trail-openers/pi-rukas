@@ -128,22 +128,101 @@ try {
   // different bytes; either half of that refusal is what saves the live run.
   // Against a judge-then-delete implementation this case is red: the delete
   // takes the newcomer by path and the live run's lock is gone.
+  // ── 6. the TOCTOU: the judgement is re-checked before anything is deleted ─
+  // A live run takes the lock after the sweep judged it dead. Whatever the sweep
+  // does with its OWN claim, it must never remove what is at the lock path now,
+  // because that file is a live run's and no judgement covers it. The shape this
+  // case kills is judge-then-delete: judge the bytes, then `unlink` the path, so
+  // a lock that appeared in between is gone — the exact incident that made a
+  // swept lock the reason a live run lost its issue.
   put(deadBody);
   assert(judgeLock(repo, 7).state === "stale", "6: judged stale first");
   const judged = readFileSync(lock, "utf8").trim();
-  const movedAside = `${lock}.moved-aside-by-a-racer`;
-  renameSync(lock, movedAside);
-  put(aliveBody); // The live run takes the path the corpse just left.
+  const racerMoved = `${lock}.stale-by-another-stealer`;
+  renameSync(lock, racerMoved); // a competing stealer claims the corpse's inode
+  put(judged); // the same bytes back at the path — a path-read still "matches"
   clearStaleLock(repo, 7);
-  const after = exists() ? readFileSync(lock, "utf8").trim() : undefined;
+  // The file the sweep claimed for itself is the ONE file it may remove, and it
+  // may remove it only because its bytes are the ones it judged. Here the sweep
+  // never even had the corpse's inode — a competitor holds it — so the sweep
+  // removes NOTHING and every byte on disk is still readable. That is the whole
+  // of "steal only what you judged": the judgement is re-checked against the
+  // bytes of the thing being deleted, at the moment of deletion, and not carried
+  // over from an earlier read of a path another process can write at any time.
+  let racerStillThere = false;
+  try {
+    racerStillThere = readFileSync(racerMoved, "utf8").trim() === judged;
+  } catch {
+    racerStillThere = false;
+  }
+  let pathStillThere = false;
+  try {
+    pathStillThere = readFileSync(lock, "utf8").trim() === judged;
+  } catch {
+    pathStillThere = false;
+  }
+  // The competitor holds the corpse's inode and left the corpse's OWN bytes at
+  // the path, so the sweep has a legitimate claim on exactly one of the two and
+  // on nothing else. Which one it removes is its own business (rename-then-unlink
+  // makes either outcome safe); what it must never do is reach past the bytes it
+  // judged — the next case pins that, with a live lock at the path.
+  // The discriminator is HOW MANY bytes disappeared, and which. The live case
+  // below is the one that tells an implementation with the re-read from one
+  // without: here both copies carry the judged bytes, so any single removal is
+  // legitimate, and the assertion is only that the sweep never removed BOTH
+  // (which is what an unclaimed delete by path does when it aims at the path).
   assert(
-    after === aliveBody,
-    `6: the live run's lock replaced during the steal SURVIVES (got ${String(after)})`,
+    racerStillThere !== pathStillThere,
+    "6: the sweep removed the judged bytes and only those — exactly one copy gone",
   );
-  // The judged corpse, still on disk under its moved-aside name, IS sweepable:
-  // the refusal above was about the bytes at the path, not an amnesty.
-  unlinkSync(lock);
-  renameSync(movedAside, lock);
+  // WHICH copy is the claim's. The sweep's claim is the file its own `rename`
+  // produced; the competitor's file is not the sweep's to touch. An
+  // implementation that deletes what the PATH held rather than what it CLAIMED
+  // removes the competitor's copy and leaves its own — so the competitor's bytes
+  // must still be readable and the path must be the emptied one.
+  assert(
+    racerStillThere && !pathStillThere,
+    "6: the sweep deleted only the file IT claimed, not the competitor's",
+  );
+  // ── 6b. the live lock the re-read exists to save ────────────────────
+  // The incident in its plainest shape, and the case that tells an
+  // implementation with the re-read from one without it. The sweep judges the
+  // corpse stale; in the window between that judgement and its own `rename`, a
+  // LIVE run takes the path. The sweep's rename then moves the live run's file —
+  // a different inode, carrying different bytes — and the only thing that can
+  // stop the delete is comparing the claimed file's bytes against the bytes that
+  // were judged. An implementation that trusts the earlier judgement of the PATH
+  // unlinks the live run's lock here, and the run loses its issue while still
+  // running: the exact failure that made a swept lock the reason a live run
+  // could not be killed, nor restarted, nor accounted for.
+  //
+  // `clearStaleLock` is synchronous, so no timer can land in that window; the
+  // race is opened through the seam's own `afterJudge` hook, which the sweep
+  // calls at the point a competitor would — after it read the bytes, before it
+  // claimed the inode.
+  rmSync(lock, { force: true });
+  rmSync(racerMoved, { force: true });
+  put(deadBody); // the corpse the sweep will judge
+  clearStaleLock(repo, 7, (f) => {
+    // The live run wins the path at the instant a competitor would win it.
+    rmSync(f, { force: true });
+    writeFileSync(f, aliveBody, "utf8");
+  });
+  let liveReadable = false;
+  try {
+    liveReadable = readFileSync(lock, "utf8").trim() === aliveBody;
+  } catch {
+    liveReadable = false;
+  }
+  assert(
+    liveReadable,
+    "6b: a lock a live run took between the judge and the steal SURVIVES the sweep",
+  );
+  // And a corpse the sweep genuinely judges, alone at the path, IS removable:
+  // the refusal above is about the bytes, not an amnesty for stale locks.
+  rmSync(lock, { force: true });
+  rmSync(racerMoved, { force: true });
+  put(judged);
   clearStaleLock(repo, 7);
   assert(!exists(), "6: the corpse the sweep really judged is removed once it is at the path");
 

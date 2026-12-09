@@ -323,9 +323,14 @@ export function startBatch(
           });
           // The process, beside the stdin: without this the only handle a kill
           // of this member has is the controller abort its own child may ignore
-          // (see `liveByKey` in spawn-kill.ts).
-          memberState.child = child;
-          registerKeyedChild(jobId, child);
+          // (see `liveByKey` in spawn-kill.ts). Guarded, because `onStdin` is a
+          // caller-facing seam and a work function may hand back the stdin it was
+          // given without a process behind it: a member with no child still has
+          // its controller abort, which is what its teardown calls.
+          if (child !== undefined) {
+            memberState.child = child;
+            registerKeyedChild(jobId, child);
+          }
         },
         jobId,
       };
