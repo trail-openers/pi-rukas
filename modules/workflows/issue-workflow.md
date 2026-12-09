@@ -162,4 +162,4 @@ For multiple issues, two separate bare tool calls:
    gh issue list --state open --limit 100 --json number,title --jq '.[] | "\(.number): \(.title)"'
    ```
 
-Read the rows straight from the tool result. Use this when `gh issue list` itself is unavailable; a helper lists the same rows with `forge_read`. **Never** list through `gh api repos/{owner}/{repo}/issues -f state=open`: a `-f`/`-F` body flag makes `gh api` POST, so that command files an issue instead of reading one, and the issue-creation guard refuses it. The single-issue REST fallback above (`…/issues/{number}`, no body flag) is a GET and stays allowed.
+Read the rows straight from the tool result. Use this when `gh issue list` itself is unavailable; a helper lists the same rows with `forge_read`. **Never** list through the REST issues collection: a `-f`/`-F` body flag makes `gh api` POST, so that shape files an issue instead of reading one, and the issue-creation guard refuses it. The single-issue REST fallback above (`…/issues/{number}`, with no body flag) is a GET and stays allowed.

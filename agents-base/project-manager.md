@@ -100,7 +100,7 @@ Replace `trail-openers/pi-rukas` with the relevant repo (look it up with `git re
 gh issue list --state open --limit 30 --json number,title --jq '.[] | "\(.number): \(.title)"'
 ```
 
-Avoids `&&` chaining and for-loop+jq pitfalls. Keep `--limit` bounded (≤30) — raw JSON has no compression, so unbounded responses cost real context. Use the `issue list` verb rather than the REST collection: `gh api repos/<owner>/<repo>/issues -f state=open` is a POST in real gh (any `-f`/`-F` body flag makes gh POST), so it would file an issue rather than read one, and the issue-creation guard refuses it. Note: `permission-guard` refuses commands containing `$(...)` (injection-vector invariant), so build the owner/repo path as a literal in the command rather than via shell substitution.
+Avoids `&&` chaining and for-loop+jq pitfalls. Keep `--limit` bounded (≤30) — raw JSON has no compression, so unbounded responses cost real context. Use the `issue list` verb rather than the REST issues collection: a `-f`/`-F` body flag makes `gh api` POST, so listing through the collection endpoint would file an issue rather than read one, and the issue-creation guard refuses it. Note: `permission-guard` refuses commands containing `$(...)` (injection-vector invariant), so build the owner/repo path as a literal in the command rather than via shell substitution.
 
 ### GitLab ticket reading
 
