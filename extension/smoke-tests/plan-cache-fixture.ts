@@ -9,6 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runPlanPipeline, setPlanDispatch } from "../src/plan-driver.ts";
@@ -19,7 +20,18 @@ import { forgeStub, gatePrompts } from "./plan-test-stubs.ts";
 export const DUP_NONE = "DUPLICATE_RISK: none — no overlapping open work";
 
 export const DESC = "add a start_plan_driver tool for the plan pipeline in extension";
-export const REPO = process.cwd();
+/**
+ * The project root a stubbed filing believes it is filing into.
+ *
+ * It is a TEMPORARY directory, never the process cwd: a filing writes its kept spec
+ * and its claim marker under `<repoRoot>/.pi/work-state/…` before it touches the
+ * forge, so a fixture rooted at the checkout leaves a `.pi/` tree in the developer's
+ * own working tree (and in a driver-assigned worktree) as a side effect of running a
+ * test. Nothing a plan fixture asserts depends on the directory existing or being a
+ * repository — it is a path prefix the report names — so the fixture passes an
+ * absolute temp path and every artefact a stubbed filing writes lands there.
+ */
+export const REPO = mkdtempSync(path.join(os.tmpdir(), "pi-rukas-plan-repo-"));
 export const GAP_HIGH =
   "GAP: HIGH — the spec omits the rollback path — proposed resolution: add a rollback section\nVERDICT: READY";
 export const GAP_CRITICAL =

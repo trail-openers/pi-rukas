@@ -30,6 +30,9 @@
 import {
   reviewedDigestOf } from "../src/plan-filing-claim.ts";
 import { fileIssue } from "../src/plan-filing.ts";
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   MAX_LABELS,
   MAX_MARKER_PAIRS,
@@ -375,10 +378,18 @@ async function fileWith(labels: string[], existing: string[] | null, truncated =
     .sort()
     .map((k) => `${k}=${prov.marker[k]}`)
     .join(" ");
+  // The marker comment is the LAST line of the description PROPER and the drafter's
+  // disclosures follow it, so "survive compaction" is: the italic line opens the body,
+  // the marker line is present exactly once with its keys sorted, and nothing but the
+  // driver's own disclosures comes after it.
+  const markerLine = `<!-- pi-rukas:provenance v1 ${expectMarker} -->`;
+  const afterMarker = (body.split(markerLine)[1] ?? "").trim();
   assert(
     body.startsWith(`_${prov.line}_\n\n`) &&
-      body.endsWith(`\n\n<!-- pi-rukas:provenance v1 ${expectMarker} -->`),
-    "budget: both provenance lines survive compaction of an oversized body",
+      body.includes(`\n\n${markerLine}\n`) &&
+      (body.match(/pi-rukas:provenance/g) ?? []).length === 1 &&
+      /^> (Compacted to fit|\*\*NEVER CLAIM)/.test(afterMarker),
+    `budget: both provenance lines survive compaction (marker last of the description, disclosures follow: ${JSON.stringify(afterMarker.slice(0, 60))})`,
   );
   assert(
     body.length <= FORGE_BODY_MAX,
@@ -423,18 +434,22 @@ async function fileWith(labels: string[], existing: string[] | null, truncated =
     issueCreate: () =>
       Promise.resolve({ url: "https://github.com/acme/widget/issues/42", number: 42 }),
   } as never;
-  const ok = await fileIssue(process.cwd(), "t", "b", () => Promise.resolve(okForge), { labels: ["a"] });
+  // A filing writes its kept spec under `<repoRoot>/.pi/work-state/…` before it
+  // touches the forge, so the root handed to this seam is a temp directory: a test
+  // must never leave a `.pi/` tree in the checkout it runs from.
+  const filingRoot = mkdtempSync(path.join(os.tmpdir(), "pi-rukas-filing-"));
+  const ok = await fileIssue(filingRoot, "t", "b", () => Promise.resolve(okForge), { labels: ["a"] });
   assert(
     ok.url?.endsWith("/issues/42") && ok.number === 42,
     "fileIssue: number comes from the forge",
   );
   const noNumber = { issueCreate: () => Promise.resolve({ url: "https://x/issues/7" }) } as never;
-  const partial = await fileIssue(process.cwd(), "t", "b", () => Promise.resolve(noNumber));
+  const partial = await fileIssue(filingRoot, "t", "b", () => Promise.resolve(noNumber));
   assert(
     partial.url?.endsWith("/issues/7") && partial.number === undefined,
     "fileIssue: a response with no number keeps the url and omits the number",
   );
-  const empty = await fileIssue(process.cwd(), "t", "b", () => Promise.resolve(undefined));
+  const empty = await fileIssue(filingRoot, "t", "b", () => Promise.resolve(undefined));
   assert(
     empty.failure?.reason === "forge-unresolved",
     "fileIssue: an unresolved forge still discriminates",

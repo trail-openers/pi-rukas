@@ -231,13 +231,17 @@ export async function fileIssue(
   await writeKeptClaim(repoRoot, suffix, { title, at: new Date().toISOString() });
   const kept = await writeKeptSpec(repoRoot, title, body, suffix);
   const bodies = planFiledBodies(body, overflowMarker());
-  // The drafter appends its compaction note AFTER the provenance marker, and the
-  // marker line must stay the LAST line of the description a reader sees — above the
-  // note is where attribution belongs. The budget module rebuilds the body from its
-  // parts and cannot know that ordering, so the note the run already appended is put
-  // back here, inside the wrapper, rather than being lost by the compaction.
+  // The compact description is assembled from the drafted body's contract parts, and
+  // the disclosure the drafter appended after its provenance marker (the compaction
+  // note, the NEVER-CLAIM block) is not one of them. `planFiledBodies` carried that
+  // tail through the rebuild; if it somehow did not (a body whose marker the wrapper
+  // could not pair with an italic line), the note the run already wrote is put back
+  // below the marker line — the position the drafter gave it — rather than lost.
   const note = trailingNote(body);
-  const filedBody = note === "" ? bodies.body : insertBeforeMarker(bodies.body, note);
+  const filedBody =
+    note === "" || bodies.body.includes(note)
+      ? bodies.body
+      : appendAfterMarker(bodies.body, note);
 
   const first = await tryCreate(resolved, title, filedBody, opts);
   if (first.ok && !first.issue.url) {
@@ -320,7 +324,8 @@ function keptPointer(kept: string | undefined): string {
  * `plan-driver` appends the compaction note and the NEVER-CLAIM disclosure after
  * `withProvenance` has written the pair, so on the filed body they sit below the marker
  * comment. They are disclosures, not framing: the compaction path must not silently
- * drop them, and they must not push the attribution line out of last place.
+ * drop them, and moving one above the attribution line would say something the drafter
+ * never said about where the disclosure belongs.
  */
 function trailingNote(body: string): string {
   const markerAt = body.split("\n").findIndex((l) => l.trim().startsWith(PROVENANCE_MARKER_PREFIX));
@@ -333,12 +338,12 @@ function trailingNote(body: string): string {
   return after;
 }
 
-/** Put `note` back between the compact description's body and its marker line. */
-function insertBeforeMarker(body: string, note: string): string {
+/** Put `note` back below the compact description's marker line, where it was drafted. */
+function appendAfterMarker(body: string, note: string): string {
   const lines = body.split("\n");
   const markerAt = lines.findIndex((l) => l.trim().startsWith(PROVENANCE_MARKER_PREFIX));
   if (markerAt < 0) return `${body}\n\n${note}`;
-  return [...lines.slice(0, markerAt), "", note, ...lines.slice(markerAt)].join("\n");
+  return [...lines.slice(0, markerAt + 1), "", note, ...lines.slice(markerAt + 1)].join("\n");
 }
 
 /** The description a refused create is retried with: the compact body, always. */
@@ -350,7 +355,9 @@ function fallbackBody(bodies: ReturnType<typeof planFiledBodies>, note: string):
     bodies.overflow === undefined
       ? planFiledBodies(bodies.body, overflowMarker(), 1).body
       : bodies.body;
-  return note === "" ? compact : insertBeforeMarker(compact, note);
+  return note === "" || compact.includes(note)
+    ? compact
+    : appendAfterMarker(compact, note);
 }
 
 /** The create landed: post the overflow when the body was split, then report. */

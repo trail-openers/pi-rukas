@@ -282,7 +282,7 @@ function pointerLine(criteriaMoved: number, marker: string): string {
 }
 
 /**
- * The two lines the provenance wrapper put around the drafted body, if it put any.
+ * The lines the provenance wrapper put around the drafted body, if it put any.
  *
  * They are appended AFTER the render-budget fitter (`withProvenance`), so the
  * fitter cannot trim them and the filing may not either: an italic line naming who
@@ -292,23 +292,43 @@ function pointerLine(criteriaMoved: number, marker: string): string {
  * wrapper is recognised by its marker alone — the marker comment is the proof that
  * this body carries a pi-rukas wrapper, and a first line that merely happens to be
  * italic (a drafter's emphasis) is never stripped as one. When the marker is present
- * both rendered lines are dropped: `withProvenance` writes the pair, so a body that
- * carries one carries the other.
+ * the italic line is dropped with it: `withProvenance` writes the pair, so a body
+ * that carries one carries the other.
+ *
+ * Anything AFTER the marker is a disclosure, not part of the wrapper — the driver
+ * appends the render-budget compaction note and the NEVER-CLAIM block after
+ * `withProvenance` closed the pair (plan-driver.ts). `note` keeps those bytes, `last`
+ * keeps only the marker line, and `wrapAround` puts each back in the position the
+ * drafter gave it: the marker closes the description and the disclosures follow it.
+ * The headroom the budget counts for `note` is what keeps the assembled description
+ * inside the budget with the disclosures still on it.
  */
-function provenanceWrapper(body: string): { first: string; last: string; inner: string } {
+function provenanceWrapper(body: string): {
+  first: string;
+  last: string;
+  inner: string;
+  note: string;
+} {
   const lines = body.split("\n");
   const first = lines[0]?.trim() ?? "";
   const markerAt = lines.findIndex((l) => l.trim().startsWith(PROVENANCE_MARKER_PREFIX));
   const hasMarker = markerAt >= 0;
-  if (!hasMarker) return { first: "", last: "", inner: body };
+  if (!hasMarker) return { first: "", last: "", inner: body, note: "" };
   const hasLine = /^_.*_$/.test(first) && first.length > 2 && markerAt > 0;
+  // Anything the drafter appended AFTER its marker (the compaction note, the
+  // NEVER-CLAIM disclosure) is a disclosure, not part of the tail line: the
+  // driver writes those after `withProvenance` closed the pair. It comes off
+  // here and goes back with the tail, BELOW the marker, where the drafter put
+  // it — so the compaction cannot drop a disclosure and cannot move one.
+  const tail = lines.slice(markerAt + 1).join("\n").trim();
   return {
     first: hasLine ? first : "",
-    last: lines.slice(markerAt).join("\n").trim(),
+    last: lines[markerAt].trim(),
     inner: lines
       .slice(hasLine ? 1 : 0, markerAt)
       .join("\n")
       .trim(),
+    note: tail,
   };
 }
 
@@ -375,8 +395,9 @@ export function planFiledBodies(
   const wrap = provenanceWrapper(body);
   const parts = compactParts(wrap.inner, marker);
   const scope = sectionOf(wrap.inner, "## Context & motivation");
+  const noteBytes = wrap.note === "" ? 0 : utf8Bytes(wrap.note) + 2;
   const chosen =
-    utf8Bytes(parts.join("\n\n")) + wrapperBytes(wrap) <= maxBytes
+    utf8Bytes(parts.join("\n\n")) + wrapperBytes(wrap) + noteBytes <= maxBytes
       ? parts
       : parts.filter((p) => p !== scope);
   return {
@@ -386,29 +407,29 @@ export function planFiledBodies(
   };
 }
 
-/** The bytes the wrapper adds around the compact description (its two joins included). */
-function wrapperBytes(wrap: { first: string; last: string }): number {
+/** The bytes the wrapper adds around the compact description (its joins included). */
+function wrapperBytes(wrap: { first: string; last: string; note: string }): number {
   return (
     (wrap.first === "" ? 0 : utf8Bytes(wrap.first) + 2) +
-    (wrap.last === "" ? 0 : utf8Bytes(wrap.last) + 2)
+    (wrap.last === "" ? 0 : utf8Bytes(wrap.last) + 2) +
+    (wrap.note === "" ? 0 : utf8Bytes(wrap.note) + 2)
   );
 }
 
 /**
- * Put the provenance lines back where the drafted body had them: first, and last.
- *
- * Anything the drafter appended AFTER its provenance marker (a compaction note, a
- * NEVER-CLAIM disclosure) travels with the tail line, not before it: the marker line
- * must stay the last line of the description a reader sees, and a note appended above
- * it would push the attribution out of the position every reader and every test looks
- * for. Under the budget the body is returned UNCHANGED, so this function's only job is
- * to rebuild what the compact path assembled.
+ * Put the provenance lines back where the drafted body had them: the italic line
+ * first, the marker last, and any disclosure the drafter appended after the marker
+ * below it. The marker is the last line of the description PROPER and a disclosure is
+ * something said after it, so the two never swap places; under the budget the body is
+ * returned UNCHANGED, so this function's only job is to rebuild what the compact path
+ * assembled.
  */
-/**
- * Put the provenance lines back where the drafted body had them: first, and last.
- */
-function wrapAround(wrap: { first: string; last: string }, inner: string): string {
+function wrapAround(wrap: { first: string; last: string; note: string }, inner: string): string {
   const head = wrap.first === "" ? "" : `${wrap.first}\n\n`;
-  const tail = wrap.last === "" ? "" : `\n\n${wrap.last}`;
+  // The note goes back BELOW the marker line — the position the drafter put it
+  // in — because the marker is the last line of the description proper and a
+  // disclosure appended after it belongs after it too.
+  const tail =
+    wrap.last === "" ? "" : `\n\n${wrap.last}${wrap.note === "" ? "" : `\n\n${wrap.note}`}`;
   return `${head}${inner}${tail}`;
 }

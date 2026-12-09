@@ -26,6 +26,7 @@ import {
 } from "../src/plan-validate.ts";
 import { draftSpec } from "../src/plan-draft.ts";
 import {
+  REPO,
   gatePrompts,
   installForgeStub,
   installOfflineVipuneStub,
@@ -218,7 +219,7 @@ const MID_CONTEXT = Array.from(
   const r = await runPlanPipeline(
     {} as never,
     { descriptor: DESCRIPTOR, context: MID_CONTEXT, dryRun: true },
-    process.cwd(),
+    REPO,
   );
   assert(r.compacted === true, "pipeline: oversized draft compacts (stage 1)");
   assert(
@@ -247,7 +248,7 @@ const MID_CONTEXT = Array.from(
   const r2 = await runPlanPipeline(
     {} as never,
     { descriptor: DESCRIPTOR, context: MID_CONTEXT, dryRun: true },
-    process.cwd(),
+    REPO,
   );
   assert(r2.spec === r.spec, "pipeline: compaction is byte-deterministic across runs");
 }
@@ -258,7 +259,7 @@ const MID_CONTEXT = Array.from(
   const r = await runPlanPipeline(
     {} as never,
     { descriptor: DESCRIPTOR, context: HUGE_CONTEXT, dryRun: true },
-    process.cwd(),
+    REPO,
   );
   assert(
     r.filed === false && r.filingFailure?.reason === "body-too-large",
@@ -281,7 +282,7 @@ const MID_CONTEXT = Array.from(
   const r = await runPlanPipeline(
     {} as never,
     { descriptor: DESCRIPTOR, dryRun: true },
-    process.cwd(),
+    REPO,
   );
   assert(r.compacted === undefined, "regression: normal spec is not compacted");
   assert(!r.spec.includes("Compacted to fit"), "regression: no disclosure line");
@@ -297,7 +298,7 @@ const MID_CONTEXT = Array.from(
   const r = await runPlanPipeline(
     {} as never,
     { descriptor: DESCRIPTOR, context: MID_CONTEXT, dryRun: true },
-    process.cwd(),
+    REPO,
   );
   criticalFirstRound = false;
   assert(r.compacted === true, "corrective: the re-draft is still marked compacted");

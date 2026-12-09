@@ -260,6 +260,13 @@ export function validateProvenance(
 /** The comment prefix identifying a pi-rukas provenance marker. */
 export const PROVENANCE_MARKER_PREFIX = "<!-- pi-rukas:provenance v1";
 
+/**
+ * The line a driver-appended disclosure begins with (`> Compacted to fit …`, the
+ * NEVER-CLAIM block). The ONLY reason `withProvenance` knows it: those lines are
+ * appended after drafting and must not push the provenance marker off the last line.
+ */
+const DISCLOSURE_PREFIX = "> ";
+
 /** The rendered marker line: pairs in sorted key order, one HTML comment. */
 export function markerLineOf(provenance: PlanProvenance): string {
   // `Object.keys` — the SAME own-key enumeration `validateProvenance` admitted
@@ -303,9 +310,20 @@ export function provenanceReservation(provenance: PlanProvenance | undefined): n
  * FIRST line followed by a blank line, the marker comment as the LAST line.
  * Appended by code after drafting — never by an LLM stage — so what the
  * operator reviewed is exactly what the forge receives.
+ *
+ * A body can already end in disclosures the driver appended after drafting (the
+ * render-budget compaction note, the NEVER-CLAIM block). They come off the tail and
+ * go back BELOW the marker: the marker is the last line of the description proper and
+ * a disclosure is something said after it, so the attribution line keeps the position
+ * every reader and every check looks for, and no disclosure is lost.
  */
 export function withProvenance(body: string, provenance: PlanProvenance | undefined): string {
   if (!provenance) return body;
   const { firstLine, lastLine } = renderProvenance(provenance);
-  return `${firstLine}\n\n${body}\n\n${lastLine}`;
+  const lines = body.split("\n");
+  const at = lines.findIndex((l) => l.trim().startsWith(DISCLOSURE_PREFIX));
+  if (at <= 0) return `${firstLine}\n\n${body}\n\n${lastLine}`;
+  const drafted = lines.slice(0, at).join("\n").trimEnd();
+  const disclosures = lines.slice(at).join("\n").trim();
+  return `${firstLine}\n\n${drafted}\n\n${lastLine}${disclosures === "" ? "" : `\n\n${disclosures}`}`;
 }
