@@ -95,7 +95,9 @@ export function tokenise(command: string, unquote: QuotedRun): Tokenised {
   const tokens: string[] = [];
   let unresolved = -1;
   for (const segment of splitSegments(command)) {
-    if (tokens.length > 0) tokens.push(SEPARATOR);
+    if (tokens.length > 0) {
+      tokens.push(SEPARATOR);
+    }
     const { words, firstUnresolved } = splitWords(segment, unquote);
     for (const w of words) tokens.push(w);
     if (unresolved === -1 && firstUnresolved !== -1) {
@@ -205,6 +207,10 @@ function splitWords(
   let cur: Fragments = { text: "", hadExpansion: false };
   let started = false;
   const push = (): void => {
+    // `started` records that the scanner is mid-word. A word made ONLY of quoted runs sets
+    // it at the run's OPENING quote (below), not by contributing a character: `"a b"` is one
+    // empty-quoted-delimited word whose fragments are all run bytes, and a gate that only
+    // literal bytes set would drop the whole word here — and with it its run provenance.
     if (!started) return;
     words.push(cur.text);
     if (cur.hadExpansion && firstUnresolved === -1) firstUnresolved = words.length - 1;

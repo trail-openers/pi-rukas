@@ -71,6 +71,7 @@ import {
   bareVerb,
   commandSegments,
   forgeSubcommand,
+  hasInertPlaceholder,
   isBodyFlag,
   isReadOnlyVerb,
   parseApiCall,
@@ -100,9 +101,33 @@ export type { ForgeCli } from "./bash-api-policy.ts";
 /**
  * The same judgement for one `api` segment, carrying the grammar's own report that a
  * decisive word (the subcommand, the endpoint, the verb) was unreadable.
+ *
+ * The two views of a command line disagree about the glued run in a useful way: the
+ * tokenised view blanks it (`/projects/1/issues∆`), and the raw view keeps the bytes the
+ * shell is going to hand the CLI (`/projects/1/issues POST`). So the inert verdict is
+ * asked of BOTH: either view holding a blanked run in a decisive position of a call that
+ * names an issues collection is enough to hold the command, and the raw view keeps the
+ * collection name the tokenised view blanked away.
  */
 function segmentPosts(api: ForgeApi): boolean {
   const call = parseApiCall(api.argv, api.quoted);
+  // A blanked run where the CLI reads the verb is not a read this session can vouch for,
+  // and the shape it covers is the glued run: `glab api /projects/1/issues" POST"` is ONE
+  // word to bash, so the CLI receives `/projects/1/issues POST` — a real POST to the
+  // collection — while the classifier's word reads `/projects/1/issues∆`. The verb, a
+  // child endpoint, a method flag or a body flag sat inside the run the door blanked, so
+  // no word has to name issues and no tail has to match: the bytes that would have
+  // answered were erased before the walk ran. Asked before the tail test, because the
+  // tail test's "no match, not an issue call" is exactly the wrong answer here.
+  if (call.inertDecisive) return true;
+  // A wholly-quoted run whose content is more than one word is a whole call squeezed into
+  // one argument (`glab api "/projects/1/issues/7/move"`): bash hands the CLI the single
+  // word `/projects/1/issues/7/move`, and `glab api` reads the word after a path as its
+  // POSITIONAL verb — so the CLI is POSTing a child endpoint that files an issue. The door
+  // must keep a quoted PATH (`glab api '/projects/1/issues'`, what `glab api --help`
+  // documents), and the tokenizer reads both as paths, so the word carries no mark: the
+  // whitespace inside it is the only fact that separates them. Held, not judged on the
+  // fragment that happens to look like a path.
   // An unreadable word where the PATH belongs reads as "no endpoint", and "no endpoint"
   // is how the tail test says "not an issue call". The CLI receives the variable's
   // value at that exact position, so the call is refused whenever its OWN words name an
@@ -111,7 +136,14 @@ function segmentPosts(api: ForgeApi): boolean {
   // quoted `--jq` filter, a field's value) marks nothing, so the doctrine's backlog read
   // with a filter still runs.
   if (call.endpoint === undefined && (api.unresolved || call.unresolved)) {
-    return apiNamesCollection(api);
+    return (
+      apiNamesCollection(api, api.inertVerb) ||
+      // The other blanked shape: the walk found an endpoint word whose bytes it could not
+      // read (a glued run left it as `…/issues∆`), so the tail test matches nothing and
+      // the fail-closed question is the one asked here — does a word the door DID read
+      // name an issues collection?
+      (call.inertDecisive && apiNamesCollection(api, api.inertVerb))
+    );
   }
   // The same fail-closed question for the OTHER unreadable shape: the walk found an
   // endpoint word it could not read, so it kept the bytes that made it unreadable and
@@ -128,9 +160,16 @@ function segmentPosts(api: ForgeApi): boolean {
  * fills in. Field flags are skipped: their names are an issue's FIELDS, and a variable in
  * a field position says nothing about the endpoint. Method flags and their operands are
  * skipped for the same reason — `POST` is not a path.
+ *
+ * `verb` skips one more word: when the word the walk would have taken as the VERB is
+ * itself the unreadable one (`glab api "$EP" POST -f title=x`), a bare verb is not a path
+ * and the collection cannot be named by it. Without the skip, a call whose endpoint nobody
+ * read would be refused on the strength of its own verb word.
  */
-function apiNamesCollection(api: ForgeApi): boolean {
+function apiNamesCollection(api: ForgeApi, skipVerb: boolean): boolean {
   let expectingOperand = false;
+  let seenEndpoint = false;
+  let verb = skipVerb;
   for (const t of api.argv) {
     if (t === "") continue;
     if (expectingOperand) {
@@ -142,6 +181,13 @@ function apiNamesCollection(api: ForgeApi): boolean {
       continue;
     }
     if (bareVerb(t) !== undefined) continue;
+    // The first bare non-verb word is the endpoint; the one after it is the positional
+    // verb (`glab api <path> POST`), and a verb never names a collection.
+    if (verb && seenEndpoint) {
+      verb = false;
+      continue;
+    }
+    seenEndpoint = true;
     // Both shapes of an unreadable endpoint, and both are this walk's business. A
     // WHOLLY-quoted endpoint arrives with its quotes as bytes only on the argv arm
     // (`execFile` sends them), and `pathToken` is the same reading `verdict` applies —
@@ -231,7 +277,6 @@ function pathFragment(inner: string): string | undefined {
 
 /** A quoted run whose whole content is a literal word (a verb, a flag name, a path). */
 const WORD_LIKE = /^[A-Za-z0-9._-]+$/;
-
 /**
  * The policy for one `api` segment: the CLI, subcommand and `api` arguments, or
  * undefined when the segment names no forge CLI or a subcommand that is not `api`.
@@ -295,8 +340,16 @@ export function createsIssueViaRest(command: string, argv?: string[]): string | 
       if (segmentPosts(api)) return `${api.cli} api`;
       // Fail closed on a decisive word the grammar could not read: `execFile` gets those
       // bytes verbatim, so a call whose readable words name a collection is not a read
-      // this session can vouch for.
-      if ((api.unresolved || parseApiCall(api.argv, true).unresolved) && apiNamesCollection(api)) {
+      // this session can vouch for. `unreadableEndpoint` is the same question for the shape
+      // that leaves NO blank behind — a decisive token whose quote bytes the CLI receives,
+      // so the endpoint it will use is not a word this session read.
+      if (
+        (api.unresolved ||
+          api.unreadableEndpoint ||
+          parseApiCall(api.argv, true).unresolved ||
+          parseApiCall(api.argv, true).inertDecisive) &&
+        apiNamesCollection(api, api.inertVerb)
+      ) {
         return `${api.cli} api`;
       }
     }
@@ -320,11 +373,26 @@ export function createsIssueViaRest(command: string, argv?: string[]): string | 
       continue;
     }
     if (segmentPosts(api)) {
-      const path = api.argv.find(
-        (t) => !t.startsWith("-") && t.length > 0 && bareVerb(t) === undefined,
-      );
+      const path = firstEndpointWord(api.argv);
       return `${api.cli} api ${pathToken(path ?? "")}`.trim();
     }
+  }
+  return undefined;
+}
+
+/**
+ * The word to name the call by: the endpoint, which is the first bare non-verb word the
+ * grammar's walk takes as the path.
+ *
+ * A blanked run is never that word — its bytes were erased, so printing it would name the
+ * refusal on a placeholder — and the word after the endpoint is a positional verb, not a
+ * path. Both are skipped so the reason string always carries a real endpoint.
+ */
+function firstEndpointWord(argv: readonly string[]): string | undefined {
+  for (const t of argv) {
+    if (t.startsWith("-") || t.length === 0 || bareVerb(t) !== undefined) continue;
+    if (hasInertPlaceholder(t)) continue;
+    return t;
   }
   return undefined;
 }
