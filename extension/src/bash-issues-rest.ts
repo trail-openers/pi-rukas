@@ -201,6 +201,8 @@ export function parseApiCall(argv: string[]): ApiCall {
     const t = argv[i] ?? "";
     if (t === "" || INERT.has(t)) continue;
     if (!t.startsWith("-")) {
+      // A token that spells an HTTP verb is the method wherever it sits (glab takes
+      // it positionally); anything else is the endpoint the walk is looking for.
       const verb = bareVerb(t);
       if (verb !== undefined) {
         method = verb;
@@ -211,7 +213,13 @@ export function parseApiCall(argv: string[]): ApiCall {
     }
     const flag = methodFlagOf(t);
     if (flag !== undefined) {
-      const m = methodOf(flag, t, argv[i + 1]);
+      const nxt = argv[i + 1];
+      // A quoted method reaches here as one INERT token, and a flag whose operand
+      // was inert states NO method — an agent that writes `-X "POST"` has not told
+      // `glab api` to post, and glab sends what it always sends: a GET. Claiming the
+      // inert token as the value would read a quoted verb as a method word, which is
+      // the direction the quoted-token rule must not move in.
+      const m = methodOf(flag, t, nxt !== undefined && INERT.has(nxt) ? undefined : nxt);
       if (m.method !== undefined) method = m.method;
       i += m.span - 1;
       continue;
