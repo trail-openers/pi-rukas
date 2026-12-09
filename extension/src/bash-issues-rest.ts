@@ -63,9 +63,11 @@ import {
   bareVerb,
   commandSegments,
   forgeSubcommand,
+  isBodyFlag,
   isReadOnlyVerb,
   parseApiCall,
   programName,
+  takesOperand,
   tokenisedSegments,
 } from "./bash-api-argv.ts";
 import { INERT, INERT_OTHER, type QuotedRun } from "./bash-argv-tokens.ts";
@@ -157,7 +159,48 @@ export function postsToIssuesCollection(cli: ForgeCli, argv: string[]): boolean 
  * decisive word (the subcommand, the endpoint, the verb) was unreadable.
  */
 function segmentPosts(api: ForgeApi): boolean {
-  return verdict(api.cli, parseApiCall(api.argv), api.unresolved);
+  const call = parseApiCall(api.argv);
+  // An unreadable word where the PATH belongs reads as "no endpoint", and "no endpoint"
+  // is how the tail test says "not an issue call". The CLI receives the variable's
+  // value at that exact position, so the call is refused whenever its OWN words name an
+  // issues collection — asked of the words that were read, because the one that was not
+  // read is the very word being asked about. A word the walk passed over as data (a
+  // quoted `--jq` filter, a field's value) marks nothing, so the doctrine's backlog read
+  // with a filter still runs.
+  if (call.endpoint === undefined && (api.unresolved || call.unresolved)) {
+    return namesCollectionInWords(api);
+  }
+  return verdict(api.cli, call, api.unresolved);
+}
+
+/**
+ * The fallback judgement for a call with no readable path: does any word the classifier
+ * DID read name an issues collection?
+ *
+ * `glab api /projects/1/$(printf issues) -X POST` is the case this exists for — the
+ * readable prefix of the path says "issue", and the unreadable suffix is what the shell
+ * fills in. Field flags are skipped: their names are an issue's FIELDS, and a variable in
+ * a field position says nothing about the endpoint. Method flags and their operands are
+ * skipped for the same reason — `POST` is not a path.
+ */
+function namesCollectionInWords(api: ForgeApi): boolean {
+  let expectingOperand = false;
+  for (const t of api.argv) {
+    if (t === "") continue;
+    if (expectingOperand) {
+      expectingOperand = false;
+      continue;
+    }
+    if (t.startsWith("-")) {
+      expectingOperand = takesOperand(t);
+      continue;
+    }
+    if (bareVerb(t) !== undefined) continue;
+    if (issuesCollectionTail(normalisePath(decodeEndpoint(t)), api.cli) !== undefined) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
