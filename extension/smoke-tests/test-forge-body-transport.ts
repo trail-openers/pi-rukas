@@ -428,9 +428,15 @@ function legacySwitch(name: string): Record<string, string> {
       "…and it reaches the forge — the unguarded baseline the rows above are observed red on",
     );
     // The read-back goes off with it: a stored pointer is no longer a verdict.
+    // Pinned on the command this seam's OWN read-back issues — the MR notes
+    // endpoint (`prCommentsCmd`) or the issue notes list with its page parameter
+    // (`issueCommentsCmd`) — not on a shape that no read of either seam can ever
+    // produce, which would assert nothing at all.
     assert(
-      !calls.some((c) => /notes\?per_page=100/.test(c)),
-      "…and no read-back command is issued with the guarantees off",
+      !calls.some((c) => /merge_requests\/\d+\/notes\"|$\/notes\?per_page=100/.test(c)),
+      `…and no read-back command is issued with the guarantees off (${calls
+        .filter((c) => /per_page=100|merge_requests\/\d+\/notes\"$/.test(c))
+        .join(" | ")})`,
     );
   });
 }
