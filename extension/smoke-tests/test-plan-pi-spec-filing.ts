@@ -37,7 +37,7 @@ import { BODY_BUDGET } from "../src/plan-validate.ts";
 import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
 import {
   DESC,
-  REPO,
+  FILING_ROOT,
   forgeStub,
   installForgeStub,
   installNoPlanCacheStub,
@@ -62,7 +62,7 @@ installNoPlanCacheStub();
   const r = await runPlanPipeline(
     {} as never,
     { descriptor: "add a pi-spec block to the plan driver in extension/src", type: "feature" },
-    REPO,
+    await FILING_ROOT,
   );
   const filed = forgeStub.created[0]?.body ?? "";
   assert(r.filed === true, `pipeline: filed (got filed=${r.filed})`);
@@ -176,7 +176,7 @@ installNoPlanCacheStub();
       provenance: marker,
       context: `Done when:\n${operatorCriteria.map((s) => `- ${s}`).join("\n")}`,
     },
-    REPO,
+    await FILING_ROOT,
   );
   const filed = forgeStub.created[0]?.body ?? "";
   assert(
@@ -379,7 +379,7 @@ installNoPlanCacheStub();
       // fixture about the drafter's clip rather than the block's bound.
       context: `Done when:\n- ${longCriterion}`,
     },
-    REPO,
+    await FILING_ROOT,
   );
   const filed = forgeStub.created[0]?.body ?? "";
   const acSection = filed.split("## Acceptance criteria")[1]?.split("## ")[0] ?? "";
