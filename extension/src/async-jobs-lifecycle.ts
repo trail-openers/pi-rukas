@@ -214,17 +214,23 @@ export function killJob(jobId: string): boolean {
   if (job) {
     job.abort.abort();
     // The abort is the polite half and the child may ignore it: the process this
-    // job launched gets the group kill too, so "killed" means signalled rather
-    // than asked (the child's own exit await bounds how long that takes).
-    killKeyedChild(jobId, "SIGTERM");
+    // job launched gets the group kill too — SIGTERM then SIGKILL through the
+    // kill seam — so "killed" means signalled and escalated, not asked. A bare
+    // SIGTERM here is how a child that traps the signal stayed alive while this
+    // function reported success.
+    killKeyedChild(jobId);
     return true;
   }
   const handle = childHandles.get(jobId);
   if (handle?.kill) {
     handle.kill();
+    // The controller abort is again the polite half. These ids belong to
+    // children that own no job (a lens or adversarial round keyed by its deck
+    // key), so the keyed kill is what actually reaches the process.
+    killKeyedChild(jobId);
     return true;
   }
-  return killKeyedChild(jobId, "SIGTERM");
+  return killKeyedChild(jobId);
 }
 
 /**
@@ -241,13 +247,23 @@ export function jobIsRunning(jobId: string): boolean {
   return jobs.has(jobId);
 }
 
-/** Kill everything in flight. Called from session_shutdown so we don't orphan children. */
+/**
+ * Kill everything in flight. Called from session_shutdown so we don't orphan children.
+ *
+ * The count is the registry's, and so is the abort; the KEYED children are then
+ * swept whatever the job map said. A keyed child is not necessarily a job — a
+ * lens or adversarial round is keyed by its deck key and owns no job row, and the
+ * driver's loop signal for those is never aborted. Gating the sweep on
+ * `jobs.has(key)` left exactly those children alive past a shutdown that had just
+ * reported them dead, which is the orphan this function exists to prevent.
+ */
 export function killAllJobs(): number {
   let n = 0;
   for (const job of jobs.values()) {
     job.abort.abort();
     n++;
   }
+  for (const key of liveKeyedChildIds()) killKeyedChild(key);
   return n;
 }
 
@@ -264,7 +280,12 @@ export function killAllJobs(): number {
 export function killJobs(keys: readonly string[]): number {
   let n = 0;
   for (const key of keys) {
-    if (jobs.has(key) && killJob(key)) n++;
+    // `killJob` answers for the id whether or not a job row exists: an id the
+    // agent list shows can be a keyed child that owns no job (a lens or an
+    // adversarial round keyed by its deck key). Requiring the row here made
+    // stop-all report nothing killed for rows it had just drawn, and left every
+    // one of those children running.
+    if (killJob(key)) n++;
   }
   return n;
 }

@@ -17,6 +17,7 @@ import * as dispatchDeck from "./dispatch-deck.ts";
 import { extractFindings } from "./lens-findings-extract.ts";
 import { isProviderContextLengthFailure } from "./lens-provider-cause.ts";
 import { failedLensRow } from "./lens-review-child-failure.ts";
+import { lensRetryAllowed } from "./lens-review-child-kill-cause.ts";
 import { deliverLensSteer } from "./lens-review-child-stdin.ts";
 import { lensPromptFor } from "./lens-review-format.ts";
 import { NO_TEXT_PLACEHOLDER } from "./lens-review-incomplete.ts";
@@ -261,6 +262,10 @@ export async function runLensChild(opts: {
   // it up in childHandles, so a steer is possible from the moment onStdin
   // fires and is a no-op once the child has exited.
   let lensStdin: Writable | undefined;
+  // The child the current attempt registered under `deckKey`; the finally drops
+  // only this handle's keyed entry, so a retry's teardown cannot delete the
+  // entry its successor just took.
+  let lensKeyedChild: import("node:child_process").ChildProcess | undefined;
   // This lens's own abort, linked to the batch signal, so dispatch_kill
   // <deckKey> stops one hung lens (and its retries) without the whole batch.
   const kill = new AbortController();
@@ -318,6 +323,7 @@ export async function runLensChild(opts: {
               // The child handle too: a kill of the deck key signals the process,
               // not only the controller the child may ignore.
               registerChildHandle(deckKey, stdin, slowLabel, slowRole, () => kill.abort(), child);
+              lensKeyedChild = child;
               // #952 — capture the handle for the onSteer closure below.
               lensStdin = stdin;
             },
@@ -346,18 +352,7 @@ export async function runLensChild(opts: {
       // ~4 M input tokens charged for nothing) and the review still returned
       // REVIEW_INCOMPLETE. The retry loop exists for transient causes; this one
       // is not transient and does not get a budget spent on it.
-      if (
-        result &&
-        (result.killCause === "loop" ||
-          result.killCause === "token-budget" ||
-          result.killCause === "child-bound" ||
-          result.killCause === "review-skill-reread" ||
-          result.killCause === "no-progress" ||
-          // #2644 — a lens whose model request hung and was ended by the step's stall lever is
-          // the least transient death on this list: re-spawning it pays for the same hung request
-          // up to three more times and the review still comes back incomplete.
-          result.killCause === "stall")
-      ) {
+      if (result && !lensRetryAllowed(result)) {
         break;
       }
       // ── #2261: a provider refusal of THIS prompt for its size joins the
@@ -399,7 +394,7 @@ export async function runLensChild(opts: {
     dispatchDeck.clearEntry(deckKey);
     stopSlow.stop();
     childHandles.delete(deckKey);
-    unregisterKeyedChild(deckKey);
+    if (lensKeyedChild !== undefined) unregisterKeyedChild(deckKey, lensKeyedChild);
     runOpts.signal?.removeEventListener("abort", onBatchAbort);
   }
 

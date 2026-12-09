@@ -25,6 +25,7 @@ import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
 import * as sessionAutosave from "./session-autosave.ts";
 import { feedSlowProgress } from "./slow-notice.ts";
+import { registerKeyedChild, unregisterKeyedChild } from "./spawn-kill.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -62,14 +63,24 @@ function releaseBatchMember(
   jobId: string,
   stop: () => void,
   settle: "finished" | "failed" | "killed",
+  member?: BatchMemberJobState,
 ): void {
   stop();
   // kill() only exists for a child that actually spawned and registered a
   // handle; a member whose work never started a child must not reach for one.
-  if (childHandles.has(jobId)) {
+  const hadHandle = childHandles.has(jobId);
+  if (hadHandle) {
     childHandles.get(jobId)?.kill?.();
     childHandles.delete(jobId);
   }
+  // The keyed child goes with the handle. It is dropped by handle when this
+  // member knows which process it spawned, and only by key for a member that
+  // never reached the spawn (nothing can have taken its key, and there is no
+  // handle to compare against). A member that spawned a child must never drop a
+  // key it does not own — that is how a running child became the unkillable one.
+  if (member?.child !== undefined) unregisterKeyedChild(jobId, member.child);
+  else if (hadHandle) unregisterKeyedChild(jobId);
+  else if (jobs.has(jobId)) unregisterKeyedChild(jobId);
   // Only for a member that really registered in the registry.
   if (jobs.has(jobId)) {
     clearJobIssues(jobId);
@@ -300,7 +311,7 @@ export function startBatch(
           if (memberState.killedBySetupFailure) return;
           memberSlow.hooks.onRawEvent(event);
         },
-        onStdin: (stdin) => {
+        onStdin: (stdin, child) => {
           // Keep the `kill` the registration above installed — dropping it here
           // would silently make a spawned member unkillsble by the teardown.
           const previous = childHandles.get(jobId);
@@ -310,6 +321,11 @@ export function startBatch(
             role: m.role,
             ...(previous?.kill ? { kill: previous.kill } : {}),
           });
+          // The process, beside the stdin: without this the only handle a kill
+          // of this member has is the controller abort its own child may ignore
+          // (see `liveByKey` in spawn-kill.ts).
+          memberState.child = child;
+          registerKeyedChild(jobId, child);
         },
         jobId,
       };
@@ -324,14 +340,14 @@ export function startBatch(
           (result) => {
             if (memberState.killedBySetupFailure) return;
             // #916 — the settle outcome for the live view (member finished).
-            releaseBatchMember(jobId, memberSlow.stop, "finished");
+            releaseBatchMember(jobId, memberSlow.stop, "finished", memberState);
             sessionAutosave.recordOutcome(result.ok);
             memberResults.push({ jobId, label: m.label, result });
           },
           (err: Error) => {
             if (memberState.killedBySetupFailure) return;
             // #916 — settle outcome for the live view (member rejected).
-            releaseBatchMember(jobId, memberSlow.stop, "failed");
+            releaseBatchMember(jobId, memberSlow.stop, "failed", memberState);
             sessionAutosave.recordOutcome(false);
             memberResults.push({
               jobId,
@@ -388,7 +404,7 @@ export function startBatch(
           started.state.killedBySetupFailure = true;
           // One call, the same release the settle handlers use — so the three
           // sites cannot disagree about which surfaces a member was on.
-          releaseBatchMember(started.jobId, started.stop, "failed");
+          releaseBatchMember(started.jobId, started.stop, "failed", started.state);
         } catch (memberErr) {
           traceWarn(
             `async batch ${batchId} member ${started.jobId} cleanup failed: ${String(memberErr)}`,

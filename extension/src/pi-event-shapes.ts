@@ -190,10 +190,16 @@ export interface SpawnOptions extends WriteFenceOpt {
    * The handle's lifetime is the child's lifetime. spawnSpecialist closes
    * stdin on agent_end (done-detection) or process exit; downstream code
    * MUST handle EPIPE / closed-stream errors gracefully.
+   *
+   * The `child` parameter is REQUIRED rather than optional: an optional one is
+   * satisfied by a callback that simply drops it, and the registry that maps a
+   * dispatch id to the process it launched then stays empty — a kill of that id
+   * reports success over a running child. Required, a producer that stops
+   * passing the handle is a type error at the call site.
    */
   onStdin?: (
     stdin: import("node:stream").Writable,
-    child?: import("node:child_process").ChildProcess,
+    child: import("node:child_process").ChildProcess,
   ) => void;
   /**
    * #543 F2/F6 — steer callback for driver-owned caps. Called with the steer

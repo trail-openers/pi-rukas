@@ -22,15 +22,34 @@
  * shutdown()` whose listener returns without yielding (`exit-cause.ts`): with our listener queued
  * behind that one, an in-flight request that wedges can leave the loop running after EOF, and an
  * unbound wait is the same hang this module exists to end. A child that honoured SIGTERM never
- * reaches the second signal — `child.kill()` targets the leader alone, so escalation must not be
- * the ordinary outcome.
+ * reaches the second signal — a lone `child.kill()` targets the leader alone, so escalation must not
+ * be the ordinary outcome. Both signals go through `signalChildTree` (spawn-kill.ts), so a child
+ * that leads its own group loses its grandchildren with it: a detached child whose group kept
+ * writing into a worktree is the incident this module exists to end.
  *
  * The two waits are the only reason the module is not a one-line `on("end")`:
  * Pi's shutdown can be slower than a grace, so SIGTERM goes out only after the
  * channel has been at EOF for the grace, and SIGKILL only when the child still
  * had not exited a grace after THAT.
+ *
+ * Two things scope the arm, both from the same worry — that this last resort
+ * should never be what ends a healthy dispatch:
+ *
+ *  - it arms only for a child that LEADS its own process group (`leadsGroup`).
+ *    A signal from here is worth paying for only when the parent could not
+ *    otherwise reach the child's tree, and that is exactly the group shape. A
+ *    child sharing the terminal's foreground group is reachable by the ordinary
+ *    kill paths and by Ctrl-C, and arming a second killer for it puts a live
+ *    child at risk for a pipe event that says nothing about its driver.
+ *  - `noteParentClose(child)` (spawn-stdin-close.ts) marks a PARENT-ordered
+ *    close of our own writable half (spawn's `endStdin`, which every normal
+ *    dispatch runs on `agent_end`). A channel event that arrives while that
+ *    mark is fresh is a courtesy and not a lost driver, and the arm does not
+ *    signal for one.
  */
 import type { ChildProcess } from "node:child_process";
+import { closeExcuses } from "./spawn-stdin-close.ts";
+import { signalChildTree } from "./spawn-kill.ts";
 import { childHasExited } from "./spawn-support.ts";
 
 /**
@@ -61,7 +80,15 @@ export function armParentChannelExit(
   graceMs: number = PARENT_CHANNEL_GRACE_MS,
 ): void {
   if (child.stdin === null || armed.has(child.stdin)) return;
+  // The grace is a BOUND, and `setTimeout` treats 0, NaN, a negative and an
+  // overflowing value as "fire on the next tick" — the opposite of a bound, and
+  // the shape that SIGKILLs a live child the instant its pipe closes. A caller
+  // that passes a computed grace (a config read, an arithmetic slip) gets the
+  // shipped default for anything that is not a positive finite number.
+  const grace = Number.isFinite(graceMs) && graceMs > 0 ? graceMs : PARENT_CHANNEL_GRACE_MS;
   armed.add(child.stdin);
+  // The arm is per stdin and the courtesy mark is per child; `closeExcuses`
+  // reads the mark off the child this listener belongs to.
   // Two handles, one per half of the escalation. They are kept apart rather than
   // one reassigned timer because the two arms have different rules: `exit` clears a
   // SIGTERM that has not gone out yet, but never un-signals a child the SIGTERM has
@@ -81,19 +108,17 @@ export function armParentChannelExit(
   // and both listeners share it, so a `close` that follows an `end` cannot double-signal.
   const onLostChannel = (): void => {
     if (gone() || term !== undefined || kill !== undefined) return;
+    if (closeExcuses(child, Date.now())) return;
     term = setTimeout(() => {
       term = undefined;
-      if (gone()) return;
-      // The child's own leader, not its group: the group is the parent's to signal
-      // (`killProcessTree`), and this arm is a last resort for one process that has
-      // lost the only driver that could talk to it.
-      child.kill("SIGTERM");
+      if (gone() || closeExcuses(child, Date.now())) return;
+      signalChildTree(child, "SIGTERM");
       kill = setTimeout(() => {
         kill = undefined;
         if (gone()) return;
-        child.kill("SIGKILL");
-      }, graceMs);
-    }, graceMs);
+        signalChildTree(child, "SIGKILL");
+      }, grace);
+    }, grace);
   };
   // The handle is one-way: once EOF has been seen the SIGTERM is owed, so `exit`
   // clears what has not fired and never un-signals a child mid-shutdown.

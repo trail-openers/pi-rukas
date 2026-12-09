@@ -134,6 +134,10 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
     // #1827 — set true by the spawn the first time one of the reviewer's
     // killing bounds (the re-read kill, the post-verdict stop) arms.
     let boundArmed = false;
+    // The child THIS round registered under `deckKey`, kept so the finally drops
+    // only its own keyed entry (a later round's child must survive an earlier
+    // round's teardown).
+    let keyedChild: import("node:child_process").ChildProcess | undefined;
     const onLoopAbort = () => kill.abort();
     if (signal.aborted) kill.abort();
     else signal.addEventListener("abort", onLoopAbort, { once: true });
@@ -237,9 +241,8 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
               stdin,
             });
             // #799 — also registered under the deck key (steer from the peek id).
-            // The child handle is the fourth reason: a kill of the deck key has to
-            // reach the process, not just abort a controller the child may ignore.
             registerChildHandle(deckKey, stdin, label, role, () => kill.abort(), child);
+            keyedChild = child;
           },
         },
       );
@@ -249,7 +252,11 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
       stopSlow.stop();
       dispatchDeck.clearEntry(deckKey);
       childHandles.delete(deckKey);
-      unregisterKeyedChild(deckKey);
+      // Only the child THIS round registered: the key is shared across the loop's
+      // rounds and a finally from an old round must not drop a newer child's
+      // entry (see `unregisterKeyedChild`).
+      if (keyedChild !== undefined) unregisterKeyedChild(deckKey, keyedChild);
+      keyedChild = undefined;
       setOrchestratorActiveChild(orchestratorJobId, null);
     }
   };

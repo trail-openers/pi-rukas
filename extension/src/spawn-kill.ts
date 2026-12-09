@@ -81,11 +81,25 @@ const liveGroups = new Set<ChildProcess>();
  */
 const liveByKey = new Map<string, ChildProcess>();
 
-/** Signal the process group this key's live child leads, or its leader alone. */
-export function killKeyedChild(key: string, signal: NodeJS.Signals): boolean {
+/**
+ * Signal the process group this key's live child leads, or its leader alone.
+ *
+ * The escalation is the reason this exists beside `signalChildTree`: a child
+ * that traps SIGTERM is not stopped by being asked politely, and a caller that
+ * reports "killed" after one ignorable signal is the failure this module keeps
+ * being called for. `killProcessTree` is the seam every supervisor kill ends at
+ * (its jsdoc is the contract), and a keyed kill is the same act aimed at a key
+ * instead of a handle, so it goes through the same seam: notify, group
+ * decision, SIGTERM, SIGKILL after the policy's grace.
+ */
+export function killKeyedChild(key: string): boolean {
   const child = liveByKey.get(key);
   if (child === undefined) return false;
-  signalChild(child, signal, isGroupChild(child));
+  // There is exactly one intent on this surface — end the child — and that is
+  // what the seam below performs: seam notify, the group decision, SIGTERM,
+  // then SIGKILL after the policy's grace. A bare signal here was the bug: a
+  // child that traps SIGTERM stayed alive while the caller was told "killed".
+  killProcessTree(child);
   return true;
 }
 
@@ -93,14 +107,48 @@ export function killKeyedChild(key: string, signal: NodeJS.Signals): boolean {
  * Record a child as the live child of one registry key (see `liveByKey`). The
  * call site is the spawn's own stdin hand-off, so the key is one the kill surface
  * already accepts; `unregisterKeyedChild` clears it when the dispatch settles.
+ *
+ * A LIVE INCUMBENT IS KEPT, not replaced (the same rule `startBatch` applies to
+ * `childHandles`): a second registration under a key that still names a running
+ * child would silently make the first child unkillable — nobody would hold its
+ * handle and a kill of the key would reach the newcomer. The loser of the
+ * collision is reported by `false` so the caller can log it; the incumbent stays
+ * reachable. An incumbent that has already exited is a corpse and is replaced.
  */
-export function registerKeyedChild(key: string, child: ChildProcess): void {
+export function registerKeyedChild(key: string, child: ChildProcess): boolean {
+  const incumbent = liveByKey.get(key);
+  if (incumbent !== undefined && incumbent !== child && stillRunning(incumbent)) return false;
   liveByKey.set(key, child);
+  // A child that exits on its own leaves nothing to signal, and a key whose
+  // entry outlives its process is a stale target: a later kill of the key would
+  // report success over a corpse and hide a real child that registered under
+  // the same key in the meantime.
+  child.once("exit", () => {
+    if (liveByKey.get(key) === child) liveByKey.delete(key);
+  });
+  return true;
 }
 
-/** Drop a key's live child — the dispatch settled, so there is nothing to signal. */
-export function unregisterKeyedChild(key: string): void {
+/** Has this child not exited yet? (`exitCode`/`signalCode` are set by the exit.) */
+function stillRunning(child: ChildProcess): boolean {
+  return child.exitCode === null && child.signalCode === null;
+}
+
+/**
+ * Drop a key's live child — the dispatch settled, so there is nothing to signal.
+ *
+ * `expectedChild` is the caller's OWN handle and the entry is deleted only when
+ * the map still holds that handle. Without it, a late settle from an old
+ * dispatch deleted the entry a NEWER child had just registered under the same
+ * key, and the newer child — the one still running — became unkillable. A caller
+ * that passes nothing (a test's registry drain) drops the key whatever it holds.
+ */
+export function unregisterKeyedChild(key: string, expectedChild?: ChildProcess): boolean {
+  const current = liveByKey.get(key);
+  if (current === undefined) return false;
+  if (expectedChild !== undefined && current !== expectedChild) return false;
   liveByKey.delete(key);
+  return true;
 }
 
 /** The keys with a live child — the drain set a test's registry reset uses. */
@@ -141,6 +189,21 @@ function signalChild(child: ChildProcess, signal: NodeJS.Signals, processGroup: 
   } catch {
     // Leader already reaped — nothing left to signal.
   }
+}
+
+/**
+ * One signal, delivered the way a kill of this child has always been delivered:
+ * to the whole group when the child leads one, and to the leader handle
+ * otherwise (the same decision `killProcessTree` makes, read from the same
+ * registration).
+ *
+ * Exported for the callers that owe a single named signal rather than the
+ * SIGTERM→SIGKILL sequence — the parent-channel arm, which has its own two
+ * waits and must not be handed a third. A caller that reaches for this instead
+ * of `child.kill` is a caller that stops orphaning grandchildren.
+ */
+export function signalChildTree(child: ChildProcess, signal: NodeJS.Signals): void {
+  signalChild(child, signal, isGroupChild(child));
 }
 
 /**

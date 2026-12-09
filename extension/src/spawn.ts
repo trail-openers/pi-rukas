@@ -21,6 +21,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { preflightChildGuards } from "./child-guards.ts";
 import { armParentChannelExit } from "./child-parent-channel.ts";
+import { parentEndStdin } from "./spawn-stdin-close.ts";
 import { ChildProgress } from "./child-progress.ts";
 import { withHostSpawnSlot } from "./host-spawn-slots.ts";
 import { type ResolvedModelChoice, resolveModel } from "./models.ts";
@@ -191,9 +192,9 @@ async function spawnSpecialistInner(
   // an uncaughtException. Must precede onStdin.
   attachStdinErrorGuard(child.stdin, spec.role);
   // A child whose parent pipe closed has no driver left to answer: EOF on the RPC
-  // stdin ends it, on a bound (child-parent-channel.ts). Armed next to the stdin
-  // guard so the same handle carries both halves of "this pipe is dead".
-  armParentChannelExit(child);
+  // stdin ends it, on a bound (child-parent-channel.ts), and only for a group
+  // leader — the shape no other kill path can reach (its jsdoc is the rule).
+  if (leadsGroup) armParentChannelExit(child);
   const start = Date.now();
   // Bounded per-spawn buffers: unbounded `events[]` / `stderr +=` accumulators
   // caused parent OOM at ~3.7GB during long /work cycles (V8 SlowFlatten on the
@@ -239,7 +240,7 @@ async function spawnSpecialistInner(
   // its two read seams are `createPromptCompletion`'s (spawn-segments.ts, §12 cap):
   // a double `agent_end` completes once, and the bound's reap arms off the same flag.
   const prompt = createPromptCompletion({
-    endStdin: () => child.stdin?.end(),
+    endStdin: parentEndStdin(child),
     onReported: () => childBound.onReported(), // #1521: reap it if it does not exit
   });
   // #1827 — one-way flag: a KILLING bound has armed, so the four advisory steer
