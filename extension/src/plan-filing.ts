@@ -49,8 +49,8 @@ import {
 import type { FileIssueOpts, NormalizedIssue } from "./forge-types.ts";
 import type { Forge } from "./forge.ts";
 import { planFiledBodies, utf8Bytes } from "./plan-body-budget.ts";
-import { PROVENANCE_MARKER_PREFIX } from "./plan-provenance.ts";
 import { discardKeptSpec, planRunSuffix, writeKeptClaim, writeKeptSpec } from "./plan-kept-spec.ts";
+import { PROVENANCE_MARKER_PREFIX } from "./plan-provenance.ts";
 import { trace } from "./trace.ts";
 import { resolveCycleForge } from "./work-driver-forge-ctx.ts";
 
