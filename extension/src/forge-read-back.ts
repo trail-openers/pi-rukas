@@ -112,13 +112,63 @@ export async function readStoredIssueBody(
 }
 
 /**
- * The newest comment's stored body, read back after a post.
+ * The comment rows of a thread read, in either shape the forges answer.
+ *
+ * GitHub answers one object carrying `comments`; GitLab's notes endpoint answers a
+ * bare array. The two shapes are read apart rather than guessed at from the forge,
+ * because a forge that answers the other shape is reported unconfirmed rather than
+ * compared against nothing. `undefined` means "no thread was read" — never "a thread
+ * of none", which is an empty array and means the same to the caller's rule as any
+ * other read that found no text.
+ */
+function commentRows(forge: ForgeType, stdout: string): string[] | undefined {
+  const trimmed = stdout.trim();
+  let rows: unknown[] | undefined;
+  if (trimmed.startsWith("[")) {
+    try {
+      rows = asArray(stdout);
+    } catch {
+      return undefined;
+    }
+  } else {
+    const o = row(stdout);
+    const carried = o === undefined ? undefined : o.comments;
+    if (!Array.isArray(carried)) return undefined;
+    rows = carried;
+  }
+  const bodies: string[] = [];
+  for (const r of rows) {
+    // GitLab names a note's text `body` too, but its author/ids are snake_case, so
+    // the row still goes through the forge's own mapper for the text it keeps.
+    const body =
+      forge === "gitlab" && typeof r === "object" && r !== null
+        ? safeGlCommentBody(r as Record<string, unknown>)
+        : storedField(r, "body");
+    if (typeof body === "string") bodies.push(body);
+  }
+  return bodies;
+}
+
+/** A GitLab note row's text, or `undefined` for a row the mapper cannot read. */
+function safeGlCommentBody(raw: Record<string, unknown>): string | undefined {
+  try {
+    return mapGlComment(raw).body;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The stored bodies of this post's thread, read back after the post.
  *
  * The list builders are the adapter's own, so the read is the same command the
- * idempotency check issues — one shape, one set of fixtures. Both forges order the
- * thread oldest first, so the last row is the comment this post created; a thread
- * whose newest row is not a text row answers `undefined` (unconfirmed) rather than
- * comparing the post against somebody else's comment.
+ * idempotency check issues — one shape, one set of fixtures. It returns the WHOLE
+ * page's texts, not the newest row: an author who posts while this write is being
+ * confirmed puts their own row on top of the thread, and a rule that compared only
+ * the last row would report our good post as a failed write — a false failure whose
+ * cost is the retry, which publishes the same text twice. The caller decides; a
+ * thread with no text rows answers `undefined` (unconfirmed), never a comparison
+ * against somebody else's comment.
  */
 export async function readStoredNewestComment(
   forge: ForgeType,
@@ -131,32 +181,14 @@ export async function readStoredNewestComment(
   // fail, and a failed read is an unconfirmed post, never a failed one; so the read
   // that answers "what did you store?" gets the larger bound the thread itself needs.
   maxBuffer = 4 * 1024 * 1024,
-): Promise<string | undefined> {
+): Promise<string[] | undefined> {
   const cmd =
     target === "issue" ? cmds.issueCommentsCmd(forge, number) : cmds.prCommentsCmd(forge, number);
   return run(
     cmd,
     (stdout) => {
-      // GitHub answers one object carrying `comments`; GitLab's notes endpoint
-      // answers a bare array. The two shapes are read apart rather than guessed at
-      // from the forge, because a forge that answers the other shape is reported
-      // unconfirmed rather than compared against nothing.
-      const trimmed = stdout.trim();
-      if (trimmed.startsWith("[")) {
-        try {
-          const rows = asArray(stdout);
-          if (rows.length === 0) return undefined;
-          return forge === "gitlab"
-            ? mapGlComment(rows[rows.length - 1]).body
-            : storedField(rows[rows.length - 1], "body");
-        } catch {
-          return undefined;
-        }
-      }
-      const o = row(stdout);
-      const rows = o === undefined ? undefined : o.comments;
-      if (!Array.isArray(rows) || rows.length === 0) return undefined;
-      return storedField(rows[rows.length - 1], "body");
+      const bodies = commentRows(forge, stdout);
+      return bodies === undefined || bodies.length === 0 ? undefined : bodies;
     },
     { maxBuffer },
   );

@@ -69,7 +69,7 @@ export interface CommentSeamDeps {
    * whose forge cannot be read passes a function that returns `undefined`, which
    * the transport reports as a NAMED SKIP rather than a confirmed write.
    */
-  readStoredComment: () => Promise<string | undefined>;
+  readStoredComment: () => Promise<string[] | undefined>;
   /**
    * #1788 — the forge's public-text check, threaded from `createForge` so a
    * comment posted through this seam is held to the same rule as one posted
@@ -178,10 +178,10 @@ export async function postPrComment(
     // the guarantees off this seam must issue exactly the command it issued before
     // this module existed, which is what makes the switch a baseline rather than a
     // different shape of the same code.
-    let missingRead: Promise<string | undefined> | undefined;
+    let missingRead: Promise<string[] | undefined> | undefined;
     // Memoised so a read-back that reads the thread pays for it once, whatever the
     // reply carried.
-    const threadRead = async (): Promise<string | undefined> => {
+    const threadRead = async (): Promise<string[] | undefined> => {
       if (missingRead === undefined) missingRead = deps.readStoredComment();
       return missingRead;
     };
@@ -194,7 +194,8 @@ export async function postPrComment(
           // text at all: a reply that carried text and disagrees is already a verdict,
           // and re-reading a mutable note a moment later could turn a real disagreement
           // into an agreement. `undefined` therefore means "the reply said nothing".
-          const found = storedTextFromReply(deps.forge, stdout, "body") ?? (await threadRead());
+          const found =
+            storedTextFromReply(deps.forge, stdout, "body") ?? (await threadRead());
           if (found === undefined) throw new Error("the forge gave no stored text for this post");
           return found;
         })

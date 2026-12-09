@@ -102,7 +102,7 @@ export interface ForgeWritesDeps {
 async function confirm(
   writer: BodyWriter,
   sent: string,
-  readStored: () => string | Promise<string>,
+  readStored: () => string[] | Promise<string[]>,
   outcome: string,
 ): Promise<void> {
   // The named mutant switch: with it off, the read-back is not run at all and the
@@ -116,8 +116,19 @@ async function confirm(
   if (back.ok !== true) trace(`${back.reason} (${outcome})`);
 }
 
-/** The stored text of a write whose reply carried none, or the reason there is none. */
-function requireStored(found: string | undefined): string {
+/**
+ * The stored texts a write's confirmation may compare against, or the reason there
+ * are none — thrown, so the transport sees it as the read it could not make.
+ *
+ * The rule the transport applies is satisfied by ANY row of the thread that equals
+ * what was sent — an author who posts while the confirmation is in flight puts their
+ * own row on top of ours, and comparing only one row would call our good post a
+ * failed write. A single stored text (a GitLab write's own reply carries one) is
+ * still just a page of one, and a create whose issue answered no description is a
+ * read that said nothing: a NAMED SKIP, never a create error whose retry files a
+ * duplicate in public.
+ */
+function requireStored(found: string[] | undefined): string[] {
   if (found === undefined) throw new Error("the forge gave no stored text for this write");
   return found;
 }
@@ -148,7 +159,7 @@ async function postBody<T>(
     map: (stdout: string) => T;
     /** The field of a GitLab write's own reply that carries the stored text. */
     replyField?: string;
-    readStored?: () => Promise<string | undefined>;
+    readStored: () => Promise<string[] | undefined>;
   },
 ): Promise<{ mapped: Mapped<T>; reply: string }> {
   if (refusePathTokenBody(body)) throw new Error(pathTokenBodyRefusal(writer, body));
@@ -209,7 +220,7 @@ async function confirmPost(
   writer: BodyWriter,
   body: string,
   reply: string,
-  opts: { replyField?: string; readStored?: () => Promise<string | undefined> },
+  opts: { replyField?: string; readStored?: () => Promise<string[] | undefined> },
 ): Promise<void> {
   const stored =
     opts.replyField === undefined
@@ -219,8 +230,11 @@ async function confirmPost(
   // reply that DID carry some but disagrees is a verdict already, and re-reading a
   // mutable row at a later moment could turn a real disagreement into an agreement —
   // the lie this whole module exists to refuse. So `undefined` means "the reply said
-  // nothing", never "the reply was unreadable".
-  const found = stored === undefined ? await opts.readStored?.() : stored;
+  // nothing", never "the reply was unreadable". The fallback read answers the whole
+  // thread's texts (a single text from a write's own reply is the one row it kept),
+  // and the rule below is satisfied by ANY row that equals what was sent.
+  const found: string[] | undefined =
+    stored === undefined ? await opts.readStored?.() : [stored];
   // The write's own verdict comes first, from the raw bytes: a stored path reference
   // or any other disagreement throws whatever the mapper made of the reply.
   await confirm(writer, body, async () => requireStored(found), "write reported as posted");
@@ -275,15 +289,17 @@ export function forgeWrites(deps: ForgeWritesDeps) {
         // added to — no strip, no redirected config root (see `glabCreateEnv`).
         deps.createEnv,
       );
+      // The created issue read is one call, taken once — the confirmation compares
+      // against those bytes, so a second read would be a second moment the
+      // description may have moved. A read the forge would not ANSWER is a skipped
+      // confirmation (`confirm` names it), never a create error: an issue that
+      // exists must not be reported as one that failed, because the caller's retry
+      // on a create error files a DUPLICATE in public.
+      const stored = await readStoredIssueBody(forge, readRun, created.number);
       await confirm(
         "issue create",
         created.body,
-        async () => {
-          const stored = await readStoredIssueBody(forge, readRun, created.number);
-          if (stored === undefined)
-            throw new Error("the created issue answered with no description to compare");
-          return stored;
-        },
+        () => requireStored(stored === undefined ? undefined : [stored]),
         "issue reported as filed",
       );
       return created;
@@ -299,7 +315,10 @@ export function forgeWrites(deps: ForgeWritesDeps) {
           return mapGlIssue(asRecord(stdout));
         },
         replyField: "description",
-        readStored: () => readStoredIssueBody(forge, readRun, number),
+        readStored: async () => {
+          const stored = await readStoredIssueBody(forge, readRun, number);
+          return stored === undefined ? undefined : [stored];
+        },
       });
       return unwritten("issue edit", posted.mapped);
     },
