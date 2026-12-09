@@ -22,7 +22,6 @@ import type { ForgeArgvCmd } from "./forge-commands.ts";
 import { listIssueComments, listPrComments, postPrComment } from "./forge-comments.ts";
 import type { PublicTextCheck } from "./forge-comments.ts";
 import type { ForgeDetection, ForgeType } from "./forge-detect.ts";
-import { createIssue } from "./forge-issue-create.ts";
 import { type LabelListResult, labelOps } from "./forge-label-ops.ts";
 import { mapIssueListReply, mapIssueSearchReply, mapPrListReply } from "./forge-list.ts";
 import {
@@ -48,9 +47,13 @@ import { checkGithubReadiness, checkGitlabReadiness, composeGlReadiness } from "
 import { listOwnIssueComments } from "./forge-own-comments.ts";
 import { createPullRequest } from "./forge-pr-create.ts";
 import { forgePublishTarget } from "./forge-publish-target.ts";
+import { readStoredNewestComment } from "./forge-read-back.ts";
+import type { ReadBackRun } from "./forge-read-back.ts";
 import { type NormalizedReview, mapReviews } from "./forge-reviews.ts";
+import { forgeWrites } from "./forge-writes.ts";
 import type { VisibilityFn } from "./public-hygiene-visibility.ts";
 import { isFullCommitSha } from "./review-head-sha.ts";
+import { trace } from "./trace.ts";
 import { forgePublishCheck } from "./work-driver-commit-hygiene.ts";
 export type { CiWatchOpts, CiWatchResult, Forge, ForgeExecFn } from "./forge-types.ts";
 export type { NormalizedReview } from "./forge-reviews.ts";
@@ -227,12 +230,33 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
     }
   };
 
+  /**
+   * The body-publishing family (issue create / edit / comment, PR create) lives in
+   * `forge-writes.ts`, which receives the four seams below and returns the methods
+   * this object spreads in. It is a separate module because the two guarantees it
+   * carries — a path-token body refused before any command is built, and the stored
+   * text read back and compared after the write — are the forge layer's own rule
+   * about every body, not one writer's business, and `forge.ts` is at the §12 cap.
+   */
+  const writes = forgeWrites({
+    forge,
+    run,
+    withBodyFile,
+    checkPublicText,
+    // The env the GitLab creates are exec'd with is the run's own, copied and
+    // added to — no strip, no redirected config root (see `glabCreateEnv`). It is
+    // what a create on a private project needs, and `CI=1` plus
+    // `GIT_TERMINAL_PROMPT=0` are what answer "nobody is here".
+    createEnv: () => ({ env: glabCreateEnv() }),
+  });
+
   return {
     forge,
     host: det.host,
     owner,
     repo,
     cwd,
+    ...writes,
 
     // ── Issues ────────────────────────────────────────────────────────────
 
@@ -247,51 +271,17 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
         return mapGlIssue(asRecord(stdout));
       }),
 
-    issueCreate: async (title, body, createOpts) => {
-      // #1788 — title and body are checked before anything is written or exec'd,
-      // so a refused publish touches nothing. A throw here reaches the driver's
-      // existing forge-error handling. What is sent is the CHECKED body, so the
-      // bytes posted are the bytes judged. The per-forge command shape, the body's
-      // route to it and the reply mapping live in `forge-issue-create.ts`, where
-      // the file/argv split is written side by side with the reason for it.
-      const checkedTitle = (await checkPublicText("issue title", title)).text;
-      const checkedBody = (await checkPublicText("issue body", body)).text;
-      return createIssue(
-        forge,
-        checkedTitle,
-        checkedBody,
-        createOpts?.labels ?? [],
-        run,
-        withBodyFile,
-        // The env the GitLab create is exec'd with is the run's own, copied and
-        // added to — no strip, no redirected config root (see `glabCreateEnv`).
-        // Same pair the MR create passes, for the same reason: a create on a
-        // private project needs the operator's login, and `CI=1` plus
-        // `GIT_TERMINAL_PROMPT=0` are what answer "nobody is here".
-        () => ({ env: glabCreateEnv() }),
-      );
-    },
-
-    issueEdit: async (number, body) => {
-      const checkedBody = (await checkPublicText("issue body", body)).text;
-      return withBodyFile(`edit-${number}`, checkedBody, (file) =>
-        run(cmds.issueEditCmd(forge, number, file), (stdout) => {
-          if (forge === "github") return mapGhIssue(asRecord(stdout));
-          return mapGlIssue(asRecord(stdout));
-        }),
-      );
-    },
-
-    issueComment: async (number, body) => {
-      const checkedBody = (await checkPublicText("issue comment", body)).text;
-      return withBodyFile(`comment-${number}`, checkedBody, (file) =>
-        run(cmds.issueCommentCmd(forge, number, file), (stdout) => stdout),
-      );
-    },
-
     issueComments: (number) =>
       listIssueComments(
-        { forge, run, withBodyFile, checkPublicText: NO_PUBLIC_TEXT_CHECK },
+        {
+          forge,
+          run,
+          withBodyFile,
+          checkPublicText: NO_PUBLIC_TEXT_CHECK,
+          // A read seam posts nothing, so it has no stored text to confirm; the
+          // post seam below passes the real read.
+          readStoredComment: () => Promise.resolve(undefined),
+        },
         number,
       ),
     ownIssueComments: (n) => listOwnIssueComments({ forge, run, host: det.host, owner, repo }, n),
@@ -334,27 +324,6 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
 
     prListRaw: (opts) => run(cmds.prListCmd(forge, opts), (stdout) => stdout),
 
-    prCreate: (title, headBranch, body, opts) =>
-      // The public-text checks stay HERE (they are the adapter's publish seam); the
-      // per-forge command shape and its reply mapping live in `forge-pr-create.ts`,
-      // where the gh-shape/GitLab-shape difference is written side by side.
-      checkPublicText("pull request title", title).then((checkedTitle) =>
-        checkPublicText("pull request body", body).then((checkedBody) =>
-          createPullRequest(
-            forge,
-            checkedTitle.text,
-            headBranch,
-            checkedBody.text,
-            opts,
-            run,
-            withBodyFile,
-            // The env the create is exec'd with is the run's own, copied and
-            // added to — no strip, no redirected config root (see `glabCreateEnv`).
-            () => ({ env: glabCreateEnv() }),
-          ),
-        ),
-      ),
-
     prMerge: async (
       number,
       headOid,
@@ -391,16 +360,39 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
     prDiff: (number) => run(cmds.prDiffCmd(forge, number), (stdout) => stdout),
 
     prComments: (number) =>
-      listPrComments({ forge, run, withBodyFile, checkPublicText: NO_PUBLIC_TEXT_CHECK }, number),
+      listPrComments(
+        {
+          forge,
+          run,
+          withBodyFile,
+          checkPublicText: NO_PUBLIC_TEXT_CHECK,
+          // A read seam posts nothing, so it has no stored text to confirm; the
+          // post seam below passes the real read.
+          readStoredComment: () => Promise.resolve(undefined),
+        },
+        number,
+      ),
 
     // #2160 — reviews/approvals. A read, so the public-text check is the
     // explicit no-op the other read seams pass.
     prReviews: (number) =>
       run(cmds.prReviewsCmd(forge, number), (stdout) => mapReviews(forge, stdout)),
 
-    // #775 — post a comment on a PR (the in-process handoff fallback seam).
+    // #775 — post a comment on a PR (the in-process handoff fallback seam). The
+    // confirmation reads the thread back through the same list the adapter's own
+    // `prComments` issues, so a stored-text disagreement names this writer.
     prComment: (number, body) =>
-      postPrComment({ forge, run, withBodyFile, checkPublicText }, number, body),
+      postPrComment(
+        {
+          forge,
+          run,
+          withBodyFile,
+          checkPublicText,
+          readStoredComment: () => readStoredNewestComment(forge, run, "pr", number),
+        },
+        number,
+        body,
+      ),
 
     // ── CI checks ─────────────────────────────────────────────────────────
     // The family lives in forge-checks.ts (500-line seam) and receives this

@@ -10,10 +10,24 @@
  *
  * This module MUST stay free of assertions, top-level execution, and
  * process.exit.
+ *
+ * `mkExec` also answers the read-back rows the forge layer's #2936 write
+ * confirmation asks for. Those are separate keys (`gh issue view N --json
+ * comments`, the GitLab `.../notes` list, `glab issue view N --output json`) so
+ * a test that wants to drive a stored text the write did NOT send can still
+ * inject one; a test that leaves them out gets the honest text below, which is
+ * why the comment fixtures carry the bodies the existing rows post. A read the
+ * fake cannot make answers `""`, which the transport reports as UNCONFIRMED —
+ * never as a stored difference — so a read-back key a test forgot shows up as
+ * a missing row, not as a false failed write.
  */
 
 import type { ForgeDetection } from "../src/forge-detect.ts";
 import type { VerifyExecFn } from "../src/work-driver-git.ts";
+import { bodyEcho } from "./lib/forge-body-echo.ts";
+import { readBackAnswer, readBackIsRead } from "./lib/forge-read-back-model.ts";
+
+export { readBackIsRead } from "./lib/forge-read-back-model.ts";
 
 /**
  * A `mkExec`-style command-substring fake, with a calls array.
@@ -25,18 +39,52 @@ import type { VerifyExecFn } from "../src/work-driver-git.ts";
  */
 export function mkExec(
   o: Record<string, { stdout?: string; stderr?: string; error?: boolean }> = {},
+  readBack?: (cmd: string, argv?: string[]) => string | undefined,
 ): { fn: VerifyExecFn; calls: string[]; opts: Array<Record<string, unknown> | undefined> } {
   const calls: string[] = [];
   const opts: Array<Record<string, unknown> | undefined> = [];
+  // The bodies this fake saw handed to the CLI, oldest first (#2936): a write
+  // records what it carried, and a confirmation read answers with those bytes.
+  const sent: string[] = [];
   const fn: VerifyExecFn = async (cmd, o2) => {
+    // #2936 — the confirmation's baseline is the string the layer handed the
+    // transport, and the fake's own canned stdout is never that string. So the
+    // command that CARRIES a body (a file behind `--body-file` / `--field`, or one
+    // `-d` element) is recorded once, and every confirmation read afterwards answers
+    // with exactly those bytes: agreement means the transport carried the text, and a
+    // command that carried the pointer instead fails its own write — the field run's
+    // defect, visible in the fake. A test that wants a stored text that DISAGREES
+    // keys the read command itself, and its key wins. Recorded at the point the
+    // command is answered (below), so a write whose reply the test made unreadable
+    // never logs bytes the forge never got.
     // An argv call is recorded as `cmd` + its argv, so a fixture can key on the
     // whole command (`mkExec` matches on `cmd` alone, and an argv exec's `cmd` is
     // the bare executable — keying on that would let it collide with every other
     // call to the same binary). The string form is recorded unchanged, so the
     // existing consumers' keys are unaffected.
     const key = o2?.argv ? [cmd, ...(o2.argv as string[])].join(" ") : cmd;
+    const argvFor = o2?.argv as string[] | undefined;
     calls.push(key);
     opts.push(o2 as Record<string, unknown> | undefined);
+    // #2936 — the confirmation reads are answered by the model BEFORE the caller's
+    // canned stdout. A fixture keyed on `glab issue view 42` matches that read as
+    // literally as it matches the row's own `issueView`, and letting the canned row
+    // answer the confirmation would compare the write against a string the fixture
+    // invented — agreement bought from the fixture, not earned from the transport.
+    if (readBack !== undefined) {
+      const modelled = readBackAnswer(key, o, readBack, argvFor, sent);
+      if (modelled !== undefined) return { stdout: modelled };
+    }
+    // #2936 — with no per-test model supplied, the bytes the write carried answer
+    // the confirmation, unless the test named this read itself (its key wins, so a
+    // row can drive a stored text that disagrees).
+    if (readBack === undefined && sent.length > 0 && readBackIsRead(cmd, argvFor)) {
+      const named = Object.keys(o).some((k) => key.includes(k));
+      if (!named) {
+        const modelled = readBackAnswer(key, o, undefined, argvFor, sent);
+        if (modelled !== undefined) return { stdout: modelled };
+      }
+    }
     for (const [k, v] of Object.entries(o)) {
       if (key.includes(k)) {
         if (v.error) {
@@ -44,9 +92,23 @@ export function mkExec(
           e.stderr = v.stderr;
           throw e;
         }
+        // A write records the bytes it was handed, so the read that follows can
+        // answer with them. Only a command that CARRIES a body counts, and only one
+        // whose reply this fake did not carry a body for itself: a read (the view or
+        // the notes list) whose canned reply happens to hold a `body=` / `-d` token is
+        // not somebody publishing a body, and logging it would let a row's own fixture
+        // text masquerade as the forge's stored text. Keyed on the ANSWER, not the
+        // command: a broad key like `glab` matches the write too, and excluding keyed
+        // commands there would leave the write with nothing to record.
+        if (!readBackIsRead(cmd, argvFor) && !/"(body|description)"\s*:/.test(v.stdout ?? "")) {
+          const carried = readBack?.(cmd, argvFor) ?? bodyEcho(cmd, argvFor);
+          if (carried !== undefined) sent.push(carried);
+        }
         return { stdout: v.stdout ?? "", stderr: v.stderr };
       }
     }
+    const back = readBackAnswer(key, o, readBack, argvFor, sent);
+    if (back !== undefined) return { stdout: back };
     return { stdout: "" };
   };
   return { fn, calls, opts };
@@ -105,6 +167,24 @@ export const GH_PR = {
   createdAt: "2026-09-01T00:00:00Z",
   updatedAt: "2026-09-02T00:00:00Z",
 };
+
+/**
+ * `gh issue view N --json comments` / `gh pr view N --json comments` — the
+ * thread the read-back reads after a comment post. The newest row is the last
+ * one, which is the rule `readStoredNewestComment` reads by.
+ */
+export const GH_COMMENTS = {
+  comments: [
+    { id: 1, body: "a comment", html_url: "u1" },
+    { id: 2, body: "pr comment", html_url: "u2" },
+  ],
+};
+
+/** `glab api .../issues/N/notes` — the same thread on the notes endpoint. */
+export const GL_NOTES = [
+  { id: 1, body: "a comment", author: { username: "dev" } },
+  { id: 2, body: "pr comment", author: { username: "dev" } },
+];
 
 /** `gh pr checks N --json name,state,bucket` rows (gh 2.98.0; no isRequired). */
 export const GH_CHECKS = [
@@ -361,102 +441,3 @@ export const GL_MR_LIST = [
     labels: [],
   },
 ];
-
-/**
- * `n` well-formed rows of each list reply, for the cap tests: a list read that
- * answers EXACTLY its page size is the one case the child must be told about,
- * and hand-writing a hundred rows is not how anyone writes that case.
- */
-export function ghIssueRows(n: number): unknown[] {
-  return Array.from({ length: n }, (_unused, i) => ({
-    number: 100 + i,
-    title: `issue ${i}`,
-    state: "OPEN",
-    url: `https://github.com/acme/widget/issues/${100 + i}`,
-  }));
-}
-
-/** `n` `gh pr list` rows. */
-export function ghPrRows(n: number): unknown[] {
-  return Array.from({ length: n }, (_unused, i) => ({
-    number: 100 + i,
-    title: `pr ${i}`,
-    body: "",
-    state: "OPEN",
-    url: `https://github.com/acme/widget/pull/${100 + i}`,
-    headRefName: `feature/issue-${i}`,
-    baseRefName: "main",
-    labels: [],
-  }));
-}
-
-/** `n` `glab issue list` rows (snake_case). */
-export function glIssueRows(n: number): unknown[] {
-  return Array.from({ length: n }, (_unused, i) => ({
-    iid: 100 + i,
-    title: `issue ${i}`,
-    description: "",
-    state: "opened",
-    web_url: `https://gitlab.com/acme/widget/-/issues/${100 + i}`,
-    author: { username: "dev" },
-    labels: [],
-  }));
-}
-
-/** `n` `glab mr list` rows (snake_case). */
-export function glMrRows(n: number): unknown[] {
-  return Array.from({ length: n }, (_unused, i) => ({
-    iid: 100 + i,
-    title: `mr ${i}`,
-    description: "",
-    state: "opened",
-    web_url: `https://gitlab.com/acme/widget/-/merge_requests/${100 + i}`,
-    source_branch: `feature/issue-${i}`,
-    target_branch: "main",
-    author: { username: "dev" },
-    labels: [],
-  }));
-}
-
-/** `gh pr view N --json reviews` — one object carrying `reviews`. */
-export const GH_PR_REVIEWS = {
-  reviews: [
-    {
-      id: 51,
-      author: { login: "reviewer" },
-      state: "APPROVED",
-      body: "LGTM",
-      submittedAt: "2026-09-05T00:00:00Z",
-    },
-    {
-      id: 52,
-      author: { login: "second" },
-      state: "CHANGES_REQUESTED",
-      body: "",
-      submittedAt: "2026-09-05T01:00:00Z",
-    },
-  ],
-};
-
-/** `glab api /projects/:id/merge_requests/:iid/approvals`. */
-export const GL_MR_APPROVALS = {
-  approved_by: [{ user: { username: "reviewer" }, created_at: "2026-09-05T00:00:00Z" }],
-};
-
-/** `gh api /repos/o/r/actions/runs/:id/jobs` rows (snake_case). */
-export const GH_RUN_JOBS = [
-  { id: 7001, name: "build", status: "completed", conclusion: "failure" },
-  { id: 7002, name: "lint", status: "completed", conclusion: "success" },
-];
-
-/** The concatenated failed-job log `gh run view --log-failed` prints. */
-export const GH_RUN_FAILED_LOG = "build  | error: expected 1 to be 2\n";
-
-/** `glab api /projects/:id/pipelines/:pid/jobs` rows. */
-export const GL_PIPELINE_JOBS = [
-  { id: 8001, name: "build", status: "failed" },
-  { id: 8002, name: "lint", status: "success" },
-];
-
-/** One GitLab job's trace rows (`glab api /projects/:id/jobs/:id/trace`). */
-export const GL_JOB_TRACE = { id: 8001, name: "build", trace: "TRACE-MARKER-8001 FAILED test_x\n" };

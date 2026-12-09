@@ -112,14 +112,20 @@ export async function createIssue(
           .slice(0, 120)}`,
       );
     }
-    if (forge === "github") return makeMinimalIssue(parsed);
+    if (forge === "github") return { ...makeMinimalIssue(parsed), body };
     // The GitLab arm tolerates BOTH shapes — the bare URL and a JSON row — because
     // its own `prCreate` sibling already does; a row the `issue view` mapper can
-    // read is a better answer than the URL alone.
+    // read is a better answer than the URL alone. The row's `body` is the string this
+    // create handed its transport, in both branches and on both arms: neither CLI's
+    // create answers a description, so the reply has none to carry, and the caller's
+    // confirmation compares the bytes the transport ACTUALLY carried — the clipped `-d`
+    // element on the argv arm, the file's whole contents on the file arms — against
+    // what the forge kept. A reply's own description is still what `mapGlIssue` reads
+    // for every other issue read; this only fills the field the reply cannot answer.
     try {
-      return mapGlIssue(asRecord(stdout));
+      return { ...mapGlIssue(asRecord(stdout)), body };
     } catch {
-      return makeMinimalIssue(parsed);
+      return { ...makeMinimalIssue(parsed), body };
     }
   };
   if (forge === "gitlab" && glabIssueCreateArgvEnabled()) {
@@ -129,7 +135,13 @@ export async function createIssue(
     // line that only mentions one is prose and a reply with no such line is a
     // named refusal rather than a number lifted out of the middle of a sentence.
     const { env } = createEnv();
-    return run(
+    // Same rule on the argv arm: the `-d` element the builder emits — clipped, with
+    // its disclosure note — is what the forge keeps, so that is the row's body.
+    // Located by its FLAG, not by position: the argv is
+    // ["issue","create","-t",title,"-d",body,"-l",…] and the title sits at index 3.
+    const argvOfCreate = cmds.issueCreateCmd(forge, title, body, labels).argv ?? [];
+    const carried = argvOfCreate[argvOfCreate.indexOf("-d") + 1] ?? body;
+    const created = await run(
       cmds.issueCreateCmd(forge, title, body, labels),
       (stdout) => {
         // A JSON row the `issue view` mapper can read is an answer on this arm
@@ -138,7 +150,7 @@ export async function createIssue(
         // number lifted out of prose: with no JSON row, the answer has to be a
         // line that IS an issue URL.
         const jsonRow = safeGlIssue(stdout);
-        if (jsonRow) return jsonRow;
+        if (jsonRow) return { ...jsonRow, body: carried };
         const line = stdout
           .split("\n")
           .map((l) => l.trim())
@@ -150,13 +162,14 @@ export async function createIssue(
             `forge issue create: glab printed no issue URL: ${stdout.trim().slice(0, 120)}`,
           );
         }
-        return makeMinimalIssue(parsed);
+        return { ...makeMinimalIssue(parsed), body: carried };
       },
       { env },
     );
+    return created;
   }
   // GitHub, and the switch's off arm: both take a body FILE, exactly as before.
-  return withBodyFile(`create-${title.slice(0, 16)}`, body, (file) =>
+  return await withBodyFile(`create-${title.slice(0, 16)}`, body, (file) =>
     run(cmds.issueCreateCmd(forge, title, file, labels), map),
   );
 }

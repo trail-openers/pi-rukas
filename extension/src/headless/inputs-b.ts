@@ -79,6 +79,15 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   // install from a helper — it lifts the stubs, not the read guard. The refusal the
   // stubs print travels by env (`_REASON`) so the script holds no prose of its own
   // and cannot spell the rule a second time.
+  // #2936 — the two guarantees the forge write path holds about every body it
+  // publishes (a body whose whole text is an `@`-prefixed path token is refused
+  // before a command is built; after a write the stored text is read back and
+  // compared with what was sent). `"0"` puts the unguarded write path back byte
+  // for byte, which is the baseline the refusal and read-back rows are observed
+  // failing on. The reader is `forgeBodyTransportGuardsEnabled` in
+  // forge-body-transport-switch.ts; the rule itself lives in
+  // forge-body-transport.ts.
+  flag("FORGE_BODY_TRANSPORT", true),
   flag("FORGE_CLI_GUARD", true),
   str("FORGE_CLI_GUARD_REASON", null, "internal"),
   flag("FORGE_PROBE", null),
