@@ -23,7 +23,7 @@ import { setPlanForge } from "../src/plan-filing.ts";
 import { setPlanVipuneSearch } from "../src/plan-inventory.ts";
 import { setPlanGitStateFn } from "../src/plan-investigation-cache.ts";
 import type { PlanDriverInput } from "../src/plan-types.ts";
-import { DESC, REPO } from "./plan-cache-fixture.ts";
+import { DESC, FILING_ROOT } from "./plan-cache-fixture.ts";
 
 const SELF_HIGH = "DUPLICATE_RISK: high — this is #1856 (OPEN) restated verbatim";
 const DUP_NONE = "DUPLICATE_RISK: none — no overlapping open work";
@@ -89,8 +89,10 @@ setPlanDispatch(((_pi: unknown, spec: { role: string; prompt: string }) => {
   });
 }) as never);
 
-function run(input: Partial<PlanDriverInput> = {}) {
-  return runPlanPipeline({} as never, { descriptor: DESC, ...input }, REPO);
+async function run(input: Partial<PlanDriverInput> = {}) {
+  // The root reaches the filing seam (this suite files on a lineage hit), so it is
+  // the temp FILING_ROOT; the cache key comes from the git-state stub, not here.
+  return runPlanPipeline({} as never, { descriptor: DESC, ...input }, await FILING_ROOT);
 }
 
 // ---- A no-source dry run that HALTED must not be reused by a with-source run.
