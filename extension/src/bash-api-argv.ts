@@ -288,7 +288,12 @@ function decisiveWordUnreadable(sub: string, rest: readonly string[]): boolean {
       if (mentionsExpansion(rest[i + 1] ?? "")) return true;
       continue;
     }
-    if (t.startsWith("-")) continue;
+    // A flag the walk skips entirely (a `--jq` switch, whatever its operand is) can
+    // never become the verb, so its operand is not decisive either.
+    if (t.startsWith("-")) {
+      if (takesOperand(t) && mentionsExpansion(rest[i + 1] ?? "")) return true;
+      continue;
+    }
     if (bareVerb(t) !== undefined) continue;
     return mentionsExpansion(t);
   }
