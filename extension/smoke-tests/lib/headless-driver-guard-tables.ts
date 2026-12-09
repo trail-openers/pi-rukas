@@ -406,7 +406,9 @@ export const ROUTES: Record<string, string> = {
   plan: "start_plan_driver",
   research: "start_research_driver",
   "work-lean": "start_lean_driver",
-  "work-classic": "start_work_driver",
+  // #2932 — the bridge verb names no tool: the agent-callable start runs lean, so
+  // the classic driver has no PM tool to route to and an operator types the verb.
+  "work-classic": "",
   "agents-md": "agents_md_run",
   "lens-review": "dispatch_lens_review",
 };

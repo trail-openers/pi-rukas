@@ -118,9 +118,10 @@ export const DRIVER_ROUTES: Record<string, string> = {
   plan: "start_plan_driver",
   research: "start_research_driver",
   "work-lean": "start_lean_driver",
-  // #2837 — the bridge verb keeps the classic driver's route; `work` itself now
-  // runs lean. The bridge is deleted in the first release after 1.0.
-  "work-classic": "start_work_driver",
+  // #2932 — the bridge verb names no tool: since the agent-callable start runs
+  // lean, the classic driver has no PM tool to route to; an operator types the
+  // verb. The bridge is deleted in the first release after 1.0.
+  "work-classic": "",
   "agents-md": "agents_md_run",
   "lens-review": "dispatch_lens_review",
   // `wiki` has no project-manager tool, so the refusal for it names no route.
