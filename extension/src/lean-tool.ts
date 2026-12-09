@@ -37,6 +37,7 @@ import { verifiedPosition } from "./lean/resume.ts";
 import { SPEC_INTAKE_VALUES, type SpecIntake } from "./lean/spec-intake-switch.ts";
 import { leanLockFile, leanStateFile, loadRun } from "./lean/state.ts";
 import { oneLine } from "./lean/text-fence.ts";
+import { formatIdentity, parseIdentity } from "./process-liveness.ts";
 import { trace } from "./trace.ts";
 import { resolveRepoRoot } from "./work-entry.ts";
 
@@ -77,25 +78,6 @@ function argumentProblem(p: LeanToolParams): string | undefined {
 const running = new Map<number, string>();
 
 /**
- * Does this registry row still name a run?
- *
- * The row is the tool's own answer to "is #N running", and it is only that while the job it names
- * still owes a settle. `killJob` aborts the job's controller, and a child that ignored the abort
- * used to leave the work promise pending forever: the row kept answering "already running" for an
- * issue nothing was working, and no later start — restart option or not — could be made. A row
- * whose job has settled is the corpse of a run, not a run, and the start drops it.
- *
- * The question is asked of the job registry, never of this map: this map is the thing whose
- * staleness is in question, so a row that outlived its job must not be what answers it.
- *
- * The lock keeps its own judgement of a live owner (`lockAnswerFor`): this row only ever names a
- * run THIS process launched, so a settled row plus a dead-owner lock is a free issue.
- */
-function registryRowIsRunning(jobId: string): boolean {
-  return jobIsRunning(jobId);
-}
-
-/**
  * The start's answer about a lock it does not hold: refuse, or clear a corpse and say whose.
  *
  * Only a lock whose owner this process can PROVE alive refuses. A dead-owner lock is what a killed
@@ -114,7 +96,11 @@ function lockAnswerFor(repoRoot: string, issue: number, lock: string): LeanStart
     clearStaleLock(repoRoot, issue);
     return {
       notice: "launched",
-      detail: `replaced the stale lock ${lock} — its owner ${verdict.owner} is not alive`,
+      // The identity as `formatIdentity` writes it, not the raw bytes: what the
+      // operator reads is the owner the sweep judged, and a raw body carries
+      // whatever the file held (a legacy pid-only shape reads as one bare
+      // number, which says nothing about whose run it was).
+      detail: `replaced the stale lock ${lock} — its owner ${formatIdentityOf(verdict.owner)} is not alive`,
     };
   }
   if (verdict.state === "unreadable")
@@ -124,8 +110,14 @@ function lockAnswerFor(repoRoot: string, issue: number, lock: string): LeanStart
     };
   return {
     notice: "in-progress",
-    detail: `#${issue} is already running — ${lock} is held by a run this tool did not start (the /work-lean command, another session or another process; owner ${verdict.owner})`,
+    detail: `#${issue} is already running — ${lock} is held by a run this tool did not start (the /work-lean command, another session or another process; owner ${formatIdentityOf(verdict.owner)})`,
   };
+}
+
+/** The lock body rendered as an identity, so an operator reads host/pid/ns/start. */
+function formatIdentityOf(body: string): string {
+  const parsed = parseIdentity(body);
+  return parsed === undefined ? body : formatIdentity(parsed);
 }
 
 /** The two tools' shared start: judge, refuse, or launch the run in a background job.
@@ -147,13 +139,31 @@ export async function startLeanRun(
   const lock = leanLockFile(repoRoot, issue);
   const ours = running.get(issue);
   if (ours !== undefined) {
-    if (registryRowIsRunning(ours))
+    // Two questions, and the registry row answers only the first.
+    //
+    // `jobIsRunning` says whether the job this tool launched still owes a
+    // settle. When it does, the row names a live run and the start refuses.
+    // When it does not, the row is the corpse of a run — but a corpse is not
+    // proof the ISSUE is free: the engine may still hold the lock under a
+    // different owner (a resumed run, the slash command, another session). So
+    // the row is dropped only when the lock also says free or names a dead
+    // owner; while the lock reports a live holder the row stays, because a
+    // start that deleted it would be deleting the record of a run that is
+    // running, and the lock refusal below is the honest answer either way.
+    if (jobIsRunning(ours))
       return {
         notice: "in-progress",
         detail: `#${issue} is already running — a run this tool started in this session (job ${ours}) holds ${lock}`,
       };
-    // A row naming a job that has settled answers nothing. Dropping it is what lets the start below
-    // reach the lock, which is the only real answer to "is this issue being worked on".
+    const verdict = judgeLock(repoRoot, issue);
+    if (verdict.state === "held")
+      return {
+        notice: "in-progress",
+        detail: `#${issue} is already running — ${lock} is held by a live owner (${formatIdentityOf(verdict.owner)}) although job ${ours} has settled`,
+      };
+    // A row whose job has settled AND whose lock is free or stale answers
+    // nothing. Dropping it is what lets the start below reach the lock, which
+    // is the only real answer to "is this issue being worked on".
     running.delete(issue);
   }
   const lockAnswer = lockAnswerFor(repoRoot, issue, lock);

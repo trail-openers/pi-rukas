@@ -34,9 +34,10 @@ const closes = new WeakMap<ChildProcess, { until: number }>();
  * later bookkeeping — already sees the mark.
  */
 export function noteParentClose(child: ChildProcess, graceMs?: number): void {
-  const grace = Number.isFinite(graceMs) && (graceMs as number) > 0
-    ? (graceMs as number)
-    : PARENT_CHANNEL_GRACE_MS;
+  const grace =
+    Number.isFinite(graceMs) && (graceMs as number) > 0
+      ? (graceMs as number)
+      : PARENT_CHANNEL_GRACE_MS;
   closes.set(child, { until: Date.now() + grace });
 }
 

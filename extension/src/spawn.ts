@@ -21,7 +21,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { preflightChildGuards } from "./child-guards.ts";
 import { armParentChannelExit } from "./child-parent-channel.ts";
-import { parentEndStdin } from "./spawn-stdin-close.ts";
 import { ChildProgress } from "./child-progress.ts";
 import { withHostSpawnSlot } from "./host-spawn-slots.ts";
 import { type ResolvedModelChoice, resolveModel } from "./models.ts";
@@ -37,6 +36,7 @@ import { capKillAttribution } from "./spawn-caps.ts";
 import { applyChildBound } from "./spawn-child-bound.ts";
 import { buildChildEnv } from "./spawn-child-env.ts";
 import { installExitKillSeam, startExitWait } from "./spawn-exit-await-session.ts";
+import { parentEndStdin } from "./spawn-stdin-close.ts";
 
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
 import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";

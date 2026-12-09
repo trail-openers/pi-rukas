@@ -499,6 +499,7 @@
     "smoke-tests/test-git-config-write-guard-env-mutants.ts",
     "smoke-tests/lib/live-roster-lists.ts",
     "smoke-tests/lib/live-roster-offline.ts",
-    "smoke-tests/test-live-roster-offline.ts"
+    "smoke-tests/test-live-roster-offline.ts",
+    "smoke-tests/test-kill-surface-contract-2954.ts"
   ]
 }

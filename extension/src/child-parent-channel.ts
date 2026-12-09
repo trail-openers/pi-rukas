@@ -48,8 +48,8 @@
  *    signal for one.
  */
 import type { ChildProcess } from "node:child_process";
-import { closeExcuses } from "./spawn-stdin-close.ts";
 import { signalChildTree } from "./spawn-kill.ts";
+import { closeExcuses } from "./spawn-stdin-close.ts";
 import { childHasExited } from "./spawn-support.ts";
 
 /**

@@ -68,9 +68,21 @@ export function acquireLock(repoRoot: string, issue: number): () => void {
  * refuse up front; `acquireLock` stays the authority, so a run that starts in between is still refused there.
  */
 export function lockHolder(repoRoot: string, issue: number): string | undefined {
-  const body = readLockBody(leanLockFile(repoRoot, issue));
-  if (body === undefined || body === "unreadable") return body;
-  return judgeOwner(parseIdentity(body), selfIdentity()) === "dead" ? undefined : body;
+  // One reader with the start path: `judgeLock` is the single judgement a
+  // launcher makes, and a second copy of the rule here is a second answer to
+  // one question that can drift from the first.
+  const verdict = judgeLock(repoRoot, issue);
+  switch (verdict.state) {
+    case "free":
+      return undefined;
+    case "unreadable":
+      return "unreadable";
+    case "stale":
+      // A lock `acquireLock` would clear — the caller's answer is "nobody".
+      return undefined;
+    case "held":
+      return verdict.owner;
+  }
 }
 
 /**
@@ -111,10 +123,18 @@ export function judgeLock(repoRoot: string, issue: number): LockVerdict {
  * does inside the acquire path, and a lock a live run took in between survives this call.
  */
 export function clearStaleLock(repoRoot: string, issue: number): void {
+  const file = leanLockFile(repoRoot, issue);
   // A body this process cannot judge is left exactly where it is: a corpse is an identity with a
   // dead pid, and anything else is somebody's run.
-  if (judgeLock(repoRoot, issue).state !== "stale") return;
-  stealStale(leanLockFile(repoRoot, issue));
+  const verdict = judgeLock(repoRoot, issue);
+  if (verdict.state !== "stale") return;
+  // The judged bytes, re-read INSIDE the steal. Between the judgement above and
+  // the rename below a live run can take the path — and a stealer that renames
+  // on the strength of a judgement it made against bytes that are no longer
+  // there deletes somebody's live lock. So `stealStale` compares the bytes at
+  // the path with what was judged and refuses when they differ, exactly as
+  // `stealStale`'s own rename-then-unlink rule refuses a racer's fresh lock.
+  stealStale(file, verdict.owner);
 }
 
 /**
@@ -147,8 +167,19 @@ function tryLink(file: string, body: string): boolean {
 /**
  * Move a dead owner's lock out of the way, then remove it. The rename is the race-proof part: exactly one of
  * two concurrent stealers renames a given inode, and the loser finds nothing at the lock path and stops.
+ *
+ * `expected` makes the move conditional on the bytes still being the ones the
+ * caller judged dead. It is read again immediately before the rename and
+ * compared, because the judgement was made earlier and against a different read:
+ * a lock replaced in between is a LIVE run's lock and this call has no business
+ * removing it. A path that vanished is the outcome we want (a racer swept it),
+ * and an unreadable one is refused rather than guessed at.
  */
-function stealStale(file: string): void {
+function stealStale(file: string, expected?: string): void {
+  if (expected !== undefined) {
+    const now = readLockBody(file);
+    if (now !== expected) return; // Replaced, unreadable, or gone — none is ours to remove.
+  }
   const moved = `${file}.stale-${process.pid}-${randomUUID()}`;
   try {
     renameSync(file, moved);
