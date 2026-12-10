@@ -34,7 +34,7 @@ import {
   REPEAT_STEER_SOURCE,
   type RepeatDetector,
   createRepeatDetector,
-  isRepeatBoundedSeat,
+  isRepeatBoundedRole,
 } from "./review-repeat-detector.ts";
 import { killProcessTree } from "./spawn-kill.ts";
 import { traceWarn } from "./trace.ts";
@@ -46,11 +46,6 @@ import type { DispatchResult } from "./types.ts";
 export interface RepeatBoundDeps {
   child: ChildProcess;
   role: string;
-  /** #2969 — the named reviewer seat: a child dispatched under a non-reviewer role
-   *  that its caller knows is a reviewer (the lean direct proof reviewer, which must
-   *  be a `developer` so it can write its proof checks). Reads as a reviewer for this
-   *  bound; see `isBoundedReviewerSeat`. */
-  reviewerSeat?: true;
   /** The driver's steer seam, when the caller has one. */
   onSteer?: SteerDelivery;
   /** The child's stdin, for the steer when the caller has no steer seam. A lens child is
@@ -108,9 +103,9 @@ export interface RepeatBound {
  */
 export function applyRunBoundPartial(
   result: DispatchResult,
-  deps: { role: string; reviewerSeat?: true; usage: () => { turns: number; tokens: number } },
+  deps: { role: string; usage: () => { turns: number; tokens: number } },
 ): void {
-  if (!isRepeatBoundedSeat(deps.role, deps)) return;
+  if (!isRepeatBoundedRole(deps.role)) return;
   if (result.boundedPartial !== undefined) return;
   const bound = runBoundOf(result);
   if (bound === undefined) return;
@@ -195,7 +190,7 @@ function runBoundOf(result: DispatchResult): BoundedBound | undefined {
 }
 
 export function wireRepeatBound(deps: RepeatBoundDeps): RepeatBound {
-  const active = isRepeatBoundedSeat(deps.role, deps);
+  const active = isRepeatBoundedRole(deps.role);
   if (!active) {
     return {
       active: false,

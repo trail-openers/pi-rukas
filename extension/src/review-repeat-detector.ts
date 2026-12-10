@@ -28,11 +28,9 @@
  *
  * The reviewer role list is `review-bounds.ts`'s (`isReviewerRole`) — one list, so a
  * role cannot be bounded by one seam and exempted by another. The bound is bounded by
- * the SEAT and nothing else: a reviewer whose child carries no skill path and no
+ * the ROLE and nothing else: a reviewer whose child carries no skill path and no
  * `verdictStop` opt-in still holds one message for hundreds of turns, and the other two
- * bounds each need one of those to fire at all. That is also why the seat, not the role,
- * is the predicate: the lean direct proof reviewer is dispatched as a `developer` so it
- * can write its proof checks, and is bounded here on its caller's word alone (#2969).
+ * bounds each need one of those to fire at all.
  *
  * The end is NOT a kill cause. `killCause` is the failure-or-cap vocabulary
  * `describeOutcome`, the step router, the cap-kill recorders, `killDetail` and the
@@ -42,20 +40,18 @@
  * findings and the result keeps them, so the outcome rides its own field,
  * `boundedPartial` (types.ts), which no failure path reads.
  *
- * Bounded reviewer seats only (`isRepeatBoundedSeat`), and ON by default: every
- * wanderer in the corpus is a reviewer (a lens held one line for hundreds of turns;
- * a lean proof reviewer ran 380 turns and 59M cached tokens with zero findings), while
- * a developer child is expected to run one long command between two different
- * sentences. That is why the proof seat is named by the caller rather than folded into
- * the role list: it is a reviewer that must be spawned as a developer so it can write
- * its checks (#2969). Both windows are read at construction, like `capKillGraceMs()` is
- * read once per spawn: a detector whose threshold moved mid-stream could end a child on
- * a window it was never given.
+ * Reviewer roles only (`isRepeatBoundedRole`), and ON by default: every wanderer
+ * in the corpus is a reviewer (a lens held one line for hundreds of turns; a lean
+ * proof reviewer ran 380 turns and 59M cached tokens with zero findings), while a
+ * developer child is expected to run one long command between two different
+ * sentences. Both windows are read at construction, like `capKillGraceMs()` is
+ * read once per spawn: a detector whose threshold moved mid-stream could end a
+ * child on a window it was never given.
  */
 
 import type { SteerSource } from "./dispatch-steer.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
-import { isBoundedReviewerSeat } from "./review-bounds.ts";
+import { isReviewerRole } from "./review-bounds.ts";
 import { traceWarn } from "./trace.ts";
 
 /** The steer's source tag, distinct from every bound's so the operator's
@@ -107,15 +103,10 @@ export function repeatKillTurns(): number {
   return repeatWindowTurns("PI_ENSEMBLE_REVIEW_REPEAT_KILL_TURNS");
 }
 
-/**
- * Does THIS child get the repeat bound? The one seat predicate in
- * `review-bounds.ts` answers it — the reviewer role list, plus the named proof seat
- * a step dispatches under `developer` (#2969). A plain developer child (a lean fixer,
- * a witness) is answered false: it legitimately repeats a status line between long
- * commands, and the field shape this bound catches is a reviewer's.
- */
-export function isRepeatBoundedSeat(role: string, seat?: { reviewerSeat?: true }): boolean {
-  return isBoundedReviewerSeat(role, seat);
+/** Does this role get the repeat bound? One role list in the repo — `review-bounds.ts`
+ *  owns it — and this bound answers through it like every other reviewer seam. */
+export function isRepeatBoundedRole(role: string): boolean {
+  return isReviewerRole(role);
 }
 
 /** The exact line the child reads. It demands a report FROM WHAT IT HAS ALREADY

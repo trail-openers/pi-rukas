@@ -488,5 +488,10 @@ export async function runLensChild(opts: {
     // are the evidence the unproven-HIGH cap reads, kept per child.
     toolUses: result.toolUses,
     ...(result.toolResults ? { toolResults: result.toolResults } : {}),
+    // #2943 — the repeat bound can end a child that had already filed findings
+    // and written its closing summary, which is a reviewed lane by the rule
+    // below. Its facts still belong in the report: the operator must see that
+    // this lane was cut short, and by what.
+    ...(result.boundedPartial ? { boundedPartial: result.boundedPartial } : {}),
   };
 }

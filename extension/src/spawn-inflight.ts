@@ -199,10 +199,7 @@ export function createStdoutLineHandler(opts: {
   kind: string;
   agentEnd: PiJsonEvent | null;
   assistantMessageEnd: PiJsonEvent | null;
-  /** The parsed line itself, or null when the line was not JSON. The reviewer
-   *  supervisors need the WHOLE event, not the two retained slots: the repeat bound
-   *  reads the tool traffic between the repeated messages to tell a wanderer at work
-   *  from a hung child. */
+  /** #2943 — the parsed line, or null when the line was not JSON. */
   parsed: PiJsonEvent | null;
 } {
   const {
@@ -282,6 +279,10 @@ export function createStdoutLineHandler(opts: {
     // agent_end + the latest assistant message_end as fallback). Everything
     // else is already absorbed by ingestEvent into runningState above, and
     // dropping the rest keeps per-spawn memory bounded.
+    // #2943 — the parsed event, so the caller can drive a per-event bound (the
+    // repeated-message detector) on the SAME line the handler already parsed.
+    // The two slots below are the collapse's own inputs and are filled whatever
+    // the fold does.
     kind = parsed.type ?? "unknown event";
     let agentEnd: PiJsonEvent | null = null;
     let assistantMessageEnd: PiJsonEvent | null = null;

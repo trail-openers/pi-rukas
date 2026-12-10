@@ -41,7 +41,7 @@
  * above.
  */
 import type { ProofFacts } from "./lean-direct-certificate-read.ts";
-import { boundClause, budgetStopped } from "./lean-direct-proof-bound.ts";
+import { budgetStopped } from "./lean-direct-proof-bound.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
@@ -65,7 +65,6 @@ import { type ProofNormalised, normalisedNote } from "./lean-direct-proof-review
 import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
 import { type ReaskOpts, reaskProofReply } from "./lean-direct-proof-review-reask.ts";
 import { type PathNote, pathRefusals, repathRefused } from "./lean-direct-proof-review-repath.ts";
-import { salvageProofReview } from "./lean-direct-proof-review-salvage.ts";
 import {
   closeScratch,
   layChecks,
@@ -180,9 +179,9 @@ export async function directProofReview(
     kind: "error",
     message: `review incomplete: ${why}${ended()}`,
     reason: `review incomplete: ${why}${ended()}; ${telemetry(judged, total)}${tail()}`,
-    // #2943 AC4 / #2969 — the counts ride the INCOMPLETE arm too: the field evidence this seat is
-    // bounded on is reviews that hit their ceiling with `findings=0 proven=0`, and a host that can
-    // only read the numbers off a green outcome cannot see them.
+    // #2943 AC4 — the counts ride the INCOMPLETE arm too: the field evidence this ticket is
+    // built on is two reviews that hit the budget with `findings=0 proven=0`, and a host that
+    // can only read the numbers off a green outcome cannot see them.
     ...proofCounts(judged, total),
     ...cost(),
   });
@@ -234,10 +233,6 @@ export async function directProofReview(
         {
           childBoundMs: tighterBound(budgetBoundMs, adversarialChildBoundMs()),
           writeFence: fixWriteFence(scratch, repoRoot, issue),
-          // #2969 — the seat, not the role: this child is a reviewer that must be dispatched as a
-          // `developer` so it can write its checks, and the flag is what puts it under the
-          // repeated-message bound (#2943). The fixer and the witness dispatch without it.
-          reviewerSeat: true,
           ...arms,
         },
       );
@@ -250,38 +245,10 @@ export async function directProofReview(
     // Billed under its own label: the seat is a developer child so it can write its checks, but a
     // reader counting fixer rows as "a fix wave ran" must not count this one.
     rows.push({ ...dispatchUsageRow(result), role: PROOF_REVIEWER_ROLE });
-    // #2943 AC4 — the budget sentence the step's clock produced, plus the bound's own
-    // facts when a bound (rather than the step) ended the child. Read BEFORE the failure
-    // guards: a bound-ended child can look `ok`, and `budget.fired` is the step's own
-    // reading of its levers, which no bound may overwrite.
     const fired = budget.fired(result);
+    // #2943 AC4 — the budget sentence the step's clock produced, plus the bound's own
+    // facts when a bound (rather than the step) ended the child.
     if (fired !== undefined) return incomplete(budgetStopped(result, fired));
-    // #2969 — a bound that ended this child with its evidence kept set no `killCause` and left `ok`
-    // alone (#2943), so the failure guard below would not see it and control would fall through to
-    // `parseProofReply`: a reviewer cut mid-wander would read as a review that answered. Name the
-    // bound HERE — never as a pass, never as an unexplained no-verdict — and keep what the child
-    // already filed: its reply is read with the same reader the unreadable-reply path uses, the check
-    // files it wrote are laid from the scratch tree, and both reach the record through `persist()`.
-    // The step is INCOMPLETE either way (`facts.complete` is set only on the done path), so the lean
-    // review gate stays fail-closed exactly as it does for every other incomplete proof review.
-    const boundEnd = boundClause(result);
-    if (boundEnd !== undefined) {
-      const kept = await salvageProofReview(deps, {
-        scratch,
-        head,
-        base,
-        text: result.text ?? "",
-        bound: String(result.boundedPartial?.bound),
-      });
-      normalised.push(...kept.normalised);
-      stated = kept.stated;
-      laid = kept.laid;
-      unjudged = kept.unjudged;
-      total = kept.total;
-      return incomplete(
-        `the proof reviewer was ended by its ${String(result.boundedPartial?.bound)} bound (steered once, then ended); the ${String(kept.stated.length)} finding(s) it filed are kept; ${boundEnd}`,
-      );
-    }
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
       return incomplete(
         `the proof reviewer failed (${result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`})`,
@@ -467,6 +434,7 @@ export async function directProofReview(
             ctx,
             // The loop reads the stop before it readies the worktree; this reads it as a fixer is sent.
             deps: { ...deps, dispatch: unlessStopped(stopped, deps.dispatch) },
+            arm,
             config,
             issueBody,
             branch,
@@ -476,7 +444,6 @@ export async function directProofReview(
             judged,
             env,
             stopped,
-            arm,
             rows,
             gate: directVerify,
             evidence,

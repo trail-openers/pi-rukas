@@ -42,52 +42,6 @@ export interface ReviewSupervisors {
 }
 
 /**
- * The spawn's own view of its child, handed to `wireReviewSupervisors`.
- *
- * `spawn.ts` sits at the §12 size cap and this wiring is a dozen closures over
- * state the spawn already holds, so it is assembled here and the spawn hands
- * over the three things only it owns — the child, the spec's role and the seat
- * flag. One call site rather than a literal at the spawn keeps the ordering
- * rules above impossible for the spawn to get wrong while reading its own file.
- */
-export function wireSpawnReviewSupervisors(deps: {
-  child: ChildProcess;
-  role: string;
-  opts: Pick<SpawnOptions, "reviewSkillPath" | "onSteer" | "verdictStop" | "reviewerSeat">;
-  completePrompt: () => void;
-  armBound: () => void;
-  boundArmed: () => boolean;
-  reported: () => boolean;
-  /** `willRetryAfter` of the spawn's last `agent_end` — a stop while Pi is mid-retry
-   *  would discard the reply about to be REPLAYED. */
-  willRetry: () => boolean;
-  /** The child's own turn and token tally, read at the end. */
-  state: () => { turns: number; totalTokens: number };
-  /** The wall clock `armChildBounds` armed this child with. */
-  boundMs: number;
-  /** #1847 — the ONE liveness predicate every supervisor of this child asks. */
-  exited: () => boolean;
-}): { reviewBounds: ReviewBoundWiring; supervisors: ReviewSupervisors } {
-  return wireReviewSupervisors({
-    child: deps.child,
-    role: deps.role,
-    ...(deps.opts.reviewerSeat === true ? { reviewerSeat: deps.opts.reviewerSeat } : {}),
-    opts: deps.opts,
-    completePrompt: deps.completePrompt,
-    armBound: deps.armBound,
-    boundArmed: deps.boundArmed,
-    reported: deps.reported,
-    willRetry: deps.willRetry,
-    usage: () => {
-      const s = deps.state();
-      return { turns: s.turns, tokens: s.totalTokens };
-    },
-    boundMs: deps.boundMs,
-    exited: deps.exited,
-  });
-}
-
-/**
  * The reviewers' supervisors, or an inert pair.
  *
  * `wireReviewBounds` returns a wiring whose `observe` is a no-op for a role that
@@ -98,11 +52,6 @@ export function wireSpawnReviewSupervisors(deps: {
 export function wireReviewSupervisors(deps: {
   child: ChildProcess;
   role: string;
-  /** #2969 — the named reviewer seat, forwarded to the repeat bound and the run-bound
-   *  record. NOT forwarded to `wireReviewBounds`: the two #1827 bounds stay keyed on
-   *  the role, so a seat that must be dispatched as a `developer` does not become a
-   *  reviewer to the skill re-read cap or the post-verdict stop. */
-  reviewerSeat?: true;
   opts: Pick<SpawnOptions, "reviewSkillPath" | "onSteer" | "verdictStop">;
   /** The prompt's `agent_end` arrived — the seam the post-verdict stop closes stdin through. */
   completePrompt: () => void;
@@ -136,7 +85,6 @@ export function wireReviewSupervisors(deps: {
   const repeatBound: RepeatBound = wireRepeatBound({
     child: deps.child,
     role: deps.role,
-    ...(deps.reviewerSeat === true ? { reviewerSeat: deps.reviewerSeat } : {}),
     ...(deps.opts.onSteer ? { onSteer: deps.opts.onSteer } : {}),
     // The same stdin the #1827 bounds write their wrap-up to, so a reviewer whose caller
     // has no steer seam (a lens child) still gets AC1's ask before it gets the end.
@@ -166,11 +114,7 @@ export function wireReviewSupervisors(deps: {
         // already reported, and the result has to say which bound, at what cost.
         // Runs last: `capKillAttribution` and `applyChildBound` have stamped the
         // cause by now, and a `repeat` end above already carries its own record.
-        applyRunBoundPartial(result, {
-          role: deps.role,
-          ...(deps.reviewerSeat === true ? { reviewerSeat: deps.reviewerSeat } : {}),
-          usage: deps.usage,
-        });
+        applyRunBoundPartial(result, { role: deps.role, usage: deps.usage });
       },
     },
   };

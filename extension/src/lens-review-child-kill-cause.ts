@@ -27,6 +27,13 @@ import type { DispatchResult } from "./types.ts";
  * - `stall` — the model request hung and the step's stall lever ended it. This
  *   is the least transient death on the list: re-spawning pays for the same
  *   hung request up to three more times.
+ *
+ * #2943 adds a SECOND channel, because the repeated-message bound ends its child without a
+ * kill cause at all: its end is recorded on `boundedPartial` precisely so the findings the
+ * child already filed are not read as a failed dispatch. `killCause` alone therefore cannot
+ * answer this question for a reviewer — a wandering lens would collect a fresh full set of
+ * attempts, which is the ~40-minute, ~40 M-token re-spend this ticket exists to remove. A
+ * lane carrying the bound's facts has already spent its bound, and gets no more.
  */
 const NEVER_RETRIED: readonly string[] = [
   "loop",
@@ -40,5 +47,8 @@ const NEVER_RETRIED: readonly string[] = [
 /** Should this child's death be retried at all? */
 export function lensRetryAllowed(result: DispatchResult | undefined): boolean {
   if (result === undefined) return true;
+  // #2943 AC3 — a reviewer a bound ENDED (the repeat detector, or a run bound) is not
+  // transient whatever its cause says, and the repeat bound deliberately sets no cause.
+  if (result.boundedPartial !== undefined) return false;
   return !(result.killCause !== undefined && NEVER_RETRIED.includes(result.killCause));
 }

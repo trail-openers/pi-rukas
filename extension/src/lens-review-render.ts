@@ -19,6 +19,7 @@
  * are quoted model output.
  */
 
+import { fmtTokens } from "./async-jobs-report.ts";
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import { memoryDisclosureSections, severityLabel, suppressedSection } from "./lens-residuals.ts";
 import { advisorySection } from "./lens-review-advisory.ts";
@@ -55,8 +56,42 @@ function killCauseSuffix(r: LensRunResult): string {
   return ` (killed: ${cause})`;
 }
 
+/**
+ * #2943 — what a bound ended this lane, in the numbers the operator acts on:
+ * which bound, the turns and tokens it spent, and the last message the child
+ * emitted. A bound-cut lane used to render "BLOCKED … (killed: child-bound)" and
+ * nothing else, which told the operator a lane died without saying what it had
+ * done first or what one more attempt would cost. "" when nothing ended the
+ * child, so every other lane's row is byte-identical to before.
+ *
+ * The last message is clipped and run through `neutraliseEvidence` like the
+ * other child-authored text on this line: it is the child's own prose, and this
+ * report is pasted into forge comments.
+ */
+export function boundedPartialSuffix(r: LensRunResult): string {
+  const b = r.boundedPartial;
+  if (!b) return "";
+  const parts = [`${String(b.turns)} turns`, `${fmtTokens(b.tokens)} tokens`];
+  if (b.unchangedTurns !== undefined) parts.push(`${String(b.unchangedTurns)} unchanged turns`);
+  // The wall clock the child was GIVEN, when its bound was one: "18 min bound" is the
+  // number the operator can retune; the turns alone are not.
+  if (b.budgetMs !== undefined && b.budgetMs > 0)
+    parts.push(`${String(Math.round(b.budgetMs / 60_000))} min bound`);
+  // …and the token ceiling it crossed, named the same way, so a `token-budget` row
+  // says which budget the operator set rather than leaving them to reconstruct it.
+  if (b.budgetTokens !== undefined && b.budgetTokens > 0)
+    parts.push(`${fmtTokens(b.budgetTokens)} token budget`);
+  const spent = parts.join(" · ");
+  const said =
+    b.lastMessage === undefined || b.lastMessage.trim() === ""
+      ? ""
+      : ` — said: "${neutraliseEvidence(b.lastMessage)}"`;
+  return ` [cut short by ${b.bound}: ${spent}${said}; findings kept]`;
+}
+
 /** The per-lens line: state, timing, finding count, model. */
 function lensLine(r: LensRunResult, maxLensAttempts: number): string {
+  const bound = boundedPartialSuffix(r);
   let tag: string;
   if (r.blocked) {
     tag = `BLOCKED after ${r.attempts} attempts — ${r.parseError ?? "fail"}${killCauseSuffix(r)}`;
@@ -84,7 +119,7 @@ function lensLine(r: LensRunResult, maxLensAttempts: number): string {
     tag = r.parseError ?? "fail";
   }
   const model = r.model ? ` · ${r.model}` : "";
-  return `  ${r.lens.padEnd(16)} ${(`${r.ms}ms`).padStart(7)}   ${tag}${model}`;
+  return `  ${r.lens.padEnd(16)} ${(`${r.ms}ms`).padStart(7)}   ${tag}${bound}${model}`;
 }
 
 /**

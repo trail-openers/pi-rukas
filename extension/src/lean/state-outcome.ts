@@ -136,7 +136,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   directVerify: "direct",
   directHead: "direct",
   directMoved: "review",
-  // #2943 AC4 / #2969 — the proof review's own counts. The step that ran the checks is the only one
+  // #2943 AC4 — the proof review's own counts. The step that ran the checks is the only one
   // that can state them; anywhere else they would be numbers no check produced.
   findings: "review",
   proven: "review",
@@ -209,13 +209,6 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     return "outcome shippedHead must be a 40-hex commit sha";
   if (oc.shippedVerified !== undefined && typeof oc.shippedVerified !== "boolean")
     return "outcome shippedVerified must be a boolean";
-  // #2943 AC4 / #2969 — the proof review's three counts are counts. A string there would read as a
-  // review that filed findings to a bench that cannot tell `"3"` from a forged one.
-  for (const field of ["findings", "proven", "unproven"] as const) {
-    const v = oc[field];
-    if (v !== undefined && (typeof v !== "number" || !Number.isInteger(v) || v < 0))
-      return `outcome ${field} must be a non-negative integer`;
-  }
   for (const [field, rule] of Object.entries(RECORD_RULES)) {
     if (oc[field] === undefined) continue;
     const problem = rule(oc[field]);
@@ -242,6 +235,13 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // `report` is the comment the handback step built, so it is a string or nothing.
   if (oc.report !== undefined && typeof oc.report !== "string")
     return "outcome report must be a string";
+  // #2943 AC4 — the three counts are counts. A string there would read as a review that filed
+  // findings to a bench that cannot tell `"3"` from a forged one.
+  for (const field of ["findings", "proven", "unproven"] as const) {
+    const v = oc[field];
+    if (v !== undefined && (typeof v !== "number" || !Number.isInteger(v) || v < 0))
+      return `outcome ${field} must be a non-negative integer`;
+  }
   return undefined;
 }
 
@@ -259,7 +259,7 @@ export function progressProblem(
 }
 
 /**
- * #2943 AC4 / #2969 — the proof review's three counts, rebuilt as they were validated. Absent on
+ * #2943 AC4 — the proof review's three counts, rebuilt as they were validated. Absent on
  * every step but the proof review's, which is the same fact as "no review ran".
  */
 function proofCountsField(oc: Record<string, unknown>): {

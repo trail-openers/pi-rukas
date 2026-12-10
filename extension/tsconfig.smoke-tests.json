@@ -518,6 +518,11 @@
     "smoke-tests/test-lean-kill-step-cut-2954.ts",
     "smoke-tests/test-lean-running-row-2954.ts",
     "smoke-tests/test-lean-stale-lock-sweep-2954.ts",
-    "smoke-tests/test-parent-channel-arm-2954.ts"
+    "smoke-tests/test-parent-channel-arm-2954.ts",
+    "smoke-tests/test-review-repeat-bound.ts",
+    "smoke-tests/test-review-repeat-wire.ts",
+    "smoke-tests/test-review-bounded-salvage.ts",
+    "smoke-tests/test-lens-stalled-lane.ts",
+    "smoke-tests/test-lean-proof-outcome-counts.ts"
   ]
 }

@@ -15,7 +15,7 @@
  * abort arms in `spawn-watchdog.ts` (#1470), a child's own bounds (run bound
  * and budget-progress steer) in `spawn-budget-arms.ts`, and the reviewer-only
  * supervisors (skill re-read cap, post-verdict stop, repeated-message bound) in
- * `spawn-review-supervisors.ts` (#2943, #2969); keeps `spawnSpecialist`.
+ * `spawn-review-supervisors.ts` (#2943); keeps `spawnSpecialist`.
  */
 
 import { spawn } from "node:child_process";
@@ -47,7 +47,7 @@ import { groupSpawnOpts, leadsProcessGroup, registerChild } from "./spawn-kill.t
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { planChildPermissions } from "./spawn-permission.ts";
 import { failedByKill, recordKillBudgets } from "./spawn-review-bounds.ts";
-import { wireSpawnReviewSupervisors } from "./spawn-review-supervisors.ts";
+import { wireReviewSupervisors } from "./spawn-review-supervisors.ts";
 import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
 import {
   collapseDispatch,
@@ -288,21 +288,23 @@ async function spawnSpecialistInner(
     // steer, so the #546 nudge stands down; a child with no bound keeps it.
     budgetProgressActive: () => budgetProgress.armed(),
   });
-  // #1827 — the line count, the last-activity clock and the shape of the silence all live in the
-  // pump (`attachStdoutLinePump`), the only place a line is counted; read here for the kill
-  // attribution's `linesSeen`, `agoMs` and `kind`. #951 — an in-flight tool (spawn-inflight.ts) is
-  // work, not silence: while the set is non-empty the tool-inactivity bound applies, otherwise the
-  // model-silence bound — exactly one is armed at any poll.
+  // #1827 — the count, the last-activity clock and the shape of the silence all
+  // live in the pump (`attachStdoutLinePump`), which is the only place a line is
+  // counted. Read here for the kill attribution's `linesSeen`, `agoMs` and
+  // `kind`.
+  // #951 — the in-flight tool-call state (spawn-inflight.ts): the watchdog's
+  // silence is a SILENCE, and an in-flight tool is work, not silence. A
+  // toolCall block inside an assistant message_end opens a span; the matching
+  // toolResult closes it (error or not). While the set is non-empty the
+  // tool-inactivity bound applies to the silence; when it is empty the
+  // model-silence bound applies — exactly one budget is armed at any poll.
   const inFlightTools = new InFlightTools();
   const segments = createDispatchSegments();
   // #1567 — what counts as progress, per spawn (child-progress.ts).
   const childProgress = new ChildProgress();
-  // #1827 / #2943 / #2969 — the reviewers' supervisors (skill re-read cap, post-verdict stop,
-  // repeated-message bound) on the seams this spawn owns; their `apply` lands below. The repeat
-  // bound and the run-bound record are armed for a NAMED reviewer SEAT as well as a reviewer role,
-  // which is how the lean proof reviewer (a `developer` child by necessity) falls under the bound;
-  // the two #1827 bounds keep reading `spec.role` alone.
-  const reviewSupervisors = wireSpawnReviewSupervisors({
+  // #1827 / #2943 — the reviewers' supervisors (skill re-read cap, post-verdict stop,
+  // repeated-message bound) on the seams this spawn owns; their `apply` lands below.
+  const reviewSupervisors = wireReviewSupervisors({
     child,
     role: spec.role,
     opts,
@@ -310,15 +312,15 @@ async function spawnSpecialistInner(
     armBound,
     boundArmed: boundArmedState.armed,
     reported: prompt.reported,
+    // A stop that closes stdin while Pi is mid-retry discards the reply about to be
+    // REPLAYED — the same gate `onAgentEnd` below applies.
     willRetry: () => willRetryAfter(lastAgentEnd),
-    state: () => runningState,
+    // The child's own tally, and the wall clock `armChildBounds` armed it with.
+    usage: () => ({ turns: runningState.turns, tokens: runningState.totalTokens }),
     boundMs: childBound.boundMs,
     // #1847 — the ONE liveness seam, shared with the caps stack and child bound.
     exited: childExited,
   });
-  // #1827 — the pump and its bounds live in spawn-inflight.ts: spawn.ts sits at
-  // the §12 size cap, and a bound that throws must not cost a live child its
-  // whole event stream, so the try/catch is inside the pump rather than here.
   const stdoutPump = attachStdoutLinePump({
     child,
     handler: createStdoutLineHandler({

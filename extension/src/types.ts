@@ -265,30 +265,30 @@ export interface DispatchResult {
    */
   reviewStopReason?: "review-post-verdict";
   /**
-   * #2943 — a reviewer that was ended while it was working (at a run bound, or by
+   * #2943 — a REVIEWER that was ended while it was working (at a bound, or by
    * the repeated-message detector) had already reported findings, and the result
-   * keeps them. **Deliberately NOT a `killCause`**, for the #1827 reason just
-   * above: every consumer of that union treats a member as something that went
-   * wrong, and a bound-ended reviewer holding a partial review is not a failed
+   * keeps them. **Deliberately NOT a `killCause`**, for the #1827 reason above:
+   * every consumer of that union treats a member as something that went wrong,
+   * and a bound-ended reviewer with a partial review in hand is not a failed
    * dispatch — its findings belong in the round, and the round's own rules
-   * (`blocked` lanes, `isReviewIncomplete`, a lean step's `incomplete()`) still
-   * decide whether it reviewed.
+   * (blocked lanes, `isReviewIncomplete`) still decide whether it reviewed.
    *
    * Carries the facts the report must show rather than a bare cause: WHICH bound
    * fired, how many turns and tokens the child spent, the bound's own budget, and
    * the last message the child emitted. Absent means the child ended on its own
    * terms, which is the normal case and the answer "no bound cut this review".
    *
-   * `bound` names what ended the child: `"repeat"` (the repeated-message detector,
-   * whose windows are `PI_ENSEMBLE_REVIEW_REPEAT_*_TURNS`), or one of the run-bound
-   * knobs (`"child-bound"` — the per-child wall clock). `lastMessage` is bounded to a
-   * few hundred characters: display text for the operator, never parsed.
+   * `bound` names what ended the child: `"repeat"` (the repeated-message
+   * detector, whose windows are `PI_ENSEMBLE_REVIEW_REPEAT_*_TURNS`), or one of
+   * the run-bound knobs (`"child-bound"` — the per-child wall clock; the
+   * operator's own knob differs by role). `lastMessage` is bounded to a few
+   * hundred characters: it is a display string for the operator, never parsed.
    */
   boundedPartial?: {
     bound: BoundedBound;
     /** Assistant turns the child ran before it was ended. */
     turns: number;
-    /** Cumulative tokens it had spent (as `RunningState` counts them). */
+    /** Cumulative tokens it had spent (input + output + cache, as `RunningState` counts them). */
     tokens: number;
     /** The bound that fired, in ms, when the bound is a wall clock. */
     budgetMs?: number;
