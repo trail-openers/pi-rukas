@@ -179,6 +179,67 @@ await withWindows("2", "1", () => {
   assert(seen.length === 0, `(A1f) an errored turn never advances the bound (${seen.join(",")})`);
 });
 
+// (A1k) A DIFFERENT assistant text RESETS the counter, however the texts alternate. The
+// surviving-mutant row: a detector that counted every turn of text — and so never reset on a
+// new sentence — trips on nothing else in this file. A1c varies what ran BETWEEN the turns and
+// A1d varies the text every turn; this is the shape between them, two texts each repeated often
+// enough to cross both windows on its own. The rule is exact equality with the PREVIOUS text
+// (`review-repeat-detector.ts`), so nothing here advances the counter at all — not merely past
+// the steer, but ever.
+await withWindows("3", "2", () => {
+  const d = createRepeatDetector({ steer: 3, kill: 2 });
+  const seen: string[] = [];
+  for (let i = 0; i < 60; i++) {
+    const ev = d.observe(said(i % 2 === 0 ? WANDER : "Now checking the error paths.", 1));
+    if (ev !== null) seen.push(ev.kind);
+  }
+  assert(
+    seen.length === 0,
+    `(A1k) two alternating messages never reach the steer or the end (${seen.join(",") || "never"})`,
+  );
+  assert(
+    d.unchangedTurns() === 0 && !d.steerTriggered() && !d.killTriggered(),
+    "(A1k) a different text resets the counter, so it never moved",
+  );
+});
+
+// (A1l) A turn with no assistant text (tool calls only) neither advances nor RESETS the
+// counter — the code's documented rule: such a turn says nothing about the message the child is
+// holding. So a long tool-only stretch in the middle of one held sentence still earns both steps
+// (the A1c shape across a gap), and a tool-only stretch after a NEW sentence does not hand the
+// child a repeat of the sentence it abandoned.
+await withWindows("3", "2", () => {
+  const d = createRepeatDetector({ steer: 3, kill: 2 });
+  const saidWithoutText = (): PiJsonEvent => said("", 3) as unknown as PiJsonEvent;
+  const seen: string[] = [];
+  const feed = (e: PiJsonEvent) => {
+    const ev = d.observe(e);
+    if (ev !== null) seen.push(ev.kind);
+  };
+  feed(said(WANDER));
+  for (let i = 0; i < 5; i++) feed(saidWithoutText());
+  feed(said(WANDER));
+  feed(said(WANDER));
+  assert(
+    d.unchangedTurns() === 2 && seen.length === 0,
+    `(A1l) silent turns do not advance the counter (${String(d.unchangedTurns())} unchanged, ${seen.join(",") || "nothing"})`,
+  );
+  feed(said(WANDER));
+  assert(d.steerTriggered(), "(A1l) the held sentence still earns its steer across the gap");
+  feed(said(WANDER));
+  feed(said(WANDER));
+  assert(d.killTriggered(), "(A1l) and still earns its end (60 turns of tools hid nothing)");
+  const d2 = createRepeatDetector({ steer: 3, kill: 2 });
+  d2.observe(said(WANDER));
+  d2.observe(said("a new sentence", 2));
+  for (let i = 0; i < 5; i++) d2.observe(saidWithoutText());
+  d2.observe(said(WANDER));
+  assert(
+    d2.unchangedTurns() === 0 && !d2.steerTriggered(),
+    `(A1l) silent turns do not reset it to a repeat of the abandoned sentence (${String(d2.unchangedTurns())})`,
+  );
+});
+
 // (A1g) the steer text demands a REPORT, not a wrap-up, and names the turns it counted.
 {
   const t = repeatSteerText(61);
