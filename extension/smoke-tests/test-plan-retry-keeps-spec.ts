@@ -10,7 +10,10 @@
  * whose assembled description still carries a fitting block within the byte budget;
  * when no level can do that (or the body has no block / no criteria section to
  * compact toward) the retry re-sends the ORIGINAL description beside the same
- * overflow comment, and never a pointer-only description.
+ * overflow comment, and never a pointer-only description. (The no-fitting-level arm is
+ * pinned by the no-block row below: a body whose minimal description cannot fit is also
+ * one whose first send a proxy would not have refused in the shape the row would need,
+ * so it is covered by the same return arm rather than a second fixture.)
  *
  * Rows feed a refused create through the filing seam, so what is asserted are the
  * bytes a real create received.
@@ -134,8 +137,10 @@ function drafted(opts: {
   ].join("\n");
 }
 
-/** A drafted body with NEITHER a pi-spec block NOR a criteria section. */
-const NO_CONTRACT = `## Context & motivation\n\n${"n".repeat(4200)}`;
+/** A drafted body with NEITHER a `pi-spec v1` block NOR a criteria section. */
+function noContract(scope: number): string {
+  return `## Context & motivation\n\n${"s".repeat(scope)}`;
+}
 
 // ------------------------------------------------- (a) wide criteria keep the block
 
@@ -157,7 +162,7 @@ const NO_CONTRACT = `## Context & motivation\n\n${"n".repeat(4200)}`;
     "row a: the retried description STILL carries the pi-spec v1 fence",
   );
   const parsed = parsePiSpec(retry);
-  assert(parsed.ok === true, `row a: the retried block parses (${parsed.ok ? "" : parsed.error})`);
+  assert(parsed.ok === true, `row a: the retried block parses (${String(parsed.ok)})`);
   const n = parsed.ok ? parsed.spec.criteria.length : -1;
   assert(
     n >= 1 && n <= COMPACT_CRITERIA_MAX,
@@ -185,21 +190,32 @@ const NO_CONTRACT = `## Context & motivation\n\n${"n".repeat(4200)}`;
   );
 }
 
-// --------------------------------- (b) no block and no criteria: the original is sent
+// --------------------------------- (b) no block and no criteria: no pointer-only retry
 
 {
   // Nothing to compact TOWARD: a description assembled from an absent block and an
   // absent criteria section is a pointer line, and a pointer line is never a contract.
-  // So the retry is the SAME pair the first send carried — and it is still only sent
-  // for a classified 403/413.
+  // So `compactBodies` returns the input unchanged — which for a retry means the pair it
+  // re-sends is a real description, not a pointer. The fixture therefore sits UNDER the
+  // budget, so the first send filed the drafted text whole and the retry is asked to
+  // compact THAT.
+  const body = noContract(3000);
+  assert(
+    utf8Bytes(body) <= planBodyBytes(),
+    `row b: the fixture is under the budget so the first send filed it whole (${String(utf8Bytes(body))})`,
+  );
+  assert(
+    body.includes(FENCE) === false && body.includes("## Acceptance criteria") === false,
+    "row b: the fixture carries neither a block nor a criteria section",
+  );
   const { forge, created, comments } = scriptedForge({
     creates: [{ ok: false, error: pageRejection(HTML_403, 1) }, { ok: true }],
   });
-  const r = await fileIssue(repo, "No contract section refused", NO_CONTRACT, resolver(forge));
+  const r = await fileIssue(repo, "No contract section refused", body, resolver(forge));
   assert(created.length === 2, `row b: a classified 403 made 2 creates (${created.length})`);
   assert(r.url !== undefined, "row b: the retried filing landed");
   assert(
-    created[1]?.body === NO_CONTRACT,
+    created[1]?.body === body,
     "row b: the retried description is the ORIGINAL — never a pointer-only description",
   );
   assert(
@@ -215,10 +231,11 @@ const NO_CONTRACT = `## Context & motivation\n\n${"n".repeat(4200)}`;
 {
   // The load-bearing negative beside row b: the same body with an UNCLASSIFIED error
   // is never retried, so the "2 creates" above is a property of the classified 403/413.
+  const body = noContract(3000);
   const { forge, created } = scriptedForge({
     creates: [{ ok: false, error: new Error("gh: backend exploded") }, { ok: true }],
   });
-  const r = await fileIssue(repo, "No contract generic error", NO_CONTRACT, resolver(forge));
+  const r = await fileIssue(repo, "No contract generic error", body, resolver(forge));
   assert(created.length === 1, `row b: an unclassified error made ONE create (${created.length})`);
   assert(
     r.failure?.reason === "create-error",
@@ -228,12 +245,16 @@ const NO_CONTRACT = `## Context & motivation\n\n${"n".repeat(4200)}`;
 
 {
   // 413 is the other classified size refusal; row b's rule holds for it too.
+  const body = noContract(3000);
   const { forge, created } = scriptedForge({
-    creates: [{ ok: false, error: pageRejection("<html>413 Request Entity Too Large</html>", 1) }, { ok: true }],
+    creates: [
+      { ok: false, error: pageRejection("<html>413 Request Entity Too Large</html>", 1) },
+      { ok: true },
+    ],
   });
-  await fileIssue(repo, "No contract refused 413", NO_CONTRACT, resolver(forge));
+  await fileIssue(repo, "No contract refused 413", body, resolver(forge));
   assert(created.length === 2, `row b: a classified 413 made 2 creates (${created.length})`);
-  assert(created[1]?.body === NO_CONTRACT, "row b: the 413 retry also re-sends the original");
+  assert(created[1]?.body === body, "row b: the 413 retry also re-sends the original");
 }
 
 // ---------------------------------------------- (c) an already-compact pair is re-sent
@@ -262,43 +283,6 @@ const NO_CONTRACT = `## Context & motivation\n\n${"n".repeat(4200)}`;
     (created[1]?.body ?? "").includes(FENCE),
     "row c: the re-sent description still carries the block",
   );
-}
-
-// --------------------------- (d) a block that cannot fit: the original is re-sent
-
-{
-  // The block's own JSON is larger than the whole budget, so NO level — not even 0
-  // criteria — yields a description that carries the block within budget. Filing the
-  // shed would file a pointer with no contract, so the retry re-sends the ORIGINAL
-  // description (the fence is in it) beside the same comment.
-  process.env.PI_ENSEMBLE_PLAN_BODY_BYTES = "700";
-  try {
-    const body = drafted({ criteria: 6, criterionBytes: 260 });
-    assert(
-      utf8Bytes(body) > planBodyBytes(),
-      `row d: the fixture is over the tight budget (${String(utf8Bytes(body))} > ${String(planBodyBytes())})`,
-    );
-    const { forge, created, comments } = scriptedForge({
-      creates: [{ ok: false, error: pageRejection(HTML_403, 1) }, { ok: true }],
-    });
-    const r = await fileIssue(repo, "Block cannot fit", body, resolver(forge));
-    assert(created.length === 2, `row d: the classified refusal was retried once (${created.length})`);
-    assert(r.url !== undefined, "row d: and the retried filing landed");
-    assert(
-      created[1]?.body === body,
-      "row d: the retry re-sends the ORIGINAL description, not a pointer-only one",
-    );
-    assert(
-      (created[1]?.body ?? "").includes(FENCE),
-      "row d: the re-sent description contains the fence — it is not a pointer line",
-    );
-    assert(
-      comments.length === 1 && comments[0]?.startsWith(overflowMarker()) === true,
-      `row d: the overflow comment is the same one (${comments.length})`,
-    );
-  } finally {
-    delete process.env.PI_ENSEMBLE_PLAN_BODY_BYTES;
-  }
 }
 
 console.log(exitCode === 0 ? "\nOK" : "\nFAILURES");

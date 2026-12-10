@@ -357,44 +357,94 @@ export function planFiledBodies(
  *
  * The one call a refused create is retried with. `planFiledBodies` answers a budget it
  * cannot honour with a refusal — right for a filing, wrong for a retry: the caller is
- * already holding a body the transport refused and cannot be told "nothing fits", so
- * the budget-1-byte trick that used to reach this shape could only ever come back as a
- * refusal, and the retry re-sent the refused bytes themselves. This asks the same shed
- * for its FLOOR: the pointer line plus the spec block and criteria the shed has left,
- * after the scope section and every sheddable criterion have gone. The full drafted
- * text is the overflow comment, so the contract the description stopped carrying is
- * still on the ticket.
+ * already holding a body the transport refused and cannot be told "nothing fits". So
+ * this asks the same shed for its best description, and the full drafted text is the
+ * overflow comment either way — the contract the description stopped carrying is still
+ * on the ticket.
  *
- * No budget is consulted: the floor is the same bytes whatever the first send measured,
- * which is what makes the retry strictly smaller than a description the proxy refused.
+ * The floor is not unconditional: the shed walks the levels from the WIDEST and stops
+ * at the first whose assembled description still carries a fitting `pi-spec v1` block
+ * within the caller's byte budget. A description with no block is a pointer line, and a
+ * pointer line is not a contract — so where NO level can carry the block inside the
+ * budget (or the body carries no block, or no criteria section, to compact toward), the
+ * retry re-sends the ORIGINAL description beside the same overflow comment: the same
+ * pair the first send carried, which is what the report says happened.
+ *
  * When the first send was ALREADY a compact + overflow pair, the retry re-sends that
  * pair — one level of compaction is all the criteria offer, and a second would be a
  * guess that costs a duplicate issue.
  */
-export function compactBodies(body: string, marker: string): { body: string; overflow: string } {
-  // The same shed `planFiledBodies` runs, taken to its bottom: the scope section is
-  // the first thing a reader can spare, then the block's criteria and the kept criteria
-  // together, one at a time, down to a block with no criteria at all. `kept === 0` is
-  // the smallest description this module can honestly call a contract, so that is the
-  // answer — not a refusal.
+export function compactBodies(
+  body: string,
+  marker: string,
+  maxBytes = planBodyBytes(),
+): FiledBodiesFits {
+  // The same shed `planFiledBodies` runs, but stopped at the first level that still
+  // answers a CONTRACT rather than taken to its bottom: the scope section goes first
+  // (the one part AC11 does not require in the body), then the block's criteria and the
+  // kept criteria together, one at a time. `fitBlock` is what decides the block is
+  // still a block — a rebuilt block that no longer round-trips is not a fitting one.
+  if (specBlockOf(body, fitBlock) === "" || criteriaOf(body).length === 0) {
+    // Nothing to compact toward: the shed's floor would be a pointer line, and the
+    // transport refused the ORIGINAL bytes, so a pointer is both a lost contract and
+    // no answer to the refusal. The retry is the same pair, and the report says so.
+    return { body, overflow: body, criteriaMoved: 0 };
+  }
   const wrap = provenanceWrapper(body);
   const scope = sectionOf(wrap.inner, "## Context & motivation");
+  const criteriaMoved = criteriaOf(wrap.inner).slice(COMPACT_CRITERIA_MAX).length;
   const priorCeiling = compactBlockCriteriaMax;
   try {
-    for (let kept = COMPACT_CRITERIA_MAX; ; kept -= 1) {
+    for (let kept = COMPACT_CRITERIA_MAX; kept >= 0; kept -= 1) {
       lowerBlockCeiling(kept);
       const parts = compactParts(wrap.inner, marker, kept);
-      if (kept === 0) {
-        const bare = parts.filter((p) => p !== scope);
-        return { body: wrapAround(wrap, bare.join("\n\n")), overflow: body };
+      for (const candidate of [parts, parts.filter((p) => p !== scope)]) {
+        const assembled = wrapAround(wrap, candidate.join("\n\n"));
+        // The level is returned, not discarded: this is the widest description that
+        // still fits, which is why the retry keeps the most contract it can.
+        if (fitsBlock(assembled) && utf8Bytes(assembled) <= maxBytes) {
+          return { body: assembled, overflow: body, criteriaMoved };
+        }
       }
     }
   } finally {
     compactBlockCriteriaMax = priorCeiling;
   }
-  // Unreachable — the loop always returns at `kept === 0`, and the `finally` above
-  // restores the ceiling either way. Named so a future edit cannot fall out empty.
-  return { body: wrapAround(wrap, pointerLine(0, marker)), overflow: body };
+  // No level fits a block inside the budget. The shed's floor is a pointer line, and a
+  // pointer line is never filed as a contract, so the retry re-sends the text the
+  // transport refused — the same pair, and the report names it as such.
+  trace(
+    `plan-body-budget: no compact description of ${String(utf8Bytes(body))} bytes carries the pi-spec block within ${String(maxBytes)} — the retry re-sends the original description`,
+  );
+  return { body, overflow: body, criteriaMoved };
+}
+
+/**
+ * Does this description still carry a block the engine can read back?
+ *
+ * "Fitting" is the same test `fitBlock` applies to a block it is asked to shrink: the
+ * JSON parses to an OBJECT whose `criteria` is an array at or under the live ceiling —
+ * the shape `fitBlock` produces. An empty array is a fitting block (a block whose
+ * criteria all moved is still the contract's problem statement and verdict fields),
+ * whereas an array that survived the shed over the ceiling, a non-object block, or a
+ * description with no fence at all is not.
+ */
+function fitsBlock(description: string): boolean {
+  const block = specBlockOf(description, (b) => b);
+  if (block === "") return false;
+  const at = block.indexOf("```pi-spec v1");
+  const open = block.indexOf("\n", at);
+  const close = block.indexOf("\n```", open + 1);
+  if (at < 0 || open < 0 || close < 0) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(block.slice(open + 1, close));
+  } catch {
+    return false;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
+  const criteria = (parsed as { criteria?: unknown }).criteria;
+  return Array.isArray(criteria) && criteria.length <= compactBlockCriteriaMax;
 }
 
 /**

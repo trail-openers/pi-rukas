@@ -279,6 +279,9 @@ export async function fileIssue(
     // carries is its OWN body's note: the drafter's disclosure is a property of the text
     // being compacted, and re-appending the ORIGINAL body's note here is what made the
     // compact description grow back into the very bytes the proxy had just refused.
+    //
+    // A first send that was ALREADY a compact pair re-sends THAT pair — one level of
+    // compaction is all the criteria offer, and a second would be a guess.
     const retry =
       bodies.overflow === undefined
         ? compactBodies(bodies.body, overflowMarker())

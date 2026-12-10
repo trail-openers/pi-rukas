@@ -354,7 +354,11 @@ const resolver = (forge: Forge) => () => Promise.resolve(forge);
     `and within the budget (${Buffer.byteLength(second)})`,
   );
   assert(
-    Buffer.byteLength(second) <= Buffer.byteLength(first) - 500,
+    Buffer.byteLength(second) <= Buffer.byteLength(first) - 200,
+    // The bound is what the shed can actually shed from THIS fixture: the scope
+    // section (~1.2 KB) when a level still fits, or the criteria the widest fitting
+    // level dropped. #2940 F1 made the shed stop at the widest fitting level, so the
+    // margin here is the criteria the level sheds, not the whole scope section.
     `row: the retry's description is materially smaller, not a token trim (${Buffer.byteLength(
       second,
     )} vs ${Buffer.byteLength(first)})`,
