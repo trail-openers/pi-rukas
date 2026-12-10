@@ -471,16 +471,8 @@ async function seat(
     for (let i = 0; i < N; i++) put(cwd, `proof-checks/c${String(i)}.sh`, `echo ${String(i)}\n`);
     return result({ role: "developer", text: many(N), boundedPartial: BOUND });
   };
-  const { r } = await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" }, async () => ({
-    r: await direct(dispatch, {
-      // The scratch tree is a clone of the fixture repo, so `git cat-file -e` answers through the
-      // injected executor. Every check is UNTRACKED at head and base here, which is what makes the
-      // salvage reach `readChecks` for all of them — and the read count below is what proves it
-      // reads at most the cap of files, rather than one read per finding in the reply.
-      exec: async () => ({ code: 1, stdout: "", stderr: "" }),
-    }),
-  }));
-  const reason = r.outcome?.reason ?? "";
+  const r = await direct(dispatch);
+  const reason = (r.outcome?.reason ?? "") + (r.threw?.message ?? "");
   assert(
     r.outcome?.kind === "error" && r.outcome.findings === N,
     `(S7) every shaped line is still COUNTED as a finding (${String(r.outcome?.findings)} of ${String(N)})`,
@@ -512,26 +504,28 @@ async function seat(
 
 // ── (S9) the moved-ref arm of the bound end (#2969 review, MEDIUM). A bound end sets no
 // `killCause` and leaves `ok` true by design, so NEITHER of the step's two guards sees it: the
-// only reader of a moved ref for such a child is the one the salvage runs BEFORE it keeps
-// anything. A bound end on a clean ref stays a plain bound end (every row above holds it).
+// only reader of a moved ref for such a child is the one the step runs BEFORE it salvages.
+// A bound end on a clean ref stays a plain bound end (every row above holds it).
 {
   let wtRef = "";
-  let branchRef = BRANCH;
   let drifted = 0;
   const dispatch: Dispatch = async (spec: DispatchSpec) => {
-    // The child moves the RUN's worktree and pushes it while the review is under way — the drift
-    // the step's ref snapshot exists to catch. The commit is made ONLY once the reviewer runs (a
-    // `git commit` with nothing staged exits non-zero and would throw out of the dispatch).
-    if (!/proof-/.test(spec.cwd as string)) return result({ role: "developer", text: "" });
-    put(wtRef, `drift-${String(Date.now())}.ts`, `export const drift = ${String(drifted++)};\n`);
+    // The child commits in the RUN's worktree and pushes it while the review is under way — the
+    // drift the step's ref snapshot exists to catch. Only the reviewer child does it, and only
+    // once: an empty commit exits non-zero and would throw the step out of its own setup.
+    if (!/-proof-/.test(spec.cwd as string)) return result({ role: "developer", text: "" });
+    drifted += 1;
+    put(wtRef, `drift-${String(drifted)}.ts`, `export const drift = ${String(drifted)};\n`);
     git(wtRef, "add", "-A");
     git(wtRef, "commit", "-q", "-m", `chore: moved under the review ${String(drifted)}`);
-    git(wtRef, "push", "-q", "origin", `refs/heads/${branchRef}`);
+    git(wtRef, "push", "-q", "origin", `refs/heads/${BRANCH}`);
     put(spec.cwd as string, "proof-checks/b.sh", REGRESSION_CHECK);
     return result({ role: "developer", text: `${WANDER}\n${FINDING}`, boundedPartial: BOUND });
   };
-  const r = await direct(dispatch);
-  wtRef = r.wt;
+  // The child needs the run's worktree path before the fixture returns, so `arrange` captures it.
+  const r = await direct(dispatch, {}, (repoRoot) => {
+    wtRef = path.join(repoRoot, ".worktrees", "lean-7");
+  });
   const reason = (r.outcome?.reason ?? "") + (r.threw?.message ?? "");
   assert(
     r.outcome?.kind === "error" && /moved/.test(reason),
