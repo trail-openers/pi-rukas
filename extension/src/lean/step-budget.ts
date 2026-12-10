@@ -42,6 +42,14 @@ export interface BudgetOpts {
   stall?: StallOpts;
   /** #2755: the most a child sent NOW may run before its kill under the run's deadline; absent = none. */
   deadlineKillMs?: () => number;
+  /**
+   * #2969: this child is a REVIEWER although its `spec.role` is a worker role — the lean direct
+   * proof reviewer, dispatched as `developer` so it can write its proof checks. Set on that one
+   * dispatch call and forwarded to `spawnSpecialist`, which arms the repeated-message bound for the
+   * seat (`SpawnOptions.reviewerSeat`). A developer child the same step dispatches without it — the
+   * fixer, the witness — stays outside the bound.
+   */
+  reviewerSeat?: true;
 }
 
 /**

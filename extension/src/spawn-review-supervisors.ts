@@ -25,6 +25,7 @@
  */
 import type { ChildProcess } from "node:child_process";
 import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
+import { isBoundedReviewerSeat } from "./review-bounds.ts";
 import type { RepeatBound } from "./spawn-repeat-bound.ts";
 import { applyRunBoundPartial, wireRepeatBound } from "./spawn-repeat-bound.ts";
 import type { ReviewBoundWiring } from "./spawn-review-bounds.ts";
@@ -52,7 +53,7 @@ export interface ReviewSupervisors {
 export function wireReviewSupervisors(deps: {
   child: ChildProcess;
   role: string;
-  opts: Pick<SpawnOptions, "reviewSkillPath" | "onSteer" | "verdictStop">;
+  opts: Pick<SpawnOptions, "reviewSkillPath" | "onSteer" | "verdictStop" | "reviewerSeat">;
   /** The prompt's `agent_end` arrived — the seam the post-verdict stop closes stdin through. */
   completePrompt: () => void;
   /** Arm the one-way flag: this child's end is now decided, advisories stand down. */
@@ -85,6 +86,9 @@ export function wireReviewSupervisors(deps: {
   const repeatBound: RepeatBound = wireRepeatBound({
     child: deps.child,
     role: deps.role,
+    // #2969 — the seat, beside the role: the lean proof reviewer is dispatched under `developer`
+    // because it must WRITE its checks, and this is what arms the bound there.
+    ...(deps.opts.reviewerSeat === undefined ? {} : { reviewerSeat: deps.opts.reviewerSeat }),
     ...(deps.opts.onSteer ? { onSteer: deps.opts.onSteer } : {}),
     // The same stdin the #1827 bounds write their wrap-up to, so a reviewer whose caller
     // has no steer seam (a lens child) still gets AC1's ask before it gets the end.
@@ -114,7 +118,11 @@ export function wireReviewSupervisors(deps: {
         // already reported, and the result has to say which bound, at what cost.
         // Runs last: `capKillAttribution` and `applyChildBound` have stamped the
         // cause by now, and a `repeat` end above already carries its own record.
-        applyRunBoundPartial(result, { role: deps.role, usage: deps.usage });
+        applyRunBoundPartial(result, {
+          role: deps.role,
+          ...(deps.opts.reviewerSeat === undefined ? {} : { reviewerSeat: deps.opts.reviewerSeat }),
+          usage: deps.usage,
+        });
       },
     },
   };

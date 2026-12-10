@@ -42,6 +42,10 @@ export function reviewDeps(headless: boolean): ReviewDeps {
         ...(o.childBoundGraceMs === undefined ? {} : { childBoundGraceMs: o.childBoundGraceMs }),
         budgetTurns: o.budgetTurns,
         ...(o.stall === undefined ? {} : { stall: o.stall }),
+        // #2969 — the named reviewer seat, so the proof reviewer (a `developer` child by
+        // necessity) falls under the repeated-message bound. A worker child of the same step
+        // never carries it.
+        ...(o.reviewerSeat === undefined ? {} : { reviewerSeat: o.reviewerSeat }),
         ...(o.signal === undefined ? {} : { signal: o.signal }),
         ...(o.onProgress === undefined ? {} : { onProgress: o.onProgress }),
         ...leanChildOpts(headless),

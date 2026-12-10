@@ -41,10 +41,11 @@
  * above.
  */
 import type { ProofFacts } from "./lean-direct-certificate-read.ts";
-import { budgetStopped } from "./lean-direct-proof-bound.ts";
+import { boundClause, budgetStopped } from "./lean-direct-proof-bound.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
+import { boundEndDisclosure, keepBoundEndFindings } from "./lean-direct-proof-review-bound-end.ts";
 import {
   PROOF_MAX_FINDINGS,
   PROOF_SEVERITIES,
@@ -233,6 +234,11 @@ export async function directProofReview(
         {
           childBoundMs: tighterBound(budgetBoundMs, adversarialChildBoundMs()),
           writeFence: fixWriteFence(scratch, repoRoot, issue),
+          // #2969 — the seat, not the role: this child IS a reviewer, dispatched under
+          // `developer` only because it must write its proof checks. This one flag is what puts
+          // it under the repeated-message bound (#2943); the fixer and the witness dispatch
+          // without it and stay unbounded.
+          reviewerSeat: true,
           ...arms,
         },
       );
@@ -249,11 +255,36 @@ export async function directProofReview(
     // #2943 AC4 — the budget sentence the step's clock produced, plus the bound's own
     // facts when a bound (rather than the step) ended the child.
     if (fired !== undefined) return incomplete(budgetStopped(result, fired));
+    // #2969 AC2 — a bound that ENDED this child with its evidence kept set no `killCause` and
+    // left `ok` alone (#2943), so the failure guard below would not see it and control would
+    // fall through to `parseProofReply`: a reviewer cut mid-wander would read as a review that
+    // ANSWERED. Name the bound HERE — never a pass, never an unexplained no-verdict — keeping
+    // what the child already filed. `facts.complete` is set only on the done path, so the lean
+    // review gate stays fail-closed (`review-incomplete`) as for any other incomplete review,
+    // and the step is not re-asked: the bound ended the child, so an ask would go to a session
+    // whose process is gone.
+    const boundEnd = boundClause(result);
+    // Read BEFORE the salvage: a bound end sets no `killCause` and leaves `ok` true by design
+    // (#2943), so the failure guard below cannot see a moved ref either — this is the only reader
+    // of that fact for a bound-ended child. A bound end on a clean ref stays a plain bound end.
+    const afterChild = await moved();
+    if (boundEnd !== undefined) {
+      if (afterChild !== undefined) return incomplete(afterChild);
+      const kept = await keepBoundEndFindings(deps, { scratch, head, base, result });
+      normalised.push(...kept.normalised);
+      stated = kept.stated;
+      laid = kept.laid;
+      judged = kept.judged;
+      unjudged = kept.unjudged;
+      total = kept.total;
+      return incomplete(
+        `${boundEnd}${boundEndDisclosure(kept.judged, String(result.boundedPartial?.bound))}`,
+      );
+    }
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
       return incomplete(
         `the proof reviewer failed (${result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`})`,
       );
-    const afterChild = await moved();
     if (afterChild !== undefined) return incomplete(afterChild);
     // One re-ask per review, whichever trigger spends it (#2757's unreadable reply, #2761's paths);
     // each is on the reviewer's own session in the scratch tree, never reset before it.

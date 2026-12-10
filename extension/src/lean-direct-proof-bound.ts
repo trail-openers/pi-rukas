@@ -23,6 +23,7 @@
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import { budgetSentence } from "./lean/step-budget.ts";
 import type { BudgetFired } from "./lean/step-budget.ts";
+import { REPEAT_BOUND_NAME } from "./review-repeat-detector.ts";
 import type { DispatchResult } from "./types.ts";
 
 /** How much of the child's last message the record carries. Display text for the
@@ -34,6 +35,15 @@ export function boundClause(result: DispatchResult): string | undefined {
   const b = result.boundedPartial;
   if (b === undefined) return undefined;
   const parts = [
+    // #2969 — the bound spelled as prose as well as a token: a reader of the step's reason
+    // has to be able to tell WHICH bound ended this child, and a bench splits the tokens.
+    // The steered-then-ended clause belongs to the REPEAT bound ALONE: it is the only bound
+    // whose escalation steers before it ends (`review-repeat-detector.ts`), and saying it of
+    // `inactivity` or `token-budget` tells the operator an ask landed that never did. The
+    // `key=value` tokens are every bound's own disclosure and stay as they were.
+    b.bound === REPEAT_BOUND_NAME
+      ? `the reviewer was ended by its ${b.bound} bound (steered once, then ended)`
+      : `the reviewer was ended by its ${b.bound} bound`,
     `bound=${b.bound}`,
     `turns=${String(result.usage?.turns ?? 0)}`,
     `tokens=${String(tokenTotal(result.usage))}`,

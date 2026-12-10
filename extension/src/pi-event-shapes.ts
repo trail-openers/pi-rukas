@@ -104,6 +104,23 @@ export interface SpawnOptions extends WriteFenceOpt {
    */
   verdictStop?: true;
   /**
+   * #2969 — this child is a REVIEWER although its `spec.role` is not one of the
+   * reviewer roles. Set by the one caller that dispatches a reviewer under a worker
+   * role: the lean direct proof reviewer, which must run as `developer` to write its
+   * proof checks in the scratch tree.
+   *
+   * It arms the ONE bound a seat needs and its role does not give it — the
+   * repeated-message bound (#2943), whose wanderer shape is on record against this
+   * seat. It is deliberately NOT a role alias: a registered role would be a new
+   * `agents.json` gate-file entry, and widening the reviewer role list would bound the
+   * fixer and the witness, which share the role legitimately. Nor does it make the
+   * child a reviewer to the role-keyed seams — the skill re-read cap, the post-verdict
+   * stop, the operator-config guard and the reviewer tree isolation all keep asking
+   * `isReviewerRole(spec.role)`, so the seat keeps writing its checks and never has a
+   * `VERDICT:` protocol imposed on it. One predicate reads it: `isBoundedReviewerSeat`.
+   */
+  reviewerSeat?: true;
+  /**
    * #2660 — the grace between the child's wrap-up steer and its kill, ms. Absent means
    * the configured `childBoundGraceMs()`. A step whose bound was derived from the run's
    * deadline passes what the deadline still owns, so the kill lands inside deadline plus
