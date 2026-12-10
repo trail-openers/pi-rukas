@@ -26,7 +26,6 @@ import {
   type DispatchSpec,
   cleanupRoots,
   depsWith,
-  git,
   result,
 } from "./lib/lean-review-fixtures.ts";
 import { put } from "./lib/lean-build-fixture.ts";
@@ -36,7 +35,14 @@ import { REPEAT_BOUND_NAME } from "../src/review-repeat-detector.ts";
 import { BOUND_END_DISCLOSURE_ROWS } from "../src/lean-direct-proof-review-bound-end.ts";
 import { PROOF_MAX_FINDINGS } from "../src/lean-direct-proof-review-checks.ts";
 import type { DispatchResult } from "../src/types.ts";
-import { BOUND, FINDING, WANDER, seat, type Dispatch } from "./lib/lean-proof-seat-shared.ts";
+import {
+  BOUND,
+  FINDING,
+  WANDER,
+  gitIn,
+  seat,
+  type Dispatch,
+} from "./lib/lean-proof-seat-shared.ts";
 
 // Installed BEFORE `keepBoundEndFindings` is first imported, so the arm resolves the SPYING
 // `readChecks`: the check-file read is a synchronous `readFileSync` inside it, which neither the
@@ -168,11 +174,12 @@ const { assert, failures } = makeAssert();
     // drift the step's ref snapshot exists to catch. Only the reviewer child does it, and only
     // once: an empty commit exits non-zero and would throw the step out of its own setup.
     if (!/-proof-/.test(spec.cwd as string)) return result({ role: "developer", text: "" });
+    if (wtRef === "") throw new Error("S9 ran before the run's worktree path was captured");
     drifted += 1;
     put(wtRef, `drift-${String(drifted)}.ts`, `export const drift = ${String(drifted)};\n`);
-    git(wtRef, "add", "-A");
-    git(wtRef, "commit", "-q", "-m", `chore: moved under the review ${String(drifted)}`);
-    git(wtRef, "push", "-q", "origin", `refs/heads/${BRANCH}`);
+    gitIn(wtRef, "add", "-A");
+    gitIn(wtRef, "commit", "-q", "-m", `chore: moved under the review ${String(drifted)}`);
+    gitIn(wtRef, "push", "-q", "origin", `refs/heads/${BRANCH}`);
     put(spec.cwd as string, "proof-checks/b.sh", REGRESSION_CHECK);
     return result({ role: "developer", text: `${WANDER}\n${FINDING}`, boundedPartial: BOUND });
   };
