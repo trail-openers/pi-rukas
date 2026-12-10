@@ -510,6 +510,7 @@
     "smoke-tests/test-review-repeat-bound.ts",
     "smoke-tests/test-review-repeat-wire.ts",
     "smoke-tests/test-review-bounded-salvage.ts",
+    "smoke-tests/test-lens-stalled-lane.ts",
     "smoke-tests/test-lean-proof-outcome-counts.ts"
   ]
 }

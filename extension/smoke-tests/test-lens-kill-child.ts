@@ -140,7 +140,13 @@ const childLens = { name: "SECURITY", skill: "code-review-security", precedence:
   assert(r.findings.length === 0, "no findings invented from a failed child");
 }
 
-// (1b) Failed child WITH findings → not blocked (findings are tool calls, #952)
+// (1b) Failed child WITH findings → the findings are KEPT (they are tool calls, #952).
+// #2943 AC2 changes the lane's VERDICT here, not its findings: this child was ended by a
+// bound (`inactivity`) without ever giving a verdict, so the lane is `blocked` and the round
+// stays incomplete. That is the discrimination #1564 already made for the wall-clock bound,
+// extended to the bounds that end a reviewer with no cause at all — a lane whose prose is
+// one orientation line is not a lane that reviewed the diff, however many findings it filed.
+// AC6 is why this is the honest direction: a bounded lane must never be a silent approver.
 {
   spawnResponder = () => ({
     role: "code-review-specialist",
@@ -172,7 +178,10 @@ const childLens = { name: "SECURITY", skill: "code-review-security", precedence:
     opts: { diff: "d" },
     bumpBatch: () => {},
   });
-  assert(r.blocked === false, "failed child WITH findings → not blocked (findings count)");
+  assert(
+    r.blocked === true,
+    "bound-ended child WITH findings → blocked (#2943: no verdict means not reviewed)",
+  );
   assert(r.findings.length === 1, "the finding is kept from a failed child");
 }
 
