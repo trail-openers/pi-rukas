@@ -21,9 +21,9 @@
  */
 
 import { neutraliseEvidence } from "./comment-evidence.ts";
-import { REPEAT_BOUND_NAME } from "./review-repeat-detector.ts";
 import { budgetSentence } from "./lean/step-budget.ts";
 import type { BudgetFired } from "./lean/step-budget.ts";
+import { REPEAT_BOUND_NAME } from "./review-repeat-detector.ts";
 import type { DispatchResult } from "./types.ts";
 
 /** How much of the child's last message the record carries. Display text for the

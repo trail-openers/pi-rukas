@@ -23,11 +23,11 @@ import type { PiJsonEvent } from "../src/pi-event-shapes.ts";
 import {
   DEFAULT_REPEAT_TURNS,
   createRepeatDetector,
-  isRepeatBoundedRole,
   repeatKillTurns,
   repeatSteerText,
   repeatSteerTurns,
 } from "../src/review-repeat-detector.ts";
+import { isReviewerRole } from "../src/review-bounds.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -275,14 +275,16 @@ await withWindows("3", "2", () => {
   });
 }
 
-// (A1i) reviewer roles only: a developer child legitimately repeats a status line.
+// (A1i) reviewer roles only: a developer child legitimately repeats a status line. The bound
+// answers through the repo's ONE reviewer role list (`review-bounds.ts`), so this row reads that
+// predicate directly — the repeat module has no role list of its own to keep in step.
 {
   assert(
-    isRepeatBoundedRole("code-review-specialist") && isRepeatBoundedRole("adversarial-developer"),
+    isReviewerRole("code-review-specialist") && isReviewerRole("adversarial-developer"),
     "(A1i) both reviewer roles carry the bound",
   );
   assert(
-    !isRepeatBoundedRole("developer") && !isRepeatBoundedRole("explore") && !isRepeatBoundedRole("ops"),
+    !isReviewerRole("developer") && !isReviewerRole("explore") && !isReviewerRole("ops"),
     "(A1i) no other role is bounded",
   );
 }

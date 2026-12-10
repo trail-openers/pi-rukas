@@ -64,17 +64,6 @@ const FINDING =
 type Opts = Parameters<Parameters<typeof direct>[0]>[1];
 type Dispatch = Parameters<typeof direct>[0];
 
-/** The reviewer's reply, ending on the bound: what the spawn hands back when the detector
- *  steered once and then ended the child (#2943 sets no killCause and leaves `ok` alone). */
-function boundedEnd(extra: Partial<DispatchResult> = {}): DispatchResult {
-  return result({
-    role: "developer",
-    text: `${WANDER}\n${FINDING}`,
-    boundedPartial: BOUND,
-    ...extra,
-  });
-}
-
 /** The one dispatch of a plain review row, with the reply `reply` and the bound record `bound`. */
 async function seat(
   reply: string,
@@ -488,8 +477,10 @@ async function seat(
   const dispatch: Dispatch = async (spec: DispatchSpec) => {
     const cwd = spec.cwd as string;
     for (let i = 0; i < N; i++) put(cwd, `proof-checks/c${String(i)}.sh`, `echo ${String(i)}\n`);
+    childCheckFiles = N;
     return result({ role: "developer", text: many(N).replace("REVIEW: DONE\n", ""), boundedPartial: BOUND });
   };
+  let childCheckFiles = 0;
   const r = await direct(dispatch, {
     exec: async (cmd, o) => {
       if ((o?.argv ?? []).includes("cat-file")) catFile++;
@@ -540,7 +531,19 @@ async function seat(
     catFile === PROOF_MAX_FINDINGS * 2,
     `(S7) the salvage asked trackedAt for the cap of findings and no more (${String(catFile)})`,
   );
-  const asked = spy.calls().flat();
+  const armCalls = spy.calls();
+  const asked = armCalls.flat();
+  assert(
+    armCalls.some((c) => c.length > PROOF_MAX_FINDINGS) === false,
+    `(S7) the salvage never asked for more check files than the cap (${String(asked.length)})`,
+  );
+  // The premise, read off the child's own reply (the scratch tree is closed before this row runs):
+  // it filed one check per finding, more than the cap, so the bound below is a bound and not a
+  // row that would also pass when nothing was bounded.
+  assert(
+    childCheckFiles >= N,
+    `(S7) the ended child really left more check files than the cap (${String(childCheckFiles)} of ${String(N)})`,
+  );
   assert(
     asked.length <= PROOF_MAX_FINDINGS,
     `(S7) at most the cap of check files was READ out of the tree (${String(asked.length)})`,

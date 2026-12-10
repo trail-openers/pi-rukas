@@ -45,10 +45,7 @@ import { boundClause, budgetStopped } from "./lean-direct-proof-bound.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
-import {
-  boundEndDisclosure,
-  keepBoundEndFindings,
-} from "./lean-direct-proof-review-bound-end.ts";
+import { boundEndDisclosure, keepBoundEndFindings } from "./lean-direct-proof-review-bound-end.ts";
 import {
   PROOF_MAX_FINDINGS,
   PROOF_SEVERITIES,

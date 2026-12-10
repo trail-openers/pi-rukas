@@ -40,7 +40,7 @@
  * findings and the result keeps them, so the outcome rides its own field,
  * `boundedPartial` (types.ts), which no failure path reads.
  *
- * Reviewer roles only (`isRepeatBoundedRole`), and ON by default: every wanderer
+ * Reviewer roles only (`review-bounds.ts`'s `isReviewerRole`), and ON by default: every wanderer
  * in the corpus is a reviewer (a lens held one line for hundreds of turns; a lean
  * proof reviewer ran 380 turns and 59M cached tokens with zero findings), while a
  * developer child is expected to run one long command between two different
@@ -101,12 +101,6 @@ export function repeatSteerTurns(): number {
  *  window). */
 export function repeatKillTurns(): number {
   return repeatWindowTurns("PI_ENSEMBLE_REVIEW_REPEAT_KILL_TURNS");
-}
-
-/** Does this role get the repeat bound? One role list in the repo — `review-bounds.ts`
- *  owns it — and this bound answers through it like every other reviewer seam. */
-export function isRepeatBoundedRole(role: string): boolean {
-  return isReviewerRole(role);
 }
 
 /** The exact line the child reads. It demands a report FROM WHAT IT HAS ALREADY
