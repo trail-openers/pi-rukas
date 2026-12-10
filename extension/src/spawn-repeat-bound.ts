@@ -220,15 +220,14 @@ export function wireRepeatBound(deps: RepeatBoundDeps): RepeatBound {
     apply: (result, appendStderr) => {
       if (endedAt === undefined) return;
       const usage = deps.usage();
+      const held = detector.lastText();
       result.boundedPartial = {
         bound: REPEAT_BOUND_NAME,
         turns: usage.turns,
         tokens: usage.tokens,
         unchangedTurns: endedAt.turns,
         ...(deps.boundMs === undefined || deps.boundMs <= 0 ? {} : { budgetMs: deps.boundMs }),
-        ...(detector.lastText() === undefined
-          ? {}
-          : { lastMessage: clip(detector.lastText() as string) }),
+        ...(held === undefined ? {} : { lastMessage: clip(held) }),
       };
       appendStderr(
         `\n[pi-rukas] ended the reviewer: it repeated one assistant message for ${String(endedAt.turns)} turns (steered once, then ended; override: PI_ENSEMBLE_REVIEW_REPEAT_STEER_TURNS / PI_ENSEMBLE_REVIEW_REPEAT_KILL_TURNS)`,
