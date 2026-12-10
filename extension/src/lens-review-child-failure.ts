@@ -186,5 +186,10 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
     ...(result?.killCause === "token-budget" && result.tokenBudget
       ? { tokenBudget: result.tokenBudget }
       : {}),
+    // #2943 — the bound facts travel with the kept findings: which bound ended
+    // the lane, what it cost, and the message the child was stuck on. A lane cut
+    // at its bound used to report the bound's MINUTES and nothing else, and the
+    // findings it had already filed were the only part of it anyone kept.
+    ...(result?.boundedPartial ? { boundedPartial: result.boundedPartial } : {}),
   };
 }

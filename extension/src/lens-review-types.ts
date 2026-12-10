@@ -132,6 +132,14 @@ export interface LensRunResult {
   /** #543 — the F6 budget + used tokens at a token-budget kill, threaded
    * for the same reason. */
   tokenBudget?: { budget: number; used: number };
+  /**
+   * #2943 — the facts of a reviewer lane that was ended while it was working:
+   * which bound fired, how many turns and tokens the child spent, its last
+   * message. Threaded from the child's `DispatchResult.boundedPartial` so the
+   * review REPORT shows the bound rather than only "no verdict within its bound"
+   * — and so the findings that survived the end are visibly that child's.
+   */
+  boundedPartial?: DispatchResult["boundedPartial"];
   /** Set when the child failed to spawn or returned non-zero. */
   parseError?: string;
   /** Number of spawn attempts made for this lens (1 = no retries; up to

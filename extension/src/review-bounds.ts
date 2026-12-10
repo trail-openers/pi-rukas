@@ -57,6 +57,7 @@
  */
 
 import type { SteerSource } from "./dispatch-steer.ts";
+import { REVIEWER_SHARE_DEFAULT, reviewShare } from "./lean-review-share.ts";
 import { isSkillReadWith } from "./lens-skill-load-proof.ts";
 import { candidateDirs, resolveSkillDir, skillFileCandidates } from "./lens-skill-path.ts";
 import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
@@ -148,7 +149,32 @@ export function adversarialChildBoundMs(): number | undefined {
     traceWarn(`PI_ENSEMBLE_ADVERSARIAL_BOUND_MS="${raw}" is not a positive number — no bound`);
     return undefined;
   }
-  return n;
+  return reviewShareOf(n);
+}
+
+/**
+ * #2943 — an operator's adversarial bound divided by the reviewer's share of it.
+ *
+ * The knob states the whole run the reviewer is expected to need; the share is the
+ * fraction of THAT the reviewer may spend before it is bounded, so an operator who
+ * set 30 minutes and a 0.6 share gets an 18-minute reviewer bound and the fix wave
+ * its remaining 12. `PI_ENSEMBLE_REVIEWER_BUDGET_SHARE` outside `(0, 1)` — or a
+ * bound the caller never had — is the opt-out and leaves the number untouched, so
+ * the knob alone still means exactly what it said before this knob existed.
+ */
+export function reviewShareOf(boundMs: number): number {
+  // The driver's budget arms are the caller's bound; the operator's knob is read by
+  // `adversarialChildBoundMs` itself. A share is taken only where the CALLER armed a
+  // bound: the bare knob is a whole figure the operator wrote by hand, and silently
+  // shrinking it behind their back is not what a "share of the step budget" means.
+  // (`lean-direct-proof-clock.ts` is the other half — there the share is applied to
+  // the step row, and `adversarialChildBoundMs` stays untouched as the clamp.)
+  const share = reviewShare(
+    process.env.PI_ENSEMBLE_REVIEWER_BUDGET_SHARE,
+    0,
+    "PI_ENSEMBLE_REVIEWER_BUDGET_SHARE",
+  );
+  return share <= 0 || share >= 1 ? boundMs : Math.max(1, Math.floor(boundMs * share));
 }
 
 export interface SkillReadGuard {

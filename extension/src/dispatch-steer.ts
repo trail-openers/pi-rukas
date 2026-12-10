@@ -87,7 +87,12 @@ export type SteerSource =
    * own SKILL.md past PI_ENSEMBLE_REVIEW_SKILL_READS and is told to stop
    * reading and review. Distinct from every bound's steer so the operator can
    * tell which cap is nudging (the next one is the kill). */
-  | "driver-review-skill-reread";
+  | "driver-review-skill-reread"
+  /** #2943 — the reviewer repeat bound's steer: the child has held ONE assistant
+   * message for the first window while its tools kept running, and is told to
+   * report from what it has already read. Its own tag for the same reason as the
+   * re-read cap's — the operator reads which bound is nudging. */
+  | "driver-review-repeat";
 
 /**
  * A caller's steer seam. `undefined` (a seam that returns nothing) means "I

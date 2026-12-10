@@ -12,8 +12,10 @@
  * Split (#171): types in `pi-event-shapes.ts`, helpers in `spawn-support.ts`,
  * extension forwarding in `spawn-extension-forward.ts`, event collapsing
  * in `spawn-collapse-events.ts`, the kill-flag / cap-session / wall-clock and
- * abort arms in `spawn-watchdog.ts` (#1470) and a child's own bounds (run bound
- * and budget-progress steer) in `spawn-budget-arms.ts`; keeps `spawnSpecialist`.
+ * abort arms in `spawn-watchdog.ts` (#1470), a child's own bounds (run bound
+ * and budget-progress steer) in `spawn-budget-arms.ts`, and the reviewer-only
+ * supervisors (skill re-read cap, post-verdict stop, repeated-message bound) in
+ * `spawn-review-supervisors.ts` (#2943); keeps `spawnSpecialist`.
  */
 
 import { spawn } from "node:child_process";
@@ -44,7 +46,8 @@ import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./
 import { groupSpawnOpts, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { planChildPermissions } from "./spawn-permission.ts";
-import { failedByKill, recordKillBudgets, wireReviewBounds } from "./spawn-review-bounds.ts";
+import { failedByKill, recordKillBudgets } from "./spawn-review-bounds.ts";
+import { wireReviewSupervisors } from "./spawn-review-supervisors.ts";
 import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
 import {
   collapseDispatch,
@@ -299,28 +302,25 @@ async function spawnSpecialistInner(
   const segments = createDispatchSegments();
   // #1567 — what counts as progress, per spawn (child-progress.ts).
   const childProgress = new ChildProgress();
-  // #1827 — the two reviewer bounds (skill re-read cap, post-verdict stop),
-  // armed only for a reviewer role and only with the input each needs; the
-  // seams they act through are the ones this spawn owns.
-  const reviewBounds = wireReviewBounds({
+  // #1827 / #2943 — the reviewers' supervisors (skill re-read cap, post-verdict stop,
+  // repeated-message bound) on the seams this spawn owns; their `apply` lands below.
+  const reviewSupervisors = wireReviewSupervisors({
     child,
     role: spec.role,
     opts,
     completePrompt: prompt.complete,
     armBound,
-    boundArmed: boundArmedState.armed, // #1827 — the re-read kill reads this
+    boundArmed: boundArmedState.armed,
     reported: prompt.reported,
-    // The post-verdict stop asks this before ending the child: while Pi is
-    // mid-retry the segment in hand is about to be REPLAYED, so a stop that
-    // closes stdin now throws the reply away rather than preserving it — the
-    // same gate `onAgentEnd` applies below.
+    // A stop that closes stdin while Pi is mid-retry discards the reply about to be
+    // REPLAYED — the same gate `onAgentEnd` below applies.
     willRetry: () => willRetryAfter(lastAgentEnd),
+    // The child's own tally, and the wall clock `armChildBounds` armed it with.
+    usage: () => ({ turns: runningState.turns, tokens: runningState.totalTokens }),
+    boundMs: childBound.boundMs,
     // #1847 — the ONE liveness seam, shared with the caps stack and child bound.
     exited: childExited,
   });
-  // #1827 — the pump and its bounds live in spawn-inflight.ts: spawn.ts sits at
-  // the §12 size cap, and a bound that throws must not cost a live child its
-  // whole event stream, so the try/catch is inside the pump rather than here.
   const stdoutPump = attachStdoutLinePump({
     child,
     handler: createStdoutLineHandler({
@@ -342,14 +342,17 @@ async function spawnSpecialistInner(
       },
       onAgentSettled: (parsed) => childBound.onSettled(parsed),
       // #1827 — counts reads of the child's own skill file, from the same calls.
-      ...(reviewBounds.skillRead ? { skillRead: reviewBounds.skillRead } : {}),
+      ...(reviewSupervisors.reviewBounds.skillRead
+        ? { skillRead: reviewSupervisors.reviewBounds.skillRead }
+        : {}),
     }),
     onLine: (res) => {
       if (res.assistantMessageEnd) lastAssistantMessageEnd = res.assistantMessageEnd;
-      // #1827 — the reviewer bounds see every non-echo line. The guard is
-      // inside the pump, which is the only caller of the handler; a bound that
-      // throws never costs the child its event stream.
-      reviewBounds.observe(res.assistantMessageEnd);
+      // #1827 / #2943 — the reviewers' supervisors see every non-echo line, driven
+      // from this ONE hook because it is the only place a parsed event is seen exactly
+      // once. The guard is inside the pump, which is the only caller of the handler; a
+      // bound that throws never costs the child its event stream.
+      reviewSupervisors.supervisors.observe(res.parsed);
     },
   });
   attachStderrTail(child.stderr, appendStderr);
@@ -451,11 +454,9 @@ async function spawnSpecialistInner(
   // contract, resolved by priority in spawn-caps.ts's capKillAttribution.
   capKillAttribution(caps, spec, runningState.totalTokens, appendStderr, result);
   applyChildBound(childBound, result);
-  // #1827 — the reviewer bounds land HERE, after both attribution passes
-  // (spawn-review-bounds.ts says why the ordering is load-bearing). The warn
-  // sink is passed explicitly so a discarded re-read kill is visible in the
-  // operator's trace rather than silently dropped.
-  reviewBounds.apply(result, appendStderr, traceWarn);
+  // #1827 / #2943 — the reviewers' supervisors land HERE, after both attribution
+  // passes (the ordering is load-bearing: spawn-review-supervisors.ts).
+  reviewSupervisors.supervisors.apply(result, appendStderr, traceWarn);
   result.transcriptPath = transcriptPath;
   result.modelSource = modelChoice.source;
   // #1847 — the wall-clock budget behind each kill, folded onto the result by the

@@ -42,6 +42,7 @@
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import type { ProofFacts } from "./lean-direct-certificate-read.ts";
+import { budgetStopped } from "./lean-direct-proof-bound.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
@@ -92,7 +93,6 @@ import {
   type DispatchUsageRow,
   FIXER_ROLE,
   budgetFor,
-  budgetSentence,
   dispatchUsageRow,
 } from "./lean/step-budget.ts";
 import { adversarialChildBoundMs } from "./review-bounds.ts";
@@ -272,7 +272,9 @@ export async function directProofReview(
     // reader counting fixer rows as "a fix wave ran" must not count this one.
     rows.push({ ...dispatchUsageRow(result), role: PROOF_REVIEWER_ROLE });
     const fired = budget.fired(result);
-    if (fired !== undefined) return incomplete(budgetSentence("review", fired));
+    // #2943 AC4 — the budget sentence the step's clock produced, plus the bound's own
+    // facts when a bound (rather than the step) ended the child.
+    if (fired !== undefined) return incomplete(budgetStopped(result, fired));
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
       return incomplete(
         `the proof reviewer failed (${result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`})`,
@@ -458,6 +460,8 @@ export async function directProofReview(
             ctx,
             // The loop reads the stop before it readies the worktree; this reads it as a fixer is sent.
             deps: { ...deps, dispatch: unlessStopped(stopped, deps.dispatch) },
+            // The wave's OWN seat tag: same row, and it owes the reviewer its remainder (#2943).
+            arm: () => arm("fix"),
             config,
             issueBody,
             branch,
@@ -467,7 +471,6 @@ export async function directProofReview(
             judged,
             env,
             stopped,
-            arm,
             rows,
             gate: directVerify,
             evidence,

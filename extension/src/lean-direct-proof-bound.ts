@@ -1,0 +1,66 @@
+/**
+ * lean-direct-proof-bound — the bound facts a direct proof review records when one of
+ * its children was ended while it was working (#2943).
+ *
+ * The step used to say only that a ceiling had been exceeded —
+ * `review stopped: minutes budget 45 exceeded (used 46)` — which tells an operator
+ * nothing they can act on: not which bound fired, not what the child cost, not what
+ * it was doing when it died. The clause names those, in `key=value` tokens beside the
+ * counters the record already carried, so a bench can split them and an operator can
+ * retune the knob that fired.
+ *
+ * The clause is APPENDED to the step's budget sentence rather than replacing it, so
+ * the step's own reading of its levers still reads as it did, and it appears ONLY when
+ * a bound actually ended the child — a child the step stopped with no bound of its own
+ * records nothing new, which is the normal case and the honest answer "no bound cut
+ * this review".
+ *
+ * The last message is the child's own prose: clipped, and run through
+ * `neutraliseEvidence` like every other agent-authored field this repository stores or
+ * posts. Nothing parses it.
+ */
+
+import { neutraliseEvidence } from "./comment-evidence.ts";
+import { budgetSentence } from "./lean/step-budget.ts";
+import type { BudgetFired } from "./lean/step-budget.ts";
+import type { DispatchResult } from "./types.ts";
+
+/** How much of the child's last message the record carries. Display text for the
+ *  operator, and the record's reason line is bounded overall. */
+export const BOUND_LAST_MESSAGE_MAX = 200;
+
+/** The `key=value` clause, or `undefined` when no bound ended this child. */
+export function boundClause(result: DispatchResult): string | undefined {
+  const b = result.boundedPartial;
+  if (b === undefined) return undefined;
+  const parts = [
+    `bound=${b.bound}`,
+    `turns=${String(result.usage?.turns ?? 0)}`,
+    `tokens=${String(tokenTotal(result.usage))}`,
+  ];
+  if (b.budgetMs !== undefined && b.budgetMs > 0) parts.push(`boundMs=${String(b.budgetMs)}`);
+  if (b.budgetTokens !== undefined && b.budgetTokens > 0)
+    parts.push(`boundTokens=${String(b.budgetTokens)}`);
+  if (b.unchangedTurns !== undefined) parts.push(`unchangedTurns=${String(b.unchangedTurns)}`);
+  const said = b.lastMessage?.trim();
+  if (said !== undefined && said !== "")
+    parts.push(`said="${neutraliseEvidence(said.slice(0, BOUND_LAST_MESSAGE_MAX))}"`);
+  return parts.join(" ");
+}
+
+/** The child's cumulative tokens, in the one shape `DispatchUsage` reports them. */
+function tokenTotal(usage: DispatchResult["usage"]): number {
+  if (usage === undefined) return 0;
+  return usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
+}
+
+/**
+ * The reason line for a review child stopped at its budget: the step's own sentence,
+ * with the bound's facts appended when a bound ended the child. A child the step's
+ * clock stopped with no bound record of its own keeps the sentence alone, unchanged.
+ */
+export function budgetStopped(result: DispatchResult, fired: BudgetFired): string {
+  const sentence = budgetSentence("review", fired);
+  const clause = boundClause(result);
+  return clause === undefined ? sentence : `${sentence}; ${clause}`;
+}
