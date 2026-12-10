@@ -125,17 +125,31 @@ export function applyRunBoundPartial(
 }
 
 /**
- * Did a bound END this child while it was working? (#2943 AC2)
+ * Did a STALL-shaped bound END this child while it was working? (#2943 AC2)
  *
- * One predicate for the two questions that must never disagree — "does this lane
- * carry the findings a killed child had already filed?" (lens-review-child-failure.ts)
- * and "is this result a bounded partial?" (`runBoundOf`, above). The members are the
- * causes a bound ends a child with; `loop` and `review-skill-reread` are deliberately
- * absent because each is its own diagnosis and the supervisor that owns it already
- * stamped the record (the re-read cap keeps its evidence by its own rule).
+ * The lane-blocking half of the two questions this predicate answers — "is this
+ * result a bounded partial?" is `runBoundOf`, below. They are deliberately NOT the
+ * same set. A lane is blocked when it never had the chance to give a verdict, and a
+ * child that hit its own cumulative token ceiling had every chance: it was writing
+ * its review when the ceiling cut it, and #952 keeps that prose as a partial review
+ * (`selfInflictedCap` in lens-review-child-failure.ts). Counting `token-budget` here
+ * turns a cap-killed reviewer that produced prose and findings into a blocked lane —
+ * REVIEW_INCOMPLETE over a review that was under way — and, because the bounded
+ * reason is chosen first, it also pre-empts the provider clause, so a lane whose
+ * prompt its provider refused loses the one actionable sentence the operator has.
+ * `loop` and `review-skill-reread` stay out for the same reason `applyRunBoundPartial`
+ * leaves them alone: each is its own diagnosis, with its own evidence rule.
  */
+const STALLED_LANE_ENDS: readonly DispatchResult["killCause"][] = [
+  "child-bound",
+  "inactivity",
+  "tool-inactivity",
+  "no-progress",
+  "stall",
+];
+
 export function boundedLaneEnd(cause: DispatchResult["killCause"] | undefined): boolean {
-  return runBoundOf({ killCause: cause } as DispatchResult) !== undefined;
+  return cause !== undefined && STALLED_LANE_ENDS.includes(cause);
 }
 
 type BoundedBound = NonNullable<DispatchResult["boundedPartial"]>["bound"];
@@ -143,7 +157,10 @@ type BoundedBound = NonNullable<DispatchResult["boundedPartial"]>["bound"];
 /** Which run bound ended this child, from the cause the attribution passes wrote;
  *  undefined when none of them did. The members are the ones a bound ENDS a child
  *  with — a `loop` or `review-skill-reread` kill is its own diagnosis, and a child
- *  ended by either has already had its record stamped by the supervisor that owns it. */
+ *  ended by either has already had its record stamped by the supervisor that owns it.
+ *  `token-budget` STAYS in this set: the record is the AC4 disclosure of which bound
+ *  cut the child and what it cost, and it is orthogonal to whether the lane counts
+ *  as reviewed (`boundedLaneEnd`, above). */
 function runBoundOf(result: DispatchResult): BoundedBound | undefined {
   switch (result.killCause) {
     case "child-bound":

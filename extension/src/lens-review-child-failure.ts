@@ -137,6 +137,11 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
   // carry diff-authored bytes (see `laneProviderCause`).
   const providerCause = laneProviderCause(result);
   const refused = providerCause !== undefined;
+  // The reason for a bound-ended lane is only ever reached when the provider said
+  // nothing: a refusal is the cause the operator can ACT on, and it outranks the
+  // generic "ended by <bound>, no verdict" row however the child died. `refused`
+  // already forces `blocked` on its own (see `hasEvidence`), so ordering it first
+  // costs nothing in the verdict and keeps the actionable sentence.
   // A provider that refused the prompt answered NOTHING — no findings, no
   // review. For a child the provider really did refuse, the prose that reached
   // `text` is the refusal the spawn layer fell back to (stderr), so the evidence
@@ -177,12 +182,12 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
     blocked: !hasEvidence || bounded || endedAtBound,
     parseError: bounded
       ? `not reviewed — no verdict within its ${Math.max(1, Math.round((boundMs ?? result?.ms ?? 0) / 60_000))}-min ${lensChildBoundMs() === undefined ? "bound (the review budget or the cycle deadline)" : "lens bound (PI_ENSEMBLE_LENS_BOUND_MS, never past the review budget)"}; ended, not retried`
-      : endedAtBound
-        ? // The same disclosure for a lane ended by a bound the wall clock did not arm — no
-          // verdict, findings kept, and the row says so rather than reading as a silent lane.
-          `not reviewed — ended by ${result?.killCause ?? "a bound"} with no verdict; ${String(kept.length)} finding(s) kept`
-        : providerCause !== undefined
-          ? `${CONTEXT_LENGTH_HINT}: the provider refused this lens's prompt ${retryClause(attempts)} — the change is too large for the lens prompt to inline whole (PI_ENSEMBLE_LENS_LARGE_DIFF=0 restores the old unbounded prompt): ${providerCause.slice(0, 160)}`
+      : providerCause !== undefined
+        ? `${CONTEXT_LENGTH_HINT}: the provider refused this lens's prompt ${retryClause(attempts)} — the change is too large for the lens prompt to inline whole (PI_ENSEMBLE_LENS_LARGE_DIFF=0 restores the old unbounded prompt): ${providerCause.slice(0, 160)}`
+        : endedAtBound
+          ? // The same disclosure for a lane ended by a bound the wall clock did not arm — no
+            // verdict, findings kept, and the row says so rather than reading as a silent lane.
+            `not reviewed — ended by ${result?.killCause ?? "a bound"} with no verdict; ${String(kept.length)} finding(s) kept`
           : hasEvidence
             ? undefined
             : (lastError ?? "unknown failure"),
