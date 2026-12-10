@@ -21,6 +21,7 @@ import type { ChildProcess } from "node:child_process";
 import type { PiJsonEvent } from "../src/pi-event-shapes.ts";
 import type { SteerDelivery, SteerSource } from "../src/dispatch-steer.ts";
 import { wireReviewSupervisors } from "../src/spawn-review-supervisors.ts";
+import { boundedLaneEnd } from "../src/spawn-repeat-bound.ts";
 import type { DispatchResult } from "../src/types.ts";
 
 let exit = 0;
@@ -295,5 +296,32 @@ await windows(2, 1, () => {
   h.apply(r);
   assert(h.kills() === 0 && r.boundedPartial === undefined, "(W8) a converging reviewer is untouched");
 });
+
+// (W9) the lane-blocking set of `boundedLaneEnd` is the STALL-shaped ends and nothing else.
+// A `token-budget` kill is the self-inflicted cap: the child was writing its review when its
+// own ceiling cut it, and #952 keeps that prose as a partial review (test-lens-lane-cause.ts
+// (6b), test-lens-kill-child.ts 1d) — so it must not be a bounded lane end. `loop` and
+// `review-skill-reread` are their own diagnoses and stay out for the same reason `applyRunBoundPartial`
+// leaves them alone (test-review-bounded-salvage.ts S1b).
+{
+  for (const cause of [
+    "inactivity",
+    "tool-inactivity",
+    "no-progress",
+    "stall",
+    "child-bound",
+  ] as const) {
+    assert(
+      boundedLaneEnd(cause) === true,
+      `(W9) "${cause}" is a stalled lane — a bound ended a child that was working`,
+    );
+  }
+  for (const cause of ["token-budget", "loop", "review-skill-reread", undefined] as const) {
+    assert(
+      boundedLaneEnd(cause) === false,
+      `(W9) "${String(cause)}" is not a stalled lane — its own evidence rule owns the row`,
+    );
+  }
+}
 
 process.exit(exit);
