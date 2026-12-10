@@ -59,6 +59,10 @@ export const PLAN_BODY_BYTES_ENV = "PI_ENSEMBLE_PLAN_BODY_BYTES";
  * The most acceptance criteria the compact body keeps. Five is what a 4 KB
  * description carries alongside the spec block, the scope section and the pointer
  * line; the rest travel in the full-text comment and the body says how many.
+ *
+ * The cap is a property of the COMPACT description, not of a drafted spec: an
+ * under-budget body is filed whole and keeps every criterion the drafter wrote, so
+ * nothing here trims text the operator reviewed.
  */
 export const COMPACT_CRITERIA_MAX = 5;
 
