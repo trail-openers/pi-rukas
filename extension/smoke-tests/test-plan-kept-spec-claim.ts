@@ -19,7 +19,7 @@
  * same directory, they are `.json`, and a claim whose slug matched would otherwise
  * be "found" as a kept spec.
  */
-import { mkdtemp, utimes } from "node:fs/promises";
+import { mkdtemp, readdir, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { confirmVerbatim } from "../src/plan-confirm.ts";
 import type { Forge } from "../src/forge.ts";
@@ -99,6 +99,128 @@ function expectedTitle(): string {
 
 async function scratch(): Promise<string> {
   return mkdtemp(`${tmpdir()}/plan-kept-claim-`);
+}
+
+// ------------------- a created-comment-failed kept filing keeps its bytes AND its marker
+
+{
+  // #2940 review round 3 (M1, error-handling lens): the kept filing decided filed vs
+  // restore on `url !== undefined`, but `fileIssue` returns a url on the
+  // `created-comment-failed` arm too — the issue exists and the report tells the
+  // operator to POST THE KEPT TEXT as the first comment and NOT to re-file. Filing
+  // that outcome by url deleted the very bytes the report names, and a second confirm
+  // saw "nothing was kept" and reached the forge a second time. The branch is on the
+  // OUTCOME: the filed marker goes (so a rerun cannot refile) and the kept file goes
+  // back (so the report's remedy still has its bytes).
+  const repo = await scratch();
+  const commentFailure = new Error("glab: comment endpoint refused");
+  const created: { title: string; body: string }[] = [];
+  const forge = {
+    issueCreate: (title: string, body: string) => {
+      created.push({ title, body });
+      return Promise.resolve({ url: "https://github.com/t/t/issues/77", number: 77 });
+    },
+    issueComment: () => Promise.reject(commentFailure),
+    labelList: () => Promise.resolve({ names: ["auto-filed"], truncated: false }),
+  } as unknown as Forge;
+  setPlanForge(() => Promise.resolve(forge));
+  // Over the byte budget, so the filing is a SPLIT one: the comment it cannot post
+  // is the full text, and the kept file is the only complete copy of it.
+  const fullText = `## Acceptance criteria\n\n${"- one\n".repeat(200)}\n${"y".repeat(20000)}`;
+  const kept = await writeKeptSpec(repo, expectedTitle(), fullText, "run6");
+  assert(kept !== undefined, "row: the kept file exists before the confirm");
+
+  const first = await confirmVerbatim(
+    gitState(repo),
+    cacheInputs(),
+    confirmInput(),
+    repo,
+    timings,
+  );
+  assert(created.length === 1, `the gap filing made one create (${created.length})`);
+  assert(
+    first.result?.filingFailure?.reason === "created-comment-failed",
+    `row: the filing reports the comment gap (${String(first.result?.filingFailure?.reason)})`,
+  );
+  assert(
+    first.result?.issueUrl === "https://github.com/t/t/issues/77",
+    `row: the issue that exists is named (${String(first.result?.issueUrl)})`,
+  );
+
+  const { readFile } = await import("node:fs/promises");
+  const after = await readdir(keptSpecDir(repo));
+  const survivor = after.find((n) => !n.startsWith(CLAIM_PREFIX));
+  assert(
+    survivor !== undefined,
+    `row: the kept file is STILL on disk — the report names it as the only complete copy (${after.join(", ")})`,
+  );
+  if (survivor !== undefined) {
+    const row = JSON.parse(await readFile(`${keptSpecDir(repo)}/${survivor}`, "utf8")) as {
+      spec?: string;
+    };
+    assert(
+      row.spec === fullText,
+      `and it still holds the bytes the operator must post (${String(
+        row.spec?.length,
+      )} chars)`,
+    );
+  }
+  assert(
+    after.some((n) => n.startsWith(CLAIM_PREFIX) && n.endsWith(".filed")),
+    `row: the filed marker is written, so a second confirm cannot re-file (${after.join(", ")})`,
+  );
+
+  // The load-bearing half: the rerun refuses rather than filing a duplicate of an
+  // issue that already exists.
+  const second = await confirmVerbatim(
+    gitState(repo),
+    cacheInputs(),
+    confirmInput(),
+    repo,
+    timings,
+  );
+  setPlanForge(null);
+  assert(
+    created.length === 1,
+    `row: a second confirm of the gapped filing made NO second create (${created.length})`,
+  );
+  assert(
+    second.result?.issueUrl === undefined,
+    `and it filed nothing (${String(second.result?.issueUrl)})`,
+  );
+  const still = await readdir(keptSpecDir(repo));
+  assert(
+    still.includes(survivor ?? "(gone)"),
+    `and the refusal did not consume the bytes the report names (${still.join(", ")})`,
+  );
+}
+
+// ------------------------- a CLEAN kept filing removes the kept file (the control)
+
+{
+  // The other half of the branch: a filing that landed has nothing left to post, so
+  // its bytes are removed — a file left behind would file a COMPLETED plan's draft
+  // to a later run. Without this row, always-restore would satisfy the gap row too.
+  const repo = await scratch();
+  const { forge, created } = stubForge();
+  setPlanForge(() => Promise.resolve(forge));
+  const kept = await writeKeptSpec(repo, expectedTitle(), "bytes that landed", "run7");
+  assert(kept !== undefined, "row: the kept file exists before the confirm");
+  const r = await confirmVerbatim(
+    gitState(repo),
+    cacheInputs(),
+    confirmInput(),
+    repo,
+    timings,
+  );
+  setPlanForge(null);
+  assert(created.length === 1, `the clean filing made one create (${created.length})`);
+  assert(r.result?.issueUrl !== undefined, "and it landed");
+  const after = await readdir(keptSpecDir(repo));
+  assert(
+    !after.some((n) => !n.startsWith(CLAIM_PREFIX)),
+    `row: a clean filing removes the kept file (${after.join(", ")})`,
+  );
 }
 
 // ------------------------------------------------- A5: a double confirm files once
