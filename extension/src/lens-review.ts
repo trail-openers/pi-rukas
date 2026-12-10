@@ -1,6 +1,7 @@
 import path from "node:path";
 import * as dispatchDeck from "./dispatch-deck.ts";
 import { execp } from "./exec.ts";
+import { resolveBudgetKey } from "./lens-budget-key.ts";
 import {
   type LensLedgerOutcome,
   type LensPatchIdentity,
@@ -11,8 +12,13 @@ import { carriedSummary, noReviewSummary } from "./lens-review-auto-delta.ts";
 import { resolveLensReviewBranch } from "./lens-review-branch-resolve.ts";
 import { diffBaseOf } from "./lens-review-changed-ranges.ts";
 import { runLensChild } from "./lens-review-child.ts";
+import {
+  type AutoDeltaInfo,
+  type ForcedFullReason,
+  deltaFallbackNote,
+} from "./lens-review-delta-disclose.ts";
 import { blockedReviewSummary, blockedRowsForRoster } from "./lens-review-diff-blocked.ts";
-import { startPersistentBatch } from "./lens-review-diff.ts";
+import { resolveReviewDiff, startPersistentBatch } from "./lens-review-diff.ts";
 import { resolveReportedFindings } from "./lens-review-findings.ts";
 import { finishLensReview } from "./lens-review-finish.ts";
 import {
@@ -22,11 +28,10 @@ import {
   computeVerdict,
   piSkillsDir,
 } from "./lens-review-format.ts";
+import { buildDeltaFullContext } from "./lens-review-full-context.ts";
 import { resolveRoundHeadSha } from "./lens-review-head-sha.ts";
 import { priorFindingsFor } from "./lens-review-memory.ts";
 import { lensMerge } from "./lens-review-merge.ts";
-import { reaskBoundedLanes } from "./lens-review-reask-run.ts";
-import { resolveRound } from "./lens-review-resolve.ts";
 import { installBlockRowsForRoster, skillsDirUsable } from "./lens-review-skills.ts";
 import { normalExitSummary } from "./lens-review-summary.ts";
 import type { Finding, LensRunResult } from "./lens-review-types.ts";
@@ -157,9 +162,6 @@ export async function runLensReview(opts: {
   ledgerKey?: string;
 }): Promise<LensReviewSummary> {
   const runId = makeRunId();
-  // #2943 — the instant the round's fan-out began, the one clock a bounded lane's
-  // re-ask measures its own window against (see `askWindowMs`).
-  const roundStartedAt = Date.now();
   const skillsDir = piSkillsDir();
   // The RESOLVED threshold (computed once; both the verdict and the ledger
   // write apply the same bar).
@@ -183,14 +185,70 @@ export async function runLensReview(opts: {
   // REVIEW_INCOMPLETE; the review never runs a silently reduced or reordered
   // roster.
   const roster = buildExpectedRoster(skillsDir);
-  // #859 / #2943 — the range, the delta arm and the context are resolved ONCE, here,
-  // by `lens-review-resolve.ts`: every early exit below and the fan-out read the same
-  // resolved object, so the ledger entry and the prompt cannot disagree about what was
-  // reviewed.
-  const { resolved, delta, forcedFull, diff, context, fullContext } = await resolveRound(
-    opts,
-    branchResolved,
-  );
+  // #859 — ref-range diffs: when `diff` is absent and base+head are present,
+  // the diff is computed ONCE and fed to every lens. An error (invalid ref,
+  // confirmed-empty range, cap overflow, nothing supplied) blocks the whole
+  // review — a computed diff is never silently empty, never an approval
+  // (same rule as #384). Blocked rows use the EXPECTED roster above.
+  let delta: AutoDeltaInfo | undefined;
+  /** #1832 — set when the automatic delta stood down for a full review; the
+   * summary's own `forcedFull` field renders it in the `Mode:` line. */
+  let forcedFull: ForcedFullReason | undefined;
+  let diff = "";
+  let context: string = opts.context ?? "";
+  /** #2261 — the delta arm's full-branch orientation block, kept as its own
+   * string so the lens prompt can count it against the SAME budget as the diff
+   * (see `buildDeltaFullContext`). Empty on every non-delta arm. */
+  let fullContext = "";
+  // #1128 — the automatic delta reads the SAME ledger key the round cap
+  // budgets under (lens-budget-key.ts). The delta is found when the head
+  // commit sits on exactly one local branch (or a PR is given); a purely
+  // detached head keyed `detached:<sha>` changes key on every commit, so
+  // it gets a full review.
+  const budgetKey = await resolveBudgetKey({
+    cwd: opts.cwd ?? process.cwd(),
+    head: opts.head,
+    pr: opts.pr,
+  });
+  const resolved = await resolveReviewDiff({
+    diff: opts.diff,
+    since: opts.since,
+    full: opts.full,
+    base: opts.base,
+    head: opts.head,
+    branch: budgetKey.key ?? branchResolved,
+    cwd: opts.cwd,
+  });
+  if (resolved.kind === "ok") {
+    diff = resolved.diff ?? "";
+    forcedFull = resolved.forcedFull;
+    if (resolved.delta) {
+      delta = {
+        since: resolved.delta.since,
+        head: resolved.delta.head,
+        ...(resolved.delta.auto ? { auto: true } : {}),
+        ...(resolved.delta.fallback ? { fallback: resolved.delta.fallback } : {}),
+      };
+    }
+    // #973 review — a delta review with an explicit base+head appends the
+    // full base...head range as context for orientation. The block is produced
+    // here and handed to the prompt builder rather than glued onto the context
+    // (see `buildDeltaFullContext`): it is diff text and shares the prompt's one
+    // budget with the delta.
+    fullContext =
+      resolved.kind === "ok" && resolved.delta && opts.base && opts.head
+        ? await buildDeltaFullContext(
+            opts.cwd,
+            opts.base,
+            opts.head,
+            resolved.delta.since,
+            resolved.delta.auto === true,
+          )
+        : "";
+    context += deltaFallbackNote(delta);
+  } else {
+    context = opts.context ?? "";
+  }
   // #1039 — the head identity, resolved ONCE before any early return so every
   // ledger write (blocked, empty-roster, aborted, normal) carries the same
   // resolved 40-char SHA. `lens-review-head-sha.ts` owns the shape rule: a raw
@@ -370,26 +428,7 @@ export async function runLensReview(opts: {
       parseError: e.error ?? "",
     }),
   );
-  // #2943 — the lanes a bound ended get ONE more dispatch, here, before the verdict
-  // is computed. The loop's answer to an incomplete round was always the whole
-  // round again — six children, the five signed verdicts included — and a bounded
-  // lane's cause was time, which a bounded re-spawn does not repeat. Everything
-  // else (a crash, a provider refusal, silence) has a cause an identical re-spawn
-  // reproduces, so those lanes are kept as they came back.
-  const lensResults = await reaskBoundedLanes({
-    lanes: [...results, ...blockedRows],
-    healthy,
-    lensChildFn,
-    runId,
-    skillsDir,
-    context,
-    roster,
-    opts: { ...opts, diff: diff ?? "", priorFindings },
-    ...(opts.pi === undefined ? {} : { pi: opts.pi }),
-    bumpBatch,
-    roundBudgetMs: opts.childBoundMs,
-    elapsedMs: Date.now() - roundStartedAt,
-  });
+  const lensResults = [...results, ...blockedRows];
   dispatchDeck.clearBatchEntry(batchKey);
   // Deterministic findings are merged BEFORE dedup and verdict so they are
   // indistinguishable downstream from a lens's own — same precedence rules,

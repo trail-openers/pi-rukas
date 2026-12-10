@@ -68,10 +68,6 @@ export function wireReviewSupervisors(deps: {
   usage: () => { turns: number; tokens: number };
   /** The wall clock the child's own run bound was given, ms; 0 when it had none. */
   boundMs: number;
-  /** The caps stack's cumulative token ceiling, read when the result is folded: 0 when
-   *  the role has no budget. The figure a `token-budget` end is reported beside. Read
-   *  through a getter rather than a number so `spawn.ts` states no new line for it. */
-  tokenBudget?: () => number | undefined;
   /** #1847 — the ONE liveness predicate every supervisor of this child asks. */
   exited: () => boolean;
 }): { reviewBounds: ReviewBoundWiring; supervisors: ReviewSupervisors } {
@@ -94,7 +90,6 @@ export function wireReviewSupervisors(deps: {
     armBound: deps.armBound,
     usage: deps.usage,
     boundMs: deps.boundMs,
-    boundTokens: deps.tokenBudget?.() ?? 0,
     exited: deps.exited,
   });
   return {

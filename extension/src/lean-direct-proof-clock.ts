@@ -1,10 +1,3 @@
-import {
-  FIX_WAVE_SHARE_DEFAULT,
-  REVIEWER_SHARE_DEFAULT,
-  applyShare,
-  reviewShare,
-  shareRow,
-} from "./lean-review-share.ts";
 /**
  * lean-direct-proof-clock — the direct-only proof review's stop line, and the arms of its children
  * (#2751).
@@ -34,10 +27,8 @@ import { capsEnabled } from "./spawn-child-bound.ts";
 export interface DirectProofClock {
   /** Why no child and no check run may start now, or `undefined`. */
   stopped: () => string | undefined;
-  /** One child's arms, from the `review` row and what the deadline leaves now.
-   *  `which` names the seat and decides the share: the reviewer and the fix wave run on the SAME step
-   *  row, and each used to be armed with all of it (#2943). */
-  arm: (which?: "reviewer" | "fix") => BudgetArms;
+  /** One child's arms, from the `review` row and what the deadline leaves now. */
+  arm: () => BudgetArms;
   /** `; <the deadline's clause>` once a child ended at the deadline's bound, else `""`. */
   ended: () => string;
 }
@@ -59,17 +50,9 @@ export function directProofClock(
     if (left > allowance + MIN_DEADLINE_GRACE_MS) return undefined;
     return `review STEP stopped: cycle deadline left ${String(Math.max(0, Math.floor(left / MINUTE_MS)))} min, inside the ${String(Math.round(allowance / MINUTE_MS))} min handoff allowance and the ${String(MIN_DEADLINE_GRACE_MS / 1_000)} s a child needs (used ${String(own.usedMinutes)})`;
   };
-  const arm = (which: "reviewer" | "fix" = "reviewer"): BudgetArms => {
-    // #2943 — the seat decides its share BEFORE the arms are built, so the `fired` judgement and the
-    // child's opts both derive from the shared row and cannot disagree about what this child was
-    // allowed. Read per call like every other arm here: the knobs are read at dispatch, not cached.
-    // The reviewer and the fix wave run on the SAME step row, and each used to be armed with all of
-    // it; the two shares are complements, so the two seats cannot each spend the whole thing.
-    const share = seatShare(which);
+  const arm = (): BudgetArms => {
     const levers = stepDispatchArms(ctx, minutes * MINUTE_MS, "review");
-    const armed = applyShare(armsStepBudget(shareRow(row, share), levers), share);
-    // `applyShare` also shortens the deadline-derived `childBoundMs` that `stepDispatchArms` placed,
-    // which `shareRow` alone cannot reach.
+    const armed = armsStepBudget(row, levers);
     const boundMs = armed.opts.childBoundMs ?? Number.POSITIVE_INFINITY;
     return {
       ...armed,
@@ -100,26 +83,4 @@ export function unlessStopped<A extends unknown[], R>(
     if (late !== undefined) throw new Error(late);
     return send(...args);
   };
-}
-
-/**
- * One seat's share of the step row, read from its own knob.
- *
- * The reviewer is the seat this issue is about, and its default is
- * {@link REVIEWER_SHARE_DEFAULT}; the fix wave that runs after it on the same row
- * is the remainder by default, so a step row funds one review and one fix pass
- * rather than two whole ones. An operator's `0` / `1` / garbage on either knob is
- * that seat's opt-out — it keeps the full row exactly as it did before the knob
- * existed — and is not clamped to the neighbouring seat's figure.
- */
-function seatShare(which: "reviewer" | "fix"): number {
-  const knob =
-    which === "reviewer"
-      ? "PI_ENSEMBLE_REVIEWER_BUDGET_SHARE"
-      : "PI_ENSEMBLE_FIX_WAVE_BUDGET_SHARE";
-  return reviewShare(
-    process.env[knob],
-    which === "reviewer" ? REVIEWER_SHARE_DEFAULT : FIX_WAVE_SHARE_DEFAULT,
-    knob,
-  );
 }

@@ -136,6 +136,11 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   directVerify: "direct",
   directHead: "direct",
   directMoved: "review",
+  // #2943 AC4 — the proof review's own counts. The step that ran the checks is the only one
+  // that can state them; anywhere else they would be numbers no check produced.
+  findings: "review",
+  proven: "review",
+  unproven: "review",
   // Which tier and which criterion a red gate failed on. The two steps that RUN the gate,
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
@@ -230,6 +235,13 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // `report` is the comment the handback step built, so it is a string or nothing.
   if (oc.report !== undefined && typeof oc.report !== "string")
     return "outcome report must be a string";
+  // #2943 AC4 — the three counts are counts. A string there would read as a review that filed
+  // findings to a bench that cannot tell `"3"` from a forged one.
+  for (const field of ["findings", "proven", "unproven"] as const) {
+    const v = oc[field];
+    if (v !== undefined && (typeof v !== "number" || !Number.isInteger(v) || v < 0))
+      return `outcome ${field} must be a non-negative integer`;
+  }
   return undefined;
 }
 
@@ -244,6 +256,23 @@ export function progressProblem(
   const stray = Object.keys(fields).find((f) => OWNER_OF_FIELD[f] !== state);
   if (stray !== undefined) return `progress ${stray} is not a ${state}-owned field`;
   return outcomeProblem({ ...fields, kind: "progress" }, state);
+}
+
+/**
+ * #2943 AC4 — the proof review's three counts, rebuilt as they were validated. Absent on
+ * every step but the proof review's, which is the same fact as "no review ran".
+ */
+function proofCountsField(oc: Record<string, unknown>): {
+  findings?: number;
+  proven?: number;
+  unproven?: number;
+} {
+  const out: { findings?: number; proven?: number; unproven?: number } = {};
+  for (const field of ["findings", "proven", "unproven"] as const) {
+    const v = oc[field];
+    if (typeof v === "number" && Number.isInteger(v) && v >= 0) out[field] = v;
+  }
+  return out;
 }
 
 /** The disclosure of a full tier `ci` excused, rebuilt from the entries the load rule checked. */
@@ -280,6 +309,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
     ...directCertificateField(oc, state),
     ...directMovedField(oc),
+    ...proofCountsField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...preexistingField(oc),
     // `ready`'s two run-level facts, at the END of the spread: the key order above is what the

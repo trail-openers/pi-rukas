@@ -25,6 +25,7 @@ import {
 import { NO_TEXT_PLACEHOLDER } from "./lens-review-incomplete.ts";
 import type { Finding, LensRunResult } from "./lens-review-types.ts";
 import { lensChildBoundMs } from "./spawn-child-bound.ts";
+import { boundedLaneEnd } from "./spawn-repeat-bound.ts";
 import type { DispatchResult } from "./types.ts";
 
 /** What the caller owes this module to render one failed lane. */
@@ -121,6 +122,14 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
   // reviewed (blocked → REVIEW_INCOMPLETE) even when it reported some findings
   // first, which are kept.
   const bounded = result?.killCause === "child-bound";
+  // #2943 AC2 — the same story for every bound that ENDS a reviewer child, not just the
+  // wall clock. A child killed with no verdict is a child that was WORKING when it died:
+  // its `report_finding` calls happened, and today the row drops them because the keep
+  // rule below only reads the child's prose, which a wanderer never wrote. That is the
+  // field shape in the ticket: two proof reviewers spent 359 and 375 turns and 60 M tokens
+  // each and reported nothing, and the round had no way to tell "found nothing" from
+  // "never got to report". The bound facts beside the kept findings are AC4's.
+  const endedAtBound = boundedLaneEnd(result?.killCause);
   // Read from the provider's structured refusal, on the same predicate the retry
   // loop broke on — never from `result.text`, which is the child's prose and can
   // carry diff-authored bytes (see `laneProviderCause`).
@@ -151,10 +160,11 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
   // they are handed to the round rather than thrown away with the lane's claim to
   // have reviewed it; `model`/`transcriptPath` travel with them for the same reason
   // (#2040: a HIGH's reproduction is checked against the child that filed it).
-  const kept = refused || hasEvidence ? findings : [];
+  const kept = refused || hasEvidence || endedAtBound ? findings : [];
   // What the row shows as evidence of this child having worked: a reviewed lane
   // always, a refused one only once it has findings to disclose.
-  const showsEvidence = hasEvidence || (refused && kept.length > 0);
+  const showsEvidence =
+    hasEvidence || (refused && kept.length > 0) || (endedAtBound && kept.length > 0);
   return {
     lens,
     ok: false,
@@ -162,14 +172,18 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
     startMs,
     findings: kept,
     attempts,
-    blocked: !hasEvidence || bounded,
+    blocked: !hasEvidence || bounded || endedAtBound,
     parseError: bounded
       ? `not reviewed — no verdict within its ${Math.max(1, Math.round((boundMs ?? result?.ms ?? 0) / 60_000))}-min ${lensChildBoundMs() === undefined ? "bound (the review budget or the cycle deadline)" : "lens bound (PI_ENSEMBLE_LENS_BOUND_MS, never past the review budget)"}; ended, not retried`
-      : providerCause !== undefined
-        ? `${CONTEXT_LENGTH_HINT}: the provider refused this lens's prompt ${retryClause(attempts)} — the change is too large for the lens prompt to inline whole (PI_ENSEMBLE_LENS_LARGE_DIFF=0 restores the old unbounded prompt): ${providerCause.slice(0, 160)}`
-        : hasEvidence
-          ? undefined
-          : (lastError ?? "unknown failure"),
+      : endedAtBound
+        ? // The same disclosure for a lane ended by a bound the wall clock did not arm — no
+          // verdict, findings kept, and the row says so rather than reading as a silent lane.
+          `not reviewed — ended by ${result?.killCause ?? "a bound"} with no verdict; ${String(kept.length)} finding(s) kept`
+        : providerCause !== undefined
+          ? `${CONTEXT_LENGTH_HINT}: the provider refused this lens's prompt ${retryClause(attempts)} — the change is too large for the lens prompt to inline whole (PI_ENSEMBLE_LENS_LARGE_DIFF=0 restores the old unbounded prompt): ${providerCause.slice(0, 160)}`
+          : hasEvidence
+            ? undefined
+            : (lastError ?? "unknown failure"),
     summary: hasEvidence ? summary : undefined,
     usage: result?.usage,
     // #2040 — the calls this child made travel with its findings: a HIGH's

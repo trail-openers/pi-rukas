@@ -303,6 +303,12 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   // The 90-min review-loop budget is enforced at the fix dispatch, not just displayed.
   flag("REVIEW_ENFORCE", true),
   dir("REVIEW_LEDGER_FILE", null, "cycle"),
+  // #2943 — the two windows of the repeated-message bound: unchanged turns of
+  // ONE assistant message before the report-demanding steer, and the further
+  // turns past it before the child is ended. Both key on the assistant TEXT, so
+  // a reviewer that alternates one probe with one fixed sentence is caught.
+  int("REVIEW_REPEAT_KILL_TURNS", 60),
+  int("REVIEW_REPEAT_STEER_TURNS", 60),
   // #1827 — how many times a reviewer may open its OWN skill file before the
   // run is steered and then ended (`review-skill-reread`). Counts reads, not
   // tool calls: grep/rg name a path without opening it.

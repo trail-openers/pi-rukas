@@ -119,6 +119,17 @@ function telemetry(judged: readonly Judged[], total: number): string {
   return `findings=${String(total)} proven=${String(proven.length)} provenRegression=${String(regressions.length)} redAtBase=${String(redAtBase.length)} provenCritical=${String(critical.length)} selfReview=true`;
 }
 
+/**
+ * #2943 AC4 — the same three counts the reason line spells out, as fields on the outcome.
+ * One reader for both, from the same `judged` rows: a reason string a later reword changes
+ * and typed fields that disagree about one review is exactly the two-channels-one-story
+ * defect `lens-review-child-failure.ts` names for provider refusals.
+ */
+function proofCounts(judged: readonly Judged[], total: number) {
+  const proven = judged.filter((j) => j.verdict.proven).length;
+  return { findings: total, proven, unproven: Math.max(0, total - proven) };
+}
+
 function disclosure(judged: readonly Judged[]): string {
   if (judged.length === 0) return "";
   const rows = judged.map(({ finding: f, verdict: v }) => {
@@ -209,6 +220,10 @@ export async function directProofReview(
     kind: "error",
     message: `review incomplete: ${why}${ended()}`,
     reason: `review incomplete: ${why}${ended()}; ${telemetry(judged, total)}${tail()}`,
+    // #2943 AC4 — the counts ride the INCOMPLETE arm too: the field evidence this ticket is
+    // built on is two reviews that hit the budget with `findings=0 proven=0`, and a host that
+    // can only read the numbers off a green outcome cannot see them.
+    ...proofCounts(judged, total),
     ...cost(),
   });
   const early = stopped();
@@ -460,8 +475,7 @@ export async function directProofReview(
             ctx,
             // The loop reads the stop before it readies the worktree; this reads it as a fixer is sent.
             deps: { ...deps, dispatch: unlessStopped(stopped, deps.dispatch) },
-            // The wave's OWN seat tag: same row, and it owes the reviewer its remainder (#2943).
-            arm: () => arm("fix"),
+            arm,
             config,
             issueBody,
             branch,
@@ -483,6 +497,7 @@ export async function directProofReview(
     return {
       kind: "done",
       reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? `disclose-only${ended()}:` : `${fix.summary}${ended()};`} ${telemetry(judged, total)}${tail()}`,
+      ...proofCounts(judged, total),
       ...cost(),
     };
   } finally {

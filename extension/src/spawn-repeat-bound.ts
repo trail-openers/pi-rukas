@@ -60,9 +60,6 @@ export interface RepeatBoundDeps {
    *  18 min after 212 turns" rather than making the operator reconstruct it. Absent
    *  when the spawn armed no bound, which is disclosed as "no bound" rather than 0. */
   boundMs?: number;
-  /** The cumulative token ceiling the child was armed with, tokens. Reported beside
-   *  a `token-budget` end so the row names the ceiling the child crossed. */
-  boundTokens?: number;
   /** #1847 — the ONE liveness predicate; a dead child has nothing to end. */
   exited: () => boolean;
 }
@@ -120,6 +117,20 @@ export function applyRunBoundPartial(
       ? {}
       : { lastMessage: clip(result.text) }),
   };
+}
+
+/**
+ * Did a bound END this child while it was working? (#2943 AC2)
+ *
+ * One predicate for the two questions that must never disagree — "does this lane
+ * carry the findings a killed child had already filed?" (lens-review-child-failure.ts)
+ * and "is this result a bounded partial?" (`runBoundOf`, above). The members are the
+ * causes a bound ends a child with; `loop` and `review-skill-reread` are deliberately
+ * absent because each is its own diagnosis and the supervisor that owns it already
+ * stamped the record (the re-read cap keeps its evidence by its own rule).
+ */
+export function boundedLaneEnd(cause: DispatchResult["killCause"] | undefined): boolean {
+  return runBoundOf({ killCause: cause } as DispatchResult) !== undefined;
 }
 
 type BoundedBound = NonNullable<DispatchResult["boundedPartial"]>["bound"];
@@ -193,9 +204,6 @@ export function wireRepeatBound(deps: RepeatBoundDeps): RepeatBound {
         tokens: usage.tokens,
         unchangedTurns: endedAt.turns,
         ...(deps.boundMs === undefined || deps.boundMs <= 0 ? {} : { budgetMs: deps.boundMs }),
-        ...(deps.boundTokens === undefined || deps.boundTokens <= 0
-          ? {}
-          : { budgetTokens: deps.boundTokens }),
         ...(detector.lastText() === undefined
           ? {}
           : { lastMessage: clip(detector.lastText() as string) }),
