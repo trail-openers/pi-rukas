@@ -72,7 +72,7 @@ const MARKER = overflowMarker();
   const mine = markedCommentBodies("github", ghThread, "author");
   assert(mine.length === 1, `one marked row survived the author filter (${mine.length})`);
   assert(
-    mine[0]?.includes("the moved criteria") && !mine[0]?.includes("STRANGER"),
+    (mine[0]?.includes("the moved criteria") ?? false) && !mine[0]?.includes("STRANGER"),
     "the injected marker posted by another account contributed NOTHING",
   );
 
@@ -81,7 +81,10 @@ const MARKER = overflowMarker();
     { id: 2, body: `${MARKER}\n\nNOT MINE`, author: { username: "mallory" } },
   ]);
   const gl = markedCommentBodies("gitlab", glThread, "author");
-  assert(gl.length === 1 && gl[0]?.includes("gitlab moved text"), "the same read on GitLab's notes shape");
+  assert(
+    gl.length === 1 && (gl[0]?.includes("gitlab moved text") ?? false),
+    "the same read on GitLab's notes shape",
+  );
   assert(!gl.some((b) => b.includes("NOT MINE")), "GitLab's author filter ignores another account");
 
   // An unattributable row is not a trusted row.
@@ -115,13 +118,20 @@ function forgeWith(opts: {
   thread: unknown;
 }): { forge: ReturnType<typeof createForge>; calls: string[] } {
   const calls: string[] = [];
+  // Built as the real interface, not cast to it: `createForge` reads `url` (the
+  // remote it classified) and `remote`, so a literal that omits them is not a
+  // detection the adapter can be handed, and an `as` would hide that the fixture
+  // invented fields the type does not have.
   const det: ForgeDetection = {
     forge: opts.forge,
-    source: "git",
+    source: "known-host",
     host: opts.forge === "github" ? "github.com" : "git.example",
-    owner: "o",
-    repo: "r",
-  } as ForgeDetection;
+    remote: "origin",
+    url:
+      opts.forge === "github"
+        ? "https://github.com/o/r.git"
+        : "https://git.example/o/r.git",
+  };
   const execFn = async (cmd: string, o?: { argv?: string[] }) => {
     const key = o?.argv ? [cmd, ...o.argv].join(" ") : cmd;
     calls.push(key);
@@ -210,12 +220,13 @@ function forgeWith(opts: {
   // them.
   const filedBody = out.body;
   const filedComment = out.overflow as string;
-  const split = issueText(filedBody, [filedComment]);
+  assert(filedBody !== undefined, "the row is a split filing with a description");
+  const split = issueText(filedBody ?? "", [filedComment]);
   const whole = issueText(full, []);
   const containsWhole = (text: string): boolean =>
     text.replace(/\s+/g, " ").includes(whole.replace(/\s+/g, " "));
   assert(containsWhole(split), "body + overflow carries everything the unsplit body carried");
-  assert(split.startsWith(filedBody), "the read keeps the description as the text opens");
+  assert(split.startsWith(filedBody ?? ""), "the read keeps the description as the text opens");
   assert(
     split.includes(whole.slice(whole.indexOf("## References")).trim()),
     "and the tail sections the compact description dropped",
@@ -237,8 +248,9 @@ function forgeWith(opts: {
   const splitOnce = split.slice(0, split.lastIndexOf("```pi-spec v1"));
   const a = parsePiSpec(splitOnce);
   const b = parsePiSpec(full);
+  const bothParse = a.ok && b.ok;
   assert(
-    a.ok && b.ok,
+    bothParse,
     `both readings carry a parseable pi-spec block (${a.ok ? "split ok" : `split: ${a.reason}`} / ${b.ok ? "whole ok" : `whole: ${b.reason}`})`,
   );
   if (a.ok && b.ok) {
@@ -262,11 +274,14 @@ function forgeWith(opts: {
     );
   }
   assert(
-    containsWhole(split) && !filedBody.includes("## References"),
+    containsWhole(split) && !(filedBody ?? "").includes("## References"),
     "the compact description alone is missing whole sections (the read matters)",
   );
   assert(
-    renderPiSpecSection(b.spec).includes("## Spec (pi-spec v1)"),
+    bothParse &&
+      renderPiSpecSection(a.ok && b.ok ? a.spec : { problem: "", criteria: [], size: "M" }).includes(
+        "## Spec (pi-spec v1)",
+      ),
     "sanity: the block renderer produced the block the body carries",
   );
 }

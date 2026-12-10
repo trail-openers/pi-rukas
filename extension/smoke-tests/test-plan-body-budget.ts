@@ -13,7 +13,6 @@
  * unbudgeted shape; and byte-determinism across runs.
  */
 
-import { codeAppendReservation } from "../src/plan-driver-phase3.ts";
 import { runPlanPipeline, setPlanDispatch } from "../src/plan-driver.ts";
 import {
   BODY_BUDGET,
@@ -193,25 +192,28 @@ setPlanDispatch(((_pi: unknown, spec: { role: string; prompt: string }) => {
 }) as never);
 
 const DESCRIPTOR = "add a start_plan_driver body budget in extension/src/plan-validate.ts";
-// Operator context sized so stage 0 (~48k of clipped items) overflows the
-// budget but stage 1 (~13k) fits — the compaction case. (Sub-issue lines
-// render as text-budget + ~55 chars of checkbox/attribution structure,
-// which the 4k BODY_BUDGET headroom absorbs.)
-// Sized against the live BODY_BUDGET and reservation, so widening the criterion
-// bound (which grows the reservation and shrinks what the fitter may accept)
-// re-arms this fixture instead of letting the draft slip under stage 1.
+// The volume that overflows stage 0 and fits stage 1 — the compaction case this file
+// exists for.
+//
+// The SHAPE of this fixture was wrong twice over before the typecheck ratchet caught
+// it. `Array.from(<count>, f)` is not a call that builds anything: a bare number is
+// neither an array nor an iterable, so it answers an EMPTY array, which left every
+// compaction row below running on an empty operator context and calling that a pass.
+// So the count now goes in as the `{ length }` object the iterable overload names.
+//
+// Why THESE numbers, now that the fixture is real: the operator context renders as
+// prior-context bullets, and by design (D2, `plan-draft.ts`) the filed body's
+// `## Prior context inventory` carries them VERBATIM — operator text is authority, so
+// the render budget never clips it. The filed body therefore grows with the context,
+// and only a context that overflows stage 0 while staying under `BODY_BUDGET` itself
+// ever reaches stage 1's clip. Each entry is ~119 chars of text (a bullet plus its
+// `[context param]` tag) and 150 of them is ~19k of inventory: the angle items clipped
+// at stage 0 push the body past `BODY_BUDGET`, and stage 1's clip brings it back under.
+// The old fixture's 154 × 1576 chars (~244k of context alone) was over the budget by
+// itself — that is the halt the later block tests deliberately, not this one.
 const MID_CONTEXT = Array.from(
-  // The volume that overflows stage 0 and fits stage 1: the operator context
-  // renders as prior-context bullets, and the child-prompt operator cap (12k,
-  // plan-prior-context.ts) is what a stage-0 render of them overflows. Count is
-  // derived from the live budget so widening the criterion bound — which grows the
-  // reservation and shrinks what the fitter may accept — re-arms this fixture
-  // instead of letting the draft slip under stage 1 unnoticed.
-  Math.ceil(BODY_BUDGET / 400),
-  (_, i) =>
-    `fact ${i}: ${"c".repeat(
-      Math.floor((BODY_BUDGET - codeAppendReservation(undefined, "feature")) / 40) + 40,
-    )}`,
+  { length: 150 },
+  (_, i) => `fact ${i}: ${"c".repeat(119)}`,
 ).join("\n");
 
 {

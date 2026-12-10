@@ -171,17 +171,23 @@ for (const row of rows) {
 // that no description this module could honestly file fits it. The answer is a
 // refusal naming both numbers, never an over-budget description.
 {
+  // Narrowed to the refusal arm before the numbers are read: `FiledBodies` is the
+  // union, and the two measurements exist only where the compaction REFUSED. An
+  // `as` over the union would let the row pass while reading fields off a body.
   const out = planFiledBodies(body({ criteria: 12, criterionBytes: 300 }), MARKER, 40);
+  const refusal = out.body === undefined ? out : undefined;
   assert(
-    out.body === undefined && out.budgetBytes === 40,
-    `an absurd budget is refused, not exceeded (${String(out.budgetBytes)} vs ${String(out.minimumBytes)})`,
+    refusal !== undefined && refusal.budgetBytes === 40,
+    `an absurd budget is refused, not exceeded (${String(refusal?.budgetBytes)} vs ${String(
+      refusal?.minimumBytes,
+    )})`,
   );
   assert(
-    out.overflow === undefined,
+    refusal !== undefined && refusal.overflow === undefined,
     "a refused compaction hands the caller no overflow either — nothing files",
   );
   assert(
-    out.minimumBytes !== undefined && out.minimumBytes > out.budgetBytes,
+    refusal !== undefined && refusal.minimumBytes > refusal.budgetBytes,
     "the refusal names the smallest description and the budget it did not fit",
   );
 }

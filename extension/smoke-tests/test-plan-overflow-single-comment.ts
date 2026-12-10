@@ -51,11 +51,13 @@ function forgeWith(opts: {
 }): ReturnType<typeof createForge> {
   const det: ForgeDetection = {
     forge: opts.forge ?? "github",
-    source: "git",
+    source: "known-host",
     host: "github.com",
-    owner: "o",
-    repo: "r",
-  } as ForgeDetection;
+    // Built as the real interface: the adapter reads `url` and `remote`, so a
+    // literal that leaves them out is not a detection `createForge` can be handed.
+    remote: "origin",
+    url: "https://github.com/o/r.git",
+  };
   const execFn = async (cmd: string, o?: { argv?: string[] }) => {
     const key = o?.argv ? [cmd, ...o.argv].join(" ") : cmd;
     if (opts.fail?.test(key)) throw new Error(`transport died: ${key}`);
@@ -118,7 +120,10 @@ function forgeWith(opts: {
     JSON.stringify({ comments: [{ id: 1, body: `${MARKER}\n\nonly one`, author: { login: "a" } }] }),
     "a",
   );
-  assert(one.length === 1 && one[0]?.includes("only one"), "ONE author row still contributes");
+  assert(
+    one.length === 1 && (one[0]?.includes("only one") ?? false),
+    "ONE author row still contributes",
+  );
 
   const glThread = [
     { id: 1, body: `${MARKER}\n\n${fence(["AC1"])}`, author: { username: "author" } },
