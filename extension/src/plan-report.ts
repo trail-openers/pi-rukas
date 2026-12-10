@@ -45,19 +45,26 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
   // C1: a draft-invalid halt on a dryRun rendered as a clean pass and the
   // head said "re-call with dryRun omitted to file" — the session read it
   // as the gate approving a spec with zero acceptance criteria). Any
-  // filingFailure means the spec is not fileable as-is, dryRun or not.
-  const halted = !r.filed && !!r.filingFailure;
+  // Any filingFailure means the spec is not fileable as-is, dryRun or not —
+  // EXCEPT the two outcomes that filed an issue and lost something beside it
+  // (#2940): there an issue exists, so "Nothing was filed" would be false and
+  // the head has to name it.
+  const filedButIncomplete =
+    !!r.filingFailure && r.filingFailure.reason === "created-comment-failed";
+  const halted = !r.filed && !!r.filingFailure && !filedButIncomplete;
   const baseHead = halted
     ? `PLAN ${dryRun ? "DRY-RUN — " : ""}NOT FILEABLE AS-IS (${r.filingFailure?.reason}). Nothing was filed${dryRun ? ", and re-calling without dryRun would NOT file this spec either" : ""} — see the FILING STATUS section below before showing this to the operator.`
     : dryRun
       ? r.reviewedDigest
         ? `${DRY_RUN_HEAD} ${r.reviewedDigest} — on their confirmation re-call start_plan_driver with dryRun omitted and reviewedDigest: "${r.reviewedDigest}" to file this exact spec verbatim.`
         : "PLAN DRY-RUN (nothing filed). Show this spec to the operator; on their confirmation re-call start_plan_driver with dryRun omitted to file."
-      : r.filed
-        ? r.filedFromDryRun
-          ? `PLAN FILED FROM REVIEWED DRY RUN (age ${fmtMs(r.filedFromDryRun.ageMs)}) — ${r.issueUrl}. The spec below is the dry run's reviewed body, filed verbatim: no investigation, drafting or gap gate ran. NOT re-checked: the duplicate-risk check against live forge state, and the NEVER CLAIM directives.`
-          : `PLAN FILED — ${r.issueUrl}`
-        : "PLAN COMPLETED — filing failed or was blocked; see the FILING STATUS section below. The spec is still valid to review.";
+      : r.filingFailure?.reason === "created-comment-failed"
+        ? `PLAN FILED WITH A GAP — ${r.issueUrl}: the compact description landed, the full-text comment did not. See the FILING STATUS section — it names the kept spec that holds the complete text.`
+        : r.filed
+          ? r.filedFromDryRun
+            ? `PLAN FILED FROM REVIEWED DRY RUN (age ${fmtMs(r.filedFromDryRun.ageMs)}) — ${r.issueUrl}. The spec below is the dry run's reviewed body, filed verbatim: no investigation, drafting or gap gate ran. NOT re-checked: the duplicate-risk check against live forge state, and the NEVER CLAIM directives.`
+            : `PLAN FILED — ${r.issueUrl}`
+          : "PLAN COMPLETED — filing failed or was blocked; see the FILING STATUS section below. The spec is still valid to review.";
   // #1224: the confirmation covered the reviewed spec, not this re-drafted one.
   const changed = r.reviewedSpecChanged
     ? `PLAN NOT FILED — THE REVIEWED SPEC CHANGED. The reviewed dry run could not be filed verbatim (${r.reviewedSpecChanged.reason}), so the full pipeline re-ran and drafted a DIFFERENT spec (below). Nothing was filed: the operator's confirmation does not cover this spec — show it to them and ask again.${r.reviewedDigest ? ` On their confirmation re-call start_plan_driver with dryRun omitted and reviewedDigest: "${r.reviewedDigest}" to file this exact spec verbatim.` : ""}`
@@ -128,7 +135,7 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
   // set BEFORE filing would happen, and hiding them behind !dryRun is what
   // made a rejected draft look like a clean pass.
   let filingStatus = "";
-  if (!r.filed && r.filingFailure) {
+  if (r.filingFailure) {
     const f = r.filingFailure;
     if (
       f.reason === "gate-unavailable" ||
@@ -151,6 +158,24 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
       filingStatus = `\n\n=== FILING STATUS ===\nNot filed (by policy): ${f.detail}`;
     } else {
       filingStatus = `\n\n=== FILING STATUS ===\nFiling did not complete. Reason: ${f.reason}${f.detail ? ` — ${f.detail}` : ""}. The spec above is still valid to review and can be re-run after the cause is addressed.`;
+    }
+    // #2940: the kept spec is what a refused filing leaves behind, named so the
+    // operator (or a rerun) can find the bytes instead of paying the plan again.
+    // Rendered for every failure that has one, including the outcomes that filed an
+    // issue — there the file holds the uncompacted text the description was cut from.
+    const kept = f.keptSpecFile ?? r.keptSpec;
+    if (kept !== undefined) {
+      filingStatus += `\nKEPT SPEC (the drafted body on disk, uncompacted): ${kept}`;
+    }
+    if (f.reason === "created-comment-failed" && kept !== undefined) {
+      // The kept file is the ONLY complete copy of the overflow text until the
+      // comment is posted, and the remedy is to post it — not to file again. Say so
+      // in the one place an operator with a gap report reads, so the file is not
+      // thrown away as "the leftovers of a failed run" or used to refile a duplicate.
+      filingStatus += `\nWHAT TO DO: post the text in that file as the issue's first comment — it is the only complete copy of the full spec, and the issue above already exists, so do NOT re-file this spec.`;
+    }
+    if (f.issueUrl !== undefined) {
+      filingStatus += `\nAN ISSUE WAS CREATED: ${f.issueUrl} — re-filing the same spec would create a duplicate.`;
     }
   }
   // Failed investigation angles surface HERE too, not only inside the spec

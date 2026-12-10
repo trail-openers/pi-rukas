@@ -22,11 +22,11 @@
 import { parsePiSpec, readiness } from "../src/lean/spec.ts";
 import { runPlanPipeline, setPlanDispatch } from "../src/plan-driver.ts";
 import { finalDraftBody } from "../src/plan-gap-disclosure.ts";
+import { COMPACT_BLOCK_CRITERIA_MAX } from "../src/plan-body-budget.ts";
 import {
   PI_SPEC_CRITERION_MAX_CHARS,
   PI_SPEC_EXAMPLE_INFO,
   PI_SPEC_HEADING,
-  PI_SPEC_MAX_CRITERIA,
   PI_SPEC_OMISSION_PREFIX,
   PI_SPEC_PROBLEM_MAX_CHARS,
   PI_SPEC_READINESS_PREFIX,
@@ -37,6 +37,7 @@ import { BODY_BUDGET } from "../src/plan-validate.ts";
 import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
 import {
   DESC,
+  FILING_ROOT,
   forgeStub,
   installForgeStub,
   installNoPlanCacheStub,
@@ -61,7 +62,7 @@ installNoPlanCacheStub();
   const r = await runPlanPipeline(
     {} as never,
     { descriptor: "add a pi-spec block to the plan driver in extension/src", type: "feature" },
-    process.cwd(),
+    await FILING_ROOT,
   );
   const filed = forgeStub.created[0]?.body ?? "";
   assert(r.filed === true, `pipeline: filed (got filed=${r.filed})`);
@@ -133,11 +134,24 @@ installNoPlanCacheStub();
 }
 
 {
-  // Compaction must never cut the block. Same overflow fixture as
+  // Compaction must never cut the block, and must never let the block carry a
+  // wider contract than the description beside it. Same overflow fixture as
   // test-plan-provenance's survives-compaction case: 100 items per kind at
   // ~2,950 chars overflow stage 0's 20-per-kind render and fit stage 1's 10. The
   // block is placed AFTER the fitter, so compaction has no way to reach it and
   // the reservation is what keeps the total inside the forge cap.
+  //
+  // #2940 (AC6, AC11) overrode what this row used to assert — "the block carries
+  // the drafted criteria" (>= 10). The operator's ticket rules that a filed issue
+  // carries AT MOST ${COMPACT_BLOCK_CRITERIA_MAX} criteria in the compacted body AND
+  // the same at most in the machine block: description and block are ONE contract,
+  // so a 14-criterion draft files the first five in both and the remaining nine
+  // travel in the full-text comment (the pointer line names that count, and
+  // `test-plan-issue-body-bytes.ts` pins the cap and the moved count at the seam
+  // that assembles them). What stays non-vacuous here is the OTHER half: the block
+  // is present, parses, deep-equals the bytes the renderer wrote, and is capped — a
+  // renderer that ignored the cap and embedded all fourteen turns this red, and so
+  // does one that dropped the block.
   //
   // The criteria themselves come from the operator OUTCOME channel, which the
   // drafter renders verbatim: an angle-derived criterion is clipped to 220 chars
@@ -162,7 +176,7 @@ installNoPlanCacheStub();
       provenance: marker,
       context: `Done when:\n${operatorCriteria.map((s) => `- ${s}`).join("\n")}`,
     },
-    process.cwd(),
+    await FILING_ROOT,
   );
   const filed = forgeStub.created[0]?.body ?? "";
   assert(
@@ -192,9 +206,11 @@ installNoPlanCacheStub();
   );
   assert(
     parsed.ok === true &&
-      parsed.spec.criteria.length >= 10 &&
-      (parsed.ok ? parsed.spec.criteria.length : 0) <= PI_SPEC_MAX_CRITERIA,
-    `pipeline: the block carries the drafted criteria after compaction, never more than the embed cap (got ${
+      parsed.spec.criteria.length > 0 &&
+      parsed.spec.criteria.length <= COMPACT_BLOCK_CRITERIA_MAX,
+    `pipeline: the filed block carries AT MOST ${String(COMPACT_BLOCK_CRITERIA_MAX)} criteria — the ` +
+      `description and the block are ONE contract (AC6/AC11), so a 12-criterion draft compacts to the ` +
+      `five the description may carry and the rest live in the overflow comment (got ${
       parsed.ok ? parsed.spec.criteria.length : 0
     })`,
   );
@@ -363,7 +379,7 @@ installNoPlanCacheStub();
       // fixture about the drafter's clip rather than the block's bound.
       context: `Done when:\n- ${longCriterion}`,
     },
-    process.cwd(),
+    await FILING_ROOT,
   );
   const filed = forgeStub.created[0]?.body ?? "";
   const acSection = filed.split("## Acceptance criteria")[1]?.split("## ")[0] ?? "";

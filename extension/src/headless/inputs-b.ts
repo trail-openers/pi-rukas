@@ -227,6 +227,12 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   dir("PERM_SOCKET", null, "internal"),
   dir("PI_BIN", null),
   dir("PI_PROMPTS_DIR", null),
+  // #2940 — the most UTF-8 BYTES a plan filing puts in an issue DESCRIPTION. The
+  // transport budget (the forge, or a proxy in front of one) rather than the
+  // forge's field limit: the character-counted gate stays what guards that, and
+  // this is what clears a proxy that refuses an over-large body with an HTML
+  // 403/413. Reader: `planBodyBytes` in plan-body-budget.ts.
+  int("PLAN_BODY_BYTES", 4000),
   flag("PLAN_CACHE", true),
   dir("PLAN_CACHE_DIR", null, "cycle"),
   ms("PLAN_CACHE_TTL_MS", 7_200_000),

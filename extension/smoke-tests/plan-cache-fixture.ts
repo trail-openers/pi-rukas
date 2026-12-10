@@ -19,7 +19,35 @@ import { forgeStub, gatePrompts } from "./plan-test-stubs.ts";
 export const DUP_NONE = "DUPLICATE_RISK: none — no overlapping open work";
 
 export const DESC = "add a start_plan_driver tool for the plan pipeline in extension";
+/**
+ * The project root a plan test runs from: THE REAL CHECKOUT, `process.cwd()`.
+ *
+ * It must stay a real git working tree. The cache canary in
+ * test-plan-investigation-cache.ts calls the real (unstubbed) git-state lookup with
+ * it, and that lookup is `git -C <repoRoot> rev-parse --path-format=absolute
+ * --git-common-dir` — under a temp directory it answers nothing and the run has no
+ * cache at all. test-plan-source-lineage.ts keys its cache lineage the same way.
+ * Anything that reads git state takes THIS; a test that only needs a path prefix
+ * for a filing's artefacts takes {@link FILING_ROOT}.
+ */
 export const REPO = process.cwd();
+/**
+ * Where a stubbed filing writes its artefacts: a TEMPORARY directory, never the
+ * checkout.
+ *
+ * A filing writes its kept spec and its claim marker under
+ * `<repoRoot>/.pi/work-state/plan-dropped/plan-kept/…` BEFORE it touches the forge,
+ * so a fixture rooted at the checkout leaves a `.pi/` tree in the developer's own
+ * working tree (and in a driver-assigned worktree) as a side effect of running a
+ * test — untracked, and enough on its own to make `git status --porcelain` dirty
+ * for the next cycle. Nothing a filing test asserts depends on the directory being
+ * a repository: it is a path prefix the report names. Every consumer that hands a
+ * root to `fileIssue` / `runPlanPipeline` for a FILING takes this constant
+ * (test-plan-provenance, test-plan-body-budget, test-plan-pi-spec-filing).
+ */
+export const FILING_ROOT: Promise<string> = mkdtemp(
+  path.join(os.tmpdir(), "pi-rukas-plan-filing-"),
+);
 export const GAP_HIGH =
   "GAP: HIGH — the spec omits the rollback path — proposed resolution: add a rollback section\nVERDICT: READY";
 export const GAP_CRITICAL =
@@ -114,8 +142,10 @@ export function installOverflowDispatch(itemText: string, perKind = 20): void {
   }) as never);
 }
 
-export function pipeline(input: Partial<PlanDriverInput> = {}): Promise<PlanResult> {
-  return runPlanPipeline({} as never, { descriptor: DESC, ...input }, REPO);
+export async function pipeline(input: Partial<PlanDriverInput> = {}): Promise<PlanResult> {
+  // The root reaches the filing seam, so it is the temp {@link FILING_ROOT}; the
+  // git state the cache keys on comes from the stub, never from this directory.
+  return runPlanPipeline({} as never, { descriptor: DESC, ...input }, await FILING_ROOT);
 }
 
 /** The per-test cache: its directory and the HEAD the git-state stub reports. */
@@ -142,6 +172,7 @@ export async function teardownPlanCache(): Promise<void> {
   setPlanGitStateFn(null);
   setPlanDispatch(null);
   for (const d of tmpCacheDirs) await rm(d, { recursive: true, force: true });
+  await rm(await FILING_ROOT, { recursive: true, force: true });
 }
 
 /** The lineage entry files (`*.json`) in the current cache directory. */

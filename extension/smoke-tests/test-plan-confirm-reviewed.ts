@@ -28,6 +28,7 @@ import { type RegisteredPlanTool,
 import { FORGE_BODY_MAX } from "../src/plan-validate.ts";
 import {
   DESC,
+  FILING_ROOT,
   GAP_CRITICAL,
   GAP_HIGH,
   REPO,
@@ -119,7 +120,7 @@ await pipeline({ dryRun: true });
 const raceInputs = { descriptor: DESC, type: "feature" as const, keySha: cacheState.keySha };
 const held = await claimFileableDryRun(cacheState.dir, raceInputs);
 installCountingDispatch(GAP_HIGH);
-const raced = await fileReviewedDryRun(cacheState.dir, raceInputs, REPO, () => []);
+const raced = await fileReviewedDryRun(cacheState.dir, raceInputs, await FILING_ROOT, () => []);
 assert(
   !!raced && !raced.filed && raced.filingFailure?.reason === "filing-in-progress",
   "a confirm that misses a claim held by an identical in-flight confirm is refused",
@@ -132,7 +133,7 @@ await held?.release();
 
 const won = await claimFileableDryRun(cacheState.dir, raceInputs);
 await won?.commit("https://example.test/issues/9");
-const late = await fileReviewedDryRun(cacheState.dir, raceInputs, REPO, () => []);
+const late = await fileReviewedDryRun(cacheState.dir, raceInputs, await FILING_ROOT, () => []);
 assert(
   late?.filingFailure?.reason === "filing-in-progress" &&
     (late.filingFailure.detail ?? "").includes("example.test/issues/9"),
@@ -457,7 +458,7 @@ for (const [label, mutate] of [
     (await readdir(cacheState.dir)).some((n) => n.endsWith(".claim")),
     "(7) a failed filed-marker write keeps the claim",
   );
-  const busy = await fileReviewedDryRun(cacheState.dir, inputs, REPO, () => []);
+  const busy = await fileReviewedDryRun(cacheState.dir, inputs, await FILING_ROOT, () => []);
   assert(
     busy?.filingFailure?.reason === "filing-in-progress",
     "(7) an identical confirm is still refused while the claim is kept",

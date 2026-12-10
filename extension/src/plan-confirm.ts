@@ -36,6 +36,8 @@
  * dry run are not part of the key and are not re-read: the spec was already
  * drafted and reviewed, and filing it does not depend on the tree.
  */
+import { stat as fsStat } from "node:fs/promises";
+import { basename, join } from "node:path";
 import type { MechanicalInventory } from "./plan-draft.ts";
 import { buildPlanResult, haltResult } from "./plan-driver-halt.ts";
 import {
@@ -56,12 +58,14 @@ import {
   withinPlanCacheTtl,
   writeInvestigationCache,
 } from "./plan-investigation-cache.ts";
+import { fileKeptSpec } from "./plan-kept-filing.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
 import {
   type PlanDriverInput,
   type PlanGap,
   type PlanPhaseTiming,
   type PlanResult,
+  classifyPlanType,
   planTitle,
 } from "./plan-types.ts";
 import { validateFinalSpec } from "./plan-validate.ts";
@@ -151,13 +155,46 @@ export async function confirmVerbatim(
 ): Promise<{ result?: PlanResult; missReason?: string }> {
   if (input.dryRun) return {};
   const digest = input.reviewedDigest;
+  // #2940 — the kept spec is the rerun's source when NOTHING ELSE can answer it.
+  // A filing that died at the create kept its drafted bytes on disk precisely so a
+  // confirm of the same descriptor files them instead of paying the 8–50-minute
+  // investigation again — which is what the field run's eight refused plans needed.
+  //
+  // It is consulted in ONE situation: the lineage has NO cache entry, so there is
+  // nothing the operator could have confirmed. Every other miss is the cache's own
+  // answer and must stay the cache's answer. An entry that EXISTS but is refused
+  // (a wrong digest, a hand-edited body, a malformed provenance marker, a
+  // NEVER CLAIM phrase, a body over the forge cap) is a `verbatimMissReason` the
+  // operator is owed, and filing a kept file there would both bury that reason and
+  // — the load-bearing half — file bytes no validator ever admitted under the
+  // operator's own digest. A call with no digest is not a rerun of anything, so it
+  // never files a kept spec at all: that would post a stale draft nobody asked for.
+  const keptWhenCacheAbsent = async (): Promise<PlanResult | undefined> => {
+    if (digest === undefined) return undefined;
+    if (git && inputs) {
+      let entry = false;
+      try {
+        entry = await entryExists(git.cacheDir, inputs);
+      } catch (err) {
+        // The cache could not answer the question at all (its directory is gone).
+        // That is not the cache REFUSING this confirm — the refusal the operator is
+        // owed comes from an entry that exists — so the kept path may answer.
+        trace(
+          `plan-confirm: the plan cache could not be consulted (${(err as Error).message}) — the kept spec is asked instead`,
+        );
+      }
+      if (entry) return undefined;
+    }
+    return fileKeptSpec(input, repoRoot, finishTimings, targetIdentity);
+  };
   if (!git || !inputs) {
-    return digest === undefined
-      ? {}
-      : {
-          missReason:
-            "the plan cache is unavailable (no origin/<default> commit to key on, or caching disabled)",
-        };
+    if (digest === undefined) return {};
+    const kept = await keptWhenCacheAbsent();
+    if (kept) return { result: kept };
+    return {
+      missReason:
+        "the plan cache is unavailable (no origin/<default> commit to key on, or caching disabled)",
+    };
   }
   const result = await fileReviewedDryRun(
     git.cacheDir,
@@ -171,7 +208,27 @@ export async function confirmVerbatim(
     targetIdentity,
   );
   if (result || digest === undefined) return { result };
+  const kept = await keptWhenCacheAbsent();
+  if (kept) return { result: kept };
   return { missReason: await verbatimMissReason(git.cacheDir, inputs, digest, targetIdentity) };
+}
+
+/**
+ * Does this lineage have a cache entry at all? Absence is what opens the kept path.
+ *
+ * A cache directory that does not exist CANNOT hold this lineage's entry, and saying
+ * so without asking is what made the kept arm unreachable in the case it exists for:
+ * the field run that needed it had no cache at all, and `readEntryAt` folds "no
+ * directory" into the same undefined as "no entry". So the directory is asked first,
+ * and a missing one is reported as an unreadable cache — which the caller treats as
+ * "this is not a cache question", and the kept spec gets its chance to file.
+ */
+async function entryExists(cacheDir: string, inputs: CacheInputs): Promise<boolean> {
+  const dirPresent = await fsStat(cacheDir)
+    .then(() => true)
+    .catch(() => false);
+  if (!dirPresent) throw new Error(`the plan cache directory ${cacheDir} does not exist`);
+  return (await readEntryAt(entryFile(cacheDir, inputs))) !== undefined;
 }
 
 /**
@@ -371,7 +428,8 @@ async function fileClaimed(
     url,
     number: issueNumber,
     failure,
-  } = await fileIssue(title, spec, () => Promise.resolve(forge), {
+    keptSpec,
+  } = await fileIssue(repoRoot, title, spec, () => Promise.resolve(forge), {
     labels,
   }).catch(async (err: unknown) => {
     await claimed.release();
@@ -394,6 +452,8 @@ async function fileClaimed(
     filingFailure: failure,
     failedAngles,
     filedFromDryRun: url ? { ageMs: claimed.ageMs } : undefined,
+    // #2940: the kept-spec path is the report's pointer to the bytes on disk.
+    keptSpec,
     timings: finishTimings(),
   });
 }

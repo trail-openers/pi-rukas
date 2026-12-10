@@ -45,7 +45,11 @@ import { runPlanPipeline } from "../src/plan-driver.ts";
 import { setPlanForge } from "../src/plan-filing.ts";
 import { parseGaps } from "../src/plan-gap-parse.ts";
 import { runGapGateLoop } from "../src/plan-gaps.ts";
-import { installNoPlanCacheStub, installOfflineVipuneStub } from "./plan-test-stubs.ts";
+import {
+  FILING_ROOT,
+  installNoPlanCacheStub,
+  installOfflineVipuneStub,
+} from "./plan-test-stubs.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -271,7 +275,7 @@ installNoPlanCacheStub();
       descriptor:
         "add a start_plan_driver tool for the plan pipeline in extension/src/plan-driver.ts",
     },
-    process.cwd(),
+    await FILING_ROOT,
   );
   const dispatchDelta = gatePrompts.length - gatePromptsBefore;
   assert(r.filed === true, `greenfield: the spec FILEs (got filed=${r.filed})`);
@@ -326,7 +330,7 @@ function hasResidualSection(body: string): boolean {
       descriptor:
         "add a start_plan_driver tool for the plan pipeline in extension/src/plan-driver.ts",
     },
-    process.cwd(),
+    await FILING_ROOT,
   );
   assert(
     r.filed === true,
@@ -368,7 +372,7 @@ function hasResidualSection(body: string): boolean {
       descriptor:
         "add a start_plan_driver tool for the plan pipeline in extension/src/plan-driver.ts",
     },
-    process.cwd(),
+    await FILING_ROOT,
   );
   assert(
     r.filed === true,

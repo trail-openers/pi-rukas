@@ -30,7 +30,11 @@ import type { Forge } from "../src/forge.ts";
 import { setPlanDispatch } from "../src/plan-driver.ts";
 import { runPlanPipeline } from "../src/plan-driver.ts";
 import { setPlanForge } from "../src/plan-filing.ts";
-import { installNoPlanCacheStub, installOfflineVipuneStub } from "./plan-test-stubs.ts";
+import {
+  FILING_ROOT,
+  installNoPlanCacheStub,
+  installOfflineVipuneStub,
+} from "./plan-test-stubs.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -146,7 +150,7 @@ installNoPlanCacheStub();
   const result = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension", dryRun: true },
-    process.cwd(),
+    await FILING_ROOT,
   );
 
   assert(result.capHit === true, "D1: MEDIUM-only NEEDS_ITERATION hits the cap");
@@ -203,7 +207,7 @@ installNoPlanCacheStub();
   const r1 = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension" },
-    process.cwd(),
+    await FILING_ROOT,
   );
 
   assert(r1.filed === true, `D2: zero CRITICAL at cap → FILED (got filed=${r1.filed})`);
@@ -249,7 +253,7 @@ installNoPlanCacheStub();
   const r2 = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension" },
-    process.cwd(),
+    await FILING_ROOT,
   );
 
   assert(
@@ -282,7 +286,7 @@ installNoPlanCacheStub();
   const r4 = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension" },
-    process.cwd(),
+    await FILING_ROOT,
   );
   assert(r4.filed === true, `verdict-absent + HIGH-only: PASSES and files (got filed=${r4.filed})`);
   assert(
@@ -302,7 +306,7 @@ installNoPlanCacheStub();
   const r5 = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension" },
-    process.cwd(),
+    await FILING_ROOT,
   );
   assert(
     r5.capHit === true,
@@ -345,7 +349,7 @@ installNoPlanCacheStub();
   const r1 = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension" },
-    process.cwd(),
+    await FILING_ROOT,
   );
   assert(r1.filed === false, "D7: forge-unresolved → not filed");
   assert(
@@ -362,7 +366,7 @@ installNoPlanCacheStub();
   const r2 = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension" },
-    process.cwd(),
+    await FILING_ROOT,
   );
   assert(r2.filed === false, "D7: create-error → not filed");
   assert(
@@ -382,7 +386,7 @@ installNoPlanCacheStub();
   const r3 = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension" },
-    process.cwd(),
+    await FILING_ROOT,
   );
   assert(r3.filed === false, "D7: empty-url → not filed");
   assert(
@@ -398,7 +402,7 @@ installNoPlanCacheStub();
   const r4 = await runPlanPipeline(
     {} as never,
     { descriptor: "add a start_plan_driver tool for the plan pipeline in extension" },
-    process.cwd(),
+    await FILING_ROOT,
   );
   assert(r4.filed === true, "D7: successful filing");
   assert(r4.filingFailure === undefined, "D7: successful filing has no filingFailure");

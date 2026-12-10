@@ -11,6 +11,7 @@
 
 import { fileIssue } from "../src/plan-filing.ts";
 import type { Forge } from "../src/forge.ts";
+import { FILING_ROOT } from "./plan-cache-fixture.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -29,7 +30,7 @@ function throwingForge(throwable: unknown): Forge {
 
 {
   // A non-Error throw (a plain string, as CLIs and JSON parsers actually throw).
-  const r = await fileIssue("title", "body", () =>
+  const r = await fileIssue(await FILING_ROOT, "title", "body", () =>
     Promise.resolve(throwingForge("gh: HTTP 403 (rate limit)")),
   );
   assert(r.url === undefined, "non-Error throw: no url");
@@ -45,7 +46,7 @@ function throwingForge(throwable: unknown): Forge {
 
 {
   // A real Error still works (no regression).
-  const r = await fileIssue("title", "body", () =>
+  const r = await fileIssue(await FILING_ROOT, "title", "body", () =>
     Promise.resolve(throwingForge(new Error("gh: auth expired"))),
   );
   assert(

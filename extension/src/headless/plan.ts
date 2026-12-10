@@ -183,6 +183,14 @@ export function planExit(r: PlanResult, dryRun: boolean): { exitCode: number; st
   const reason = r.filingFailure?.reason;
   if (reason === "needs-clarification") return { exitCode: EXIT.clarification, status: reason };
   if (reason === "duplicate-risk") return { exitCode: EXIT.handoff, status: reason };
+  // #2940: an issue EXISTS and only the overflow comment is missing. Its own exit
+  // status, not "failed": a caller that retried on a failure would file a second
+  // issue, which is the exact harm the distinct outcome exists to prevent.
+  if (reason === "created-comment-failed") {
+    return { exitCode: EXIT.handoff, status: "filed-comment-failed" };
+  }
+  // #2940: the create refused us (a proxy or body-too-large page), or the create
+  // was a generic error — both refused, and the detail names the kept spec.
   if (reason !== undefined) return { exitCode: EXIT.refused, status: "failed" };
   if (dryRun) return { exitCode: EXIT.merged, status: "dry-run" };
   if (r.filed) return { exitCode: EXIT.merged, status: "filed" };

@@ -22,6 +22,7 @@ import type { ForgeArgvCmd } from "./forge-commands.ts";
 import { listIssueComments, listPrComments, postPrComment } from "./forge-comments.ts";
 import type { PublicTextCheck } from "./forge-comments.ts";
 import type { ForgeDetection, ForgeType } from "./forge-detect.ts";
+import { readIssueText } from "./forge-issue-text.ts";
 import { type LabelListResult, labelOps } from "./forge-label-ops.ts";
 import { mapIssueListReply, mapIssueSearchReply, mapPrListReply } from "./forge-list.ts";
 import {
@@ -170,6 +171,12 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
   const NO_PUBLIC_TEXT_CHECK = (): Promise<PublicTextCheck> =>
     Promise.resolve({ text: "", rewritten: false });
 
+  /**
+   * The adapter's `run` served to the string-only read seams (the read-back, and
+   * the full-text read), which never build an argv command.
+   */
+  const readRunForText: ReadBackRun = (cmd, map, extra) => run(cmd, map, extra);
+
   const run = async <T>(
     cmd: string | ForgeArgvCmd,
     map: (stdout: string) => T,
@@ -285,6 +292,13 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
         number,
       ),
     ownIssueComments: (n) => listOwnIssueComments({ forge, run, host: det.host, owner, repo }, n),
+
+    // #2940 — the one read of an issue's full text: its description plus the
+    // full-spec overflow comment(s) its own author posted. Both halves go through
+    // this adapter's `run`, so the thread read carries the same cwd, timeout and
+    // buffer policy as every other read here; the module owns the per-forge shape
+    // and the author rule that decides which rows count.
+    issueText: (number) => readIssueText(forge, readRunForText, number),
 
     issueSearch: (query, opts) =>
       run(cmds.issueSearchCmd(forge, query, opts), (stdout) => mapIssueSearchReply(forge, stdout)),

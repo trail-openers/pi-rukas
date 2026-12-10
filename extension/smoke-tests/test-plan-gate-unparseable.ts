@@ -20,6 +20,7 @@
 
 import { runPlanPipeline, setPlanDispatch } from "../src/plan-driver.ts";
 import {
+  FILING_ROOT,
   forgeStub,
   gatePrompts,
   installForgeStub,
@@ -47,7 +48,7 @@ async function run(gateReplies: string[] | string) {
   forgeStub.mode = "ok";
   gatePrompts.length = 0;
   setPlanDispatch(makeDispatchStub(gateReplies) as never);
-  const r = await runPlanPipeline({} as never, { descriptor: DESCRIPTOR }, process.cwd());
+  const r = await runPlanPipeline({} as never, { descriptor: DESCRIPTOR }, await FILING_ROOT);
   setPlanDispatch(null);
   return r;
 }
