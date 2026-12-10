@@ -149,7 +149,7 @@ function noContract(scope: number): string {
   // The shed used to run to `kept = 0`, so the retried description was a pointer line
   // and an empty block — the contract lived only in the comment. The retry must still
   // carry a parseable block with AT MOST the cap's criteria, inside the budget.
-  const body = drafted({ criteria: 8, criterionBytes: 220 });
+  const body = drafted({ criteria: 8, criterionBytes: 341, scope: 1500 });
   const { forge, created, comments } = scriptedForge({
     creates: [{ ok: false, error: pageRejection(HTML_403, 1) }, { ok: true }],
   });
@@ -167,6 +167,13 @@ function noContract(scope: number): string {
   assert(
     n >= 1 && n <= COMPACT_CRITERIA_MAX,
     `row a: the block carries between 1 and the cap's criteria (${String(n)})`,
+  );
+  // The reproduced shed ran to `kept = 0`, which empties the block's criteria. Stopping
+  // at the widest level that still fits is what keeps criteria IN the block, so the
+  // retry carries the block's criteria too — an empty array is the mutant, not the fix.
+  assert(
+    retry.includes('"criteria":[]') === false,
+    "row a: the retained block is not emptied — the shed stopped at a real level",
   );
   assert(
     utf8Bytes(retry) <= planBodyBytes(),

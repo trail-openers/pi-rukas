@@ -197,6 +197,14 @@ export async function discardKeptArtifact(file: string): Promise<boolean> {
  * the newest kept draft of the same title is the one the failed filing wrote, and
  * "newest" is decided by mtime because the suffix's tail is random.
  *
+ * The slug is a TRUNCATION (`slugOf` cuts at 48 characters), so it is a candidate filter
+ * and never an identity: two long titles sharing their first 48 slug characters share a
+ * prefix, and a scan that stopped at the prefix would hand a confirm of plan A the bytes
+ * plan B kept — a wrong, public, irreversible filing. So candidates are walked NEWEST
+ * FIRST and each is opened: the one whose STORED `title` is the title asked for is the
+ * answer, and every other row is left EXACTLY as it was on disk (it belongs to the other
+ * plan). When no candidate carries this title the answer is `undefined`.
+ *
  * A claim marker is skipped BY NAME, not by opening it: markers live in this same
  * directory, end in `.json`, and carry the same slug a filing of that title wrote.
  * A scan that considered one would either answer "nothing was kept" for a title that
@@ -208,7 +216,7 @@ export async function findKeptSpec(repoRoot: string, title: string): Promise<str
   const dir = keptSpecDir(repoRoot);
   const names = await readdir(dir).catch(() => [] as string[]);
   const prefix = `${slugOf(title)}-`;
-  let newest: { file: string; mtimeMs: number } | undefined;
+  const candidates: { file: string; mtimeMs: number }[] = [];
   for (const name of names) {
     if (
       !name.startsWith(prefix) ||
@@ -221,19 +229,48 @@ export async function findKeptSpec(repoRoot: string, title: string): Promise<str
     const file = join(dir, name);
     const mtimeMs = (await stat(file).catch(() => undefined))?.mtimeMs;
     if (mtimeMs === undefined) continue;
-    if (newest === undefined || mtimeMs > newest.mtimeMs) newest = { file, mtimeMs };
+    candidates.push({ file, mtimeMs });
   }
-  return newest?.file;
+  // Newest first: the ordinary case (one kept file for this title) answers on the first
+  // row, and a slug collision takes the most recent draft of the RIGHT title.
+  candidates.sort((x, y) => y.mtimeMs - x.mtimeMs);
+  for (const candidate of candidates) {
+    if (await keptFileHoldsTitle(candidate.file, title)) return candidate.file;
+  }
+  return undefined;
+}
+
+/**
+ * Does this kept file hold the title asked for?
+ *
+ * The comparison is on the stored `title` field, never on the name (whose slug is
+ * truncated). A row that cannot be read or parsed is not this title's kept spec, and the
+ * file is never touched here — so a collision leaves the OTHER plan's bytes on disk for
+ * that plan's own rerun.
+ */
+async function keptFileHoldsTitle(file: string, title: string): Promise<boolean> {
+  try {
+    const parsed = JSON.parse(await readFile(file, "utf8")) as Partial<KeptFile>;
+    return parsed.v === 1 && parsed.title === title;
+  } catch {
+    return false;
+  }
 }
 
 /**
  * The most recent kept spec for this title, CLAIMED (renamed away) so exactly one
  * rerun can file it. `undefined` when nothing is kept, or the file is not a
- * well-formed kept spec — a file that is not one is no kept spec, and the caller
- * runs the pipeline as it did before.
+ * well-formed kept spec for THIS title — a file that is not one is no kept spec, and
+ * the caller runs the pipeline as it did before.
+ *
+ * When a `title` is given it is re-checked on the CLAIMED bytes — the name is a
+ * truncation, and this is the seam that actually consumes the file. A mismatch is put
+ * back under the name it had (the claim rename must not consume a file that belongs to
+ * the other plan) and answered `undefined`.
  */
 export async function claimKeptSpec(
   file: string,
+  title?: string,
 ): Promise<{ title: string; spec: string } | undefined> {
   const claimed = `${file}.claimed.${planRunSuffix()}`;
   try {
@@ -241,10 +278,18 @@ export async function claimKeptSpec(
   } catch {
     return undefined;
   }
+  let restore = false;
   try {
     const parsed = JSON.parse(await readFile(claimed, "utf8")) as Partial<KeptFile>;
     if (parsed.v !== 1 || typeof parsed.spec !== "string" || typeof parsed.title !== "string") {
       trace(`plan-kept-spec: ${file} is not a kept spec — ignored`);
+      return undefined;
+    }
+    if (title !== undefined && parsed.title !== title) {
+      // The slug collided, not the title: this is the OTHER plan's kept spec, so it
+      // goes back where it was for that plan's own rerun.
+      trace(`plan-kept-spec: ${file} is kept for a different title — left for its own filing`);
+      restore = true;
       return undefined;
     }
     return { title: parsed.title, spec: parsed.spec };
@@ -252,8 +297,13 @@ export async function claimKeptSpec(
     trace(`plan-kept-spec: ${file} unreadable (${(err as Error).message})`);
     return undefined;
   } finally {
-    // The bytes were either read or refused; either way the rerun has consumed
-    // this file and a second confirm must not find it again.
-    await rm(claimed, { force: true }).catch(() => undefined);
+    if (restore) {
+      // The bytes belong to the other plan: put the name back and leave the file.
+      await rename(claimed, file).catch(() => undefined);
+    } else {
+      // The bytes were either read or refused; either way the rerun has consumed
+      // this file and a second confirm must not find it again.
+      await rm(claimed, { force: true }).catch(() => undefined);
+    }
   }
 }

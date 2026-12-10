@@ -21,7 +21,7 @@
  *     file unguarded, and a create that failed puts the kept bytes back so the
  *     operator's rerun still has them.
  */
-import { stat as fsStat, readdir, writeFile } from "node:fs/promises";
+import { stat as fsStat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buildPlanResult, haltResult } from "./plan-driver-halt.ts";
 import { type FilingFailure, fileIssue, getPlanForge, planForgeFor } from "./plan-filing.ts";
@@ -81,7 +81,7 @@ export async function fileKeptSpec(
   const file = await findKeptSpec(repoRoot, title);
   if (file === undefined) return undefined;
   const suffix = planRunSuffix();
-  const kept = await claimKeptSpec(file);
+  const kept = await claimKeptSpec(file, title);
   if (kept === undefined) return undefined;
   // The claim is what makes a second confirm of these same bytes refuse: the marker
   // is written BEFORE the create, and the filed marker stays after it lands, so
@@ -204,6 +204,14 @@ async function markKeptFiled(repoRoot: string, suffix: string, title: string): P
  * `concurrentFilingOf` reads for the cache path, and the reason one kept spec cannot
  * be filed twice. A row older than the window belongs to a process that died, and
  * must not refuse this title forever.
+ *
+ * The name is a TRUNCATION, so it filters candidates and does not identify them: the
+ * marker's own stored `title` decides. `writeKeptClaim` and `markKeptFiled` both write
+ * the title into the row, so the comparison needs no new field and no renamed marker —
+ * the smaller change over keying the name on a full-title digest. A marker whose title
+ * is not this title belongs to a colliding plan and does not block this filing; a row
+ * that cannot be read is treated as in flight, because a marker the scan cannot read is
+ * a filing this confirm cannot see.
  */
 async function keptClaimInFlight(repoRoot: string, title: string): Promise<boolean> {
   const dir = keptSpecDir(repoRoot);
@@ -212,10 +220,22 @@ async function keptClaimInFlight(repoRoot: string, title: string): Promise<boole
   for (const name of names) {
     if (!name.startsWith(prefix)) continue;
     if (!name.endsWith(".json") && !name.endsWith(".json.filed")) continue;
-    const st = await fsStat(join(dir, name)).catch(() => undefined);
-    if (st !== undefined && Date.now() - st.mtimeMs <= RECENT_KEPT_CLAIM_MS) return true;
+    const file = join(dir, name);
+    const st = await fsStat(file).catch(() => undefined);
+    if (st === undefined || Date.now() - st.mtimeMs > RECENT_KEPT_CLAIM_MS) continue;
+    if (await claimMarkerHoldsTitle(file, title)) return true;
   }
   return false;
+}
+
+/** Does this claim row name the title asked for? An unreadable row is treated as in flight. */
+async function claimMarkerHoldsTitle(file: string, title: string): Promise<boolean> {
+  try {
+    const parsed = JSON.parse(await readFile(file, "utf8")) as { title?: unknown };
+    return parsed.title === undefined || parsed.title === title;
+  } catch {
+    return true;
+  }
 }
 
 /** Put a claimed kept file back so a later confirm can file it. Best-effort. */
