@@ -9,7 +9,8 @@
  */
 import { REGRESSION_CHECK, direct } from "./lean-direct-proof-fixture.ts";
 import { put } from "./lean-build-fixture.ts";
-import { type DispatchSpec, result } from "./lean-review-fixtures.ts";
+import { spawnSync } from "node:child_process";
+import { type DispatchSpec, gitEnv, result } from "./lean-review-fixtures.ts";
 import type { DispatchResult } from "../../src/types.ts";
 
 /** The wanderer's one message — the shape the repeat bound ends a child on. */
@@ -36,9 +37,7 @@ export type Dispatch = Parameters<typeof direct>[0];
  */
 export function gitIn(dir: string, ...args: string[]): void {
   if (dir === "") throw new Error("gitIn needs the repository it is to act on");
-  const cp = require("node:child_process") as typeof import("node:child_process");
-  const fx = require("./lean-review-fixtures.ts") as typeof import("./lean-review-fixtures.ts");
-  const r = cp.spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", env: fx.gitEnv() });
+  const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", env: gitEnv() });
   if (r.status !== 0)
     throw new Error(`git -C ${dir} ${args.join(" ")} failed: ${(r.stderr ?? "").trim()}`);
 }
