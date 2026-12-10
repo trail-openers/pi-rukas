@@ -1,0 +1,64 @@
+/**
+ * lean-direct-proof-telemetry — what one direct proof review says about itself (#2751,
+ * #2943 AC4).
+ *
+ * The step's reason line is read by a bench, by the handback comment and, since #2943, by a
+ * host that wants to know whether the reviewer found anything at all. All three read the same
+ * `judged` rows, so all three live in one module: the `findings=N proven=P …` tail, the typed
+ * numeric counts beside it, and the `DISCLOSED:` list under them. Keeping the counts and the
+ * prose in one reader is the point — a reason line that gets reworded and typed fields that
+ * quietly disagree about one review is the two-channels-one-story defect
+ * `lens-review-child-failure.ts` names for provider refusals.
+ *
+ * Split out of `lean-direct-proof-review.ts` along that seam (AGENTS.md §12: split, never
+ * compress). It reads the verdicts and files and never the reverse: the step owns the run,
+ * this owns the sentence about it.
+ */
+
+import { neutraliseEvidence } from "./comment-evidence.ts";
+import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
+
+/** How much of the findings' disclosure one reason line carries. */
+const DISCLOSURE_MAX = 1500;
+
+/** One finding and what its checks said about it. */
+export type Judged = { finding: ProofFinding; verdict: ProofVerdict };
+
+/** A head-red finding the base run made a regression. */
+const isRegression = (j: Judged): boolean => j.verdict.proven && j.verdict.regression === true;
+
+/** The record a bench reads off every arm's reason. */
+export function telemetry(judged: readonly Judged[], total: number): string {
+  const proven = judged.filter((j) => j.verdict.proven);
+  const regressions = proven.filter(isRegression);
+  const redAtBase = proven.filter((j) => j.verdict.regression === false);
+  const critical = regressions.filter((j) => j.finding.severity === "CRITICAL");
+  return `findings=${String(total)} proven=${String(proven.length)} provenRegression=${String(regressions.length)} redAtBase=${String(redAtBase.length)} provenCritical=${String(critical.length)} selfReview=true`;
+}
+
+/**
+ * #2943 AC4 — the same three counts the reason line spells out, as fields on the outcome:
+ * `findings` is what the reviewer filed, `proven` what its checks proved, and `unproven` the
+ * complement (a refused check and an over-cap check both count as unproven, exactly as the
+ * disclosure lists them). Zeroes, not absence, for a reviewer that ran out of budget having
+ * filed nothing — which is the fact the field evidence in #2943 needed a host to be able to see.
+ */
+export function proofCounts(judged: readonly Judged[], total: number) {
+  const proven = judged.filter((j) => j.verdict.proven).length;
+  return { findings: total, proven, unproven: Math.max(0, total - proven) };
+}
+
+/** The per-finding disclosure under the counts, clipped per row so one long claim cannot
+ *  push the rest off the line. */
+export function disclosure(judged: readonly Judged[]): string {
+  if (judged.length === 0) return "";
+  const rows = judged.map(({ finding: f, verdict: v }) => {
+    const what = `${f.claim} (${f.check})`;
+    if (!v.proven) return `${f.severity} unproven (${v.why}): ${what}`;
+    if (v.regression === true) return `${f.severity} proven regression: ${what}`;
+    if (v.regression === false) return `${f.severity} red at base too: ${what}`;
+    return `${f.severity} unproven (red at head; ${v.why}): ${what}`;
+  });
+  // Each row is neutralised (and clipped) on its own, so one long claim cannot push the rest off.
+  return `; DISCLOSED: ${rows.map(neutraliseEvidence).join(" / ").slice(0, DISCLOSURE_MAX)}`;
+}

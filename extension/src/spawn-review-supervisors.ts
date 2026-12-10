@@ -86,6 +86,11 @@ export function wireReviewSupervisors(deps: {
     child: deps.child,
     role: deps.role,
     ...(deps.opts.onSteer ? { onSteer: deps.opts.onSteer } : {}),
+    // The same stdin the #1827 bounds write their wrap-up to, so a reviewer whose caller
+    // has no steer seam (a lens child) still gets AC1's ask before it gets the end.
+    writeSteer: (message) => {
+      deps.child.stdin?.write(`${JSON.stringify({ type: "steer", message })}\n`);
+    },
     boundArmed: deps.boundArmed,
     armBound: deps.armBound,
     usage: deps.usage,

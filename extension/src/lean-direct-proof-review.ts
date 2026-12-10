@@ -40,7 +40,6 @@
  * off: with the switch not at `"1"`, or with nothing blocking, the record is the disclose-only one
  * above.
  */
-import { neutraliseEvidence } from "./comment-evidence.ts";
 import type { ProofFacts } from "./lean-direct-certificate-read.ts";
 import { budgetStopped } from "./lean-direct-proof-bound.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
@@ -77,6 +76,7 @@ import {
   trackedAt,
 } from "./lean-direct-proof-review-tree.ts";
 import { proveWithRunner } from "./lean-direct-proof-runner.ts";
+import { type Judged, disclosure, proofCounts, telemetry } from "./lean-direct-proof-telemetry.ts";
 import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import { runConfig } from "./lean-unprepared.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
@@ -101,47 +101,6 @@ import { worktreePath } from "./worktree.ts";
 
 /** The label the reviewer's cost row is billed under. */
 export const PROOF_REVIEWER_ROLE = "proof-reviewer";
-
-/** How much of the findings' disclosure one reason line carries. */
-const DISCLOSURE_MAX = 1500;
-
-type Judged = { finding: ProofFinding; verdict: ProofVerdict };
-
-/** A head-red finding the base run made a regression. */
-const isRegression = (j: Judged): boolean => j.verdict.proven && j.verdict.regression === true;
-
-/** The record a bench reads off every arm's reason. */
-function telemetry(judged: readonly Judged[], total: number): string {
-  const proven = judged.filter((j) => j.verdict.proven);
-  const regressions = proven.filter(isRegression);
-  const redAtBase = proven.filter((j) => j.verdict.regression === false);
-  const critical = regressions.filter((j) => j.finding.severity === "CRITICAL");
-  return `findings=${String(total)} proven=${String(proven.length)} provenRegression=${String(regressions.length)} redAtBase=${String(redAtBase.length)} provenCritical=${String(critical.length)} selfReview=true`;
-}
-
-/**
- * #2943 AC4 — the same three counts the reason line spells out, as fields on the outcome.
- * One reader for both, from the same `judged` rows: a reason string a later reword changes
- * and typed fields that disagree about one review is exactly the two-channels-one-story
- * defect `lens-review-child-failure.ts` names for provider refusals.
- */
-function proofCounts(judged: readonly Judged[], total: number) {
-  const proven = judged.filter((j) => j.verdict.proven).length;
-  return { findings: total, proven, unproven: Math.max(0, total - proven) };
-}
-
-function disclosure(judged: readonly Judged[]): string {
-  if (judged.length === 0) return "";
-  const rows = judged.map(({ finding: f, verdict: v }) => {
-    const what = `${f.claim} (${f.check})`;
-    if (!v.proven) return `${f.severity} unproven (${v.why}): ${what}`;
-    if (v.regression === true) return `${f.severity} proven regression: ${what}`;
-    if (v.regression === false) return `${f.severity} red at base too: ${what}`;
-    return `${f.severity} unproven (red at head; ${v.why}): ${what}`;
-  });
-  // Each row is neutralised (and clipped) on its own, so one long claim cannot push the rest off.
-  return `; DISCLOSED: ${rows.map(neutraliseEvidence).join(" / ").slice(0, DISCLOSURE_MAX)}`;
-}
 
 /**
  * The review step on a direct-only run with the switch on, or `undefined` for every other run, which

@@ -48,6 +48,11 @@ export interface RepeatBoundDeps {
   role: string;
   /** The driver's steer seam, when the caller has one. */
   onSteer?: SteerDelivery;
+  /** The child's stdin, for the steer when the caller has no steer seam. A lens child is
+   *  the case this exists for: AC1's criterion is steer-then-end, and an implementation
+   *  that skips the steer for the caller without a seam quietly cuts those children at
+   *  the second window with no ask ever landing. The same fallback `armChildBound` uses. */
+  writeSteer: (message: string) => void;
   /** A KILLING bound has armed: the child is already being ended, so this one
    *  stands down rather than racing it. */
   boundArmed: () => boolean;
@@ -178,7 +183,7 @@ export function wireRepeatBound(deps: RepeatBoundDeps): RepeatBound {
       if (ev.kind === "steer") {
         try {
           if (deps.onSteer) deps.onSteer(ev.text, REPEAT_STEER_SOURCE);
-          else deps.child.stdin?.write(`${JSON.stringify({ type: "steer", message: ev.text })}\n`);
+          else deps.writeSteer(ev.text);
         } catch {
           /* child already gone — the end below still fires when its window lands */
         }

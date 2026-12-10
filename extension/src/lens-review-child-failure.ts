@@ -122,13 +122,15 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
   // reviewed (blocked → REVIEW_INCOMPLETE) even when it reported some findings
   // first, which are kept.
   const bounded = result?.killCause === "child-bound";
-  // #2943 AC2 — the same story for every bound that ENDS a reviewer child, not just the
-  // wall clock. A child killed with no verdict is a child that was WORKING when it died:
-  // its `report_finding` calls happened, and today the row drops them because the keep
-  // rule below only reads the child's prose, which a wanderer never wrote. That is the
-  // field shape in the ticket: two proof reviewers spent 359 and 375 turns and 60 M tokens
-  // each and reported nothing, and the round had no way to tell "found nothing" from
-  // "never got to report". The bound facts beside the kept findings are AC4's.
+  // #2943 AC2 — the same discrimination #1564 already made for the wall clock, for every other
+  // bound that ENDS a reviewer child. The findings were never the problem: a killed child's
+  // `report_finding` calls are extracted and kept whatever killed it. What was wrong is the
+  // lane's VERDICT. `hasEvidence` reads the child's prose, and a wanderer that ran 359 turns
+  // under one orientation sentence wrote none, so `blocked` came out FALSE — a lane with no
+  // verdict was counted as reviewed and its two filed findings weighed as a complete review.
+  // The ticket's field pair (two proof reviews, 359 and 375 turns, 60 M tokens, zero findings)
+  // is the same shape one level up. A bound-ended lane is therefore blocked and says so, and
+  // the bound facts beside it are AC4's.
   const endedAtBound = boundedLaneEnd(result?.killCause);
   // Read from the provider's structured refusal, on the same predicate the retry
   // loop broke on — never from `result.text`, which is the child's prose and can
