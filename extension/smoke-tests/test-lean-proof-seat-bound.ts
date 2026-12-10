@@ -25,13 +25,11 @@ import {
 } from "./lib/lean-direct-proof-fixture.ts";
 import { ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import {
-  type DispatchSpec,
-  cleanupRoots,
-  result,
-} from "./lib/lean-review-fixtures.ts";
+import { type DispatchSpec, cleanupRoots, result } from "./lib/lean-review-fixtures.ts";
 import { certify } from "../src/lean-direct-certificate.ts";
 import { put } from "./lib/lean-build-fixture.ts";
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
 import { createRepeatDetector } from "../src/review-repeat-detector.ts";
 import type { PiJsonEvent } from "../src/pi-event-shapes.ts";
 import type { DispatchResult } from "../src/types.ts";
@@ -49,7 +47,12 @@ type Dispatch = Parameters<typeof direct>[0];
 /** The reviewer's reply, ending on the bound: what the spawn hands back when the detector
  *  steered once and then ended the child (#2943 sets no killCause and leaves `ok` alone). */
 function boundedEnd(extra: Partial<DispatchResult> = {}): DispatchResult {
-  return result({ role: "developer", text: `${WANDER}\n${FINDING}`, boundedPartial: BOUND, ...extra });
+  return result({
+    role: "developer",
+    text: `${WANDER}\n${FINDING}`,
+    boundedPartial: BOUND,
+    ...extra,
+  });
 }
 
 /** The one dispatch of a plain review row, with the reply `reply` and the bound record `bound`. */
@@ -76,7 +79,10 @@ async function seat(
 // once and then ended, with the record stamped and no kill cause.
 {
   const { r, o } = await seat(`${WANDER}\n${FINDING}`, BOUND);
-  assert(o?.reviewerSeat === true, `(S1) the proof reviewer's dispatch carries the seat flag (${String(o?.reviewerSeat)})`);
+  assert(
+    o?.reviewerSeat === true,
+    `(S1) the proof reviewer's dispatch carries the seat flag (${String(o?.reviewerSeat)})`,
+  );
   assert(
     r.outcome?.kind === "error" && /^review incomplete: /.test(r.outcome.message ?? ""),
     `(S1) a bound-ended proof review is incomplete, never done (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
@@ -128,7 +134,12 @@ async function seat(
           role: "assistant",
           stopReason: "toolUse",
           content: [
-            { type: "toolCall", id: `t${String(n)}`, name: "bash", arguments: { command: `rg x${String(n)}` } },
+            {
+              type: "toolCall",
+              id: `t${String(n)}`,
+              name: "bash",
+              arguments: { command: `rg x${String(n)}` },
+            },
           ],
         },
       } as unknown as PiJsonEvent,
@@ -142,11 +153,24 @@ async function seat(
       text: WANDER,
       toolUses: [],
     };
-    wired.supervisors.apply(end, () => undefined, () => undefined);
-    assert(wrote.length === 1, `(S1) the seat child was steered exactly once (${String(wrote.length)})`);
+    wired.supervisors.apply(
+      end,
+      () => undefined,
+      () => undefined,
+    );
+    assert(
+      wrote.length === 1,
+      `(S1) the seat child was steered exactly once (${String(wrote.length)})`,
+    );
     assert(/"type":"steer"/.test(wrote.join("")), "(S1) the steer reached the child on stdin");
-    assert(kills === 1 && armed === 1, `(S1) then ended once, arming the bound (${String(kills)}/${String(armed)})`);
-    assert(end.boundedPartial?.bound === "repeat", `(S1) the record names the bound (${String(end.boundedPartial?.bound)})`);
+    assert(
+      kills === 1 && armed === 1,
+      `(S1) then ended once, arming the bound (${String(kills)}/${String(armed)})`,
+    );
+    assert(
+      end.boundedPartial?.bound === "repeat",
+      `(S1) the record names the bound (${String(end.boundedPartial?.bound)})`,
+    );
     assert(end.killCause === undefined, "(S1) and the end sets NO killCause");
   } finally {
     for (const [k, v] of saved) {
@@ -200,7 +224,10 @@ async function seat(
     } as unknown as PiJsonEvent;
     if (detector.observe(e) !== null) events++;
   }
-  assert(events >= 2, "(S2) the wandering shape is the one the bound ends (the detector is not inert)");
+  assert(
+    events >= 2,
+    "(S2) the wandering shape is the one the bound ends (the detector is not inert)",
+  );
 }
 
 // ── (S3) AC3 — a converging proof reviewer is never steered and never ended.
@@ -247,7 +274,12 @@ async function seat(
           role: "assistant",
           stopReason: "toolUse",
           content: [
-            { type: "toolCall", id: `t${String(i)}`, name: "bash", arguments: { command: `cat f${String(i)}` } },
+            {
+              type: "toolCall",
+              id: `t${String(i)}`,
+              name: "bash",
+              arguments: { command: `cat f${String(i)}` },
+            },
           ],
         },
       } as unknown as PiJsonEvent);
@@ -260,7 +292,11 @@ async function seat(
       text: "REVIEW: DONE",
       toolUses: [],
     };
-    wired.supervisors.apply(end, () => undefined, () => undefined);
+    wired.supervisors.apply(
+      end,
+      () => undefined,
+      () => undefined,
+    );
     assert(wrote.length === 0, "(S3) a converging reviewer earns no steer");
     assert(kills === 0, "(S3) earns no end");
     assert(end.boundedPartial === undefined, "(S3) and carries no bound record");
@@ -282,11 +318,24 @@ async function seat(
     r.outcome?.kind === "error" && r.outcome.findings === 1,
     `(S4) the filed finding survives on the outcome (${String(r.outcome?.findings)})`,
   );
-  assert(r.outcome?.proven === 0 && r.outcome?.unproven === 1, `(S4) nothing was proven by the ended run (${String(r.outcome?.proven)}/${String(r.outcome?.unproven)})`);
+  assert(
+    r.outcome?.proven === 0 && r.outcome?.unproven === 1,
+    `(S4) nothing was proven by the ended run (${String(r.outcome?.proven)}/${String(r.outcome?.unproven)})`,
+  );
   assert(/bound=repeat/.test(reason), `(S4) the reason names the bound (${reason.slice(0, 120)})`);
   assert(/unchangedTurns=120/.test(reason), "(S4) with the unchanged count");
   assert(/findings=1 proven=0/.test(reason), "(S4) and the numeric telemetry");
   assert(/proof-checks\/b\.sh/.test(reason), "(S4) the kept finding is disclosed, not dropped");
+  // The per-check evidence file the step writes before the scratch tree closes holds the kept
+  // finding too — that is where a later reader counts what a bound-ended review filed.
+  const records = readdirSync(path.join(r.repoRoot, ".pi", "lean-state"))
+    .filter((n) => /^7-proof-.*\.jsonl$/.test(n))
+    .map((n) => readFileSync(path.join(r.repoRoot, ".pi", "lean-state", n), "utf8"))
+    .join("");
+  assert(
+    /"kind":"finding"[\s\S]*"check":"proof-checks\/b\.sh"/.test(records),
+    `(S4) the record holds the kept finding (${records.slice(0, 160)})`,
+  );
   const cert = certify({
     head: r.head,
     gate: {
@@ -348,7 +397,10 @@ async function seat(
       } as unknown as PiJsonEvent;
       if (d.observe(e) !== null) due++;
     }
-    assert(due === 0 && !d.steerTriggered() && !d.killTriggered(), "(S5) caps off: the seat builds no detector");
+    assert(
+      due === 0 && !d.steerTriggered() && !d.killTriggered(),
+      "(S5) caps off: the seat builds no detector",
+    );
   } finally {
     if (saved === undefined) delete process.env.PI_ENSEMBLE_DISPATCH_CAPS;
     else process.env.PI_ENSEMBLE_DISPATCH_CAPS = saved;
@@ -372,7 +424,10 @@ async function seat(
       return { ok: true, text: `${FINDING}\nREVIEW: DONE` };
     },
   });
-  assert(seenRoles.length === 1 && seenRoles[0] === "developer", `(S6) the seat is still spawned as developer (${seenRoles.join(",")})`);
+  assert(
+    seenRoles.length === 1 && seenRoles[0] === "developer",
+    `(S6) the seat is still spawned as developer (${seenRoles.join(",")})`,
+  );
   assert(
     (r.outcome?.dispatches ?? []).some((row) => row.role === "proof-reviewer"),
     `(S6) while its cost row keeps the proof-reviewer label (${(r.outcome?.dispatches ?? []).map((x) => x.role).join(",")})`,

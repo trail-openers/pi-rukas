@@ -146,7 +146,12 @@ function harness(opts: {
     kills: () => kills,
     armed: () => boundArmedCalls,
     observe: (e) => wired.supervisors.observe(e),
-    apply: (r) => wired.supervisors.apply(r, () => undefined, () => undefined),
+    apply: (r) =>
+      wired.supervisors.apply(
+        r,
+        () => undefined,
+        () => undefined,
+      ),
     stdin: () => stdinWrites,
   };
 }
@@ -233,7 +238,9 @@ await windows(2, 40, () => {
   for (let i = 0; i < 5; i++) for (const e of said(WANDER, 1)) h.observe(e);
   const wrote = h.stdin().join("");
   assert(
-    h.steers.length === 0 && /"type":"steer"/.test(wrote) && /report from what you have/i.test(wrote),
+    h.steers.length === 0 &&
+      /"type":"steer"/.test(wrote) &&
+      /report from what you have/i.test(wrote),
     `(W3) without a steer seam the ask is written to stdin (${wrote.slice(0, 40)})`,
   );
 });
@@ -250,7 +257,10 @@ await windows(2, 1, () => {
   assert(b?.bound === "repeat", `(W4) the bound is named (${String(b?.bound)})`);
   assert(b?.turns === 212 && b?.tokens === 40_000_000, "(W4) the child's own counters ride along");
   assert(b?.lastMessage === WANDER, `(W4) the message it was holding (${String(b?.lastMessage)})`);
-  assert(typeof b?.unchangedTurns === "number" && b.unchangedTurns >= 3, "(W4) the unchanged count");
+  assert(
+    typeof b?.unchangedTurns === "number" && b.unchangedTurns >= 3,
+    "(W4) the unchanged count",
+  );
   assert(r.killCause === undefined, "(W4) it is NOT a kill cause");
   assert(r.ok === true, "(W4) and the child is not read as a failed dispatch");
 });
@@ -278,7 +288,10 @@ await windows(1, 1, () => {
   r.text = "reading the diff now";
   h.apply(r);
   const b = r.boundedPartial;
-  assert(b?.bound === "child-bound", `(W6) the wall clock's end is recorded too (${String(b?.bound)})`);
+  assert(
+    b?.bound === "child-bound",
+    `(W6) the wall clock's end is recorded too (${String(b?.bound)})`,
+  );
   assert(b?.budgetMs === 1_080_000, "(W6) with the bound the operator set");
   assert(r.killCause === "child-bound", "(W6) and its kill cause stands untouched");
 }
@@ -288,7 +301,11 @@ await windows(2, 1, () => {
   const h = harness({ role: "code-review-specialist", steer: () => undefined });
   freshProbes();
   for (let i = 0; i < 6; i++) for (const e of said(WANDER, 1)) h.observe(e);
-  const r: DispatchResult = { ...cleanResult(), killCause: "child-bound", killBudgetMs: 5 } as DispatchResult;
+  const r: DispatchResult = {
+    ...cleanResult(),
+    killCause: "child-bound",
+    killBudgetMs: 5,
+  } as DispatchResult;
   h.apply(r);
   assert(r.boundedPartial?.bound === "repeat", "(W7) the earlier, sharper record stands");
 });
@@ -300,7 +317,10 @@ await windows(2, 1, () => {
   for (let i = 0; i < 20; i++) for (const e of said(`reading ${String(i)}`, 1)) h.observe(e);
   const r = cleanResult();
   h.apply(r);
-  assert(h.kills() === 0 && r.boundedPartial === undefined, "(W8) a converging reviewer is untouched");
+  assert(
+    h.kills() === 0 && r.boundedPartial === undefined,
+    "(W8) a converging reviewer is untouched",
+  );
 });
 
 // (W9) the lane-blocking set of `boundedLaneEnd` is the STALL-shaped ends and nothing else.
@@ -337,7 +357,10 @@ await windows(3, 2, () => {
   const h = harness({ role: "developer", steer: () => undefined, seat: true });
   freshProbes();
   for (let i = 0; i < 9; i++) for (const e of said(WANDER, 1)) h.observe(e);
-  assert(h.steers.length === 1, `(W10) the seat child is steered once (${String(h.steers.length)})`);
+  assert(
+    h.steers.length === 1,
+    `(W10) the seat child is steered once (${String(h.steers.length)})`,
+  );
   assert(
     h.steers[0]?.source === "driver-review-repeat",
     `(W10) the steer names the repeat bound (${String(h.steers[0]?.source)})`,
@@ -345,7 +368,10 @@ await windows(3, 2, () => {
   assert(h.kills() === 1, `(W10) the seat child is ended once (${String(h.kills())})`);
   const r = { ...cleanResult(), role: "developer" };
   h.apply(r);
-  assert(r.boundedPartial?.bound === "repeat", "(W10) the end stamps boundedPartial with bound=repeat");
+  assert(
+    r.boundedPartial?.bound === "repeat",
+    "(W10) the end stamps boundedPartial with bound=repeat",
+  );
   assert(r.killCause === undefined, "(W10) and sets NO killCause — it is not a failed dispatch");
   assert(r.ok === true, "(W10) the child still reads as an ordinary end, not a kill");
 });
@@ -415,7 +441,10 @@ await windows(50, 50, () => {
     assert(h.kills() === 0, "(W14) the seat carries no skill re-read cap (no reviewSkillPath)");
     const r = { ...cleanResult(), role: "developer" };
     h.apply(r);
-    assert(r.reviewStopReason === undefined, "(W14) and no post-verdict stop (no verdictStop opt-in)");
+    assert(
+      r.reviewStopReason === undefined,
+      "(W14) and no post-verdict stop (no verdictStop opt-in)",
+    );
   } finally {
     if (saved === undefined) delete process.env.PI_ENSEMBLE_REVIEW_SKILL_READS;
     else process.env.PI_ENSEMBLE_REVIEW_SKILL_READS = saved;

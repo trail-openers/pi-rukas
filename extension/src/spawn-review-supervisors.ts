@@ -24,8 +24,8 @@
  *     cause was recorded first stands and these two only add their own record.
  */
 import type { ChildProcess } from "node:child_process";
-import { isBoundedReviewerSeat } from "./review-bounds.ts";
 import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
+import { isBoundedReviewerSeat } from "./review-bounds.ts";
 import type { RepeatBound } from "./spawn-repeat-bound.ts";
 import { applyRunBoundPartial, wireRepeatBound } from "./spawn-repeat-bound.ts";
 import type { ReviewBoundWiring } from "./spawn-review-bounds.ts";
@@ -120,9 +120,7 @@ export function wireReviewSupervisors(deps: {
         // cause by now, and a `repeat` end above already carries its own record.
         applyRunBoundPartial(result, {
           role: deps.role,
-          ...(deps.opts.reviewerSeat === undefined
-            ? {}
-            : { reviewerSeat: deps.opts.reviewerSeat }),
+          ...(deps.opts.reviewerSeat === undefined ? {} : { reviewerSeat: deps.opts.reviewerSeat }),
           usage: deps.usage,
         });
       },
