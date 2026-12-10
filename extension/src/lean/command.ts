@@ -36,6 +36,7 @@ import { fetchIssueBody, mainlineSha, postDerivedSpec } from "./io.ts";
 import { type LeanRunOpts, readySetup } from "./ready-setup.ts";
 import { reportHandlers } from "./report-handlers.ts";
 import { reviewDeps } from "./review-deps.ts";
+import { baseSummary } from "./seed-base.ts";
 import { type LeanSeed, leanSeed } from "./seed.ts";
 import { type DeriveDeps, type DeriveDispatch, deriveDeps, traceDerive } from "./spec-derive.ts";
 import type { SpecIntake } from "./spec-intake-switch.ts";
@@ -350,7 +351,9 @@ export function phase1Handlers(
 /** The one-line summary the command prints. */
 function summarize(result: RunLeanResult, issue: number): string {
   const reason = result.run.result?.reason ?? "no result recorded";
-  return `work-lean #${issue}: ${result.state} (exit ${result.code}) — ${reason}`;
+  // The base the cycle built on, with the ref it was read from, so an operator reading the launch line can
+  // tell a fetched remote tip from a stale local ref without opening the state file.
+  return `work-lean #${issue}: ${result.state} (exit ${result.code}) — ${reason}${baseSummary(result.run)}`;
 }
 
 /**
@@ -382,7 +385,15 @@ export async function runWorkLean(
     repoRoot,
     issue,
     handlers: handlersFor(repoRoot, issue, opts, seed),
-    seed: { ...seed, callerMerge, unprepared, callerVerify },
+    seed: {
+      ...seed,
+      // A resumed run keeps the base its first round pinned, so the seed's ref must not arrive beside a sha
+      // the run never seeded: the engine only ever writes both together, and an empty base has no ref.
+      ...(seed.baseSha === "" || seed.baseRef === undefined ? {} : { baseRef: seed.baseRef }),
+      callerMerge,
+      unprepared,
+      callerVerify,
+    },
     // The flag travels as a VALUE (`flagBudgetMs` mints the brand from the verb's parsed
     // minutes), never as an env write: one run's `--timeout` must not become the deadline of every
     // later dispatch this process makes.

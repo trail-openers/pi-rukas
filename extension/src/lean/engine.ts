@@ -29,6 +29,7 @@ import { errorOutcome } from "./error-outcome.ts";
 import { acquireLock } from "./lock.ts";
 import { exitCodeFor, hasTransition, next } from "./machine.ts";
 import { verifiedPosition } from "./resume.ts";
+import { type SeedFields, seededBase } from "./seed-base.ts";
 import { progressProblem } from "./state-outcome.ts";
 import {
   type LeanRun,
@@ -81,13 +82,11 @@ export interface RunLeanOpts {
   handlers: LeanHandlers;
   /** Injected clock; the engine's only clock. */
   now?: () => number;
-  /** Fields a brand-new run starts with; of a resumed one only `callerMerge: "never"` counts. */
-  seed?: Partial<
-    Pick<
-      LeanRun,
-      "version" | "models" | "baseSha" | "branch" | "callerMerge" | "unprepared" | "callerVerify"
-    >
-  >;
+  /**
+   * Fields a brand-new run starts with; of a resumed one only `callerMerge: "never"` counts. The pair
+   * `baseSha`/`baseRef` is written together or not at all — see `seededBase`.
+   */
+  seed?: SeedFields;
   /** Safety net for a table that loops on a bug of its own. Never a feature. */
   maxSteps?: number;
   /**
@@ -135,20 +134,21 @@ const DEFAULT_MAX_STEPS = 100;
 function newRun(opts: RunLeanOpts): LeanRun {
   if (!Number.isInteger(opts.issue) || opts.issue <= 0)
     throw new LeanStateError(`runLean: issue ${String(opts.issue)} must be a positive integer`);
-  const baseSha = opts.seed?.baseSha ?? "";
+  const { version = "unknown", models = {}, branch = "", ...seed } = opts.seed ?? {};
+  const baseSha = seed.baseSha ?? "";
   if (baseSha !== "" && !isFullCommitSha(baseSha))
     throw new LeanStateError(
       `runLean: seed baseSha must be empty or a full commit sha (got ${JSON.stringify(baseSha.slice(0, 80))})`,
     );
   return createRun({
     issue: opts.issue,
-    version: opts.seed?.version ?? "unknown",
-    models: { ...(opts.seed?.models ?? {}) },
-    baseSha,
-    branch: opts.seed?.branch ?? "",
-    callerMerge: opts.seed?.callerMerge,
-    unprepared: opts.seed?.unprepared,
-    callerVerify: opts.seed?.callerVerify,
+    version,
+    models: { ...models },
+    ...seededBase({ ...seed, baseSha }),
+    branch,
+    callerMerge: seed.callerMerge,
+    unprepared: seed.unprepared,
+    callerVerify: seed.callerVerify,
   });
 }
 

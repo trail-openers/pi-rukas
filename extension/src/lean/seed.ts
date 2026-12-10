@@ -11,6 +11,12 @@
  * It is probed ONCE here and pinned, because the base is a run-start fact: a
  * resume keeps the recorded sha rather than re-resolving a mainline that may
  * have moved.
+ *
+ * The base is the FETCHED remote default branch (`mainlineSha` fetches before it
+ * reads), and `baseRef` names the ref it was read from so the record, the launch
+ * line and the PR all say which ref produced the commit. A base read off a local
+ * branch instead is the stale-base defect this module exists to remove, so the
+ * seed refuses it rather than pinning it.
  */
 import { proveBaseSha } from "./base-proof.ts";
 import { mainlineSha } from "./io.ts";
@@ -21,6 +27,11 @@ import { leanVersion } from "./version.ts";
 export interface LeanSeed {
   version: string;
   baseSha: string;
+  /**
+   * The ref `baseSha` was read from (`origin/main`), recorded beside the sha so an
+   * operator can tell a fetched remote tip from a local branch of the same name.
+   */
+  baseRef?: string;
   /** Why the probe failed — carried to `ready`'s rule so the comment says what git did. */
   why?: string;
   /**
@@ -57,8 +68,11 @@ export async function leanSeed(repoRoot: string): Promise<LeanSeed> {
     // abbreviated or mixed-case value would become the run's base and every later read
     // would be anchored to a string no equality check can settle.
     if (probed.sha !== undefined) {
+      // The base is the FETCHED remote tip whenever the clone had a remote to fetch — `mainlineSha` refuses
+      // anything else on that path. A resolution from the probe list is the one shape with nothing stale to be
+      // fooled by (no remote, or no default-branch name to fetch), and `baseRef` records which it was.
       const proof = await proveBaseSha(repoRoot, probed.sha);
-      if (proof.ok) return { version, baseSha: probed.sha };
+      if (proof.ok) return { version, baseSha: probed.sha, baseRef: probed.ref };
       return {
         version,
         baseSha: "",
@@ -68,6 +82,9 @@ export async function leanSeed(repoRoot: string): Promise<LeanSeed> {
     return {
       version,
       baseSha: "",
+      // A fetch that could not be completed is a fault about the machine, never a fact about the issue, so the
+      // run hands back instead of posting a not-ready comment: the probe names the kind (`MainlineSha.infra`).
+      ...(probed.infra === true ? { infra: true } : {}),
       why:
         probed.why ??
         `mainline resolved to ${JSON.stringify(probed.sha ?? "")}, not a full commit sha`,
