@@ -1,0 +1,75 @@
+#!/usr/bin/env bun
+/**
+ * smoke-tests/test-lean-review-deps-seat-flag — the ONE line that carries the proof reviewer's
+ * seat flag into `spawnSpecialist` is observed (#2969 review round 1, attack MEDIUM).
+ *
+ * `lean/review-deps.ts` is the production dispatch the lean `review` step runs on, and the seat
+ * flag (`SpawnOptions.reviewerSeat`) is the only thing that puts the proof reviewer — a `developer`
+ * child by necessity — under the repeated-message bound. The step-side rows stub
+ * `ReviewDeps.dispatch`, so they assert what the STEP handed the seam and go on green when the
+ * seam drops the flag on its way to the spawner: deleting the pass-through line leaves every
+ * suite in the repo green. These two rows drive the real `reviewDeps(...).dispatch` against an
+ * injected spawner and read the `SpawnOptions` object it was handed.
+ */
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import type { SpawnOptions } from "../src/pi-event-shapes.ts";
+import type { DispatchResult } from "../src/types.ts";
+
+const { assert, failures } = makeAssert();
+
+/** What the last `spawnSpecialist` call was handed, set by the module mock below. */
+let handed: SpawnOptions | undefined;
+let calls = 0;
+
+const RESULT: DispatchResult = {
+  role: "developer",
+  ok: true,
+  exitCode: 0,
+  ms: 1,
+  text: "REVIEW: DONE",
+  toolUses: [],
+};
+
+// The mock is installed before the module is imported, so `reviewDeps`'s own `import` of
+// `spawn.ts` resolves to this — the seam the row is about, with no Pi and no token.
+const { mock } = await import("bun:test");
+mock.module("../src/spawn.ts", () => ({
+  spawnSpecialist: async (_spec: unknown, opts: SpawnOptions = {}) => {
+    calls++;
+    handed = opts;
+    return RESULT;
+  },
+}));
+const { reviewDeps } = await import("../src/lean/review-deps.ts");
+
+const spec = { role: "developer", prompt: "review the range", cwd: process.cwd() };
+
+// (R1) the flag is passed through: what the step asked for is what the spawner received.
+{
+  calls = 0;
+  handed = undefined;
+  const deps = reviewDeps(false);
+  const r = await deps.dispatch(spec, { reviewerSeat: true });
+  assert(calls === 1 && r.ok, `(R1) the production dispatch reaches the spawner (${String(calls)})`);
+  assert(
+    handed?.reviewerSeat === true,
+    `(R1) the SpawnOptions handed to spawnSpecialist carry the seat flag (${String(handed?.reviewerSeat)})`,
+  );
+}
+
+// (R2) and it is not invented: a worker dispatch of the same step (the fixer, the witness) carries
+// no flag, so the bound cannot be widened to every child of the step by the seam.
+{
+  calls = 0;
+  handed = undefined;
+  const deps = reviewDeps(false);
+  await deps.dispatch(spec, {});
+  assert(calls === 1, `(R2) the plain dispatch reaches the spawner (${String(calls)})`);
+  assert(
+    handed !== undefined && !("reviewerSeat" in handed),
+    `(R2) a dispatch without the flag carries NONE to the spawner (${JSON.stringify(handed ?? null).slice(0, 120)})`,
+  );
+}
+
+if (failures() > 0) process.exit(1);
+console.log("✓ test-lean-review-deps-seat-flag");
