@@ -34,6 +34,9 @@ export function boundClause(result: DispatchResult): string | undefined {
   const b = result.boundedPartial;
   if (b === undefined) return undefined;
   const parts = [
+    // #2969 — the bound spelled as prose as well as a token: a reader of the step's reason
+    // has to be able to tell WHICH bound ended this child, and a bench splits the tokens.
+    `the reviewer was ended by its ${b.bound} bound (steered once, then ended)`,
     `bound=${b.bound}`,
     `turns=${String(result.usage?.turns ?? 0)}`,
     `tokens=${String(tokenTotal(result.usage))}`,
