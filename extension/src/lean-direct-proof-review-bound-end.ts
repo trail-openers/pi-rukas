@@ -48,6 +48,21 @@ export const BOUND_END_DISCLOSURE_ROWS = 5;
 /** The whole KEPT clause's ceiling, characters — the bound that makes the arm's reason short. */
 const BOUND_END_DISCLOSURE_MAX = 1200;
 
+/** How much of an ended child's reply the arm reads: the last this many characters.
+ *  `proofReplyEvidence` is O(valid x stated) over what it is handed, and every prose-stated line of it
+ *  becomes its own SKIPPED row in the reason — so an unbounded reply is unbounded work and an
+ *  unbounded clause whatever the caps above then keep. 32 KB of tail is a hundred-odd finding-shaped
+ *  lines, well past `PROOF_MAX_FINDINGS`, so the arm reads enough to count and disclose and the HEAD of
+ *  an over-long reply is not read. Sized with the module's own disclosures (rows x `MAX_RENDERED_CHARS`
+ *  with room to count what was dropped), not with a prompt body the way `ISSUE_MAX` is. */
+export const BOUND_END_REPLY_MAX = 32 * 1024;
+
+/** How many of those prose-stated lines the reason discloses. The input cap bounds the WORK and the
+ *  COUNT of rows a reply can produce (at worst one row per `BOUND_END_REPLY_MAX / MAX_RENDERED_CHARS`,
+ *  and far more once rows get short), but a clause of even two hundred rows is no longer a disclosure
+ *  anyone reads — so the rows are capped where they are built, and `+K more` says what fell off. */
+export const BOUND_END_DISCLOSURE_STATED_ROWS = 20;
+
 /** What the ended child left that the step's record, counters and disclosure can still carry. */
 export interface BoundEndKept {
   /** Every finding-shaped line the reply carried — the step's `findings` count. */
@@ -79,7 +94,8 @@ export async function keepBoundEndFindings(
   },
 ): Promise<BoundEndKept> {
   const bound = String(child.result.boundedPartial?.bound);
-  const read = proofReplyEvidence(child.result.text ?? "");
+  // Only the TAIL: the head of an over-long reply is not read (`BOUND_END_REPLY_MAX`).
+  const read = proofReplyEvidence((child.result.text ?? "").slice(-BOUND_END_REPLY_MAX));
   // CRITICAL first, then the reviewer's own order — the ordering the run path applies before it
   // caps by index, so the cap never skips the most serious findings of an ended review.
   const all = read.valid
@@ -103,7 +119,21 @@ export async function keepBoundEndFindings(
     total: read.shaped,
     stated,
     laid,
-    normalised: [read.normalised, { kinds: [], skipped: read.stated }],
+    normalised: [
+      read.normalised,
+      // The rows are capped at the source, with the dropped count carried in the SAME row so the
+      // existing disclosure form renders it: `normalisedNote` joins `skipped` with ` / ` verbatim.
+      {
+        kinds: [],
+        skipped:
+          read.stated.length <= BOUND_END_DISCLOSURE_STATED_ROWS
+            ? read.stated
+            : [
+                ...read.stated.slice(0, BOUND_END_DISCLOSURE_STATED_ROWS),
+                `+${String(read.stated.length - BOUND_END_DISCLOSURE_STATED_ROWS)} more prose-stated lines`,
+              ],
+      },
+    ],
     judged: stated.map((finding) => ({
       finding,
       verdict: {
