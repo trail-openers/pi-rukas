@@ -28,7 +28,7 @@ import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { type DispatchSpec, cleanupRoots, result } from "./lib/lean-review-fixtures.ts";
 import { certify } from "../src/lean-direct-certificate.ts";
 import { put } from "./lib/lean-build-fixture.ts";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { createRepeatDetector } from "../src/review-repeat-detector.ts";
 import type { PiJsonEvent } from "../src/pi-event-shapes.ts";
@@ -328,9 +328,10 @@ async function seat(
   assert(/proof-checks\/b\.sh/.test(reason), "(S4) the kept finding is disclosed, not dropped");
   // The per-check evidence file the step writes before the scratch tree closes holds the kept
   // finding too — that is where a later reader counts what a bound-ended review filed.
-  const records = readdirSync(path.join(r.repoRoot, ".pi", "lean-state"))
+  const stateDir = path.join(r.repoRoot, ".pi", "lean-state");
+  const records = (existsSync(stateDir) ? readdirSync(stateDir) : [])
     .filter((n) => /^7-proof-.*\.jsonl$/.test(n))
-    .map((n) => readFileSync(path.join(r.repoRoot, ".pi", "lean-state", n), "utf8"))
+    .map((n) => readFileSync(path.join(stateDir, n), "utf8"))
     .join("");
   assert(
     /"kind":"finding"[\s\S]*"check":"proof-checks\/b\.sh"/.test(records),
