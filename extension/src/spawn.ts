@@ -12,8 +12,10 @@
  * Split (#171): types in `pi-event-shapes.ts`, helpers in `spawn-support.ts`,
  * extension forwarding in `spawn-extension-forward.ts`, event collapsing
  * in `spawn-collapse-events.ts`, the kill-flag / cap-session / wall-clock and
- * abort arms in `spawn-watchdog.ts` (#1470) and a child's own bounds (run bound
- * and budget-progress steer) in `spawn-budget-arms.ts`; keeps `spawnSpecialist`.
+ * abort arms in `spawn-watchdog.ts` (#1470), a child's own bounds (run bound
+ * and budget-progress steer) in `spawn-budget-arms.ts`, and the reviewer-only
+ * supervisors (skill re-read cap, post-verdict stop, repeated-message bound) in
+ * `spawn-review-supervisors.ts` (#2943, #2969); keeps `spawnSpecialist`.
  */
 
 import { spawn } from "node:child_process";
@@ -44,7 +46,8 @@ import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./
 import { groupSpawnOpts, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { planChildPermissions } from "./spawn-permission.ts";
-import { failedByKill, recordKillBudgets, wireReviewBounds } from "./spawn-review-bounds.ts";
+import { failedByKill, recordKillBudgets } from "./spawn-review-bounds.ts";
+import { wireSpawnReviewSupervisors } from "./spawn-review-supervisors.ts";
 import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
 import {
   collapseDispatch,
@@ -285,36 +288,31 @@ async function spawnSpecialistInner(
     // steer, so the #546 nudge stands down; a child with no bound keeps it.
     budgetProgressActive: () => budgetProgress.armed(),
   });
-  // #1827 — the count, the last-activity clock and the shape of the silence all
-  // live in the pump (`attachStdoutLinePump`), which is the only place a line is
-  // counted. Read here for the kill attribution's `linesSeen`, `agoMs` and
-  // `kind`.
-  // #951 — the in-flight tool-call state (spawn-inflight.ts): the watchdog's
-  // silence is a SILENCE, and an in-flight tool is work, not silence. A
-  // toolCall block inside an assistant message_end opens a span; the matching
-  // toolResult closes it (error or not). While the set is non-empty the
-  // tool-inactivity bound applies to the silence; when it is empty the
-  // model-silence bound applies — exactly one budget is armed at any poll.
+  // #1827 — the line count, the last-activity clock and the shape of the silence all live in the
+  // pump (`attachStdoutLinePump`), the only place a line is counted; read here for the kill
+  // attribution's `linesSeen`, `agoMs` and `kind`. #951 — an in-flight tool (spawn-inflight.ts) is
+  // work, not silence: while the set is non-empty the tool-inactivity bound applies, otherwise the
+  // model-silence bound — exactly one is armed at any poll.
   const inFlightTools = new InFlightTools();
   const segments = createDispatchSegments();
   // #1567 — what counts as progress, per spawn (child-progress.ts).
   const childProgress = new ChildProgress();
-  // #1827 — the two reviewer bounds (skill re-read cap, post-verdict stop),
-  // armed only for a reviewer role and only with the input each needs; the
-  // seams they act through are the ones this spawn owns.
-  const reviewBounds = wireReviewBounds({
+  // #1827 / #2943 / #2969 — the reviewers' supervisors (skill re-read cap, post-verdict stop,
+  // repeated-message bound) on the seams this spawn owns; their `apply` lands below. The repeat
+  // bound and the run-bound record are armed for a NAMED reviewer SEAT as well as a reviewer role,
+  // which is how the lean proof reviewer (a `developer` child by necessity) falls under the bound;
+  // the two #1827 bounds keep reading `spec.role` alone.
+  const reviewSupervisors = wireSpawnReviewSupervisors({
     child,
     role: spec.role,
     opts,
     completePrompt: prompt.complete,
     armBound,
-    boundArmed: boundArmedState.armed, // #1827 — the re-read kill reads this
+    boundArmed: boundArmedState.armed,
     reported: prompt.reported,
-    // The post-verdict stop asks this before ending the child: while Pi is
-    // mid-retry the segment in hand is about to be REPLAYED, so a stop that
-    // closes stdin now throws the reply away rather than preserving it — the
-    // same gate `onAgentEnd` applies below.
     willRetry: () => willRetryAfter(lastAgentEnd),
+    state: () => runningState,
+    boundMs: childBound.boundMs,
     // #1847 — the ONE liveness seam, shared with the caps stack and child bound.
     exited: childExited,
   });
@@ -342,14 +340,17 @@ async function spawnSpecialistInner(
       },
       onAgentSettled: (parsed) => childBound.onSettled(parsed),
       // #1827 — counts reads of the child's own skill file, from the same calls.
-      ...(reviewBounds.skillRead ? { skillRead: reviewBounds.skillRead } : {}),
+      ...(reviewSupervisors.reviewBounds.skillRead
+        ? { skillRead: reviewSupervisors.reviewBounds.skillRead }
+        : {}),
     }),
     onLine: (res) => {
       if (res.assistantMessageEnd) lastAssistantMessageEnd = res.assistantMessageEnd;
-      // #1827 — the reviewer bounds see every non-echo line. The guard is
-      // inside the pump, which is the only caller of the handler; a bound that
-      // throws never costs the child its event stream.
-      reviewBounds.observe(res.assistantMessageEnd);
+      // #1827 / #2943 — the reviewers' supervisors see every non-echo line, driven
+      // from this ONE hook because it is the only place a parsed event is seen exactly
+      // once. The guard is inside the pump, which is the only caller of the handler; a
+      // bound that throws never costs the child its event stream.
+      reviewSupervisors.supervisors.observe(res.parsed);
     },
   });
   attachStderrTail(child.stderr, appendStderr);
@@ -451,11 +452,9 @@ async function spawnSpecialistInner(
   // contract, resolved by priority in spawn-caps.ts's capKillAttribution.
   capKillAttribution(caps, spec, runningState.totalTokens, appendStderr, result);
   applyChildBound(childBound, result);
-  // #1827 — the reviewer bounds land HERE, after both attribution passes
-  // (spawn-review-bounds.ts says why the ordering is load-bearing). The warn
-  // sink is passed explicitly so a discarded re-read kill is visible in the
-  // operator's trace rather than silently dropped.
-  reviewBounds.apply(result, appendStderr, traceWarn);
+  // #1827 / #2943 — the reviewers' supervisors land HERE, after both attribution
+  // passes (the ordering is load-bearing: spawn-review-supervisors.ts).
+  reviewSupervisors.supervisors.apply(result, appendStderr, traceWarn);
   result.transcriptPath = transcriptPath;
   result.modelSource = modelChoice.source;
   // #1847 — the wall-clock budget behind each kill, folded onto the result by the

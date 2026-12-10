@@ -88,6 +88,34 @@ export function isReviewerRole(role: string): boolean {
 }
 
 /**
+ * Is THIS child a reviewer, whatever role it was spawned under? (#2969)
+ *
+ * The role answers that question for every child the drivers dispatch, and the
+ * `REVIEWER_ROLES` list above is the whole rule for them. The lean direct proof
+ * reviewer is the one child a step dispatches under `developer` because it must
+ * WRITE its proof checks in the scratch tree — it is a reviewer in every other
+ * way, and the wanderer shape the repeat bound exists for is on record against
+ * precisely that seat (one held one line for ~380 turns and ~59M cached tokens and
+ * filed nothing). Widening the role list would put the bound on the fixer and the
+ * witness, which share the role and the step and legitimately run one long command
+ * between two different sentences; a registered role ALIAS would be a new gate-file
+ * entry in `agents.json`. So the CALLER that knows it is dispatching a reviewer
+ * names the seat with `reviewerSeat` and this is the single predicate that reads it
+ * — one owner of the question again, so the role list and the seat flag cannot
+ * disagree about who is bounded.
+ *
+ * It is for the bounds that a seat needs without a role does: the repeated-message
+ * bound alone. It does NOT make the child a reviewer to the role-keyed seams —
+ * the skill re-read cap (which needs a `reviewSkillPath` the seat does not have),
+ * the post-verdict stop (a `VERDICT:` protocol this reviewer never agreed to), the
+ * operator-config guard or the reviewer tree isolation, all of which keep asking
+ * `isReviewerRole(spec.role)`.
+ */
+export function isBoundedReviewerSeat(role: string, seat?: { reviewerSeat?: true }): boolean {
+  return seat?.reviewerSeat === true || isReviewerRole(role);
+}
+
+/**
  * Is this the `developer` role, and nothing else that merely contains the word?
  *
  * Exact equality, and ONE owner: `adversarial-developer` is a reviewer role,

@@ -199,6 +199,11 @@ export function createStdoutLineHandler(opts: {
   kind: string;
   agentEnd: PiJsonEvent | null;
   assistantMessageEnd: PiJsonEvent | null;
+  /** The parsed line itself, or null when the line was not JSON. The reviewer
+   *  supervisors need the WHOLE event, not the two retained slots: the repeat bound
+   *  reads the tool traffic between the repeated messages to tell a wanderer at work
+   *  from a hung child. */
+  parsed: PiJsonEvent | null;
 } {
   const {
     start,
@@ -217,14 +222,14 @@ export function createStdoutLineHandler(opts: {
   } = opts;
   return (line: string) => {
     const trimmed = line.trim();
-    if (!trimmed) return { kind: "", agentEnd: null, assistantMessageEnd: null };
+    if (!trimmed) return { kind: "", agentEnd: null, assistantMessageEnd: null, parsed: null };
     let kind = "unparsed stdout";
     let parsed: PiJsonEvent | null = null;
     try {
       parsed = JSON.parse(trimmed) as PiJsonEvent;
     } catch {
       appendStderr(`${trimmed}\n`);
-      return { kind, agentEnd: null, assistantMessageEnd: null };
+      return { kind, agentEnd: null, assistantMessageEnd: null, parsed: null };
     }
     // Stream into the running state. ingestEvent returns true only when an
     // assistant turn completed (the right cadence to surface to the user).
@@ -301,7 +306,7 @@ export function createStdoutLineHandler(opts: {
     ) {
       assistantMessageEnd = parsed;
     }
-    return { kind, agentEnd, assistantMessageEnd };
+    return { kind, agentEnd, assistantMessageEnd, parsed };
   };
 }
 
@@ -325,12 +330,14 @@ export function attachStdoutLinePump(opts: {
     kind: string;
     agentEnd: PiJsonEvent | null;
     assistantMessageEnd: PiJsonEvent | null;
+    parsed: PiJsonEvent | null;
   };
   /** Called with every non-echo line's outcome; must not throw (it is ours). */
   onLine: (res: {
     kind: string;
     agentEnd: PiJsonEvent | null;
     assistantMessageEnd: PiJsonEvent | null;
+    parsed: PiJsonEvent | null;
   }) => void;
   /** Passed through to the reader; see `attachNewlineLineReader`. */
   witness?: (bytes: number) => void;
