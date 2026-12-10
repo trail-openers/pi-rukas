@@ -516,13 +516,17 @@ async function seat(
 // anything. A bound end on a clean ref stays a plain bound end (every row above holds it).
 {
   let wtRef = "";
+  let branchRef = BRANCH;
+  let drifted = 0;
   const dispatch: Dispatch = async (spec: DispatchSpec) => {
     // The child moves the RUN's worktree and pushes it while the review is under way — the drift
-    // the step's ref snapshot exists to catch.
-    put(wtRef, "drift.ts", "export const drift = 1;\n");
+    // the step's ref snapshot exists to catch. The commit is made ONLY once the reviewer runs (a
+    // `git commit` with nothing staged exits non-zero and would throw out of the dispatch).
+    if (!/proof-/.test(spec.cwd as string)) return result({ role: "developer", text: "" });
+    put(wtRef, `drift-${String(Date.now())}.ts`, `export const drift = ${String(drifted++)};\n`);
     git(wtRef, "add", "-A");
-    git(wtRef, "commit", "-q", "-m", "chore: moved under the review");
-    git(wtRef, "push", "-q", "origin", `refs/heads/${BRANCH}`);
+    git(wtRef, "commit", "-q", "-m", `chore: moved under the review ${String(drifted)}`);
+    git(wtRef, "push", "-q", "origin", `refs/heads/${branchRef}`);
     put(spec.cwd as string, "proof-checks/b.sh", REGRESSION_CHECK);
     return result({ role: "developer", text: `${WANDER}\n${FINDING}`, boundedPartial: BOUND });
   };
