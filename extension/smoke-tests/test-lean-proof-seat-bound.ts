@@ -47,6 +47,13 @@ import { PROOF_MAX_FINDINGS } from "../src/lean-direct-proof-review-checks.ts";
 import type { PiJsonEvent } from "../src/pi-event-shapes.ts";
 import type { DispatchResult } from "../src/types.ts";
 
+// Installed BEFORE `keepBoundEndFindings` is first imported, so the arm resolves the SPYING
+// `readChecks` — the check-file read is a synchronous `readFileSync` inside it, and neither the
+// step's executor nor the spawner can see it. The spy forwards every byte and records the paths.
+const { spy } = await import("./lib/lean-proof-check-read-spy.ts");
+const { keepBoundEndFindings } = await import("../src/lean-direct-proof-review-bound-end.ts");
+void keepBoundEndFindings;
+
 const { assert, failures } = makeAssert();
 
 const WANDER = "I will start by orienting on the repository.";
@@ -476,6 +483,8 @@ async function seat(
   // them — and not merely what its code says.
   let catFile = 0;
   const baseExec = depsWith({}).exec;
+  // Paths the arm asked `readChecks` for, taken through the spy at the top of the file.
+  spy.reset();
   const dispatch: Dispatch = async (spec: DispatchSpec) => {
     const cwd = spec.cwd as string;
     for (let i = 0; i < N; i++) put(cwd, `proof-checks/c${String(i)}.sh`, `echo ${String(i)}\n`);
@@ -530,6 +539,15 @@ async function seat(
   assert(
     catFile === PROOF_MAX_FINDINGS * 2,
     `(S7) the salvage asked trackedAt for the cap of findings and no more (${String(catFile)})`,
+  );
+  const asked = spy.calls().flat();
+  assert(
+    asked.length <= PROOF_MAX_FINDINGS,
+    `(S7) at most the cap of check files was READ out of the tree (${String(asked.length)})`,
+  );
+  assert(
+    asked.length === PROOF_MAX_FINDINGS,
+    `(S7) and the read really happened for the kept ones (${String(asked.length)} of ${String(PROOF_MAX_FINDINGS)})`,
   );
   // The tree's own bytes prove the cap reached the READ, not just the kept list: the two findings
   // past the cap are named by NO `cat-file` probe, so their check files were never asked about and
