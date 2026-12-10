@@ -133,6 +133,19 @@ export interface DirectReviewFields {
   directCertificate?: DirectCertificate;
   /** The head the branch moved to after the direct step. Absent: it did not move. */
   directMoved?: DirectMoved;
+  /**
+   * #2943 AC4 — the proof review's counts as NUMBERS on the outcome, not only inside the
+   * reason string's `findings=N proven=P …` tail. A bench or a host that wants to say "the
+   * reviewer spent its whole budget filing nothing" has to parse prose for the counts today,
+   * and prose is the one thing the reason line is allowed to reword. The same three numbers
+   * the reason line already carries, counted from the same `judged` rows by the same reader
+   * (`lean-direct-proof-review.ts`), so the two cannot disagree. `unproven` is the complement
+   * of `proven` among the findings the review filed — the ones its checks did not prove,
+   * refused and over-cap included.
+   */
+  findings?: number;
+  proven?: number;
+  unproven?: number;
 }
 
 function shasEqualOf(shas: CertificateFacts["shas"]): boolean | null {

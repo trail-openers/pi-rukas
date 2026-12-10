@@ -199,6 +199,8 @@ export function createStdoutLineHandler(opts: {
   kind: string;
   agentEnd: PiJsonEvent | null;
   assistantMessageEnd: PiJsonEvent | null;
+  /** #2943 — the parsed line, or null when the line was not JSON. */
+  parsed: PiJsonEvent | null;
 } {
   const {
     start,
@@ -217,14 +219,14 @@ export function createStdoutLineHandler(opts: {
   } = opts;
   return (line: string) => {
     const trimmed = line.trim();
-    if (!trimmed) return { kind: "", agentEnd: null, assistantMessageEnd: null };
+    if (!trimmed) return { kind: "", agentEnd: null, assistantMessageEnd: null, parsed: null };
     let kind = "unparsed stdout";
     let parsed: PiJsonEvent | null = null;
     try {
       parsed = JSON.parse(trimmed) as PiJsonEvent;
     } catch {
       appendStderr(`${trimmed}\n`);
-      return { kind, agentEnd: null, assistantMessageEnd: null };
+      return { kind, agentEnd: null, assistantMessageEnd: null, parsed: null };
     }
     // Stream into the running state. ingestEvent returns true only when an
     // assistant turn completed (the right cadence to surface to the user).
@@ -277,6 +279,10 @@ export function createStdoutLineHandler(opts: {
     // agent_end + the latest assistant message_end as fallback). Everything
     // else is already absorbed by ingestEvent into runningState above, and
     // dropping the rest keeps per-spawn memory bounded.
+    // #2943 — the parsed event, so the caller can drive a per-event bound (the
+    // repeated-message detector) on the SAME line the handler already parsed.
+    // The two slots below are the collapse's own inputs and are filled whatever
+    // the fold does.
     kind = parsed.type ?? "unknown event";
     let agentEnd: PiJsonEvent | null = null;
     let assistantMessageEnd: PiJsonEvent | null = null;
@@ -301,7 +307,7 @@ export function createStdoutLineHandler(opts: {
     ) {
       assistantMessageEnd = parsed;
     }
-    return { kind, agentEnd, assistantMessageEnd };
+    return { kind, agentEnd, assistantMessageEnd, parsed };
   };
 }
 
@@ -325,12 +331,14 @@ export function attachStdoutLinePump(opts: {
     kind: string;
     agentEnd: PiJsonEvent | null;
     assistantMessageEnd: PiJsonEvent | null;
+    parsed: PiJsonEvent | null;
   };
   /** Called with every non-echo line's outcome; must not throw (it is ours). */
   onLine: (res: {
     kind: string;
     agentEnd: PiJsonEvent | null;
     assistantMessageEnd: PiJsonEvent | null;
+    parsed: PiJsonEvent | null;
   }) => void;
   /** Passed through to the reader; see `attachNewlineLineReader`. */
   witness?: (bytes: number) => void;
