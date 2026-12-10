@@ -45,6 +45,7 @@ import { boundClause, budgetStopped } from "./lean-direct-proof-bound.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
+import { keepBoundEndFindings } from "./lean-direct-proof-review-bound-end.ts";
 import {
   PROOF_MAX_FINDINGS,
   PROOF_SEVERITIES,
@@ -264,35 +265,13 @@ export async function directProofReview(
     // whose process is gone.
     const boundEnd = boundClause(result);
     if (boundEnd !== undefined) {
-      const read = proofReplyEvidence(result.text ?? "");
-      normalised.push(read.normalised, { kinds: [], skipped: read.stated });
-      stated = read.valid.map((f) => treeRelative(scratch, f));
-      unjudged = {
-        verdict: "not-checked",
-        why: `ended by the ${String(result.boundedPartial?.bound)} bound`,
-      };
-      const untracked: string[] = [];
-      for (const f of stated)
-        if (!(await trackedAt(deps, scratch, [head, base], f.check))) untracked.push(f.check);
-      // Best-effort: a check file the child left behind it must not turn the bound's own
-      // record into a throw; the record simply goes without that text.
-      try {
-        laid = readChecks(scratch, untracked);
-      } catch {
-        laid = new Map();
-      }
-      total = read.shaped;
-      // The kept findings are DISCLOSED as unproven: nothing ran them, and a reading of the
-      // step's precision must not count one as proven. `unjudged` still says the whole review
-      // stopped short of its checks.
-      judged = stated.map((finding) => ({
-        finding,
-        verdict: {
-          proven: false,
-          notRun: true,
-          why: `ended by the ${String(result.boundedPartial?.bound)} bound before its check ran`,
-        },
-      }));
+      const kept = await keepBoundEndFindings(deps, { scratch, head, base, result });
+      normalised.push(...kept.normalised);
+      stated = kept.stated;
+      laid = kept.laid;
+      judged = kept.judged;
+      unjudged = kept.unjudged;
+      total = kept.total;
       return incomplete(boundEnd);
     }
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
