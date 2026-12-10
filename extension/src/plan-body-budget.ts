@@ -349,6 +349,51 @@ export function planFiledBodies(
 }
 
 /**
+ * The SMALLEST description this module can assemble, with no refusal arm.
+ *
+ * The one call a refused create is retried with. `planFiledBodies` answers a budget it
+ * cannot honour with a refusal — right for a filing, wrong for a retry: the caller is
+ * already holding a body the transport refused and cannot be told "nothing fits", so
+ * the budget-1-byte trick that used to reach this shape could only ever come back as a
+ * refusal, and the retry re-sent the refused bytes themselves. This asks the same shed
+ * for its FLOOR: the pointer line plus the spec block and criteria the shed has left,
+ * after the scope section and every sheddable criterion have gone. The full drafted
+ * text is the overflow comment, so the contract the description stopped carrying is
+ * still on the ticket.
+ *
+ * No budget is consulted: the floor is the same bytes whatever the first send measured,
+ * which is what makes the retry strictly smaller than a description the proxy refused.
+ * When the first send was ALREADY a compact + overflow pair, the retry re-sends that
+ * pair — one level of compaction is all the criteria offer, and a second would be a
+ * guess that costs a duplicate issue.
+ */
+export function compactBodies(body: string, marker: string): { body: string; overflow: string } {
+  // The same shed `planFiledBodies` runs, taken to its bottom: the scope section is
+  // the first thing a reader can spare, then the block's criteria and the kept criteria
+  // together, one at a time, down to a block with no criteria at all. `kept === 0` is
+  // the smallest description this module can honestly call a contract, so that is the
+  // answer — not a refusal.
+  const wrap = provenanceWrapper(body);
+  const scope = sectionOf(wrap.inner, "## Context & motivation");
+  const priorCeiling = compactBlockCriteriaMax;
+  try {
+    for (let kept = COMPACT_CRITERIA_MAX; ; kept -= 1) {
+      lowerBlockCeiling(kept);
+      const parts = compactParts(wrap.inner, marker, kept);
+      if (kept === 0) {
+        const bare = parts.filter((p) => p !== scope);
+        return { body: wrapAround(wrap, bare.join("\n\n")), overflow: body };
+      }
+    }
+  } finally {
+    compactBlockCriteriaMax = priorCeiling;
+  }
+  // Unreachable — the loop always returns at `kept === 0`, and the `finally` above
+  // restores the ceiling either way. Named so a future edit cannot fall out empty.
+  return { body: wrapAround(wrap, pointerLine(0, marker)), overflow: body };
+}
+
+/**
  * Put the provenance lines back where the drafted body had them: the italic line
  * first, the marker last, and any disclosure the drafter appended after the marker
  * below it. The marker is the last line of the description PROPER and a disclosure is

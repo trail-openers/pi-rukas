@@ -16,6 +16,7 @@
  */
 
 import { fileIssue } from "../src/plan-filing.ts";
+import { DEFAULT_PLAN_BODY_BYTES } from "../src/plan-body-budget.ts";
 import type { Forge } from "../src/forge.ts";
 import { classifyForgeRejection, refusalDetailLines } from "../src/forge-refusal-classify.ts";
 import { overflowMarker } from "../src/forge-overflow.ts";
@@ -39,6 +40,12 @@ const HTML_NO_STATUS =
 /** A page that names a status fewer bytes cannot fix — the class review round 1 found retried. */
 const HTML_429 =
   "<html><head><title>429 Too Many Requests</title></head><body>slow down 429</body></html>";
+
+/**
+ * The floor a compact description sits far under, so the row that pins "the retry sent
+ * different bytes" cannot be satisfied by a compaction that shaved a handful of bytes.
+ */
+const COMPACT_CEILING_HEADROOM = 2000;
 
 /** An executor-shaped rejection: the CLI wrote a page on stdout and exited 1. */
 function pageRejection(page: string, code = 1): unknown {
@@ -203,20 +210,37 @@ const UNDER_BODY = [
   "",
   "## Context & motivation",
   "",
-  "s".repeat(900),
+  // ~1200 chars: the scope section is the first thing a compact description sheds, and
+  // it is what makes the retry's description measurably smaller than the refused one.
+  "s".repeat(1200),
   "",
   "## Acceptance criteria",
   "",
   "- A classified refusal is retried with a smaller description.",
-  `- ${"c".repeat(900)}`,
-  "- the full drafted criterion that only the comment carries: " + "z".repeat(900),
-  "- another criterion the compact description drops: " + "w".repeat(900),
-  "- a fourth criterion for the same reason: " + "v".repeat(900),
-  "- a fifth: " + "u".repeat(900),
-  "- a sixth that moved to the comment: " + "t".repeat(900),
+  `- ${"c".repeat(200)}`,
+  "- the full drafted criterion that only the comment carries: " + "z".repeat(200),
+  "- another criterion the compact description drops: " + "w".repeat(200),
+  "- a fourth criterion for the same reason: " + "v".repeat(200),
+  "- a fifth: " + "u".repeat(200),
+  "- a sixth that moved to the comment: " + "t".repeat(200),
 ].join("\n");
-if (Buffer.byteLength(UNDER_BODY) > 4000) {
-  console.error(`fixture: UNDER_BODY must sit under the budget (${Buffer.byteLength(UNDER_BODY)})`);
+// The row is about the retry of an UNDER-budget first send, so the fixture must sit
+// under the budget the filing measures against — the same knob and default the module
+// reads, never a literal that can drift from it.
+if (Buffer.byteLength(UNDER_BODY) > DEFAULT_PLAN_BODY_BYTES) {
+  console.error(
+    `fixture: UNDER_BODY must sit under the ${String(DEFAULT_PLAN_BODY_BYTES)}-byte budget (${Buffer.byteLength(
+      UNDER_BODY,
+    )})`,
+  );
+  exitCode = 1;
+}
+if (Buffer.byteLength(UNDER_BODY) <= COMPACT_CEILING_HEADROOM) {
+  console.error(
+    `fixture: UNDER_BODY must be big enough that compacting it is visible (${Buffer.byteLength(
+      UNDER_BODY,
+    )} > ${String(COMPACT_CEILING_HEADROOM)})`,
+  );
   exitCode = 1;
 }
 const resolver = (forge: Forge) => () => Promise.resolve(forge);
@@ -328,6 +352,12 @@ const resolver = (forge: Forge) => () => Promise.resolve(forge);
   assert(
     Buffer.byteLength(second) <= 4000,
     `and within the budget (${Buffer.byteLength(second)})`,
+  );
+  assert(
+    Buffer.byteLength(second) <= Buffer.byteLength(first) - 500,
+    `row: the retry's description is materially smaller, not a token trim (${Buffer.byteLength(
+      second,
+    )} vs ${Buffer.byteLength(first)})`,
   );
   assert(
     comments.length === 1 && comments[0]?.startsWith(overflowMarker()) === true,

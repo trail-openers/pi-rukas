@@ -48,7 +48,12 @@ import {
 } from "./forge-refusal-classify.ts";
 import type { FileIssueOpts, NormalizedIssue } from "./forge-types.ts";
 import type { Forge } from "./forge.ts";
-import { type FiledBodiesFits, planFiledBodies, utf8Bytes } from "./plan-body-budget.ts";
+import {
+  type FiledBodiesFits,
+  compactBodies,
+  planFiledBodies,
+  utf8Bytes,
+} from "./plan-body-budget.ts";
 import { discardKeptSpec, planRunSuffix, writeKeptClaim, writeKeptSpec } from "./plan-kept-spec.ts";
 import { PROVENANCE_MARKER_PREFIX } from "./plan-provenance.ts";
 import { trace } from "./trace.ts";
@@ -263,11 +268,23 @@ export async function fileIssue(
     );
   }
   if (!first.ok && retryableRefusal(first.refusal)) {
-    // One retry, one level of compaction: the refusal says the bytes were the
-    // problem, and the compact body is the smallest description this seam files.
-    // A second retry would be a guess, and a guess costs a duplicate issue.
-    const second = await tryCreate(resolved, title, fallbackBody(bodies, note), opts);
-    return settle(resolved, second, bodies, kept, true);
+    // One retry, one level of compaction: the refusal says the bytes were the problem,
+    // and the compact body is the smallest description this seam files. A second retry
+    // would be a guess, and a guess costs a duplicate issue.
+    //
+    // When the first send was a plain under-budget body, the retry sends the SMALLEST
+    // compact description AND owes the full text as the issue's first comment — the two
+    // are one filing, not a description that quietly lost its criteria. So the retry's
+    // own pair (not the first send's `bodies`) is what the settle reads, and the note it
+    // carries is its OWN body's note: the drafter's disclosure is a property of the text
+    // being compacted, and re-appending the ORIGINAL body's note here is what made the
+    // compact description grow back into the very bytes the proxy had just refused.
+    const retry =
+      bodies.overflow === undefined
+        ? compactBodies(bodies.body, overflowMarker())
+        : { body: bodies.body, overflow: bodies.overflow };
+    const second = await tryCreate(resolved, title, fallbackBody(retry), opts);
+    return settle(resolved, second, { ...bodies, ...retry }, kept, true);
   }
   if (!first.ok) return failureOf(first.refusal, kept, false);
   const done = await settle(resolved, first, bodies, kept, false);
@@ -345,16 +362,19 @@ function appendAfterMarker(body: string, note: string): string {
   return [...lines.slice(0, markerAt + 1), "", note, ...lines.slice(markerAt + 1)].join("\n");
 }
 
-/** The description a refused create is retried with: the compact body, always. */
-function fallbackBody(bodies: FiledBodiesFits, note: string): string {
-  // A body already under the budget has nothing left to shed here, and the retry
-  // is still worth exactly one call: a proxy that refused at the threshold often
-  // accepts the same text once, and a refusal that repeats costs one create.
-  const compact =
-    bodies.overflow === undefined
-      ? (planFiledBodies(bodies.body, overflowMarker(), 1).body ?? bodies.body)
-      : bodies.body;
-  return note === "" || compact.includes(note) ? compact : appendAfterMarker(compact, note);
+/**
+ * The description a refused create is retried with.
+ *
+ * `retry` is the pair the retry sends (see the caller), and its `body` is already the
+ * compact description with the compaction's own provenance handling done — the note put
+ * back is the note that belongs to the text being compacted, never the original body's.
+ * When the first send was ALREADY a compact + overflow pair the retry re-sends that
+ * pair: one level of compaction is all the criteria offer, and a second would be a guess
+ * that costs a duplicate issue. The budget-of-one that used to express "compact this"
+ * always refused, so the retry re-sent the refused bytes.
+ */
+function fallbackBody(retry: { body: string }): string {
+  return retry.body;
 }
 
 /** The create landed: post the overflow when the body was split, then report. */
