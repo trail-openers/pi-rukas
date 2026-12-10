@@ -181,6 +181,44 @@ const { tmpdir } = await import("node:os");
 /** The project the rows file into: a scratch tree, never the checkout under test. */
 const repo = await mkdtemp(`${tmpdir()}/plan-2940-refusal-`);
 const bigBody = `## Acceptance criteria\n\n${"- one\n".repeat(50)}\n${"y".repeat(20000)}`;
+/**
+ * A body UNDER the 4000-byte budget (so the first send files it unchanged) that still
+ * carries a `pi-spec v1` block and a criteria section — the shape the compact
+ * description can shed down to. The `criteriaMoved` clause below is what only the
+ * overflow comment can carry, so a retry that re-sent the original bytes is visible.
+ */
+const UNDER_BODY = [
+  "## Spec (pi-spec v1)",
+  "",
+  "```pi-spec v1",
+  JSON.stringify({
+    problem: "The proxy refuses the plan's description and the retry must send less.",
+    criteria: [
+      { id: "AC1", text: "A classified refusal is retried with a smaller description.", verify: "test" },
+      { id: "AC2", text: "The retry posts the full text as the issue's first comment.", verify: "test" },
+    ],
+    size: "M",
+  }),
+  "```",
+  "",
+  "## Context & motivation",
+  "",
+  "s".repeat(900),
+  "",
+  "## Acceptance criteria",
+  "",
+  "- A classified refusal is retried with a smaller description.",
+  `- ${"c".repeat(900)}`,
+  "- the full drafted criterion that only the comment carries: " + "z".repeat(900),
+  "- another criterion the compact description drops: " + "w".repeat(900),
+  "- a fourth criterion for the same reason: " + "v".repeat(900),
+  "- a fifth: " + "u".repeat(900),
+  "- a sixth that moved to the comment: " + "t".repeat(900),
+].join("\n");
+if (Buffer.byteLength(UNDER_BODY) > 4000) {
+  console.error(`fixture: UNDER_BODY must sit under the budget (${Buffer.byteLength(UNDER_BODY)})`);
+  exitCode = 1;
+}
 const resolver = (forge: Forge) => () => Promise.resolve(forge);
 
 // ------------------------------------------------- AC7: retry exactly once
@@ -260,6 +298,79 @@ const resolver = (forge: Forge) => () => Promise.resolve(forge);
   const r = await fileIssue(repo, "Empty refusal", bigBody, resolver(forge));
   assert(created.length === 2, `the empty-body refusal was retried once (${created.length})`);
   assert(r.url !== undefined, "the retried empty-body refusal landed");
+}
+
+{
+  // #2940 review round 3 (M2, five lenses): the criterion is that a classified refusal
+  // is retried with the SMALLEST compact description plus the full text as a comment.
+  // The first cut asked `planFiledBodies` for a budget of 1 byte, which that function
+  // can only ANSWER by refusing — so for an under-budget first send the retry re-sent
+  // the SAME bytes the proxy had just refused. This row pins the difference: a smaller
+  // description, and a comment carrying the text the description no longer holds.
+  const { forge, created, comments } = scriptedForge({
+    creates: [{ ok: false, error: pageRejection(HTML_403, 1) }, { ok: true }],
+  });
+  const r = await fileIssue(repo, "Under-budget body refused", UNDER_BODY, resolver(forge));
+  assert(created.length === 2, `one classified refusal made 2 creates (${created.length})`);
+  assert(r.url !== undefined, "and the retried filing filed ONE issue");
+  const first = created[0]?.body ?? "";
+  const second = created[1]?.body ?? "";
+  assert(
+    second !== first,
+    `row: the retry sent DIFFERENT bytes, not the refused ones again (${Buffer.byteLength(
+      second,
+    )} vs ${Buffer.byteLength(first)})`,
+  );
+  assert(
+    Buffer.byteLength(second) <= Buffer.byteLength(first),
+    `row: the retry's description is smaller or equal (${Buffer.byteLength(second)} <= ${Buffer.byteLength(first)})`,
+  );
+  assert(
+    Buffer.byteLength(second) <= 4000,
+    `and within the budget (${Buffer.byteLength(second)})`,
+  );
+  assert(
+    comments.length === 1 && comments[0]?.startsWith(overflowMarker()) === true,
+    `row: the full text travelled as ONE marked comment (${comments.length})`,
+  );
+  assert(
+    comments[0]?.includes("the full drafted criterion that only the comment carries") === true,
+    "and that comment holds the text the compact description left out",
+  );
+}
+
+{
+  // The already-compact case: the first send was itself a compact + overflow pair, so
+  // the retry has one compaction level to offer and re-sends THAT pair — same
+  // description, same single comment, still one create each.
+  const { forge, created, comments } = scriptedForge({
+    creates: [{ ok: false, error: pageRejection(HTML_403, 1) }, { ok: true }],
+  });
+  const r = await fileIssue(repo, "Already-compact body refused", bigBody, resolver(forge));
+  assert(created.length === 2, `the compact first send was retried once (${created.length})`);
+  assert(r.url !== undefined, "and it landed");
+  assert(
+    created[0]?.body === created[1]?.body,
+    "row: the retry re-sends the same compact description the first send carried",
+  );
+  assert(comments.length === 1, "row: with its one overflow comment");
+}
+
+{
+  // The generic-error row, kept here beside the two above so the retry's shape is
+  // pinned both ways: a refusal retries, an unclassified error never does.
+  const { forge, created } = scriptedForge({
+    creates: [{ ok: false, error: new Error("gh: backend exploded") }, { ok: true }],
+  });
+  const r = await fileIssue(repo, "Under-budget generic error", UNDER_BODY, resolver(forge));
+  assert(
+    created.length === 1,
+    `row: an unclassified error on an under-budget body still makes ONE create (${created.length})`,
+  );
+  assert(
+    r.failure?.reason === "create-error",
+    `and reports create-error (got ${String(r.failure?.reason)})`,
+  );
 }
 
 console.log(exitCode === 0 ? "\nOK" : "\nFAILURES");
