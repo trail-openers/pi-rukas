@@ -466,10 +466,13 @@ async function seat(
       ),
       "REVIEW: DONE",
     ].join("\n");
+  // No `REVIEW: DONE`: a bound ENDED this child, so its accumulated reply is mid-wander and the
+  // strict parser calls it unreadable. The bound-end arm is what reads it anyway — and the row is
+  // only honest if it goes through THAT arm, not through a readable answer the run path caps.
   const dispatch: Dispatch = async (spec: DispatchSpec) => {
     const cwd = spec.cwd as string;
     for (let i = 0; i < N; i++) put(cwd, `proof-checks/c${String(i)}.sh`, `echo ${String(i)}\n`);
-    return result({ role: "developer", text: many(N), boundedPartial: BOUND });
+    return result({ role: "developer", text: many(N).replace("REVIEW: DONE\n", ""), boundedPartial: BOUND });
   };
   const r = await direct(dispatch);
   const reason = (r.outcome?.reason ?? "") + (r.threw?.message ?? "");
