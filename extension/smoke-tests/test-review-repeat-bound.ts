@@ -183,13 +183,14 @@ await withWindows("2", "1", () => {
 // surviving-mutant row: a detector that counted every turn of text — and so never reset on a
 // new sentence — trips on nothing else in this file. A1c varies what ran BETWEEN the turns and
 // A1d varies the text every turn; this is the shape between them, two texts each repeated often
-// enough to cross both windows on its own. The rule is exact equality with the PREVIOUS text
-// (`review-repeat-detector.ts`), so nothing here advances the counter at all — not merely past
-// the steer, but ever.
+// enough to cross both windows IF NOTHING RESET, but never twice in a row. The rule is exact
+// equality with the PREVIOUS text (`review-repeat-detector.ts`), so nothing here advances the
+// counter at all — not merely past the steer, but ever. Drop the reset and this run crosses both
+// windows on accumulated turns alone, which is the mutant this row exists to catch.
 await withWindows("3", "2", () => {
   const d = createRepeatDetector({ steer: 3, kill: 2 });
   const seen: string[] = [];
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 200; i++) {
     const ev = d.observe(said(i % 2 === 0 ? WANDER : "Now checking the error paths.", 1));
     if (ev !== null) seen.push(ev.kind);
   }
