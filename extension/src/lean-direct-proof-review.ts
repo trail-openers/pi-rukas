@@ -45,7 +45,10 @@ import { boundClause, budgetStopped } from "./lean-direct-proof-bound.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
-import { keepBoundEndFindings } from "./lean-direct-proof-review-bound-end.ts";
+import {
+  boundEndDisclosure,
+  keepBoundEndFindings,
+} from "./lean-direct-proof-review-bound-end.ts";
 import {
   PROOF_MAX_FINDINGS,
   PROOF_SEVERITIES,
@@ -264,7 +267,12 @@ export async function directProofReview(
     // and the step is not re-asked: the bound ended the child, so an ask would go to a session
     // whose process is gone.
     const boundEnd = boundClause(result);
+    // Read BEFORE the salvage: a bound end sets no `killCause` and leaves `ok` true by design
+    // (#2943), so the failure guard below cannot see a moved ref either — this is the only reader
+    // of that fact for a bound-ended child. A bound end on a clean ref stays a plain bound end.
+    const afterChild = await moved();
     if (boundEnd !== undefined) {
+      if (afterChild !== undefined) return incomplete(afterChild);
       const kept = await keepBoundEndFindings(deps, { scratch, head, base, result });
       normalised.push(...kept.normalised);
       stated = kept.stated;
@@ -272,13 +280,14 @@ export async function directProofReview(
       judged = kept.judged;
       unjudged = kept.unjudged;
       total = kept.total;
-      return incomplete(boundEnd);
+      return incomplete(
+        `${boundEnd}${boundEndDisclosure(kept.judged, String(result.boundedPartial?.bound))}`,
+      );
     }
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
       return incomplete(
         `the proof reviewer failed (${result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`})`,
       );
-    const afterChild = await moved();
     if (afterChild !== undefined) return incomplete(afterChild);
     // One re-ask per review, whichever trigger spends it (#2757's unreadable reply, #2761's paths);
     // each is on the reviewer's own session in the scratch tree, never reset before it.

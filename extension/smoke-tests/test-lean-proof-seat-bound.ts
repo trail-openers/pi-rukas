@@ -24,13 +24,25 @@ import {
   reviewer,
 } from "./lib/lean-direct-proof-fixture.ts";
 import { ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { type DispatchSpec, cleanupRoots, result } from "./lib/lean-review-fixtures.ts";
+import {
+  BRANCH,
+  type DispatchSpec,
+  cleanupRoots,
+  git,
+  result,
+} from "./lib/lean-review-fixtures.ts";
 import { certify } from "../src/lean-direct-certificate.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { createRepeatDetector } from "../src/review-repeat-detector.ts";
+import {
+  REPEAT_BOUND_NAME,
+  createRepeatDetector,
+} from "../src/review-repeat-detector.ts";
+import { BOUND_END_DISCLOSURE_ROWS } from "../src/lean-direct-proof-review-bound-end.ts";
+import { PROOF_MAX_FINDINGS } from "../src/lean-direct-proof-review-checks.ts";
 import type { PiJsonEvent } from "../src/pi-event-shapes.ts";
 import type { DispatchResult } from "../src/types.ts";
 
@@ -434,6 +446,137 @@ async function seat(
     `(S6) while its cost row keeps the proof-reviewer label (${(r.outcome?.dispatches ?? []).map((x) => x.role).join(",")})`,
   );
   assert(asked === 0, `(S6) a bound-ended proof review is NOT re-asked (${String(asked)} asks)`);
+}
+
+// ── (S7) the bound-end salvage is BOUNDED the way the run path bounds itself (#2969 review, HIGH):
+// a wanderer ended by the bound can hold more finding-shaped lines than the cap and the same
+// number of check files, and this arm reads the child's WHOLE accumulated reply. What it keeps is
+// at most PROOF_MAX_FINDINGS findings and that many check files; what it does NOT keep is still
+// COUNTED, so findings/proven/unproven stay truthful; and the reason's disclosure is a fixed
+// number of rows plus one `+K more` clause.
+{
+  const N = PROOF_MAX_FINDINGS + 3;
+  const many = (cap: number): string =>
+    [
+      WANDER,
+      ...Array.from(
+        { length: cap },
+        (_, i) =>
+          `FINDING: ${i === 0 ? "CRITICAL" : "HIGH"} | proof-checks/c${String(i)}.sh | sh proof-checks/c${String(i)}.sh | claim number ${String(i)}`,
+      ),
+      "REVIEW: DONE",
+    ].join("\n");
+  const dispatch: Dispatch = async (spec: DispatchSpec) => {
+    const cwd = spec.cwd as string;
+    for (let i = 0; i < N; i++) put(cwd, `proof-checks/c${String(i)}.sh`, `echo ${String(i)}\n`);
+    return result({ role: "developer", text: many(N), boundedPartial: BOUND });
+  };
+  const { r } = await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" }, async () => ({
+    r: await direct(dispatch, {
+      // The scratch tree is a clone of the fixture repo, so `git cat-file -e` answers through the
+      // injected executor. Every check is UNTRACKED at head and base here, which is what makes the
+      // salvage reach `readChecks` for all of them — and the read count below is what proves it
+      // reads at most the cap of files, rather than one read per finding in the reply.
+      exec: async () => ({ code: 1, stdout: "", stderr: "" }),
+    }),
+  }));
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "error" && r.outcome.findings === N,
+    `(S7) every shaped line is still COUNTED as a finding (${String(r.outcome?.findings)} of ${String(N)})`,
+  );
+  assert(
+    r.outcome?.proven === 0 && r.outcome?.unproven === N,
+    `(S7) the remainder is counted, not dropped (${String(r.outcome?.proven)}/${String(r.outcome?.unproven)})`,
+  );
+  // The KEPT rows specifically — the run path's own `disclosure()` also lists the findings, with a
+  // different why, and is bounded by DISCLOSURE_MAX on its own.
+  const kept = (reason.match(/unproven \(ended by the repeat bound\)/g) ?? []).length;
+  assert(
+    kept === Math.min(BOUND_END_DISCLOSURE_ROWS, PROOF_MAX_FINDINGS),
+    `(S7) the reason discloses at most the cap of kept findings (${String(kept)})`,
+  );
+  assert(
+    /\+\d+ more/.test(reason),
+    `(S7) what the salvage dropped is stated, not silently lost (${reason.slice(-120)})`,
+  );
+  assert(
+    reason.length < 3_000,
+    `(S7) the composed reason has a bounded length (${String(reason.length)})`,
+  );
+  assert(
+    /proof-checks\/c0\.sh/.test(reason),
+    "(S7) the most serious kept finding is disclosed (CRITICAL first, never skipped by the cap)",
+  );
+}
+
+// ── (S9) the moved-ref arm of the bound end (#2969 review, MEDIUM). A bound end sets no
+// `killCause` and leaves `ok` true by design, so NEITHER of the step's two guards sees it: the
+// only reader of a moved ref for such a child is the one the salvage runs BEFORE it keeps
+// anything. A bound end on a clean ref stays a plain bound end (every row above holds it).
+{
+  let wtRef = "";
+  const dispatch: Dispatch = async (spec: DispatchSpec) => {
+    // The child moves the RUN's worktree and pushes it while the review is under way — the drift
+    // the step's ref snapshot exists to catch.
+    put(wtRef, "drift.ts", "export const drift = 1;\n");
+    git(wtRef, "add", "-A");
+    git(wtRef, "commit", "-q", "-m", "chore: moved under the review");
+    git(wtRef, "push", "-q", "origin", `refs/heads/${BRANCH}`);
+    put(spec.cwd as string, "proof-checks/b.sh", REGRESSION_CHECK);
+    return result({ role: "developer", text: `${WANDER}\n${FINDING}`, boundedPartial: BOUND });
+  };
+  const r = await direct(dispatch);
+  wtRef = r.wt;
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "error" && /moved/.test(reason),
+    `(S9) a bound end that moved the reviewed ref reports the moved ref (${reason.slice(0, 140)})`,
+  );
+  assert(
+    !/KEPT:/.test(reason),
+    "(S9) and the salvage does not dress it up as a plain bound end",
+  );
+  assert(
+    r.outcome?.findings === 0 && r.outcome?.unproven === 0,
+    `(S9) the moved-ref arm files no kept-finding counts (${String(r.outcome?.findings)}/${String(r.outcome?.unproven)})`,
+  );
+}
+
+// ── (S8) the other bounds keep their own clause: only the REPEAT bound steers before it ends, so
+// an `inactivity` or `token-budget` end says so plainly and carries NO "steered once, then ended".
+{
+  for (const bound of ["inactivity", "token-budget"] as const) {
+    const { r } = await seat(`${WANDER}\n${FINDING}`, {
+      bound,
+      turns: 9,
+      tokens: 200_000,
+      ...(bound === "inactivity" ? { budgetMs: 60_000 } : { budgetTokens: 100_000 }),
+    });
+    const reason = r.outcome?.reason ?? "";
+    assert(
+      r.outcome?.kind === "error" && reason.includes(`bound=${bound}`),
+      `(S8) the ${bound} end is still a bound end (${reason.slice(0, 90)})`,
+    );
+    assert(
+      !/steered once/.test(reason),
+      `(S8) a ${bound} end claims no steer that never landed (${reason.slice(0, 140)})`,
+    );
+    assert(
+      bound === "inactivity" ? /boundMs=60000/.test(reason) : /boundTokens=100000/.test(reason),
+      `(S8) the ${bound} end keeps its own key=value tokens`,
+    );
+  }
+  // The repeat row keeps the clause — the mutant that drops it for EVERY bound goes red here.
+  {
+    const { r } = await seat(`${WANDER}\n${FINDING}`, BOUND);
+    assert(
+      (r.outcome?.reason ?? "").includes(
+        `ended by its ${REPEAT_BOUND_NAME} bound (steered once, then ended)`,
+      ),
+      "(S8) the repeat bound keeps its steered-then-ended clause",
+    );
+  }
 }
 
 cleanupRoots();

@@ -1,0 +1,515 @@
+✓ collapseEvents keeps each toolResult's isError flag, in call order
+✓ collapseEvents keeps the toolCallId and toolName of each result
+✓ the reader counts the success, and keeps the error as the refusal reason
+✓ a refusal text is cut to 300 characters while accumulating, not joined whole
+✓ no toolResult messages: toolResults is absent
+✓ a call with no result message in the replay is unreadable, not refused
+✓ a toolResult without a toolCallId is ignored, so its call stays unreadable
+✓ a report_workstream result's `details.recordedArgs` survives collapseEvents intact
+[pi-rukas] WARN work-driver: report_workstream result call-1 echoed arguments that are not a coercion of the call — refused (outOfScope)
+✓ an echo that does not describe the call is refused even though the transport carried it
+✓ the echoed value reaches the reader and is what it accepts, end to end through collapseEvents
+✓ a non-report_workstream tool's `details` is not carried — no arbitrary payload rides every DispatchResult
+✓ a `details` over 65536 bytes is dropped, not truncated
+✓ the dropped echo costs nothing: the raw arguments are still judged, as before #1756
+✓ the carried echo is a plain JSON round-trip, not the child's live object (got {"value":["docs/"],"writable":true,"enumerable":true,"configurable":true})
+✓ the round-tripped echo is still accepted by the reader — JSON round-trip costs nothing a real call has (got [])
+✓ a `recordedArgs` that is not an object is not carried
+✓ the PR body names each refused call, its dispatch and reason, and the count not listed
+✓ a plan with no refusals adds nothing to the PR body
+✓ (h1) an id reused by another tool lists BOTH calls (got read({"path":"OTHER.ts"}), bash({"command":"make test"}))
+✓ (h1) and each result sits on the call it belongs to (got "read:other,bash:green")
+✓ (h2) an id reused with other arguments lists both calls (got bash({"command":"ls"}), bash({"command":"make test"}))
+✓ (h2) with one row each, in the order the child received them (got ["a.ts","green"])
+✓ (h3) the lone result joins the newer of the two same-id calls (got [{"toolCallId":"call-1","toolName":"bash","isError":false,"text":"green"}])
+✓ (h3) with the older call still listed as a call without a result (got 2)
+✓ (h4) a byte-identical re-emission is one call with one row (calls=1, rows=1)
+✓ (h5) two tools behind one id with the same arguments are two calls (got read({"path":"a.ts"}), bash({"path":"a.ts"}))
+✓ (h5) and its result is filed on the bash call, not the read call it also names (got [{"toolCallId":"call-1","toolName":"bash","isError":false,"text":"green"}])
+✓ (h6) each tool behind the shared id keeps its own row (got ["read:code","write:written"])
+✓ (h7) the same call twice under two ids is two calls with two rows (calls=2, rows=["one","two"])
+✓ (h8) the replayed call is one entry however many segments carry it (got 1)
+✓ (h8) and the rows never outnumber the calls, whichever key the fold joined on (calls=1, rows=1)
+✓ (h9) the nested reporter call survives the join, after its parent (got codemode,submit_tests)
+✓ (j) a malformed agent_end does not throw from the fold (threw null)
+✓ (j) and it contributes no call (got 0)
+[pi-rukas] WARN stdout pump: segment accumulator failed: Error: deliberate accumulator fault
+✓ (j2) a throwing fold does not stop the handler parsing later lines (kinds agent_end/agent_end)
+✓ (j2) and done-detection still sees the non-retrying segment (fired 1x)
+✓ (j2) with only the surviving segment's call folded in (got read({"path":"a.ts"}))
+[pi-rukas] WARN spawn: segment accumulator reached its retention budget at 327 call(s); result marked toolUsesTruncated
+✓ (i1) a stream past the retention budget is reported as truncated
+✓ (i1) the fold stopped at the budget instead of keeping all 3000 (kept 327)
+✓ (i1) and never past its call ceiling of 30000 (kept 327)
+✓ (i1) retained argument text stays within its 33554432-byte ceiling (kept 33495808)
+✓ (i1) rows stay a subset of the listed calls when the budget bites (327 rows for 327 calls)
+✓ (i1) and folding the whole stream took 478ms, not a re-read per segment
+✓ (i1) heap growth for the pathological stream stayed bounded (34 MB)
+✓ (i1) and the collapse carries the mark alongside the retained calls (327)
+✓ (i2) an ordinary stream is complete and unmarked (truncated=false, 2 calls)
+✓ (i2) and its dispatch result carries no truncation key at all (got undefined)
+✓ (i3) the single-segment golden still matches byte-for-byte after the budget ({"api":"anthropic-messages","exitCode":0,"model":"test-model","ms":4200,"ok":true,"provider":"test","role":"developer","stopReason":"end_tur)
+trace [git-test-env]: isolated git view — HOME=/var/tmp/pytest-janni/pi-rukas-53tUxL/vl.tf4f6s/pi-ens-gitiso-nQ3bvv/home XDG_CONFIG_HOME=/var/tmp/pytest-janni/pi-rukas-53tUxL/vl.tf4f6s/pi-ens-gitiso-nQ3bvv/home/.config
+✓ (a) the call made BEFORE the retry is listed with the one after it (got ["bash","read"])
+✓ (a) with both results joined by id, from the segments they arrived in (got "call-1,call-2")
+✓ (a) and each row carries the isError its own result recorded
+✓ (a) the final text is the reply after the retry
+✓ (a) a retry the child recovered from is a successful dispatch
+✓ (a) a dispatch of five segments carries no truncation bit at all (got undefined)
+✓ (b) a run that ends ON the retry still lists the calls it made (got ["bash","read"])
+✓ (b) with the results the child did receive (got "call-1,call-2")
+✓ (b) and the child that ended there exits cleanly rather than faking a kill (ok=true, exitCode=0, killCause=undefined)
+✓ (b) the call of the FIRST segment is listed (got ["bash"])
+✓ (b) with the result it got in the LAST segment, error included (got [{"toolCallId":"call-1","toolName":"bash","isError":true,"text":"denied"}])
+✓ (d) a verdict line the retry superseded is not the result's text (got "VERDICT: ISSUES_FOUND — the gate is red")
+✓ (e) a call seen in three segments is listed once (got ["bash"])
+✓ (e) and its result appears once too
+✓ (e) an id-less call is unidentifiable, so each copy rides as itself and none merges (got 3)
+✓ (e) and the same call WITH its id, re-emitted byte-identically, is one entry (got 1)
+✓ (c) a dispatch with no retry collapses exactly as the same events through collapseEvents alone
+✓ (c) and matches the golden captured from origin/main before the change ({"api":"anthropic-messages","exitCode":0,"model":"test-model","ms":4200,"ok":true,"provider":"test","role":"developer","stopReason":"end_turn","text":"Reading it now.\n\nThe file i)
+✓ (c) and the single-segment result carries no truncation key at all
+✓ (f) the unfinished call is listed
+✓ (f) and NO result row is invented for it (got undefined)
+✓ (f) which is exactly what the one-segment collapse leaves a resultless call as
+✓ (f2) the call the error turn named is not listed (got )
+✓ (f2) and the result naming it is dropped with it, so rows never outnumber calls (got [])
+✓ (f3) a result with no listed call leaves neither list with an entry the other cannot join to (calls=0, rows=0)
+✓ (g) the live count never revises the replay downward (1 → 1)
+✓ (g) the replay counted the 1 assistant turn of the final segment it read (got 1)
+✓ (g) and a live path that saw 0 message_end left the replay's figure standing (live 0, result 1)
+✓ (g) the live call count never contradicts the 1 call the result lists (undefined vs 1)
+✓ (g) and the replay lists the same 1 call — the pre-retry one (got bash({"command":"ls"}))
+✓ (S1) the child did file two findings before "inactivity" ended it
+✓ (S1) a lane killed by "inactivity" keeps its two filed findings (2)
+✓ (S1) "inactivity" — and the lane still counts as not reviewed
+✓ (S1) "inactivity" — and the dispatch is not reported as a success
+✓ (S1) "inactivity" — the row says it never gave a verdict (not reviewed — ended by inactivity with no verdict; 2 finding(s) kept)
+✓ (S1) the child did file two findings before "tool-inactivity" ended it
+✓ (S1) a lane killed by "tool-inactivity" keeps its two filed findings (2)
+✓ (S1) "tool-inactivity" — and the lane still counts as not reviewed
+✓ (S1) "tool-inactivity" — and the dispatch is not reported as a success
+✓ (S1) "tool-inactivity" — the row says it never gave a verdict (not reviewed — ended by tool-inactivity with no verdict; 2 finding(s) kept)
+✓ (S1) the child did file two findings before "no-progress" ended it
+✓ (S1) a lane killed by "no-progress" keeps its two filed findings (2)
+✓ (S1) "no-progress" — and the lane still counts as not reviewed
+✓ (S1) "no-progress" — and the dispatch is not reported as a success
+✓ (S1) "no-progress" — the row says it never gave a verdict (not reviewed — ended by no-progress with no verdict; 2 finding(s) kept)
+✓ (S1) the child did file two findings before "stall" ended it
+✓ (S1) a lane killed by "stall" keeps its two filed findings (2)
+✓ (S1) "stall" — and the lane still counts as not reviewed
+✓ (S1) "stall" — and the dispatch is not reported as a success
+✓ (S1) "stall" — the row says it never gave a verdict (not reviewed — ended by stall with no verdict; 2 finding(s) kept)
+✓ (S1) the child did file two findings before "child-bound" ended it
+✓ (S1) a lane killed by "child-bound" keeps its two filed findings (2)
+✓ (S1) "child-bound" — and the lane still counts as not reviewed
+✓ (S1) "child-bound" — and the dispatch is not reported as a success
+✓ (S1) "child-bound" — the row says it never gave a verdict (not reviewed — no verdict within its 30-min bound (the review budget or the cycle deadline); ended, not retried)
+✓ (S1b) "token-budget" keeps its findings as before (2)
+✓ (S1b) "loop" keeps its findings as before (2)
+✓ (S1b) "review-skill-reread" keeps its findings as before (2)
+✓ (S2) child-bound still keeps its findings (1)
+✓ (S2) child-bound still blocks the lane
+✓ (S2) child-bound still names the bound in minutes
+✓ (S3) a silent killed lane keeps nothing
+✓ (S3) and stays blocked
+✓ (S4) the failed-path judgement itself is unchanged for other causes
+✓ (S4) the bound name reaches the lane row
+✓ (S4) with the turns it spent
+✓ (S4) the row prints turns, tokens and the bound ( [cut short by token-budget: 359 turns · 60.20M tokens · 60.00M token budget — said: "I'll start by orienting on the repo."; findings kept])
+✓ (S4) and the message it was holding, beside 'findings kept'
+✓ (S6) an uncut lane gains no suffix
+✓ (S7) a round holding a bounded lane is still incomplete — never approved
+✓ the stop records that it ended this child
+✓ an existing cause keeps the result
+✓ …and the child stays failed — the stop does not resurrect it
+✓ …and no clean end is stamped on a killed child
+✓ …and the frozen text is not folded in
+✓ …and no attribution line is claimed for the stop
+✓ …and exactly one warning is traced
+✓ the warning names both the accepted verdict and the cause that won (got: reviewer bounds: the post-verdict stop had accepted "ISSUES_FOUND" but cause child-bound ended the child; the existing cause stands)
+✓ with no cause on the result the clean end is still stamped
+✓ no stop while a killing bound is armed ()
+✓ …and the stop records no verdict for that child
+✓ …and never claims to have ended it
+✓ with no bound armed the stop still ends the child (armBound,completePrompt,kill)
+✓ …and records the verdict it stopped on
+✓ a stopped-by-verdict outcome with no recorded verdict does not replace the text
+✓ …stamps no reviewStopReason, records no attribution line
+✓ …and does not resurrect `ok`
+✓ …and writes no stderr
+✓ …but traces the mismatch (warn-not-drop)
+✓ the warning names what is missing (got: reviewer bounds: the post-verdict stop reported ending a child without a readable verdict (no recorded verdict status) — leaving the collapsed reply and the result's own ok alone)
+
+exit 0
+✓ the reviewer brief carries the four-line menu
+✓ …printed at column 0, so copying one line verbatim is a signature (AC4)
+✓ a menu-echoing message ends nothing and kills nothing
+✓ …and records no verdict
+✓ a fenced example verdict ends nothing
+✓ …and records no verdict
+✓ the real verdict after the quotation still arms, closes stdin and kills (armBound,completePrompt,kill)
+✓ a verdict in a message that also made a tool call ends nothing
+✓ …and records no verdict
+✓ a fired stop replaces an empty collapse with the frozen accumulation
+✓ …so parseVerdict(result.text) equals the stop's status (an empty collapse)
+✓ a fired stop replaces the no-output placeholder with the frozen accumulation
+✓ …so parseVerdict(result.text) equals the stop's status (the no-output placeholder)
+✓ a fired stop replaces the thinking-only placeholder with the frozen accumulation
+✓ …so parseVerdict(result.text) equals the stop's status (the thinking-only placeholder)
+✓ a fired stop replaces a collapsed reply carrying another verdict with the frozen accumulation
+✓ …so parseVerdict(result.text) equals the stop's status (a collapsed reply carrying another verdict)
+✓ a parsed verdict is available to the fold
+✓ …but the stop has not fired (nothing was ended)
+✓ an unfired stop leaves the collapsed reply alone
+✓ …and stamps no reviewStopReason, no attribution line
+✓ …and writes no stderr
+✓ a fired stop with nothing accumulated keeps the collapsed text
+✓ …but records no clean end (no reviewStopReason) for a blank reply
+✓ …and leaves the result's own ok untouched
+✓ …warns exactly once
+✓ …and the warning names the accepted status and that the reply was blank (got: reviewer bounds: the post-verdict stop reported ending a child without a readable verdict (accepted "APPROVED" from a blank reply) — leaving the collapsed reply and the result's own ok alone)
+✓ …and emits no stderr attribution line
+✓ the stop reports itself as ended
+✓ the status that ended the child is the status parseVerdict reads back
+✓ …and the findings the reviewer wrote reach the loop, not just the token
+✓ (5) control: while the child lives the stop arms, closes stdin and ends it (got armBound,completePrompt,kill)
+✓ (5) control: and records the end the fold reads
+✓ (5) an exited child is not completed or killed by the stop (got nothing)
+✓ (5) …and the fold's single gate stays shut, so no clean end is stamped on a dead child
+✓ (5) canary: the same event IS an accepted verdict when nothing gates it (status ISSUES_FOUND)
+✓ (5) …so the fold leaves the collapsed reply and the result's own ok alone, untraced
+
+exit 0
+✓ a post-verdict-stopped reviewer yields ok:true
+✓ …and NO killCause at all
+✓ …with reviewStopReason carrying the stop
+✓ the verdict is parsed from the result text the stop preserved
+✓ the result text is the accumulated reply, replacing the no-output placeholder
+✓ failedByKill is false for a stopped reviewer
+✓ endedAtVerdictStop names the clean end
+✓ describeOutcome reports a clean end, not FAILED (got "finished (stopped after its verdict)")
+✓ …and no FAILED badge anywhere in the headline
+✓ …and the report line names it (got "finished (stopped after its verdict)")
+✓ an ordinary finished child keeps the plain headline
+✓ …and a kill cause another pass named still outranks the clean end in the headline
+✓ the single-dispatch report line carries the stop headline
+✓ the adversarial loop reads a stopped reviewer as success (got "success")
+✓ the step router never reads a clean end as a self-kill (got "crashed")
+✓ …and never promotes it into a cap-kill record
+✓ a cause-less failed tail is judged, not silently excused by a stop row
+✓ killDetail renders nothing for a cause-less tail
+✓ the re-read cause still names its own knob
+✓ the stop never arrives wearing a killCause
+✓ the re-read kill still names its cause
+✓ …and still counts as a kill
+✓ …and says how many reads cost it
+✓ …and is not a clean end
+✓ the earlier cause wins the result
+✓ …and no attribution line is claimed for the discarded kill
+✓ …and exactly one warning is traced
+✓ the warning names both causes (got: reviewer bounds: the re-read cap reached 7 skill reads but another cause ended the child first (child-bound); the existing cause stands)
+✓ no arming at 1 reads — the steer is advisory
+✓ no arming at 2 reads — the steer is advisory
+✓ no arming at 3 reads — the steer is advisory
+✓ no arming at 4 reads — the steer is advisory
+✓ the (N+1)-th read only steers (steer)
+✓ the (N+2)-th read arms then kills (steer,armBound,kill)
+✓ the stop records the end, then arms, closes stdin and kills (armBound,completePrompt,kill)
+✓ …and records no kill cause whatsoever
+✓ no stop while the child has reported (its answer is in flight)
+✓ no stop while the segment will retry (that reply is about to be replayed)
+✓ no stop while a killing bound is armed ()
+✓ the count still counts while a bound is armed
+✓ an armed killing bound means no arm, no kill and no steer ()
+✓ …and the un-armed guard still arms and kills (steer,armBound,kill)
+✓ adversarial-developer + verdictStop gets the stop
+✓ adversarial-developer WITHOUT the flag gets no stop (the plan gap gate's shape)
+✓ a READY verdict from the gate protocol records no verdict
+✓ …and never reports having ended a child
+✓ a lens child gets no stop even with the flag set
+✓ …and still gets the re-read cap from its skill path
+✓ a developer child gets neither bound
+✓ a fresh stop reports no verdict, typed as VerdictStatus
+✓ a blank frozen reply stamps no reviewStopReason
+✓ …and the collapsed reply
+✓ …and ok are all left as the spawn set them
+✓ …and warns exactly once
+✓ the warning names the accepted status and the blank reply (got: reviewer bounds: the post-verdict stop reported ending a child without a readable verdict (accepted "APPROVED" from a blank reply) — leaving the collapsed reply and the result's own ok alone)
+✓ …and emits no "ended the reviewer at its VERDICT marker" line
+
+exit 0
+✓ prose without a verdict does not stop
+✓ a turn with tool calls and no verdict does not stop
+✓ a parseable VERDICT stops the child at that message
+✓ the parsed verdict is the one the reviewer wrote
+✓ the stop is sticky
+✓ parseVerdict on the result equals the live parse (one source of truth)
+✓ the stop's status IS readEnumMarker over the same string
+✓ the built prompt carries the four-line menu (4)
+✓ canary: a menu line the reviewer copies verbatim sits at column 0, so it is a signature it can sign: VERDICT: APPROVED
+✓ …and the loop reads a copied menu line as a verdict (VERDICT: APPROVED)
+✓ canary: a menu line the reviewer copies verbatim sits at column 0, so it is a signature it can sign: VERDICT: MINOR_OBSERVATIONS
+✓ …and the loop reads a copied menu line as a verdict (VERDICT: MINOR_OBSERVATIONS)
+✓ canary: a menu line the reviewer copies verbatim sits at column 0, so it is a signature it can sign: VERDICT: ISSUES_FOUND
+✓ …and the loop reads a copied menu line as a verdict (VERDICT: ISSUES_FOUND)
+✓ canary: a menu line the reviewer copies verbatim sits at column 0, so it is a signature it can sign: VERDICT: CRITICAL_ISSUES_FOUND
+✓ …and the loop reads a copied menu line as a verdict (VERDICT: CRITICAL_ISSUES_FOUND)
+✓ the VERBATIM menu from the reviewer brief does not stop
+✓ …and records no verdict
+✓ the shared reader accepts each menu line on its own (APPROVED,MINOR_OBSERVATIONS,ISSUES_FOUND,CRITICAL_ISSUES_FOUND)
+✓ a quoted template plus one example line does not stop
+✓ the real marker in a later message stops
+✓ …with the value the reviewer actually wrote
+✓ parseVerdict agrees with the live stop on a reply that quoted the menu
+✓ a verdict inside a fenced block does not stop
+✓ …and records no verdict
+✓ …and the child keeps reviewing afterwards
+✓ no verdict after more prose turns
+✓ a verdict after a CLOSED fence in the same block stops
+✓ …with the value outside the fence
+✓ a verdict under an unclosed fence does not stop
+✓ a message whose last text block is a verdict but which also contains a toolCall does not stop
+✓ …and records no verdict
+✓ the same verdict tool-free does stop
+✓ …and records ISSUES_FOUND
+✓ parseVerdict on the accumulation matches the stop
+✓ a verdict in an earlier text block does not stop
+✓ …and records no verdict
+✓ a message whose last text block is the verdict stops, with findings above it
+✓ …with the value in the closing block
+✓ the earlier block is still in the reply handed to parseVerdict
+✓ a closing block that weighs two verdicts does not stop
+✓ …and records no verdict
+✓ one value does stop
+✓ an out-of-enum VERDICT value does not stop
+✓ a bare VERDICT does not stop
+✓ no verdict recorded for an unparseable marker
+✓ the em-dash form the tolerant reader does not match does not stop
+✓ the parseable form does stop
+✓ CRITICAL is recognised
+✓ the bold inline form stops
+✓ the heading form stops
+✓ an errored assistant message never triggers the stop
+✓ …and contributes no verdict
+✓ an aborted assistant message never triggers the stop
+✓ a non-assistant message never triggers the stop
+✓ prose alone never stops
+✓ the verdict in a closing block stops the child
+✓ the RESULT is the whole accumulated reply, not the scanned block
+✓ parseVerdict over the full accumulation agrees with the stop
+✓ 30 tool-call-only turns find no verdict and stop nothing
+✓ a refused marker does not stop a later message either
+✓ PI_ENSEMBLE_DISPATCH_CAPS=0: the verdict does not stop the child
+✓ …records no verdict…
+✓ …yet still accumulates the reply the loop will parse
+✓ with the caps on, it stops again
+
+exit 0
+✓ (A1) steer then end, in that order, on one repeated message (steer@3,kill@5)
+✓ (A1) both flags recorded
+✓ (A1) the counter keeps counting after the end (9)
+✓ (A1) the repeated message is kept for the record
+✓ (A1b) one steer and one end, ever (1/1)
+✓ (A1c) distinct tool calls never reset the unchanged-text counter (steer,kill)
+✓ (A1d) a converging reviewer is not steered or ended ()
+✓ (A1d) its counter never moved
+✓ (A1e) the first stall earns the steer (steer)
+✓ (A1e) a child that starts reporting again is not ended by the old stall ()
+✓ (A1f) an errored turn never advances the bound ()
+✓ (A1k) two alternating messages never reach the steer or the end (never)
+✓ (A1k) a different text resets the counter, so it never moved
+✓ (A1l) silent turns do not advance the counter (2 unchanged, nothing)
+✓ (A1l) the held sentence still earns its steer across the gap
+✓ (A1l) and still earns its end (60 turns of tools hid nothing)
+✓ (A1l) silent turns do not reset it to a repeat of the abandoned sentence (0)
+✓ (A1g) the steer demands a report from what the child already read
+✓ (A1h) both windows default to 60 turns
+✓ (A1h) unset knobs read 60 and 60
+✓ (A1h) both windows are the operator's own
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_REPEAT_STEER_TURNS="0" is not a positive integer of turns — using 60
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_REPEAT_KILL_TURNS="0" is not a positive integer of turns — using 60
+✓ (A1h) a zero window falls back to the default, never an immediate end
+✓ (A1i) both reviewer roles carry the bound
+✓ (A1i) no other role is bounded
+✓ (A1j) caps off: nothing of ours ends the child ()
+✓ (A1) nested reads counted at all (4 — was 0 before #1847)
+✓ (A1) the (N+1)-th nested read is reachable: steer due
+✓ (A1) every nested read advanced the same counter
+✓ (A1) the (N+2)-th nested read kills — the cap now sees codemode
+✓ (A1) canary: a guard that saw no read at all does not kill
+✓ (A2) nested read and nested bash both count
+✓ (A2) …and together they reach the kill
+✓ (A3) none of the near-miss nested shapes advance the counter
+✓ (A3) …and none of them kill
+✓ (A3) canary: the real nested read still counts in this guard
+✓ (A4) the nested predicate credits a read of the skill
+✓ (A4) …and refuses a write to it (a mutation trap for a matcher that only looked at path)
+✓ (A4) a top-level tool_execution_start is not a nested start, so the feed never double-counts it
+✓ (A4) …and the nesting gate is real, not always-true: the same event WITH a parentToolCallId counts
+✓ (A4) no candidate list, no count (the guard's inactive shape)
+✓ (A4) a nested `edit` is refused on its tool name, before any tokenising
+✓ (A4) a nested `write` is refused on its tool name, before any tokenising
+✓ (A4) a nested `multiedit` is refused on its tool name, before any tokenising
+✓ (A4) a nested `codemode` is refused on its tool name, before any tokenising
+✓ (A4) a nested `grep` is refused on its tool name, before any tokenising
+✓ (A4) a nested `ls` is refused on its tool name, before any tokenising
+✓ (A4) a nested `(no toolName)` is refused on its tool name, before any tokenising
+✓ (A4) …and a nested bash reader verb still counts (the gate admits, the predicate decides)
+✓ (A4) a nested `Read` (mixed case) still counts, matching the message path's lowercasing
+✓ (A5) the parent codemode toolCall block is not itself a read
+✓ (A5) each nested read counts once — no per-parent dedup, no double feed
+✓ (B1) the (N+1)-th read steered before the segment ended
+✓ (B1) …with its own cause, not a generic one
+✓ (B1) the kill still lands after the segment's agent_end (the old suppression is gone)
+✓ (B1) …exactly once, however many reads follow (1)
+✓ (B2) the (N+1)-th read steers while the child lives
+✓ (B2) an exited child is never killed by the re-read cap
+✓ (B2) …and no bound arms for a child that already ended
+✓ (B2) …and no further steer is written to a stdin that is gone (#1847)
+✓ (B3) mixed stream counted 3 reads on both feeds
+✓ (B3) a child that stays at the allowance is never steered or killed ()
+
+exit 0
+✓ default allowance is 3 (PI_ENSEMBLE_REVIEW_SKILL_READS=3)
+✓ the alternating shape counted 3 reads
+✓ N reads: never steered (the healthy run)
+✓ N reads: never killed
+✓ the (N+1)-th read steers once
+✓ the steer names what it stopped (the skill file), not a generic wrap-up
+✓ the steer is sent once, not on every later read
+✓ the (N+2)-th read kills
+✓ count reached 5
+✓ reads of another skill's SKILL.md are never counted
+✓ and so never steer or kill
+✓ a read of the skill DIRECTORY does not count as loading it
+✓ a sibling file inside the skill dir does not count
+✓ grep/rg/ls/echo over the skill file are not counted as reads
+✓ a reader verb inside a compound command counts
+✓ cat/head/read all count through the same predicate
+✓ #1847: the kill no longer reads a reported-flag at all — the guard has none
+✓ …the count is still the operator's evidence
+✓ PI_ENSEMBLE_DISPATCH_CAPS=0 makes the re-read cap inert
+✓ …no steer, no kill
+✓ no driver-supplied skill path = no cap (nothing to count against)
+✓ N=1: one read is allowed
+✓ N=1: the 2nd read steers
+✓ N=1: the 3rd read kills
+✓ PI_ENSEMBLE_REVIEW_SKILL_READS="" resolves to 3, never to 0
+✓ "": a first read is never a violation
+✓ PI_ENSEMBLE_REVIEW_SKILL_READS="   " resolves to 3, never to 0
+✓ "   ": a first read is never a violation
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS="0" is not a positive integer — using 3
+✓ PI_ENSEMBLE_REVIEW_SKILL_READS="0" resolves to 3, never to 0
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS="0" is not a positive integer — using 3
+✓ "0": a first read is never a violation
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS="-2" is not a positive integer — using 3
+✓ PI_ENSEMBLE_REVIEW_SKILL_READS="-2" resolves to 3, never to 0
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS="-2" is not a positive integer — using 3
+✓ "-2": a first read is never a violation
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS="2.5" is not a positive integer — using 3
+✓ PI_ENSEMBLE_REVIEW_SKILL_READS="2.5" resolves to 3, never to 0
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS="2.5" is not a positive integer — using 3
+✓ "2.5": a first read is never a violation
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS="abc" is not a positive integer — using 3
+✓ PI_ENSEMBLE_REVIEW_SKILL_READS="abc" resolves to 3, never to 0
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS="abc" is not a positive integer — using 3
+✓ "abc": a first read is never a violation
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS="NaN" is not a positive integer — using 3
+✓ PI_ENSEMBLE_REVIEW_SKILL_READS="NaN" resolves to 3, never to 0
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS="NaN" is not a positive integer — using 3
+✓ "NaN": a first read is never a violation
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS="Infinity" is not a positive integer — using 3
+✓ PI_ENSEMBLE_REVIEW_SKILL_READS="Infinity" resolves to 3, never to 0
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS="Infinity" is not a positive integer — using 3
+✓ "Infinity": a first read is never a violation
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS=200 exceeds the 50-read ceiling — using 50
+✓ PI_ENSEMBLE_REVIEW_SKILL_READS="200" resolves to 50, never to 0
+[pi-rukas] WARN PI_ENSEMBLE_REVIEW_SKILL_READS=200 exceeds the 50-read ceiling — using 50
+✓ "200": a first read is never a violation
+✓ a valid integer override is honoured
+✓ a malformed toolCall block counts as nothing and does not throw
+✓ a stdin echo and an errored assistant turn are not reads
+
+exit 0
+✓ a GLM reply still stops on its verdict
+✓ the placeholder never reaches result.text
+✓ …nor the repr-of-null spelling
+✓ …while the real prose survives
+✓ a non-GLM reply keeps a literal None block
+✓ an oversized prose stream stops nothing
+✓ the accumulation is capped at the budget (262113 > 262144)
+✓ …and keeps the HEAD of the reply
+✓ the verdict after the budget still stops the child
+✓ …and the matched closing block is kept past the budget (+31)
+✓ …as the only block ever appended past it (+31)
+✓ a close that fits never passes the cap (-8131)
+✓ …and the frozen reply parses to the verdict that ended the child
+✓ the head fills the budget (262113)
+✓ a verdict with no room left still stops
+✓ …and is appended whole past the cap, not dropped and not truncated (+31)
+✓ …so the frozen reply and the stop agree
+✓ an oversized closing block still stops the child
+✓ …and is kept whole, not truncated to an unreadable prefix
+✓ …so the frozen reply and the stop agree even there
+✓ …with the cap exceeded by that block alone (303093)
+✓ the same verdict is recognised by a stop under the budget
+✓ …well inside the budget
+✓ an unfinished APPROVED reply has no verdict yet
+✓ the accumulation has filled the cap and still has room for the close (262093 of 262144)
+✓ a verdict alongside a tool call still stops nothing ()
+✓ the APPROVED verdict ends the child
+✓ …and records the clean end
+✓ parseVerdict reads a verdict out of the frozen reply past the budget (APPROVED)
+✓ …and it is the status that ended the child (APPROVED vs APPROVED)
+✓ the freeze never exceeds the budget when there was room (262129)
+✓ an unfinished MINOR_OBSERVATIONS reply has no verdict yet
+✓ the accumulation has filled the cap and still has room for the close (262093 of 262144)
+✓ a verdict alongside a tool call still stops nothing ()
+✓ the MINOR_OBSERVATIONS verdict ends the child
+✓ …and records the clean end
+✓ parseVerdict reads a verdict out of the frozen reply past the budget (MINOR_OBSERVATIONS)
+✓ …and it is the status that ended the child (MINOR_OBSERVATIONS vs MINOR_OBSERVATIONS)
+✓ the freeze never exceeds the budget when there was room (262139)
+
+exit 0
+✓ (1) only the child's own two calls and the one nested submission are tool uses (got ["bash","codemode","submit_tests"])
+✓ (2) a nested `read` never enters toolUses — the filter, not the transcript, is what keeps it out
+✓ (2) a nested `edit` never enters toolUses — the filter, not the transcript, is what keeps it out
+✓ (2) and the child's nested test runs are not counted as its own bash calls (got 1)
+✓ (3) toolResults still carries only the parent results (got ["bash","codemode"])
+✓ (3) and no nested row pretends to be a result Pi accepted
+✓ (4) the submissions are credited in Pi's record order, between the calls that were not (got ["codemode","submit_tests","submit_tests"])
+✓ (4) with the arguments each call carried (got [{"criterionId":"AC2","testFiles":["tests/AC2.test.sh"]},{"criterionId":"AC3","testFiles":["tests/AC3.test.sh"]}])
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-mut-stdin-probe-2954.ts
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-plan-tool-results-channel.ts
+TIME 1 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-retried-request-call-identity-2782.ts
+TIME 1 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-retried-request-retention-2782.ts
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-retried-request-tool-calls-2782.ts
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-bounded-salvage.ts
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-clean-end-authority.ts
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-post-verdict-freeze.ts
+TIME 1 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-post-verdict-result.ts
+TIME 1 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-post-verdict.ts
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-repeat-bound.ts
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-skill-reread-1847.ts
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-skill-reread.ts
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-verdict-accumulator.ts
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-spawn-collapse-nested-filter.ts
+SLOWEST: top 15 of 15 (N=30)
+TIME 1 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-retried-request-call-identity-2782.ts  pass
+TIME 1 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-retried-request-retention-2782.ts  pass
+TIME 1 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-post-verdict-result.ts  pass
+TIME 1 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-post-verdict.ts  pass
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-mut-stdin-probe-2954.ts  pass
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-plan-tool-results-channel.ts  pass
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-retried-request-tool-calls-2782.ts  pass
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-bounded-salvage.ts  pass
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-clean-end-authority.ts  pass
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-post-verdict-freeze.ts  pass
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-repeat-bound.ts  pass
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-skill-reread-1847.ts  pass
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-skill-reread.ts  pass
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-review-verdict-accumulator.ts  pass
+TIME 0 /var/tmp/pi-rukas-dev-2969h.IfBtoC/clone/extension/smoke-tests/test-spawn-collapse-nested-filter.ts  pass
+TOTAL wall 2  sum 4  max 1
