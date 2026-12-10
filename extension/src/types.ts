@@ -1,4 +1,5 @@
 import type { AdversarialVerdictStatus } from "./dispatch-classification.ts";
+import type { BoundedBound } from "./spawn-repeat-bound.ts";
 import type { FixerBoundSource } from "./work-driver-fixer-bound.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 
@@ -284,15 +285,7 @@ export interface DispatchResult {
    * hundred characters: it is a display string for the operator, never parsed.
    */
   boundedPartial?: {
-    bound:
-      | "repeat"
-      | "child-bound"
-      | "inactivity"
-      | "tool-inactivity"
-      | "no-progress"
-      | "stall"
-      | "token-budget"
-      | (string & {});
+    bound: BoundedBound;
     /** Assistant turns the child ran before it was ended. */
     turns: number;
     /** Cumulative tokens it had spent (input + output + cache, as `RunningState` counts them). */

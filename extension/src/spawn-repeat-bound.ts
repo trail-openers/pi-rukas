@@ -148,11 +148,20 @@ const STALLED_LANE_ENDS: readonly DispatchResult["killCause"][] = [
   "stall",
 ];
 
+/** The names `boundedPartial.bound` may carry (types.ts): what ended the child.
+ *  Derived here, once, from the two sets that already own the vocabulary —
+ *  `REPEAT_BOUND_NAME` from `review-repeat-detector.ts` and the stalled-lane ends
+ *  below — plus `token-budget`, whose record is the AC4 disclosure even though it is
+ *  NOT a stalled lane. An open `string` arm let a typo name a bound that no bound
+ *  ever stamps, and the report printed it to the operator as a harness decision. */
+export type BoundedBound =
+  | typeof REPEAT_BOUND_NAME
+  | (typeof STALLED_LANE_ENDS)[number]
+  | "token-budget";
+
 export function boundedLaneEnd(cause: DispatchResult["killCause"] | undefined): boolean {
   return cause !== undefined && STALLED_LANE_ENDS.includes(cause);
 }
-
-type BoundedBound = NonNullable<DispatchResult["boundedPartial"]>["bound"];
 
 /** Which run bound ended this child, from the cause the attribution passes wrote;
  *  undefined when none of them did. The members are the ones a bound ENDS a child
