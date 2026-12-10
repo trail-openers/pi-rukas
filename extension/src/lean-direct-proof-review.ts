@@ -282,6 +282,17 @@ export async function directProofReview(
         laid = new Map();
       }
       total = read.shaped;
+      // The kept findings are DISCLOSED as unproven: nothing ran them, and a reading of the
+      // step's precision must not count one as proven. `unjudged` still says the whole review
+      // stopped short of its checks.
+      judged = stated.map((finding) => ({
+        finding,
+        verdict: {
+          proven: false,
+          notRun: true,
+          why: `ended by the ${String(result.boundedPartial?.bound)} bound before its check ran`,
+        },
+      }));
       return incomplete(boundEnd);
     }
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
