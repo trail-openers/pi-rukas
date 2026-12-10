@@ -137,6 +137,7 @@ async function scratch(): Promise<string> {
     repo,
     timings,
   );
+  const after = await readdir(keptSpecDir(repo));
   assert(created.length === 1, `the gap filing made one create (${created.length})`);
   assert(
     first.result?.filingFailure?.reason === "created-comment-failed",
@@ -148,7 +149,9 @@ async function scratch(): Promise<string> {
   );
 
   const { readFile } = await import("node:fs/promises");
-  const after = await readdir(keptSpecDir(repo));
+  // A restored kept file is renamed back with a FRESH run suffix (`claimKeptSpec`
+  // consumes the claimed copy), so it is found by what it holds, not by the name it
+  // had before the confirm.
   const survivor = after.find((n) => !n.startsWith(CLAIM_PREFIX));
   assert(
     survivor !== undefined,
@@ -171,7 +174,10 @@ async function scratch(): Promise<string> {
   );
 
   // The load-bearing half: the rerun refuses rather than filing a duplicate of an
-  // issue that already exists.
+  // issue that already exists. The refusal is what must not consume the bytes: the
+  // claim step renames the file away, and a refusal of a CLAIMED file must put it
+  // back the way the failed-create and label-gate refusals already do — otherwise the
+  // operator follows the report to a file that is gone.
   const second = await confirmVerbatim(
     gitState(repo),
     cacheInputs(),
@@ -190,8 +196,8 @@ async function scratch(): Promise<string> {
   );
   const still = await readdir(keptSpecDir(repo));
   assert(
-    still.includes(survivor ?? "(gone)"),
-    `and the refusal did not consume the bytes the report names (${still.join(", ")})`,
+    survivor !== undefined && still.includes(survivor),
+    `row: the refusal left the bytes the report names on disk (${still.join(", ")})`,
   );
 }
 

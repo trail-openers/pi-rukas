@@ -400,7 +400,10 @@ async function settle(
   // The issue EXISTS, so the file is not a rerun's source — re-filing would
   // duplicate it. It is still named, because it holds the full text the comment
   // was meant to carry, and a reader with the report and nothing else can post it.
-  return { ...reported, url: issue.url, number: issue.number };
+  // The kept path is carried on this arm too: the filing did not discard the file
+  // (there is nothing to recover, but there is everything to post), so without this
+  // the report would name no path for the one complete copy of the full spec.
+  return { ...reported, url: issue.url, number: issue.number, keptSpec: kept };
 }
 
 /** The classified create failure, with the kept-spec path it must name. */

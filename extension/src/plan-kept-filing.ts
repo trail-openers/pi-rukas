@@ -90,6 +90,11 @@ export async function fileKeptSpec(
   // filing unguarded — an unguarded filing is the duplicate this is for.
   const claim = await openKeptClaim(repoRoot, suffix, kept.title);
   if (claim === "in-flight") {
+    // Nothing was filed and nothing will be by this call, so the bytes go back
+    // UNCONSUMED under the name they had: they are claimed, not read-and-deleted, and
+    // the filing that owns the marker is the one that will answer for them. The report
+    // this refusal returns names this path, so it has to exist.
+    await restoreKeptSpec(file, kept);
     return keptRefusal(
       input,
       finishTimings,
@@ -100,7 +105,7 @@ export async function fileKeptSpec(
   }
   if (claim === "no-marker") {
     await discardKeptClaim(repoRoot, suffix, kept.title);
-    await restoreKeptSpec(file, kept);
+    await restoreKeptSpecUnderFreshName(file, kept);
     return keptRefusal(
       input,
       finishTimings,
@@ -129,13 +134,26 @@ export async function fileKeptSpec(
     labels,
     claimSuffix: suffix,
   });
-  // Both markers go whichever way the create answered: a claim left standing after a
-  // FAILED create would make the very rerun this path exists to enable refuse itself
-  // as concurrent, and a filing that landed needs no claim — its bytes are on the
-  // forge, and its `.filed` row is what refuses a later confirm.
+  // The markers go by the OUTCOME, not by the url: `fileIssue` answers a url on the
+  // `created-comment-failed` arm as well, and there the report tells the operator to
+  // POST THE KEPT TEXT as the issue's first comment and NOT to re-file — so those
+  // bytes must still exist. A claim left standing after a genuinely FAILED create
+  // would make the very rerun this path exists to enable refuse itself as concurrent.
   await discardKeptClaim(repoRoot, suffix, kept.title);
-  if (url !== undefined) await markKeptFiled(repoRoot, suffix, kept.title);
-  else await restoreKeptSpec(file, kept);
+  // Where the bytes live after this call, for the report: `claimKeptSpec` renamed the
+  // claimed copy away, so a restoration lands at a fresh name and the result must
+  // name THAT path — the report points the operator at the only complete copy of the
+  // full text, and a pointer to the claimed (now removed) name is a dead link.
+  let restoredTo: string | undefined;
+  if (failure?.reason === "created-comment-failed") {
+    // An issue exists and carries the contract, so a second confirm must not file a
+    // second one: the filed marker goes. And the full text is missing from the ticket,
+    // so the kept file goes back — it is what the report names as the only complete
+    // copy of it.
+    await markKeptFiled(repoRoot, suffix, kept.title);
+    restoredTo = await restoreKeptSpecUnderFreshName(file, kept);
+  } else if (url !== undefined) await markKeptFiled(repoRoot, suffix, kept.title);
+  else restoredTo = await restoreKeptSpecUnderFreshName(file, kept);
   return buildPlanResult({
     type: classifyPlanType(input.descriptor, input.type),
     title: kept.title,
@@ -146,7 +164,7 @@ export async function fileKeptSpec(
     issueUrl: url,
     issueNumber,
     filingFailure: failure,
-    keptSpec: file,
+    keptSpec: restoredTo ?? file,
     timings: finishTimings(),
   });
 }
@@ -208,6 +226,31 @@ async function restoreKeptSpec(file: string, kept: { title: string; spec: string
   ).catch((err: unknown) =>
     trace(`plan-kept-filing: kept spec could not be restored (${(err as Error).message})`),
   );
+}
+
+/**
+ * Put a kept file back under a fresh suffix, after a filing that reached the forge.
+ *
+ * `claimKeptSpec` renames the file away and removes the claimed copy, so the path
+ * this run claimed no longer exists. Writing it back under THIS run's suffix would
+ * leave a file whose name says a filing that already answered still has bytes to
+ * file, and a rerun of the same descriptor would pick those up as an untouched draft.
+ * A fresh suffix keeps the title scan finding them while the name stops claiming a run
+ * that has already been to the forge.
+ */
+async function restoreKeptSpecUnderFreshName(
+  file: string,
+  kept: { title: string; spec: string },
+): Promise<string> {
+  const dir = file.slice(0, file.lastIndexOf("/"));
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  const dash = name.lastIndexOf("-");
+  const suffixTail = planRunSuffix();
+  const fresh =
+    dash < 0 ? `${name}.${suffixTail}.json` : `${name.slice(0, dash + 1)}${suffixTail}.json`;
+  const path = join(dir, fresh);
+  await restoreKeptSpec(path, kept);
+  return path;
 }
 
 /** Remove this filing's own claim marker. Best-effort, and never blocks the report. */
