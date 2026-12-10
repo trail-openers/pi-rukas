@@ -528,7 +528,7 @@ async function seat(
   };
   const r = await direct(dispatch);
   wtRef = r.wt;
-  const reason = r.outcome?.reason ?? "";
+  const reason = (r.outcome?.reason ?? "") + (r.threw?.message ?? "");
   assert(
     r.outcome?.kind === "error" && /moved/.test(reason),
     `(S9) a bound end that moved the reviewed ref reports the moved ref (${reason.slice(0, 140)})`,
