@@ -79,6 +79,71 @@ No environment-only red was encountered in the batches above.
 3. The bound-end salvage drops the filed findings (`stated: []` in
    `lean-direct-proof-review-bound-end.ts`) → the kept-finding record row goes red.
 
+## Review round 1
+
+lens ISSUES_FOUND (1 HIGH: the bound-end salvage had no bound — it ran `proofReplyEvidence` over
+the child's whole accumulated reply, read every untracked check file, and let the reason grow with
+the finding count); attack ISSUES_FOUND (the `reviewerSeat` pass-through at
+`lean/review-deps.ts:48` was unobserved — deleting it left every suite green). Fixed in:
+
+- `905b8f8a` — the salvage caps `stated`/`judged` at `PROOF_MAX_FINDINGS` (CRITICAL first, the run
+  path's own ordering), reads at most the cap of check files, and composes a disclosure of
+  `BOUND_END_DISCLOSURE_ROWS` rows plus one `+K more` clause under a character ceiling; `total`
+  still counts every shaped line, so `findings`/`proven`/`unproven` stay truthful about what it
+  dropped. Same commit: the "(steered once, then ended)" clause is emitted only for
+  `REPEAT_BOUND_NAME` — the only bound whose escalation steers — while `inactivity` and
+  `token-budget` keep their `key=value` tokens without claiming a steer that never landed.
+- `10d10ed5` / `15ef5a20` / `5dae4ada` — the rows, read through the bound-end arm (a bound-ended
+  reply has no `REVIEW: DONE`, so the run path's cap cannot answer for them): the cap observed on
+  the outcome counts, the reason, the `.pi/lean-state` record, the `trackedAt` probes and — through
+  a spy at `readChecks` — the check-file READ itself.
+- item 2, also `905b8f8a`: the bound-end arm now reads `moved()` **before** it salvages and returns
+  the existing moved-ref `incomplete(afterChild)`, because a bound end sets no `killCause` and
+  leaves `ok` true by design, so neither of the step's two guards can see a moved ref either. A
+  bound end on a clean ref is still a plain bound end (every other row holds that). Row (S9).
+- `e7844eb4` — `test-lean-review-deps-seat-flag.ts` drives the real `reviewDeps(...).dispatch`
+  against an injected `spawnSpecialist` and reads the `SpawnOptions` it was handed: (R1) with
+  `{reviewerSeat: true}` the object carries `reviewerSeat === true`; (R2) without the flag it
+  carries none. Red on the deleted-line mutant.
+- `ac43fa8a` / `fb5f5c8f` — the seat suite passed the §12 cap, so the bound-end rows split to
+  `test-lean-proof-bound-end-salvage.ts` along the seam the review named (412 / 237 lines), with
+  the shared reply/bound fixture in `lib/lean-proof-seat-shared.ts`; the moved-ref fixture names
+  the repo it moves with `-C` rather than inheriting the test's cwd.
+- `4d04517d` — item 5: `isRepeatBoundedRole` was a one-line alias of `isReviewerRole` with no
+  production caller left (only the two (A1i) rows in `test-review-repeat-bound.ts`, now reading
+  `isReviewerRole` directly — 3 changed lines, under the skip bar), and the seat suite's unused
+  `boundedEnd()` helper is gone.
+
+**Skipped (disclosed, not done), per the brief:** dedup of the unreadable-reply arm read;
+relocating the docs row; narrowing `isBoundedReviewerSeat` to developer roles; `trackedAt`
+batching; per-file `catch` traces in the salvage.
+
+### Gates run (round 1 fix wave, all green)
+
+- `tsc --noEmit -p tsconfig.json` and `-p tsconfig.smoke-tests.json` — clean
+- `bun run check` (biome, `src/`) — clean
+- `test-file-size-limit.ts` (whole repo, 500-line cap), `test-lean-size-cap.ts`,
+  `test-lean-unused-code.ts` — pass
+- `test-lean-proof-seat-bound.ts`, `test-lean-proof-bound-end-salvage.ts`,
+  `test-lean-review-deps-seat-flag.ts`, `test-review-repeat-bound.ts`, `test-review-repeat-wire.ts`,
+  `test-review-bounded-salvage.ts`, `test-lens-stalled-lane.ts`, `test-lean-proof-outcome-counts.ts`,
+  `test-headless-inputs.ts`, `test-troubleshooting-cap-entries.ts`,
+  `test-lean-direct-proof-review-reask-guards.ts`, `test-lean-guessed-walls-retired.ts`,
+  `test-lean-project-env-guard.ts`, `test-work-cycle-dispatch-path.ts`,
+  `test-adversarial-classic-criteria-not-derived.ts` — pass
+
+### Mutants observed red (each, then the committed bytes of that ONE file restored)
+
+| mutant | red rows |
+|---|---|
+| `stated = all` (cap removed from the salvage) | record count 9≠6, `trackedAt` probes 18≠12, past-cap findings recorded |
+| `readChecks` handed the child's whole set | "never asked more than the cap (99)", "read landed on exactly the cap (99)" |
+| disclosure rows unbounded and unclipped | kept rows 6>5, no `+K more` clause |
+| moved-ref read removed from the bound-end arm | all three (S9) rows — the drift came back as a plain bound end with `findings=1` |
+| `(steered once, then ended)` emitted for every bound | both non-repeat (S8) rows |
+| `...(o.reviewerSeat …)` line deleted from `review-deps.ts` | (R1) `reviewerSeat === undefined` |
+| spy's `readChecks` forwarding without recording | (S7) "read really happened for the kept ones (0 of 6)" — the spy is not dead code |
+
 ## Provenance
 
 The lean cycle built this branch on a stale base (`58e6ba2f`) while #2943 — the change it depends
