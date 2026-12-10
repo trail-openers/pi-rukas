@@ -8,6 +8,26 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [1.1.0](https://github.com/trail-openers/pi-rukas/compare/v1.0.0...v1.1.0) (2026-12-10)
+
+
+### Features
+
+* **forge:** refuse a path-only body and verify the stored text ([#2946](https://github.com/trail-openers/pi-rukas/issues/2946)) ([997ac59](https://github.com/trail-openers/pi-rukas/commit/997ac59cded62807ace620d84cc0a86e9ca0c3bd))
+* **install:** install the newest release tag, --edge for main ([5506a52](https://github.com/trail-openers/pi-rukas/commit/5506a52966bb2cbd83dd4972478a6d74ed9f5663)), closes [#2919](https://github.com/trail-openers/pi-rukas/issues/2919)
+* **install:** install the newest release tag, --edge for main ([#2934](https://github.com/trail-openers/pi-rukas/issues/2934)) ([5506a52](https://github.com/trail-openers/pi-rukas/commit/5506a52966bb2cbd83dd4972478a6d74ed9f5663))
+
+
+### Bug Fixes
+
+* **lean:** a killed run releases its slot and its child cannot outlive it ([#2961](https://github.com/trail-openers/pi-rukas/issues/2961)) ([1c36c34](https://github.com/trail-openers/pi-rukas/commit/1c36c349d3a6379ae7e3f9dedb9d8249c3fef1be))
+* **lean:** read the reviewer none sentinel with prose as no finding ([#2926](https://github.com/trail-openers/pi-rukas/issues/2926)) ([793c4f7](https://github.com/trail-openers/pi-rukas/commit/793c4f710bf66129b56728039b5617ae3ca48cb4))
+* **lean:** read the reviewer's `none` sentinel as no finding ([793c4f7](https://github.com/trail-openers/pi-rukas/commit/793c4f710bf66129b56728039b5617ae3ca48cb4))
+* **lean:** say why the base excuse refused on ci's red reason ([#2899](https://github.com/trail-openers/pi-rukas/issues/2899)) ([bffd6f4](https://github.com/trail-openers/pi-rukas/commit/bffd6f4a98e3a93ccf00bd89bc503602d2e9ff77))
+* **plan:** file on a forge that limits body size and say why a filing failed ([#2962](https://github.com/trail-openers/pi-rukas/issues/2962)) ([2a2b8c9](https://github.com/trail-openers/pi-rukas/commit/2a2b8c99414da0b657d9e3237477c9934d158462)), closes [#2940](https://github.com/trail-openers/pi-rukas/issues/2940)
+* **work:** the agent start tool runs the engine the work command runs ([#2939](https://github.com/trail-openers/pi-rukas/issues/2939)) ([13ce636](https://github.com/trail-openers/pi-rukas/commit/13ce636d49bddb18b942e57a8cdc0244442d8636))
+* **work:** the agent start tool runs the lean engine the /work verb runs ([13ce636](https://github.com/trail-openers/pi-rukas/commit/13ce636d49bddb18b942e57a8cdc0244442d8636)), closes [#2932](https://github.com/trail-openers/pi-rukas/issues/2932)
+
 ## [1.0.0](https://github.com/trail-openers/pi-rukas/compare/v0.18.0...v1.0.0) (2026-12-08)
 
 
