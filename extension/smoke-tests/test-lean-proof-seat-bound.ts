@@ -30,6 +30,7 @@ import {
   BRANCH,
   type DispatchSpec,
   cleanupRoots,
+  depsWith,
   git,
   result,
 } from "./lib/lean-review-fixtures.ts";
@@ -469,12 +470,23 @@ async function seat(
   // No `REVIEW: DONE`: a bound ENDED this child, so its accumulated reply is mid-wander and the
   // strict parser calls it unreadable. The bound-end arm is what reads it anyway — and the row is
   // only honest if it goes through THAT arm, not through a readable answer the run path caps.
+  // Counted through the REAL executor the step's git reads go through: the salvage asks
+  // `trackedAt` (one `cat-file -e`) per finding it kept, then hands `readChecks` the checks it read.
+  // Counting the file opens the row therefore measures what the arm actually reads — the cap of
+  // them — and not merely what its code says.
+  let catFile = 0;
+  const baseExec = depsWith({}).exec;
   const dispatch: Dispatch = async (spec: DispatchSpec) => {
     const cwd = spec.cwd as string;
     for (let i = 0; i < N; i++) put(cwd, `proof-checks/c${String(i)}.sh`, `echo ${String(i)}\n`);
     return result({ role: "developer", text: many(N).replace("REVIEW: DONE\n", ""), boundedPartial: BOUND });
   };
-  const r = await direct(dispatch);
+  const r = await direct(dispatch, {
+    exec: async (cmd, o) => {
+      if ((o?.argv ?? []).includes("cat-file")) catFile++;
+      return baseExec(cmd, o);
+    },
+  });
   const reason = (r.outcome?.reason ?? "") + (r.threw?.message ?? "");
   assert(
     r.outcome?.kind === "error" && r.outcome.findings === N,
@@ -502,6 +514,32 @@ async function seat(
   assert(
     /proof-checks\/c0\.sh/.test(reason),
     "(S7) the most serious kept finding is disclosed (CRITICAL first, never skipped by the cap)",
+  );
+  // The durable record is written from what the arm KEPT, so the cap is observable there too — and
+  // the record's `check` lines are exactly the findings the salvage kept, not the whole reply.
+  const stateDir = path.join(r.repoRoot, ".pi", "lean-state");
+  const records = (existsSync(stateDir) ? readdirSync(stateDir) : [])
+    .filter((n) => /^7-proof-.*\.jsonl$/.test(n))
+    .map((n) => readFileSync(path.join(stateDir, n), "utf8"))
+    .join("");
+  const recordChecks = (records.match(/"kind":"finding"/g) ?? []).length;
+  assert(
+    recordChecks === PROOF_MAX_FINDINGS,
+    `(S7) the record holds exactly the cap of kept findings (${String(recordChecks)})`,
+  );
+  assert(
+    catFile === PROOF_MAX_FINDINGS * 2,
+    `(S7) the salvage asked trackedAt for the cap of findings and no more (${String(catFile)})`,
+  );
+  // The tree's own bytes prove the cap reached the READ, not just the kept list: the two findings
+  // past the cap are named by NO `cat-file` probe, so their check files were never asked about and
+  // (below) never laid. `readChecks` can only be handed checks the arm looked up first.
+  const unasked = Array.from({ length: N }, (_, i) => `proof-checks/c${String(i)}.sh`).filter(
+    (c) => !records.includes(`"${c}"`),
+  );
+  assert(
+    unasked.length === N - PROOF_MAX_FINDINGS,
+    `(S7) the findings past the cap are counted but never read or recorded (${String(unasked.length)} of ${String(N - PROOF_MAX_FINDINGS)})`,
   );
 }
 
