@@ -8,6 +8,13 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [1.1.1](https://github.com/trail-openers/pi-rukas/compare/v1.1.0...v1.1.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **review:** cut stalled reviewers early and keep their findings ([#2966](https://github.com/trail-openers/pi-rukas/issues/2966)) ([d70e01f](https://github.com/trail-openers/pi-rukas/commit/d70e01f125984f8e9d346142f7f51e19fd64de61))
+
 ## [1.1.0](https://github.com/trail-openers/pi-rukas/compare/v1.0.0...v1.1.0) (2026-12-10)
 
 
