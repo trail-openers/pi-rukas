@@ -532,8 +532,24 @@ export function originRepo(
     // committed into whatever directory it happened to run from has bitten this repo before.
     setup(["-C", work, "add", "-A"]);
     setup(["-C", work, "commit", "-q", "-m", `ahead ${n}`]);
-    remoteTip = setup(["-C", work, "rev-parse", "HEAD"]);
-    setup(["push", "-q", "origin", "refs/heads/main"]);
+    // The scratch tree is DETACHED, so a positional `main` would push the clone's own HEAD and the origin would
+    // never move — the fixture would report a `remoteTip` its remote does not hold, and the behind-remote row
+    // would silently test a clone that was never stale. So the commit is named by OID on the left of the colon
+    // and the destination is named in full on the right, and what the ORIGIN ends up at — asked of the bare
+    // repo itself — is what the knob reports. Never an expectation the clone could talk itself into agreeing
+    // with: this fixture's own history includes a behind-knob that pushed the wrong commit and still returned
+    // the sha the row wanted.
+    const ahead = setup(["-C", work, "rev-parse", "HEAD"]);
+    setup(["push", "-q", "origin", `${ahead}:refs/heads/main`]);
+    // What the ORIGIN holds, asked of the bare repo itself — never what the scratch tree believes it built.
+    remoteTip = setup(["-C", originDir, "rev-parse", "main"]);
+    if (remoteTip === tip)
+      throw new Error(`originRepo: behind did not move the origin past ${tip}`);
+    // The pushed commit is the one built here: `cat-file` in the bare repo peels it or git fails, and a failure
+    // means the origin holds some other commit under `main`.
+    setup(["-C", originDir, "cat-file", "-e", `${ahead}^{commit}`]);
+    if (remoteTip !== ahead)
+      throw new Error(`originRepo: the origin's main is ${remoteTip}, not the ahead commit ${ahead}`);
     setup(["worktree", "remove", "--force", work]);
     // The clone is untouched by the push: `main` still names the ORIGINAL commit, and its status is still
     // exactly what it was before the first ahead-commit — the bare `.origin.git` being untracked before this
