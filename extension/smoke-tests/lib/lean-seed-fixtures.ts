@@ -182,6 +182,24 @@ function fakeGitDir(spec: string): string {
     // the collapse the base resolution must not make. Every other read goes to the real git.
     rule =
       "  *fetch*) printf 'fatal: could not read from remote repository\\n' >&2 ; exit 128;;\n  *ls-remote*) printf '' ; exit 0;;";
+  } else if (spec.startsWith("!")) {
+    // Stage ONE ref read — `!<ref>=<sha>` prints `<sha>` for that ref's probe, `!<ref>=` says it does not
+    // resolve — while every other ref answers what real git would. The base resolution reads the FETCHED
+    // `origin/<default>` first, so a case that wants the probe-list arm must stage exactly that read and not
+    // every read; a `<ref>=<sha>` spec keyed on a ref the resolution no longer asks first stages nothing at
+    // all, and the fetch-successful path then answers the real tip. The pattern is bare so it matches BOTH
+    // forms of the name: the resolution's `rev-parse --verify --quiet <ref>` and the base proof's peel, which
+    // asks `--quiet <ref>^{commit}`. A phantom the peel could still resolve would seed as a real commit and
+    // the case would assert on an arm it never entered.
+    const rest = spec.slice(1);
+    const eq = rest.indexOf("=");
+    if (eq < 0) throw new Error(`fakeGit: ${JSON.stringify(spec)} needs a <ref>=<sha> after the '!'`);
+    const ref = rest.slice(0, eq);
+    const sha = rest.slice(eq + 1);
+    rule =
+      sha === ""
+        ? `  *rev-parse*--verify*--quiet*${ref}*) printf '' ; exit 1;;`
+        : `  *rev-parse*--verify*--quiet*${ref}*) printf '%s\\n' '${sha}';;`;
   } else {
     const eq = spec.indexOf("=");
     const ref = spec.slice(0, eq);
@@ -344,6 +362,15 @@ export function realGitFaultRepo():
     return undefined;
   }
 }
+
+/**
+ * The ref the base resolution reads FIRST — the fetched tip of the detected default branch.
+ *
+ * A case that stages a ref read names it through this constant rather than spelling `origin/main`: the
+ * resolution reads `origin/<detected-default>`, and a row keyed on a literal would quietly stop staging the
+ * read it means to stage the day the default branch's name changes.
+ */
+export const MAINLINE_FETCHED_REF = "origin/main";
 
 /**
  * The only untracked entry a pristine `originRepo` clone carries: the bare `.origin.git` the fixture creates

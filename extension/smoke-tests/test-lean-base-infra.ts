@@ -21,7 +21,14 @@
 
 import { leanSeed, readyOutcome } from "../src/lean/command.ts";
 import { makeAssert, tempDir } from "./lib/lean-engine-fixtures.ts";
-import { BODY, fakeGhDir, originRepo, withGh, withGitBin } from "./lib/lean-seed-fixtures.ts";
+import {
+  BODY,
+  MAINLINE_FETCHED_REF,
+  fakeGhDir,
+  originRepo,
+  withGh,
+  withGitBin,
+} from "./lib/lean-seed-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 
@@ -86,8 +93,12 @@ const { assert, failures } = makeAssert();
 // staged (see `fakeGit` in the fixtures), so the equality and the peel are
 // judged by git, not by the case.
 {
+  // `!<ref>=` refuses ONE ref read and lets every other answer come from real git — which is what the base
+  // resolution needs here. It reads the FETCHED `origin/<default>` first, so the phantom must be what THAT
+  // read prints: the same value under the old `origin/HEAD=` spelling reached the peel only after the probe
+  // list, and the fetched-ref arm answered the real tip before the probe list was ever asked.
   const phantom = "1111111111111111111111111111111111111111";
-  const repo = originRepo({ fakeGit: `origin/HEAD=${phantom}` });
+  const repo = originRepo({ fakeGit: `!${MAINLINE_FETCHED_REF}=${phantom}` });
   try {
     const seed = await withGitBin(repo, () => leanSeed(repo.repoRoot));
     assert(
