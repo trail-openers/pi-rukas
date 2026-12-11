@@ -31,3 +31,18 @@ export function preFixUnorderedRedNotAnAssertion(output: string): string | undef
     return "failed on a collection, import or setup error";
   return "failed without an assertion failure";
 }
+
+/**
+ * The #2952 candidate's own judge — the text the full review found defective. It reads the assertion
+ * form FIRST (so a house cross-mark row is an assertion) and asks the not-reached vocabulary on the
+ * output with the cross-mark rows cut, but its cut ended a row at `\n` only: on a CR-terminated rig
+ * row the cut ran past the CR and swallowed the import error on the next line, so a run that never
+ * reached its assertions read as PROVEN. Only `t6` of the recorded tails separates this restore from
+ * the two above, and it is the row that pins the cut's line break.
+ */
+export function preFixCrBlindRedNotAnAssertion(output: string): string | undefined {
+  if (/^[ \t]*\u2717[ \t]+\S/m.test(output) || PRE_FIX_ASSERTION.test(output)) return undefined;
+  if (PRE_FIX_NOT_REACHED.test(output.replace(/^[ \t]*\u2717[^\n]*/gm, "")))
+    return "failed on a collection, import or setup error";
+  return "failed without an assertion failure";
+}

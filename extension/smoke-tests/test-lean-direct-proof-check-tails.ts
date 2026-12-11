@@ -1,15 +1,20 @@
 /**
  * smoke-tests/test-lean-direct-proof-check-tails — the proof review's shared judge reads the
- * house assert rig's failure form, and the five recorded run tails of the first lean cycle on
+ * house assert rig's failure form, and the six recorded run tails of the first lean cycle on
  * #2952 keep classifying as they were classified.
+ *
+ * The tails of `fixtures/lean-direct/proof-check-tails-2952.jsonl` were recorded from the lean run
+ * of #2952 and sanitised by hand: every machine-specific location in each tail is a neutral
+ * placeholder, so the file holds no host path or account name.
  *
  * Every row drives the ONE judge (`notAnAssertion`, through `proveFinding` / `atBase` /
  * `checkState`) and names the symbol it pins: the assertion pattern (`ASSERTION`), the
  * not-reached pattern (`NOT_REACHED`), or the order of the two inside the judge. Each row carries
- * its own before/after half: `preFixRedNotAnAssertion` and
- * `preFixUnorderedRedNotAnAssertion`
+ * its own before/after half: `preFixRedNotAnAssertion`,
+ * `preFixUnorderedRedNotAnAssertion` and `preFixCrBlindRedNotAnAssertion`
  * (`smoke-tests/lib/lean-proof-classifier-mutant-2952.ts`) are the classifier restored to its
- * pre-#2952 text, in the pre-fix order and in the fixed order, and the row states what the same
+ * pre-#2952 text, in the pre-fix order and in the fixed order, plus the candidate's own judge whose
+ * cut ended a rig row at `\n` only, and the row states what the same
  * bytes were judged as there and what they are judged as on the fix. `lib/` is never executed on
  * its own, so the file's own check is one row below: a row that pins `ASSERTION` or the order is
  * red when its restored call agrees with the fix, and the two restores must not collapse to one.
@@ -24,15 +29,13 @@ import {
   proveFinding,
 } from "../src/lean-direct-proof-review-checks.ts";
 import { redNotAnAssertion } from "../src/lean-direct-proof-verdict.ts";
-import {
-  type ProofRow,
-  direct,
-  invariants as holds,
-  reviewer,
-} from "./lib/lean-direct-proof-fixture.ts";
+import { direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { preFixRedNotAnAssertion } from "./lib/lean-proof-classifier-mutant-2952.ts";
-import { preFixUnorderedRedNotAnAssertion } from "./lib/lean-proof-classifier-mutant-2952.ts";
+import {
+  preFixCrBlindRedNotAnAssertion,
+  preFixUnorderedRedNotAnAssertion,
+} from "./lib/lean-proof-classifier-mutant-2952.ts";
 
 const PROOF_RUNS = 3;
 
@@ -40,7 +43,11 @@ const PROOF_RUNS = 3;
  *  run carried the same recorded tail bytes before it exited with the recorded code. The tail goes
  *  through `printf %b` with every `%` doubled, so the bytes the run printed are the recorded ones. */
 function replay(run: { tail: string; exit: number | null }): string {
-  const printed = run.tail.replace(/%/g, "%%").replace(/\\/g, "\\\\").replace(/\n/g, "\\n");
+  const printed = run.tail
+    .replace(/%/g, "%%")
+    .replace(/\\/g, "\\\\")
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r");
   return `${[
     `printf '%b' ${JSON.stringify(printed)} >&2`,
     ...Array.from({ length: PROOF_RUNS - 1 }, () => "true"),
@@ -134,6 +141,23 @@ function rigBody(message: string): string {
   );
 }
 
+// (T-ORDER-2) a not-reached word on its OWN line is never hidden by a well-formed rig row beside
+// it: the row that is cut is only the row the judge would accept as an assertion (#2952).
+{
+  const v = await proveFinding(
+    scratch,
+    check(
+      "beside.sh",
+      `echo "${MARK} a row that failed" >&2; echo "Cannot find module 'zod'" >&2; exit 1\n`,
+    ),
+    { timeoutMs: 10_000 },
+  );
+  assert(
+    !v.proven && /collection|import/.test(v.why),
+    `(T-ORDER-2) a not-reached word on its own line beside a rig row stays unproven (${v.why})`,
+  );
+}
+
 // (T-NOT_REACHED-1) a not-reached word with no cross-mark row is still a collection error.
 {
   const v = await proveFinding(
@@ -195,7 +219,7 @@ function rigBody(message: string): string {
   );
 }
 
-// (T-RECORDED-*) the five run tails the first lean cycle on #2952 recorded, read through the
+// (T-RECORDED-*) the six run tails the first lean cycle on #2952 recorded, read through the
 // same judge. Each row states its verdict BEFORE (the restored pattern) and AFTER the fix.
 const recorded = readFileSync(
   new URL("./fixtures/lean-direct/proof-check-tails-2952.jsonl", import.meta.url),
@@ -245,6 +269,18 @@ const EXPECTED: Record<
     after: true,
     pins: "the order inside the judge (a rig row quoting a missing module is an assertion, not a collection error)",
   },
+  // The rig row terminated by CR rather than LF. The row ENDS at the CR, so the import error below it
+  // is the run's own text and the run proves nothing. The cut that shipped with the assertion arm read
+  // only `\n` as a line break, so it ran past the CR, swallowed the import error with the row and read
+  // the run as PROVEN — the false pass this row pins, which the two whole-output restores do NOT
+  // reproduce (they read the vocabulary first, so they stay unproven here).
+  "t6-house-rig-row-cr-terminated": {
+    proven: false,
+    why: /collection|import/,
+    before: true,
+    after: false,
+    pins: "the line break the cut follows (a CR-terminated rig row ends at the CR; the import error below it is not cut)",
+  },
 };
 
 for (const row of recorded) {
@@ -255,7 +291,13 @@ for (const row of recorded) {
   // bytes that record line held (killed is false in every recorded row, so none timed out).
   const body = replay(row);
   const v = await proveFinding(scratch, check(`rec-${row.id}.sh`, body), { timeoutMs: 10_000 });
-  const before = preFixRedNotAnAssertion(row.tail) === undefined;
+  // Which restore is the "before" for this row: every row but t6 is read on the whole-output restore
+  // (`preFixRedNotAnAssertion`); t6's defect is the `\n`-only CUT that shipped with the assertion arm,
+  // so its before is the CR-blind restore, which keeps that cut and reads the assertion form first.
+  const before =
+    (row.id === "t6-house-rig-row-cr-terminated"
+      ? preFixCrBlindRedNotAnAssertion
+      : preFixRedNotAnAssertion)(row.tail) === undefined;
   const after = redNotAnAssertion(row.tail) === undefined;
   assert(
     v.proven === want.proven &&
