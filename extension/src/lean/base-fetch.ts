@@ -13,9 +13,10 @@
 import { execp } from "../exec.ts";
 import { type NetExec, runNetGit } from "../work-driver-net-git.ts";
 
-/** The executor the wrapper runs on: `execp` honours `killGroup` and the argv form, which is what lets the
- * wrapper's bound kill a wedged git. An executor built from node's promisified `exec` would ignore both. */
-const exec: NetExec = (cmd: string, opts?: Parameters<NetExec>[1]) => execp(cmd, opts ?? {});
+/** The executor the wrapper runs on, written as the adapter shape the env guard recognises: it forwards
+ * whatever options the wrapper built (its bound, its non-interactive env, its `killGroup`, its argv), and a
+ * forwarder may not build an env of its own — the wrapper is the one that chooses it. */
+const exec: NetExec = (cmd, opts) => execp(cmd, opts ?? {});
 
 /**
  * One `git fetch origin <name>` on the driver's network-git seam: bounded, non-interactive, killed as a
