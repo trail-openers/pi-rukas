@@ -29,7 +29,7 @@ import { errorOutcome } from "./error-outcome.ts";
 import { acquireLock } from "./lock.ts";
 import { exitCodeFor, hasTransition, next } from "./machine.ts";
 import { verifiedPosition } from "./resume.ts";
-import { type LeanBase } from "./seed-base.ts";
+import { type SeedFields, seededBase } from "./seed-base.ts";
 import { progressProblem } from "./state-outcome.ts";
 import {
   type LeanRun,
@@ -82,23 +82,9 @@ export interface RunLeanOpts {
   handlers: LeanHandlers;
   /** Injected clock; the engine's only clock. */
   now?: () => number;
-  /**
-   * Fields a brand-new run starts with; of a resumed one only `callerMerge: "never"` counts. The pair
-   * `baseSha`/`baseRef` is written together or not at all — see {@link LeanBase}.
-   */
-  seed?: Partial<
-    Pick<
-      LeanRun,
-      | "version"
-      | "models"
-      | "baseSha"
-      | "baseRef"
-      | "branch"
-      | "callerMerge"
-      | "unprepared"
-      | "callerVerify"
-    >
-  >;
+  /** Fields a brand-new run starts with; of a resumed one only `callerMerge: "never"` counts. The pair
+   * `baseSha`/`baseRef` is written together or not at all — see {@link LeanBase}. */
+  seed?: SeedFields;
   /** Safety net for a table that loops on a bug of its own. Never a feature. */
   maxSteps?: number;
   /**
@@ -152,9 +138,9 @@ function newRun(opts: RunLeanOpts): LeanRun {
     throw new LeanStateError(
       `runLean: seed baseSha must be empty or a full commit sha (got ${JSON.stringify(baseSha.slice(0, 80))})`,
     );
-  // The base pair is written together or not at all: a run that carries a sha has to say which ref it
-  // was read from, and a seed with no sha has no ref to name.
-  const base: LeanBase = seed.baseRef === undefined ? { baseSha } : { baseSha, baseRef: seed.baseRef };
+  // The base pair is written together or not at all: a run that carries a sha has to say which ref it was read
+  // from, and a seed with no sha has no ref to name. `seededBase` owns that rule so no call site can split it.
+  const base = seededBase(seed, baseSha);
   return createRun({
     issue: opts.issue,
     version: seed.version ?? "unknown",

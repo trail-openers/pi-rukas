@@ -189,13 +189,13 @@ function rootState(repoRoot: string): string {
     try {
       let declineRan = 0;
       const dispatched: string[] = [];
-      // The stop the row is about happens INSIDE `ready` — the command threads the seed's fault through
-      // `handlersFor`'s `seedInfra`, and `readyOutcome` then throws rather than refusing. So the row installs
-      // no `ready` of its own (a stub would replace the very throw being asserted) and hands `ready` an empty
-      // base, exactly as a refused seed leaves the record. `direct`/`develop` are spies: the machine reaches
-      // them only by an `ok` verdict, so a dispatch from either is the bug this row exists to catch.
+      // The stop the row is about happens INSIDE `ready`: the command threads the seed's fault through
+      // `handlersFor`'s `seedInfra`, and `readyOutcome` then THROWS rather than refusing. So the row installs
+      // no `ready` of its own (a stub would replace the very throw being asserted) and drives the production
+      // handler with the refused seed. `direct`/`develop` are spies: the machine reaches them only by an `ok`
+      // verdict, so a dispatch from either is the bug this row exists to catch.
       const handlers = {
-        ...handlersFor(dir.dir, 4221, { seedWhy: seed.why, seedInfra: true }, seed),
+        ...handlersFor(dir.dir, 4221, {}, seed),
         direct: async () => {
           dispatched.push("direct");
           return { kind: "delivered" } as const;

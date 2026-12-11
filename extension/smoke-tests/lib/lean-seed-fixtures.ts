@@ -77,6 +77,8 @@ import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:
 import path from "node:path";
 import type { GitReply as ProofGitReply } from "./lean-base-proof-fixtures.ts";
 import { gitTestEnv, trackedTempDir } from "./git-test-env.ts";
+import { fakeGitDir } from "./lean-seed-fake-git.ts";
+import { type FixtureGit, behindScratch, pushBehind } from "./lean-seed-behind.ts";
 
 /** The pi-spec every base case feeds the forge, so the spec parse goes green. */
 export const SPEC = {
@@ -147,97 +149,6 @@ export function fakeGhDir(body: string): string {
   });
   return dir;
 }
-
-/**
- * A PATH entry whose `git` answers ONE mainline read and forwards everything
- * else to the real binary.
- *
- * `mainlineSha` reads refs and the base proof peels the value it read, so a
- * case that needs the two answers to DISAGREE — the field shape of a mixed-case
- * or otherwise mangled mainline name, or a ref whose object the clone has
- * dropped — cannot get it from a real object store. The script recognises
- * `git rev-parse --verify --quiet <ref>` only, for every other argv it `exec`s
- * the real git, so the peel, the config read and the fixture's own setup all
- * still go through git; only the one read the case named is staged.
- *
- * `spec` is `<ref>=<sha>` (stage that ref, printing that sha — an empty sha
- * means "the ref does not resolve") or `<any>` (no ref resolves at all).
- */
-function fakeGitDir(spec: string): string {
-  const dir = trackedTempDir("lean-seed-git-");
-  const found = spawnSync("which", ["git"], { encoding: "utf8" });
-  const real = (found.stdout ?? "").trim() || "/usr/bin/git";
-  let rule = "  *) :;;";
-  if (spec === "<any>") {
-    rule = "  *rev-parse*--verify*--quiet*) printf '' ; exit 1;;";
-  } else if (spec === "<upper-tip>") {
-    // Print the real tip in UPPERCASE: it is still a 40-hex-shaped name, and
-    // the peel resolves it to the LOWERCASE oid, which is the one case where a
-    // probe's name and the object store's answer legitimately disagree.
-    rule = "  *rev-parse*--verify*--quiet*) printf '%s\\n' \"$UPPER_TIP\";;";
-  } else if (spec === "<fetch-fail>") {
-    // Refuse the FETCH the way an unreachable remote does (exit 128, fatal on stderr), and answer
-    // `ls-remote` with NOTHING — the shape of a remote that is there and will not hand over the branch. With
-    // the ls-remote arm empty, a refused fetch cannot be read back as "that branch does not exist", which is
-    // the collapse the base resolution must not make. Every other read goes to the real git.
-    rule =
-      "  *fetch*) printf 'fatal: could not read from remote repository\\n' >&2 ; exit 128;;\n  *ls-remote*) printf '' ; exit 0;;";
-  } else if (spec.startsWith("!")) {
-    // Stage ONE ref read — `!<ref>=<sha>` prints `<sha>` for that ref's probe, `!<ref>=` says it does not
-    // resolve — while every other ref answers what real git would. The base resolution reads the FETCHED
-    // `origin/<default>` first, so a case that wants the probe-list arm must stage exactly that read and not
-    // every read; a `<ref>=<sha>` spec keyed on a ref the resolution no longer asks first stages nothing at
-    // all, and the fetch-successful path then answers the real tip. The pattern is bare so it matches BOTH
-    // forms of the name: the resolution's `rev-parse --verify --quiet <ref>` and the base proof's peel, which
-    // asks `--quiet <ref>^{commit}`. A phantom the peel could still resolve would seed as a real commit and
-    // the case would assert on an arm it never entered.
-    const rest = spec.slice(1);
-    const eq = rest.indexOf("=");
-    if (eq < 0) throw new Error(`fakeGit: ${JSON.stringify(spec)} needs a <ref>=<sha> after the '!'`);
-    const ref = rest.slice(0, eq);
-    const sha = rest.slice(eq + 1);
-    rule =
-      sha === ""
-        ? `  *rev-parse*--verify*--quiet*${ref}*) printf '' ; exit 1;;`
-        : `  *rev-parse*--verify*--quiet*${ref}*) printf '%s\\n' '${sha}';;`;
-  } else {
-    const eq = spec.indexOf("=");
-    const ref = spec.slice(0, eq);
-    const sha = spec.slice(eq + 1);
-    rule =
-      sha === ""
-        ? `  *rev-parse*--verify*--quiet*${ref}*) printf '' ; exit 1;;`
-        : `  *rev-parse*--verify*--quiet*${ref}*) printf '%s\\n' '${sha}';;`;
-  }
-  writeFileSync(
-    path.join(dir, "git"),
-    [
-      "#!/bin/sh",
-      'if [ "$1" = "-C" ]; then REPO="$2"; shift 2; fi',
-      'ARGS="$(printf "%s " "$@")"',
-      `REAL() { '${real}' -C "\${REPO:-.}" "$@"; }`,
-      `UPPER_TIP="$(REAL rev-parse HEAD 2>/dev/null | tr a-z A-Z)"`,
-      'case "$ARGS" in',
-      rule,
-      `  *) exec '${real}' "$@";;`,
-      "esac",
-      "",
-    ].join("\n"),
-    { mode: 0o755 },
-  );
-  return dir;
-}
-
-/**
- * A PATH entry whose `git` COUNTS the network reads it forwards, passing every call to the real binary.
- *
- * A row that asks "did this run talk to the remote?" cannot answer it by reading a source file, and a stub that
- * merely printed a count would prove the stub was called, not that git was. This is the real binary behind a
- * counter: the count is the number of network git calls the code actually issued.
- *
- * Lives in `lib/counting-git.ts`; re-exported here so every fixture a base case needs comes from one module.
- */
-export { countingGitDir } from "./counting-git.ts";
 
 /** Run `fn` with the repo's staged `git` (when it has one) searched first. */
 export async function withGitBin<T>(
@@ -384,15 +295,6 @@ export function realGitFaultRepo():
 export const MAINLINE_FETCHED_REF = "origin/main";
 
 /**
- * The only untracked entry a pristine `originRepo` clone carries: the bare `.origin.git` the fixture creates
- * and never commits, plus the scratch trees the `behind` knob registers under `.git/worktrees/` (they are
- * removed, but git lists an absent registered worktree as `!!` rather than saying nothing). A behind-remote
- * row compares this exact text before and after base resolution, and the fixture re-checks it after each
- * ahead-commit, so a knob that dirtied the clone cannot pass as "stale".
- */
-const DIRTINESS_BEFORE = /^(?:\?\? \.origin\.git\/|!! [^\n]*\/\.behind-\d+\/)(?:\n(?:\?\? \.origin\.git\/|!! [^\n]*\/\.behind-\d+\/))*$/;
-
-/**
  * A temp repo whose mainline refs exist or do not, as the case asks.
  *
  * `git remote set-head` is what makes `origin/HEAD` exist at all — a repo
@@ -467,6 +369,8 @@ export function originRepo(
   const repoRoot = trackedTempDir("lean-seed-");
   /** One chokepoint for every git the fixture itself runs (never redirected). */
   const setup = (args: string[]): string => runGit(repoRoot, args);
+  /** The same chokepoint with the target named, for the `behind` knob's scratch worktree. */
+  const at: FixtureGit = (dir, args) => runGit(dir, args);
   const originDir = path.join(repoRoot, ".origin.git");
   setup(["init", "-q", "-b", "main"]);
   mkdirSync(path.join(repoRoot, ".pi"), { recursive: true });
@@ -523,54 +427,14 @@ export function originRepo(
   // The local tip the clone was built on. Captured BEFORE `behind` runs, because that knob must leave the
   // clone exactly where it started: every ref assertion a behind-remote row makes is about THIS commit.
   const tip = withLocalMain ? setup(["rev-parse", "HEAD"]) : "";
-  // `behind`: the remote moves ahead of the clone while the clone keeps every byte it has. The extra commits
-  // are built in a scratch worktree OUTSIDE the clone's tracked tree and pushed from there, because the only
-  // other way to make an origin commit is to commit in the clone and fast-forward it afterwards — which would
-  // erase the staleness this knob exists to create. The clone's refs, index and working tree are not written
-  // here: `main` is pinned back to `tip` after each push and the scratch tree is deleted and gitignored.
+  // `behind`: the remote moves ahead of the clone while the clone keeps every byte it has. The knob lives in
+  // `lean-seed-behind.ts` at this file's line cap, and it reports what the BARE origin answered, never what the
+  // scratch tree believed it built.
   let remoteTip = tip;
-  for (let n = 0; n < (opts.behind ?? 0); n++) {
-    if (!withOrigin || remoteTip === "")
+  if ((opts.behind ?? 0) > 0) {
+    if (!withOrigin || tip === "")
       throw new Error("originRepo: behind needs an origin and a local main to push ahead of");
-    // Outside the clone entirely: a scratch tree inside it would show in the clone's own porcelain status, and
-    // a behind-remote row asserts that status is byte-identical across base resolution. Sibling of the clone
-    // under the same tracked temp root, so `dispose` — which deletes that root — takes it with the repo.
-    const work = path.join(path.dirname(repoRoot), `${path.basename(repoRoot)}-behind-${n}`);
-    setup(["worktree", "add", "--detach", "-q", work, remoteTip]);
-    writeFileSync(path.join(work, `behind-${n}.txt`), `ahead ${n}\n`, "utf8");
-    // Every git this fixture runs goes through `setup` with ONE repository target, and that target is always
-    // the repoRoot this function was given — never a cwd inherited from the test process. A fixture that
-    // committed into whatever directory it happened to run from has bitten this repo before.
-    setup(["-C", work, "add", "-A"]);
-    setup(["-C", work, "commit", "-q", "-m", `ahead ${n}`]);
-    // The scratch tree is DETACHED, so a positional `main` would push the clone's own HEAD and the origin would
-    // never move — the fixture would report a `remoteTip` its remote does not hold, and the behind-remote row
-    // would silently test a clone that was never stale. So the commit is named by OID on the left of the colon
-    // and the destination is named in full on the right, and what the ORIGIN ends up at — asked of the bare
-    // repo itself — is what the knob reports. Never an expectation the clone could talk itself into agreeing
-    // with: this fixture's own history includes a behind-knob that pushed the wrong commit and still returned
-    // the sha the row wanted.
-    const ahead = setup(["-C", work, "rev-parse", "HEAD"]);
-    setup(["push", "-q", "origin", `${ahead}:refs/heads/main`]);
-    // What the ORIGIN holds, asked of the bare repo itself — never what the scratch tree believes it built.
-    remoteTip = setup(["-C", originDir, "rev-parse", "main"]);
-    if (remoteTip === tip)
-      throw new Error(`originRepo: behind did not move the origin past ${tip}`);
-    // The pushed commit is the one built here: `cat-file` in the bare repo peels it or git fails, and a failure
-    // means the origin holds some other commit under `main`.
-    setup(["-C", originDir, "cat-file", "-e", `${ahead}^{commit}`]);
-    if (remoteTip !== ahead)
-      throw new Error(`originRepo: the origin's main is ${remoteTip}, not the ahead commit ${ahead}`);
-    setup(["worktree", "remove", "--force", work]);
-    // The clone is untouched by the push: `main` still names the ORIGINAL commit, and its status is still
-    // exactly what it was before the first ahead-commit — the bare `.origin.git` being untracked before this
-    // knob is just as true after it. Both are asserted here rather than left to the row, because a fixture
-    // that quietly moved or dirtied the clone would turn the stale-base row into a tautology.
-    if (setup(["rev-parse", "main"]) !== tip)
-      throw new Error(`originRepo: behind moved the clone's main to ${remoteTip}`);
-    const dirt = setup(["status", "--porcelain"]);
-    if (!DIRTINESS_BEFORE.test(dirt))
-      throw new Error(`originRepo: behind dirtied the clone: ${JSON.stringify(dirt)}`);
+    remoteTip = pushBehind(at, repoRoot, originDir, tip, opts.behind ?? 0);
   }
   const forgeBefore = process.env.PI_ENSEMBLE_FORGE;
   // Set BEFORE the caller's first case reads it, and restored to the exact prior
@@ -586,7 +450,7 @@ export function originRepo(
   // case as a dangling admin entry.
   const scratches: string[] = [];
   for (let n = 0; n < (opts.behind ?? 0); n++)
-    scratches.push(path.join(path.dirname(repoRoot), `${path.basename(repoRoot)}-behind-${n}`));
+    scratches.push(behindScratch(repoRoot, n));
   return {
     repoRoot,
     originHead,

@@ -166,6 +166,8 @@
     "smoke-tests/lib/lean-caller-verify-fixture.ts",
     "smoke-tests/lib/lean-seed-fixtures.ts",
     "smoke-tests/lib/counting-git.ts",
+    "smoke-tests/lib/lean-seed-behind.ts",
+    "smoke-tests/lib/lean-seed-fake-git.ts",
     "smoke-tests/test-lean-machine.ts",
     "smoke-tests/test-lean-machine-review.ts",
     "smoke-tests/test-lean-machine-refusal.ts",
