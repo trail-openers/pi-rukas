@@ -1,0 +1,6 @@
+{"id":"t1-bare-bun-import-error","exit":1,"killed":false,"tail":"error: Cannot find module '@sinclair/typebox' from '/repo/.worktrees/lean-2952/extension/src/child-forge-read-activation.ts'\n\nBun v1.4.4 (Linux x64)\n"}
+{"id":"t2-bare-bun-import-error-pi-tui","exit":1,"killed":false,"tail":"error: Cannot find module '@earendil-works/pi-tui' from '/repo/.worktrees/lean-2952/extension/src/lifecycle-events.ts'\n\nBun v1.4.4 (Linux x64)\n"}
+{"id":"t3-bare-bun-import-error-repeat","exit":1,"killed":false,"tail":"error: Cannot find module '@sinclair/typebox' from '/repo/.worktrees/lean-2952/extension/src/child-forge-read-activation.ts'\n\nBun v1.4.4 (Linux x64)\n"}
+{"id":"t4-house-rig-row","exit":1,"killed":false,"tail":"✓ a row that passed\n✗ add() subtracts: expected 5 got -1\n"}
+{"id":"t5-house-rig-row-quoting-a-missing-module","exit":1,"killed":false,"tail":"✗ the check reports the missing dependency: Cannot find module 'zod'\n"}
+{"id":"t6-house-rig-row-cr-terminated","exit":1,"killed":false,"tail":"✓ a row that passed\n✗ add() subtracts: expected 5 got -1\rerror: Cannot find module '@sinclair/typebox' from '/repo/.worktrees/lean-2952/extension/src/child-forge-read-activation.ts'\n\nBun v1.4.4 (Linux x64)\n"}

@@ -459,6 +459,8 @@
     "smoke-tests/test-plan-refusal-size-shaped.ts",
     "smoke-tests/test-plan-fixture-repo-is-checkout.ts",
     "smoke-tests/test-lean-direct-proof-denial.ts",
+    "smoke-tests/test-lean-direct-proof-check-tails.ts",
+    "smoke-tests/lib/lean-proof-classifier-mutant-2952.ts",
     "smoke-tests/test-lean-direct-proof-fix-default-off.ts",
     "smoke-tests/test-lean-land-unreadable-paths.ts",
     "smoke-tests/lib/glab-create-clip-battery.ts",
