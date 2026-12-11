@@ -31,11 +31,12 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { handlersFor, leanSeed } from "../src/lean/command.ts";
+import { handlersFor, leanSeed, summarize } from "../src/lean/command.ts";
 import { runLean } from "../src/lean/engine.ts";
 import { baseSummary } from "../src/lean/seed-base.ts";
 import { loadRun, saveRun } from "../src/lean/state-store.ts";
 import { type LeanRun, createRun } from "../src/lean/state.ts";
+import { countingGitDir } from "./lib/counting-git.ts";
 import { gitTestEnv } from "./lib/git-test-env.ts";
 import { makeAssert, tempDir } from "./lib/lean-engine-fixtures.ts";
 import {
@@ -43,6 +44,7 @@ import {
   MAINLINE_FETCHED_REF,
   fakeGhDir,
   originRepo,
+  withGh,
   withGitBin,
   withStubForge,
 } from "./lib/lean-seed-fixtures.ts";
@@ -148,12 +150,19 @@ function rootState(repoRoot: string): string {
         result.run.baseRef === MAINLINE_FETCHED_REF,
         `a NEW run records the remote ref it came from (got ${JSON.stringify(result.run.baseRef)})`,
       );
-      // The exact shape `summarize()` builds in `lean/command.ts`, so the row pins the printed line and not
-      // a paraphrase of it.
-      const line = `work-lean #4220: ${result.state} (exit ${result.code}) — x${baseSummary(result.run)}`;
+      // The line the COMMAND prints, through the same `summarize` the verb prints: a row against
+      // `baseSummary` alone would stay green while the printer dropped the pair.
+      const line = summarize(
+        { run: result.run, code: result.code, state: result.state },
+        4220,
+      );
       assert(
         line.includes(repo.remoteTip) && line.includes(MAINLINE_FETCHED_REF),
         `the launch line names the base sha and the remote ref (got ${JSON.stringify(line)})`,
+      );
+      assert(
+        line.startsWith(`work-lean #4220: ${result.state} (exit ${result.code})`),
+        `the launch line keeps the shape the verb already printed (got ${JSON.stringify(line)})`,
       );
     } finally {
       dir.cleanup();
@@ -290,9 +299,12 @@ function rootState(repoRoot: string): string {
       "the fetch adds no timeout knob of its own",
     );
 
-    // A resumed run keeps the base its first round pinned — including the ref — so a remote that moved cannot
-    // silently change what the run builds on. `loadRun` is the sole resume read, so this is the resume path.
+    // A RESUMED run asks the remote NOTHING FURTHER. The base is a run-start fact, so a resume that re-fetched
+    // would both pay for a network call the run does not need and let a remote that moved mid-cycle change what
+    // the run builds on. The counter is real git behind a logging PATH entry, so the assertion is about calls
+    // the code issued, not about a stub that was asked nicely.
     const dir = tempDir();
+    const counter = countingGitDir();
     try {
       saveRun(
         dir.dir,
@@ -305,30 +317,36 @@ function rootState(repoRoot: string): string {
           branch: "feature/issue-4222",
         }),
       );
-      // The remote moves again. A resume that re-resolved would answer the new tip; the run-start pin must
-      // answer the one the first round recorded.
-      const repo2 = originRepo({ behind: 1 });
-      repo2.dispose();
       const loaded = loadRun(dir.dir, 4222);
       assert(
         loaded?.baseSha === first.baseSha && loaded?.baseRef === first.baseRef,
         `a resumed run keeps the base and ref its first round pinned (got ${JSON.stringify([loaded?.baseSha, loaded?.baseRef])}, expected ${first.baseSha}/${first.baseRef})`,
       );
       const handlers = handlersFor(dir.dir, 4222, {}, { version: "1", baseSha: first.baseSha });
+      const before = counter.calls().length;
       const result = await withStubForge(fakeGhDir(BODY), () =>
-        runLean({
-          repoRoot: dir.dir,
-          issue: 4222,
-          handlers: { ...handlers, ready: async () => ({ kind: "ok" }) },
-          seed: { version: "2", baseSha: "f".repeat(40), baseRef: "origin/other" },
-          now: () => 7,
-        }),
+        withGh(counter.binDir, () =>
+          runLean({
+            repoRoot: dir.dir,
+            issue: 4222,
+            handlers: { ...handlers, ready: async () => ({ kind: "ok" }) },
+            // A fresh seed beside an existing record: the run must keep what it recorded, not this.
+            seed: { version: "2", baseSha: "f".repeat(40), baseRef: "origin/other" },
+            now: () => 7,
+          }),
+        ),
       );
       assert(
         result.run.baseSha === first.baseSha && result.run.baseRef === first.baseRef,
-        `a drive of the resumed record ignored the fresh seed entirely (got ${JSON.stringify([result.run.baseSha, result.run.baseRef])})`,
+        `a drive of the resumed record kept its pinned base (got ${JSON.stringify([result.run.baseSha, result.run.baseRef])})`,
+      );
+      const after = counter.calls();
+      assert(
+        after.length === before,
+        `a resumed run issued no network git (new calls: ${JSON.stringify(after.slice(before))})`,
       );
     } finally {
+      counter.dispose();
       dir.cleanup();
     }
   } finally {

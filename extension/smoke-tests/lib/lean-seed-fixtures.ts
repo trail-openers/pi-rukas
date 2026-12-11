@@ -73,7 +73,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { GitReply as ProofGitReply } from "./lean-base-proof-fixtures.ts";
 import { gitTestEnv, trackedTempDir } from "./git-test-env.ts";
@@ -227,6 +227,17 @@ function fakeGitDir(spec: string): string {
   );
   return dir;
 }
+
+/**
+ * A PATH entry whose `git` COUNTS the network reads it forwards, passing every call to the real binary.
+ *
+ * A row that asks "did this run talk to the remote?" cannot answer it by reading a source file, and a stub that
+ * merely printed a count would prove the stub was called, not that git was. This is the real binary behind a
+ * counter: the count is the number of network git calls the code actually issued.
+ *
+ * Lives in `lib/counting-git.ts`; re-exported here so every fixture a base case needs comes from one module.
+ */
+export { countingGitDir } from "./counting-git.ts";
 
 /** Run `fn` with the repo's staged `git` (when it has one) searched first. */
 export async function withGitBin<T>(
