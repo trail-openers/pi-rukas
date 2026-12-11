@@ -293,7 +293,13 @@ Full field-by-field reference — including every `verify.*` rule, the
 and exit codes: [headless.md](headless.md). What follows is the shape of it.
 
 `.pi/work.json` is read with `git show <baseSha>:.pi/work.json` — never from
-the working tree — so a run is not judged by bytes it wrote itself. **Absent
+the working tree — so a run is not judged by bytes it wrote itself. The base
+itself is the FETCHED remote default branch: `leanSeed` fetches it once at run
+start and pins the resolved oid and the ref it came from on the record (the
+launch line prints both), so a checkout left behind by a landing cannot make a
+cycle build on a stale commit — and a fetch that fails stops the run before any
+builder is billed, rather than falling back to the local ref.
+**Absent
 is a setup refusal**: the loader still reads it as defaults, but the defaults
 name no `verify.test`, so `ready` refuses the run (`failure.kind: "setup"`).
 `work <issue> --unprepared draft` is the way around it that needs no file

@@ -36,6 +36,7 @@ import { fetchIssueBody, mainlineSha, postDerivedSpec } from "./io.ts";
 import { type LeanRunOpts, readySetup } from "./ready-setup.ts";
 import { reportHandlers } from "./report-handlers.ts";
 import { reviewDeps } from "./review-deps.ts";
+import { baseSummary } from "./seed-base.ts";
 import { type LeanSeed, leanSeed } from "./seed.ts";
 import { type DeriveDeps, type DeriveDispatch, deriveDeps, traceDerive } from "./spec-derive.ts";
 import type { SpecIntake } from "./spec-intake-switch.ts";
@@ -347,10 +348,18 @@ export function phase1Handlers(
   return withCallerCommands(handlers);
 }
 
-/** The one-line summary the command prints. */
-function summarize(result: RunLeanResult, issue: number): string {
+/**
+ * The one-line summary the command prints.
+ *
+ * Exported for the behind-remote row (`smoke-tests/test-lean-base-fetch.ts`), which asserts the PRINTED line
+ * names the base and its ref. The helper it delegates to is public and would pass on its own, so a row against
+ * the helper alone could not see a printer that dropped the pair.
+ */
+export function summarize(result: RunLeanResult, issue: number): string {
   const reason = result.run.result?.reason ?? "no result recorded";
-  return `work-lean #${issue}: ${result.state} (exit ${result.code}) — ${reason}`;
+  // The base the cycle built on, with the ref it was read from, so an operator reading the launch line can
+  // tell a fetched remote tip from a stale local ref without opening the state file.
+  return `work-lean #${issue}: ${result.state} (exit ${result.code}) — ${reason}${baseSummary(result.run)}`;
 }
 
 /**

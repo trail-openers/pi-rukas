@@ -55,6 +55,10 @@ const LISTED: ReadonlyArray<readonly [string, string, Kind]> = [
   ["lean-direct-handler.ts", "execp(cmd", "adapter"],
   ["lean-direct-proof-fix-gate.ts", "r.deps.exec(cmd", "adapter"],
   ["lean-direct-verify.ts", "execp(cmd", "adapter"],
+  // #2972 — the lean base fetch's executor: it hands `runNetGit`'s own options to `execp` untouched, so the
+  // wrapper keeps the choice of env (its non-interactive network env), the bound and the process-group kill.
+  // Listed as an adapter, never as a seat with an env of its own.
+  ["lean/base-fetch.ts", "execp(cmd", "adapter"],
   // A RegExp parameter and an AsyncLocalStorage: the same names, no process.
   ["lean-caller-verify.ts", "scope.run(s", "not-an-executor"],
 ];

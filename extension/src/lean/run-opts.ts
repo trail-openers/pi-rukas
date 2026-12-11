@@ -10,6 +10,25 @@ import type { CallerMerge } from "../lean-caller-merge.ts";
 import type { CallerVerify } from "../lean-caller-verify.ts";
 import type { Unprepared } from "../lean-unprepared.ts";
 import type { SpecIntake } from "./spec-intake-switch.ts";
+import type { LeanRun } from "./state.ts";
+
+/**
+ * The run fields a caller may seed a first run with — all optional, since the engine ships a default for each.
+ * The base pair is included and is written together: the ref is the only record of WHERE the sha came from.
+ */
+export type SeedFields = Partial<
+  Pick<
+    LeanRun,
+    | "version"
+    | "models"
+    | "baseSha"
+    | "baseRef"
+    | "branch"
+    | "callerMerge"
+    | "unprepared"
+    | "callerVerify"
+  >
+>;
 
 export type LeanRunOpts = {
   headless?: boolean;

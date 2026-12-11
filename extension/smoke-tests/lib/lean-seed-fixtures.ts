@@ -73,10 +73,12 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { GitReply as ProofGitReply } from "./lean-base-proof-fixtures.ts";
 import { gitTestEnv, trackedTempDir } from "./git-test-env.ts";
+import { fakeGitDir } from "./lean-seed-fake-git.ts";
+import { type FixtureGit, behindScratch, pushBehind } from "./lean-seed-behind.ts";
 
 /** The pi-spec every base case feeds the forge, so the spec parse goes green. */
 export const SPEC = {
@@ -145,61 +147,6 @@ export function fakeGhDir(body: string): string {
   writeFileSync(path.join(dir, "gh"), '#!/bin/sh\ncat "$(dirname "$0")/answer.json"\n', {
     mode: 0o755,
   });
-  return dir;
-}
-
-/**
- * A PATH entry whose `git` answers ONE mainline read and forwards everything
- * else to the real binary.
- *
- * `mainlineSha` reads refs and the base proof peels the value it read, so a
- * case that needs the two answers to DISAGREE — the field shape of a mixed-case
- * or otherwise mangled mainline name, or a ref whose object the clone has
- * dropped — cannot get it from a real object store. The script recognises
- * `git rev-parse --verify --quiet <ref>` only, for every other argv it `exec`s
- * the real git, so the peel, the config read and the fixture's own setup all
- * still go through git; only the one read the case named is staged.
- *
- * `spec` is `<ref>=<sha>` (stage that ref, printing that sha — an empty sha
- * means "the ref does not resolve") or `<any>` (no ref resolves at all).
- */
-function fakeGitDir(spec: string): string {
-  const dir = trackedTempDir("lean-seed-git-");
-  const found = spawnSync("which", ["git"], { encoding: "utf8" });
-  const real = (found.stdout ?? "").trim() || "/usr/bin/git";
-  let rule = "  *) :;;";
-  if (spec === "<any>") {
-    rule = "  *rev-parse*--verify*--quiet*) printf '' ; exit 1;;";
-  } else if (spec === "<upper-tip>") {
-    // Print the real tip in UPPERCASE: it is still a 40-hex-shaped name, and
-    // the peel resolves it to the LOWERCASE oid, which is the one case where a
-    // probe's name and the object store's answer legitimately disagree.
-    rule = "  *rev-parse*--verify*--quiet*) printf '%s\\n' \"$UPPER_TIP\";;";
-  } else {
-    const eq = spec.indexOf("=");
-    const ref = spec.slice(0, eq);
-    const sha = spec.slice(eq + 1);
-    rule =
-      sha === ""
-        ? `  *rev-parse*--verify*--quiet*${ref}*) printf '' ; exit 1;;`
-        : `  *rev-parse*--verify*--quiet*${ref}*) printf '%s\\n' '${sha}';;`;
-  }
-  writeFileSync(
-    path.join(dir, "git"),
-    [
-      "#!/bin/sh",
-      'if [ "$1" = "-C" ]; then REPO="$2"; shift 2; fi',
-      'ARGS="$(printf "%s " "$@")"',
-      `REAL() { '${real}' -C "\${REPO:-.}" "$@"; }`,
-      `UPPER_TIP="$(REAL rev-parse HEAD 2>/dev/null | tr a-z A-Z)"`,
-      'case "$ARGS" in',
-      rule,
-      `  *) exec '${real}' "$@";;`,
-      "esac",
-      "",
-    ].join("\n"),
-    { mode: 0o755 },
-  );
   return dir;
 }
 
@@ -339,6 +286,15 @@ export function realGitFaultRepo():
 }
 
 /**
+ * The ref the base resolution reads FIRST — the fetched tip of the detected default branch.
+ *
+ * A case that stages a ref read names it through this constant rather than spelling `origin/main`: the
+ * resolution reads `origin/<detected-default>`, and a row keyed on a literal would quietly stop staging the
+ * read it means to stage the day the default branch's name changes.
+ */
+export const MAINLINE_FETCHED_REF = "origin/main";
+
+/**
  * A temp repo whose mainline refs exist or do not, as the case asks.
  *
  * `git remote set-head` is what makes `origin/HEAD` exist at all — a repo
@@ -375,13 +331,27 @@ export function originRepo(
      */
     executable?: string[];
     /**
+     * One commit AHEAD of the clone, pushed to the bare `.origin.git` and nowhere else, so the clone's local
+     * `main` and its `origin/*` refs all lag by exactly that commit. This is the shape the stale-base defect
+     * was observed in: the cycle read a ref the clone last saw while the remote had already moved on.
+     *
+     * The commit is built in a scratch worktree under the temp dir and pushed from there, so the clone's own
+     * working tree, index and `HEAD` are never touched — a fixture that fast-forwarded the clone to make the
+     * remote ahead would erase the very staleness the row is testing.
+     */
+    behind?: number;
+    /**
      * Stand in for `git` on the PATH while the returned `gitBin` is installed
      * (see `withGitBin`): `"<ref>=<sha>"` answers one exact
      * `git rev-parse --verify --quiet <ref>` with `<sha>` (`<sha>` empty is
      * "the ref does not resolve"), `"<any>"` answers any read git could not
-     * answer, and everything else — including every `cat-file` the peel asks —
+     * answer, `"<fetch-fail>"` refuses the base FETCH the way an unreachable
+     * remote does and answers `ls-remote` with nothing (so a refused fetch
+     * stays the named fault rather than becoming "that branch does not
+     * exist"), and everything else — including every `cat-file` the peel asks —
      * goes to the real git. The seam for a mainline whose ref and whose object
-     * disagree, which no object store will produce on request.
+     * disagree, which no object store will produce on request, and for a fetch
+     * whose remote will not answer.
      */
     fakeGit?: string;
   } = {},
@@ -389,6 +359,8 @@ export function originRepo(
   repoRoot: string;
   originHead: string;
   tip: string;
+  /** The remote tip AFTER `behind` (== `tip` when the option is not given): what a fetched base must equal. */
+  remoteTip: string;
   gitBin: string | undefined;
   dispose: () => void;
 } {
@@ -397,6 +369,8 @@ export function originRepo(
   const repoRoot = trackedTempDir("lean-seed-");
   /** One chokepoint for every git the fixture itself runs (never redirected). */
   const setup = (args: string[]): string => runGit(repoRoot, args);
+  /** The same chokepoint with the target named, for the `behind` knob's scratch worktree. */
+  const at: FixtureGit = (dir, args) => runGit(dir, args);
   const originDir = path.join(repoRoot, ".origin.git");
   setup(["init", "-q", "-b", "main"]);
   mkdirSync(path.join(repoRoot, ".pi"), { recursive: true });
@@ -450,10 +424,18 @@ export function originRepo(
     setup(["remote", "set-head", "origin", "main"]);
   }
   const originHead = withOrigin && withLocalMain ? setup(["rev-parse", "origin/HEAD"]) : "";
-  // The local tip, which exists even in a repo with no remote: a case that
-  // needs a REAL full sha in a repo with no `origin/HEAD` (the uppercase-sha
-  // refusal) cannot use `originHead`, which is "" there.
+  // The local tip the clone was built on. Captured BEFORE `behind` runs, because that knob must leave the
+  // clone exactly where it started: every ref assertion a behind-remote row makes is about THIS commit.
   const tip = withLocalMain ? setup(["rev-parse", "HEAD"]) : "";
+  // `behind`: the remote moves ahead of the clone while the clone keeps every byte it has. The knob lives in
+  // `lean-seed-behind.ts` at this file's line cap, and it reports what the BARE origin answered, never what the
+  // scratch tree believed it built.
+  let remoteTip = tip;
+  if ((opts.behind ?? 0) > 0) {
+    if (!withOrigin || tip === "")
+      throw new Error("originRepo: behind needs an origin and a local main to push ahead of");
+    remoteTip = pushBehind(at, repoRoot, originDir, tip, opts.behind ?? 0);
+  }
   const forgeBefore = process.env.PI_ENSEMBLE_FORGE;
   // Set BEFORE the caller's first case reads it, and restored to the exact prior
   // bytes rather than `delete`d: every reader in the tree (`fetchIssueBody`,
@@ -463,13 +445,21 @@ export function originRepo(
   process.env.PI_ENSEMBLE_FORGE = "none";
   const forgeWasAbsent = forgeBefore === undefined;
   const gitBin = opts.fakeGit === undefined ? undefined : fakeGitDir(opts.fakeGit);
+  // Every scratch tree `behind` built, so `dispose` can remove them by name: they sit beside the clone under
+  // the tracked temp root, and a worktree left registered in the clone's `.git/worktrees` would outlive the
+  // case as a dangling admin entry.
+  const scratches: string[] = [];
+  for (let n = 0; n < (opts.behind ?? 0); n++)
+    scratches.push(behindScratch(repoRoot, n));
   return {
     repoRoot,
     originHead,
     tip,
+    remoteTip,
     gitBin,
     dispose: () => {
       if (gitBin !== undefined) rmSync(gitBin, { recursive: true, force: true });
+      for (const scratch of scratches) rmSync(scratch, { recursive: true, force: true });
       if (forgeWasAbsent) delete process.env.PI_ENSEMBLE_FORGE;
       else process.env.PI_ENSEMBLE_FORGE = forgeBefore;
       rmSync(repoRoot, { recursive: true, force: true });

@@ -130,6 +130,12 @@ export interface LeanRun {
   version: string;
   models: Record<string, string>;
   baseSha: string;
+  /**
+   * The ref `baseSha` was read from (`origin/main`), recorded beside it so an operator can see that the base
+   * is a FETCHED remote tip and not the root checkout's own branch. Absent is a record seeded before the base
+   * named its ref — the sha still carries the run, and `ready` still proves it.
+   */
+  baseRef?: string;
   branch: string;
   state: LeanState;
   counters: RunCounters;
@@ -190,7 +196,7 @@ export function nextAttempt(run: LeanRun, state: LeanState): number {
 
 export function createRun(
   init: Pick<LeanRun, "issue" | "version" | "models" | "baseSha" | "branch"> &
-    Partial<Pick<LeanRun, "callerMerge" | "unprepared" | "callerVerify">>,
+    Partial<Pick<LeanRun, "baseRef" | "callerMerge" | "unprepared" | "callerVerify">>,
 ): LeanRun {
   return {
     schema: SCHEMA_VERSION,
@@ -198,6 +204,7 @@ export function createRun(
     version: init.version,
     models: { ...init.models },
     baseSha: init.baseSha,
+    ...(init.baseRef === undefined ? {} : { baseRef: init.baseRef }),
     branch: init.branch,
     state: "ready",
     counters: { ...INITIAL_COUNTERS },
@@ -330,6 +337,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
       Object.entries(models as Record<string, unknown>).filter(([, v]) => typeof v === "string"),
     ) as Record<string, string>,
     baseSha: r.baseSha as string,
+    ...(typeof r.baseRef === "string" && r.baseRef !== "" ? { baseRef: r.baseRef } : {}),
     branch: r.branch as string,
     state: r.state as LeanState,
     counters: {
