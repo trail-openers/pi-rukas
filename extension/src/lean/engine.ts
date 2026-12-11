@@ -29,7 +29,8 @@ import { errorOutcome } from "./error-outcome.ts";
 import { acquireLock } from "./lock.ts";
 import { exitCodeFor, hasTransition, next } from "./machine.ts";
 import { verifiedPosition } from "./resume.ts";
-import { type SeedFields, seededBase } from "./seed-base.ts";
+import type { SeedFields } from "./run-opts.ts";
+import { seededBase } from "./seed-base.ts";
 import { progressProblem } from "./state-outcome.ts";
 import {
   type LeanRun,

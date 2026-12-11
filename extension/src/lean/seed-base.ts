@@ -11,32 +11,11 @@ import type { LeanRun } from "./state.ts";
 export type LeanBase = Pick<LeanRun, "baseSha"> & { baseRef?: string };
 
 /**
- * The run fields a caller may seed a first run with — all optional, since the engine ships a default for each.
- * The base pair is included and is written together: the ref is the only record of WHERE the sha came from.
- */
-export type SeedFields = Partial<
-  Pick<
-    LeanRun,
-    | "version"
-    | "models"
-    | "baseSha"
-    | "baseRef"
-    | "branch"
-    | "callerMerge"
-    | "unprepared"
-    | "callerVerify"
-  >
->;
-
-/**
  * The seed's base pair as a first run carries it, and the one place that rule is written. The pair travels
  * together because the ref is the only record of WHERE the sha was read from, so a seed cannot carry one
  * without the other and no call site gets to split it.
  */
-export function seededBase(
-  seed: { baseRef?: string } | undefined,
-  baseSha: string,
-): LeanBase {
+export function seededBase(seed: { baseRef?: string } | undefined, baseSha: string): LeanBase {
   return seed?.baseRef === undefined ? { baseSha } : { baseSha, baseRef: seed.baseRef };
 }
 
