@@ -15,10 +15,9 @@ import { alreadySaid, askForAttention, publicLines } from "../lean-refusal.ts";
 import { UNPREPARED_GUARDS } from "../lean-unprepared.ts";
 import { detectMainline } from "../mainline.ts";
 import { causeOf } from "../probe-cause.ts";
-import { LOCAL_GIT_TIMEOUT_MS } from "../review-patch-identity.ts";
 import { resolveCycleForge } from "../work-driver-forge-ctx.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
-import { fetchMainlineRef } from "./base-fetch.ts";
+import { fetchMainlineRef, fetchRefHeads } from "./base-fetch.ts";
 import type { Guard } from "./derive-guards.ts";
 import { type PiSpec, renderPiSpec } from "./spec.ts";
 import type { Step } from "./state.ts";
@@ -121,53 +120,74 @@ export async function mainlineSha(repoRoot: string): Promise<MainlineSha> {
   // whose origin/HEAD is absent typically points at a branch the forge renamed, and fetching that name would
   // report an unrelated branch as this run's base.
   const detected = await resolveMainlineBranch(repoRoot);
-  // The fetched tip leads the probe list: it is the one ref a successful fetch just moved, so it is the only
-  // answer known to be fresh. The rest is what a clone with nothing to fetch (no remote, or no name to fetch)
-  // resolves from, exactly as the classic driver's base resolution does.
-  const refs: string[] =
-    detected === undefined
-      ? [...MAINLINE_REFS]
-      : [...new Set([`origin/${detected}`, ...MAINLINE_REFS, detected])];
   if (detected !== undefined) {
     // A name we can hand to git, checked BEFORE the fetch: git still parses a refspec out of argv, so a name
     // the network wrapper refuses is a stop, not a command line.
     const fetchProblem = netRefProblem(detected);
     if (fetchProblem !== undefined)
       return { why: `fetch of origin/${detected} refused: ${fetchProblem}` };
-    // A clone with no `origin` has no fetched tip and nothing stale to be fooled by. With a remote configured,
-    // a fetch that cannot be completed is the failure this probe exists to catch and it STOPS: falling through
-    // would resolve the base off refs the clone already held, which is the stale base this resolution removes.
-    if (await hasOrigin(repoRoot)) {
-      // The fetch is the first object-store read a base resolution makes, so a store git cannot read fails it
-      // for a reason that says nothing about the remote. `cat-file` of HEAD separates the two: an operator told
-      // "could not fetch origin/main" on a broken object store would go looking for a network that is fine.
-      if (!(await localHeadUnreadable(repoRoot))) {
-        try {
-          await fetchMainlineRef(repoRoot, detected);
-        } catch (err) {
-          // A HARD stop — control returns to the caller, so nothing below can read a stale ref. A FETCH failure
-          // is a fault about the machine (an unreachable remote, an auth window, a missing credential) and never
-          // a fact about the issue, so it is marked `infra` exactly as `leanSeed` marks a git it could not ask:
-          // the run hands back rather than posting a not-ready comment the author cannot act on. `causeOf`
-          // classifies the rejection from the fields exec stamps, so a timeout, an auth refusal and a missing
-          // git stay three different causes.
-          return { infra: true, why: `could not fetch origin/${detected}: ${causeOf(err)}` };
-        }
-        // Reading `origin/<name>` BACK is what proves the fetch landed. `origin/HEAD` is not read on this path:
-        // it is a local symbolic ref that can name a commit the remote no longer holds, which is the stale base
-        // this resolution exists to remove.
-        const fetchedRef = `origin/${detected}`;
-        const tip = await revParse(repoRoot, fetchedRef);
-        if (tip.sha !== undefined) return { sha: tip.sha, ref: fetchedRef };
-        return {
-          why: `origin/${detected} did not resolve after a successful fetch of it (${oneLine(
-            noSuchRef(tip.printed),
-            60,
-          )})`,
-        };
-      }
+    // A clone with no `origin` has no fetched tip and nothing stale to be fooled by, and git says so itself —
+    // `fetch origin` fails with "No such remote 'origin'" — so the probe list answers that clone below and no
+    // separate remote read is asked. With a remote configured, a fetch that cannot be COMPLETED is the failure
+    // this probe exists to catch and it STOPS: falling through would resolve the base off refs the clone
+    // already held, which is the stale base this resolution removes. A local object-store fault is not that
+    // failure, and the seed's own proof (`lean/base-proof.ts`) classifies it as it classifies every other git
+    // fault, so nothing here probes HEAD to pre-empt it.
+    try {
+      await fetchMainlineRef(repoRoot, detected);
+    } catch (err) {
+      if (NO_SUCH_REMOTE.test(causeOf(err))) return probeRefs(repoRoot, probeList(detected));
+      // A HARD stop — control returns to the caller, so nothing below can read a stale ref. A FETCH failure is
+      // a fault about the machine (an unreachable remote, an auth window, a missing credential) and never a
+      // fact about the issue, so it is marked `infra` exactly as `leanSeed` marks a git it could not ask: the
+      // run hands back rather than posting a not-ready comment the author cannot act on. `causeOf` classifies
+      // the rejection from the fields exec stamps, so a timeout, an auth refusal and a missing git stay three
+      // different causes.
+      return { infra: true, why: `could not fetch origin/${detected}: ${causeOf(err)}` };
     }
+    // Reading `origin/<name>` BACK is what proves the fetch landed. `origin/HEAD` is not read on this path:
+    // it is a local symbolic ref that can name a commit the remote no longer holds, which is the stale base
+    // this resolution exists to remove.
+    const fetchedRef = `origin/${detected}`;
+    const tip = await revParse(repoRoot, fetchedRef);
+    if (tip.sha !== undefined) return { sha: tip.sha, ref: fetchedRef };
+    // A remote whose default branch does not exist is NOT a fetch fault — `git fetch` of a name the remote does
+    // not carry is refused, and a refused fetch whose remote answers is an ordinary refusal the operator can
+    // act on. `git ls-remote` asks the remote which branches it holds: absent the name, the run is refused
+    // (exit 11) exactly as a clone with no mainline is; present, or unreadable, the stop below is the named
+    // fetch fault, so a vanished branch and a silent remote never collapse into one answer.
+    if ((await remoteHasBranch(repoRoot, detected)) === false)
+      return probeRefs(repoRoot, probeList(detected));
+    return {
+      why: `could not fetch origin/${detected}: ${fetchedRef} did not resolve after fetching it (${oneLine(
+        noSuchRef(tip.printed),
+        60,
+      )})`,
+    };
   }
+  return probeRefs(repoRoot, [...MAINLINE_REFS]);
+}
+
+/**
+ * What a clone with NO `origin` at all answers to `git fetch origin …`.
+ *
+ * That clone has no fetched tip and nothing stale to be fooled by, so its fetch refusal is an ordinary absence
+ * and the probe list answers it — the same answer the resolution gives when nothing was fetched. A remote that
+ * IS configured and would not complete a fetch is the fault the run stops on, never this line.
+ */
+const NO_SUCH_REMOTE = /no such remote/i;
+
+/**
+ * The probe list for a clone whose default-branch NAME is known: the fetched remote tip first — it is the one
+ * ref a successful fetch just moved, so it is the only answer known to be fresh — then the ordinary refs, then
+ * the bare name. When `origin/<name>` exists it therefore wins over a bare local branch of the same name.
+ */
+function probeList(name: string): string[] {
+  return [...new Set([`origin/${name}`, ...MAINLINE_REFS, name])];
+}
+
+/** Walk one probe list, returning the first ref that resolves, or every cause and the fixed tail. */
+async function probeRefs(repoRoot: string, refs: string[]): Promise<MainlineSha> {
   const causes: string[] = [];
   for (const ref of refs) {
     const probed = await revParse(repoRoot, ref);
@@ -181,59 +201,19 @@ export async function mainlineSha(repoRoot: string): Promise<MainlineSha> {
 }
 
 /**
- * Does this clone have a remote to fetch at all?
- *
- * A clone with no `origin` has no fetched tip and nothing stale to be fooled by, so it resolves from the probe
- * list. A remote that IS configured and would not answer is the fault the fetch names. The read is local — it
- * cannot move a ref — and it is the only thing standing between "no remote at all" and "a remote that failed".
+ * Does the remote hold `name` right now? Three answers, because the question has three states: `true` present,
+ * `false` absent, `undefined` could not be asked. Only `false` turns a fetch refusal back into an ordinary
+ * "this repository has no such branch" refusal; a remote that will not answer for `ls-remote` is the fault the
+ * fetch already named. The read goes through the same bounded network wrapper as the fetch.
  */
-async function hasOrigin(repoRoot: string): Promise<boolean> {
+async function remoteHasBranch(repoRoot: string, name: string): Promise<boolean | undefined> {
   try {
-    const { stdout } = await execp("git", {
-      argv: ["remote", "get-url", "origin"],
-      cwd: repoRoot,
-      timeout: 15_000,
-    });
+    const { stdout } = await fetchRefHeads(repoRoot, name);
     return stdout.trim() !== "";
   } catch {
-    return false;
+    return undefined;
   }
 }
-
-/**
- * Can this clone read its own HEAD commit?
- *
- * A refusal whose stderr names an unreadable store means the fault is LOCAL, and the seed's own proof then
- * classifies it the way it classifies every other git fault, instead of a dead remote being reported where
- * the objects are the problem.
- */
-async function localHeadUnreadable(repoRoot: string): Promise<boolean> {
-  try {
-    const { stdout } = await execp("git", {
-      argv: ["rev-parse", "--verify", "--quiet", "HEAD"],
-      cwd: repoRoot,
-      timeout: 15_000,
-    });
-    const head = stdout.trim();
-    if (head === "") return false;
-    await execp("git", {
-      argv: ["cat-file", "-e", "--end-of-options", `${head}^{commit}`],
-      cwd: repoRoot,
-      timeout: LOCAL_GIT_TIMEOUT_MS,
-    });
-    return false;
-  } catch (err) {
-    const stderr = (err as { stderr?: unknown })?.stderr;
-    return typeof stderr === "string" && OBJECT_STORE_UNREADABLE.test(stderr);
-  }
-}
-
-/**
- * The stderr wordings that say an object store could not be READ. Deliberately narrower than
- * `lean/base-proof.ts`'s list of the same name — this decides only whether a failed FETCH is worth reporting at
- * all, and the proof downstream is what classifies the fault for the operator.
- */
-const OBJECT_STORE_UNREADABLE = /unable to open|permission denied|could not open|corrupt|bad object/i;
 
 /** One `git rev-parse --verify --quiet <ref>`: the trimmed sha, or what git printed instead. */
 async function revParse(repoRoot: string, ref: string): Promise<{ sha?: string; printed: string }> {

@@ -29,7 +29,7 @@ import { errorOutcome } from "./error-outcome.ts";
 import { acquireLock } from "./lock.ts";
 import { exitCodeFor, hasTransition, next } from "./machine.ts";
 import { verifiedPosition } from "./resume.ts";
-import { type SeedFields, seededBase } from "./seed-base.ts";
+import { type LeanBase } from "./seed-base.ts";
 import { progressProblem } from "./state-outcome.ts";
 import {
   type LeanRun,
@@ -84,9 +84,21 @@ export interface RunLeanOpts {
   now?: () => number;
   /**
    * Fields a brand-new run starts with; of a resumed one only `callerMerge: "never"` counts. The pair
-   * `baseSha`/`baseRef` is written together or not at all — see `seededBase`.
+   * `baseSha`/`baseRef` is written together or not at all — see {@link LeanBase}.
    */
-  seed?: SeedFields;
+  seed?: Partial<
+    Pick<
+      LeanRun,
+      | "version"
+      | "models"
+      | "baseSha"
+      | "baseRef"
+      | "branch"
+      | "callerMerge"
+      | "unprepared"
+      | "callerVerify"
+    >
+  >;
   /** Safety net for a table that loops on a bug of its own. Never a feature. */
   maxSteps?: number;
   /**
@@ -134,18 +146,21 @@ const DEFAULT_MAX_STEPS = 100;
 function newRun(opts: RunLeanOpts): LeanRun {
   if (!Number.isInteger(opts.issue) || opts.issue <= 0)
     throw new LeanStateError(`runLean: issue ${String(opts.issue)} must be a positive integer`);
-  const { version = "unknown", models = {}, branch = "", ...seed } = opts.seed ?? {};
+  const seed = opts.seed ?? {};
   const baseSha = seed.baseSha ?? "";
   if (baseSha !== "" && !isFullCommitSha(baseSha))
     throw new LeanStateError(
       `runLean: seed baseSha must be empty or a full commit sha (got ${JSON.stringify(baseSha.slice(0, 80))})`,
     );
+  // The base pair is written together or not at all: a run that carries a sha has to say which ref it
+  // was read from, and a seed with no sha has no ref to name.
+  const base: LeanBase = seed.baseRef === undefined ? { baseSha } : { baseSha, baseRef: seed.baseRef };
   return createRun({
     issue: opts.issue,
-    version,
-    models: { ...models },
-    ...seededBase({ ...seed, baseSha }),
-    branch,
+    version: seed.version ?? "unknown",
+    models: { ...(seed.models ?? {}) },
+    ...base,
+    branch: seed.branch ?? "",
     callerMerge: seed.callerMerge,
     unprepared: seed.unprepared,
     callerVerify: seed.callerVerify,

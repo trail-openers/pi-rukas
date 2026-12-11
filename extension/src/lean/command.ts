@@ -385,15 +385,7 @@ export async function runWorkLean(
     repoRoot,
     issue,
     handlers: handlersFor(repoRoot, issue, opts, seed),
-    seed: {
-      ...seed,
-      // A resumed run keeps the base its first round pinned, so the seed's ref must not arrive beside a sha
-      // the run never seeded: the engine only ever writes both together, and an empty base has no ref.
-      ...(seed.baseSha === "" || seed.baseRef === undefined ? {} : { baseRef: seed.baseRef }),
-      callerMerge,
-      unprepared,
-      callerVerify,
-    },
+    seed: { ...seed, callerMerge, unprepared, callerVerify },
     // The flag travels as a VALUE (`flagBudgetMs` mints the brand from the verb's parsed
     // minutes), never as an env write: one run's `--timeout` must not become the deadline of every
     // later dispatch this process makes.

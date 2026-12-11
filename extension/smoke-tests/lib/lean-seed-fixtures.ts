@@ -175,6 +175,13 @@ function fakeGitDir(spec: string): string {
     // the peel resolves it to the LOWERCASE oid, which is the one case where a
     // probe's name and the object store's answer legitimately disagree.
     rule = "  *rev-parse*--verify*--quiet*) printf '%s\\n' \"$UPPER_TIP\";;";
+  } else if (spec === "<fetch-fail>") {
+    // Refuse the FETCH the way an unreachable remote does (exit 128, fatal on stderr), and answer
+    // `ls-remote` with NOTHING — the shape of a remote that is there and will not hand over the branch. With
+    // the ls-remote arm empty, a refused fetch cannot be read back as "that branch does not exist", which is
+    // the collapse the base resolution must not make. Every other read goes to the real git.
+    rule =
+      "  *fetch*) printf 'fatal: could not read from remote repository\\n' >&2 ; exit 128;;\n  *ls-remote*) printf '' ; exit 0;;";
   } else {
     const eq = spec.indexOf("=");
     const ref = spec.slice(0, eq);
@@ -339,6 +346,15 @@ export function realGitFaultRepo():
 }
 
 /**
+ * The only untracked entry a pristine `originRepo` clone carries: the bare `.origin.git` the fixture creates
+ * and never commits, plus the scratch trees the `behind` knob registers under `.git/worktrees/` (they are
+ * removed, but git lists an absent registered worktree as `!!` rather than saying nothing). A behind-remote
+ * row compares this exact text before and after base resolution, and the fixture re-checks it after each
+ * ahead-commit, so a knob that dirtied the clone cannot pass as "stale".
+ */
+const DIRTINESS_BEFORE = /^(?:\?\? \.origin\.git\/|!! [^\n]*\/\.behind-\d+\/)(?:\n(?:\?\? \.origin\.git\/|!! [^\n]*\/\.behind-\d+\/))*$/;
+
+/**
  * A temp repo whose mainline refs exist or do not, as the case asks.
  *
  * `git remote set-head` is what makes `origin/HEAD` exist at all — a repo
@@ -375,13 +391,27 @@ export function originRepo(
      */
     executable?: string[];
     /**
+     * One commit AHEAD of the clone, pushed to the bare `.origin.git` and nowhere else, so the clone's local
+     * `main` and its `origin/*` refs all lag by exactly that commit. This is the shape the stale-base defect
+     * was observed in: the cycle read a ref the clone last saw while the remote had already moved on.
+     *
+     * The commit is built in a scratch worktree under the temp dir and pushed from there, so the clone's own
+     * working tree, index and `HEAD` are never touched — a fixture that fast-forwarded the clone to make the
+     * remote ahead would erase the very staleness the row is testing.
+     */
+    behind?: number;
+    /**
      * Stand in for `git` on the PATH while the returned `gitBin` is installed
      * (see `withGitBin`): `"<ref>=<sha>"` answers one exact
      * `git rev-parse --verify --quiet <ref>` with `<sha>` (`<sha>` empty is
      * "the ref does not resolve"), `"<any>"` answers any read git could not
-     * answer, and everything else — including every `cat-file` the peel asks —
+     * answer, `"<fetch-fail>"` refuses the base FETCH the way an unreachable
+     * remote does and answers `ls-remote` with nothing (so a refused fetch
+     * stays the named fault rather than becoming "that branch does not
+     * exist"), and everything else — including every `cat-file` the peel asks —
      * goes to the real git. The seam for a mainline whose ref and whose object
-     * disagree, which no object store will produce on request.
+     * disagree, which no object store will produce on request, and for a fetch
+     * whose remote will not answer.
      */
     fakeGit?: string;
   } = {},
@@ -389,6 +419,8 @@ export function originRepo(
   repoRoot: string;
   originHead: string;
   tip: string;
+  /** The remote tip AFTER `behind` (== `tip` when the option is not given): what a fetched base must equal. */
+  remoteTip: string;
   gitBin: string | undefined;
   dispose: () => void;
 } {
@@ -450,10 +482,42 @@ export function originRepo(
     setup(["remote", "set-head", "origin", "main"]);
   }
   const originHead = withOrigin && withLocalMain ? setup(["rev-parse", "origin/HEAD"]) : "";
-  // The local tip, which exists even in a repo with no remote: a case that
-  // needs a REAL full sha in a repo with no `origin/HEAD` (the uppercase-sha
-  // refusal) cannot use `originHead`, which is "" there.
+  // The local tip the clone was built on. Captured BEFORE `behind` runs, because that knob must leave the
+  // clone exactly where it started: every ref assertion a behind-remote row makes is about THIS commit.
   const tip = withLocalMain ? setup(["rev-parse", "HEAD"]) : "";
+  // `behind`: the remote moves ahead of the clone while the clone keeps every byte it has. The extra commits
+  // are built in a scratch worktree OUTSIDE the clone's tracked tree and pushed from there, because the only
+  // other way to make an origin commit is to commit in the clone and fast-forward it afterwards — which would
+  // erase the staleness this knob exists to create. The clone's refs, index and working tree are not written
+  // here: `main` is pinned back to `tip` after each push and the scratch tree is deleted and gitignored.
+  let remoteTip = tip;
+  for (let n = 0; n < (opts.behind ?? 0); n++) {
+    if (!withOrigin || remoteTip === "")
+      throw new Error("originRepo: behind needs an origin and a local main to push ahead of");
+    // Outside the clone entirely: a scratch tree inside it would show in the clone's own porcelain status, and
+    // a behind-remote row asserts that status is byte-identical across base resolution. Sibling of the clone
+    // under the same tracked temp root, so `dispose` — which deletes that root — takes it with the repo.
+    const work = path.join(path.dirname(repoRoot), `${path.basename(repoRoot)}-behind-${n}`);
+    setup(["worktree", "add", "--detach", "-q", work, remoteTip]);
+    writeFileSync(path.join(work, `behind-${n}.txt`), `ahead ${n}\n`, "utf8");
+    // Every git this fixture runs goes through `setup` with ONE repository target, and that target is always
+    // the repoRoot this function was given — never a cwd inherited from the test process. A fixture that
+    // committed into whatever directory it happened to run from has bitten this repo before.
+    setup(["-C", work, "add", "-A"]);
+    setup(["-C", work, "commit", "-q", "-m", `ahead ${n}`]);
+    remoteTip = setup(["-C", work, "rev-parse", "HEAD"]);
+    setup(["push", "-q", "origin", "refs/heads/main"]);
+    setup(["worktree", "remove", "--force", work]);
+    // The clone is untouched by the push: `main` still names the ORIGINAL commit, and its status is still
+    // exactly what it was before the first ahead-commit — the bare `.origin.git` being untracked before this
+    // knob is just as true after it. Both are asserted here rather than left to the row, because a fixture
+    // that quietly moved or dirtied the clone would turn the stale-base row into a tautology.
+    if (setup(["rev-parse", "main"]) !== tip)
+      throw new Error(`originRepo: behind moved the clone's main to ${remoteTip}`);
+    const dirt = setup(["status", "--porcelain"]);
+    if (!DIRTINESS_BEFORE.test(dirt))
+      throw new Error(`originRepo: behind dirtied the clone: ${JSON.stringify(dirt)}`);
+  }
   const forgeBefore = process.env.PI_ENSEMBLE_FORGE;
   // Set BEFORE the caller's first case reads it, and restored to the exact prior
   // bytes rather than `delete`d: every reader in the tree (`fetchIssueBody`,
@@ -463,13 +527,21 @@ export function originRepo(
   process.env.PI_ENSEMBLE_FORGE = "none";
   const forgeWasAbsent = forgeBefore === undefined;
   const gitBin = opts.fakeGit === undefined ? undefined : fakeGitDir(opts.fakeGit);
+  // Every scratch tree `behind` built, so `dispose` can remove them by name: they sit beside the clone under
+  // the tracked temp root, and a worktree left registered in the clone's `.git/worktrees` would outlive the
+  // case as a dangling admin entry.
+  const scratches: string[] = [];
+  for (let n = 0; n < (opts.behind ?? 0); n++)
+    scratches.push(path.join(path.dirname(repoRoot), `${path.basename(repoRoot)}-behind-${n}`));
   return {
     repoRoot,
     originHead,
     tip,
+    remoteTip,
     gitBin,
     dispose: () => {
       if (gitBin !== undefined) rmSync(gitBin, { recursive: true, force: true });
+      for (const scratch of scratches) rmSync(scratch, { recursive: true, force: true });
       if (forgeWasAbsent) delete process.env.PI_ENSEMBLE_FORGE;
       else process.env.PI_ENSEMBLE_FORGE = forgeBefore;
       rmSync(repoRoot, { recursive: true, force: true });
