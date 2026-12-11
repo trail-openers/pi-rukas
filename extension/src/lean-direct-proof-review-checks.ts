@@ -6,9 +6,12 @@
  * read for one thing only, a list of findings each naming a check and the command that runs it, and
  * every finding is then judged by running that command in the scratch tree at head, `PROOF_RUNS`
  * times, each under a timeout that kills the whole process group. A finding is PROVEN only when every
- * run exits non-zero on an assertion failure. Anything the driver cannot tell apart from a broken
- * check — a pass, a timeout, a kill, a collection, import or syntax error, a non-zero exit with no
- * assertion in its output, a check path outside the tree or not there — is unproven. When unsure,
+ * run exits non-zero on an assertion failure: an assertion form in its output, the forms recognised by
+ * `redNotAnAssertion` (`lean-direct-proof-verdict.ts`), which include this repository's own house test
+ * style — a line led by the cross mark `✗` naming the row that failed, then exit code 1, the form the
+ * assert rig in `extension/smoke-tests/lib/assert-rig.ts` prints. Anything the driver cannot tell apart
+ * from a broken check — a pass, a timeout, a kill, a collection, import or syntax error, a non-zero exit
+ * with no assertion in its output, a check path outside the tree or not there — is unproven. When unsure,
  * unproven: a false "proven" hands a good head back, and a false "unproven" only discloses.
  *
  * The reply grammar is strict for the same reason: a reply missing `REVIEW: DONE`, or holding a
@@ -27,6 +30,7 @@ import {
   unmatchedStatements,
 } from "./lean-direct-proof-review-normalise.ts";
 import { runnerCouldNotStart } from "./lean-direct-proof-runner.ts";
+import { redNotAnAssertion } from "./lean-direct-proof-verdict.ts";
 import { gitConfigEnv, gitResets, toolchainHomeEnv } from "./lean-project-env.ts";
 
 export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
@@ -176,13 +180,6 @@ export function proofReplyEvidence(text: string): {
   shaped += stated.length;
   return { shaped, valid, stated, ...(normalised === undefined ? {} : { normalised }) };
 }
-
-/** Output that says the check FAILED ON AN ASSERTION: the only red that can prove anything. */
-const ASSERTION =
-  /\bAssertion(?:Failed)?Error\b|\bassertion failed\b|\bassertion `[^`]*` failed|\bexpect\(received\)|^E\s+assert\b|^--- FAIL: |\bComparisonFailure\b/im;
-/** Output that says the check never reached its assertions: collection, import, syntax, setup. */
-const NOT_REACHED =
-  /ModuleNotFoundError|\bImportError\b|\bSyntaxError\b|\bIndentationError\b|errors? during collection|\bERROR collecting\b|collected 0 items|no tests ran|Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND|command not found|No such file or directory|\[build failed\]|\[setup failed\]|fixture '[^']*' not found|error\[E\d{4}\]/i;
 
 /**
  * Whether the checks may still run, read before EVERY run: the step's own stop (its budget or the
@@ -388,9 +385,7 @@ function notAnAssertion(run: CheckRun, command: string): string | undefined {
   if (runnerCouldNotStart(command, run.code, run.output))
     return "failed: the runner could not start";
   if (run.code === null || run.code === 126 || run.code === 127) return "could not run the command";
-  if (NOT_REACHED.test(run.output)) return "failed on a collection, import or setup error";
-  if (!ASSERTION.test(run.output)) return "failed without an assertion failure";
-  return undefined;
+  return redNotAnAssertion(run.output);
 }
 
 /**
