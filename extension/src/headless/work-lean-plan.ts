@@ -8,8 +8,10 @@
  * spawns a child or arms a wedge timer: a refusal is the run's own answer, and
  * re-spawning a process for argv the parser already rejected — or letting the
  * guarantee project a `not-started`/30 over it — would turn an argument mistake
- * into a crash. `runWorkLeanVerb` calls the same function, so the composition and
- * the verb cannot disagree about what the same argv means.
+ * into a crash. `runWorkLeanVerb` calls the same function with the same policy,
+ * so the composition and the verb cannot disagree about what the same argv
+ * means; the one policy a caller can set (`LeanVerbPolicy`) exists precisely so
+ * the composition refuses what it cannot supervise rather than disagreeing.
  */
 import { type CallerMerge, takeCallerMerge } from "../lean-caller-merge.ts";
 import { takeCallerVerify } from "../lean-caller-verify-args.ts";
@@ -50,13 +52,37 @@ export interface LeanVerbPlan {
   refusal?: VerbOutcome;
 }
 
-export function planLeanVerb(argv: readonly string[]): LeanVerbPlan {
+/** How the caller wants the argv judged.
+ *
+ * `allowEntryFlags` is the two entry flags' (`--restart`, `--continue-pr`) policy:
+ * the verb — what a host actually calls — accepts them (#2982). The supervised
+ * composition passes `false`: it supervises THE RUN, and neither flag is that
+ * run — `--restart` re-enters a finished record and `--continue-pr` never drives
+ * the engine — so a composition that supervised them would report a run it never
+ * started. A refusal answers with the same plain `badArguments` shape an unknown
+ * flag has always had: an unparsable-by-this-caller argument stays
+ * distinguishable from every parsed value.
+ */
+export interface LeanVerbPolicy {
+  /** Default true: the caller is the verb (or a test driving it) and the entry flags are its own. */
+  allowEntryFlags?: boolean;
+}
+
+export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): LeanVerbPlan {
   const p = parseFlags(argv, {
     bool: [...WORK_LEAN_FLAGS],
     value: [...WORK_LEAN_VALUE_FLAGS],
   });
   const merge = takeCallerMerge(argv, "error" in p ? undefined : p.value.get("--merge"));
   if ("error" in p) return { json: false, refusal: badArguments(p.error) };
+  // A caller that does not speak the entry flags meets them as the unknown
+  // argument they are for it — the same plain refusal, the same words, so the
+  // judgement never depends on which roster happened to be in force.
+  if (policy?.allowEntryFlags === false) {
+    for (const flag of ["--restart", "--continue-pr"] as const)
+      if (p.bool.has(flag))
+        return { json: false, refusal: badArguments(`unknown argument "${flag}"`) };
+  }
   if (p.positional.length === 0 || !p.positional.every((t) => /^\d+$/.test(t))) {
     return { json: false, refusal: badArguments(USAGE) };
   }

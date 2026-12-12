@@ -73,7 +73,7 @@ import {
   defaultContinuePr,
   runContinuePrVerb,
 } from "./work-lean-continue-pr.ts";
-import { type LeanVerbPlan, planLeanVerb } from "./work-lean-plan.ts";
+import { type LeanVerbPlan, type LeanVerbPolicy, planLeanVerb } from "./work-lean-plan.ts";
 import { leanResultDocument } from "./work-lean-result.ts";
 /**
  * What `work-lean` accepts besides its issue number, in one list as every other
@@ -214,8 +214,9 @@ export async function runWorkLeanVerb(
   ctx: VerbContext,
   run: RunLean = runWorkLean,
   adopt: ContinuePrFn = defaultContinuePr,
+  policy?: LeanVerbPolicy,
 ): Promise<VerbOutcome> {
-  const plan = planLeanVerb(argv);
+  const plan = planLeanVerb(argv, policy);
   // The refusal's bytes go out through the context's print channel — the one
   // latch-backed writer the supervised composition owns — so the one-document
   // property holds on the refusal arm too, and no second copy is printed.

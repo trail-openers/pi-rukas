@@ -39,6 +39,7 @@ import { withResultGuarantee } from "./ensure-result.ts";
 import type { ResultGuaranteeOpts, RunOutcome } from "./ensure-result.ts";
 import { SUPERVISED_ENV, type SuperviseOptions, superviseWork } from "./supervise.ts";
 import type { VerbContext, VerbOutcome } from "./verb.ts";
+import { defaultContinuePr } from "./work-lean-continue-pr.ts";
 import { planLeanVerb } from "./work-lean-plan.ts";
 import { type RunLean, runWorkLeanVerb } from "./work-lean.ts";
 import { workPathStdout } from "./work-path-stdout.ts";
@@ -134,7 +135,12 @@ export async function leanRun(opts: LeanRunOptions): Promise<number> {
   // on, so it is `LEAN_VERBS` in `cli.ts` and the guard is the same check.
   if (opts.verb !== "work" && opts.verb !== "work-lean")
     throw new Error(`headless: "${opts.verb}" is not a lean verb`);
-  const plan = planLeanVerb(opts.argv);
+  // The composition supervises THE RUN; the entry flags are not that run (see
+  // `LeanVerbPolicy`), so it judges the argv with them disallowed and a run that
+  // asked for one is refused before any tier starts. The verb is re-entered with
+  // the SAME policy so the refusal it prints is the plan's own, and the run arm
+  // can only ever see argv the composition already accepted.
+  const plan = planLeanVerb(opts.argv, { allowEntryFlags: false });
   if (plan.refusal !== undefined) {
     // The refusal arm: the verb builds and PRINTS its own document (#1924
     // hardened its bytes), through the composition's single writer, and no
@@ -142,7 +148,7 @@ export async function leanRun(opts: LeanRunOptions): Promise<number> {
     // injected. No tier starts: re-spawning a child for argv the parser already
     // rejected, or letting the guarantee project `not-started`/30 over it, would
     // turn an argument mistake into a crash.
-    await runWorkLeanVerb(opts.argv, opts.ctx);
+    await runWorkLeanVerb(opts.argv, opts.ctx, undefined, undefined, { allowEntryFlags: false });
     return plan.refusal.exitCode;
   }
 
@@ -182,7 +188,11 @@ export async function leanRun(opts: LeanRunOptions): Promise<number> {
     // tier's writer, so the guarantee's byte-check finds bytes already on the
     // stream and writes nothing over them.
     work: async () =>
-      outcomeToRun(await runWorkLeanVerb(opts.argv, opts.ctx, opts.run ?? runWorkLean)),
+      outcomeToRun(
+        await runWorkLeanVerb(opts.argv, opts.ctx, opts.run ?? runWorkLean, defaultContinuePr, {
+          allowEntryFlags: false,
+        }),
+      ),
   });
 }
 
