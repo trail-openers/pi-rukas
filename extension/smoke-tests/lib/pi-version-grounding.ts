@@ -260,3 +260,29 @@ function citesMarker(cit: GroundingCitation, markerName: string): boolean {
   const re = new RegExp((PI_CLAIM_MARKERS[idx] as RegExp).source, "i");
   return re.test(markerName) && markerName.toLowerCase() === (PI_CLAIM_MARKER_NAMES[idx] as string).toLowerCase();
 }
+
+/**
+ * The supported-range statement in docs/pi-compatibility.md (the explicit-range
+ * route of the supported-pi-range issue): the section must exist and state the
+ * range FROM the two claims the repo already publishes — the install floor by
+ * its symbol (`MIN_PI_VERSION`) and the maintained "Last verified against" line
+ * as the tested pairing — and name beyond-the-line as untested upstream (the
+ * consumer-risk sentence). It must introduce no Pi version literal: a second
+ * maintained literal is the drift this gate exists to forbid, and the site
+ * census already reddens an undeclared one. Returns one string per missing
+ * part; empty means the statement is intact.
+ */
+export function supportedRangeErrors(compat: string): string[] {
+  const start = compat.indexOf("## Supported range");
+  if (start === -1) return ['docs/pi-compatibility.md: no "## Supported range" section — consumers must be able to read how far the pairing is tested'];
+  // The section body ends at the "Sites asserting" list trailing it: that
+  // list restates the floor symbol for a different purpose, so a mention
+  // below the boundary must not satisfy a check on the range statement.
+  const end = compat.indexOf("\nSites asserting", start);
+  const section = compat.slice(start, end === -1 ? undefined : end);
+  const errors: string[] = [];
+  if (!section.includes("MIN_PI_VERSION")) errors.push('the supported-range section must name the floor by its symbol MIN_PI_VERSION (the range rests on the preflight floor, not a copied number)');
+  if (!section.includes('"Last verified against"')) errors.push('the supported-range section must defer to the maintained "Last verified against" line as the tested pairing (single-source rule)');
+  if (!section.includes("untested upstream")) errors.push("the supported-range section must state that Pi beyond the verified line is untested upstream (the consumer-risk sentence)");
+  return errors;
+}

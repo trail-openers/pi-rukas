@@ -150,16 +150,12 @@ import {
   stripRangePrefix,
   type GroundingCitation,
 } from "./lib/pi-version-census.ts";
-import { armRelaxed, armUnmatched, censusGroundingErrors, NO_CITATIONS_MARKER } from "./lib/pi-version-grounding.ts";
+import { armRelaxed, armUnmatched, censusGroundingErrors, NO_CITATIONS_MARKER, supportedRangeErrors } from "./lib/pi-version-grounding.ts";
 
 // One detector for the whole gate: the census lib cannot import the file that
 // imports it, so its grounding assertion is wired to the one below; the two
 // PI_CLAIM arrays are shared the same way (never a second list an assertion
 // could stale) and checked for index correspondence in the census block.
-// Re-exported so the gate's public surface is unchanged (siteCensus is the
-// census table; gitRepoFiles is the ls-files listing — both documented in
-// their source-of-truth in ./lib/pi-version-census.ts).
-export { gitRepoFiles, siteCensus };
 
 // ---------------------------------------------------------------- the gate
 if (process.env.PI_ENSEMBLE_PI_VERSION_DRIFT === "0") {
@@ -211,6 +207,10 @@ if (verified) {
     `the verified line (${verified.version}) is not OLDER than the install floor (${floorV})${floorVerdict.reason === "below-floor" ? " (below floor)" : ""} — the published fallback an operator downgrades to must be a version ./install.sh accepts; a verified line below the floor is an unfall-backable claim`,
   );
 }
+// The explicit supported-range statement: the section states the range from the
+// two published claims and marks beyond-the-line untested (no second literal).
+const rangeErrors = supportedRangeErrors(compat);
+assert(rangeErrors.length === 0, `docs/pi-compatibility.md states the supported range explicitly${rangeErrors.length ? ` — ${rangeErrors.join(" | ")}` : ""}`);
 // Staleness nudge — NON-FATAL by design: a prompt to re-run the live shape
 // tests, never a ceiling. The gap is pin-relative so the gate stays offline
 // and CI-clock-independent; the wall-clock date nudge takes an injectable
