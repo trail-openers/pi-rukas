@@ -20,7 +20,7 @@ import { PROVENANCE_MARKER_PREFIX } from "./plan-provenance.ts";
 import { AC_FALLBACK } from "./plan-validate.ts";
 
 /** The bullet's text, with the marker and surrounding whitespace stripped. */
-function bulletText(line: string): string {
+export function bulletText(line: string): string {
   return line.replace(/^[-*]\s+/, "").trim();
 }
 
@@ -133,6 +133,35 @@ export function specBlockOf(body: string, fitBlock: (block: string) => string): 
 }
 
 /**
+ * The criteria texts a description's `pi-spec v1` block carries, in order.
+ *
+ * `undefined` when the description carries no readable object block: the shed's floor
+ * asks whether the block still holds a criterion WITH WORDS, and a block that cannot be
+ * read is not a description that carries one. Kept here rather than in the budget
+ * module because it is a read of the fence — the bytes the budget measures are what
+ * this read returned.
+ */
+export function blockCriteriaTexts(description: string): string[] | undefined {
+  const at = description.indexOf("```pi-spec v1");
+  if (at < 0) return undefined;
+  const open = description.indexOf("\n", at);
+  const close = description.indexOf("\n```", open + 1);
+  if (open < 0 || close < 0) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(description.slice(open + 1, close));
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+  const criteria = (parsed as { criteria?: unknown }).criteria;
+  if (!Array.isArray(criteria)) return undefined;
+  return criteria.map((c) =>
+    typeof c === "object" && c !== null ? String((c as { text?: unknown }).text ?? "") : "",
+  );
+}
+
+/**
  * The lines the provenance wrapper put around the drafted body, if it put any.
  *
  * They are appended AFTER the render-budget fitter (`withProvenance`), so the
@@ -149,7 +178,8 @@ export function specBlockOf(body: string, fitBlock: (block: string) => string): 
  * Anything AFTER the marker is a disclosure, not part of the wrapper — the driver
  * appends the render-budget compaction note and the NEVER-CLAIM block after
  * `withProvenance` closed the pair (plan-driver.ts). `note` keeps those bytes, `last`
- * keeps only the marker line, and `wrapAround` puts each back in the position the
+ * keeps only the marker line, and `wrapAround` (in `plan-body-shed.ts`) puts each back
+ * in the position the
  * drafter gave it: the marker closes the description and the disclosures follow it.
  * The headroom the budget counts for `note` is what keeps the assembled description
  * inside the budget with the disclosures still on it.

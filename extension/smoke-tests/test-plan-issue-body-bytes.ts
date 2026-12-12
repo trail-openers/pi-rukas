@@ -20,13 +20,14 @@
  */
 
 import {
-  COMPACT_CRITERIA_MAX,
   DEFAULT_PLAN_BODY_BYTES,
-  DRAFTED_BLOCK_CEILING,
+  PLAN_BODY_BYTES_ENV,
+  compactBodies,
   planBodyBytes,
   planFiledBodies,
   utf8Bytes,
 } from "../src/plan-body-budget.ts";
+import { COMPACT_CRITERIA_MAX, DRAFTED_BLOCK_CEILING } from "../src/plan-body-level.ts";
 import { fileIssue } from "../src/plan-filing.ts";
 import type { Forge } from "../src/forge.ts";
 import { overflowMarker } from "../src/forge-overflow.ts";
@@ -46,7 +47,8 @@ function assert(cond: boolean, msg: string) {
 const MARKER = overflowMarker();
 
 /** A drafted spec body: the machine block, the scope, N criteria, and filler to size it. */
-function draftedBody(criteria: number, fillerBytes: number, pad = "x"): string {
+function draftedBody(criteria: number, fillerBytes: number, pad = "x", criterionText?: (i: number) => string): string {
+  const text = criterionText ?? ((i: number) => `Criterion ${String(i + 1)} is checkable.`);
   const spec: PiSpec = {
     problem: "The transport refuses a description over a few kilobytes.",
     criteria: Array.from({ length: criteria }, (_, i) => ({
@@ -70,7 +72,7 @@ function draftedBody(criteria: number, fillerBytes: number, pad = "x"): string {
     "",
     "## Acceptance criteria",
     "",
-    ...Array.from({ length: criteria }, (_, i) => `- Criterion ${String(i + 1)} is checkable.`),
+    ...Array.from({ length: criteria }, (_, i) => `- ${text(i)}`),
     "",
     "## References",
     "",
@@ -244,8 +246,10 @@ const resolver = (forge: Forge) => () => Promise.resolve(forge);
 
 // ------------------------------------------- the create seam receives the bodies
 
-const { mkdtemp } = await import("node:fs/promises");
-const { tmpdir } = await import("node:os");
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 /** A filing writes its kept artefacts into the project it was handed. */
 const repo = await mkdtemp(`${tmpdir()}/plan-2940-`);
 /**
@@ -285,6 +289,163 @@ const repo = await mkdtemp(`${tmpdir()}/plan-2940-`);
   assert(created[0]?.body === body, "an under-budget description is filed UNCHANGED");
   assert(comments.length === 0, "no overflow comment for an unsplit filing");
   assert(r.criteriaMoved === 0, "criteriaMoved is 0 for an unsplit filing");
+}
+
+// ------------------------------------------- #2976 AC2: the refusal names a MEASUREMENT
+
+{
+  // Every level that still carries a criterion is bigger than the budget, so the filing
+  // refuses. The detail must name the MEASURED bytes of the smallest such description and
+  // the budget in force — never the `MINIMUM_COMPACT_BODY_BYTES` constant (240) the old
+  // shape quoted, which was a size this filing had never assembled.
+  const body = draftedBody(10, 30_000);
+  const refusal = planFiledBodies(body, MARKER, 40);
+  assert(refusal.body === undefined, "AC2: a budget no contract fits is refused");
+  const scopeBytes = utf8Bytes(sectionBytes(body, "## Context & motivation"));
+  const criteriaBytes = utf8Bytes(sectionBytes(body, "## Acceptance criteria"));
+  const blockBytes = utf8Bytes(sectionBytes(body, "## Spec (pi-spec v1)"));
+  const fixture = `block ${String(blockBytes)}B / scope ${String(scopeBytes)}B / criteria ${String(criteriaBytes)}B`;
+  const { forge, created } = recordingForge();
+  const saved = process.env[PLAN_BODY_BYTES_ENV];
+  process.env[PLAN_BODY_BYTES_ENV] = "40";
+  const r = await fileIssue(repo, "AC2 refuses", body, resolver(forge));
+  if (saved === undefined) delete process.env[PLAN_BODY_BYTES_ENV];
+  else process.env[PLAN_BODY_BYTES_ENV] = saved;
+  assert(r.failure?.reason === "body-too-large", `AC2: the filing reports body-too-large (${String(r.failure?.reason)})`);
+  assert(created.length === 0, `AC2: nothing was sent to the transport (${String(created.length)} creates)`);
+  assert(r.url === undefined, "AC2: no issue exists");
+  const detail = r.failure?.detail ?? "";
+  // Narrowed to the refusal arm before the numbers are read: `FiledBodies` is the union and
+  // the two measurements exist only where the compaction REFUSED.
+  const refused = refusal.body === undefined ? refusal : undefined;
+  assert(refused !== undefined, "AC2: the compaction answered the refusal arm");
+  assert(
+    detail.includes(String(refused?.minimumBytes)) && detail.includes(String(refused?.budgetBytes)),
+    `AC2: the detail names the measured bytes and the budget (${String(refused?.minimumBytes)} / ${String(refused?.budgetBytes)}) [fixture ${fixture}]`,
+  );
+  assert(
+    detail.includes("4000") === false || refused?.budgetBytes === 4000,
+    `AC2: the detail names no budget nobody applied (${detail.slice(0, 160)}) [fixture ${fixture}]`,
+  );
+}
+
+// ------------------------------------------- #2976 AC3: compactBodies takes the budget
+
+{
+  // The budget is a PARAMETER. A knob read inside the retry would measure the candidate
+  // against a number the transport never applied to the bytes it is replacing, so this row
+  // sets the knob to a value that REFUSES and passes a budget that FITS: if the retry read
+  // the knob, the arm would flip to the refusal and both assertions below would go red.
+  const body = draftedBody(10, 30_000);
+  const first = planFiledBodies(body, MARKER, DEFAULT_PLAN_BODY_BYTES);
+  assert(first.body !== undefined, "AC3: the first send produced a compact description");
+  if (first.body === undefined) {
+    console.error("✗ AC3: the first send must compact, not refuse");
+    exitCode = 1;
+  } else {
+    const filed = first.body;
+    const fits = utf8Bytes(filed);
+    const refuseTo = 40; // below every level that still carries a criterion
+    const scopeBytes = utf8Bytes(sectionBytes(body, "## Context & motivation"));
+    const criteriaBytes = utf8Bytes(sectionBytes(body, "## Acceptance criteria"));
+    const blockBytes = utf8Bytes(sectionBytes(body, "## Spec (pi-spec v1)"));
+    const fixture = `block ${String(blockBytes)}B / scope ${String(scopeBytes)}B / criteria ${String(criteriaBytes)}B`;
+    const saved = process.env[PLAN_BODY_BYTES_ENV];
+    process.env[PLAN_BODY_BYTES_ENV] = String(refuseTo);
+    const ok = compactBodies(filed, MARKER, fits);
+    const refused = compactBodies(filed, MARKER, refuseTo);
+    if (saved === undefined) delete process.env[PLAN_BODY_BYTES_ENV];
+    else process.env[PLAN_BODY_BYTES_ENV] = saved;
+    assert(
+      ok.body !== undefined && utf8Bytes(ok.body) <= fits,
+      `AC3: the passed budget decides, not the knob (${String(ok.body === undefined ? 1 / 0 : utf8Bytes(ok.body))} <= ${String(fits)}) [fixture ${fixture}]`,
+    );
+    const refusalArm = refused.body === undefined ? refused : undefined;
+    assert(
+      refusalArm !== undefined && refusalArm.minimumBytes === utf8Bytes(filed) && refusalArm.budgetBytes === refuseTo,
+      `AC3: with no level inside it, the answer is a refusal naming the first send's bytes and the budget (${String(refusalArm?.minimumBytes)} / ${String(refusalArm?.budgetBytes)}) [fixture ${fixture}]`,
+    );
+  }
+}
+
+{
+  // The knob is read ONCE per filing, so the two calls cannot disagree by reading it
+  // twice; what makes the retry honour the FIRST send's number is that the caller passes
+  // it. That argument is the seam, so the row reads it — a retry that re-read the knob
+  // (or dropped the argument and took the default) would change the text below.
+  const filing = readFileSync(join(import.meta.dirname, "..", "src", "plan-filing.ts"), "utf8");
+  const retryCall = /[\s\S]{0,120}compactBodies\(filedBody,.*?\n/.exec(filing)?.[0] ?? "";
+  assert(
+    /compactBodies\(filedBody,\s*overflowMarker\(\),\s*budget\s*\)/.test(retryCall),
+    `AC3: the retry is passed the filing's budget, not a re-read of the knob — ${retryCall.trim().slice(-90)}`,
+  );
+
+  // The refusal arm at the create seam: the first send was a PLAIN under-budget body (so
+  // there is no compact pair to re-send), the proxy refused those bytes, and no level carries
+  // a criterion inside the budget the first send was held to. Nothing is re-sent — a retry of
+  // the same bytes is refused for the same reason and may file a duplicate — and the detail
+  // names BOTH numbers, with no url.
+  //
+  // The fixture needs its bytes in the parts the shed CANNOT drop — the block's problem and
+  // the kept criterion — because every level otherwise measures under the body's own size and
+  // the loop would accept one. Multi-byte text supplies them: three bytes a character puts the
+  // level sizes above any budget the drafted body itself still clears.
+  const wide = (i: number) => `Criterion ${String(i + 1)} ${"字".repeat(400)}`;
+  const body = draftedBody(1, 10, "x", wide);
+  const BUDGET = utf8Bytes(body);
+  assert(
+    BUDGET < DEFAULT_PLAN_BODY_BYTES,
+    `AC3: the fixture is under the shipped default (${String(BUDGET)}B), so the first send files it whole`,
+  );
+  assert(
+    planFiledBodies(body, MARKER, BUDGET).body === body,
+    `AC3: the first send files the fixture UNCHANGED at ${String(BUDGET)}B`,
+  );
+  const narrowCheck = compactBodies(body, MARKER, BUDGET);
+  const narrowArm = narrowCheck.body === undefined ? narrowCheck : undefined;
+  assert(
+    narrowArm !== undefined && narrowArm.minimumBytes === BUDGET && narrowArm.budgetBytes === BUDGET,
+    `AC3: no level this body can be shed to fits its own bytes, so the retry is the refusal arm (${String(narrowArm?.minimumBytes)} / ${String(narrowArm?.budgetBytes)})`,
+  );
+  const { forge, created, comments } = recordingForge();
+  forge.issueCreate = ((title: string, b: string) => {
+    created.push({ title, body: b });
+    const e = new Error("Command failed") as Error & { stdout?: string; stderr?: string; code?: number };
+    e.stdout = "<!DOCTYPE html><html><body><h1>Forbidden</h1><p>Request Entity Too Large 403</p></body></html>";
+    e.stderr = "";
+    e.code = 1;
+    return Promise.reject(e);
+  }) as Forge["issueCreate"];
+  const saved = process.env[PLAN_BODY_BYTES_ENV];
+  process.env[PLAN_BODY_BYTES_ENV] = String(BUDGET);
+  const r = await fileIssue(repo, "AC3 retry refused", body, resolver(forge));
+  if (saved === undefined) delete process.env[PLAN_BODY_BYTES_ENV];
+  else process.env[PLAN_BODY_BYTES_ENV] = saved;
+  const sent = utf8Bytes(created[0]?.body ?? "");
+  const fixture = `block ${String(utf8Bytes(sectionBytes(body, "## Spec (pi-spec v1)")))}B / scope ${String(utf8Bytes(sectionBytes(body, "## Context & motivation")))}B / criteria ${String(utf8Bytes(sectionBytes(body, "## Acceptance criteria")))}B`;
+  assert(sent === BUDGET, `AC3: the first send measured ${String(sent)}B at the ${String(BUDGET)}B budget [fixture ${fixture}]`);
+  assert(
+    created.length === 1,
+    `AC3: no second create is attempted — created.length stays 1 (${String(created.length)}) [fixture ${fixture}]`,
+  );
+  assert(comments.length === 0, `AC3: and no comment is posted (${String(comments.length)})`);
+  assert(r.url === undefined, "AC3: the refusal files no issue");
+  assert(r.failure?.reason === "body-too-large", `AC3: the reason is body-too-large (${String(r.failure?.reason)})`);
+  const detail = r.failure?.detail ?? "";
+  assert(
+    detail.includes(String(sent)) && detail.includes(String(BUDGET)),
+    `AC3: the detail names the first send's measured bytes and the budget (${String(sent)} / ${String(BUDGET)}) — ${detail.slice(0, 180)}`,
+  );
+}
+
+/** One `## ` section of a body (heading excluded) — the row names the bytes it measures. */
+function sectionBytes(body: string, heading: string): string {
+  const lines = body.split("\n");
+  const at = lines.findIndex((l) => l.trim() === heading);
+  if (at < 0) return "";
+  const rest = lines.slice(at + 1);
+  const end = rest.findIndex((l) => /^##\s/.test(l));
+  return (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
 }
 
 console.log(exitCode === 0 ? "\nOK" : "\nFAILURES");

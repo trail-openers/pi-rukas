@@ -22,7 +22,7 @@
 import { parsePiSpec, readiness } from "../src/lean/spec.ts";
 import { runPlanPipeline, setPlanDispatch } from "../src/plan-driver.ts";
 import { finalDraftBody } from "../src/plan-gap-disclosure.ts";
-import { COMPACT_BLOCK_CRITERIA_MAX } from "../src/plan-body-budget.ts";
+import { COMPACT_CRITERIA_MAX } from "../src/plan-body-level.ts";
 import {
   PI_SPEC_CRITERION_MAX_CHARS,
   PI_SPEC_EXAMPLE_INFO,
@@ -143,7 +143,7 @@ installNoPlanCacheStub();
   //
   // #2940 (AC6, AC11) overrode what this row used to assert — "the block carries
   // the drafted criteria" (>= 10). The operator's ticket rules that a filed issue
-  // carries AT MOST ${COMPACT_BLOCK_CRITERIA_MAX} criteria in the compacted body AND
+  // carries AT MOST ${COMPACT_CRITERIA_MAX} criteria in the compacted body AND
   // the same at most in the machine block: description and block are ONE contract,
   // so a 14-criterion draft files the first five in both and the remaining nine
   // travel in the full-text comment (the pointer line names that count, and
@@ -207,8 +207,8 @@ installNoPlanCacheStub();
   assert(
     parsed.ok === true &&
       parsed.spec.criteria.length > 0 &&
-      parsed.spec.criteria.length <= COMPACT_BLOCK_CRITERIA_MAX,
-    `pipeline: the filed block carries AT MOST ${String(COMPACT_BLOCK_CRITERIA_MAX)} criteria — the ` +
+      parsed.spec.criteria.length <= COMPACT_CRITERIA_MAX,
+    `pipeline: the filed block carries AT MOST ${String(COMPACT_CRITERIA_MAX)} criteria — the ` +
       `description and the block are ONE contract (AC6/AC11), so a 12-criterion draft compacts to the ` +
       `five the description may carry and the rest live in the overflow comment (got ${
       parsed.ok ? parsed.spec.criteria.length : 0
