@@ -98,7 +98,15 @@ export function directTestFileProblem(
   if (loc !== undefined) {
     if (loc.testDirs.some((d) => rel.startsWith(`${d}/`) && !sourceRoots.includes(d)))
       return "inside the project's test directory";
-    if (loc.testGlob !== undefined && globMatches(loc.testGlob, base))
+    // The pattern NAMES the test files inside the configured directories — the reading specify's
+    // submit check gives it — and condemns nothing outside them. Matched against the basename
+    // wherever it sits, a pattern that names only an extension (`*.rs`) would revert every source
+    // file of that language in the repository.
+    if (
+      loc.testGlob !== undefined &&
+      loc.testDirs.some((d) => rel.startsWith(`${d}/`)) &&
+      globMatches(loc.testGlob, base)
+    )
       return "matches the project's test name pattern";
   }
   const completeFix = leanDirectCompleteFixEnabled();

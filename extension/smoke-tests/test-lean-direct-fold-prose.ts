@@ -117,12 +117,26 @@ for (const arm of [undefined, "0"])
       directTestFileProblem("docs/cases/a.md", prose) === "inside the project's test directory",
       `(1) a .md under the configured testDir is reverted (switch ${String(arm)})`,
     );
+    // The pattern scopes to the configured directories: outside them a file is judged by name,
+    // never by the pattern — the document rule still exempts it on the complete-fix arm.
     for (const loc of [prose, { testDir: ".", testGlob: "*-spec.md" }])
       assert(
         directTestFileProblem("docs/audit-spec.md", loc) ===
-          "matches the project's test name pattern",
-        `(1) a .md the testGlob matches is reverted (${JSON.stringify(loc)}, ${String(arm)})`,
+          (on ? undefined : "its name reads as a test file"),
+        `(1) a .md the testGlob matches OUTSIDE the test dirs is judged by name, not pattern (${JSON.stringify(loc)}, ${String(arm)})`,
       );
+    // Inside the directories the pattern still answers, including in a package root the
+    // directory rule exempts.
+    assert(
+      directTestFileProblem("docs/cases/audit-spec.md", prose) ===
+        "inside the project's test directory",
+      `(1) a .md matching the testGlob inside the test dir is reverted (${String(arm)})`,
+    );
+    assert(
+      directTestFileProblem("docs/cases/audit-spec.md", prose, ["docs/cases"]) ===
+        "matches the project's test name pattern",
+      `(1) in a package-root testDir the pattern still judges (${String(arm)})`,
+    );
     // A testDir that is also a source package root skips the directory answer, never the name rule.
     assert(
       directTestFileProblem("docs/audit-spec.md", { testDir: "docs", testGlob: "*.test.ts" }, [
