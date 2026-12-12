@@ -21,11 +21,12 @@
  *   4. the bridge is a bridge through 1.0 only, deleted in the first release
  *      after 1.0 — the operator's decision, stated in the verb reference and the
  *      capabilities row that a host reads before it depends on the verb existing;
- *   5. every `PI_ENSEMBLE_*` input added in 1.1 is named in the document too
- *      (#2983) — the `--capabilities` answer carried all of them while the doc
+ *   5. the four `PI_ENSEMBLE_*` inputs added in 1.1 are named in the document
+ *      too (#2983) — the `--capabilities` answer carried them while the doc
  *      lagged it, and a host that reads the document instead of the answer
- *      cannot know an input it may set exists. Each name comes from
- *      `HEADLESS_INPUTS`, so a rename the document did not follow is red too.
+ *      cannot know an input it may set exists. Each name is cross-checked
+ *      against `HEADLESS_INPUTS`, so a name the roster dropped or a rename the
+ *      document did not follow is red too.
  *
  * Each is pinned against its own mutant: edit the doc sentence and the row for
  * it goes red, alone.
@@ -157,11 +158,12 @@ assert(
   "`work` and the bridge are different entries, so the retirement sentence cannot be about `work`",
 );
 
-// ── 5. Every input 1.1 added is named in the runner contract, not only in the
-// capabilities answer (#2983). A host that reads the document instead of the
-// `--capabilities` JSON cannot set what it does not see, so the names live in
-// both places. Each is taken from `HEADLESS_INPUTS` — a name the roster dropped,
-// or a rename the document did not follow, fails here rather than silently.
+// ── 5. The four inputs 1.1 added are named in the runner contract, not only
+// in the capabilities answer (#2983). A host that reads the document instead
+// of the `--capabilities` JSON cannot set what it does not see, so the names
+// live in both places. Each is cross-checked against `HEADLESS_INPUTS` — a
+// name the roster dropped, or a rename the document did not follow, fails here
+// too rather than silently.
 for (const suffix of [
   "FORGE_BODY_TRANSPORT",
   "PLAN_BODY_BYTES",
