@@ -63,6 +63,22 @@ export const FAILURE_KINDS = [
   /** `work-lean` only: the direct attempt kept nothing, so the run handed back (exit 10). `message` is the
    *  step's own reason. */
   "direct-empty",
+  /**
+   * `work-lean --continue-pr` only: the entry path found no OPEN pull request to adopt — no forge
+   * adapter, an unreadable forge, or no open PR on the issue's branch. Additive word; the operation
+   * stopped before it touched a branch, so it is refused (exit 40), not a code judgement.
+   */
+  "no-open-pr-for-issue",
+  /**
+   * `work-lean --continue-pr` only: the pull request's head branch is no longer on origin, so there is
+   * nothing to bring the base into. Additive word; refused (exit 40).
+   */
+  "branch-gone",
+  /**
+   * `work-lean --continue-pr` only: bringing the base into the adopted PR's branch did not come back
+   * clean — a genuine merge conflict left nothing half-merged behind. Additive word; refused (exit 40).
+   */
+  "base-conflict",
   /** No failure: the cap's own rule stopped the cycle (a round cap, a park, awaiting merge). */
   "cap",
 ] as const;

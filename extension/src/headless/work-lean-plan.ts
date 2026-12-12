@@ -41,6 +41,10 @@ export interface LeanVerbPlan {
   unprepared?: Unprepared;
   commands?: CallerVerify;
   specIntake?: string;
+  /** `--restart`: a finished record gives way to a new attempt (see `lean/run-opts.ts`). */
+  restart?: boolean;
+  /** `--continue-pr`: adopt the issue's open PR instead of running the engine (see `lean/continue-pr.ts`). */
+  continuePr?: boolean;
   /** The refusal this argv earns, and nothing else happens when it is set.
    * `undefined` when the argv is a run. */
   refusal?: VerbOutcome;
@@ -79,7 +83,10 @@ export function planLeanVerb(argv: readonly string[]): LeanVerbPlan {
   if (rawTimeout !== undefined) {
     const minutes = Number(rawTimeout);
     if (!Number.isFinite(minutes) || minutes <= 0) {
-      return { json: p.bool.has("--json"), refusal: badArguments("--timeout needs minutes > 0") };
+      return {
+        json: p.bool.has("--json"),
+        refusal: badArguments("--timeout needs minutes > 0"),
+      };
     }
     timeoutMs = minutes * MINUTE_MS;
   }
@@ -88,10 +95,16 @@ export function planLeanVerb(argv: readonly string[]): LeanVerbPlan {
   const asked = p.value.get("--unprepared");
   const unprepared = takeUnprepared(argv, asked);
   if ("error" in unprepared)
-    return { json: p.bool.has("--json"), refusal: badArguments(unprepared.error) };
+    return {
+      json: p.bool.has("--json"),
+      refusal: badArguments(unprepared.error),
+    };
   const commands = takeCallerVerify(argv, p.value);
   if ("error" in commands)
-    return { json: p.bool.has("--json"), refusal: badArguments(commands.error) };
+    return {
+      json: p.bool.has("--json"),
+      refusal: badArguments(commands.error),
+    };
   // `--spec-intake <mode>` overrides both the env and the committed
   // `lean.specIntake` for THIS run: it is the host's word on whether a prose
   // ticket may be derived into a contract, and a host driving one issue at a
@@ -101,6 +114,13 @@ export function planLeanVerb(argv: readonly string[]): LeanVerbPlan {
   const intakeRefusal = applySpecIntakeFlag(p.value.get("--spec-intake"));
   if (intakeRefusal !== undefined)
     return { json: p.bool.has("--json"), refusal: badArguments(intakeRefusal) };
+  // The USAGE line renders the two entry flags as alternatives; asking for both is
+  // an argument mistake, refused by the parser like any other, not two paths racing.
+  if (p.bool.has("--restart") && p.bool.has("--continue-pr"))
+    return {
+      json: p.bool.has("--json"),
+      refusal: badArguments("--restart and --continue-pr are exclusive; pick one"),
+    };
   return {
     issue,
     json: p.bool.has("--json"),
@@ -112,5 +132,7 @@ export function planLeanVerb(argv: readonly string[]): LeanVerbPlan {
     ...(p.value.get("--spec-intake") === undefined
       ? {}
       : { specIntake: p.value.get("--spec-intake") }),
+    ...(p.bool.has("--restart") ? { restart: true } : {}),
+    ...(p.bool.has("--continue-pr") ? { continuePr: true } : {}),
   };
 }

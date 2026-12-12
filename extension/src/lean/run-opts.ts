@@ -42,4 +42,13 @@ export type LeanRunOpts = {
    * runs from that release, whose shell runner writes no JUnit report and whose `ready` never asked.
    */
   noRoster?: boolean;
+  /**
+   * `--restart`: a finished record gives way to a new attempt instead of replaying its own verdict.
+   * Only a TERMINAL record (the engine reached `landed` / `handed-back` / `not-ready`) is superseded —
+   * the fresh run re-derives the spec and cuts the branch the same way a first run does. A NON-terminal
+   * record (a run still in flight, or one a crash left mid-step) is refused: restarting it would discard
+   * work the log still owes, and resuming without the flag is the way back into it. Read from the value,
+   * never the environment, so one run's `--restart` cannot arm the next run in the same host.
+   */
+  restart?: boolean;
 };
