@@ -49,8 +49,11 @@ import {
 import type { FileIssueOpts, NormalizedIssue } from "./forge-types.ts";
 import type { Forge } from "./forge.ts";
 import {
+  type CompactBodies,
   type FiledBodiesFits,
+  PLAN_BODY_BYTES_ENV,
   compactBodies,
+  planBodyBytes,
   planFiledBodies,
   utf8Bytes,
 } from "./plan-body-budget.ts";
@@ -229,7 +232,11 @@ export async function fileIssue(
   const suffix = opts.claimSuffix ?? planRunSuffix();
   await writeKeptClaim(repoRoot, suffix, { title, at: new Date().toISOString() });
   const kept = await writeKeptSpec(repoRoot, title, body, suffix);
-  const bodies = planFiledBodies(body, overflowMarker());
+  // The budget is taken ONCE for the whole filing and carried to the retry: the knob
+  // is the filing's, not each call's, and a retry that re-read it would measure its
+  // candidate against a number the transport never applied to the bytes it replaces.
+  const budget = planBodyBytes();
+  const bodies = planFiledBodies(body, overflowMarker(), budget);
   if (bodies.body === undefined) {
     // The budget cannot hold a description that is still a contract. Nothing was
     // sent, so this is the operator's own knob at fault: the detail names both
@@ -238,7 +245,7 @@ export async function fileIssue(
     return failureResult(
       {
         reason: "body-too-large",
-        detail: `the body budget cannot hold a description that is still a contract (the smallest one this filing can send is ${String(bodies.minimumBytes)} bytes, the budget is ${String(bodies.budgetBytes)}) — nothing was filed (raise PI_ENSEMBLE_PLAN_BODY_BYTES above ${String(bodies.minimumBytes)} or re-run with the default)`,
+        detail: `the body budget cannot hold a description that is still a contract (the smallest one this filing can send is ${String(bodies.minimumBytes)} bytes, the budget is ${String(bodies.budgetBytes)}) — nothing was filed (raise ${PLAN_BODY_BYTES_ENV} above ${String(bodies.minimumBytes)} or re-run with the default)`,
       },
       kept,
     );
@@ -284,8 +291,22 @@ export async function fileIssue(
     // compaction is all the criteria offer, and a second would be a guess.
     const retry =
       bodies.overflow === undefined
-        ? compactBodies(bodies.body, overflowMarker())
+        ? compactBodies(filedBody, overflowMarker(), budget)
         : { body: bodies.body, overflow: bodies.overflow };
+    if (retry.body === undefined) {
+      // No level carries a criterion inside the budget the first send was held to, so
+      // there is nothing to send: re-sending the refused bytes would be a create that
+      // changes nothing and may file a duplicate. The two numbers are the bytes the FIRST
+      // SEND MEASURED and the budget in force.
+      const sent = utf8Bytes(filedBody);
+      return failureResult(
+        {
+          reason: "body-too-large",
+          detail: `the compact retry was refused: no description that is still a contract fits ${String(retry.budgetBytes)} bytes (the first send carried ${String(sent)}) — nothing more was filed (raise ${PLAN_BODY_BYTES_ENV} above ${String(sent)})`,
+        },
+        kept,
+      );
+    }
     const second = await tryCreate(resolved, title, fallbackBody(retry), opts);
     return settle(resolved, second, { ...bodies, ...retry }, kept, true);
   }
