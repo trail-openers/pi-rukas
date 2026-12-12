@@ -1,0 +1,384 @@
+/**
+ * bash-issues-rest — the one classifier that decides whether a bash command POSTS
+ * to the forge issues collection (or to an endpoint that creates an issue), for
+ * BOTH forges and BOTH spellings of the REST verb.
+ *
+ * Why a classifier instead of the two inline regexes it replaces: the regexes
+ * matched the REST door only in the shape an agent happened to emit last —
+ * `gh api repos/o/r/issues` and `glab api /projects/{id}/issues`, each requiring a
+ * whitespace-delimited `-X POST` / `--method POST` / `-f` / `--field`. Every other
+ * spelling answered "not an issue create" and ran: a bare project id
+ * (`glab api 123/issues`), a version prefix (`/api/v4/projects/1/issues`), a
+ * url-encoded namespace (`glab api projects%2Fgroup%2Fsub%2Fproj/issues`), a
+ * missing leading slash on gh (`gh api o/r/issues`), a joined flag (`-XPOST`,
+ * `--method=POST`), a flag before the path (`glab api -X POST 1/issues`),
+ * `-F key=value`, `--input body.json`, and the child endpoints that create an
+ * issue out of an existing one (GitLab `POST …/issues/{n}/related_issues`). In a
+ * self-hosted GitLab field run an ops child filed 87 junk issues through exactly
+ * such a call, because the gate that routes issue creation through the plan driver
+ * covered `glab issue create` alone.
+ *
+ * Why ONE classifier for every layer: the same predicate is consulted by the child
+ * bash guard (`subagent-guard-guards.ts`, reached by the trust-mode companion
+ * `child-guards.ts` and by `registerSubagentGuard`) and by the parent guard
+ * (`permission-guard.ts` → `issue-creation-guard.ts`), all of them ahead of the
+ * trust/sandbox bypasses. A second copy would drift, and the drift is what let the
+ * field run through the door. The forge exec seam (`exec.ts` `execp`, reached
+ * through `createForge`) is the plan driver's own filing path — an argv `execFile`,
+ * never a shell string and never a `tool_call` — so it is proven unaffected rather
+ * than guarded; the seam's own arm is judged by `createsIssueViaRest`, which cannot
+ * match the driver's `issue create` verb at all.
+ *
+ * The argv grammar — which word is the program behind its wrappers, which is the
+ * subcommand, how the method flags read, which flag takes an operand — is
+ * `bash-api-argv.ts`. This file owns the POLICY half: which endpoint shape files an
+ * issue, what each CLI's own default method is, and the fail-closed refusals.
+ *
+ * The method model, per CLI (they differ, and the difference is why the two arms
+ * are not one function): `gh api` is a GET unless a body flag
+ * (`-f`/`-F`/`--field`/`--raw-field`/`--input`) is present, at which point gh itself
+ * switches to POST, so a POST on the collection is either an explicit method or any
+ * body flag. `glab api` never defaults: it sends GET unless `-X`/`--method` says
+ * otherwise.
+ *
+ * The documented limits, stated rather than hidden:
+ *   - a verb or a path held in a shell variable (`V=POST; gh api repos/o/r/issues
+ *     -X $V`), or produced by command substitution (`gh api "$EP"`), reaches the
+ *     CLI as bytes no text in the command states. Where such an expansion sits in
+ *     the method, verb or endpoint position of a forge `api` call the classifier
+ *     REFUSES the command (fail closed) rather than guessing; where it sits in a
+ *     value nobody reads, the command text genuinely does not carry the verb and no
+ *     classifier over text can catch it;
+ *   - the residual that costs the most: an expansion that carries the COLLECTION NAME
+ *     itself (`glab api $ENDPOINT -X POST -f title=x`, or the same shape through the
+ *     program word as `glab${SHELL} api …`). No readable word lands where the tail test
+ *     reads and no word that IS read names a collection, so the call is not held; closing
+ *     it would hold the doctrine's own backlog reads with it. Its full list, and its
+ *     fail-closed counterpart (a quoted run in the verb position, which IS held), belong
+ *     to the `PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_REST` row of `docs/configuration.md`;
+ *   - `gh api graphql` is out of scope entirely: a GraphQL `createIssue` mutation
+ *     files an issue through a POST to `/graphql` that carries no issues-collection
+ *     path at all, so no rule here names it. The verb door and the plan driver are
+ *     what route GraphQL filing.
+ */
+
+import {
+  type ApiCall,
+  type ForgeApi,
+  type ForgeCli,
+  type Segment,
+  argvSegments,
+  bareVerb,
+  commandSegments,
+  forgeSubcommand,
+  hasInertPlaceholder,
+  isBodyFlag,
+  isReadOnlyVerb,
+  parseApiCall,
+  programName,
+  quotedRawSegments,
+  takesOperand,
+  tokenisedSegments,
+} from "./bash-api-argv.ts";
+import {
+  decodeEndpoint,
+  issuesCollectionTail,
+  normalisePath,
+  pathToken,
+  quotedPathFragment,
+} from "./bash-api-policy.ts";
+import {
+  apiNamesCollection,
+  firstEndpointWord,
+  namesIssuesPath,
+  unresolvedProgram,
+} from "./bash-api-refusals.ts";
+import { INERT_OTHER, type QuotedRun } from "./bash-argv-tokens.ts";
+
+export type { ForgeCli } from "./bash-api-policy.ts";
+
+/**
+ * The endpoint policy (`issuesCollectionTail`, `normalisePath`, `decodeEndpoint`,
+ * `pathToken`, `quotedPathFragment`) lives in `bash-api-policy.ts`; this file keeps the
+ * judgement built on top of it — which verb, body flag or unreadable word makes a call
+ * that names one of those endpoints a creation.
+ */
+
+/**
+ * The same judgement for one `api` segment, carrying the grammar's own report that a
+ * decisive word (the subcommand, the endpoint, the verb) was unreadable.
+ *
+ * The two views of a command line disagree about the glued run in a useful way: the
+ * tokenised view blanks it (`/projects/1/issues∆`), and the raw view keeps the bytes the
+ * shell is going to hand the CLI (`/projects/1/issues POST`). So the inert verdict is
+ * asked of BOTH: either view holding a blanked run in a decisive position of a call that
+ * names an issues collection is enough to hold the command, and the raw view keeps the
+ * collection name the tokenised view blanked away.
+ */
+function segmentPosts(api: ForgeApi): boolean {
+  const call = parseApiCall(api.argv, api.quoted);
+  // A blanked run where the CLI reads the verb is not a read this session can vouch for,
+  // and the shape it covers is the glued run: `glab api /projects/1/issues" POST"` is ONE
+  // word to bash, so the CLI receives `/projects/1/issues POST` — a real POST to the
+  // collection — while the classifier's word reads `/projects/1/issues∆`. The verb, a
+  // child endpoint, a method flag or a body flag sat inside the run the door blanked, so
+  // no word has to name issues and no tail has to match: the bytes that would have
+  // answered were erased before the walk ran. Asked before the tail test, because the
+  // tail test's "no match, not an issue call" is exactly the wrong answer here.
+  if (call.inertDecisive) return true;
+  // A wholly-quoted run whose content is more than one word is a whole call squeezed into
+  // one argument (`glab api "/projects/1/issues/7/move"`): bash hands the CLI the single
+  // word `/projects/1/issues/7/move`, and `glab api` reads the word after a path as its
+  // POSITIONAL verb — so the CLI is POSTing a child endpoint that files an issue. The door
+  // must keep a quoted PATH (`glab api '/projects/1/issues'`, what `glab api --help`
+  // documents), and the tokenizer reads both as paths, so the word carries no mark: the
+  // whitespace inside it is the only fact that separates them. Held, not judged on the
+  // fragment that happens to look like a path.
+  // An unreadable word where the PATH belongs reads as "no endpoint", and "no endpoint"
+  // is how the tail test says "not an issue call". The CLI receives the variable's
+  // value at that exact position, so the call is refused whenever its OWN words name an
+  // issues collection — asked of the words that were read, because the one that was not
+  // read is the very word being asked about. A word the walk passed over as data (a
+  // quoted `--jq` filter, a field's value) marks nothing, so the doctrine's backlog read
+  // with a filter still runs.
+  if (call.endpoint === undefined && (api.unresolved || call.unresolved)) {
+    return (
+      apiNamesCollection(api, api.inertVerb) ||
+      // The other blanked shape: the walk found an endpoint word whose bytes it could not
+      // read (a glued run left it as `…/issues∆`), so the tail test matches nothing and
+      // the fail-closed question is the one asked here — does a word the door DID read
+      // name an issues collection?
+      (call.inertDecisive && apiNamesCollection(api, api.inertVerb))
+    );
+  }
+  // The same fail-closed question for the OTHER unreadable shape: the walk found an
+  // endpoint word it could not read, so it kept the bytes that made it unreadable and
+  // the tail test then matches nothing.
+  return verdict(api.cli, call, api.unresolved);
+}
+
+/**
+ * The policy half: given what the grammar read, is this an issue-creating call?
+ *
+ * The rule is deliberately asymmetric about the stated verb. A field flag states a
+ * WRITE on both forges — gh flips its own default to POST, glab puts a body on the
+ * wire whatever the verb — so a body flag on the COLLECTION is held unless the
+ * command states a verb that cannot create anything (GET/HEAD/OPTIONS). An explicit
+ * `-X PUT`/`-X PATCH` does NOT cancel that hold: PUT/PATCH on the collection path
+ * itself is not a valid update, so a body flag beside it is indistinguishable from
+ * an agent that meant POST. A call that states neither a method nor a body falls
+ * back to the CLI's documented default: `gh api repos/o/r/issues` is the GET gh
+ * answers with, and `glab api /projects/1/issues` is the GET GitLab answers with —
+ * both stay open, which is what keeps the PM doctrine's backlog-read examples
+ * running.
+ */
+function verdict(cli: ForgeCli, call: ApiCall, unreadableDecisive: boolean): boolean {
+  if (call.endpoint === undefined) return false;
+  const path = normalisePath(decodeEndpoint(call.endpoint));
+  const tail = issuesCollectionTail(path, cli);
+  if (tail === undefined) return false;
+  // A readable verb is a READ, and an unreadable word elsewhere in the call (a quoted
+  // `--jq` program, a field value) does not turn it into a write. The exception is a
+  // body flag beside a verb that can write: PUT/PATCH on the collection are not valid
+  // updates, so a field there stays held whatever `-X` claims.
+  const readableRead = call.method !== undefined && isReadOnlyVerb(call.method) && !call.hasBody;
+  if (readableRead) return false;
+  // From here the command is an issue-creating call, and an unreadable word in the
+  // verb, endpoint or field position means the bytes that settle the verdict are not
+  // in the text at all: REFUSE, rather than guess the method or read a `$VARIABLE` as
+  // "not a verb".
+  if (call.unresolved || unreadableDecisive) return true;
+  if (call.method !== undefined) {
+    if (call.method === "post") return true;
+    // A read verb is a read only when no body flag contradicts it on the
+    // collection; PUT/PATCH on the collection are not valid updates, so a body
+    // flag there stays held.
+    if (call.hasBody && !isReadOnlyVerb(call.method)) return true;
+    return false;
+  }
+  // A body flag states the CLI's own default on BOTH forges: gh flips to POST, and
+  // glab PUTs — a write, and the direction a creation gate keeps.
+  if (call.hasBody) return true;
+  // Neither a method nor a body: the CLI's documented default, which is a GET on
+  // both (`gh api` only switches itself to POST once a body flag is present).
+  return false;
+}
+
+/**
+ * What the tokenizer makes of one run's CONTENT: the path, when the whole run is
+ * path material, else one inert token. The raw command is READ and never judged —
+ * the only quoted bytes that ever reach the classifier are runs that are wholly a
+ * path — so quoting can neither invent a method nor a body flag.
+ */
+const inertRun: QuotedRun = (inner) => pathFragment(inner) ?? INERT_OTHER;
+
+/**
+ * The literal bytes a quoted run contributes.
+ *
+ * Two spellings qualify. A run that is nothing but path material is the endpoint an
+ * agent pasted (`'/projects/1/issues'`), which is what the general stripper deletes
+ * and what this door must keep. A run of pure word characters — letters, digits, `_`,
+ * `.` and `-` — is a literal word that quoting only protected from the shell
+ * (`-X PO''ST`, `$'POST'`, `"POST"`): bash hands the CLI its bytes and the method
+ * word must be read as spelled. Anything else (whitespace, `;`, `$`, a redirect) is
+ * somebody else's argument — a commit message, a `--jq` program — and contributes an
+ * inert token instead, so quoting can neither invent a method nor a body flag.
+ */
+function pathFragment(inner: string): string | undefined {
+  return quotedPathFragment(inner) ?? (WORD_LIKE.test(inner) ? inner : undefined);
+}
+
+/** A quoted run whose whole content is a literal word (a verb, a flag name, a path). */
+const WORD_LIKE = /^[A-Za-z0-9._-]+$/;
+/**
+ * The policy for one `api` segment: the CLI, subcommand and `api` arguments, or
+ * undefined when the segment names no forge CLI or a subcommand that is not `api`.
+ *
+ * The subcommand comparison is case-folded: `Glab API …` is the same call as
+ * `glab api …`, and an option or verb copied out of a doc is often capitalised.
+ */
+function forgeApiOf(segment: Segment | undefined, quoted: boolean): ForgeApi | undefined {
+  if (segment === undefined) return undefined;
+  const api = forgeSubcommand(segment, quoted);
+  return api !== undefined && api.sub.toLowerCase() === "api" ? api : undefined;
+}
+
+/**
+ * The command-level judgement: does this shell command POST an issue through the
+ * REST path? The command is split on the UNQUOTED separators only, so a `|` inside
+ * somebody's `--jq` program or commit message stays part of its argument instead of
+ * cutting the segment in half and taking the CLI name from a fragment. A chained
+ * command is caught exactly like `discardsUncommittedWork` catches a chained `git`
+ * verb.
+ *
+ * ## The two regexes this replaces, and the mutant that proves the replacement
+ *
+ * Restoring the two shipped regexes — gh `api\s+(repos/[^\s]+)` and glab
+ * `api\s+(/projects/[^\s]+)/issues`, each anchored on one endpoint spelling and each
+ * needing its method or field flag behind a whitespace-delimited token — in place of
+ * `parseApiCall` + `issuesCollectionTail` is the mutant the golden table is red on. The
+ * shapes it lets through are the eight the issue names: bare project id, version prefix,
+ * encoded namespace, missing leading slash, raw `-F` field, `--input` file,
+ * flag-before-path, the move/related-issue endpoint, and a wholly-quoted path (what
+ * `glab api --help` documents and the general stripper deletes — see
+ * `bash-argv-tokens.ts`). Every one is held by this function and missed by the regexes,
+ * which is what makes the table a test rather than a transcription of the implementation.
+ */
+export function createsIssueViaRest(command: string, argv?: string[]): string | undefined {
+  // The argv arm is the forge exec seam's own call shape (`execp(cmd, { argv })`
+  // → `execFile`): no shell re-parse, so it is judged as tokens and never has a
+  // chain, a quote or a segment to scan. It is also how an agent reaches the CLI
+  // with argv, so it is judged rather than excused. The plan driver's own filing
+  // needs no exemption here: its verb is `issue create`, which this function never
+  // matches, and it never passes a `tool_call` at all.
+  if (argv !== undefined) {
+    // The shape the executor takes (`ForgeArgvCmd`): `cmd` names the executable and
+    // `argv` carries its arguments INCLUDING the argv[0] the child sees, so `command`
+    // duplicates `argv[0]` whenever `argv` spells the whole call — prepending it read the
+    // executable twice and the subcommand landed on the duplicate. The comparison is by
+    // BASENAME, because `cmd` is what `execFile` resolves (`/usr/local/bin/glab`) while
+    // `argv[0]` is what the child sees (`glab`), and CASE-FOLDED, because the program word is
+    // matched case-folded everywhere else in this door (`forgeSubcommand` folds it): `cmd` =
+    // `Glab` with `argv[0]` = `glab` is ONE call, and a byte-exact comparison read it as a
+    // call whose subcommand landed on a prepended duplicate — which then named no `api`.
+    const tokens =
+      argv.length > 0 &&
+      programName(argv[0] ?? "").toLowerCase() === programName(command).toLowerCase()
+        ? argv
+        : [command, ...argv];
+    // The list is judged as a list, never rejoined into a command line: joining puts
+    // the executor's OWN words back through a shell reader that has to guess where one
+    // argument ends, so `sh -c "glab api …"` re-splits, the carrier reads `glab` as the
+    // code it runs, and the write goes out. The boundaries are already facts in the list,
+    // so `argvSegments` reads them there and every segment is judged.
+    for (const segment of argvSegments(tokens, argvUnquoted)) {
+      const api = forgeApiOf(segment, true);
+      if (api === undefined) continue;
+      if (segmentPosts(api)) return `${api.cli} api`;
+      // Fail closed on a decisive word the grammar could not read: `execFile` gets those
+      // bytes verbatim, so a call whose readable words name a collection is not a read
+      // this session can vouch for. `unreadableEndpoint` is the same question for the shape
+      // that leaves NO blank behind — a decisive token whose quote bytes the CLI receives,
+      // so the endpoint it will use is not a word this session read.
+      if (
+        (api.unresolved ||
+          api.unreadableEndpoint ||
+          parseApiCall(api.argv, true).unresolved ||
+          parseApiCall(api.argv, true).inertDecisive) &&
+        (apiNamesCollection(api, api.inertVerb) ||
+          // The glued run on this arm is not blanked — `execFile` is handed the bytes
+          // `/projects/1/issues" POST"` and sends them, quotes and all, to a CLI that reads
+          // the space inside them as an argument boundary. No word names the collection to
+          // the tail test, so the door asks the coarser question of the word's own bytes:
+          // an unreadable decisive token whose text still spells an issues path is a write
+          // this session cannot vouch for.
+          (api.unreadableEndpoint && apiWordsNameIssues(api)))
+      ) {
+        return `${api.cli} api`;
+      }
+    }
+    return undefined;
+  }
+  // Every view of every segment is judged: the two views read the same command for
+  // different reasons (see `segmentViews`), and a command is refused if EITHER view
+  // says it posts — while a view that lost the endpoint never vouches for a read the
+  // other view has.
+  for (const segment of segmentViews(command)) {
+    const api = forgeApiOf(segment, false);
+    if (api === undefined) {
+      // A segment whose program position cannot be resolved, but which spells a
+      // forge CLI followed later by `api`, states nothing about its own program: it
+      // is refused rather than excused.
+      if (unresolvedProgram(segment)) return `${segment.program} api`;
+      // The grammar read no `api` call, but a decisive word of this segment was
+      // unreadable and the segment names the collection: the door does not conclude
+      // "not a creation" from a word it could not read.
+      if (segment.unresolved >= 0 && namesIssuesPath(segment)) return `${segment.program} api`;
+      continue;
+    }
+    if (segmentPosts(api)) {
+      const path = firstEndpointWord(api.argv);
+      return `${api.cli} api ${pathToken(path ?? "")}`.trim();
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Does any word of an argv `api` call spell an issues path in its RAW bytes?
+ *
+ * The argv arm's version of `apiNamesCollection`, for the one shape that arm has and the
+ * shell arm does not: a token whose bytes are the endpoint PLUS the verb
+ * (`/projects/1/issues" POST"`). `execFile` does not re-read the token, but the CLI reads the
+ * whitespace inside it as an argument boundary, so the request the forge receives is aimed at
+ * the issues collection while no reading of the single token matches the endpoint grammar. The
+ * question is therefore asked of the word as text, not as a path — the coarse `issues` test,
+ * which is what an unreadable word leaves to ask.
+ */
+function apiWordsNameIssues(api: ForgeApi): boolean {
+  return api.argv.some((t) => !t.startsWith("-") && /issues/i.test(t));
+}
+
+/**
+ * The token view of the argv arm: a token is its own content. Quote bytes are the
+ * argv arm's own business — `execFile` sends them, so a decisive token still wrapped
+ * in quotes states nothing this session can read, and `unreadable`/`pathToken` refuse
+ * or read it accordingly.
+ */
+const argvUnquoted: QuotedRun = (inner) => inner;
+
+/**
+ * The segments of one command line, judged on the union of the two readings.
+ *
+ * `tokenisedSegments` is the view whose words are what bash hands the CLI (fragments
+ * merged, quoted content resolved) and carries the tokenizer's unreadable-word report;
+ * `quotedRawSegments` is the raw word list, which keeps a quoted operand as ONE word
+ * holding its own text — the shape an interpreter payload such as `bash -c 'glab api
+ * …'` survives in — and marks every word that came out of a quoted run it cannot read,
+ * so a mark in a decisive position is a refusal. A command is judged on every segment
+ * either view found, and a refusal in either is enough: the direction a creation gate
+ * takes.
+ */
+function segmentViews(command: string): Segment[] {
+  return [...tokenisedSegments(command, inertRun), ...quotedRawSegments(command, inertRun)];
+}

@@ -1,63 +1,118 @@
+/**
+ * bash-creates-issue — does this bash command create a forge issue?
+ *
+ * Two doors, both forges, all roles, all modes (#598, widened for the REST door
+ * by #2937). The mode-independent issue-creation guard
+ * (`issue-creation-guard.ts`, reached by the parent and by both child entry
+ * points ahead of every trust/sandbox bypass) consults this and nothing else, so
+ * this file is the single place the door is drawn.
+ *
+ *   - the COMMAND door: `gh issue create …` / `glab issue create …`, bare, behind
+ *     the `oo` wrapper, or chained after any other command;
+ *   - the REST door: `gh api …` / `glab api …` POSTing to the issues collection,
+ *     in every spelling of the method, the body flags and the collection path.
+ *     That half is `bash-issues-rest.ts`, and one classifier serves the parent
+ *     guard and both child guards because a second copy drifts — which is exactly
+ *     what let an ops child file 87 junk issues through `glab api` in a field run.
+ *
+ * Quoted segments are stripped before either door is judged (see
+ * `stripQuotedSegments`), so a command that merely MENTIONS the verb in an
+ * argument is not blocked.
+ */
+
 import { stripQuotedSegments } from "./bash-command-parser.ts";
+import { createsIssueViaRest } from "./bash-issues-rest.ts";
 
 /**
- * Does this command create a forge issue (or a REST POST that does)?
- *
- * Forge-agnostic (#611): the same two doors, for both `gh` (GitHub) and
- * `glab` (GitLab).
- *
- * The mode-independent issue-creation guard (#598) calls this ahead of every
- * trust/sandbox bypass, exactly like `discardsUncommittedWork`: the
- * permission layers answer "may this role run the forge CLI?" — yes — and the
- * self-judged triviality test that used to gate creation had no oracle. The
- * shapes must all be caught, on the same scan-not-anchor + strip-quoted terms:
- *
- *   - `gh issue create …` / `glab issue create …` (with or without the `oo`
- *     prefix, chained after `cd x && …` or any other command),
- *   - `gh api repos/{o}/{r}/issues` — gh api defaults to POST when body
- *     fields (`-f`) are present, so a "read" that isn't actually a read is a
- *     second door into issue creation. Blocked unless the command EXPLICITLY
- *     says `--method GET`; a GET on a SPECIFIC issue (`…/issues/123`) is a
- *     read and stays open.
- *   - `glab api /projects/{id}/issues` — glab's REST door. glab api does NOT
- *     default to POST the way gh api does, so this door is method-aware:
- *     it is blocked only when the command EXPLICITLY posts (`-X POST`,
- *     `--method POST`, or `-f`/`-F`/`--field` body fields, which glab
- *     converts to a POST/PUT); an unqualified `glab api /…/issues` or an
- *     explicit `--method GET` is a read and stays open, as is a GET on a
- *     SPECIFIC issue (`…/issues/123`).
- *
- * Quoted segments are stripped first, so `echo "gh issue create"` or a PR
- * comment that merely mentions the verb is not blocked.
+ * Which doors the caller has armed. Both are open by default — the guard asks for
+ * nothing — and the escape hatches in `issue-creation-guard.ts` close ONE of them,
+ * so a run can arm the REST door alone (`PI_ENSEMBLE_ALLOW_DIRECT_ISSUE_REST=1`)
+ * with the verb door still refused. The default is the closed-hatch state, which is
+ * the fail-closed direction: a caller that passes nothing gets both doors.
  */
-export function createsIssue(command: string): string | undefined {
-  const c = stripQuotedSegments(command);
-  const FORGE = "(?:^|[;&|]|\\s)(?:oo\\s+)?(?:gh|glab)\\s+";
-  const issueCreate = new RegExp(`${FORGE}issue\\s+create(?:\\s|$)`).exec(c);
-  if (issueCreate?.[0]) return issueCreate[0].trim();
-  // REST door, gh: `gh api` on the issues COLLECTION (`repos/{o}/{r}/issues`).
-  // gh api defaults to POST when body fields (`-f`) are present. A trailing
-  // segment (specific issue) or an explicit `--method GET` makes it a read.
-  const ghApiMatch = new RegExp(`${FORGE}api\\s+(repos/[^\\s]+)`).exec(c);
-  const ghEndpoint = ghApiMatch?.[1] ?? "";
-  if (ghApiMatch && /\/issues(?:[?&?#\s]|$)/.test(ghEndpoint)) {
-    const rest = c.slice(ghApiMatch.index);
-    if (!/\s(?:--method|-X)\s+GET\b/.test(rest)) return (ghApiMatch?.[0] ?? "").trim();
-  }
-  // REST door, glab: `glab api` on the issues COLLECTION
-  // (`/projects/{id}/issues`). glab api does NOT default to POST the way gh
-  // api does, so this door is method-aware: blocked only when the command
-  // EXPLICITLY posts. An unqualified call, or an explicit `--method`/`-X GET`,
-  // is a read.
-  const glabApiMatch = new RegExp(`${FORGE}api\\s+(/projects/[^\\s]+)/issues(?:[?#\\s]|$)`).exec(c);
-  if (glabApiMatch?.[0] !== undefined) {
-    const rest = c.slice(glabApiMatch.index);
-    const explicitGet = /\s(?:--method|-X)\s+GET\b/.test(rest);
-    const posts =
-      /\s(?:-X|-f|-F)\s+POST\b/.test(rest) ||
-      /\s--method\s+POST\b/.test(rest) ||
-      /\s(?:-f|-F|--field)(?:=|\s)/.test(rest);
-    if (!explicitGet && posts) return glabApiMatch[0].trim();
-  }
-  return undefined;
+export interface IssueDoors {
+  commandDoor?: boolean;
+  restDoor?: boolean;
 }
+
+export function createsIssue(command: string, doors: IssueDoors = {}): string | undefined {
+  // The one cheap guard in front of both doors. The classifier reads command TEXT on
+  // every bash tool_call, and its full walk costs a few milliseconds per 100 KB of
+  // command; a command that names no forge CLI at all is settled here instead. The
+  // fold removes the four bytes whose only job is to quote, so the spellings the
+  // tokenizer exists for — `gl''ab`, `g\h`, `$'gh'` — still spell a whole forge word
+  // here and are judged exactly as before. Nothing is excused by the bail-out: a
+  // command it lets past carries no forge word in any spelling, and neither door has a
+  // rule that reads one.
+  if (!FORGE_WORD.test(fold(command))) return undefined;
+  if (doors.commandDoor !== false) {
+    const c = stripQuotedSegments(command);
+    // The FOLDED shape is judged as well, because the stripper deletes a quoted run and
+    // a run can BE the program word: `gh'' issue create` / `$'glab' issue create` /
+    // `g\h issue create` are calls the shell executes and the stripped text does not
+    // name a CLI at all (`$ issue create`, `g\h …`). The fold only ARMES a candidate —
+    // `foldQuotes` also blanks the verb's own delimiters, so `echo 'gh issue create'`
+    // would otherwise read as a call. What has to hold is that the verb is spelled by
+    // UNQUOTED bytes (`gh'' issue create`, where `issue create` survives stripping) and
+    // the program word is quoted or escaped, so the stripped shape misses it and the
+    // folded shape does not.
+    const issueCreate =
+      COMMAND_DOOR.exec(c) ??
+      (VERB_INTACT.test(c) && FOLDED_QUOTED_PROGRAM.test(command)
+        ? COMMAND_DOOR.exec(fold(command))
+        : null);
+    if (issueCreate?.[0]) return issueCreate[0].trim();
+  }
+  // The REST door's own argv arm is reached through this caller only with
+  // `argv === undefined`: the forge exec seam asks `createsIssueViaRest` directly.
+  return doors.restDoor === false ? undefined : createsIssueViaRest(command);
+}
+
+/**
+ * The command with its four quoting bytes folded away.
+ *
+ * A fold, not a parse: it answers only "could any of these bytes spell a forge word",
+ * and every judgement that follows reads the command properly. The bytes are the ones
+ * whose sole role is quoting — a single quote, a double quote, a backslash and a dollar
+ * — and each of the three tokenizer spellings collapses to what bash hands the CLI.
+ */
+const fold = (command: string): string => command.replace(/['"\\$]/g, "");
+
+/**
+ * A whole `gh`/`glab` word in a command whose quoting bytes are folded.
+ * Case-folded, because a doc-pasted command capitalises a program name as often as
+ * not; the word boundary is what keeps `--slug` or `loghterm` from arming the door.
+ */
+const FORGE_WORD = /\b(?:gh|glab)\b/i;
+
+/**
+ * The verb door: `gh`/`glab` (bare, behind `oo`, or chained after another command)
+ * followed by `issue create`. Hoisted out of the function so the per-call regular
+ * expression it used to build on every bash tool call becomes one compile.
+ */
+const COMMAND_DOOR = /(?:^|[;&|]|\s)(?:oo\s+)?(?:gh|glab)\s+issue\s+create(?:\s|$)/;
+
+/**
+ * Does the stripped command still carry the quote bytes a program word was hidden in?
+ *
+ * The gate on the folded re-read. Stripping deleted the run and left its neighbours —
+ * `gh''` keeps its letters, `$'glab'` leaves `$`, `g\h` keeps the backslash — so this
+ * asks only whether ANY quoted or escaped word sits in the command. It deliberately
+ * does not require the quote bytes to touch the forge word: the folded pass has already
+ * to name a whole forge word, and the alternative (a byte-position test) is how a door
+ * starts reading one guard's stripper as another's fact. A `--body` the user quoted
+ * around a whole `gh issue create` phrase is held by the fold; that is an availability
+ * cost, never a write that ran, and the verb door has no allowed shape that needs it.
+ */
+const FOLDED_QUOTED_PROGRAM = /['"\\]|\$\w*|\$'/;
+
+/**
+ * The verb spelled by bytes the stripper left in place.
+ *
+ * The gate on the folded re-read, and the reason a quoted MENTION stays open:
+ * `echo 'gh issue create'` loses its whole verb to the stripper, so this fails and the
+ * fold is never consulted. A quoted PROGRAM word (`gh'' issue create`, `$'glab' issue
+ * create`) keeps its verb — the run that went away was the word before it — so this
+ * passes and the fold reads the call the shell would actually execute.
+ */
+const VERB_INTACT = /(?:^|[;&|]|\s)(?:oo\s+)?\S*\s+issue\s+create(?:\s|$)/;
