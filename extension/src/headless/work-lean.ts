@@ -11,6 +11,7 @@
  *
  *   work-lean <issue> [--json] [--merge <allowed|never>] [--unprepared <draft|refuse>]
  *     [--verify-full <cmd>] [--verify-test <cmd>] [--verify-roster <cmd>] [--test-dir <dir> --test-glob <glob>]
+ *     [--restart] [--continue-pr]
  *
  * The verb adds no policy of its own: it parses one positional issue number,
  * calls the same entry point the `/work-lean` command calls, and reports the
@@ -57,8 +58,9 @@ import {
 } from "./work-lean-trace.ts";
 export { MESSAGE_MAX, NAME_MAX, TRACE_MAX } from "./work-lean-trace.ts";
 import type { RunLeanResult } from "../lean/engine.ts";
-import { LeanLockError } from "../lean/lock.ts";
+import { LeanLockError, acquireLock } from "../lean/lock.ts";
 import { EXIT_CODES, exitCodeFor } from "../lean/machine.ts";
+import { LeanRestartRefusal } from "../lean/restart.ts";
 import { newestDecided } from "../lean/state.ts";
 import { oneLine } from "../lean/text-fence.ts";
 import { traceWarn } from "../trace.ts";
@@ -66,7 +68,12 @@ import { ensureGitExclude } from "../work-driver-git-exclude.ts";
 import { EXIT } from "./exit-code.ts";
 import { type VerbContext, type VerbOutcome, emitVerbDoc } from "./verb.ts";
 import { leanAnswerDocument } from "./work-answer.ts";
-import { type LeanVerbPlan, planLeanVerb } from "./work-lean-plan.ts";
+import {
+  type ContinuePrFn,
+  defaultContinuePr,
+  runContinuePrVerb,
+} from "./work-lean-continue-pr.ts";
+import { type LeanVerbPlan, type LeanVerbPolicy, planLeanVerb } from "./work-lean-plan.ts";
 import { leanResultDocument } from "./work-lean-result.ts";
 /**
  * What `work-lean` accepts besides its issue number, in one list as every other
@@ -82,6 +89,8 @@ export const WORK_LEAN_FLAGS = [
   "--json",
   "--merge",
   "--spec-intake",
+  "--restart",
+  "--continue-pr",
   ...Object.values(CALLER_FLAGS),
   "--timeout",
   "--unprepared",
@@ -96,7 +105,7 @@ export const WORK_LEAN_VALUE_FLAGS = [
 ] as const;
 
 export const USAGE =
-  "usage: work-lean <issue> [--json] [--timeout <minutes>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd with {file}>] [--verify-roster <cmd with {report}>] [--test-dir <dir> --test-glob <glob>]";
+  "usage: work-lean <issue> [--json] [--restart | --continue-pr] [--timeout <minutes>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd with {file}>] [--verify-roster <cmd with {report}>] [--test-dir <dir> --test-glob <glob>]";
 
 /** What a run is described by once its document is built. */
 export interface LeanRunOutcome {
@@ -114,6 +123,7 @@ export type RunLean = (
     callerMerge?: CallerMerge;
     unprepared?: Unprepared;
     callerVerify?: CallerVerify;
+    restart?: boolean;
   },
 ) => Promise<LeanRunOutcome>;
 
@@ -203,12 +213,46 @@ export async function runWorkLeanVerb(
   argv: readonly string[],
   ctx: VerbContext,
   run: RunLean = runWorkLean,
+  adopt: ContinuePrFn = defaultContinuePr,
+  policy?: LeanVerbPolicy,
 ): Promise<VerbOutcome> {
-  const plan = planLeanVerb(argv);
+  const plan = planLeanVerb(argv, policy);
   // The refusal's bytes go out through the context's print channel — the one
   // latch-backed writer the supervised composition owns — so the one-document
   // property holds on the refusal arm too, and no second copy is printed.
   if (plan.refusal !== undefined) return emitVerbDoc(ctx, plan.refusal);
+  // `--continue-pr` is the ENTRY path, not a run: it adopts the issue's open PR (read the branch, merge
+  // the base, verify, push) and never drives the engine, so `run` is not reached. The argv is judged
+  // first (above), so a bad `--timeout` alongside it is still the parser's refusal, not a refresh.
+  if (plan.continuePr === true) {
+    const issue = plan.issue as number;
+    // The refresh puts the issue's worktree at the PR head — a hard reset of the per-issue worktree —
+    // so it takes the SAME per-issue lock the engine takes for a run: a live run on this issue is
+    // refused at 40 with the verb's existing lock-refusal document rather than having its in-flight
+    // tree reset under it. Released the moment the refresh is done, landed or refused.
+    let release: () => void;
+    try {
+      release = acquireLock(ctx.repoRoot, issue);
+    } catch (err) {
+      // EVERY refusal `acquireLock` raises is a `LeanLockError` and means a live run holds the issue:
+      // the same refusal (40, `error.code: "refused"`) the engine path answers with. Anything else is
+      // a fault it could not judge, which is a crash, as everywhere else in this verb.
+      const refused = err instanceof LeanLockError;
+      const message = oneLine(
+        publicWords((err as Error)?.message ?? String(err), ctx.repoRoot),
+        MESSAGE_MAX - 1,
+      );
+      return emitVerbDoc(ctx, {
+        exitCode: refused ? EXIT.refused : EXIT.crash,
+        doc: leanFailureDocument(issue, refused, message),
+      });
+    }
+    try {
+      return emitVerbDoc(ctx, await runContinuePrVerb(issue, ctx, adopt));
+    } finally {
+      release();
+    }
+  }
   return emitVerbDoc(ctx, await runLeanPlan(plan, ctx, run));
 }
 
@@ -336,6 +380,7 @@ async function runLeanPlan(
         ...(merge.value === undefined ? {} : { callerMerge: merge.value }),
         ...(unprepared.value === undefined ? {} : { unprepared: unprepared.value }),
         ...(commands.value === undefined ? {} : { callerVerify: commands.value }),
+        ...(plan.restart === true ? { restart: true } : {}),
       }),
     );
     if (!wellFormed(raw)) throw new Error("the run returned a malformed outcome");
@@ -389,9 +434,16 @@ async function runLeanPlan(
   } catch (err) {
     if (callerDiffers(err)) {
       const refused = fail(err, true);
-      return { ...refused, doc: { ...refused.doc, callerCommands: err.callerCommands } };
+      return {
+        ...refused,
+        doc: { ...refused.doc, callerCommands: err.callerCommands },
+      };
     }
     const held = lockHeld(err);
+    // A `--restart` against a run that has not finished is refused (40), not a crash: it is an answer
+    // about the request. It is NOT a held lock, so the `--merge never` wording below stays gated on
+    // `held` alone and does not fire on a run that is merely unfinished.
+    const refused = held || err instanceof LeanRestartRefusal;
     // The process that holds the run has its own copy of the record; this word is not on it.
     return held && merge.value === "never"
       ? fail(
@@ -400,6 +452,6 @@ async function runLeanPlan(
           ),
           held,
         )
-      : fail(err, held);
+      : fail(err, refused);
   }
 }

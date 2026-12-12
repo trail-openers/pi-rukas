@@ -35,6 +35,7 @@ import { type HandlerCtx, type LeanHandlers, type RunLeanResult, runLean } from 
 import { fetchIssueBody, mainlineSha, postDerivedSpec } from "./io.ts";
 import { type LeanRunOpts, readySetup } from "./ready-setup.ts";
 import { reportHandlers } from "./report-handlers.ts";
+import { restartSupersedes } from "./restart.ts";
 import { reviewDeps } from "./review-deps.ts";
 import { baseSummary } from "./seed-base.ts";
 import { type LeanSeed, leanSeed } from "./seed.ts";
@@ -145,7 +146,10 @@ export async function readyOutcome(
       noRoster?: boolean;
     },
   deps: ReadyDeps = readyDeps(false),
-): Promise<{ kind: "ok" | "fail" | "infra" | "setup" | "no-spec"; facts: ReadyFacts }> {
+): Promise<{
+  kind: "ok" | "fail" | "infra" | "setup" | "no-spec";
+  facts: ReadyFacts;
+}> {
   const d = deps;
   // The base is the run's, resolved once by `leanSeed` and pinned on the run record: re-probing
   // here would let a `ready` that ran after origin/HEAD moved judge the run against a commit the
@@ -175,7 +179,10 @@ export async function readyOutcome(
     }
     // Never an empty tail: with no seed cause and no probe cause the rule still names the
     // refs the probe asked for (`NO_MAINLINE_WHY`).
-    return { kind: "fail", facts: { failedRules: [unresolvedMainlineRule(why)] } };
+    return {
+      kind: "fail",
+      facts: { failedRules: [unresolvedMainlineRule(why)] },
+    };
   }
   // Non-empty is not enough: prove the base IS the commit before the config read, whose blanket
   // catch would otherwise turn "no such object" into "no config file" and hand the run defaults
@@ -196,7 +203,9 @@ export async function readyOutcome(
   } catch (err) {
     return {
       kind: "fail",
-      facts: { failedRules: [`could not read the issue: ${(err as Error).message}`] },
+      facts: {
+        failedRules: [`could not read the issue: ${(err as Error).message}`],
+      },
     };
   }
   const derive: DeriveDeps = {
@@ -224,7 +233,10 @@ export async function readyOutcome(
     };
   const failed = readiness(contract.spec);
   if (failed.length > 0)
-    return { kind: "fail", facts: { spec: contract.spec, failedRules: failed } };
+    return {
+      kind: "fail",
+      facts: { spec: contract.spec, failedRules: failed },
+    };
   return {
     kind: "ok",
     facts: {
@@ -331,9 +343,18 @@ export function phase1Handlers(
       };
     }
     if (facts.infra === true)
-      return { kind: "infra", reason: facts.failedRules.join("; "), ...rowsField(facts) };
+      return {
+        kind: "infra",
+        reason: facts.failedRules.join("; "),
+        ...rowsField(facts),
+      };
     const reason = facts.reason === undefined ? {} : { reason: facts.reason };
-    return { kind, ...reason, failedRules: facts.failedRules, ...rowsField(facts) };
+    return {
+      kind,
+      ...reason,
+      failedRules: facts.failedRules,
+      ...rowsField(facts),
+    };
   };
   handlers.ready = (ctx) =>
     bindRefusal(repoRoot, d.fetchBody, (fetchBody) => ready(ctx, fetchBody));
@@ -386,7 +407,7 @@ export async function runWorkLean(
   opts: LeanRunOpts & { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<{ summary: string; result: RunLeanResult }> {
   const seed = await leanSeed(repoRoot);
-  const { callerMerge, unprepared, callerVerify } = opts;
+  const { callerMerge, unprepared, callerVerify, restart } = opts;
   const result = await runLean({
     repoRoot,
     issue,
@@ -399,8 +420,13 @@ export async function runWorkLean(
       ? {}
       : { budgetMs: flagBudgetMs(opts.timeoutMs) as CycleBudgetMs }),
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+    // `--restart` rides the same under-the-lock seam: a finished record is superseded, an
+    // unfinished one refuses (`restartSupersedes`). It is ORed LAST, so a record the existing
+    // stale rules already drop never reaches the restart judgement.
     isStale: async (run) =>
-      bringsSetup(opts, run) || startsFresh(repoRoot, run, () => fetchIssueBody(repoRoot, issue)),
+      bringsSetup(opts, run) ||
+      startsFresh(repoRoot, run, () => fetchIssueBody(repoRoot, issue)) ||
+      restartSupersedes(run, restart),
   });
   return { summary: summarize(result, issue), result };
 }

@@ -41,7 +41,12 @@ export type CauseClass = (typeof CAUSE_CLASSES)[number];
  */
 export type CapCause =
   | { cls: "pi-rukas"; reason: string; action: null; kindDriven?: boolean }
-  | { cls: Exclude<CauseClass, "pi-rukas">; reason: string; action: string; kindDriven?: boolean }
+  | {
+      cls: Exclude<CauseClass, "pi-rukas">;
+      reason: string;
+      action: string;
+      kindDriven?: boolean;
+    }
   | { cls: null; reason: string; action: string; kindDriven?: boolean };
 
 /** How a failure kind maps to a class when the cap's failure kind decides it. */
@@ -67,6 +72,12 @@ export const KIND_CLASS: Record<FailureKind, CauseClass | undefined> = {
   "needs-decision": "issue",
   // Lean's direct attempt kept nothing: the run's capability, not the spec. Only `work-lean` emits it.
   "direct-empty": "pi-rukas",
+  // `work-lean --continue-pr`'s entry path. No open PR and a vanished branch are both states of the
+  // thing being continued, not a fault in the code or the host. A base that will not merge cleanly is a
+  // change against its base. The classic driver never emits these; the rows are the total-map back-stop.
+  "no-open-pr-for-issue": "issue",
+  "branch-gone": "issue",
+  "base-conflict": "change",
   cap: undefined,
 };
 

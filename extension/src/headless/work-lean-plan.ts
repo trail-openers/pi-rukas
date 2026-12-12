@@ -8,8 +8,10 @@
  * spawns a child or arms a wedge timer: a refusal is the run's own answer, and
  * re-spawning a process for argv the parser already rejected — or letting the
  * guarantee project a `not-started`/30 over it — would turn an argument mistake
- * into a crash. `runWorkLeanVerb` calls the same function, so the composition and
- * the verb cannot disagree about what the same argv means.
+ * into a crash. `runWorkLeanVerb` calls the same function with the same policy,
+ * so the composition and the verb cannot disagree about what the same argv
+ * means; the one policy a caller can set (`LeanVerbPolicy`) exists precisely so
+ * the composition refuses what it cannot supervise rather than disagreeing.
  */
 import { type CallerMerge, takeCallerMerge } from "../lean-caller-merge.ts";
 import { takeCallerVerify } from "../lean-caller-verify-args.ts";
@@ -41,18 +43,46 @@ export interface LeanVerbPlan {
   unprepared?: Unprepared;
   commands?: CallerVerify;
   specIntake?: string;
+  /** `--restart`: a finished record gives way to a new attempt (see `lean/run-opts.ts`). */
+  restart?: boolean;
+  /** `--continue-pr`: adopt the issue's open PR instead of running the engine (see `lean/continue-pr.ts`). */
+  continuePr?: boolean;
   /** The refusal this argv earns, and nothing else happens when it is set.
    * `undefined` when the argv is a run. */
   refusal?: VerbOutcome;
 }
 
-export function planLeanVerb(argv: readonly string[]): LeanVerbPlan {
+/** How the caller wants the argv judged.
+ *
+ * `allowEntryFlags` is the two entry flags' (`--restart`, `--continue-pr`) policy:
+ * the verb — what a host actually calls — accepts them (#2982). The supervised
+ * composition passes `false`: it supervises THE RUN, and neither flag is that
+ * run — `--restart` re-enters a finished record and `--continue-pr` never drives
+ * the engine — so a composition that supervised them would report a run it never
+ * started. A refusal answers with the same plain `badArguments` shape an unknown
+ * flag has always had: an unparsable-by-this-caller argument stays
+ * distinguishable from every parsed value.
+ */
+export interface LeanVerbPolicy {
+  /** Default true: the caller is the verb (or a test driving it) and the entry flags are its own. */
+  allowEntryFlags?: boolean;
+}
+
+export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): LeanVerbPlan {
   const p = parseFlags(argv, {
     bool: [...WORK_LEAN_FLAGS],
     value: [...WORK_LEAN_VALUE_FLAGS],
   });
   const merge = takeCallerMerge(argv, "error" in p ? undefined : p.value.get("--merge"));
   if ("error" in p) return { json: false, refusal: badArguments(p.error) };
+  // A caller that does not speak the entry flags meets them as the unknown
+  // argument they are for it — the same plain refusal, the same words, so the
+  // judgement never depends on which roster happened to be in force.
+  if (policy?.allowEntryFlags === false) {
+    for (const flag of ["--restart", "--continue-pr"] as const)
+      if (p.bool.has(flag))
+        return { json: false, refusal: badArguments(`unknown argument "${flag}"`) };
+  }
   if (p.positional.length === 0 || !p.positional.every((t) => /^\d+$/.test(t))) {
     return { json: false, refusal: badArguments(USAGE) };
   }
@@ -79,7 +109,10 @@ export function planLeanVerb(argv: readonly string[]): LeanVerbPlan {
   if (rawTimeout !== undefined) {
     const minutes = Number(rawTimeout);
     if (!Number.isFinite(minutes) || minutes <= 0) {
-      return { json: p.bool.has("--json"), refusal: badArguments("--timeout needs minutes > 0") };
+      return {
+        json: p.bool.has("--json"),
+        refusal: badArguments("--timeout needs minutes > 0"),
+      };
     }
     timeoutMs = minutes * MINUTE_MS;
   }
@@ -88,10 +121,16 @@ export function planLeanVerb(argv: readonly string[]): LeanVerbPlan {
   const asked = p.value.get("--unprepared");
   const unprepared = takeUnprepared(argv, asked);
   if ("error" in unprepared)
-    return { json: p.bool.has("--json"), refusal: badArguments(unprepared.error) };
+    return {
+      json: p.bool.has("--json"),
+      refusal: badArguments(unprepared.error),
+    };
   const commands = takeCallerVerify(argv, p.value);
   if ("error" in commands)
-    return { json: p.bool.has("--json"), refusal: badArguments(commands.error) };
+    return {
+      json: p.bool.has("--json"),
+      refusal: badArguments(commands.error),
+    };
   // `--spec-intake <mode>` overrides both the env and the committed
   // `lean.specIntake` for THIS run: it is the host's word on whether a prose
   // ticket may be derived into a contract, and a host driving one issue at a
@@ -101,6 +140,13 @@ export function planLeanVerb(argv: readonly string[]): LeanVerbPlan {
   const intakeRefusal = applySpecIntakeFlag(p.value.get("--spec-intake"));
   if (intakeRefusal !== undefined)
     return { json: p.bool.has("--json"), refusal: badArguments(intakeRefusal) };
+  // The USAGE line renders the two entry flags as alternatives; asking for both is
+  // an argument mistake, refused by the parser like any other, not two paths racing.
+  if (p.bool.has("--restart") && p.bool.has("--continue-pr"))
+    return {
+      json: p.bool.has("--json"),
+      refusal: badArguments("--restart and --continue-pr are exclusive; pick one"),
+    };
   return {
     issue,
     json: p.bool.has("--json"),
@@ -112,5 +158,7 @@ export function planLeanVerb(argv: readonly string[]): LeanVerbPlan {
     ...(p.value.get("--spec-intake") === undefined
       ? {}
       : { specIntake: p.value.get("--spec-intake") }),
+    ...(p.bool.has("--restart") ? { restart: true } : {}),
+    ...(p.bool.has("--continue-pr") ? { continuePr: true } : {}),
   };
 }

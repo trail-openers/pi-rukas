@@ -48,6 +48,11 @@ const LISTED: ReadonlyArray<readonly [string, string, Kind]> = [
   ["lean-direct-proof-review-checks.ts", "execp(command", "proof"],
   ["lean/ci-tier.ts", "deps.exec(c", "driver"],
   ["lean/review-deps.ts", "execp(cmd", "adapter"],
+  // #2982 — the continue-pr entry's executor: the SAME forwarding shape as
+  // `review-deps.ts` and `publish-deps.ts` above (the wrapper hands `execp` its
+  // caller's options untouched, with the driver's non-interactive git env chosen
+  // for a `git` call alone), so the env choice stays inside the wrapper.
+  ["lean/continue-pr.ts", "execp(cmd", "adapter"],
   ["lean/ci-deps.ts", "execp(cmd", "adapter"],
   ["lean/publish-deps.ts", "exec(cmd", "adapter"],
   ["lean/publish-deps.ts", "execp(cmd", "adapter"],

@@ -161,29 +161,82 @@ assert(
   );
 }
 
-// ── Decision (i), second half: the two classic flags are unknown to the lean
-// verb and still parse on the bridge. The refusals are driven through the verb
-// itself, not through a parser copy, so what is refused is what a host meets.
-// Observed red: adding `--restart` to WORK_LEAN_FLAGS turns the first row into
-// a crash from the injected engine (the flag was accepted and the run started),
-// which is not a pass — that is the shape this assertion exists to refuse.
+// ── #2982: the two flags `work-classic` carried are now the lean verb's own.
+// They are published in `WORK_LEAN_FLAGS`, and each reaches its OWN path — not
+// the classic parser and not an unknown-flag refusal. `--restart` reaches the
+// engine (a fresh attempt superseding a finished record); `--continue-pr` is the
+// entry path and must NOT drive the engine. Observed red: reverting either flag
+// to the old unknown-flag refusal makes `work 7 --restart` exit 40 with
+// `bad-arguments` and makes `--continue-pr` reach the engine, which is the shape
+// these assertions exist to refuse.
 {
-  for (const flag of ["--restart", "--continue-pr"]) {
-    const r = await runVerb("work", ["7", flag], REPO, (argv, ctx) =>
-      runWorkLeanVerb(argv, ctx, async () => {
-        throw new Error(`the engine must not run for ${flag}`);
+  assert(
+    WORK_LEAN_FLAGS.includes("--restart" as never) &&
+      WORK_LEAN_FLAGS.includes("--continue-pr" as never),
+    "--restart and --continue-pr are published in WORK_LEAN_FLAGS (#2982)",
+  );
+  // `--restart` reaches the engine: a run started (no record) and stamped its code.
+  let restartReached = false;
+  const rr = await runVerb("work", ["7", "--restart"], REPO, (argv, ctx) =>
+    runWorkLeanVerb(argv, ctx, async () => {
+      restartReached = true;
+      return {
+        summary: "work-lean #7: handed-back",
+        result: {
+          code: 10,
+          state: "handed-back" as const,
+          run: {
+            schema: 1 as const,
+            issue: 7,
+            version: "0.0.0-test",
+            models: {},
+            baseSha: "feedbeef1234567890feedbeef1234567890abcd",
+            branch: "",
+            state: "handed-back" as const,
+            counters: { buildAttempts: 0, reviewDone: false, draft: false },
+            steps: [],
+            result: { code: 10, reason: "handed back" },
+          },
+        },
+      };
+    }),
+  );
+  assert(
+    restartReached && rr.code === 10,
+    `\`work 7 --restart\` reaches the engine and takes its code (reached=${String(restartReached)}, code ${rr.code})`,
+  );
+  // `--continue-pr` is the entry path: the engine is NOT driven; the refresh's own
+  // document answers. A stubbed adopt returns a landed refresh.
+  let cpEngineRan = false;
+  let cpDoc: Record<string, unknown> | undefined;
+  {
+    const r = await runWorkLeanVerb(
+      ["7", "--continue-pr"],
+      { repoRoot: REPO, host: { sendUserMessage: () => {} } as never },
+      async () => {
+        cpEngineRan = true;
+        throw new Error("the engine must not run for --continue-pr");
+      },
+      async () => ({
+        ok: true as const,
+        prUrl: "https://github.com/o/r/pull/7",
+        branch: "lean/issue-7",
+        head: "feedbeef1234567890feedbeef1234567890abcd",
+        verifyVerdict: "green" as const,
       }),
     );
+    cpDoc = r.doc;
     assert(
-      r.code === 40 && (r.doc.error as { code?: string } | undefined)?.code === "bad-arguments",
-      `\`work 7 ${flag}\` is refused as an unknown flag at exit 40 (got ${r.code} ${JSON.stringify(r.doc.error)})`,
-    );
-    assert(
-      String((r.doc.error as { message?: string } | undefined)?.message ?? "").includes(flag),
-      `the refusal of ${flag} names the flag it refused`,
+      !cpEngineRan && r.exitCode === 0,
+      `\`work 7 --continue-pr\` skips the engine and exits 0 on a landed refresh (ran=${String(cpEngineRan)}, code ${r.exitCode})`,
     );
   }
-  // The bridge parses both, and reaches the classic parser rather than refusing.
+  const cpEntry = (cpDoc?.issues as { continuedPr?: unknown }[] | undefined)?.[0];
+  assert(
+    cpEntry !== undefined && cpEntry.continuedPr !== undefined,
+    "the --continue-pr answer carries the additive continuedPr field",
+  );
+  // The bridge still parses both classic flags.
   const classic = parseHeadlessArgs(["7", "--restart", "--continue-pr"]);
   assert(
     !("error" in classic) && classic.restart && classic.continuePr && classic.issues[0] === 7,

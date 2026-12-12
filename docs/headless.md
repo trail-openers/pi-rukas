@@ -844,8 +844,8 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
     }
   },
   "verbs": {
-    "work": { "flags": ["--json", "--merge", "--spec-intake", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
-    "work-lean": { "flags": ["--json", "--merge", "--spec-intake", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
+    "work": { "flags": ["--json", "--merge", "--spec-intake", "--restart", "--continue-pr", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
+    "work-lean": { "flags": ["--json", "--merge", "--spec-intake", "--restart", "--continue-pr", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
     "work-classic": { "flags": ["--restart", "--continue-pr", "--json", "--timeout"] },
     "plan": { "flags": ["--dry-run", "--file", "--type", "--context", "--reviewed-digest", "--issue", "--json", "--start", "--resume", "--answer", "--retry", "--confirm"] },
     "research": { "flags": ["--tier", "--context", "--json"] },
