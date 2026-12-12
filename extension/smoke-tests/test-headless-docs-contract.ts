@@ -8,7 +8,7 @@
  * or moving a code turns its own assertion red rather than certifying a doc that
  * no longer matches the build.
  *
- * Four sentences are held:
+ * Five things are held:
  *
  *   1. the lean verb's published exit-code SET — {0, 10, 11, 30, 40} — whose
  *      members come from the same `EXIT` object `--capabilities` publishes;
@@ -20,16 +20,23 @@
  *      gets the `not-started` answer;
  *   4. the bridge is a bridge through 1.0 only, deleted in the first release
  *      after 1.0 — the operator's decision, stated in the verb reference and the
- *      capabilities row that a host reads before it depends on the verb existing.
+ *      capabilities row that a host reads before it depends on the verb existing;
+ *   5. the four `PI_ENSEMBLE_*` inputs added in 1.1 are named in the document
+ *      too (#2983) — the `--capabilities` answer carried them while the doc
+ *      lagged it, and a host that reads the document instead of the answer
+ *      cannot know an input it may set exists. Each name is cross-checked
+ *      against `HEADLESS_INPUTS`, so a name the roster dropped or a rename the
+ *      document did not follow is red too.
  *
- * The same four are pinned against their own mutants: edit the doc sentence and
- * the row for it goes red, alone.
+ * Each is pinned against its own mutant: edit the doc sentence and the row for
+ * it goes red, alone.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { SUBCOMMANDS } from "../src/headless/cli.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
+import { HEADLESS_INPUTS } from "../src/headless/inputs.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string, needle?: string) {
@@ -150,5 +157,22 @@ assert(
   SUBCOMMANDS.work !== SUBCOMMANDS[CLASSIC],
   "`work` and the bridge are different entries, so the retirement sentence cannot be about `work`",
 );
+
+// ── 5. The four inputs 1.1 added are named in the runner contract, not only
+// in the capabilities answer (#2983). A host that reads the document instead
+// of the `--capabilities` JSON cannot set what it does not see, so the names
+// live in both places. Each is cross-checked against `HEADLESS_INPUTS` — a
+// name the roster dropped, or a rename the document did not follow, fails here
+// too rather than silently.
+for (const suffix of [
+  "FORGE_BODY_TRANSPORT",
+  "PLAN_BODY_BYTES",
+  "REVIEW_REPEAT_KILL_TURNS",
+  "REVIEW_REPEAT_STEER_TURNS",
+]) {
+  const name = `PI_ENSEMBLE_${suffix}`;
+  assert(HEADLESS_INPUTS.some((e) => e.name === name), `HEADLESS_INPUTS lists ${name}`);
+  has(name, `docs/headless.md names ${name}, so the contract lists the input too`);
+}
 
 process.exit(exit);

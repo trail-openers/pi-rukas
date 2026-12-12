@@ -65,3 +65,8 @@ Unknown:
 - docs: docs/lean.md (flow, step table, merge and readiness rules), docs/headless.md (wording), docs/configuration.md (the review switch row removed, the certify row rewritten), docs/troubleshooting.md (verify-route entries removed, retired-route refusal added).
 - still open: the full-tier baseline excuse is disabled because no roster is recorded on the direct route, so a red full tier stands; the excuse machinery (verify-baseline*, ci-excuse) is now dead code. The handback's rewind branches and the publish fixture's inert `verify` option are not yet removed.
 
+## [2026-12-12] headless contract names the four inputs 1.1 added | trail-openers/pi-rukas headless
+
+- what: `docs/headless.md` now names the four `PI_ENSEMBLE_*` inputs 1.1 added — `PI_ENSEMBLE_PLAN_BODY_BYTES` and `PI_ENSEMBLE_FORGE_BODY_TRANSPORT` (1.1.0), and `PI_ENSEMBLE_REVIEW_REPEAT_STEER_TURNS` / `PI_ENSEMBLE_REVIEW_REPEAT_KILL_TURNS` (1.1.1) — each with what it tunes, its type, default, scope and the release that added it, placed in the section whose contract it changes and cross-linked to configuration.md for the full rule. The `--capabilities` answer already carried all four; the document lagged it (#2983).
+- why: the document is the runner contract a host reads instead of the capabilities answer, and a host cannot set an input it does not see named.
+- tests: `extension/smoke-tests/test-headless-docs-contract.ts` gained a fifth row holding the four names in the document, each cross-checked against `HEADLESS_INPUTS` so a dropped name or a rename the document did not follow goes red. Observed red on the omission before the doc change made it green.
