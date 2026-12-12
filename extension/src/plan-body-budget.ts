@@ -1,3 +1,4 @@
+import { PI_SPEC_OVERFLOW_INFO, SPEC_INFO } from "./lean/spec.ts";
 /**
  * plan-body-budget — the byte budget a filed issue BODY may carry, and the two
  * bodies a filing sends when the drafted spec is over it.
@@ -53,6 +54,7 @@ import {
   levelIsContract as shedLevelIsContract,
   shedLevels,
 } from "./plan-body-shed.ts";
+import { neutraliseFenceInfo } from "./plan-pi-spec-fences.ts";
 import { trace } from "./trace.ts";
 /**
  * The documented default: the most UTF-8 BYTES the plan driver puts in an issue
@@ -139,6 +141,27 @@ function fitBlockNow(block: string): string {
 
 /** The shed's level assembly, fed this module's fitter (which owns the live ceiling). */
 const levelParts: LevelParts = levelPartsOf(fitBlockNow);
+
+/**
+ * The full spec as it TRAVELS to the overflow comment: same bytes, neutralised fence.
+ *
+ * The comment must not open a second live `pi-spec v1` block — lean counts blocks over
+ * the body AND the comments, so a compacted ticket whose comment still carries one is
+ * not ready until somebody hand-edits it. The rewrite is the fence's INFO STRING and
+ * nothing else (`PI_SPEC_OVERFLOW_INFO`), so every criterion, every byte of the
+ * problem and the whole fenced run survive; what stops being a contract is the label,
+ * not the content. The reassembly (`Forge.issueText`) puts the same bytes back in
+ * front of a reader, and the block it reassembles is no longer counted — which is the
+ * point: after a compaction the body's block is the ONE contract in front of the
+ * counter.
+ *
+ * The label it renames TO and the label it renames FROM are `PI_SPEC_OVERFLOW_INFO`
+ * and `SPEC_INFO`, both from `lean/spec.ts` — the two spellings the counter matches,
+ * read from where the counter lives, so there is no second spelling to drift.
+ */
+export function overflowSpecText(full: string): string {
+  return neutraliseFenceInfo(full, SPEC_INFO, PI_SPEC_OVERFLOW_INFO);
+}
 
 /** The UTF-8 bytes of a string — the unit every budget in this module counts. */
 export function utf8Bytes(text: string): number {
@@ -344,7 +367,11 @@ export function planFiledBodies(
       // which is exactly the case the operator reads.
       if (contract && (smallest === undefined || bytes < smallest)) smallest = bytes;
       if (contract && bytes <= maxBytes) {
-        return { body: level.description, overflow: body, criteriaMoved: level.criteriaMoved };
+        return {
+          body: level.description,
+          overflow: overflowSpecText(body),
+          criteriaMoved: level.criteriaMoved,
+        };
       }
     }
   } finally {
@@ -407,7 +434,8 @@ export function compactBodies(body: string, marker: string, maxBytes: number): C
     // Nothing to compact toward: the shed's floor would be a pointer line, and the
     // transport refused the ORIGINAL bytes, so a pointer is both a lost contract and
     // no answer to the refusal. The retry is the same pair, and the report says so.
-    return { body, overflow: body, criteriaMoved: 0 };
+    // The comment is still the neutralised copy — every overflow travels neutralised.
+    return { body, overflow: overflowSpecText(body), criteriaMoved: 0 };
   }
   const wrap = provenanceWrapper(body);
   const scope = sectionOf(wrap.inner, "## Context & motivation");
@@ -429,7 +457,11 @@ export function compactBodies(body: string, marker: string, maxBytes: number): C
         levelIsContract(level.description, draftedHadBlock) &&
         utf8Bytes(level.description) <= maxBytes
       ) {
-        return { body: level.description, overflow: body, criteriaMoved: level.criteriaMoved };
+        return {
+          body: level.description,
+          overflow: overflowSpecText(body),
+          criteriaMoved: level.criteriaMoved,
+        };
       }
     }
   } finally {

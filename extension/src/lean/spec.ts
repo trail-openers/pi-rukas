@@ -249,6 +249,34 @@ function opensSpecFence(info: string): boolean {
 }
 
 /**
+ * The info string a `pi-spec v1` fence is relabelled to when its text TRAVELS as an
+ * overflow comment or a drafted example, so the copy reads as prose and only the one
+ * block in the description is the contract.
+ *
+ * It lives beside {@link SPEC_INFO} because the two labels are read by the same
+ * readers and must be weighed against each other, and it is INERT to every reader that
+ * decides readiness — which is what the fence rewrite depends on, and what an edit of
+ * this line could silently undo:
+ *
+ *   - `parsePiSpec` counts blocks whose info is {@link SPEC_INFO} EXACTLY;
+ *   - {@link hasSurvivingSpecShapedFence} (so `lean/issue-prose.ts`'s seat) refuses its
+ *     whole section when a fence opening with {@link SPEC_INFO}, or that info plus a
+ *     space, survived the strip — a label that matched either would blank the issue prose.
+ *
+ * `isInertSpecInfo` states that property and `test-lean-spec.ts` asserts it of this
+ * label, so widening it to a spec-shaped string fails a test instead of reopening #2990.
+ */
+export const PI_SPEC_OVERFLOW_INFO = "text";
+
+/**
+ * Whether `info` opens NOTHING the spec readers count: not {@link SPEC_INFO}, and not
+ * that info plus a space. See {@link PI_SPEC_OVERFLOW_INFO} for what this pins.
+ */
+export function isInertSpecInfo(info: string): boolean {
+  return info !== SPEC_INFO && !opensSpecFence(info);
+}
+
+/**
  * A line that OPENS a fence: the run, its character, and its info string. Narrower than
  * {@link closesFenceLine}: an opener CARRIES an info string while a closer may carry nothing but whitespace.
  */

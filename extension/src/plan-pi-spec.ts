@@ -54,7 +54,13 @@
  * draft never made.
  */
 import type { PiSpec } from "./lean/spec.ts";
-import { SPEC_INFO, parsePiSpec, readiness, renderPiSpec } from "./lean/spec.ts";
+import {
+  PI_SPEC_OVERFLOW_INFO as LEAN_PI_SPEC_OVERFLOW_INFO,
+  SPEC_INFO,
+  parsePiSpec,
+  readiness,
+  renderPiSpec,
+} from "./lean/spec.ts";
 import { withLineAboveOpenPoints } from "./open-points-contract.ts";
 import {
   CRITERION_MAX_CHARS,
@@ -64,7 +70,7 @@ import {
   piSpecFromBullets,
 } from "./pi-spec-map.ts";
 import { criteriaBullets, descriptorProblem } from "./plan-pi-spec-descriptor.ts";
-import { fencePrefix, opensFenceWith } from "./plan-pi-spec-fences.ts";
+import { neutraliseFenceInfo } from "./plan-pi-spec-fences.ts";
 import { clip, oneLine } from "./plan-pi-spec-text.ts";
 import type { PlanType } from "./plan-types.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -91,6 +97,19 @@ export const PI_SPEC_OMISSION_PREFIX = "pi-spec block omitted:";
  * contract in the file.
  */
 export const PI_SPEC_EXAMPLE_INFO = `${SPEC_INFO}-example`;
+
+/**
+ * What the info string of a `pi-spec v1` fence is renamed to when the block TRAVELS as
+ * an overflow comment: `PI_SPEC_OVERFLOW_INFO` in `lean/spec.ts`, the module that owns
+ * the counter these labels are weighed against and states what makes one inert.
+ *
+ * A compacted filing keeps the contract block in the description and moves the full
+ * drafted text to the issue's first comment; lean counts blocks over body AND comments
+ * and refuses a ticket that carries two. So the copy that travels must not open a live
+ * block — the label stops being a contract while every byte inside the fence, the
+ * criteria included, survives.
+ */
+export const PI_SPEC_OVERFLOW_INFO = LEAN_PI_SPEC_OVERFLOW_INFO;
 
 /** The problem field comes from the `Descriptor:` line (title fallback), and never renders longer than this. */
 export const PI_SPEC_PROBLEM_MAX_CHARS = PROBLEM_MAX_CHARS;
@@ -280,12 +299,7 @@ export function renderPiSpecSection(spec: PiSpec): string {
  * fence carries no info string, so it is never rewritten.
  */
 export function neutraliseDraftedPiSpecFences(body: string): string {
-  return body
-    .split("\n")
-    .map((line) =>
-      opensFenceWith(line, SPEC_INFO) ? `${fencePrefix(line)}${PI_SPEC_EXAMPLE_INFO}` : line,
-    )
-    .join("\n");
+  return neutraliseFenceInfo(body, SPEC_INFO, PI_SPEC_EXAMPLE_INFO);
 }
 
 /**
