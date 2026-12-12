@@ -275,7 +275,8 @@ function citesMarker(cit: GroundingCitation, markerName: string): boolean {
 export function supportedRangeErrors(compat: string): string[] {
   const start = compat.indexOf("## Supported range");
   if (start === -1) return ['docs/pi-compatibility.md: no "## Supported range" section — consumers must be able to read how far the pairing is tested'];
-  const section = compat.slice(start);
+const nextHeading = compat.indexOf("\n## ", start + "## Supported range".length);
+  const section = compat.slice(start, nextHeading === -1 ? compat.length : nextHeading);
   const errors: string[] = [];
   if (!section.includes("MIN_PI_VERSION")) errors.push('the supported-range section must name the floor by its symbol MIN_PI_VERSION (the range rests on the preflight floor, not a copied number)');
   if (!section.includes('"Last verified against"')) errors.push('the supported-range section must defer to the maintained "Last verified against" line as the tested pairing (single-source rule)');

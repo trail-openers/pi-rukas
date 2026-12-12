@@ -17,7 +17,7 @@ This line is the single source of truth for the project's Pi version claim: the 
 The supported range is stated from claims this repo already publishes — this section adds no version literal of its own (a second maintained literal is exactly the drift the gate forbids):
 
 - **Floor (enforced):** `MIN_PI_VERSION` in `install-preflight.sh` — the lowest Pi `./install.sh` accepts; below it the preflight fails. It is a floor, never a ceiling.
-- **Verified pairing:** the "Last verified against" line above — the Pi version the live shape tests last passed against. Up to and including it, the pairing is tested upstream.
+- **Verified pairing:** the "Last verified against" line above — the Pi version the live shape tests last passed against. This is the tested reference point; it does not imply that every intermediate version has been tested.
 - **Beyond the verified line (the consumer's risk):** every newer Pi minor a host ships is untested upstream — CI exercises only the dev-pin API, and only the live smoke tests check a real child-process pairing. Nothing blocks running newer Pi (the floor gates installation, not the verified line); past the verified line the pairing is the consumer's risk, and the detection route is the live smoke tests plus the pin-bump procedure (AGENTS.md § 4).
 
 Sites asserting a Pi version and the relationship each must maintain (all checked by the drift gate):
