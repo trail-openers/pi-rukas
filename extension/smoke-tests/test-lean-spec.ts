@@ -18,8 +18,10 @@
 
 import {
   type PiSpec,
+  PI_SPEC_OVERFLOW_INFO,
   SPEC_INFO,
   hasSurvivingSpecShapedFence,
+  isInertSpecInfo,
   parsePiSpec,
   readPiSpecBlockInfo,
   readiness,
@@ -247,6 +249,35 @@ assert(
   assert(
     parsePiSpec(stripPiSpecBlocks(valid())).ok === false,
     "strip: a stripped body has no block left to parse — the section is not a second contract",
+  );
+
+  // The overflow label `plan-pi-spec.ts` / `plan-body-budget.ts` rename a travelling
+  // fence to, weighed against the counter that lives HERE. It must open nothing this
+  // module counts, and `hasSurvivingSpecShapedFence` — what `lean/issue-prose.ts` uses
+  // to blank an issue section — must not treat it as spec-shaped. Red for any label
+  // this predicate calls spec-shaped: `pi-spec v1 x` blanks the prose seat and
+  // `pi-spec v1` counts as a second block, so a label edit that reopens #2990 fails
+  // beside the counter rather than in the fence layer that never reads it.
+  for (const [name, info, want] of [
+    ["the overflow label", PI_SPEC_OVERFLOW_INFO, true],
+    ["the spec info itself", SPEC_INFO, false],
+    ["the spec info plus a space", `${SPEC_INFO} x`, false],
+    ["an unrelated label", "text", true],
+  ] as const) {
+    assert(
+      isInertSpecInfo(info) === want,
+      `inertness: ${name} (${info}) is${want ? "" : " not"} inert to the counter`,
+    );
+  }
+  const overflowFence = `\`\`\`${PI_SPEC_OVERFLOW_INFO}\n${JSON.stringify(SPEC, null, 2)}\n\`\`\``;
+  const overflowParse = parsePiSpec(overflowFence);
+  assert(
+    !overflowParse.ok && overflowParse.reason === "no pi-spec v1 block",
+    `inertness: a fence opened with the overflow label counts zero blocks (${overflowParse.ok ? "counted one!" : overflowParse.reason})`,
+  );
+  assert(
+    !hasSurvivingSpecShapedFence(overflowFence),
+    "inertness: the overflow label leaves no spec-shaped fence standing",
   );
 
   // The predicate `lean/issue-prose.ts` uses to refuse a section that would reprint

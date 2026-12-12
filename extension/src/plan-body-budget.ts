@@ -1,3 +1,4 @@
+import { PI_SPEC_OVERFLOW_INFO, SPEC_INFO } from "./lean/spec.ts";
 /**
  * plan-body-budget — the byte budget a filed issue BODY may carry, and the two
  * bodies a filing sends when the drafted spec is over it.
@@ -54,7 +55,6 @@ import {
   shedLevels,
 } from "./plan-body-shed.ts";
 import { neutraliseFenceInfo } from "./plan-pi-spec-fences.ts";
-import { PI_SPEC_OVERFLOW_INFO } from "./plan-pi-spec.ts";
 import { trace } from "./trace.ts";
 /**
  * The documented default: the most UTF-8 BYTES the plan driver puts in an issue
@@ -155,14 +155,12 @@ const levelParts: LevelParts = levelPartsOf(fitBlockNow);
  * point: after a compaction the body's block is the ONE contract in front of the
  * counter.
  *
- * The label is `PI_SPEC_OVERFLOW_INFO` from `plan-pi-spec.ts`, and this module's only
- * import of the plan-spec layer is that ONE constant — so there are no two spellings
- * of the label to drift.
+ * The label it renames TO and the label it renames FROM are `PI_SPEC_OVERFLOW_INFO`
+ * and `SPEC_INFO`, both from `lean/spec.ts` — the two spellings the counter matches,
+ * read from where the counter lives, so there is no second spelling to drift.
  */
 export function overflowSpecText(full: string): string {
-  // The info string the counter matches (`SPEC_INFO` in `lean/spec.ts`), spelled here
-  // because this module's only import of the plan-spec layer is the label it renames TO.
-  return neutraliseFenceInfo(full, "pi-spec v1", PI_SPEC_OVERFLOW_INFO);
+  return neutraliseFenceInfo(full, SPEC_INFO, PI_SPEC_OVERFLOW_INFO);
 }
 
 /** The UTF-8 bytes of a string — the unit every budget in this module counts. */

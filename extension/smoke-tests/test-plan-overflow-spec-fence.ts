@@ -31,7 +31,12 @@ import {
 import { PI_SPEC_OVERFLOW_INFO, renderPiSpecSection } from "../src/plan-pi-spec.ts";
 import { opensFenceWith } from "../src/plan-pi-spec-fences.ts";
 import type { Forge } from "../src/forge.ts";
-import type { PiSpec } from "../src/lean/spec.ts";
+import {
+  type PiSpec,
+  SPEC_INFO,
+  hasSurvivingSpecShapedFence,
+  parsePiSpec,
+} from "../src/lean/spec.ts";
 
 let exitCode = 0;
 function assert(cond: boolean, msg: string) {
@@ -43,8 +48,6 @@ function assert(cond: boolean, msg: string) {
 }
 
 const MARKER = overflowMarker();
-/** The info string lean counts as a contract. */
-const SPEC_INFO = "pi-spec v1";
 
 /** Every line of `text` that OPENS a live `pi-spec v1` fence. */
 function liveSpecOpeners(text: string): string[] {
@@ -60,6 +63,29 @@ assert(
   PI_SPEC_OVERFLOW_INFO !== SPEC_INFO && !PI_SPEC_OVERFLOW_INFO.startsWith(`${SPEC_INFO} `),
   "the label is neither the spec info nor the spec-info-plus-space shape the prose seat refuses",
 );
+// The label is inert under EVERY reader that decides readiness, not just the two
+// predicates above. `text` is not the spec info and does not open a spec-shaped fence,
+// so the counter sees no block in a fence opened with it and the prose seat keeps its
+// text. Red on `pi-spec v1 x` (spec-info plus a space: the seat blanks the section) and
+// on `pi-spec v1` (the counter counts a second block). The same check against the
+// counter's own module lives in `test-lean-spec.ts`, beside the counter.
+{
+  const inert = "```" + PI_SPEC_OVERFLOW_INFO;
+  const shaped = `${inert}\n{"problem":"p","criteria":[],"size":"S"}\n\`\`\``;
+  const noBlock = parsePiSpec(shaped);
+  assert(
+    !noBlock.ok && noBlock.reason === "no pi-spec v1 block",
+    `parsePiSpec counts zero blocks for a fence opened with the overflow label (${noBlock.ok ? "counted one!" : noBlock.reason})`,
+  );
+  assert(
+    !hasSurvivingSpecShapedFence(shaped),
+    "the overflow label does not leave a spec-shaped fence standing",
+  );
+  assert(
+    leanIssueSection(shaped) !== "",
+    "the prose seat keeps its section for a fence opened with the overflow label",
+  );
+}
 
 /** A drafted body over the budget: the block, the scope, N criteria, and filler. */
 function draftedBody(criteria: number, fillerBytes: number): string {
