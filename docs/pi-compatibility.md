@@ -12,6 +12,14 @@ This line is the single source of truth for the project's Pi version claim: the 
 - The dev-dependency pins in `extension/package.json` (`@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui`, co-pinned and moved in lockstep) are a **CI-reproducibility device, not a support claim**: they exist so `bun install --frozen-lockfile` in CI is reproducible. They are explicitly **non-normative** — they do not define what Pi versions the project supports or works with. A floating/latest pin is structurally impossible anyway: `extension/bunfig.toml` sets `minimumReleaseAge = 345600` (the 4-day embargo), which governs THIS project's dev dependency installs only — never your own Pi.
 - The sandbox image's `npm install -g @earendil-works/pi-coding-agent@<version>` line (`.devcontainer/Dockerfile`) carries its **own hardcoded literal**, which `test-prerequisite-drift.ts` enforces to be **at or above** the `install-preflight.sh` `MIN_PI_VERSION` floor (`test-dockerfile-pins.ts` separately enforces that it is pinned at all) — it does **not** derive from the floor or from the line above, and it is free to lag the verified line (it currently sits at the #959 capability version while the line above tracks the newest tested Pi).
 
+## Supported range
+
+The supported range is stated from claims this repo already publishes — this section adds no version literal of its own (a second maintained literal is exactly the drift the gate forbids):
+
+- **Floor (enforced):** `MIN_PI_VERSION` in `install-preflight.sh` — the lowest Pi `./install.sh` accepts; below it the preflight fails. It is a floor, never a ceiling.
+- **Verified pairing:** the "Last verified against" line above — the Pi version the live shape tests last passed against. Up to and including it, the pairing is tested upstream.
+- **Beyond the verified line (the consumer's risk):** every newer Pi minor a host ships is untested upstream — CI exercises only the dev-pin API, and only the live smoke tests check a real child-process pairing. Nothing blocks running newer Pi (the floor gates installation, not the verified line); past the verified line the pairing is the consumer's risk, and the detection route is the live smoke tests plus the pin-bump procedure (AGENTS.md § 4).
+
 Sites asserting a Pi version and the relationship each must maintain (all checked by the drift gate):
 
 - `extension/package.json` — the declared dev pins (CI-reproducibility device; must not be read as a support ceiling; the two co-pins must move in lockstep).
