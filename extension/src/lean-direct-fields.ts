@@ -27,6 +27,13 @@ const VERDICTS: readonly string[] = ["green", "red", "unknown"];
 /** The longest reason the record carries; the gate clips its own prose, this is the outer bound. */
 export const DIRECT_VERIFY_REASON_CAP = 1200;
 
+/**
+ * How many newly failing test ids the record may name. The list exists to brief ONE fix round, and a
+ * round that read two hundred names fixes none of them; past the cap the record says so with
+ * {@link DirectVerifyRecord.newlyFailingTruncated} rather than passing a partial set off as the whole one.
+ */
+export const NEWLY_FAILING_MAX = 25;
+
 /** Why a `directVerify` record is not one this run may carry, or `undefined`. */
 export function directVerifyProblem(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -53,6 +60,20 @@ export function directVerifyProblem(value: unknown): string | undefined {
     return "outcome directVerify.fullSatisfiedBy must be identical or covering";
   if (v.legSeconds !== undefined && !isSeconds(v.legSeconds))
     return "outcome directVerify.legSeconds must map leg names to non-negative seconds";
+  // The newly-failing list is the fix round's brief, so it is judged like the reason it travels with:
+  // every name is a string that carries no control character, and the list is capped.
+  if (v.newlyFailing !== undefined) {
+    if (!Array.isArray(v.newlyFailing))
+      return "outcome directVerify.newlyFailing must be a string[]";
+    if (v.newlyFailing.length > NEWLY_FAILING_MAX)
+      return `outcome directVerify.newlyFailing must hold at most ${String(NEWLY_FAILING_MAX)} entries`;
+    for (const name of v.newlyFailing as unknown[]) {
+      if (typeof name !== "string" || name === "" || /\p{Cc}/u.test(name))
+        return "outcome directVerify.newlyFailing entry must be a non-empty string with no control character";
+    }
+  }
+  if (v.newlyFailingTruncated !== undefined && typeof v.newlyFailingTruncated !== "boolean")
+    return "outcome directVerify.newlyFailingTruncated must be a boolean";
   // The same rules the ordinary gate's records are held to, so a hand-edited direct row cannot
   // carry a command map the `verify` loader would have refused.
   for (const [field, rule] of [
@@ -170,6 +191,15 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
     ...(typeof v.verifiedHead === "string" ? { verifiedHead: v.verifiedHead } : {}),
     reason: v.reason as string,
     ...(isSeconds(v.legSeconds) ? { legSeconds: { ...v.legSeconds } } : {}),
+    // The gate hands over the roster's own newly-failing set; the record keeps the capped names and
+    // whether the cap cut them. An absent or empty list is dropped — the absence is what tells the step
+    // there was no own-change red to buy a round for, and an empty list would read as one.
+    ...(isNameList(v.newlyFailing) && v.newlyFailing.length > 0
+      ? {
+          newlyFailing: v.newlyFailing.slice(0, NEWLY_FAILING_MAX),
+          ...(v.newlyFailingTruncated === true ? { newlyFailingTruncated: true } : {}),
+        }
+      : {}),
     ...(typeof v.fullSatisfied === "boolean" ? { fullSatisfied: v.fullSatisfied } : {}),
     ...(isSatisfiedBy(v.fullSatisfiedBy) ? { fullSatisfiedBy: v.fullSatisfiedBy } : {}),
     ...(typeof v.baseSkipped === "boolean" ? { baseSkipped: v.baseSkipped } : {}),
@@ -216,4 +246,22 @@ export interface DirectVerifyRecord extends DirectVerifyMeasures {
   commandNotRunnable?: Record<string, string>;
   /** The project suite the gate ran, when it built one. */
   roster?: DirectRoster;
+  /**
+   * The roster's own `newlyFailing` set — the project tests that PASSED at the run's base commit and
+   * fail at this head — which is the single oracle for "this run broke these": no second comparison is
+   * ever taken from the roster's counts. Names only, capped at {@link NEWLY_FAILING_MAX}, and present
+   * only when the roster could name the set in full. A tier-only red, an unexplained red, a capped base
+   * list and a no-pass roster all leave it absent, which is what tells the step there is no own-change
+   * round to buy.
+   */
+  newlyFailing?: string[];
+  /** {@link NEWLY_FAILING_MAX} cut the list, so the brief says so rather than implying it is complete. */
+  newlyFailingTruncated?: boolean;
+}
+
+/** A roster-name list as {@link buildDirectVerify} may carry it: an array of non-empty strings. A name
+ *  may hold a space (a parameterised case), so this is not the file-name rule the roster's own fields
+ *  are held to — the control characters a brief must not carry are refused by the loader above. */
+function isNameList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((n) => typeof n === "string" && n !== "");
 }

@@ -28,7 +28,11 @@ import { commandLeg } from "./lean-direct-command.ts";
  * recorded with its named reason and the verdict becomes `unknown`. A verdict of `unknown` is disclosure, never a build round, never a
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
-import { DIRECT_VERIFY_REASON_CAP, type DirectVerifyMeasures } from "./lean-direct-fields.ts";
+import {
+  DIRECT_VERIFY_REASON_CAP,
+  type DirectVerifyMeasures,
+  NEWLY_FAILING_MAX,
+} from "./lean-direct-fields.ts";
 import { gateClock } from "./lean-direct-gate-wall.ts";
 import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
 import { UNPREPARED_GATE } from "./lean-unprepared.ts";
@@ -42,6 +46,7 @@ import {
   specifyWorktreePath,
 } from "./lean/specify-tree.ts";
 import type { ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
+import { ROSTER_NAMES_CAP, rosterNewlyFailing } from "./lean/state-outcome-maps.ts";
 import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
@@ -70,6 +75,17 @@ export interface DirectVerify extends DirectVerifyMeasures {
   /** A tier was red at the head on two runs but its base probe was cut or unusable, so the verdict is
    *  `unknown`: the proof-fix loop must not read that as a head no worse than an ungraded one. */
   redAtHead?: true;
+  /**
+   * The roster's own `newlyFailing` set — the head failures its base run showed PASSING — capped at
+   * {@link NEWLY_FAILING_MAX}, with `truncated` set when the cap cut it. The roster is the one oracle
+   * for "this run broke these" (see `buildProjectRoster`), so this is the set the direct step's one fix
+   * round is briefed with and no reader re-derives it from the roster's counts. Absent for every red
+   * that is not the run's own: a tier-only red, an unexplained red, a no-pass roster, or a base list at
+   * the record's cap, which is the one roster that cannot tell a new failure from an old one.
+   */
+  newlyFailing?: string[];
+  /** {@link NEWLY_FAILING_MAX} cut {@link newlyFailing}. */
+  newlyFailingTruncated?: boolean;
 }
 
 /** What the gate needs to know about the run: its branch, its base commit, and its contract source. */
@@ -251,6 +267,9 @@ export async function directVerifyOutcome(
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
   // and neither can cost the head.
   let roster: ProjectRosterRecord | undefined;
+  // The roster's own answer to "which failures are this run's", captured on every arm that computes it
+  // — a roster red included — because the round's brief is judged on the roster, not on this leg's colour.
+  let own: { ids: string[]; truncated: boolean } | undefined;
   let fullSatisfiedBy: DirectVerifyMeasures["fullSatisfiedBy"];
   if (left() <= 0) legs.push(wallLeg("project roster"));
   else {
@@ -272,6 +291,7 @@ export async function directVerifyOutcome(
     }));
     if (built.status === "roster") {
       roster = built.record;
+      own = ownFailing(roster);
       // Every head test failed and the base excused each one: no test judged the head.
       legs.push(
         passedNothing(roster.passed)
@@ -283,7 +303,10 @@ export async function directVerifyOutcome(
       // cannot be that stand-in. Without this the tier is skipped as covered and never judged.
       if (passedNothing(roster.passed)) fullSatisfiedBy = undefined;
     } else if (built.status === "red") {
-      if (built.record !== undefined) roster = built.record;
+      if (built.record !== undefined) {
+        roster = built.record;
+        own = ownFailing(built.record);
+      }
       legs.push({ name: "project roster", kind: "judged", reason: built.reason });
     } else if (left() <= 0) legs.push(wallLeg("project roster", built.reason));
     else legs.push(refused("project roster", built.reason));
@@ -391,6 +414,12 @@ export async function directVerifyOutcome(
     verifiedHead: head,
     reason: directReason(reasonOf(legs, head, fullSatisfiedBy)),
     ...(roster === undefined ? {} : { projectRoster: roster }),
+    ...(own === undefined || own.ids.length === 0
+      ? {}
+      : {
+          newlyFailing: own.ids.slice(0, NEWLY_FAILING_MAX),
+          ...(own.truncated ? { newlyFailingTruncated: true } : {}),
+        }),
     ...(redAtHead ? { redAtHead: true as const } : {}),
     ...(commands === undefined || Object.keys(commands.executed).length === 0
       ? {}
@@ -399,6 +428,25 @@ export async function directVerifyOutcome(
       ? {}
       : { commandNotRunnable: { ...commands.notRunnable } }),
   });
+}
+
+/** The roster's own newly-failing names, as the record may carry them. `undefined` is the roster
+ *  saying it cannot make the comparison (`rosterNewlyFailing`); a capped base list would otherwise
+ *  read a pre-existing failure as this run's, and no round is worth buying on that. */
+function ownFailing(
+  roster: ProjectRosterRecord,
+): { ids: string[]; truncated: boolean } | undefined {
+  const ids = rosterNewlyFailing(roster);
+  // The roster itself already refuses to make the comparison once its base list sits at the cap, and
+  // the head list sits at it whenever a failure set that size was named: either way the record must say
+  // it cut the list rather than hand a partial set over as the whole of it.
+  return ids === undefined
+    ? undefined
+    : {
+        ids,
+        truncated:
+          roster.baseFailed.length >= ROSTER_NAMES_CAP || roster.failed.length >= ROSTER_NAMES_CAP,
+      };
 }
 
 /** A judgement outranks a refusal, and any answer outranks silence. */

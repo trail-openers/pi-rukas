@@ -1,7 +1,8 @@
 import path from "node:path";
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
 import { normaliseDirectBuild } from "./lean-direct-fold.ts";
-import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
+import { directGateFixPrompt, directGateFixSkip } from "./lean-direct-gate-fix-prompt.ts";
+import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-wall.ts";
 import { LENGTH_REBUY_NOTE, leanDirectLengthRebuyEnabled } from "./lean-direct-length-rebuy.ts";
 import { directPrompt } from "./lean-direct-prompt.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
@@ -31,9 +32,17 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
  * can never spend a round the table has not billed. A verdict that carries no commit is a
  * fall-through, never an error: the spec path is the answer to "the direct attempt produced
  * nothing", and it is still there.
+ *
+ * One thing a red gate does buy: when the head's own gate is red on tests that PASSED at the run's base
+ * ({@link DirectVerify.newlyFailing} — the roster's own set, and the single oracle for "the run's
+ * change"), the seat that wrote the change is given ONE round on the same worktree before the head
+ * ships, and the gate is re-run at the head that round leaves ({@link DIRECT_GATE_FIX_ROUNDS}). A red of
+ * any other kind — a tier-only red, an unexplained one, an `unknown`, a gate the clock cut — buys
+ * nobody. The round counts against the same build purse as the attempt itself, its bytes ride the
+ * step's own fold, and publish stays the first push.
  */
 import { changedSet } from "./lean/build-git.ts";
-import type { BuildDispatch } from "./lean/build-types.ts";
+import type { BuildDispatch, NormaliseReport } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
@@ -68,6 +77,14 @@ export const DIRECT_FELL_NO_HEAD = "the direct attempt left no commit";
 export const DIRECT_FELL_PURSE = "the run's build purse was already spent";
 /** The run's base-commit config could not be read, so the source-only rule had no test location. */
 export const DIRECT_FELL_CONFIG = "the project config could not be read at the run's base";
+
+/**
+ * How many fix rounds a red direct gate buys. ONE, deliberately: bench cells c42–c48 of #2748 had a
+ * round fire on every red and help on none, so what is bought here is bounded to the one case that has
+ * an oracle — the roster's own newly failing tests — and to a single round, whose head the gate re-reads
+ * whatever the round says. A named constant, not a knob: the bound is the design.
+ */
+export const DIRECT_GATE_FIX_ROUNDS = 1;
 
 /** The slice of the engine's handler context this step reads: the run, the repo and git. */
 export interface DirectCtx {
@@ -188,6 +205,9 @@ export async function runDirectAttempt(
       return { ok: false as const };
     });
   if (config.ok === false) return fell(DIRECT_FELL_CONFIG);
+  // Named once, past the refusal above: `foldTo` is declared below and TypeScript cannot carry the
+  // narrowing of `config.ok` into it.
+  const cfg = config.config;
   let prompt = directPrompt({
     issue: ctx.issue,
     spec,
@@ -267,28 +287,63 @@ export async function runDirectAttempt(
     break;
   }
 
-  const fold = await normaliseDirectBuild({
-    exec: deps.exec,
-    wt,
-    repoRoot: ctx.repoRoot,
-    // The DERIVED branch, never the raw record field. See `DirectCtx.run`.
-    branch: ctx.run.branch,
-    headBefore,
-    attempt: deps.buildAttempts + 1,
-    issue: ctx.issue,
-    verify: config.config.verify,
-    ...(config.config.protectedPaths === undefined
-      ? {}
-      : { protected: config.config.protectedPaths }),
-  }).catch(async (err: unknown) => {
-    trace(`lean/direct: the fold could not account for the tree (${(err as Error).message})`);
-    // A refusal here would leave the child's own commits on the branch, and a later start refuses over work no
-    // remote has.
-    await resetWorktreeToBase(deps.exec, wt, headBefore, ctx.run.branch).catch((e: unknown) => {
-      trace(`lean/direct: the tree could not be put back (${(e as Error).message})`);
+  /**
+   * The step's own fold, reused for the fix round: the same source-only rule, the same protected globs,
+   * the same reset when the tree cannot be accounted for. A round's bytes are committed by THIS step and
+   * never pushed — publish remains the first push of the branch, which is what lets the round run before
+   * publish on an unpushed head.
+   */
+  function foldTo(at: string, attempt: number): Promise<NormaliseReport | undefined> {
+    return normaliseDirectBuild({
+      exec: deps.exec,
+      wt,
+      repoRoot: ctx.repoRoot,
+      // The DERIVED branch, never the raw record field. See `DirectCtx.run`.
+      branch: ctx.run.branch,
+      headBefore: at,
+      attempt,
+      issue: ctx.issue,
+      verify: cfg.verify,
+      ...(cfg.protectedPaths === undefined ? {} : { protected: cfg.protectedPaths }),
+    }).catch(async (err: unknown) => {
+      trace(`lean/direct: the fold could not account for the tree (${(err as Error).message})`);
+      // A refusal here would leave the child's own commits on the branch, and a later start refuses over work no
+      // remote has.
+      await resetWorktreeToBase(deps.exec, wt, at, ctx.run.branch).catch((e: unknown) => {
+        trace(`lean/direct: the tree could not be put back (${(e as Error).message})`);
+      });
+      return undefined;
     });
-    return undefined;
-  });
+  }
+
+  /** The commit the branch holds, or `""` when git would not say. */
+  function readHead(): Promise<string> {
+    return deps
+      .exec("git", {
+        argv: ["rev-parse", "HEAD"],
+        cwd: wt,
+        timeout: 30_000,
+        maxBuffer: 1024 * 1024,
+      })
+      .then((r) => (r?.stdout ?? "").trim())
+      .catch(() => "");
+  }
+
+  /**
+   * The room the round may take: the gate's own wall, which is the tightest bound any child of this visit
+   * can be held to (#2760). A round bought after the gate spent the wall would be a child dispatched into
+   * a deadline that has no room left for it, so no child is bought at all.
+   */
+  function gateRoom(at: DirectVerify): number {
+    if (at.wallCut === true || gateWasCut(at.reason)) return 0;
+    return gateClock(
+      ctx.run.deadlineMs,
+      ctx.now,
+      directGateReserveMs(ctx.run.deadlineMs, ctx.now()),
+    ).left();
+  }
+
+  const fold = await foldTo(headBefore, deps.buildAttempts + 1);
 
   if (fold === undefined || fold.files.length === 0)
     return fell(
@@ -299,31 +354,95 @@ export async function runDirectAttempt(
           : DIRECT_FELL_EMPTY,
     );
 
-  const head = await deps
-    .exec("git", { argv: ["rev-parse", "HEAD"], cwd: wt, timeout: 30_000, maxBuffer: 1024 * 1024 })
-    .then((r) => (r?.stdout ?? "").trim())
-    .catch(() => "");
+  let head = await readHead();
   if (!/^[0-9a-f]{40}$/.test(head) || head === headBefore) return fell(DIRECT_FELL_NO_HEAD);
 
-  // The head's own gate, as telemetry. It never routes, and it never throws at the caller: an
-  // infra throw from inside it is recorded as one named refusal, because a head that was already
-  // red at the base is worth a reviewer's eyes and costs the run no builder round.
-  let verify: DirectVerify;
-  try {
-    // The review reserve plus half the room above the review's stop line rides on top of the
-    // allowance (#2760): a gate the deadline cuts still leaves publish and the proof review room to
-    // run, so the head ships reviewed.
-    verify = await directVerifyOutcome(
-      { ...ctx, reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()) },
-      deps.verifyDeps ?? directVerifyDeps(),
-    );
-  } catch (err) {
-    verify = {
-      verdict: "unknown",
-      reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
-    };
-  }
+  // The head's own gate, as telemetry and as the one reader of "whose red is this". It never routes and
+  // it never throws at the caller: an infra throw from inside it is recorded as one named refusal,
+  // because a head that was already red at the base is worth a reviewer's eyes and costs the run no
+  // builder round. A red the roster calls the run's own buys one fix round below.
+  const askGate = async (): Promise<DirectVerify> => {
+    try {
+      // The review reserve plus half the room above the review's stop line rides on top of the
+      // allowance (#2760): a gate the deadline cuts still leaves publish and the proof review room to
+      // run, so the head ships reviewed.
+      return await directVerifyOutcome(
+        { ...ctx, reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()) },
+        deps.verifyDeps ?? directVerifyDeps(),
+      );
+    } catch (err) {
+      return {
+        verdict: "unknown",
+        reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
+      };
+    }
+  };
+  let verify = await askGate();
   trace(`lean/direct: delivered ${head.slice(0, 8)} (${verify.verdict} on its own gate)`);
+
+  // ONE fix round, bought only on the roster's own newly failing tests — the tests that passed at the
+  // run's base and fail here. Every other red (a tier that runs no per-test report, a failure the base
+  // never observed, an `unknown`, a gate the clock cut, a head with no commit the gate judged) is
+  // disclosed and ships as it always did: a round bought on a red nobody can name is the #2748 lesson.
+  // The purse rule is the step's own: the table billed this visit's child, so a round is worth buying
+  // only while a round is left, and the round is dispatched under the arms the attempt's child carried.
+  for (let round = 0; round < DIRECT_GATE_FIX_ROUNDS; round++) {
+    const skip = directGateFixSkip(verify);
+    if (skip !== undefined) {
+      if (verify.verdict === "red") trace(`lean/direct: no fix round — the head's gate ${skip}`);
+      break;
+    }
+    if (rows.length >= Math.max(0, deps.maxBuildAttempts - deps.buildAttempts)) {
+      trace("lean/direct: no fix round — the run's build purse has no attempt left");
+      break;
+    }
+    // The gate's clock is the round's room too: a round bought with none left would be a child the run
+    // cannot pay for, so the gate wall is read before anyone is dispatched.
+    if (gateRoom(verify) <= 0) {
+      trace("lean/direct: no fix round — the gate's wall has no room left for a child");
+      break;
+    }
+    const ids = verify.newlyFailing ?? [];
+    trace(
+      `lean/direct: fix round on ${String(ids.length)} newly failing test(s) at ${head.slice(0, 8)}`,
+    );
+    const budget = deps.arm(cfg.buildRow);
+    const result = await deps.dispatch(
+      {
+        role: "developer",
+        prompt: directGateFixPrompt({
+          issue: ctx.issue,
+          worktree: wt,
+          head,
+          ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
+          ids,
+          truncated: verify.newlyFailingTruncated === true,
+          reason: verify.reason,
+        }),
+        cwd: wt,
+      },
+      { writeFence: fence, ...budget.opts, extraArgs: ["--no-skills"] },
+    );
+    rows.push(dispatchUsageRow(result));
+    // The round's bytes are folded by the step's OWN rule and committed by it — never pushed. Publish is
+    // the first push of this branch, and a round that wrote nothing leaves the delivered head as it was.
+    // The head is read back from git rather than trusted from the report: the re-gate must be taken AT it.
+    const at = (await foldTo(head, deps.buildAttempts + 1 + rows.length))?.files.length
+      ? await readHead()
+      : "";
+    if (at === "" || at === head) {
+      trace("lean/direct: the fix round left no new commit — delivering the attempt's head");
+      break;
+    }
+    // The gate is re-run at the head that ships, and its reading REPLACES the step's: certification,
+    // publish and the proof review are then judged on the verdict of the bytes they act on, never on the
+    // verdict of a commit the branch no longer holds. Green ships as it always did; still red ships a
+    // draft, and no second round is bought.
+    head = at;
+    verify = await askGate();
+    trace(`lean/direct: fix round delivered ${at.slice(0, 8)} (${verify.verdict} on its own gate)`);
+  }
+
   return {
     kind: "delivered",
     head,
