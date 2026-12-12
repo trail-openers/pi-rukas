@@ -8,6 +8,16 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [1.1.2](https://github.com/trail-openers/pi-rukas/compare/v1.1.1...v1.1.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **lean:** base a cycle on the fetched remote default branch ([#2975](https://github.com/trail-openers/pi-rukas/issues/2975)) ([d84c821](https://github.com/trail-openers/pi-rukas/commit/d84c82155142bc3fd00da161142e52027f32a223))
+* **lean:** base the cycle on the fetched remote default branch ([d84c821](https://github.com/trail-openers/pi-rukas/commit/d84c82155142bc3fd00da161142e52027f32a223))
+* **lean:** scope the direct fold's verify.testGlob to the test directories ([#2986](https://github.com/trail-openers/pi-rukas/issues/2986)) ([c903fbf](https://github.com/trail-openers/pi-rukas/commit/c903fbf06f36808f06094b46cc37e482588ced39))
+* **lean:** the proof reviewer falls under the repetition bound ([#2971](https://github.com/trail-openers/pi-rukas/issues/2971)) ([a849c32](https://github.com/trail-openers/pi-rukas/commit/a849c3277e9d8aea6cd42833b560555565ede1a2))
+
 ## [1.1.1](https://github.com/trail-openers/pi-rukas/compare/v1.1.0...v1.1.1) (2026-12-10)
 
 
