@@ -19,13 +19,8 @@
  * fit them all against one ceiling and hand the caller twelve descriptions whose blocks
  * all carry the widest level's criteria.
  */
-import { COMPACT_CRITERIA_MAX } from "./plan-body-budget.ts";
-import {
-  blockCriteriaTexts,
-  bulletText,
-  criteriaBullets,
-  criteriaOf,
-} from "./plan-body-readers.ts";
+import { COMPACT_CRITERIA_MAX, type LevelParts, levelIsContract } from "./plan-body-level.ts";
+import { criteriaOf } from "./plan-body-readers.ts";
 
 /** The provenance lines `provenanceWrapper` took off the drafted body. */
 export interface Wrapper {
@@ -53,40 +48,12 @@ export function wrapAround(wrap: Wrapper, inner: string): string {
   return `${head}${inner}${tail}`;
 }
 
-/** Assembles one level's parts; supplied by the budget module, which owns the block fitter. */
-export type LevelParts = (inner: string, marker: string, kept: number) => string[];
-
-/** Reads a block the way the budget module's fitter reads it, ceiling and all. */
-export type BlockFits = (description: string) => boolean;
-
 /**
- * The two tests one level must pass to be a description the shed may hand over.
- *
- * A block that carries criteria must carry them in BOTH its carriers — the machine fence
- * and the `## Acceptance criteria` section beside it — because those are one contract, and
- * the defect this answers is a level whose block was shed to `"criteria":[]` while its
- * section kept five bullets. `blockFits` is supplied by the budget module because the
- * block's ceiling is its own state: an emptied array is a fitting SHAPE (the fence still
- * round-trips), so the shape test and the criterion test are both asked, and shape alone
- * is what let the emptied block be filed.
- *
- * `draftedHadBlock` is the DRAFTED body's shape, carried down rather than read off the
- * level. A body whose drafted text carried no fence cannot be asked to carry one: the
- * compact path adds no block a drafter never wrote, so a criteria-carrying description of
- * such a body is a filing that lands today and this floor does not take it away.
+ * The two tests one level must pass to be a description the shed may hand over — the
+ * leaf's predicate, re-exported so a caller of the shed asks the SAME test the level
+ * assembler answers to, never a second copy of it.
  */
-export function levelIsContract(
-  description: string,
-  draftedHadBlock: boolean,
-  blockFits: BlockFits,
-): boolean {
-  if (draftedHadBlock && !blockFits(description)) return false;
-  const inBlock = blockCriteriaTexts(description);
-  if (draftedHadBlock && (inBlock === undefined || !inBlock.some((c) => c.trim() !== ""))) {
-    return false;
-  }
-  return criteriaBullets(description).some((b) => bulletText(b).trim() !== "");
-}
+export { levelIsContract } from "./plan-body-level.ts";
 
 /**
  * The shed's levels, widest first, each assembled as the walk reaches it.

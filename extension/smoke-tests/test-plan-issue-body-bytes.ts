@@ -20,15 +20,14 @@
  */
 
 import {
-  COMPACT_CRITERIA_MAX,
   DEFAULT_PLAN_BODY_BYTES,
-  DRAFTED_BLOCK_CEILING,
   PLAN_BODY_BYTES_ENV,
   compactBodies,
   planBodyBytes,
   planFiledBodies,
   utf8Bytes,
 } from "../src/plan-body-budget.ts";
+import { COMPACT_CRITERIA_MAX, DRAFTED_BLOCK_CEILING } from "../src/plan-body-level.ts";
 import { fileIssue } from "../src/plan-filing.ts";
 import type { Forge } from "../src/forge.ts";
 import { overflowMarker } from "../src/forge-overflow.ts";

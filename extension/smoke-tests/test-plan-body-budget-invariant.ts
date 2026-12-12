@@ -17,12 +17,17 @@
  * filing says so and refuses rather than sending an over-budget description.
  */
 import { blockCriteriaCeiling, blockIsShape,
-  COMPACT_CRITERIA_MAX,
   DEFAULT_PLAN_BODY_BYTES,
-  DRAFTED_BLOCK_CEILING,
   planFiledBodies,
   utf8Bytes,
 } from "../src/plan-body-budget.ts";
+import {
+  type BlockFits,
+  COMPACT_CRITERIA_MAX,
+  DRAFTED_BLOCK_CEILING,
+  levelIsContract,
+  levelIsContract as shedLevelIsContract,
+} from "../src/plan-body-level.ts";
 import { blockCriteriaTexts, bulletText, criteriaBullets } from "../src/plan-body-readers.ts";
 import { overflowMarker } from "../src/forge-overflow.ts";
 import { PROVENANCE_MARKER_PREFIX } from "../src/plan-provenance.ts";
@@ -320,9 +325,6 @@ for (const row of [
     `the next filing's block still carries the cap's criteria (${String(kept.length)})`,
   );
 }
-
-import { levelIsContract } from "../src/plan-body-level.ts";
-import { type BlockFits, levelIsContract as shedLevelIsContract } from "../src/plan-body-shed.ts";
 
 /** The budget module's own block reading, so the predicate is asked as the shed asks it. */
 const fitsAsTheShedDoes: BlockFits = (description) => blockIsShape(description) && (blockCriteriaTexts(description) ?? []).length <= blockCriteriaCeiling();

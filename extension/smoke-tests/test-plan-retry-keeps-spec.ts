@@ -20,11 +20,11 @@
  */
 import { fileIssue } from "../src/plan-filing.ts";
 import {
-  COMPACT_CRITERIA_MAX,
   DEFAULT_PLAN_BODY_BYTES,
   planBodyBytes,
   utf8Bytes,
 } from "../src/plan-body-budget.ts";
+import { COMPACT_CRITERIA_MAX } from "../src/plan-body-level.ts";
 import type { Forge } from "../src/forge.ts";
 import { overflowMarker } from "../src/forge-overflow.ts";
 import { parsePiSpec } from "../src/lean/spec.ts";

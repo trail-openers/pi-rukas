@@ -33,18 +33,22 @@
  * the drafter's criteria, where the block runs — is in `plan-body-readers.ts`. This
  * module owns the budget, the level PREDICATE (does a candidate still carry a
  * criterion?), and the two arms: a description within the budget, or the reason it
- * refused.
+ * refused. The shared cap and the level/block shapes it names are owned by
+ * `plan-body-level.ts` (the leaf: it imports neither of the other two) and re-exported
+ * here, so the three modules form a chain and not a ring.
  *
  * The marker is ONE constant (`overflowMarker` in `forge-overflow.ts`) and the read
  * that reassembles the text behind it is ONE read per forge (`Forge.issueText`), so
  * the comment is never a second source of truth.
  */
-import { MAX_CRITERIA } from "./pi-spec-map.ts";
-import { levelPartsOf } from "./plan-body-level.ts";
-import { criteriaOf, provenanceWrapper, sectionOf, specBlockOf } from "./plan-body-readers.ts";
-import type { LevelParts } from "./plan-body-shed.ts";
 import {
   type BlockFits,
+  COMPACT_CRITERIA_MAX,
+  type LevelParts,
+  levelPartsOf,
+} from "./plan-body-level.ts";
+import { criteriaOf, provenanceWrapper, sectionOf, specBlockOf } from "./plan-body-readers.ts";
+import {
   type Wrapper,
   levelIsContract as shedLevelIsContract,
   shedLevels,
@@ -63,17 +67,6 @@ export const DEFAULT_PLAN_BODY_BYTES = 4000;
 
 /** The environment override's name; read per call, like every other knob seam. */
 export const PLAN_BODY_BYTES_ENV = "PI_ENSEMBLE_PLAN_BODY_BYTES";
-
-/**
- * The most acceptance criteria the compact body keeps. Five is what a 4 KB
- * description carries alongside the spec block, the scope section and the pointer
- * line; the rest travel in the full-text comment and the body says how many.
- *
- * The cap is a property of the COMPACT description, not of a drafted spec: an
- * under-budget body is filed whole and keeps every criterion the drafter wrote, so
- * nothing here trims text the operator reviewed.
- */
-export const COMPACT_CRITERIA_MAX = 5;
 
 /**
  * The criteria a compacted body's `pi-spec v1` block carries.
@@ -108,12 +101,6 @@ function lowerBlockCeiling(to: number): number {
 }
 
 /**
- * The ceiling a DRAFTED block may carry at all (`pi-spec-map.ts`), exported so a
- * row can name what the drafter was allowed rather than restate it as a literal.
- */
-export const DRAFTED_BLOCK_CEILING = MAX_CRITERIA;
-
-/**
  * The block's criteria field shrunk to the cap, every other field carried through.
  *
  * A block already under the cap is returned UNCHANGED: the compact path never
@@ -121,14 +108,6 @@ export const DRAFTED_BLOCK_CEILING = MAX_CRITERIA;
  * also returned unchanged — a compaction that rewrote bytes it could not parse
  * would be inventing a contract rather than trimming one.
  */
-/** `fitBlockTo` against the ceiling the shed currently allows — read at call time. */
-function fitBlockNow(block: string): string {
-  return fitBlockTo(block, compactBlockCriteriaMax);
-}
-
-/** The shed's level assembly, fed this module's fitter (which owns the live ceiling). */
-const levelParts: LevelParts = levelPartsOf(fitBlockNow);
-
 export function fitBlockTo(block: string, maxCriteria: number): string {
   const at = block.indexOf("```pi-spec v1");
   if (at < 0) return block;
@@ -152,6 +131,14 @@ export function fitBlockTo(block: string, maxCriteria: number): string {
   });
   return `${block.slice(0, open + 1)}${kept}${block.slice(close)}`;
 }
+
+/** `fitBlockTo` against the ceiling the shed currently allows — read at call time. */
+function fitBlockNow(block: string): string {
+  return fitBlockTo(block, compactBlockCriteriaMax);
+}
+
+/** The shed's level assembly, fed this module's fitter (which owns the live ceiling). */
+const levelParts: LevelParts = levelPartsOf(fitBlockNow);
 
 /** The UTF-8 bytes of a string — the unit every budget in this module counts. */
 export function utf8Bytes(text: string): number {
@@ -178,9 +165,6 @@ export function planBodyBytes(): number {
 export function bodyNeedsCompaction(body: string, maxBytes = planBodyBytes()): boolean {
   return utf8Bytes(body) > maxBytes;
 }
-
-/** The criteria a compacted body's block may carry at its widest. */
-export const COMPACT_BLOCK_CRITERIA_MAX = COMPACT_CRITERIA_MAX;
 
 /**
  * Why the budget was refused: the measured bytes of the smallest description this filing
@@ -242,15 +226,6 @@ export type FiledBodies = FiledBodiesFits | FiledBodiesTooLarge;
 export type CompactBodies = FiledBodiesFits | CompactBodiesRefusal;
 
 /**
- * Does this description still carry a block the engine can read back?
- *
- * "Fitting" is the same test `fitBlock` applies to a block it is asked to shrink: the
- * JSON parses to an OBJECT whose `criteria` is an array at or under the live ceiling — the
- * shape `fitBlock` produces. An empty array is a fitting SHAPE (the fence still round-trips
- * and carries the contract's problem statement), which is why the shed asks it and the
- * criterion test as well: shape alone is what let an emptied `"criteria":[]` be filed.
- */
-/**
  * Does this description still carry a block that READS BACK as a block — an object whose
  * `criteria` is an ARRAY, of any length? This is the shape half of what the shed asks, and
  * the half that is not enough on its own: `"criteria":[]` is a perfectly fitting shape,
@@ -276,6 +251,15 @@ export function blockIsShape(description: string): boolean {
   }
 }
 
+/**
+ * Does this description still carry a block the engine can read back?
+ *
+ * "Fitting" is the same test `fitBlock` applies to a block it is asked to shrink: the
+ * JSON parses to an OBJECT whose `criteria` is an array at or under the live ceiling — the
+ * shape `fitBlock` produces. An empty array is a fitting SHAPE (the fence still round-trips
+ * and carries the contract's problem statement), which is why the shed asks it and the
+ * criterion test as well: shape alone is what let an emptied `"criteria":[]` be filed.
+ */
 function fitsBlock(description: string): boolean {
   const block = specBlockOf(description, (b) => b);
   if (block === "") return false;
@@ -427,7 +411,6 @@ export function compactBodies(body: string, marker: string, maxBytes: number): C
   }
   const wrap = provenanceWrapper(body);
   const scope = sectionOf(wrap.inner, "## Context & motivation");
-  const criteriaMoved = criteriaOf(wrap.inner).slice(COMPACT_CRITERIA_MAX).length;
   const draftedHadBlock = specBlockOf(wrap.inner, (b) => b) !== "";
   const priorCeiling = compactBlockCriteriaMax;
   try {
