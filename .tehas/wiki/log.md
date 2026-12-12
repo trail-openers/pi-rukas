@@ -77,3 +77,8 @@ Unknown:
 - docs: docs/pi-compatibility.md (the new section).
 - still open: route (a) of the ticket — running the extension's tests against newer pi in CI — was not taken (live tests cost real tokens and stay out of the pre-push set by doctrine).
 
+## [2026-12-12] supported-range gate bound to its section; overclaim dropped | trail-openers/pi-rukas docs
+
+- what: two MEDIUM review findings on PR #2985 fixed. (1) `supportedRangeErrors` in lib/pi-version-grounding.ts now slices the doc from the "## Supported range" heading to the trailing "Sites asserting" list (`\nSites asserting`, -1 => EOF) instead of to EOF, so the `MIN_PI_VERSION` check can no longer be satisfied by the site-list mention below the section — observed RED with the in-section occurrence deleted, green after restore. (2) The section's verified-pairing bullet no longer claims the pairing is tested "up to and including" the maintained line; only the verified version itself is executed evidence, and versions between the preflight floor and it are accepted by the installer but not individually tested upstream. No new version literal entered the doc.
+- why: review of PR #2985 — a gate satisfied by text outside the section it judges reports a confident wrong answer (AGENTS.md §7: gates check executed evidence), and "tested upstream" above the floor asserted provenance no live test run supports.
+- docs: docs/pi-compatibility.md (the verified-pairing bullet).
