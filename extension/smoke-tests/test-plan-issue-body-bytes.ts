@@ -29,7 +29,11 @@ import {
 } from "../src/plan-body-budget.ts";
 import { fileIssue } from "../src/plan-filing.ts";
 import type { Forge } from "../src/forge.ts";
-import { overflowMarker } from "../src/forge-overflow.ts";
+import {
+  hasOverflowMarker,
+  overflowMarker,
+  withoutMarkerLine,
+} from "../src/forge-overflow.ts";
 import { renderPiSpecSection } from "../src/plan-pi-spec.ts";
 import type { PiSpec } from "../src/lean/spec.ts";
 
@@ -109,6 +113,19 @@ function recordingForge(): {
 
 const resolver = (forge: Forge) => () => Promise.resolve(forge);
 
+/**
+ * The drafted text as it travels to the overflow comment (#2990): every byte of it,
+ * with the opener of a live `pi-spec v1` fence relabelled so the comment never opens a
+ * second contract. Spelled here rather than imported, so these rows still pin the
+ * writer's output independently of the writer.
+ */
+function neutraliseOverflow(full: string): string {
+  return full
+    .split("\n")
+    .map((l) => (/^ {0,3}(?:`{3,}|~{3,})pi-spec v1$/.test(l) ? `${l.slice(0, l.indexOf("p"))}text` : l))
+    .join("\n");
+}
+
 // ---------------------------------------------------------------- the budget
 
 {
@@ -173,7 +190,9 @@ const resolver = (forge: Forge) => () => Promise.resolve(forge);
     out.body?.includes("the full spec is the issue's first comment") === true,
     "the pointer line says where the full text is",
   );
-  assert(out.overflow === body, "the comment carries the WHOLE drafted text");
+  // #2990: the copy that travels has its spec fence relabelled, so the comparison is
+  // on every byte the label rewrite does not touch.
+  assert(out.overflow === neutraliseOverflow(body), "the comment carries the WHOLE drafted text");
 }
 
 // ------------------------------------- multi-byte: under the char gate, over the bytes
@@ -231,15 +250,17 @@ const resolver = (forge: Forge) => () => Promise.resolve(forge);
     blockCriteria.criteria.map((c) => c.id).join(",") === "AC1,AC2,AC3,AC4,AC5",
     `the block kept AC1-AC5 (got ${blockCriteria.criteria.map((c) => c.id).join(",")})`,
   );
-  assert(
-    out.body?.includes("Criterion 6 is checkable") === false,
-    "criterion 6 is not in the description",
-  );
+  assert(out.body?.includes("Criterion 6 is checkable") === false, "criterion 6 is not in the description");
   assert(
     (out.overflow ?? "").includes("- Criterion 6 is checkable."),
     "criterion 6 is in the first comment",
   );
-  assert(out.overflow === body, "the comment is the whole drafted text, not a cut-down copy");
+  // #2990: the copy that travels has its spec fence relabelled, so the comparison is
+  // on every byte the label rewrite does not touch.
+  assert(
+    out.overflow === neutraliseOverflow(body),
+    "the comment is the whole drafted text (its spec fence relabelled), not a cut-down copy",
+  );
 }
 
 // ------------------------------------------- the create seam receives the bodies
@@ -270,8 +291,12 @@ const repo = await mkdtemp(`${tmpdir()}/plan-2940-`);
     "the comment opens with the fixed marker line",
   );
   assert(
-    comments[0]?.body === `${MARKER}\n\n${body}`,
-    "the comment carries the whole drafted text after the marker",
+    hasOverflowMarker(comments[0]?.body ?? ""),
+    "the reader still recognises the posted comment as ours",
+  );
+  assert(
+    withoutMarkerLine(comments[0]?.body ?? "") === neutraliseOverflow(body),
+    "the comment carries the whole drafted text after the marker, with only its spec fence relabelled",
   );
   assert(r.keptSpec !== undefined, "the filing names the kept spec it wrote");
 }

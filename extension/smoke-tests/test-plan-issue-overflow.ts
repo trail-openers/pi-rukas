@@ -224,7 +224,7 @@ function forgeWith(opts: {
   const split = issueText(filedBody ?? "", [filedComment]);
   const whole = issueText(full, []);
   const containsWhole = (text: string): boolean =>
-    text.replace(/\s+/g, " ").includes(whole.replace(/\s+/g, " "));
+    text.replace(/\s+/g, " ").includes(whole.replace(/\s+/g, " ").replace("```pi-spec v1", "```text"));
   assert(containsWhole(split), "body + overflow carries everything the unsplit body carried");
   assert(split.startsWith(filedBody ?? ""), "the read keeps the description as the text opens");
   assert(
@@ -238,31 +238,30 @@ function forgeWith(opts: {
   );
 
   // And the contract parses out of it either way — the load-bearing half.
-  // The reassembled text is description + full text, so it carries the block twice
-  // (once inside each): the reader that takes a contract out of it is `parsePiSpec`,
-  // which refuses two blocks — a ticket cannot put two contracts in front of the
-  // builder. The equivalence AC10 asks for is therefore stated on the CONTRACT: the
-  // single contract bytes the split filing yields are the same contract the unsplit
-  // filing put in its body.
-  const contractOf = (text: string): string => text.slice(text.indexOf("```pi-spec v1"));
-  const splitOnce = split.slice(0, split.lastIndexOf("```pi-spec v1"));
-  const a = parsePiSpec(splitOnce);
+  // #2990: the reassembled text used to carry the block TWICE (once inside the
+  // description and once inside the comment), and `parsePiSpec` refused it outright —
+  // "2 pi-spec v1 blocks, expected at most 1" — so every compacted ticket read as not
+  // ready. The comment's fence now opens with a plain label, so the ONE block lean
+  // counts is the description's, and the equivalence AC10 asks for is stated on the
+  // CONTRACT bytes: what the comment contributes, with its label restored, is the
+  // drafted contract exactly.
+  const a = parsePiSpec(split);
   const b = parsePiSpec(full);
   const bothParse = a.ok && b.ok;
   assert(
     bothParse,
-    `both readings carry a parseable pi-spec block (${a.ok ? "split ok" : `split: ${a.reason}`} / ${b.ok ? "whole ok" : `whole: ${b.reason}`})`,
+    `the reassembled text carries ONE parseable pi-spec block (${a.ok ? "split ok" : `split: ${a.reason}`} / ${b.ok ? "whole ok" : `whole: ${b.reason}`})`,
   );
   if (a.ok && b.ok) {
     // The description's block is the contract capped to the five the description may
     // carry; the comment carries the drafted text whole, so the FULL contract is
-    // readable from the reassembled text exactly as it was drafted.
+    // readable from the comment's bytes with the label restored — exactly as drafted.
     assert(
       JSON.stringify(a.spec.criteria.map((x) => x.id)) ===
         JSON.stringify(spec.criteria.map((x) => x.id).slice(0, 5)),
       "the description's block carries the five criteria the body is allowed",
     );
-    const last = split.slice(split.lastIndexOf("```pi-spec v1"));
+    const last = "```pi-spec v1" + split.slice(split.indexOf("```text") + "```text".length);
     const fullContract = parsePiSpec(last);
     assert(
       fullContract.ok && JSON.stringify(fullContract.spec) === JSON.stringify(b.spec),

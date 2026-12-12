@@ -156,6 +156,8 @@ function fitBlock(block: string): string {
  * of the label to drift.
  */
 export function overflowSpecText(full: string): string {
+  // The info string the counter matches (`SPEC_INFO` in `lean/spec.ts`), spelled here
+  // because this module's only import of the plan-spec layer is the label it renames TO.
   return neutraliseFenceInfo(full, "pi-spec v1", PI_SPEC_OVERFLOW_INFO);
 }
 

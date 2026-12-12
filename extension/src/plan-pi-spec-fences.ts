@@ -41,3 +41,19 @@ export function fencePrefix(line: string): string {
   const f = openingFence(line);
   return f === undefined ? line : line.slice(0, f.indent + f.run.length);
 }
+
+/**
+ * The body with every line that OPENS a fence of info `from` relabelled to `to`.
+ *
+ * The rename is the whole pass: one line-by-line map over the already-parsed fence
+ * shape, so a closing fence (which carries no info string) and every other byte of the
+ * body are returned verbatim. Stateless like {@link opensFenceWith} — a fence line that
+ * merely LOOKS like an opener is relabelled too, which costs nothing when the label is
+ * inert and keeps the pass free of fence-state to get wrong.
+ */
+export function neutraliseFenceInfo(body: string, from: string, to: string): string {
+  return body
+    .split("\n")
+    .map((line) => (opensFenceWith(line, from) ? `${fencePrefix(line)}${to}` : line))
+    .join("\n");
+}
