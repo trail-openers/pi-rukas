@@ -7,8 +7,8 @@
  * its proof checks), so the role-keyed repeat bound never armed in the one seat the field
  * evidence names as the wanderer. The fix is a named `SpawnOptions` seat flag carried by that
  * ONE dispatch, and the step's own bound-end arm: what the child already filed is kept, the
- * reason names the bound, and the outcome is `incomplete` — never a pass, never an unexplained
- * no-verdict — so the lean review gate stays fail-closed.
+ * reason names the bound, and the review is never a PASS — #2996 has it report its findings in the
+ * disclose-only form, and the completion fact that opens the merge gate stays unset either way.
  *
  * Rows: (S1) the proof-seat dispatch carries the flag, is steered once then ended, and the
  * result it came back on stamps `boundedPartial` with no `killCause`; (S2) the fixer and the
@@ -56,8 +56,12 @@ type Dispatch = Parameters<typeof direct>[0];
     `(S1) the proof reviewer's dispatch carries the seat flag (${String(o?.reviewerSeat)})`,
   );
   assert(
-    r.outcome?.kind === "error" && /^review incomplete: /.test(r.outcome.message ?? ""),
-    `(S1) a bound-ended proof review is incomplete, never done (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
+    r.outcome?.kind === "done" && /^direct proof review at /.test(r.outcome.reason ?? ""),
+    `(S1) a bound-ended proof review reports its findings, disclose-only (#2996) (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
+  );
+  assert(
+    !(r.outcome?.message ?? "").startsWith("review incomplete:"),
+    "(S1) and it is not the error sentence the arm wrote before",
   );
   // The same child, through the REAL wiring the spawn builds: the seat is steered once, then
   // ended, and the end is a bound record rather than a kill.
@@ -287,7 +291,7 @@ type Dispatch = Parameters<typeof direct>[0];
   const { r } = await seat(`${WANDER}\n${FINDING}`, BOUND);
   const reason = r.outcome?.reason ?? "";
   assert(
-    r.outcome?.kind === "error" && r.outcome.findings === 1,
+    r.outcome?.kind === "done" && r.outcome.findings === 1,
     `(S4) the filed finding survives on the outcome (${String(r.outcome?.findings)})`,
   );
   assert(

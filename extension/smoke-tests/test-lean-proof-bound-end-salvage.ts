@@ -97,7 +97,7 @@ const { assert, failures } = makeAssert();
   });
   const reason = (r.outcome?.reason ?? "") + (r.threw?.message ?? "");
   assert(
-    r.outcome?.kind === "error" && r.outcome.findings === N,
+    r.outcome?.kind === "done" && r.outcome.findings === N,
     `(S7) every shaped line is still COUNTED as a finding (${String(r.outcome?.findings)} of ${String(N)})`,
   );
   assert(
@@ -287,8 +287,13 @@ const { assert, failures } = makeAssert();
       ...(bound === "inactivity" ? { budgetMs: 60_000 } : { budgetTokens: 100_000 }),
     });
     const reason = r.outcome?.reason ?? "";
+    // The `inactivity` end is on #2996's done list and the `token-budget` end is its refused member:
+    // both are still BOUND ENDS — the clause, the tokens and the absence of a steer are the facts here.
     assert(
-      r.outcome?.kind === "error" && reason.includes(`bound=${bound}`),
+      reason.includes(`bound=${bound}`) &&
+        (bound === "inactivity"
+          ? r.outcome?.kind === "done"
+          : r.outcome?.kind === "error" && /^review incomplete: /.test(r.outcome.message ?? "")),
       `(S8) the ${bound} end is still a bound end (${reason.slice(0, 90)})`,
     );
     assert(
