@@ -33,17 +33,13 @@ import { MINUTE_MS } from "./lean/deadline.ts";
 import { engineFacts } from "./lean/engine-facts.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import { clearStaleLock, judgeLock } from "./lean/lock.ts";
-import {
-  LeanRestartRefusal,
-  restartRefusalFor,
-  restartSupersedes,
-} from "./lean/restart.ts";
+import { LeanRestartRefusal, restartRefusalFor, restartSupersedes } from "./lean/restart.ts";
 import { verifiedPosition } from "./lean/resume.ts";
 import { SPEC_INTAKE_VALUES, type SpecIntake } from "./lean/spec-intake-switch.ts";
 import {
-  isTerminal,
   type LeanRun,
   type LeanState,
+  isTerminal,
   leanLockFile,
   leanStateFile,
   loadRun,
