@@ -40,6 +40,13 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // byte for byte (`smoke-tests/fixtures/lean-direct/direct-prompt-off-arm.txt`). The reader is
   // `leanDirectCompleteFixEnabled` in lean-direct-complete-fix-switch.ts, read when the brief is built.
   flag("LEAN_DIRECT_COMPLETE_FIX", true),
+  // The direct fold refuses a remainder whose kept files reference a path the fold reverted AND
+  // deleted (#2987): a reference scan of the kept bytes against the reverted list, a hit failing
+  // the fold the way any other fold failure does — reset, fall through, the spec route — instead of
+  // delivering a head that cannot work. `0` delivers the remainder unscanned. The reader is
+  // `leanDirectFoldDepGuardEnabled` in lean-direct-fold-dep-guard-switch.ts, read per fold; the
+  // scan is `directRevertedReferenceHits` in lean-direct-fold.ts.
+  flag("LEAN_DIRECT_FOLD_DEP_GUARD", true),
   // The direct gate's wall, in milliseconds: the telemetry gate over a delivered direct head stops
   // starting legs past it and cuts a running leg at it, recording `unknown` with the wall named; the
   // head is delivered either way. Absent or `0` is no wall (#2759; absent was ten minutes). The

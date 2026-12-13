@@ -13,10 +13,18 @@
  * judge tests its own builder wrote. So every changed path the project would call a test is named to the fold's
  * protected predicate: it is REVERTED by the reset, disclosed as such, and never captured.
  *
+ * The fold also refuses a remainder whose kept files reference paths it reverted (#2987): a head
+ * whose script calls a source the reset deleted is not a draft, it is a broken tree with a commit
+ * on it. The scan and its gates live in {@link directRevertedReferenceHits} below.
+ *
  * Lives outside `src/lean/` with the mode's other modules: the primitive stays engine code, the
  * policy of what a direct attempt may keep is the mode's.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { leanDirectCompleteFixEnabled } from "./lean-direct-complete-fix-switch.ts";
+import { leanDirectFoldDepGuardEnabled } from "./lean-direct-fold-dep-guard-switch.ts";
+import { BuildInfraError } from "./lean/build-errors.ts";
 import { changedSet } from "./lean/build-git.ts";
 import { normaliseBuild } from "./lean/build-normalise.ts";
 import type { BuildExec, NormaliseReport } from "./lean/build-types.ts";
@@ -121,6 +129,92 @@ export function directTestFileProblem(
   return undefined;
 }
 
+/** Module words too generic to identify a reference: a bare-name match on these fires on nearly
+ *  every project and says nothing. The full-path and basename forms still judge such files. */
+const GENERIC_STEMS = new Set(["mod", "index", "init", "__init__", "main", "lib"]);
+
+/** The module-name stem: the basename up to the first dot — `retry.test.sh` and `retry.ts` both
+ *  read as `retry`. Tests are conventionally NAMED for the module they test, which is why the
+ *  companion rule in {@link directRevertedReferenceHits} exists. */
+function stemOf(rel: string): string {
+  return (rel.split("/").pop() ?? "").split(".")[0] ?? "";
+}
+
+/** Is a directory component of `rel` a test place — configured, or test-/fixture-named by the
+ *  rules above? A file sitting there is named for its SUBJECT, so a kept file's bare mention of
+ *  that name reads as the subject, not as a reference to the file. */
+function sitsInTestPlace(
+  rel: string,
+  verify: Parameters<typeof directTestFileProblem>[1],
+): boolean {
+  const dir = rel.slice(0, rel.lastIndexOf("/") + 1);
+  const loc = testLocationOf(verify);
+  return (
+    loc?.testDirs.some((d) => rel.startsWith(`${d}/`)) ||
+    SELF_TEST_DIR.test(rel) ||
+    TEST_DATA_DIR.test(dir)
+  );
+}
+
+/**
+ * The #2987 reference scan: which kept files name a reverted path.
+ *
+ * The forms, cheapest first:
+ *  - the full relative path or the basename with extension, anywhere in the file: a script
+ *    invoking a file the reset deleted. Judged on every reverted path — these spellings are
+ *    specific enough not to read as prose.
+ *  - the module-name stem in a position an import takes: a path segment (`/stem`, `.stem`,
+ *    `::stem`), or directly after an import verb (`mod export;`, `use deep::helper()`).
+ *  - the stem as a bare word — only where a bare name is how a file gets referenced at all: a
+ *    path sitting OUTSIDE every test place. Inside one, the name is the file's subject.
+ *
+ * All stem forms are skipped when the stem is a generic module word, or when a KEPT file shares
+ * it: the project's own `src/retry.ts` is kept exactly because `tests/retry.test.ts` is what the
+ * child wrote against it, and the kept sibling owns the word — the #2986 rehearsal's false
+ * positive. `read` answers the kept file's text, or `undefined` for one that cannot be read.
+ */
+export function directRevertedReferenceHits(
+  kept: readonly string[],
+  reverted: readonly string[],
+  read: (rel: string) => string | undefined,
+  verify: Parameters<typeof directTestFileProblem>[1],
+): Array<{ kept: string; reverted: string }> {
+  if (kept.length === 0 || reverted.length === 0) return [];
+  const keptStems = new Set(kept.map((rel) => stemOf(rel).toLowerCase()));
+  const texts = new Map<string, string>();
+  for (const rel of kept) {
+    if (PROSE.test(rel.split("/").pop() ?? "")) continue; // a document may name anything
+    const text = read(rel);
+    if (text !== undefined && !text.includes("\0")) texts.set(rel, text);
+  }
+  const hits: Array<{ kept: string; reverted: string }> = [];
+  for (const rev of reverted) {
+    const stem = stemOf(rev);
+    const esc = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const usable =
+      stem.length >= 2 &&
+      !GENERIC_STEMS.has(stem.toLowerCase()) &&
+      !keptStems.has(stem.toLowerCase());
+    const forms: RegExp[] = [];
+    if (usable) {
+      forms.push(new RegExp(`(?:^|[/.:])${esc}(?![\\w])`, "m"));
+      forms.push(
+        new RegExp(
+          `(?:^|[^\\w])(?:import|from|use|require|require_relative|include|mod|load|source|exec)["' ]*[\\w@./$:\\-]*${esc}(?![\\w])`,
+          "m",
+        ),
+      );
+      if (!sitsInTestPlace(rev, verify)) forms.push(new RegExp(`(?<![\\w$.])${esc}(?![\\w$])`));
+    }
+    const names = [rev, rev.split("/").pop() ?? ""].filter((n) => n !== "");
+    for (const [keptRel, text] of texts) {
+      if (names.some((n) => text.includes(n)) || forms.some((re) => re.test(text)))
+        hits.push({ kept: keptRel, reverted: rev });
+    }
+  }
+  return hits;
+}
+
 /**
  * Fold the direct child's work into one commit on `headBefore`, keeping source only.
  *
@@ -128,6 +222,12 @@ export function directTestFileProblem(
  * fall-through answer rather than a fault. A changed path {@link directTestFileProblem} calls a
  * test is given to the fold's protected predicate, so the reset reverts it and the fold's own
  * `reverted` list names it: a test file never reaches `files`.
+ *
+ * After the commit, {@link directRevertedReferenceHits} asks whether the kept bytes name a reverted
+ * path the reset DELETED (one the child created — a reverted path that existed at `headBefore`
+ * still exists at head, and a reference to it is not a broken remainder). A hit throws: the fold
+ * fails the way any other fold failure does — the caller resets the tree and the run falls
+ * through — rather than delivering a head that cannot work (#2987).
  */
 export async function normaliseDirectBuild(opts: {
   exec: BuildExec;
@@ -151,7 +251,7 @@ export async function normaliseDirectBuild(opts: {
   const tests = (await changedSet(exec, wt, opts.headBefore)).filter(
     (rel) => directTestFileProblem(rel, opts.verify, roots) !== undefined,
   );
-  return await normaliseBuild({
+  const report = await normaliseBuild({
     exec,
     wt,
     repoRoot: opts.repoRoot,
@@ -164,4 +264,39 @@ export async function normaliseDirectBuild(opts: {
     issue: opts.issue,
     protected: [...(opts.protected ?? []), ...tests],
   });
+  if (report.files.length === 0 || report.reverted.length === 0 || !leanDirectFoldDepGuardEnabled())
+    return report;
+  // The reset only DELETES a reverted path the child created; one that existed at `headBefore`
+  // came back with its base bytes, so a reference to it still lands on a real file. The guard
+  // reads the fold it just made, which is where the kept/reverted split is knowable at all.
+  const gone: string[] = [];
+  for (const rel of report.reverted) {
+    const atBase = await exec("git", {
+      argv: ["cat-file", "-e", `${opts.headBefore}:${rel}`],
+      cwd: wt,
+      timeout: 60_000,
+    })
+      .then(() => true)
+      .catch(() => false);
+    if (!atBase) gone.push(rel);
+  }
+  const hits = directRevertedReferenceHits(
+    report.files,
+    gone,
+    (rel) => {
+      try {
+        return readFileSync(path.join(wt, rel), "utf8");
+      } catch {
+        return undefined;
+      }
+    },
+    opts.verify,
+  );
+  if (hits.length > 0) {
+    const named = hits.slice(0, 8).map((h) => `${h.kept} -> ${h.reverted}`);
+    throw new BuildInfraError(
+      `the fold kept files that reference reverted deleted path(s): ${named.join(", ")}${hits.length > 8 ? ` (+${String(hits.length - 8)} more)` : ""}`,
+    );
+  }
+  return report;
 }
