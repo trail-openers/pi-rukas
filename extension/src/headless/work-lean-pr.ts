@@ -126,14 +126,26 @@ export function prStateOf(steps: Step[], draftCounter: boolean): IssueResult["pr
 /** The review outcome kind that says the step RETURNED: the proof review's only verdict. */
 const REVIEW_DONE: OutcomeKind<"review"> = "done";
 
+/** Is this `done` the proof review's bound-cut arm — a reviewer the bound ended mid-work, whose
+ *  findings were read out of its last message and judged nothing? `directSalvage` is written by that
+ *  arm alone (`lean-direct-proof-review.ts`), the record's owner table gives the field to no other
+ *  step, and the loader rebuilds it only onto a `done` `review` step. It is the fact the arm itself
+ *  states, so a review that returned its own verdict — the same `done` kind — still reads complete. */
+const boundCutReview = (outcome: Step["outcome"]): boolean =>
+  outcome?.kind === REVIEW_DONE &&
+  Array.isArray(outcome.directSalvage) &&
+  outcome.directSalvage.length > 0;
+
 /**
  * Did this run's review return its verdict, with no stop and no move since?
  * The review's record is the proof review's `done`, and no `publish` may follow it with an undecided attempt.
+ * A bound-cut `done` is NOT that record: it says what the reviewer had reached when a bound ended it,
+ * and the step's own completion fact stays unset, so the host keeps `review-incomplete` for it (#2996).
  */
 export function reviewCompleteOf(steps: Step[]): boolean {
   const review = lastAttempt(steps, "review");
   if (review < 0) return false;
   const outcome = steps[review]?.outcome;
-  if (outcome?.kind !== REVIEW_DONE) return false;
+  if (outcome?.kind !== REVIEW_DONE || boundCutReview(outcome)) return false;
   return lastAttempt(steps, "publish") < review;
 }
