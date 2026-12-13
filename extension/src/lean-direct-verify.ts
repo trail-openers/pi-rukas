@@ -30,6 +30,7 @@ import { commandLeg } from "./lean-direct-command.ts";
  */
 import {
   DIRECT_VERIFY_REASON_CAP,
+  type DirectTierRed,
   type DirectVerifyMeasures,
   NEWLY_FAILING_MAX,
 } from "./lean-direct-fields.ts";
@@ -92,7 +93,7 @@ export interface DirectVerify extends DirectVerifyMeasures {
    * can name nothing for it, and this is what the one fix round leads its brief with. Absent for a red
    * no tier decided, and for a tier that was red at the base too.
    */
-  tierRed?: { name: string; reason: string };
+  tierRed?: DirectTierRed;
 }
 
 /** What the gate needs to know about the run: its branch, its base commit, and its contract source. */

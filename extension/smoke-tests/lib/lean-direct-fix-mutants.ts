@@ -1,5 +1,5 @@
 /**
- * lib/lean-direct-fix-mutants — the fix round's three load-bearing decisions, each removed from a COPY
+ * lib/lean-direct-fix-mutants — the fix round's four load-bearing decisions, each removed from a COPY
  * of the source and observed (#2989).
  *
  * The rows in `test-lean-direct-own-gate-fix-round.ts` show the shipped step doing the right thing. A
@@ -12,6 +12,8 @@
  *   - `skip-the-round` — the bound forced to zero, so the run's own red ships with no round bought.
  *   - `keep-stale-record` — the re-gate after the fold rebound to the PRE-round reading, so the record
  *     the certificate, publish and review act on is the verdict of a commit the branch no longer holds.
+ *   - `drop-tier-disjunct` — the tier half of the skip's test removed, so a tier the base passed no
+ *     longer buys the round: the run's own tier break ships unbriefed.
  *
  * The mutants are edits to a copy: `extension/src` is loaded by jiti straight from disk and there is no
  * build to mutate, so the copy is `extension/src` (plus `package.json`, `tsconfig.json`, symlinked
@@ -50,12 +52,17 @@ const RECORD_TAKEAWAY_TO = "          newlyFailing: [],";
 const FIX_RULE =
   '  if ((verify.newlyFailing?.length ?? 0) === 0 && verify.tierRed === undefined)\n    return "its red gate names no test the base commit passed";';
 const FIX_RULE_TO = "  // mutant: the round is bought on any red";
+/** The tier half of that test removed, so a tier the base passed is no oracle — the round the tier rows
+ *  (#3001) buy is refused, in the shipped words, on a red the run genuinely broke. */
+const FIX_RULE_TIER_ONLY_TO =
+  '  if ((verify.newlyFailing?.length ?? 0) === 0)\n    return "its red gate names no test the base commit passed";';
 
 /** Where each mutant's edit lands, as a path inside the copy. */
 const MUTATION_FILE: Record<string, string> = {
   "accept-tier-only": "src/lean-direct-gate-fix-prompt.ts",
   "skip-the-round": "src/lean-direct-step.ts",
   "keep-stale-record": "src/lean-direct-step.ts",
+  "drop-tier-disjunct": "src/lean-direct-gate-fix-prompt.ts",
 };
 
 /** The harness modules a copied driver imports, copied beside the copy so its specifiers resolve. The
@@ -87,6 +94,12 @@ const MUTATIONS: Record<string, { from: string; to: string }> = {
     from: KEEP_STALE_RECORD,
     to: "    head = at;\n    trace(`lean/direct: fix round delivered",
   },
+  // The tier rows' round is gone: the step still refuses, still in the shipped words, on the one red the
+  // tier rows stage. Same rig as `tier-buys-nothing` below, opposite verdict to the shipped row.
+  "drop-tier-disjunct": {
+    from: FIX_RULE,
+    to: FIX_RULE_TIER_ONLY_TO,
+  },
 };
 
 /** What one mutant drive read out of the run — the fields a row asserts on. */
@@ -100,6 +113,8 @@ export interface MutantRun {
   /** What the state file's direct row recorded for the delivered head. */
   recordVerdict?: string;
   recordNewlyFailing?: string[];
+  /** The tier the gate attributed the red to, when one decided it. */
+  tierRed?: { name: string; reason: string };
   /** The child's own account when it died before answering: a mutant row's evidence IS the failure. */
   report?: string;
 }
@@ -115,16 +130,19 @@ export interface MutantRun {
  */
 const RUNNER: Record<string, string> = {
   "skip-the-round": runnerFor("{ writes: REPAIRED }"),
-  "keep-stale-record": runnerFor("{ writes: REPAIRED }"),
-  // The same red the shipped row (4a) stages — a tier leg red at head and clean at base, with the
+  "keep-stale-record": runnerFor("{ writes: REPAIRED }"),  // The same red the shipped row (4a) stages — a tier leg red at head and clean at base, with the
   // per-test roster seeing no test change colour — driven through the SAME stub the shipped row uses
   // (`lib/lean-direct-gate-harness.ts`). Shipped, that red buys nobody; with the skip rule gone the
   // step buys a round on an empty list. Same rig, opposite verdict: the pair is the evidence.
   "accept-tier-only": runnerFor("{ writes: SOURCE_WRITE }", true),
+  // The tier rows' rig: a tier red at head whose base probe comes back green, so the gate charges the
+  // red to this run. Shipped, that red buys the round; with the tier half of the skip gone the step
+  // refuses it. Same rig, opposite verdict — the pair is the evidence.
+  "drop-tier-disjunct": runnerFor("{ writes: REPAIRED }", false, true),
 };
 
 /** One child's script: the build attempt breaks the project's own test, the named hand answers the round. */
-function runnerFor(fixHand: string, tierOnly = false): string {
+function runnerFor(fixHand: string, tierOnly = false, tierRed = false): string {
   // Each name is only referenced by the hands that name it; an import no line uses would not parse.
   const imports = ['import { driveMutant } from "./smoke-tests/lib/lean-direct-gate-driver.ts";'];
   if (fixHand.includes("REPAIRED"))
@@ -134,7 +152,9 @@ function runnerFor(fixHand: string, tierOnly = false): string {
   return (
     imports.join("\n") +
     "\n" +
-    `const r = await driveMutant({ turns: [${fixHand}]${tierOnly ? ", tierOnly: true" : ""} });\n` +
+    `const r = await driveMutant({ turns: [${fixHand}]${tierOnly ? ", tierOnly: true" : ""}${
+      tierRed ? ", tierRed: true" : ""
+    } });\n` +
     'process.stdout.write("\\u0000REPLY\\u0000" + JSON.stringify(r));\n'
   );
 }
@@ -271,6 +291,17 @@ export function assertMutantsBehave(
       stale.recordVerdict === "red" &&
       (stale.recordNewlyFailing?.length ?? 0) > 0,
     `(m3) without the re-gate the record keeps the PRE-round verdict for a head the branch no longer holds (${String(stale.recordVerdict)}, ids ${JSON.stringify(stale.recordNewlyFailing)})`,
+  );
+  const dropped = reports["drop-tier-disjunct"];
+  // The rig is the tier row's own red — the gate attributed it to `fast`, and shipped that buys the round
+  // and leads its brief with this tail (`test-lean-direct-own-gate-fix-tier.ts` (1)–(2)). With the tier
+  // half of the skip gone the round is never dispatched: the second brief, the tier's, is what is missing.
+  assert(
+    dropped.dispatches === 1 &&
+      dropped.verdict === "red" &&
+      dropped.tierRed?.name === "fast" &&
+      dropped.prompts.length === 1,
+    `(m4) without the tier half of the skip, the tier's own break ships unbriefed (${String(dropped.dispatches)} dispatch, tier ${JSON.stringify(dropped.tierRed?.name)}, ${String(dropped.prompts.length)} brief)`,
   );
 }
 

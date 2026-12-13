@@ -17,6 +17,7 @@
  * file and nothing else in that process imports the roster builder afterwards.
  */
 import { mock } from "bun:test";
+import type { DirectTierRed } from "../../src/lean-direct-fields.ts";
 import { execp } from "../../src/exec.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import type { ProjectRosterOutcome } from "../../src/lean/verify-roster.ts";
@@ -70,13 +71,7 @@ export interface ScriptedGateRun {
   reason?: string;
   newlyFailing?: string[];
   /** The first tier the gate judged red at head and green at base — what the fix round's brief leads with. */
-  tierRed?: { name: string; reason: string };
-  /** How many ids the ROSTER named, before the record's own cap cut them. */
-  rosterFailedNamed?: number;
-  /** The gate's `full` leg was skipped as covered by the roster, so only `fast` ran as a tier. */
-  fullCovered?: boolean;
-  /** What the gate's reason says about the tier leg, which is where a tier the run broke names itself. */
-  reasonHasTier?: boolean;
+  tierRed?: DirectTierRed;
   newlyFailingTruncated?: boolean;
   /** The same record read back out of the state file. */
   reloaded: Record<string, unknown>;
@@ -111,14 +106,12 @@ export async function scriptedGate(o: {
    *  `baseTierGreen`: it wraps the gate's executor in `gateExec`, the harness's one answer to "was the
    *  tier green where the base was checked out". A row that buys a round on a tier always asks for it. */
   tierGreenAtBase?: boolean;
-  /** The base probe's own answer, read off `baseTierGreen`. */
-  /** The fix round's re-gate answers the tier's confirmation run green, so the round's head reads as
-   *  repaired — without it the scripted row's tier stays red through the re-gate and floods the reason. */
-  repairedTier?: boolean;
   /** Rounds already billed. */
   buildAttempts?: number;
 }): Promise<ScriptedGateRun> {
   scripted = o.roster as unknown as ProjectRosterOutcome;
+  // Reset with `scripted`, so a row's `mockFired()` can only ever be answered by its own drive.
+  fired = false;
   // The rows that bring their own scripted roster own what the base saw through the roster's `baseFailed`
   // list; a row that buys a round on a tier asks for the tier's own base probe to answer green.
   const baseGreen = o.tierGreenAtBase === true;
@@ -193,12 +186,6 @@ export async function scriptedGate(o: {
     reason: oc?.directVerify?.reason,
     newlyFailing: oc?.directVerify?.newlyFailing,
     tierRed: oc?.directVerify?.tierRed,
-    rosterFailedNamed: (oc?.projectRoster as { failed?: unknown } | undefined)?.failed as
-      | number
-      | undefined,
-    fullCovered:
-      typeof oc?.directVerify?.reason === "string" &&
-      oc.directVerify.reason.includes("verify.full was not run"),
     newlyFailingTruncated: oc?.directVerify?.newlyFailingTruncated,
     reloaded: ((ran.stateFile.steps as { state: string; outcome?: Record<string, unknown> }[]).find(
       (s) => s.state === "direct",

@@ -35,6 +35,16 @@ export const DIRECT_VERIFY_REASON_CAP = 1200;
  */
 export const NEWLY_FAILING_MAX = 25;
 
+/** How long a tier's name may read. The project's config names the tier, not a runner, and the brief
+ *  prints it inline. */
+export const DIRECT_TIER_NAME_CAP = 60;
+
+/** The tier a red gate blames: which one, and what it said. The gate's shape and the record's shape. */
+export interface DirectTierRed {
+  name: string;
+  reason: string;
+}
+
 /** Why a `directVerify` record is not one this run may carry, or `undefined`. */
 export function directVerifyProblem(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -75,14 +85,18 @@ export function directVerifyProblem(value: unknown): string | undefined {
   }
   if (v.newlyFailingTruncated !== undefined && typeof v.newlyFailingTruncated !== "boolean")
     return "outcome directVerify.newlyFailingTruncated must be a boolean";
-  // The tier that decided the red is the fix round's first sentence, so it is judged like the reason
-  // whose tail it carries: a name and words, both bounded, or nothing at all.
+  // The tier that decided the red is the fix round's first sentence and the only part of the record
+  // printed outside a fence — inline in the brief's own prose — so its name is bounded and keeps no
+  // control character, as a roster name does. Its words are fenced, so they need only the shape and
+  // the cap the reason is held to; a backtick run in them is neutralised by the fence, never refused.
   if (v.tierRed !== undefined) {
     if (typeof v.tierRed !== "object" || v.tierRed === null || Array.isArray(v.tierRed))
       return "outcome directVerify.tierRed must be an object";
     const t = v.tierRed as Record<string, unknown>;
     if (typeof t.name !== "string" || t.name.trim() === "")
       return "outcome directVerify.tierRed.name must be a non-empty string";
+    if (/\p{Cc}/u.test(t.name))
+      return "outcome directVerify.tierRed.name must not contain a control character";
     if (t.name.length > DIRECT_TIER_NAME_CAP)
       return `outcome directVerify.tierRed.name must be at most ${String(DIRECT_TIER_NAME_CAP)} characters`;
     if (typeof t.reason !== "string" || t.reason.trim() === "")
@@ -292,17 +306,8 @@ export interface DirectVerifyRecord extends DirectVerifyMeasures {
   tierRed?: DirectTierRed;
 }
 
-/** How many characters the tier's name may hold inside the record. */
-const DIRECT_TIER_NAME_CAP = 60;
-
-/** The tier a red gate blames: which one, and what it said. */
-export interface DirectTierRed {
-  name: string;
-  reason: string;
-}
-
 /** A tier red as {@link buildDirectVerify} may carry it — the shape {@link directVerifyProblem} admits. */
-function isTierRed(value: unknown): value is { name: string; reason: string } {
+function isTierRed(value: unknown): value is DirectTierRed {
   return (
     typeof value === "object" &&
     value !== null &&

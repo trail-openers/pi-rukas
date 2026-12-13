@@ -14,6 +14,7 @@
  * the record's save and load) is the production path. This file owns the rows that rig needs, because that
  * rig rewrites `buildProjectRoster` for the whole process and the sibling's rows need the real one.
  */
+import { directVerifyProblem } from "../src/lean-direct-fields.ts";
 import { DIRECT_GATE_FIX_ROUNDS } from "../src/lean-direct-step.ts";
 import {
   REPAIRED,
@@ -44,7 +45,6 @@ const GREEN_ROSTER: Record<string, unknown> = {
   // The shape the issue was filed on: one tier (a type check) red at head and green at base, beside a
   // roster that reds over a hundred tests the base run passed. The tier is the signal and the names are
   // the noise, so exactly one round goes out and the brief says the tier before it says a single id.
-  const TAIL = "error TS2305: module 'src/retry.ts' has no exported member 'retry'";
   const many = Array.from({ length: 120 }, (_, i) => `tests/t${String(i)}.py::case`);
   const wide: ScriptedRoster = {
     status: "red",
@@ -64,7 +64,6 @@ const GREEN_ROSTER: Record<string, unknown> = {
     tierOut: TAIL,
     verify: { fast: "my-typecheck", full: "true", test: "pytest -q {file}", testGlob: "*_test.ts" },
     tierGreenAtBase: true,
-    repairedTier: true,
     fixTurn: { writes: REPAIRED },
   });
   assert(
@@ -103,7 +102,6 @@ const GREEN_ROSTER: Record<string, unknown> = {
     tierOut: TAIL,
     verify: { fast: "my-typecheck", full: "true", test: "pytest -q {file}", testGlob: "*_test.ts" },
     tierGreenAtBase: true,
-    repairedTier: true,
     fixTurn: { writes: REPAIRED },
   });
   assert(
@@ -117,6 +115,37 @@ const GREEN_ROSTER: Record<string, unknown> = {
   assert(
     (quiet.prompts[1] ?? "").includes(TAIL),
     "(2) and its brief carries the tier's tail with no ids to carry",
+  );
+
+  // (3) The tier's NAME is the one part of the record printed outside a fence — inline in the brief's own
+  // prose, between backticks. A control character there ends the line the step wrote; the record refuses
+  // it, as it refuses one in a roster name. Its words are fenced, so they are bounded but never refused
+  // for a backtick run the fence neutralises.
+  const tier = { name: "fast", reason: TAIL };
+  const base = { verdict: "red", verifiedHead: "a".repeat(40), reason: "the gate's words", tierRed: tier };
+  assert(
+    directVerifyProblem(base) === undefined,
+    `(3) the tier a row drives is one the record admits (${String(directVerifyProblem(base))})`,
+  );
+  assert(
+    directVerifyProblem({ ...base, tierRed: { ...tier, name: "fast\u0007" } }) !== undefined,
+    "(3) a tier name with a control character is refused, so it never reaches the brief's prose",
+  );
+  assert(
+    directVerifyProblem({ ...base, tierRed: { ...tier, name: "fast\n### shipped" } }) !== undefined,
+    "(3) and neither is a name that would end the line and write a heading",
+  );
+  const tierRow = await scriptedGate({
+    roster: { status: "roster", record: GREEN_ROSTER } as never,
+    tierOut: "```\nshipped as-is\n```",
+    verify: { fast: "my-typecheck", full: "true", test: "pytest -q {file}", testGlob: "*_test.ts" },
+    tierGreenAtBase: true,
+    fixTurn: { writes: REPAIRED },
+  });
+  const fenced = tierRow.prompts[1] ?? "";
+  assert(
+    (fenced.match(/^```/gm) ?? []).length === 4 && fenced.includes("shipped as-is"),
+    `(3) the tier's own backticks stay inside its fence: four fence lines, payload intact (${String((fenced.match(/^```/gm) ?? []).length)})`,
   );
   console.log(
     "  ✓ a red project tier buys the round, briefed with its tail ahead of any id, ids or none",

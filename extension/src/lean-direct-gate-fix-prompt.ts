@@ -10,12 +10,14 @@ import { isFullCommitSha } from "./commit-sha.ts";
  * round is bought, on the same worktree, before publish: the brief names the failing tests and the gate's
  * own words, and the fold the direct step already owns commits the result.
  */
-import { DIRECT_VERIFY_REASON_CAP, NEWLY_FAILING_MAX } from "./lean-direct-fields.ts";
+import {
+  DIRECT_TIER_NAME_CAP,
+  DIRECT_VERIFY_REASON_CAP,
+  type DirectTierRed,
+  NEWLY_FAILING_MAX,
+} from "./lean-direct-fields.ts";
 import { ROSTER_PATH_MAX_CHARS } from "./lean/state-outcome-maps.ts";
 import { fenceText, promptText } from "./lean/text-fence.ts";
-
-/** How long a tier's name may read in the brief; a tier is named by the project's config, not by a runner. */
-const TIER_NAME_MAX = 60;
 
 /**
  * Why a red buys nobody, and what the trace says instead; `undefined` is the one red worth a round on.
@@ -34,7 +36,7 @@ export function directGateFixSkip(
     verdict: string;
     newlyFailing?: string[];
     verifiedHead?: string;
-    tierRed?: { name: string; reason: string };
+    tierRed?: DirectTierRed;
   },
   /** Whether the gate's clock or a wall cut it — read once by the step, which holds the same reading for
    *  the room it gives the round. A cut gate's red is disclosed, never fixed by a child dispatched into a
@@ -87,7 +89,7 @@ export function directGateFixPrompt(o: {
   /** The tier the gate judged red at head and green at base, when a tier decided this red. Its tail
    *  leads the brief ahead of any test id: a tier runs no per-test report, and when the roster's ids
    *  are many and unrelated they are noise beside the one command that broke. */
-  tierRed?: { name: string; reason: string };
+  tierRed?: DirectTierRed;
   /** The gate's own words, as its record carries them — clipped at the cap the record enforces. */
   reason: string;
 }): string {
@@ -107,9 +109,16 @@ export function directGateFixPrompt(o: {
       : [
           "## The project tier that is red",
           "",
-          `The driver ran \`${promptText(o.tierRed.name, TIER_NAME_MAX).replace(/`/g, "\u02cb")}\` at this head and it failed there and passed at the base — the same command, both trees. Fix this before any test id below.`,
+          `The driver ran \`${promptText(o.tierRed.name, DIRECT_TIER_NAME_CAP).replace(/`/g, "\u02cb")}\` at this head and it failed there and passed at the base — the same command, both trees. Fix this before any test id below.`,
           "",
-          fenceText(o.tierRed.reason, DIRECT_VERIFY_REASON_CAP),
+          // Pre-sliced to just past the fence's cap so the whole tail is scanned once instead of copied in
+          // full to be softened and then dropped. The record already bounds the field at this cap; the
+          // slack keeps the fence's own truncation marker reachable for a value that never went through
+          // the record, and a reason already inside the cap slices to itself.
+          fenceText(
+            o.tierRed.reason.slice(0, DIRECT_VERIFY_REASON_CAP + 8),
+            DIRECT_VERIFY_REASON_CAP,
+          ),
           "",
         ]),
     "## The failing tests",

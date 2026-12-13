@@ -428,7 +428,8 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     `(6) each bullet is its id, whole, with no ASCII backtick left anywhere in the payload (${JSON.stringify(list.map((l) => l.slice(0, 60)))})`,
   );
   assert(
-    (brief.match(/^```/gm) ?? []).length === (brief.includes("## The project tier that is red") ? 4 : 2),
+    (brief.match(/^```/gm) ?? []).length ===
+      (brief.includes("## The project tier that is red") ? 4 : 2),
     `(6) the reason's fence is the brief's only fence (plus the tier's own, when a tier decided the red) (${String((brief.match(/^```/gm) ?? []).length)} fence lines)`,
   );
   assert(
