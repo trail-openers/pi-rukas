@@ -75,6 +75,21 @@ export function directVerifyProblem(value: unknown): string | undefined {
   }
   if (v.newlyFailingTruncated !== undefined && typeof v.newlyFailingTruncated !== "boolean")
     return "outcome directVerify.newlyFailingTruncated must be a boolean";
+  // The tier that decided the red is the fix round's first sentence, so it is judged like the reason
+  // whose tail it carries: a name and words, both bounded, or nothing at all.
+  if (v.tierRed !== undefined) {
+    if (typeof v.tierRed !== "object" || v.tierRed === null || Array.isArray(v.tierRed))
+      return "outcome directVerify.tierRed must be an object";
+    const t = v.tierRed as Record<string, unknown>;
+    if (typeof t.name !== "string" || t.name.trim() === "")
+      return "outcome directVerify.tierRed.name must be a non-empty string";
+    if (t.name.length > DIRECT_TIER_NAME_CAP)
+      return `outcome directVerify.tierRed.name must be at most ${String(DIRECT_TIER_NAME_CAP)} characters`;
+    if (typeof t.reason !== "string" || t.reason.trim() === "")
+      return "outcome directVerify.tierRed.reason must be a non-empty string";
+    if (t.reason.length > DIRECT_VERIFY_REASON_CAP)
+      return `outcome directVerify.tierRed.reason must be at most ${String(DIRECT_VERIFY_REASON_CAP)} characters`;
+  }
   // The same rules the ordinary gate's records are held to, so a hand-edited direct row cannot
   // carry a command map the `verify` loader would have refused.
   for (const [field, rule] of [
@@ -201,6 +216,16 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
           ...(v.newlyFailingTruncated === true ? { newlyFailingTruncated: true } : {}),
         }
       : {}),
+    // The first tier the gate judged red at head and green at base — the round's brief leads with it,
+    // and a later tier's red never displaces it.
+    ...(isTierRed(v.tierRed)
+      ? {
+          tierRed: {
+            name: v.tierRed.name.slice(0, DIRECT_TIER_NAME_CAP),
+            reason: v.tierRed.reason.slice(0, DIRECT_VERIFY_REASON_CAP),
+          },
+        }
+      : {}),
     ...(typeof v.fullSatisfied === "boolean" ? { fullSatisfied: v.fullSatisfied } : {}),
     ...(isSatisfiedBy(v.fullSatisfiedBy) ? { fullSatisfiedBy: v.fullSatisfiedBy } : {}),
     ...(typeof v.baseSkipped === "boolean" ? { baseSkipped: v.baseSkipped } : {}),
@@ -258,6 +283,35 @@ export interface DirectVerifyRecord extends DirectVerifyMeasures {
   newlyFailing?: string[];
   /** {@link NEWLY_FAILING_MAX} cut the list, so the brief says so rather than implying it is complete. */
   newlyFailingTruncated?: boolean;
+  /**
+   * The FIRST project tier the gate judged red at this head and green at the base — the run's own tier
+   * break, with the tail that says what it died of. A tier runs no per-test report, so the roster can
+   * name nothing for it; the tier's own words are the only description the fix round can be briefed
+   * with. Absent for a red no tier decided, and for a tier the base authored.
+   */
+  tierRed?: DirectTierRed;
+}
+
+/** How many characters the tier's name may hold inside the record. */
+const DIRECT_TIER_NAME_CAP = 60;
+
+/** The tier a red gate blames: which one, and what it said. */
+export interface DirectTierRed {
+  name: string;
+  reason: string;
+}
+
+/** A tier red as {@link buildDirectVerify} may carry it — the shape {@link directVerifyProblem} admits. */
+function isTierRed(value: unknown): value is { name: string; reason: string } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof (value as { name?: unknown }).name === "string" &&
+    (value as { name: string }).name.trim() !== "" &&
+    typeof (value as { reason?: unknown }).reason === "string" &&
+    (value as { reason: string }).reason.trim() !== ""
+  );
 }
 
 /** A roster-name list as {@link buildDirectVerify} may carry it — the same names {@link directVerifyProblem}
