@@ -66,8 +66,8 @@ try {
   check(tool.name === "start_lean_driver", "registers start_lean_driver");
   const props = Object.keys(tool.parameters.properties ?? {});
   check(
-    props.join(",") === "issue,specIntake,timeoutMinutes",
-    `takes issue, specIntake, timeoutMinutes (${props})`,
+    props.join(",") === "issue,specIntake,timeoutMinutes,restart",
+    `takes issue, specIntake, timeoutMinutes, restart (${props})`,
   );
   check(
     !props.some((p) => /merge|protected|grant/i.test(p)),
@@ -173,6 +173,70 @@ try {
     "a recorded result is answered, not relaunched",
   );
   check(calls.length === before, "…and the engine is not called");
+
+  // ── `restart` supersedes that same finished record: the run launches and the flag reaches
+  // the engine as a VALUE in its options, never as an environment write (#3006).
+  const envBeforeRestart = process.env.PI_ENSEMBLE_LEAN_RESTART;
+  const restarted = await call({ issue: 9, restart: true });
+  const restartJob = String(restarted.details.jobId);
+  const restartCall = calls.find((c) => c.issue === 9 && c.opts.signal !== undefined);
+  check(
+    restarted.details.started === true && restarted.details.async === true,
+    "restart:true against a finished record launches instead of answering it",
+  );
+  check(
+    restartCall?.opts.restart === true && "restart" in restartCall.opts,
+    `the engine gets restart:true in its own options (${JSON.stringify(restartCall?.opts)})`,
+  );
+  check(
+    process.env.PI_ENSEMBLE_LEAN_RESTART === envBeforeRestart,
+    "a restart never writes the environment",
+  );
+  settle?.resolve({ summary: "s", result: { state: "landed" } } as never);
+  await waitForJobReport(restartJob);
+
+  // ── A restart needs a finished record. One whose OWN step log still stands mid-flight — the
+  // last step carries no verdict, the shape the engine itself persists when a step starts — is
+  // refused with the engine's own restart words: no job, no engine call, no throw out of the tool.
+  const ready0 = loadRun(repo, 9)!;
+  saveRun(repo, {
+    ...ready0,
+    issue: 10,
+    state: "direct",
+    result: undefined,
+    steps: [{ ...ready0.steps[0], key: "10:ready:0", outcome: undefined }],
+  } as never);
+  const beforeInFlight = calls.length;
+  let restartThrew: string | undefined;
+  const mid = await call({ issue: 10, restart: true }).catch((err: Error) => {
+    restartThrew = err.message;
+    return undefined;
+  });
+  const midText = mid?.content[0]?.text ?? "";
+  check(
+    restartThrew === undefined,
+    `a non-terminal restart throws nothing out of the tool (${restartThrew})`,
+  );
+  check(
+    mid?.details.started === false &&
+      midText.includes("--restart needs a finished run") &&
+      midText.includes("still at") &&
+      midText.includes("resume it without --restart"),
+    `a restart of a run that has not finished is refused with the restart refusal (${midText.slice(0, 120)})`,
+  );
+  check(
+    calls.length === beforeInFlight,
+    "…and the refusal called the engine zero times",
+  );
+  // The same record without the flag resumes as any other start would — the refusal is the
+  // restart's, never the record's.
+  const resumed = await call({ issue: 10 });
+  check(
+    resumed.details.started === true,
+    "…while a start without restart resumes it",
+  );
+  settle?.resolve({ summary: "s", result: { state: "landed" } } as never);
+  await waitForJobReport(String(resumed.details.jobId));
 
   // ── A refused ticket that changed since is judged again; one that cannot be read is answered.
   const refusedText = "0".repeat(64);
