@@ -282,8 +282,9 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
 
   // (4e) A gate the wall cut: the gate's own clock is real here, so the driver runs the project's
   // runner and the wall is the env knob the clock reads. Today's behaviour stands — a cut gate is
-  // disclosed, and nobody is dispatched into a deadline with no room left for it.
-  const walled = await driveGate({ wallMs: "150" });
+  // disclosed, and nobody is dispatched into a deadline with no room left for it. The wall is 1 ms so
+  // the cut never depends on how fast the runner is: a fast host finishes a longer wall's suite in time.
+  const walled = await driveGate({ wallMs: "1" });
   assert(
     walled.kind === "delivered",
     `(4e) a wall-cut gate still delivers the head (${String(walled.kind)})`,
