@@ -91,6 +91,11 @@ export async function gate(
     fixTurn?: ChildTurn;
     /** Rounds the table had already billed when the visit started; the purse rows state their own. */
     buildAttempts?: number;
+    /** The tier's own baseline probe answers RED: the mainline authored that tier, so its head red is
+     *  excused and buys no round. A row whose red has no oracle at all says so — an unanswered base leg
+     *  resolves with no exit code, which the base probe reads as a clean exit, i.e. a tier the base
+     *  passed, which is an oracle. */
+    tierRedAtBase?: boolean;
   } = {},
 ): Promise<{
   runs: string;
@@ -138,6 +143,12 @@ export async function gate(
     const passes = seen.filter((l) => l === leg).length;
     seen.push(leg);
     const a = answers[leg] ?? {};
+    // A row that says its tier was red at the base too answers the base probe RED, so the gate reads that
+    // red as the mainline's and does not attribute it to the run. Without a word, the harness's green legs
+    // resolve with no exit code, which the base probe's own reader takes for a clean exit — and a tier
+    // that the base PASSED is a red the run broke, which is an oracle for the fix round. A row whose whole
+    // point is that no oracle exists must say so here.
+    const tierRedAtBase = opts.tierRedAtBase === true && leg === "fast@base";
     // A row that declares only the HEAD roster run is a red-head row: the base leg the gate then runs
     // is the same ask of the same project, so it answers with the head's answer — the report a real
     // runner writes is whatever it writes, and the row's assertion is about the ASK, not the verdict.
@@ -210,6 +221,15 @@ export async function gate(
       throw Object.assign(new Error("red"), {
         code: answered.code,
         stdout: answered.out ?? "",
+        stderr: "",
+      });
+    // The row says its tier was red at the base too, so the base probe comes back with a code AND the
+    // tier's own words: `classifyBaseRun` reads a red only from an observed run that named a code and
+    // printed something, and answers `unknown` (a refusal, not an excuse) for a silent one.
+    if (tierRedAtBase)
+      throw Object.assign(new Error("red at the base too"), {
+        code: 1,
+        stdout: answered.out ?? "the tier was red at the base commit",
         stderr: "",
       });
     return { stdout: a.out ?? "", stderr: "" };

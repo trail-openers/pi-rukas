@@ -65,6 +65,8 @@ export async function driveMutant(o: {
    *  roster — the tier-only red the shipped row (4a) stages. The mutant that removes the skip rule must
    *  be shown the SAME red the shipped row says buys nobody. */
   tierOnly?: boolean;
+  /** A tier red at head whose base probe answers green — the red the tier rows (#3001) buy their round on. */
+  tierRed?: boolean;
 }): Promise<{
   kind?: string;
   dispatches: number;
@@ -74,6 +76,7 @@ export async function driveMutant(o: {
   head?: string;
   recordVerdict?: string;
   recordNewlyFailing?: string[];
+  tierRed?: { name: string; reason: string };
 }> {
   const ran = await runDirectCaseMutant(o);
   const oc = ran.result.run.steps.find((s) => s.state === "direct")?.outcome;
@@ -89,6 +92,7 @@ export async function driveMutant(o: {
     prompts: ran.prompts,
     recordVerdict: saved?.verdict as string | undefined,
     recordNewlyFailing: saved?.newlyFailing as string[] | undefined,
+    tierRed: saved?.tierRed as { name: string; reason: string } | undefined,
   };
 }
 
@@ -165,19 +169,24 @@ const telemetryOver = (
 });
 
 /** The on-arm drive under the mutant child's scrubbed environment. */
-async function runDirectCaseMutant(o: { turns?: ChildTurn[]; tierOnly?: boolean }) {
+async function runDirectCaseMutant(o: {
+  turns?: ChildTurn[];
+  tierOnly?: boolean;
+  tierRed?: boolean;
+}) {
   const tierOnly = o.tierOnly === true;
   return runDirectCase({
     turns: [
-      // The tier-only rig's build attempt writes the harness's own source, as row (4a)'s does; the
-      // greped rig's attempt leaves the marker standing, which is what makes the tree's own tests red.
-      { writes: tierOnly ? (SOURCE_WRITE as never) : BROKEN },
+      // The tier rigs' build attempt writes the harness's own source, as row (4a)'s does, leaving the
+      // project's own tests green: the tier alone is the red. The greped rig's attempt leaves the marker
+      // standing, which is what makes the tree's own tests red.
+      { writes: tierOnly || o.tierRed === true ? (SOURCE_WRITE as never) : BROKEN },
       ...(o.turns ?? []),
     ] as never[],
     directFirst: true,
     maxChildren: 3,
     telemetryGate: {
-      verify: tierOnly ? TIER_ONLY_VERIFY : GREPED_SUITE,
+      verify: tierOnly ? TIER_ONLY_VERIFY : o.tierRed === true ? TIER_RED_VERIFY : GREPED_SUITE,
       testDir: "tests",
     },
     telemetry: tierOnly
@@ -185,7 +194,10 @@ async function runDirectCaseMutant(o: { turns?: ChildTurn[]; tierOnly?: boolean 
           "fast@head": { code: 1, failing: null, out: "E501 line too long" },
           "fast@base": { code: 0, failing: [] },
         })
-      : telemetryOver(realExec),
+      : o.tierRed === true
+        ? gateStub({ "full@head": { code: 1, failing: null, out: TIER_RED_OUT } })
+        : telemetryOver(realExec),
+    ...(o.tierRed === true ? { baseTierGreen: true } : {}),
     suiteFiles: suiteFilesOf("tests/retry_test.ts"),
     baseFiles: grepedBaseFiles(),
     baseExecutable: [...GREPED_BASE_EXECUTABLE, "run-all.sh"],
@@ -201,6 +213,17 @@ const TIER_ONLY_VERIFY = {
   test: "pytest -q {file}",
   testGlob: "*_test.ts",
 };
+
+/** The tier rows' commands: the `full` leg is the one that reds, so `fast` is the tier the record names
+ *  and the roster stays green — which is what leaves the tier as the only oracle this red has. */
+const TIER_RED_VERIFY = {
+  fast: FULL,
+  full: "lint",
+  test: "pytest -q {file}",
+  testGlob: "*_test.ts",
+};
+/** What the red tier prints — the tail the round's brief must carry. */
+const TIER_RED_OUT = "error TS2305: module 'src/retry.ts' has no exported member 'retry'";
 
 /** The base commit of a greped-suite drive: the harness's suite, its committed runner, and (for the row
  *  whose base already carried the failing marker) the BROKEN source. A bare worktree carries tracked files
@@ -241,6 +264,10 @@ export async function driveGate(o: {
   /** Bytes the build attempt leaves in a file of its own, so a broken-base row has something to fold
    *  beyond the marker the base commit already held. */
   extra?: string;
+  /** What the base probe's own throwaway checkout answers for a tier — green unless the row says the
+   *  mainline was red there too. `false` is the shape a tier the run broke takes: the base excuses it,
+   *  so the gate charges the red to this run and the fix round can be bought on it. */
+  baseTierGreen?: boolean;
 }): Promise<DrivenGate> {
   const greped = o.suiteFiles === undefined && o.verify === undefined;
   const ran = await withEnv(
@@ -268,6 +295,7 @@ export async function driveGate(o: {
           testDir: "tests",
         },
         telemetry: telemetryOver(realExec),
+        ...(o.baseTierGreen === undefined ? {} : { baseTierGreen: o.baseTierGreen }),
         ...(o.suiteFiles === undefined
           ? { suiteFiles: suiteFilesOf("tests/retry_test.ts") }
           : { suiteFiles: o.suiteFiles }),

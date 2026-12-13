@@ -36,9 +36,10 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
  * One thing a red gate does buy: when the head's own gate is red on tests that PASSED at the run's base
  * ({@link DirectVerify.newlyFailing} — the roster's own set, and the single oracle for "the run's
  * change"), the seat that wrote the change is given ONE round on the same worktree before the head
- * ships, and the gate is re-run at the head that round leaves ({@link DIRECT_GATE_FIX_ROUNDS}). A red of
- * any other kind — a tier-only red, an unexplained one, an `unknown`, a gate the clock cut — buys
- * nobody. The round counts against the same build purse as the attempt itself, its bytes ride the
+ * ships, and the gate is re-run at the head that round leaves ({@link DIRECT_GATE_FIX_ROUNDS}). A red the
+ * roster cannot name still buys that round when one project tier passed at the base and failed here — the
+ * tier's own tail leads the brief. A red of any other kind — an unexplained one, an `unknown`, a gate the
+ * clock cut — buys nobody. The round counts against the same build purse as the attempt itself, its bytes ride the
  * step's own fold, and publish stays the first push.
  */
 import { changedSet } from "./lean/build-git.ts";
@@ -383,9 +384,10 @@ export async function runDirectAttempt(
   let verify = await askGate();
   trace(`lean/direct: delivered ${head.slice(0, 8)} (${verify.verdict} on its own gate)`);
 
-  // ONE fix round, bought only on the roster's own newly failing tests — the tests that passed at the
-  // run's base and fail here. Every other red (a tier that runs no per-test report, a failure the base
-  // never observed, an `unknown`, a gate the clock cut, a head with no commit the gate judged) is
+  // ONE fix round, bought on the roster's own newly failing tests — the tests that passed at the run's
+  // base and fail here — or, when no test changed colour to be named, on the one project tier the base
+  // passed and this head failed. Every other red (a failure the base never observed, an `unknown`, a gate
+  // the clock cut, a head with no commit the gate judged) is
   // disclosed and ships as it always did: a round bought on a red nobody can name is the #2748 lesson.
   // The purse rule is the step's own: the table billed this visit's child, so a round is worth buying
   // only while a round is left, and the round is dispatched under the arms the attempt's child carried.
@@ -425,6 +427,7 @@ export async function runDirectAttempt(
           ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
           ids,
           truncated: verify.newlyFailingTruncated === true,
+          ...(verify.tierRed === undefined ? {} : { tierRed: verify.tierRed }),
           reason: verify.reason,
         }),
         cwd: wt,

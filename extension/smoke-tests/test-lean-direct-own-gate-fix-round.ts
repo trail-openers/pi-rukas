@@ -22,9 +22,15 @@
  * project's real suite: a stubbed leg never notices a clock, and a row about either must have its red
  * come from bytes rather than from an answer.
  *
+/**
  * The capped list and its truncation marker are the sibling file's rows
  * (`test-lean-direct-own-gate-fix-record.ts`): the roster's own name caps are what set that marker, and
  * only a scripted roster can sit at them.
+ *
+ * A red project tier — the rows that buy the round on a tier's own words rather than on test ids — are the
+ * sibling's rows (`test-lean-direct-own-gate-fix-tier.ts`): that rig scripts the roster through
+ * `mock.module`, which rewrites `buildProjectRoster` for the WHOLE process, and a process whose roster
+ * builder is mocked cannot also run the rows here, whose red comes from the report the harness wrote.
  */
 import { directVerifyProblem } from "../src/lean-direct-fields.ts";
 import { DIRECT_GATE_FIX_ROUNDS } from "../src/lean-direct-step.ts";
@@ -196,19 +202,21 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
 
 // ── (4) Each red with no oracle buys no round, and the head ships as it always did (AC4).
 {
-  // (4a) A tier-only red: a leg that runs no per-test report. The roster passed, so nothing changed
-  // colour, and a round bought on that is the #2748 lesson. The tier's own re-run came back clean-ish
-  // (`fast@base` resolves 0), so its red is confirmed and stands, and no test's colour moved.
+  // (4a) A tier-only red the MAINLINE authored: a leg that runs no per-test report, so it can name no test
+  // the base commit passed, and the tier's own baseline probe says the base failed it too. Neither oracle
+  // the step can buy a round on exists, so the red is disclosed and ships — the #2748 lesson. The row is
+  // the pair to the sibling file's `test-lean-direct-own-gate-fix-tier.ts`, which shows the same rig with
+  // the tier green at the base buying exactly one round.
   const tier = await gate(
     {
       "fast@head": { code: 1, failing: null, out: "E501 line too long" },
       "fast@base": { code: 0, failing: [] },
     } as never,
-    { fixTurn: { writes: REWRITTEN } },
+    { fixTurn: { writes: REWRITTEN }, tierRedAtBase: true },
   );
   assert(
-    tier.verify.verdict === "red",
-    `(4a) the tier's red is a judgement (${String(tier.verify.verdict)})`,
+    tier.verify.verdict === "green",
+    `(4a) a tier the base failed too is excused, not judged (${String(tier.verify.verdict)})`,
   );
   assert(
     tier.verify.newlyFailing === undefined,
@@ -234,8 +242,12 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
       "roster@head": { code: 1, failing: [GHOST, "a"] },
       "roster@base": { code: 1, failing: [GHOST, "a"] },
       "full@head": { code: 1, failing: null },
+      // The row's red is the ROSTER's, and every failing id the base failed too. Its tier leg must not
+      // hand the step a second, stronger oracle: the tier the base also failed is the mainline's, so the
+      // gate charges it to the mainline and the row is left with the no-names red it is about.
+      "full@base": { code: 1, failing: null, out: "coverage 71 is below the 80 floor" },
     } as never,
-    { fixTurn: { writes: REWRITTEN } },
+    { fixTurn: { writes: REWRITTEN }, tierRedAtBase: true },
   );
   assert(
     un.verify.newlyFailing === undefined,
@@ -320,8 +332,11 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
       "roster@head": { code: 1, failing: many },
       "roster@base": { code: 1, failing: many },
       "full@head": { code: 1, failing: null },
+      // As (4b): the tier is charged to the mainline, so the capped base list is the row's ONLY question
+      // and the answer is "no oracle".
+      "full@base": { code: 1, failing: null, out: "coverage 71 is below the 80 floor" },
     } as never,
-    { fixTurn: { writes: REWRITTEN } },
+    { fixTurn: { writes: REWRITTEN }, tierRedAtBase: true },
   );
   assert(
     capped.verify.newlyFailing === undefined,
@@ -413,8 +428,9 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     `(6) each bullet is its id, whole, with no ASCII backtick left anywhere in the payload (${JSON.stringify(list.map((l) => l.slice(0, 60)))})`,
   );
   assert(
-    (brief.match(/^```/gm) ?? []).length === 2,
-    `(6) the reason's fence is the brief's only fence (${String((brief.match(/^```/gm) ?? []).length)} fence lines)`,
+    (brief.match(/^```/gm) ?? []).length ===
+      (brief.includes("## The project tier that is red") ? 4 : 2),
+    `(6) the reason's fence is the brief's only fence (plus the tier's own, when a tier decided the red) (${String((brief.match(/^```/gm) ?? []).length)} fence lines)`,
   );
   assert(
     !/^### shipped/m.test(brief),

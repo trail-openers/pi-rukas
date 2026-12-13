@@ -10,25 +10,33 @@ import { isFullCommitSha } from "./commit-sha.ts";
  * round is bought, on the same worktree, before publish: the brief names the failing tests and the gate's
  * own words, and the fold the direct step already owns commits the result.
  */
-import { DIRECT_VERIFY_REASON_CAP, NEWLY_FAILING_MAX } from "./lean-direct-fields.ts";
+import {
+  DIRECT_TIER_NAME_CAP,
+  DIRECT_VERIFY_REASON_CAP,
+  type DirectTierRed,
+  NEWLY_FAILING_MAX,
+} from "./lean-direct-fields.ts";
 import { ROSTER_PATH_MAX_CHARS } from "./lean/state-outcome-maps.ts";
 import { fenceText, promptText } from "./lean/text-fence.ts";
 
 /**
  * Why a red buys nobody, and what the trace says instead; `undefined` is the one red worth a round on.
  *
- * The bound is the roster, not judgement: a round is bought ONLY on the names the roster itself declares
- * newly failing. A tier-only red (a linter, a type check — a leg that runs no per-test report), an
- * unexplained red (a failure the base run never observed, so the base cannot vouch for it), an `unknown`
- * verdict, a roster whose base list sits at the record's cap and a gate the clock cut all leave the list
- * empty or the reading unusable, and each keeps the shipped behaviour: deliver, disclose, publish a draft.
- * A round bought on a red nobody can name is the #2748 lesson.
+ * The bound is the record, not judgement: a round is bought on the names the roster itself declares
+ * newly failing, or on the one tier the base run passed and the head failed — a tier runs no per-test
+ * report, so its own words are the only thing the seat can be briefed with, and they name a red that is
+ * the run's as exactly as a changed test colour does. An unexplained red (a failure the base run never
+ * observed, so the base cannot vouch for it), an `unknown` verdict, a roster whose base list sits at the
+ * record's cap and a gate the clock cut all leave both empty or the reading unusable, and each keeps the
+ * shipped behaviour: deliver, disclose, publish a draft. A round bought on a red nobody can name is the
+ * #2748 lesson.
  */
 export function directGateFixSkip(
   verify: {
     verdict: string;
     newlyFailing?: string[];
     verifiedHead?: string;
+    tierRed?: DirectTierRed;
   },
   /** Whether the gate's clock or a wall cut it — read once by the step, which holds the same reading for
    *  the room it gives the round. A cut gate's red is disclosed, never fixed by a child dispatched into a
@@ -36,7 +44,9 @@ export function directGateFixSkip(
   cut: boolean,
 ): string | undefined {
   if (verify.verdict !== "red") return `its gate was ${verify.verdict}, not red`;
-  if ((verify.newlyFailing?.length ?? 0) === 0)
+  // A tier the base excuses is a red the roster cannot name, and it is still this run's: the round is
+  // bought on the tier's own words when no test changed colour to be named instead.
+  if ((verify.newlyFailing?.length ?? 0) === 0 && verify.tierRed === undefined)
     return "its red gate names no test the base commit passed";
   if (cut) return "its red gate was cut by the clock or a wall";
   if (!isFullCommitSha(verify.verifiedHead ?? "")) return "its red gate named no commit it judged";
@@ -76,6 +86,10 @@ export function directGateFixPrompt(o: {
   testRunner?: string;
   ids: readonly string[];
   truncated: boolean;
+  /** The tier the gate judged red at head and green at base, when a tier decided this red. Its tail
+   *  leads the brief ahead of any test id: a tier runs no per-test report, and when the roster's ids
+   *  are many and unrelated they are noise beside the one command that broke. */
+  tierRed?: DirectTierRed;
   /** The gate's own words, as its record carries them — clipped at the cap the record enforces. */
   reason: string;
 }): string {
@@ -87,7 +101,26 @@ export function directGateFixPrompt(o: {
     `You are fixing the direct build of issue #${String(o.issue)} in \`${o.worktree}\` — the same worktree, at the commit \`${o.head.slice(0, 12)}\` the build attempt left.`,
     "",
     "**The driver ran the project's own tests at this head and 1 or more that passed at the run's base commit now fail.** Your build is what broke them: the driver compared this head against the base commit and these are the tests that changed colour.",
-    "",
+    // The tier first, whenever one decided the red — including when it decided it beside a roster that
+    // reds a hundred unrelated tests, where the tier is the signal and the names are the noise. The
+    // id list below may then be empty: a tier that runs no per-test report names no test at all.
+    ...(o.tierRed === undefined
+      ? []
+      : [
+          "## The project tier that is red",
+          "",
+          `The driver ran \`${promptText(o.tierRed.name, DIRECT_TIER_NAME_CAP).replace(/`/g, "\u02cb")}\` at this head and it failed there and passed at the base — the same command, both trees. Fix this before any test id below.`,
+          "",
+          // Pre-sliced to just past the fence's cap so the whole tail is scanned once instead of copied in
+          // full to be softened and then dropped. The record already bounds the field at this cap; the
+          // slack keeps the fence's own truncation marker reachable for a value that never went through
+          // the record, and a reason already inside the cap slices to itself.
+          fenceText(
+            o.tierRed.reason.slice(0, DIRECT_VERIFY_REASON_CAP + 8),
+            DIRECT_VERIFY_REASON_CAP,
+          ),
+          "",
+        ]),
     "## The failing tests",
     "",
     ...idLines(o.ids, o.truncated),

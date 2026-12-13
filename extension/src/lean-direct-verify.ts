@@ -30,6 +30,7 @@ import { commandLeg } from "./lean-direct-command.ts";
  */
 import {
   DIRECT_VERIFY_REASON_CAP,
+  type DirectTierRed,
   type DirectVerifyMeasures,
   NEWLY_FAILING_MAX,
 } from "./lean-direct-fields.ts";
@@ -86,6 +87,13 @@ export interface DirectVerify extends DirectVerifyMeasures {
   newlyFailing?: string[];
   /** {@link NEWLY_FAILING_MAX} cut {@link newlyFailing}. */
   newlyFailingTruncated?: boolean;
+  /**
+   * The FIRST project tier the gate judged red at this head and green at the run's base — the run's own
+   * tier break, with the tail that says what it died of. A tier runs no per-test report, so the roster
+   * can name nothing for it, and this is what the one fix round leads its brief with. Absent for a red
+   * no tier decided, and for a tier that was red at the base too.
+   */
+  tierRed?: DirectTierRed;
 }
 
 /** What the gate needs to know about the run: its branch, its base commit, and its contract source. */
@@ -262,6 +270,9 @@ export async function directVerifyOutcome(
 
   const legs: Leg[] = [];
   let redAtHead = false;
+  // The FIRST tier the base excuses — the round's brief leads with its tail, and a later tier never
+  // displaces the one that broke first.
+  let tierRed: DirectVerify["tierRed"];
 
   // The project's OWN pre-existing tests, with the base arm. The hardened gate's `none` is a
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
@@ -376,8 +387,10 @@ export async function directVerifyOutcome(
       );
       continue;
     }
-    if (probe.status === "green")
+    if (probe.status === "green") {
       legs.push({ name: `verify.${name}`, kind: "judged", reason: one.reason });
+      tierRed ??= { name, reason: one.reason };
+    }
     // Red at the base too: the mainline authored it. Disclosed by the reason, excused as a verdict.
     else legs.push({ name: `verify.${name}`, kind: "pass" });
   }
@@ -423,6 +436,7 @@ export async function directVerifyOutcome(
           ...(own.length > NEWLY_FAILING_MAX ? { newlyFailingTruncated: true } : {}),
         }),
     ...(redAtHead ? { redAtHead: true as const } : {}),
+    ...(tierRed === undefined ? {} : { tierRed }),
     ...(commands === undefined || Object.keys(commands.executed).length === 0
       ? {}
       : { commandCriteria: { ...commands.executed } }),
