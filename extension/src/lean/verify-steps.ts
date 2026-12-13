@@ -58,6 +58,13 @@ export function tailLines(out: string, n: number = TIER_TAIL_LINES): string {
   return lines.slice(Math.max(0, lines.length - n)).join("\n");
 }
 
+/** What one tier answered, with the words it died of kept beside the colour. A judgement and a refusal
+ *  both owe their words, so `reason` is required everywhere a `pass` does not answer. */
+export type TierRun =
+  | { kind: "pass" }
+  | { kind: "fail"; reason: string; tail?: string }
+  | { kind: "infra"; reason: string };
+
 /**
  * Did the toolchain canary PROVE the compiler unsound? Only `failure` is a throw:
  * `guardCompilerIntegrity` reports an unaskable canary as a `note`, so "could not look" never
@@ -108,7 +115,7 @@ export async function runTier(
   wt: string,
   exec: VerifyExec,
   timeoutMs: number = TIER_TIMEOUT_MS,
-): Promise<Executed> {
+): Promise<TierRun> {
   const ran = await exec(cmd, {
     cwd: wt,
     timeout: timeoutMs,
@@ -142,9 +149,11 @@ export async function runTier(
     throw new VerifyInfraError(
       `the verify.${name} tier could not be started: ${cmd}: ${out.slice(0, 300)}`,
     );
+  const tail = tailLines(out);
   return {
     kind: "fail",
-    reason: `verify.${name} exited ${e.code}: ${cmd}\n${tailLines(out)}`,
+    reason: `verify.${name} exited ${String(e.code)}: ${cmd}\n${tail}`,
+    ...(tail === "" ? {} : { tail }),
   };
 }
 

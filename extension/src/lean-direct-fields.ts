@@ -35,6 +35,29 @@ export const DIRECT_VERIFY_REASON_CAP = 1200;
  */
 export const NEWLY_FAILING_MAX = 25;
 
+/**
+ * The red project tier the fix round is briefed on: the leg that judged the head and failed it, with
+ * the tail it printed. A tier runs no per-test report, and its colour needs no roster to be the run's
+ * own — the gate's base probe already excused a tier the mainline authored — so a tier red at head is
+ * an own-change red whatever the roster says. See `DirectVerify.redTier`.
+ */
+export interface DirectRedTier {
+  /** The tier's name as the record names its legs (`verify.fast`, `verify.full`). */
+  name: string;
+  /** The tier's own tail, bounded by `DIRECT_TIER_TAIL_CAP` in `lean-direct-verify.ts`. */
+  tail: string;
+}
+
+/**
+ * The cap on the red tier's own words that ride to the fixer's brief.
+ *
+ * The tier's tail is the tail the gate kept (`tailLines`, the last 40 non-empty lines the tier printed)
+ * and a type checker spends those lines naming every cascade an unresolved import caused. The record's
+ * reason cap cannot hold it beside every other leg's words, so the tail the fixer reads is bounded here
+ * — and, like every other clip of outside output, says inside its fence how much was cut.
+ */
+export const DIRECT_TIER_TAIL_CAP = 4000;
+
 /** Why a `directVerify` record is not one this run may carry, or `undefined`. */
 export function directVerifyProblem(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -75,6 +98,14 @@ export function directVerifyProblem(value: unknown): string | undefined {
   }
   if (v.newlyFailingTruncated !== undefined && typeof v.newlyFailingTruncated !== "boolean")
     return "outcome directVerify.newlyFailingTruncated must be a boolean";
+  if (v.redTier !== undefined) {
+    const t = v.redTier as Record<string, unknown> | null;
+    if (typeof t !== "object" || t === null || Array.isArray(t))
+      return "outcome directVerify.redTier must be an object";
+    if (typeof t.name !== "string" || t.name.trim() === "")
+      return "outcome directVerify.redTier.name must be a non-empty string";
+    if (typeof t.tail !== "string") return "outcome directVerify.redTier.tail must be a string";
+  }
   // The same rules the ordinary gate's records are held to, so a hand-edited direct row cannot
   // carry a command map the `verify` loader would have refused.
   for (const [field, rule] of [
@@ -201,6 +232,9 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
           ...(v.newlyFailingTruncated === true ? { newlyFailingTruncated: true } : {}),
         }
       : {}),
+    // The tier the gate charged the run, with the words it said. A shape the loader refuses is dropped
+    // rather than carried: the field can only ever brief a round, never refuse a record.
+    ...(validatedRedTier(v.redTier) === undefined ? {} : { redTier: validatedRedTier(v.redTier) }),
     ...(typeof v.fullSatisfied === "boolean" ? { fullSatisfied: v.fullSatisfied } : {}),
     ...(isSatisfiedBy(v.fullSatisfiedBy) ? { fullSatisfiedBy: v.fullSatisfiedBy } : {}),
     ...(typeof v.baseSkipped === "boolean" ? { baseSkipped: v.baseSkipped } : {}),
@@ -258,9 +292,25 @@ export interface DirectVerifyRecord extends DirectVerifyMeasures {
   newlyFailing?: string[];
   /** {@link NEWLY_FAILING_MAX} cut the list, so the brief says so rather than implying it is complete. */
   newlyFailingTruncated?: boolean;
+  /**
+   * The project tier that was red AT HEAD, with the tail it printed — the brief's leading words when
+   * one is present, ahead of any test id. Absent when no tier was charged to this run: the gate's base
+   * probe excuses a tier the mainline authored, and a tier the clock cut is a refusal, never a red.
+   */
+  redTier?: DirectRedTier;
 }
 
-/** A roster-name list as {@link buildDirectVerify} may carry it — the same names {@link directVerifyProblem}
+/** The gate's red tier as the record may carry it; anything else is dropped, not refused — the field
+ *  only ever briefs a round, so a bad shape withholds the brief's lead rather than ending the run. */
+function validatedRedTier(value: unknown): DirectRedTier | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const t = value as Record<string, unknown>;
+  if (typeof t.name !== "string" || t.name.trim() === "") return undefined;
+  if (typeof t.tail !== "string") return undefined;
+  return { name: t.name, tail: t.tail };
+}
+
+/** A roster-name list as {@link buildDirectVerify} may carry it — the same names {@link directNameProblem}
  *  admits, so the builder cannot keep an entry the loader would have refused. */
 function isNameList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((n) => directNameProblem(n) === undefined);

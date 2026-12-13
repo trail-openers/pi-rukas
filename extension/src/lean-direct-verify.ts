@@ -29,6 +29,7 @@ import { commandLeg } from "./lean-direct-command.ts";
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
 import {
+  DIRECT_TIER_TAIL_CAP,
   DIRECT_VERIFY_REASON_CAP,
   type DirectVerifyMeasures,
   NEWLY_FAILING_MAX,
@@ -53,6 +54,7 @@ import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.t
 import { renderRosterCommand } from "./lean/verify-roster-command.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
 import { TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
+import type { TierRun } from "./lean/verify-steps.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
 import { trace } from "./trace.ts";
 
@@ -86,6 +88,18 @@ export interface DirectVerify extends DirectVerifyMeasures {
   newlyFailing?: string[];
   /** {@link NEWLY_FAILING_MAX} cut {@link newlyFailing}. */
   newlyFailingTruncated?: boolean;
+  /**
+   * The project tier that is red AT HEAD — the leg that judged the work and failed it, with the tail it
+   * printed. A tier leg runs no per-test report, and its red needs no roster to be the run's own: the
+   * gate's base probe already excused a tier the mainline authored. So this is what the fix round's
+   * brief leads with, ahead of any test ids — the bench run that imported names which did not exist
+   * reded the type check and 101 unrelated roster tests at once, and the type check was the signal.
+   *
+   * The FIRST red tier in the gate's own order (configured `fast`, then `full`) answers, which is the
+   * order the project pays for its cheapest leg in. Absent when no tier is red at head. Its tail is
+   * bounded by {@link DIRECT_TIER_TAIL_CAP}.
+   */
+  redTier?: { name: string; tail: string };
 }
 
 /** What the gate needs to know about the run: its branch, its base commit, and its contract source. */
@@ -262,6 +276,9 @@ export async function directVerifyOutcome(
 
   const legs: Leg[] = [];
   let redAtHead = false;
+  // The first tier red at head, with the words it said. The base probe already settled whose it is
+  // (a tier the base failed too is excused below), so the FIRST judgement is the run's own.
+  let redTier: DirectVerify["redTier"];
 
   // The project's OWN pre-existing tests, with the base arm. The hardened gate's `none` is a
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
@@ -326,10 +343,13 @@ export async function directVerifyOutcome(
       continue;
     }
     mark(name);
-    const one = await runTier(name, cmd, wt, deps.exec, bounded()).catch((err: unknown) => ({
-      kind: "infra" as const,
-      reason: (err as Error)?.message ?? String(err),
-    }));
+    const one = await runTier(name, cmd, wt, deps.exec, bounded()).catch(
+      (err: unknown) =>
+        ({
+          kind: "infra" as const,
+          reason: (err as Error)?.message ?? String(err),
+        }) satisfies TierRun,
+    );
     if (one.kind !== "pass" && left() <= 0) {
       legs.push(wallLeg(`verify.${name}`));
       continue;
@@ -371,13 +391,25 @@ export async function directVerifyOutcome(
       legs.push(
         refused(
           `verify.${name}`,
-          `${one.reason}${probe === undefined ? "; the base probe could not be read" : `; base probe: ${probe.reason}`}`,
+          `${one.reason}${
+            probe === undefined
+              ? "; the base probe could not be read"
+              : `; base probe: ${probe.reason}`
+          }`,
         ),
       );
       continue;
     }
-    if (probe.status === "green")
+    if (probe.status === "green") {
       legs.push({ name: `verify.${name}`, kind: "judged", reason: one.reason });
+      // Whose red this is, the probe just said: the base ran the same command and passed it. The
+      // tail rides to the fixer so the brief leads with what the compiler said rather than with the
+      // ids a cascade of import failures reded.
+      redTier ??=
+        one.tail === undefined
+          ? { name: `verify.${name}`, tail: one.reason.slice(0, DIRECT_TIER_TAIL_CAP) }
+          : { name: `verify.${name}`, tail: one.tail.slice(0, DIRECT_TIER_TAIL_CAP) };
+    }
     // Red at the base too: the mainline authored it. Disclosed by the reason, excused as a verdict.
     else legs.push({ name: `verify.${name}`, kind: "pass" });
   }
@@ -422,6 +454,7 @@ export async function directVerifyOutcome(
           newlyFailing: own.slice(0, NEWLY_FAILING_MAX),
           ...(own.length > NEWLY_FAILING_MAX ? { newlyFailingTruncated: true } : {}),
         }),
+    ...(redTier === undefined ? {} : { redTier }),
     ...(redAtHead ? { redAtHead: true as const } : {}),
     ...(commands === undefined || Object.keys(commands.executed).length === 0
       ? {}

@@ -33,13 +33,14 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
  * fall-through, never an error: the spec path is the answer to "the direct attempt produced
  * nothing", and it is still there.
  *
- * One thing a red gate does buy: when the head's own gate is red on tests that PASSED at the run's base
- * ({@link DirectVerify.newlyFailing} — the roster's own set, and the single oracle for "the run's
- * change"), the seat that wrote the change is given ONE round on the same worktree before the head
- * ships, and the gate is re-run at the head that round leaves ({@link DIRECT_GATE_FIX_ROUNDS}). A red of
- * any other kind — a tier-only red, an unexplained one, an `unknown`, a gate the clock cut — buys
- * nobody. The round counts against the same build purse as the attempt itself, its bytes ride the
- * step's own fold, and publish stays the first push.
+ * One thing a red gate does buy: when the head's own gate red a project tier at head
+ * ({@link DirectVerify.redTier} — the leg whose base probe passed, so the red is the run's) or named
+ * tests that PASSED at the run's base ({@link DirectVerify.newlyFailing} — the roster's own set), the
+ * seat that wrote the change is given ONE round on the same worktree before the head ships, and the gate
+ * is re-run at the head that round leaves ({@link DIRECT_GATE_FIX_ROUNDS}). A red of any other kind — an
+ * unexplained one, an `unknown`, a gate the clock cut — buys nobody. The round counts against the same
+ * build purse as the attempt itself, its bytes ride the step's own fold, and publish stays the first
+ * push.
  */
 import { changedSet } from "./lean/build-git.ts";
 import type { BuildDispatch, NormaliseReport } from "./lean/build-types.ts";
@@ -383,10 +384,11 @@ export async function runDirectAttempt(
   let verify = await askGate();
   trace(`lean/direct: delivered ${head.slice(0, 8)} (${verify.verdict} on its own gate)`);
 
-  // ONE fix round, bought only on the roster's own newly failing tests — the tests that passed at the
-  // run's base and fail here. Every other red (a tier that runs no per-test report, a failure the base
-  // never observed, an `unknown`, a gate the clock cut, a head with no commit the gate judged) is
-  // disclosed and ships as it always did: a round bought on a red nobody can name is the #2748 lesson.
+  // ONE fix round, bought on the red the gate charged to this run: a project tier that was red at head
+  // (its base probe passed it — see `DirectVerify.redTier`), or the roster's own newly failing tests.
+  // Every other red (a failure the base never observed, an `unknown`, a gate the clock cut, a head with
+  // no commit the gate judged) is disclosed and ships as it always did: a round bought on a red nobody
+  // can name is the #2748 lesson.
   // The purse rule is the step's own: the table billed this visit's child, so a round is worth buying
   // only while a round is left, and the round is dispatched under the arms the attempt's child carried.
   // The bound that caps the round is the named constant itself: the mutant that removes the round
@@ -412,7 +414,11 @@ export async function runDirectAttempt(
     }
     const ids = verify.newlyFailing ?? [];
     trace(
-      `lean/direct: fix round on ${String(ids.length)} newly failing test(s) at ${head.slice(0, 8)}`,
+      `lean/direct: fix round on ${
+        verify.redTier === undefined
+          ? `${String(ids.length)} newly failing test(s)`
+          : `the red ${verify.redTier.name} tier${ids.length === 0 ? "" : ` + ${String(ids.length)} newly failing test(s)`}`
+      } at ${head.slice(0, 8)}`,
     );
     const budget = deps.arm(cfg.buildRow);
     const result = await deps.dispatch(
@@ -423,6 +429,7 @@ export async function runDirectAttempt(
           worktree: wt,
           head,
           ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
+          ...(verify.redTier === undefined ? {} : { redTier: verify.redTier }),
           ids,
           truncated: verify.newlyFailingTruncated === true,
           reason: verify.reason,
