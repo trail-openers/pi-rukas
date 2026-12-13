@@ -9,6 +9,11 @@
  * (`classname::name`), so a row's failing id is read as a failing test rather than as stream noise. A
  * row that declares only the head run gets the same answer at the base, because the base leg is the
  * same ask of the same project and what the row asserts is the ASK.
+ *
+ * One drive answers ONE child, so a row that asks what a fix round did (#2989) states that child's
+ * hand too — `fixTurn` — and reads back the gate's leg counts. Those counts, not a stubbed verdict,
+ * are what distinguishes a re-gate from a re-grade: a round that was followed by a real re-gate paid
+ * for the roster's HEAD run again at the new head.
  */
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -16,6 +21,7 @@ import { execp } from "../../src/exec.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import { loadRun } from "../../src/lean/state.ts";
 import { withEnv } from "./env-scope.ts";
+import type { ChildTurn } from "./lean-direct-child-turn.ts";
 import { gitExec } from "./lean-direct-git.ts";
 import { ON_ISSUE, ON_SPEC_BODY, runDirectCase } from "./lean-direct-on-arm.ts";
 import { SOURCE_WRITE, suiteFilesOf } from "./lean-direct-rows.ts";
@@ -66,17 +72,53 @@ export const FULL = "pytest -q tests";
 
 export async function gate(
   answers: Partial<Record<Leg, Answer>>,
-  /** The row's own `.pi/work.json` words beside the harness default, and a base-commit
-   *  `.pi/worktree-setup` body for the rows whose base checkout must be provisioned. */
-  opts: { verify?: Record<string, string>; setupHook?: string } = {},
+  /** The row's own `.pi/work.json` words beside the harness default, a base-commit
+   *  `.pi/worktree-setup` body for the rows whose base checkout must be provisioned, and the fix
+   *  round's own child (#2989): the state the step's second seat is bought from. */
+  opts: {
+    verify?: Record<string, string>;
+    setupHook?: string;
+    /** What the project's command does on the rounds AFTER the attempt's own gate — the re-gate at the
+     *  head the fix round left (#2989). A row that asks whether the gate ran AGAIN states its answer
+     *  here: a repaired head reports its tests green, which is what makes the re-gate's verdict the
+     *  attempt's verdict's replacement rather than a copy of it. The same leg asked a SECOND time takes
+     *  this answer — the direct fold amends the attempt's commit, so the head is unchanged and only the
+     *  seat's bytes differ, and what a row means by "what the re-gate saw" is its own second ask. Absent
+     *  is the first row's answer again. */
+    after?: Partial<Record<Leg, Answer>>;
+    /** The fix round's child: what it leaves on the tree, or how it died. Absent is one child only —
+     *  the row that asks what no round bought. */
+    fixTurn?: ChildTurn;
+    /** Rounds the table had already billed when the visit started; the purse rows state their own. */
+    buildAttempts?: number;
+  } = {},
 ): Promise<{
   runs: string;
   verify: Record<string, unknown>;
   reloaded: Record<string, unknown>;
-  /** What the base checkout's runner was asked, once its report pair is taken out. */
+  /** The base checkout's runner invocations: its argv per ask, so a row counts the asks and reads
+   *  what the last one carried. */
   baseAsk: NarrowAsk;
+  /** Per-leg counts across the whole drive — the attempt's gate and any fix round's re-gate. The number
+   *  of gate PASSES a row asks about is `legs["fast@head"]`: the one leg every pass pays for exactly once
+   *  and no other part of a pass touches. */
+  legs: Partial<Record<Leg, number>>;
+  /** Per-leg counts over the rounds AFTER the attempt's own gate — what the re-gate paid for. A re-grade
+   *  (a step that recorded the first reading twice) leaves every count here at zero. The count is the
+   *  whole of the row's own `after` answers minus what the attempt's gate had already asked for, so a
+   *  row states what the re-gate SAW and this says whether it actually looked. A leg's count beyond its
+   *  first is also what says the gate ran AGAIN. */
+  legsAfter: Partial<Record<Leg, number>>;
   /** The gate's own roster figures, from the record the step persisted. */
   roster: Record<string, unknown>;
+  /** The direct step's outcome, as the engine recorded it (dispatch rows, head, reason). */
+  outcome: Record<string, unknown>;
+  /** Every brief the step's children were given, one per dispatch. */
+  prompts: string[];
+  /** The worktree the run owns — the seat's own tree, which its brief must name. */
+  wt: string;
+  /** The commit the branch holds when the visit ended. */
+  head: string;
 }> {
   const seen: Leg[] = [];
   /** The argv of every call the stub answered, in the order it saw them. */
@@ -90,6 +132,10 @@ export async function gate(
     const cwd = String(o.cwd);
     const kind = argv !== undefined ? "roster" : cmd === "lint" ? "fast" : "full";
     const leg = `${kind}@${cwd.endsWith("-base") ? "base" : "head"}` as Leg;
+    // How many times this leg has already been asked: the attempt's gate is the first pass at every
+    // leg, and everything from the second is the re-gate the fix round bought. Counted BEFORE the leg
+    // is recorded, or the attempt's own first ask would read as a re-gate's.
+    const passes = seen.filter((l) => l === leg).length;
     seen.push(leg);
     const a = answers[leg] ?? {};
     // A row that declares only the HEAD roster run is a red-head row: the base leg the gate then runs
@@ -97,8 +143,12 @@ export async function gate(
     // runner writes is whatever it writes, and the row's assertion is about the ASK, not the verdict.
     // A row that names `roster@base` keeps its own answer, which is what the fallback and absent-at-
     // base rows do.
+    // On the rounds after the attempt's own gate, the round's own answer comes first: the same leg
+    // asked at a head whose seat has repaired the source is a different run, and a row that says what
+    // the re-gate saw must be believed.
     const answered =
-      leg === "roster@base" && answers[leg] === undefined ? (answers["roster@head"] ?? {}) : a;
+      (passes > 0 ? opts.after?.[leg] : undefined) ??
+      (leg === "roster@base" && answers[leg] === undefined ? (answers["roster@head"] ?? {}) : a);
     // The gate's own parse rule: a roster report names each test `classname::name`, so a row that
     // asks for a head failure hands the id in THAT shape — a row naming a bare `a` gets the same
     // test the gate sees as `t::a`.
@@ -168,8 +218,9 @@ export async function gate(
     { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "1" },
     () =>
       runDirectCase({
-        turns: [{ writes: SOURCE_WRITE }],
+        turns: [{ writes: SOURCE_WRITE }, ...(opts.fixTurn === undefined ? [] : [opts.fixTurn])],
         directFirst: true,
+        ...(opts.buildAttempts === undefined ? {} : { buildAttempts: opts.buildAttempts }),
         telemetryGate: {
           verify: {
             fast: "lint",
@@ -206,17 +257,42 @@ export async function gate(
   // name too, so it is taken out before the tree is looked for.
   const treeWord = ask.find((w) => !REPORT_WORD.test(w) && w.endsWith("-base")) ?? "";
   const reportPath =
-    ask
-      .find((w) => REPORT_WORD.test(w))
-      ?.replace(/^--junit-?xml=/, "") ?? `tree-missing-report`;
+    ask.find((w) => REPORT_WORD.test(w))?.replace(/^--junit-?xml=/, "") ?? `tree-missing-report`;
   // What the base leg's own report named, taken from the last base ask the stub answered (a row that
   // fell back to the suite has the whole suite here; a narrowed row has exactly the ids it was handed).
   const baseNamed = baseReports.at(-1) ?? [];
+  // What the attempt's own gate asked for: the asks up to and including the first `fast@head`, the leg
+  // every gate pass pays for exactly once and no other part of a pass touches.
+  const firstPass: Partial<Record<Leg, number>> = {};
+  const firstFast = seen.indexOf("fast@head");
+  for (const leg of seen.slice(0, firstFast < 0 ? seen.length : firstFast + 1))
+    firstPass[leg] = (firstPass[leg] ?? 0) + 1;
+  const legs: Partial<Record<Leg, number>> = {};
+  for (const leg of seen) legs[leg] = (legs[leg] ?? 0) + 1;
+  // What the re-gate asked for, as a difference: a leg the attempt's gate also paid for is counted here
+  // only beyond what the attempt needed it for, so a row's `after` answer earns its own leg. `full@base`
+  // — which a red `full` always costs once — is not mistaken for a second gate pass, and a step that
+  // re-recorded the first reading without re-running anything leaves every figure here at zero.
+  // Each leg's asks beyond the attempt's own gate: what the re-gate asked, leg by leg. The direct fold
+  // amends the attempt's own commit — one commit per attempt is the mode's rule — so the head the re-gate
+  // judges is the head the attempt's gate judged, and a leg's count beyond what the first pass needed is
+  // evidence of a second gate pass and of nothing else.
+  const legsAfter: Partial<Record<Leg, number>> = {};
+  for (const leg of seen) legsAfter[leg] = Math.max(0, (legs[leg] ?? 0) - (firstPass[leg] ?? 0));
   const direct = of(ran.result.run.steps);
   return {
     runs: seen.join(" "),
     verify: direct,
+    legs,
+    legsAfter,
     reloaded: of(loadRun(ran.repoRoot, ON_ISSUE)?.steps),
+    outcome: (ran.result.run.steps.find((s) => s.state === "direct")?.outcome ?? {}) as Record<
+      string,
+      unknown
+    >,
+    prompts: ran.prompts,
+    wt: ran.wt,
+    head: ran.head,
     roster: (of(ran.result.run.steps).projectRoster ?? {}) as Record<string, unknown>,
     baseAsk: {
       argv: ask,
@@ -250,7 +326,9 @@ export function checkRow(
 ) {
   assert(
     r.verify.verdict === verdict,
-    `(${name}) verdict ${verdict} (got ${String(r.verify.verdict)}: ${String(r.verify.reason).replace(/\s*\n\s*/g, " | ").slice(0, 200)})`,
+    `(${name}) verdict ${verdict} (got ${String(r.verify.verdict)}: ${String(r.verify.reason)
+      .replace(/\s*\n\s*/g, " | ")
+      .slice(0, 200)})`,
   );
   assert(r.runs === runs, `(${name}) runs: ${runs} (got ${r.runs})`);
   assert(
@@ -258,7 +336,8 @@ export function checkRow(
     `(${name}) fullSatisfied ${String(full)} (got ${String(r.verify.fullSatisfied)})`,
   );
   assert(
-    saysSkipped(r) === (full === true) && (r.verify.fullSatisfiedBy !== undefined) === (full === true),
+    saysSkipped(r) === (full === true) &&
+      (r.verify.fullSatisfiedBy !== undefined) === (full === true),
     `(${name}) the reason and fullSatisfiedBy name a skip exactly when there was one`,
   );
 }

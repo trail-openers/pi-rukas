@@ -1,43 +1,90 @@
 /**
- * smoke-tests/test-lean-direct-regression-round — a red direct gate buys no fix round.
+ * smoke-tests/test-lean-direct-regression-round — a direct head's own red gate DOES buy one fix round,
+ * and the reds the roster cannot attribute buy none (#2989, superseding the #2748 retirement).
  *
- * The direct gate is red only on what the change itself broke: a tier red at head and green at the
- * base, a roster test the base passed, or a failing `command` criterion (a red already present at the
- * base is excused). A fix round on that red used to be bought once; bench cells c42–c48 had it fire
- * in 6 of 50 cells and help in none (issue #2748), so it is retired. A red gate is telemetry only:
- * one dispatch, the first head delivered with its red and its reason on the record.
+ * The row this file used to hold said the opposite: a red gate was telemetry only, because bench cells
+ * c42–c48 had a round fire in 6 of 50 cells and help in none. What that round was bought on is the
+ * difference. It fired on any red at all — a linter's line, a tier the base was already failing — and
+ * a round on a red nobody can name has nothing to fix. The step now buys a round ONLY on
+ * `DirectVerify.newlyFailing`, the roster's own set of tests that passed at the run's base commit and
+ * fail at the head, so the seat is sent the failures it caused and the round cannot fire on a tier that
+ * runs no per-test report at all.
+ *
+ * This row keeps the old lesson and states the new one together: the run with a BROKEN source is red
+ * on its own change and gets its one round; the run whose red the roster cannot name gets none; and in
+ * neither case does a round push, bill a second round, or cost the head.
  */
-import assert from "node:assert";
-import { readFileSync } from "node:fs";
-import { withEnv } from "./lib/env-scope.ts";
-import { runDirectCase } from "./lib/lean-direct-on-arm.ts";
-import { PROJECT_SUITE, suiteFilesOf } from "./lib/lean-direct-rows.ts";
+import { BROKEN, REPAIRED, driveGate } from "./lib/lean-direct-gate-driver.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
-const SUITE_TEST = "tests/retry_test.ts";
-/** The project's own check: green at the base (no file yet), red while the source says BROKEN. */
-const CHECKING_SUITE = { ...PROJECT_SUITE, fast: "! grep -q BROKEN src/retry.ts" };
-const BROKEN = { "src/retry.ts": "export const retry = () => 2; // BROKEN\n" };
-const FIXED = { "src/retry.ts": "export const retry = () => 2;\n" };
+const { assert, failures } = makeAssert();
 
-const ran = await withEnv(
-  { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0" },
-  () =>
-    runDirectCase({
-      turns: [{ writes: BROKEN }, { writes: FIXED }],
-      directFirst: true,
-      maxChildren: 3,
-      telemetryGate: { verify: CHECKING_SUITE, testDir: "tests" },
-      suiteFiles: suiteFilesOf(SUITE_TEST),
-    }),
-);
-const oc = ran.result.run.steps.find((s) => s.state === "direct")?.outcome;
-assert.equal(oc?.kind, "delivered");
-assert.equal(oc?.dispatches?.length, 1, "a red gate buys no round, though the purse has one");
-assert.equal(oc?.directVerify?.verdict, "red", "the red stands as telemetry");
-assert.match(String(oc?.directVerify?.reason), /verify\.fast/, "the red names its reason");
-assert.doesNotMatch(String(oc?.directVerify?.reason), /regression round/);
-assert.ok(readFileSync(`${ran.wt}/src/retry.ts`, "utf8").includes("BROKEN"), "first head's bytes");
-assert.equal(ran.prompts.length, 1, "no second brief was sent");
-console.log("  ✓ a red direct gate buys no round and delivers the first head with its red");
+// ── (1) A red the roster calls the run's own buys exactly one round, on the same worktree.
+{
+  // The round's hand repairs the source, so the RE-GATE reads green — which is exactly what a row
+  // about a bought round must see: the head ships, one round went out, and the record the step
+  // carried while deciding was the roster's own red (asserted on the brief the seat was handed).
+  const r = await driveGate({ turns: [{ writes: REPAIRED }] });
+  assert(r.kind === "delivered", "the head ships whatever the round achieves");
+  assert(r.dispatches === 2, "the attempt, then the one round the red bought");
+  assert(r.prompts.length === 2, "a second brief went out");
+  assert(
+    r.newlyFailing === undefined,
+    `(1) the record that ships is the GREEN re-gate's, which names nothing (${JSON.stringify(r.newlyFailing)})`,
+  );
+  assert(
+    /project roster: project tests that passed at the base commit now fail/.test(
+      r.prompts[1] ?? "",
+    ),
+    "the seat was told the roster's own newly-failing sentence",
+  );
+  assert(
+    new Set(r.prompts.map((p) => p.slice(0, 40))).size === 2,
+    "the round's brief is not the attempt's brief repeated",
+  );
+  assert(
+    /fixing the direct build of issue/.test(r.prompts[1] ?? ""),
+    "the round is briefed as a fix, on the same worktree",
+  );
+  console.log(
+    "  ✓ a red on the run's own change buys one fix round and delivers the head it leaves",
+  );
+}
 
-console.log("✓ test-lean-direct-regression-round");
+// ── (2) The bound is one round: a round whose own gate is still red buys no second.
+{
+  // The seat answers and leaves the marker standing — the round was bought, and it did not help.
+  const r = await driveGate({ turns: [{ writes: BROKEN }] });
+  assert(r.dispatches === 2, "the bound is one round, however unhelpful it was");
+  assert(r.kind === "delivered", "the head still ships, disclosed as red");
+  assert(r.prompts.length === 2, "no second brief followed the unhelpful round");
+  console.log("  ✓ a round that did not help is not followed by a second");
+}
+
+// ── (3) A red the roster cannot charge to the run buys nobody, and the head ships as it always did.
+{
+  // The build attempt writes the marker; the BASE commit's tree already carried it, so every test the
+  // head's run failed is one the base run failed too — the mainline authored it, the roster withholds
+  // its comparison, and there is no own-change set to brief a seat on. The head ships with its red on
+  // the record — the old behaviour, which these rows must not disturb.
+  const r = await driveGate({
+    turns: [],
+    // The base commit's source already carries the marker the project's test greps for.
+    brokenBase: true,
+    // The attempt has something to leave besides the marker the base already held: the fold will not
+    // deliver a commit that changes no file.
+    extra: "// shipped by this run\n",
+  });
+  assert(r.kind === "delivered", "the head ships with its red on the record");
+  assert(
+    r.newlyFailing === undefined,
+    `a red the roster cannot name names no own-change test (${JSON.stringify(r.newlyFailing)})`,
+  );
+  assert(r.dispatches === 1, "a red with no own-change set buys no round");
+  assert(r.prompts.length === 1, "no second brief was sent");
+  console.log("  ✓ a red the roster cannot name buys nobody and the head ships unchanged");
+}
+
+cleanupRoots();
+process.exit(failures() === 0 ? 0 : 1);
