@@ -386,7 +386,10 @@ export async function runDirectAttempt(
   // disclosed and ships as it always did: a round bought on a red nobody can name is the #2748 lesson.
   // The purse rule is the step's own: the table billed this visit's child, so a round is worth buying
   // only while a round is left, and the round is dispatched under the arms the attempt's child carried.
-  for (let round = 0; round < DIRECT_GATE_FIX_ROUNDS; round++) {
+  // The bound that caps the round, hoisted so the mutant that removes the round has exactly one site to
+  // edit (`lib/lean-direct-fix-mutants.ts`); the shipped behaviour is the loop running at most that many.
+  const rounds = DIRECT_GATE_FIX_ROUNDS;
+  for (let round = 0; round < rounds; round++) {
     const skip = directGateFixSkip(verify);
     if (skip !== undefined) {
       if (verify.verdict === "red") trace(`lean/direct: no fix round — the head's gate ${skip}`);

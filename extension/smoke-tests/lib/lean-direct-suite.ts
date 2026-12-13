@@ -37,7 +37,8 @@ export function suiteFile(rel: string): [string, string] {
  * roster (handed the checkout) both walk exactly the files the fold's rule calls tests.
  *
  * A report is written only when one was named: a stray file in the tree is a dirty tree, and a dirty
- * tree is a gate that judged nothing.
+ * tree is a gate that judged nothing. A leg the wall kills never reaches the write, which is the
+ * point: a cut roster has no verdict to report.
  */
 export function suiteScript(): string {
   return [
@@ -45,24 +46,34 @@ export function suiteScript(): string {
     'R="${2:-}"',
     'T="$(sed -n \'s/.*"testDir":"\\([^"]*\\)".*/\\1/p\' .pi/work.json 2>/dev/null)"',
     '[ -n "$T" ] || T=tests',
+    // The tests, run ONCE, their verdicts kept in one temp file. A runner that asked each test twice —
+    // once for the exit, once for the report — would double what a slow suite costs every roster leg,
+    // and a roster's per-test ask is already the slowest thing the gate does.
+    'V="$(mktemp)"',
     'FAILED=""',
     'for f in "$T"/*_test.ts; do',
     '  [ -f "$f" ] || continue',
-    '  /bin/sh "$f" >/dev/null 2>&1 || FAILED="yes"',
+    '  n="$(basename "$f")"',
+    '  if /bin/sh "$f" >/dev/null 2>&1; then',
+    '    printf "%s pass\\n" "$n" >> "$V"',
+    "  else",
+    '    printf "%s fail\\n" "$n" >> "$V"',
+    '    FAILED="yes"',
+    "  fi",
     "done",
     'if [ -n "$R" ]; then',
     '  printf "<testsuite>" > "$R"',
-    '  for f in "$T"/*_test.ts; do',
-    '    [ -f "$f" ] || continue',
-    '    n="$(basename "$f")"',
-    '    if /bin/sh "$f" >/dev/null 2>&1; then',
+    '  while read -r n v; do',
+    '    [ -n "$n" ] || continue',
+    '    if [ "$v" = pass ]; then',
     '      printf \'<testcase name="%s"/>\' "$n" >> "$R"',
     "    else",
     '      printf \'<testcase name="%s"><failure/></testcase>\' "$n" >> "$R"',
     "    fi",
-    "  done",
+    "  done < \"$V\"",
     '  printf "</testsuite>" >> "$R"',
     "fi",
+    'rm -f "$V"',
     '[ -z "$FAILED" ] || exit 1',
     "exit 0",
     "",

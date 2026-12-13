@@ -284,6 +284,18 @@ for (const { file, site, label, why } of ROOT_INTENTIONAL_SITES) {
     /cwd:\s*wt/.test(read("lean-direct-step.ts")),
     "canary: the direct attempt's child runs in the run's specify worktree (cwd: wt)",
   );
+  // #2989 — the one fix round a red own gate buys is a SECOND seat in the same file, and it repairs
+  // the bytes the attempt's child wrote, so it must run in, and may write only in, the run's own
+  // specify worktree. Anchored on the dispatch itself (the shape the #2751 rows established): a bare
+  // `/cwd:\s*wt/` in this file is satisfied by the attempt's seat alone and would pass vacuously if
+  // the round's seat lost its cwd and fell back to `process.cwd()` — the repo root, off-worktree.
+  const fixRound = read("lean-direct-step.ts");
+  assert(
+    /deps\.dispatch\(\s*\{\s*role: "developer",\s*prompt: directGateFixPrompt\([\s\S]{0,400}?cwd: wt,\s*\},\s*\{\s*writeFence: fence/.test(
+      fixRound,
+    ) && /const fence = directWriteFence\(wt, ctx\.repoRoot, ctx\.issue\)/.test(fixRound),
+    "canary: the own-gate fix round's child is pinned to the run's specify worktree (cwd: wt) and fenced by directWriteFence(wt, …) at the dispatch itself — not merely somewhere in the file",
+  );
   // #2751 — each regex is anchored on the dispatch itself, and the tree's name is pinned to what it is.
   const witness = read("lean-direct-proof-witness.ts");
   assert(

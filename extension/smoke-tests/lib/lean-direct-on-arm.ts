@@ -31,6 +31,7 @@ import { renderPiSpec } from "../../src/lean/spec.ts";
 import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
 import { type Outcome, type Step, leanStateFile } from "../../src/lean/state.ts";
 import { commitAsChild, writeAsChild, type ChildWrites } from "./lean-direct-rows.ts";
+import type { ChildTurn } from "./lean-direct-child-turn.ts";
 import type { DispatchResult, DispatchSpec } from "../../src/types.ts";
 import { foldCounters } from "./lean-direct-crash.ts";
 import { caseArms, childResult, collapsedReply, gateExec, recordingForge } from "./lean-direct-forge.ts";
@@ -83,23 +84,6 @@ export interface DirectCaseRun {
  * own verdicts. `resume` runs the engine a second time over the same state file, which is what makes
  * "a step that died mid-way re-decides" observable.
  */
-/** One dispatch's worth of the child's work, applied when the step asks for its child. */
-export interface ChildTurn {
-  /** Files this turn leaves in the tree, untracked and unstaged, as a real seat does. */
-  writes?: ChildWrites;
-  /** Files this turn COMMITTED itself — the state a real seat can also hand the fold, and the one
-   *  the fold's reset must undo. */
-  committed?: ChildWrites;
-  /** The child answered without writing anything; a kind is a real reply (`collapsedReply`). */
-  emptyAnswer?: boolean | "thinking" | "text";
-  /** The child's final turn's stop reason (`"length"`: cut at its output cap). */
-  stopReason?: string;
-  /** Git commands the child runs in the tree after its writes (amend, reset, detach). */
-  git?: string[][];
-  /** The child died: `ok:false`, with these fields. */
-  dies?: { killCause?: string; errorStop?: string };
-}
-
 export async function runDirectCase(opts: {
   /** One turn, or one turn per dispatch, in order; the last repeats if the step buys more. */
   turns: ChildTurn[];
@@ -149,6 +133,12 @@ export async function runDirectCase(opts: {
   baseTierGreen?: boolean;
   /** Files the harness itself puts on the base commit so the project has a suite to break. */
   suiteFiles?: string[];
+  /** Files the base commit carries as `path → contents`, beside the harness's own suite. A row whose
+   *  project reads the child's source plants the source and its test here, so the base commit is the
+   *  green the row's red is measured against (`lib/lean-direct-greped-suite.ts`). */
+  baseFiles?: Record<string, string>;
+  /** Paths among `baseFiles` the base commit must carry executable. */
+  baseExecutable?: string[];
   /** Text the issue carries beside its spec block. */
   issueProse?: string;
   /**
@@ -182,11 +172,15 @@ export async function runDirectCase(opts: {
                 : { testGlob: opts.telemetryGate.testGlob }),
             },
           },
-          ...(opts.suiteFiles === undefined
+          ...(opts.suiteFiles === undefined && opts.baseFiles === undefined
             ? {}
             : {
                 files: {
-                  ...Object.fromEntries(opts.suiteFiles.map(suiteFile)),
+                  ...Object.fromEntries((opts.suiteFiles ?? []).map(suiteFile)),
+                  // The files a row's project needs at its OWN commit: a suite that reads the child's
+                  // source must carry the source it reads and the test that reads it, or the base is not
+                  // the green the row's red is measured against.
+                  ...(opts.baseFiles ?? {}),
                   // A row that asks how the base checkout's RUNNER was addressed still needs its
                   // base checkout provisioned, so the hook it commits defaults to a no-op.
                   ...(opts.setupHook === undefined
@@ -196,7 +190,8 @@ export async function runDirectCase(opts: {
                 // A suite is executable or the tier cannot start it; the mode is part of the base
                 // commit, not a later chmod, because the gate runs the base's own checkout too.
                 executable: [
-                  ...opts.suiteFiles,
+                  ...(opts.suiteFiles ?? []),
+                  ...(opts.baseExecutable ?? []),
                   ...(opts.setupHook === undefined ? [] : [".pi/worktree-setup"]),
                 ],
               }),

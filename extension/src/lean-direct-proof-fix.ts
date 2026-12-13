@@ -221,6 +221,10 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     (gate?.verdict === "red" || (gate?.verdict === "unknown" && isNoPassReason(gate.reason))) &&
     !i.stopped()
   ) {
+    // The record re-read from git, not the same object again: the direct gate's own fix round can have
+    // folded bytes and re-gated since the record the review step loaded, and the loop's strict rule
+    // below ("the record must say the same verdict, at a head the gate itself judged") is only worth
+    // anything when it is asked of the record the state file holds NOW.
     const read = (await putBack(false)) === undefined ? await gateAt(i) : undefined;
     if (read?.verdict === gate.verdict && read.cut !== true && read.ids !== undefined)
       gate = { ...gate, ...(gate.verdict === "red" ? {} : { reason: read.reason }), ids: read.ids };
