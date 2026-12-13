@@ -24,7 +24,6 @@ import { withEnv } from "./env-scope.ts";
 import type { ChildTurn } from "./lean-direct-child-turn.ts";
 import { gitExec } from "./lean-direct-git.ts";
 import { ON_SPEC_BODY, runDirectCase } from "./lean-direct-on-arm.ts";
-import { gateExec } from "./lean-direct-forge.ts";
 import { suiteFilesOf } from "./lean-direct-rows.ts";
 
 const real = await import("../../src/lean/verify-roster.ts");
@@ -72,8 +71,6 @@ export interface ScriptedGateRun {
   newlyFailing?: string[];
   /** The first tier the gate judged red at head and green at base — what the fix round's brief leads with. */
   tierRed?: { name: string; reason: string };
-  /** The gate's record, as the step's own return value holds it — before the record builder's rules. */
-  gateRecord?: Record<string, unknown>;
   /** How many ids the ROSTER named, before the record's own cap cut them. */
   rosterFailedNamed?: number;
   /** The gate's `full` leg was skipped as covered by the roster, so only `fast` ran as a tier. */
@@ -109,10 +106,10 @@ export async function scriptedGate(o: {
   /** The project's own verify config, as the row's `.pi/work.json` would carry it. The default is the
    *  scripted-true pair every roster row here runs against. */
   verify?: Record<string, string>;
-  /** Answer the project's tier commands GREEN in the base probe's own checkout, so a red tier at head
-   *  is the run's judgement rather than an excuse the mainline authored. The gate's baseline probe asks
-   *  its tier in a `<repo>/.worktrees/lean-<issue>-baseline-base` checkout, whose name is this module's
-   *  to know and cannot be guessed from the row. */
+  /** Answer the project's tier commands GREEN in the base probe's own throwaway checkout, so a red tier at
+   *  head is the run's judgement rather than an excuse the mainline authored. This is `runDirectCase`'s
+   *  `baseTierGreen`: it wraps the gate's executor in `gateExec`, the harness's one answer to "was the
+   *  tier green where the base was checked out". A row that buys a round on a tier always asks for it. */
   tierGreenAtBase?: boolean;
   /** The base probe's own answer, read off `baseTierGreen`. */
   /** The fix round's re-gate answers the tier's confirmation run green, so the round's head reads as
@@ -122,37 +119,39 @@ export async function scriptedGate(o: {
   buildAttempts?: number;
 }): Promise<ScriptedGateRun> {
   scripted = o.roster as unknown as ProjectRosterOutcome;
-  // Rows that bring their own scripted roster own what the base saw, by stating the roster's `baseFailed`
-  // list; they leave `baseTierGreen` off, and their base legs go where their rig sends them.
+  // The rows that bring their own scripted roster own what the base saw through the roster's `baseFailed`
+  // list; a row that buys a round on a tier asks for the tier's own base probe to answer green.
   const baseGreen = o.tierGreenAtBase === true;
-  let gateRecordSeen: Record<string, unknown> | undefined;
-  // The re-gate's own tier answer: the confirmation run of the round's head exits 0, which is what
-  // tells the gate the round repaired the tier. A base arm never counts toward it.
-  let asks = 0;
+  // The rig answers the project's commands the way the driver's own stub does: a leg is red by REJECTING
+  // with a numeric `code` (what `execp` does for a non-zero exit) and green by RESOLVING with one
+  // (`code: 0`). Resolving without a code is not green — it is the shape of a kill or an overflow, which
+  // the gate reads as "nobody observed the work" and records as a refusal, not a verdict.
+  //
+  // The tier's asks come in a fixed order, so the count says which one this is. The gate runs TWICE per
+  // round (the attempt's gate, then the re-gate after the fold), and each pass asks a red tier twice —
+  // its run, then the confirmation that decides whether the red repeats:
+  //   1, 3  the tier at head, and its flake confirmation → red. A clean confirmation excuses the tier as
+  //         a flake, the gate never reaches its base probe, and the red is never attributed.
+  //   2, 4  the base probe's ask → green, which is what makes the head's red the RUN'S (`gateExec` answers
+  //         this one and this executor never sees it; counted here because it is the tier's third ask).
+  //   5     the re-gate's run at the head the round left → clean, which is the round's repair.
+  // Counting the tier's own asks (not the tree) is what separates them: the fixture's git cannot provision
+  // the probe's checkout, so the probe never reaches this executor.
+  let tierAsks = 0;
   const exec = async (cmd: string, opts: Record<string, unknown> = {}): Promise<unknown> => {
     if (cmd === "git") return gitExec(cmd, opts);
     await new Promise((r) => setTimeout(r, 10));
-    if (o.repairedTier === true && ++asks > 2) return { stdout: "repaired\n", stderr: "" };
-    // The rows that ask for a tier's red name the command themselves, so only THAT command reds: a
-    // tier the row did not name stays green, which is what leaves a roster or command leg to judge.
-    if (o.tierOut !== undefined && cmd !== o.verify?.fast) return { stdout: "", stderr: "" };
+    // Only the command the row named reds — the tier whose tail the brief must carry. Every other leg
+    // (the `full` tier, the roster's runner) answers green, so the tier is the ONLY red the gate sees.
+    if (o.tierOut === undefined || cmd !== o.verify?.fast)
+      return { code: 0, stdout: "", stderr: "" };
+    // The fifth ask of the tier is the re-gate's, at the head the fix round left: clean, because the
+    // round's child repaired the tier. Everything before it is the attempt's gate judging the same red.
+    if (++tierAsks === 5) return { code: 0, stdout: "repaired\n", stderr: "" };
     // A red tier prints what it died of: the gate's tail is built from the stream, so a red whose
     // output is empty is a red the gate cannot say anything about.
-    return throwTier(o.tierOut ?? `${cmd}: refused`);
+    return throwTier(o.tierOut);
   };
-  // A tier's red is only the RUN's if the gate's own baseline probe passes it at the base, so a row that
-  // buys a round on a tier asks for green there. `gateExec` is the harness's one answer to that question
-  // — the probe's tree is a checkout the fixture's git cannot provision on request.
-  const gateExecutor = baseGreen
-    ? (gateExec({ exec: exec as never }) as unknown as (
-        cmd: string,
-        opts?: Record<string, unknown>,
-      ) => Promise<unknown>)
-    : exec;
-  // The gate's own answer, read off the same object the step's return carries: what the record BUILDER
-  // kept is a separate question from what the gate judged, and a row that asks about the tier needs the
-  // two of them rather than one collapsed into the other.
-  let gateRecord: Record<string, unknown> | undefined;
   const ran = await withEnv(
     { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "1" },
     () =>
@@ -171,15 +170,19 @@ export async function scriptedGate(o: {
           testDir: "tests",
         },
         telemetry: {
-          exec: gateExecutor,
+          exec,
           loadConfig: (root: string, base: string) => loadWorkConfig(execp, root, base),
           fetchIssueBody: async () => ON_SPEC_BODY,
         },
+        // The harness's one answer to "was this tier green where the base was checked out": `runDirectCase`
+        // wraps the gate's executor in `gateExec`, which answers the probe's own checkout green and lets
+        // every other ask through to `exec` above. Without it a tier's red has no base reading, and the
+        // gate can neither excuse it nor charge it to the run.
+        ...(baseGreen ? { baseTierGreen: true } : {}),
         suiteFiles: suiteFilesOf("tests/retry_test.ts"),
       }),
   );
   scripted = undefined;
-  gateRecord = gateRecordSeen;
   const steps = ran.result.run.steps;
   const oc = steps.find((s) => s.state === "direct")?.outcome;
   return {
@@ -190,7 +193,6 @@ export async function scriptedGate(o: {
     reason: oc?.directVerify?.reason,
     newlyFailing: oc?.directVerify?.newlyFailing,
     tierRed: oc?.directVerify?.tierRed,
-    gateRecord,
     rosterFailedNamed: (oc?.projectRoster as { failed?: unknown } | undefined)?.failed as
       | number
       | undefined,

@@ -18,8 +18,8 @@ import { DIRECT_GATE_FIX_ROUNDS } from "../src/lean-direct-step.ts";
 import {
   REPAIRED,
   type ScriptedRoster,
-  scriptedGate,
   mockFired,
+  scriptedGate,
 } from "./lib/lean-direct-rows-scripted.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
@@ -40,8 +40,6 @@ const GREEN_ROSTER: Record<string, unknown> = {
 };
 
 // ── (1) A red tier and 100+ unrelated roster ids: ONE round, and the tier's tail leads the brief (AC1, AC2).
-{
-
 {
   // The shape the issue was filed on: one tier (a type check) red at head and green at base, beside a
   // roster that reds over a hundred tests the base run passed. The tier is the signal and the names are
@@ -73,9 +71,11 @@ const GREEN_ROSTER: Record<string, unknown> = {
     mockFired() && r.verdict === "red" && r.tierRed?.name === "fast",
     `(1) the tier's red is a judgement the gate attributes to one tier (${String(r.verdict)}, ${JSON.stringify(r.tierRed?.name)}, roster read ${String(mockFired())})`,
   );
+  // The brief carries the record's capped list, so the row's claim is that list plus the marker saying a
+  // longer one stood behind it — not a hundred names past the cap the record itself enforces.
   assert(
-    (r.newlyFailing?.length ?? 0) > 100,
-    `(1) the roster reds over a hundred unrelated tests (${String(r.newlyFailing?.length)})`,
+    (r.newlyFailing?.length ?? 0) > 0 && r.newlyFailingTruncated === true,
+    `(1) the roster reds over a hundred unrelated tests (${String(r.newlyFailing?.length)} briefed, cut ${String(r.newlyFailingTruncated)})`,
   );
   assert(
     r.dispatches === 1 + DIRECT_GATE_FIX_ROUNDS,
@@ -121,9 +121,6 @@ const GREEN_ROSTER: Record<string, unknown> = {
   console.log(
     "  ✓ a red project tier buys the round, briefed with its tail ahead of any id, ids or none",
   );
-}
-
-/** A roster whose head run failed nothing — the tier is the only red it can show. */
 }
 
 cleanupRoots();

@@ -92,7 +92,12 @@ export function recordingForge(
  *  without running. A roster run is the only base call that carries an `argv` (its rendered report
  *  command), so a call with one goes through to the case's own executor. Without that, the wrapper
  *  swallows the roster's base run and no row can observe what the base's runner was asked for. */
-function isBaseProbeCall(o: Record<string, unknown> | undefined): boolean {
+function isBaseProbeCall(cmd: string, o: Record<string, unknown> | undefined): boolean {
+  // Only the tier the probe runs is answered; every git call the probe itself makes (`worktree add`, the
+  // dependency links, the teardown) goes to the case's executor. A git call swallowed here means the
+  // throwaway checkout is never created, and the tier inside it is answered green where no child ran —
+  // which reads to the gate exactly like a base that passed the tier.
+  if (cmd === "git") return false;
   if ((o as { argv?: unknown })?.argv !== undefined) return false;
   return String((o as { cwd?: string })?.cwd ?? "").includes("-base");
 }
@@ -114,7 +119,7 @@ export function gateExec<E>(telemetry: {
   return ((cmd: string, o?: Record<string, unknown>) =>
     cmd === "git"
       ? inner(cmd, o)
-      : isBaseProbeCall(o)
+      : isBaseProbeCall(cmd, o)
         ? Promise.resolve({ stdout: "the base tier is green\n" })
         : inner(cmd, o)) as unknown as E;
 }

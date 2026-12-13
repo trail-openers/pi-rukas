@@ -44,9 +44,11 @@ const EXTENSION = join(fileURLToPath(new URL("..", import.meta.url)), "..");
 /** The gate's record: where the roster's own newly-failing set is attached, or withheld. */
 const RECORD_TAKEAWAY = "          newlyFailing: own.slice(0, NEWLY_FAILING_MAX),";
 const RECORD_TAKEAWAY_TO = "          newlyFailing: [],";
-/** The rule that says which red buys nobody, gutted so the step asks no question of the record. */
+/** The rule that says which red buys nobody, gutted so the step asks no question of the record. It names
+ *  both oracles the round can be bought on — the roster's own newly-failing set, and the one tier the
+ *  base passed — so the mutant removes the whole decision, not half of it. */
 const FIX_RULE =
-  '  if ((verify.newlyFailing?.length ?? 0) === 0)\n    return "its red gate names no test the base commit passed";';
+  '  if ((verify.newlyFailing?.length ?? 0) === 0 && verify.tierRed === undefined)\n    return "its red gate names no test the base commit passed";';
 const FIX_RULE_TO = "  // mutant: the round is bought on any red";
 
 /** Where each mutant's edit lands, as a path inside the copy. */
