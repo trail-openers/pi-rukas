@@ -6,7 +6,8 @@
  * `command.ts`): `true` drops the record and a fresh run begins under the lock. `run-opts.ts`
  * states what the flag means to the caller; this is the rule.
  */
-import { type LeanRun, isTerminal } from "./state.ts";
+import type { LeanRun } from "./state.ts";
+import { isTerminal } from "./state.ts";
 
 /**
  * A `--restart` asked against a run that has not finished. A TYPE, not a message: the
@@ -20,15 +21,22 @@ export class LeanRestartRefusal extends Error {
   override readonly name = "LeanRestartRefusal";
 }
 
+/** Does this record answer for itself: terminal, and stamped with the result it ended on? */
+function stampEarned(run: LeanRun): boolean {
+  return run.result !== undefined && isTerminal(run.state);
+}
+
 /**
  * The restart arm of the `isStale` question, ORed in beside the other stale rules by the caller:
  * `false` without the flag (nothing to say), `true` for a finished record (drop it — the fresh
  * run replaces it on the first `saveRun`), and a {@link LeanRestartRefusal} for a record still
  * in flight. Judged on the SNAPSHOT state, where a finished run's `result` is stamped beside it.
+ * `startLeanRun` asks it with the record's DERIVED position in place, so one judgement answers
+ * both entries: replay the verdict, supersede it, or refuse.
  */
 export function restartSupersedes(run: LeanRun, restart: boolean | undefined): boolean {
   if (restart !== true) return false;
-  if (isTerminal(run.state)) return true;
+  if (stampEarned(run)) return true;
   throw new LeanRestartRefusal(
     `--restart needs a finished run, but issue ${String(
       run.issue,
