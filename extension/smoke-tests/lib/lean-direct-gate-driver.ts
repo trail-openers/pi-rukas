@@ -241,6 +241,10 @@ export async function driveGate(o: {
   /** Bytes the build attempt leaves in a file of its own, so a broken-base row has something to fold
    *  beyond the marker the base commit already held. */
   extra?: string;
+  /** What the base probe's own throwaway checkout answers for a tier — green unless the row says the
+   *  mainline was red there too. `false` is the shape a tier the run broke takes: the base excuses it,
+   *  so the gate charges the red to this run and the fix round can be bought on it. */
+  baseTierGreen?: boolean;
 }): Promise<DrivenGate> {
   const greped = o.suiteFiles === undefined && o.verify === undefined;
   const ran = await withEnv(
@@ -268,6 +272,7 @@ export async function driveGate(o: {
           testDir: "tests",
         },
         telemetry: telemetryOver(realExec),
+        ...(o.baseTierGreen === undefined ? {} : { baseTierGreen: o.baseTierGreen }),
         ...(o.suiteFiles === undefined
           ? { suiteFiles: suiteFilesOf("tests/retry_test.ts") }
           : { suiteFiles: o.suiteFiles }),

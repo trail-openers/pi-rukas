@@ -22,9 +22,15 @@
  * project's real suite: a stubbed leg never notices a clock, and a row about either must have its red
  * come from bytes rather than from an answer.
  *
+/**
  * The capped list and its truncation marker are the sibling file's rows
  * (`test-lean-direct-own-gate-fix-record.ts`): the roster's own name caps are what set that marker, and
  * only a scripted roster can sit at them.
+ *
+ * A red project tier — the rows that buy the round on a tier's own words rather than on test ids — are the
+ * sibling's rows (`test-lean-direct-own-gate-fix-tier.ts`): that rig scripts the roster through
+ * `mock.module`, which rewrites `buildProjectRoster` for the WHOLE process, and a process whose roster
+ * builder is mocked cannot also run the rows here, whose red comes from the report the harness wrote.
  */
 import { directVerifyProblem } from "../src/lean-direct-fields.ts";
 import { DIRECT_GATE_FIX_ROUNDS } from "../src/lean-direct-step.ts";
