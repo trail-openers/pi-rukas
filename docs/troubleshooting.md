@@ -4860,3 +4860,25 @@ told the bound up front, so its criteria fit. An operator-authored criterion is 
 and is never rewritten, so one over the bound keeps dropping the block, as intended. Source:
 `extension/src/plan-pi-spec.ts`; pinned by
 `extension/smoke-tests/test-plan-pi-spec-overlong.ts`.
+
+### Symptom: a compacted ticket's first comment shows the full spec in a plain text fence
+
+**Symptom:** a `/plan` ticket filed over `PI_ENSEMBLE_PLAN_BODY_BYTES` has a compact body carrying
+the `pi-spec v1` block, and its first comment — the line above it says that is the full spec — shows
+the complete spec inside a fence whose info string is a plain text label rather than `pi-spec v1`.
+It looks like a relabelled, and therefore unreadable, copy of the contract.
+
+**Cause:** the label is what makes the ticket readable at all. lean counts live `pi-spec v1` blocks
+over the issue body AND its comments and refuses an issue carrying more than one, so a copy that
+opened the contract fence would leave a compacted ticket not ready until somebody hand-edited it.
+The compaction rewrites the fence's info string and nothing else — every criterion, every byte of the
+problem and the whole fenced run survive — so the compact body holds the one live block lean reads
+and the comment reads as prose. The label is chosen for that inertness by one constant,
+`PI_SPEC_OVERFLOW_INFO` in `extension/src/lean/spec.ts`.
+
+**Fix:** nothing to do. Do not relabel the fence back to a spec opener — that recreates the refusal
+this shape exists to avoid, and the next compaction relabels it again. To re-read the full spec, read
+the issue's first comment: it is the complete drafted text, and the body's pointer line names it. The
+same label applies to a drafted example that quotes the block format. Source:
+`extension/src/lean/spec.ts` and `extension/src/plan-body-budget.ts`; pinned by
+`extension/smoke-tests/test-plan-overflow-spec-fence.ts`.
