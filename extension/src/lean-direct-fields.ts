@@ -16,6 +16,7 @@
  */
 import { isFullCommitSha } from "./commit-sha.ts";
 import {
+  ROSTER_PATH_MAX_CHARS,
   commandCriteriaProblem,
   commandNotRunnableProblem,
   validatedCommandCriteria,
@@ -60,16 +61,16 @@ export function directVerifyProblem(value: unknown): string | undefined {
     return "outcome directVerify.fullSatisfiedBy must be identical or covering";
   if (v.legSeconds !== undefined && !isSeconds(v.legSeconds))
     return "outcome directVerify.legSeconds must map leg names to non-negative seconds";
-  // The newly-failing list is the fix round's brief, so it is judged like the reason it travels with:
-  // every name is a string that carries no control character, and the list is capped.
+  // The newly-failing list is the fix round's brief, so it is judged like the roster names it came from:
+  // every name is bounded text carrying no control character, and the list is capped.
   if (v.newlyFailing !== undefined) {
     if (!Array.isArray(v.newlyFailing))
       return "outcome directVerify.newlyFailing must be a string[]";
     if (v.newlyFailing.length > NEWLY_FAILING_MAX)
       return `outcome directVerify.newlyFailing must hold at most ${String(NEWLY_FAILING_MAX)} entries`;
     for (const name of v.newlyFailing as unknown[]) {
-      if (typeof name !== "string" || name === "" || /\p{Cc}/u.test(name))
-        return "outcome directVerify.newlyFailing entry must be a non-empty string with no control character";
+      const problem = directNameProblem(name);
+      if (problem !== undefined) return `outcome directVerify.newlyFailing entry ${problem}`;
     }
   }
   if (v.newlyFailingTruncated !== undefined && typeof v.newlyFailingTruncated !== "boolean")
@@ -259,9 +260,21 @@ export interface DirectVerifyRecord extends DirectVerifyMeasures {
   newlyFailingTruncated?: boolean;
 }
 
-/** A roster-name list as {@link buildDirectVerify} may carry it: an array of non-empty strings. A name
- *  may hold a space (a parameterised case), so this is not the file-name rule the roster's own fields
- *  are held to — the control characters a brief must not carry are refused by the loader above. */
+/** A roster-name list as {@link buildDirectVerify} may carry it — the same names {@link directVerifyProblem}
+ *  admits, so the builder cannot keep an entry the loader would have refused. */
 function isNameList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((n) => typeof n === "string" && n !== "");
+  return Array.isArray(value) && value.every((n) => directNameProblem(n) === undefined);
+}
+
+/** Why one newly-failing name is not one the record may carry, or `undefined`. A name may hold a space (a
+ *  parameterised case), so this is not the file-name rule the roster's own fields are held to; the control
+ *  characters and the length the brief must not carry are the roster's own ({@link ROSTER_PATH_MAX_CHARS}),
+ *  stated here so the loader and the builder refuse the same entry. */
+function directNameProblem(name: unknown): string | undefined {
+  if (typeof name !== "string") return "must be a string";
+  if (name === "") return "must not be empty";
+  if (/\p{Cc}/u.test(name)) return "must not contain a control character";
+  if (name.length > ROSTER_PATH_MAX_CHARS)
+    return `must be at most ${String(ROSTER_PATH_MAX_CHARS)} characters`;
+  return undefined;
 }

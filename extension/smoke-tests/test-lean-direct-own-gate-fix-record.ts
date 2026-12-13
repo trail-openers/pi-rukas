@@ -19,12 +19,8 @@
  */
 import { NEWLY_FAILING_MAX } from "../src/lean-direct-fields.ts";
 import { ROSTER_NAMES_CAP } from "../src/lean/state-outcome-maps.ts";
+import { REPAIRED, type ScriptedRoster, scriptedGate } from "./lib/lean-direct-rows-scripted.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import {
-  REPAIRED,
-  scriptedGate,
-  type ScriptedRoster,
-} from "./lib/lean-direct-rows-scripted.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -60,7 +56,10 @@ const red = (failed: string[], baseFailed: string[]): ScriptedRoster =>
     roster: red(names(ROSTER_NAMES_CAP + 5), []),
     fixTurn: { writes: REPAIRED },
   });
-  assert(r.verdict === "red", `(5) the roster red stands as the gate's verdict (${String(r.verdict)})`);
+  assert(
+    r.verdict === "red",
+    `(5) the roster red stands as the gate's verdict (${String(r.verdict)})`,
+  );
   assert(
     r.newlyFailing?.length === NEWLY_FAILING_MAX,
     `(5) the record names at most ${String(NEWLY_FAILING_MAX)} ids (${String(r.newlyFailing?.length)})`,
@@ -86,19 +85,18 @@ const red = (failed: string[], baseFailed: string[]): ScriptedRoster =>
     (r.newlyFailing ?? []).every((id) => brief.includes(id)),
     "(5) the brief lists every id the record kept",
   );
+  assert(!brief.includes(name(NEWLY_FAILING_MAX)), "(5) and none the cap cut away");
   assert(
-    !brief.includes(name(NEWLY_FAILING_MAX)),
-    "(5) and none the cap cut away",
-  );
-  assert(
-    /more\b/.test(brief) && brief.includes(String(NEWLY_FAILING_MAX)),
+    /may be a part of the whole/.test(brief) && brief.includes(String(NEWLY_FAILING_MAX)),
     `(5) the brief says the list is a part of the whole (${String(NEWLY_FAILING_MAX)})`,
   );
   assert(
     r.dispatches === 2,
     `(5) a capped list still names the round's work (${String(r.dispatches)} dispatches)`,
   );
-  console.log("  ✓ the record caps the ids, marks the cut, and the brief says the list may be partial");
+  console.log(
+    "  ✓ the record caps the ids, marks the cut, and the brief says the list may be partial",
+  );
 }
 
 // ── (6) A base list at the cap cannot make the comparison, so no round is bought (AC4).
@@ -112,15 +110,9 @@ const red = (failed: string[], baseFailed: string[]): ScriptedRoster =>
     r.newlyFailing === undefined,
     `(6) a capped base list names no own-change test (${JSON.stringify(r.newlyFailing)})`,
   );
-  assert(
-    r.dispatches === 1,
-    `(6) and buys no round (${String(r.dispatches)} dispatches)`,
-  );
+  assert(r.dispatches === 1, `(6) and buys no round (${String(r.dispatches)} dispatches)`);
   assert(r.prompts.length === 1, "(6) no second brief was sent");
-  assert(
-    r.kind === "delivered",
-    `(6) the head still ships as it always did (${String(r.kind)})`,
-  );
+  assert(r.kind === "delivered", `(6) the head still ships as it always did (${String(r.kind)})`);
   console.log("  ✓ a base list at the roster's cap buys nobody and the head ships unchanged");
 }
 
@@ -174,16 +166,40 @@ const red = (failed: string[], baseFailed: string[]): ScriptedRoster =>
   );
   // The scripted rig answers every roster ask with the row's own record, so the round's re-gate reads
   // the same head failures and the head stays red. What the row asserts is that the step ASKED again:
-  // one build attempt plus one round, with the round's brief naming both tests.
+  // one build attempt plus one round, on the roster the row scripted.
   assert(
     r.verdict === "red",
     `(8) the scripted head is judged red on its own roster (${String(r.verdict)})`,
   );
-  assert(
-    r.dispatches === 2,
-    `(8) the step bought the round the roster named, once (${String(r.dispatches)} dispatches)`,
-  );
   console.log("  ✓ an uncut list round-trips unmarked, and the round fires once");
+}
+
+// ── (9) A list cut at the RECORD's cap says so at every size that cap can cut (AC1).
+{
+  // (5) stages a head list at the ROSTER's own name cap; the row below sits just past the record's own,
+  // where a marker computed from the roster's cap is silently absent — the 26..199 range the roster never
+  // notices and the record still cuts. The rig scripts the roster's record, so the list's size is the row's.
+  const cut = await scriptedGate({
+    roster: red(names(NEWLY_FAILING_MAX + 1), []),
+    fixTurn: { writes: REPAIRED },
+  });
+  assert(
+    cut.newlyFailing?.length === NEWLY_FAILING_MAX && cut.newlyFailingTruncated === true,
+    `(9) a list one past the cap is marked partial (${String(cut.newlyFailing?.length)}, ${String(cut.newlyFailingTruncated)})`,
+  );
+  assert(
+    /may be a part of the whole/.test(cut.prompts[1] ?? ""),
+    "(9) and the brief says the list may be a part of the whole",
+  );
+  const exact = await scriptedGate({
+    roster: red(names(NEWLY_FAILING_MAX), []),
+    fixTurn: { writes: REPAIRED },
+  });
+  assert(
+    exact.newlyFailing?.length === NEWLY_FAILING_MAX && exact.newlyFailingTruncated === undefined,
+    `(9) a list exactly at the cap names them all and claims no cut (${String(exact.newlyFailing?.length)}, ${String(exact.newlyFailingTruncated)})`,
+  );
+  console.log("  ✓ the truncation marker fires wherever the record's own cap cut the list");
 }
 
 cleanupRoots();

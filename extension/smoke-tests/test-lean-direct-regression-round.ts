@@ -14,14 +14,11 @@
  * on its own change and gets its one round; the run whose red the roster cannot name gets none; and in
  * neither case does a round push, bill a second round, or cost the head.
  */
-import assert from "node:assert";
-import {
-  BROKEN,
-  REPAIRED,
-  driveGate,
-} from "./lib/lean-direct-gate-driver.ts";
-import { SOURCE } from "./lib/lean-direct-greped-suite.ts";
+import { BROKEN, REPAIRED, driveGate } from "./lib/lean-direct-gate-driver.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
+
+const { assert, failures } = makeAssert();
 
 // ── (1) A red the roster calls the run's own buys exactly one round, on the same worktree.
 {
@@ -29,39 +26,39 @@ import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
   // about a bought round must see: the head ships, one round went out, and the record the step
   // carried while deciding was the roster's own red (asserted on the brief the seat was handed).
   const r = await driveGate({ turns: [{ writes: REPAIRED }] });
-  assert.equal(r.kind, "delivered", "the head ships whatever the round achieves");
-  assert.equal(r.dispatches, 2, "the attempt, then the one round the red bought");
-  assert.equal(r.prompts.length, 2, "a second brief went out");
-  assert.equal(
-    r.newlyFailing,
-    undefined,
+  assert(r.kind === "delivered", "the head ships whatever the round achieves");
+  assert(r.dispatches === 2, "the attempt, then the one round the red bought");
+  assert(r.prompts.length === 2, "a second brief went out");
+  assert(
+    r.newlyFailing === undefined,
     `(1) the record that ships is the GREEN re-gate's, which names nothing (${JSON.stringify(r.newlyFailing)})`,
   );
-  assert.match(
-    r.prompts[1] ?? "",
-    /project roster: project tests that passed at the base commit now fail/,
+  assert(
+    /project roster: project tests that passed at the base commit now fail/.test(
+      r.prompts[1] ?? "",
+    ),
     "the seat was told the roster's own newly-failing sentence",
   );
-  assert.equal(
-    new Set(r.prompts.map((p) => p.slice(0, 40))).size,
-    2,
+  assert(
+    new Set(r.prompts.map((p) => p.slice(0, 40))).size === 2,
     "the round's brief is not the attempt's brief repeated",
   );
-  assert.match(
-    r.prompts[1] ?? "",
-    /fixing the direct build of issue/,
+  assert(
+    /fixing the direct build of issue/.test(r.prompts[1] ?? ""),
     "the round is briefed as a fix, on the same worktree",
   );
-  console.log("  ✓ a red on the run's own change buys one fix round and delivers the head it leaves");
+  console.log(
+    "  ✓ a red on the run's own change buys one fix round and delivers the head it leaves",
+  );
 }
 
 // ── (2) The bound is one round: a round whose own gate is still red buys no second.
 {
   // The seat answers and leaves the marker standing — the round was bought, and it did not help.
   const r = await driveGate({ turns: [{ writes: BROKEN }] });
-  assert.equal(r.dispatches, 2, "the bound is one round, however unhelpful it was");
-  assert.equal(r.kind, "delivered", "the head still ships, disclosed as red");
-  assert.equal(r.prompts.length, 2, "no second brief followed the unhelpful round");
+  assert(r.dispatches === 2, "the bound is one round, however unhelpful it was");
+  assert(r.kind === "delivered", "the head still ships, disclosed as red");
+  assert(r.prompts.length === 2, "no second brief followed the unhelpful round");
   console.log("  ✓ a round that did not help is not followed by a second");
 }
 
@@ -79,17 +76,15 @@ import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
     // deliver a commit that changes no file.
     extra: "// shipped by this run\n",
   });
-  assert.equal(r.kind, "delivered", "the head ships with its red on the record");
-  assert.equal(
-    r.newlyFailing,
-    undefined,
+  assert(r.kind === "delivered", "the head ships with its red on the record");
+  assert(
+    r.newlyFailing === undefined,
     `a red the roster cannot name names no own-change test (${JSON.stringify(r.newlyFailing)})`,
   );
-  assert.equal(r.dispatches, 1, "a red with no own-change set buys no round");
-  assert.equal(r.prompts.length, 1, "no second brief was sent");
+  assert(r.dispatches === 1, "a red with no own-change set buys no round");
+  assert(r.prompts.length === 1, "no second brief was sent");
   console.log("  ✓ a red the roster cannot name buys nobody and the head ships unchanged");
 }
 
 cleanupRoots();
-console.log("✓ test-lean-direct-regression-round");
-process.exit(0);
+process.exit(failures() === 0 ? 0 : 1);

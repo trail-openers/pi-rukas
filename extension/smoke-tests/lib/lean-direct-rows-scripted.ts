@@ -21,10 +21,10 @@ import { execp } from "../../src/exec.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import type { ProjectRosterOutcome } from "../../src/lean/verify-roster.ts";
 import { withEnv } from "./env-scope.ts";
+import type { ChildTurn } from "./lean-direct-child-turn.ts";
 import { gitExec } from "./lean-direct-git.ts";
 import { ON_SPEC_BODY, runDirectCase } from "./lean-direct-on-arm.ts";
-import type { ChildTurn } from "./lean-direct-child-turn.ts";
-import { SOURCE_WRITE, suiteFilesOf } from "./lean-direct-rows.ts";
+import { suiteFilesOf } from "./lean-direct-rows.ts";
 
 const real = await import("../../src/lean/verify-roster.ts");
 /** The roster the next drive answers with; `undefined` is the production read. */
@@ -60,8 +60,6 @@ export interface ScriptedGateRun {
   /** The same record read back out of the state file. */
   reloaded: Record<string, unknown>;
   prompts: string[];
-  /** How many times the gate paid for the roster's HEAD run — a re-gate is a second one. */
-  headRuns: number;
 }
 
 /** The source the build attempt leaves; the fix round's answer is the row's. */
@@ -72,21 +70,22 @@ export const REPAIRED = { "src/retry.ts": "export const retry = () => 2;\n" };
  * Drive one visit with the roster answered by the row.
  *
  * Only the roster's own numbers are scripted; the tiers, the tree checks and the command leg all run.
- * The roster's head-run count is still observed, because a row that asks whether the gate re-ran must
- * ask it of the legs, not of the scripted answer.
+ * Whether the round's re-gate RAN is what the rows read off `dispatches` and the brief, not off a count
+ * the scripted roster could invent.
  */
 export async function scriptedGate(o: {
-  roster: RosterRed | { status: "roster"; record: Record<string, unknown> } | { status: "none"; reason: string };
+  roster:
+    | RosterRed
+    | { status: "roster"; record: Record<string, unknown> }
+    | { status: "none"; reason: string };
   /** The fix round's child; absent is a row that buys no round by construction. */
   fixTurn?: ChildTurn;
   /** Rounds already billed. */
   buildAttempts?: number;
 }): Promise<ScriptedGateRun> {
   scripted = o.roster as unknown as ProjectRosterOutcome;
-  let headRuns = 0;
   const exec = async (cmd: string, opts: Record<string, unknown> = {}): Promise<unknown> => {
     if (cmd === "git") return gitExec(cmd, opts);
-    if (opts.argv !== undefined) headRuns++;
     await new Promise((r) => setTimeout(r, 10));
     return { stdout: "", stderr: "" };
   };
@@ -121,16 +120,9 @@ export async function scriptedGate(o: {
     reason: oc?.directVerify?.reason,
     newlyFailing: oc?.directVerify?.newlyFailing,
     newlyFailingTruncated: oc?.directVerify?.newlyFailingTruncated,
-    reloaded:
-      ((ran.stateFile.steps as { state: string; outcome?: Record<string, unknown> }[]).find(
-        (s) => s.state === "direct",
-      )?.outcome?.directVerify ?? {}) as Record<string, unknown>,
+    reloaded: ((ran.stateFile.steps as { state: string; outcome?: Record<string, unknown> }[]).find(
+      (s) => s.state === "direct",
+    )?.outcome?.directVerify ?? {}) as Record<string, unknown>,
     prompts: ran.prompts,
-    headRuns,
   };
 }
-
-/** The suite the fixture seeds, so a row can name a test the run never had. */
-export const SUITE = suiteFilesOf("tests/retry_test.ts");
-/** The attempt's own source, for a row that needs the build seat's write to be the harness's own. */
-export const ATTEMPT_SOURCE = SOURCE_WRITE;

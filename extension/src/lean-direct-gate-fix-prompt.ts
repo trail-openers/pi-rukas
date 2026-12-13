@@ -1,3 +1,4 @@
+import { isFullCommitSha } from "./commit-sha.ts";
 /**
  * The brief for the ONE fix round a direct head's own red gate buys (`lean-direct-step.ts`), and the rule
  * that says whether a red is worth one.
@@ -10,10 +11,8 @@
  * own words, and the fold the direct step already owns commits the result.
  */
 import { DIRECT_VERIFY_REASON_CAP, NEWLY_FAILING_MAX } from "./lean-direct-fields.ts";
-import { fenceText } from "./lean/text-fence.ts";
-
-/** How many ids the brief lists before it says how many more there are — the record's own cap. */
-const IDS_MAX = NEWLY_FAILING_MAX;
+import { ROSTER_PATH_MAX_CHARS } from "./lean/state-outcome-maps.ts";
+import { fenceText, promptText } from "./lean/text-fence.ts";
 
 /**
  * Why a red buys nobody, and what the trace says instead; `undefined` is the one red worth a round on.
@@ -25,31 +24,46 @@ const IDS_MAX = NEWLY_FAILING_MAX;
  * empty or the reading unusable, and each keeps the shipped behaviour: deliver, disclose, publish a draft.
  * A round bought on a red nobody can name is the #2748 lesson.
  */
-export function directGateFixSkip(verify: {
-  verdict: string;
-  newlyFailing?: string[];
-  wallCut?: true;
-  verifiedHead?: string;
-}): string | undefined {
+export function directGateFixSkip(
+  verify: {
+    verdict: string;
+    newlyFailing?: string[];
+    verifiedHead?: string;
+  },
+  /** Whether the gate's clock or a wall cut it — read once by the step, which holds the same reading for
+   *  the room it gives the round. A cut gate's red is disclosed, never fixed by a child dispatched into a
+   *  deadline with no room left. */
+  cut: boolean,
+): string | undefined {
   if (verify.verdict !== "red") return `its gate was ${verify.verdict}, not red`;
   if ((verify.newlyFailing?.length ?? 0) === 0)
     return "its red gate names no test the base commit passed";
-  if (verify.wallCut === true) return "its red gate was cut by the clock or a wall";
-  if (!/^[0-9a-f]{40}$/.test(verify.verifiedHead ?? ""))
-    return "its red gate named no commit it judged";
+  if (cut) return "its red gate was cut by the clock or a wall";
+  if (!isFullCommitSha(verify.verifiedHead ?? "")) return "its red gate named no commit it judged";
   return undefined;
 }
 
-/** The ids as the brief lists them: capped, and saying so when the cap cut them. */
+/**
+ * The ids as the brief lists them — one bullet each, the id rendered as inline code.
+ *
+ * A test id is outside input: the roster read it out of a report the project's own runner wrote. Printed
+ * raw, a backtick run inside one closes the inline span the step opened and a `###` becomes a heading of
+ * the fixer's brief — a prompt section written through a test name. `promptText` is the shape every other
+ * untrusted value in a brief gets (one line, control characters gone) and carries the length bound the
+ * roster's own names already hold (`ROSTER_PATH_MAX_CHARS` — the record's loader is looser); the backtick
+ * swap to U+02CB is the same neutralisation `code()` in `work-driver-verify-develop-provenance-token.ts`
+ * applies to a child-authored value inside backticks, and keeps the fence's own character unusable.
+ *
+ * The record builder owns the cap and set the marker when it cut, so nothing here re-slices: a second cap
+ * would decide what the fixer sees independently of what the record says it kept.
+ */
 function idLines(ids: readonly string[], truncated: boolean): string[] {
-  const shown = ids.slice(0, IDS_MAX);
-  const rows = shown.map((id) => `- \`${id}\``);
-  const rest = ids.length - shown.length;
+  const rows = ids.map(
+    (id) => `- \`${promptText(id, ROSTER_PATH_MAX_CHARS).replace(/`/g, "\u02cb")}\``,
+  );
   const note = truncated
-    ? `The gate records at most ${String(IDS_MAX)} of them, so this list may be a part of the whole.`
-    : rest > 0
-      ? `${String(rest)} more of them are not listed.`
-      : "";
+    ? `The gate records at most ${String(NEWLY_FAILING_MAX)} of them, so this list may be a part of the whole.`
+    : "";
   return note === "" ? rows : [...rows, "", note];
 }
 

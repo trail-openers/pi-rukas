@@ -333,6 +333,9 @@ export async function runDirectAttempt(
    * The room the round may take: the gate's own wall, which is the tightest bound any child of this visit
    * can be held to (#2760). A round bought after the gate spent the wall would be a child dispatched into
    * a deadline that has no room left for it, so no child is bought at all.
+   *
+   * A cut gate has no room by definition, so the reading lives on the record it left: `wallCut` when the
+   * gate's own clock stopped it, and the reason's cut marker for a leg the wall took before it answered.
    */
   function gateRoom(at: DirectVerify): number {
     if (at.wallCut === true || gateWasCut(at.reason)) return 0;
@@ -386,11 +389,13 @@ export async function runDirectAttempt(
   // disclosed and ships as it always did: a round bought on a red nobody can name is the #2748 lesson.
   // The purse rule is the step's own: the table billed this visit's child, so a round is worth buying
   // only while a round is left, and the round is dispatched under the arms the attempt's child carried.
-  // The bound that caps the round, hoisted so the mutant that removes the round has exactly one site to
-  // edit (`lib/lean-direct-fix-mutants.ts`); the shipped behaviour is the loop running at most that many.
-  const rounds = DIRECT_GATE_FIX_ROUNDS;
-  for (let round = 0; round < rounds; round++) {
-    const skip = directGateFixSkip(verify);
+  // The bound that caps the round is the named constant itself: the mutant that removes the round
+  // (`lib/lean-direct-fix-mutants.ts`) edits this loop's condition and nothing else.
+  for (let round = 0; round < DIRECT_GATE_FIX_ROUNDS; round++) {
+    // The cut is read once, here, so a wall refusal has one site: `directGateFixSkip` is handed the answer
+    // rather than reading the flag itself, and `gateRoom` is the only other reader of the same two fields.
+    const cut = verify.wallCut === true || gateWasCut(verify.reason);
+    const skip = directGateFixSkip(verify, cut);
     if (skip !== undefined) {
       if (verify.verdict === "red") trace(`lean/direct: no fix round — the head's gate ${skip}`);
       break;

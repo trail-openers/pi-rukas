@@ -26,14 +26,11 @@
  * (`test-lean-direct-own-gate-fix-record.ts`): the roster's own name caps are what set that marker, and
  * only a scripted roster can sit at them.
  */
+import { directVerifyProblem } from "../src/lean-direct-fields.ts";
 import { DIRECT_GATE_FIX_ROUNDS } from "../src/lean-direct-step.ts";
+import { driveGate } from "./lib/lean-direct-gate-driver.ts";
+import { FAILING_ID, type Row, gate } from "./lib/lean-direct-gate-harness.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import {
-  FAILING_ID,
-  gate,
-  type Row,
-} from "./lib/lean-direct-gate-harness.ts";
-import { BROKEN, REPAIRED, driveGate } from "./lib/lean-direct-gate-driver.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -52,13 +49,14 @@ const REWRITTEN = { "src/backoff.ts": "export const backoff = (n: number) => n;\
 const dispatches = (r: Row): number => (r.outcome.dispatches as unknown[] | undefined)?.length ?? 0;
 const ids = (r: Row): string[] => (r.verify.newlyFailing as string[] | undefined) ?? [];
 const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
-/** How many SECOND asks any leg got across the whole drive — the number a no-round row keeps at 0. */
-const secondAsk = (r: Row): number => Object.values(r.secondAsk).reduce((a, n) => a + (n ?? 0), 0);
 
 // ── (1) A red on the run's own change buys ONE round, briefed with the failing ids (AC1, AC2, AC5).
 {
   const r = await gate(OWN, { fixTurn: { writes: REWRITTEN } });
-  assert(r.verify.verdict === "red", `(1) the attempt's gate read its own red (${String(r.verify.verdict)})`);
+  assert(
+    r.verify.verdict === "red",
+    `(1) the attempt's gate read its own red (${String(r.verify.verdict)})`,
+  );
   assert(
     ids(r).includes(FAILING_ID),
     `(1) the record names the test the base passed (${JSON.stringify(r.verify.newlyFailing)})`,
@@ -70,7 +68,10 @@ const secondAsk = (r: Row): number => Object.values(r.secondAsk).reduce((a, n) =
   // commit, so the delivered head is a different sha and the row asks the brief about its own words.
   const briefedHead = brief.match(/at the commit `([0-9a-f]{12})`/)?.[1] ?? "";
   assert(brief.includes(FAILING_ID), "(1) the brief names the failing test id");
-  assert(brief.includes("fixing the source"), "(1) the brief says to make it pass by fixing the source");
+  assert(
+    brief.includes("fixing the source"),
+    "(1) the brief says to make it pass by fixing the source",
+  );
   assert(
     /Do not edit, delete or rename any test file/.test(brief),
     "(1) the brief forbids editing the tests to pass",
@@ -79,9 +80,16 @@ const secondAsk = (r: Row): number => Object.values(r.secondAsk).reduce((a, n) =
     /\*\*Do not commit and do not push\*\*/.test(brief),
     "(1) the brief keeps publish as the first push (AC5)",
   );
+  // The positive half of AC5: the only git words the brief carries are the prohibition itself — a seat
+  // told to commit or push would be told to do the one thing the step does for it.
   assert(
-    !/\bgit\b|\bpush\b(?! — leave)/.test(brief.replace(/Do not commit and do not push/g, "")),
-    "(1) the brief tells the seat to push nothing (AC5)",
+    (brief.match(/\bcommit\b|\bpush\b/gi) ?? []).every((w) =>
+      /Do not commit and do not push/i.test(brief),
+    ) &&
+      /\bcommit\b/i.test(brief) &&
+      /\bpush\b/i.test(brief) &&
+      !/\bgit\b/.test(brief),
+    "(1) the brief's only commit/push words are the prohibition, and it names no git command (AC5)",
   );
   assert(
     brief.includes("pytest -q {file}"),
@@ -111,7 +119,9 @@ const secondAsk = (r: Row): number => Object.values(r.secondAsk).reduce((a, n) =
     r.head === r.outcome.directHead && r.reloaded.verifiedHead === r.head,
     "(1) the record's head is the commit the round left and the re-gate judged",
   );
-  console.log("  ✓ a red own gate buys one round, briefed with the failing ids, and the gate re-runs");
+  console.log(
+    "  ✓ a red own gate buys one round, briefed with the failing ids, and the gate re-runs",
+  );
 }
 
 // ── (2) The re-gate's reading REPLACES the step's record (AC3).
@@ -196,18 +206,24 @@ const secondAsk = (r: Row): number => Object.values(r.secondAsk).reduce((a, n) =
     } as never,
     { fixTurn: { writes: REWRITTEN } },
   );
-  assert(tier.verify.verdict === "red", `(4a) the tier's red is a judgement (${String(tier.verify.verdict)})`);
+  assert(
+    tier.verify.verdict === "red",
+    `(4a) the tier's red is a judgement (${String(tier.verify.verdict)})`,
+  );
   assert(
     tier.verify.newlyFailing === undefined,
     `(4a) a tier-only red names no test the base passed (${JSON.stringify(tier.verify.newlyFailing)})`,
   );
-  assert(dispatches(tier) === 1, `(4a) a tier-only red buys no round (${String(dispatches(tier))})`);
+  assert(
+    dispatches(tier) === 1,
+    `(4a) a tier-only red buys no round (${String(dispatches(tier))})`,
+  );
   assert(tier.prompts.length === 1, "(4a) no second brief was sent");
   // No second gate pass: the extra asks are the red tier's own (its confirmation at HEAD and its base
   // probe), which one pass pays for; a gate that ran TWICE would put the roster behind its `fast` again.
   assert(
-    tier.secondAsk["roster@head"] === 0 && (tier.legs["roster@head"] ?? 0) === 1,
-    `(4a) the gate ran once (${JSON.stringify(tier.legs)}, ${JSON.stringify(tier.secondAsk)})`,
+    (tier.legsAfter["roster@head"] ?? 0) === 0 && (tier.legs["roster@head"] ?? 0) === 1,
+    `(4a) the gate ran once (${JSON.stringify(tier.legs)}, ${JSON.stringify(tier.legsAfter)})`,
   );
 
   // (4b) A red the roster cannot charge to this run: every test the head's run failed, its base run
@@ -227,8 +243,8 @@ const secondAsk = (r: Row): number => Object.values(r.secondAsk).reduce((a, n) =
   );
   assert(dispatches(un) === 1, `(4b) an unexplained red buys no round (${String(dispatches(un))})`);
   assert(
-    (un.legs["roster@head"] ?? 0) === 1 && un.secondAsk["roster@head"] === 0,
-    `(4b) the gate ran once (${JSON.stringify(un.legs)}, ${JSON.stringify(un.secondAsk)})`,
+    (un.legs["roster@head"] ?? 0) === 1 && (un.legsAfter["roster@head"] ?? 0) === 0,
+    `(4b) the gate ran once (${JSON.stringify(un.legs)}, ${JSON.stringify(un.legsAfter)})`,
   );
 
   // (4c) An `unknown` verdict is a refusal to grade, never a judgement on the work.
@@ -239,10 +255,13 @@ const secondAsk = (r: Row): number => Object.values(r.secondAsk).reduce((a, n) =
     unknown.verify.verdict === "unknown",
     `(4c) a refused leg is disclosure (${String(unknown.verify.verdict)})`,
   );
-  assert(dispatches(unknown) === 1, `(4c) an unknown buys no round (${String(dispatches(unknown))})`);
   assert(
-    (unknown.legs["roster@head"] ?? 0) === 1 && unknown.secondAsk["roster@head"] === 0,
-    `(4c) the gate ran once (${JSON.stringify(unknown.legs)}, ${JSON.stringify(unknown.secondAsk)})`,
+    dispatches(unknown) === 1,
+    `(4c) an unknown buys no round (${String(dispatches(unknown))})`,
+  );
+  assert(
+    (unknown.legs["roster@head"] ?? 0) === 1 && (unknown.legsAfter["roster@head"] ?? 0) === 0,
+    `(4c) the gate ran once (${JSON.stringify(unknown.legs)}, ${JSON.stringify(unknown.legsAfter)})`,
   );
 
   // (4d) A spent purse buys nobody: the round rides the run's own build purse.
@@ -252,10 +271,13 @@ const secondAsk = (r: Row): number => Object.values(r.secondAsk).reduce((a, n) =
     `(4d) the red is disclosed as it always was (${String(spent.verify.verdict)})`,
   );
   assert(spent.outcome.kind === "delivered", "(4d) and the head still ships");
-  assert(dispatches(spent) === 1, `(4d) no attempt left buys no round (${String(dispatches(spent))})`);
   assert(
-    (spent.legs["roster@head"] ?? 0) === 1 && spent.secondAsk["roster@head"] === 0,
-    `(4d) the gate ran once (${JSON.stringify(spent.legs)}, ${JSON.stringify(spent.secondAsk)})`,
+    dispatches(spent) === 1,
+    `(4d) no attempt left buys no round (${String(dispatches(spent))})`,
+  );
+  assert(
+    (spent.legs["roster@head"] ?? 0) === 1 && (spent.legsAfter["roster@head"] ?? 0) === 0,
+    `(4d) the gate ran once (${JSON.stringify(spent.legs)}, ${JSON.stringify(spent.legsAfter)})`,
   );
 
   // (4e) A gate the wall cut: the gate's own clock is real here, so the driver runs the project's
@@ -283,13 +305,10 @@ const secondAsk = (r: Row): number => Object.values(r.secondAsk).reduce((a, n) =
     nothing.verify.newlyFailing === undefined,
     `(4f) a roster where nothing passed names no own-change test (${JSON.stringify(nothing.verify.newlyFailing)})`,
   );
+  assert(dispatches(nothing) === 1, `(4f) and buys no round (${String(dispatches(nothing))})`);
   assert(
-    dispatches(nothing) === 1,
-    `(4f) and buys no round (${String(dispatches(nothing))})`,
-  );
-  assert(
-    (nothing.legs["roster@head"] ?? 0) === 1 && nothing.secondAsk["roster@head"] === 0,
-    `(4f) with no second pass at any leg (${JSON.stringify(nothing.legs)}, ${JSON.stringify(nothing.secondAsk)})`,
+    (nothing.legs["roster@head"] ?? 0) === 1 && (nothing.legsAfter["roster@head"] ?? 0) === 0,
+    `(4f) with no second pass at any leg (${JSON.stringify(nothing.legs)}, ${JSON.stringify(nothing.legsAfter)})`,
   );
 
   // (4g) A base list capped at the record's ceiling: that roster cannot tell a new failure from an old
@@ -307,10 +326,7 @@ const secondAsk = (r: Row): number => Object.values(r.secondAsk).reduce((a, n) =
     capped.verify.newlyFailing === undefined,
     `(4g) a capped base list is no oracle (${JSON.stringify(capped.verify.newlyFailing)?.slice(0, 60)})`,
   );
-  assert(
-    dispatches(capped) === 1,
-    `(4g) and buys no round (${String(dispatches(capped))})`,
-  );
+  assert(dispatches(capped) === 1, `(4g) and buys no round (${String(dispatches(capped))})`);
   console.log(
     "  ✓ a red with no oracle, an unknown, a cut gate, a spent purse, a no-pass roster and a capped base buy nobody",
   );
@@ -333,25 +349,71 @@ const secondAsk = (r: Row): number => Object.values(r.secondAsk).reduce((a, n) =
     idle.reloaded.verifiedHead === idle.outcome.directHead,
     `(5) the record's head is the head the branch holds (${String(idle.reloaded.verifiedHead)?.slice(0, 12)})`,
   );
-  console.log("  ✓ a round that wrote nothing leaves the attempt's head, recorded at the head judged");
+  console.log(
+    "  ✓ a round that wrote nothing leaves the attempt's head, recorded at the head judged",
+  );
 }
 
-// ── (6) The round's own bytes are what the record is taken at (the fold's amend rule, stated).
+// ── (6) A test id the project's runner wrote cannot escape its bullet in the brief (the fence).
 {
-  const r = await gate(OWN, { fixTurn: { writes: REPAIRED } });
+  // A test id is outside input — the roster read it out of a report the project's own command wrote — and
+  // the roster's parser puts whatever the report's `name=` held into the label. Printed raw, backticks in
+  // one close the bullet the step opened and a `###` becomes a heading of the fixer's brief: a prompt
+  // section written through a test name. The id is driven through the real roster, so the brief the seat
+  // was handed is the thing under test, not a renderer called by hand.
+  const hostile = "a > ### shipped ` ``` ` < / > &x";
+  const r = await gate(
+    {
+      // The hostile name is the whole id (the harness splits a name with no `::` into one case), and the
+      // base run named nothing, so it is the set the roster charges to this run and the round's brief.
+      "roster@head": { code: 1, failing: [hostile] },
+      "roster@base": { code: 0, failing: [] },
+      "full@head": { code: 1, failing: null },
+    } as never,
+    { fixTurn: { writes: REWRITTEN } },
+  );
+  const brief = r.prompts[1] ?? "";
   assert(
-    r.head === r.outcome.directHead && r.head !== undefined,
-    "(6) the branch holds the round's bytes",
+    (r.verify.newlyFailing ?? []).length === 1,
+    `(6) the roster carried the hostile name into the record (${JSON.stringify(r.verify.newlyFailing)})`,
+  );
+  const list = brief.split("\n").filter((l) => l.startsWith("- `"));
+  assert(
+    list.length === 1,
+    `(6) the hostile id is ONE bullet line (${String(list.length)} bullet lines)`,
+  );
+  const bullet = list[0] ?? "";
+  assert(
+    bullet.startsWith("- `") &&
+      bullet.endsWith("`") &&
+      !/`{3}/.test(bullet.slice(3, -1)) &&
+      bullet.includes("### shipped"),
+    `(6) its backtick run is neutralised and its heading stays inside the backticks (${JSON.stringify(bullet.slice(0, 70))})`,
   );
   assert(
-    passes(r) >= 1,
-    `(6) the gate answered for the head that ships (${String(passes(r))} passes)`,
+    (brief.match(/^```/gm) ?? []).length === 2,
+    `(6) the reason's fence is the brief's only fence (${String((brief.match(/^```/gm) ?? []).length)} fence lines)`,
   );
-  console.log("  ✓ the round's bytes reach the delivered head and the record is taken at them");
+  assert(
+    !/^### shipped/m.test(brief),
+    "(6) and no heading from the id reaches the brief's own structure",
+  );
+  // The other half of the threat — a newline would end the bullet outright — is refused upstream: the
+  // record's own rules will not carry a name holding a control character, so such a roster never reaches
+  // the brief at all. Asserted as behaviour, not assumed.
+  assert(
+    directVerifyProblem({
+      verdict: "red",
+      verifiedHead: "a".repeat(40),
+      reason: "the gate's words",
+      newlyFailing: ["tests/t.py::a\n### shipped"],
+    }) !== undefined,
+    "(6) a name with a newline is refused by the record's rules, so it can never be briefed",
+  );
+  console.log(
+    "  ✓ a hostile test id stays inside its bullet and opens no fence or heading in the brief",
+  );
 }
-
-// The driver's own fixture writes, named here so a reader finds them by the row that uses them.
-void BROKEN;
 
 cleanupRoots();
 process.exit(failures() === 0 ? 0 : 1);

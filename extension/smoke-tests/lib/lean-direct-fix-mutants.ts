@@ -42,46 +42,27 @@ import type { makeAssert } from "./lean-engine-fixtures.ts";
 const EXTENSION = join(fileURLToPath(new URL("..", import.meta.url)), "..");
 
 /** The gate's record: where the roster's own newly-failing set is attached, or withheld. */
-const RECORD_TAKEAWAY = "    ...(own === undefined || own.ids.length === 0";
-const RECORD_TAKEAWAY_TO = "    ...(false && own === undefined || own.ids.length === 0";
+const RECORD_TAKEAWAY = "          newlyFailing: own.slice(0, NEWLY_FAILING_MAX),";
+const RECORD_TAKEAWAY_TO = "          newlyFailing: [],";
 /** The rule that says which red buys nobody, gutted so the step asks no question of the record. */
-const FIX_RULE = '  if ((verify.newlyFailing?.length ?? 0) === 0)\n    return "its red gate names no test the base commit passed";';
+const FIX_RULE =
+  '  if ((verify.newlyFailing?.length ?? 0) === 0)\n    return "its red gate names no test the base commit passed";';
 const FIX_RULE_TO = "  // mutant: the round is bought on any red";
 
-/** The file every mutant edits. */
-const STEP = "src/lean-direct-step.ts";
+/** Where each mutant's edit lands, as a path inside the copy. */
+const MUTATION_FILE: Record<string, string> = {
+  "accept-tier-only": "src/lean-direct-gate-fix-prompt.ts",
+  "skip-the-round": "src/lean-direct-step.ts",
+  "keep-stale-record": "src/lean-direct-step.ts",
+};
 
-/** The harness modules a copied driver imports, copied beside the copy so its specifiers resolve. */
-const HARNESS_LIBS = [
-  "lean-direct-gate-harness.ts",
-  "lean-seed-fake-git.ts",
-  "lean-seed-behind.ts",
-  "lean-base-proof-fixtures.ts",
-  "lean-build-fixture.ts",
-  "lean-direct-record.ts",
-  "lean-direct-proof-fix-fixture.ts",
-  "lean-direct-proof-fixture.ts",
-  "lean-direct-verb-repo.ts",
-  "lean-direct-gate-driver.ts",
-  "lean-direct-greped-suite.ts",
-  "lean-direct-on-arm.ts",
-  "lean-direct-rows.ts",
-  "lean-direct-suite.ts",
-  "lean-direct-forge.ts",
-  "lean-direct-git.ts",
-  "lean-direct-crash.ts",
-  "lean-direct-fresh.ts",
-  "lean-seed-fixtures.ts",
-  "lean-engine-fixtures.ts",
-  "lean-review-fixtures.ts",
-  "git-test-env.ts",
-  "env-scope.ts",
-];
+/** The harness modules a copied driver imports, copied beside the copy so its specifiers resolve. The
+ *  whole `smoke-tests/lib` directory: a hand-list goes stale the first time a driver gains an import, and
+ *  a stale entry fails the child with a module error that reads like a mutant failure. */
+const HARNESS_LIB_DIR = join(EXTENSION, "smoke-tests", "lib");
 
-/** The shipped source's three decision points, as they read today. Each mutant replaces exactly one. */
-const ACCEPT_TIER_ONLY =
-  "  // disclosed and ships as it always did: a round bought on a red nobody can name is the #2748 lesson.";
-const SKIP_THE_ROUND = "  const rounds = DIRECT_GATE_FIX_ROUNDS;";
+/** The shipped source's decision points, as they read today. Each mutant replaces exactly one. */
+const SKIP_THE_ROUND = "  for (let round = 0; round < DIRECT_GATE_FIX_ROUNDS; round++) {";
 const KEEP_STALE_RECORD =
   "    head = at;\n    verify = await askGate();\n    trace(`lean/direct: fix round delivered";
 
@@ -89,11 +70,14 @@ const KEEP_STALE_RECORD =
 const MUTATIONS: Record<string, { from: string; to: string }> = {
   // The record's own set and the rule that reads it are edited together, in `copyExtension`, because
   // that red has to be one the roster cannot charge the run — AC4's refusal. See that function.
-  "accept-tier-only": { from: "", to: "" },
+  "accept-tier-only": {
+    from: FIX_RULE,
+    to: FIX_RULE_TO,
+  },
   // The round is never bought: the shipped code still decides, and then buys nothing.
   "skip-the-round": {
     from: SKIP_THE_ROUND,
-    to: "  const rounds = 0;\n  void DIRECT_GATE_FIX_ROUNDS;",
+    to: "  for (let round = 0; round < 0; round++) {\n  void DIRECT_GATE_FIX_ROUNDS;",
   },
   // The re-gate after the fold is gone: the reading the return carries stays the PRE-round one, so the
   // certificate, publish and review act on the verdict of a commit the branch no longer holds.
@@ -134,22 +118,17 @@ const RUNNER: Record<string, string> = {
   // per-test roster seeing no test change colour — driven through the SAME stub the shipped row uses
   // (`lib/lean-direct-gate-harness.ts`). Shipped, that red buys nobody; with the skip rule gone the
   // step buys a round on an empty list. Same rig, opposite verdict: the pair is the evidence.
-  "accept-tier-only": runnerFor('{ writes: { "src/backoff.ts": "export const backoff = (n: number) => n;\\n" } }', true),
-  default: runnerFor("{ writes: REPAIRED }"),
+  "accept-tier-only": runnerFor("{ writes: SOURCE_WRITE }", true),
 };
-
-/** The round's hand for the tier-only rig: a file the attempt never wrote, so the fold has a commit. */
-const REWRITTEN = { "src/backoff.ts": "export const backoff = (n: number) => n;\n" };
 
 /** One child's script: the build attempt breaks the project's own test, the named hand answers the round. */
 function runnerFor(fixHand: string, tierOnly = false): string {
-  // `REPAIRED` is only referenced by the hands that name it; an import no line uses would not parse.
-  const imports = [
-    'import { driveMutant } from "./smoke-tests/lib/lean-direct-gate-driver.ts";',
-    ...(fixHand.includes("REPAIRED")
-      ? ['import { REPAIRED } from "./smoke-tests/lib/lean-direct-greped-suite.ts";']
-      : []),
-  ];
+  // Each name is only referenced by the hands that name it; an import no line uses would not parse.
+  const imports = ['import { driveMutant } from "./smoke-tests/lib/lean-direct-gate-driver.ts";'];
+  if (fixHand.includes("REPAIRED"))
+    imports.push('import { REPAIRED } from "./smoke-tests/lib/lean-direct-greped-suite.ts";');
+  if (tierOnly)
+    imports.push('import { SOURCE_WRITE } from "./smoke-tests/lib/lean-direct-rows.ts";');
   return (
     imports.join("\n") +
     "\n" +
@@ -164,12 +143,10 @@ function runnerFor(fixHand: string, tierOnly = false): string {
  */
 export async function runMutant(name: string, dir: string): Promise<MutantRun> {
   const ext = copyExtension(dir, name);
-  mkdirSync(join(ext, "smoke-tests", "lib"), { recursive: true });
-  for (const f of HARNESS_LIBS) {
-    cpSync(join(EXTENSION, "smoke-tests", "lib", f), join(ext, "smoke-tests", "lib", f));
-  }
+  mkdirSync(join(ext, "smoke-tests"), { recursive: true });
+  cpSync(HARNESS_LIB_DIR, join(ext, "smoke-tests", "lib"), { recursive: true });
   const runner = join(ext, "mutant-runner.ts");
-  writeFileSync(runner, RUNNER[name] ?? RUNNER.default ?? "", "utf8");
+  writeFileSync(runner, RUNNER[name] ?? "", "utf8");
   const r = spawnSync(process.execPath, [runner], {
     cwd: ext,
     encoding: "utf8",
@@ -244,14 +221,13 @@ function copyExtension(dir: string, name: string): string {
   symlinkSync(realpathSync(join(EXTENSION, "node_modules")), join(ext, "node_modules"), "dir");
   const mutation = MUTATIONS[name];
   if (mutation === undefined) throw new Error(`unknown mutant ${name}`);
-  if (mutation.from !== "") {
-    const file = join(ext, STEP);
-    const src = readFileSync(file, "utf8");
-    if (!src.includes(mutation.from)) {
-      throw new Error(`mutant ${name}: ${STEP} no longer holds ${JSON.stringify(mutation.from)}`);
-    }
-    writeFileSync(file, src.replace(mutation.from, mutation.to), "utf8");
+  const target = MUTATION_FILE[name] ?? "src/lean-direct-step.ts";
+  const file = join(ext, target);
+  const src = readFileSync(file, "utf8");
+  if (!src.includes(mutation.from)) {
+    throw new Error(`mutant ${name}: ${target} no longer holds ${JSON.stringify(mutation.from)}`);
   }
+  writeFileSync(file, src.replace(mutation.from, mutation.to), "utf8");
   if (name === "accept-tier-only") {
     const step = join(ext, "src/lean-direct-verify.ts");
     const before = readFileSync(step, "utf8");
@@ -264,16 +240,8 @@ function copyExtension(dir: string, name: string): string {
     // deleting only the rule keeps the roster's ids, and the round it then buys is a justifiable one.
     const stepOut = before.replace(RECORD_TAKEAWAY, RECORD_TAKEAWAY_TO);
     if (stepOut === before)
-      throw new Error(
-        `mutant ${name}: lean-direct-verify.ts no longer holds the record's own set`,
-      );
+      throw new Error(`mutant ${name}: lean-direct-verify.ts no longer holds the record's own set`);
     writeFileSync(step, stepOut);
-    const prompt = join(ext, "src/lean-direct-gate-fix-prompt.ts");
-    const rule = readFileSync(prompt, "utf8");
-    const promptOut = rule.replace(FIX_RULE, FIX_RULE_TO);
-    if (promptOut === rule)
-      throw new Error(`mutant ${name}: lean-direct-gate-fix-prompt.ts no longer holds the skip rule`);
-    writeFileSync(prompt, promptOut);
   }
   return ext;
 }

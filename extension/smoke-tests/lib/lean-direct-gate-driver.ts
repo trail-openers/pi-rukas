@@ -18,14 +18,20 @@ import path from "node:path";
 import { execp } from "../../src/exec.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import { withEnv } from "./env-scope.ts";
-import { gitExec } from "./lean-direct-git.ts";
-import { BROKEN, GREPED_BASE_EXECUTABLE, GREPED_BASE_FILES, GREPED_SUITE, SOURCE } from "./lean-direct-greped-suite.ts";
-import type { Answer, Leg } from "./lean-direct-gate-harness.ts";
-import { FULL } from "./lean-direct-gate-harness.ts";
-import { ON_SPEC_BODY, runDirectCase } from "./lean-direct-on-arm.ts";
 import type { ChildTurn } from "./lean-direct-child-turn.ts";
-import { suiteFile } from "./lean-direct-suite.ts";
+import type { Leg } from "./lean-direct-gate-harness.ts";
+import { FULL } from "./lean-direct-gate-harness.ts";
+import { gitExec } from "./lean-direct-git.ts";
+import {
+  BROKEN,
+  GREPED_BASE_EXECUTABLE,
+  GREPED_BASE_FILES,
+  GREPED_SUITE,
+  SOURCE,
+} from "./lean-direct-greped-suite.ts";
+import { ON_SPEC_BODY, runDirectCase } from "./lean-direct-on-arm.ts";
 import { PROJECT_SUITE, SOURCE_WRITE, suiteFilesOf } from "./lean-direct-rows.ts";
+import { suiteFile } from "./lean-direct-suite.ts";
 
 /** What the build attempt leaves on the tree, and what a repair leaves. Exported for the rows. */
 export { BROKEN, REPAIRED } from "./lean-direct-greped-suite.ts";
@@ -42,8 +48,6 @@ export interface DrivenGate {
   prompts: string[];
   /** The worktree the run owns, so a row can read what the delivered head holds. */
   wt: string;
-  /** Every project leg the gate paid for, in order — `roster@head`, `tier@head`, … */
-  runs: string;
 }
 
 /**
@@ -73,9 +77,9 @@ export async function driveMutant(o: {
 }> {
   const ran = await runDirectCaseMutant(o);
   const oc = ran.result.run.steps.find((s) => s.state === "direct")?.outcome;
-  const saved = (ran.stateFile.steps as { state: string; outcome?: Record<string, unknown> }[]).find(
-    (s) => s.state === "direct",
-  )?.outcome?.directVerify as Record<string, unknown> | undefined;
+  const saved = (
+    ran.stateFile.steps as { state: string; outcome?: Record<string, unknown> }[]
+  ).find((s) => s.state === "direct")?.outcome?.directVerify as Record<string, unknown> | undefined;
   return {
     kind: oc?.kind,
     dispatches: (oc?.dispatches as unknown[] | undefined)?.length ?? 0,
@@ -90,15 +94,11 @@ export async function driveMutant(o: {
 
 /**
  * The gate's leg stub as a telemetry bundle, for a drive that stages a tier-only red — the rig row
- * (4a) of `test-lean-direct-own-gate-fix-round.ts` uses, exported so the mutant that removes the skip
- * rule is shown the SAME red the shipped row says buys nobody. Same rig, opposite verdict: the pair is
- * the evidence that the rule does the refusing.
+ * (4a) of `test-lean-direct-own-gate-fix-round.ts` uses, so the mutant that removes the skip rule is
+ * shown the SAME red the shipped row says buys nobody. Same rig, opposite verdict: the pair is the
+ * evidence that the rule does the refusing.
  */
-export function gateStub(
-  answers: Partial<Record<Leg, Answer>>,
-  opts: { verify?: Record<string, string>; fixTurn?: ChildTurn; buildAttempts?: number } = {},
-): unknown {
-  const seen: string[] = [];
+function gateStub(answers: Partial<Record<Leg, unknown>>): unknown {
   const gateNamed = (n: string): string => (n.includes("::") ? n : `t::${n}`);
   const exec = async (cmd: string, o: Record<string, unknown> = {}): Promise<unknown> => {
     if (cmd === "git") return gitExec(cmd, o);
@@ -106,7 +106,6 @@ export function gateStub(
     const cwd = String(o.cwd);
     const kind = argv !== undefined ? "roster" : cmd === "lint" ? "fast" : "full";
     const leg = `${kind}@${cwd.endsWith("-base") ? "base" : "head"}` as Leg;
-    seen.push(leg);
     const a = answers[leg] ?? {};
     const report = argv?.find((w) => w.endsWith(".xml"));
     if (report !== undefined && a.failing !== null) {
@@ -132,13 +131,38 @@ export function gateStub(
       });
     return { stdout: a.out ?? "", stderr: "" };
   };
-  void seen;
   return {
     exec,
     loadConfig: (root: string, base: string) => loadWorkConfig(execp, root, base),
     fetchIssueBody: async () => ON_SPEC_BODY,
   };
 }
+
+/** The project's command, run for real: the tier's exit and the roster's report are what the suite's own
+ *  scripts say, so the gate's verdict follows the child's bytes rather than a stub's answer. The legs pass
+ *  `killGroup` and a scrubbed `env` (the roster's and the base probe's own); a shim that drops them turns a
+ *  killed roster into a hang, so the call forwards what it was given. */
+const realExec = async (cmd: string, opts: Record<string, unknown> = {}): Promise<unknown> => {
+  if (cmd === "git") return gitExec(cmd, opts);
+  return execp(cmd, {
+    cwd: String(opts.cwd),
+    timeout: 60_000,
+    maxBuffer: 4 * 1024 * 1024,
+    ...(opts.argv === undefined ? {} : { argv: opts.argv as string[] }),
+    ...(opts.killGroup === true ? { killGroup: true } : {}),
+    ...(opts.env === undefined ? {} : { env: opts.env as NodeJS.ProcessEnv }),
+  });
+};
+
+/** The telemetry bundle over one project-command runner: what both drives hand `runDirectCase`, the stub
+ *  answering the legs or the tree's own runner answering them. */
+const telemetryOver = (
+  exec: (cmd: string, opts?: Record<string, unknown>) => Promise<unknown>,
+) => ({
+  exec,
+  loadConfig: (root: string, base: string) => loadWorkConfig(execp, root, base),
+  fetchIssueBody: async () => ON_SPEC_BODY,
+});
 
 /** The on-arm drive under the mutant child's scrubbed environment. */
 async function runDirectCaseMutant(o: { turns?: ChildTurn[]; tierOnly?: boolean }) {
@@ -153,16 +177,7 @@ async function runDirectCaseMutant(o: { turns?: ChildTurn[]; tierOnly?: boolean 
     directFirst: true,
     maxChildren: 3,
     telemetryGate: {
-      verify: tierOnly
-        ? {
-            // Row (4a)'s own commands: the fast tier is the leg that reds, the roster still runs the
-            // project's suite, which holds the bytes the attempt wrote and stays green.
-            fast: "lint",
-            full: FULL,
-            test: "pytest -q {file}",
-            testGlob: "*_test.ts",
-          }
-        : GREPED_SUITE,
+      verify: tierOnly ? TIER_ONLY_VERIFY : GREPED_SUITE,
       testDir: "tests",
     },
     telemetry: tierOnly
@@ -170,28 +185,32 @@ async function runDirectCaseMutant(o: { turns?: ChildTurn[]; tierOnly?: boolean 
           "fast@head": { code: 1, failing: null, out: "E501 line too long" },
           "fast@base": { code: 0, failing: [] },
         })
-      : {
-          exec: async (cmd: string, opts: Record<string, unknown> = {}): Promise<unknown> => {
-            if (cmd === "git") return gitExec(cmd, opts);
-            return execp(cmd, {
-              cwd: String(opts.cwd),
-              timeout: 60_000,
-              maxBuffer: 4 * 1024 * 1024,
-              ...(opts.argv === undefined ? {} : { argv: opts.argv as string[] }),
-              ...(opts.killGroup === true ? { killGroup: true } : {}),
-              ...(opts.env === undefined ? {} : { env: opts.env as NodeJS.ProcessEnv }),
-            });
-          },
-          loadConfig: (root: string, base: string) => loadWorkConfig(execp, root, base),
-          fetchIssueBody: async () => ON_SPEC_BODY,
-        },
+      : telemetryOver(realExec),
     suiteFiles: suiteFilesOf("tests/retry_test.ts"),
-    baseFiles: {
-      ...GREPED_BASE_FILES,
-      ...Object.fromEntries([suiteFile("run-all.sh")]),
-    },
+    baseFiles: grepedBaseFiles(),
     baseExecutable: [...GREPED_BASE_EXECUTABLE, "run-all.sh"],
   });
+}
+
+/** Row (4a)'s own commands: the fast tier is the leg that reds, the roster still runs the project's suite,
+ *  which holds the bytes the attempt wrote and stays green. Shared with the shipped row so the mutant that
+ *  removes the skip rule is staged the SAME red. */
+const TIER_ONLY_VERIFY = {
+  fast: "lint",
+  full: FULL,
+  test: "pytest -q {file}",
+  testGlob: "*_test.ts",
+};
+
+/** The base commit of a greped-suite drive: the harness's suite, its committed runner, and (for the row
+ *  whose base already carried the failing marker) the BROKEN source. A bare worktree carries tracked files
+ *  only, so the runner both legs call has to be COMMITTED there, not just mode-set. */
+function grepedBaseFiles(brokenBase = false): Record<string, string> {
+  return {
+    ...GREPED_BASE_FILES,
+    ...(brokenBase ? { [SOURCE]: Object.values(BROKEN)[0] ?? "" } : {}),
+    ...Object.fromEntries([suiteFile("run-all.sh")]),
+  };
 }
 
 /**
@@ -223,27 +242,7 @@ export async function driveGate(o: {
    *  beyond the marker the base commit already held. */
   extra?: string;
 }): Promise<DrivenGate> {
-  const seen: string[] = [];
   const greped = o.suiteFiles === undefined && o.verify === undefined;
-  const exec = async (cmd: string, opts: Record<string, unknown> = {}): Promise<unknown> => {
-    if (cmd === "git") return gitExec(cmd, opts);
-    // An `argv` ask is the roster's per-test report run; a bare command is a tier.
-    seen.push(
-      `${opts.argv !== undefined ? "roster" : "tier"}@${String(opts.cwd).endsWith("-base") ? "base" : "head"}`,
-    );
-    // The project's own command, run for real: the tier's exit and the roster's report are what the
-    // suite's scripts say, so the gate's verdict follows the child's bytes. The legs pass `killGroup`
-    // and a scrubbed `env` (the roster's and the base probe's own); a shim that drops them turns a
-    // killed roster into a hang, so the call forwards what it was given.
-    return execp(cmd, {
-      cwd: String(opts.cwd),
-      timeout: 60_000,
-      maxBuffer: 4 * 1024 * 1024,
-      ...(opts.argv === undefined ? {} : { argv: opts.argv as string[] }),
-      ...(opts.killGroup === true ? { killGroup: true } : {}),
-      ...(opts.env === undefined ? {} : { env: opts.env as NodeJS.ProcessEnv }),
-    });
-  };
   const ran = await withEnv(
     {
       PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
@@ -268,32 +267,13 @@ export async function driveGate(o: {
           verify: o.verify ?? (greped ? GREPED_SUITE : PROJECT_SUITE),
           testDir: "tests",
         },
-        telemetry: {
-          exec,
-          loadConfig: (root: string, base: string) => loadWorkConfig(execp, root, base),
-          fetchIssueBody: async () => ON_SPEC_BODY,
-        },
+        telemetry: telemetryOver(realExec),
         ...(o.suiteFiles === undefined
           ? { suiteFiles: suiteFilesOf("tests/retry_test.ts") }
           : { suiteFiles: o.suiteFiles }),
         ...(greped
           ? {
-              // The base checkout is the one the base probe checks out, and a bare worktree carries
-              // tracked files only — so the runner both legs call has to be COMMITTED there, not just
-              // mode-set. A row that passes its own `suiteFiles` supplies its own runner.
-              baseFiles: {
-                ...GREPED_BASE_FILES,
-                // The row whose base already carried the failing marker: the source at the base commit
-                // is the BROKEN one, so the base run failed what the head run fails and the roster
-                // cannot charge any of it to this run.
-                ...(o.brokenBase === true
-                  ? {
-                      // The BROKEN write is a {rel, contents} map; the base commit is a file map.
-                      [SOURCE]: Object.values(BROKEN)[0] ?? "",
-                    }
-                  : {}),
-                ...Object.fromEntries([suiteFile("run-all.sh")]),
-              },
+              baseFiles: grepedBaseFiles(o.brokenBase === true),
               baseExecutable: [...GREPED_BASE_EXECUTABLE, "run-all.sh"],
             }
           : {}),
@@ -310,6 +290,5 @@ export async function driveGate(o: {
     wallCut: oc?.directVerify?.wallCut === true,
     prompts: ran.prompts,
     wt: ran.wt,
-    runs: seen.join(" "),
   };
 }

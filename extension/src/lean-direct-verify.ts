@@ -46,7 +46,7 @@ import {
   specifyWorktreePath,
 } from "./lean/specify-tree.ts";
 import type { ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
-import { ROSTER_NAMES_CAP, rosterNewlyFailing } from "./lean/state-outcome-maps.ts";
+import { rosterNewlyFailing } from "./lean/state-outcome-maps.ts";
 import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
@@ -269,7 +269,7 @@ export async function directVerifyOutcome(
   let roster: ProjectRosterRecord | undefined;
   // The roster's own answer to "which failures are this run's", captured on every arm that computes it
   // — a roster red included — because the round's brief is judged on the roster, not on this leg's colour.
-  let own: { ids: string[]; truncated: boolean } | undefined;
+  let own: string[] | undefined;
   let fullSatisfiedBy: DirectVerifyMeasures["fullSatisfiedBy"];
   if (left() <= 0) legs.push(wallLeg("project roster"));
   else {
@@ -414,11 +414,13 @@ export async function directVerifyOutcome(
     verifiedHead: head,
     reason: directReason(reasonOf(legs, head, fullSatisfiedBy)),
     ...(roster === undefined ? {} : { projectRoster: roster }),
-    ...(own === undefined || own.ids.length === 0
+    ...(own === undefined || own.length === 0
       ? {}
       : {
-          newlyFailing: own.ids.slice(0, NEWLY_FAILING_MAX),
-          ...(own.truncated ? { newlyFailingTruncated: true } : {}),
+          // The record's builder owns the cap: it slices to {@link NEWLY_FAILING_MAX} and says so when it
+          // cut, so every reader — the brief, the record, the certificate — sees one list and one marker.
+          newlyFailing: own.slice(0, NEWLY_FAILING_MAX),
+          ...(own.length > NEWLY_FAILING_MAX ? { newlyFailingTruncated: true } : {}),
         }),
     ...(redAtHead ? { redAtHead: true as const } : {}),
     ...(commands === undefined || Object.keys(commands.executed).length === 0
@@ -432,21 +434,10 @@ export async function directVerifyOutcome(
 
 /** The roster's own newly-failing names, as the record may carry them. `undefined` is the roster
  *  saying it cannot make the comparison (`rosterNewlyFailing`); a capped base list would otherwise
- *  read a pre-existing failure as this run's, and no round is worth buying on that. */
-function ownFailing(
-  roster: ProjectRosterRecord,
-): { ids: string[]; truncated: boolean } | undefined {
-  const ids = rosterNewlyFailing(roster);
-  // The roster itself already refuses to make the comparison once its base list sits at the cap, and
-  // the head list sits at it whenever a failure set that size was named: either way the record must say
-  // it cut the list rather than hand a partial set over as the whole of it.
-  return ids === undefined
-    ? undefined
-    : {
-        ids,
-        truncated:
-          roster.baseFailed.length >= ROSTER_NAMES_CAP || roster.failed.length >= ROSTER_NAMES_CAP,
-      };
+ *  read a pre-existing failure as this run's, and no round is worth buying on that. The caller owns the
+ *  cap and its marker — this only answers which names are the run's. */
+function ownFailing(roster: ProjectRosterRecord): string[] | undefined {
+  return rosterNewlyFailing(roster);
 }
 
 /** A judgement outranks a refusal, and any answer outranks silence. */
