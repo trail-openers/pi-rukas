@@ -58,6 +58,26 @@ export function boundClause(result: DispatchResult): string | undefined {
   return parts.join(" ");
 }
 
+/**
+ * Why this child FAILED, or `undefined` when it did not — the proof review's two failure guards in
+ * one reader, so the bound-end arm and the guard below cannot drift about what a failed child is.
+ *
+ * A child the reviewers' bounds ended WHILE IT WORKED is not a failure: those ends set no
+ * `killCause` and leave `ok` alone (`spawn-repeat-bound.ts`), which is exactly why the step needs a
+ * bound-end arm at all. When a bound record and a failure flag are somehow together, the failure is
+ * the louder fact and the bound rides the reason beside it — an errored child is never a review
+ * that returned.
+ */
+export function failedChild(
+  result: DispatchResult,
+  boundEnd: string | undefined,
+): string | undefined {
+  if (result.ok && result.killCause === undefined && result.errorStop === undefined)
+    return undefined;
+  const why = result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`;
+  return `the proof reviewer failed (${why})${boundEnd === undefined ? "" : `; ${boundEnd}`}`;
+}
+
 /** The child's cumulative tokens, in the one shape `DispatchUsage` reports them. */
 function tokenTotal(usage: DispatchResult["usage"]): number {
   if (usage === undefined) return 0;

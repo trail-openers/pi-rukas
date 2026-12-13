@@ -41,7 +41,7 @@
  * above.
  */
 import type { ProofFacts } from "./lean-direct-certificate-read.ts";
-import { boundClause, budgetStopped } from "./lean-direct-proof-bound.ts";
+import { boundClause, budgetStopped, failedChild } from "./lean-direct-proof-bound.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence } from "./lean-direct-proof-record.ts";
@@ -233,18 +233,13 @@ export async function directProofReview(
     // whose process is gone.
     const boundEnd = boundClause(result);
     // Read BEFORE the salvage: a bound end sets no `killCause` and leaves `ok` true by design
-    // (#2943), so the failure guard below cannot see a moved ref either — this is the only reader
-    // of that fact for a bound-ended child. A bound end on a clean ref stays a plain bound end.
+    // (#2943), so the failure guard cannot see a moved ref either — this is the only reader of that
+    // fact for a bound-ended child. A bound end on a clean ref stays a plain bound end.
+    // The failure guard reads FIRST, and that ordering is the arm's one rule: a bound record says
+    // what ended the child and `ok`/`killCause`/`errorStop` say it FAILED (`failedChild`), and the
+    // two are never both true for a bound that ended a working reviewer.
+    const failed = failedChild(result, boundEnd);
     const afterChild = await moved();
-    // The failure guards read FIRST, and this is the whole arm's one ordering rule: a bound record
-    // says what ended the child, `ok`/`killCause`/`errorStop` say the child FAILED, and the two are
-    // never both true for a bound that ended a working reviewer (the stampers of `boundedPartial` set
-    // no cause and leave `ok` alone). When they are somehow together, the failure is the louder fact
-    // — an errored child must never be reported as a review that returned with findings.
-    const failed =
-      !result.ok || result.killCause !== undefined || result.errorStop !== undefined
-        ? `the proof reviewer failed (${result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`})${boundEnd === undefined ? "" : `; ${boundEnd}`}`
-        : undefined;
     if (boundEnd !== undefined) {
       if (afterChild !== undefined) return incomplete(afterChild);
       if (failed !== undefined) return incomplete(failed);
