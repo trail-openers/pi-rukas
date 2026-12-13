@@ -33,10 +33,15 @@ import { MINUTE_MS } from "./lean/deadline.ts";
 import { engineFacts } from "./lean/engine-facts.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import { clearStaleLock, judgeLock } from "./lean/lock.ts";
-import { LeanRestartRefusal, restartSupersedes } from "./lean/restart.ts";
+import {
+  LeanRestartRefusal,
+  restartRefusalFor,
+  restartSupersedes,
+} from "./lean/restart.ts";
 import { verifiedPosition } from "./lean/resume.ts";
 import { SPEC_INTAKE_VALUES, type SpecIntake } from "./lean/spec-intake-switch.ts";
 import {
+  isTerminal,
   type LeanRun,
   type LeanState,
   leanLockFile,
@@ -211,11 +216,19 @@ export async function startLeanRun(
     // it always did.
     let superseded: boolean | undefined;
     let position: LeanState | undefined;
+    // The two errors the pair below can raise mean opposite things and are caught APART. A
+    // `LeanRestartRefusal` is the verdict on an unfinished record the fold could read; a
+    // `LeanStateError` means the fold derived NO position at all, which for a restart is judged
+    // against the state the record itself carries — a mid-flight record (its log stopped at a step
+    // with no verdict) is not a legal fold and has no verdict to supersede, so reading its error as
+    // "nothing to decide" would launch a fresh attempt over the work that log still owes.
     try {
       position = verifiedPosition(file, run).state;
       superseded = restartSupersedes({ ...run, state: position }, p.restart);
     } catch (err) {
       if (err instanceof LeanRestartRefusal) restartRefusal = err.message;
+      else if (p.restart === true && !isTerminal(run.state))
+        restartRefusal = restartRefusalFor(issue, run.state).message;
     }
     if (restartRefusal === undefined && superseded !== true && run.result && position) {
       try {
