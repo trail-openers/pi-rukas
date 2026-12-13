@@ -2,6 +2,7 @@ import { directGreenOf } from "./lean-certified-head.ts";
 import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import type { DirectMoved } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
+import { BOUND_END_DISCLOSURE_ROWS } from "./lean-direct-proof-review-bound-end.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
 /**
  * lean-direct-review-switch — the ONE reader of the switch that lets `review` judge a delivered
@@ -68,6 +69,15 @@ export function directUnverifiedReason(steps: readonly Step[], onOrigin?: string
   return `this head is not ${direct}, and ${route}: ${unjudged} this head${gate}`;
 }
 
+/** A bound-cut review's reason line, recognised but NOT mined. The form is the review step's: the
+ *  disclose-only prefix, then `boundClause`. The prefix is anchored on `disclose-only: the reviewer
+ *  was ended by its …` so the clean and the fix-loop arms cannot read as a bound cut. The rows the
+ *  handback lists are read from the step's own `directSalvage`, never re-parsed out of the reason:
+ *  the reason is display text — the KEPT clause is clipped as a whole, and a claim holds `(`/`)` and
+ *  `; ` — so a reader of it loses rows the review actually kept. */
+const BOUND_CUT =
+  /^direct proof review at [0-9a-f]{12}, disclose-only: the reviewer was ended by its (\S+) bound /;
+
 /**
  * The cause a direct-only run's handback states after review decided: the verdict, and why the head
  * is a draft instead of landed. An errored review keeps the causes the log already gives.
@@ -76,13 +86,33 @@ export function directReviewCause(steps: readonly Step[], onOrigin?: string): st
   if (!isDirectOnlyRun(steps)) return undefined;
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const kind = review?.outcome?.kind;
+  const reason = review?.outcome?.reason ?? "";
   const withheld = review?.outcome?.directCertificate?.causes ?? [];
   if (leanDirectLandEnabled() && withheld.length > 0)
     return `review's certificate withholds the direct head (${withheld.join(", ")}); it stays a draft`;
+  // #2996: a review the bound ended mid-work is `done`, and it names on its own record the findings
+  // the reviewer had reached — `directSalvage`, which nothing but the cut arm writes. The handback
+  // says which bound, how many turns it ran, and lists them; the clipped `said=` clause is the
+  // child's last message, never the vehicle for the findings it filed. A `done` that carries no rows
+  // is not a bound cut, and keeps the ordinary done sentence below.
+  const rows = kind === "done" ? (review?.outcome?.directSalvage ?? []) : [];
+  // The rows are the step's own, clipped per row by the salvage module when it built them; this
+  // reader caps the COUNT and says what fell off, which is the only thing it may decide.
+  if (rows.length > 0) {
+    const bound = BOUND_CUT.exec(reason)?.[1];
+    // The bound is named by the arm that wrote the rows, so a `done` whose reason does not read as a
+    // bound cut is not one — no sentence about a bound the step never recorded.
+    if (bound !== undefined) {
+      const turns = /\bturns=(\d+)/.exec(reason)?.[1] ?? "0";
+      const shown = rows.slice(0, BOUND_END_DISCLOSURE_ROWS);
+      const dropped = rows.length - shown.length;
+      const list =
+        dropped > 0 ? `${shown.join("; ")} / +${String(dropped)} more` : shown.join("; ");
+      return `review ended at its ${bound} bound after ${turns} turns with ${String(rows.length)} salvaged finding${rows.length === 1 ? "" : "s"}: ${list}; the head stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
+    }
+  }
   // #2751: a proof fix loop ran, so its counts and the REMAINING findings lead the handback.
-  const fix = /^direct proof review at [0-9a-f]{12}, (proof fix: .*?); findings=/.exec(
-    review?.outcome?.reason ?? "",
-  )?.[1];
+  const fix = /^direct proof review at [0-9a-f]{12}, (proof fix: .*?); findings=/.exec(reason)?.[1];
   if (kind === "done" && fix !== undefined)
     return `review's ${fix}; the head stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
   if (kind === "done")

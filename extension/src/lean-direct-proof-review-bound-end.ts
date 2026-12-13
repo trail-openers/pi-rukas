@@ -21,10 +21,15 @@
  * still counts every shaped line, so `findings`/`proven`/`unproven` stay truthful about a review
  * that filed more than it kept.
  *
- * Nothing here decides whether the review counted. The step still returns `incomplete` and
- * `facts.complete` is set only on the done path, so the lean review gate stays fail-closed exactly
- * as it does for every other incomplete proof review — and the child is NOT re-asked: the bound
- * ended it, so an ask would go to a session whose process is gone.
+ * What a salvage decides about the review is split from what it reads out of the bytes, and the
+ * split is the whole contract of this file: a bound that ENDED the child mid-work says the review
+ * never returned, so `facts.complete` stays unset and the step's reason is the disclose-only form
+ * with the bound's clause on it (#2996). A bound that ended it OVER ITS BUDGET, or a step-clock or
+ * budget stop, is the opposite fact — the seat's levers were spent, which is exactly what
+ * `review-incomplete` and the `budget` cap mean — so those keep `incomplete`.
+ *
+ * And the child is NOT re-asked either way: the bound ended it, so an ask would go to a session
+ * whose process is gone.
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import {
@@ -38,6 +43,8 @@ import type { ProofNormalised } from "./lean-direct-proof-review-normalise.ts";
 import { readChecks, trackedAt } from "./lean-direct-proof-review-tree.ts";
 import type { Judged } from "./lean-direct-proof-telemetry.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
+import { REPEAT_BOUND_NAME } from "./review-repeat-detector.ts";
+import type { BoundedBound } from "./spawn-repeat-bound.ts";
 import type { DispatchResult } from "./types.ts";
 
 /** How many kept findings one reason line discloses. The run path bounds its disclosure by
@@ -63,6 +70,28 @@ export const BOUND_END_REPLY_MAX = 32 * 1024;
  *  anyone reads — so the rows are capped where they are built, and `+K more` says what fell off. */
 export const BOUND_END_DISCLOSURE_STATED_ROWS = 20;
 
+/** The bounds whose end salvages into a disclose-only `done` (#2996): every bound that ends the
+ *  child while it is still WORKING — it had found things and never got to report them.
+ *
+ *  `token-budget` is deliberately NOT here. Crossing the seat's cumulative token ceiling is what
+ *  the step's turns/tokens levers mean, and `budget` is the cap the host reads; so is a stop the
+ *  step's own clock or budget produced. Reading either as a completed review would take a budget
+ *  breach off the record, and that is the one fact #2943 AC4 put the counters there for. */
+const BOUND_END_DONE_BOUNDS: readonly BoundedBound[] = [
+  REPEAT_BOUND_NAME,
+  "child-bound",
+  "inactivity",
+  "tool-inactivity",
+  "no-progress",
+  "stall",
+];
+
+/** Does this bound's end salvage to `done`, or stay `incomplete`? An unknown name — a record no
+ *  bound ever stamps — stays `incomplete`: silence is never a pass. */
+export function boundEndIsDone(bound: BoundedBound | undefined): boolean {
+  return bound !== undefined && BOUND_END_DONE_BOUNDS.includes(bound);
+}
+
 /** What the ended child left that the step's record, counters and disclosure can still carry. */
 export interface BoundEndKept {
   /** Every finding-shaped line the reply carried — the step's `findings` count. */
@@ -73,8 +102,16 @@ export interface BoundEndKept {
   laid: ReadonlyMap<string, Buffer>;
   /** The normalisation notes the disclosure and the reason line carry. */
   normalised: (ProofNormalised | undefined)[];
-  /** The kept findings judged as never-run, so they are DISCLOSED and never counted as proven. */
+  /** The kept findings judged as never-run, so they are DISCLOSED and never counted as proven.
+   *   `notRun` is what makes that structural: `blockingOf` and the witness rule both ask
+   *   `verdict.proven && verdict.regression === true`, and a never-run check is neither. */
   judged: Judged[];
+  /** The rows the handback discloses, built once here from the same findings the reason's KEPT
+   *   clause was built from, so the two channels cannot describe different sets. */
+  rows: string[];
+  /** The grammar-valid findings the clause shows — the kept count every done decision takes its
+   *   shape from (`rows` is a disclosure, so it is bounded, and a cap is a rule about DISPLAY). */
+  keptCount: number;
   /** Why the findings were never judged, naming the bound. */
   unjudged: { verdict: string; why: string };
 }
@@ -115,10 +152,23 @@ export async function keepBoundEndFindings(
   } catch {
     laid = new Map();
   }
+  const judged: Judged[] = stated.map((finding) => ({
+    finding,
+    verdict: {
+      proven: false,
+      notRun: true,
+      why: `ended by the ${bound} bound before its check ran`,
+    },
+  }));
+  // One cap rule for the whole arm: every field below is read off `stated`, so the `trackedAt`
+  // probes, the check-file read, the record and the disclosure all describe the same findings.
   return {
     total: read.shaped,
     stated,
     laid,
+    rows: boundEndSalvageRows(stated),
+    keptCount: stated.length,
+    judged,
     normalised: [
       read.normalised,
       // The rows are capped at the source, with the dropped count carried in the SAME row so the
@@ -134,16 +184,22 @@ export async function keepBoundEndFindings(
               ],
       },
     ],
-    judged: stated.map((finding) => ({
-      finding,
-      verdict: {
-        proven: false,
-        notRun: true,
-        why: `ended by the ${bound} bound before its check ran`,
-      },
-    })),
     unjudged: { verdict: "not-checked", why: `ended by the ${bound} bound` },
   };
+}
+
+/** What the handback needs of a kept finding: its severity and its claim, and nothing a verdict
+ *  states. The bound-cut review has NO verdicts — every salvaged row is never-run — so a reader of
+ *  the reason line has only these two fields to show, and must not be handed a `Judged` it would
+ *  have to invent a `proven`/`why` for. */
+export type SalvageRow = Pick<ProofFinding, "severity" | "claim">;
+
+/** The kept findings as the handback's rows: severity and claim, clipped per row by the shared
+ *  `neutraliseEvidence` bound. The handback caps the COUNT itself and says what fell off, so the
+ *  arm can name every finding it kept. The reason's KEPT clause has its own row cap, because a
+ *  reason is read at a terminal — the point where two ceilings are one fact, not two. */
+export function boundEndSalvageRows(rows: readonly SalvageRow[]): string[] {
+  return rows.map(({ severity, claim }) => neutraliseEvidence(`${severity} ${claim}`));
 }
 
 /**
@@ -162,6 +218,11 @@ export function boundEndDisclosure(judged: readonly Judged[], bound: string): st
     )
     .map(neutraliseEvidence)
     .join(" / ");
+  // The count is of what the CLAUSE shows, not of what a cap would have dropped: at or under the
+  // row cap there is nothing to say, and `+0 more` on a two-finding review is a lie about a drop.
   const dropped = judged.length - shown.length;
-  return `; KEPT: ${(dropped === 0 ? rows : `${rows} / +${String(dropped)} more`).slice(0, BOUND_END_DISCLOSURE_MAX)}`;
+  return `; KEPT: ${(dropped <= 0 ? rows : `${rows} / +${String(dropped)} more`).slice(
+    0,
+    BOUND_END_DISCLOSURE_MAX,
+  )}`;
 }

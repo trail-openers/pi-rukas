@@ -27,6 +27,7 @@ import {
   isDirectHead,
   isSeconds,
 } from "./lean-direct-fields.ts";
+import { PROOF_MAX_FINDINGS } from "./lean-direct-proof-review-checks.ts";
 import { compactPassedNothing } from "./lean-roster-no-pass.ts";
 import type { LeanState } from "./lean/state.ts";
 
@@ -146,6 +147,12 @@ export interface DirectReviewFields {
   findings?: number;
   proven?: number;
   unproven?: number;
+  /** #2996: the bound-cut arm's salvaged findings, one `severity claim` row each, already neutralised
+   *   and clipped per row by `lean-direct-proof-review-bound-end.ts`. The review kept them but never
+   *   judged them, so they are disclosure and nothing else — no cause, no blocking count and no
+   *   witness read them. The handback lists them because it cannot read them back out of the reason:
+   *   the `KEPT:` clause is clipped as a whole and a claim is free to hold `(`/`)` and `; `. */
+  directSalvage?: string[];
 }
 
 function shasEqualOf(shas: CertificateFacts["shas"]): boolean | null {
@@ -286,6 +293,28 @@ export function loadedCertificate(value: unknown): DirectCertificate | undefined
 
 /** The kinds a `review` step ends on; a certificate on any other kind is dropped like garbage. */
 const REVIEW_KINDS: readonly unknown[] = ["done", "error"];
+
+/**
+ * #2996 — the bound-cut arm's salvaged findings, rebuilt for the record: only a `review` step that
+ * ended `done` may carry them, and each row is bounded to what the salvage module can emit (one
+ * neutralised `severity claim` line, so never more than its per-row clip plus a severity). A row
+ * that is not a plain string is dropped rather than carried: this text is printed into the handback
+ * comment, and the record is untrusted input by the time it is read back.
+ */
+export function directSalvageField(
+  oc: Raw,
+  state: LeanState | undefined,
+): { directSalvage?: string[] } {
+  if (state !== "review" || oc.kind !== "done" || !Array.isArray(oc.directSalvage)) return {};
+  const rows = oc.directSalvage
+    .filter((r): r is string => typeof r === "string")
+    .slice(0, PROOF_MAX_FINDINGS);
+  return rows.length === 0 ? {} : { directSalvage: rows.map((r) => r.slice(0, SALVAGE_ROW_MAX)) };
+}
+
+/** The longest one row can be — the salvage module's per-row clip with room for a severity word, so
+ *  a record cannot smuggle a wider row than the step that wrote it could ever have built. */
+const SALVAGE_ROW_MAX = 200;
 
 /**
  * The outcome field, for the record's rebuilder: the certificate when it stands on a `review` step, else

@@ -44,8 +44,13 @@ import type { ProofFacts } from "./lean-direct-certificate-read.ts";
 import { boundClause, budgetStopped } from "./lean-direct-proof-bound.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
-import { ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
-import { boundEndDisclosure, keepBoundEndFindings } from "./lean-direct-proof-review-bound-end.ts";
+import { ProofEvidence } from "./lean-direct-proof-record.ts";
+import { newProofReviewState, proofReviewArms } from "./lean-direct-proof-review-arms.ts";
+import {
+  boundEndDisclosure,
+  boundEndIsDone,
+  keepBoundEndFindings,
+} from "./lean-direct-proof-review-bound-end.ts";
 import {
   PROOF_MAX_FINDINGS,
   PROOF_SEVERITIES,
@@ -62,10 +67,9 @@ import {
   proveFinding,
   treeRelative,
 } from "./lean-direct-proof-review-checks.ts";
-import { type ProofNormalised, normalisedNote } from "./lean-direct-proof-review-normalise.ts";
 import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
 import { type ReaskOpts, reaskProofReply } from "./lean-direct-proof-review-reask.ts";
-import { type PathNote, pathRefusals, repathRefused } from "./lean-direct-proof-review-repath.ts";
+import { pathRefusals, repathRefused } from "./lean-direct-proof-review-repath.ts";
 import {
   closeScratch,
   layChecks,
@@ -77,7 +81,6 @@ import {
   trackedAt,
 } from "./lean-direct-proof-review-tree.ts";
 import { proveWithRunner } from "./lean-direct-proof-runner.ts";
-import { type Judged, disclosure, proofCounts, telemetry } from "./lean-direct-proof-telemetry.ts";
 import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import { runConfig } from "./lean-unprepared.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
@@ -88,7 +91,6 @@ import { assertReviewEntry } from "./lean/review-entry.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
 import { reviewedHead } from "./lean/review-git.ts";
 import { specifyBranch } from "./lean/specify-tree.ts";
-import { DISPATCHES_MAX_ROWS } from "./lean/state-dispatches.ts";
 import { type Outcome, newestDecided } from "./lean/state.ts";
 import {
   type DispatchUsageRow,
@@ -132,60 +134,26 @@ export async function directProofReview(
   const saved = ctx.steps.find((s) => s.key === ctx.stepKey)?.progress?.directMoved?.head;
   if (head !== (saved ?? newestDecided(ctx.steps, "direct")?.outcome?.directHead))
     ctx.noteProgress?.({ directMoved: { head } });
+  // Everything every arm reports from, and the three formatters over it, in `arms` — this body decides
+  // what the review found; the arms module states it (the reason's clauses, the record, the error route).
   // This route's own stop: the handoff allowance, with no room for steps that do not follow it.
   const { stopped, arm, ended } = directProofClock(ctx, budgetFor(config, "review"));
-  let judged: Judged[] = [];
-  let total = 0;
-  let reaskTag = "";
-  // What reading each reply normalised, and the lines it skipped: disclosed on every arm.
-  const normalised: (ProofNormalised | undefined)[] = [];
-  // #2758: the evidence the record is written from, and the reason's token naming it.
-  const evidence = new ProofEvidence();
-  let stated: ProofFinding[] = [];
-  let firstReply: ProofFinding[] | undefined;
-  let laid: ReadonlyMap<string, Buffer> = new Map();
-  let recordTag: string | undefined;
-  let unjudged: { verdict: string; why: string } | undefined;
-  // #2761: per finding, the path rule that refused its first check and whether a re-ask re-pathed it.
-  let paths: ReadonlyMap<ProofFinding, PathNote> = new Map();
   let stamp = 0;
-  // Written once — from a returned outcome, or from the scratch tree's `finally` on a throw — before
-  // the tree closes; best-effort, so the outcome never depends on it. No stated finding writes nothing.
-  const persist = (): string => {
-    if (stated.length === 0) return "";
-    recordTag ??= writeProofRecords({
+  const { state, incomplete, tail, cost, numbers, counts } = proofReviewArms(
+    newProofReviewState(new ProofEvidence()),
+    ended,
+    // The stamp is read when the record is written, which is after the scratch tree's exists.
+    {
       repoRoot,
       issue,
-      stamp,
       head,
       base,
-      findings: stated,
-      judged,
-      checks: laid,
-      evidence,
-      firstReply,
-      paths,
-      ...(unjudged === undefined ? {} : { unjudged }),
-    });
-    return recordTag;
-  };
-  const tail = (): string => {
-    const note = normalisedNote(normalised);
-    return `${reaskTag}${note.token}${persist()}${note.skipped}${disclosure(judged)}`;
-  };
-  const cost = (): Partial<Outcome> =>
-    rows.length === 0 ? {} : { dispatches: rows.slice(-DISPATCHES_MAX_ROWS) };
-  // The engine's error route, RETURNED rather than thrown so the record keeps a reason and the rows.
-  const incomplete = (why: string): Outcome => ({
-    kind: "error",
-    message: `review incomplete: ${why}${ended()}`,
-    reason: `review incomplete: ${why}${ended()}; ${telemetry(judged, total)}${tail()}`,
-    // #2943 AC4 — the counts ride the INCOMPLETE arm too: the field evidence this ticket is
-    // built on is two reviews that hit the budget with `findings=0 proven=0`, and a host that
-    // can only read the numbers off a green outcome cannot see them.
-    ...proofCounts(judged, total),
-    ...cost(),
-  });
+      get stamp() {
+        return stamp;
+      },
+    },
+    rows,
+  );
   const early = stopped();
   if (early !== undefined) return incomplete(early);
 
@@ -271,15 +239,42 @@ export async function directProofReview(
     if (boundEnd !== undefined) {
       if (afterChild !== undefined) return incomplete(afterChild);
       const kept = await keepBoundEndFindings(deps, { scratch, head, base, result });
-      normalised.push(...kept.normalised);
-      stated = kept.stated;
-      laid = kept.laid;
-      judged = kept.judged;
-      unjudged = kept.unjudged;
-      total = kept.total;
-      return incomplete(
-        `${boundEnd}${boundEndDisclosure(kept.judged, String(result.boundedPartial?.bound))}`,
-      );
+      state.normalised.push(...kept.normalised);
+      state.stated = kept.stated;
+      state.laid = kept.laid;
+      state.judged = kept.judged;
+      state.unjudged = kept.unjudged;
+      state.total = kept.total;
+      // The certificate's HIGH/refused counts are read from `facts.judged`, so the salvage states
+      // them the way the check loop does — otherwise an ended review that filed a HIGH certifies as
+      // though nothing severe had been reported (the two certificate rows of
+      // `test-lean-proof-bound-end-done.ts` go red when this line is dropped).
+      facts.judged = kept.judged;
+      const bound = String(result.boundedPartial?.bound);
+      // #2996 — a review the bound ENDED mid-work still filed findings, and reporting them beats
+      // reporting nothing: the step ends `done` in the disclose-only form, with the bound's own
+      // clause and the salvaged count on it. `facts.complete` is set only at the end of the review
+      // — never here — so the certificate still raises `review-incomplete` and the host's answer
+      // (`reviewComplete`) stays false, exactly as it was for these reviews.
+      // Every salvaged verdict is `notRun`, so nothing here can prove a regression or satisfy a
+      // witness. A salvage with nothing grammar-valid in it is today's `incomplete`, unchanged —
+      // the kept COUNT decides, not the disclosure's row list (which is clipped, and a clip is a
+      // rule about display), so an all-invalid reply stays an error with its SKIPPED rows. So is
+      // every bound the decision excludes (`boundEndIsDone`): a budget breach stays a breach.
+      if (kept.keptCount > 0 && boundEndIsDone(result.boundedPartial?.bound))
+        return {
+          kind: "done",
+          // `boundEndDisclosure` LAST: its KEPT clause is the reason's last clause, so a row's own
+          // `; ` or ` / ` cannot pull a later clause into the handback's reading of it (the arm's
+          // own test in `test-lean-proof-bound-end-salvage.ts`).
+          reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${boundEnd}; ${numbers()}${tail()}${boundEndDisclosure(kept.judged, bound)}`,
+          ...counts(),
+          ...cost(),
+          // The rows the handback lists, built once from the same findings the KEPT clause was
+          // built from, so the comment and the reason cannot describe two different sets.
+          directSalvage: kept.rows,
+        };
+      return incomplete(`${boundEnd}${boundEndDisclosure(kept.judged, bound)}`);
     }
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
       return incomplete(
@@ -306,27 +301,27 @@ export async function directProofReview(
       // Until a readable answer replaces them, the first reply's grammar-valid findings are what the
       // record holds: stated, and never run.
       const first = proofReplyEvidence(result.text ?? "");
-      normalised.push(first.normalised, { kinds: [], skipped: first.stated });
-      stated = first.valid.map((f) => treeRelative(scratch, f));
-      unjudged = { verdict: "not-checked", why: "review incomplete before checks ran" };
+      state.normalised.push(first.normalised, { kinds: [], skipped: first.stated });
+      state.stated = first.valid.map((f) => treeRelative(scratch, f));
+      state.unjudged = { verdict: "not-checked", why: "review incomplete before checks ran" };
       // The check files the reviewer wrote, read by the same rule the run uses (untracked, inside
       // the tree): an unreadable review's checks are the record's most wanted bytes.
       const untracked: string[] = [];
-      for (const f of stated)
+      for (const f of state.stated)
         if (!(await trackedAt(deps, scratch, [head, base], f.check))) untracked.push(f.check);
       // Best-effort: an unreadable check file (the reviewer's own mode bits) must not turn the
       // re-ask path into a throw; the record simply goes without that text.
       try {
-        laid = readChecks(scratch, untracked);
+        state.laid = readChecks(scratch, untracked);
       } catch {
-        laid = new Map();
+        state.laid = new Map();
       }
       const late = stopped();
       if (late !== undefined) return incomplete(`${unreadable}; no re-ask: ${late}`);
       const again = await reaskProofReply(deps, reaskOpts());
       reasked = true;
-      reaskTag = ` reaskFirstShaped=${String(again.firstShaped)}`;
-      if (again.ran) firstReply = stated;
+      state.reaskTag = ` reaskFirstShaped=${String(again.firstShaped)}`;
+      if (again.ran) state.firstReply = state.stated;
       const failed = again.ok ? "" : `${unreadable}; the re-ask did not help: ${again.why}`;
       // A ref that moved is named on every arm, and says whether a re-ask child had run.
       const afterReask = await moved();
@@ -336,10 +331,10 @@ export async function directProofReview(
         );
       if (!again.ok) return incomplete(failed);
       reply = again;
-      reaskTag = ` reask=true${reaskTag}`;
+      state.reaskTag = ` reask=true${state.reaskTag}`;
     }
-    normalised.push(reply.normalised);
-    total = reply.findings.length;
+    state.normalised.push(reply.normalised);
+    state.total = reply.findings.length;
     // CRITICAL first, so the cap never skips the most serious findings; a stable sort keeps
     // the reviewer's own order within a severity (after a re-ask, the first reply's verbatim
     // findings ahead of the re-ask's additions).
@@ -351,9 +346,9 @@ export async function directProofReview(
     // new untracked file, unless the review's one re-ask is spent; read before the tree is reset.
     let refusals = await pathRefusals(deps, scratch, [head, base], sorted);
     // Stated before the re-ask, so an incomplete after it still records and discloses them.
-    stated = sorted;
-    unjudged = { verdict: "not-checked", why: "review incomplete before checks ran" };
-    laid = readChecks(
+    state.stated = sorted;
+    state.unjudged = { verdict: "not-checked", why: "review incomplete before checks ran" };
+    state.laid = readChecks(
       scratch,
       sorted.filter((f) => !refusals.has(f)).map((f) => f.check),
     );
@@ -366,11 +361,11 @@ export async function directProofReview(
       testRunner: config.verify.test,
     });
     const findings = repath.findings;
-    paths = repath.notes;
-    normalised.push(repath.normalised);
+    state.paths = repath.notes;
+    state.normalised.push(repath.normalised);
     if (repath.asked > 0) {
       const n = [...repath.notes.values()].filter((p) => p.repathed).length;
-      reaskTag += ` reaskPaths=${String(repath.asked)} repathed=${String(n)}`;
+      state.reaskTag += ` reaskPaths=${String(repath.asked)} repathed=${String(n)}`;
     }
     if (findings.some((f, i) => f !== sorted[i]))
       refusals = await pathRefusals(deps, scratch, [head, base], findings);
@@ -380,16 +375,16 @@ export async function directProofReview(
       scratch,
       findings.filter((f) => !refusals.has(f)).map((f) => f.check),
     );
-    stated = findings;
-    laid = checks;
+    state.stated = findings;
+    state.laid = checks;
     if (repath.ran) {
-      firstReply ??= sorted;
+      state.firstReply ??= sorted;
       const afterRepath = await moved();
       if (afterRepath !== undefined)
         return incomplete(`${afterRepath} (after the proof reviewer's path re-ask ran)`);
     }
     const refused = (f: ProofFinding): ProofVerdict => {
-      const miss = paths.get(f)?.miss;
+      const miss = state.paths.get(f)?.miss;
       const why = refusals.get(f)?.why ?? "";
       return {
         proven: false,
@@ -397,7 +392,7 @@ export async function directProofReview(
         why: miss === undefined ? why : `${why}; not re-pathed: ${miss}`,
       };
     };
-    unjudged = undefined;
+    state.unjudged = undefined;
     if (!(await layChecks(deps, repoRoot, scratch, head, checks)))
       throw new ReviewInfraError(`could not reset the scratch tree to ${head}`, rows);
     // A finding red at the head is asked once more at the BASE, in a second tree made only when the
@@ -413,7 +408,11 @@ export async function directProofReview(
         )
           return { proven: true, why: "at base: the base tree could not be made" };
       }
-      const b = await atBase(baseTree, finding, { env, clock, runs: evidence.baseRuns(finding) });
+      const b = await atBase(baseTree, finding, {
+        env,
+        clock,
+        runs: state.evidence.baseRuns(finding),
+      });
       if (b.kind === "stopped") return { proven: true, stopped: b.why, why: `stopped: ${b.why}` };
       return b.kind === "unrunnable"
         ? { proven: true, why: `at base: ${b.why}` }
@@ -423,7 +422,7 @@ export async function directProofReview(
     try {
       for (const [i, finding] of findings.entries()) {
         const refusal = refusals.get(finding);
-        const runs = evidence.headRuns(finding);
+        const runs = state.evidence.headRuns(finding);
         let verdict: ProofVerdict =
           refusal?.rule === "tracked" || (refusal !== undefined && i < PROOF_MAX_FINDINGS)
             ? refused(finding)
@@ -443,8 +442,8 @@ export async function directProofReview(
                     };
         if (verdict.proven && verdict.stopped === undefined && verdict.regression === undefined)
           verdict = await atBaseOf(finding);
-        judged = [...judged, { finding, verdict }];
-        facts.judged = judged;
+        state.judged = [...state.judged, { finding, verdict }];
+        facts.judged = state.judged;
         if (verdict.stopped !== undefined) {
           stop = verdict.stopped;
           break;
@@ -460,7 +459,7 @@ export async function directProofReview(
     // #2751: proven HIGH/CRITICAL regressions are fixed in a progress-bounded loop. Nothing blocking,
     // or the switch at "0", is the disclose-only record byte for byte.
     const fix =
-      leanDirectProofFixEnabled() && blockingOf(judged).length > 0
+      leanDirectProofFixEnabled() && blockingOf(state.judged).length > 0
         ? await proofFixLoop({
             ctx,
             // The loop reads the stop before it readies the worktree; this reads it as a fixer is sent.
@@ -472,12 +471,12 @@ export async function directProofReview(
             head,
             scratch,
             checks,
-            judged,
+            judged: state.judged,
             env,
             stopped,
             rows,
             gate: directVerify,
-            evidence,
+            evidence: state.evidence,
           })
         : undefined;
     facts.fix = fix?.facts;
@@ -486,12 +485,12 @@ export async function directProofReview(
     facts.complete = true;
     return {
       kind: "done",
-      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? `disclose-only${ended()}:` : `${fix.summary}${ended()};`} ${telemetry(judged, total)}${tail()}`,
-      ...proofCounts(judged, total),
+      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? `disclose-only${ended()}:` : `${fix.summary}${ended()};`} ${numbers()}${tail()}`,
+      ...counts(),
       ...cost(),
     };
   } finally {
-    persist();
+    tail();
     checkEnv?.dispose();
     closeScratch(scratch);
   }

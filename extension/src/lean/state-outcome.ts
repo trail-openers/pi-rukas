@@ -10,7 +10,7 @@
  * wrong shape is a record that reads as evidence and never matches.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
-import { directCertificateField } from "../lean-direct-certificate.ts";
+import { directCertificateField, directSalvageField } from "../lean-direct-certificate.ts";
 import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
@@ -141,6 +141,10 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   findings: "review",
   proven: "review",
   unproven: "review",
+  // #2996 — the bound-cut arm's salvaged rows. The step that ran the reviewer is the only one that
+  // can state what it filed; the handback prints these, so a copy elsewhere puts a child's prose on
+  // the record as another step's claim.
+  directSalvage: "review",
   // Which tier and which criterion a red gate failed on. The two steps that RUN the gate,
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
@@ -308,6 +312,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(isDirectHead(oc.directHead) ? { directHead: oc.directHead } : {}),
     ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
     ...directCertificateField(oc, state),
+    ...directSalvageField(oc, state),
     ...directMovedField(oc),
     ...proofCountsField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
