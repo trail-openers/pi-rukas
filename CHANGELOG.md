@@ -8,6 +8,15 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [1.2.1](https://github.com/trail-openers/pi-rukas/compare/v1.2.0...v1.2.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **lean:** a red project tier buys the own-gate fix round ([#3009](https://github.com/trail-openers/pi-rukas/issues/3009)) ([460d4b5](https://github.com/trail-openers/pi-rukas/commit/460d4b5dad006477bfc7f2fbe7e682e4cf8a5e03))
+* **lean:** refuse a direct-fold remainder that references reverted paths ([#3007](https://github.com/trail-openers/pi-rukas/issues/3007)) ([a062478](https://github.com/trail-openers/pi-rukas/commit/a062478ba6f77d6973e17ff92fea2bc2f93986cb))
+* **test:** cut the own-gate wall row at 1 ms so a fast runner cannot outrun it ([#3003](https://github.com/trail-openers/pi-rukas/issues/3003)) ([4a9c0ca](https://github.com/trail-openers/pi-rukas/commit/4a9c0cac5598c3aeb46244942a8e2d29ec2017bc))
+
 ## [1.2.0](https://github.com/trail-openers/pi-rukas/compare/v1.1.2...v1.2.0) (2026-12-12)
 
 
