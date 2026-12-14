@@ -167,6 +167,66 @@ await withEnv(env, async () => {
     );
   }
 
+  // The commit arm of the same backstop, on the programs the wrapper table does
+  // not strip. A `commit` behind `busybox`, `docker`, `flock` or an interpreter
+  // payload is a command whose words the guard cannot reduce to git's own argv:
+  // the scan reads no surface, and the raw text is the only view that can
+  // contradict a scan that saw nothing. Narrowing the commit arm to where git
+  // reads its verb may narrow it for git's own verbs
+  // (`git stash push -m "… commit …"`), never for a program the guard cannot
+  // read. A WRAPPER the strip table does know is the opposite case and is pinned
+  // with it: the wrapper and its operands are stripped, the scan reads the
+  // message, and the answer is a denylist block on the term — not the backstop.
+  const unseenCommit: readonly { label: string; command: string }[] = [
+    { label: "busybox running git", command: `busybox git commit -m ${TERM}` },
+    { label: "docker running git", command: `docker run img git commit -m ${TERM}` },
+    { label: "flock running git", command: `flock /tmp/l git commit -m ${TERM}` },
+    { label: "an interpreter payload", command: `python3 -c "x=1; git commit -m ${TERM}"` },
+  ];
+  for (const { label, command } of unseenCommit) {
+    assert(looksLikePublish(command), `${label}: the raw text still matches the commit shape`);
+    const scan = scanPublishSurfaces(command, dir);
+    assert(!scan.publishes, `${label}: the argv scan records no surface (that is the gap)`);
+    const d = await ask(command);
+    assert(
+      blocked(d) && d?.verdict.kind === "unreadable",
+      `${label} (${command}): refused as a publish the guard could not see (got ${d?.verdict.kind})`,
+    );
+  }
+
+  // The same commit behind a wrapper WITH an operand is a publish the guard CAN
+  // read, so it is judged on its text and never reaches the backstop — pinned so
+  // that narrowing the commit arm cannot quietly stop calling these publishes.
+  const readableWrappedCommit: readonly { label: string; command: string }[] = [
+    { label: "a wrapper with an operand", command: `timeout 10 git commit -m ${TERM}` },
+    { label: "sudo with an operand", command: `sudo -u root git commit -m ${TERM}` },
+  ];
+  for (const { label, command } of readableWrappedCommit) {
+    assert(looksLikePublish(command), `${label}: the raw text still matches the commit shape`);
+    const d = await ask(command);
+    assert(
+      blocked(d) && d?.verdict.kind === "denylist",
+      `${label} (${command}): BLOCKED against the denylist, so the commit arm still fires (got ${d?.verdict.kind})`,
+    );
+  }
+
+  // One segment's verb is that segment's answer and nothing else. A chain that
+  // stashes AND commits is a commit on the segment that commits: a reader that
+  // let `stash` answer for the whole line silenced the backstop for
+  // `git stash push -m wip && git commit -m <term>`, and a command the argv scan
+  // cannot read went out unscanned because another segment named a different verb.
+  const chainCommit: readonly { label: string; command: string }[] = [
+    { label: "stash before the commit", command: `git stash push -m wip && git commit -m ${TERM}` },
+    { label: "stash after the commit", command: `git commit -m ${TERM} && git stash push -m wip` },
+    {
+      label: "push, stash, then commit",
+      command: `git push && git stash push -m wip && git commit -m ${TERM}`,
+    },
+  ];
+  for (const { label, command } of chainCommit) {
+    assert(looksLikePublish(command), `${label}: the committing segment still matches`);
+  }
+
   // `bash -c "sudo gh pr comment 3 --body '<term>'"` is the shape the shell-body
   // rule has always followed, and the wrapper fix reaches one layer DOWN with
   // it: the body is scanned as its own command line and unwrapped there too, so

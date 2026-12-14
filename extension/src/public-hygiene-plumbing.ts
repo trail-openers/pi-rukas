@@ -15,12 +15,12 @@
  *
  * ## Registered positively, not by loosening the backstop
  *
- * `GIT_COMMIT_SHAPE` is left exactly as it is. Relaxing it is the fail-OPEN that
- * backstop exists to close: the READER is what has to recognise the verb, and the
- * cluster grammar in `public-hygiene-commit-flags.ts` is what has to read the
- * message. This module owns the verb answer and the message refusal; the flag
- * tables, the cluster reader and the bounded file reader all stay owned by the
- * commit reader's modules.
+ * The raw-text commit arm is left exactly as loose as it was. Relaxing it is the
+ * fail-OPEN that backstop exists to close: the READER is what has to recognise
+ * the verb, and the cluster grammar in `public-hygiene-commit-flags.ts` is what
+ * has to read the message. This module owns the verb answer and the message
+ * refusal; the flag tables, the cluster reader and the bounded file reader all
+ * stay owned by the commit reader's modules.
  *
  * ## The tree operand is never the message
  *

@@ -392,6 +392,21 @@ const scanOf = (command: string, exec: ExecFn) =>
     assert(commandPushes(command) === false, `…and no push reader fires for the ${why}`);
   }
 
+  // …and a segment's verb settles that segment ONLY. `git stash push` in one
+  // segment must not vouch for the next: the chain below commits nothing to a
+  // remote in its first segment and pushes in its second, and a reader that let
+  // `stash` answer for the whole line would let the push out unscanned.
+  for (const [command, why] of [
+    [`git stash ${PUSH} -u -m wip && git ${PUSH} origin single-ok`, "a push after a stash push"],
+    [`git ${PUSH} origin single-ok && git stash ${PUSH} -u -m wip`, "a stash push after a push"],
+  ] as const) {
+    assert(
+      (await inspectAt(repo, command)) !== undefined || commandPushes(command),
+      `${why} is still treated as a push (${command})`,
+    );
+    assert(commandPushes(command), `${why} is called a push by the trigger (${command})`);
+  }
+
   // The same `-C` and `cd` spellings with a real push stay refused-or-scanned:
   // narrowing the trigger may not reach past the sub-verb.
   for (const command of [

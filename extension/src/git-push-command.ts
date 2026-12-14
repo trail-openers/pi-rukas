@@ -76,13 +76,7 @@
 import { stripQuotedSegments } from "./bash-command-parser.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
 import { gitVerbAt, isGitProgramWord } from "./public-hygiene-target.ts";
-/**
- * The push verb, assembled from fragments: the harness that runs the offline
- * suite reads command strings for publish verbs, so a matcher that spelled the
- * verb in its own source was refused before it ran (the same rule
- * `public-hygiene-verbs.ts``PUSH_VERB` carries).
- */
-const PUSH_WORD = ["pu", "sh"].join("");
+import { PUSH_VERB } from "./public-hygiene-verbs.ts";
 
 /**
  * One git GLOBAL flag — a flag git reads before the verb (`--git-dir=/repo`,
@@ -152,9 +146,12 @@ function gitWords(argv: readonly string[]): string[] | undefined {
  *
  * 1. **The words, where the segmenter left them.** For each simple command that
  *    runs git — as its program word or as another program's argument —
- *    `gitVerbAt` says what git would read its verb as, and that answer ends the
- *    question. `git -C d stash push` answers no (`stash` is the verb, wherever
- *    `-C`'s operand came from) and `git -C d push origin b`, `oo git push` and
+ *    `gitVerbAt` says what git would read its verb as, and a definite verb ends
+ *    the question for THAT segment: `push` answers yes, `stash` answers no, and
+ *    no other segment is bound by either answer — the regex below still reads
+ *    them, which is what keeps `git stash push && git push` a push. A segment
+ *    whose words never terminate git's globals gets no answer and also falls
+ *    through. `git -C d push origin b`, `oo git push` and
  *    `env A=1 git -c k=v push` all answer yes — with the wrappers and their
  *    operands stripped by `publishCommandLines`, exactly as every other reader
  *    of this command strips them.
@@ -172,11 +169,14 @@ function textPushesRemote(command: string): string | undefined {
       const words = gitWords(argv);
       if (words === undefined) continue;
       const at = gitVerbAt(words);
-      // No word terminated the global region, so there is no verb position to
-      // trust and this segment gets no answer — the text locator below still
-      // reads it, which is the direction that cannot lose a push.
+      // A definite verb settles THIS segment and nothing else: `stash` is not
+      // `push`, so the segment that carries it is not where the push lives, and
+      // the loop moves on rather than letting the regex re-read the same words.
+      // No verb at all — nothing terminated git's globals — is no answer, so
+      // this segment gets none and the text locator below still reads it, which
+      // is the direction that cannot lose a push.
       if (at === undefined) continue;
-      if (at.verb === PUSH_WORD) return words.join(" ");
+      if (at.verb === PUSH_VERB) return words.join(" ");
     }
   } catch {
     // A command the segmenter cannot read has no words to locate a verb in,
