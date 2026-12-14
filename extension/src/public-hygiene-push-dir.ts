@@ -178,6 +178,16 @@ export function pushSegmentCount(command: string, pushVerb: string): number {
   let count = locatable;
   for (const argv of lines) {
     if (argv.length === 0 || gitPushArgv(argv, pushVerb)) continue;
+    // Where the segment's own git is the PROGRAM, its verb has been read by
+    // `gitPushArgv` above and the trigger has no vote to add: `git status && flock
+    // /tmp/l git status` runs no second push, and `git status && flock /tmp/l git
+    // stash push -u -m x` is the same shape and publishes nothing — the verb
+    // position says `stash`, and the trigger's text view must not invent a push
+    // behind it. Where the segment runs something else, git's words are that
+    // program's operand and its verb position is not git's to answer, so the
+    // trigger keeps the vote for the executable tail.
+    if (argv[0]?.includes(" ")) continue;
+    if (isGitProgramWord(argv[0] ?? "")) continue;
     // The non-git half: a program whose words the shell will RUN, whose own text the
     // trigger calls a push. Asked of this segment's words ALONE — see the header for
     // what asking the whole chain does.

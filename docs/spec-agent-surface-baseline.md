@@ -423,14 +423,14 @@ fallback, builds its patch from `git diff --cached`, so unstaging or shelving yo
 what lands on the branch. Prefer `git status` / `git diff` to inspect, `git revert` to undo a
 commit, and if the tree looks wrong, report it rather than repairing it.
 
-**Known contradiction, recorded not fixed:** the destructive-git guard's own refusal text
-(`extension/src/permission-subagent-guard.ts`, the `discardsUncommittedWork` branch) recommends
-"move work aside with `git stash push`" — which is precisely the shape this section warns against
-in a driver-assigned worktree. The two are not actually in conflict (the guard's advice is aimed at
-a refused `git reset --hard`, where stashing is strictly better than destroying; this section is
-aimed at the driver's integration path) but an agent that reads both gets two recommendations for
-one situation. Changing that refusal string is out of scope here — it lives under `extension/src/`
-and is asserted verbatim elsewhere — so it is noted as a #1421/#1422 follow-up rather than fixed.
+**The reset refusal's recommended route is checkable, not contradicted:** the destructive-git
+guard's own refusal text (`extension/src/permission-subagent-guard.ts`, the
+`discardsUncommittedWork` branch) recommends "move work aside with `git stash push`" — the shape a
+reader might expect the publish guards to refuse. They do not: git's verb position is `stash`, so
+the push trigger, the publish scan and the raw-text backstop are all silent about it, and the route
+the refusal recommends passes every guard in the chain. What this section still warns against is
+running it in a driver-assigned worktree, which is a question of what the driver integrates, not of
+what the guards allow.
 
 ## Follow-ups recorded
 
