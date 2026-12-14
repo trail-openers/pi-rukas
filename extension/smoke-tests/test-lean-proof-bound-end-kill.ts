@@ -148,6 +148,7 @@ async function killedBySilence(reply: string): Promise<DispatchResult> {
       toolInactivityKilled: flags.toolInactivityKilled(),
       timedOut: false,
       tokenBudgetKilled: false,
+      aborted: flags.aborted(),
     }),
     killBudgetMs: flags.killedBudgetMs(),
   });
@@ -258,7 +259,7 @@ try {
     assert(
       genuine.outcome?.kind === "done" &&
         !/UNVERIFIED-CHECKS/.test(genuine.outcome.reason ?? ""),
-      `(K2) a review that RAN its checks carries no UNVERIFIED-CHECKS clause (${genuine.outcome?.kind}: ${(genuine.outcome?.reason ?? genuine.threw?.message).slice(-160)})`,
+      `(K2) a review that RAN its checks carries no UNVERIFIED-CHECKS clause (${genuine.outcome?.kind}: ${(genuine.outcome?.reason ?? genuine.threw?.message ?? "").slice(-160)})`,
     );
   }
 
@@ -403,14 +404,15 @@ try {
       `(K4) the step's own clock stop stays the step's sentence, no bound (${clock.outcome?.kind}: ${clock.outcome?.reason ?? clock.threw?.message})`,
     );
     // abort / timeout / errorStop: the plain failed-child path, whatever the salvage read.
-    for (const [tag, over] of [
-      ["abort", { killCause: "abort" as const }],
-      ["timeout", { killCause: "timeout" as const }],
-      ["errorStop", { errorStop: "the provider refused the prompt" }],
-    ] as const) {
+    for (const over of [
+      { killCause: "abort" as const },
+      { killCause: "timeout" as const },
+      { errorStop: { reason: "error", message: "the provider refused the prompt" } },
+    ] satisfies readonly Partial<DispatchResult>[]) {
+      const tag = over.killCause ?? "errorStop";
       const e = result({ role: "developer", text: KILLED_REPLY, ok: false, exitCode: null, ...over });
       const rr = await stepOver(e);
-      const why = over.errorStop ?? tag;
+      const why = over.errorStop?.message ?? tag;
       assert(
         rr.outcome?.kind === "error" &&
           (rr.outcome.reason ?? "").includes(`the proof reviewer failed (${why})`) &&

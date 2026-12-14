@@ -82,7 +82,14 @@ export function failedChild(
 ): string | undefined {
   if (result.ok && result.killCause === undefined && result.errorStop === undefined)
     return undefined;
-  const why = result.killCause ?? result.errorStop ?? `exit ${String(result.exitCode)}`;
+  // The provider's stop object is not a sentence: the reason names the provider's message when it
+  // carried one, and the stopReason when it did not. A template over the object read `[object Object]`.
+  const why =
+    result.killCause ??
+    (result.errorStop === undefined
+      ? undefined
+      : (result.errorStop.message ?? result.errorStop.reason)) ??
+    `exit ${String(result.exitCode)}`;
   return `the proof reviewer failed (${why})${boundEnd === undefined ? "" : `; ${boundEnd}`}`;
 }
 
