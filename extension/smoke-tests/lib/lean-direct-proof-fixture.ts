@@ -6,6 +6,7 @@
  * children ran, what the one child was briefed with, and whether the branch head, the run's worktree
  * and the scratch tree are what they were.
  */
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
@@ -19,6 +20,7 @@ import {
   ctxFor,
   depsWith,
   git,
+  gitEnv,
   makeRepo,
   result,
   runStep,
@@ -80,6 +82,21 @@ const withGreenSuite =
     return c.verify.roster === undefined ? { ...c, verify: { ...c.verify, ...GREEN_SUITE } } : c;
   };
 
+/** A row that diverges `main` needs a base with a parent: the branch is cut from the base's parent, and a
+ *  root commit has none. Named rather than left to a git error, so a row that lost its suite says so. */
+function assertDivergable(repoRoot: string): void {
+  const r = spawnSync("git", ["rev-parse", "--verify", "HEAD~1"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    env: gitEnv(),
+  });
+  if (r.status !== 0)
+    throw new Error(
+      "direct(): divergeMain needs a base with a parent commit — run with the green suite,"
+        + " or have `arrange` commit one to the base first",
+    );
+}
+
 export async function direct(
   dispatch: ReviewDeps["dispatch"],
   over: Partial<ReviewDeps> = {},
@@ -91,6 +108,11 @@ export async function direct(
   /** What runs the review step; an engine row drives the whole run around it. */
   step: typeof runStep = runStep,
   suite: "green" | "none" = "green",
+  /** Cut the run's branch from one commit BEHIND the run's recorded base, and let `main` carry one commit
+   *  the base has. merge-base(base, head) is then the shared parent and NOT the base, which is the only
+   *  shape that can catch a brief whose range fell back to the base: on a linear repo the two coincide and
+   *  `base..head` is the right string either way, so such a row could never fail. */
+  divergeMain = false,
 ) {
   const { repoRoot } = makeRepo();
   const green = suite === "green";
@@ -108,12 +130,44 @@ export async function direct(
   arrange(repoRoot);
   // Read after `arrange`, so a row can commit files (a suite) to the base.
   const baseSha = git(repoRoot, "rev-parse", "HEAD");
-  await setup({ repoRoot, baseSha, branch: BRANCH, feature: DEFECT });
+  if (divergeMain) {
+    // A row asking for this needs at least two commits on `main`: the branch is about to be cut from the
+    // base's PARENT, and with a root commit there is no parent and no sibling to be had.
+    assertDivergable(repoRoot);
+    // `main` gains a commit the branch never had, so the base's own history is no longer a straight line
+    // to the head's. `commit-tree` + `update-ref` move only the ref: the working tree, the base's recorded
+    // sha and the head's line all stay exactly as they are, and `main`'s tree is untouched.
+    const ahead = git(
+      repoRoot,
+      "commit-tree",
+      `${baseSha}^{tree}`,
+      "-p",
+      baseSha,
+      "-m",
+      "chore: a commit main alone carries",
+    );
+    git(repoRoot, "update-ref", "refs/heads/main", ahead);
+    git(repoRoot, "push", "-q", "origin", "main");
+  }
+  // The branch starts one commit BEHIND the run's recorded base and the work is committed on top of it:
+  // the head is then the base's sibling and their merge-base is the shared parent, not the base. Cutting
+  // from BEHIND the base is the only shape that separates the two — advancing `main` alone changes nothing,
+  // because git's merge-base is the oldest commit both sides share, and a base that is an ancestor of its
+  // own head is always that answer.
+  await setup({
+    repoRoot,
+    baseSha: divergeMain ? git(repoRoot, "rev-parse", `${baseSha}~1`) : baseSha,
+    branch: BRANCH,
+    feature: DEFECT,
+  });
   const wt = path.join(repoRoot, ".worktrees", "lean-7");
   put(wt, "a.ts", "export const a = 2;\nexport const two = 2;\n");
   git(wt, "commit", "-qam", "feat: a is 2");
   git(wt, "push", "-q", "origin", `refs/heads/${BRANCH}`);
   const head = git(wt, "rev-parse", "HEAD");
+  // What git itself says the scope's start is — the value a range row asserts the brief names, never a
+  // value the row computes from `baseSha` (which would coincide with the base and read green either way).
+  const mergeBase = git(repoRoot, "merge-base", baseSha, head);
   const ctx = ctxFor(repoRoot, baseSha, BRANCH);
   ctx.steps.push(
     {
@@ -167,6 +221,7 @@ export async function direct(
     briefs,
     head,
     leftovers,
+    mergeBase,
     worktrees: git(repoRoot, "worktree", "list"),
     sameHead:
       git(repoRoot, "rev-parse", `origin/${BRANCH}`) === head &&

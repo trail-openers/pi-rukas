@@ -14,6 +14,8 @@
  */
 import { DEFAULT_BUDGETS, defaultConfig } from "../src/lean/config.ts";
 import { renderPiSpec } from "../src/lean/spec.ts";
+import { execp } from "../src/exec.ts";
+import type { ReviewDeps } from "./lib/lean-review-fixtures.ts";
 import {
 	type ProofRow,
 	direct,
@@ -24,6 +26,7 @@ import {
 	type DispatchSpec,
 	cleanupRoots,
 	result,
+	stepGitEnv,
 } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -52,6 +55,7 @@ const PROSE =
 async function driven(
 	body: string,
 	cfg = defaultConfig(),
+	over: { divergeMain?: boolean; exec?: ReviewDeps["exec"] } = {},
 ): Promise<{ r: ProofRow; o: Record<string, unknown> }> {
 	let seen: Record<string, unknown> = {};
 	const r = await direct(
@@ -59,28 +63,62 @@ async function driven(
 			seen = { ...((o ?? {}) as Record<string, unknown>) };
 			return result({ text: "REVIEW: DONE" });
 		},
-		{ fetchIssueBody: async () => body, loadConfig: async () => cfg },
+		{ fetchIssueBody: async () => body, loadConfig: async () => cfg, ...(over.exec ?? {}) },
 		() => {},
 		(ctx) => {
 			// The fixture's run carries no derived contract, and a row's `onCtx` must not stand one in.
 			ctx.run.derivedSpec = undefined;
 		},
+		// The fixture's positional slots. env2 and `step` keep their shipped defaults (the literal
+		// `undefined` is what takes env2's default — these rows want the fix loop off), as does `suite`.
+		undefined,
+		undefined,
+		undefined,
+		over.divergeMain === true,
 	);
 	return { r, o: seen };
+}
+
+/** A step that gets no merge-base from git: every git call still runs for real through the harness's own
+ *  executor, and only the range's own merge-base read is given nothing to print — the shape `gitQuiet`
+ *  returns for a git that refused, an unrelated history, or a git that could not run. Blinding the whole
+ *  seam would fail the step's head resolution and prove the stub rather than the fallback. */
+function blindMergeBase(): Partial<ReviewDeps> {
+	return {
+		exec: async (cmd, o) => {
+			const argv = o?.argv ?? [];
+			if (cmd === "git" && argv.includes("merge-base")) {
+				return { stdout: "", stderr: "" };
+			}
+			return execp(cmd, { ...(o ?? {}), env: stepGitEnv() });
+		},
+	};
 }
 
 const briefOf = (r: ProofRow): string => r.briefs[0]?.prompt ?? "";
 
 // ── AC1, criteria arm: the run's diff is the seat's WHOLE scope, the criteria its checklist.
 {
-	const { r } = await driven(SPEC);
+	// The fixture's green suite is what gives the base its parent: the branch is cut from behind the base,
+	// so this repo needs two commits on `main` before the run starts.
+	const { r } = await driven(SPEC, defaultConfig(), { divergeMain: true });
 	invariants("AC1 criteria", r);
 	const brief = briefOf(r);
+	// Derived from the repo the fixture really built — the branch was cut from behind the base and `main`
+	// carries a commit the branch never had, so git's own merge-base is NOT the base — and compared as a
+	// whole string. A pattern that let anything stand between the range's backtick and `..` stayed green
+	// when the range stopped resolving its merge-base.
 	assert(
-		/Your scope is the run's diff `[^`]*\.\.[0-9a-f]{40}` and nothing else/.test(
-			brief,
-		),
-		"(AC1) the brief names the run's diff as the reviewer's whole scope, by its range",
+		r.mergeBase !== r.baseSha && /^[0-9a-f]{40}$/.test(r.mergeBase),
+		`(AC1) the row's repo has a merge-base other than its base (mb ${r.mergeBase.slice(0, 8)}, base ${r.baseSha.slice(0, 8)})`,
+	);
+	assert(
+		brief.includes(`Your scope is the run's diff \`${r.mergeBase}..${r.head}\` and nothing else`),
+		"(AC1) the brief names the run's diff as its whole scope, by the range git's merge-base starts",
+	);
+	assert(
+		!brief.includes(`\`${r.baseSha}..${r.head}\``),
+		"(AC1) the scope's range is not spelled from the run's base, which is not the merge-base here",
 	);
 	assert(
 		brief.includes("the criteria above") &&
@@ -97,6 +135,21 @@ const briefOf = (r: ProofRow): string => r.briefs[0]?.prompt ?? "";
 	assert(
 		!/origin\/main|origin\/HEAD/.test(brief),
 		"(AC1) the range is never phrased as a ref the scratch clone cannot resolve",
+	);
+}
+
+// ── AC1, the documented fallback: a git that prints no merge-base leaves the run's own `base..head`.
+{
+	const { r } = await driven(SPEC, defaultConfig(), { exec: blindMergeBase() });
+	invariants("AC1 no merge-base", r);
+	const brief = briefOf(r);
+	assert(
+		brief.includes(`Your scope is the run's diff \`${r.baseSha}..${r.head}\` and nothing else`),
+		"(AC1) with no merge-base to read the brief names the two commits the seat is actually sitting on",
+	);
+	assert(
+		!/Your scope is the run's diff `\.\./.test(brief),
+		"(AC1) the fallback range never starts empty — an empty start would name a range the seat cannot read",
 	);
 }
 
@@ -117,17 +170,29 @@ const briefOf = (r: ProofRow): string => r.briefs[0]?.prompt ?? "";
 }
 
 // ── AC2: the number in the prose is the number the dispatch armed.
+// The config's `review` row states a turns value no other row of the shipped defaults carries, so the
+// brief's number and the dispatch's arms both come from somewhere other than `DEFAULT_BUDGETS`.
 {
-	const { r, o } = await driven(PROSE);
+	const DISTINCTIVE_TURNS = 123;
+	const cfg = defaultConfig();
+	cfg.budgets.review = {
+		turns: DISTINCTIVE_TURNS,
+		tokens: 60_000_000,
+		minutes: 30,
+	};
+	const { r, o } = await driven(PROSE, cfg);
 	invariants("AC2 budget", r);
 	const brief = briefOf(r);
 	const armed = o.budgetTurns;
-	const shipped = DEFAULT_BUDGETS.review?.turns;
-	assert(
-		armed === shipped && shipped !== undefined,
-		`(AC2) the child is dispatched with the shipped review row's turns (${String(armed)} vs ${String(shipped)})`,
-	);
 	const stated = brief.match(/You have (\d+) assistant turns/)?.[1];
+	assert(
+		armed === DISTINCTIVE_TURNS,
+		`(AC2) a config whose review row says ${String(DISTINCTIVE_TURNS)} arms that ceiling (arms ${String(armed)})`,
+	);
+	assert(
+		stated !== undefined && Number(stated) === DISTINCTIVE_TURNS,
+		`(AC2) the brief states the config's number, not the shipped default (brief ${String(stated)}, config ${String(DISTINCTIVE_TURNS)}, shipped ${String(DEFAULT_BUDGETS.review?.turns)})`,
+	);
 	assert(
 		stated !== undefined && Number(stated) === armed,
 		`(AC2) the brief states the very number the dispatch armed (brief ${String(stated)}, arms ${String(armed)})`,
