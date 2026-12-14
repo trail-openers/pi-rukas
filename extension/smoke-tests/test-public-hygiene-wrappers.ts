@@ -40,7 +40,7 @@ import {
   resetPublicHygieneRegistrationForTests,
 } from "../src/public-hygiene-guard.ts";
 import { looksLikePublish } from "../src/public-hygiene-publish-shapes.ts";
-import { scanPublishSurfaces } from "../src/public-hygiene-scan.ts";
+import { scanPublishSurfaces, commandPushes } from "../src/public-hygiene-scan.ts";
 import { resetVisibilityCacheForTests } from "../src/public-hygiene-visibility.ts";
 import { commitMessageForPublish } from "../src/work-driver-commit-hygiene.ts";
 import type { ExecFn } from "../src/worktree.ts";
@@ -269,6 +269,50 @@ await withEnv(env, async () => {
   for (const command of allowed) {
     const d = await ask(command);
     assert(!blocked(d), `control allowed: ${command} (got ${d?.reason?.slice(0, 60)})`);
+  }
+
+  // #2359 — `git stash push` moves work aside and contacts no remote, so no
+  // reader of this guard may treat it as a publish. Each row is pinned on all
+  // three surfaces: the entry point allows it, the push trigger is silent, and
+  // the publish scan records nothing (a trigger that answered TRUE here would
+  // cost a push scan, and where no git push segment can be located the scan
+  // refuses with "the push command could not be parsed" — the refusal a
+  // developer actually got for `git -C <dir> stash push -u -m …`).
+  const stashAllowed: readonly { command: string; why: string }[] = [
+    { command: `git stash ${PUSH} -u -m x`, why: "bare stash push" },
+    {
+      command: `git stash ${PUSH} -u -m "add ${PUSH} handling and ${PUSH} retry"`,
+      why: "a stash message that names the verb (the commit backstop's trap)",
+    },
+    { command: `git -C d stash ${PUSH} -u -m x`, why: "-C before the sub-verb" },
+    {
+      command: `git -C d stash ${PUSH} -u -m x -- some/path`,
+      why: "-C sub-verb with a pathspec",
+    },
+    { command: `cd d && git stash ${PUSH} -m x`, why: "a stash push after a cd" },
+  ];
+  for (const { command, why } of stashAllowed) {
+    const d = await ask(command);
+    assert(!blocked(d), `stash push allowed (${why}): ${command} (got ${d?.reason?.slice(0, 70)})`);
+    assert(!commandPushes(command), `…and no push reader fires for the ${why}`);
+    assert(
+      !scanPublishSurfaces(command, dir).publishes,
+      `…and the publish scan records nothing for the ${why}`,
+    );
+  }
+
+  // And the pushes those rows must not be confused with: a real push stays
+  // refused or scanned, including the `-C` and `cd` spellings whose words are
+  // the same words the stash rows carry one place further along.
+  for (const command of [
+    `git ${PUSH}`,
+    `git -C d ${PUSH} origin b`,
+    `cd d && git ${PUSH} origin b`,
+  ] as const) {
+    assert(
+      commandPushes(command),
+      `a real push is still called a push by the trigger: ${command}`,
+    );
   }
 
   // `echo gh pr comment 3 --body <term>` IS a publish shape in the raw text

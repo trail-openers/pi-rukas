@@ -94,6 +94,13 @@ for (const cmd of [
   "git remote -v",
   "git worktree list",
   "git stash push -m wip",
+  // #2359: `stash` is git's verb and `push` is its sub-verb, so no form of
+  // `git stash push` contacts a remote — including the `-C` form, whose value
+  // class is what used to swallow `stash` and read `push` as the verb.
+  "git -C /repo/.worktrees/issue-2359 stash push -u -m wip",
+  "git -C . stash push",
+  "git -C rel/dir stash push -u -m wip -- some/path",
+  "cd /repo && git stash push -m wip",
   "git pushmirror",
   "git pusher --help",
   "git log origin/main..origin/push-handling",

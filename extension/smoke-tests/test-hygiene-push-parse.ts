@@ -373,6 +373,35 @@ const scanOf = (command: string, exec: ExecFn) =>
     assert((await inspectAt(repo, command)) === undefined, `${why} is allowed (${command})`);
   }
 
+  // #2359 — `git stash push` in every form the issue names. Each row is the same
+  // words as the `-C`/`cd` push rows above, one place further along: `stash` sits
+  // in git's verb position, so the trigger must stay silent. Where it did not,
+  // `pushSegmentCount` answered zero and the row was refused with the parse
+  // sentence below — the refusal a developer got for a command that runs no push.
+  for (const [command, why] of [
+    [`git stash ${PUSH} -u -m wip`, "a bare stash push"],
+    [
+      `git stash ${PUSH} -u -m "add ${PUSH} handling and ${PUSH} retry"`,
+      "a stash message naming the verb",
+    ],
+    [`git -C ${wtSingle} stash ${PUSH} -u -m wip`, "a stash push through -C"],
+    [`git -C ${wtSingle} stash ${PUSH} -u -m wip -- src/a.ts`, "a stash push with a pathspec"],
+    [`cd ${wtSingle} && git stash ${PUSH} -m wip`, "a stash push after a cd"],
+  ] as const) {
+    assert((await inspectAt(repo, command)) === undefined, `${why} is allowed (${command})`);
+    assert(commandPushes(command) === false, `…and no push reader fires for the ${why}`);
+  }
+
+  // The same `-C` and `cd` spellings with a real push stay refused-or-scanned:
+  // narrowing the trigger may not reach past the sub-verb.
+  for (const command of [
+    `git ${PUSH}`,
+    `git -C ${wtSingle} ${PUSH} origin single-ok`,
+    `cd ${wtSingle} && git ${PUSH} origin single-ok`,
+  ] as const) {
+    assert(commandPushes(command) === true, `a real push is still a push: ${command}`);
+  }
+
   await git("worktree", "remove", "--force", wtA).catch(() => {});
   await git("worktree", "remove", "--force", wtB).catch(() => {});
   await git("worktree", "remove", "--force", wtSingle).catch(() => {});

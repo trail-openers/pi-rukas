@@ -92,9 +92,35 @@ const notPushCases: [string, string][] = [
   // for a refused global is issued for a command that publishes something, and
   // `git --git-dir X status` publishes nothing.
   [`git --git-dir /w/.git --work-tree /w status`, "refused globals and no verb at all"],
+  // #2359: `stash` is git's verb and `push` is a sub-verb of the stash, so no
+  // form of `git stash push` reaches a remote. The `-C` forms are the ones that
+  // used to answer TRUE — the value class that consumes `-C`'s operand went on to
+  // swallow `stash` and read `push` as the verb.
+  [`git stash ${P} -u -m x`, "git's verb is the stash, not the push"],
+  [`git stash ${P} -u -m "add ${P} handling"`, "a message that names the verb is not the verb"],
+  [`git -C d stash ${P} -u -m x`, "a -C before the sub-verb"],
+  [`git -C d stash ${P} -u -m x -- some/path`, "a -C sub-verb with a pathspec"],
 ];
 for (const [command, why] of notPushCases) {
   assert(commandCarriesPushVerb(command, P) === false, `${why} is not a push`);
+}
+
+// ── #2359: the whole union is silent about `git stash push` ─────────────────
+// The three rows above pin the WORD reader; these pin the UNION. A row here that
+// answers TRUE costs more than a false refusal — it buys a push scan, and where
+// the regex calls a command a push but no git push segment can be located,
+// `pushSegmentCount` answers zero and `scanPushRange` REFUSES the command with
+// "the push command could not be parsed". That is exactly how a developer came to
+// be refused for `git -C <dir> stash push -u -m …`, which contacts no remote.
+const stashRows: [string, string][] = [
+  [`git stash ${P} -u -m x`, "bare stash push"],
+  [`git stash ${P} -u -m "add ${P} handling and ${P} retry"`, "a stash message that names the verb"],
+  [`git -C d stash ${P} -u -m x`, "-C before the sub-verb"],
+  [`git -C d stash ${P} -u -m x -- some/path`, "-C sub-verb with a pathspec"],
+  [`cd d && git stash ${P} -m x`, "a stash push after a cd"],
+];
+for (const [command, why] of stashRows) {
+  assert(commandPushes(command) === false, `the union says no push: ${why} (${command})`);
 }
 
 // ── a path that ENDS in the verb is git's, not the command's ────────────────
