@@ -49,9 +49,34 @@
  * The older `GIT` pattern in `bash-command-parser.ts` handles `-C` only, which
  * is why a separate pattern lives here rather than extending that one: these
  * predicates answer different questions and their false-positive costs differ.
+ *
+ * ## The verb POSITION, and why `git stash push` is not a push
+ *
+ * A search for the verb is what over-answered `git -C <repo> stash push -u -m
+ * …`: git's ONE positional global `-C <dir>` takes its directory as a separate
+ * word, so the value class that consumes it went on to swallow `stash` and read
+ * `push` as the verb — a developer refused for a command that contacts no
+ * remote. That is the trigger half of the disagreement the scan then fell into:
+ * the trigger called the command a push, `gitPushArgv` could locate no push
+ * segment, and `scanPushRange` refused it as an unparsable publish. The fix is
+ * the trigger's, never the locator's — widening the locator would re-open the
+ * HEAD-defaulting fail-open the zero-means-refuse rule exists to close.
+ *
+ * So the value class is gone and the verb comes from where git itself reads it:
+ * `gitVerbAt` (`public-hygiene-target.ts`), the walker every other reader of
+ * this command already uses, asked of the run of git's own words in each
+ * segment. The position is exact even for a program outside the wrapper table
+ * (`flock /tmp/l git -C d push`): the words before `git` are that program's
+ * operands and every word from `git` on belongs to git. Where git's words do not
+ * reach — a payload the shell re-splits, a shell compound whose operators kept
+ * its argv from beginning at a program, prose that merely names the verb — the
+ * regex below still reads the text, because no word list reaches those.
  */
 
 import { stripQuotedSegments } from "./bash-command-parser.ts";
+import { publishCommandLines } from "./public-hygiene-command.ts";
+import { gitVerbAt, isGitProgramWord } from "./public-hygiene-target.ts";
+import { PUSH_VERB } from "./public-hygiene-verbs.ts";
 
 /**
  * One git GLOBAL flag — a flag git reads before the verb (`--git-dir=/repo`,
@@ -69,8 +94,11 @@ import { stripQuotedSegments } from "./bash-command-parser.ts";
  * would cross the segment boundary, and any later bare `push` — a second
  * command, or a blanked message that merely named the verb — would refuse the
  * COMMIT the develop gate requires. So one flag token per iteration, nothing
- * more. The one shape that costs is git's positional `-C <path>`, recovered by
- * `GIT_C_PUSH` below rather than folded back into this pattern.
+ * more. The shape that costs is git's positional `-C <path>`: the flag run here
+ * is `-{1,2}`-anchored, so it cannot cross `-C`'s operand and reach a verb
+ * behind it. That shape is answered by the verb position (`gitVerbAt`), which
+ * consumes `-C`'s operand and reads the verb after it — not by a second "flag
+ * then any value" pattern, which is the pattern that made `stash` a verb.
  */
 const GIT_GLOBAL = String.raw`-{1,2}[^;&|\s]+`;
 
@@ -89,16 +117,73 @@ const GIT_PUSH = new RegExp(
 );
 
 /**
- * The same verb reached through git's ONE positional global, `-C <path>`,
- * which takes its directory as a separate word and so is invisible to the
- * flag-only walk above. Scoped to `-C` with a required value: that is the shape
- * a developer actually issues (`git -C .worktrees/issue-1113 push`), and
- * narrowing it to this one flag is precisely what keeps
- * `git commit -m "." … push` unmatched — a general "flag then any value" walk
- * would need no second pattern at all and would refuse the commit.
+ * The run of git's OWN words in one segment, from the program word `git` on, or
+ * undefined when the segment runs no git.
+ *
+ * This is the text git would actually read, and it is what the verb position is
+ * asked of. It matters for the segments that run git as ANOTHER program's
+ * argument (`busybox git push`, `flock /tmp/l git -C d push`): the words before
+ * `git` are that program's operands — `flock`'s lock file is not a git global,
+ * and treating it as one would put the verb one word off — and the words from
+ * `git` on are git's whatever the program in front of them did with them.
+ *
+ * A `git` that is not the program word is a word the caller may only be
+ * printing (`echo git push`), but this is the fail-closed side of a guard whose
+ * text locator already reads prose that names the verb, and the cost of that
+ * over-match is the documented one.
  */
-const GIT_C_PUSH =
-  /(?:^|[;&|]|\s)(?:oo\s+)?git(?:\s+[^;&|\s]+)*\s+-C\s+[^;&|\s]+(?:\s+[^;&|\s]+)*\s+push(?![-\w])(?:[^;&|\n]*)/;
+function gitWords(argv: readonly string[]): string[] | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    if (isGitProgramWord(argv[i])) return argv.slice(i);
+  }
+  return undefined;
+}
+
+/**
+ * Does this command ask git to run its `push` verb, textually?
+ *
+ * Two locators, one question, in order of precision:
+ *
+ * 1. **The words, where the segmenter left them.** For each simple command that
+ *    runs git — as its program word or as another program's argument —
+ *    `gitVerbAt` says what git would read its verb as, and a definite verb ends
+ *    the question for THAT segment: `push` answers yes, `stash` answers no, and
+ *    no other segment is bound by either answer — the regex below still reads
+ *    them, which is what keeps `git stash push && git push` a push. A segment
+ *    whose words never terminate git's globals gets no answer and also falls
+ *    through. `git -C d push origin b`, `oo git push` and
+ *    `env A=1 git -c k=v push` all answer yes — with the wrappers and their
+ *    operands stripped by `publishCommandLines`, exactly as every other reader
+ *    of this command strips them.
+ * 2. **The text, where the word readers have nothing to walk.** A payload quoted
+ *    behind `env -S '…'` reaches a walker as opaque, a shell compound (`if git
+ *    status; then git push; fi`) keeps its operators so no argv of it begins at a
+ *    program, and prose that merely names the verb has no words at all. For
+ *    those the regex reads the stripped text, as it always did — its over-match
+ *    on an `echo` is the documented, cheap direction.
+ */
+function textPushesRemote(command: string): string | undefined {
+  const stripped = stripQuotedSegments(command);
+  try {
+    for (const argv of publishCommandLines(command)) {
+      const words = gitWords(argv);
+      if (words === undefined) continue;
+      const at = gitVerbAt(words);
+      // A definite verb settles THIS segment and nothing else: `stash` is not
+      // `push`, so the segment that carries it is not where the push lives, and
+      // the loop moves on rather than letting the regex re-read the same words.
+      // No verb at all — nothing terminated git's globals — is no answer, so
+      // this segment gets none and the text locator below still reads it, which
+      // is the direction that cannot lose a push.
+      if (at === undefined) continue;
+      if (at.verb === PUSH_VERB) return words.join(" ");
+    }
+  } catch {
+    // A command the segmenter cannot read has no words to locate a verb in,
+    // which is precisely the case the text locator exists for.
+  }
+  return GIT_PUSH.exec(stripped)?.[0]?.trim();
+}
 
 /** A word that is a shell-runner program (basename only, path prefixes allowed). */
 const SHELL_RUNNER = /(?:^|\/)(?:ba|z|k|da)?sh$/i;
@@ -240,13 +325,9 @@ export function pushesRemote(command: string): string | undefined {
   if (!command) return undefined;
   // 1. The visible forms: chained shapes, `git -C <path> push`, `oo git push`,
   //    force flags and refspecs — the verb is what identifies the act, not its
-  //    arguments. Two patterns, one question: `GIT_PUSH` reads globals in their
-  //    attached form, `GIT_C_PUSH` the positional `-C <path>` a flag-only walk
-  //    must not consume (see their comments for why merging them refuses
-  //    commits).
-  const visible =
-    GIT_PUSH.exec(stripQuotedSegments(command))?.[0]?.trim() ??
-    GIT_C_PUSH.exec(stripQuotedSegments(command))?.[0]?.trim();
+  //    arguments, and it is located at git's VERB position rather than searched
+  //    for in the text (see `textPushesRemote`, which owns the two locators).
+  const visible = textPushesRemote(command);
   if (visible) return visible;
   // 2. The hidden form: a payload handed to a shell. Asked only of bodies the
   //    shell will actually run, so `echo "git push"` and a PR comment naming
