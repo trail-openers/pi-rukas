@@ -23,7 +23,8 @@ import {
 } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { certifiedHead } from "./lean-direct-land.ts";
-import { type ProofFixFacts, blockingOf, isBlockingSeverity } from "./lean-direct-proof-fix.ts";
+import type { ProofFixFacts } from "./lean-direct-proof-fix.ts";
+import { blockingOf, isBlockingSeverity } from "./lean-direct-proof-fix.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
@@ -53,6 +54,29 @@ export interface ProofFacts {
 /** The paths that decide what a later run is checked by: the run's protected set, and these. */
 const isGateFile = (rel: string): boolean =>
   isProtectedPath(rel) || isDoctrineProsePath(rel) || /(^|\/)\.gitmodules$/i.test(rel);
+
+/**
+ * The one name the proof reviewer's brief gives its diff (#3011).
+ *
+ * A two-dot `git diff base..head` is not a branch's change: where the run's base carries commits the
+ * branch does not descend from, the range pulls them in and the seat is briefed to review work nobody
+ * wrote. The change the run delivered is `merge-base(base, head)..head` — the construction the merge
+ * guard takes for a protected-path read (`merge-protected-paths.ts`) — so the brief reads the merge-base
+ * back from git and names the range by it. The two-dot spelling stays, between the pair the driver
+ * itself checked the scratch trees out at, and a git that prints no merge-base (unrelated histories, a
+ * git that could not run) leaves the run's recorded `base..head`: the seat is still told the two commits
+ * it is actually sitting on, never a range that silently means something else.
+ */
+export async function proofReviewRange(
+  deps: ReviewDeps,
+  repoRoot: string,
+  base: string,
+  head: string,
+): Promise<string> {
+  const mb = await gitQuiet(deps.exec, repoRoot, ["merge-base", "--end-of-options", base, head]);
+  const mergeBase = mb?.stdout.trim();
+  return `${mergeBase === undefined || mergeBase === "" ? base : mergeBase}..${head}`;
+}
 
 const shaOrNull = (v: unknown): string | null => (isDirectHead(v) ? v : null);
 
