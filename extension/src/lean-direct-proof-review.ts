@@ -50,6 +50,7 @@ import {
   boundEndDisclosure,
   boundEndIsDone,
   keepBoundEndFindings,
+  unverifiedChecksClause,
 } from "./lean-direct-proof-review-bound-end.ts";
 import {
   PROOF_SEVERITIES,
@@ -217,6 +218,9 @@ export async function directProofReview(
     }
     // Billed under its own label: the seat is a developer child so it can write its checks, but a
     // reader counting fixer rows as "a fix wave ran" must not count this one.
+    // #3017 AC2 — `dispatchUsageRow` reads `ok`/`killCause`, so the row of a child the inactivity
+    // bound ended already carries `ok: false` and the kill attribution: nothing here fabricates a
+    // green row for a child the supervisor killed.
     rows.push({ ...dispatchUsageRow(result), role: PROOF_REVIEWER_ROLE });
     const fired = budget.fired(result);
     // #2943 AC4 — the budget sentence the step's clock produced, plus the bound's own
@@ -239,16 +243,31 @@ export async function directProofReview(
     // two are never both true for a bound that ended a working reviewer.
     const failed = failedChild(result, boundEnd);
     const afterChild = await moved();
-    if (boundEnd !== undefined) {
+    // #3017 AC1/AC2 — the salvage runs for a bound end that arrived AS a kill too. A run bound
+    // (`inactivity`, `tool-inactivity`, `no-progress`, `stall`) ends the child through the
+    // supervisor's kill, so `spawn.ts` set `killCause` and collapsed `ok` while
+    // `applyRunBoundPartial` stamped the bound record: before, `failed` short-circuited here and
+    // the review read `findings=0` although the reply held grammar-valid findings. The salvage is
+    // read for every bound end — a failed child's findings ride the record and the counters as
+    // never-run rows — while `failed` still decides the OUTCOME below: only a bound end that set no
+    // kill cause salvages into the disclose-only `done`, so a real kill is never dressed up as a
+    // review that returned.
+    const kept =
+      boundEnd === undefined
+        ? undefined
+        : await keepBoundEndFindings(deps, { scratch, head, base, result });
+    if (kept !== undefined) {
       if (afterChild !== undefined) return incomplete(afterChild);
-      if (failed !== undefined) return incomplete(failed);
-      const kept = await keepBoundEndFindings(deps, { scratch, head, base, result });
       state.normalised.push(...kept.normalised);
       state.stated = kept.stated;
       state.laid = kept.laid;
       state.judged = kept.judged;
-      state.unjudged = kept.unjudged;
       state.total = kept.total;
+      state.unjudged = kept.unjudged;
+      // The durable record carries the same fact the reason's UNVERIFIED-CHECKS clause states, per
+      // row, so a bench reading the jsonl cannot take a salvaged check for one the head holds.
+      state.unverifiedChecks = kept.laidPaths;
+      state.claims = kept.claimRows;
       // The certificate's HIGH/refused counts are read from `facts.judged`, so the salvage states
       // them the way the check loop does — otherwise an ended review that filed a HIGH certifies as
       // though nothing severe had been reported (the two certificate rows of
@@ -265,20 +284,28 @@ export async function directProofReview(
       // the kept COUNT decides, not the disclosure's row list (which is clipped, and a clip is a
       // rule about display), so an all-invalid reply stays an error with its SKIPPED rows. So is
       // every bound the decision excludes (`boundEndIsDone`): a budget breach stays a breach.
+      // #3017 AC3/AC4 — the failed arm reads the salvage too, before its own sentence: the check
+      // files the arm laid are disclosed as UNVERIFIED (a salvage runs nothing, so the head tree was
+      // never asked about them), and the CLAIMED row `tail()` carries says a reply that filed no
+      // finding-shaped line CLAIMED a review, instead of the step quoting its prose as the reason.
+      if (failed !== undefined)
+        return incomplete(`${failed}${unverifiedChecksClause(kept.laidPaths)}`);
       if (kept.keptCount > 0 && boundEndIsDone(result.boundedPartial?.bound))
         return {
           kind: "done",
           // `boundEndDisclosure` LAST: its KEPT clause is the reason's last clause, so a row's own
           // `; ` or ` / ` cannot pull a later clause into the handback's reading of it (the arm's
           // own test in `test-lean-proof-bound-end-salvage.ts`).
-          reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${boundEnd}; ${numbers()}${tail()}${boundEndDisclosure(kept.judged, bound)}`,
+          reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${boundEnd}; ${numbers()}${tail()}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound)}`,
           ...counts(),
           ...cost(),
           // The rows the handback lists, built once from the same findings the KEPT clause was
           // built from, so the comment and the reason cannot describe two different sets.
           directSalvage: kept.rows,
         };
-      return incomplete(`${boundEnd}${boundEndDisclosure(kept.judged, bound)}`);
+      return incomplete(
+        `${boundEnd}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound)}`,
+      );
     }
     if (failed !== undefined) return incomplete(failed);
     if (afterChild !== undefined) return incomplete(afterChild);

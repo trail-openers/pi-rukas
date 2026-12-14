@@ -62,10 +62,15 @@ export function boundClause(result: DispatchResult): string | undefined {
  * Why this child FAILED, or `undefined` when it did not — the proof review's two failure guards in
  * one reader, so the bound-end arm and the guard below cannot drift about what a failed child is.
  *
- * A child the reviewers' bounds ended WHILE IT WORKED is not a failure: those ends set no
- * `killCause` and leave `ok` alone (`spawn-repeat-bound.ts`), which is exactly why the step needs a
- * bound-end arm at all. When a bound record and a failure flag are somehow together, the failure is
- * the louder fact and the bound rides the reason beside it — an errored child is never a review
+ * A child the reviewers' bounds ended WHILE IT WORKED is not a failure: the repeat bound sets no
+ * `killCause` and leaves `ok` alone (`spawn-repeat-bound.ts`), which is exactly why the step needs a
+ * bound-end arm at all. A run bound (`inactivity`, `child-bound`, …) is the other shape: its end IS
+ * a kill, so `failedByKill` set `killCause` and collapsed `ok`, and the child keeps its
+ * `boundedPartial` record alongside the failure (`applyRunBoundPartial`) — the step reads that
+ * record, so the kill is attributed to what ended the child, never read as the plain success a
+ * fabricated `ok:true` row would have described (#3017 AC2). When a bound record and a failure flag
+ * are together, the failure is the louder fact and the bound rides the reason beside it — an errored
+ * child is never a review
  * that returned.
  */
 export function failedChild(

@@ -13,6 +13,7 @@
  * disclosed. The record write stays best-effort: the outcome never depends on it, and `checks=` /
  * `checksUnwritten=` is how the reason says which happened.
  */
+import { neutraliseEvidence } from "./comment-evidence.ts";
 import { type ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
 import type { ProofFinding } from "./lean-direct-proof-review-checks.ts";
 import { type ProofNormalised, normalisedNote } from "./lean-direct-proof-review-normalise.ts";
@@ -44,8 +45,15 @@ export interface ProofReviewState {
   laid: ReadonlyMap<string, Buffer>;
   /** How the findings that never ran are described, and why. */
   unjudged?: { verdict: string; why: string };
+  /** What an ended reviewer's last words claimed when its reply filed no finding-shaped line —
+   *   carried to the reason as a CLAIMED row, so the handback can say the reviewer claimed a review
+   *   without quoting those words as the review's reason (#3017 AC4). */
+  claims: string[];
   /** Per finding, the path rule that refused its first check and whether a re-ask re-pathed it. */
   paths: ReadonlyMap<ProofFinding, PathNote>;
+  /** #3017: the check paths read without being verified against the head tree (a bound-end salvage);
+   *   recorded per finding beside the reason's UNVERIFIED-CHECKS clause. */
+  unverifiedChecks?: string[];
 }
 
 /** Where the record is written and the reason's `checks=` token points: the run, its issue, this
@@ -95,13 +103,14 @@ export function proofReviewArms(
       evidence: state.evidence,
       firstReply: state.firstReply,
       paths: state.paths,
+      ...(state.unverifiedChecks === undefined ? {} : { unverifiedChecks: state.unverifiedChecks }),
       ...(state.unjudged === undefined ? {} : { unjudged: state.unjudged }),
     });
     return recordTag;
   };
   const tail = (): string => {
     const note = normalisedNote(state.normalised);
-    return `${state.reaskTag}${note.token}${persist()}${note.skipped}${disclosure(state.judged)}`;
+    return `${state.reaskTag}${note.token}${persist()}${note.skipped}${claimedClause(state.claims)}${disclosure(state.judged)}`;
   };
   return {
     state,
@@ -126,7 +135,24 @@ export function proofReviewArms(
   }
 }
 
-/** The empty answer a review starts from: nothing judged, nothing kept, nothing re-asked. */
+/** The rows one CLAIMED clause lists — the same cap the bound end's disclosures use. */
+const CLAIMED_ROWS = 4;
+
+/**
+ * The reason's CLAIMED clause (#3017 AC4): what an ended reviewer's last words asserted when its
+ * reply filed no finding-shaped line. The rows are neutralised as the arm built them, so this only
+ * caps the COUNT and says what fell off — the words are labelled a claim here precisely so no reader
+ * takes them for the review's reason, and a claim naming its check paths must not outlive the rows
+ * that name them.
+ */
+function claimedClause(claims: readonly string[]): string {
+  if (claims.length === 0) return "";
+  const shown = claims.slice(0, CLAIMED_ROWS).map(neutraliseEvidence).join(" / ");
+  const dropped = claims.length - CLAIMED_ROWS;
+  return `; CLAIMED: ${shown}${dropped > 0 ? ` / +${String(dropped)} more` : ""} (the reviewer's own words, not evidence)`;
+}
+
+/** The empty answer a review starts from: nothing judged, nothing kept, nothing re-asked, nothing claimed. */
 export function newProofReviewState(evidence: ProofEvidence): ProofReviewState {
   return {
     judged: [],
@@ -136,6 +162,7 @@ export function newProofReviewState(evidence: ProofEvidence): ProofReviewState {
     evidence,
     stated: [],
     laid: new Map(),
+    claims: [],
     paths: new Map(),
   };
 }

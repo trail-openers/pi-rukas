@@ -30,12 +30,21 @@
  *
  * And the child is NOT re-asked either way: the bound ended it, so an ask would go to a session
  * whose process is gone.
+ *
+ * #3017 — two facts this arm used to assert without looking. A salvage is not a run: nothing here
+ * executes a check, so `laid` is bytes read out of the scratch tree and says nothing about whether
+ * the HEAD tree holds them — `laidPaths` is the set that is NOT verified, and the step names it on
+ * the reason and the record. And the ended reviewer's own closing prose is not evidence either: a
+ * reply with no finding-shaped line at all hands back its last words as a labelled `claimRows` row,
+ * so the handback can say the reviewer CLAIMED a review without quoting those words as the review's
+ * reason (#3017 AC4).
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import {
   PROOF_MAX_FINDINGS,
   PROOF_SEVERITIES,
   type ProofFinding,
+  REVIEW_DONE,
   proofReplyEvidence,
   treeRelative,
 } from "./lean-direct-proof-review-checks.ts";
@@ -100,6 +109,10 @@ export interface BoundEndKept {
   stated: ProofFinding[];
   /** The check files read out of the scratch tree, by path. */
   laid: ReadonlyMap<string, Buffer>;
+  /** The check files whose bytes are NOT verified against the head tree — which, because a salvage
+   *   runs nothing, is every check file it read (#3017 AC3). The step names these paths so a reader
+   *   of the record cannot take a laid check for a check the head holds. */
+  laidPaths: string[];
   /** The normalisation notes the disclosure and the reason line carry. */
   normalised: (ProofNormalised | undefined)[];
   /** The kept findings judged as never-run, so they are DISCLOSED and never counted as proven.
@@ -114,6 +127,12 @@ export interface BoundEndKept {
   keptCount: number;
   /** Why the findings were never judged, naming the bound. */
   unjudged: { verdict: string; why: string };
+  /** The CLAIMED row for the reason, neutralised and labelled once (#3017 AC4): what the ended
+   *   reviewer's last words asserted, when its reply filed no finding-shaped line at all. Such a
+   *   reply may open with "Review complete" and name check files the head tree does not hold, and
+   *   quoting those words as the reason is how a bound-end read as a review that answered — so they
+   *   are handed over labelled, and the step's reason and message render the SAME row. */
+  claimRows: string[];
 }
 
 /**
@@ -152,6 +171,12 @@ export async function keepBoundEndFindings(
   } catch {
     laid = new Map();
   }
+  const laidPaths = [...laid.keys()];
+  // The CLAIMED row, for the one reply that needs it (#3017 AC4): the one that filed no
+  // finding-shaped line at all. Decided on the SAME reader's shaped count — `proofReplyEvidence`
+  // exempts a lone denial line, and a bound-ended reply's closing prose beside the done sentinel can
+  // read as that denial — so a reply whose only "evidence" is its own claim is what gets labelled.
+  const claimRows = read.shaped === 0 ? claimRowsFor(child.result.text, laidPaths.length) : [];
   const judged: Judged[] = stated.map((finding) => ({
     finding,
     verdict: {
@@ -166,6 +191,7 @@ export async function keepBoundEndFindings(
     total: read.shaped,
     stated,
     laid,
+    laidPaths,
     rows: boundEndSalvageRows(stated),
     keptCount: stated.length,
     judged,
@@ -184,8 +210,57 @@ export async function keepBoundEndFindings(
               ],
       },
     ],
-    unjudged: { verdict: "not-checked", why: `ended by the ${bound} bound` },
+    unjudged: {
+      verdict: "not-checked",
+      why: `ended by the ${bound} bound`,
+    },
+    claimRows,
   };
+}
+
+/** How many unverified check paths one reason clause names. */
+const UNVERIFIED_ROWS = 4;
+
+/**
+ * The reason's clause for the check files a salvage read but never verified (#3017 AC3): the paths,
+ * up to a few, plus the count of what fell off. Without it a reader of a bound-end's reason has the
+ * reviewer's own words about its checks and nothing from the driver saying the head tree was never
+ * asked about them — the field shape this issue names, a reply that claims three check files while
+ * the head holds none.
+ */
+export function unverifiedChecksClause(paths: readonly string[]): string {
+  if (paths.length === 0) return "";
+  const shown = paths.slice(0, UNVERIFIED_ROWS).map(neutraliseEvidence).join(" / ");
+  const dropped = paths.length - UNVERIFIED_ROWS;
+  return `; UNVERIFIED-CHECKS: ${shown}${dropped > 0 ? ` / +${String(dropped)} more` : ""} (read from the scratch tree; never run, never checked against the head tree)`;
+}
+
+/** How many words of an ended reviewer's last words the claim disclosure quotes — short enough that
+ *  the row keeps the arm's own note about what it read, once the shared clip lands. */
+const CLAIM_WORDS = 10;
+
+/**
+ * The CLAIMED row for an ended reply that filed nothing: its last non-empty line, labelled as the
+ * claim it is — the words are display text, free to announce a completed review and name check
+ * files no tree holds, so they are handed to the reason as a CLAIM and never as the reason a review
+ * has for anything (#3017 AC4). The done sentinel is skipped: it is the grammar's own word, not a
+ * claim. Empty when the reply holds nothing but the sentinel, which states no claim to disclose.
+ */
+function claimRowsFor(text: string | undefined, checks: number): string[] {
+  const last = (text ?? "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "" && l !== REVIEW_DONE)
+    .at(-1);
+  if (last === undefined) return [];
+  // The arm's note is appended AFTER the neutralisation, whose 160-character clip would otherwise
+  // drop it: how many check files were read, and that none ran, is the arm's fact, not the child's.
+  const said = neutraliseEvidence(last.split(/\s+/).slice(0, CLAIM_WORDS).join(" "));
+  const named =
+    checks === 0
+      ? "nothing was filed and no check file was read"
+      : `the review read ${String(checks)} check file(s), none of them run`;
+  return [neutraliseEvidence(`${said} (${named})`)];
 }
 
 /** What the handback needs of a kept finding: its severity and its claim, and nothing a verdict
