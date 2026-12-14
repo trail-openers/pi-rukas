@@ -8,6 +8,13 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [1.2.2](https://github.com/trail-openers/pi-rukas/compare/v1.2.1...v1.2.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **guards:** let git stash push pass the public-hygiene guard ([#3012](https://github.com/trail-openers/pi-rukas/issues/3012)) ([9475bb6](https://github.com/trail-openers/pi-rukas/commit/9475bb6320a7fe47b2084807540783bbf3c74df8))
+
 ## [1.2.1](https://github.com/trail-openers/pi-rukas/compare/v1.2.0...v1.2.1) (2026-12-13)
 
 
