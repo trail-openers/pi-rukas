@@ -5,6 +5,15 @@
  * it works (a throwaway tree at the head), and the only thing that counts: a check the DRIVER will run
  * three times, which must fail on an assertion every time. The reply grammar is stated once here and
  * read by `parseProofReply`.
+ *
+ * Two things scope the seat, because a seat with neither wanders to its bound with no verdict
+ * (#3011). **The range**: the run's diff is named as the WHOLE scope, with the criteria as the
+ * checklist it reports against, and when the run has no parsable criteria the brief says so and sends
+ * the seat to the diff alone — a seat told to judge an unreadable contract against an issue body
+ * re-reads the ticket for hours. **The turn budget**: stated in the brief as the very number the
+ * dispatch arms the child with (`BudgetOpts.budgetTurns`, `lean/step-budget.ts`), so the prose and the
+ * budget-progress steer (`budget-progress.ts`, "turn 20 of 40") cannot tell the seat two different
+ * ceilings.
  */
 import type { DirectVerifyRecord } from "./lean-direct-fields.ts";
 import { REVIEW_DONE } from "./lean-direct-proof-review-checks.ts";
@@ -29,6 +38,13 @@ export function proofReviewPrompt(o: {
   directVerify: DirectVerifyRecord | undefined;
   /** The project's `verify.test` template, when it has one. */
   testRunner: string | undefined;
+  /** What the run's diff is called by, as one name the seat can read — the merge-base to head
+   *  range, resolved once by `proofReviewRange` (`lean-direct-certificate-read.ts`). */
+  range: string;
+  /** The turn ceiling the dispatch arms the child with — the one source is the arms' `budgetTurns`
+   *  (`lean/step-budget.ts`), and the brief may state no other number. Absent means no turns ceiling is
+   *  armed, and the brief says nothing about turns rather than naming a number the steer will not print. */
+  turnBudget?: number;
 }): string {
   const example = renderTestCommand(
     usableRunner(o.testRunner) ?? "python -m pytest -q {file}",
@@ -38,6 +54,16 @@ export function proofReviewPrompt(o: {
   const contract = read.ok
     ? `## Problem\n\n${fenceText(read.spec.problem, ISSUE_MAX)}\n\n## Criteria\n\n${criteriaBlock(read.spec)}`
     : "## Problem\n\nThe issue below states it; it carries no parsable criteria block.";
+  // The seat's whole scope, in one heading. The criteria ARE the checklist; with none parsable the
+  // brief says so outright and sends the seat to the diff alone, so it never hunts a contract that
+  // does not exist (the fallback wording the contract block above already states rides below).
+  const scope = read.ok
+    ? `Your scope is the run's diff \`${o.range}\` and nothing else: the change is judged against the criteria above, and every finding names the criterion it holds the change to, or the behaviour outside the issue's scope it keeps working.`
+    : `Your scope is the run's diff \`${o.range}\` and nothing else. The run has no parsable criteria, so review the diff alone: judge it against the problem as the issue states it, and write no check for behaviour the issue never asked for.`;
+  const turns =
+    o.turnBudget === undefined
+      ? undefined
+      : `## Turn budget\n\nYou have ${String(o.turnBudget)} assistant turns. The driver steers you as you approach them; when it does, write your findings and end your turn.`;
   const gate =
     o.directVerify === undefined
       ? "The direct step recorded no gate verdict for this head."
@@ -46,7 +72,8 @@ export function proofReviewPrompt(o: {
     `You are the one reviewer of a delivered change for issue #${String(o.issue)}. Nothing you claim counts unless a check you write proves it.`,
     contract,
     `## Issue\n\n${fenceText(o.issueBody, ISSUE_MAX)}`,
-    `## The change\n\nThe range is \`${o.base}..${o.head}\`; read it with \`git diff ${o.base}..${o.head}\`. Your working directory is a throwaway copy of the head, not the run's tree: nothing you write here ships.`,
+    `## The change\n\n${scope}\n\nRead it with \`git diff ${o.base}..${o.head}\`. Your working directory is a throwaway copy of the head, not the run's tree: nothing you write here ships.`,
+    ...(turns === undefined ? [] : [turns]),
     `## The direct step's own gate\n\n${gate}`,
     [
       "## Your job",
@@ -63,7 +90,7 @@ export function proofReviewPrompt(o: {
       "",
       "## Reply",
       "",
-      "End your reply with one line per finding, then the done line as the very last line. Write each line exactly as shown: no bullet, bold or backticks, and no `|` inside the path or the command. A line the driver cannot read makes the whole review unreadable.",
+      "End your reply with one line per finding, then the done line as the very last line. Write each line exactly as shown: no bullet, bold or backticks, and no `|` inside the path or the command. A line the driver cannot read makes the whole review unreadable. A reply that reaches your turn budget without the done line reports nothing, so report what you have before it runs out.",
       "",
       "FINDING: <CRITICAL|HIGH|MEDIUM|LOW> | <check path relative to this tree> | <command that runs it from this tree's root> | <one-line claim>",
       REVIEW_DONE,

@@ -9,7 +9,7 @@
  *     role cannot write; its wall clock is the adversarial reviewer's own `adversarialChildBoundMs`,
  *     tightened by the step's armed budget), in a SCRATCH clone detached at the head with no remote —
  *     never the run's worktree (`lean-direct-proof-review-tree.ts`) — briefed with the problem and
- *     criteria, the range `base..head` and the direct step's own gate record, and told to write one check per finding and reply in a fixed grammar;
+ *     criteria, the range `base..head` as the seat's whole scope and checklist (#3011), and the direct step's own gate record, and told to write one check per finding and reply in a fixed grammar;
  *  2. the DRIVER running each check (`lean-direct-proof-review-checks.ts`) in that tree, reset to the
  *     head with only the checks laid back on top;
  *  3. a verdict that itself only DISCLOSES: a mechanical check cannot tell a regression from a change
@@ -40,7 +40,7 @@
  * off: with the switch not at `"1"`, or with nothing blocking, the record is the disclose-only one
  * above.
  */
-import type { ProofFacts } from "./lean-direct-certificate-read.ts";
+import { type ProofFacts, proofReviewRange } from "./lean-direct-certificate-read.ts";
 import { boundClause, budgetStopped, failedChild } from "./lean-direct-proof-bound.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
@@ -52,27 +52,21 @@ import {
   keepBoundEndFindings,
 } from "./lean-direct-proof-review-bound-end.ts";
 import {
-  PROOF_MAX_FINDINGS,
   PROOF_SEVERITIES,
   type ProofFinding,
   type ProofVerdict,
-  ROOTED_CHECK,
-  ROOTED_COMMAND,
-  atBase,
-  commandNamesRoot,
   parseProofReply,
   proofCheckEnv,
   proofClock,
   proofReplyEvidence,
-  proveFinding,
   treeRelative,
 } from "./lean-direct-proof-review-checks.ts";
+import { judgeFindings } from "./lean-direct-proof-review-judge.ts";
 import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
 import { type ReaskOpts, reaskProofReply } from "./lean-direct-proof-review-reask.ts";
 import { pathRefusals, repathRefused } from "./lean-direct-proof-review-repath.ts";
 import {
   closeScratch,
-  layChecks,
   openScratch,
   readChecks,
   refsMoved,
@@ -80,7 +74,6 @@ import {
   sweepScratch,
   trackedAt,
 } from "./lean-direct-proof-review-tree.ts";
-import { proveWithRunner } from "./lean-direct-proof-runner.ts";
 import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import { runConfig } from "./lean-unprepared.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
@@ -183,6 +176,8 @@ export async function directProofReview(
     if (late !== undefined) return incomplete(late);
     const budget = arm();
     const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
+    // The seat's whole scope, named by its merge-base (#3011, `proofReviewRange`).
+    const range = await proofReviewRange(deps, repoRoot, base, head);
     let result: Awaited<ReturnType<ReviewDeps["dispatch"]>>;
     try {
       result = await deps.dispatch(
@@ -197,6 +192,10 @@ export async function directProofReview(
             head,
             directVerify,
             testRunner: config.verify.test,
+            range,
+            // One source for the number the brief states: the arms' turns ceiling, also the
+            // budget-progress steer's denominator, so brief and steer cannot disagree (#3011).
+            ...(arms.budgetTurns === undefined ? {} : { turnBudget: arms.budgetTurns }),
           }),
         },
         {
@@ -395,69 +394,29 @@ export async function directProofReview(
       };
     };
     state.unjudged = undefined;
-    if (!(await layChecks(deps, repoRoot, scratch, head, checks)))
-      throw new ReviewInfraError(`could not reset the scratch tree to ${head}`, rows);
-    // A finding red at the head is asked once more at the BASE, in a second tree made only when the
-    // first one needs it: green there is a regression, red there too is `redAtBase`; both are disclosed.
-    let baseTree: string | undefined;
-    const clock = proofClock(stopped);
-    const atBaseOf = async (finding: ProofFinding): Promise<ProofVerdict> => {
-      if (baseTree === undefined) {
-        baseTree = `${scratch}-base`;
-        if (
-          !(await openScratch(deps, repoRoot, baseTree, base)) ||
-          !(await layChecks(deps, repoRoot, baseTree, base, checks))
-        )
-          return { proven: true, why: "at base: the base tree could not be made" };
-      }
-      const b = await atBase(baseTree, finding, {
-        env,
-        clock,
-        runs: state.evidence.baseRuns(finding),
-      });
-      if (b.kind === "stopped") return { proven: true, stopped: b.why, why: `stopped: ${b.why}` };
-      return b.kind === "unrunnable"
-        ? { proven: true, why: `at base: ${b.why}` }
-        : { proven: true, regression: b.kind === "green", why: b.why };
-    };
-    let stop: string | undefined;
-    try {
-      for (const [i, finding] of findings.entries()) {
-        const refusal = refusals.get(finding);
-        const runs = state.evidence.headRuns(finding);
-        let verdict: ProofVerdict =
-          refusal?.rule === "tracked" || (refusal !== undefined && i < PROOF_MAX_FINDINGS)
-            ? refused(finding)
-            : i < PROOF_MAX_FINDINGS && commandNamesRoot(scratch, finding.command)
-              ? { proven: false, refused: true, why: ROOTED_COMMAND }
-              : i < PROOF_MAX_FINDINGS &&
-                  commandNamesRoot(scratch, checks.get(finding.check)?.toString("utf8") ?? "")
-                ? { proven: false, refused: true, why: ROOTED_CHECK }
-                : i < PROOF_MAX_FINDINGS
-                  ? await proveWithRunner(finding, config.verify.test, runs, () =>
-                      proveFinding(scratch, finding, { env, clock, runs }),
-                    )
-                  : {
-                      proven: false,
-                      notRun: true,
-                      why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run`,
-                    };
-        if (verdict.proven && verdict.stopped === undefined && verdict.regression === undefined)
-          verdict = await atBaseOf(finding);
-        state.judged = [...state.judged, { finding, verdict }];
-        facts.judged = state.judged;
-        if (verdict.stopped !== undefined) {
-          stop = verdict.stopped;
-          break;
-        }
-      }
-    } finally {
-      if (baseTree !== undefined) closeScratch(baseTree);
-    }
+    // The head runs, then the base for one that came back red — in `lean-direct-proof-review-judge.ts`,
+    // which owns the base tree's lifecycle and remembers a stop instead of throwing it.
+    const run = await judgeFindings(deps, {
+      repoRoot,
+      scratch,
+      head,
+      base,
+      findings,
+      checks,
+      refusals,
+      refused,
+      testRunner: config.verify.test,
+      env,
+      clock: proofClock(stopped),
+      evidence: state.evidence,
+      rows,
+    });
+    state.judged = run.judged;
+    facts.judged = run.judged;
     const afterChecks = await moved();
     if (afterChecks !== undefined) return incomplete(afterChecks);
     // A stop is incomplete and fixes nothing; what was proven before it rides the reason either way.
-    if (stop !== undefined) return incomplete(stop);
+    if (run.stop !== undefined) return incomplete(run.stop);
     // #2751: proven HIGH/CRITICAL regressions are fixed in a progress-bounded loop. Nothing blocking,
     // or the switch at "0", is the disclose-only record byte for byte.
     const fix =

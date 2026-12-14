@@ -21,9 +21,11 @@ what `work` runs: it survives as the separate verb `work-classic` / `/work-class
 reachable only through those two slash verbs — the agent-callable start
 (`start_work_driver`) runs the lean engine, not the bridge. The bridge is
 through 1.0 only, **deleted in the first release
-after 1.0** — its flags (`--restart`, `--continue-pr`) and its multi-issue form
-are unknown to the lean verb, which refuses them naming `work-classic`. A host
-detects the bridge with `verbs["work-classic"]` and `features.workLeanVerb`.
+after 1.0** — its multi-issue form is unknown to the lean verb, which refuses it
+naming `work-classic`; its two entry flags (`--restart`, `--continue-pr`) are
+accepted by the lean verb too, as the restart of a terminal record and the
+adoption of the issue's open PR. A host detects the bridge with
+`verbs["work-classic"]` and `features.workLeanVerb`.
 
 Every state in that walk has a handler. Every run is direct-only: the head is the one `direct`
 delivered, and no other gate judges it. `review` is the proof review of that head. Unless
