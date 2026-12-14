@@ -73,8 +73,12 @@ registerWorkTools(fakePi);
     "...but the single issue parameter does, so the tool is actually usable",
   );
   assert(
-    !props.includes("issues") && !props.includes("restart"),
-    `the classic parameters left the schema — #2932 (${props.join(", ")})`,
+    !props.includes("issues"),
+    `the queue parameter left the schema — #2932 (${props.join(", ")})`,
+  );
+  assert(
+    props.includes("restart"),
+    `restart is a published parameter, not a classic refusal (${props.join(", ")})`,
   );
   assert(
     /operator-only|cannot be requested/i.test(work?.description ?? ""),

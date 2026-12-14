@@ -33,9 +33,17 @@ import { MINUTE_MS } from "./lean/deadline.ts";
 import { engineFacts } from "./lean/engine-facts.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import { clearStaleLock, judgeLock } from "./lean/lock.ts";
+import { LeanRestartRefusal, restartRefusalFor, restartSupersedes } from "./lean/restart.ts";
 import { verifiedPosition } from "./lean/resume.ts";
 import { SPEC_INTAKE_VALUES, type SpecIntake } from "./lean/spec-intake-switch.ts";
-import { leanLockFile, leanStateFile, loadRun } from "./lean/state.ts";
+import {
+  type LeanRun,
+  type LeanState,
+  isTerminal,
+  leanLockFile,
+  leanStateFile,
+  loadRun,
+} from "./lean/state.ts";
 import { oneLine } from "./lean/text-fence.ts";
 import { formatIdentity, parseIdentity } from "./process-liveness.ts";
 import { trace } from "./trace.ts";
@@ -48,6 +56,14 @@ export interface LeanToolParams {
   issue: number;
   specIntake?: SpecIntake;
   timeoutMinutes?: number;
+  /**
+   * Supersede a record that already answers for itself (terminal, with its result stamped) and
+   * start a fresh attempt — the tool's form of `work-lean --restart`. A record that answers for
+   * nothing has no verdict to replay and no work being discarded, so it starts as any other start
+   * does; a record whose own step log says it is still in flight is refused with
+   * {@link LeanRestartRefusal}'s words and nothing is launched.
+   */
+  restart?: boolean;
 }
 
 /** What the start decided, so each tool renders the answer in its own words. */
@@ -121,7 +137,12 @@ function formatIdentityOf(body: string): string {
 }
 
 /** The two tools' shared start: judge, refuse, or launch the run in a background job.
- * `run` is the engine seam, so a test drives the start without spawning children. */
+ * `run` is the engine seam, so a test drives the start without spawning children.
+ *
+ * The refusal shape `restart` earns is the headless verb's: `startLeanRun` judges the record's own
+ * derived position with `restartSupersedes` and answers the {@link LeanRestartRefusal} it throws
+ * as `in-progress`, because the start cannot make the injected seam throw and a background job
+ * that died reporting the refusal would look like an engine crash, not an answer about the request. */
 export async function startLeanRun(
   pi: DispatchHost,
   repoRoot: string,
@@ -162,20 +183,64 @@ export async function startLeanRun(
   // (unreadable, inconsistent, unearned) is launched, and the engine's refusal is the steer. So is a
   // refusal whose ticket changed since: the engine judges it again.
   const file = leanStateFile(repoRoot, issue);
+  // The verdict this call replays for a finished record, or nothing when `restart` is set.
   let finished: { state: string; result: { code: number; reason: string } } | undefined;
+  // A restart of a record the engine finds unfinished must come back as the refusal the verb
+  // gives, not as a launch: there is no verdict to supersede and the fresh attempt would discard
+  // work the step log still owes. Asked only when `restart` is set, so a start without the flag
+  // judges nothing here and behaves exactly as before.
+  let restartRefusal: string | undefined;
+  // A record this process cannot read (or cannot parse) is no verdict at all, so the whole
+  // finished/restart judgement is skipped and the start launches, as it always did for such a
+  // file. Read ONCE: two loads of a file a live run may be rewriting could answer from two
+  // different records.
+  let record: LeanRun | undefined | "unreadable" = "unreadable";
   try {
-    const run = loadRun(repoRoot, issue);
-    const state = run?.result && verifiedPosition(file, run).state;
-    if (
-      run?.result &&
-      state &&
-      !engineFacts.stampedResultRefusal(file, state, run) &&
-      !(await refusalIsStale(run, () => fetchIssueBody(repoRoot, issue)))
-    )
-      finished = { state, result: run.result };
+    record = loadRun(repoRoot, issue);
   } catch {
-    finished = undefined;
+    record = "unreadable";
   }
+  if (record !== "unreadable" && record !== undefined) {
+    const run = record;
+    // One judgement for both restart questions, asked ONCE on the record's OWN derived position
+    // — the position the engine drives from, never the snapshot. With it in place,
+    // `restartSupersedes` is the engine's rule and its words are the verb's: `true` means the
+    // record is finished and the flag supersedes it (so the start must NOT replay its verdict),
+    // and a throw is the refusal a run still in flight earns, which the start answers before it
+    // takes a job. A record whose snapshot and log disagree — the fold throws — is one the start
+    // cannot vouch for: neither branch decides and the launch below lets the engine judge it, as
+    // it always did.
+    let superseded: boolean | undefined;
+    let position: LeanState | undefined;
+    // The two errors the pair below can raise mean opposite things and are caught APART. A
+    // `LeanRestartRefusal` is the verdict on an unfinished record the fold could read; a
+    // `LeanStateError` means the fold derived NO position at all, which for a restart is judged
+    // against the state the record itself carries — a mid-flight record (its log stopped at a step
+    // with no verdict) is not a legal fold and has no verdict to supersede, so reading its error as
+    // "nothing to decide" would launch a fresh attempt over the work that log still owes.
+    try {
+      position = verifiedPosition(file, run).state;
+      superseded = restartSupersedes({ ...run, state: position }, p.restart);
+    } catch (err) {
+      if (err instanceof LeanRestartRefusal) restartRefusal = err.message;
+      else if (p.restart === true && !isTerminal(run.state))
+        restartRefusal = restartRefusalFor(issue, run.state).message;
+    }
+    if (restartRefusal === undefined && superseded !== true && run.result && position) {
+      try {
+        // The finished-run answer, judged as the engine judges it: the stamp counts only when the
+        // log replays to it, and a refusal whose ticket changed since is judged again.
+        if (
+          !engineFacts.stampedResultRefusal(file, position, run) &&
+          !(await refusalIsStale(run, () => fetchIssueBody(repoRoot, issue)))
+        )
+          finished = { state: position, result: run.result };
+      } catch {
+        finished = undefined;
+      }
+    }
+  }
+  if (restartRefusal !== undefined) return { notice: "in-progress", detail: restartRefusal };
   if (finished !== undefined) {
     return {
       notice: "finished",
@@ -186,6 +251,9 @@ export async function startLeanRun(
     headless,
     ...(p.specIntake === undefined ? {} : { specIntake: p.specIntake }),
     ...(p.timeoutMinutes === undefined ? {} : { timeoutMs: p.timeoutMinutes * MINUTE_MS }),
+    // A value into THIS run's options, never a `process.env` write: one run's restart must not
+    // arm every later run in the same host.
+    ...(p.restart === true ? { restart: true } : {}),
   };
   const report = (ok: boolean, text: string, killed = false) => ({
     role: "lean-driver",
@@ -237,7 +305,7 @@ export function registerLeanTool(pi: ExtensionAPI, run: RunLean = runWorkLean): 
     name: "start_lean_driver",
     label: "Start /work-lean Run",
     description:
-      "Start the lean /work engine for ONE issue — the same engine the /work-lean slash command runs (ready → direct → review, driven by the issue's pi-spec v1 contract). Returns a launch notice at once; the run continues in the background and its outcome (landed, handed-back, not-ready, or crashed) arrives as one [ensemble:async] steer naming the issue. Do not poll .pi/lean-state/ and do not re-call to check progress. Refuses an issue whose lean run is already in progress. Merge authority is not a parameter: the land step asks three sources at the run's base — the word the headless caller stored on the run record, then .pi/work.json autoMerge, then the project's own prose in root AGENTS.md / CLAUDE.md through the judge.",
+      "Start the lean /work engine for ONE issue — the same engine the /work-lean slash command runs (ready → direct → review, driven by the issue's pi-spec v1 contract). Returns a launch notice at once; the run continues in the background and its outcome (landed, handed-back, not-ready, or crashed) arrives as one [ensemble:async] steer naming the issue. Do not poll .pi/lean-state/ and do not re-call to check progress. Refuses an issue whose lean run is already in progress. Pass restart:true to supersede an issue whose state file records a FINISHED run and start a fresh attempt (what the operator types as /work-lean --restart); against a record that has not finished it answers with a refusal and starts nothing — resume that run by calling without restart. Merge authority is not a parameter: the land step asks three sources at the run's base — the word the headless caller stored on the run record, then .pi/work.json autoMerge, then the project's own prose in root AGENTS.md / CLAUDE.md through the judge.",
     parameters: Type.Object({
       issue: Type.Integer({ minimum: 1, description: "The issue number. One issue per run." }),
       specIntake: Type.Optional(
@@ -251,6 +319,12 @@ export function registerLeanTool(pi: ExtensionAPI, run: RunLean = runWorkLean): 
           exclusiveMinimum: 0,
           description:
             "Whole-run deadline in minutes, as the headless --timeout: no new step starts once it is inside the handoff allowance. A resumed run keeps the deadline it already recorded.",
+        }),
+      ),
+      restart: Type.Optional(
+        Type.Boolean({
+          description:
+            "Supersede a FINISHED run's record and start a fresh attempt, as the operator's /work-lean --restart does. Against a run that has not finished it is refused and starts nothing; call again without it to resume that run.",
         }),
       ),
     }),

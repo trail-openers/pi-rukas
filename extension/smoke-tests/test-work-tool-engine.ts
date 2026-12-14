@@ -32,6 +32,7 @@ import {
   installSlashRunForTests,
   registerWorkLeanCommand,
 } from "../src/lean/command-work-registration.ts";
+import { runLean } from "../src/lean/engine.ts";
 import type { RunLean } from "../src/lean-tool.ts";
 import { makeJobDeliverer, waitForJobReport } from "./plan-test-stubs.ts";
 
@@ -105,12 +106,34 @@ const callTool = (params: Record<string, unknown>, hasUI = false) =>
   tool.execute("id", { ...params, run: spy }, undefined, undefined, { cwd: repo, hasUI });
 const slash = (args: string) => commands["work"]?.handler?.(args, cmdCtx);
 
+/** A repo holding one issue whose lean state file records a FINISHED run: the engine drives it
+ * itself to a terminal state, so its step log earns its stamp — that is the record `restart`
+ * supersedes, and the same end-state the sibling lean tool test seeds for its finished row. */
+async function mkdtempFinishedRepo(): Promise<string> {
+  const dir = mkdtempSync(path.join(tmpdir(), "pi-ens-2932-fin-"));
+  spawnSync("git", ["init", "-q", dir]);
+  await runLean({
+    repoRoot: dir,
+    issue: 22,
+    handlers: {
+      ready: async () => {
+        throw new Error("no forge here");
+      },
+    },
+  } as never);
+  return dir;
+}
+
 try {
   // ── The parameter contract: one positive integer, and no classic parameter.
   const props = Object.keys(tool.parameters.properties ?? {});
   assert(
-    props.includes("issue") && !props.includes("issues") && !props.includes("restart"),
-    `the tool takes one \`issue\` and the classic parameters left its schema (${props.join(", ")})`,
+    props.includes("issue") &&
+      !props.includes("issues") &&
+      props.includes("restart") &&
+      !props.includes("merge") &&
+      !props.includes("allowProtected"),
+    `the tool takes one \`issue\` plus lean \`restart\`, and the classic parameters left its schema (${props.join(", ")})`,
   );
   assert(
     !props.some((p) => /merge|protect|grant|allow/i.test(p)),
@@ -183,12 +206,14 @@ try {
   // ── AC4: every classic-only argument and a queue is refused naming /work-classic.
   // A classic FLAG answers with the shared sentence for that flag; a QUEUE answers
   // with its own sentence, built from the issues the caller passed, so neither names
-  // an option the caller never sent.
+  // an option the caller never sent. `restart` is NOT in this table: the lean verb has
+  // accepted `--restart` since the lean accept change, so it is a published parameter
+  // (its rows are in test-lean-tool.ts), and refusing it here would name the classic
+  // verb for an option this engine implements.
   // The two forced grants (#408 merge authority, #1090 the protected-path grant)
   // are UNREACHABLE, which is what the next block pins; they are not classic
   // arguments the caller may type, so they are not in this refusal table either.
   for (const [params, flag] of [
-    [{ issue: 7, restart: true }, "--restart"],
     [{ issue: 7, merge: true }, "--merge"],
     [{ issue: 7, allowProtected: ".github" }, "--allow-protected"],
     [{ issue: 7, continuePr: 12 }, "--continue-pr"],
@@ -234,6 +259,28 @@ try {
       text,
     );
     assert(calls.length === before, "…and the queue refusal started no job");
+  }
+
+  // ── `restart` is the lean engine's parameter, not a classic refusal: against a record that
+  // finished it launches, and the flag reaches the engine as a VALUE in that run's options.
+  {
+    const finished = await mkdtempFinishedRepo();
+    const r = await tool.execute(
+      "id",
+      { issue: 22, restart: true, run: spy },
+      undefined,
+      undefined,
+      { cwd: finished, hasUI: false },
+    );
+    const given = calls.find((c) => c.issue === 22);
+    assert(
+      r.details.started === true && given?.opts.restart === true && "restart" in given.opts,
+      "restart:true launches a fresh attempt for a finished issue and passes the value to the engine",
+      { details: r.details, opts: given?.opts, text: r.content[0]?.text },
+    );
+    hold?.resolve({ summary: "s", result: { state: "landed" } } as never);
+    await waitForJobReport(String(r.details.jobId));
+    rmSync(finished, { recursive: true, force: true });
   }
 
   // ── The whole-name rule, both directions. `restartFoo` is not the classic

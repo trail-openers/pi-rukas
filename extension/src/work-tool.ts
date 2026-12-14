@@ -21,8 +21,10 @@
  * means the lean engine, so the tool runs the lean engine too — the SAME entry
  * the slash command calls (`runWorkLean`, through `lean-tool.ts`'s one start).
  * The classic driver has no agent-side start: the parameters only it implements
- * (`restart`, a queue of several issues) are refused with the sentence `/work`
- * gives, naming `/work-classic`, which an operator types and which has no tool.
+ * (a queue of several issues, `--merge`, `--allow-protected`) are refused with the
+ * sentence `/work` gives, naming `/work-classic`, which an operator types and which
+ * has no tool. `restart` is NOT one of them: the lean verb has accepted `--restart`
+ * since the lean accept change, so the tool publishes it and hands it to the engine.
  * A manager session that called this tool and got the classic step table was
  * measuring the wrong driver, which is the defect this closes.
  *
@@ -91,9 +93,10 @@ const _doctrineCoversEveryProseCommand: Exclude<
 void _doctrineCoversEveryProseCommand;
 
 /** The classic arguments the surviving tool refuses. Each names itself in the
- * answer; the three flags are the list the lean `/work` publishes for the bridge,
- * and a queue of issues is the bridge's other shape. */
-const CLASSIC_FLAGS = ["--restart", "--merge", "--allow-protected"] as const;
+ * answer, and a queue of issues is the bridge's other shape. `restart` is NOT
+ * here: the lean `/work` has accepted `--restart` since the lean accept change, so
+ * the tool publishes it as a parameter instead of refusing it. */
+const CLASSIC_FLAGS = ["--merge", "--allow-protected"] as const;
 
 /** One camelCase parameter name → the flag a caller would have typed for it. */
 const classicFlagOf = (name: string): string =>
@@ -104,12 +107,12 @@ export function registerWorkTools(pi: ExtensionAPI) {
     name: "start_work_driver",
     label: "Start /work Cycle",
     description:
-      "Start the compiled /work driver for one GitHub issue — the same engine the /work slash command runs: the lean engine (ready → direct → publish → review → ci → land), driven by the issue's pi-spec v1 contract, with its state file at .pi/lean-state/<issue>.json and a per-issue lock. This tool returns a launch notification; the run continues in the background and delivers its outcome (landed, handed-back, not-ready, or crashed) via a steer message. Do not poll .pi/lean-state/ or run /work-status to check progress; the steer arriving in your session is the result, not this notification. NEVER reconstruct these steps by hand with dispatch tools — a hand-rolled cycle has none of the above guarantees. One issue per run; a second issue, or any classic-only argument (--restart, --merge, --allow-protected, --continue-pr), is refused with a message naming the classic verb /work-classic — that bridge driver is typed by an operator and has no agent-callable start, so report to the operator what a classic cycle is needed for. Merge authority is operator-only and cannot be requested here; the land step asks three sources at the run's base — the word the headless caller stored on the run record, then .pi/work.json autoMerge, then the project's own prose in root AGENTS.md / CLAUDE.md through the judge — and no parameter here reaches any of them.",
+      "Start the compiled /work driver for one GitHub issue — the same engine the /work slash command runs: the lean engine (ready → direct → publish → review → ci → land), driven by the issue's pi-spec v1 contract, with its state file at .pi/lean-state/<issue>.json and a per-issue lock. This tool returns a launch notification; the run continues in the background and delivers its outcome (landed, handed-back, not-ready, or crashed) via a steer message. Do not poll .pi/lean-state/ or run /work-status to check progress; the steer arriving in your session is the result, not this notification. NEVER reconstruct these steps by hand with dispatch tools — a hand-rolled cycle has none of the above guarantees. One issue per run; a second issue, or any classic-only argument (--merge, --allow-protected, --continue-pr), is refused with a message naming the classic verb /work-classic — that bridge driver is typed by an operator and has no agent-callable start, so report to the operator what a classic cycle is needed for. Pass restart:true to supersede an issue whose state file records a FINISHED run and start a fresh attempt (what the operator types as --restart); against a record that has not finished it answers with a refusal and starts nothing, so call again without it to resume that run. Merge authority is operator-only and cannot be requested here; the land step asks three sources at the run's base — the word the headless caller stored on the run record, then .pi/work.json autoMerge, then the project's own prose in root AGENTS.md / CLAUDE.md through the judge — and no parameter here reaches any of them.",
     parameters: Type.Object({
       issue: Type.Integer({
         minimum: 1,
         description:
-          "The issue number. The lean /work runs ONE issue per cycle — it resumes the position its own state file records, so there is no restart; a queue of several issues is what /work-classic does, and this tool refuses it naming that verb.",
+          "The issue number. The lean /work runs ONE issue per cycle — it resumes the position its own state file records, unless restart is set; a queue of several issues is what /work-classic does, and this tool refuses it naming that verb.",
       }),
       specIntake: Type.Optional(
         Type.Union([Type.Literal("require"), Type.Literal("derive")], {
@@ -122,6 +125,12 @@ export function registerWorkTools(pi: ExtensionAPI) {
           description: "Wall-clock deadline for this run, in minutes — the verb's --timeout.",
         }),
       ),
+      restart: Type.Optional(
+        Type.Boolean({
+          description:
+            "Supersede a FINISHED run's record and start a fresh attempt, as the operator's --restart does. Against a run that has not finished it is refused and starts nothing; call again without it to resume that run.",
+        }),
+      ),
     }),
     async execute(_id, raw, _signal, _onUpdate, ctx: ExtensionContext) {
       const p = raw as LeanToolParams & Record<string, unknown>;
@@ -129,7 +138,7 @@ export function registerWorkTools(pi: ExtensionAPI) {
       // refused with the sentence `/work` gives, and a queue of issues too — an
       // argument this tool quietly dropped would be worse than a refusal, because
       // the caller would believe it ran. The judgement is by the WHOLE parameter
-      // name, so `restartFoo` is not the classic `restart`.
+      // name, so `restartFoo` is not the (now lean) `restart` parameter.
       const classicName = Object.keys(p).find(
         (k) =>
           CLASSIC_FLAGS.includes(classicFlagOf(k) as (typeof CLASSIC_FLAGS)[number]) ||
@@ -171,7 +180,13 @@ export function registerWorkTools(pi: ExtensionAPI) {
       const started = await startLeanRun(
         pi,
         repoRoot,
-        { issue: p.issue, specIntake: p.specIntake, timeoutMinutes: p.timeoutMinutes },
+        {
+          issue: p.issue,
+          specIntake: p.specIntake,
+          timeoutMinutes: p.timeoutMinutes,
+          // A value into this run's options; nothing here writes the environment.
+          restart: p.restart,
+        },
         !ctx.hasUI,
         // Pi validates the published schema before `execute` runs, so a test's
         // engine seam arrives as a member the schema does not publish.
