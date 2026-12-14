@@ -257,4 +257,31 @@ export const SEAMS_1454: Seam[] = [
       importer: "work-driver-integrate-verify.ts",
     },
   },
+  {
+    // The kept-spec store. Every row a filing writes lands under one directory, so the
+    // store is only assertable through the bytes on disk and one injected reader: the
+    // read bound has no other observable (Bun's ESM namespaces cannot be patched).
+    file: "plan-kept-spec.ts",
+    pending: {},
+    testOnly: {
+      FIND_KEPT_SPEC_MAX_READS:
+        "the ceiling on how many kept files one lookup opens; the bound rows in test-plan-kept-spec-read-bound.ts count opens through the reader seam against it",
+      getKeptSpecReader:
+        "the kept-file reader the lookup calls; exported so the bound is countable (test-plan-kept-spec-read-bound.ts)",
+      setKeptSpecReader:
+        "installs the counting reader for the bound rows (test-plan-kept-spec-read-bound.ts)",
+    },
+    canary: { symbol: "claimKeptSpec", importer: "plan-kept-filing.ts" },
+  },
+  {
+    // The confirm-side filing of a kept spec: the one pass that files bytes a failed
+    // filing left behind, and the claim marker that keeps it to exactly one create.
+    file: "plan-kept-filing.ts",
+    pending: {},
+    testOnly: {
+      RECENT_KEPT_CLAIM_MS:
+        "the window a kept claim marker blocks a second confirm; the marker rows in test-plan-kept-spec-title.ts age a marker against the constant itself rather than a copy of its length",
+    },
+    canary: { symbol: "fileKeptSpec", importer: "plan-confirm.ts" },
+  },
 ];

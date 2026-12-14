@@ -46,8 +46,12 @@ import {
 } from "./plan-types.ts";
 import { trace } from "./trace.ts";
 
-/** How long a kept-spec claim marker refuses a second confirm (see {@link keptClaimInFlight}). */
-const RECENT_KEPT_CLAIM_MS = 10 * 60_000;
+/**
+ * How long a kept-spec claim marker refuses a second confirm (see
+ * {@link keptClaimInFlight}). Exported so a test ages a marker against the window
+ * itself rather than a copy of its length that can drift from it.
+ */
+export const RECENT_KEPT_CLAIM_MS = 10 * 60_000;
 
 /**
  * File the kept spec of a filing that failed before it could consume it.
@@ -206,12 +210,9 @@ async function markKeptFiled(repoRoot: string, suffix: string, title: string): P
  * must not refuse this title forever.
  *
  * The name is a TRUNCATION, so it filters candidates and does not identify them: the
- * marker's own stored `title` decides. `writeKeptClaim` and `markKeptFiled` both write
- * the title into the row, so the comparison needs no new field and no renamed marker —
- * the smaller change over keying the name on a full-title digest. A marker whose title
- * is not this title belongs to a colliding plan and does not block this filing; a row
- * that cannot be read is treated as in flight, because a marker the scan cannot read is
- * a filing this confirm cannot see.
+ * marker's own stored `title` decides — see {@link claimMarkerHoldsTitle}. A row that names
+ * no title cannot be compared, so it is refused while it is fresh, the way an unreadable row
+ * is.
  */
 async function keptClaimInFlight(repoRoot: string, title: string): Promise<boolean> {
   const dir = keptSpecDir(repoRoot);
@@ -223,16 +224,33 @@ async function keptClaimInFlight(repoRoot: string, title: string): Promise<boole
     const file = join(dir, name);
     const st = await fsStat(file).catch(() => undefined);
     if (st === undefined || Date.now() - st.mtimeMs > RECENT_KEPT_CLAIM_MS) continue;
+    // The name is a truncation, so it filters candidates and cannot identify one: a row
+    // that refuses this title has to NAME it. `writeKeptClaim` and `markKeptFiled` both
+    // write the title into the row, so the comparison needs no new field and no renamed
+    // marker — the smaller change over keying the name on a full-title digest. A marker
+    // whose title is not this title belongs to a colliding plan and does not block this
+    // filing.
     if (await claimMarkerHoldsTitle(file, title)) return true;
   }
   return false;
 }
 
-/** Does this claim row name the title asked for? An unreadable row is treated as in flight. */
+/**
+ * Does this claim row name the title asked for?
+ *
+ * The comparison is on the stored `title`, never on the name: `slugOf` truncates at 48
+ * characters, so every title sharing its first 48 slug characters shares the row's name, and
+ * a row that blocked on the name alone refused every plan with that prefix — including one
+ * whose filing never started. A row that names no title cannot be matched to anyone, so while
+ * it is fresh it is treated the way an unreadable row is: a marker this scan cannot read is a
+ * filing this confirm cannot see, and the duplicate is the costlier mistake. The caller has
+ * already dropped everything older than the window, which is what bounds that caution to the
+ * lifetime of the process that wrote the row.
+ */
 async function claimMarkerHoldsTitle(file: string, title: string): Promise<boolean> {
   try {
     const parsed = JSON.parse(await readFile(file, "utf8")) as { title?: unknown };
-    return parsed.title === undefined || parsed.title === title;
+    return parsed.title !== undefined && parsed.title === title;
   } catch {
     return true;
   }

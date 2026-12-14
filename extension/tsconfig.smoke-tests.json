@@ -454,6 +454,8 @@
     "smoke-tests/test-plan-issue-overflow.ts",
     "smoke-tests/test-plan-overflow-single-comment.ts",
     "smoke-tests/test-plan-kept-spec-claim.ts",
+    "smoke-tests/test-plan-kept-spec-read-bound.ts",
+    "smoke-tests/test-plan-kept-spec-shape.ts",
     "smoke-tests/test-plan-retry-keeps-spec.ts",
     "smoke-tests/test-plan-kept-spec-title.ts",
     "smoke-tests/test-plan-refusal-size-shaped.ts",
