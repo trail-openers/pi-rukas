@@ -46,8 +46,12 @@ import {
 } from "./plan-types.ts";
 import { trace } from "./trace.ts";
 
-/** How long a kept-spec claim marker refuses a second confirm (see {@link keptClaimInFlight}). */
-const RECENT_KEPT_CLAIM_MS = 10 * 60_000;
+/**
+ * How long a kept-spec claim marker refuses a second confirm (see
+ * {@link keptClaimInFlight}). Exported so a test ages a marker against the window
+ * itself rather than a copy of its length that can drift from it.
+ */
+export const RECENT_KEPT_CLAIM_MS = 10 * 60_000;
 
 /**
  * File the kept spec of a filing that failed before it could consume it.
@@ -212,6 +216,12 @@ async function markKeptFiled(repoRoot: string, suffix: string, title: string): P
  * is not this title belongs to a colliding plan and does not block this filing; a row
  * that cannot be read is treated as in flight, because a marker the scan cannot read is
  * a filing this confirm cannot see.
+ *
+ * A row whose title field is ABSENT is refused only while it is fresh. Its name cannot
+ * identify it — `slugOf` truncates at 48 characters, so every title sharing that prefix
+ * writes the same name — so a title-less row is a corrupt row rather than proof of a live
+ * filing, and must not refuse this title once it is old enough to belong to a process that
+ * died.
  */
 async function keptClaimInFlight(repoRoot: string, title: string): Promise<boolean> {
   const dir = keptSpecDir(repoRoot);
@@ -222,17 +232,34 @@ async function keptClaimInFlight(repoRoot: string, title: string): Promise<boole
     if (!name.endsWith(".json") && !name.endsWith(".json.filed")) continue;
     const file = join(dir, name);
     const st = await fsStat(file).catch(() => undefined);
-    if (st === undefined || Date.now() - st.mtimeMs > RECENT_KEPT_CLAIM_MS) continue;
-    if (await claimMarkerHoldsTitle(file, title)) return true;
+    if (st === undefined) continue;
+    const ageMs = Date.now() - st.mtimeMs;
+    if (ageMs > RECENT_KEPT_CLAIM_MS) continue;
+    if (await claimMarkerHoldsTitle(file, title, ageMs)) return true;
   }
   return false;
 }
 
-/** Does this claim row name the title asked for? An unreadable row is treated as in flight. */
-async function claimMarkerHoldsTitle(file: string, title: string): Promise<boolean> {
+/**
+ * Does this claim row name the title asked for? An unreadable row is treated as in flight.
+ *
+ * The comparison is on the stored `title`, never on the name: `slugOf` truncates at 48
+ * characters, so two long titles that share their first 48 slug characters share the row's
+ * name too, and a row that blocked on the name alone refused every title with that prefix —
+ * including a plan that never filed. A row with no title field names nobody, so it is
+ * refused only while fresh (the caller passes its age), the way an unreadable row is: a row
+ * no scan can identify is not evidence of a live filing once its process is old enough to
+ * have died.
+ */
+async function claimMarkerHoldsTitle(
+  file: string,
+  title: string,
+  ageMs: number,
+): Promise<boolean> {
   try {
     const parsed = JSON.parse(await readFile(file, "utf8")) as { title?: unknown };
-    return parsed.title === undefined || parsed.title === title;
+    if (parsed.title === undefined) return ageMs <= RECENT_KEPT_CLAIM_MS;
+    return parsed.title === title;
   } catch {
     return true;
   }
