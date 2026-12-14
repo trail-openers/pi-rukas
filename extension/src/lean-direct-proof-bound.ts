@@ -45,8 +45,12 @@ export function boundClause(result: DispatchResult): string | undefined {
       ? `the reviewer was ended by its ${b.bound} bound (steered once, then ended)`
       : `the reviewer was ended by its ${b.bound} bound`,
     `bound=${b.bound}`,
-    `turns=${String(result.usage?.turns ?? 0)}`,
-    `tokens=${String(tokenTotal(result.usage))}`,
+    // The BOUND's own counters — the numbers the supervisor held when it ended the child
+    // (`applyRunBoundPartial` stamps them from its `usage()`), not the dispatch's reported totals:
+    // a killed child's `usage` is whatever the replay carried, and the reason has to say what the
+    // bound counted. A bench splits the tokens.
+    `turns=${String(b.turns)}`,
+    `tokens=${String(b.tokens)}`,
   ];
   if (b.budgetMs !== undefined && b.budgetMs > 0) parts.push(`boundMs=${String(b.budgetMs)}`);
   if (b.budgetTokens !== undefined && b.budgetTokens > 0)
@@ -68,10 +72,9 @@ export function boundClause(result: DispatchResult): string | undefined {
  * a kill, so `failedByKill` set `killCause` and collapsed `ok`, and the child keeps its
  * `boundedPartial` record alongside the failure (`applyRunBoundPartial`) — the step reads that
  * record, so the kill is attributed to what ended the child, never read as the plain success a
- * fabricated `ok:true` row would have described (#3017 AC2). When a bound record and a failure flag
- * are together, the failure is the louder fact and the bound rides the reason beside it — an errored
- * child is never a review
- * that returned.
+ * fabricated `ok:true` row would have described. When a bound record and a failure flag are
+ * together, the failure is the louder fact and the bound rides the reason beside it — an errored
+ * child is never a review that returned.
  */
 export function failedChild(
   result: DispatchResult,
@@ -83,10 +86,15 @@ export function failedChild(
   return `the proof reviewer failed (${why})${boundEnd === undefined ? "" : `; ${boundEnd}`}`;
 }
 
-/** The child's cumulative tokens, in the one shape `DispatchUsage` reports them. */
-function tokenTotal(usage: DispatchResult["usage"]): number {
-  if (usage === undefined) return 0;
-  return usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
+/**
+ * The bound's clause with its `said="…"` quote removed — for the reason of a review that was ENDED
+ * rather than one that answered. The quote is the child's own prose (`clip(result.text)`), and
+ * quoting it is how a bound-ended review reads as a review that vouched for itself: the reason names
+ * the bound, its `key=value` tokens and its own counters (turns/tokens), never what the child said.
+ * Every other reader of `boundClause` keeps the quote for the operator.
+ */
+export function boundEndWithoutQuote(boundEnd: string): string {
+  return boundEnd.replace(/ said="[^"]*"/, "");
 }
 
 /**

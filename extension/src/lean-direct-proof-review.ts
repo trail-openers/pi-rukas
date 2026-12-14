@@ -41,7 +41,12 @@
  * above.
  */
 import { type ProofFacts, proofReviewRange } from "./lean-direct-certificate-read.ts";
-import { boundClause, budgetStopped, failedChild } from "./lean-direct-proof-bound.ts";
+import {
+  boundClause,
+  boundEndWithoutQuote,
+  budgetStopped,
+  failedChild,
+} from "./lean-direct-proof-bound.ts";
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence } from "./lean-direct-proof-record.ts";
@@ -288,8 +293,13 @@ export async function directProofReview(
       // files the arm laid are disclosed as UNVERIFIED (a salvage runs nothing, so the head tree was
       // never asked about them), and the CLAIMED row `tail()` carries says a reply that filed no
       // finding-shaped line CLAIMED a review, instead of the step quoting its prose as the reason.
+      // The bound and its own counters ride this sentence beside the cause — and its `said=` quote
+      // never does: the reason is the bound, its counters and what the salvage read, never an ended
+      // reviewer's prose quoted as the reason a review has for anything.
       if (failed !== undefined)
-        return incomplete(`${failed}${unverifiedChecksClause(kept.laidPaths)}`);
+        return incomplete(
+          `${failedChild(result, boundEnd === undefined ? undefined : boundEndWithoutQuote(boundEnd))}${unverifiedChecksClause(kept.laidPaths)}`,
+        );
       if (kept.keptCount > 0 && boundEndIsDone(result.boundedPartial?.bound))
         return {
           kind: "done",
@@ -304,7 +314,7 @@ export async function directProofReview(
           directSalvage: kept.rows,
         };
       return incomplete(
-        `${boundEnd}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound)}`,
+        `${boundEndWithoutQuote(boundEnd ?? "")}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound)}`,
       );
     }
     if (failed !== undefined) return incomplete(failed);
