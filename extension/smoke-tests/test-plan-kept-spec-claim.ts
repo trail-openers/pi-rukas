@@ -23,7 +23,12 @@ import { mkdtemp, readdir, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { confirmVerbatim } from "../src/plan-confirm.ts";
 import type { Forge } from "../src/forge.ts";
-import { claimName, CLAIM_PREFIX, keptSpecDir, writeKeptSpec } from "../src/plan-kept-spec.ts";
+import {
+  claimName,
+  CLAIM_PREFIX,
+  keptSpecDir,
+  writeKeptSpec,
+} from "../src/plan-kept-spec.ts";
 import { setPlanForge } from "../src/plan-filing.ts";
 import { type PlanDriverInput, classifyPlanType, planTitle } from "../src/plan-types.ts";
 import { installOfflineVipuneStub } from "./plan-test-stubs.ts";

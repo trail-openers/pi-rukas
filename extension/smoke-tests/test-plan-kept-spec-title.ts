@@ -15,12 +15,24 @@
  * exist. Each confirm files ITS OWN bytes. And a confirm of a title that merely
  * COLLIDES — whose own kept file does not exist — files NOTHING and leaves the other
  * plan's file on disk.
+ *
+ * The same truncation runs through the claim markers in that directory, so the marker rows
+ * live here too: a marker whose stored title is absent blocks on its name, and its name is
+ * the shared slug. It blocks only the plan whose bytes are on disk behind it, and only
+ * while it is fresh — aged against the exported window rather than a restated number.
  */
-import { mkdtemp, readdir } from "node:fs/promises";
+import { mkdtemp, readdir, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { confirmVerbatim } from "../src/plan-confirm.ts";
 import type { Forge } from "../src/forge.ts";
-import { CLAIM_PREFIX, keptSlug, keptSpecDir, writeKeptSpec } from "../src/plan-kept-spec.ts";
+import {
+  CLAIM_PREFIX,
+  keptSlug,
+  keptSpecDir,
+  writeKeptSpec,
+} from "../src/plan-kept-spec.ts";
+import { RECENT_KEPT_CLAIM_MS } from "../src/plan-kept-filing.ts";
 import { setPlanForge } from "../src/plan-filing.ts";
 import { type PlanDriverInput, classifyPlanType, planTitle } from "../src/plan-types.ts";
 import { installOfflineVipuneStub } from "./plan-test-stubs.ts";
@@ -175,6 +187,235 @@ async function scratch(): Promise<string> {
     `row f2-c: B's filing reports its refused create (got ${String(b.result?.filingFailure?.reason)})`,
   );
   setPlanForge(null);
+}
+
+// -------------------- a title-less claim marker blocks only the title its own name digests
+
+// The marker scan is a second identity question in the same directory: `keptClaimInFlight`
+// takes every row whose NAME starts with this title's claim prefix, and the name is built
+// from the truncated slug. So the marker's stored `title` is the only thing that can tell
+// two plans apart, and a marker that carries none identifies its title by name alone —
+// which every slug-sharing title does.
+
+/** The name `writeKeptClaim` gives a marker of this title and run suffix. */
+function markerFileName(title: string, suffix: string): string {
+  return `${CLAIM_PREFIX}${keptSlug(title)}-${suffix}.json`;
+}
+
+/** Age a fixture row so its age is a fixture fact rather than the suite's clock. */
+async function ageRow(file: string, ageMs: number): Promise<void> {
+  const at = new Date(Date.now() - ageMs);
+  await utimes(file, at, new Date(at.getTime() + 1));
+}
+
+/** A claim marker, written by name. Without a title it is the shape an interrupted writer leaves. */
+async function writeMarker(
+  repo: string,
+  title: string,
+  suffix: string,
+  storedTitle?: string,
+): Promise<string> {
+  const dir = keptSpecDir(repo);
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, markerFileName(title, suffix));
+  await writeFile(
+    file,
+    JSON.stringify({
+      v: 1,
+      ...(storedTitle === undefined ? {} : { title: storedTitle }),
+      at: new Date().toISOString(),
+    }),
+  );
+  return file;
+}
+
+{
+  // A row whose stored title names a THIRD plan blocks neither of the two that share its
+  // slug: the name is the only thing they have in common, and the name is a truncation.
+  const repo = await scratch();
+  const dir = keptSpecDir(repo);
+  const titleA = titleOf(DESC_A);
+  const { forge, created } = stubForge();
+  setPlanForge(() => Promise.resolve(forge));
+  const keptB = await writeKeptSpec(repo, titleOf(DESC_B), "B-MARKER-TEXT the beta draft", "runB");
+  assert(keptB !== undefined, "row t-a: B's kept file exists before the confirm");
+  await writeMarker(repo, titleA, "other", titleOf(`${PREFIX} gamma and record the gamma outcome`));
+  assert(
+    (await readdir(dir)).filter((n) => !n.startsWith(CLAIM_PREFIX)).length === 1,
+    "row t-a: and the directory holds exactly B's kept row plus that marker",
+  );
+
+  const b = await confirmVerbatim(gitState(repo), cacheInputs(DESC_B), confirmInput(DESC_B), repo, timings);
+  assert(
+    created.filter((c) => c.body.includes("B-MARKER-TEXT")).length === 1,
+    `row t-a: a marker naming another plan did not block this filing (${created.length} creates)`,
+  );
+  assert(
+    b.result?.filingFailure !== undefined,
+    `row t-a: and B's confirm answered its own refused filing (got ${String(b.result?.filingFailure?.reason)})`,
+  );
+
+  // And the same is true of A: the row sits in A's directory and names neither plan.
+  const a = await confirmVerbatim(gitState(repo), cacheInputs(DESC_A), confirmInput(DESC_A), repo, timings);
+  setPlanForge(null);
+  assert(
+    created.length === 1,
+    `row t-a: and A's confirm reached no create either (${created.length} creates)`,
+  );
+  assert(
+    a.result === undefined || a.result.issueUrl === undefined,
+    `row t-a: A reports no filed issue (${String(a.result?.issueUrl)})`,
+  );
+}
+
+{
+  // The name alone is not an identity, in the direction that matters most: a marker written
+  // under this title's name whose bytes carry no title at all names no plan, so it blocks on
+  // its name only while it is fresh. A plan whose own kept bytes are on disk files them
+  // instead of being refused forever by a row nothing can attribute.
+  const repo = await scratch();
+  const dir = keptSpecDir(repo);
+  const { forge, created } = stubForge();
+  setPlanForge(() => Promise.resolve(forge));
+  const keptB = await writeKeptSpec(repo, titleOf(DESC_B), "B-MARKER-TEXT the beta draft", "runB");
+  assert(keptB !== undefined, "row t-b: B's kept file exists before the confirm");
+  // Written under A's name, so B's scan meets it: this is the over-block the defect is.
+  await writeMarker(repo, titleOf(DESC_A), "notitle");
+  assert(
+    (await readdir(dir)).filter((n) => n.startsWith(CLAIM_PREFIX)).length === 1,
+    "row t-b: and the marker is the only claim row in the directory",
+  );
+
+  const b = await confirmVerbatim(gitState(repo), cacheInputs(DESC_B), confirmInput(DESC_B), repo, timings);
+  setPlanForge(null);
+  assert(
+    created.filter((c) => c.body.includes("B-MARKER-TEXT")).length === 1,
+    `row t-b: a title-less marker of the colliding plan did not block this filing (${created.length} creates)`,
+  );
+  assert(
+    b.result?.filingFailure?.reason === "create-error",
+    `row t-b: B reached the forge and reports its own refused create (got ${String(b.result?.filingFailure?.reason)})`,
+  );
+}
+
+{
+  // The case the defect costs, and the only one a scan can decide on its own: a row that
+  // names no title sits in the directory of every plan whose title shares its slug, and it
+  // belongs to one of them or to none. While its own writer can still answer for it the
+  // scan cannot tell those apart, so it refuses — as an unreadable row does, because a
+  // duplicate create is the costlier mistake. What the fix owes the plans that are NOT its
+  // owner is the pair below: one marker, written under A's name, must not refuse the filing
+  // of a different plan that shares the slug. The two arms age that marker on either side
+  // of the window, so the row also pins the window itself against the exported constant
+  // rather than a copy of its length.
+  const ARMS: { label: string; ageMs: number }[] = [
+    { label: "inside the window", ageMs: RECENT_KEPT_CLAIM_MS - 30_000 },
+    { label: "past the window", ageMs: RECENT_KEPT_CLAIM_MS + 30_000 },
+  ];
+  for (const arm of ARMS) {
+    const repo = await scratch();
+    const { forge, created } = stubForge();
+    setPlanForge(() => Promise.resolve(forge));
+    const keptB = await writeKeptSpec(repo, titleOf(DESC_B), "B-MARKER-TEXT the beta draft", "runB");
+    assert(keptB !== undefined, `row t-c: B's kept file exists (${arm.label})`);
+    const marker = await writeMarker(repo, titleOf(DESC_A), "aged");
+    await ageRow(marker, arm.ageMs);
+    assert(
+      (await readdir(keptSpecDir(repo))).filter((n) => n.startsWith(CLAIM_PREFIX)).length === 1,
+      `row t-c: the fixture holds that one unattributable row (${arm.label})`,
+    );
+
+    const b = await confirmVerbatim(gitState(repo), cacheInputs(DESC_B), confirmInput(DESC_B), repo, timings);
+    setPlanForge(null);
+    const filed = created.filter((c) => c.body.includes("B-MARKER-TEXT")).length;
+    assert(
+      filed === 1,
+      `row t-c: an unattributable marker ${arm.label} (${String(Math.round(arm.ageMs / 1000))}s) does not refuse another plan's filing (B filed ${String(filed)})`,
+    );
+    assert(
+      b.result?.filingFailure?.reason === "create-error",
+      `row t-c: and B reports its own refused create (${String(b.result?.filingFailure?.reason)})`,
+    );
+  }
+}
+
+{
+  // The other half of the same rule, and the one a scan cannot reach on its own: the row
+  // whose writer can still answer for it. The fixture writes the marker THIS confirm will
+  // write — same title, same name — so the filing is refused by a row it owns. That is the
+  // duplicate the marker exists to refuse, and the fix must not have loosened it: the
+  // refusal comes from the stored title, which is why the row's name alone no longer decides.
+  const repo = await scratch();
+  const dir = keptSpecDir(repo);
+  const titleA = titleOf(DESC_A);
+  const { forge, created } = stubForge();
+  setPlanForge(() => Promise.resolve(forge));
+  const keptA = await writeKeptSpec(repo, titleA, "A-MARKER-TEXT the alpha draft", "runA");
+  assert(keptA !== undefined, "row t-d: A's kept file exists before the confirm");
+  // A fresh, titled marker under A's own name: the shape the filing's own write leaves.
+  await writeMarker(repo, titleA, "own", titleA);
+  assert(
+    (await readdir(dir)).filter((n) => n.startsWith(CLAIM_PREFIX)).length === 1,
+    "row t-d: and the fixture holds that one in-flight row",
+  );
+
+  const a = await confirmVerbatim(gitState(repo), cacheInputs(DESC_A), confirmInput(DESC_A), repo, timings);
+  setPlanForge(null);
+  assert(
+    created.length === 0,
+    `row t-d: a titled in-flight row still refuses its own plan's filing (${created.length} creates)`,
+  );
+  assert(
+    a.result?.filingFailure?.reason === "filing-in-progress",
+    `row t-d: and names the reason (got ${String(a.result?.filingFailure?.reason)})`,
+  );
+  const survivors = (await readdir(dir)).filter((n) => !n.startsWith(CLAIM_PREFIX));
+  assert(
+    survivors.length === 1,
+    `row t-d: and the refused bytes stay on disk for the run that owns the marker (${survivors.join(", ")})`,
+  );
+}
+
+{
+  // One title-less marker cannot block two unrelated titles that share the slug: each plan
+  // is blocked only by rows that name it. Here A's own marker is titled, and B's is not —
+  // so A is refused (its own row names it) and B's marker is inert. The shipped "row f2-c"
+  // pins the same pair of plans for kept files; this is the marker side of that identity rule.
+  const repo = await scratch();
+  const dir = keptSpecDir(repo);
+  const titleA = titleOf(DESC_A);
+  const titleB = titleOf(DESC_B);
+  assert(
+    keptSlug(titleA) === keptSlug(titleB) && titleA !== titleB,
+    "regression-only: row f2-c: the two plans still share the 48-char slug their marker names are built from",
+  );
+  const { forge, created } = stubForge();
+  setPlanForge(() => Promise.resolve(forge));
+  const keptA = await writeKeptSpec(repo, titleA, "A-MARKER-TEXT the alpha draft", "runA");
+  assert(keptA !== undefined, "regression-only: row f2-c: A's kept file exists");
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, markerFileName(titleA, "own")),
+    JSON.stringify({ v: 1, title: titleA, at: new Date().toISOString() }),
+  );
+  await writeMarker(repo, titleB, "other");
+  assert(
+    (await readdir(dir)).filter((n) => n.startsWith(CLAIM_PREFIX)).length === 2,
+    "regression-only: row f2-c: and both markers sit in the same directory",
+  );
+
+  const a = await confirmVerbatim(gitState(repo), cacheInputs(DESC_A), confirmInput(DESC_A), repo, timings);
+  setPlanForge(null);
+  assert(
+    created.length === 0,
+    `regression-only: row f2-c: A is refused by the row that names its own plan (${created.length} creates)`,
+  );
+  assert(
+    a.result?.filingFailure?.reason === "filing-in-progress",
+    `regression-only: row f2-c: and the refusal is the in-flight one (got ${String(a.result?.filingFailure?.reason)})`,
+  );
 }
 
 console.log(exitCode === 0 ? "\nOK" : "\nFAILURES");

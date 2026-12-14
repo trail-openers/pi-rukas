@@ -22,7 +22,12 @@
  *      fixed path here is the defect AC5 names.
  *   2. **Claimed, not read.** A kept spec is filed by exactly one rerun: claiming
  *      renames it away, so a second confirm of the same descriptor finds nothing
- *      rather than filing somebody else's draft twice.
+ *      rather than filing somebody else's draft twice. What the claim consumes is a
+ *      kept spec — a row whose own bytes are not one is put back under the name it had,
+ *      because nothing could ever file it and the bytes are the only record the filing
+ *      left behind.
+ *   3. **A bounded scan.** A lookup opens the newest few candidates and no more: the name
+ *      it scans for is a truncation, so one slug can address arbitrarily many rows.
  *
  * It never throws and never refuses a filing: the kept file is what makes a
  * refusal recoverable, and a read-only or full checkout degrades to a report that
@@ -168,6 +173,38 @@ export function keptSlug(title: string): string {
   return slugOf(title);
 }
 
+/**
+ * How many kept files one lookup may open, counting from the newest.
+ *
+ * The candidate list is ordered by mtime and each row is opened to compare its stored
+ * title, so the cost of a lookup is the number of rows sharing this slug prefix — and the
+ * prefix is a 48-character truncation, not an identity. A single slug therefore addresses
+ * every title that shares its first 48 characters, and an old, half-cleaned kept directory
+ * turns one confirm into an unbounded number of opens with no constant anywhere to bound
+ * it. Counting from the NEWEST is what keeps the bound cheap to pay: the ordinary case is
+ * one kept file for this title, and the newest rows are where the draft that just failed
+ * lives.
+ */
+export const FIND_KEPT_SPEC_MAX_READS = 100;
+
+/** The reader a kept-spec lookup opens files through — injectable so a bound is assertable. */
+export type KeptSpecReader = (file: string) => Promise<string>;
+
+// Bun's ESM namespaces are immutable, so the bound cannot be observed by patching
+// node:fs/promises. The read goes through this seam instead, which defaults to the real
+// filesystem (the FsOps-style DI the plan seams module uses for the same reason).
+let _readFileOverride: KeptSpecReader | null = null;
+
+/** Read the injected kept-file reader (or the real one). */
+export function getKeptSpecReader(): KeptSpecReader {
+  return _readFileOverride ?? ((file: string) => readFile(file, "utf8"));
+}
+
+/** Set a kept-file reader for the next lookup (tests). Pass `null` to clear. */
+export function setKeptSpecReader(fn: KeptSpecReader | null): void {
+  _readFileOverride = fn;
+}
+
 /** Remove a filing's own kept file once the create landed. Best-effort. */
 export async function discardKeptSpec(file: string): Promise<void> {
   await discardKeptArtifact(file);
@@ -211,6 +248,11 @@ export async function discardKeptArtifact(file: string): Promise<boolean> {
  * has a kept file, or hand the caller a row with no spec in it — the two shapes of
  * the same defect. `slugOf` can also make a kept file's name and a marker's name
  * collide at the prefix, so the prefix is the only rule that separates them.
+ *
+ * At most {@link FIND_KEPT_SPEC_MAX_READS} candidates are OPENED, newest first, so the
+ * work one lookup can be made to do has a ceiling. The `stat` that orders the list is not
+ * one of them: the ordering cannot be decided without the mtimes, so it is not the cost
+ * the bound exists to bound.
  */
 export async function findKeptSpec(repoRoot: string, title: string): Promise<string | undefined> {
   const dir = keptSpecDir(repoRoot);
@@ -234,7 +276,7 @@ export async function findKeptSpec(repoRoot: string, title: string): Promise<str
   // Newest first: the ordinary case (one kept file for this title) answers on the first
   // row, and a slug collision takes the most recent draft of the RIGHT title.
   candidates.sort((x, y) => y.mtimeMs - x.mtimeMs);
-  for (const candidate of candidates) {
+  for (const candidate of candidates.slice(0, FIND_KEPT_SPEC_MAX_READS)) {
     if (await keptFileHoldsTitle(candidate.file, title)) return candidate.file;
   }
   return undefined;
@@ -250,7 +292,7 @@ export async function findKeptSpec(repoRoot: string, title: string): Promise<str
  */
 async function keptFileHoldsTitle(file: string, title: string): Promise<boolean> {
   try {
-    const parsed = JSON.parse(await readFile(file, "utf8")) as Partial<KeptFile>;
+    const parsed = JSON.parse(await getKeptSpecReader()(file)) as Partial<KeptFile>;
     return parsed.v === 1 && parsed.title === title;
   } catch {
     return false;
@@ -266,7 +308,9 @@ async function keptFileHoldsTitle(file: string, title: string): Promise<boolean>
  * When a `title` is given it is re-checked on the CLAIMED bytes — the name is a
  * truncation, and this is the seam that actually consumes the file. A mismatch is put
  * back under the name it had (the claim rename must not consume a file that belongs to
- * the other plan) and answered `undefined`.
+ * the other plan) and answered `undefined`. So is a file whose bytes are not a kept
+ * spec at all: nothing can ever file it, and the bytes are the last trace of the filing
+ * that wrote them, so a refusal never removes them.
  */
 export async function claimKeptSpec(
   file: string,
@@ -279,10 +323,16 @@ export async function claimKeptSpec(
     return undefined;
   }
   let restore = false;
+  // A file whose bytes are not a kept spec is refused, but it is not consumed: no confirm
+  // can ever file it and nothing else removes it, so the claim rename is undone rather
+  // than the copy removed. Both the shape check and the read that feeds it decide this —
+  // bytes that cannot be parsed at all are exactly the corrupt rows this is for.
+  let refuseButKeep = false;
   try {
-    const parsed = JSON.parse(await readFile(claimed, "utf8")) as Partial<KeptFile>;
+    const parsed = JSON.parse(await getKeptSpecReader()(claimed)) as Partial<KeptFile>;
     if (parsed.v !== 1 || typeof parsed.spec !== "string" || typeof parsed.title !== "string") {
       trace(`plan-kept-spec: ${file} is not a kept spec — ignored`);
+      refuseButKeep = true;
       return undefined;
     }
     if (title !== undefined && parsed.title !== title) {
@@ -295,14 +345,17 @@ export async function claimKeptSpec(
     return { title: parsed.title, spec: parsed.spec };
   } catch (err) {
     trace(`plan-kept-spec: ${file} unreadable (${(err as Error).message})`);
+    refuseButKeep = true;
     return undefined;
   } finally {
-    if (restore) {
-      // The bytes belong to the other plan: put the name back and leave the file.
+    if (restore || refuseButKeep) {
+      // Either the bytes belong to the other plan, or they belong to no plan anyone can
+      // file — in both cases the claim must not consume them.
       await rename(claimed, file).catch(() => undefined);
     } else {
-      // The bytes were either read or refused; either way the rerun has consumed
-      // this file and a second confirm must not find it again.
+      // The bytes were read for THIS title, or refused because this title is not what
+      // they hold: the rerun has consumed this file and a second confirm must not find
+      // it again.
       await rm(claimed, { force: true }).catch(() => undefined);
     }
   }

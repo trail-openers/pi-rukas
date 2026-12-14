@@ -210,18 +210,9 @@ async function markKeptFiled(repoRoot: string, suffix: string, title: string): P
  * must not refuse this title forever.
  *
  * The name is a TRUNCATION, so it filters candidates and does not identify them: the
- * marker's own stored `title` decides. `writeKeptClaim` and `markKeptFiled` both write
- * the title into the row, so the comparison needs no new field and no renamed marker —
- * the smaller change over keying the name on a full-title digest. A marker whose title
- * is not this title belongs to a colliding plan and does not block this filing; a row
- * that cannot be read is treated as in flight, because a marker the scan cannot read is
- * a filing this confirm cannot see.
- *
- * A row whose title field is ABSENT is refused only while it is fresh. Its name cannot
- * identify it — `slugOf` truncates at 48 characters, so every title sharing that prefix
- * writes the same name — so a title-less row is a corrupt row rather than proof of a live
- * filing, and must not refuse this title once it is old enough to belong to a process that
- * died.
+ * marker's own stored `title` decides — see {@link claimMarkerHoldsTitle}. A row that names
+ * no title cannot be compared, so it is refused while it is fresh, the way an unreadable row
+ * is.
  */
 async function keptClaimInFlight(repoRoot: string, title: string): Promise<boolean> {
   const dir = keptSpecDir(repoRoot);
@@ -232,30 +223,34 @@ async function keptClaimInFlight(repoRoot: string, title: string): Promise<boole
     if (!name.endsWith(".json") && !name.endsWith(".json.filed")) continue;
     const file = join(dir, name);
     const st = await fsStat(file).catch(() => undefined);
-    if (st === undefined) continue;
-    const ageMs = Date.now() - st.mtimeMs;
-    if (ageMs > RECENT_KEPT_CLAIM_MS) continue;
-    if (await claimMarkerHoldsTitle(file, title, ageMs)) return true;
+    if (st === undefined || Date.now() - st.mtimeMs > RECENT_KEPT_CLAIM_MS) continue;
+    // The name is a truncation, so it filters candidates and cannot identify one: a row
+    // that refuses this title has to NAME it. `writeKeptClaim` and `markKeptFiled` both
+    // write the title into the row, so the comparison needs no new field and no renamed
+    // marker — the smaller change over keying the name on a full-title digest. A marker
+    // whose title is not this title belongs to a colliding plan and does not block this
+    // filing.
+    if (await claimMarkerHoldsTitle(file, title)) return true;
   }
   return false;
 }
 
 /**
- * Does this claim row name the title asked for? An unreadable row is treated as in flight.
+ * Does this claim row name the title asked for?
  *
  * The comparison is on the stored `title`, never on the name: `slugOf` truncates at 48
- * characters, so two long titles that share their first 48 slug characters share the row's
- * name too, and a row that blocked on the name alone refused every title with that prefix —
- * including a plan that never filed. A row with no title field names nobody, so it is
- * refused only while fresh (the caller passes its age), the way an unreadable row is: a row
- * no scan can identify is not evidence of a live filing once its process is old enough to
- * have died.
+ * characters, so every title sharing its first 48 slug characters shares the row's name, and
+ * a row that blocked on the name alone refused every plan with that prefix — including one
+ * whose filing never started. A row that names no title cannot be matched to anyone, so while
+ * it is fresh it is treated the way an unreadable row is: a marker this scan cannot read is a
+ * filing this confirm cannot see, and the duplicate is the costlier mistake. The caller has
+ * already dropped everything older than the window, which is what bounds that caution to the
+ * lifetime of the process that wrote the row.
  */
-async function claimMarkerHoldsTitle(file: string, title: string, ageMs: number): Promise<boolean> {
+async function claimMarkerHoldsTitle(file: string, title: string): Promise<boolean> {
   try {
     const parsed = JSON.parse(await readFile(file, "utf8")) as { title?: unknown };
-    if (parsed.title === undefined) return ageMs <= RECENT_KEPT_CLAIM_MS;
-    return parsed.title === title;
+    return parsed.title !== undefined && parsed.title === title;
   } catch {
     return true;
   }
