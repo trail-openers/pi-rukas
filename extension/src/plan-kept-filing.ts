@@ -251,11 +251,7 @@ async function keptClaimInFlight(repoRoot: string, title: string): Promise<boole
  * no scan can identify is not evidence of a live filing once its process is old enough to
  * have died.
  */
-async function claimMarkerHoldsTitle(
-  file: string,
-  title: string,
-  ageMs: number,
-): Promise<boolean> {
+async function claimMarkerHoldsTitle(file: string, title: string, ageMs: number): Promise<boolean> {
   try {
     const parsed = JSON.parse(await readFile(file, "utf8")) as { title?: unknown };
     if (parsed.title === undefined) return ageMs <= RECENT_KEPT_CLAIM_MS;
