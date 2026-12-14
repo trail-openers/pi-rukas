@@ -171,12 +171,14 @@ await withEnv(env, async () => {
   // not strip. A `commit` behind `busybox`, `docker`, `flock` or an interpreter
   // payload is a command whose words the guard cannot reduce to git's own argv:
   // the scan reads no surface, and the raw text is the only view that can
-  // contradict a scan that saw nothing. Narrowing the commit arm to where git
-  // reads its verb may narrow it for git's own verbs
-  // (`git stash push -m "… commit …"`), never for a program the guard cannot
-  // read. A WRAPPER the strip table does know is the opposite case and is pinned
-  // with it: the wrapper and its operands are stripped, the scan reads the
-  // message, and the answer is a denylist block on the term — not the backstop.
+  // contradict a scan that saw nothing. The verb narrowing may answer for the
+  // message flag git itself reads BEFORE its verb (its globals — `-C <dir>`,
+  // `-c k=v`), and for nothing else — not for a program the guard cannot read, and
+  // not for a flag that sits with the verb's own operands. That boundary is the
+  // subject of its own file, `test-public-hygiene-commit-verb-narrowing.ts`.
+  // A WRAPPER the strip table does know is the opposite case and is pinned with
+  // it: the wrapper and its operands are stripped, the scan reads the message,
+  // and the answer is a denylist block on the term — not the backstop.
   const unseenCommit: readonly { label: string; command: string }[] = [
     { label: "busybox running git", command: `busybox git commit -m ${TERM}` },
     { label: "docker running git", command: `docker run img git commit -m ${TERM}` },

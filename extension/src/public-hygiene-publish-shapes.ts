@@ -29,12 +29,15 @@
  * A commit arm that matches `git` anywhere before `commit` refused
  * `git stash push -u -m "… commit …"` — a command that publishes nothing — as a
  * publish nobody could see (#2359). Narrowing it is fail-OPEN territory, so the
- * one answer it may give is git's own: when the segmenter can say what verb git
- * would read (`gitVerbAt`, the walker every other reader of this command uses),
- * and that verb is one of git's own that is not `commit`, this is not a commit.
- * Anything else — a program the wrapper table does not strip, an interpreter
- * payload, an unparsable command — gets the text test, so a publish behind
- * `busybox`, `docker`, `flock` or `python3 -c` keeps its refusal.
+ * one answer it may give is git's own, and that answer is bounded to what git's
+ * verb position actually explains: a message flag among git's OWN pre-verb
+ * globals (`-C <dir>`, `-c k=v`, `--work-tree <dir>`) — the words the walker had
+ * to step over to reach the verb, which are why the line reads as a commit at
+ * all. A flag from the verb onward is one of that verb's own operands, and no
+ * verb gets to call its own operands prose: `git help commit --message=<term>`
+ * and `git show commit --message=<term>` are refused, as is the same text behind
+ * `busybox`, `flock` or `docker`, where git reads no verb at all. Anything else —
+ * an interpreter payload, an unparsable command, no verb — keeps the text test.
  *
  * The publish shapes name `gh` and `git`, the two CLIs the guard scans. A
  * `glab` publish is not scanned anywhere in this guard (issue decision 3 puts
@@ -81,8 +84,9 @@ const segmentCommitShape = (argv: readonly string[]): boolean =>
 const COMMIT_VERB = ["com", "mit"].join("");
 
 /**
- * Do some segment's words name a `git commit` publish (the text test) while git's
- * OWN verb for that same segment is something else (the verb test)?
+ * Do some segment's words name a `git commit` publish (the text test) while the
+ * message flag sits among git's OWN pre-verb globals and git's verb for that same
+ * segment is something else (the verb test)?
  *
  * `publishCommandLines` gives the words of each simple command with the runner
  * prefixes gone, and `gitVerbAt` gives the verb the way git reads it — stepping
@@ -92,11 +96,27 @@ const COMMIT_VERB = ["com", "mit"].join("");
  * nothing about another, and a reader that let `stash` answer for the whole line
  * silenced the backstop for `git stash push -m wip && git commit -m <term>`.
  *
- * A segment answers for itself only, so every other answer defers to the text.
- * No git program word means the words may be some other program's operands
- * (`docker run img git commit …`) or prose; no verb at all means nothing
- * terminated the globals. Neither is evidence that no publish happened, and
- * both keep their refusal.
+ * Two bounds, both read from that one walk, and together they are the whole rule:
+ *
+ * - the segment must contain the git program word. Where it does not, the words are
+ *   some other program's operands (`docker run img git commit …`) or prose, git
+ *   reads no verb, and only the text test may judge them.
+ * - the flag must sit among git's GLOBALS, the words the walker stepped over to
+ *   reach the verb, never at or after the verb itself. That region is the only
+ *   thing the verb position explains, and it is what #2359 needs: the `-m` of
+ *   `git -C d stash push -u -m wip` is git's own flag and git's own verb says
+ *   `stash`, so that commit is not a commit. A flag from the verb onward is one of
+ *   that verb's operands, and a verb has no authority over its own operands —
+ *   otherwise `git help commit --message=<term>`, `git show commit --message=<term>`
+ *   and `busybox git status --message=<term> commit` would each talk themselves out
+ *   of the guard. A word before the verb that is a foreign program's operand rather
+ *   than one of git's globals (`busybox git d -m <term> commit`) is equally not
+ *   git's to explain, and the region test refuses to treat it as one.
+ *
+ * A segment answers for itself only, so every other answer defers to the text. No
+ * git program word, and no verb at all (the globals never terminated), are each
+ * the absence of an answer rather than a negative one: neither is evidence that no
+ * publish happened, and both keep their refusal.
  */
 function gitCommitsSomethingElse(text: string): boolean {
   const whole = GIT_COMMIT_SHAPE.test(text) && GIT_COMMIT_MESSAGE_SHAPE.test(text);
@@ -109,8 +129,11 @@ function gitCommitsSomethingElse(text: string): boolean {
       if (!segmentCommitShape(argv) || !argv.some(namesMessageFlag)) continue;
       const at = argv.findIndex(isGitProgramWord);
       if (at < 0) continue;
-      const verb = gitVerbAt(argv.slice(at))?.verb;
-      if (verb !== undefined && verb !== COMMIT_VERB) return true;
+      const verb = gitVerbAt(argv.slice(at));
+      if (verb === undefined || verb.verb === COMMIT_VERB) continue;
+      // The only region the verb position speaks for: git's globals, never its
+      // own operands.
+      if (argv.slice(at + 1, verb.index).some(namesMessageFlag)) return true;
     }
   } catch {
     // A command the segmenter cannot read has no verb position to trust, which
