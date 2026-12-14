@@ -80,7 +80,9 @@ for (const bound of DONE_BOUNDS) {
     `(${tag}) the reason names the bound (${reason.slice(0, 120)})`,
   );
   assert(
-    /turns=10/.test(reason),
+    // The BOUND's own counter, the one `applyRunBoundPartial` stamped from the supervisor's
+    // `usage()` — not the dispatch's reported total (the fixture's `usage.turns` is another number).
+    new RegExp(`turns=${String(BOUND.turns)}`).test(reason),
     `(${tag}) the reason names the turns (${reason.slice(0, 160)})`,
   );
   assert(

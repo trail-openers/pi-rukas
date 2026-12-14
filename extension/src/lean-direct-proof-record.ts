@@ -154,6 +154,12 @@ const NOT_REACHED = {
   why: "not reached: the review stopped before this check ran",
 };
 
+/** Whether one row's check is among the paths the step read without verifying against the head
+ *  tree (#3017); `null` on every row of a review that verified all of its checks by running them. */
+function unverifiedCheck(i: ProofRecordInput, f: ProofFinding): string | null {
+  return i.unverifiedChecks?.includes(f.check) ? f.check : null;
+}
+
 /** The command as the reviewer wrote it, whatever the runs used (`lean-direct-proof-runner.ts`). */
 const stated = (f: ProofFinding): string => f.reviewerCommand ?? f.command;
 
@@ -178,6 +184,11 @@ export interface ProofRecordInput {
   firstReply: readonly ProofFinding[] | undefined;
   /** What a finding without a verdict is: by default `not-reached`. */
   unjudged?: { verdict: string; why: string };
+  /** #3017: the check paths whose bytes the step read out of a scratch tree WITHOUT verifying them
+   *   against the head tree — a bound-end salvage runs nothing, so every check file it laid is
+   *   unverified. Recorded on each of its findings' rows, so a reader of the record cannot take a
+   *   laid check for one the head holds. */
+  unverifiedChecks?: readonly string[];
   /** #2761: the path rule that refused a finding's first check, and whether a re-ask re-pathed it. */
   paths?: ReadonlyMap<ProofFinding, { rule: string; repathed: boolean }>;
 }
@@ -205,6 +216,8 @@ const witnessLine = (i: ProofRecordInput) => (w: WitnessRecord) => {
     commandUsed: w.finding.command,
     runnerFallback: w.finding.reviewerCommand !== undefined,
     claim: w.finding.claim,
+    // Every key a finding row has, so one reader takes both (#3017 added `unverifiedCheck`).
+    unverifiedCheck: null,
     reask: false,
     reviewReasked: i.firstReply !== undefined,
     pathRule: null,
@@ -237,6 +250,7 @@ function findingLine(i: ProofRecordInput, f: ProofFinding): string {
     commandUsed: f.command,
     runnerFallback: f.reviewerCommand !== undefined,
     claim: f.claim,
+    unverifiedCheck: unverifiedCheck(i, f),
     reask: i.firstReply !== undefined && !i.firstReply.some((g) => same(f, g)),
     reviewReasked: i.firstReply !== undefined,
     pathRule: i.paths?.get(f)?.rule ?? null,
