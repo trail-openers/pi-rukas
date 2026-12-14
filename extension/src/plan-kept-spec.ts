@@ -252,7 +252,10 @@ export async function discardKeptArtifact(file: string): Promise<boolean> {
  * At most {@link FIND_KEPT_SPEC_MAX_READS} candidates are OPENED, newest first, so the
  * work one lookup can be made to do has a ceiling. The `stat` that orders the list is not
  * one of them: the ordering cannot be decided without the mtimes, so it is not the cost
- * the bound exists to bound.
+ * the bound exists to bound. A scan that hits the ceiling TRACES it: the caller cannot
+ * tell "nothing was kept" from "the scan stopped short", and reads the first — rerunning
+ * an investigation or filing a duplicate — so the truncation is the one outcome the caller
+ * has to be able to see in the log.
  */
 export async function findKeptSpec(repoRoot: string, title: string): Promise<string | undefined> {
   const dir = keptSpecDir(repoRoot);
@@ -276,6 +279,11 @@ export async function findKeptSpec(repoRoot: string, title: string): Promise<str
   // Newest first: the ordinary case (one kept file for this title) answers on the first
   // row, and a slug collision takes the most recent draft of the RIGHT title.
   candidates.sort((x, y) => y.mtimeMs - x.mtimeMs);
+  if (candidates.length > FIND_KEPT_SPEC_MAX_READS) {
+    trace(
+      `plan-kept-spec: scan of ${dir} truncated at the read bound — ${String(candidates.length)} candidates for one slug, ${String(FIND_KEPT_SPEC_MAX_READS)} opened`,
+    );
+  }
   for (const candidate of candidates.slice(0, FIND_KEPT_SPEC_MAX_READS)) {
     if (await keptFileHoldsTitle(candidate.file, title)) return candidate.file;
   }

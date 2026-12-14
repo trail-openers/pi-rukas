@@ -18,6 +18,12 @@
  * cannot be decided without every mtime — which is why the rows assert opens. A claim
  * marker is skipped by NAME, so markers cost neither opens nor slots; that is the other
  * half of why a bound this small is affordable.
+ *
+ * And the ceiling is LOUD. A caller of `findKeptSpec` cannot tell "nothing was kept"
+ * from "the scan stopped before it got there", and the former is what makes it re-run the
+ * pipeline or file a duplicate. So the truncated scan traces one line, and the rows assert
+ * it: present on the over-bound fixture, absent from the within-bound lookup — a trace that
+ * fired on both would tell an operator nothing.
  */
 import { mkdir, mkdtemp, readdir, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -77,6 +83,36 @@ async function writeForeignRow(dir: string, title: string, suffix: string, ageMs
   return file;
 }
 
+/**
+ * Runs `fn` with `trace` output captured (trace.ts writes `[pi-rukas] …` to stderr, gated
+ * on `PI_ENSEMBLE_DEBUG`, which it reads per call rather than at import).
+ */
+async function withTrace<T>(fn: () => Promise<T> | T): Promise<{ result: T; traced: string }> {
+  const prior = process.env.PI_ENSEMBLE_DEBUG;
+  process.env.PI_ENSEMBLE_DEBUG = "1";
+  const write = process.stderr.write.bind(process.stderr);
+  let captured = "";
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    captured += chunk.toString();
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    const result = await fn();
+    return { result, traced: captured };
+  } finally {
+    process.stderr.write = write;
+    process.env.PI_ENSEMBLE_DEBUG = prior;
+  }
+}
+
+/** The trace lines a capture produced, one per `trace()` call. */
+function traceLines(traced: string): string[] {
+  return traced
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+}
+
 /** The opens the reader seam recorded since it was installed. */
 interface OpenLog {
   files: string[];
@@ -134,14 +170,17 @@ async function scratch(label: string): Promise<string> {
 }
 
 /** The fixture both bound rows write: N foreign kept rows, M markers, one matching row. */
-const N_FOREIGN = 120;
+const N_FOREIGN = FIND_KEPT_SPEC_MAX_READS + 20;
 const M_MARKERS = 30;
 
-async function buildFixture(label: string): Promise<{ repo: string; dir: string; matchFile: string }> {
+async function buildFixture(
+  label: string,
+  foreign: number = N_FOREIGN,
+): Promise<{ repo: string; dir: string; matchFile: string }> {
   const repo = await scratch(label);
   const dir = keptSpecDir(repo);
   await mkdir(dir, { recursive: true });
-  for (let i = 0; i < N_FOREIGN; i++) {
+  for (let i = 0; i < foreign; i++) {
     await writeForeignRow(dir, titleOf(`foreign row ${i} of the collision set`), `f${i}`, (i + 1) * 60_000);
   }
   for (let i = 0; i < M_MARKERS; i++) {
@@ -159,16 +198,24 @@ async function buildFixture(label: string): Promise<{ repo: string; dir: string;
   return { repo, dir, matchFile };
 }
 
+/** How many kept rows (not markers) share the fixture's slug — the number a scan must open. */
+async function candidateCount(dir: string): Promise<number> {
+  const names = await readdir(dir);
+  return names.filter(
+    (n) => n.startsWith(`${SLUG}-`) && n.endsWith(".json") && !n.startsWith(CLAIM_PREFIX),
+  ).length;
+}
+
 /** Assert the directory holds exactly what the fixture wrote, before any lookup runs. */
-async function assertInventory(dir: string, matchWritten: boolean): Promise<void> {
+async function assertInventory(dir: string, matchWritten: boolean, foreign: number): Promise<void> {
   const inventory = await readdir(dir);
   assert(
-    inventory.length === N_FOREIGN + M_MARKERS + (matchWritten ? 1 : 0),
-    `row: fixture inventory is ${String(N_FOREIGN)} kept rows + ${String(M_MARKERS)} markers${matchWritten ? " + the match" : ""} (${String(inventory.length)} entries)`,
+    inventory.length === foreign + M_MARKERS + (matchWritten ? 1 : 0),
+    `row: fixture inventory is ${String(foreign)} kept rows + ${String(M_MARKERS)} markers${matchWritten ? " + the match" : ""} (${String(inventory.length)} entries)`,
   );
   assert(
     inventory.filter((n) => !n.startsWith(CLAIM_PREFIX) && n.endsWith(".json")).length ===
-      N_FOREIGN + (matchWritten ? 1 : 0),
+      foreign + (matchWritten ? 1 : 0),
     "row: and only the kept rows are candidates for the scan",
   );
 }
@@ -181,14 +228,18 @@ async function assertInventory(dir: string, matchWritten: boolean): Promise<void
   const stale = new Date(Date.now() - (N_FOREIGN + M_MARKERS + 2) * 60_000);
   await utimes(matchFile, stale, stale);
 
-  await assertInventory(dir, true);
+  await assertInventory(dir, true, N_FOREIGN);
 
   // The precondition the bound needs: with every foreign row opened the match is the last
   // row the scan would reach. Without it this row would pass on a fixture whose match sat
   // early, and the bound would go unobserved.
+  let reachable: string | undefined;
   const probe = countOpens();
-  const reachable = await findKeptSpecUnbounded(MATCHED, dir);
-  setKeptSpecReader(null);
+  try {
+    reachable = await findKeptSpecUnbounded(MATCHED, dir);
+  } finally {
+    setKeptSpecReader(null);
+  }
   assert(
     reachable === matchFile,
     `row: the match is on disk and holds the title (reached only after ${String(probe.files.length)} opens)`,
@@ -199,8 +250,26 @@ async function assertInventory(dir: string, matchWritten: boolean): Promise<void
   );
 
   const log = countOpens();
-  const found = await findKeptSpec(repo, MATCHED);
-  setKeptSpecReader(null);
+  let found: string | undefined;
+  let traced: string;
+  try {
+    ({ result: found, traced } = await withTrace(() => findKeptSpec(repo, MATCHED)));
+  } finally {
+    setKeptSpecReader(null);
+  }
+
+  // The one line this row is for: a scan that hit its ceiling says how many candidates it
+  // saw and where it stopped. A trace line that omitted the count, or fired on every scan,
+  // would leave the caller's "nothing was kept" exactly as ambiguous as it was.
+  assert(
+    traceLines(traced).some(
+      (line) =>
+        line.includes("truncated") &&
+        line.includes(String(N_FOREIGN + 1)) &&
+        line.includes(String(FIND_KEPT_SPEC_MAX_READS)),
+    ),
+    `row: the truncated scan traces its candidate count and the bound (${JSON.stringify(traced)})`,
+  );
 
   assert(
     log.files.length <= FIND_KEPT_SPEC_MAX_READS,
@@ -219,15 +288,32 @@ async function assertInventory(dir: string, matchWritten: boolean): Promise<void
 {
   // The bound must not cost the ordinary case: the same fixture bulk, and a matching row
   // that is the NEWEST candidate, still answers — for one open.
-  const { repo, dir, matchFile } = await buildFixture("found");
+  const { repo, dir, matchFile } = await buildFixture("found", FIND_KEPT_SPEC_MAX_READS - 20);
   // No utimes here: a freshly written row is the newest, which is the ordinary case.
   await writeFile(matchFile, JSON.stringify({ v: 1, title: MATCHED, spec: "the bytes", writtenAt: 1 }));
 
-  await assertInventory(dir, true);
+  await assertInventory(dir, true, FIND_KEPT_SPEC_MAX_READS - 20);
 
   const log = countOpens();
-  const found = await findKeptSpec(repo, MATCHED);
-  setKeptSpecReader(null);
+  let found: string | undefined;
+  let traced: string;
+  try {
+    ({ result: found, traced } = await withTrace(() => findKeptSpec(repo, MATCHED)));
+  } finally {
+    setKeptSpecReader(null);
+  }
+
+  assert(
+    traceLines(traced).every((line) => !line.includes("truncated")),
+    `row: a lookup inside the bound says nothing about a bound (${JSON.stringify(traced)})`,
+  );
+
+  const candidates = await candidateCount(dir);
+  const insideBound = FIND_KEPT_SPEC_MAX_READS - 19;
+  assert(
+    candidates === insideBound,
+    `row: this scan saw ${String(insideBound)} candidates — inside the bound, so its silence is earned (${String(candidates)})`,
+  );
 
   assert(found === matchFile, `row: a match inside the bound is still found (${String(found)})`);
   assert(
