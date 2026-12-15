@@ -1,4 +1,3 @@
-import { preChildReads } from "./lean-direct-adopt-gate.ts";
 /**
  * lean-direct-proof-review — on a direct-only run, `review` is ONE test-grounded reviewer whose
  * checks the driver runs. The review itself only discloses; what it proves may go to a fix loop.
@@ -41,6 +40,7 @@ import { preChildReads } from "./lean-direct-adopt-gate.ts";
  * off: with the switch not at `"1"`, or with nothing blocking, the record is the disclose-only one
  * above.
  */
+import { preChildReads } from "./lean-direct-adopt-gate.ts";
 import { type ProofFacts, proofReviewRange } from "./lean-direct-certificate-read.ts";
 import {
   boundClause,

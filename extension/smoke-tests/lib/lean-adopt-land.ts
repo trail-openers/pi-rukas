@@ -60,7 +60,7 @@ export const GATE_WORK_JSON = JSON.stringify({
 /** The proof seat's whole reply: the grammar's last word alone. */
 const CLEAN_PROOF_REPLY = "REVIEW: DONE";
 
-/** The runner file's bytes — see `installRowRunner` below for what each line is for. */
+/** The runner file's bytes — `installRowRunner` in `test-headless-work-lean-adopt.ts` installs them. */
 const ROW_RUNNER_SCRIPT = [
   "#!/bin/sh",
   // The report the gate reads is this run's bytes and nobody else's: a stale report from a
