@@ -224,8 +224,14 @@ export function adoptCheckDeps(repoRoot: string, issue: number): AdoptCheckDeps 
       }).catch(() => undefined);
       return r !== undefined;
     },
-    resolveRev: async (rev) =>
-      git(["rev-parse", "--verify", "--end-of-options", `${rev}^{commit}`]),
+    resolveRev: async (rev) => {
+      // The full oid the peel answers with, not the name the caller passed — the caller compares
+      // a 40-hex claim against this value. `--verify` alone would print the name for a symbolic
+      // ref; `--end-of-options` is out of every rev-parse argv (test-git-rev-parse-no-end-of-
+      // options-canary.ts refuses that shape) and the peel carries the disambiguation it needs.
+      const sha = await git(["rev-parse", "--verify", `${rev}^{commit}`]);
+      return /^[0-9a-f]{40}$/.test(sha) ? sha : "";
+    },
     descends: async (baseSha, head) => {
       // The three-valued probe the publish lease uses: exit 0 yes, exit 1 no, anything else died.
       const r = await execp("git", {

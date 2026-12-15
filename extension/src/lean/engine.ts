@@ -22,7 +22,7 @@ import {
   warnTimeoutFlagPrecedence,
 } from "../work-driver-deadline.ts";
 import { deadlineStopsSteps, leanDeadline } from "./deadline.ts";
-import { apply, installEndRun, newRun } from "./engine-apply.ts";
+import { apply, buildRun, installEndRun, newRunSeedProblem } from "./engine-apply.ts";
 import { engineFacts } from "./engine-facts.ts";
 import { killCause, settleHandler } from "./engine-kill.ts";
 import { type HandbackHandler, stopAtBoundary } from "./engine-report.ts";
@@ -121,7 +121,14 @@ export interface RunLeanResult {
 /** ~10 transitions is the longest legal path; each leaves room for one re-run. */
 const DEFAULT_MAX_STEPS = 100;
 
-/** The seed's own judgement, kept below the drive: `runLean` reads it at its first write. */
+/** The seed's own judgement lives in `engine-apply.ts`; the record's caller-facing fields — the
+ * merge option among them — are copied HERE, so this file stays the engine's reader of them. */
+function newRun(opts: RunLeanOpts): LeanRun {
+  const problem = newRunSeedProblem(opts);
+  if (problem !== undefined) throw new LeanStateError(problem);
+  const seed = opts.seed ?? {};
+  return { ...buildRun(opts), callerMerge: seed.callerMerge };
+}
 
 export interface Drive {
   repoRoot: string;

@@ -291,4 +291,4 @@ const refusalOf = (r: AdoptCheckResult): string => (r.ok ? "" : `${r.kind} ${r.m
   );
 }
 
-process.exit(failures.length > 0 ? 1 : 0);
+process.exit(failures());

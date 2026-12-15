@@ -260,4 +260,4 @@ try {
   rmSync(scratch, { recursive: true, force: true });
 }
 
-process.exit(failures.length > 0 ? 1 : 0);
+process.exit(failures());

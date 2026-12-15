@@ -218,4 +218,4 @@ const publishOk = (): Outcome => ({ kind: "ok", reason: "pushed" }) as Outcome;
   dir.cleanup();
 }
 
-process.exit(failures.length > 0 ? 1 : 0);
+process.exit(failures());

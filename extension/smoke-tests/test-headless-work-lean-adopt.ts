@@ -211,4 +211,4 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
 void join;
 void rmSync;
 
-process.exit(failures.length > 0 ? 1 : 0);
+process.exit(failures());

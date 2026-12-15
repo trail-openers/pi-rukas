@@ -6,6 +6,11 @@
  * `land` is entered by `ci` + `green` and nothing else, and only by a run whose OWN record
  * currently says green — the merge is the irreversible act, so the gate sits on the arrival, not
  * on the pair.
+ *
+ * The seed's shape judgement (`newRunSeedProblem`) lives beside it for the same split: `createRun`
+ * does not consult `assertRun` for a run it just built, so the seed is judged here — but the
+ * caller-facing merge option is copied to the record in `engine.ts`, where the option's whitelist
+ * of readers says the engine reads it.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import { engineFacts, reasonFor } from "./engine-facts.ts";
@@ -13,7 +18,7 @@ import type { Drive, RunLeanOpts } from "./engine.ts";
 import { next } from "./machine.ts";
 import { seededBase } from "./seed-base.ts";
 import type { LeanRun, LeanState, Outcome } from "./state.ts";
-import { LeanStateError, createRun, isTerminal } from "./state.ts";
+import { createRun, isTerminal } from "./state.ts";
 
 const landEarned = engineFacts.landEarned;
 const landRefusal = engineFacts.landRefusal;
@@ -65,40 +70,47 @@ export function apply(drive: Drive, run: LeanRun, outcome: Outcome): LeanRun {
 }
 
 /**
- * A first run: `ready`, plus whatever the caller already knows.
+ * The seed's own judgement: what a hand-built seed must not carry, in the engine's words, or
+ * `undefined` when the seed is a legal first record. `newRun` in `engine.ts` refuses anything this
+ * says before `createRun` builds anything.
  *
- * The issue number and seed base sha are validated here because `createRun` does not consult
+ * The issue number and seed base sha are judged here because `createRun` does not consult
  * `assertRun` for a run it just built — this is the only place a hand-built seed is judged.
- * `""` (no mainline found) passes without the shape check.
+ * `""` (no mainline found) passes the sha check without the shape check.
  */
-export function newRun(opts: RunLeanOpts): LeanRun {
+export function newRunSeedProblem(opts: RunLeanOpts): string | undefined {
   if (!Number.isInteger(opts.issue) || opts.issue <= 0)
-    throw new LeanStateError(`runLean: issue ${String(opts.issue)} must be a positive integer`);
+    return `runLean: issue ${String(opts.issue)} must be a positive integer`;
   const seed = opts.seed ?? {};
   const baseSha = seed.baseSha ?? "";
   if (baseSha !== "" && !isFullCommitSha(baseSha))
-    throw new LeanStateError(
-      `runLean: seed baseSha must be empty or a full commit sha (got ${JSON.stringify(baseSha.slice(0, 80))})`,
-    );
+    return `runLean: seed baseSha must be empty or a full commit sha (got ${JSON.stringify(baseSha.slice(0, 80))})`;
   // #2929 — an adopted head is judged here for the same reason the base is: `createRun` does not
   // consult `assertRun` for a run it just built, so a seed carrying anything but the 40-hex oid
   // its entry check resolved is a seed bug, refused before the first record rather than seeded as
   // a head no later equality check can settle.
   const adopt = seed.adopt;
   if (adopt !== undefined && !isFullCommitSha(adopt))
-    throw new LeanStateError(
-      `runLean: seed adopt must be a full commit sha the entry check resolved (got ${JSON.stringify(adopt.slice(0, 80))})`,
-    );
-  // The base pair is written together or not at all: a run that carries a sha has to say which ref it was read
-  // from, and a seed with no sha has no ref to name. `seededBase` owns that rule so no call site can split it.
-  const base = seededBase(seed, baseSha);
+    return `runLean: seed adopt must be a full commit sha the entry check resolved (got ${JSON.stringify(adopt.slice(0, 80))})`;
+  return undefined;
+}
+
+/**
+ * Build a first record from a seed the caller already knows. The seed's shape is judged by
+ * {@link newRunSeedProblem} — `newRun` in `engine.ts` refuses before reaching here — and the
+ * base pair is written together or not at all: a run that carries a sha has to say which ref it
+ * was read from, and a seed with no sha has no ref to name. `seededBase` owns that rule so no
+ * call site can split it.
+ */
+export function buildRun(opts: RunLeanOpts): LeanRun {
+  const seed = opts.seed ?? {};
+  const adopt = seed.adopt;
   return createRun({
     issue: opts.issue,
     version: seed.version ?? "unknown",
     models: { ...(seed.models ?? {}) },
-    ...base,
+    ...seededBase(seed, seed.baseSha ?? ""),
     branch: seed.branch ?? "",
-    callerMerge: seed.callerMerge,
     unprepared: seed.unprepared,
     callerVerify: seed.callerVerify,
     ...(adopt === undefined ? {} : { adopt }),
