@@ -8,6 +8,13 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [1.2.3](https://github.com/trail-openers/pi-rukas/compare/v1.2.2...v1.2.3) (2026-12-15)
+
+
+### Bug Fixes
+
+* **test:** keep the glab flags test off the operator glab config ([#3020](https://github.com/trail-openers/pi-rukas/issues/3020)) ([2daa7e8](https://github.com/trail-openers/pi-rukas/commit/2daa7e8038111ad1eca388cfa17d5d8ffde3f6f4))
+
 ## [1.2.2](https://github.com/trail-openers/pi-rukas/compare/v1.2.1...v1.2.2) (2026-12-14)
 
 
