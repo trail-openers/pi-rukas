@@ -35,11 +35,11 @@
  * only as an EXAMPLES line and a prose mention.
  */
 
-import { spawnSync } from "node:child_process";
 import * as cmds from "../src/forge-commands.ts";
 import { argvOf, cmdOf, GLAB_CALLS } from "./lib/glab-calls.ts";
 import { glabFlagCanaries, glabFloorCanaries } from "./lib/glab-flags-both-ways.ts";
 import { expectedNoteBodyFile, GLAB_FLAGS, GLAB_MIN_VERSION } from "./lib/glab-flags-pinned.ts";
+import { glabIsPresent, helpOutput, runGlabHermeticityRows } from "./lib/glab-probe.ts";
 
 /** A full 40-char SHA — the shape the merge head pin requires of its OID. */
 const OID = "e".repeat(40);
@@ -152,10 +152,10 @@ for (const call of GLAB_CALLS) {
   // reached for it would break on older builds. It is NOT asserted absent from
   // the real help, where it is a listed flag.
   assert(
-    !GLAB_FLAGS["mr create"].has("--description-file"),
+    !GLAB_FLAGS["mr create"]?.has("--description-file"),
     "mr create does not pin --description-file: the builder emits -d, which every version has",
   );
-  assert(!GLAB_FLAGS["mr create"].has("--output"), "mr create does not pin --output");
+  assert(!GLAB_FLAGS["mr create"]?.has("--output"), "mr create does not pin --output");
   assert(
     GLAB_FLAGS["mr view"]?.has("-F") === true,
     "mr view pins the -F short form of --output",
@@ -194,13 +194,9 @@ glabFlagCanaries(GLAB_CALLS, GLAB_FLAGS, assert, {
 
 // ── Live arm: the pinned set is a subset of the installed binary's own help ─
 
-function helpFlags(sub: string): Set<string> | undefined {
-  const parts = sub.split(" ");
-  const res = spawnSync("glab", [...parts, "--help"], {
-    encoding: "utf8",
-    timeout: 20_000,
-  });
-  if (res.error) return undefined;
+function helpFlags(sub: string, seq: number): Set<string> | undefined {
+  const text = helpOutput(sub, seq);
+  if (text === undefined) return undefined;
   const found = new Set<string>();
   // Two columns matter, and both are observations of real `glab 1.130.0` output
   // rather than guesses: the section headers sit at two spaces (`  FLAGS`), and a
@@ -210,7 +206,7 @@ function helpFlags(sub: string): Set<string> | undefined {
   // `glab mr create … --description-file description.md` and a prose mention out of
   // the set — and reading the block between `FLAGS` and the next header is what
   // stops the ARGUMENTS block below it from contributing noise.
-  const lines = res.stdout.split("\n");
+  const lines = text.split("\n");
   // The scan starts at `USAGE`, not at the file's first two-column line: the
   // subcommand's own leading prose is indented two spaces too, so a header test of
   // "two spaces then text" also opens on that prose and closes FLAGS before it
@@ -226,24 +222,24 @@ function helpFlags(sub: string): Set<string> | undefined {
     }
     if (!inFlags) continue;
     const m = /^ {4}(?:(-\w) +)?(--[A-Za-z][\w-]*)(?: +=)?\s{2,}\S/.exec(line);
-    if (!m) continue;
+    const long = m?.[2];
+    if (!m || !long) continue;
     if (m[1]) found.add(m[1]);
-    found.add(m[2]);
+    found.add(long);
   }
   return found;
 }
 
-const glabPresent = (() => {
-  const probe = spawnSync("glab", ["version"], { encoding: "utf8", timeout: 20_000 });
-  return !probe.error && probe.status === 0;
-})();
+// The presence probe is the first `glab` this suite runs, and the rows below image the operator's
+// config before it — a baseline taken after it could be a baseline of bytes this suite wrote.
+const glabPresent = glabIsPresent();
 
 if (!glabPresent) {
   skip("live glab --help: glab not on PATH");
 } else {
-  const keys = [...new Set(GLAB_CALLS.map((c) => c.key))];
-  for (const key of keys) {
-    const help = helpFlags(key);
+  const keys = [...new Set(GLAB_CALLS.map((c) => c.key))].filter((k): k is string => !!k);
+  for (const [seq, key] of keys.entries()) {
+    const help = helpFlags(key, seq);
     if (!help || help.size === 0) {
       // Not a skip-worthy "nothing to check": the binary IS here, so zero rows
       // means this test's own parser stopped matching the help it was handed.
@@ -274,6 +270,13 @@ if (!glabPresent) {
     );
   }
 }
+
+// ── Hermeticity: the probes can only ever reach a throwaway config tree ─────
+//
+// The rows judge the probes this test actually spawned, so a call site that lost a pin reddens a row
+// instead of going unnoticed, and they carry the writes those probes made, so "wrote nothing" cannot
+// be read as isolation. The operator's own config is imaged inside, before the rows' first probe.
+runGlabHermeticityRows({ assert, skip }, glabPresent);
 
 console.log(
   `\n${exit === 0 ? "glab flags green" : "glab flags RED"} — ${String(GLAB_CALLS.length)} builders checked, ${String(skipped)} live arm(s) skipped — exit ${exit}`,
