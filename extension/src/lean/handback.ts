@@ -10,7 +10,12 @@ import { execp } from "../exec.ts";
  * verdict.
  */
 import { directReviewCause } from "../lean-direct-review-switch.ts";
-import { endedBy, refusedByReady } from "../lean-handback-cause.ts";
+import {
+  directFellCause,
+  directFellReason,
+  endedBy,
+  refusedByReady,
+} from "../lean-handback-cause.ts";
 import { landHeldCause } from "../lean-land-review.ts";
 import { unpreparedLines } from "../lean-unprepared.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
@@ -70,6 +75,11 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
     directReviewCause(steps, onOrigin) ??
     landHeldCause(steps, newestDecidedWorkStep(steps)) ??
     endedBy(steps) ??
+    // After `endedBy`: an unprepared run's `no-runner` line stays the wording `test-lean-unprepared-run.ts` pins.
+    // The fold-arm cause when one was recorded, else the step's own fall-through reason — before
+    // these readers the comment printed the generic fallback for a fall-through whose cause the run HAD.
+    directFellCause(steps) ??
+    directFellReason(steps) ??
     refusedByReady(steps) ??
     newestReason(steps, "ci", "red") ??
     newestReason(steps, "ci", "green") ??

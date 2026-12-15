@@ -5,6 +5,7 @@
  * the order of causes; this module owns the handback's finding shape and the `ended by an error` reading.
  */
 import { inert } from "./lean-derive-inert.ts";
+import { directFellCauseSentence, newestDirectFellCause } from "./lean-direct-fell-cause.ts";
 import { newestDecidedWorkStep } from "./lean/handback-heads.ts";
 import type { Step } from "./lean/state.ts";
 
@@ -68,4 +69,37 @@ export function refusedByReady(steps: readonly Step[]): string | undefined {
   const reason = ended.outcome.reason ?? ended.outcome.message;
   if (typeof reason !== "string" || reason.trim() === "") return undefined;
   return inert(reason);
+}
+
+/**
+ * The fold arm that dropped a direct fall-through, when one did (#3025). The direct step's
+ * fell-through record names which fold arm lost the work — kept nothing, or threw — in its own
+ * schema-checked `directFellCause` field, and without this reader the comment printed the generic
+ * fallback for exactly the fall-throughs whose cause the run DID record.
+ *
+ * The reader is keyed on the field alone, and sits AFTER {@link endedBy} in `neededFromLog`: the
+ * `no-runner` wording an unprepared run posts stays exactly as pinned, and the purse, config and
+ * no-head arms carry no field, so their reasons pass through untouched.
+ */
+export function directFellCause(steps: readonly Step[]): string | undefined {
+  const cause = newestDirectFellCause(steps);
+  return cause === undefined ? undefined : directFellCauseSentence(cause);
+}
+
+/**
+ * A direct fall-through's own reason, when no fold cause was recorded: the purse, config and
+ * no-head arms answer for themselves and carry no field, and until this reader none of them had a
+ * line at all — the comment printed the generic fallback while the step had recorded its reason
+ * verbatim. Keyed on the field's ABSENCE, so a fold arm always speaks through {@link directFellCause}
+ * and the wordings here are the ones the existing rows pin.
+ */
+export function directFellReason(steps: readonly Step[]): string | undefined {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step?.state !== "direct" || step.outcome?.kind !== "fell-through") continue;
+    if (step.outcome.directFellCause !== undefined) return undefined;
+    const reason = step.outcome.reason ?? step.outcome.message;
+    return typeof reason === "string" && reason.trim() !== "" ? reason : undefined;
+  }
+  return undefined;
 }

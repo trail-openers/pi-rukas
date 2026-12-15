@@ -11,6 +11,7 @@
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import { directCertificateField, directSalvageField } from "../lean-direct-certificate.ts";
+import { directFellCauseField } from "../lean-direct-fell-cause.ts";
 import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
@@ -136,6 +137,9 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // Both recorded by the `direct` step alone.
   directVerify: "direct",
   directHead: "direct",
+  // The fold-arm fall-through cause the `direct` step's own fold produced; elsewhere it would be a
+  // cause some other step never observed.
+  directFellCause: "direct",
   directMoved: "review",
   // #2943 AC4 — the proof review's own counts. The step that ran the checks is the only one
   // that can state them; anywhere else they would be numbers no check produced.
@@ -315,6 +319,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directCertificateField(oc, state),
     ...directSalvageField(oc, state),
     ...directMovedField(oc),
+    ...directFellCauseField(oc),
     ...proofCountsField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...preexistingField(oc),

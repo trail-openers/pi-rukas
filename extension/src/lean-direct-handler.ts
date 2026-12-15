@@ -110,6 +110,9 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       ...(notConfigured
         ? { kind: "no-runner", reason: noRunnerReason(verdict.reason ?? DIRECT_FELL_EMPTY) }
         : { kind: "fell-through", reason: verdict.reason }),
+      // The fold-arm cause, when a fold arm is why — the handback's reader for it lives in
+      // `lean-handback-cause.ts`.
+      ...(verdict.fellCause === undefined ? {} : { directFellCause: verdict.fellCause }),
       ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
     };
 
