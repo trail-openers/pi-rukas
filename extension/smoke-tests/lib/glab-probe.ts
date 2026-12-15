@@ -10,8 +10,10 @@
  * it records that setup in a stamp held OUTSIDE the config directory, under the state home: pin the
  * config and leak the state, and a later probe appends its migration keys to whatever file it was
  * pointed at, looking like a leak it never committed. So every lever below is DECIDED — set from the
- * directory this file chose, or deleted — and never inherited: a global `GLAB_CONFIG_DIR` outranks
+ * directory this file chose, or dropped — and never inherited: a global `GLAB_CONFIG_DIR` outranks
  * every other arm, so one this file did not choose would aim a "pinned" probe at wherever it points.
+ * `spawnSync` hands a child `KEY=` for a key set to undefined, which `glab` reads as empty rather
+ * than absent, so a dropped lever is one that is never present at all.
  *
  * WHY EVERY SPAWN GETS ITS OWN DIRECTORY. `glab` creates its config files only where they are
  * missing, so a probe handed a directory another probe filled writes nothing — which reads as
@@ -121,11 +123,11 @@ function pinnedRun(args: readonly string[], target: string): ProbeRun {
   return run;
 }
 
-/** The probe with the pin MISSING — the shape that leaked: every home lever at `opHome`, a fake
- *  operator home the row owns, with `GLAB_CONFIG_DIR` deleted so the resolver falls through to the
- *  home as it does for a real user. The leak has to be made this way rather than by a probe with NO
- *  lever set: that one resolves to the account home, exits 2 when it cannot create `/.config`, and
- *  writes nothing — and "wrote nothing" is what every row below would misread as isolation. */
+/** The probe with the pin MISSING — the shape that leaked: every home lever at a fake operator home
+ *  the row owns, with `GLAB_CONFIG_DIR` dropped so the resolver falls through to the home as it does
+ *  for a real user. It has to be made this way rather than by a probe with NO lever set: that one
+ *  resolves to the account home, exits 2 when it cannot create `/.config`, and writes nothing — and
+ *  "wrote nothing" is what every row below would misread as isolation. */
 function leakRun(args: readonly string[], opHome: string): ProbeRun {
   const home = join(opHome, "home");
   mkdirSync(home, { recursive: true });
@@ -134,9 +136,7 @@ function leakRun(args: readonly string[], opHome: string): ProbeRun {
 
 /** The probe's env: the ambient env copied with every config lever DROPPED (the CLI execs a real
  *  binary and needs `PATH`, so the copy is deliberate — but a copied lever is the leak's route in),
- *  then every lever set from `home`. No `configDir` means no `GLAB_CONFIG_DIR` at all: the key is
- *  never present with an undefined value, because `spawnSync` hands a child `KEY=` for one, which
- *  `glab` reads as empty rather than absent. */
+ *  then every lever set from `home`. */
 function homeEnv(home: string, configDir: string | undefined): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env)) {
@@ -204,12 +204,10 @@ function operatorConfigPath(): string | undefined {
   return protectedPaths(process.env).find((p) => p.endsWith("glab-cli/config.yml"));
 }
 
-/**
- * Judge the hermeticity: the leak demonstrated in a fake operator home, the same probe pinned inert
- * there, and the operator's real config byte-identical at the end. `armWrites` supplies the writes the
- * live arm's probes made, captured at the spawn — a re-measurement here would certify an absence the
- * probes themselves provoked. Nothing below stats the operator's real file until the last pair.
- */
+/** Judge the hermeticity: the leak demonstrated in a fake operator home, the same probe pinned inert
+ *  there, and the operator's real config byte-identical at the end. `armWrites` supplies the writes the
+ *  live arm's probes made, captured at the spawn — a re-measurement here would certify an absence the
+ *  probes themselves provoked. Nothing below stats the operator's real file until the last pair. */
 export function runGlabHermeticityRows(ctx: RowContext, glabPresent: boolean): void {
   const { assert, skip } = ctx;
   if (!glabPresent) {
@@ -217,20 +215,17 @@ export function runGlabHermeticityRows(ctx: RowContext, glabPresent: boolean): v
     return;
   }
   const args = ["mr", "view", "--help"];
-  // Rows 5 and 6's premise, captured here — BEFORE this suite spawns its first probe — because
-  // measured after the fact the rows would compare the operator's file against itself.
+  // Row 6's premise, captured BEFORE this suite spawns its first probe: measured after the fact it
+  // would compare the operator's file against itself. A runner's exported `GLAB_CONFIG_DIR` moves
+  // that path out of the home entirely, which is why rows 3 and 5 judge every probe's env rather than
+  // trusting one file's bytes.
   const baselinePath = operatorConfigPath();
   const baseline = baselinePath === undefined ? undefined : imageOf(baselinePath);
-  // The config the AMBIENT env names, which is where a runner's exported `GLAB_CONFIG_DIR` points
-  // (the forge-isolation runner exports one for a whole cycle). Row 5 cannot see it: the guard
-  // resolves the way glab does, so an absolute value moves the watched path out of the home — which
-  // is why the row below judges every probe's env instead of trusting one file's bytes.
 
   // A fake operator home holding the marker the leak rewrites. Fresh every run and removed on every
-  // exit path, for two reasons that are the same reason: against a directory a previous run had
-  // filled, the leak's rewrite would appear in no diff, and a home whose migration stamp already
-  // exists makes a later probe skip the write an earlier row is asserting. Nothing here reads, writes
-  // or stats the operator's own config; the fake is the only home these probes are pointed at.
+  // exit path, for one reason with two halves: against a directory a previous run had filled, the
+  // leak's rewrite appears in no diff, and a home whose migration stamp exists makes a later probe
+  // skip a write an earlier row is asserting. Nothing here reads or stats the operator's own config.
   const opHome = trackedTempDir("glab-flags-fake-op-");
   const opConfig = join(opHome, "home", ".config", "glab-cli", "config.yml");
   mkdirSync(join(opConfig, ".."), { recursive: true });
@@ -251,8 +246,8 @@ export function runGlabHermeticityRows(ctx: RowContext, glabPresent: boolean): v
   );
 
   // Row 2 — the same probe pinned, judged against the bytes the leak left rather than the marker as
-  // first written: the file changed legitimately between the reads, and "untouched by this probe"
-  // means unchanged from the moment the probe started.
+  // first written: it changed legitimately between the reads, and "untouched by this probe" means
+  // unchanged from the moment the probe started.
   const pinned = pinnedRun(args, join(probeRoot, "pinned"));
   assert(
     pinned.status === 0 &&
@@ -267,10 +262,9 @@ export function runGlabHermeticityRows(ctx: RowContext, glabPresent: boolean): v
       .join(", ")}`,
   );
 
-  // Row 3 — the pin as a property of the env every probe is spawned with, read from `pinned.env`, the
-  // object the spawn was handed and never a reconstruction of what the builder was meant to set: the
-  // resolver ignores an empty or relative value and falls through to the next arm, so a pin that is
-  // merely meant is a pin that is absent.
+  // Row 3 — the pin read off `pinned.env`, the object handed to `spawnSync`, never a reconstruction of
+  // what the builder was meant to set. An empty or relative value counts as unpinned, because that is
+  // what the resolver treats it as — a pin that is merely meant is a pin that is absent.
   const pinOk = CONFIG_LEVERS.every((lever) => {
     const value = pinned.env[lever] ?? "";
     return isAbsolute(value) && value.startsWith(`${probeRoot}/`);
@@ -282,10 +276,9 @@ export function runGlabHermeticityRows(ctx: RowContext, glabPresent: boolean): v
     ).join(" ")})`,
   );
 
-  // Row 4 — the live arm's own probes, judged on the writes they actually performed: the arm is the
-  // caller whose pin this fix is about, and the only one that reaches a config tree for real. Its
-  // writes are demanded, not assumed — a probe that created nothing wrote nothing, which is what
-  // reads as isolation whether or not the pin held, and would leave the arm unjudged.
+  // Row 4 — the live arm's own probes, on the writes they actually performed. Writes are demanded, not
+  // assumed: a probe that created nothing wrote nothing, which reads as isolation whether or not the
+  // pin held, and would leave the arm unjudged.
   const strays = armWrites.flatMap((run) =>
     run.created.filter((p) => !p.startsWith(`${run.configDir}/`)),
   );
@@ -298,12 +291,10 @@ export function runGlabHermeticityRows(ctx: RowContext, glabPresent: boolean): v
     })`,
   );
 
-  // Row 5 — the property the fix is: no PINNED probe can be aimed outside its own throwaway. Judged
-  // on the envs actually handed to `spawnSync`, across the whole arm and not just this row's own
-  // probe, so a call site that dropped a lever reddens here whatever it was spawning. An empty or
-  // relative value counts as unpinned, because that is what the resolver treats it as. The leak
-  // probe's own fake home is a tracked temp dir too and is excluded by path, so what is left —
-  // nothing — is the claim, and a real leak anywhere in the arm shows up here by escaping both roots.
+  // Row 5 — the property the fix is: no PINNED probe aimed outside its own throwaway, judged on the
+  // envs handed to `spawnSync` across the whole arm, so a call site that dropped a lever reddens here
+  // whatever it was spawning. The leak probe's fake home is excluded by path, so a real leak anywhere
+  // in the arm is what escapes both roots and lands here.
   const outsideLevers: string[] = [];
   for (const run of [...armWrites, pinned]) {
     for (const lever of LEVERS) {
@@ -325,10 +316,10 @@ export function runGlabHermeticityRows(ctx: RowContext, glabPresent: boolean): v
     }`,
   );
 
-  // Row 6 — the operator's real file: the SAME path the snapshot guard watches, re-measured now, a
-  // file that moved or became unreadable failing. Its premise is the leak's measured write in row 1:
-  // with nothing in this run demonstrably having written a glab config, "unchanged" would be an
-  // unwatched file read as an untouched one — the residual this row cannot close on its own.
+  // Row 6 — the operator's real file: the SAME path the snapshot guard watches, re-measured now, a file
+  // that moved or became unreadable failing. Its premise is row 1's measured write: with nothing in
+  // this run demonstrably having written a glab config, "unchanged" would be an unwatched file read
+  // as an untouched one — the residual this row cannot close on its own.
   if (baselinePath === undefined || baseline === undefined) {
     skip("operator glab config row: no glab config path resolves from this env");
     return;
