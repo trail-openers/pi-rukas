@@ -8,7 +8,14 @@ import { directLandEarned, directLandRefusal, landableHead } from "../lean-direc
 import { isDirectOnlyRun } from "../lean-direct-review-switch.ts";
 import { UNPREPARED_LAND, isUnprepared } from "../lean-unprepared.ts";
 import { REPORT_FAILED_KIND, exitCodeFor } from "./machine.ts";
-import { type LeanRun, type LeanState, type Outcome, isTerminal, newestDecided } from "./state.ts";
+import {
+  type LeanRun,
+  type LeanState,
+  type Outcome,
+  type Step,
+  isTerminal,
+  newestDecided,
+} from "./state.ts";
 
 /** The rules the most recent verdict recorded, for a report that could not deliver them. */
 function lastFailedRules(steps: readonly { outcome?: Outcome }[]): unknown[] | undefined {
@@ -23,7 +30,7 @@ function lastFailedRules(steps: readonly { outcome?: Outcome }[]): unknown[] | u
 export function reasonFor(
   state: LeanState,
   outcome: Outcome | undefined,
-  steps: readonly { outcome?: Outcome }[] = [],
+  steps: readonly Step[] = [],
 ): string {
   if (state === "landed") return "merged";
   const rules = outcome?.failedRules;
@@ -41,9 +48,33 @@ export function reasonFor(
         : undefined;
     return failure === undefined ? joined : `${joined}: ${failure}`;
   }
-  if (outcome && typeof outcome.reason === "string") return outcome.reason;
+  if (outcome && typeof outcome.reason === "string") {
+    // A derive-mode refusal (`ready` + `infra`, e.g. a contract sized L for one run) says
+    // its piece ONCE, on the `ready` step; the handback's own "comment posted" is a delivery
+    // fact, not the reason the operator needs. The comment carries the reason; so does the
+    // summary, read from the same record.
+    if (state === "handed-back") {
+      const refused = readyInfraReason(steps);
+      if (refused !== undefined) return `${outcome.reason}: ${refused}`;
+    }
+    return outcome.reason;
+  }
   if (outcome && typeof outcome.message === "string") return outcome.message;
   return `ended at ${state}`;
+}
+
+/** The newest `ready` step's own refusal reason, or `undefined` — the reason a derive
+ * handback (`ready` + `infra`) was handed back for, which no later step restates. Scoped to
+ * `ready`: it is the state whose `infra` verdict the machine routes to `handback`. */
+function readyInfraReason(steps: readonly Step[]): string | undefined {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step?.state !== "ready" || step.outcome?.kind !== "infra") continue;
+    const oc = step.outcome;
+    const reason = oc.reason ?? oc.message;
+    if (typeof reason === "string" && reason.trim() !== "") return reason;
+  }
+  return undefined;
 }
 
 /**

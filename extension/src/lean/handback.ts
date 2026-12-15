@@ -62,8 +62,28 @@ function terminalCause(steps: Step[]): string | undefined {
 }
 
 /**
+ * The `ready` step's own refusal, when that is why the run handed back: its `infra` outcome
+ * (a derive-mode derivation the engine could not complete, e.g. a contract it sized L for one
+ * run) is the only record of the reason, and no other reader in `neededFromLog` scans a
+ * non-`ci` step. `decline`'s route (`fail`) carries its rules in `failedRules` and never
+ * reaches the handback, so only `infra` speaks here.
+ */
+function readyInfraCause(steps: Step[]): string | undefined {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step?.state !== "ready" || step.outcome?.kind !== "infra") continue;
+    const reason = step.outcome.reason ?? step.outcome.message;
+    if (typeof reason !== "string" || reason.trim() === "") continue;
+    return reason;
+  }
+  return undefined;
+}
+
+/**
  * Why the run is ending, in the record's own words. The order is the order of USEFULNESS, not
- * recency: what the run's own gate complained about is what a developer can act on.
+ * recency: what the run's own gate complained about is what a developer can act on. A
+ * derive-refusal handback is the exception to recency-ordering: its reason was spoken once,
+ * by `ready`, and no later step can restate it.
  */
 export function neededFromLog(steps: Step[], onOrigin?: string): string {
   const reason =
@@ -73,6 +93,7 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
     newestReason(steps, "ci", "red") ??
     newestReason(steps, "ci", "green") ??
     terminalCause(steps) ??
+    readyInfraCause(steps) ??
     "the run ended without recording why";
   return reason.length > REASON_CLIP ? `${reason.slice(0, REASON_CLIP)}…` : reason;
 }
