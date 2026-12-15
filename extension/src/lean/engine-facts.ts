@@ -53,6 +53,9 @@ export function reasonFor(
     // The handback step's own reason is a delivery fact ("comment posted"). The reason the
     // operator needs — a `ready` refusal the engine could not complete — was spoken once, on
     // the `ready` step, and no later step restates it, so the summary reads it from the record.
+    // It reads it through `refusedByReady`, the one reader that neutralises the refusal (the same
+    // {@link inert} seam the fallback path uses), so this second sink of the refusal — the stamped
+    // reason a resume reads back — cannot re-quote the child's bytes raw.
     if (state === "handed-back") {
       const refused = refusedByReady(steps);
       if (refused !== undefined) return `${outcome.reason}: ${refused}`;

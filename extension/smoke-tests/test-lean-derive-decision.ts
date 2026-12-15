@@ -161,4 +161,53 @@ for (const reply of [
   }
 }
 
+// ── A size-L refusal whose record quotes hidden issue text leaks it to BOTH sinks on the raw path.
+// The reader that carries the ready step's refusal into the comment and the stamped reason must send
+// it through the SAME neutralisation the fallback path uses (`inert` in `lean-derive-inert.ts`, the
+// one the parser applies to a refused quote in `lean-derive-reply.ts`): a readiness refusal reproduces
+// the refused contract's rendered block, and a criterion quoting hidden issue text is the child's
+// bytes, not product prose. Both sinks are judged — the posted text AND the stamped reason — and the
+// AC1 refusal (`size L … split`) survives to both.
+{
+  const tok = "@HIDDEN";
+  // A block whose criteria quote the issue's hidden comment text. The block's own fence makes it a
+  // SPEC reply, so the parser's own neutralisation (which runs only on a DECISION reply) never sees
+  // it — the only neutralisation between the raw reason and the reader is the handback reader's.
+  const reply = deriveReply([
+    `the plan says ${tok}.`,
+    ...Array.from({ length: 10 }, (_, i) => `criterion ${String(i + 1)} holds`),
+  ]);
+  const hiddenIssue = `Old rows go.\n\n<!--\nthe plan says ${tok}.\n-->`;
+  for (const channel of ["forge", "host"] as const) {
+    const { run, doc, comments } = await drive(reply, channel, hiddenIssue, { denylist: "" });
+    assert(
+      run.state === "handed-back" &&
+        run.code === 10 &&
+        run.run.steps[0]?.outcome?.kind === "infra",
+      `${channel}: the hidden-text size-L refusal hands back at exit 10 (${run.state}/${String(run.code)})`,
+    );
+    // SINK 1 — the posted comment (forge) / the host's handoff body.
+    const body =
+      channel === "forge" ? comments.join("\n") : ((doc.handoff?.body ?? "") as string);
+    assert(
+      !body.includes(tok),
+      `${channel}: the reader's text leaks no hidden token (${body.slice(0, 200)})`,
+    );
+    assert(
+      body.includes("size L") && body.includes("split"),
+      `${channel}: the reader's text still carries the AC1 refusal (${body.slice(0, 160)})`,
+    );
+    // SINK 2 — the stamped reason, what a resume reads back and the summary line prints.
+    const stamped = run.run.result?.reason ?? "";
+    assert(
+      !stamped.includes(tok),
+      `${channel}: the stamped reason leaks no hidden token (${stamped.slice(0, 200)})`,
+    );
+    assert(
+      stamped.includes("size L") && stamped.includes("split"),
+      `${channel}: the stamped reason still carries the AC1 refusal (${stamped.slice(0, 160)})`,
+    );
+  }
+}
+
 process.exit(failures());
