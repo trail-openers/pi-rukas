@@ -59,16 +59,22 @@ export class SpecDeriveError extends Error {
   /** The ISSUE is at fault, not the model call: a decline, never a handback. */
   readonly decline?: boolean;
 
+  /** A refused DECISION quote, neutralised by the parser and kept out of the message: the refusal
+   * names the rule it broke, and only this field — which no handback reader posts — carries the text. */
+  readonly refusedQuote?: string;
+
   constructor(
     message: string,
     dispatches?: DispatchUsageRow[],
     decline?: boolean,
     /** The child asked for a decision: one rule per question. */
     readonly questions?: string[],
+    refusedQuote?: string,
   ) {
     super(message);
     if (dispatches !== undefined) this.dispatches = dispatches;
     if (decline === true) this.decline = true;
+    if (refusedQuote !== undefined) this.refusedQuote = refusedQuote;
   }
 }
 
@@ -147,7 +153,13 @@ export async function deriveSpec(
     const why =
       (await check(result.text ?? "")) ?? ("refused" in asked ? asked.refused : undefined);
     if (why !== undefined)
-      throw new SpecDeriveError(`the spec-derive child's reply is refused: ${why}`, [row]);
+      throw new SpecDeriveError(
+        `the spec-derive child's reply is refused: ${why}`,
+        [row],
+        undefined,
+        undefined,
+        "refused" in asked ? asked.quote : undefined,
+      );
     if ("rules" in asked) throw new SpecDeriveError(NEEDS_DECISION, [row], true, asked.rules);
   }
   const derived = parseDerivedBlock(result.text ?? "");

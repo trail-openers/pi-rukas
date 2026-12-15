@@ -10,7 +10,7 @@ import { execp } from "../exec.ts";
  * verdict.
  */
 import { directReviewCause } from "../lean-direct-review-switch.ts";
-import { endedBy } from "../lean-handback-cause.ts";
+import { endedBy, refusedByReady } from "../lean-handback-cause.ts";
 import { landHeldCause } from "../lean-land-review.ts";
 import { unpreparedLines } from "../lean-unprepared.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
@@ -70,6 +70,7 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
     directReviewCause(steps, onOrigin) ??
     landHeldCause(steps, newestDecidedWorkStep(steps)) ??
     endedBy(steps) ??
+    refusedByReady(steps) ??
     newestReason(steps, "ci", "red") ??
     newestReason(steps, "ci", "green") ??
     terminalCause(steps) ??

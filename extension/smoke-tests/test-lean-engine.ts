@@ -79,6 +79,35 @@ const { assert, failures } = makeAssert();
   }
 }
 
+// ── a run the ready step refused as infrastructure hands back naming the refusal ───
+//
+// A `ready` + `infra` verdict (a derivation the engine could not complete) is the run's only
+// record of why it ended: the handback step's own reason is the delivery fact "comment posted",
+// so the run-level reason the summary and the stamped result carry reads the refusal off the log.
+{
+  const { dir, cleanup } = tempDir();
+  try {
+    const refusal =
+      "spec derivation failed: derivedSpec.spec is not ready: size L is too large for one run — split it";
+    const { handlers } = scripted({
+      ...HAPPY,
+      ready: [{ kind: "infra", reason: refusal }],
+      handback: [{ kind: "done", posted: true, reason: "handback comment posted" }],
+    });
+    const clock = ticking();
+    const result = await runLean({ repoRoot: dir, issue: 8, handlers, now: clock.now });
+    assert(result.state === "handed-back", "an infra ready refusal hands back");
+    assert(result.code === 10, "a handed-back run exits 10");
+    const stamped = result.run.result?.reason ?? "";
+    assert(
+      stamped.includes(refusal),
+      `the stamped reason carries the refusal, not the handback's delivery line (got: ${stamped})`,
+    );
+  } finally {
+    cleanup();
+  }
+}
+
 // ── a run to not-ready ─────────────────────────────────────────────────────
 
 {

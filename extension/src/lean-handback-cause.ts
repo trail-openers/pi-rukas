@@ -4,6 +4,7 @@
  * The reporting step's NEEDING line is a reading of the step log. `lean/handback.ts` owns the comment and
  * the order of causes; this module owns the handback's finding shape and the `ended by an error` reading.
  */
+import { inert } from "./lean-derive-inert.ts";
 import { newestDecidedWorkStep } from "./lean/handback-heads.ts";
 import type { Step } from "./lean/state.ts";
 
@@ -46,4 +47,25 @@ export function endedBy(steps: Step[]): string | undefined {
   // A bare engine error is not a handoff because nobody said which step owed the work; this says so,
   // once. The clause is stated one time with the reason after it, never twice around it.
   return `the review did not complete: ${reason}`;
+}
+
+/**
+ * The `ready` step's own refusal, when that is why the run handed back. The engine routes a
+ * `ready` + `infra` verdict to `handback` — a derivation the engine could not complete, e.g. a
+ * contract it sized too large for one run — and that verdict is the ONLY record of the reason:
+ * no other reader of the NEEDING line scans a non-`ci` work step, so without this reading the
+ * comment prints the generic fallback and the operator cannot tell the ticket must be split.
+ * Keyed on both the state and the kind, so a `ready` `error` (which `terminalCause` quotes from
+ * any step) is never double-read here. The reason is the CHILD's text put into a line the operator
+ * reads — a refusal quotes a refused DECISION quote or a refused contract's rendered block, both of
+ * which can reproduce what the issue hides — so it leaves through the same {@link inert} every other
+ * derive text passes through before it is recorded, exactly as the parser's own refusals do in
+ * `lean-derive-reply.ts`.
+ */
+export function refusedByReady(steps: readonly Step[]): string | undefined {
+  const ended = newestDecidedWorkStep(steps);
+  if (ended?.state !== "ready" || ended.outcome?.kind !== "infra") return undefined;
+  const reason = ended.outcome.reason ?? ended.outcome.message;
+  if (typeof reason !== "string" || reason.trim() === "") return undefined;
+  return inert(reason);
 }

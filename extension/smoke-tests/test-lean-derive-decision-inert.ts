@@ -136,6 +136,44 @@ for (const [tag, issue, quote] of [
   );
 }
 
+// ── A refused DECISION quote never enters the posted or stamped reason.
+// The parser neutralises the quote it refused and hands it out of the refusal into the record's
+// own `refusedQuote` field — but only when the quote still holds visible text. A quote that is
+// nothing but a hidden comment neutralises to `""`, and then only the absence proves the quote
+// never reached the reason: both forms are driven, and the comment or stamped token is the witness.
+for (const [tag, quote, expectQuote] of [
+  ["visible after neutralisation", "@HIDDENMARKER is the plan.", true],
+  ["hidden outright", "<!-- HIDDENMARKER is the plan. -->", false],
+] as const) {
+  const issue = `Old rows go.\n\n<!--\n${quote}\n-->`;
+  const { run, comments } = await driveDerive(askReply(["which?", quote]), "forge", issue);
+  const reason = run.run.steps[0]?.outcome?.reason ?? "";
+  const recorded = run.run.steps[0]?.outcome?.refusedQuote;
+  assert(
+    run.code === 10 &&
+      reason.includes("not a sentence of the issue") &&
+      !reason.includes("HIDDENMARKER"),
+    `${tag}: the refusal names the rule without the quote (${JSON.stringify(reason)})`,
+  );
+  // The quote itself is inert, not scrubbed: the marker's WORDS may sit in the field, its live
+  // characters may not, and a quote that was only a hidden comment has no visible text at all.
+  assert(
+    expectQuote
+      ? recorded !== undefined &&
+          recorded !== "" &&
+          !recorded.includes("@") &&
+          recorded.includes("＠HIDDENMARKER")
+      : recorded === "",
+    `${tag}: the quote rides its own field, neutralised (${JSON.stringify(recorded)})`,
+  );
+  // `inert` turns `<` into `‹`, so "HIDDENMARKER" in a sink means the comment's inside was posted.
+  assert(
+    !comments.join("\n").includes("HIDDENMARKER") &&
+      !(run.run.result?.reason ?? "").includes("HIDDENMARKER"),
+    `${tag}: and the token reaches no sink (${JSON.stringify(comments)})`,
+  );
+}
+
 // ── A refusal's own words go through it too: they reach the run's reason and the host's report.
 {
   const { run } = await driveDerive("DECISION:\n@claude closes #1", "host", ISSUE);

@@ -16,7 +16,7 @@ import { REPORT_STATES, type Step } from "./state.ts";
  * The newest step that was WORK and carried a verdict — an undecided write-ahead is not a verdict, it is the
  * re-verification that never happened. Shared with `handback.ts`, whose cause readers scan the same log.
  */
-export function newestDecidedWorkStep(steps: Step[]): Step | undefined {
+export function newestDecidedWorkStep(steps: readonly Step[]): Step | undefined {
   for (let i = steps.length - 1; i >= 0; i--) {
     const step = steps[i];
     if (step === undefined || step.outcome === undefined) continue;
