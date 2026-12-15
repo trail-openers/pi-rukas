@@ -1,6 +1,6 @@
 import { directGreenOf } from "./lean-certified-head.ts";
 import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
-import type { DirectMoved } from "./lean-direct-fields.ts";
+import type { DirectMoved, DirectVerifyRecord } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { BOUND_END_DISCLOSURE_ROWS } from "./lean-direct-proof-review-bound-end.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
@@ -92,11 +92,29 @@ const BOUND_CUT =
   /^direct proof review at [0-9a-f]{12}, disclose-only: the reviewer was ended by its (\S+) bound /;
 
 /**
+ * The head this run's own gate last read, from the executed evidence of THIS run. A direct run's
+ * `direct` step carries the telemetry record its gate ran; an adopted run has no such step, and
+ * only the proof fix loop of its own review takes another reading (#3041) — which the review
+ * step's `directMoved` record keeps beside the head it was taken at. A head no record here names
+ * is a head no gate of this run read, and can only withhold the certificate.
+ */
+export function runGateRead(
+  steps: readonly Step[],
+): { head?: string; record?: DirectVerifyRecord; verdict?: DirectMoved["gate"] } | undefined {
+  const direct = newestDecided([...steps], "direct")?.outcome?.directVerify;
+  if (direct !== undefined) return { head: direct.verifiedHead, record: direct };
+  const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
+  const moved = review?.outcome?.directMoved;
+  if (moved?.gate === undefined) return undefined;
+  return { head: moved.head, verdict: moved.gate };
+}
+
+/**
  * The cause a direct-only run's handback states after review decided: the verdict, and why the head
  * is a draft instead of landed. An errored review keeps the causes the log already gives.
  */
 export function directReviewCause(steps: readonly Step[], onOrigin?: string): string | undefined {
-  if (!isDirectOnlyRun(steps)) return undefined;
+  if (!(isDirectOnlyRun(steps) || isAdoptedRun(steps))) return undefined;
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const kind = review?.outcome?.kind;
   const reason = review?.outcome?.reason ?? "";

@@ -5,7 +5,7 @@
  * All are pure reads of the record, sharing `newestDecided` and the report-state exclusion.
  */
 import { directLandEarned, directLandRefusal, landableHead } from "../lean-direct-land.ts";
-import { isDirectOnlyRun } from "../lean-direct-review-switch.ts";
+import { isAdoptedRun, isDirectOnlyRun } from "../lean-direct-review-switch.ts";
 import { refusedByReady } from "../lean-handback-cause.ts";
 import { UNPREPARED_LAND, isUnprepared } from "../lean-unprepared.ts";
 import { REPORT_FAILED_KIND, exitCodeFor } from "./machine.ts";
@@ -78,7 +78,8 @@ function landEarned(run: LeanRun): boolean {
 /** The reason the record gives for refusing the merge, for the handback line. */
 function landRefusal(run: LeanRun): string {
   if (isUnprepared(run.steps)) return UNPREPARED_LAND;
-  const direct = isDirectOnlyRun(run.steps) ? landableHead(run.steps) : undefined;
+  const direct =
+    isDirectOnlyRun(run.steps) || isAdoptedRun(run.steps) ? landableHead(run.steps) : undefined;
   const withheld = direct === undefined ? undefined : directLandRefusal(run.steps, direct);
   if (withheld !== undefined) return `land refused: ${withheld}`;
   const lastCi = newestDecided(run.steps, "ci");

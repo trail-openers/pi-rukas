@@ -1,12 +1,15 @@
 /**
  * lean-direct-certificate-read — gathers the facts of the shadow certificate (`lean-direct-certificate.ts`,
- * #2676) around the `review` step of a direct-only run, and puts the certificate on its outcome.
+ * #2676) around the `review` step of a run the proof review covers — a delivered direct head, or an
+ * adopted one (#3041) — and puts the certificate on its outcome.
  *
- * Everything comes from values the run already holds: the `direct` and `publish` steps' records and what
+ * Everything comes from values the run already holds: the `direct` step's record (or, for an adoption,
+ * the seeded `adopted` verdict's head), the `publish` step's record, and what
  * the proof review left in {@link ProofFacts}. The only reads of its own are two local git ones, the
- * worktree's HEAD and the paths the range touches. No network, no forge, no child. A read that fails is
- * a fact nobody has; a gathering that fails leaves the outcome as it was, without a certificate. A
- * review that THROWS has none either, as a run killed inside it has none.
+ * worktree's HEAD and the paths the range touches. No network, no forge, no child — the issue body is
+ * the proof review's one forge read, which the certificate reads from the facts it was handed. A read
+ * that fails is a fact nobody has; a gathering that fails leaves the outcome as it was, without a
+ * certificate. A review that THROWS has none either, as a run killed inside it has none.
  */
 import {
   type CertificateFacts,
@@ -49,6 +52,12 @@ export interface ProofFacts {
   fix?: ProofFixFacts;
   /** The review read every finding to its end. */
   complete?: true;
+  /**
+   * The record of the gate this review EXECUTED over the head it judged, for the run that brings no
+   * gate record of its own: an adopted head's one executed reading (#3041). A direct run never
+   * sets it — its gate reading lives on its `direct` step, and that record answers first.
+   */
+  gateRun?: DirectVerifyRecord;
 }
 
 /** The paths that decide what a later run is checked by: the run's protected set, and these. */
@@ -91,16 +100,16 @@ function recordOf(raw: unknown): DirectVerifyRecord | "unreadable" | undefined {
 }
 
 /**
- * The `review` step: the proof review of a direct-only run, which carries the shadow certificate. A run
- * the proof review does not cover has no review to run; it is refused here, named, rather than reviewed
- * some other way.
+ * The `review` step: the proof review of a run the reader covers (a delivered direct head, or an
+ * adopted one — #3041), which carries the shadow certificate. A run the proof review does not
+ * cover has no review to run; it is refused here, named, rather than reviewed some other way.
  */
 export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promise<Outcome> {
   const facts: ProofFacts = {};
   const proof = await directProofReview(ctx, deps, facts);
   if (proof === undefined)
     throw new ReviewInfraError(
-      "the proof review did not run: the run has no delivered direct head",
+      "the proof review did not run: the run has no direct head, delivered or adopted",
     );
   let directCertificate: DirectCertificate;
   try {
@@ -138,12 +147,19 @@ export async function gatherCertificate(
 ): Promise<DirectCertificate> {
   const { repoRoot, issue } = ctx;
   const direct = newestDecided(ctx.steps, "direct")?.outcome;
+  // An adopted run has no `direct` step at all — its one head is the seeded `adopted` verdict's
+  // (#3041), the same field `landableHead` names for the land readers. A direct run's head still
+  // comes from its delivered step alone; the two heads never coexist on one log.
+  const runHead = direct?.directHead ?? newestDecided(ctx.steps, "ready")?.outcome?.adoptedHead;
   const { fix, judged = [] } = facts;
   const head = shaOrNull(fix?.head ?? facts.head);
   // The direct record is about the direct head alone. Once an accepted round moved the head, only the
-  // loop's own reading is about these bytes, and without one there is none.
+  // loop's own reading is about these bytes, and without one there is none. An adopted run brings no
+  // direct record at all: what it has is the gate this review EXECUTED over the head it judged
+  // (`facts.gateRun`, #3041), and a head no gate of the run executed over stays withheld — the
+  // certificate's evidence is the run's own, never the caller's.
   const moved = fix !== undefined && fix.head !== facts.head;
-  const read = recordOf(moved ? fix.gate : direct?.directVerify);
+  const read = recordOf(moved ? fix.gate : (direct?.directVerify ?? facts.gateRun));
   const gate = read === "unreadable" ? undefined : read;
   const git = (cwd: string, argv: string[]) => gitQuiet(deps.exec, cwd, argv);
   const worktree = await git(specifyWorktreePath(repoRoot, issue), ["rev-parse", "HEAD"]);
@@ -181,7 +197,7 @@ export async function gatherCertificate(
     gateFiles:
       touched === undefined ? null : boundedPaths(touched.stdout.split("\0").filter(isGateFile)),
     shas: {
-      direct: shaOrNull(direct?.directHead),
+      direct: shaOrNull(runHead),
       gate: shaOrNull(gate?.verifiedHead),
       reviewed: shaOrNull(facts.head),
       published: shaOrNull(newestDecided(ctx.steps, "publish")?.outcome?.publishedHead),

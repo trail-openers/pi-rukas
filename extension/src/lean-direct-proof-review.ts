@@ -1,3 +1,4 @@
+import { adoptGateRun } from "./lean-direct-adopt-gate.ts";
 /**
  * lean-direct-proof-review — on a direct-only run, `review` is ONE test-grounded reviewer whose
  * checks the driver runs. The review itself only discloses; what it proves may go to a fix loop.
@@ -80,7 +81,7 @@ import {
   sweepScratch,
   trackedAt,
 } from "./lean-direct-proof-review-tree.ts";
-import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
+import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import { runConfig } from "./lean-unprepared.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
@@ -105,8 +106,14 @@ import { worktreePath } from "./worktree.ts";
 export const PROOF_REVIEWER_ROLE = "proof-reviewer";
 
 /**
- * The review step on a direct-only run with the switch on, or `undefined` for every other run, which
- * the caller then reviews as before. `facts` is filled on the way for the shadow certificate, and read
+ * The review step on a run the proof review covers — a delivered direct head, or an adopted one
+ * (#3041) — or `undefined` for every other run, which the caller then reviews as before. An
+ * adopted run's head came from the seeded `adopted` verdict rather than a delivered direct step,
+ * and the land readers already judge that head by the SAME certificate rules, so the proof review
+ * and the certificate's reads belong to it as they do to a direct run: an adoption that could not
+ * reach `certify()` could never earn the merge.
+ *
+ * `facts` is filled on the way for the shadow certificate, and read
  * by nothing here.
  */
 export async function directProofReview(
@@ -114,7 +121,7 @@ export async function directProofReview(
   deps: ReviewDeps,
   facts: ProofFacts = {},
 ): Promise<Outcome | undefined> {
-  if (!isDirectOnlyRun(ctx.steps)) return undefined;
+  if (!(isDirectOnlyRun(ctx.steps) || isAdoptedRun(ctx.steps))) return undefined;
   const { repoRoot, issue } = ctx;
   const branch = specifyBranch(ctx.run.branch, issue);
   const base = ctx.run.baseSha;
@@ -129,6 +136,11 @@ export async function directProofReview(
   const rows: DispatchUsageRow[] = [];
   const head = await reviewedHead(deps, repoRoot, branch, rows);
   Object.assign(facts, { head, issueBody, autoMerge: config.autoMerge });
+  // An adopted head has no `direct` step, so nothing has run the project's gate over it yet, and a
+  // head no gate of this run executed can only withhold (#3041): the reading is taken HERE, as
+  // this review's own executed evidence, before any child is bought — a run that ends before the
+  // reviewer answers has no certificate, and owes no record of a gate it never judged the head of.
+  if (isAdoptedRun(ctx.steps)) facts.gateRun = await adoptGateRun(ctx, deps);
   // A head an earlier attempt of this step pushed, and may have died before saving.
   const saved = ctx.steps.find((s) => s.key === ctx.stepKey)?.progress?.directMoved?.head;
   if (head !== (saved ?? newestDecided(ctx.steps, "direct")?.outcome?.directHead))
