@@ -47,3 +47,20 @@ export function endedBy(steps: Step[]): string | undefined {
   // once. The clause is stated one time with the reason after it, never twice around it.
   return `the review did not complete: ${reason}`;
 }
+
+/**
+ * The `ready` step's own refusal, when that is why the run handed back. The engine routes a
+ * `ready` + `infra` verdict to `handback` — a derivation the engine could not complete, e.g. a
+ * contract it sized too large for one run — and that verdict is the ONLY record of the reason:
+ * no other reader of the NEEDING line scans a non-`ci` work step, so without this reading the
+ * comment prints the generic fallback and the operator cannot tell the ticket must be split.
+ * Keyed on both the state and the kind, so a `ready` `error` (which `terminalCause` quotes from
+ * any step) is never double-read here.
+ */
+export function refusedByReady(steps: readonly Step[]): string | undefined {
+  const ended = newestDecidedWorkStep(steps);
+  if (ended?.state !== "ready" || ended.outcome?.kind !== "infra") return undefined;
+  const reason = ended.outcome.reason ?? ended.outcome.message;
+  if (typeof reason !== "string" || reason.trim() === "") return undefined;
+  return reason;
+}

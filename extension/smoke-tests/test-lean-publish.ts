@@ -278,6 +278,62 @@ function unfenced(ls: string[], heading: string): boolean {
   );
 }
 
+// --------------------- (j2) a ready-step infra refusal names itself, fenced and bounded
+//
+// The `ready` + `infra` verdict (a derivation the engine could not complete, e.g. a contract
+// sized too large for one run) is the run's only record of its reason, so the NEEDING line reads
+// it from that step. A reason long enough to be a wall is still bounded, and an injected heading
+// in it is still inert.
+{
+  const posts: string[] = [];
+  const post = async (_r: string, _i: number, body: string) => {
+    posts.push(body);
+  };
+  const refusal =
+    "spec derivation failed: derivedSpec.spec is not ready: size L is too large for one run — split it";
+  const outcome = await handbackOutcome(
+    handbackCtx(415, [decided("ready", { kind: "infra", reason: refusal })]),
+    post,
+    async () => undefined,
+  );
+  const body = posts[0] ?? "";
+  assert(
+    body.includes("size L") && body.includes("split"),
+    `(j2) the comment carries the derive refusal, naming the size and the split (${body.slice(0, 120)})`,
+  );
+  assert(
+    !body.includes("the run ended without recording why"),
+    "(j2) …and never the generic fallback for a step that recorded a reason",
+  );
+  assert(
+    body.includes("```text") && body.includes(refusal),
+    "(j2) the reason is printed as fenced text, the way every handback reason is",
+  );
+  assert(outcome.kind === "done", "(j2) the step still ends done — a reason changes no verdict");
+
+  // A reason with an injected heading stays inert, and a long one stays inside the comment's bound.
+  const longPosts: string[] = [];
+  const longPost = async (_r: string, _i: number, b: string) => {
+    longPosts.push(b);
+  };
+  await handbackOutcome(
+    handbackCtx(416, [
+      decided("ready", { kind: "infra", reason: `### INJ\n${"tail ".repeat(600)}` }),
+    ]),
+    longPost,
+    async () => undefined,
+  );
+  const longBody = longPosts[0] ?? "";
+  assert(
+    !unfenced(lines(longBody), "### INJ"),
+    "(j2) a derive reason's injected heading never stands unfenced in the comment",
+  );
+  assert(
+    longBody.length < 2600,
+    `(j2) a wall-long reason stays bounded by the comment's own clip (${String(longBody.length)})`,
+  );
+}
+
 // --------------------------- (l) a state file naming the mainline is refused
 //
 // `run.branch` is persisted state, not a name this cycle chose, so a run whose

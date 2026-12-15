@@ -1,0 +1,121 @@
+trace [git-test-env]: isolated git view — HOME=/var/tmp/pytest-janni/pi-rukas-1VaxRu/pi-ens-gitiso-qjY0sR/home XDG_CONFIG_HOME=/var/tmp/pytest-janni/pi-rukas-1VaxRu/pi-ens-gitiso-qjY0sR/home/.config
+[pi-rukas] WARN lean/spec-derive #2676 refused: needs-decision
+✓ forge: a DECISION reply ends not-ready at exit 11 (not-ready/11)
+✓ forge: the result carries failure.kind "needs-decision" ({"kind":"needs-decision","message":"w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w first?; w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w wsecond?; w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w third?","step":"handoff","role":"explore"})
+✓ forge: question 1 is whole in the report
+✓ forge: question 1 is whole in failure.message
+✓ forge: question 2 is whole in the report
+✓ forge: question 2 is whole in failure.message
+✓ forge: question 3 is whole in the report
+✓ forge: question 3 is whole in failure.message
+✓ forge: one comment (1)
+✓ forge: no derived spec is posted or recorded beside the questions
+✓ forge: one rule per question, and the child's cost row is on the step
+✓ forge: each question quotes its sentence
+✓ forge: the comment says where to answer, not to fix a block the issue never had
+[pi-rukas] WARN lean/spec-derive #2676 refused: needs-decision
+✓ host: a DECISION reply ends not-ready at exit 11 (not-ready/11)
+✓ host: the result carries failure.kind "needs-decision" ({"kind":"needs-decision","message":"w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w first?; w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w wsecond?; w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w third?","step":"handoff","role":"explore"})
+✓ host: question 1 is whole in the report
+✓ host: question 1 is whole in failure.message
+✓ host: question 2 is whole in the report
+✓ host: question 2 is whole in failure.message
+✓ host: question 3 is whole in the report
+✓ host: question 3 is whole in failure.message
+✓ host: no comment (0)
+✓ host: no derived spec is posted or recorded beside the questions
+✓ host: one rule per question, and the child's cost row is on the step
+[pi-rukas] WARN lean/spec-derive #2676 refused: needs-decision
+✓ the issue's own layout does not refuse a true quote (needs-decision)
+[pi-rukas] WARN lean/spec-derive #2676 refused: the spec-derive child's reply is refused: a quote that is not a sentence of the issue: Old rows go away.
+✓ a quote the issue does not hold: refused as an infra handback (handed-back/10)
+✓ a quote the issue does not hold: …naming "not a sentence" (spec derivation failed: the spec-derive child's reply is refused: a quote that is not a sentence of the issue: Old rows go away.)
+✓ a quote the issue does not hold: …and neither a spec nor a not-ready comment is posted
+[pi-rukas] WARN lean/spec-derive #2676 refused: the spec-derive child's reply is refused: a quote that is not a sentence of the issue: drop old rows
+✓ a quote that is part of a sentence: refused as an infra handback (handed-back/10)
+✓ a quote that is part of a sentence: …naming "not a sentence" (spec derivation failed: the spec-derive child's reply is refused: a quote that is not a sentence of the issue: drop old rows)
+✓ a quote that is part of a sentence: …and neither a spec nor a not-ready comment is posted
+[pi-rukas] WARN lean/spec-derive #2676 refused: the spec-derive child's reply is refused: a quote that is not a sentence of the issue: writes one file per tenant.
+✓ half of a wrapped sentence: refused as an infra handback (handed-back/10)
+✓ half of a wrapped sentence: …naming "not a sentence" (spec derivation failed: the spec-derive child's reply is refused: a quote that is not a sentence of the issue: writes one file per tenant.)
+✓ half of a wrapped sentence: …and neither a spec nor a not-ready comment is posted
+[pi-rukas] WARN lean/spec-derive #2676 refused: the spec-derive child's reply is refused: a quote that is not a sentence of the issue: The export should drop old rows. It runs nightly, e.g. at 02:00, and writes one
+✓ two sentences as one quote: refused as an infra handback (handed-back/10)
+✓ two sentences as one quote: …naming "not a sentence" (spec derivation failed: the spec-derive child's reply is refused: a quote that is not a sentence of the issue: The export should drop old rows. It runs nightly, e.g. at 02:00, and writes one)
+✓ two sentences as one quote: …and neither a spec nor a not-ready comment is posted
+[pi-rukas] WARN lean/spec-derive #2676 refused: the spec-derive child's reply is refused: a quote that is not a sentence of the issue: ＃ Export
+✓ a quoted heading: refused as an infra handback (handed-back/10)
+✓ a quoted heading: …naming "not a sentence" (spec derivation failed: the spec-derive child's reply is refused: a quote that is not a sentence of the issue: ＃ Export)
+✓ a quoted heading: …and neither a spec nor a not-ready comment is posted
+[pi-rukas] WARN lean/spec-derive #2676 refused: the spec-derive child's reply is refused: a quote that is not a sentence of the issue:
+✓ an empty quote: refused as an infra handback (handed-back/10)
+✓ an empty quote: …naming "not a sentence" (spec derivation failed: the spec-derive child's reply is refused: a quote that is not a sentence of the issue:)
+✓ an empty quote: …and neither a spec nor a not-ready comment is posted
+[pi-rukas] WARN lean/spec-derive #2676 refused: the spec-derive child's reply is refused: a question with no quote on the next line
+✓ no quote: refused as an infra handback (handed-back/10)
+✓ no quote: …naming "quote" (spec derivation failed: the spec-derive child's reply is refused: a question with no quote on the next line)
+✓ no quote: …and neither a spec nor a not-ready comment is posted
+[pi-rukas] WARN lean/spec-derive #2676 refused: the spec-derive child's reply is refused: more than 3 questions
+✓ four questions: refused as an infra handback (handed-back/10)
+✓ four questions: …naming "more than 3" (spec derivation failed: the spec-derive child's reply is refused: more than 3 questions)
+✓ four questions: …and neither a spec nor a not-ready comment is posted
+[pi-rukas] WARN lean/spec-derive #2676 refused: the spec-derive child's reply is refused: no question
+✓ no question: refused as an infra handback (handed-back/10)
+✓ no question: …naming "no question" (spec derivation failed: the spec-derive child's reply is refused: no question)
+✓ no question: …and neither a spec nor a not-ready comment is posted
+[pi-rukas] WARN lean/spec-derive #2676 refused: the spec-derive child's reply is refused: an empty question
+✓ an empty question: refused as an infra handback (handed-back/10)
+✓ an empty question: …naming "empty question" (spec derivation failed: the spec-derive child's reply is refused: an empty question)
+✓ an empty question: …and neither a spec nor a not-ready comment is posted
+[pi-rukas] WARN lean/spec-derive #2676 refused: the spec-derive child's reply is refused: a question longer than 160 characters
+✓ a question past the bound: refused as an infra handback (handed-back/10)
+✓ a question past the bound: …naming "longer than 160" (spec derivation failed: the spec-derive child's reply is refused: a question longer than 160 characters)
+✓ a question past the bound: …and neither a spec nor a not-ready comment is posted
+[pi-rukas] WARN lean/spec-derive #2676 refused: the spec-derive child's reply is refused: unexpected line Hope this helps.
+✓ a question, then prose: refused as an infra handback (handed-back/10)
+✓ a question, then prose: …naming "unexpected line" (spec derivation failed: the spec-derive child's reply is refused: unexpected line Hope this helps.)
+✓ a question, then prose: …and neither a spec nor a not-ready comment is posted
+[pi-rukas] WARN lean/spec-derive #2676 refused: the spec-derive child returned no parsable pi-spec v1 block
+✓ a DECISION beside a broken spec: refused as an infra handback (handed-back/10)
+✓ a DECISION beside a broken spec: …naming "no parsable" (spec derivation failed: the spec-derive child returned no parsable pi-spec v1 block)
+✓ a DECISION beside a broken spec: …and neither a spec nor a not-ready comment is posted
+✓ no question is posted beside a derived spec
+✓ a spec reply still derives, records and posts its contract
+✓ no question is posted beside a derived spec
+✓ a spec reply still derives, records and posts its contract
+✓ no question is posted beside a derived spec
+✓ a spec reply still derives, records and posts its contract
+[pi-rukas] WARN lean/spec-derive #2676 refused: derivedSpec.spec is not ready: size L is too large for one run — split it ```pi-spec v1 { "problem": "the problem", "criteria": [ { "id": "AC1", "text": "criterion 1 holds", "verify": "test" }, { "id": "AC2", "text": "criterion 2 holds", "verify": "test" }, { "id": "AC3", "text": "criterion 3 holds"…
+✓ forge: a size-L derive refusal hands back at exit 10 (handed-back/10)
+✓ forge: the step names the size and the split (spec derivation failed: derivedSpec.spec is not ready: size L is too large for one run — split it ```pi-spec v1 { "problem": "the problem", "criteria": [ { "id": "AC1", "text": "criterion 1 holds", "verify": "test" }, { "id": "AC2", "text": "criterion 2 holds", "v…)
+✗ forge: the run's stamped reason carries it, not just the step (handback comment posted)
+✗ forge: the reader's text carries the refusal, not the generic fallback (work-lean: issue #2676 is handed back — this is still needed:
+
+```text
+the run ended without recording why
+```
+
+PR: no P)
+✗ forge: and never the generic fallback (work-lean: issue #2676 is handed back — this is still needed:
+
+```text
+the run ended without recording why
+```
+
+PR: no P)
+[pi-rukas] WARN lean/spec-derive #2676 refused: derivedSpec.spec is not ready: size L is too large for one run — split it ```pi-spec v1 { "problem": "the problem", "criteria": [ { "id": "AC1", "text": "criterion 1 holds", "verify": "test" }, { "id": "AC2", "text": "criterion 2 holds", "verify": "test" }, { "id": "AC3", "text": "criterion 3 holds"…
+✓ host: a size-L derive refusal hands back at exit 10 (handed-back/10)
+✓ host: the step names the size and the split (spec derivation failed: derivedSpec.spec is not ready: size L is too large for one run — split it ```pi-spec v1 { "problem": "the problem", "criteria": [ { "id": "AC1", "text": "criterion 1 holds", "verify": "test" }, { "id": "AC2", "text": "criterion 2 holds", "v…)
+✗ host: the run's stamped reason carries it, not just the step (handback comment posted)
+✗ host: the reader's text carries the refusal, not the generic fallback (<!-- pi-rukas:handoff issue=2676 cap=none -->
+
+work-lean: issue #2676 is handed back — this is still needed:
+
+```text
+th)
+✗ host: and never the generic fallback (<!-- pi-rukas:handoff issue=2676 cap=none -->
+
+work-lean: issue #2676 is handed back — this is still needed:
+
+```text
+th)

@@ -122,4 +122,43 @@ for (const reply of [
   );
 }
 
+// ── A derive refusal sized too large for one run reaches the reader's eyes, not just the step log.
+// The run records the refusal on the `ready` step, but the operator reads the posted comment (forge)
+// or the host's handoff body — so the reason must survive to whatever the reporting step says.
+{
+  // Eleven criteria is more than the derive budget and maps to size L, which readiness refuses.
+  const many = deriveReply(Array.from({ length: 11 }, (_, i) => `criterion ${String(i + 1)} holds`));
+  for (const channel of ["forge", "host"] as const) {
+    const { run, doc, comments } = await drive(many, channel);
+    const stepReason = run.run.steps[0]?.outcome?.reason ?? "";
+    assert(
+      run.state === "handed-back" &&
+        run.code === 10 &&
+        run.run.steps[0]?.outcome?.kind === "infra",
+      `${channel}: a size-L derive refusal hands back at exit 10 (${run.state}/${String(run.code)})`,
+    );
+    assert(
+      stepReason.includes("size L") && stepReason.includes("split"),
+      `${channel}: the step names the size and the split (${stepReason})`,
+    );
+    // The summary line is what the command and the headless verb print, and the state file's
+    // stamped reason is what a resume reads back — both worded by `reasonFor`.
+    const stamped = run.run.result?.reason ?? "";
+    assert(
+      stamped.includes("size L") && stamped.includes("split"),
+      `${channel}: the run's stamped reason carries it, not just the step (${stamped})`,
+    );
+    const body =
+      channel === "forge" ? comments.join("\n") : ((doc.handoff?.body ?? "") as string);
+    assert(
+      body.includes("size L") && body.includes("split"),
+      `${channel}: the reader's text carries the refusal, not the generic fallback (${body.slice(0, 120)})`,
+    );
+    assert(
+      !body.includes("the run ended without recording why"),
+      `${channel}: and never the generic fallback (${body.slice(0, 120)})`,
+    );
+  }
+}
+
 process.exit(failures());

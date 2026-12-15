@@ -6,9 +6,17 @@
  */
 import { directLandEarned, directLandRefusal, landableHead } from "../lean-direct-land.ts";
 import { isDirectOnlyRun } from "../lean-direct-review-switch.ts";
+import { refusedByReady } from "../lean-handback-cause.ts";
 import { UNPREPARED_LAND, isUnprepared } from "../lean-unprepared.ts";
 import { REPORT_FAILED_KIND, exitCodeFor } from "./machine.ts";
-import { type LeanRun, type LeanState, type Outcome, isTerminal, newestDecided } from "./state.ts";
+import {
+  type LeanRun,
+  type LeanState,
+  type Outcome,
+  type Step,
+  isTerminal,
+  newestDecided,
+} from "./state.ts";
 
 /** The rules the most recent verdict recorded, for a report that could not deliver them. */
 function lastFailedRules(steps: readonly { outcome?: Outcome }[]): unknown[] | undefined {
@@ -23,7 +31,7 @@ function lastFailedRules(steps: readonly { outcome?: Outcome }[]): unknown[] | u
 export function reasonFor(
   state: LeanState,
   outcome: Outcome | undefined,
-  steps: readonly { outcome?: Outcome }[] = [],
+  steps: readonly Step[] = [],
 ): string {
   if (state === "landed") return "merged";
   const rules = outcome?.failedRules;
@@ -41,7 +49,16 @@ export function reasonFor(
         : undefined;
     return failure === undefined ? joined : `${joined}: ${failure}`;
   }
-  if (outcome && typeof outcome.reason === "string") return outcome.reason;
+  if (outcome && typeof outcome.reason === "string") {
+    // The handback step's own reason is a delivery fact ("comment posted"). The reason the
+    // operator needs — a `ready` refusal the engine could not complete — was spoken once, on
+    // the `ready` step, and no later step restates it, so the summary reads it from the record.
+    if (state === "handed-back") {
+      const refused = refusedByReady(steps);
+      if (refused !== undefined) return `${outcome.reason}: ${refused}`;
+    }
+    return outcome.reason;
+  }
   if (outcome && typeof outcome.message === "string") return outcome.message;
   return `ended at ${state}`;
 }
