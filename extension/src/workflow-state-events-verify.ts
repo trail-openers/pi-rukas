@@ -100,6 +100,15 @@ export type VerifyStartedEvent = {
   command: string;
   /** The tree the command is about to run against. */
   target: VerifyTarget;
+  /**
+   * The commit the command runs on, read from the target tree the instant the
+   * gate starts: a verdict then counts for THAT commit only. Absent — never
+   * guessed — when git cannot read HEAD, so silence stays distinguishable
+   * from a value.
+   */
+  commit?: string;
+  /** The tree object id of `commit` (`HEAD^{tree}`), read at the same instant. */
+  tree?: string;
   tier?: VerifyTier;
   /** True for the #782 single bounded re-run of the SAME command. */
   retried?: boolean;
@@ -128,6 +137,15 @@ export type VerifyCompletedEvent = {
   command: string;
   /** The tree the command ran against. */
   target: VerifyTarget;
+  /**
+   * The commit the run judged — MIRRORED from its `verify-started`, never
+   * re-read here: a commit made during or after the gate must not move the
+   * identity a finished run already named. Absent beside an absent
+   * `verify-started.commit`.
+   */
+  commit?: string;
+  /** The tree object id of `commit`, mirrored from its `verify-started`. */
+  tree?: string;
   tier?: VerifyTier;
   status: VerifyStatus;
   /**
@@ -183,6 +201,10 @@ export type VerifyRunArgs = {
   step: WorkStep;
   command: string;
   target: VerifyTarget;
+  /** The commit the run is about, as read when the gate started. */
+  commit?: string;
+  /** The tree object id of `commit`. */
+  tree?: string;
   tier?: VerifyTier;
   retried?: boolean;
 };
@@ -191,11 +213,13 @@ export type VerifyRunArgs = {
  * Build the pair for one executed run, given the run's outcome.
  *
  * A factory (rather than two literals at each emit site) so a `started` and
- * its `completed` can never disagree on `step`, `command`, `target`, `tier` or
- * `retried` — the five fields a reader matches them on — and so the optional
- * fields stay ABSENT rather than `undefined`-present, which is what lets a
- * pre-#1415 reader and a post-#1415 reader render the same object byte-for-
- * byte. `ms` is supplied by the caller that timed the exec.
+ * its `completed` can never disagree on `step`, `command`, `target`, `tier`,
+ * `retried`, `commit` or `tree` — the fields a reader matches them on, the
+ * last two captured once at gate start so a commit made during the run cannot
+ * retag its result — and so the optional fields stay ABSENT rather than
+ * `undefined`-present, which is what lets a pre-#1415 reader and a post-#1415
+ * reader render the same object byte-for-byte. `ms` is supplied by the caller
+ * that timed the exec.
  */
 export function makeVerifyRunEvents(
   args: VerifyRunArgs & {
@@ -210,6 +234,8 @@ export function makeVerifyRunEvents(
     step: args.step,
     command: args.command,
     target: args.target,
+    ...(args.commit !== undefined ? { commit: args.commit } : {}),
+    ...(args.tree !== undefined ? { tree: args.tree } : {}),
     ...(args.tier !== undefined ? { tier: args.tier } : {}),
     ...(args.retried === true ? { retried: true } : {}),
   };

@@ -49,10 +49,12 @@ export const NDJSON_STABLE_FIELDS = {
   // internal detail: the whole point of the pair is that a host (and a human
   // reading the host's log) can see the gate running instead of watching an
   // unexplained ~22-minute gap. `command`, `step` and `at` are the identity of
-  // the run; `ms`/`status` on the completion are the answer.
-  "verify-started": ["step", "command", "at"],
+  // the run; `ms`/`status` on the completion are the answer. `commit` and
+  // `tree` name the code that answer is about, read at gate start and
+  // mirrored to the completion; they are absent when git cannot read HEAD.
+  "verify-started": ["step", "command", "at", "commit", "tree"],
   // `ok` is the 0.13.0 stable field; `status` was added beside it (#1613).
-  "verify-completed": ["step", "command", "ok", "status", "ms", "at"],
+  "verify-completed": ["step", "command", "ok", "status", "ms", "at", "commit", "tree"],
   // The beat between the pair, stable for the same reason: a host's stall rule
   // is the consumer, and it needs the interval to be a contract rather than an
   // accident of this release. `elapsedSeconds` is the whole seconds the run has

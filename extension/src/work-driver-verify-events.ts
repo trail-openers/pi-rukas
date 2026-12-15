@@ -13,9 +13,10 @@
  * The factory and the event type stay where the union can reach them; the
  * mutation lives here, where importing `workflow-state.ts` is ordinary.
  */
+import { execp } from "./exec.ts";
 import { trace } from "./trace.ts";
 import type { FenceLift } from "./work-develop-scope-fence-seam.ts";
-import type { CycleContext } from "./work-driver-context.ts";
+import type { CycleContext, DriverExecFn } from "./work-driver-context.ts";
 import { synthesizeDriverCompletion } from "./work-driver-events.ts";
 import {
   type BaseHealthConsulted,
@@ -60,6 +61,29 @@ import { appendEvent, persistCycle } from "./workflow-state.ts";
  * function can also write has no beats — it stays a start with no line until the
  * gate returns.
  */
+/** git's object-id shape — anything else is not a hash (same bar as the tree-identity reads). */
+const GIT_ID_RE = /^[0-9a-f]{40}$/;
+
+/**
+ * One git object-id read at the gate's tree: trimmed 40-hex, or `undefined`
+ * when the read fails or answers anything else. An identity that cannot be
+ * read stays ABSENT from the event rather than guessed — silence must stay
+ * distinguishable from a value.
+ */
+async function readGitId(
+  execFn: DriverExecFn,
+  cwd: string,
+  cmd: string,
+): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFn(cmd, { cwd, maxBuffer: 64 * 1024 });
+    const out = stdout.trim();
+    return GIT_ID_RE.test(out) ? out : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function beginVerifyRun(
   ctx: CycleContext,
   state: WorkState,
@@ -67,12 +91,24 @@ export async function beginVerifyRun(
 ): Promise<VerifyStartedEvent | undefined> {
   const command = await verifyCmdFor(ctx.repoRoot);
   if (command === undefined) return undefined;
+  // The run's identity is what HEAD holds NOW, at the instant the gate
+  // starts — the raw executor reads it, never the fast-tier wrapper (the same
+  // rule the tree-identity reads follow). `finishVerifyRun` mirrors these
+  // values: re-reading at the end would let a commit made during the gate
+  // retag a result that judged the code the gate actually ran. The
+  // consolidated target's tree is repoRoot (a worktree target would read
+  // from its own path).
+  const gitRead: DriverExecFn = ctx.verifyExecFn ?? execp;
+  const commit = await readGitId(gitRead, ctx.repoRoot, "git rev-parse HEAD");
+  const tree = await readGitId(gitRead, ctx.repoRoot, "git rev-parse HEAD^{tree}");
   const started: VerifyStartedEvent = {
     kind: "verify-started",
     at: Date.now(),
     step,
     command,
     target: { kind: "consolidated" },
+    ...(commit !== undefined ? { commit } : {}),
+    ...(tree !== undefined ? { tree } : {}),
   };
   try {
     await persistCycle(ctx, appendEvent(state, started));
@@ -97,6 +133,10 @@ export function finishVerifyRun(
       step: started.step,
       command: started.command,
       target: started.target,
+      // Mirrored from the start, not re-read: a commit made during the gate
+      // must not move the identity of the run that judged the earlier tree.
+      ...(started.commit !== undefined ? { commit: started.commit } : {}),
+      ...(started.tree !== undefined ? { tree: started.tree } : {}),
       status: ok ? "success" : "failure",
       ok,
       ms: at - started.at,
