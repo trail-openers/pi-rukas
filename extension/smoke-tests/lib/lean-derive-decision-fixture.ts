@@ -14,6 +14,7 @@ import { type ReadyDeps, phase1Handlers } from "../../src/lean/command.ts";
 import type { LeanHandlers } from "../../src/lean/engine.ts";
 import { runLean } from "../../src/lean/engine.ts";
 import { setLeanCommentPoster } from "../../src/lean/io.ts";
+import type { DispatchResult } from "../../src/types.ts";
 import { withEnv } from "./env-scope.ts";
 import { gitEnv } from "./lean-build-git.ts";
 import { tempGitRepo, worktreeCommit } from "./lean-spec-intake-fixtures.ts";
@@ -39,7 +40,18 @@ export async function driveDerive(
   reply: string,
   channel: "forge" | "host",
   issueBody = BODY,
-  forge?: { denylist: string; isPrivate?: boolean },
+  forge?: {
+    denylist: string;
+    isPrivate?: boolean;
+    /** Stands in for `replyPublishProblem`'s WITHHELD cause, whose text the driver writes. */
+    publishProblem?: string;
+    /** Stands in for a child the spawn itself loses — a dispatch that rejects carries
+     * its own cause into the refusal trace, un-parsed and un-inerted. */
+    dispatch?: () => Promise<DispatchResult>;
+    /** Stands in for a failed post: the `unposted` arm traces whatever the post seam
+     * threw, so a case drives that arm by making the seam reject. */
+    postProblem?: string;
+  },
 ) {
   const { dir, cleanup } = tempGitRepo("derive-decision");
   const base = worktreeCommit(dir, { ".pi/work.json": JSON.stringify({ version: 1 }) });
@@ -88,43 +100,61 @@ export async function driveDerive(
         verify: { test: "pytest {file}" },
         budgets: {},
       }),
-      dispatch: async () => ({
-        role: "explore",
-        ok: true,
-        text: reply,
-        toolUses: [],
-        ms: 1,
-        exitCode: 0,
-      }),
+      dispatch:
+        forge?.dispatch ??
+        (async () => ({
+          role: "explore",
+          ok: true,
+          text: reply,
+          toolUses: [],
+          ms: 1,
+          exitCode: 0,
+        })),
+      ...(forge?.publishProblem === undefined
+        ? {}
+        : {
+            publishProblem: async () => forge.publishProblem,
+          }),
       post: async (...args) => {
+        if (forge?.postProblem !== undefined) throw new Error(forge.postProblem);
         specs.push(args);
       },
     };
     const handlers: LeanHandlers = { ...phase1Handlers(dir, 2676, {}, deps) };
-    // A run that got past `ready` is judged by its state; nothing later belongs to this suite.
-    handlers.specify = async () => ({ kind: "no-red-test", failedRules: ["out of scope"] });
     let driven: Awaited<ReturnType<typeof runLean>> | undefined;
-    await withEnv(
-      {
-        PI_ENSEMBLE_HANDOFF_CHANNEL: channel,
-        PI_ENSEMBLE_FORGE: forge === undefined ? "none" : "github",
-        HOME: FIXTURE_HOME,
-        PI_ENSEMBLE_PUBLIC_DENYLIST: denylist,
-        PATH: `${aux}${path.delimiter}${process.env.PATH ?? ""}`,
-        PI_ENSEMBLE_LEAN_SPEC_INTAKE: "derive",
-      },
-      async () => {
-        driven = await runLean({
-          repoRoot: dir,
-          issue: 2676,
-          handlers,
-          seed: { version: "test", baseSha: base },
-        });
-      },
-    );
+    // TEE, never replace: makeAssert writes its ✗ lines to the same stream, and a
+    // capture that swallowed stderr would hide the suite's own failures.
+    const realWrite = process.stderr.write.bind(process.stderr);
+    const stderr: string[] = [];
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+      stderr.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
+      return realWrite(chunk as string | Uint8Array);
+    }) as typeof process.stderr.write;
+    try {
+      await withEnv(
+        {
+          PI_ENSEMBLE_HANDOFF_CHANNEL: channel,
+          PI_ENSEMBLE_FORGE: forge === undefined ? "none" : "github",
+          HOME: FIXTURE_HOME,
+          PI_ENSEMBLE_PUBLIC_DENYLIST: denylist,
+          PATH: `${aux}${path.delimiter}${process.env.PATH ?? ""}`,
+          PI_ENSEMBLE_LEAN_SPEC_INTAKE: "derive",
+        },
+        async () => {
+          driven = await runLean({
+            repoRoot: dir,
+            issue: 2676,
+            handlers,
+            seed: { version: "test", baseSha: base },
+          });
+        },
+      );
+    } finally {
+      process.stderr.write = realWrite;
+    }
     if (driven === undefined) throw new Error("no run");
     if (existsSync(posted)) comments.push(readFileSync(posted, "utf8"));
-    return { run: driven, doc: leanIssueResult(driven.run, driven.code), comments, specs };
+    return { run: driven, doc: leanIssueResult(driven.run, driven.code), comments, specs, stderr };
   } finally {
     undo();
     cleanup();

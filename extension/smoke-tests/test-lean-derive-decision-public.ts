@@ -43,18 +43,24 @@ for (const [entry, term] of ROWS)
       ["quote", askReply(["which?", `${term} is first.`]), `${term} is first.`],
       ["refused line", `DECISION:\n${term}`, ISSUE],
     ] as const) {
-      const { run, doc, comments } = await driveDerive(reply, channel, issue, {
+      const { run, doc, comments, stderr } = await driveDerive(reply, channel, issue, {
         denylist: `# private\n${entry}`,
       });
       const reason = run.run.steps[0]?.outcome?.reason ?? "";
-      const said = JSON.stringify([run.run, run.run.result, doc, comments]).toLowerCase();
+      // Coverage, not a red-before-fix row: the trace line is a driver-written WITHHELD
+      // sentence (the parser pre-inerts what it embeds), so the term never sat on this
+      // sink — a reverted seam changes no byte here. stderr joins the aggregate so a
+      // future leak onto the log fails with the rest.
+      const said = JSON.stringify([run.run, run.run.result, doc, comments, stderr]).toLowerCase();
       const spellings = [term, inert(term)].map((s) => s.toLowerCase());
       assert(
         run.code === 10 && !spellings.some((s) => said.includes(s)),
         `${JSON.stringify(term)} in a ${where}, ${channel}: refused and in no sink (${String(run.code)})`,
       );
       assert(
-        reason.includes(WITHHELD) && reasons.add(reason).size === 1 && !/line \d|home-path/.test(said),
+        reason.includes(WITHHELD) &&
+          reasons.add(reason).size === 1 &&
+          !/line \d|home-path/.test(said),
         `…and the reason is the one sentence, with no rule in any sink (${[...reasons].join(" | ")})`,
       );
     }

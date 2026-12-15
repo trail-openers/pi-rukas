@@ -26,6 +26,7 @@
  * the whole boundary with a stubbed reply and no model is contacted.
  */
 import { execp } from "../exec.ts";
+import { inert } from "../lean-derive-inert.ts";
 import { replyPublishProblem } from "../lean-derive-publish.ts";
 import {
   NEEDS_DECISION,
@@ -94,6 +95,9 @@ export interface DeriveDeps {
   dispatch: DeriveDispatch;
   /** The budget arms; `armBudget` in production, injectable so a case can force a stop. */
   arm?: (budget: Budget | undefined) => BudgetArms;
+  /** Why a DECISION reply may not be published. Production is `replyPublishProblem`; a case
+   * injects the cause a WITHHELD sentence carries, which is driver-written text. */
+  publishProblem?: (reply: string) => Promise<string | undefined>;
 }
 
 /** The `derive` row of the run's config, or the shipped ceiling when it has none. */
@@ -196,7 +200,7 @@ export async function deriveSpecForRun(
   const config = await deps.loadConfig(repoRoot, baseSha);
   return deriveSpec({ title, body }, deps.dispatch, {
     budget: deriveBudget(config),
-    publishProblem: (reply) => replyPublishProblem(repoRoot, reply),
+    publishProblem: deps.publishProblem ?? ((reply) => replyPublishProblem(repoRoot, reply)),
     ...(deps.arm === undefined ? {} : { arms: deps.arm }),
   });
 }
@@ -205,10 +209,18 @@ export async function deriveSpecForRun(
  * `stage` separates the two things an operator must not conflate — `refused` ("no
  * contract was produced") and `unposted` ("it exists and nobody on the issue can see
  * it"): collapsing them makes a posting failure read as a derivation failure, the one
- * mistake an operator cannot afford while deciding whether to re-run. */
+ * mistake an operator cannot afford while deciding whether to re-run.
+ *
+ * `why` is the child's own text, so it goes through `inert` — the one sanitiser every
+ * such text passes through, and every stage here is a consumer of that seam, `unposted`
+ * included. stderr is not a forge-posted surface, but the line can quote an issue or a
+ * reply, and a raw `@`, `#` or secret in a log a person copies is the same leak the
+ * posted sinks refuse. `inert` runs before the clip (it shortens, and a clip that cut a
+ * live form in half would leave the head of it live); it is idempotent and commutes with
+ * `oneLine`'s clip, so the cause stays readable in look-alike form. */
 export function traceDerive(issue: number, stage: "refused" | "unposted", why: string): void {
   try {
-    traceWarn(`lean/spec-derive #${String(issue)} ${stage}: ${oneLine(why, 300)}`);
+    traceWarn(`lean/spec-derive #${String(issue)} ${stage}: ${oneLine(inert(why), 300)}`);
   } catch {
     /* a sink we cannot write to cannot be written to */
   }

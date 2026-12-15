@@ -20,10 +20,11 @@
 
 import { DERIVE_MAX_CRITERIA, derivePrompt, parseDerivedBlock } from "../src/lean-derive-reply.ts";
 import {
-  SpecDeriveError,
   type DeriveDeps,
+  SpecDeriveError,
   deriveSpec,
   deriveSpecForRun,
+  traceDerive,
 } from "../src/lean/spec-derive.ts";
 import { type SpecSource, specFor, specSource } from "../src/lean/spec-for.ts";
 import type { PiSpec } from "../src/lean/spec.ts";
@@ -199,7 +200,10 @@ for (const [count, expectOk, label] of [
   } catch (err) {
     threw = err;
   }
-  assert(threw instanceof SpecDeriveError, `a zero-criteria block is refused (got ${String(threw)})`);
+  assert(
+    threw instanceof SpecDeriveError,
+    `a zero-criteria block is refused (got ${String(threw)})`,
+  );
   const message = threw instanceof Error ? threw.message : "";
   assert(
     message.includes("no acceptance criteria"),
@@ -363,6 +367,85 @@ for (const [bullets, needle, label] of [
       (w) => w.includes("#1234") && w.includes("issueTitle") && w.includes("forge is down"),
     ),
     `…and the trace names the cause, the issue, and the failure it absorbed (got ${JSON.stringify(warns)})`,
+  );
+}
+
+// ── The trace's own text is inerted at the seam, not just clipped: every refusal arm
+// reaches stderr with the child's live forms in look-alike shape. The LIVE list judges
+// the text AFTER the product's own `lean/spec-derive #N stage: ` prefix (the prefix
+// carries the `#` of the issue number). The arms `driveDerive` cannot reach — the
+// dispatch throw, the kill/budget handback and the failing title read — live here.
+{
+  const LIVE_FORMS = /[@#\[\]<>]/u;
+  const body = (warns: string[]): string => {
+    const hit = warns.find((w) => w.includes("WARN lean/spec-derive"));
+    return hit === undefined ? "" : hit.slice(hit.indexOf(": ") + 2);
+  };
+
+  // The dispatch-throw arm: an error message carrying live markup and a credential,
+  // traced by the caller that catches the SpecDeriveError (`spec-intake`'s refusal arm
+  // is the production caller; here it is a one-line stand-in for that same call).
+  const token = `ghp_${"a1B2".repeat(9)}`;
+  const throwWarns: string[] = [];
+  await captureWarns("spec-derive", throwWarns, async () => {
+    await deriveSpec({ title: "t", body: "b" }, () =>
+      Promise.reject(
+        new Error(`spawn failed for @HIDDEN at https://u:hunter2secret@h.example/x (${token})`),
+      ),
+    )
+      .catch((err: unknown) => traceDerive(1234, "refused", (err as Error).message))
+      .catch(() => undefined);
+  });
+  const thrown = body(throwWarns);
+  assert(
+    thrown.includes("could not be run") &&
+      !LIVE_FORMS.test(thrown) &&
+      !thrown.includes("@HIDDEN") &&
+      !thrown.includes("hunter2secret") &&
+      !thrown.includes(token),
+    `the dispatch-throw arm traces its cause inert (${JSON.stringify(thrown)})`,
+  );
+
+  // The kill arm: the child's own death cause reaches the trace inert too.
+  const killWarns: string[] = [];
+  await captureWarns("spec-derive", killWarns, async () => {
+    await deriveSpec({ title: "t", body: "b" }, () =>
+      Promise.resolve({
+        ...dead("timeout"),
+        errorStop: { message: "killed near @HIDDEN #2" },
+      } as DispatchResult),
+    )
+      .catch((err: unknown) => traceDerive(1234, "refused", (err as Error).message))
+      .catch(() => undefined);
+  });
+  const killed = body(killWarns);
+  assert(
+    killed.includes("child failed") && !LIVE_FORMS.test(killed) && !killed.includes("@HIDDEN"),
+    `the kill arm traces its cause inert (${JSON.stringify(killed)})`,
+  );
+
+  // The issueTitle arm already asserts the cause survives; judge the same line live.
+  const titleWarns: string[] = [];
+  await captureWarns("spec-derive", titleWarns, async () => {
+    await deriveSpecForRun(
+      {
+        issueTitle: () => Promise.reject(new Error("forge is down: see @ops <b>[x]</b> #9")),
+        loadConfig: async () => undefined as never,
+        dispatch: () => Promise.resolve(reply(deriveReply(BULLETS))),
+      },
+      "/repo",
+      1234,
+      "abc",
+      "the body is the substance",
+    ).catch(() => undefined);
+  });
+  const titled = body(titleWarns);
+  assert(
+    titled.includes("issueTitle") &&
+      titled.includes("forge is down") &&
+      !LIVE_FORMS.test(titled) &&
+      !titled.includes("@ops"),
+    `the issueTitle arm traces the forge failure inert (${JSON.stringify(titled)})`,
   );
 }
 
