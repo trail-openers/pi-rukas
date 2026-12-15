@@ -19,12 +19,11 @@
  *   (4) the resume: a second start of the finished run answers from its own record and the head
  *       still stands; and `direct` never ran in either round. A start WITHOUT `--adopt` on an
  *       issue of its own runs the ordinary walk, whose log holds the `direct` entry;
- *   (5) an adopted head earns the merge through the PRODUCTION certificate: review runs the real
- *       reader, `certify()` seals from the run's own reads, and ci and land are the real handlers
- *       over the fake forge — the merged head is the adopted commit, and no certificate in the row
- *       is hand-built;
- *   (6) an adopted run whose forge cannot read the issue, and one whose body holds no `pi-spec`
- *       block, each hand back naming the certificate's own cause, and neither merges.
+ *   (5) the handback of a withheld adopted certificate prints the certificate's own cause.
+ *
+ * The adopt-then-land rows — the clean certificate, the merged head, and the two certificate
+ * refusals — live in `test-lean-adopt-certify-land.ts`, each in its own child process: a run
+ * that earns the merge is graded on its own record alone, never on an earlier row's.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, writeFileSync } from "node:fs";
@@ -231,85 +230,18 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
     check(rig.wtHead() === rig.adoptedHead, "(4) the head still stands after the replay");
     // A plain start WITHOUT --adopt on an issue of its own runs the ordinary walk — adoption is an
     // entry the caller asks for, never a default — and the ordinary walk's log holds the `direct`
-    // entry the adopted walk never grows. The result is checked, not discarded: the walk itself is
-    // the assertion, and a start that died before `direct` must fail this row.
+    // entry the adopted walk never grows. Its OWN issue number: the rig's first call resolved that
+    // issue's title through the fake forge, which answers EVERY issue with it, so an adopted row's
+    // record would be replayed for a fresh number and this row would read the wrong run's log.
     const plain = await rig.verb(["8"]);
     check(
-      plain.walk.includes("direct"),
-      `(4) a start without --adopt runs the ordinary walk, direct and all (${plain.code} "${plain.walk}")`,
+      plain.run?.issue === 8 && plain.walk.includes("direct"),
+      `(4) a start without --adopt runs the ordinary walk, direct and all (${plain.code} "${plain.walk}" issue ${String(plain.run?.issue)})`,
     );
   } finally {
     rig.dispose();
   }
 }
-
-// ── (5)–(7): the adopted head through the PRODUCTION certificate (#3041).
-//
-// One rig drives the whole read path: the real `directProofReview` over a scratch tree and a seat
-// that answers the review grammar, the real `gatherCertificate`/`certify` over the run's own reads,
-// and the real ci and land handlers against the fake forge. No certificate in these rows is
-// hand-built: the row never touches `CertificateFacts` or `certify` — only the run's record and the
-// forge's own state answer.
-
-/** The project's committed gate config: the roster the gate runs, and the row's runner as its bin.
- *  The report is the whole word `{report}`, and the template stays non-pytest: the derived roster
- *  hands a non-pytest runner pytest's `--junitxml` flag, and the gate's roster leg refuses a
- *  non-pytest derived bin before the runner is ever asked, so the row states `verify.roster`. */
-const GATE_WORK_JSON = JSON.stringify({
-  version: 1,
-  // The run may merge: land's permission reads this same committed config (a refusal is what row
-  // (5) would otherwise record — a permission, not the certificate).
-  autoMerge: true,
-  verify: {
-    roster: "lean-row-runner {report} {dir}",
-    test: "lean-row-runner {file}",
-    testDir: "tests",
-    testGlob: "test_*.py",
-    // The `ci` step's full tier: a command that exits 0 is the tier's green, and the row's runner
-    // exists in the run's bin for the roster leg's sake.
-    full: "true",
-  },
-});
-
-/** The seat's whole reply: the grammar's last word alone. */
-const CLEAN_PROOF_REPLY = "REVIEW: DONE";
-
-/**
- * The proof seat: the child the review dispatches answers the grammar with no finding, and EVERY
- * other seat's kickoff gets recorded — so a row that asserts no builder was dispatched can tell
- * the review's own child (whose prompt the proof grammar fills) from a builder (whose prompt names
- * neither). The rows never build a certificate: only this seat, the gate and the forge answer them.
- */
-function installProofSeat(rig: Awaited<ReturnType<typeof adoptRig>>): string {
-  const seat = join(dirname(rig.piStub), "pi-proof-seat");
-  const line = JSON.stringify({
-    type: "agent_end",
-    messages: [{ role: "assistant", content: [{ type: "text", text: CLEAN_PROOF_REPLY }] }],
-  });
-  writeFileSync(
-    seat,
-    [
-      "#!/bin/sh",
-      'if [ "$1" = "--version" ]; then echo 0.0.0; exit 0; fi',
-      "IFS= read -r KICKOFF",
-      // Record every seat's kickoff EXCEPT the proof reviewer's — its prompt quotes the grammar's
-      // own `REVIEW: DONE` line, so the builder's kickoff is the one that never names the grammar.
-      // The reply is written as a HERE-DOCUMENT, not a `printf`: the JSON line's `\n` is literal
-      // text a shell must pass through byte for byte.
-      'case "$KICKOFF" in *"last line"*) ;; *) printf "%s\\n" "$KICKOFF" >> "$ADOPT_BIN/prompts" ;; esac',
-      "cat << 'PROOF_SEAT_EOF'",
-      line,
-      "PROOF_SEAT_EOF",
-      "while IFS= read -r LINE; do :; done",
-      "",
-    ].join("\n"),
-  );
-  chmodSync(seat, 0o755);
-  return seat;
-}
-
-/** The land rows run with direct landing on, stated by the row and cleared by it — never inherited. */
-const LAND_ON = { PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" };
 
 /**
  * The row's runner, answering the gate template committed at the base: every suite file it is
@@ -322,30 +254,21 @@ function installRowRunner(rig: Awaited<ReturnType<typeof adoptRig>>): void {
     runner,
     [
       "#!/bin/sh",
-      // The report the gate reads is this run's bytes and nobody else's: a stale report from a
-      // base-tree run whose files the head no longer holds would otherwise be read as this run's.
-      // The gate's own cleanup removes it before the next ask; this only closes the window a base
-      // leg that never got to run would otherwise leave open.
       'for a in "$@"; do [ -f "$a" ] || continue; rm -f "$a" 2>/dev/null; done',
-      // Each suite file names its own tests after itself, so a report naming only the base tree's
-      // files is distinguishable from one naming the tree it was run in — which is the half of the
-      // roster's judgement a fake runner could otherwise fake.
       'report=""',
       'files=""',
       'for a in "$@"; do',
       '  if [ -z "$report" ]; then report="$a"; else files="$files $a"; fi',
       "done",
       'cases=""',
-      // The suite files are the tree the runner is pointed at: the JUNIT names come from the suite
-      // the base commit actually holds, which the gate's listing is the other half of judging.
       'for d in $files; do',
       '  for f in "$d"/tests/test_*.py; do',
       '    [ -f "$f" ] || continue',
       '    n=$(basename "$f" .py)',
-      '    cases="$cases<testcase classname=\"$n\" name=\"test_$n\"/>"',
+      '    cases="$cases<testcase classname=\\"$n\\" name=\\"test_$n\\"/>"',
       '  done',
       "done",
-      'printf \'<testsuite>%s</testsuite>\n\' "$cases" > "$report"',
+      'printf \'<testsuite>%s</testsuite>\\n\' "$cases" > "$report"',
       "exit 0",
       "",
     ].join("\n"),
@@ -353,155 +276,7 @@ function installRowRunner(rig: Awaited<ReturnType<typeof adoptRig>>): void {
   chmodSync(runner, 0o755);
 }
 
-/**
- * One adopted head that can earn the merge: the base commit carries the gate's config and a
- * passing suite (so the review's gate can execute real evidence at the adopted head), and the
- * adopted commits ride on it — the same shape the other rows adopt, so `base..head` still touches
- * no gate file and the head still descends from the base.
- */
-async function gateRig(): Promise<Awaited<ReturnType<typeof adoptRig>>> {
-  const rig = await adoptRig({
-    issue: 7,
-    commits: ["src/retry.ts", "src/backoff.ts"],
-    workJson: GATE_WORK_JSON,
-    // A suite file PER adopted commit: a roster whose head run passed nothing is a refusal no
-    // gate can certify on, and the base must hold the same files for the roster's base arm to
-    // be able to name them green there. The names the runner prints are derived from these paths,
-    // so the two commits holding the same list is also what makes head and base rosters agree.
-    baseFiles: {
-      "tests/test_base.py": "def test_base():\n    assert True\n",
-      "tests/test_retry.py": "def test_retry():\n    assert True\n",
-      "tests/test_backoff.py": "def test_backoff():\n    assert True\n",
-    },
-  });
-  installRowRunner(rig);
-  installProofSeat(rig);
-  return rig;
-}
-
-// ── (5) The adopted head earns the merge through the real certify().
-{
-  const rig = await gateRig();
-  try {
-    // The seat is the run's own review child's binary: a reply the real parser reads, dispatched
-    // by the real proof review and billed under its own label. Nothing here builds a certificate:
-    // only the run's own gate, review and forge can answer this row.
-    installProofSeat(rig);
-    const seat = join(dirname(rig.piStub), "pi-proof-seat");
-    const r = await driveAdoptedReview(rig, seat);
-    check(
-      r.cert !== undefined,
-      `(5) the review recorded a certificate (${JSON.stringify(r).slice(0, 200)})`,
-    );
-    check(
-      r.cert?.causes.length === 0,
-      `(5) the production certify() sealed a clean certificate for the adopted head (${JSON.stringify(r.cert?.causes)})`,
-    );
-    check(
-      r.cert?.head === rig.adoptedHead && r.cert?.shas.direct === rig.adoptedHead,
-      `(5) the certificate covers the adopted head and names it as the run's direct sha (${String(r.cert?.head)?.slice(0, 12)} / ${String(r.cert?.shas?.direct)?.slice(0, 12)} vs ${rig.adoptedHead.slice(0, 12)})`,
-    );
-    check(
-      r.merged && r.mergedAt === rig.adoptedHead,
-      `(5) the fake forge merged at the adopted commit (${JSON.stringify({ merged: r.merged, mergedAt: r.mergedAt })})`,
-    );
-    check(
-      r.landState === "landed",
-      `(5) the run ended landed (${JSON.stringify(r)})`,
-    );
-    check(
-      !r.walk.includes("direct"),
-      `(5) and no direct step entered the log (${r.walk})`,
-    );
-  } finally {
-    delete process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
-    rig.dispose();
-  }
-}
-
-/** What the row asserts on, and the row's own verdict: the review's record, the walk, the forge. */
-interface AdoptReviewEvidence {
-  walk: string;
-  cert?: { causes: string[]; head: string | null; shas: Record<string, string | null> };
-  merged: boolean;
-  mergedAt?: string;
-  landState?: string;
-  handbackCause?: string;
-}
-
-/**
- * Drive one adopted run through the WHOLE review path — the real proof review over a scratch tree,
- * the real `certify()` over the run's own reads, the real ci and land handlers over the fake
- * forge — and answer what the row asserts on. `seat` replaces the review child's binary; the rows
- * never touch a `CertificateFacts`: only the run's record and the forge's own state answer.
- */
-async function driveAdoptedReview(
-  rig: Awaited<ReturnType<typeof adoptRig>>,
-  seat = rig.piStub,
-): Promise<AdoptReviewEvidence> {
-  const r = await rig.verb(["7", "--adopt", rig.adoptedHead], {
-    ...LAND_ON,
-    PI_ENSEMBLE_PI_BIN: seat,
-  });
-  const review = r.run?.steps.find((s) => s.state === "review");
-  const forge = rig.forge.read();
-  const handback = [...(r.run?.steps ?? [])].reverse().find((s) => s.state === "handback");
-  return {
-    walk: r.walk,
-    cert: review?.outcome?.directCertificate as AdoptReviewEvidence["cert"],
-    merged: forge.merged,
-    ...(forge.mergedAt === undefined ? {} : { mergedAt: forge.mergedAt }),
-    ...(r.run?.result === undefined ? {} : { landState: r.run.result.state }),
-    ...(handback?.outcome?.report === undefined
-      ? {}
-      : { handbackCause: String(handback.outcome.report) }),
-  };
-}
-
-// ── (6) An adopted run whose forge cannot read the issue: hand back, naming the certificate's cause.
-{
-  const rig = await adoptRig({ issue: 7, issueFails: true });
-  try {
-    const got = await driveAdoptedReview(rig);
-    check(
-      !got.merged,
-      `(6) nothing merged over an issue the forge would not answer (${JSON.stringify(got).slice(0, 200)})`,
-    );
-    check(
-      got.cert === undefined ||
-        got.cert.causes.includes("criteria-unread") ||
-        (got.handbackCause ?? "").includes("criteria-unread"),
-      `(6) the run names criteria-unread for the unreadable issue (${JSON.stringify({ causes: got.cert?.causes, handback: got.handbackCause?.slice(0, 200) })})`,
-    );
-  } finally {
-    delete process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
-    rig.dispose();
-  }
-}
-
-// ── (7) An adopted run whose issue carries no pi-spec block: same refusal, same named cause.
-{
-  const rig = await adoptRig({ issue: 7, body: "This ticket is prose all the way down." });
-  try {
-    const got = await driveAdoptedReview(rig);
-    check(!got.merged, "(7) nothing merged over a body with no block");
-    check(
-      got.cert === undefined ||
-        got.cert.causes.includes("criteria-unread") ||
-        (got.handbackCause ?? "").includes("criteria-unread"),
-      `(7) the run names criteria-unread for a body with no block (${JSON.stringify({ causes: got.cert?.causes, handback: got.handbackCause?.slice(0, 200) })})`,
-    );
-    check(
-      (got.handbackCause ?? "").includes("adopt"),
-      `(7) the adoption's own verdict stands — no-spec never downgrades an adopted ready (${got.handbackCause?.slice(0, 200)})`,
-    );
-  } finally {
-    delete process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
-    rig.dispose();
-  }
-}
-
-// ── (8) The handback of a withheld adopted certificate prints the certificate's own cause.
+// ── (5) The handback of a withheld adopted certificate prints the certificate's own cause.
 {
   const head = "a".repeat(40);
   const steps = [
@@ -517,14 +292,14 @@ async function driveAdoptedReview(
       },
     },
   ] as unknown as Step[];
-  check(isAdoptedRun(steps), "(8) the log is an adopted run's");
+  check(isAdoptedRun(steps), "(5) the log is an adopted run's");
   const saved = process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
   process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND = "1";
   try {
     const cause = neededFromLog(steps, head);
     check(
       cause.includes("criteria-unread"),
-      `(8) the handback names the certificate's own cause (${cause.slice(0, 200)})`,
+      `(5) the handback names the certificate's own cause (${cause.slice(0, 200)})`,
     );
   } finally {
     if (saved === undefined) delete process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;

@@ -275,8 +275,15 @@ export async function adoptRig(opts: {
           host: { sendUserMessage: (t: string) => void said.push(t) },
         } as never;
         const out = await runWorkLeanVerb(argv, ctx);
+        // The record of the issue THIS call ran, read from the argv the verb was given — not the
+        // rig's first call's issue: a row that drives a second issue in the same rig reads that
+        // issue's own log back, and a row that reads one issue's record would replay another's.
+        const called = Number.parseInt(argv[0] ?? "", 10);
+        const recordIssue = Number.isInteger(called) && called > 0 ? called : issue;
         const run = (
-          existsSync(leanStateFile(repoRoot, issue)) ? loadRun(repoRoot, issue) : undefined
+          existsSync(leanStateFile(repoRoot, recordIssue))
+            ? loadRun(repoRoot, recordIssue)
+            : undefined
         ) as LeanRun | undefined;
         return {
           code: out.exitCode,
