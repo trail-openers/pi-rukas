@@ -34,31 +34,25 @@
  * `--description-file` was never checked against the real help, where it exists
  * only as an EXAMPLES line and a prose mention.
  *
- * The live arm execs the real binary, and glab WRITES on first run into whatever
- * config directory it resolves: `config.yml`, `config.lock` and `aliases.yml`. The
- * rows at the foot of this file measure that directly — a probe with no throwaway
- * config dir must write, and a probe with the shipped pin must write nothing — so the
- * pin is a checked property rather than a comment.
+ * The live arm execs the real binary, and `glab` WRITES on first run into whatever config
+ * directory its resolver points at: `config.yml`, `config.lock` and `aliases.yml`. The rows at the
+ * foot of this file measure that directly — an unpinned probe must write, a pinned one must write
+ * only inside the throwaway its env names, and the operator's own `config.yml` must come out of the
+ * run byte-identical — so the pin is a checked property rather than a comment.
  */
 
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, rmSync, utimesSync, writeSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { mkdirSync } from "node:fs";
 import * as cmds from "../src/forge-commands.ts";
-import { trackedTempDir } from "./lib/git-test-env.ts";
-import { GLAB_CALLS, argvOf, cmdOf } from "./lib/glab-calls.ts";
+import { GLAB_CALLS, argvOf } from "./lib/glab-calls.ts";
 import { glabFlagCanaries, glabFloorCanaries } from "./lib/glab-flags-both-ways.ts";
 import { GLAB_FLAGS, GLAB_MIN_VERSION, expectedNoteBodyFile } from "./lib/glab-flags-pinned.ts";
+import { glabIsPresent } from "./lib/glab-probe.ts";
+import { helpProbe } from "./lib/glab-flags-spawn.ts";
 import {
-  CONFIG_LEVERS,
-  GLAB_PROBE_PIN,
-  probeCwd,
-  probeEnv,
-  resetConfigDir,
-  resolveGlab,
-} from "./lib/glab-probe.ts";
-import { captureOperatorConfigBaseline, runGlabHermeticityRows } from "./lib/glab-hermeticity.ts";
+  captureOperatorConfigBaseline,
+  runGlabHermeticityRows,
+} from "./lib/glab-hermeticity.ts";
 
 /** A full 40-char SHA — the shape the merge head pin requires of its OID. */
 const OID = "e".repeat(40);
@@ -174,10 +168,10 @@ for (const call of GLAB_CALLS) {
   // reached for it would break on older builds. It is NOT asserted absent from
   // the real help, where it is a listed flag.
   assert(
-    !GLAB_FLAGS["mr create"].has("--description-file"),
+    !GLAB_FLAGS["mr create"]?.has("--description-file"),
     "mr create does not pin --description-file: the builder emits -d, which every version has",
   );
-  assert(!GLAB_FLAGS["mr create"].has("--output"), "mr create does not pin --output");
+  assert(!GLAB_FLAGS["mr create"]?.has("--output"), "mr create does not pin --output");
   assert(GLAB_FLAGS["mr view"]?.has("-F") === true, "mr view pins the -F short form of --output");
 
   // The one known defect, asserted from the data file's own naming so the flag, the
@@ -213,42 +207,27 @@ glabFlagCanaries(GLAB_CALLS, GLAB_FLAGS, assert, {
 
 // ── Live arm: the pinned set is a subset of the installed binary's own help ─
 
-/** The throwaway config root the probes get. It is one directory plus a counter because every
- *  probe needs a config dir nothing has written to yet: glab creates `config.yml`,
- *  `config.lock` and `aliases.yml` the first time it sees one, so a probe that reused a dir
- *  would find a config already written by the probe before it and report "nothing changed"
- *  for a run that wrote plenty. Each probe therefore runs in `probe-<n>` under this root,
- *  created empty by the probe that uses it. */
-const probeRoot = trackedTempDir("glab-flags-probecfg-");
+/** One `--help` probe for one subcommand, in a config directory of its own.
+ *
+ *  `seq` separates the probes so each gets a directory no other probe has seen: glab creates
+ *  `config.yml`, `config.lock` and `aliases.yml` only where they are missing, so a probe that
+ *  reused a directory would find one the probe before it filled.
+ */
 
-/** This file's own directory, so the hermeticity driver is found whichever checkout runs it. */
-const here = dirname(fileURLToPath(import.meta.url));
+/** The writes the live arm's own probes performed, as the hermeticity rows receive them: every file
+ *  any `--help` probe created outside the config directory its own env named, with the paths those
+ *  probes were handed. Collected at the spawn, because glab creates its config files only where
+ *  they are missing — by the time the rows run, a second probe aimed at the same directory creates
+ *  nothing, and the rows would be certifying an absence they provoked. */
+const armWrites: { readonly configDir: string; readonly created: readonly string[] }[] = [];
 
-/** Absolute `glab`, resolved once so every spawn execs the same binary regardless of the `cwd`
- *  each probe is redirected to. See `resolveGlab`. */
-const glabBin = resolveGlab();
-
-function helpFlags(sub: string): Set<string> | undefined {
-  const parts = sub.split(" ");
-  const scratch = join(probeRoot, "scratch", "glab-cli");
-  const cwd = probeCwd(GLAB_PROBE_PIN, scratch);
-  // `spawnSync` ENOENTs on a `cwd` that does not exist yet, so the home the probe runs in is
-  // made before the spawn — `resetConfigDir` creates only the config leaf below it.
-  mkdirSync(cwd, { recursive: true });
-  const res = spawnSync(glabBin ?? "glab", [...parts, "--help"], {
-    encoding: "utf8",
-    timeout: 20_000,
-    env: probeEnv(GLAB_PROBE_PIN, scratch),
-    // The child runs where its `HOME` says, so `PWD`, the home and the real cwd agree. They
-    // disagree, the CLI skips its first-run setup and prints its help without writing, and a
-    // probe that wrote nothing reads as an isolated one for the wrong reason.
-    cwd,
-  });
-  // The config this probe is given is emptied and planted before it runs, so a run that reached
-  // it left something to see; `probeGlab` in the probe module does the same for the rows, and
-  // the two share that helper so they cannot diverge.
-  resetConfigDir(join(probeRoot, "scratch", "glab-cli"));
-  if (res.error) return undefined;
+function helpFlags(sub: string, seq: number): Set<string> | undefined {
+  // The one probe both this arm and the hermeticity rows go through (`lib/glab-flags-spawn.ts`), so
+  // the pin this spawn carries IS the pin those rows judged — not a copy of it assembled next to the
+  // spawn, which is the shape that let a dropped pin at this call site leave every row green.
+  const probe = helpProbe(sub, "help", seq);
+  armWrites.push({ configDir: probe.options.configDir, created: probe.created });
+  if (probe.error !== "") return undefined;
   const found = new Set<string>();
   // Two columns matter, and both are observations of real `glab 1.130.0` output
   // rather than guesses: the section headers sit at two spaces (`  FLAGS`), and a
@@ -258,7 +237,7 @@ function helpFlags(sub: string): Set<string> | undefined {
   // `glab mr create … --description-file description.md` and a prose mention out of
   // the set — and reading the block between `FLAGS` and the next header is what
   // stops the ARGUMENTS block below it from contributing noise.
-  const lines = res.stdout.split("\n");
+  const lines = probe.stdout.split("\n");
   // The scan starts at `USAGE`, not at the file's first two-column line: the
   // subcommand's own leading prose is indented two spaces too, so a header test of
   // "two spaces then text" also opens on that prose and closes FLAGS before it
@@ -276,30 +255,28 @@ function helpFlags(sub: string): Set<string> | undefined {
     const m = /^ {4}(?:(-\w) +)?(--[A-Za-z][\w-]*)(?: +=)?\s{2,}\S/.exec(line);
     if (!m) continue;
     if (m[1]) found.add(m[1]);
-    found.add(m[2]);
+    if (m[2]) found.add(m[2]);
   }
   return found;
 }
 
-const glabPresent = (() => {
-  const presence = join(probeRoot, "presence", "glab-cli");
-  const pcwd = probeCwd(GLAB_PROBE_PIN, presence);
-  mkdirSync(pcwd, { recursive: true });
-  const probe = spawnSync(glabBin ?? "glab", ["version"], {
-    encoding: "utf8",
-    timeout: 20_000,
-    env: probeEnv(GLAB_PROBE_PIN, presence),
-    cwd: pcwd,
-  });
-  return !probe.error && probe.status === 0;
-})();
+/** Whether a `glab` is on PATH — the suite's ONE presence probe, which the hermeticity rows reuse
+ *  rather than spawning a second `glab` to re-ask the same question. It runs through the same
+ *  pinned options builder as every other probe, so a host whose glab writes its config cannot be
+ *  mistaken for one that has no glab.
+ *
+ *  The operator-config baseline is taken on the line above it, BEFORE this probe: the presence
+ *  probe is the first `glab` the suite runs, and a baseline read after it could be a baseline of
+ *  bytes the suite itself had already written. */
+const operatorBaseline = captureOperatorConfigBaseline();
+const glabPresent = glabIsPresent();
 
 if (!glabPresent) {
   skip("live glab --help: glab not on PATH");
 } else {
   const keys = [...new Set(GLAB_CALLS.map((c) => c.key))];
-  for (const key of keys) {
-    const help = helpFlags(key);
+  for (const [seq, key] of keys.entries()) {
+    const help = helpFlags(key, seq);
     if (!help || help.size === 0) {
       // Not a skip-worthy "nothing to check": the binary IS here, so zero rows
       // means this test's own parser stopped matching the help it was handed.
@@ -338,13 +315,17 @@ if (!glabPresent) {
 
 // ── Hermeticity: the probes can only ever reach a throwaway config tree ─────
 //
-// Both rows shell out through `lib/glab-hermeticity-runner.ts`, one `glab` per process — see
-// that file for why they cannot share this one. The rows themselves, and the operator-config
-// baseline they compare against, live in `lib/glab-hermeticity.ts` — the same seam the flag
-// canaries are held at, kept there by the 500-line limit. The baseline is read here, at the top
-// of the arm, before any row spawns `glab`: measured after the fact it would compare the file
-// against itself and pass whatever the probes did to it.
-runGlabHermeticityRows({ assert, skip }, here, captureOperatorConfigBaseline(), glabPresent);
+// The rows live in `lib/glab-hermeticity.ts` — the same seam the flag canaries are held at, kept
+// there by the 500-line limit — and they judge the very options builder `helpFlags` spawns with,
+// so a call site that lost a pin reddens a row instead of going unnoticed. The operator-config
+// baseline is read HERE, before any row spawns `glab`: measured after the fact it would compare
+// the file against itself and pass whatever the probes did to it.
+runGlabHermeticityRows(
+  { assert, skip },
+  operatorBaseline,
+  glabPresent,
+  armWrites,
+);
 
 console.log(
   `\n${exit === 0 ? "glab flags green" : "glab flags RED"} — ${String(GLAB_CALLS.length)} builders checked, ${String(skipped)} live arm(s) skipped — exit ${exit}`,
