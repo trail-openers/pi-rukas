@@ -1,4 +1,5 @@
 import type { DirectReviewFields } from "../lean-direct-certificate.ts";
+import type { DirectFellCause } from "../lean-direct-fell-cause.ts";
 import type { DirectVerifyRecord } from "../lean-direct-fields.ts";
 import type { RefusalFields } from "../lean-refusal-fields.ts";
 import type { UnpreparedFields } from "../lean-unprepared.ts";
@@ -31,6 +32,9 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   /** `direct` only: the commit the attempt's fold made and the step delivered. Not `publishedHead`
    *  and not `verifiedHead`: it says what THIS step committed. */
   directHead?: string;
+  /** `direct` only, on a fold-arm fall-through: which fold arm dropped the work, the reverted test
+   *  paths it named, how many non-test files had changed, and the throw's message. `lean-direct-fell-cause.ts`. */
+  directFellCause?: DirectFellCause;
   /** The two fields `ready` owns and the engine copies onto the RUN (`applyReadyFacts`): the commit the config was read at, and — for a `derive` run — the contract the engine drafted, which is durable because a derived one exists nowhere else. Checked on load against the contract's own rules. */
   baseSha?: string;
   derivedSpec?: DerivedSpec;
