@@ -19,6 +19,7 @@ import type { CallerVerify } from "../lean-caller-verify.ts";
 import { type Unprepared, takeUnprepared } from "../lean-unprepared.ts";
 import { MINUTE_MS } from "../lean/deadline.ts";
 import { applySpecIntakeFlag } from "../lean/spec-intake-switch.ts";
+import { netRefProblem } from "../work-driver-net-git.ts";
 import { type VerbOutcome, badArguments, parseFlags } from "./verb.ts";
 import { leanRefusalDocument } from "./work-answer.ts";
 import { USAGE, WORK_LEAN_FLAGS, WORK_LEAN_VALUE_FLAGS } from "./work-lean.ts";
@@ -45,6 +46,12 @@ export interface LeanVerbPlan {
   specIntake?: string;
   /** `--restart`: a finished record gives way to a new attempt (see `lean/run-opts.ts`). */
   restart?: boolean;
+  /**
+   * `--base <branch>`: the run stacks on this branch, and its PR opens against it (see
+   * `lean/run-opts.ts`). The name is judged here as an argument; whether the remote HOLDS it is a
+   * git fact the seed answers, before any step of work.
+   */
+  base?: string;
   /** `--continue-pr`: adopt the issue's open PR instead of running the engine (see `lean/continue-pr.ts`). */
   continuePr?: boolean;
   /** The refusal this argv earns, and nothing else happens when it is set.
@@ -116,6 +123,15 @@ export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): 
     }
     timeoutMs = minutes * MINUTE_MS;
   }
+  // `--base <branch>` is judged as an ARGUMENT here — a name git will not take as a ref is the
+  // same kind of mistake as a non-positive `--timeout`, and refusing it now costs no network.
+  // Whether the remote HOLDS the branch is decided later, by the seed, before any step of work.
+  const base = p.value.get("--base");
+  if (base !== undefined) {
+    const problem = netRefProblem(base);
+    if (problem !== undefined)
+      return { json: p.bool.has("--json"), refusal: badArguments(`--base: ${problem}`) };
+  }
   // Before anything starts, and before the next flag writes to the environment.
   if ("error" in merge) return { json: p.bool.has("--json"), refusal: badArguments(merge.error) };
   const asked = p.value.get("--unprepared");
@@ -160,5 +176,6 @@ export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): 
       : { specIntake: p.value.get("--spec-intake") }),
     ...(p.bool.has("--restart") ? { restart: true } : {}),
     ...(p.bool.has("--continue-pr") ? { continuePr: true } : {}),
+    ...(base === undefined ? {} : { base }),
   };
 }

@@ -92,7 +92,7 @@ export const NO_MAINLINE_WHY = "no mainline ref resolved (origin/HEAD, origin/ma
  * `ref` names where the sha came from, because a run that says which commit it based on has to say which ref
  * read it: `origin/<default>` for a fetched remote tip, a bare branch name for the last commit the clone held.
  */
-interface MainlineSha {
+export interface MainlineSha {
   sha?: string;
   ref?: string;
   why?: string;
@@ -166,6 +166,42 @@ export async function mainlineSha(repoRoot: string): Promise<MainlineSha> {
     };
   }
   return probeRefs(repoRoot, [...MAINLINE_REFS]);
+}
+
+/**
+ * The tip of one caller-named branch, FETCHED first — the `--base` shape of the same resolution.
+ *
+ * There is exactly one answer shape: the fetched `origin/<name>`. The probe list the mainline
+ * resolution falls back to is not asked for here, because every ref on it could sit behind the
+ * remote — and a run that stacks one pull request on another's branch is built to be merged into
+ * that branch, so a base read off a local ref of the same name silently re-creates the stale-base
+ * defect `lean/seed.ts` exists to remove. A clone with no `origin` has no such tip and is refused
+ * as an ordinary absence, and a refused fetch keeps the same three-way split `mainlineSha` makes:
+ * `git ls-remote` decides whether the remote simply does not hold the branch (an ordinary refusal
+ * the caller can act on, worded with the name) or would not answer at all (the fetch fault, `infra`).
+ */
+export async function callerBaseSha(repoRoot: string, name: string): Promise<MainlineSha> {
+  // Checked BEFORE the fetch, as in `mainlineSha`: git still parses a refspec out of argv, so a
+  // name the network wrapper refuses is a stop, not a command line.
+  const problem = netRefProblem(name);
+  if (problem !== undefined) return { why: `--base ${JSON.stringify(name)} refused: ${problem}` };
+  const fetchedRef = `origin/${name}`;
+  try {
+    await fetchMainlineRef(repoRoot, name);
+  } catch (err) {
+    if (NO_SUCH_REMOTE.test(causeOf(err)))
+      return { why: `${fetchedRef}: this clone has no origin to fetch it from` };
+    if ((await remoteHasBranch(repoRoot, name)) === false)
+      return { why: `${fetchedRef} is not a branch of the remote` };
+    return { infra: true, why: `could not fetch ${fetchedRef}: ${causeOf(err)}` };
+  }
+  const tip = await revParse(repoRoot, fetchedRef);
+  if (tip.sha !== undefined) return { sha: tip.sha, ref: fetchedRef };
+  if ((await remoteHasBranch(repoRoot, name)) === false)
+    return { why: `${fetchedRef} is not a branch of the remote` };
+  return {
+    why: `could not read ${fetchedRef} after fetching it (${oneLine(noSuchRef(tip.printed), 60)})`,
+  };
 }
 
 /**

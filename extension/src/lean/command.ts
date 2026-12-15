@@ -397,7 +397,10 @@ export function summarize(result: RunLeanResult, issue: number): string {
  * /work-cycle trust stamp their tool calls need there. The interactive command passes nothing.
  *
  * The run is seeded with the mainline sha (`leanSeed`) so the steps that read `ctx.run.baseSha`
- * have a base. The seed lands only on a NEW run: `runLean` ignores it when a state file exists,
+ * have a base. `--base <branch>` (the headless verb's `base` option) replaces the mainline as what
+ * the seed resolves: the fetched `origin/<branch>` only, and a branch the remote does not hold
+ * leaves the seed empty so `ready` refuses the run with that reason before any step of work.
+ * The seed lands only on a NEW run: `runLean` ignores it when a state file exists,
  * which is what keeps a resume on the commit its first round pinned.
  *
  * `timeoutMs` (the headless verb's `--timeout <minutes>`) is the THIRD input to the SAME deadline
@@ -413,7 +416,7 @@ export async function runWorkLean(
   issue: number,
   opts: LeanRunOpts & { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<{ summary: string; result: RunLeanResult }> {
-  const seed = await leanSeed(repoRoot);
+  const seed = await leanSeed(repoRoot, opts.base);
   const { callerMerge, unprepared, callerVerify, restart } = opts;
   const result = await runLean({
     repoRoot,

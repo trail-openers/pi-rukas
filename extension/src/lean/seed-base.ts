@@ -7,16 +7,25 @@
  */
 import type { LeanRun } from "./state.ts";
 
-/** The base fields of a run: the commit it builds on, and the ref that commit was read from. */
-export type LeanBase = Pick<LeanRun, "baseSha"> & { baseRef?: string };
+/** The base fields of a run: the commit it builds on, the ref that commit was read from, and — only
+ * for a run whose caller named a branch (`--base`) — the name it was given. */
+export type LeanBase = Pick<LeanRun, "baseSha"> & { baseRef?: string; callerBase?: string };
 
 /**
- * The seed's base pair as a first run carries it, and the one place that rule is written. The pair travels
+ * The seed's base fields as a first run carries them, and the one place that rule is written. The pair travels
  * together because the ref is the only record of WHERE the sha was read from, so a seed cannot carry one
- * without the other and no call site gets to split it.
+ * without the other and no call site gets to split it. The caller's named branch rides beside them for the
+ * same reason: the PR's target is part of what the base IS, and a later reader must not reconstruct it.
  */
-export function seededBase(seed: { baseRef?: string } | undefined, baseSha: string): LeanBase {
-  return seed?.baseRef === undefined ? { baseSha } : { baseSha, baseRef: seed.baseRef };
+export function seededBase(
+  seed: Pick<LeanRun, "baseRef" | "callerBase"> | undefined,
+  baseSha: string,
+): LeanBase {
+  return {
+    baseSha,
+    ...(seed?.baseRef === undefined ? {} : { baseRef: seed.baseRef }),
+    ...(seed?.callerBase === undefined ? {} : { callerBase: seed.callerBase }),
+  };
 }
 
 /**

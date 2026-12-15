@@ -183,6 +183,10 @@ async function pushHead(
  * A created PR is titled with the issue's WHOLE title, never cut, as the classic driver's PR and the lean
  * squash subject are: a cut title is a sentence that stops. It is an argv value, not markdown, so nothing in
  * it is escaped; only whitespace runs fold, because a title is one line.
+ *
+ * `baseBranch` is present only for a run started with `--base`: the PR then opens against that
+ * branch, stacking the work on the pull request it belongs to. A run nobody gave a base passes no
+ * base at all and the forge answers with the repository default, exactly as before.
  */
 async function openPr(
   f: PublishForge,
@@ -190,6 +194,7 @@ async function openPr(
   issue: number,
   body: () => Promise<string>,
   draft: boolean,
+  baseBranch?: string,
 ): Promise<NormalizedPullRequest> {
   const open = await listOpenPrs(f, branch);
   const found = open.find((pr) => pr.headRefName === branch);
@@ -202,7 +207,7 @@ async function openPr(
       branch,
       // Built only here: a reused PR keeps its creation body, so nothing is paid for it.
       await body(),
-      { draft },
+      { draft, ...(baseBranch === undefined ? {} : { baseBranch }) },
     );
     return { ...created, isDraft: await createdDraftState(f, created) };
   }
@@ -333,6 +338,10 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
       return text;
     },
     draft,
+    // Read off the RECORD, so a resumed run opens against the same branch its first
+    // round was given. The forge layer's `baseBranch` is a branch name, and this is
+    // the name as the caller named it; absent is the repository default.
+    ctx.run.callerBase,
   ).catch((err: unknown) => {
     // `openPr` already raises PublishInfraErrors whose text names the failure
     // (a rejected list, a refused re-draft); the prefix says what the operator

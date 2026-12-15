@@ -93,6 +93,12 @@ export interface PublishOpts extends PublishSeams, PublishRemoteSeeds {
   draft?: boolean;
   /** The issue title the fake forge reports. */
   issueTitle?: string;
+  /**
+   * The branch this run was given as its base (`--base`): the record carries it as `callerBase`
+   * beside `baseRef: origin/<branch>`, the shape a caller-seeded run has. Absent is an ordinary
+   * run, whose PR the forge opens against the repository default.
+   */
+  stackOn?: string;
 
   /** The fake forge's open PRs; `undefined` means "load none". */
   openPrs?: NormalizedPullRequest[];
@@ -295,6 +301,7 @@ export async function runPublish(o: PublishOpts): Promise<PublishRun> {
       models: { developer: "model-a", adversary: "model-b" },
       baseSha,
       branch,
+      ...(o.stackOn === undefined ? {} : { callerBase: o.stackOn, baseRef: `origin/${o.stackOn}` }),
     }),
     steps,
     counters: {

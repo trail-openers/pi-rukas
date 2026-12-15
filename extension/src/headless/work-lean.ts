@@ -86,6 +86,7 @@ import { leanResultDocument } from "./work-lean-result.ts";
  * flag that has none.
  */
 export const WORK_LEAN_FLAGS = [
+  "--base",
   "--json",
   "--merge",
   "--spec-intake",
@@ -97,6 +98,7 @@ export const WORK_LEAN_FLAGS = [
 ] as const;
 /** The flags that take one value. Published beside the bools for `--capabilities`. */
 export const WORK_LEAN_VALUE_FLAGS = [
+  "--base",
   "--merge",
   "--spec-intake",
   ...Object.values(CALLER_FLAGS),
@@ -105,7 +107,7 @@ export const WORK_LEAN_VALUE_FLAGS = [
 ] as const;
 
 export const USAGE =
-  "usage: work-lean <issue> [--json] [--restart | --continue-pr] [--timeout <minutes>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd with {file}>] [--verify-roster <cmd with {report}>] [--test-dir <dir> --test-glob <glob>]";
+  "usage: work-lean <issue> [--json] [--restart | --continue-pr] [--timeout <minutes>] [--base <branch>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd with {file}>] [--verify-roster <cmd with {report}>] [--test-dir <dir> --test-glob <glob>]";
 
 /** What a run is described by once its document is built. */
 export interface LeanRunOutcome {
@@ -124,6 +126,7 @@ export type RunLean = (
     unprepared?: Unprepared;
     callerVerify?: CallerVerify;
     restart?: boolean;
+    base?: string;
   },
 ) => Promise<LeanRunOutcome>;
 
@@ -381,6 +384,7 @@ async function runLeanPlan(
         ...(unprepared.value === undefined ? {} : { unprepared: unprepared.value }),
         ...(commands.value === undefined ? {} : { callerVerify: commands.value }),
         ...(plan.restart === true ? { restart: true } : {}),
+        ...(plan.base === undefined ? {} : { base: plan.base }),
       }),
     );
     if (!wellFormed(raw)) throw new Error("the run returned a malformed outcome");
