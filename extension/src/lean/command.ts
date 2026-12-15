@@ -99,6 +99,9 @@ export interface ReadyDeps {
     guards?: DerivedSpec["guards"],
     notConfigured?: boolean,
   ) => Promise<void>;
+  /** Why a DECISION reply may not be published; production is `replyPublishProblem`, a case
+   * injects the WITHHELD-shaped cause so its text can be driven to the trace. */
+  publishProblem?: (reply: string) => Promise<string | undefined>;
 }
 
 /** Production wiring: the real forge reads, the real config load, the real child. */
@@ -216,6 +219,7 @@ export async function readyOutcome(
     loadConfig: d.loadConfig,
     dispatch: d.dispatch,
     ...(d.arm === undefined ? {} : { arm: d.arm }),
+    ...(d.publishProblem === undefined ? {} : { publishProblem: d.publishProblem }),
   };
   const contract = await contractOf(repoRoot, issue, body, base, setup.config, derive);
   // The rows of every child the INTAKE paid for — the drafting child on a contract, and

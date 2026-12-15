@@ -57,7 +57,10 @@ for (const channel of ["forge", "host"] as const) {
     `${channel}: one rule per question, and the child's cost row is on the step`,
   );
   if (channel === "forge") {
-    assert([S1, S2, S3].every((s) => body.includes(s)), "forge: each question quotes its sentence");
+    assert(
+      [S1, S2, S3].every((s) => body.includes(s)),
+      "forge: each question quotes its sentence",
+    );
     assert(
       body.includes("issue body") && !body.includes("Fix the `pi-spec v1` block"),
       "forge: the comment says where to answer, not to fix a block the issue never had",
@@ -68,27 +71,106 @@ for (const channel of ["forge", "host"] as const) {
 // ── A list item, a line with no full stop and a sentence with "e.g." are each a sentence to quote.
 {
   const { run } = await drive(ask(["a?", "- Keep the header"], ["b?", `"${S2}"`]), "host");
-  assert(run.code === 11, `the issue's own layout does not refuse a true quote (${run.run.steps[0]?.outcome?.reason})`);
+  assert(
+    run.code === 11,
+    `the issue's own layout does not refuse a true quote (${run.run.steps[0]?.outcome?.reason})`,
+  );
 }
 
 // ── Every unusable DECISION reply is an infra handback at 10: no question reaches the issue as a refusal.
 const four = ask(["a?", S1], ["b?", S1], ["c?", S1], ["d?", S1]);
-for (const [tag, reply, why] of [
-  ["a quote the issue does not hold", ask(["which rows?", "Old rows go away."]), "not a sentence"],
-  ["a quote that is part of a sentence", ask(["which?", "drop old rows"]), "not a sentence"],
-  ["half of a wrapped sentence", ask(["which?", "writes one file per tenant."]), "not a sentence"],
-  ["two sentences as one quote", ask(["which?", `${S1} ${S2}`]), "not a sentence"],
-  ["a quoted heading", ask(["which?", "# Export"]), "not a sentence"],
-  ["an empty quote", ask(["which?", ""]), "not a sentence"],
-  ["no quote", "DECISION:\nQ: which?", "quote"],
-  ["four questions", four, "more than 3"],
-  ["no question", "DECISION:\n", "no question"],
-  ["an empty question", ask(["", S1]), "empty question"],
-  ["a question past the bound", ask([long(161, "?"), S1]), "longer than 160"],
-  ["a question, then prose", `${THREE}\nHope this helps.`, "unexpected line"],
-  ["a DECISION beside a broken spec", `${THREE}\n\`\`\`pi-spec v1\n{nope`, "no parsable"],
+for (const [tag, reply, why, expected] of [
+  [
+    "a quote the issue does not hold",
+    ask(["which rows?", "Old rows go away."]),
+    "not a sentence",
+    "the spec-derive child's reply is refused: a quote that is not a sentence of the issue",
+  ],
+  [
+    "a quote that is part of a sentence",
+    ask(["which?", "drop old rows"]),
+    "not a sentence",
+    "the spec-derive child's reply is refused: a quote that is not a sentence of the issue",
+  ],
+  [
+    "half of a wrapped sentence",
+    ask(["which?", "writes one file per tenant."]),
+    "not a sentence",
+    "the spec-derive child's reply is refused: a quote that is not a sentence of the issue",
+  ],
+  [
+    "two sentences as one quote",
+    ask(["which?", `${S1} ${S2}`]),
+    "not a sentence",
+    "the spec-derive child's reply is refused: a quote that is not a sentence of the issue",
+  ],
+  [
+    "a quoted heading",
+    ask(["which?", "# Export"]),
+    "not a sentence",
+    "the spec-derive child's reply is refused: a quote that is not a sentence of the issue",
+  ],
+  [
+    "an empty quote",
+    ask(["which?", ""]),
+    "not a sentence",
+    "the spec-derive child's reply is refused: a quote that is not a sentence of the issue",
+  ],
+  [
+    "no quote",
+    "DECISION:\nQ: which?",
+    "quote",
+    "the spec-derive child's reply is refused: a question with no quote on the next line",
+  ],
+  [
+    "four questions",
+    four,
+    "more than 3",
+    "the spec-derive child's reply is refused: more than 3 questions",
+  ],
+  [
+    "no question",
+    "DECISION:\n",
+    "no question",
+    "the spec-derive child's reply is refused: no question",
+  ],
+  [
+    "an empty question",
+    ask(["", S1]),
+    "empty question",
+    "the spec-derive child's reply is refused: an empty question",
+  ],
+  [
+    "a question past the bound",
+    ask([long(161, "?"), S1]),
+    "longer than 160",
+    "the spec-derive child's reply is refused: a question longer than 160 characters",
+  ],
+  [
+    "a question, then prose",
+    `${THREE}\nHope this helps.`,
+    "unexpected line",
+    "the spec-derive child's reply is refused: unexpected line: Hope this helps.",
+  ],
+  // The child's live line reaches the parser's own clip: `inert` runs on the line there,
+  // but the message the seam writes carries the WHOLE refusal sentence, and the parser's
+  // clip leaves `https://` un-redacted (the scheme needs the seam's own redactSecrets to
+  // fall). The trace must equal this look-alike sentence exactly; a reverted seam leaks
+  // the raw `@`/`#` and the credential-bearing scheme, and fails equality and LIVE alike.
+  [
+    "a question, then a live line",
+    `${THREE}\n@HIDDEN https://u:hunter2secret@h.example/x closes #1`,
+    "unexpected line",
+    "the spec-derive child's reply is refused: unexpected line: ＠HIDDEN https［REDACTED］ closes ＃1",
+  ],
+  [
+    "a DECISION beside a broken spec",
+    `${THREE}\n\`\`\`pi-spec v1\n{nope`,
+    "no parsable",
+    "the spec-derive child returned no parsable pi-spec v1 block",
+  ],
 ] as const) {
-  const { run, doc, comments, specs } = await drive(reply, "forge");
+  const { run, doc, comments, specs, stderr } = await drive(reply, "forge");
   const reason = run.run.steps[0]?.outcome?.reason ?? "";
   assert(
     run.state === "handed-back" &&
@@ -101,6 +183,79 @@ for (const [tag, reply, why] of [
   assert(
     specs.length === 0 && !comments.some((c) => c.includes("is not ready to build from")),
     `${tag}: …and neither a spec nor a not-ready comment is posted`,
+  );
+  // The same reply's refusal trace on stderr: the child's text may reach it only in
+  // look-alike form. The LIVE characters are judged after the product's own
+  // `lean/spec-derive #N stage: ` prefix (the prefix carries the issue's `#`); the
+  // trace must equal the sentence `inert` leaves — driver-written causes pass through
+  // it unchanged, so the equality is stable, and a live form in the child's text is
+  // the one thing a reverted seam puts back. Red before the fix on the rows whose
+  // child text carries live markup.
+  const hit = stderr
+    .join("")
+    .split("\n")
+    .find((l) => l.includes("WARN lean/spec-derive"));
+  const trace = hit === undefined ? "" : hit.slice(hit.indexOf(": ") + 2);
+  assert(
+    trace !== "" && trace === expected && !/[@#\[\]<>]/u.test(trace) && !trace.includes("@HIDDEN"),
+    `${tag}: …and the refusal trace on stderr carries no live form (${JSON.stringify(trace)})`,
+  );
+}
+
+// ── A raw leak into the run's log: the dispatch throw's message carries the child's
+// bytes un-inerted (the parser never sees a dispatch that failed), so the live `@`, the
+// live scheme and both credentials sit in the line the seam writes. Before the fix they
+// reach stderr in their own spelling; after it, inert's look-alikes stand in and
+// redactSecrets — which runs first — has taken the credential.
+{
+  const token = `ghp_${"a1B2".repeat(9)}`;
+  const { stderr } = await drive(THREE, "forge", undefined, {
+    denylist: "",
+    dispatch: () =>
+      Promise.reject(
+        new Error(
+          `child died before answering: @HIDDEN https://u:hunter2secret@h.example/x (${token})`,
+        ),
+      ),
+  });
+  const hit = stderr
+    .join("")
+    .split("\n")
+    .find((l) => l.includes("WARN lean/spec-derive"));
+  const trace = hit === undefined ? "" : hit.slice(hit.indexOf(": ") + 2);
+  assert(
+    trace !== "" &&
+      trace.includes("could not be run") &&
+      !/[@#\[\]<>]/u.test(trace) &&
+      !trace.includes("@HIDDEN") &&
+      !trace.includes("hunter2secret") &&
+      !trace.includes(token),
+    `the dispatch throw leaves no live form on the trace (${JSON.stringify(trace)})`,
+  );
+}
+
+// ── The `unposted` arm is a consumer of the same seam: a failed post traces what the
+// post seam threw, and the derived contract's own text rides in it. The row drives the
+// forge channel (the host channel posts nothing), so the run reaches the post at all.
+{
+  const token = `ghp_${"a1B2".repeat(9)}`;
+  const { stderr } = await drive(deriveReply(["x returns 1"]), "forge", undefined, {
+    denylist: "",
+    postProblem: `gh refused the comment quoting @HIDDEN #1 https://u:hunter2secret@h.example/x (${token})`,
+  });
+  const hit = stderr
+    .join("")
+    .split("\n")
+    .find((l) => l.includes("unposted: gh refused the comment quoting"));
+  const trace = hit === undefined ? "" : hit.slice(hit.indexOf("unposted: "));
+  assert(
+    trace ===
+      "unposted: gh refused the comment quoting ＠HIDDEN ＃1 https［REDACTED］ (［REDACTED］)" &&
+      !/[@#\[\]<>]/u.test(trace) &&
+      !trace.includes("@HIDDEN") &&
+      !trace.includes("hunter2secret") &&
+      !trace.includes(token),
+    `the unposted arm traces its cause inert (${JSON.stringify(trace)})`,
   );
 }
 
@@ -127,14 +282,14 @@ for (const reply of [
 // or the host's handoff body — so the reason must survive to whatever the reporting step says.
 {
   // Eleven criteria is more than the derive budget and maps to size L, which readiness refuses.
-  const many = deriveReply(Array.from({ length: 11 }, (_, i) => `criterion ${String(i + 1)} holds`));
+  const many = deriveReply(
+    Array.from({ length: 11 }, (_, i) => `criterion ${String(i + 1)} holds`),
+  );
   for (const channel of ["forge", "host"] as const) {
     const { run, doc, comments } = await drive(many, channel);
     const stepReason = run.run.steps[0]?.outcome?.reason ?? "";
     assert(
-      run.state === "handed-back" &&
-        run.code === 10 &&
-        run.run.steps[0]?.outcome?.kind === "infra",
+      run.state === "handed-back" && run.code === 10 && run.run.steps[0]?.outcome?.kind === "infra",
       `${channel}: a size-L derive refusal hands back at exit 10 (${run.state}/${String(run.code)})`,
     );
     assert(
@@ -148,8 +303,7 @@ for (const reply of [
       stamped.includes("size L") && stamped.includes("split"),
       `${channel}: the run's stamped reason carries it, not just the step (${stamped})`,
     );
-    const body =
-      channel === "forge" ? comments.join("\n") : ((doc.handoff?.body ?? "") as string);
+    const body = channel === "forge" ? comments.join("\n") : ((doc.handoff?.body ?? "") as string);
     assert(
       body.includes("size L") && body.includes("split"),
       `${channel}: the reader's text carries the refusal, not the generic fallback (${body.slice(0, 120)})`,
@@ -181,14 +335,11 @@ for (const reply of [
   for (const channel of ["forge", "host"] as const) {
     const { run, doc, comments } = await drive(reply, channel, hiddenIssue, { denylist: "" });
     assert(
-      run.state === "handed-back" &&
-        run.code === 10 &&
-        run.run.steps[0]?.outcome?.kind === "infra",
+      run.state === "handed-back" && run.code === 10 && run.run.steps[0]?.outcome?.kind === "infra",
       `${channel}: the hidden-text size-L refusal hands back at exit 10 (${run.state}/${String(run.code)})`,
     );
     // SINK 1 — the posted comment (forge) / the host's handoff body.
-    const body =
-      channel === "forge" ? comments.join("\n") : ((doc.handoff?.body ?? "") as string);
+    const body = channel === "forge" ? comments.join("\n") : ((doc.handoff?.body ?? "") as string);
     assert(
       !body.includes(tok),
       `${channel}: the reader's text leaks no hidden token (${body.slice(0, 200)})`,
