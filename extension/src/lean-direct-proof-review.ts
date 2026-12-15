@@ -40,6 +40,7 @@
  * off: with the switch not at `"1"`, or with nothing blocking, the record is the disclose-only one
  * above.
  */
+import { preChildReads } from "./lean-direct-adopt-gate.ts";
 import { type ProofFacts, proofReviewRange } from "./lean-direct-certificate-read.ts";
 import {
   boundClause,
@@ -80,8 +81,7 @@ import {
   sweepScratch,
   trackedAt,
 } from "./lean-direct-proof-review-tree.ts";
-import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
-import { runConfig } from "./lean-unprepared.ts";
+import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -105,8 +105,14 @@ import { worktreePath } from "./worktree.ts";
 export const PROOF_REVIEWER_ROLE = "proof-reviewer";
 
 /**
- * The review step on a direct-only run with the switch on, or `undefined` for every other run, which
- * the caller then reviews as before. `facts` is filled on the way for the shadow certificate, and read
+ * The review step on a run the proof review covers — a delivered direct head, or an adopted one
+ * (#3041) — or `undefined` for every other run, which the caller then reviews as before. An
+ * adopted run's head came from the seeded `adopted` verdict rather than a delivered direct step,
+ * and the land readers already judge that head by the SAME certificate rules, so the proof review
+ * and the certificate's reads belong to it as they do to a direct run: an adoption that could not
+ * reach `certify()` could never earn the merge.
+ *
+ * `facts` is filled on the way for the shadow certificate, and read
  * by nothing here.
  */
 export async function directProofReview(
@@ -114,21 +120,20 @@ export async function directProofReview(
   deps: ReviewDeps,
   facts: ProofFacts = {},
 ): Promise<Outcome | undefined> {
-  if (!isDirectOnlyRun(ctx.steps)) return undefined;
+  if (!(isDirectOnlyRun(ctx.steps) || isAdoptedRun(ctx.steps))) return undefined;
   const { repoRoot, issue } = ctx;
   const branch = specifyBranch(ctx.run.branch, issue);
   const base = ctx.run.baseSha;
   await assertReviewEntry({ repoRoot, branch, base, exec: deps.exec });
-  const read = await deps.loadConfig(repoRoot, base).catch((err: unknown) => {
-    throw new ReviewInfraError(`could not load the project config: ${(err as Error).message}`);
-  });
-  const config = runConfig(ctx.steps, read);
-  const issueBody = await deps.fetchIssueBody(repoRoot, issue).catch((err: unknown) => {
-    throw new ReviewInfraError(`could not read the issue: ${(err as Error).message}`);
-  });
+  // The reads every arm makes before any child is bought — the config at the base, the issue body,
+  // and for an adoption the executed gate over the head (#3041), this review's own executed
+  // evidence, taken before a child is bought: `lean-direct-adopt-gate.ts`.
+  const pre = await preChildReads(ctx, deps, base);
+  const { config, issueBody } = pre;
   const rows: DispatchUsageRow[] = [];
   const head = await reviewedHead(deps, repoRoot, branch, rows);
   Object.assign(facts, { head, issueBody, autoMerge: config.autoMerge });
+  if (pre.gateRun !== undefined) facts.gateRun = pre.gateRun;
   // A head an earlier attempt of this step pushed, and may have died before saving.
   const saved = ctx.steps.find((s) => s.key === ctx.stepKey)?.progress?.directMoved?.head;
   if (head !== (saved ?? newestDecided(ctx.steps, "direct")?.outcome?.directHead))

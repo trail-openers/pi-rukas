@@ -82,6 +82,30 @@ assert(
   );
 }
 
+// ── `--unprepared draft` excuses the BUILD's gate; an adoption has no build to excuse, so the
+// parser refuses the pair. The argv orders each value's own token: a parser that let one flag
+// consume the other's value would plan a run instead of refusing (#3041 AC3).
+{
+  const unpreparedFirst = planLeanVerb(["7", "--unprepared", "draft", "--adopt", "abc123"]);
+  assert(
+    unpreparedFirst.refusal !== undefined &&
+      unpreparedFirst.refusal.exitCode === EXIT.refused &&
+      unpreparedFirst.adopt === undefined &&
+      unpreparedFirst.unprepared === undefined &&
+      String(unpreparedFirst.refusal.doc?.error?.message ?? "").includes("--unprepared"),
+    `--unprepared before --adopt is refused at 40, naming the exclusion (${JSON.stringify(unpreparedFirst).slice(0, 200)})`,
+  );
+  const adoptFirst = planLeanVerb(["7", "--adopt", "abc123", "--unprepared", "draft"]);
+  assert(
+    adoptFirst.refusal !== undefined &&
+      adoptFirst.refusal.exitCode === EXIT.refused &&
+      adoptFirst.adopt === undefined &&
+      adoptFirst.unprepared === undefined &&
+      String(adoptFirst.refusal.doc?.error?.message ?? "").includes("--unprepared"),
+    `--adopt before --unprepared is refused at 40, naming the exclusion (${JSON.stringify(adoptFirst).slice(0, 200)})`,
+  );
+}
+
 // ── The verb: --adopt reaches the engine entry as a run option; it is not the continue-pr path.
 {
   let seenOpts: Record<string, unknown> | undefined;

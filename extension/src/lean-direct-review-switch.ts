@@ -96,7 +96,7 @@ const BOUND_CUT =
  * is a draft instead of landed. An errored review keeps the causes the log already gives.
  */
 export function directReviewCause(steps: readonly Step[], onOrigin?: string): string | undefined {
-  if (!isDirectOnlyRun(steps)) return undefined;
+  if (!(isDirectOnlyRun(steps) || isAdoptedRun(steps))) return undefined;
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const kind = review?.outcome?.kind;
   const reason = review?.outcome?.reason ?? "";

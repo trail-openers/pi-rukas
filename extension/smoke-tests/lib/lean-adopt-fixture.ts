@@ -27,6 +27,7 @@ import { leanStateFile, loadRun } from "../../src/lean/state.ts";
 import type { LeanRun } from "../../src/lean/state.ts";
 import { gitTestEnv } from "./git-test-env.ts";
 import { e2eAgentEndLine } from "./lean-direct-e2e-seats.ts";
+import { _resetPiVersionProbe } from "../../src/pi-version-probe.ts";
 import { writeFakeForge } from "./lean-land-fake-forge.ts";
 
 export interface AdoptDrive {
@@ -48,6 +49,9 @@ export interface AdoptRig {
   /** `.worktrees/lean-<issue>` — the tree the run owns. */
   wt: string;
   forge: ReturnType<typeof writeFakeForge>;
+  /** The stub `pi` every seat answers from; a row that arms a different seat replaces it through
+   *  the per-call env (`PI_ENSEMBLE_PI_BIN`). */
+  piStub: string;
   verb: (argv: string[], env?: Record<string, string | undefined>) => Promise<AdoptDrive>;
   /** `git rev-parse HEAD` in the run's worktree, `""` when no tree is there. */
   wtHead: () => string;
@@ -102,6 +106,16 @@ export async function adoptRig(opts: {
   dirty?: string;
   gateFile?: boolean;
   body?: string;
+  /** Committed at the BASE: the project's `.pi/work.json` (the plain rig commits the bare
+   *  `{version: 1}`, which every start without `--adopt` refuses as a setup fault). */
+  workJson?: string;
+  /** Extra `path → contents` committed at the BASE beside the config — the rows whose gate must
+   *  execute something keep their suite's bytes in the base, where the gate's legs run them. */
+  baseFiles?: Record<string, string>;
+  /** The forge's `issue view` answers this instead of the spec body — a broken read, so a row can
+   *  drive the shape of an issue the run cannot read (the fake forge's own unknown-command refusal
+   *  is the shape a forge failure reaches the run as). */
+  issueFails?: boolean;
 }): Promise<AdoptRig> {
   const issue = opts.issue ?? 7;
   const root = mkdtempSync(path.join(tmpdir(), "lean-adopt-rig-"));
@@ -110,7 +124,15 @@ export async function adoptRig(opts: {
   mkdirSync(repoRoot, { recursive: true });
   runGit(repoRoot, ["init", "-q", "-b", "main"]);
   mkdirSync(path.join(repoRoot, ".pi"), { recursive: true });
-  writeFileSync(path.join(repoRoot, ".pi", "work.json"), JSON.stringify({ version: 1 }));
+  writeFileSync(
+    path.join(repoRoot, ".pi", "work.json"),
+    opts.workJson ?? JSON.stringify({ version: 1 }),
+  );
+  for (const [rel, text] of Object.entries(opts.baseFiles ?? {})) {
+    const target = path.join(repoRoot, rel);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, text);
+  }
   writeFileSync(path.join(repoRoot, "a.ts"), "export const a = 1;\n");
   runGit(repoRoot, ["add", "-A"]);
   runGit(repoRoot, ["commit", "-q", "-m", "base"]);
@@ -147,6 +169,7 @@ export async function adoptRig(opts: {
 
   const bin = mkdtempSync(path.join(root, "bin-"));
   const forge = writeFakeForge(bin, { origin, branch, issueBody: opts.body ?? ADOPT_SPEC_BODY });
+  if (opts.issueFails === true) forge.patch({ issueBody: "__issueFails" });
   // A stub `pi` that answers every seat with a clean RPC line and writes nothing: an adoption run
   // should never buy a model, and any prompt reaching this stub is visible in `prompts()`.
   const pi = path.join(bin, "pi-stub");
@@ -193,6 +216,7 @@ export async function adoptRig(opts: {
     commits,
     adoptedHead,
     wt,
+    piStub: pi,
     forge,
     wtHead: () => {
       try {
@@ -234,6 +258,16 @@ export async function adoptRig(opts: {
         stderr += String(chunk);
         return true;
       }) as typeof process.stderr.write;
+      // A row's gate runs the project's commands through THIS process, and the driver's env
+      // drops every knob from them — including `PATH`, which a test harness may hold a row's
+      // runner in. The record the row arms is restored here for the length of the call, the way
+      // a host's own `PATH` always is in a run that came from a terminal.
+      const savedPath = process.env.PATH;
+      if (base.PATH !== undefined) process.env.PATH = base.PATH;
+      // A row that arms a seat with its own `pi` answers from a file the row writes; the binary
+      // resolution every child spawn makes is cached per process, so an earlier row's seat would
+      // be the one this row's child ran — and its own reply would never reach the review.
+      _resetPiVersionProbe();
       set(env);
       try {
         const ctx = {
@@ -241,8 +275,15 @@ export async function adoptRig(opts: {
           host: { sendUserMessage: (t: string) => void said.push(t) },
         } as never;
         const out = await runWorkLeanVerb(argv, ctx);
+        // The record of the issue THIS call ran, read from the argv the verb was given — not the
+        // rig's first call's issue: a row that drives a second issue in the same rig reads that
+        // issue's own log back, and a row that reads one issue's record would replay another's.
+        const called = Number.parseInt(argv[0] ?? "", 10);
+        const recordIssue = Number.isInteger(called) && called > 0 ? called : issue;
         const run = (
-          existsSync(leanStateFile(repoRoot, issue)) ? loadRun(repoRoot, issue) : undefined
+          existsSync(leanStateFile(repoRoot, recordIssue))
+            ? loadRun(repoRoot, recordIssue)
+            : undefined
         ) as LeanRun | undefined;
         return {
           code: out.exitCode,
@@ -255,6 +296,7 @@ export async function adoptRig(opts: {
         };
       } finally {
         process.stderr.write = write;
+        process.env.PATH = savedPath;
         set(before);
       }
     },
