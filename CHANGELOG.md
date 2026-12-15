@@ -8,6 +8,14 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [1.3.1](https://github.com/trail-openers/pi-rukas/compare/v1.3.0...v1.3.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **lean:** an adopted head earns the merge through certify() ([#3044](https://github.com/trail-openers/pi-rukas/issues/3044)) ([24b366e](https://github.com/trail-openers/pi-rukas/commit/24b366e312ed21a4102367433776ffda2828092c))
+* **lean:** keep the threw cause and refuse an inconsistent truncation pair ([#3039](https://github.com/trail-openers/pi-rukas/issues/3039)) ([1a38c74](https://github.com/trail-openers/pi-rukas/commit/1a38c7468cbe80e0d86aa560d044cb8cc97781ee))
+
 ## [1.3.0](https://github.com/trail-openers/pi-rukas/compare/v1.2.3...v1.3.0) (2026-12-15)
 
 
