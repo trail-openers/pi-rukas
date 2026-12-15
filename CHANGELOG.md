@@ -8,6 +8,21 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [1.3.0](https://github.com/trail-openers/pi-rukas/compare/v1.2.3...v1.3.0) (2026-12-15)
+
+
+### Features
+
+* **forge:** Work-Order line on created PRs when the container names one ([#3034](https://github.com/trail-openers/pi-rukas/issues/3034)) ([f466f28](https://github.com/trail-openers/pi-rukas/commit/f466f283bc04cbd047cb9dd86d47534a188f2a03))
+* **lean:** --base stacks a work-lean run on a caller-named branch ([#3030](https://github.com/trail-openers/pi-rukas/issues/3030)) ([1363ca9](https://github.com/trail-openers/pi-rukas/commit/1363ca94a2fd5dc87d42ec6a408b4cd1a6cbfcb0))
+* **lean:** work-lean --adopt adopts an existing head or stop-salvage ref ([#3035](https://github.com/trail-openers/pi-rukas/issues/3035)) ([1484923](https://github.com/trail-openers/pi-rukas/commit/14849237aa338c024e19a4ba320b6d6227499bb7))
+* **verify:** the gate's event names the commit it ran on ([84ee50c](https://github.com/trail-openers/pi-rukas/commit/84ee50c716d3792f5fe069d555b9b10ae05a8b1b))
+
+
+### Bug Fixes
+
+* **lean:** name the real cause when a direct run falls through ([#3037](https://github.com/trail-openers/pi-rukas/issues/3037)) ([88320f8](https://github.com/trail-openers/pi-rukas/commit/88320f891268edae2ced7bf4e2a7a2ad2338e05b))
+
 ## [1.2.3](https://github.com/trail-openers/pi-rukas/compare/v1.2.2...v1.2.3) (2026-12-15)
 
 
