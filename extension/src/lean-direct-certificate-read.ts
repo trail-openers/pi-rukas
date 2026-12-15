@@ -159,7 +159,9 @@ export async function gatherCertificate(
   // (`facts.gateRun`, #3041), and a head no gate of the run executed over stays withheld — the
   // certificate's evidence is the run's own, never the caller's.
   const moved = fix !== undefined && fix.head !== facts.head;
-  const read = recordOf(moved ? fix.gate : (direct?.directVerify ?? facts.gateRun));
+  // A `direct` step's record answers first, even when it is null — a present-but-null record is
+  // unreadable, not absent; only a run with no direct step reaches for the adopted gate reading.
+  const read = recordOf(moved ? fix.gate : direct ? direct.directVerify : facts.gateRun);
   const gate = read === "unreadable" ? undefined : read;
   const git = (cwd: string, argv: string[]) => gitQuiet(deps.exec, cwd, argv);
   const worktree = await git(specifyWorktreePath(repoRoot, issue), ["rev-parse", "HEAD"]);
