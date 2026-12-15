@@ -91,24 +91,20 @@ export async function beginVerifyRun(
 ): Promise<VerifyStartedEvent | undefined> {
   const command = await verifyCmdFor(ctx.repoRoot);
   if (command === undefined) return undefined;
-  // The run's identity is what HEAD holds NOW, at the instant the gate
-  // starts — the raw executor reads it, never the fast-tier wrapper (the same
-  // rule the tree-identity reads follow). `finishVerifyRun` mirrors these
-  // values: re-reading at the end would let a commit made during the gate
-  // retag a result that judged the code the gate actually ran. The
-  // consolidated target's tree is repoRoot (a worktree target would read
-  // from its own path).
-  const gitRead: DriverExecFn = ctx.verifyExecFn ?? execp;
-  const commit = await readGitId(gitRead, ctx.repoRoot, "git rev-parse HEAD");
-  const tree = await readGitId(gitRead, ctx.repoRoot, "git rev-parse HEAD^{tree}");
+  // NO commit/tree here: at this instant the tree the consolidated command
+  // runs against does not exist yet — the probe builds it at repoRoot
+  // (checkout of the cycle base, `cherry-pick --no-commit` of the
+  // workstreams' commits). A HEAD read of the root's checkout would name the
+  // mainline the gate never ran on, the same claim-about-content
+  // `work-driver-verify-tree.ts` refuses to make. The identity therefore
+  // binds at the finish, from the value the probe itself proved — see
+  // `provenVerifyIdentity` — and stays ABSENT where nothing was proven.
   const started: VerifyStartedEvent = {
     kind: "verify-started",
     at: Date.now(),
     step,
     command,
     target: { kind: "consolidated" },
-    ...(commit !== undefined ? { commit } : {}),
-    ...(tree !== undefined ? { tree } : {}),
   };
   try {
     await persistCycle(ctx, appendEvent(state, started));
@@ -118,13 +114,53 @@ export async function beginVerifyRun(
   return started;
 }
 
+/**
+ * The identity the develop gate may NAME for the run it just finished.
+ *
+ * The consolidated command judges the probe's tree, which only the probe
+ * itself can identify: `skipped` is the value `consolidatedVerifySkip`
+ * compared and proved equal to the tree the per-worktree verify passed on
+ * (`#1240`), carried to the caller as `consolidatedVerifySkipped`. Its
+ * `treeHash` is the honest `tree`; the `commit` is read from that verified
+ * worktree and kept ONLY while its HEAD is exactly that tree, so every named
+ * commit is one whose content the run judged. `undefined` — no proven skip,
+ * because the probe ran the command itself against the uncommitted
+ * cherry-pick index (there is no commit to name) or because the identity
+ * could not be read — means the event names NOTHING, never the root's
+ * checkout HEAD. The raw executor reads it, never the fast-tier wrapper (the
+ * same rule the tree-identity reads follow).
+ */
+export async function provenVerifyIdentity(
+  ctx: CycleContext,
+  skipped: AlreadyVerifiedTree | undefined,
+): Promise<{ commit?: string; tree: string } | undefined> {
+  if (skipped === undefined) return undefined;
+  const gitRead: DriverExecFn = ctx.verifyExecFn ?? execp;
+  const headTree = await readGitId(gitRead, skipped.worktree, "git rev-parse HEAD^{tree}");
+  const commit =
+    headTree === skipped.treeHash
+      ? await readGitId(gitRead, skipped.worktree, "git rev-parse HEAD")
+      : undefined;
+  return { tree: skipped.treeHash, ...(commit !== undefined ? { commit } : {}) };
+}
+
 /** #1415 — the bracket for one gate run: its start and how it ended. */
 export function finishVerifyRun(
   started: VerifyStartedEvent | undefined,
   ok: boolean,
+  proven?: { commit?: string; tree: string },
 ): VerifyRunEventFragment[] {
   if (started === undefined) return [];
   const at = Date.now();
+  // The identity binds HERE, from the value the probe proved, not at the
+  // start: it cannot be known until the probe has built and compared its
+  // tree. Both halves of the pair get the same proven values (the started
+  // object is the one the caller appends at the early-persisted log index,
+  // so setting the fields here keeps the halves agreeing). A commit made
+  // during or after the run cannot move the identity of the tree judged; an
+  // unproven run names nothing.
+  if (proven?.tree !== undefined) started.tree = proven.tree;
+  if (proven?.commit !== undefined) started.commit = proven.commit;
   return [
     started,
     {
@@ -133,8 +169,6 @@ export function finishVerifyRun(
       step: started.step,
       command: started.command,
       target: started.target,
-      // Mirrored from the start, not re-read: a commit made during the gate
-      // must not move the identity of the run that judged the earlier tree.
       ...(started.commit !== undefined ? { commit: started.commit } : {}),
       ...(started.tree !== undefined ? { tree: started.tree } : {}),
       status: ok ? "success" : "failure",

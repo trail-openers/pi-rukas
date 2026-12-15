@@ -50,8 +50,10 @@ export const NDJSON_STABLE_FIELDS = {
   // reading the host's log) can see the gate running instead of watching an
   // unexplained ~22-minute gap. `command`, `step` and `at` are the identity of
   // the run; `ms`/`status` on the completion are the answer. `commit` and
-  // `tree` name the code that answer is about, read at gate start and
-  // mirrored to the completion; they are absent when git cannot read HEAD.
+  // `tree` name the code that answer is about: the tree the consolidated
+  // probe proved equal to the tree that passed, and the commit whose HEAD is
+  // exactly that tree — what the probe proved, never the root's checkout
+  // HEAD; absent when it ran the command against an uncommitted tree.
   "verify-started": ["step", "command", "at", "commit", "tree"],
   // `ok` is the 0.13.0 stable field; `status` was added beside it (#1613).
   "verify-completed": ["step", "command", "ok", "status", "ms", "at", "commit", "tree"],

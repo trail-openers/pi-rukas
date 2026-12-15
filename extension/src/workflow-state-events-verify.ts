@@ -101,13 +101,19 @@ export type VerifyStartedEvent = {
   /** The tree the command is about to run against. */
   target: VerifyTarget;
   /**
-   * The commit the command runs on, read from the target tree the instant the
-   * gate starts: a verdict then counts for THAT commit only. Absent — never
-   * guessed — when git cannot read HEAD, so silence stays distinguishable
-   * from a value.
+   * The commit whose content this run judged: read from the verified
+   * worktree and named ONLY while its HEAD is exactly `tree` — a verdict
+   * then counts for THAT commit only. Absent — never guessed — when the
+   * probe ran the command itself against an uncommitted tree or git cannot
+   * read it, so silence stays distinguishable from a value.
    */
   commit?: string;
-  /** The tree object id of `commit` (`HEAD^{tree}`), read at the same instant. */
+  /**
+   * The tree object id the consolidated probe proved equal to the tree the
+   * per-worktree verify passed on (`#1240`) — the code this run judged.
+   * Bound with the completion, where the proof exists, and mirrored onto
+   * both halves of the pair.
+   */
   tree?: string;
   tier?: VerifyTier;
   /** True for the #782 single bounded re-run of the SAME command. */
@@ -138,13 +144,14 @@ export type VerifyCompletedEvent = {
   /** The tree the command ran against. */
   target: VerifyTarget;
   /**
-   * The commit the run judged — MIRRORED from its `verify-started`, never
-   * re-read here: a commit made during or after the gate must not move the
-   * identity a finished run already named. Absent beside an absent
+   * The commit whose content the run judged — MIRRORED from its
+   * `verify-started`, bound once from the probe's proof at the finish: a
+   * commit made during or after the gate must not move the identity a
+   * finished run already named. Absent beside an absent
    * `verify-started.commit`.
    */
   commit?: string;
-  /** The tree object id of `commit`, mirrored from its `verify-started`. */
+  /** The tree object id the probe proved, mirrored from its `verify-started`. */
   tree?: string;
   tier?: VerifyTier;
   status: VerifyStatus;
@@ -201,9 +208,9 @@ export type VerifyRunArgs = {
   step: WorkStep;
   command: string;
   target: VerifyTarget;
-  /** The commit the run is about, as read when the gate started. */
+  /** The commit whose content the run judged — see `VerifyStartedEvent.commit`. */
   commit?: string;
-  /** The tree object id of `commit`. */
+  /** The tree object id the probe proved — see `VerifyStartedEvent.tree`. */
   tree?: string;
   tier?: VerifyTier;
   retried?: boolean;
@@ -215,8 +222,8 @@ export type VerifyRunArgs = {
  * A factory (rather than two literals at each emit site) so a `started` and
  * its `completed` can never disagree on `step`, `command`, `target`, `tier`,
  * `retried`, `commit` or `tree` — the fields a reader matches them on, the
- * last two captured once at gate start so a commit made during the run cannot
- * retag its result — and so the optional fields stay ABSENT rather than
+ * last two bound once from the probe's proof so a commit made during the run
+ * cannot retag its result — and so the optional fields stay ABSENT rather than
  * `undefined`-present, which is what lets a pre-#1415 reader and a post-#1415
  * reader render the same object byte-for-byte. `ms` is supplied by the caller
  * that timed the exec.

@@ -21,7 +21,11 @@ import { mergeBaseHealthReport } from "./work-driver-verify-base-health-channels
 import { verifyCmdFor } from "./work-driver-verify-cmd.ts";
 import type { ProvenanceDisclosureSink } from "./work-driver-verify-develop-provenance.ts";
 import { verifyDevelopOutcome } from "./work-driver-verify-develop.ts";
-import { beginVerifyRun, finishVerifyRun } from "./work-driver-verify-events.ts";
+import {
+  beginVerifyRun,
+  finishVerifyRun,
+  provenVerifyIdentity,
+} from "./work-driver-verify-events.ts";
 import type { DevelopGateRecord } from "./work-driver-verify-gate-reuse.ts";
 import { armVerifyHeartbeat } from "./work-driver-verify-heartbeat.ts";
 import type { VerifyStepOutcomeResult } from "./work-driver-verify-pr17-result.ts";
@@ -327,7 +331,13 @@ export async function verifyStepOutcome(
       stopHeartbeat();
     }
     const flakeRecovered = flakeEvidenceTail !== undefined;
-    const verifyEvents = finishVerifyRun(verifyStarted, failures.length === 0);
+    // #3027 — the identity binds to what the probe proved (see
+    // `provenVerifyIdentity`), never the root's checkout HEAD.
+    const verifyEvents = finishVerifyRun(
+      verifyStarted,
+      failures.length === 0,
+      await provenVerifyIdentity(ctx, consolidatedVerifySkipped),
+    );
     return {
       ok: failures.length === 0,
       failures,
