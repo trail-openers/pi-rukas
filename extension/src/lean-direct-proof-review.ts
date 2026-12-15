@@ -1,4 +1,4 @@
-import { adoptGateRun } from "./lean-direct-adopt-gate.ts";
+import { preChildReads } from "./lean-direct-adopt-gate.ts";
 /**
  * lean-direct-proof-review — on a direct-only run, `review` is ONE test-grounded reviewer whose
  * checks the driver runs. The review itself only discloses; what it proves may go to a fix loop.
@@ -82,7 +82,6 @@ import {
   trackedAt,
 } from "./lean-direct-proof-review-tree.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
-import { runConfig } from "./lean-unprepared.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -126,21 +125,15 @@ export async function directProofReview(
   const branch = specifyBranch(ctx.run.branch, issue);
   const base = ctx.run.baseSha;
   await assertReviewEntry({ repoRoot, branch, base, exec: deps.exec });
-  const read = await deps.loadConfig(repoRoot, base).catch((err: unknown) => {
-    throw new ReviewInfraError(`could not load the project config: ${(err as Error).message}`);
-  });
-  const config = runConfig(ctx.steps, read);
-  const issueBody = await deps.fetchIssueBody(repoRoot, issue).catch((err: unknown) => {
-    throw new ReviewInfraError(`could not read the issue: ${(err as Error).message}`);
-  });
+  // The reads every arm makes before any child is bought — the config at the base, the issue body,
+  // and for an adoption the executed gate over the head (#3041), this review's own executed
+  // evidence, taken before a child is bought: `lean-direct-adopt-gate.ts`.
+  const pre = await preChildReads(ctx, deps, base);
+  const { config, issueBody } = pre;
   const rows: DispatchUsageRow[] = [];
   const head = await reviewedHead(deps, repoRoot, branch, rows);
   Object.assign(facts, { head, issueBody, autoMerge: config.autoMerge });
-  // An adopted head has no `direct` step, so nothing has run the project's gate over it yet, and a
-  // head no gate of this run executed can only withhold (#3041): the reading is taken HERE, as
-  // this review's own executed evidence, before any child is bought — a run that ends before the
-  // reviewer answers has no certificate, and owes no record of a gate it never judged the head of.
-  if (isAdoptedRun(ctx.steps)) facts.gateRun = await adoptGateRun(ctx, deps);
+  if (pre.gateRun !== undefined) facts.gateRun = pre.gateRun;
   // A head an earlier attempt of this step pushed, and may have died before saving.
   const saved = ctx.steps.find((s) => s.key === ctx.stepKey)?.progress?.directMoved?.head;
   if (head !== (saved ?? newestDecided(ctx.steps, "direct")?.outcome?.directHead))
