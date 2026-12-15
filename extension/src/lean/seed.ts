@@ -16,10 +16,13 @@
  * reads), and `baseRef` names the ref it was read from so the record, the launch
  * line and the PR all say which ref produced the commit. A base read off a local
  * branch instead is the stale-base defect this module exists to remove, so the
- * seed refuses it rather than pinning it.
+ * seed refuses it rather than pinning it. The same rule holds for a caller-named
+ * base (`--base`): it is the fetched `origin/<branch>` only, and a branch the
+ * remote does not hold leaves the seed with no base, so `ready` refuses the run
+ * with that reason before any step of work.
  */
 import { proveBaseSha } from "./base-proof.ts";
-import { mainlineSha } from "./io.ts";
+import { callerBaseSha, mainlineSha } from "./io.ts";
 import { oneLine } from "./text-fence.ts";
 import { leanVersion } from "./version.ts";
 
@@ -32,6 +35,9 @@ export interface LeanSeed {
    * operator can tell a fetched remote tip from a local branch of the same name.
    */
   baseRef?: string;
+  /** The branch `--base` named, as named. Present when a caller chose this run's base, so the record
+   * — not just this process — says the PR's target is the caller's branch rather than the mainline. */
+  callerBase?: string;
   /** Why the probe failed — carried to `ready`'s rule so the comment says what git did. */
   why?: string;
   /**
@@ -59,10 +65,16 @@ export interface LeanSeed {
  * The catch marks its seed `infra` and it is the only arm that can: every other arm ANSWERS, and only a
  * rejection means the clone could not be read.
  */
-export async function leanSeed(repoRoot: string): Promise<LeanSeed> {
+export async function leanSeed(repoRoot: string, base?: string): Promise<LeanSeed> {
   const version = leanVersion();
+  // A named base is the caller's word and belongs on the record beside the pair, so `publish` and a
+  // resumed run both know the PR's target is that branch rather than the mainline.
+  const caller = base === undefined ? {} : { callerBase: base };
   try {
-    const probed = await mainlineSha(repoRoot);
+    // The caller-named base resolves the same way the default one does — fetched remote tip only —
+    // through the one probe that decides between "no such branch" and "the remote would not answer".
+    const probed =
+      base === undefined ? await mainlineSha(repoRoot) : await callerBaseSha(repoRoot, base);
     // A sha that is not a full oid, or one the clone holds no commit for, is refused
     // HERE rather than passed on: the seed is what gets written to the record, so an
     // abbreviated or mixed-case value would become the run's base and every later read
@@ -72,11 +84,12 @@ export async function leanSeed(repoRoot: string): Promise<LeanSeed> {
       // anything else on that path. A resolution from the probe list is the one shape with nothing stale to be
       // fooled by (no remote, or no default-branch name to fetch), and `baseRef` records which it was.
       const proof = await proveBaseSha(repoRoot, probed.sha);
-      if (proof.ok) return { version, baseSha: probed.sha, baseRef: probed.ref };
+      if (proof.ok) return { version, baseSha: probed.sha, baseRef: probed.ref, ...caller };
       return {
         version,
         baseSha: "",
-        why: `origin mainline ${oneLine(probed.sha, 80)}: ${oneLine(proof.rule, 120)}`,
+        ...caller,
+        why: `${base === undefined ? "origin mainline" : `origin/${base}`} ${oneLine(probed.sha, 80)}: ${oneLine(proof.rule, 120)}`,
       };
     }
     return {
@@ -85,6 +98,7 @@ export async function leanSeed(repoRoot: string): Promise<LeanSeed> {
       // A fetch that could not be completed is a fault about the machine, never a fact about the issue, so the
       // run hands back instead of posting a not-ready comment: the probe names the kind (`MainlineSha.infra`).
       ...(probed.infra === true ? { infra: true } : {}),
+      ...caller,
       why:
         probed.why ??
         `mainline resolved to ${JSON.stringify(probed.sha ?? "")}, not a full commit sha`,
@@ -100,6 +114,7 @@ export async function leanSeed(repoRoot: string): Promise<LeanSeed> {
       version,
       baseSha: "",
       infra: true,
+      ...caller,
       why: oneLine(err instanceof Error ? err.message : String(err), 160),
     };
   }

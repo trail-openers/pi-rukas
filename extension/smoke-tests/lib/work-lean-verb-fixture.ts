@@ -78,8 +78,9 @@ export function step(state: Step["state"], outcome: Step["outcome"] = { kind: "o
 
 /** What an injected `run` was asked to do, and what it was asked with. */
 export interface InjectedRun {
-  /** What the verb handed the engine as this run's mode. */
-  mode?: { headless?: boolean; timeoutMs?: number };
+  /** What the verb handed the engine as this run's mode. `base` is present only when the argv
+   * carried `--base`, which is how the row tells "the run was told to stack" from "nothing was said". */
+  mode?: { headless?: boolean; timeoutMs?: number; base?: string };
   /** Whether the injected run was called at all (argv refusals must not call it). */
   ran: boolean;
 }

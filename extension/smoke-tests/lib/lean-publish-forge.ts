@@ -55,7 +55,15 @@ export function prWithState(
 /** What the fake forge recorded, so a case asserts on calls rather than vibes. */
 export interface FakeForge {
   prListCalls: number;
-  prCreateCalls: { title: string; head: string; body: string; draft?: boolean }[];
+  /** `baseBranch` is the forge's word for the PR's target: the name the step passed on a
+   * `--base` run, and `undefined` on every run that let the repository answer with its default. */
+  prCreateCalls: {
+    title: string;
+    head: string;
+    body: string;
+    draft?: boolean;
+    baseBranch?: string;
+  }[];
   /** Numbers the step asked the forge to put back to draft. */
   prDraftCalls: number[];
   /**
@@ -198,9 +206,15 @@ export function fakeForge(
     title: string,
     headBranch: string,
     body: string,
-    opts?: { draft?: boolean },
+    opts?: { baseBranch?: string; draft?: boolean },
   ): Promise<NormalizedPullRequest> => {
-    f.prCreateCalls.push({ title, head: headBranch, body, draft: opts?.draft });
+    f.prCreateCalls.push({
+      title,
+      head: headBranch,
+      body,
+      draft: opts?.draft,
+      baseBranch: opts?.baseBranch,
+    });
     // The step's `draft` argument is a real state change, so the row the fake
     // keeps carries it: `gh pr create --draft` makes a draft, and `prView` must
     // then report one. `afterCreate` lets a case override the ANSWER and make
