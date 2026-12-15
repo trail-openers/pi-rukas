@@ -44,9 +44,10 @@ const gateCtx = (ctx: HandlerCtx) => ({
 /**
  * Run the direct gate over the head, the review's own executed reading of the bytes it judged.
  * Never throws: a gate the harness could not run is the `unknown` refusal its legs record, and an
- * `unknown` withholds the certificate like any other refusal.
+ * `unknown` withholds the certificate like any other refusal. The review takes it through
+ * {@link preChildReads}, the one pre-child read the adoption owes.
  */
-export async function adoptGateRun(ctx: HandlerCtx, deps: ReviewDeps): Promise<DirectVerifyRecord> {
+async function adoptGateRun(ctx: HandlerCtx, deps: ReviewDeps): Promise<DirectVerifyRecord> {
   const read = await directVerifyOutcome(gateCtx(ctx), {
     exec: deps.exec,
     loadConfig: deps.loadConfig,
