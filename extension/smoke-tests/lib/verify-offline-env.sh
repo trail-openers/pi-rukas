@@ -29,6 +29,13 @@ export PI_ENSEMBLE_FORBID_LIVE_SPAWN=1
 # proves this export disables the real lookup.
 export PI_ENSEMBLE_PLAN_CACHE=0
 
+# The work-order line on a created PR/MR is keyed on TEHAS_WORK_ORDER, and a
+# factory container exports exactly that variable for the PRs it opens. Left
+# ambient it would change every exact-body assertion in the suite depending on
+# where the suite runs, so the offline child never sees it. A test that wants
+# the line pins the variable itself (test-work-order-pr-line.ts).
+unset TEHAS_WORK_ORDER
+
 # #1069 — the per-clone review ledger lives under the git common dir, and a
 # worktree's common dir resolves to the main clone's .git. Every test that
 # calls a ledger writer seam (runLensReview / runAdversarialLoop /
