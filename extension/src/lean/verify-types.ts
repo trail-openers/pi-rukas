@@ -39,9 +39,20 @@ export interface VerifyTiers {
   testGlob?: string;
 }
 
-/** A tree, a tier or a runner this step cannot trust. The engine makes it exit 10. */
+/** A tree, a tier or a runner this step cannot trust. The engine makes it exit 10.
+ *
+ *  A tier the harness could not answer for carries `kind` — which of the three refusals it was
+ *  (`killed`, `overflow`, `never-started`) — so a caller that answers refusals instead of throwing
+ *  (the direct gate's answer cleanup) can tell a killed tier's leftovers from a command that never
+ *  wrote anything. Every other thrower leaves it undefined. */
 export class VerifyInfraError extends Error {
   override readonly name = "VerifyInfraError";
+  constructor(
+    message: string,
+    readonly kind?: "killed" | "overflow" | "never-started",
+  ) {
+    super(message);
+  }
 }
 
 /**

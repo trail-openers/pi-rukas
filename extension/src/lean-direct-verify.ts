@@ -35,6 +35,7 @@ import {
   NEWLY_FAILING_MAX,
 } from "./lean-direct-fields.ts";
 import { gateClock } from "./lean-direct-gate-wall.ts";
+import { legLedger, resetGateTree } from "./lean-direct-tree.ts";
 import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
 import { UNPREPARED_GATE } from "./lean-unprepared.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
@@ -55,6 +56,7 @@ import { renderRosterCommand } from "./lean/verify-roster-command.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
 import { TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
+import { VerifyInfraError } from "./lean/verify-types.ts";
 import { trace } from "./trace.ts";
 
 /** What the direct head's gate observed. Every field is disclosure: none of it routes. */
@@ -210,37 +212,23 @@ export async function directVerifyOutcome(
   const clock = gateClock(ctx.run.deadlineMs, ctx.now, ctx.reserveMs);
   const left = clock.left;
   const bounded = (): number => Math.max(1, Math.min(timeoutMs, left()));
-  // A leg the wall cut was killed mid-run, so its own cleanup never ran: whatever it left in the tree
-  // is removed before the gate answers, or `publish` would refuse a tree the run never wrote.
-  let cut = false;
+  const ledger = legLedger();
+  const { mark, rosterLeg } = ledger;
+  // A killed leg never ran its own cleanup, and its leftovers would read as a dirty worktree — a
+  // killed gate handed back as dirt. So the answer resets the tree for ANY killed tier leg, the
+  // wall cutting it or the tier outliving its own bound (#3033); `lean-direct-tree.ts` owns the
+  // reset and what it may remove.
   const wallLeg = (name: string, also?: string): Leg => {
-    cut = true;
+    ledger.cut = true;
+    ledger.cleanup = true;
     const why = clock.why();
     return refused(name, also === undefined ? why : `${why}; ${also}`);
-  };
-  // Seconds per leg that started: opening a leg closes the one before it. The roster's own three
-  // figures (head run, base run, edited-file base re-runs) are said by the roster as each ends, so a
-  // reader can tell a head-red gate's base run from one that was never paid for.
-  const legSeconds: Record<string, number> = {};
-  const rosterLeg = (seconds: { head?: number; base?: number; edited?: number }): void => {
-    for (const [which, value] of Object.entries(seconds)) {
-      if (value === undefined) continue;
-      // The combined `roster` figure stays what it was — the whole leg, as every reader before the
-      // split wrote it — and the three figures beside it say which part of it cost what.
-      legSeconds[`roster${which[0]?.toUpperCase() ?? ""}${which.slice(1)}`] = value;
-    }
-  };
-  let open: { name: string; at: number } | undefined;
-  const mark = (name?: string): void => {
-    if (open !== undefined)
-      legSeconds[open.name] = Math.max(0, Math.round((Date.now() - open.at) / 10) / 100);
-    open = name === undefined ? undefined : { name, at: Date.now() };
   };
   const answer = async (verdict: DirectVerify): Promise<DirectVerify> => {
     mark();
     const result: DirectVerify = {
       ...verdict,
-      legSeconds,
+      legSeconds: ledger.legSeconds,
       ...(roster === undefined
         ? {}
         : {
@@ -248,15 +236,11 @@ export async function directVerifyOutcome(
             baseSkipped: roster.baseSkipped === true,
           }),
       ...(fullSatisfiedBy === undefined ? {} : { fullSatisfiedBy }),
-      ...(cut ? { wallCut: true as const } : {}),
+      ...(ledger.cut ? { wallCut: true as const } : {}),
     };
-    if (!cut) return result;
-    await deps
-      .exec("git", { argv: ["reset", "-q", "--hard", head], cwd: wt, timeout: 60_000 })
-      .catch(() => undefined);
-    await deps
-      .exec("git", { argv: ["clean", "-fdq"], cwd: wt, timeout: 60_000 })
-      .catch(() => undefined);
+    // A killed leg's leftovers are removed before the answer (`lean-direct-tree.ts`).
+    if (!ledger.cleanup) return result;
+    await resetGateTree(deps.exec, wt, head);
     return result;
   };
   const tiers = tiersOf(config.verify, undefined);
@@ -337,17 +321,22 @@ export async function directVerifyOutcome(
       continue;
     }
     mark(name);
-    const one = await runTier(name, cmd, wt, deps.exec, bounded()).catch((err: unknown) => ({
-      kind: "infra" as const,
-      reason: (err as Error)?.message ?? String(err),
-    }));
+    let infra: VerifyInfraError | undefined;
+    const one = await runTier(name, cmd, wt, deps.exec, bounded()).catch((err: unknown) => {
+      // The refusal rides on the error's `kind`, not its message: the answer's cleanup asks which
+      // infra refusal this was before deciding whether the tree needs the reset.
+      infra = err instanceof VerifyInfraError ? err : undefined;
+      return { kind: "infra" as const, reason: (err as Error)?.message ?? String(err) };
+    });
     if (one.kind !== "pass" && left() <= 0) {
       legs.push(wallLeg(`verify.${name}`));
       continue;
     }
     if (one.kind === "pass") continue;
-    // A kill, an overflow or a command that never started is the harness, not the work.
+    // A kill, an overflow or a command that never started is the harness, not the work; only the
+    // kill is known to have left bytes to remove (the ledger's `cleanup`).
     if (one.kind === "infra") {
+      if (infra?.kind === "killed") ledger.cleanup = true;
       legs.push(refused(`verify.${name}`, one.reason));
       continue;
     }
