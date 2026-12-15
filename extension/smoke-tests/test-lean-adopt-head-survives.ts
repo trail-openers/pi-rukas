@@ -18,20 +18,23 @@ import { spawnSync } from "node:child_process";
  *       holds;
  *   (3) an ordinary run (no adoption) STILL runs `direct` and its reset — the guard is the
  *       adoption, not a regression that made the step inert;
- *   (4) `landableHead` reads an adoption's head from the log the way it reads a delivered one, so
- *       a certified adoption can reach `land`, and the record after a landed adoption still names
- *       the adopted sha beside every later step.
+ *   (4) the land gate reads an adoption's head under the SAME certificate and CI rules: with direct
+ *       landing on and a clean certificate covering the adopted head, review routes to `ci` and the
+ *       head earns the merge; without a certificate, with a red or undecided ci, or with the switch
+ *       off, it does not land — fail closed.
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { landableHead } from "../src/lean-direct-land.ts";
+import { certifiedHead, directLandEarned, landableHead } from "../src/lean-direct-land.ts";
+import { next } from "../src/lean/machine.ts";
 import { readyOutcome } from "../src/lean/command.ts";
 import { runLean } from "../src/lean/engine.ts";
-import type { LeanHandlers } from "../src/lean/engine.ts";
+import type { HandlerCtx, LeanHandlers } from "../src/lean/engine.ts";
 import { specifyWorktreePath } from "../src/lean/specify-tree.ts";
-import type { Outcome, Step } from "../src/lean/state.ts";
-import { loadRun } from "../src/lean/state.ts";
+import { type LeanRun, type Outcome, type Step } from "../src/lean/state.ts";
+import { createRun, loadRun } from "../src/lean/state.ts";
+import { type CertificateFacts, certify } from "../src/lean-direct-certificate.ts";
 import { gitTestEnv } from "./lib/git-test-env.ts";
 import { makeAssert, ticking } from "./lib/lean-engine-fixtures.ts";
 
@@ -130,12 +133,62 @@ const readyAdopted = async (ctx: {
   } as Outcome;
 };
 
-/** The steps after `direct`/`ready`, all agreeable, none dispatching. */
+/** The certificate's OWN facts, certified by the production rule for one head: the readers accept
+ * only a certificate `certify` sealed, and a hand-edited one is dropped by the loader. */
+const certFactsFor = (head: string): CertificateFacts => ({
+  head,
+  gate: {
+    from: "direct",
+    head,
+    verdict: "green",
+    cut: false,
+    certifySwitchedOff: false,
+    legSeconds: { roster: 1 },
+    roster: { total: 1, failed: 0, baseVersionRed: 0, editedFiles: [] },
+  },
+  criteria: { commands: {}, manual: 0, test: 1 },
+  review: {
+    switchedOff: false,
+    complete: true,
+    refMoved: false,
+    blocking: 0,
+    unfixed: 0,
+    disputed: 0,
+    unproven: 0,
+    refused: 0,
+    witnesses: null,
+  },
+  autoMerge: true,
+  authorAllowed: null,
+  gateFiles: [],
+  shas: {
+    direct: head,
+    gate: head,
+    reviewed: head,
+    published: head,
+    origin: head,
+    worktree: head,
+    pr: null,
+  },
+});
+
+/** The steps after `direct`/`ready`, all agreeable, none dispatching. `review` records a real
+ * sealed certificate for the head the run's record names (the direct head, or an adoption's),
+ * which is what routes the walk on to `ci` and `land` under the same rules an ordinary run. */
 const agreeable = (over: Partial<LeanHandlers> = {}): LeanHandlers => ({
   ready: readyOk,
   publish: async () =>
     ({ kind: "ok", reason: "pushed", prUrl: "https://forge.invalid/o/r/pull/1" }) as Outcome,
-  review: async () => ({ kind: "done", reason: "proof reviewed" }) as Outcome,
+  review: async (ctx: HandlerCtx) => {
+    const head =
+      [...ctx.steps].reverse().find((s) => s.state === "direct")?.outcome?.directHead ??
+      [...ctx.steps].reverse().find((s) => s.state === "ready")?.outcome?.adoptedHead;
+    return {
+      kind: "done",
+      reason: "proof reviewed",
+      ...(head === undefined ? {} : { directCertificate: certify(certFactsFor(head)) }),
+    } as Outcome;
+  },
   ci: async () => ({ kind: "green", reason: "checks green" }) as Outcome,
   land: async () => ({ kind: "merged", reason: "merged" }) as Outcome,
   handback: async () => ({ kind: "done", reason: "reported" }) as Outcome,
@@ -148,6 +201,9 @@ try {
   {
     const calls: TreeCalls = { ensured: 0, reset: 0 };
     const clock = ticking();
+    // AC3's land half: an adoption lands only under the direct-landing switch, and the walk
+    // below is judged with it on — the same rule an ordinary certified head is judged under.
+    process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND = "1";
     // The record of any earlier row of this file, or of a prior checkout at the same scratch
     // path, would resume instead of seeding: an adoption's walk is judged from ITS first write.
     rmSync(join(repo, ".pi", "lean-state"), { recursive: true, force: true });
@@ -204,6 +260,9 @@ try {
 
   // ── (3) The same handlers with NO adoption still run `direct` and its reset.
   {
+    // Direct landing off again: (2) ran with it on, and the counter-row must not inherit the
+    // switch — it measures the STEP, not the route.
+    delete process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
     // Re-park the tree ahead of base: (1)'s run must have left it exactly where (3) starts it.
     git(["-C", wt, "reset", "--hard", adoptedHead], repo);
     git(["-C", wt, "clean", "-fdq"], repo);
@@ -226,26 +285,105 @@ try {
     );
   }
 
-  // ── (4) The log reader: an adoption's head is the run's head for the land gate.
+  // ── (4) The land gate reads an adoption's head under the SAME certificate and CI rules.
+  // The rows drive the production readers with the switch on; no certificate here is asserted
+  // from a caller — only certificates the production `certify` rule built, from its own facts.
   {
-    const steps: Step[] = [
-      {
-        key: "9:ready:0",
-        state: "ready",
-        startedAt: 1,
-        outcome: { kind: "adopted", adoptedHead, reason: "adopted" } as Outcome,
-      },
-      {
-        key: "9:publish:0",
-        state: "publish",
-        startedAt: 2,
-        outcome: { kind: "ok", reason: "pushed" } as Outcome,
-      },
-    ];
-    check(
-      landableHead(steps) === undefined,
-      "(4) with direct landing off (the default), nothing lands — adoption changes no permission",
-    );
+    const step = (state: Step["state"], outcome: object): Step =>
+      ({ key: `9:${state}:0`, state, startedAt: 1, outcome }) as Step;
+    const adopted = step("ready", { kind: "adopted", adoptedHead, reason: "adopted" });
+    const published = step("publish", { kind: "ok", publishedHead: adoptedHead });
+    const certFacts = certFactsFor(adoptedHead);
+    // The switch is read at CALL time; the land fixture pins it on for its own cases, so this
+    // block states both settings itself and never inherits one.
+    const saved = process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
+    process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND = "1";
+    try {
+      check(
+        landableHead([adopted, published]) === adoptedHead,
+        "(4) the land gate names the adopted head as the run's head",
+      );
+      const reviewed = step("review", {
+        kind: "done",
+        directCertificate: certify(certFacts),
+      });
+      check(
+        certifiedHead(reviewed.outcome) === adoptedHead,
+        "(4) a clean certificate covering the adopted head is accepted, read from the review step",
+      );
+      const pos = (state: LeanRun["state"], steps: Step[]): LeanRun => ({
+        ...createRun({
+          issue: ISSUE,
+          version: "test",
+          models: {},
+          baseSha,
+          branch: `lean/issue-${String(ISSUE)}`,
+          adopt: adoptedHead,
+        }),
+        state,
+        steps,
+      });
+      check(
+        next(pos("review", [adopted, published]), reviewed.outcome as Outcome).state === "ci",
+        "(4) review with a clean certificate on the adopted head routes to ci",
+      );
+      check(
+        next(pos("review", [adopted, published]), { kind: "done" } as Outcome).state ===
+          "handback",
+        "(4) a review that recorded no certificate hands the adopted head back",
+      );
+      const green = step("ci", { kind: "green" });
+      check(
+        directLandEarned([adopted, published, reviewed, green]) === true,
+        "(4) clean certificate + ci green: the adopted head earns the merge",
+      );
+      check(
+        directLandEarned([adopted, published, green]) === false,
+        "(4) no certificate at all: the adopted head does not earn the merge",
+      );
+      check(
+        directLandEarned([adopted, published, step("review", { kind: "done" }), green]) ===
+          false,
+        "(4) a review with no certificate: the adopted head does not earn the merge",
+      );
+      check(
+        directLandEarned([adopted, published, reviewed]) === false,
+        "(4) no ci green: the adopted head does not earn the merge",
+      );
+      check(
+        directLandEarned([adopted, published, reviewed, step("ci", { kind: "red" })]) ===
+          false,
+        "(4) a red ci: the adopted head does not earn the merge",
+      );
+      check(
+        directLandEarned([adopted, published, reviewed, step("ci", { kind: "pending" })]) ===
+          false,
+        "(4) an undecided ci (no green on record): the adopted head does not earn the merge",
+      );
+      check(
+        directLandEarned([
+          adopted,
+          published,
+          step("review", {
+            kind: "done",
+            // Rebuilt with the production rule, not a hand-edited certificate: a copy whose causes
+            // were struck out is a record the loader drops, and a dropped certificate refuses — the
+            // row would pass without ever reading the causes it claims to.
+            directCertificate: certify({ ...certFacts, gateFiles: ["AGENTS.md"] }),
+          }),
+          green,
+        ]) === false,
+        "(4) a certificate that withholds (gate files): the adopted head does not earn the merge",
+      );
+      delete process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
+      check(
+        landableHead([adopted, published]) === undefined,
+        "(4) with direct landing off, nothing lands — adoption changes no permission",
+      );
+    } finally {
+      if (saved === undefined) delete process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
+      else process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND = saved;
+    }
   }
 
   // ── (4b) A stale worktree that holds no branch is refused the adoption's tree, not reset:

@@ -19,6 +19,12 @@ import {
 import { runVerb } from "./headless-verb-harness.ts";
 import { REPO, fakeRun, step } from "./lib/work-lean-verb-fixture.ts";
 
+// The parser's caller-command judgement asks whether a RUN is in progress (`lean-caller-merge.ts`
+// reads the run's marks from the environment); a test process that inherited a run's marks would
+// be taken for one. Cleared here the way `test-lean-caller-verify.ts` clears them.
+for (const mark of ["PI_ENSEMBLE_LEAN_RUN", "PI_ENSEMBLE_ROLE", "PI_ENSEMBLE_SUBAGENT_MODE"])
+  delete process.env[mark];
+
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
   if (cond) console.log(`✓ ${msg}`);
@@ -66,11 +72,12 @@ assert(
   assert(comp.refusal !== undefined, "the composition's policy refuses --adopt as an entry flag");
 }
 
-// ── The adoption owns the head, so the caller commands that steer the build belong to no adoption.
+// ── The adoption owns the head, and the head it owns is the head CI runs: the caller commands
+// that steer a BUILD belong to no adoption, so the parser refuses the combination.
 {
   const both = planLeanVerb(["7", "--adopt", "abc", "--verify-full", "npm test"]);
   assert(
-    both.refusal !== undefined && both.adopt === undefined,
+    both.refusal !== undefined && both.adopt === undefined && both.commands === undefined,
     `--adopt with --verify-full is refused, and no adoption is planned (${JSON.stringify(both).slice(0, 160)})`,
   );
 }

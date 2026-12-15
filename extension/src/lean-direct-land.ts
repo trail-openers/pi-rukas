@@ -5,12 +5,13 @@
  * (merge grant, merge author, gate files) stays with `land`.
  *
  * `review` decides the route from the certificate on its outcome (`certifiedHead`); `land` and `ci` take
- * their head from `landableHead`, the direct head; `landReviewRefusal` (lean-land-review.ts) asks
- * `directLandRefusal` for it.
+ * their head from `landableHead`, the direct head (or an adoption's seeded head, #2929 — the same
+ * readers, the same certificate and CI rules, never a certificate an adoption could assert);
+ * `landReviewRefusal` (lean-land-review.ts) asks `directLandRefusal` for it.
  */
 import { isFullCommitSha } from "./commit-sha.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
-import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
+import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 import { newestDecided } from "./lean/state.ts";
 
@@ -22,10 +23,14 @@ export function certifiedHead(outcome: Outcome | undefined): string | undefined 
     : undefined;
 }
 
-/** The head a run lands: the direct head, with direct landing on. */
+/** The head a run lands: the direct head, or an adoption's seeded head — with direct landing on, and only
+ * for a run the proof review covers (a delivered direct head, or an adopted one: `isAdoptedRun`). */
 export function landableHead(steps: readonly Step[]): string | undefined {
-  if (!leanDirectLandEnabled() || !isDirectOnlyRun(steps)) return undefined;
-  const direct = newestDecided([...steps], "direct")?.outcome?.directHead;
+  if (!leanDirectLandEnabled() || !(isDirectOnlyRun([...steps]) || isAdoptedRun([...steps])))
+    return undefined;
+  const direct =
+    newestDecided([...steps], "direct")?.outcome?.directHead ??
+    newestDecided([...steps], "ready")?.outcome?.adoptedHead;
   return typeof direct === "string" && isFullCommitSha(direct) ? direct : undefined;
 }
 
@@ -44,9 +49,10 @@ export function directLandRefusal(steps: readonly Step[], head: string): string 
   return undefined;
 }
 
-/** Has a direct-only run earned the merge: a clean certificate for its direct head, and CI green. */
+/** Has a direct or adopted run earned the merge: a clean certificate for its head, and CI green. */
 export function directLandEarned(steps: readonly Step[]): boolean {
-  if (!leanDirectLandEnabled() || !isDirectOnlyRun(steps)) return false;
+  if (!leanDirectLandEnabled() || !(isDirectOnlyRun([...steps]) || isAdoptedRun([...steps])))
+    return false;
   const head = landableHead(steps);
   if (head === undefined || directLandRefusal([...steps], head) !== undefined) return false;
   return newestDecided([...steps], "ci")?.outcome?.kind === "green";

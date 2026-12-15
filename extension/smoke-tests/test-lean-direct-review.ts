@@ -7,7 +7,7 @@
  * landing is on, and the switch that used to turn the review off is gone: its env var changes nothing.
  */
 import assert from "node:assert";
-import { isDirectOnlyRun } from "../src/lean-direct-review-switch.ts";
+import { isAdoptedRun, isDirectOnlyRun } from "../src/lean-direct-review-switch.ts";
 import { handbackOutcome } from "../src/lean/handback.ts";
 import { next } from "../src/lean/machine.ts";
 import type { LeanRun, Step } from "../src/lean/state.ts";
@@ -28,6 +28,20 @@ assert.equal(isDirectOnlyRun([direct]), true, "a delivered direct head");
 assert.equal(isDirectOnlyRun([fell]), false, "a fall-through never reviewed");
 assert.equal(isDirectOnlyRun([]), false);
 console.log("  ✓ isDirectOnlyRun names exactly the delivered-direct run");
+
+// #2929 — an adoption is a run whose head came from the seeded verdict, not from `direct`; the land
+// readers route it under the same rules, so the recognition is the run's own record's shape.
+const adoptedStep = {
+  key: "1:ready:0",
+  state: "ready",
+  outcome: { kind: "adopted", adoptedHead: "a".repeat(40) },
+} as unknown as Step;
+const readyOkStep = { key: "1:ready:0", state: "ready", outcome: { kind: "ok" } } as unknown as Step;
+assert.equal(isAdoptedRun([adoptedStep]), true, "the seeded adopted verdict names an adopted run");
+assert.equal(isAdoptedRun([readyOkStep]), false, "an ordinary ready is not an adoption");
+assert.equal(isAdoptedRun([direct, readyOkStep]), false, "a direct run is not an adopted one");
+assert.equal(isAdoptedRun([]), false);
+console.log("  ✓ isAdoptedRun names exactly the run carrying the seeded adopted verdict");
 
 function runAt(steps: Step[]): LeanRun {
   return {

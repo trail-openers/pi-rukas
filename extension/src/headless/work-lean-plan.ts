@@ -15,7 +15,7 @@
  */
 import { type CallerMerge, takeCallerMerge } from "../lean-caller-merge.ts";
 import { takeCallerVerify } from "../lean-caller-verify-args.ts";
-import type { CallerVerify } from "../lean-caller-verify.ts";
+import { type CallerVerify, givenFlags } from "../lean-caller-verify.ts";
 import { type Unprepared, takeUnprepared } from "../lean-unprepared.ts";
 import { MINUTE_MS } from "../lean/deadline.ts";
 import { applySpecIntakeFlag } from "../lean/spec-intake-switch.ts";
@@ -177,6 +177,16 @@ export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): 
     return {
       json: p.bool.has("--json"),
       refusal: badArguments("--continue-pr and --adopt are exclusive; pick one"),
+    };
+  // The caller commands steer the BUILD — they give `direct`'s gate the test commands the base
+  // commit does not state — and an adoption has no build: the head it adopts is the head the CI
+  // tier runs. The combination is an argument mistake, refused like the other exclusions.
+  if (adopt !== undefined && Object.keys(commands.value ?? {}).length > 0)
+    return {
+      json: p.bool.has("--json"),
+      refusal: badArguments(
+        `${givenFlags(commands.value).join(", ")} refused with --adopt: an adoption builds no head, so no caller command steers anything`,
+      ),
     };
   return {
     issue,

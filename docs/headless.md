@@ -815,6 +815,7 @@ What the entry check accepts, and refuses closed **before a record is written** 
 - **The head descends from the run's base** (git's own ancestry probe). An unrelated history is refused — the two-dot diff of such a head would name paths the run never touched. A probe that could not answer is a refusal, never a "yes".
 - **The range `base...head` touches no gate file** (`AGENTS.md`, `.github/`, `.pi/`, `agents.json`, doctrine prose, `.gitmodules`): a run cannot adopt its way past what a review of its own diff would have refused. An unreadable range is a refusal.
 - **The run's worktree is clean** (`git status --porcelain -uall`): an adoption takes commits, not the bytes beside them. A dirt read that could not answer is a refusal.
+- **No caller test commands ride an adoption**: `--verify-full`, `--verify-test`, `--verify-roster`, `--test-dir` and `--test-glob` steer the BUILD (`direct`'s gate), and an adoption has no build — the head it adopts is the head the CI tier runs. The combination is refused at exit 40 (`bad-arguments`).
 
 Adoption changes no permission: the run reviews, gates and lands the adopted head by the ordinary rules (`PI_ENSEMBLE_LEAN_DIRECT_LAND`, the certificate, the CI tier), and its host line names the adoption (`— adopted existing head <sha>`).
 
