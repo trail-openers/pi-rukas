@@ -84,6 +84,15 @@ export async function createPullRequest(
       `forge pr create: refusing to open a merge request with an empty body (branch ${headBranch})`,
     );
   }
+  // The factory's work-order id, when the container carries TEHAS_WORK_ORDER:
+  // it rides the published body as its own final line, so the work is findable
+  // again across trackers even without the factory's records. Read at call time
+  // like the other forge switches, so a test pins both arms in one process;
+  // whitespace-only is absent, and without the variable the body is published
+  // byte-identical. The refusal above judges the caller's body before this line
+  // exists, so the line can never rescue an empty body into a create.
+  const workOrder = process.env.TEHAS_WORK_ORDER?.trim();
+  const publishedBody = workOrder ? `${body}\nWork-Order: ${workOrder}` : body;
   // The body's transport differs three ways, and the file/argv split is one of
   // them: GitHub always takes a body FILE, GitLab ON takes the body as ONE argv
   // element (the inline `-d`, which every glab version lists — `--description-file`
@@ -93,7 +102,7 @@ export async function createPullRequest(
   // is the whole body: a DIFFERENT breakage from the known-broken baseline the
   // switch exists to be compared against.
   if (forge === "github" || !glabMrCreateArgvEnabled()) {
-    return withBodyFile(`pr-${headBranch.slice(0, 16)}`, body, (file) =>
+    return withBodyFile(`pr-${headBranch.slice(0, 16)}`, publishedBody, (file) =>
       run(cmds.prCreateCmd(forge, title, headBranch, file, opts ?? {}), (stdout) => {
         // Tolerate both JSON (from --json flag) and plain-text URL responses.
         const parsed = parsePrNumberFromResponse(stdout);
@@ -120,7 +129,7 @@ export async function createPullRequest(
   // that IS a merge request URL — not a line that merely mentions one (see
   // `GL_MR_URL_LINE`). A create that printed no such line created nothing, and
   // saying so beats a number 0 that reads as MR #0.
-  const built = cmds.prCreateCmd(forge, title, headBranch, body, opts ?? {});
+  const built = cmds.prCreateCmd(forge, title, headBranch, publishedBody, opts ?? {});
   const { env } = createEnv();
   return await run(
     built,
