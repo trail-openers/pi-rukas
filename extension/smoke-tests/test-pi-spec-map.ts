@@ -83,11 +83,14 @@ for (const [problem, bullets, label] of [
       criterionText(longCriterion) !== longCriterion,
     `a criterion past the bound is cut to exactly ${CRITERION_MAX_CHARS} and differs from its input (got ${criterionText(longCriterion).length})`,
   );
-  const longProblem = "x".repeat(PROBLEM_MAX_CHARS + 1);
+  const marker = "\u2026";
+  const clipped = problemText("x".repeat(PROBLEM_MAX_CHARS + 1));
   assert(
-    problemText(longProblem).length === PROBLEM_MAX_CHARS &&
-      problemText(longProblem) !== longProblem,
-    `the problem past its bound is cut to exactly ${PROBLEM_MAX_CHARS} and differs from its input (got ${problemText(longProblem).length})`,
+    clipped.length === PROBLEM_MAX_CHARS &&
+      clipped.endsWith(marker) &&
+      !clipped.slice(0, -1).includes(marker) &&
+      problemText("x".repeat(PROBLEM_MAX_CHARS)) === "x".repeat(PROBLEM_MAX_CHARS),
+    `the problem past its bound ends at the marker with the field exactly at ${PROBLEM_MAX_CHARS} units (marker included), and at the bound it is carried unchanged (got ${clipped.length})`,
   );
   const many = piSpecFromBullets(
     "p",
@@ -101,6 +104,123 @@ for (const [problem, bullets, label] of [
   assert(
     sizeOf(3) === "S" && sizeOf(4) === "M" && sizeOf(8) === "M" && sizeOf(9) === "L",
     "the band boundaries are 3 and 8",
+  );
+}
+
+// ── The boundary clip: whole words, a whole code span, the marker inside the bound.
+{
+  const marker = "\u2026";
+  const at = (unit: string, units: number) => unit.repeat(units);
+  // Prefix 100 units, then 10-unit "looooooooong" tokens every 11 units: 199
+  // sits inside a token and is never a boundary (a word end sits at even
+  // offsets), so a raw slice there cuts mid-word by construction — the row is
+  // red on the raw-slice mutant and green on any boundary-aware clip.
+  const sentence =
+    "the driver files a contract that reads as a fragment. " +
+    "tail " +
+    "x".repeat(12) +
+    " " +
+    "looooooooong".repeat(1) +
+    " looooooooong".repeat(60);
+  // The clip is idempotent because a clipped field is short enough for the
+  // carried-unchanged path, not because re-entry is a no-op — so the assertion
+  // reads the inner call as the input it really is.
+  const clippedSentence = problemText(sentence);
+  assert(
+    clippedSentence.length <= PROBLEM_MAX_CHARS && clippedSentence.endsWith(marker),
+    `AC1: a long problem ends at the marker inside the bound (got ${clippedSentence.length})`,
+  );
+  const before = clippedSentence.slice(0, -marker.length);
+  assert(
+    before === sentence.slice(0, before.length) &&
+      sentence[before.length] === " " &&
+      sentence[before.length - 1] !== " ",
+    `AC1: the clip keeps whole words — the retained head ends in letters and the next source character is a space (never a cut inside a token, never a space before the marker) (got ${JSON.stringify(before.slice(-16))} then ${JSON.stringify(sentence.slice(before.length, before.length + 13))})`,
+  );
+  // The 200-unit raw slice keeps unit 199 — `n`, the middle of the token that
+  // starts at 187 — where the boundary clip cuts: a raw slice is mid-word here
+  // by construction, which is what makes the boundary rows above red on it.
+  assert(
+    sentence[PROBLEM_MAX_CHARS - 1] === "n" && sentence[PROBLEM_MAX_CHARS - 2] === "o",
+    `AC3: the raw 200-unit cut lands INSIDE the straddling token (units before the bound are its middle), so the boundary rows are red on a raw-slice mutant by construction (got ${JSON.stringify(sentence.slice(PROBLEM_MAX_CHARS - 6, PROBLEM_MAX_CHARS + 5))})`,
+  );
+  const spanStraddle =
+    "the pi-spec block has " +
+    "a name here " +
+    "`" +
+    at("code", PROBLEM_MAX_CHARS) +
+    "` tail words";
+  const clippedSpan = problemText(spanStraddle);
+  assert(
+    clippedSpan.length <= PROBLEM_MAX_CHARS &&
+      clippedSpan.endsWith(marker) &&
+      ((clippedSpan.match(/(?<!`)`(?!`)/g) ?? []).length % 2 === 0),
+    `AC1: a bound that lands inside a backtick code span backs off before the span — no open span survives the clip (got ${JSON.stringify(clippedSpan)})`,
+  );
+  const escaped = problemText('a"b\\c '.repeat(80));
+  assert(
+    escaped.length <= PROBLEM_MAX_CHARS &&
+      escaped.endsWith(marker) &&
+      !escaped.slice(0, -1).endsWith("\\") &&
+      JSON.parse(`{"problem":${JSON.stringify(escaped)}}`).problem === escaped,
+    `AC1/AC2: a clip never lands between a backslash and the character it escapes, and the field still serialises as valid JSON`,
+  );
+  assert(
+    problemText("x".repeat(PROBLEM_MAX_CHARS + 1)) ===
+      problemText(problemText("x".repeat(PROBLEM_MAX_CHARS + 1))),
+    "AC1: the clip is idempotent — re-clipping a clipped problem changes nothing",
+  );
+  // The wordy fixture is the boundary path's own output; a fix that altered the
+  // retained head on re-entry (e.g. re-stripping before the marker) fails here
+  // where the uniform "x" fixture stays blind.
+  assert(
+    problemText(clippedSentence) === clippedSentence,
+    `AC1: the clip is idempotent on the wordy boundary fixture (got ${JSON.stringify(problemText(clippedSentence).slice(-14))} vs ${JSON.stringify(clippedSentence.slice(-14))})`,
+  );
+  // Units 198–199 are `on` — the middle of the token that runs 187–199 — so a
+  // raw 200-unit slice has no space at its end: it cannot satisfy the whole-word
+  // row above, which is what makes that row red on the raw-slice mutant.
+  assert(
+    sentence[PROBLEM_MAX_CHARS - 2] === "o" && sentence[PROBLEM_MAX_CHARS - 1] === "n",
+    `AC3: this fixture's raw 200-unit slice ends mid-token — not at a word boundary — so a raw-slice clip cannot satisfy the whole-word row above (got ${JSON.stringify(sentence.slice(PROBLEM_MAX_CHARS - 12, PROBLEM_MAX_CHARS + 3))})`,
+  );
+  // The unbounded trailing-punctuation strip walks back through a delimiter
+  // run of any length when the double backoff leaves the run's own space at
+  // the tail: this head strips to nothing on the unbounded strip and the
+  // fallback hands the field back with the dangling space in it — the field
+  // must keep content, never a bare marker, and never a space before the
+  // marker, at most the bound.
+  const punctOnly = problemText(`${at("!", PROBLEM_MAX_CHARS - 2)} ${at("!", 220)}`);
+  assert(
+    punctOnly.length > 1 &&
+      punctOnly !== marker &&
+      punctOnly.length <= PROBLEM_MAX_CHARS &&
+      punctOnly.endsWith(marker) &&
+      !punctOnly.slice(0, -marker.length).endsWith(" "),
+    `AC1: a punctuation-only descriptor keeps real content and no space before the marker — never a bare marker or an empty field (got ${JSON.stringify(punctOnly.slice(-6))})`,
+  );
+  // An unmatched single backtick the backoff cannot retreat past (no space
+  // before it) reaches the plain clip() fallback, whose raw slice can open a
+  // span it never closes — the guarantee must hold on every path, fallbacks
+  // included, so the row feeds a backtick-led token and checks the field.
+  const backtickToken = problemText(`\`${at("a", PROBLEM_MAX_CHARS + 50)}`);
+  assert(
+    backtickToken.length <= PROBLEM_MAX_CHARS &&
+      ((backtickToken.match(/(?<!`)`(?!`)/g) ?? []).length % 2 === 0),
+    `AC1: a backtick-led token with no space before the offending backtick files no unmatched single backtick (got ${JSON.stringify(backtickToken.slice(0, 12))})`,
+  );
+  // "a" + the astral run puts the plain cut between a pair's two units: the
+  // fallback reuses clip(), so the orphaned high surrogate is dropped, never kept.
+  // The bound is an EXACT 200: a 199-unit clip mutant (the marker counted twice)
+  // has to fail this row, and the surrogate-pair regex below is what makes the
+  // row reject a raw slice that kept a dangling half of a pair.
+  const astral = problemText(`a${at("\ud83e\uddea", PROBLEM_MAX_CHARS + 300)}`);
+  assert(
+    astral.length === PROBLEM_MAX_CHARS &&
+      astral.endsWith(marker) &&
+      !/(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(astral) &&
+      !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(astral),
+    "AC1: with no word boundary at all the clip falls back to the plain cut plus marker, never a split surrogate pair or a zero-length field",
   );
 }
 
