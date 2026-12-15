@@ -29,12 +29,14 @@ import { commandLeg } from "./lean-direct-command.ts";
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
 import {
-  DIRECT_VERIFY_REASON_CAP,
   type DirectTierRed,
   type DirectVerifyMeasures,
   NEWLY_FAILING_MAX,
+  directReason,
+  reasonOf,
 } from "./lean-direct-fields.ts";
 import { gateClock } from "./lean-direct-gate-wall.ts";
+import { rosterRedStandsForFull } from "./lean-direct-red-tier-skip.ts";
 import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
 import { UNPREPARED_GATE } from "./lean-unprepared.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
@@ -54,9 +56,7 @@ import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.t
 import { renderRosterCommand } from "./lean/verify-roster-command.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
 import { TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
-import { rosterCommandIsTier } from "./lean/verify-suite-command.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
-import type { VerifyTiers } from "./lean/verify-types.ts";
 import { trace } from "./trace.ts";
 
 /** What the direct head's gate observed. Every field is disclosure: none of it routes. */
@@ -133,65 +133,6 @@ type Leg = { name: string } & (
 /** Why a leg declined to grade, in its own words. */
 function refused(name: string, reason: string): Leg {
   return { name, kind: "refused", reason };
-}
-
-/**
- * The direct gate's reason, bounded to the cap its OWN record reader enforces. The gate joins the
- * legs' raw tier and roster output, which runs to thousands of characters, and the loader of the
- * record this lands in refuses a reason over {@link DIRECT_VERIFY_REASON_CAP}: clipped here, at that
- * cap, no answer the gate gives can become the record that ends the run after its PR was opened.
- * The TAIL is the larger half, as everywhere a reason is clipped: a runner prints what it died of
- * last.
- */
-function directReason(reason: string): string {
-  if (reason.length <= DIRECT_VERIFY_REASON_CAP) return reason;
-  const tail = Math.min(DIRECT_REASON_TAIL, DIRECT_VERIFY_REASON_CAP - 1);
-  const head = DIRECT_VERIFY_REASON_CAP - tail - 1;
-  return `${reason.slice(0, head)}…${reason.slice(reason.length - tail)}`;
-}
-
-/** How much TAIL one leg's words may hold inside the record's cap. */
-const DIRECT_REASON_TAIL = 800;
-
-/**
- * The least room the gate's clock must still hold before the red suite-tier skip may take the
- * tier's run away (see {@link rosterRedStandsForFull}): twice this is the floor under the tier's base
- * probe and the legs after it, so the skip never buys the very `unknown` the issue is about. A
- * tier leg is a shell command the clock bounds; this is the reserve a skip demands of it.
- */
-const MIN_TIER_ROOM_MS = 60_000;
-
-/**
- * Does a RED roster head run stand for the project's `full` tier (#3032)? The run's exit was
- * non-zero — the colour the tier's own exit would only repeat — and the tier's words spell the
- * command the roster ran ({@link rosterCommandIsTier}): the roster's head run IS the tier's head
- * run, the same program with the same operands and the same report the gate read. Unlike the green
- * stand-in, the red one takes only this verbatim arm, never the predicate's word-equivalence arms:
- * a red verdict belongs to one command's run, and a `full` with words of its own is another run —
- * a tier over one directory can be red where the whole tree is green. The report stays silent in
- * the rule on purpose: a run that exited 1 having named no failure (a coverage floor) is the red
- * whose only evidence IS its exit, and the tier's own run would repeat that exit and no more. The
- * clock is the last condition — the skip stands only while it still holds {@link MIN_TIER_ROOM_MS}
- * twice over, room for the tier's base probe and the legs after it — because a gate the wall eats
- * answers `unknown`, the very verdict this skip exists to keep. The roster cannot see the clock, so
- * this arm is the gate's, and the proof-fix round's re-gate asks it the same way.
- */
-export function rosterRedStandsForFull(
-  record: ProjectRosterRecord | undefined,
-  verify: VerifyTiers,
-  wt: string,
-  left: () => number,
-): boolean {
-  if (
-    record === undefined ||
-    record.headExit === undefined ||
-    record.headExit === 0 ||
-    left() < 2 * MIN_TIER_ROOM_MS
-  )
-    return false;
-  // A roster command this gate cannot render is not one the tier's words can be.
-  const ran = renderRosterCommand(verify, wt);
-  return "bin" in ran && rosterCommandIsTier(verify.full, ran);
 }
 
 /**
@@ -530,25 +471,6 @@ function verdictOf(legs: Leg[]): DirectVerify["verdict"] {
 /** Are the tier's words exactly the argv the roster ran? */
 function sameCommand(tier: string, ran: ReturnType<typeof renderRosterCommand>): boolean {
   return "bin" in ran && tier.trim().split(/\s+/).join(" ") === [ran.bin, ...ran.args].join(" ");
-}
-
-/** What the reason says, first so no clip cuts it, when `verify.full` was not run. */
-const FULL_SKIPPED = {
-  identical: "verify.full was not run: the roster's green head run was the same command; ",
-  covering:
-    "verify.full was not run: the roster's green head run, a different command over the whole tree, covered its tests; ",
-};
-
-/** The legs' own words, each named by the leg that spoke, after the skip of `full` if there was one. */
-function reasonOf(legs: Leg[], head: string, skipped?: keyof typeof FULL_SKIPPED): string {
-  const note = skipped === undefined ? "" : FULL_SKIPPED[skipped];
-  const said = legs
-    .filter((l) => l.kind !== "pass")
-    .map((l) => `${l.name}: ${l.reason}`)
-    .join(" | ");
-  return said === ""
-    ? `direct verify (telemetry only): ${note}no frozen contract, and every leg that ran passed at ${head}`
-    : `direct verify (telemetry only): ${note}${said}`;
 }
 
 /** The direct gate's dependencies in production form: the same wiring `verifyDeps()` builds. */

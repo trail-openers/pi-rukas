@@ -22,6 +22,24 @@ import {
   validatedCommandCriteria,
   validatedCommandNotRunnable,
 } from "./lean/state-outcome-maps.ts";
+/** How much TAIL one leg's words may hold inside the record's cap. */
+const DIRECT_REASON_TAIL = 800;
+
+/**
+ * The direct gate's reason, bounded to the cap its OWN record reader enforces. The gate joins the
+ * legs' raw tier and roster output, which runs to thousands of characters, and the loader of the
+ * record this lands in refuses a reason over {@link DIRECT_VERIFY_REASON_CAP}: clipped here, at that
+ * cap, no answer the gate gives can become the record that ends the run after its PR was opened.
+ * The TAIL is the larger half, as everywhere a reason is clipped: a runner prints what it died of
+ * last.
+ */
+export function directReason(reason: string): string {
+  if (reason.length <= DIRECT_VERIFY_REASON_CAP) return reason;
+  const tail = Math.min(DIRECT_REASON_TAIL, DIRECT_VERIFY_REASON_CAP - 1);
+  const head = DIRECT_VERIFY_REASON_CAP - tail - 1;
+  return `${reason.slice(0, head)}…${reason.slice(reason.length - tail)}`;
+}
+
 /** What the direct gate's telemetry may claim. Anything else is refused on load. */
 const VERDICTS: readonly string[] = ["green", "red", "unknown"];
 
@@ -119,6 +137,36 @@ export function directVerifyProblem(value: unknown): string | undefined {
 
 function isSatisfiedBy(value: unknown): value is "identical" | "covering" {
   return value === "identical" || value === "covering";
+}
+
+/** What the reason says, first so no clip cuts it, when `verify.full` was not run. */
+export const FULL_SKIPPED = {
+  identical: "verify.full was not run: the roster's green head run was the same command; ",
+  covering:
+    "verify.full was not run: the roster's green head run, a different command over the whole tree, covered its tests; ",
+};
+
+/** A direct gate's answer about the tier it may skip, in the shape {@link reasonOf} reads. */
+export interface DirectLegAnswer {
+  name: string;
+  kind: "pass" | "judged" | "refused";
+  reason?: string;
+}
+
+/** The legs' own words, each named by the leg that spoke, after the skip of `full` if there was one. */
+export function reasonOf(
+  legs: readonly DirectLegAnswer[],
+  head: string,
+  skipped?: keyof typeof FULL_SKIPPED,
+): string {
+  const note = skipped === undefined ? "" : FULL_SKIPPED[skipped];
+  const said = legs
+    .filter((l) => l.kind !== "pass")
+    .map((l) => `${l.name}: ${String(l.reason)}`)
+    .join(" | ");
+  return said === ""
+    ? `direct verify (telemetry only): ${note}no frozen contract, and every leg that ran passed at ${head}`
+    : `direct verify (telemetry only): ${note}${said}`;
 }
 
 /** A map of leg name to the seconds it took. */
