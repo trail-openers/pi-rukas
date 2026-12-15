@@ -47,9 +47,10 @@ import { assert, draftBody, draftBodyWithDescriptor, mustSpec, specExit } from "
     "ceiling: astral",
   );
   assert(
-    astral.problem.length === PI_SPEC_PROBLEM_MAX_CHARS &&
+    astral.problem.length <= PI_SPEC_PROBLEM_MAX_CHARS &&
+      astral.problem.endsWith("\u2026") &&
       astral.criteria.every((c) => c.text.length <= PI_SPEC_CRITERION_MAX_CHARS),
-    "ceiling: every field is clipped in UTF-16 units, not code points",
+    `ceiling: every field is clipped in UTF-16 units, not code points — the astral problem stays at the bound with its marker (got ${astral.problem.length})`,
   );
   const astralProblem = "🧪".repeat(PI_SPEC_PROBLEM_MAX_CHARS + 300);
   // A naive `.slice` at an odd offset leaves a LONE low surrogate — the exact

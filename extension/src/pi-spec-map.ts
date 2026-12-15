@@ -127,9 +127,70 @@ export function criterionText(bullet: string): string {
   return clip(neutraliseFenceRuns(oneLine(bullet)), CRITERION_MAX_CHARS);
 }
 
-/** The problem field as the block carries it, from whatever statement was chosen. */
+/**
+ * The last whole-word cut point at or before `limit` — the start of the token
+ * that straddles the cut, so the straddling word is dropped whole — or `limit`
+ * itself when no space precedes it and the text is effectively one token.
+ * A `.`/`!`/`?`/`)` directly before the cut marks a sentence end.
+ */
+function lastBoundary(s: string, limit: number): number {
+  const space = s.lastIndexOf(" ", limit);
+  if (space < 0) return limit;
+  const cut = space + 1;
+  return cut >= s.length ? s.lastIndexOf(" ", cut - 1) + 1 || limit : cut;
+}
+
+/** Whether `cut` lands between the two units of an odd-length backtick span. */
+function insideCodeSpan(s: string, cut: number): boolean {
+  const before = s.slice(0, cut).match(/(?<!`)`(?!`)/g);
+  return (before?.length ?? 0) % 2 === 1;
+}
+
+/**
+ * The problem field as the block carries it, from whatever statement was chosen.
+ *
+ * A field past the bound is cut at the last word or sentence boundary inside a
+ * bounded window and carries U+2026, the house marker — a raw slice read as a
+ * fragment in the filed contract and in every prompt that prints the field bare.
+ * The cut backs off a backtick code span so the span stays whole (an odd number
+ * of single backticks before the cut means the clip opened a span it never
+ * closes); it never splits a surrogate pair. The marker counts toward the bound:
+ * a clipped field is at most {@link PROBLEM_MAX_CHARS} UTF-16 units including
+ * it. No boundary inside the window (one long token) falls back to the plain
+ * {@link clip} plus the marker — never a zero-length field. A field at or under
+ * the bound is carried byte-for-byte, markerless, which is what keeps this
+ * function idempotent on its own output and `piSpecFromBullets` able to read
+ * its own mapping back.
+ */
 export function problemText(problem: string): string {
-  return clip(neutraliseFenceRuns(oneLine(problem)), PROBLEM_MAX_CHARS);
+  const text = neutraliseFenceRuns(oneLine(problem));
+  if (text.length <= PROBLEM_MAX_CHARS) return text;
+  const marker = "\u2026";
+  // The marker is one unit and the retained head may shorten under trailing
+  // punctuation, so start the search one unit below the bound — with a head
+  // that ends in a word delimiter the cut is exact and only the backoff below
+  // can shorten it. The window is the bound itself: backing off further is a
+  // whole-clause trim nobody asked for.
+  const limit = PROBLEM_MAX_CHARS - marker.length;
+  let cut = lastBoundary(text, Math.min(limit, text.length));
+  while (cut > 0 && insideCodeSpan(text, cut)) {
+    const back = text.lastIndexOf(" ", cut - 1);
+    if (back < 0) {
+      cut = 0;
+      break;
+    }
+    cut = /[.!?)]$/.test(text.slice(0, back)) ? back : back - 1;
+  }
+  let head = cut > 0 ? text.slice(0, cut) : "";
+  if (head === "" && cut === 0) head = clip(text, limit);
+  // Backing off to a boundary can land between a surrogate pair's two units; a
+  // dangling half of a pair is corruption no bound is worth, so the stray unit
+  // goes — the marker keeps the field at the bound.
+  const stray = head.charCodeAt(head.length - 1);
+  if (head !== "" && stray >= 0xd800 && stray <= 0xdbff) head = head.slice(0, -1);
+  head = head.replace(/[\s.,;:!?()\[\]"']+$/, "");
+  if (head === "") head = clip(text, limit);
+  return `${head}${marker}`;
 }
 
 /** Whether a block is one {@link piSpecFromBullets} could have produced, or the

@@ -15,7 +15,14 @@
  * the two readers share is pinned in `test-plan-pi-spec-fence-closer.ts`.
  */
 import { descriptorProblem } from "../src/plan-pi-spec-descriptor.ts";
-import { PI_SPEC_PROBLEM_MAX_CHARS, piSpecFromDraft } from "../src/plan-pi-spec.ts";
+import { parsePiSpec, renderPiSpec } from "../src/lean/spec.ts";
+import {
+  PI_SPEC_PROBLEM_MAX_CHARS,
+  PI_SPEC_SECTION_MAX_CHARS,
+  piSpecFromDraft,
+  placePiSpecSection,
+  renderPiSpecSection,
+} from "../src/plan-pi-spec.ts";
 import {
   assert,
   draftBody,
@@ -131,19 +138,78 @@ import {
   );
 
   // The same bound in both directions: a descriptor longer than the field's cap is
-  // clipped exactly as a long title always was, so the ceiling the section budget
-  // reserves still holds whatever the drafter was handed.
+  // clipped at a word boundary with the marker inside the bound — never a raw cut —
+  // so the ceiling the section budget reserves still holds whatever the drafter
+  // was handed, and the filed contract reads as a whole clause.
   const long = mustSpec(
     piSpecFromDraft({
       type: "feature",
       title: "t",
-      body: draftBodyWithDescriptor(["a"], "x".repeat(PI_SPEC_PROBLEM_MAX_CHARS + 120)),
+      body: draftBodyWithDescriptor(["a"], "word ".repeat(47) + "z".repeat(16)),
     }),
     "problem: clipped",
   );
+  // The descriptor's raw 200-unit slice ends at a boundary space (a fragment
+  // with no marker); the boundary clip trims to the whole word and marks it —
+  // red on the raw slice, which leaves the field ending in a space.
   assert(
-    long.problem.length === PI_SPEC_PROBLEM_MAX_CHARS,
-    `problem: an over-long descriptor is clipped to the field's bound, as a title was (got ${long.problem.length})`,
+    ("word ".repeat(47) + "z".repeat(16)).slice(0, PI_SPEC_PROBLEM_MAX_CHARS).endsWith(" ") &&
+      !long.problem.endsWith(" \u2026"),
+    "problem: the fixture's raw 200-unit slice ends at a word boundary and carries no marker",
+  );
+  assert(
+    long.problem.length <= PI_SPEC_PROBLEM_MAX_CHARS &&
+      long.problem.endsWith("\u2026") &&
+      long.problem[long.problem.length - 2] !== " " &&
+      /\p{L}\u2026$/u.test(long.problem),
+    `problem: an over-long descriptor is clipped at a word boundary with the marker inside the field's bound — the raw slice leaves a space before the marker (got ${long.problem.length}: ${JSON.stringify(long.problem.slice(-20))})`,
+  );
+  const atBound = mustSpec(
+    piSpecFromDraft({
+      type: "feature",
+      title: "t",
+      body: draftBodyWithDescriptor(["a"], "x".repeat(PI_SPEC_PROBLEM_MAX_CHARS)),
+    }),
+    "problem: at bound",
+  );
+  // Red on the raw-slice base: the raw slice is exactly the bound and carries no
+  // marker, so the field that fails here is a fragment with no ellipsis.
+  assert(
+    atBound.problem === "x".repeat(PI_SPEC_PROBLEM_MAX_CHARS) &&
+      !atBound.problem.endsWith("\u2026"),
+    "problem: a descriptor at the bound is carried byte-for-byte, markerless",
+  );
+
+  // AC2: a clipped problem is still a field the block's own reader accepts — the
+  // render measures under its ceiling and files (an ellipsis omitted at render
+  // time would drift from the mapped value and lose the whole block), and the
+  // worst-case render with the marker included stays inside the reservation.
+  const clippedRound = mustSpec(
+    piSpecFromDraft({
+      type: "feature",
+      title: "t",
+      body: draftBodyWithDescriptor(["a"], "word ".repeat(80) + "straddler" + "x".repeat(57)),
+    }),
+    "problem: clipped round-trip",
+  );
+  const clippedSection = renderPiSpecSection(clippedRound);
+  assert(
+    clippedSection.length <= PI_SPEC_SECTION_MAX_CHARS,
+    `problem: the render of a clipped problem measures under the section ceiling (${clippedSection.length})`,
+  );
+  const back = parsePiSpec(renderPiSpec(clippedRound));
+  assert(
+    back.ok === true && JSON.stringify(back.spec) === JSON.stringify(clippedRound),
+    "problem: a clipped problem parses back as valid pi-spec v1 JSON, byte for byte",
+  );
+  const worstClipped = placePiSpecSection(
+    draftBody(Array.from({ length: 14 }, () => "\\".repeat(500))),
+    "feature",
+    "\\".repeat(PI_SPEC_PROBLEM_MAX_CHARS + 50),
+  );
+  assert(
+    worstClipped.omitted === undefined,
+    `problem: the widest clipped render still files rather than omits (omitted=${worstClipped.omitted})`,
   );
 
   // A code sample first must not be read as the statement: the scan jumps a fence
