@@ -468,8 +468,6 @@
     "smoke-tests/lib/glab-create-clip-battery.ts",
     "smoke-tests/lib/glab-create-clip-maximality.ts",
     "smoke-tests/lib/glab-probe.ts",
-    "smoke-tests/lib/glab-flags-spawn.ts",
-    "smoke-tests/lib/glab-hermeticity.ts",
     "smoke-tests/test-glab-flags.ts",
     "smoke-tests/lib/gl-create-reply-rows.ts",
     "smoke-tests/test-glab-issue-create-body-clip.ts",
