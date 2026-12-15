@@ -235,6 +235,13 @@ export async function buildProjectRoster(opts: {
   // What the suite did on both sides, recorded BEFORE the red arms: a roster red carries it, so the
   // tests that turned the run red are a record a host reads rather than the absence of a roster.
   const recordedFiles = preexisting.slice(0, ROSTER_FILES_CAP);
+  // Whether the head run STOOD IN for the project's `verify.full` tier: the tier's words are the
+  // run's own and the run failed nothing, exited 0 — the green the whole-tree run is the tier's own
+  // run of. The exit is part of the rule: a non-zero run with a quiet report (a coverage floor) is
+  // evidence the report cannot speak for. A run judged RED, whose exit is evidence the tier's own
+  // exit would only repeat, is the other stand-in: the gate answers that arm of the rule itself
+  // (#3032, `lean-direct-verify.ts`), because the answer depends on what the gate's own clock still
+  // holds for the tier's base probe and the legs still to run, and the roster cannot see the clock.
   const observed: ProjectRosterRecord = {
     baseSha,
     files: recordedFiles,
@@ -247,8 +254,7 @@ export async function buildProjectRoster(opts: {
     ...(preexisting.length > recordedFiles.length ? { fileCount: preexisting.length } : {}),
     ...(skipBase ? { baseSkipped: true } : {}),
     headExit: head.exitCode,
-    // The head run covered the project's `verify.full` tier AND exited 0: a tier is judged by its exit,
-    // and an accepted report can name no failure beside a non-zero one (a coverage floor).
+    // The green stand-in above; the red arm's rule is the gate's, as its jsdoc says.
     ...(head.exitCode === 0 && fullTierSatisfiedBy(opts.fullTier, rendered, head, wt)
       ? { fullSatisfied: true }
       : {}),

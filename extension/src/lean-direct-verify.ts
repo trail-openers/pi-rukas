@@ -54,7 +54,9 @@ import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.t
 import { renderRosterCommand } from "./lean/verify-roster-command.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
 import { TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
+import { rosterCommandIsTier } from "./lean/verify-suite-command.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
+import type { VerifyTiers } from "./lean/verify-types.ts";
 import { trace } from "./trace.ts";
 
 /** What the direct head's gate observed. Every field is disclosure: none of it routes. */
@@ -152,6 +154,47 @@ function directReason(reason: string): string {
 const DIRECT_REASON_TAIL = 800;
 
 /**
+ * The least room the gate's clock must still hold before the red suite-tier skip may take the
+ * tier's run away (see {@link rosterRedStandsForFull}): twice this is the floor under the tier's base
+ * probe and the legs after it, so the skip never buys the very `unknown` the issue is about. A
+ * tier leg is a shell command the clock bounds; this is the reserve a skip demands of it.
+ */
+const MIN_TIER_ROOM_MS = 60_000;
+
+/**
+ * Does a RED roster head run stand for the project's `full` tier (#3032)? The run's exit was
+ * non-zero — the colour the tier's own exit would only repeat — and the tier's words spell the
+ * command the roster ran ({@link rosterCommandIsTier}): the roster's head run IS the tier's head
+ * run, the same program with the same operands and the same report the gate read. Unlike the green
+ * stand-in, the red one takes only this verbatim arm, never the predicate's word-equivalence arms:
+ * a red verdict belongs to one command's run, and a `full` with words of its own is another run —
+ * a tier over one directory can be red where the whole tree is green. The report stays silent in
+ * the rule on purpose: a run that exited 1 having named no failure (a coverage floor) is the red
+ * whose only evidence IS its exit, and the tier's own run would repeat that exit and no more. The
+ * clock is the last condition — the skip stands only while it still holds {@link MIN_TIER_ROOM_MS}
+ * twice over, room for the tier's base probe and the legs after it — because a gate the wall eats
+ * answers `unknown`, the very verdict this skip exists to keep. The roster cannot see the clock, so
+ * this arm is the gate's, and the proof-fix round's re-gate asks it the same way.
+ */
+export function rosterRedStandsForFull(
+  record: ProjectRosterRecord | undefined,
+  verify: VerifyTiers,
+  wt: string,
+  left: () => number,
+): boolean {
+  if (
+    record === undefined ||
+    record.headExit === undefined ||
+    record.headExit === 0 ||
+    left() < 2 * MIN_TIER_ROOM_MS
+  )
+    return false;
+  // A roster command this gate cannot render is not one the tier's words can be.
+  const ran = renderRosterCommand(verify, wt);
+  return "bin" in ran && rosterCommandIsTier(verify.full, ran);
+}
+
+/**
  * Run the direct head's gate. Returns telemetry; NEVER throws and NEVER routes — the caller
  * records the answer beside the `direct` step and the run goes to `review` whatever it says.
  *
@@ -244,6 +287,8 @@ export async function directVerifyOutcome(
       ...(roster === undefined
         ? {}
         : {
+            // The record's claim is the gate's own answer — the green arm `buildProjectRoster`
+            // settled, or this module's red arm (#3032) — not the roster's field read back.
             fullSatisfied: fullSatisfiedBy !== undefined,
             baseSkipped: roster.baseSkipped === true,
           }),
@@ -304,15 +349,27 @@ export async function directVerifyOutcome(
       roster = built.record;
       own = ownFailing(roster);
       // Every head test failed and the base excused each one: no test judged the head.
+      const noPass = passedNothing(roster.passed);
       legs.push(
-        passedNothing(roster.passed)
+        noPass
           ? refused("project roster", ROSTER_NO_PASS)
           : { name: "project roster", kind: "pass" },
       );
       // A roster that passed nothing covers nothing, whatever its exit: `fullSatisfiedBy` is the gate
       // saying the roster's own head run stood in for the `full` tier, and a run with no passing test
       // cannot be that stand-in. Without this the tier is skipped as covered and never judged.
-      if (passedNothing(roster.passed)) fullSatisfiedBy = undefined;
+      if (noPass) fullSatisfiedBy = undefined;
+      // Which arm, if any, the tier loop below honours: the GREEN arm is the roster's own record
+      // (its head run accepted, exited 0 and named nothing, with the tier's words the run's); the
+      // RED arm is this gate's ({@link rosterRedStandsForFull}) — a run the roster could only
+      // record red, whose exit and report the tier would only re-observe, skipped while the clock
+      // still holds the room the legs after the roster need (#3032). The loop says WHICH words the
+      // skipped tier typed; these two arms only say the run stands for it.
+      else if (
+        roster.fullSatisfied === true ||
+        rosterRedStandsForFull(roster, config.verify, wt, left)
+      )
+        fullSatisfiedBy = "covering";
     } else if (built.status === "red") {
       if (built.record !== undefined) {
         roster = built.record;
@@ -323,10 +380,20 @@ export async function directVerifyOutcome(
     else legs.push(refused("project roster", built.reason));
   }
 
+  // THE SUITE-TIER SKIP (#3032). When the roster's head run IS the `full` tier's run — its words,
+  // with the step's report pair taken back — the gate does not pay the whole suite a second time to
+  // re-observe what the roster's report already read. The roster carries the green arm (its head run
+  // exited 0 and named no failure); this is the RED arm, answered here rather than in the roster
+  // because it depends on the gate's own clock — and it is {@link rosterRedStandsForFull}, which
+  // the proof-fix round's re-gate asks the same way. A red whose report is quiet is not this: only
+  // the run's exit answers for a tier that exits non-zero having named nothing (`runTier` calls the
+  // tier red on its exit), and the roster's accepted-but-quiet red carries no exit to read — it runs.
   for (const [name, cmd] of tiers) {
-    // Only a green roster run answers for `full`. Failures equal to the base's do not: the
-    // roster covers the whole tree and `full` may name one directory of it, so the two can differ.
-    if (name === "full" && roster?.fullSatisfied === true) {
+    // The roster's head run answered for `full`: the green arm the roster recorded, or the red arm
+    // this gate settled above; the arm was taken at the roster, so the tier never re-decides it.
+    // The value names the skipped tier's words: `identical` is the same words, `covering` a
+    // different command over the whole tree.
+    if (name === "full" && roster !== undefined && fullSatisfiedBy !== undefined) {
       fullSatisfiedBy = sameCommand(cmd, renderRosterCommand(config.verify, wt))
         ? "identical"
         : "covering";

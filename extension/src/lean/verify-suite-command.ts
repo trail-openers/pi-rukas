@@ -71,6 +71,25 @@ const covers = (
 const twoWordPair = (named: readonly string[], n: number): boolean =>
   named[n - 2] === REPORT && named[n - 3] === FLAG;
 
+/**
+ * Do the tier's words spell the command the roster ran, verbatim (#3032)? The verbatim arm of
+ * {@link fullTierSatisfiedBy} on its own: where they agree, the roster's run IS the tier's run —
+ * the same program, the same operands, the same report the gate read — so the tier's verdict is
+ * the run's, whatever that verdict was. A green roster needs nothing more (`fullSatisfied` is the
+ * roster's own answer); the red stand-in takes ONLY this arm, never the word-equivalence arms,
+ * because a red report is read from one command's run and a `full` with words of its own is
+ * another run — a tier over one directory can be red where the whole tree is green.
+ */
+export function rosterCommandIsTier(
+  fullTier: string | undefined,
+  rendered: { bin: string; args: string[] },
+): boolean {
+  if (fullTier === undefined) return false;
+  const tier = words(fullTier);
+  const command = words([rendered.bin, ...rendered.args].join(" "));
+  return tier.length === command.length && tier.every((w, i) => w === (command[i] ?? ""));
+}
+
 /** Did this roster's accepted head run cover the project's `verify.full` tier? */
 export function fullTierSatisfiedBy(
   fullTier: string | undefined,
