@@ -250,19 +250,60 @@ async function drive(
     `(AC2) the POSTED comment carries the fold's refusal (${r.posted.slice(0, 300)})`,
   );
 }
-// A control character in the child's refusal would break the record's line, so the builder leaves
-// the message out rather than carrying one the load rules would refuse — the record then says the
-// arm and the count, which is all it may say.
+// A control character in the child's refusal would break the record's line, so the builder sanitises
+// it into the shape the loader screens for — the arm keeps its message rather than losing it to a
+// silent drop the loader would then refuse outright.
 {
   const built = buildDirectFellCause({
-    arm: "kept-nothing",
+    arm: "threw",
     nonTestFilesChanged: 1,
-    // The builder takes a throw message on either arm's call; the screen is the same one.
-    throwMessage: `git failed\n\u0007emitted on ${"x".repeat(5000)}`,
+    throwMessage: `git failed\n\u0007on ${"x".repeat(5000)}`,
   });
   assert(
-    built.throwMessage === undefined,
-    "(AC1) a message that will not survive the load rules is left out, not carried",
+    typeof built.throwMessage === "string" &&
+      built.throwMessage.startsWith("git failed") && /\s/.test(built.throwMessage.slice("git failed".length, "git failed".length + 4)) &&
+      !/\p{Cc}/u.test(built.throwMessage) &&
+      built.throwMessage.length === 1200,
+    `(AC1) a control-character message is sanitised and capped, not dropped (${String(built.throwMessage?.slice(0, 40))})`,
+  );
+  assert(
+    directFellCauseProblem(built) === undefined,
+    `(AC1) the sanitised message passes the loader (${String(directFellCauseProblem(built))})`,
+  );
+  const blank = buildDirectFellCause({ arm: "threw", nonTestFilesChanged: 1, throwMessage: "\n\u0007" });
+  assert(
+    typeof blank.throwMessage === "string" &&
+      blank.throwMessage.trim() !== "" &&
+      directFellCauseProblem(blank) === undefined,
+    `(AC1) a message nothing can sanitise into keeps the fixed fallback (${String(blank.throwMessage)})`,
+  );
+  const steps = [
+    { key: "7:ready:0", state: "ready", startedAt: 1, outcome: { kind: "ok" } },
+    {
+      key: "7:direct:0",
+      state: "direct",
+      startedAt: 2,
+      outcome: { kind: "fell-through", reason: "r", directFellCause: built },
+    },
+  ] as unknown as Step[];
+  let body = "";
+  const ctx = {
+    repoRoot: "/nonexistent",
+    issue: 7,
+    run: { branch: "lean/issue-7" },
+    steps,
+  } as unknown as HandlerCtx;
+  await handbackOutcome(
+    ctx,
+    async (_r, _i, b) => {
+      body = b;
+    },
+    async () => undefined,
+  );
+  assert(
+    body.includes("the fold could not account for the tree and threw: git failed") &&
+      !body.includes("the run ended without recording why"),
+    `(AC1) the POSTED comment names the threw arm with its sanitised message (${body.slice(0, 260)})`,
   );
   const kept = buildDirectFellCause({
     arm: "threw",
@@ -272,6 +313,22 @@ async function drive(
   assert(
     directFellCauseProblem(kept) === undefined && kept.throwMessage?.length === 1200,
     "(AC1) a long clean message is capped and the loader accepts what the builder kept",
+  );
+}
+
+// The truncation marker and the count are one claim, so the loader refuses a pair the list cannot
+// support — a record that would render "(+0 more)" over a list that lost nothing.
+{
+  const truncated = {
+    arm: "kept-nothing",
+    nonTestFilesChanged: 0,
+    revertedTestPaths: Array.from({ length: 25 }, (_, i) => `t${String(i)}.ts`),
+    revertedTestPathsTruncated: true,
+    revertedTestPathCount: 26,
+  };
+  assert(
+    outcomeProblem({ kind: "fell-through", directFellCause: truncated }, "direct") === undefined,
+    "(AC1) a consistent truncation pair still loads",
   );
 }
 
@@ -295,6 +352,24 @@ for (const [bad, why] of [
       revertedTestPaths: Array.from({ length: 26 }, (_, i) => `t${String(i)}.ts`),
     },
     "at most 25",
+  ],
+  [
+    {
+      arm: "kept-nothing",
+      nonTestFilesChanged: 0,
+      revertedTestPaths: ["a.ts"],
+      revertedTestPathsTruncated: true,
+      revertedTestPathCount: 1,
+    },
+    "must exceed the named paths",
+  ],
+  [
+    {
+      arm: "kept-nothing",
+      nonTestFilesChanged: 0,
+      revertedTestPathCount: 2,
+    },
+    "must equal the named paths",
   ],
 ] as const) {
   const problem = outcomeProblem({ kind: "fell-through", directFellCause: bad }, "direct");
