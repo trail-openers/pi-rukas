@@ -32,6 +32,11 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   /** `direct` only: the commit the attempt's fold made and the step delivered. Not `publishedHead`
    *  and not `verifiedHead`: it says what THIS step committed. */
   directHead?: string;
+  /** #2929 — `ready` only, and only beside the seeded `adopted` kind: the 40-hex head the verb's
+   *  entry check (`lean/adopt.ts`) resolved and cleared against the base. The record's only
+   *  evidence of what was adopted, and the head every later step reads for a run that has no
+   *  `direct` step. Refused by the loader without the kind, or without the shape. */
+  adoptedHead?: string;
   /** `direct` only, on a fold-arm fall-through: which fold arm dropped the work, the reverted test
    *  paths it named, how many non-test files had changed, and the throw's message. `lean-direct-fell-cause.ts`. */
   directFellCause?: DirectFellCause;

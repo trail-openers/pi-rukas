@@ -24,7 +24,12 @@ through 1.0 only, **deleted in the first release
 after 1.0** — its multi-issue form is unknown to the lean verb, which refuses it
 naming `work-classic`; its two entry flags (`--restart`, `--continue-pr`) are
 accepted by the lean verb too, as the restart of a terminal record and the
-adoption of the issue's open PR. A host detects the bridge with
+adoption of the issue's open PR, and the lean verb publishes a third entry flag
+of its own, `--adopt <branch-or-commit>`, which seeds a run from an existing
+head (a stop-salvage ref or a branch) and enters the walk at the review side,
+never the `direct` build step
+([headless.md → `--adopt` for hosts](headless.md#--adopt-for-hosts)).
+A host detects the bridge with
 `verbs["work-classic"]` and `features.workLeanVerb`.
 
 Every state in that walk has a handler. Every run is direct-only: the head is the one `direct`

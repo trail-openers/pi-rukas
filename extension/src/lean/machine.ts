@@ -24,7 +24,7 @@ export const OUTCOME_KINDS = {
   // died, timed out or came back unparsable is a retryable handback — not a
   // comment on the issue telling someone their ticket is unready. `setup` (the repository's fault,
   // `ready-setup.ts`) ends the run unreported; `no-spec` (no block, none derived) is reported.
-  ready: ["ok", "fail", "infra", "setup", "no-spec"],
+  ready: ["ok", "fail", "infra", "setup", "no-spec", "adopted"],
   // `fell-through` is an empty direct attempt: it hands back as `direct-empty`.
   // `no-runner` is `fell-through` on an unprepared run: the direct step has no runner there (`lean-unprepared.ts`).
   direct: ["delivered", "fell-through", "no-runner"],
@@ -86,6 +86,14 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
         case "ok":
           // The direct step is the only route, and this edge DISPATCHES its first round, so it bills it.
           return viaBuild(run, "direct");
+        case "adopted":
+          // #2929 — the seeded direct outcome. The verb's entry check resolved the head and
+          // checked it against the base before the record existed, so `ready` answers with the
+          // head itself and the walk enters at `review`'s doorstep: `publish`, with the red draft
+          // marker a delivered head ships under. Billed as NOTHING: no developer went on the
+          // wire, and the step that could reset the adopted bytes away (`direct`) is never
+          // reached — an adoption that fell into `direct` would lose the work it came to save.
+          return to(run, "publish", { draft: true });
         case "fail":
           // The verdict is `not-ready`; `decline` is how the run says it.
           return to(run, "decline");

@@ -137,6 +137,13 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // Both recorded by the `direct` step alone.
   directVerify: "direct",
   directHead: "direct",
+  // #2929 — `--adopt`: the one seeded direct outcome. The verb's entry check resolved the head and
+  // checked it against the base BEFORE the record existed; `ready` carries the verdict the check
+  // answered with, and the seeded-outcome path is the only walk that reaches `review` without a
+  // `direct` step. Owned by `ready` alone: any other step carrying an adopted head would claim a
+  // head the entry check never resolved, and an `adopted` verdict without the head it names is
+  // refused below — the field is the evidence, so it travels with the kind or nowhere.
+  adoptedHead: "ready",
   // The fold-arm fall-through cause the `direct` step's own fold produced; elsewhere it would be a
   // cause some other step never observed.
   directFellCause: "direct",
@@ -225,6 +232,17 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   }
   if (oc.directHead !== undefined && !isDirectHead(oc.directHead))
     return "outcome directHead must be a 40-hex commit sha";
+  // #2929 — the seeded adoption head is the head the entry check resolved, and the record's only
+  // evidence of what was adopted: the same shape rule `directHead` holds, and the same coupling in
+  // both directions — the `adopted` kind with no head names nothing to adopt, and a head without
+  // the kind is a field no verdict produced. A handler that returns the lying pair is a handler
+  // bug, refused at the engine's own gate (`apply`), never carried and never routed.
+  if (typeof oc.adoptedHead === "string" && !isFullCommitSha(oc.adoptedHead))
+    return "outcome adoptedHead must be a 40-hex commit sha";
+  if (oc.kind === "adopted" && !isFullCommitSha(String(oc.adoptedHead ?? "")))
+    return "outcome adopted must carry adoptedHead, the 40-hex commit the entry check resolved";
+  if (oc.kind !== "adopted" && oc.adoptedHead !== undefined)
+    return "outcome adoptedHead is carried only by the seeded adopted verdict";
   // `prUrl` is the address `handback` prints, so it is refused when it is not https url
   // text; the length bound keeps a blob out of the record.
   if (oc.prUrl !== undefined) {
@@ -315,6 +333,11 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(typeof oc.report === "string" ? { report: oc.report } : {}),
     ...rowsField(validatedDispatches(oc.dispatches)),
     ...(isDirectHead(oc.directHead) ? { directHead: oc.directHead } : {}),
+    // #2929 — the seeded adoption head survives the whitelist the loader runs every record
+    // through, beside the kind that owns it (`adopted`, refused without it above).
+    ...(typeof oc.adoptedHead === "string" && isFullCommitSha(oc.adoptedHead)
+      ? { adoptedHead: oc.adoptedHead }
+      : {}),
     ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
     ...directCertificateField(oc, state),
     ...directSalvageField(oc, state),

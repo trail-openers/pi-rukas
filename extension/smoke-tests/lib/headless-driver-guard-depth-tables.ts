@@ -204,7 +204,7 @@ export function flagBeforeVerbRows(): Array<[label: string, command: string, ver
  * on each front, plus the three read-flag rows. A flag added to
  * {@link DRIVER_FLAGS} must come with its share of rows.
  */
-export const FLAG_ROW_COUNT = 2 * (10 + 22 * 2 + 1) * 3 + 2 * 3 + 3;
+export const FLAG_ROW_COUNT = 2 * (10 + 23 * 2 + 1) * 3 + 2 * 3 + 3;
 
 /** The reads that stay open whatever follows them: the FIRST word is the read. */
 export const FLAG_PASSES: Array<[label: string, command: string]> = [

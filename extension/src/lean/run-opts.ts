@@ -28,6 +28,9 @@ export type SeedFields = Partial<
     | "callerMerge"
     | "unprepared"
     | "callerVerify"
+    // #2929 — the 40-hex head the verb's entry check resolved; `newRun` judges its shape before
+    // the first record is written, the way it judges `baseSha`.
+    | "adopt"
   >
 >;
 
@@ -60,4 +63,16 @@ export type LeanRunOpts = {
    * never the environment, so one run's `--restart` cannot arm the next run in the same host.
    */
   restart?: boolean;
+  /**
+   * `--adopt <branch-or-commit>` (#2929): the run adopts an existing head — the commits a stopped
+   * cycle left on a stop-salvage reference, or on a branch no later run took over — instead of
+   * building one. The verb's entry check (`lean/adopt.ts`) resolves the rev and refuses it before
+   * a record is written unless it names a commit that descends from the run's base, touches no
+   * gate file, and sits in a clean worktree; what reaches the engine is the resolved 40-hex oid.
+   * `ready` then answers with the seeded `adopted` verdict and the walk enters at `review`: the
+   * `direct` step is never reached, because its handler resets the worktree to the base and a
+   * reset would throw the adopted work away. Travels as a value, never an environment write, so
+   * one run's adoption cannot arm the next run in the same host.
+   */
+  adopt?: string;
 };

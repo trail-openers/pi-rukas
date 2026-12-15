@@ -2544,6 +2544,8 @@ git switch -c <name> <ref>                   # or cherry-pick onto the feature b
 git update-ref -d <ref>                      # once the work is somewhere else
 ```
 
+To put the salvaged work back through the engine instead of carrying it by hand, hand the reference to the lean verb: `pi-rukas-headless work-lean <N> --adopt <ref>` (see [headless.md → `--adopt` for hosts](headless.md#--adopt-for-hosts)). The entry check resolves the ref, refuses it closed unless it descends from the run's base, touches no gate file and sits in a clean worktree, and then reviews and lands the adopted head by the ordinary rules — the `direct` build step never runs over it.
+
 The refs survive a park and a rerun; a proven merge of the issue deletes them. A "retained worktrees" entry instead means a merge hold kept the tree, or its salvage or removal failed (the trace has the reason): inspect the tree, then `git worktree remove` it yourself.
 
 No ref is written for work a local branch already holds, which after a consolidation is usually the unpushed feature branch alone. A `/work N --restart` after the mainline moves resets that branch to the new base; the old tip then lives only in the branch reflog and the new cycle's `branch-reset` event, so push the branch (or tag its tip) before restarting.

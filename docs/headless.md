@@ -5,6 +5,7 @@
 ```
 pi-rukas-headless work-lean <issue> [--json] [--timeout <minutes>]
 pi-rukas-headless work-lean <issue> [--timeout <minutes>] [--base <branch>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd>] [--verify-roster <cmd>] [--test-dir <dir> --test-glob <glob>] [--json]
+pi-rukas-headless work-lean <issue> (--restart | --continue-pr | --adopt <branch-or-commit>) [--json]
 pi-rukas-headless work-classic <issue> [more issues] [--restart] [--continue-pr] [--timeout <minutes>] [--json]
 pi-rukas-headless plan <descriptor> (--dry-run | --file) [--type <t>] [--context <text>] [--reviewed-digest <d>] [--issue <n>] [--json]
 pi-rukas-headless plan <descriptor> --start [--type <t>] [--context <text>] [--issue <n>] [--json]
@@ -804,6 +805,20 @@ Limits:
 - **At most 500 open PRs.** A full page cannot prove that only one PR matches, so the lookup fails closed with `continue-pr-not-found`.
 - **GitHub only.** Another forge gives `continue-pr-not-found`, and the lookup is refused **before** any forge call runs — a GitLab cycle never issues `gh` to discover this. The check is GitHub-only by construction because it reads the PR **body** for a closing keyword, which GitLab's MR list does not carry.
 
+## `--adopt` for hosts
+
+`work-lean <issue> --adopt <branch-or-commit>` runs the engine on work that already exists instead of building a head: the commits a stopped cycle left on a `refs/pi-rukas/stop-salvage/issue-<N>/<tree>/<sha>` reference (see [troubleshooting.md](troubleshooting.md) → "The handoff names a stop-salvage ref"), or on a branch no later run took over. The run seeds its branch, base and head from that work and **enters at the review side of the walk** — `ready` answers with the seeded `adopted` verdict carrying the resolved head, the walk goes `ready → publish → review` and the `direct` step is never reached (its handler resets the worktree to the base, and a reset would throw the adopted commits away). The entry flags `--restart`, `--continue-pr` and `--adopt` are mutually exclusive and refused together at exit 40 (`bad-arguments`).
+
+What the entry check accepts, and refuses closed **before a record is written** (each refusal exits 40 with the check's own words; nothing is pushed, no tree is touched):
+
+- **The rev resolves to a commit** in this clone. A branch name, an oid, or the salvage ref the handoff printed — all accepted; the record is seeded with the resolved 40-hex oid, never the rev. When the ref's own name ends in an oid (the salvage ref's shape), the resolved commit must equal it: a copy-paste of another run's sha under this name is a refusal, not an adoption.
+- **The head descends from the run's base** (git's own ancestry probe). An unrelated history is refused — the two-dot diff of such a head would name paths the run never touched. A probe that could not answer is a refusal, never a "yes".
+- **The range `base...head` touches no gate file** (`AGENTS.md`, `.github/`, `.pi/`, `agents.json`, doctrine prose, `.gitmodules`): a run cannot adopt its way past what a review of its own diff would have refused. An unreadable range is a refusal.
+- **The run's worktree is clean** (`git status --porcelain -uall`): an adoption takes commits, not the bytes beside them. A dirt read that could not answer is a refusal.
+- **No caller test commands ride an adoption**: `--verify-full`, `--verify-test`, `--verify-roster`, `--test-dir` and `--test-glob` steer the BUILD (`direct`'s gate), and an adoption has no build — the head it adopts is the head the CI tier runs. The combination is refused at exit 40 (`bad-arguments`).
+
+Adoption changes no permission: the run reviews, gates and lands the adopted head by the ordinary rules (`PI_ENSEMBLE_LEAN_DIRECT_LAND`, the certificate, the CI tier), and its host line names the adoption (`— adopted existing head <sha>`).
+
 The caps (each has a row in [troubleshooting.md](troubleshooting.md)):
 
 | Cap | When | Before the branch step |
@@ -844,8 +859,8 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
     }
   },
   "verbs": {
-    "work": { "flags": ["--base", "--json", "--merge", "--spec-intake", "--restart", "--continue-pr", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
-    "work-lean": { "flags": ["--base", "--json", "--merge", "--spec-intake", "--restart", "--continue-pr", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
+    "work": { "flags": ["--base", "--json", "--merge", "--spec-intake", "--restart", "--continue-pr", "--adopt", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
+    "work-lean": { "flags": ["--base", "--json", "--merge", "--spec-intake", "--restart", "--continue-pr", "--adopt", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
     "work-classic": { "flags": ["--restart", "--continue-pr", "--json", "--timeout"] },
     "plan": { "flags": ["--dry-run", "--file", "--type", "--context", "--reviewed-digest", "--issue", "--json", "--start", "--resume", "--answer", "--retry", "--confirm"] },
     "research": { "flags": ["--tier", "--context", "--json"] },
@@ -910,7 +925,7 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
 | `contracts.resultSchema.failureKinds` | `FAILURE_KINDS` (`failure.ts`) | Every value the result's `failure.kind` can take (see "The `failure` object"). |
 | `contracts.ndjson.version` | `NDJSON_VERSION` | Version of the NDJSON progress schema. |
 | `contracts.ndjson.stable` | `NDJSON_STABLE_VERSION`, `NDJSON_STABLE_FIELDS` | The stable kinds and their guaranteed `event` fields (see "The stable subset"). |
-| `verbs.work.flags` | `WORK_LEAN_FLAGS` array | The flags the lean `work` verb accepts, in the order its parser accepts them (#2837: `work` runs the lean engine, so it publishes the lean list). An unknown flag in a caller's argv means "not supported" and is refused with exit 40. `--restart` and `--continue-pr` are accepted here as well as by `work-classic` — on the lean verb they are the entry flags, the restart of a terminal record and the adoption of the issue's open PR. |
+| `verbs.work.flags` | `WORK_LEAN_FLAGS` array | The flags the lean `work` verb accepts, in the order its parser accepts them (#2837: `work` runs the lean engine, so it publishes the lean list). An unknown flag in a caller's argv means "not supported" and is refused with exit 40. `--restart` and `--continue-pr` are accepted here as well as by `work-classic` (`--adopt` is accepted on this verb only); on the lean verb they are the entry flags, the restart of a terminal record, the adoption of the issue's open PR, and the adoption of an existing head or stop-salvage ref ([`--adopt` for hosts](#--adopt-for-hosts)). |
 | `verbs["work-classic"].flags` | `WORK_CLASSIC_FLAGS` array | The flags the classic verb accepts (#2837): `--restart`, `--continue-pr`, `--json`, `--timeout`. A host detects the bridge with this key; the bridge is deleted in the first release after 1.0. |
 | `features.workLeanVerb` | Constant `true` | `true` for as long as ANY verb dispatches the lean engine (#1883, #2837). In this build `work` and `work-lean` are that verb — two published keys, one entry (`runWorkLean`), one document — and `work-classic` does not dispatch it. Its presence is what lets a host read `verbs.work.flags` as the lean list; a build without it has no verb that runs lean and lists the classic flags for `work`. |
 | `verbs.<subcommand>.flags` | `PLAN_FLAGS`, `RESEARCH_FLAGS`, `AGENTS_MD_FLAGS`, `LENS_REVIEW_FLAGS`, `WORK_LEAN_FLAGS` | The flags each subcommand accepts (#1021, and #1883 for `work-lean`). A subcommand absent from `verbs` is not in this build. |

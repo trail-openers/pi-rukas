@@ -19,9 +19,22 @@ export function isDirectOnlyRun(steps: readonly Step[]): boolean {
   return steps.some((s) => s.state === "direct" && s.outcome?.kind === "delivered");
 }
 
-/** The head the newest decided direct step delivered. */
+/**
+ * A run whose head was adopted instead of built (#2929): the seeded `adopted` verdict is the only
+ * outcome that may carry `adoptedHead`, so the record's own shape is the proof of the adoption —
+ * never a later step's copy of the field. An adopted run has no `direct` step at all, because the
+ * step's handler would reset the worktree and throw the adopted bytes away; the land readers route
+ * its head through the SAME certificate and CI rules (`lean-direct-land.ts`), which is why the
+ * recognition lives here and not inside the certificate's own readings.
+ */
+export function isAdoptedRun(steps: readonly Step[]): boolean {
+  return steps.some((s) => s.state === "ready" && s.outcome?.kind === "adopted");
+}
+
+/** The head the newest decided direct step delivered, or an adoption's seeded head — the run's one head. */
 const directHeadOf = (steps: readonly Step[]): string | undefined =>
-  newestDecided([...steps], "direct")?.outcome?.directHead;
+  newestDecided([...steps], "direct")?.outcome?.directHead ??
+  newestDecided([...steps], "ready")?.outcome?.adoptedHead;
 
 /**
  * Where the branch is when that is not the direct head, or `undefined`. `onOrigin` is the head origin

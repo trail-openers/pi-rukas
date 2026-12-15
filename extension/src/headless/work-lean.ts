@@ -57,6 +57,7 @@ import {
   traceLabel,
 } from "./work-lean-trace.ts";
 export { MESSAGE_MAX, NAME_MAX, TRACE_MAX } from "./work-lean-trace.ts";
+import { LeanAdoptRefusal } from "../lean/adopt.ts";
 import type { RunLeanResult } from "../lean/engine.ts";
 import { LeanLockError, acquireLock } from "../lean/lock.ts";
 import { EXIT_CODES, exitCodeFor } from "../lean/machine.ts";
@@ -92,6 +93,8 @@ export const WORK_LEAN_FLAGS = [
   "--spec-intake",
   "--restart",
   "--continue-pr",
+  // #2929 — adopt an existing head (a stop-salvage ref or a branch) instead of building one.
+  "--adopt",
   ...Object.values(CALLER_FLAGS),
   "--timeout",
   "--unprepared",
@@ -101,6 +104,7 @@ export const WORK_LEAN_VALUE_FLAGS = [
   "--base",
   "--merge",
   "--spec-intake",
+  "--adopt",
   ...Object.values(CALLER_FLAGS),
   "--timeout",
   "--unprepared",
@@ -126,6 +130,8 @@ export type RunLean = (
     unprepared?: Unprepared;
     callerVerify?: CallerVerify;
     restart?: boolean;
+    /** #2929 — the 40-hex head the verb's entry check resolved (`lean/adopt.ts`). */
+    adopt?: string;
     base?: string;
   },
 ) => Promise<LeanRunOutcome>;
@@ -384,6 +390,9 @@ async function runLeanPlan(
         ...(unprepared.value === undefined ? {} : { unprepared: unprepared.value }),
         ...(commands.value === undefined ? {} : { callerVerify: commands.value }),
         ...(plan.restart === true ? { restart: true } : {}),
+        // #2929 — the caller's rev travels verbatim to the entry check, which resolves it and
+        // refuses the adoption (40) BEFORE the record exists; the run only ever sees the oid.
+        ...(plan.adopt === undefined ? {} : { adopt: plan.adopt }),
         ...(plan.base === undefined ? {} : { base: plan.base }),
       }),
     );
@@ -447,7 +456,9 @@ async function runLeanPlan(
     // A `--restart` against a run that has not finished is refused (40), not a crash: it is an answer
     // about the request. It is NOT a held lock, so the `--merge never` wording below stays gated on
     // `held` alone and does not fire on a run that is merely unfinished.
-    const refused = held || err instanceof LeanRestartRefusal;
+    // #2929 — an adoption the entry check refused is the same class: an argument judged before any
+    // record, answered at 40 with the check's own words, never a crash over a run that never was.
+    const refused = held || err instanceof LeanRestartRefusal || err instanceof LeanAdoptRefusal;
     // The process that holds the run has its own copy of the record; this word is not on it.
     return held && merge.value === "never"
       ? fail(
