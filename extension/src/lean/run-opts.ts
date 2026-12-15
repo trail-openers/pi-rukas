@@ -23,6 +23,7 @@ export type SeedFields = Partial<
     | "models"
     | "baseSha"
     | "baseRef"
+    | "callerBase"
     | "branch"
     | "callerMerge"
     | "unprepared"
@@ -35,6 +36,14 @@ export type SeedFields = Partial<
 
 export type LeanRunOpts = {
   headless?: boolean;
+  /**
+   * `--base <branch>`: the run stacks on this branch instead of the default one. It seeds from the
+   * FETCHED `origin/<branch>` only — a local branch of the same name is refused as the stale-base
+   * defect `lean/seed.ts` exists to remove — and a branch the remote does not hold refuses the start
+   * before any work, naming it. The run's PR is opened against it, and its review measures against it.
+   * Read from the value, never the environment, so one run's base cannot arm the next run in the same host.
+   */
+  base?: string;
   callerMerge?: CallerMerge;
   unprepared?: Unprepared;
   callerVerify?: CallerVerify;

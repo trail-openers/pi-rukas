@@ -1,6 +1,7 @@
 import path from "node:path";
+import { directFold } from "./lean-direct-fell-fold.ts";
+import type { DirectFellCause, DirectFoldOutcome } from "./lean-direct-fell-fold.ts";
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
-import { normaliseDirectBuild } from "./lean-direct-fold.ts";
 import { directGateFixPrompt, directGateFixSkip } from "./lean-direct-gate-fix-prompt.ts";
 import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-wall.ts";
 import { LENGTH_REBUY_NOTE, leanDirectLengthRebuyEnabled } from "./lean-direct-length-rebuy.ts";
@@ -43,9 +44,8 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
  * step's own fold, and publish stays the first push.
  */
 import { changedSet } from "./lean/build-git.ts";
-import type { BuildDispatch, NormaliseReport } from "./lean/build-types.ts";
+import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
-import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import {
   type BudgetArms,
@@ -156,6 +156,9 @@ export interface DirectVerdict {
   head?: string;
   /** Why not, when the attempt fell through. */
   reason?: string;
+  /** Which fold arm dropped the work, when a fold arm is why. The purse, config and no-head arms
+   *  answer for themselves and carry no cause (`lean-direct-fell-cause.ts`). */
+  fellCause?: DirectFellCause;
   /** The direct gate's own reading of the head it delivered. */
   verify?: DirectVerify;
   /** The dispatch rows this step bought, for the outcome's `dispatches`. */
@@ -180,9 +183,14 @@ export async function runDirectAttempt(
   spec: import("./lean/spec.ts").PiSpec,
 ): Promise<DirectVerdict> {
   const rows: DispatchUsageRow[] = [];
+  // The fold arm's cause, assigned once the attempt's fold has run — it is the one place the fold
+  // report still exists. `fell()` reads it at call time, so an earlier arm's fall through (purse,
+  // config) carries nothing.
+  const folded: { cause?: DirectFellCause } = {};
   const fell = (reason: string): DirectVerdict => ({
     kind: "fell-through",
     reason,
+    ...(folded.cause === undefined ? {} : { fellCause: folded.cause }),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
   });
   // Asked BEFORE anyone is bought. The edge that entered `direct` already billed the round this
@@ -290,30 +298,28 @@ export async function runDirectAttempt(
 
   /**
    * The step's own fold, reused for the fix round: the same source-only rule, the same protected globs,
-   * the same reset when the tree cannot be accounted for. A round's bytes are committed by THIS step and
-   * never pushed — publish remains the first push of the branch, which is what lets the round run before
-   * publish on an unpushed head.
+   * the same reset when the tree cannot be accounted for — see `lean-direct-fell-fold.ts`.
    */
-  function foldTo(at: string, attempt: number): Promise<NormaliseReport | undefined> {
-    return normaliseDirectBuild({
+  function foldTo(
+    at: string,
+    attempt: number,
+    /** Record this fold's outcome as the fall-through cause — only the attempt's own fold, never a
+     *  fix round's, whose refusal leaves a delivered head standing. */
+    recordCause?: boolean,
+  ): Promise<DirectFoldOutcome> {
+    return directFold({
       exec: deps.exec,
       wt,
       repoRoot: ctx.repoRoot,
       // The DERIVED branch, never the raw record field. See `DirectCtx.run`.
       branch: ctx.run.branch,
-      headBefore: at,
+      at,
       attempt,
       issue: ctx.issue,
       verify: cfg.verify,
-      ...(cfg.protectedPaths === undefined ? {} : { protected: cfg.protectedPaths }),
-    }).catch(async (err: unknown) => {
-      trace(`lean/direct: the fold could not account for the tree (${(err as Error).message})`);
-      // A refusal here would leave the child's own commits on the branch, and a later start refuses over work no
-      // remote has.
-      await resetWorktreeToBase(deps.exec, wt, at, ctx.run.branch).catch((e: unknown) => {
-        trace(`lean/direct: the tree could not be put back (${(e as Error).message})`);
-      });
-      return undefined;
+      ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
+      nonTestFilesChanged: nonTestAtFold,
+      ...(recordCause === undefined ? {} : { recordCause }),
     });
   }
 
@@ -347,7 +353,14 @@ export async function runDirectAttempt(
     ).left();
   }
 
-  const fold = await foldTo(headBefore, deps.buildAttempts + 1);
+  // The non-test shape of the child's work, read while the tree still holds it — the only moment a
+  // fall-through can say "test files only" rather than "no source change". After the fold every test
+  // path is reverted and the reading is gone. -1 (unreadable) says nothing and is not recorded.
+  const nonTestAtFold = await changedSource(deps.exec, wt, headBefore, cfg.verify);
+
+  const attempt = await foldTo(headBefore, deps.buildAttempts + 1, true);
+  const fold = attempt.report;
+  if (attempt.fellCause !== undefined) folded.cause = attempt.fellCause;
 
   if (fold === undefined || fold.files.length === 0)
     return fell(
@@ -438,7 +451,7 @@ export async function runDirectAttempt(
     // The round's bytes are folded by the step's OWN rule and committed by it — never pushed. Publish is
     // the first push of this branch, and a round that wrote nothing leaves the delivered head as it was.
     // The head is read back from git rather than trusted from the report: the re-gate must be taken AT it.
-    const at = (await foldTo(head, deps.buildAttempts + 1 + rows.length))?.files.length
+    const at = (await foldTo(head, deps.buildAttempts + 1 + rows.length)).report?.files.length
       ? await readHead()
       : "";
     if (at === "" || at === head) {

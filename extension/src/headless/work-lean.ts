@@ -87,6 +87,7 @@ import { leanResultDocument } from "./work-lean-result.ts";
  * flag that has none.
  */
 export const WORK_LEAN_FLAGS = [
+  "--base",
   "--json",
   "--merge",
   "--spec-intake",
@@ -100,6 +101,7 @@ export const WORK_LEAN_FLAGS = [
 ] as const;
 /** The flags that take one value. Published beside the bools for `--capabilities`. */
 export const WORK_LEAN_VALUE_FLAGS = [
+  "--base",
   "--merge",
   "--spec-intake",
   "--adopt",
@@ -109,7 +111,7 @@ export const WORK_LEAN_VALUE_FLAGS = [
 ] as const;
 
 export const USAGE =
-  "usage: work-lean <issue> [--json] [--restart | --continue-pr] [--timeout <minutes>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd with {file}>] [--verify-roster <cmd with {report}>] [--test-dir <dir> --test-glob <glob>]";
+  "usage: work-lean <issue> [--json] [--restart | --continue-pr] [--timeout <minutes>] [--base <branch>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd with {file}>] [--verify-roster <cmd with {report}>] [--test-dir <dir> --test-glob <glob>]";
 
 /** What a run is described by once its document is built. */
 export interface LeanRunOutcome {
@@ -130,6 +132,7 @@ export type RunLean = (
     restart?: boolean;
     /** #2929 — the 40-hex head the verb's entry check resolved (`lean/adopt.ts`). */
     adopt?: string;
+    base?: string;
   },
 ) => Promise<LeanRunOutcome>;
 
@@ -390,6 +393,7 @@ async function runLeanPlan(
         // #2929 — the caller's rev travels verbatim to the entry check, which resolves it and
         // refuses the adoption (40) BEFORE the record exists; the run only ever sees the oid.
         ...(plan.adopt === undefined ? {} : { adopt: plan.adopt }),
+        ...(plan.base === undefined ? {} : { base: plan.base }),
       }),
     );
     if (!wellFormed(raw)) throw new Error("the run returned a malformed outcome");

@@ -1,0 +1,104 @@
+import { buildDirectFellCause } from "./lean-direct-fell-cause.ts";
+import type { DirectFellCause } from "./lean-direct-fell-cause.ts";
+/**
+ * lean-direct-fell-fold — the step's own fold, and the cause a fall-through records from it.
+ *
+ * `runDirectAttempt` (`lean-direct-step.ts`) folds the child's tree through
+ * `normaliseDirectBuild`; this owns the fold call and the one piece of judgement the fold leaves
+ * behind on the record: WHICH fold arm dropped the work. A fold that accounted for the tree and
+ * kept no source file names what its reset took back; a fold that refused to account for the tree
+ * carries its refusal. Every other fall-through arm (purse, config, an empty answer that reverted
+ * nothing) has no report to record and keeps its reason alone.
+ */
+import { normaliseDirectBuild } from "./lean-direct-fold.ts";
+import type { NormaliseReport } from "./lean/build-types.ts";
+import { resetWorktreeToBase } from "./lean/specify-reset.ts";
+import { trace } from "./trace.ts";
+
+export type { DirectFellCause } from "./lean-direct-fell-cause.ts";
+
+/** What one fold of the step produced: the report, or `undefined` when the tree refused it. */
+export interface DirectFoldOutcome {
+  report: NormaliseReport | undefined;
+  /** The fold arm's cause, set only when a fold arm is why the attempt fell through — the purse and
+   *  config arms never reach a fold, and an empty tree that reverted nothing says no more than the
+   *  step's reason already does. */
+  fellCause?: DirectFellCause;
+}
+
+/**
+ * The step's own fold, reused for the fix round: the same source-only rule, the same protected globs,
+ * the same reset when the tree cannot be accounted for. A round's bytes are committed by THIS step and
+ * never pushed — publish remains the first push of the branch, which is what lets the round run before
+ * publish on an unpushed head.
+ */
+export async function directFold(opts: {
+  exec: Parameters<typeof normaliseDirectBuild>[0]["exec"];
+  wt: string;
+  repoRoot: string;
+  /** The DERIVED branch, never the raw record field. See `DirectCtx.run`. */
+  branch: string;
+  at: string;
+  attempt: number;
+  issue: number;
+  verify: Parameters<typeof normaliseDirectBuild>[0]["verify"];
+  protectedPaths?: readonly string[];
+  /** The non-test shape of the child's work, read while the tree still held it; -1 (unreadable)
+   *  says nothing and records nothing. */
+  nonTestFilesChanged: number;
+  /** Record this fold's outcome as the fall-through cause — only the attempt's own fold, never a
+   *  fix round's, whose refusal leaves a delivered head standing. The arm itself is NOT taken from
+   *  here: the fold's outcome decides it (`kept-nothing` when the report kept nothing, `threw` when
+   *  the fold refused to account for the tree). */
+  recordCause?: boolean;
+}): Promise<DirectFoldOutcome> {
+  const { recordCause, nonTestFilesChanged } = opts;
+  const report = await normaliseDirectBuild({
+    exec: opts.exec,
+    wt: opts.wt,
+    repoRoot: opts.repoRoot,
+    branch: opts.branch,
+    headBefore: opts.at,
+    attempt: opts.attempt,
+    issue: opts.issue,
+    verify: opts.verify,
+    ...(opts.protectedPaths === undefined ? {} : { protected: opts.protectedPaths }),
+  }).catch(async (err: unknown) => {
+    trace(`lean/direct: the fold could not account for the tree (${(err as Error).message})`);
+    // A refusal here would leave the child's own commits on the branch, and a later start refuses over work no
+    // remote has.
+    await resetWorktreeToBase(opts.exec, opts.wt, opts.at, opts.branch).catch((e: unknown) => {
+      trace(`lean/direct: the tree could not be put back (${(e as Error).message})`);
+    });
+    if (!recordCause) return { refused: (err as Error).message, report: undefined } as const;
+    // A refusal is the `threw` arm: the fold's own outcome decides the arm, never the caller's label.
+    return {
+      refused: (err as Error).message,
+      report: undefined,
+      fellCause: buildDirectFellCause({
+        arm: "threw",
+        nonTestFilesChanged: Math.max(0, nonTestFilesChanged),
+        throwMessage: (err as Error).message,
+      }),
+    } as const;
+  });
+  if (report === undefined) return { report: undefined };
+  if ("refused" in report)
+    return {
+      report: undefined,
+      ...(report.fellCause === undefined ? {} : { fellCause: report.fellCause }),
+    };
+  // The kept-nothing arm, and only when the fold has more to say than the generic reason: a revert
+  // list names what the reset took back. An empty tree that reverted nothing is the step's own
+  // empty answer, and its reason already says everything the record could.
+  if (recordCause && report.files.length === 0 && report.reverted.length > 0)
+    return {
+      report,
+      fellCause: buildDirectFellCause({
+        arm: "kept-nothing",
+        report,
+        nonTestFilesChanged: Math.max(0, nonTestFilesChanged),
+      }),
+    };
+  return { report };
+}

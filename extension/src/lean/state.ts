@@ -136,6 +136,12 @@ export interface LeanRun {
    * named its ref — the sha still carries the run, and `ready` still proves it.
    */
   baseRef?: string;
+  /**
+   * The branch the caller asked this run to stack on (`--base`), as named. Its presence is the record's
+   * word that the run's base is the caller's branch and not the mainline, so a resume — which reads the
+   * record and re-seeds nothing — still opens its PR against it. Absent is a run nobody gave a base.
+   */
+  callerBase?: string;
   branch: string;
   state: LeanState;
   counters: RunCounters;
@@ -202,7 +208,12 @@ export function nextAttempt(run: LeanRun, state: LeanState): number {
 
 export function createRun(
   init: Pick<LeanRun, "issue" | "version" | "models" | "baseSha" | "branch"> &
-    Partial<Pick<LeanRun, "baseRef" | "callerMerge" | "unprepared" | "callerVerify" | "adopt">>,
+    Partial<
+      Pick<
+        LeanRun,
+        "baseRef" | "callerBase" | "callerMerge" | "unprepared" | "callerVerify" | "adopt"
+      >
+    >,
 ): LeanRun {
   return {
     schema: SCHEMA_VERSION,
@@ -211,6 +222,7 @@ export function createRun(
     models: { ...init.models },
     baseSha: init.baseSha,
     ...(init.baseRef === undefined ? {} : { baseRef: init.baseRef }),
+    ...(init.callerBase === undefined ? {} : { callerBase: init.callerBase }),
     branch: init.branch,
     state: "ready",
     counters: { ...INITIAL_COUNTERS },
@@ -345,6 +357,9 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     ) as Record<string, string>,
     baseSha: r.baseSha as string,
     ...(typeof r.baseRef === "string" && r.baseRef !== "" ? { baseRef: r.baseRef } : {}),
+    ...(typeof r.callerBase === "string" && r.callerBase !== ""
+      ? { callerBase: r.callerBase }
+      : {}),
     branch: r.branch as string,
     state: r.state as LeanState,
     counters: {
