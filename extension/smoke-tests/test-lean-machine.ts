@@ -111,7 +111,9 @@ for (const state of HANDLER_STATES) {
   }
 }
 assert(
-  pairs === 17,
+  // #2929 — `ready` gained the seeded adoption verdict (`adopted` → publish), so the registry is
+  // eighteen pairs, not seventeen.
+  pairs === 18,
   `all ${pairs} forward-routed pairs enumerated — the registry grew or shrank, check the spec`,
 );
 

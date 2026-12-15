@@ -161,6 +161,12 @@ export interface LeanRun {
   unprepared?: Unprepared;
   /** The caller's test commands, stored the same way (`lean-caller-verify.ts`). */
   callerVerify?: CallerVerify;
+  /**
+   * `--adopt <branch-or-commit>`, stored the same way: the 40-hex head the verb's entry check
+   * resolved and cleared (#2929). A run that carries it answers `ready` with the seeded `adopted`
+   * verdict and never reaches `direct`; a resume keeps the head its first round recorded.
+   */
+  adopt?: string;
 }
 
 export const INITIAL_COUNTERS: RunCounters = {
@@ -196,7 +202,7 @@ export function nextAttempt(run: LeanRun, state: LeanState): number {
 
 export function createRun(
   init: Pick<LeanRun, "issue" | "version" | "models" | "baseSha" | "branch"> &
-    Partial<Pick<LeanRun, "baseRef" | "callerMerge" | "unprepared" | "callerVerify">>,
+    Partial<Pick<LeanRun, "baseRef" | "callerMerge" | "unprepared" | "callerVerify" | "adopt">>,
 ): LeanRun {
   return {
     schema: SCHEMA_VERSION,
@@ -212,6 +218,7 @@ export function createRun(
     ...(init.callerMerge === undefined ? {} : { callerMerge: init.callerMerge }),
     ...(init.unprepared === undefined ? {} : { unprepared: init.unprepared }),
     ...(init.callerVerify === undefined ? {} : { callerVerify: init.callerVerify }),
+    ...(init.adopt === undefined ? {} : { adopt: init.adopt }),
   };
 }
 
@@ -352,6 +359,15 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     ...callerMergeField(r.callerMerge, bad),
     ...unpreparedField(r.unprepared, bad),
     ...callerVerifyField(r.callerVerify, bad),
+    // #2929 — the adopted head is a run-start fact, kept the way `callerVerify` is kept: the
+    // record's answer, not a re-resolution. A hand-edited record cannot grow an adoption: the
+    // shape is refused here, at the load, and `adoptedHead` ownership (`state-outcome.ts`) keeps
+    // the step's copy beside `ready`'s verdict.
+    ...(r.adopt === undefined
+      ? {}
+      : typeof r.adopt === "string" && isFullCommitSha(r.adopt)
+        ? { adopt: r.adopt }
+        : bad("adopt must be a 40-hex commit sha")),
   };
 }
 

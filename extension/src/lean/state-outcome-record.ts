@@ -31,6 +31,11 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   /** `direct` only: the commit the attempt's fold made and the step delivered. Not `publishedHead`
    *  and not `verifiedHead`: it says what THIS step committed. */
   directHead?: string;
+  /** #2929 — `ready` only, and only beside the seeded `adopted` kind: the 40-hex head the verb's
+   *  entry check (`lean/adopt.ts`) resolved and cleared against the base. The record's only
+   *  evidence of what was adopted, and the head every later step reads for a run that has no
+   *  `direct` step. Refused by the loader without the kind, or without the shape. */
+  adoptedHead?: string;
   /** The two fields `ready` owns and the engine copies onto the RUN (`applyReadyFacts`): the commit the config was read at, and — for a `derive` run — the contract the engine drafted, which is durable because a derived one exists nowhere else. Checked on load against the contract's own rules. */
   baseSha?: string;
   derivedSpec?: DerivedSpec;

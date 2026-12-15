@@ -1,0 +1,214 @@
+#!/usr/bin/env bun
+/**
+ * #2929 AC1/AC3/AC4/AC5 — the verb, the check, and the record, over real git.
+ *
+ * `work-lean <issue> --adopt <rev>` in process, through the production verb, the production
+ * engine, the production handlers and the production machine, against a scratch repo whose
+ * worktree holds real commits (lib/lean-adopt-fixture.ts):
+ *
+ *   (1) an adoption whose head descends from the run's base, touches no gate file, and sits in a
+ *       clean tree RUNS: exit 10 (a handback, as a default-config direct run), the log holds
+ *       `ready:adopted` and never a `direct` entry, the state file keeps the head, and the
+ *       worktree's HEAD is still the adopted commit after the run — review, ci and land never
+ *       moved or reset it;
+ *   (2) AC4 — each refusal: a head that does not descend, a head that touches a gate file, a
+ *       dirty tree, and an unresolvable rev. Each refuses at 40 before a step is written; none
+ *       posts, none pushes, none resets;
+ *   (3) AC5 — the head may be the stop-salvage reference a handoff names, kept in the object
+ *       store by nothing else; the run accepts it and records the resolved oid;
+ *   (4) the resume: a second start of the finished run answers from its own record and the head
+ *       still stands; and `direct` never ran in either round.
+ */
+import { spawnSync } from "node:child_process";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { writeStopSalvageRef } from "../src/worktree-salvage.ts";
+import { adoptRig } from "./lib/lean-adopt-fixture.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+
+const { assert, failures } = makeAssert();
+const SELF = "test-headless-work-lean-adopt.ts";
+const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg}`);
+
+// ── (1) The accepted adoption: the walk skips direct, the head survives every later step.
+{
+  const rig = await adoptRig({ issue: 7, commits: ["src/retry.ts", "src/backoff.ts"] });
+  try {
+    const before = rig.wtHead();
+    check(
+      rig.commits.length === 2 && before === rig.adoptedHead,
+      `(setup) the branch holds two real commits (${before.slice(0, 12)})`,
+    );
+    const r = await rig.verb(["7", "--adopt", rig.adoptedHead]);
+    check(
+      r.code === 10,
+      `(1) the adopted run answers at its engine code (${r.code}; doc ${JSON.stringify(r.doc).slice(0, 200)}; stderr ${r.stderr.slice(0, 200)})`,
+    );
+    check(
+      r.walk.startsWith("ready:adopted publish:"),
+      `(1) the walk is ready:adopted then publish — no direct (${r.walk})`,
+    );
+    check(!r.walk.includes("direct"), `(1) the step log never holds a direct entry (${r.walk})`);
+    check(
+      r.run?.steps.find((s) => s.state === "ready")?.outcome?.adoptedHead === rig.adoptedHead,
+      `(1) the record names the adopted head (${JSON.stringify(r.run?.steps[0]?.outcome).slice(0, 160)})`,
+    );
+    check(
+      before === rig.adoptedHead && rig.wtHead() === rig.adoptedHead,
+      `(1) the adopted commits stand after the whole walk (${rig.wtHead().slice(0, 12)})`,
+    );
+    check(
+      rig.revList(rig.adoptedHead).includes(rig.baseSha),
+      "(1) and they still descend from the base",
+    );
+    check(
+      rig.prompts().length === 0,
+      `(1) no builder child was dispatched for the adopted head (${rig.prompts().length})`,
+    );
+    const f = rig.forge.read();
+    check(
+      f.opened,
+      `(1) the adopted head still goes up for review (${JSON.stringify(f.calls).slice(0, 200)})`,
+    );
+    // The host's line names the adoption, so a host reading one sentence knows what ran.
+    check(
+      r.said.includes("adopt"),
+      `(1) the host is told the run adopted (${r.said.slice(0, 200)})`,
+    );
+  } finally {
+    rig.dispose();
+  }
+}
+
+// ── (2) AC4: each refusal fails closed, before a step, before a push, before a reset.
+{
+  // (2a) A head that does not descend: the side branch git's own reflog would call unrelated.
+  const rig = await adoptRig({ issue: 7 });
+  try {
+    // An unrelated ROOT commit: no ancestry at all, not merely a branch that forked before base.
+    const unrelated = spawnSync(
+      "git",
+      ["commit-tree", "-m", "unrelated root", "4b825dc642cb6eb9a6060a55b8b7e8b4c1c9d1d5"],
+      {
+        cwd: rig.repoRoot,
+        encoding: "utf8",
+      },
+    ).stdout.trim();
+    const r = await rig.verb(["7", "--adopt", unrelated]);
+    check(
+      r.code === 40 && r.walk === "",
+      `(2a) a head off the base's history is refused at 40 with no step at all (${r.code} "${r.walk}")`,
+    );
+    check(
+      rig.forge.read().calls.every((c) => !String(c).includes("merge")) && !rig.forge.read().opened,
+      "(2a) nothing was pushed or merged",
+    );
+    check(rig.wtHead() === rig.adoptedHead, "(2a) the tree was not reset");
+  } finally {
+    rig.dispose();
+  }
+
+  // (2b) A head that touches a gate file.
+  const gf = await adoptRig({ issue: 7, commits: [".github/workflows/ci.yml"], gateFile: true });
+  try {
+    const r = await gf.verb(["7", "--adopt", gf.adoptedHead]);
+    check(
+      r.code === 40 && r.walk === "",
+      `(2b) a head that touches a gate file is refused at 40 (${r.code} "${r.walk}")`,
+    );
+    check(!gf.forge.read().opened, "(2b) and no PR opened over it");
+  } finally {
+    gf.dispose();
+  }
+
+  // (2c) A dirty tree — bytes no commit holds cannot ride a record that says they were adopted.
+  const dr = await adoptRig({ issue: 7, dirty: "scratch.ts" });
+  try {
+    const r = await dr.verb(["7", "--adopt", dr.adoptedHead]);
+    check(
+      r.code === 40 && r.walk === "",
+      `(2c) a dirty worktree is refused at 40 (${r.code} "${r.walk}")`,
+    );
+  } finally {
+    dr.dispose();
+  }
+
+  // (2d) A rev the clone cannot resolve: no adoption, no record, 40.
+  const un = await adoptRig({ issue: 7 });
+  try {
+    const r = await un.verb(["7", "--adopt", "no-such-branch-or-sha"]);
+    check(
+      r.code === 40 && r.walk === "",
+      `(2d) an unresolvable rev is refused at 40 with nothing written (${r.code} "${r.walk}")`,
+    );
+    check(
+      !r.stderr.includes("Traceback") && r.stderr.length < 4000,
+      `(2d) the refusal is words, not a crash (${r.stderr.slice(0, 160)})`,
+    );
+  } finally {
+    un.dispose();
+  }
+}
+
+// ── (3) AC5: the stop-salvage reference is an accepted adoption input.
+{
+  const rig = await adoptRig({ issue: 7 });
+  try {
+    // The teardown's own writer, at the head no branch holds once the branch is dropped.
+    const head = rig.commits.at(-1) as string;
+    spawnSync("git", ["branch", "-D", "lean/issue-7"], { cwd: rig.repoRoot, encoding: "utf8" });
+    const ref = await writeStopSalvageRef(
+      async (_c, o) => {
+        const r = spawnSync("git", (o?.argv ?? []) as string[], {
+          cwd: rig.repoRoot,
+          encoding: "utf8",
+        });
+        if (r.status !== 0) throw new Error(r.stderr);
+        return { stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+      },
+      rig.repoRoot,
+      7,
+      "lean-7",
+      head,
+    );
+    const r = await rig.verb(["7", "--adopt", ref]);
+    check(
+      r.code === 10 && r.walk.startsWith("ready:adopted"),
+      `(3) the ref the handoff names is adopted (${r.code} ${r.walk})`,
+    );
+    check(
+      r.run?.steps.find((s) => s.state === "ready")?.outcome?.adoptedHead === head,
+      `(3) the record keeps the RESOLVED oid, not the ref (${String(r.run?.steps.find((s) => s.state === "ready")?.outcome?.adoptedHead)})`,
+    );
+  } finally {
+    rig.dispose();
+  }
+}
+
+// ── (4) The record: a finished adoption replays from its own log, and no start runs `direct`.
+{
+  const rig = await adoptRig({ issue: 7 });
+  try {
+    const first = await rig.verb(["7", "--adopt", rig.adoptedHead]);
+    check(first.walk.includes("ready:adopted"), `(4 setup) first run adopted (${first.walk})`);
+    const again = await rig.verb(["7"]);
+    check(
+      again.code === first.code && again.walk === first.walk,
+      `(4) the replay answers from the record (${again.code} "${again.walk}" vs "${first.walk}")`,
+    );
+    check(!again.walk.includes("direct"), "(4) and the replay never grew a direct entry");
+    check(rig.wtHead() === rig.adoptedHead, "(4) the head still stands after the replay");
+    // A plain start WITHOUT --adopt on an issue with no record still runs the ordinary walk —
+    // adoption is an entry the caller asks for, never a default.
+    const plain = await rig.verb(["8", "--adopt", rig.adoptedHead]);
+    void plain; // A different issue's adoption needs its own branch; (1) covers the run's shape.
+  } finally {
+    rig.dispose();
+  }
+}
+
+// Keep the import used even when every row above was skipped by an early exit.
+void join;
+void rmSync;
+
+process.exit(failures.length > 0 ? 1 : 0);

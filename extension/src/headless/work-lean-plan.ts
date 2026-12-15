@@ -47,6 +47,12 @@ export interface LeanVerbPlan {
   restart?: boolean;
   /** `--continue-pr`: adopt the issue's open PR instead of running the engine (see `lean/continue-pr.ts`). */
   continuePr?: boolean;
+  /**
+   * `--adopt <branch-or-commit>` (#2929): the run adopts an existing head instead of building one
+   * (see `lean/adopt.ts`). The PLAN carries the caller's rev verbatim — the entry check resolves
+   * it, and a plan that resolved it here would judge git from the parser.
+   */
+  adopt?: string;
   /** The refusal this argv earns, and nothing else happens when it is set.
    * `undefined` when the argv is a run. */
   refusal?: VerbOutcome;
@@ -54,11 +60,11 @@ export interface LeanVerbPlan {
 
 /** How the caller wants the argv judged.
  *
- * `allowEntryFlags` is the two entry flags' (`--restart`, `--continue-pr`) policy:
+ * `allowEntryFlags` is the entry flags' (`--restart`, `--continue-pr`, `--adopt`) policy:
  * the verb — what a host actually calls — accepts them (#2982). The supervised
- * composition passes `false`: it supervises THE RUN, and neither flag is that
- * run — `--restart` re-enters a finished record and `--continue-pr` never drives
- * the engine — so a composition that supervised them would report a run it never
+ * composition passes `false`: it supervises THE RUN, and none of the three is that
+ * run — `--restart` re-enters a finished record, `--continue-pr` never drives
+ * the engine, and `--adopt` seeds one from bytes the composition never built — so a composition that supervised them would report a run it never
  * started. A refusal answers with the same plain `badArguments` shape an unknown
  * flag has always had: an unparsable-by-this-caller argument stays
  * distinguishable from every parsed value.
@@ -79,8 +85,10 @@ export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): 
   // argument they are for it — the same plain refusal, the same words, so the
   // judgement never depends on which roster happened to be in force.
   if (policy?.allowEntryFlags === false) {
-    for (const flag of ["--restart", "--continue-pr"] as const)
-      if (p.bool.has(flag))
+    // #2929 — `--adopt` joins the entry flags: the composition supervises THE RUN, and an adoption
+    // is the run's bytes decided before it — the same plain refusal shape as any unknown argument.
+    for (const flag of ["--restart", "--continue-pr", "--adopt"] as const)
+      if (p.bool.has(flag) || (flag === "--adopt" && p.value.has(flag)))
         return { json: false, refusal: badArguments(`unknown argument "${flag}"`) };
   }
   if (p.positional.length === 0 || !p.positional.every((t) => /^\d+$/.test(t))) {
@@ -147,6 +155,29 @@ export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): 
       json: p.bool.has("--json"),
       refusal: badArguments("--restart and --continue-pr are exclusive; pick one"),
     };
+  // `--adopt <branch-or-commit>` (#2929): the rev the caller named is kept verbatim — the entry
+  // check (`lean/adopt.ts`) resolves it against the clone and refuses it there, because judging a
+  // rev is a git read and the parser is the one place that must not do git before a run exists.
+  // An empty value is an argument mistake here, where every other empty flag's is too.
+  const adopt = p.value.get("--adopt");
+  if (adopt !== undefined && adopt.trim() === "")
+    return {
+      json: p.bool.has("--json"),
+      refusal: badArguments("--adopt needs a branch or commit"),
+    };
+  // `--restart` re-enters a finished record and `--adopt` seeds a new one from existing bytes; a
+  // record cannot be both superseded and seeded in one entry, so the two are refused together the
+  // way the USAGE line renders them: as alternatives.
+  if (p.bool.has("--restart") && adopt !== undefined)
+    return {
+      json: p.bool.has("--json"),
+      refusal: badArguments("--restart and --adopt are exclusive; pick one"),
+    };
+  if (p.bool.has("--continue-pr") && adopt !== undefined)
+    return {
+      json: p.bool.has("--json"),
+      refusal: badArguments("--continue-pr and --adopt are exclusive; pick one"),
+    };
   return {
     issue,
     json: p.bool.has("--json"),
@@ -160,5 +191,6 @@ export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): 
       : { specIntake: p.value.get("--spec-intake") }),
     ...(p.bool.has("--restart") ? { restart: true } : {}),
     ...(p.bool.has("--continue-pr") ? { continuePr: true } : {}),
+    ...(adopt === undefined ? {} : { adopt }),
   };
 }

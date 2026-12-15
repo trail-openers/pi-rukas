@@ -22,15 +22,15 @@ import {
   warnTimeoutFlagPrecedence,
 } from "../work-driver-deadline.ts";
 import { deadlineStopsSteps, leanDeadline } from "./deadline.ts";
+import { apply, installEndRun, newRun } from "./engine-apply.ts";
 import { engineFacts } from "./engine-facts.ts";
 import { killCause, settleHandler } from "./engine-kill.ts";
 import { type HandbackHandler, stopAtBoundary } from "./engine-report.ts";
 import { errorOutcome } from "./error-outcome.ts";
 import { acquireLock } from "./lock.ts";
-import { exitCodeFor, hasTransition, next } from "./machine.ts";
+import { exitCodeFor, hasTransition } from "./machine.ts";
 import { verifiedPosition } from "./resume.ts";
 import type { SeedFields } from "./run-opts.ts";
-import { seededBase } from "./seed-base.ts";
 import { progressProblem } from "./state-outcome.ts";
 import {
   type LeanRun,
@@ -39,8 +39,6 @@ import {
   type Outcome,
   REPORT_STATES,
   type Step,
-  createRun,
-  isTerminal,
   leanStateFile,
   loadRun,
   newestDecided,
@@ -123,38 +121,9 @@ export interface RunLeanResult {
 /** ~10 transitions is the longest legal path; each leaves room for one re-run. */
 const DEFAULT_MAX_STEPS = 100;
 
-/**
- * A first run: `ready`, plus whatever the caller already knows.
- *
- * The issue number and seed base sha are validated here because `createRun` does not consult
- * `assertRun` for a run it just built — this is the only place a hand-built seed is judged.
- * `""` (no mainline found) passes without the shape check.
- */
-function newRun(opts: RunLeanOpts): LeanRun {
-  if (!Number.isInteger(opts.issue) || opts.issue <= 0)
-    throw new LeanStateError(`runLean: issue ${String(opts.issue)} must be a positive integer`);
-  const seed = opts.seed ?? {};
-  const baseSha = seed.baseSha ?? "";
-  if (baseSha !== "" && !isFullCommitSha(baseSha))
-    throw new LeanStateError(
-      `runLean: seed baseSha must be empty or a full commit sha (got ${JSON.stringify(baseSha.slice(0, 80))})`,
-    );
-  // The base pair is written together or not at all: a run that carries a sha has to say which ref it was read
-  // from, and a seed with no sha has no ref to name. `seededBase` owns that rule so no call site can split it.
-  const base = seededBase(seed, baseSha);
-  return createRun({
-    issue: opts.issue,
-    version: seed.version ?? "unknown",
-    models: { ...(seed.models ?? {}) },
-    ...base,
-    branch: seed.branch ?? "",
-    callerMerge: seed.callerMerge,
-    unprepared: seed.unprepared,
-    callerVerify: seed.callerVerify,
-  });
-}
+/** The seed's own judgement, kept below the drive: `runLean` reads it at its first write. */
 
-interface Drive {
+export interface Drive {
   repoRoot: string;
   save: (run: LeanRun) => void;
   /** The resolved deadline, so each boundary reads one value. */
@@ -182,6 +151,9 @@ function endRun(drive: Drive, run: LeanRun, state: LeanState, reason: string): L
   drive.save(done);
   return done;
 }
+// `apply` ends a run through THIS stamp — one writer of the terminal record, whichever module
+// reaches it. Installed at load; the seam throws loudly if a build ever forgets it.
+installEndRun(endRun);
 
 /** `endRun` in the shape `runLean` returns, for a gate that stops a resumed run. */
 function ended(drive: Drive, run: LeanRun, state: LeanState, reason: string): RunLeanResult {
@@ -226,40 +198,6 @@ const landRefusal = engineFacts.landRefusal;
 
 /** Why a stamped `result` is not the answer its own step log gives, or `undefined` when it is. */
 const stampedResultRefusal = engineFacts.stampedResultRefusal;
-
-/**
- * Apply the table, then enforce the two arrival rules a (state, kind) pair cannot express:
- * `land` is entered by `ci` + `green` and nothing else, and only by a run whose OWN record
- * currently says green — the merge is the irreversible act, so the gate sits on the arrival.
- */
-function apply(drive: Drive, run: LeanRun, outcome: Outcome): LeanRun {
-  const moved = next(run, outcome);
-  if (moved.state === "land") {
-    if (!(run.state === "ci" && outcome.kind === "green")) {
-      return endRun(
-        drive,
-        run,
-        "handed-back",
-        `illegal arrival at land from ${run.state} + ${JSON.stringify(outcome.kind)}`,
-      );
-    }
-    // Asking the log even though this outcome is green by construction is what makes the gate
-    // a reading of the record rather than a restatement of the pair.
-    if (!landEarned(run)) return endRun(drive, run, "handed-back", landRefusal(run));
-  }
-  const advanced: LeanRun = { ...run, state: moved.state, counters: moved.counters };
-  if (isTerminal(advanced.state)) {
-    // `advanced`, not `run`: the step that carried the run here is on the log only in that copy.
-    return endRun(
-      drive,
-      advanced,
-      advanced.state,
-      engineFacts.reasonFor(advanced.state, outcome, advanced.steps),
-    );
-  }
-  drive.save(advanced);
-  return advanced;
-}
 
 /** Run one handler, record its outcome (or its throw), save once. */
 async function settle(
@@ -338,7 +276,10 @@ async function settle(
         : undefined;
     return reported ?? endRun(drive, withFacts, "handed-back", reason);
   }
-  // An outcome the table does not list is a handler bug, whatever the state.
+  // An outcome the table does not list is a handler bug, whatever the state. The `adopted` pair
+  // carries a second half the table cannot express (#2929) — the kind is only legal with the head
+  // its entry check resolved — and a handler that returns the pair without one is the same class
+  // of bug: `illegalArrival` refuses it in the engine's own words, never toward a push.
   if (!hasTransition(state, outcome.kind)) {
     drive.save(withFacts);
     return endRun(
@@ -347,6 +288,14 @@ async function settle(
       "handed-back",
       `no transition for ${state} + ${JSON.stringify(outcome.kind)}`,
     );
+  }
+  const lyingAdoption =
+    outcome.kind === "adopted" && !isFullCommitSha(outcome.adoptedHead ?? "")
+      ? `an adopted verdict must carry adoptedHead, the 40-hex commit the entry check resolved (${JSON.stringify(outcome.adoptedHead)})`
+      : undefined;
+  if (lyingAdoption !== undefined) {
+    drive.save(withFacts);
+    return endRun(drive, withFacts, "handed-back", lyingAdoption);
   }
   return apply(drive, withFacts, outcome);
 }
