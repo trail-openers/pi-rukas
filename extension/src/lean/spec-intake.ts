@@ -30,7 +30,15 @@ import { oneLine } from "./text-fence.ts";
  * carry the cost rows of a child the intake paid for; neither does when none was billed. */
 export type Contract =
   | { spec: PiSpec; derived?: DerivedSpec; dispatches: DispatchUsageRow[] }
-  | { rule: string; questions?: string[]; infra?: boolean; dispatches?: DispatchUsageRow[] };
+  | {
+      rule: string;
+      questions?: string[];
+      infra?: boolean;
+      /** A refused DECISION quote, neutralised by the parser. It stays off `rule`: no handback
+       * reader posts this field, so the quote reaches the log only where one is filed. */
+      refusedQuote?: string;
+      dispatches?: DispatchUsageRow[];
+    };
 
 /** Decide the run's contract from its issue body and the run's config at its base.
  * `derive` is optional because the derivation needs the run's wiring (forge read, child
@@ -84,6 +92,7 @@ export async function contractOf(
     return {
       rule: `spec derivation failed: ${oneLine(err.message, 240)}`,
       infra: true,
+      ...(err.refusedQuote === undefined ? {} : { refusedQuote: err.refusedQuote }),
       dispatches: err.dispatches ?? [],
     };
   }

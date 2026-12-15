@@ -117,14 +117,15 @@ function issueSentences(body: string): Set<string> {
 
 /**
  * The reply as a request for a decision: one rule per question (the question, then its quote on a line of
- * its own, both {@link inert}), `refused` with the cause when the reply tries that shape and breaks it, or
+ * its own, both {@link inert}), `refused` with the cause when the reply tries that shape and breaks it
+ * (plus the neutralised `quote` when the refused shape was one — that text stays out of the refusal), or
  * `undefined` when it does not try: it has no bare `DECISION:` line, or it has a spec block's opener. `body`
  * is the issue body the quotes are looked up in, as a reader sees it.
  */
 export function parseDecisionReply(
   text: string,
   body: string,
-): { rules: string[] } | { refused: string } | undefined {
+): { rules: string[] } | { refused: string; quote?: string } | undefined {
   if (text.length > REPLY_MAX_CHARS || SPEC_OPENER.test(text)) return undefined;
   const lines = text.split(/\r?\n/).map((l) => l.trim());
   const at = lines.indexOf("DECISION:");
@@ -134,8 +135,10 @@ export function parseDecisionReply(
   const rules: string[] = [];
   for (let i = 0; i < rest.length; i += 2) {
     const asked = /^Q:(.*)$/.exec(rest[i] ?? "")?.[1];
-    if (asked === undefined)
-      return { refused: `unexpected line ${clip(inert(rest[i] ?? ""), 80)}` };
+    if (asked === undefined) {
+      const line = clip(inert(rest[i] ?? ""), 80);
+      return { refused: `unexpected line${line === "" ? "" : `: ${line}`}` };
+    }
     const question = inert(asked);
     if (question === "") return { refused: "an empty question" };
     if (oneLine(question, text.length * 2).length > QUESTION_MAX)
@@ -144,7 +147,10 @@ export function parseDecisionReply(
     if (quoted === undefined) return { refused: "a question with no quote on the next line" };
     const quote = visibleText(quoted).replace(LIST_MARK, "");
     if (!sentences.has(sentenceKey(quote)))
-      return { refused: `a quote that is not a sentence of the issue: ${clip(inert(quote), 80)}` };
+      return {
+        refused: "a quote that is not a sentence of the issue",
+        quote: clip(inert(quote), QUOTE_REFUSAL_MAX),
+      };
     const shown = inert(quote);
     const cut = shown.length > QUOTE_MAX ? `${clip(shown, QUOTE_MAX)}… (clipped)` : shown;
     rules.push(`${question}\n  > ${cut}`);
@@ -154,6 +160,10 @@ export function parseDecisionReply(
     return { refused: `more than ${String(DECISION_MAX)} questions` };
   return { rules };
 }
+
+/** How much of a refused quote the record keeps. The refusal the operator reads never carries
+ * the quote — only this does — so the bound is disclosure for the log, not a line in a comment. */
+const QUOTE_REFUSAL_MAX = 80;
 
 /** The questions a run ended on, one per rule and without their quotes, or `undefined` for a run that
  * ended on anything else. Read off the `ready` step, the one step that can record them. */

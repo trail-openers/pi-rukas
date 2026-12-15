@@ -121,6 +121,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   attention: REPORTING_STATES,
   withheld: "handback",
   refusedText: ["ready"],
+  refusedQuote: ["ready"],
   // The only steps that may name the channel they reported on.
   channel: REPORTING_STATES,
   dispatches: DISPATCH_STATES,

@@ -60,6 +60,9 @@ interface ReadyFacts {
   failedRules: string[];
   /** `NEEDS_DECISION` when the rules are the deriving child's questions. */
   reason?: string;
+  /** A refused DECISION quote from the derivation, neutralised by the parser and recorded beside
+   * the reason — which never carries it. No handback reader posts this field. */
+  refusedQuote?: string;
   /** A derivation FAILED: the issue was not at fault, the model call was, so the
    * handler routes to `handback` rather than `decline` and the run stays retryable.
    */
@@ -227,6 +230,9 @@ export async function readyOutcome(
       facts: {
         failedRules: contract.questions ?? [contract.rule],
         ...(contract.questions === undefined ? {} : { reason: contract.rule }),
+        // The refused quote rides beside the reason, never inside it: `reasonFor` and the handback
+        // reader take `reason`, so the quote reaches the record and no posted or stamped line.
+        ...(contract.refusedQuote === undefined ? {} : { refusedQuote: contract.refusedQuote }),
         ...(contract.infra === true ? { infra: true } : {}),
         ...rowsFacts,
       },
@@ -346,6 +352,7 @@ export function phase1Handlers(
       return {
         kind: "infra",
         reason: facts.failedRules.join("; "),
+        ...(facts.refusedQuote === undefined ? {} : { refusedQuote: facts.refusedQuote }),
         ...rowsField(facts),
       };
     const reason = facts.reason === undefined ? {} : { reason: facts.reason };
