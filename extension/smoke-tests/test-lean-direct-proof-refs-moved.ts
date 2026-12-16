@@ -3,8 +3,10 @@
  * hand-built snapshot (`refsMoved`/`dependentRefKeys` in `lean-direct-proof-review-tree.ts`).
  *
  * The step's rows (guards, re-ask, fix, witness, certificate) pin the rule behaviourally; this file
- * pins the classification every one of those exits routes through: which keys count, which sentence
- * a move takes, and that a key the snapshot could not read is a move — fail-closed, never a pass.
+ * pins the classification every one of those exits routes through: which keys count (the run's
+ * recorded base, not the literal main), which sentence a move takes and what it lists, that the
+ * fixer's set comes from the module, and that a key the snapshot could not read is a move —
+ * fail-closed, never a pass.
  */
 import {
   dependentRefKeys,
