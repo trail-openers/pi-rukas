@@ -152,6 +152,11 @@ export function registerAdversarialTool(pi: ExtensionAPI) {
               pi,
               fixFence: { callerCwd: process.cwd() },
               ...policy,
+              // #3074 — the tool path's reviewer and fix children lead their own
+              // process groups (as the lens-review tool already does), so spawn's
+              // teardown reaps the tree a reviewer's probe started — including a
+              // probe that ignores SIGTERM — before the scratch dir is deleted.
+              processGroup: true,
               // #1161 - set AFTER the raw spread so a caller cannot spoof it.
               callerSuppliedDiff: Boolean(params.diff),
               // #1360 - set AFTER the raw spread (and after the raw `toolPath`

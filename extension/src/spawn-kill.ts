@@ -34,6 +34,14 @@
  * descendants may still be running. If the group is already gone (ESRCH) we
  * fall back to the leader handle, which is a no-op for an exited child.
  *
+ * `killProcessTree` is fire-and-forget, and for a KILL that is right — nobody
+ * is waiting for the tree, they are waiting for the child's own exit. Where a
+ * caller must not return while the group still lives (spawn's teardown before
+ * it deletes the child's scratch dir) it awaits `reapProcessGroup` instead: it
+ * waits for the group to be gone, and past that window only for a group
+ * membership nobody alive can join, where it warns by name and lets the caller
+ * clean up anyway.
+ *
  * Normal exit is untouched: nothing here runs unless a kill was requested.
  */
 
@@ -264,6 +272,85 @@ export function killProcessTree(child: ChildProcess): void {
     group ? KILL_GRACE_MS : INTERACTIVE_KILL_GRACE_MS,
   );
   if (!group) escalate.unref();
+}
+
+/**
+ * How long a reaping caller waits for a group to die, past the SIGKILL arm.
+ * SIGKILL is not catchable, so this covers only the window between the signal
+ * landing and the kernel tearing the processes down — the margin `killProcessTree`
+ * alone never waits for.
+ */
+export const GROUP_REAP_WAIT_MS = 1_000;
+
+/** How often a reaping caller re-probes the group while it is still there. */
+const GROUP_REAP_POLL_MS = 50;
+
+/** How long a reaping caller lets a just-exited leader's group settle before
+ * the first probe — the window in which a clean child's teardown lands. */
+export const GROUP_REAP_SETTLE_MS = 150;
+
+/** Is any process of this group still alive? Signal 0 probes without killing. */
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false; // ESRCH: no process of the group, or no process groups here.
+  }
+}
+
+/**
+ * Kill a child's process group and WAIT until the group is gone.
+ *
+ * Same decision and escalation as `killProcessTree` (SIGTERM, then SIGKILL
+ * after the group grace) — but awaited, so a caller that returns only when the
+ * tree is dead can rely on it. The predicate is the group, not the leader:
+ * `killProcessTree` arms its SIGKILL on a timer nobody is watching, so a child
+ * that reported its own exit and left a SIGTERM-ignoring descendant behind must
+ * still be re-probed rather than declared dead — the `registerChild` exit hook
+ * has already dropped the handle from `liveGroups` by then, while the
+ * descendant burns CPU for hours behind a deleted scratch directory.
+ *
+ * A leader the kernel has reaped still takes a beat to report the group dead;
+ * `SETTLE_GRACE_MS` is that beat before the first probe, so a child that exited
+ * normally is never skipped by a probe that raced its teardown — a clean group
+ * costs one extra grace, a dirty one costs the full escalation.
+ *
+ * A child that never leads a group gets `false` without being signalled: this
+ * function is the group reap, and a non-group child has no tree to reap.
+ *
+ * `true` = the group is gone. `false` = it survived SIGKILL within the wait:
+ * SIGKILL is uncatchable, so a group that answers to a signal 0 that far past
+ * the arm is only answerable by a membership no live process may join — the
+ * zombie or stopped members a `ps -eo stat` probe shows, for which waiting
+ * further would never end. A `false` warns by name, and the caller deletes its
+ * scratch dir anyway: a directory is never the reason a group outlived its
+ * child.
+ */
+export async function reapProcessGroup(child: ChildProcess): Promise<boolean> {
+  if (!isGroupChild(child)) return false;
+  const pid = child.pid;
+  // No pid means no group was ever made, and `signalChild` cannot reach a group
+  // it cannot name — the leader-handle arm alone would be theatre here.
+  if (pid === undefined) return false;
+  // Let a just-exited leader's teardown land before deciding anything (see the
+  // jsdoc): without this, a child that beat the first probe by a few ms reads
+  // as a live group and the reaper declares health it did not verify.
+  await new Promise((resolve) => setTimeout(resolve, GROUP_REAP_SETTLE_MS));
+  if (!groupAlive(pid)) return true;
+  killProcessTree(child);
+  const deadline = Date.now() + KILL_GRACE_MS + GROUP_REAP_WAIT_MS;
+  while (groupAlive(pid)) {
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, GROUP_REAP_POLL_MS));
+  }
+  if (groupAlive(pid)) {
+    traceWarn(
+      `spawn-kill: process group of child ${pid} survived SIGKILL — recorded and left behind; its scratch directory is deleted anyway`,
+    );
+    return false;
+  }
+  return true;
 }
 
 const REAPER = Symbol.for("pi-rukas.spawn-kill.group-reaper");
