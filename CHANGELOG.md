@@ -8,6 +8,17 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.0.0](https://github.com/trail-openers/pi-rukas/compare/v1.3.1...v2.0.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **work:** delete the work-classic driver ([#3048](https://github.com/trail-openers/pi-rukas/issues/3048))
+
+### Features
+
+* **work:** delete the work-classic driver ([#3048](https://github.com/trail-openers/pi-rukas/issues/3048)) ([98ac404](https://github.com/trail-openers/pi-rukas/commit/98ac404ea387a0c4b9c35b0dbf9fe36dd4719dfd))
+
 ## [1.3.1](https://github.com/trail-openers/pi-rukas/compare/v1.3.0...v1.3.1) (2026-12-15)
 
 
