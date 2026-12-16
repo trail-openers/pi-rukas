@@ -73,8 +73,8 @@ import {
   normaliseDeclaredSlots,
   stripAnnotationsFromAlternatives,
 } from "./declared-path-annotation.ts";
+import { normaliseDeclaredPath } from "./work-driver-declared-path.ts";
 import { isPlainRepoRelativePath } from "./work-driver-plan-paths.ts";
-import { normaliseDeclaredPath } from "./work-driver-verify.ts";
 
 /** One parsed alternative: a literal path, or a template the planner left. */
 export interface DeclaredPathAlternative {
