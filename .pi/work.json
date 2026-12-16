@@ -2,7 +2,7 @@
   "version": 1,
   "autoMerge": true,
   "verify": {
-    "fast": "cd extension && node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && node node_modules/typescript/bin/tsc --noEmit -p tsconfig.smoke-tests.json && PI_ENSEMBLE_VIPUNE_REQUIRED=1 bun smoke-tests/test-vipune-capability.ts && PI_ENSEMBLE_VIPUNE_REQUIRED=1 bun smoke-tests/test-memory-brief.ts && bun run check",
+    "fast": "cd extension && node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && node node_modules/typescript/bin/tsc --noEmit -p tsconfig.smoke-tests.json && PI_ENSEMBLE_VIPUNE_REQUIRED=1 bun smoke-tests/test-vipune-capability.ts && bun run check",
     "full": "bash extension/smoke-tests/lib/lean-roster.sh {dir} {report}",
     "test": "bun {file}",
     "testDir": "extension/smoke-tests",

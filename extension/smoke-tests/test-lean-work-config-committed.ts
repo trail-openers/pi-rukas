@@ -236,10 +236,9 @@ const TYPECHECK_SRC = `${LOCAL_TSC_CMD} --noEmit -p tsconfig.json`;
 const TYPECHECK_SMOKE = `${LOCAL_TSC_CMD} --noEmit -p tsconfig.smoke-tests.json`;
 /** The vipune fixtures under their REQUIRED arm, the whole-suite check they replaced. */
 const VIPUNE = "PI_ENSEMBLE_VIPUNE_REQUIRED=1 bun smoke-tests/test-vipune-capability.ts";
-const MEMORY_BRIEF = "PI_ENSEMBLE_VIPUNE_REQUIRED=1 bun smoke-tests/test-memory-brief.ts";
 
 /** The one spelling the committed file must match, character for character. */
-const FAST_EXACT = `cd extension && ${TYPECHECK_SRC} && ${TYPECHECK_SMOKE} && ${VIPUNE} && ${MEMORY_BRIEF} && bun run check`;
+const FAST_EXACT = `cd extension && ${TYPECHECK_SRC} && ${TYPECHECK_SMOKE} && ${VIPUNE} && bun run check`;
 
 /** `verify.full` is the roster command verbatim, so the tier's words equal the head run's. */
 const FULL_EXACT = "bash extension/smoke-tests/lib/lean-roster.sh {dir} {report}";
@@ -258,6 +257,26 @@ if (typeof fast === "string") {
   assert(
     !/\b(bunx|bun\s+x|npx|yarn|pnpm)\s+[^\n]*\btsc\b/.test(fast),
     "verify.fast runs every tsc through the project's own compiler, never a launcher",
+  );
+}
+
+// Every `smoke-tests/<file>.ts` the pinned tiers name must exist under
+// extension/. #3048 deleted test-memory-brief.ts while #3047 pinned it into
+// verify.fast: the FAST_EXACT equality still passed (both sides re-spelled the
+// dead path) and CI never runs verify.fast, so only this row can say a pinned
+// smoke-test path is a path nothing can run. Placeholders (`{dir}`, `{report}`)
+// never match the token shape; the roster script itself is checked like any
+// other path it names.
+{
+  const tierStrings = [verify.fast, verify.full].filter((s): s is string => typeof s === "string");
+  const smokePaths = new Set<string>();
+  for (const s of tierStrings) {
+    for (const m of s.matchAll(/smoke-tests\/[^\s"'&;|]+\.ts/g)) smokePaths.add(m[0]);
+  }
+  const missing = [...smokePaths].filter((p) => !existsSync(path.join(REPO_ROOT, "extension", p)));
+  assert(
+    missing.length === 0 && smokePaths.size > 0,
+    `every smoke-tests path named by verify.fast / verify.full exists under extension/ (${String(smokePaths.size)} named${missing.length > 0 ? `; missing: ${missing.join(", ")}` : ""})`,
   );
 }
 
@@ -292,7 +311,7 @@ assert(
     );
     // The tier this config replaced is NOT satisfied: the roster's word list is not the
     // old compound command's, so an un-migrated config still pays for the full suite.
-    const COMPOUND = `cd extension && ${TYPECHECK_SRC} && cd .. && bun run check && cd extension && ${VIPUNE} && ${MEMORY_BRIEF} && { files=$(ls "$PWD"/smoke-tests/test-*.ts | grep -v -- '-live[.]ts$'); [ -n "$files" ] || { echo "verify-cmd-full: no offline smoke tests enumerated, refusing to pass an empty suite" >&2; exit 1; }; } && bash smoke-tests/lib/verify-loop.sh --jobs-from-host $files`;
+    const COMPOUND = `cd extension && ${TYPECHECK_SRC} && cd .. && bun run check && cd extension && ${VIPUNE} && { files=$(ls "$PWD"/smoke-tests/test-*.ts | grep -v -- '-live[.]ts$'); [ -n "$files" ] || { echo "verify-cmd-full: no offline smoke tests enumerated, refusing to pass an empty suite" >&2; exit 1; }; } && bash smoke-tests/lib/verify-loop.sh --jobs-from-host $files`;
     assert(
       !fullTierSatisfiedBy(COMPOUND, rendered, { failed: [] }, WT),
       "the compound tier this config replaced is not satisfied by the roster's head run",
@@ -400,7 +419,7 @@ const MUTATIONS: Array<[string, string]> = [
   ["verify.fast without the smoke-tree typecheck", GOOD.replace(` && ${TYPECHECK_SMOKE}`, "")],
   [
     "verify.fast without the required vipune fixtures",
-    GOOD.replace(` && ${VIPUNE} && ${MEMORY_BRIEF}`, ""),
+    GOOD.replace(` && ${VIPUNE}`, ""),
   ],
   [
     "verify.full back to the compound full-suite command",
