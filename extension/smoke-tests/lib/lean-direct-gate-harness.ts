@@ -89,6 +89,13 @@ export async function gate(
     /** The fix round's child: what it leaves on the tree, or how it died. Absent is one child only —
      *  the row that asks what no round bought. */
     fixTurn?: ChildTurn;
+    /** The attempt child's turn, when the row's point is what the FIRST child left — an edit of a
+     *  tracked file, or a child cut at its bound with its bytes still uncommitted. Absent is the
+     *  rig's default write. */
+    turn?: ChildTurn;
+    /** Files the base commit carries, so a row's tracked-file edit edits something that was already
+     *  there — the field shape, where the child continued a file mainline had authored. */
+    baseFiles?: Record<string, string>;
     /** Rounds the table had already billed when the visit started; the purse rows state their own. */
     buildAttempts?: number;
     /** The tier's own baseline probe answers RED: the mainline authored that tier, so its head red is
@@ -238,7 +245,11 @@ export async function gate(
     { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "1" },
     () =>
       runDirectCase({
-        turns: [{ writes: SOURCE_WRITE }, ...(opts.fixTurn === undefined ? [] : [opts.fixTurn])],
+        turns: [
+          opts.turn ?? { writes: SOURCE_WRITE },
+          ...(opts.fixTurn === undefined ? [] : [opts.fixTurn]),
+        ],
+        ...(opts.baseFiles === undefined ? {} : { baseFiles: opts.baseFiles }),
         directFirst: true,
         ...(opts.buildAttempts === undefined ? {} : { buildAttempts: opts.buildAttempts }),
         telemetryGate: {

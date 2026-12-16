@@ -22,6 +22,7 @@ import { assertLeanTreeInputs } from "../lean-tree-inputs.ts";
 import { traceWarn } from "../trace.ts";
 import { ensureGitExclude } from "../work-driver-git-exclude.ts";
 import { type ExecFn, worktreePath } from "../worktree.ts";
+import { readPreservedKeep, writeBackKeepTree } from "./specify-preserv.ts";
 import { NO_HOOKS, headIsDescendant, resetWorktreeToBase } from "./specify-reset.ts";
 import { type SubmoduleNote, submoduleNoteClause } from "./specify-submodules.ts";
 import { joinNotes } from "./text-fence.ts";
@@ -170,6 +171,13 @@ export async function ensureSpecifyWorktreeWithProvision(
     fromRef: string;
     branch: string;
     allowAheadOfBase?: boolean;
+    /** Keep what the dispatches of a killed visit left uncommitted before the reset takes it: the
+     *  visit that died never folded its bytes, so the reset that puts the re-entered tree at the base
+     *  is their last moment. Production is `preserveUncommitted` (`lean/specify-preserv.ts`), which
+     *  commits them to a keep ref the reset cannot reach; a keep then rides back onto the tree below,
+     *  where the visit's own fold commits it like a child's work. A keep that cannot be written or
+     *  read back throws — never discards. */
+    preserveUncommitted?: (wt: string) => Promise<void> | void;
     /** Threaded to the reset's submodule re-initialisation; observation only, never a product call. */
     beforeSubmoduleInit?: (wt: string) => void | Promise<void>;
   },
@@ -187,6 +195,12 @@ export async function ensureSpecifyWorktreeWithProvision(
       branch: opts.branch,
       allowAheadOfBase: opts.allowAheadOfBase,
     });
+    // Before the reset, while the bytes are still there: a visit the kill cut never folded, and this
+    // reset is the last moment its uncommitted work can be kept — it goes to a keep commit no reset
+    // reaches (`preserveUncommitted`, `lean/specify-preserv.ts`), and the bytes ride back onto the
+    // tree below, where the visit's own fold commits them like any child's.
+    if (opts.preserveUncommitted !== undefined) await opts.preserveUncommitted(wt);
+    const kept = await readPreservedKeep(exec, wt);
     // The reset cleans WITHOUT exemptions — `clean -fdx` takes the dependency links AND the submodule
     // contents — and provisioning rebuilds the links. One code path for a created and a leftover tree.
     const notes = await resetWorktreeToBase(
@@ -197,6 +211,12 @@ export async function ensureSpecifyWorktreeWithProvision(
       opts.beforeSubmoduleInit,
     );
     const provision = await provisionWorktree(exec, opts.repoRoot, wt);
+    // The kept bytes come back as the tree's own uncommitted work: `checkout -f -B <base>` moved the
+    // branch, and the fold that runs next reads the TREE — it diffs against the base and commits
+    // whatever the tree holds. Restoring the keep here (checkout of the keep's tree, no commit) puts
+    // the bytes back exactly where that fold reads them, and the keep's own commit stays on its ref
+    // as the proof until the fold's commit supersedes it on the branch.
+    if (kept !== undefined) await writeBackKeepTree(exec, wt, kept);
     return { wt, linked: provision.linked, ...problemOf(provision, notes, wt) };
   }
   const name = specifyWorktreeName(opts.issue);

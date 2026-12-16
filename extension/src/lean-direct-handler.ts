@@ -37,6 +37,7 @@ import type { HandlerCtx } from "./lean/engine.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import { rereadSpec } from "./lean/spec-for.ts";
+import { preserveUncommitted } from "./lean/specify-preserv.ts";
 import { SpecifyResetError } from "./lean/specify-reset.ts";
 import { ensureSpecifyWorktreeWithProvision, specifyBranch } from "./lean/specify-tree.ts";
 import type { Outcome } from "./lean/state.ts";
@@ -154,6 +155,9 @@ async function provisionTree(
       fromRef: ctx.run.baseSha,
       branch,
       allowAheadOfBase: true,
+      // A visit the kill cut leaves its developer's bytes uncommitted on the tree (the kill path
+      // persists the log with no outcome), and this provisioning's reset is what would discard them.
+      preserveUncommitted: (at) => preserveUncommitted(deps.exec, at),
     })
     .catch((err: unknown) => {
       throw new Error(

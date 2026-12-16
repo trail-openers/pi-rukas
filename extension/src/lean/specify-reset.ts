@@ -59,7 +59,7 @@ export async function gitQuiet(
   exec: ExecFn,
   cwd: string,
   argv: string[],
-  opts: { timeout?: number; maxBuffer?: number } = {},
+  opts: { timeout?: number; maxBuffer?: number; env?: NodeJS.ProcessEnv } = {},
 ): Promise<{ stdout: string } | undefined> {
   try {
     const r = await exec("git", {
@@ -67,6 +67,7 @@ export async function gitQuiet(
       cwd,
       timeout: opts.timeout ?? LOCAL_GIT_MS,
       maxBuffer: opts.maxBuffer ?? GIT_MAX_BUFFER,
+      ...(opts.env === undefined ? {} : { env: opts.env }),
     });
     return { stdout: r.stdout ?? "" };
   } catch {
