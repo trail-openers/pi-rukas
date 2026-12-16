@@ -90,10 +90,12 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
   );
 }
 
-// (Q3) a ref moved during the path re-ask: incomplete, and the findings are still recorded.
+// (Q3) a DEPENDENT ref moved during the path re-ask: incomplete, and the findings are still
+// recorded. The base ref stands for the watched set; the guards suite's U rows hold the other half
+// (a move outside it keeps the verdict).
 {
   const s = repath(`${REPATHED}\nREVIEW: DONE`, CHECK, REGRESSION_CHECK, (cwd) =>
-    git(path.resolve(cwd, "..", ".."), "tag", "moved-by-reask"),
+    git(path.resolve(cwd, "..", ".."), "update-ref", "refs/heads/main", "HEAD~1"),
   );
   const r = await direct(reviewer({}, `${TRACKED}\nREVIEW: DONE`, withSession), {
     continueSession: s.fn,

@@ -128,10 +128,11 @@ for (const [tag, answer, rows, why] of [
   );
 }
 
-// (G4) a ref moved by the re-ask child is named, with the fact that a re-ask ran — on the readable
-// arm and on the failed one alike.
+// (G4) a DEPENDENT ref moved by the re-ask child is named, with the fact that a re-ask ran — on the
+// readable arm and on the failed one alike. The base ref stands for the watched set: a ref the run
+// does not depend on would not end the review at all (the guards suite's U rows hold that half).
 const pwn = (a: { cwd: string }) =>
-  git(path.join(a.cwd, "..", ".."), "update-ref", "refs/heads/pwned", "HEAD");
+  git(path.join(a.cwd, "..", ".."), "update-ref", "refs/heads/main", "HEAD~1");
 for (const [tag, answer, failed] of [
   ["G4a moved after a readable re-ask", READABLE, false],
   ["G4b moved after an unreadable re-ask", "Findings:\n- HIGH: a\nREVIEW: DONE", true],
