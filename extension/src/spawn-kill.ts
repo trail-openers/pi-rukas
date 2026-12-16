@@ -280,14 +280,14 @@ export function killProcessTree(child: ChildProcess): void {
  * landing and the kernel tearing the processes down — the margin `killProcessTree`
  * alone never waits for.
  */
-export const GROUP_REAP_WAIT_MS = 1_000;
+const GROUP_REAP_WAIT_MS = 1_000;
 
 /** How often a reaping caller re-probes the group while it is still there. */
 const GROUP_REAP_POLL_MS = 50;
 
 /** How long a reaping caller lets a just-exited leader's group settle before
  * the first probe — the window in which a clean child's teardown lands. */
-export const GROUP_REAP_SETTLE_MS = 150;
+const GROUP_REAP_SETTLE_MS = 150;
 
 /** Is any process of this group still alive? Signal 0 probes without killing. */
 function groupAlive(pid: number): boolean {
@@ -312,7 +312,7 @@ function groupAlive(pid: number): boolean {
  * descendant burns CPU for hours behind a deleted scratch directory.
  *
  * A leader the kernel has reaped still takes a beat to report the group dead;
- * `SETTLE_GRACE_MS` is that beat before the first probe, so a child that exited
+ * `GROUP_REAP_SETTLE_MS` is that beat before the first probe, so a child that exited
  * normally is never skipped by a probe that raced its teardown — a clean group
  * costs one extra grace, a dirty one costs the full escalation.
  *

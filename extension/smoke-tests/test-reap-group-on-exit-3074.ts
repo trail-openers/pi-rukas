@@ -14,8 +14,8 @@
  *
  * Mutant discipline (#2954's rule): the fixture traps SIGTERM and its helper
  * ignores it, so deleting the SIGKILL escalation inside `reapProcessGroup`
- * reddens rows 2–4 (the group is still there at the bound), and deleting the
- * reap call in `settleChildExit` — or either reaper in the two re-ask sites —
+ * reddens the group rows (the group is still there at the bound), and deleting
+ * the reap call in `settleChildExit` — or either reaper in the two re-ask sites —
  * reddens them the same way.
  *
  * Row 1 is the healthy control: a child that starts no helper must pay only the
@@ -23,8 +23,8 @@
  * group unconditionally cannot be told apart from the real one, and the
  * harness's own clean children are never crash-killed.
  *
- * Rows 2 and 4 drive `spawnSpecialist` / the re-ask spawners with stdin CLAIMING
- * a TTY and `processGroup: true` — the route `adversarial-tool.ts` and
+ * Row 2 drives `spawnSpecialist` with stdin CLAIMING a TTY and
+ * `processGroup: true` — the route `adversarial-tool.ts` and
  * `lens-review-tool.ts` take, and the only route where the harness, not the
  * terminal, owns the group. Interactive Ctrl-C is unchanged: the group the
  * harness makes is the group it reaps. Rows 2 and 4 are red on main
@@ -204,29 +204,28 @@ try {
     assert(settled?.ok === true, "1: and the dispatch still reported success");
   }
 
-  // ── 2/3. a NORMAL exit reaps the group the child left behind ─────────────
-  // Two rows for the two callers of the same route: row 2 is the bare spawn
-  // seam, row 3 the caller that passes `processGroup: true` explicitly, which is
-  // what the adversarial and lens tools now do. On a TTY parent the group exists
-  // only because a caller asked for it, so `test-child-process-group.ts` case 2
-  // (no flag → the terminal keeps the group) is not what these rows drive.
-  const groupRows = [
-    {
-      n: 3,
-      channel: "spawn-flag",
-      opts: { skipDeck: true, processGroup: true } as Record<string, unknown>,
-    },
-  ];
-  for (const row of groupRows) {
-    installStubPi({ channel: row.channel, answer: "done", helper: true });
+  // ── 2. a NORMAL exit reaps the group the child left behind ───────────────
+  // The caller that passes `processGroup: true` explicitly, which is what the
+  // adversarial and lens tools now do. On a TTY parent the group exists only
+  // because a caller asked for it, so `test-child-process-group.ts` case 2
+  // (no flag → the terminal keeps the group) is not what this row drives.
+  {
+    const channel = "spawn-flag";
+    installStubPi({ channel, answer: "done", helper: true });
     const settled = await Promise.race([
-      spawnSpecialist({ role: "developer", prompt: "stub", cwd: dir }, row.opts),
+      spawnSpecialist(
+        { role: "developer", prompt: "stub", cwd: dir },
+        {
+          skipDeck: true,
+          processGroup: true,
+        },
+      ),
       sleep(SETTLE_BOUND_MS).then(() => null),
     ]);
     assert(settled !== null, "2: the child exited normally on its own");
-    const pids = stubPids(row.channel);
+    const pids = stubPids(channel);
     assert(
-      pids.childPid > 0 && pids.grandchildPid > 0 && ranMarker(row.channel),
+      pids.childPid > 0 && pids.grandchildPid > 0 && ranMarker(channel),
       "2 premise: the child ran, led a group and started a helper that ignores SIGTERM",
     );
     const reaped = await gone(pids.grandchildPid, 6_000);
@@ -277,7 +276,10 @@ try {
   for (const row of reaskRows) {
     installStubPi({ channel: row.channel, answer: row.answer, helper: true });
     const out = await row.run(10_000);
-    assert(out.ok === true, `${row.n}: the re-ask child answered (${out.reason ?? "ok"})`);
+    assert(
+      out.ok === true,
+      `${row.n}: the re-ask child answered (${out.ok ? "ok" : (out.reason ?? "failed")})`,
+    );
     const pids = stubPids(row.channel);
     assert(
       pids.childPid > 0 && pids.grandchildPid > 0 && ranMarker(row.channel),
