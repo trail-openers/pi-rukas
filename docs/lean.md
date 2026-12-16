@@ -16,21 +16,19 @@ a model's recollection of what happened.
 
 Lean is what `work` means (#2837). `work` and `work-lean` are the same verb
 entered two ways — same entry (`runWorkLean`), same flags, same document — and
-`/work` and `/work-lean` open the same window. The classic driver is no longer
-what `work` runs: it survives as the separate verb `work-classic` / `/work-classic`,
-reachable only through those two slash verbs — the agent-callable start
-(`start_work_driver`) runs the lean engine, not the bridge. The bridge is
-through 1.0 only, **deleted in the first release
-after 1.0** — its multi-issue form is unknown to the lean verb, which refuses it
-naming `work-classic`; its two entry flags (`--restart`, `--continue-pr`) are
+`/work` and `/work-lean` open the same window. The classic driver is deleted (#2950):
+its verb and slash command no longer exist and the lean engine is the only
+work driver — the agent-callable start (`start_work_driver`) runs lean, as every
+entry does. The classic parser's multi-issue form is unknown to the lean verb,
+which refuses a second issue; its entry flags (`--restart`, `--continue-pr`) are
 accepted by the lean verb too, as the restart of a terminal record and the
 adoption of the issue's open PR, and the lean verb publishes a third entry flag
 of its own, `--adopt <branch-or-commit>`, which seeds a run from an existing
 head (a stop-salvage ref or a branch) and enters the walk at the review side,
 never the `direct` build step
 ([headless.md → `--adopt` for hosts](headless.md#--adopt-for-hosts)).
-A host detects the bridge with
-`verbs["work-classic"]` and `features.workLeanVerb`.
+A host detects the lean roster with
+`verbs.work.flags` and `features.workLeanVerb`.
 
 Every state in that walk has a handler. Every run is direct-only: the head is the one `direct`
 delivered, and no other gate judges it. `review` is the proof review of that head. Unless
@@ -318,9 +316,7 @@ neither `.pi/work.json` nor `.pi/verify-cmd`, and so **bypasses the setup
 refusal a host may fall back to another driver on**; the loader resolves the
 precedence `.pi/work.json`, then `.pi/verify-cmd`, then detection at the base
 commit, and `verify` reads `.pi/verify-cmd` at the base too, so a build that
-commits one cannot change the command it is judged by. The switch also reaches classic
-`/work`'s command-criteria tier ([configuration.md](configuration.md) has the
-detected commands).
+commits one cannot change the command it is judged by.
 An invalid file is *not* defaulted: it raises `LeanConfigError`, because a
 typo'd budget must not silently become "no budget", and `ready` refuses it the
 same way.
@@ -601,7 +597,7 @@ still run, the job reads as killed, and the lock is released. A quit mid-step
 reaches no boundary: the run resumes from its state file, and the next run takes
 the lock over from the dead owner.
 
-**Headless.** the lean verb `pi-rukas-headless work-lean <issue> [--timeout <minutes>] [--json]` (`work` is its identical second key) takes exactly one positional issue number; `--json` is accepted and changes nothing, as with every other subcommand. Stderr carries only NDJSON v1 log lines; stdout carries exactly one JSON document. The run's own code is the exit code; the verb adds no policy of its own. The classic driver is the separate verb `work-classic`, a bridge through 1.0 only.
+**Headless.** the lean verb `pi-rukas-headless work-lean <issue> [--timeout <minutes>] [--json]` (`work` is its identical second key) takes exactly one positional issue number; `--json` is accepted and changes nothing, as with every other subcommand. Stderr carries only NDJSON v1 log lines; stdout carries exactly one JSON document. The run's own code is the exit code; the verb adds no policy of its own. The classic driver was deleted in #2950: there is no other work verb.
 
 **The caller's clock.** `--timeout <minutes>`, or `PI_ENSEMBLE_CYCLE_DEADLINE` /
 `PI_ENSEMBLE_CYCLE_BUDGET_MS` exported by the host, arms the same whole-cycle

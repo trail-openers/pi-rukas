@@ -912,14 +912,6 @@ When the failure is specifically a **prose** claim — a file named inside a sen
 
 A **green can also carry a row** worth reading. A claim that names no directory (`"elapsed of run.log during the run"`) is answered by BASENAME — any file of that name anywhere in the pinned commit satisfies it — and the pass is disclosed with the tree path that satisfied it, e.g. *judged present because the commit holds `docs/notes/deep/inner/run.log`*. That is a real git answer, not a warning about a broken record: read the path and check it is the file the record actually read. It is deliberately disclosed rather than kept quiet, because a same-named file committed anywhere in the tree buys that pass.
 
-### A develop round fails with `command criteria: the issue's spec carries verify:"command" criteria but no verify.test runner template is configured — the criteria cannot be run, so they are not met`
-
-**Symptom:** develop parks at `verify-failed:develop` with that failure, on a project whose `verifyCmdFor` discovers no verify command.
-
-**Cause:** the issue's `pi-spec v1` block carries criteria whose `verify` is `"command"` — text the pipeline is meant to *run* — and the classic `/work` develop gate now executes them the way the lean engine always has. Executing them needs the project's per-file runner template, `.pi/work.json`'s `verify.test`. With none configured there is no way to judge those criteria, and criteria nobody ran are criteria that are not met, so the step fails rather than passing over them. This is deliberately a blocking failure and not a note: before #2283 the classic path ran none of them and reported the step green.
-
-**Fix:** add `verify.test` to `.pi/work.json` (an argv template with one whole-word `{file}` placeholder, e.g. `"sh tests/run.sh {file}"`). A criterion the tier *refuses* — its `command` is not a plain repo-relative file, or its test file changed since base — is never red; it is disclosed as `command criteria: criterion <id> not run: <reason>`. A moved head under the runs keeps any red the project's runner already observed and discards only the green verdicts. Set `PI_ENSEMBLE_VERIFY_COMMAND_CRITERIA=0` to skip the tier; only the literal `0` disables it.
-
 ### A cycle merged even though the full verification failed
 
 **Symptom:** `.pi/verify-cmd-full` fails (typecheck, lint, or a fixture suite) and the cycle still reports MERGED.
@@ -1029,7 +1021,7 @@ PR: [#215](https://github.com/trail-openers/pi-rukas/pull/215)
 
 ### `pi-rukas-headless` refuses `--merge` or `--sandboxed`
 
-**Symptom:** `pi-rukas-headless work-classic 42 --merge` (or `--sandboxed`) exits 40 with `unknown argument "--merge"`, and the cycle never starts. The lean verb `work` refuses the same flag the same way — it publishes only the lean list.
+**Symptom:** a caller passes `--merge` (or `--sandboxed`) to `pi-rukas-headless work-lean 42` and it exits 40 with `unknown argument "--merge"`, and the cycle never starts. The verb publishes only the lean list; the flags the classic parser took (`--merge`, `--allow-protected`) no longer exist at all (#2950).
 
 **Cause:** deliberate (#1025). Both flags name an escalation a caller must not be able to request. `--merge` is the one authority source that bypasses the policy judge, so a host that could pass it could grant its own cycle permission to merge; `--sandboxed` would claim the container's trust mode from outside the container. Trust is an environment fact the image bakes (`PI_ENSEMBLE_SANDBOX_MODE=1` in `.devcontainer/Dockerfile`), not a request.
 
@@ -1098,7 +1090,7 @@ Also outside the rule: a command name that is itself an expansion, `cd -`, `GIT_
 
 ### A child's `pi-rukas-headless work-lean …` was refused (#2797)
 
-**Symptom:** A child (any role, any mode) reports a bash call blocked with *"Refused: `<program> <verb>` runs the headless <verb> driver from a child's own shell …"*, naming the project manager's tool for that verb (`start_work_driver`, `start_plan_driver`, `start_research_driver`, `start_lean_driver`, `agents_md_run`, `dispatch_lens_review`; `work-classic` and `wiki` name none, because there is no project-manager tool for them). The command ran `pi-rukas-headless <verb> …` (any path spelling), a runner (`bun` / `node` / `nodejs` / `tsx` / `ts-node` / `deno`, or `npx` / `bunx` / `pnpm dlx` / `yarn dlx` with their `run` / `x` / `exec` / `dlx` subcommands and loader flags such as `--import`, `-r`, `--loader`, `--preload`, `--tsconfig`, or a driver flag that merely precedes the verb) on the `headless/cli.ts` entry, or `pi-rukas run <verb> …` — directly, or behind `env` / `env -S` / `timeout` / `gtimeout` / `nohup` / `sudo` / `doas` / `xargs` / `nice` / `ionice` / `stdbuf` / `time` / `setsid` / `watch` / `command` / `builtin` / `exec`, an `oo` prefix, a `VAR=` assignment, a `cd … &&` chain, or a payload another program runs: a `bash -c` / `sh -c` / `zsh -c` / `dash -c` / `ksh -c` / `bash -lc` / `eval` / `script -c` / `su -c` body, a `find … -exec CMD … ;` body, or a `parallel 'CMD' ::: …` template. Bin names are matched case-sensitively, so an upper-case spelling that names no program on these Linux hosts is not a call.
+**Symptom:** A child (any role, any mode) reports a bash call blocked with *"Refused: `<program> <verb>` runs the headless <verb> driver from a child's own shell …"*, naming the project manager's tool for that verb (`start_work_driver`, `start_plan_driver`, `start_research_driver`, `start_lean_driver`, `agents_md_run`, `dispatch_lens_review`; `wiki` names none, because there is no project-manager tool for it). The command ran `pi-rukas-headless <verb> …` (any path spelling), a runner (`bun` / `node` / `nodejs` / `tsx` / `ts-node` / `deno`, or `npx` / `bunx` / `pnpm dlx` / `yarn dlx` with their `run` / `x` / `exec` / `dlx` subcommands and loader flags such as `--import`, `-r`, `--loader`, `--preload`, `--tsconfig`, or a driver flag that merely precedes the verb) on the `headless/cli.ts` entry, or `pi-rukas run <verb> …` — directly, or behind `env` / `env -S` / `timeout` / `gtimeout` / `nohup` / `sudo` / `doas` / `xargs` / `nice` / `ionice` / `stdbuf` / `time` / `setsid` / `watch` / `command` / `builtin` / `exec`, an `oo` prefix, a `VAR=` assignment, a `cd … &&` chain, or a payload another program runs: a `bash -c` / `sh -c` / `zsh -c` / `dash -c` / `ksh -c` / `bash -lc` / `eval` / `script -c` / `su -c` body, a `find … -exec CMD … ;` body, or a `parallel 'CMD' ::: …` template. Bin names are matched case-sensitively, so an upper-case spelling that names no program on these Linux hosts is not a call.
 
 **Cause:** deliberate. A child has no cycle context and its writes are fenced to its own worktree, so a cycle it starts runs in whatever tree its shell sits in and posts to the real forge. That is not hypothetical: on 2026-12-03 a developer child ran the headless driver's work verb for an issue number from its shell as a "probe", believing an environment variable would make the run safe (no such variable exists); the cycle completed in the MAIN worktree and posted thirteen false comments, including a handoff, on public issues. The headless-driver guard (`headless-driver-guard.ts`, predicate in the Pi-free `headless-driver-command.ts`) sits in the shared mode-independent block, so it is registered in trust, strict, headless and sandbox children alike, and it is role agnostic — `ops` is judged exactly as a developer is. Shell bodies are followed 12 levels deep; a body nest past that bound is refused on its words (the matcher no longer reads text that deep, so a body still carrying a shell head, a driver front word and a verb word is refused and traced as a nesting-bound refusal), while a call behind a program the guard does not strip is not caught at any depth (`ssh host`, `podman exec`, `docker exec`, `kubectl exec` — the residual list below, at every nesting depth, not just past the bound). A driver flag before the verb does not hide the call (the `work` verb and its `work-lean` key both, so `pi-rukas-headless --json work 5` runs the same cycle as `work-lean`), and neither does a process wrapper inside a `find -exec` body (`find . -exec sudo pi-rukas-headless work 5 \;` is `work-lean` under another spelling). A `command` the guard cannot read is refused too — a guard whose evaluation throws does not clear the command.
 
@@ -2936,7 +2928,6 @@ dispatches, the queue requires every group it waits on to have reached `merged`.
 | dependency merges | dependent dispatches immediately — the wait costs no timer, the queue wakes it |
 | dependency parks, fails, or refuses to start | dependent parks `cap dependency-parked:#N`, **`runGroup` never invoked**, no dispatch spent |
 | two issues depend on each other | every group in the loop parks `cap dependency-cycle`, naming its edge, before any dispatch |
-| the wait outlasts `PI_ENSEMBLE_QUEUE_DEFER_CAP_MS` | dependent parks with the reason naming the group that never released — it does **not** proceed |
 | the queue halts (a driver throw, a systemic failure) while a group was waiting | the waiting group parks `cap queue-stranded:<blocker>`, with an action naming the halt to resolve first — it never leaves a group with no reason and no action |
 
 The last row is a deliberate reversal of the old behaviour. A wait that gave up
@@ -2948,8 +2939,7 @@ at all, and the dependent is already built on top of it.
 queue "poll faster" — waiters park on an event and are woken the instant
 anything they wait on settles, so the cap only ever fires when a dependency
 genuinely never reaches a terminal state. A healthy cycle really can take that
-long. It is injectable for tests (`deferCapMs`) and overridable via
-`PI_ENSEMBLE_QUEUE_DEFER_CAP_MS`.
+long. It is injectable for tests (`deferCapMs`).
 
 **Reading the report:** a queue-level park renders with a distinct mark and
 **names no step**, because nothing ran — there is no diff, no branch, no
@@ -2963,11 +2953,9 @@ is the one test for it. (`cross-group-conflict` is classified by its detail,
 not its name: the queue's own carries `in-flight sibling(s)`, a plan-time one
 does not and keeps its step.)
 
-Escape hatch: `PI_ENSEMBLE_QUEUE_ORDERING=0` turns the whole gate off — no
-edges are computed and the cycle park goes with them, so groups dispatch under
-the #676 overlap rule alone. That is the pre-#1101 behaviour, and it is the
-right tool when the gate itself is the problem, not when one pair should not be
-ordered. For a single pair, per-pair opt-out is simpler: delete the ordering
+The classic queue's escape hatch (`PI_ENSEMBLE_QUEUE_ORDERING=0`) went with the
+queue (#2950); the cause rows above stay rendered for state files that recorded
+them. A pair that should not be ordered: For a single pair, per-pair opt-out is simpler: delete the ordering
 statement from the dependent's body and the queue has nothing to act on. Both
 leave the queue unable to order the work, so reach for the per-pair edit first.
 
@@ -3542,7 +3530,7 @@ If the develop gate halts on a protected path, the message names each path and p
 /work <issue> --restart --allow-protected .github/workflows/ci.yml
 ```
 
-`--allow-protected` (or `--allow-protected=<path>`) is repeatable, takes a comma-separated list, and applies to a single-issue invocation only — a queue would hand it to unrelated cycles. It admits **only the paths it names**, matched exactly — case included — after normalisation (a leading `./`; a trailing `(new)`-style annotation is stripped from what you type, never from the paths develop touched): a grant for `.github/workflows/ci.yml` does not admit `.github/CODEOWNERS`, the `.github/workflows/` directory, or the destination of a rename it does not name. Any ungranted protected path in the same diff still halts, committed or not. The grant does not bypass the scope fence — a granted file outside the workstream's declared scope still trips it. Like `--merge`, it is operator-only: the agent-callable `start_work_driver` runs the lean engine, has no parameter for it and refuses the argument naming `/work-classic`, and nothing in the issue body, the spec or the planner's output is read as a grant. It is recorded in the state file (`protectedGrant`) and shown in the handoff and the PR body, so the reviewer knows to read those files as changes to what verification means. A path the gate never halts on (e.g. `src/a.ts`), or a flag with no path, is refused rather than ignored.
+`--allow-protected` (or `--allow-protected=<path>`) is repeatable, takes a comma-separated list, and applies to a single-issue invocation only — a queue would hand it to unrelated cycles. It admits **only the paths it names**, matched exactly — case included — after normalisation (a leading `./`; a trailing `(new)`-style annotation is stripped from what you type, never from the paths develop touched): a grant for `.github/workflows/ci.yml` does not admit `.github/CODEOWNERS`, the `.github/workflows/` directory, or the destination of a rename it does not name. Any ungranted protected path in the same diff still halts, committed or not. The grant does not bypass the scope fence — a granted file outside the workstream's declared scope still trips it. Like `--merge`, it is operator-only: the agent-callable `start_work_driver` runs the lean engine, has no parameter for it and refuses the argument, which says the flag no longer exists, and nothing in the issue body, the spec or the planner's output is read as a grant. It is recorded in the state file (`protectedGrant`) and shown in the handoff and the PR body, so the reviewer knows to read those files as changes to what verification means. A path the gate never halts on (e.g. `src/a.ts`), or a flag with no path, is refused rather than ignored.
 
 **A rename is checked on both sides (#1378), and each side needs naming separately.** `git mv .github/workflows/ci.yml src/ci.yml` — a workflow moved out of the way — halts on the **source**, even though the destination is an ordinary `src/` path; `git mv src/app.ts .github/workflows/deploy.yml` halts on the **destination**. A grant naming only one side does not admit the other, so moving a protected file aside is not a way through the gate. The rename *source* feeds only the protected-path check: it is not counted as a changed file by the frontend-only verify skip, the falsily-green evidence check, or the scope/fanout gate, so moving a file cannot change those verdicts.
 
@@ -3593,7 +3581,6 @@ Each parked entry carries the cap that fired, the step it died on, and the actio
 | `rate-limited:quota-terminal` — provider spend cap | **halts** |
 | Driver throw (unknown shape; unsafe to continue past) | **halts** |
 
-Escape hatch: `PI_ENSEMBLE_QUEUE_HALT_ON_FAILURE=1` restores the old halt-on-first-failure behaviour.
 
 **Why this reversed (#368).** The old rationale was that an intermediate handoff signals something the operator wants to review before the next group starts. In practice the halt *buried* that signal: one reviewable handoff arrived underneath N unstarted issues that then had to be re-driven by hand. Measured on this repo, `/work` over 13 issues died on #279 and left **11 unrelated groups unstarted** — and 69% of the failures that trigger a halt are provider infrastructure (#366), i.e. they say nothing at all about the remaining work. The parked entry preserves the review signal; halting the queue only added work.
 
@@ -4205,7 +4192,7 @@ guard also excluded the child the supervisor re-spawns (the process whose enviro
 it as the supervised child), so even the shapes that did reach the supervisor could not run
 a cycle in the child that was supposed to own it.
 
-**Fix:** the lean verbs run the same composition as `work-classic`, in `headless/lean-run.ts`
+**Fix:** the lean verbs run the two-tier composition in `headless/lean-run.ts`
 (`superviseWork` → `withResultGuarantee` → `workPathStdout`), and the entry guard no longer
 excludes a supervised verb. The re-spawn carries the **same verb name**, so a `work` child
 re-enters the lean composition rather than the classic bridge. The refusals (multi-issue,
