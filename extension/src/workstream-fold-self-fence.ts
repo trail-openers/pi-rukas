@@ -44,7 +44,7 @@ import {
 } from "./plan-fence-self-entry.ts";
 import { trace } from "./trace.ts";
 import { normaliseDeclaredPath } from "./work-driver-declared-path.ts";
-import type { UnfenceRecord } from "./work-driver-plan-unfence-notes.ts";
+import type { UnfenceRecord } from "./workstream-fold.ts";
 
 /** Do two normalised declarations meet on the `/` boundary in either direction?
  * The same containment the fold's own predicate uses, applied to the SIBLING

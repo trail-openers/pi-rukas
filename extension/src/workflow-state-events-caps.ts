@@ -184,7 +184,7 @@ export type WorkCapLiteral =
   // four has a state file, a worktree or a diff behind it, so each routes to
   // `isQueueLevelPark` for the never-dispatched report shape. `cross-group-conflict`
   // above is reused for a claim wait that capped out — same condition as the
-  // plan-time check, seen earlier and more cheaply. See work-queue-cap.ts.
+  // plan-time check, seen earlier and more cheaply. See work-status-park-action.ts.
   | "dependency-timeout"
   | "dependency-parked"
   | "dependency-cycle"

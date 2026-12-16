@@ -86,21 +86,6 @@ export function directFellCauseProblem(value: unknown): string | undefined {
   if (v.revertedTestPathCount !== undefined)
     if (!Number.isSafeInteger(v.revertedTestPathCount) || (v.revertedTestPathCount as number) < 0)
       return "outcome directFellCause.revertedTestPathCount must be a non-negative integer";
-  // The marker and the count are one claim — how many the cap cut — so the pair must agree with the
-  // list it counts, or the sentence renders "(+N more)" over a list that lost nothing.
-  if (v.revertedTestPathsTruncated === true) {
-    if (v.revertedTestPaths === undefined)
-      return "outcome directFellCause.revertedTestPathsTruncated requires revertedTestPaths";
-    if (
-      v.revertedTestPathCount === undefined ||
-      (v.revertedTestPathCount as number) <= (v.revertedTestPaths as string[]).length
-    )
-      return "outcome directFellCause.revertedTestPathCount must exceed the named paths when revertedTestPathsTruncated is true";
-  } else if (
-    v.revertedTestPathCount !== undefined &&
-    v.revertedTestPathCount !== (v.revertedTestPaths as string[] | undefined)?.length
-  )
-    return "outcome directFellCause.revertedTestPathCount must equal the named paths without revertedTestPathsTruncated";
   if (v.arm === "threw") {
     if (typeof v.throwMessage !== "string" || v.throwMessage.trim() === "")
       return "outcome directFellCause.throwMessage must be a non-empty string on the threw arm";
@@ -147,9 +132,8 @@ function isPathList(value: unknown): value is string[] {
  * The fold's report as the record's cause, built at the fall-through itself — the one place the
  * report exists. Paths go through the loader's own screen before they are kept (the same rule
  * `buildDirectVerify` applies to `newlyFailing`), and the throw's message through it too; a message
- * that will not survive the load rules is sanitised into one that does: control characters become
- * spaces, the message is trimmed, the cap applies. A message nothing can sanitise into keeps the
- * fixed fallback, so the threw arm always carries its refusal.
+ * that will not survive the load rules is left out rather than carried in a field that would refuse
+ * the record.
  */
 export function buildDirectFellCause(opts: {
   arm: DirectFellArm;
@@ -173,18 +157,13 @@ export function buildDirectFellCause(opts: {
             : {}),
         }),
     nonTestFilesChanged: opts.nonTestFilesChanged,
-    ...(opts.arm === "threw" ? { throwMessage: sanitiseThrowMessage(opts.throwMessage) } : {}),
+    ...(opts.arm === "threw" &&
+    opts.throwMessage !== undefined &&
+    opts.throwMessage.trim() !== "" &&
+    !/\p{Cc}/u.test(opts.throwMessage)
+      ? { throwMessage: opts.throwMessage.slice(0, DIRECT_FELL_THROW_CAP) }
+      : {}),
   };
-}
-
-/** The fold's refusal as the record may carry it — the loader's own rules applied on the way in, so a
- *  refusal with a control character keeps its cause instead of being dropped by the screen. */
-function sanitiseThrowMessage(message: string | undefined): string {
-  const sanitised = (message ?? "")
-    .replace(/\p{Cc}/gu, " ")
-    .trim()
-    .slice(0, DIRECT_FELL_THROW_CAP);
-  return sanitised === "" ? "the fold threw with no message" : sanitised;
 }
 
 /** The cause, rebuilt from the fields {@link directFellCauseProblem} admitted — the `buildOutcome`

@@ -20,7 +20,6 @@ import {
 import { hostSpawnCap, hostSpawnDegraded } from "./host-spawn-slots.ts";
 import { spawnCap } from "./spawn-semaphore.ts";
 import { trace } from "./trace.ts";
-import { effectiveParallelGroups, resolvedParallelGroups } from "./work-driver-grouping.ts";
 import { effectiveMaxWorkstreams, maxWorkstreams } from "./work-driver-plan-workstreams.ts";
 
 type Source = "env" | "budget" | "default";
@@ -62,7 +61,48 @@ function limit(value: number, explicit: boolean, staticDefault: number): Limit {
   return { value, source: explicit ? "env" : value < staticDefault ? "budget" : "default" };
 }
 
-/** `env` only when the setting was valid and is the value in force. */
+/** Three concurrent cycles by default; `PI_ENSEMBLE_PARALLEL_GROUPS` overrides either way. */
+const PARALLEL_GROUPS_DEFAULT = 3;
+
+/**
+ * The concurrency the `--capabilities` budget reports: the env setting or the
+ * default, lowered so cycles × the workstream ceiling fits the host's
+ * workstream slots. An explicit `PI_ENSEMBLE_PARALLEL_GROUPS` wins; `0` in
+ * `PI_ENSEMBLE_PARALLEL_WORK` serialises to a single group; the budget never
+ * raises the default.
+ */
+function effectiveParallelGroupsFor(): { value: number; resolved: number } {
+  const env = Number(process.env.PI_ENSEMBLE_PARALLEL_GROUPS);
+  const resolved = Number.isFinite(env) && env > 0 ? env : PARALLEL_GROUPS_DEFAULT;
+  if (process.env.PI_ENSEMBLE_PARALLEL_WORK === "0") return { value: 1, resolved };
+  if (Number(process.env.PI_ENSEMBLE_PARALLEL_GROUPS) > 0) return { value: resolved, resolved };
+  const perGroup = effectiveMaxWorkstreams();
+  return {
+    value: Math.min(resolved, Math.max(1, Math.floor(hostBudget().workstreamSlots / perGroup))),
+    resolved,
+  };
+}
+
+/**
+ * The concurrency in force: the env setting or the default, lowered so cycles
+ * × the workstream ceiling fits the host's workstream slots. The single
+ * reader of that figure — the capabilities report and the headless input
+ * inventory's `PI_ENSEMBLE_PARALLEL_GROUPS` row.
+ */
+export function effectiveParallelGroups(): number {
+  return effectiveParallelGroupsFor().value;
+}
+
+/**
+ * The setting as configured — the declared default or an explicit env value,
+ * before the host budget lowers it. The headless input inventory lists a
+ * setting's DEFAULT, which is the configured value; the budget-lowered figure
+ * is `effectiveParallelGroups()`.
+ */
+export function resolvedParallelGroups(): number {
+  return effectiveParallelGroupsFor().resolved;
+}
+
 function fromEnv(key: string, value: number): Source {
   return process.env[key] !== undefined && Number(process.env[key]) === value ? "env" : "default";
 }
@@ -73,11 +113,12 @@ export function resourceReport(): ResourceReport {
   const groupsExplicit =
     process.env.PI_ENSEMBLE_PARALLEL_WORK === "0" ||
     Number(process.env.PI_ENSEMBLE_PARALLEL_GROUPS) > 0;
+  const groups = effectiveParallelGroupsFor();
   return {
     host,
     budget: { workstreamSlots, verifyConcurrency: verifyDefault, lensSlots },
     limits: {
-      parallelGroups: limit(effectiveParallelGroups(), groupsExplicit, resolvedParallelGroups()),
+      parallelGroups: limit(groups.value, groupsExplicit, groups.resolved),
       maxWorkstreams: limit(
         effectiveMaxWorkstreams(),
         Number(process.env.PI_ENSEMBLE_MAX_WORKSTREAMS) >= 1,

@@ -60,7 +60,29 @@ import { capFenceList, fenceBoundNotice, fenceWasBounded } from "./plan-fence-bo
 import { clippedField } from "./plan-fence-record.ts";
 import { boundPaths, pathsBoundNotice } from "./plan-paths-bound.ts";
 import { trace, traceWarn } from "./trace.ts";
-import type { UnfenceRecord } from "./work-driver-plan-unfence-notes.ts";
+/**
+ * The workstream a fence was removed from, with the reason the operator sees.
+ * A record and the string that fills its `note` field are one contract.
+ */
+export interface UnfenceRecord {
+  workstream: string;
+  path: string;
+  /** The fence entry as the planner wrote it (annotation included). */
+  entry: string;
+  note: string;
+  /**
+   * Set when the pass could not place the path it had just removed and so put
+   * the entry BACK — the fence is still there, and `removed` must not claim
+   * otherwise.
+   */
+  restored?: string;
+  /**
+   * Set when the N=1 docs/test rule opened this fence rather than the issue
+   * naming it: the shape that made it openable (`docs` / `test`).
+   */
+  docsTest?: "docs" | "test";
+}
+
 import type { OutOfScopeClip } from "./workflow-state-schema-workstreams.ts";
 import type { Workstream } from "./workflow-state-schema.ts";
 import { foldSelfFenceDrops } from "./workstream-fold-self-fence.ts";

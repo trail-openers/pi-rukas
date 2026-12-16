@@ -21,11 +21,11 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "@sinclair/typebox";
 import { noticeSubject } from "./async-jobs-report.ts";
 import { startJob } from "./async-jobs.ts";
+import { resolveRepoRoot } from "./repo-root.ts";
 import { runResearchPipeline } from "./research-driver.ts";
 import type { ResearchClaim, ResearchResult } from "./research-types.ts";
 import { trace } from "./trace.ts";
 import { piSessionHost } from "./work-driver-host.ts";
-import { resolveRepoRoot } from "./work-entry.ts";
 
 export interface RegisteredResearchTool {
   name: string;

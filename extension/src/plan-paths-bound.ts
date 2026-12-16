@@ -14,8 +14,7 @@
  * the reason the two are NOT merged into one module): `outOfScope` is free text
  * the developer reads, so clipping it costs a sentence. Every scope gate reads
  * `ws.paths` as THE AUTHORISED SET — the fanout denominator
- * (`work-driver-scope-fanout.ts`), the path-claims registry
- * (`work-driver-path-claims.ts`), `findPathCollisions`, `verifyConsolidation`,
+ * (`work-driver-scope-fanout.ts`), `findPathCollisions`, `verifyConsolidation`,
  * the fix-pass anchors and the deferred-protected fence. A dropped path would
  * silently become unauthorised, so THIS bound never drops one: it dedupes and
  * it prints. There is no display truncation — the prompts print the whole
@@ -60,7 +59,7 @@ export interface BoundPaths {
  * later comparisons already tolerate.
  *
  * The rule in one line: dedup happens BEFORE anything reads the list. Every
- * consumer — the fanout denominator, the path-claims registry, the collision
+ * consumer — the fanout denominator, the collision
  * scan, the consolidation audit and the prompts — reads the SAME deduped array,
  * so a list of 80 with 20 duplicates authorises 60 files everywhere, and no
  * reader has to dedupe for itself (or fail to) to get a consistent answer.

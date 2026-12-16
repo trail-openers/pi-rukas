@@ -148,15 +148,31 @@ export const MARKER_CONTRACTS: readonly MarkerContract[] = [
   {
     token: "ci-status",
     values: ["success", "failure", "pending"],
-    consumer: "work-driver-stepback-ci.ts",
+    retired: true,
+    // The prose reader died with the classic driver's ci stepback. The event
+    // survives as a typed workflow record — `kind: "ci-status"` is carried by
+    // the state schema and routed by `work-driver-context-ci-route.ts` from its
+    // structured `status` field, never from reply prose — so there is no marker
+    // read left to pin, and a stale reply line is inert.
+    retiredReason:
+      "RETIRED #2950: the classic ci stepback's reply-text read went with the deleted driver; the ci fact now travels only as the typed ci-status workflow event (workflow-state-events.ts), which work-driver-context-ci-route.ts routes from its structured status field. Nothing calls readMarker with this token; a stale reply line blocks nothing and routes nothing.",
+    consumer: "work-driver-context-ci-route.ts",
     onAbsence:
-      "treated as failure (#553 — burns the ci-retry cap rather than idling); executed gh evidence can demote a success, never promote",
+      "nothing routes on the prose either way: the ci route reads the typed event, and executed gh evidence can demote a success, never promote (#553)",
   },
   {
     token: "INTENT-VERDICT",
     values: ["proceed", "proceed-with-assumptions", "park"],
+    retired: true,
+    // The resolver's parser died with the classic driver; the record it produced
+    // (`IntentVerdict`) survives in `work-driver-intent.ts` as the shape the
+    // state schema and the explore re-ask still carry, and the re-ask prompt
+    // still requires the line, but nothing in this tree parses the token back.
+    retiredReason:
+      "RETIRED #2950: work-driver-intent.ts's readMarker on the resolver reply went with the deleted driver. The verdict survives as the IntentVerdict record the state schema carries and the explore re-ask prompt still demands the line for, but no module parses the token any more; a reply that still emits it is inert.",
     consumer: "work-driver-intent.ts",
-    onAbsence: "park with verdictSource=default (#378 — silence is not permission to build)",
+    onAbsence:
+      "nothing routes on it: the verdict comes from the typed record, never from a reply line (silence was never permission to build, #378)",
   },
   {
     token: "PARK-REASON",
@@ -169,16 +185,28 @@ export const MARKER_CONTRACTS: readonly MarkerContract[] = [
       "unresolved-critical-open-point",
       "blank-issue-body",
     ],
+    retired: true,
+    // Same retirement as the INTENT-VERDICT row beside it: the parser died with
+    // the classic driver, and the `ParkReason` union the values name survives in
+    // `work-driver-intent.ts` as the machine-readable shape the queue acts on.
+    retiredReason:
+      "RETIRED #2950: work-driver-intent.ts's readMarker on the resolver reply went with the deleted driver. The machine-readable ParkReason union these values name survives in work-driver-intent.ts, which the state schema and the park carriers import as a type; no module parses the token from a reply any more.",
     consumer: "work-driver-intent.ts",
     onAbsence:
-      "underspecified with parkReasonSource=default (#404 — an invented reason must never license building)",
+      "nothing routes on the prose: the reason comes from the typed ParkReason record (an invented reason must never license building, #404)",
   },
   {
     token: "IMPLEMENTED-AT",
     values: "<commit sha, 7-40 hex> (`IMPLEMENTED-AT: <sha>` line on an already-implemented park)",
-    consumer: "work-driver-intent-grounding.ts",
+    retired: true,
+    // The grounding read died with the classic driver and no lean path reads the
+    // sha back: an already-implemented park is decided by the typed reason, and
+    // the mainline trace went with the parser.
+    retiredReason:
+      "RETIRED #2950: work-driver-intent-grounding.ts's readMarker on the cited sha went with the deleted driver; no lean path re-derives the grounding, and the already-implemented verdict now comes only from the typed ParkReason. A stale reply line overturns nothing.",
+    consumer: "work-driver-intent.ts",
     onAbsence:
-      "the stated park stands, traced as not checked against mainline (#1351 — only a cited commit that is off the mainline overturns it)",
+      "nothing routes on it: the park stands on the typed reason, and the mainline trace the sha used to feed went with the parser (#1351)",
   },
   {
     token: "DUPLICATE_RISK",
@@ -216,8 +244,15 @@ export const MARKER_CONTRACTS: readonly MarkerContract[] = [
   {
     token: "pr",
     values: "<PR number> (`pr: <N>` line)",
-    consumer: "work-driver-lens.ts",
-    onAbsence: "undefined — downstream gates that need the PR fail their own checks",
+    retired: true,
+    // The commit-pr step's parser died with the classic driver; the lean publish
+    // step reads the PR number from executed forge evidence, not from the ops
+    // reply's prose, so there is no marker read left to pin.
+    retiredReason:
+      "RETIRED #2950: work-driver-merged-parse.ts's `pr: <N>` reader and its commit-pr caller went with the deleted driver; the lean publish step takes the PR number from the forge's own create evidence. Nothing calls readMarker with this token; a stale reply line names no PR.",
+    consumer: "forge-mapping.ts",
+    onAbsence:
+      "nothing routes on it: downstream gates that need the PR read it from the forge, and fail their own checks without it",
   },
   {
     // #1847 — RETIRED for lens children; kept here because the reader is a

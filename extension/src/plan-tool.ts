@@ -63,9 +63,9 @@ import { DRY_RUN_HEAD, renderPlanResult } from "./plan-report.ts";
 import { planTargetFacts, resolvePlanTarget } from "./plan-target.ts";
 import { planTitleAsk } from "./plan-title-ask.ts";
 import type { PlanDriverInput, PlanResult, PlanType } from "./plan-types.ts";
+import { resolveRepoRoot } from "./repo-root.ts";
 import { trace } from "./trace.ts";
 import { piSessionHost } from "./work-driver-host.ts";
-import { resolveRepoRoot } from "./work-entry.ts";
 
 /**
  * #1044 — the tool's return is a LAUNCH notice, never the spec: a tool result
