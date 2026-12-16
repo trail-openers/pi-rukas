@@ -92,12 +92,29 @@ async function dispatchWithLeak(role: string, leakBytes: number | null, name: st
           allocated = writeRealBytes(path.join(scratch, name), leakBytes);
         };
   let res: DispatchResult | undefined;
-  await withEnv({ TMPDIR: scratch }, async () => {
-    res = await spawnSpecialist(
-      { role, prompt: "review", cwd: mkdtempSync(path.join(os.tmpdir(), `pi-2051-ac3-${role}-`)) },
-      {},
-    );
-  });
+  // The child interpreter's own code cache is unconditionally pointed at a private
+  // dir OUTSIDE the measured root (#2993 AC1): on a host whose cache is cold the
+  // runtime writes a ~2.5 MB `node-compile-cache` entry under the child's TMPDIR
+  // — the root this case measures — so the figure would swing by the cache's
+  // megabytes with host state. `childFreeTemp` tracks the dir for the process-end
+  // sweep, and the child's TMPDIR is its parent, so it can never land inside the
+  // measured root. Both families' names are set; each interpreter ignores the
+  // other's, so the arms depend on neither runtime. The name is spelled exactly
+  // where the roster filter below says the cache is not a child leak.
+  const cacheDir = childFreeTemp("compile-cache");
+  await withEnv(
+    { TMPDIR: scratch, NODE_COMPILE_CACHE: cacheDir, BUN_RUNTIME_TRANSPILER_CACHE_PATH: cacheDir },
+    async () => {
+      res = await spawnSpecialist(
+        {
+          role,
+          prompt: "review",
+          cwd: mkdtempSync(path.join(os.tmpdir(), `pi-2051-ac3-${role}-`)),
+        },
+        {},
+      );
+    },
+  );
   stub.body = undefined;
   const written = readdirSync(scratch);
   const lines = (res?.operatorConfig ?? []).filter((l) => l.includes("temp-bytes:"));
@@ -112,8 +129,13 @@ async function dispatchWithLeak(role: string, leakBytes: number | null, name: st
 {
   const { res, lines, written, allocated } = await dispatchWithLeak(ROLE, LEAK_BYTES);
   // The spawn path makes its own entries inside the root we handed it as TMPDIR
-  // (the workdir, the per-uid slot dir, bun's compile cache), so "what the child
-  // left" is the names neither side owns, not "exactly one entry".
+  // (the workdir and the per-uid slot dir), so "what the child left" is the names
+  // neither side owns, not "exactly one entry". The interpreter's code cache is
+  // named exactly here — it is a legal resident of a real reviewer child's temp
+  // root — and its bytes are pinned by the figure below, not hidden by this
+  // filter: `dispatchWithLeak` points the cache at a private dir, so a cache that
+  // still landed here would move that figure and go red (the shape #2993 AC1 was
+  // filed on; removing the relocation lines reproduces it).
   const left = written.filter(
     (n) =>
       !n.startsWith("pi-2051-ac3-") && !n.startsWith("pi-rukas-") && n !== "node-compile-cache",
@@ -187,7 +209,8 @@ for (const [tag, leak] of [
     `AC3: the child really left its leak under a harness-prefixed directory (${JSON.stringify(written)})`,
   );
   assert(
-    lines.length === 1 && lines[0] === `temp-bytes: ${allocated} (allocated) during the ${ROLE} run`,
+    lines.length === 1 &&
+      lines[0] === `temp-bytes: ${allocated} (allocated) during the ${ROLE} run`,
     `AC3: a harness-prefixed NAME does not hide a leak (a mode-0700 dir we own is the only thing skipped) (got ${JSON.stringify(lines)}, allocated ${allocated})`,
   );
 }
