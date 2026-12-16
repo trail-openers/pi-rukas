@@ -88,10 +88,14 @@ try {
   // of the role `resolveModel` was asked about.
   const modelsConfig = path.join(dir, "models.json");
   writeFileSync(modelsConfig, '{"models":{}}\n');
-  let recovered: Awaited<ReturnType<typeof reaskRoundVerdict>>;
+  let recovered: Awaited<ReturnType<typeof reaskRoundVerdict>> | undefined;
   await withEnv(
     {
       PI_ENSEMBLE_MODELS_CONFIG: modelsConfig,
+      // The role the spawner never stamps must be absent HERE too: the re-ask's
+      // child env is a copy of this process's, so an inherited session role
+      // would reach the child no matter what the assembly did.
+      PI_ENSEMBLE_ROLE: undefined,
       ...Object.fromEntries(TOKENS.map((t) => [t, "operator-login-must-not-travel"])),
       GH_CONFIG_DIR: path.join(dir, "operator-config"),
       [ROLE_MODEL_ENV]: "role-owned-model",
@@ -111,7 +115,6 @@ try {
       );
     },
   );
-
   const rec = readRecorded();
   assert(
     rec.argv.length > 0,

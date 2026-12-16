@@ -27,6 +27,7 @@ import {
 import { forgeReadChildEnv } from "../src/child-forge-env.ts";
 import { FORGE_READ_SECRET_BYTES, newForgeReadSecret } from "../src/forge-read-auth.ts";
 import { type RunForgeRead, bindForgeReadSocket } from "../src/forge-read-broker.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import {
   askRaw,
   callChildTool,
@@ -85,32 +86,41 @@ async function main(): Promise<void> {
   });
 
   console.log("half a pair is no pair:");
-  await check("a child with the socket but no key registers no tool at all", async () => {
-    const bound = await bindForgeReadSocket("/parent/repo", {
-      runRead: async () => "should never run",
+  // The three names this case asserts the ABSENCE of are deleted, never assigned
+  // the empty string: the predicate gates on a truthy read, so a falsy value
+  // looks absent and a green run would prove nothing. `childEnv`'s explicit
+  // helper role is what registration is gated on, so it is pinned the same way.
+  await withEnv(
+    { [SOCKET_ENV]: undefined, [SECRET_ENV]: undefined, PI_ENSEMBLE_ROLE: undefined },
+    async () => {
+    await check("a child with the socket but no key registers no tool at all", async () => {
+      const bound = await bindForgeReadSocket("/parent/repo", {
+        runRead: async () => "should never run",
+      });
+      try {
+        const onlySocket = await callChildTool(
+          childEnv({ [SOCKET_ENV]: bound.socketPath, PI_ENSEMBLE_ROLE: "developer" }),
+          { verb: "pr_view", number: 1 },
+        );
+        assert(
+          /no forge_read registered/.test(onlySocket.text),
+          `a socket alone registers nothing (${onlySocket.text})`,
+        );
+        const onlySecret = await callChildTool(
+          childEnv({ [SECRET_ENV]: bound.secret, PI_ENSEMBLE_ROLE: "developer" }),
+          { verb: "pr_view", number: 1 },
+        );
+        assert(/no forge_read registered/.test(onlySecret.text), "a key alone registers nothing");
+        assert(
+          forgeReadAvailableForRole("developer") === false,
+          "the predicate refuses a child with neither variable set",
+        );
+      } finally {
+        bound.stop();
+      }
     });
-    try {
-      const onlySocket = await callChildTool(
-        childEnv({ [SOCKET_ENV]: bound.socketPath }),
-        { verb: "pr_view", number: 1 },
-      );
-      assert(
-        /no forge_read registered/.test(onlySocket.text),
-        `a socket alone registers nothing (${onlySocket.text})`,
-      );
-      const onlySecret = await callChildTool(
-        childEnv({ [SECRET_ENV]: bound.secret }),
-        { verb: "pr_view", number: 1 },
-      );
-      assert(/no forge_read registered/.test(onlySecret.text), "a key alone registers nothing");
-      assert(
-        forgeReadAvailableForRole("developer") === false,
-        "the predicate refuses a child with neither variable set",
-      );
-    } finally {
-      bound.stop();
-    }
-  });
+    },
+  );
 
   console.log("the secret in recorded output:");
   await check("no child-side refusal, result or trace line carries the secret", async () => {

@@ -27,6 +27,7 @@ import {
   reviewerScratchHomeEnabled,
   reviewerWriteGuardEnabled,
 } from "../src/reviewer-scratch-home.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import { WRITE_FENCE_ENV } from "../src/write-fence-contract.ts";
 import { CHILD_TMP_ENV } from "../src/write-fence-deletion.ts";
 import {
@@ -49,7 +50,19 @@ const child = (env: Record<string, string>) =>
 
 async function run() {
   await structuralCanaries();
-  await stampReachesTheChild();
+  // Group B asks what `buildChildEnv` puts in the child's env. An ambient
+  // `PI_ENSEMBLE_ROLE` in this process is copied by the base env, so it would
+  // read as a stamp the construction never made — the off arm's assertion
+  // depends on the name being absent, and the on arm reads a value the test
+  // never passed. `PI_ENSEMBLE_CHILD_TMP` is pinned for the same reason: an
+  // ambient value reaches the child through the base env `buildChildEnv` copies,
+  // so the off arms could read a per-spawn dir the test never named. The switch
+  // under test is left untouched; the deletes remove only what the assertions
+  // cannot tolerate.
+  await withEnv(
+    { PI_ENSEMBLE_ROLE: undefined, [CHILD_TMP_ENV]: undefined },
+    stampReachesTheChild,
+  );
   await guardJudgeTable();
   await registrationGates();
   console.log("\nchild-role-env / reviewer write guard (#2352): all groups passed");
@@ -146,10 +159,14 @@ async function structuralCanaries() {
 // ============================================================
 async function stampReachesTheChild() {
   console.log("── B. the stamp reaches the child ──");
+  // The per-spawn dir gets a fixture root of its own: the `not beside it` row
+  // reads the dir's PARENT, and the parent of a bare mkdtemp is the shared temp
+  // root, where another run's scratch `home/` would read as a beside-it scratch.
+  const bRoot = mkdtempSync(path.join(tmpdir(), "role-env-root-"));
   const base = {
     PATH: process.env.PATH ?? "/usr/bin:/bin",
     HOME: process.env.HOME ?? "/tmp",
-    PI_ENSEMBLE_CHILD_TMP: mkdtempSync(path.join(tmpdir(), "role-env-")),
+    PI_ENSEMBLE_CHILD_TMP: mkdtempSync(path.join(bRoot, "spawn-")),
   };
   const plan = {
     forge: { socketPath: undefined, configDir: undefined, secret: undefined },
@@ -279,6 +296,7 @@ async function stampReachesTheChild() {
   assert.equal(loaded.status, 0, `the companion loads in a child: ${loaded.stderr}`);
   assert.equal(loaded.stdout.trim(), "ok");
   rmSync(base.PI_ENSEMBLE_CHILD_TMP, { recursive: true, force: true });
+  rmSync(bRoot, { recursive: true, force: true });
   console.log("✓ B passed");
 }
 
