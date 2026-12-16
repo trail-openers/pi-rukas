@@ -297,6 +297,28 @@ export function failedByKill(result: DispatchResult): boolean {
 }
 
 /**
+ * Read the pump's silence reading for the kill report: what the child last
+ * emitted (`lastActivityKind()`), how long before the kill, and how many lines it
+ * produced in total (`linesSeen: 0` is a provider stall, not a hang — the CALLER
+ * reads the pump, the only place a line is counted, and passes the tally in).
+ * Attached only on a kill (`failedByKill`): attaching it always would imply we
+ * killed every child.
+ */
+export function lastActivitySilence(
+  pump: {
+    lastActivityKind: () => string;
+    lastActivityAt: () => number;
+  },
+  linesSeen: number,
+): DispatchResult["lastActivity"] {
+  return {
+    kind: pump.lastActivityKind(),
+    agoMs: Date.now() - pump.lastActivityAt(),
+    linesSeen,
+  };
+}
+
+/**
  * Record the wall-clock budget behind a silence kill (#951), on the cause the
  * caps / watchdog already resolved. Folded here rather than in `spawn.ts`
  * because this module already owns how a kill is written into a result, and
@@ -310,7 +332,11 @@ export function failedByKill(result: DispatchResult): boolean {
  */
 export function recordKillBudgets(
   result: DispatchResult,
-  budgets: { timeoutMs: number; clamped: boolean; killedBudgetMs: () => number },
+  budgets: {
+    timeoutMs: number;
+    clamped: boolean;
+    killedBudgetMs: () => number;
+  },
 ): void {
   switch (result.killCause) {
     case "timeout":
