@@ -8,7 +8,9 @@
  * quietly dropped is worse than a refusal, because the caller believes it ran.
  */
 
-/** The arguments only the classic driver implements; the bridge verb names itself in the refusal. */
+/** The arguments no verb implements any more; each refusal says the flag no longer
+ * exists and names only the lean call. `--continue-pr` is not listed: the lean verb
+ * takes it (`work-lean --continue-pr`), and the tool refuses it by name. */
 export const CLASSIC_ONLY = ["--restart", "--merge", "--allow-protected"] as const;
 
 /**
@@ -41,6 +43,7 @@ export function classifyWorkArgs(args: string): { classic?: string; unknown?: st
   return {};
 }
 
-/** The answer both entries give an argument the lean engine has no switch for. */
+/** The answer both entries give an argument no driver implements. It names only
+ * the lean call form — there is no other verb to send an operator to. */
 export const classicFlagRefusal = (flag: string, args: string): string =>
-  `${flag} belongs to the classic driver — run /work-classic ${args.trim()} (the lean /work takes one issue number)`;
+  `${flag} no longer exists — run /work ${args.trim()} (the lean /work takes one issue number and --timeout <minutes>)`;

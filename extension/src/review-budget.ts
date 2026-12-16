@@ -1,5 +1,5 @@
 /**
- * review-budget — the two review-loop time ceilings, and the only place they
+ * review-budget — the review-loop time ceilings, and the only place they
  * are stated (#1429).
  *
  * Before this module the 90-minute review budget existed as TWO hardcoded
@@ -7,30 +7,18 @@
  *
  *   - `REVIEW_WALL_CLOCK_MS` in `work-driver-context.ts`, read by the driver's
  *     `nextStep`, the lens-cap check, the fix-dispatch bound and `/work-status`;
- *   - `const REVIEW_CAP_MS` in `review-cap.ts`, the answer `check_review_cap`
- *     gives agents, restated in that tool's own description;
  *   - `` `cap ${capElapsed}/90m` `` in `work-widget.ts` — a literal, so no
  *     helper could have moved it, and the surface the operator actually reads.
  *
- * That last one is why a single-knob fix would not have worked: an operator
- * who tuned the driver would still have seen `…/90m` in the footer and `cap is
- * 90 minutes` from the tool. Both constants and the literal move together here,
- * so there is exactly one statement of each ceiling and every renderer reads
- * the resolved value.
+ * The literal and the constant move together here, so there is exactly one
+ * statement of each ceiling and every renderer reads the resolved value.
  *
- * Two variables, deliberately not one:
- *
- *   - `PI_ENSEMBLE_REVIEW_WALL_CLOCK_MS` bounds the *fixer dispatch* inside
- *     the driver (how long `lens-fix` and the adversarial fix pass may run);
- *   - `PI_ENSEMBLE_REVIEW_CAP_MS` is the ceiling the `check_review_cap` tool
- *     reports and answers `ok: false` past.
- *
- * They default to the same 90 minutes and historically shared one number, but
- * they are different ceilings with different consumers — one is a kill, the
- * other an advisory answer an agent acts on. Merging them into a single knob
- * would mean tuning the tool's prose silently changes when the driver kills a
- * child, which is the same coupling this repo keeps apart everywhere else
- * (`lens-round-cap.ts` vs `MAX_REVIEW_ROUNDS` is the analogue).
+ * `PI_ENSEMBLE_REVIEW_CAP_MS` (the retired `check_review_cap` tool's ceiling)
+ * went with that tool and is no longer resolved anywhere: the classic `/work`
+ * driver whose Step 7 loop it bounded is deleted, and the lean engine enforces
+ * its own budgets in the driver. The knob is inert — setting it moves nothing.
+ * Only `PI_ENSEMBLE_REVIEW_WALL_CLOCK_MS` remains: the ceiling the driver
+ * enforces on the fix loop.
  *
  * Both are read PER CALL, following `lensRoundCap()` (`lens-round-cap.ts`) and
  * `reviewEnforceEnabled()` (`work-driver-lens-fix-budget.ts`) — whose comment
@@ -52,14 +40,8 @@ import { traceWarn } from "./trace.ts";
  *  #1429 and the value all of them still show when the knob is unset. */
 export const REVIEW_WALL_CLOCK_MS = 90 * 60 * 1000;
 
-/** Default ceiling for the `check_review_cap` tool: 90 minutes, as before. */
-export const REVIEW_CAP_DEFAULT_MS = 90 * 60 * 1000;
-
 /** The operator knob for the driver's review-loop wall clock. */
 export const REVIEW_WALL_CLOCK_ENV = "PI_ENSEMBLE_REVIEW_WALL_CLOCK_MS";
-
-/** The operator knob for the `check_review_cap` ceiling. */
-export const REVIEW_CAP_ENV = "PI_ENSEMBLE_REVIEW_CAP_MS";
 
 /** Default ceiling on ONE lens-fix dispatch: 45 minutes. Measured on the
  *  #1742 cycle a lens-fix ran ~152m of a 90m wall clock (its own child bound
@@ -146,11 +128,6 @@ function resolveMs(name: string, raw: string | undefined, dflt: number): number 
  */
 export function reviewWallClockMs(env: NodeJS.ProcessEnv = process.env): number {
   return resolveMs(REVIEW_WALL_CLOCK_ENV, env[REVIEW_WALL_CLOCK_ENV], REVIEW_WALL_CLOCK_MS);
-}
-
-/** The `check_review_cap` ceiling in force. Read per call. */
-export function reviewCapMs(env: NodeJS.ProcessEnv = process.env): number {
-  return resolveMs(REVIEW_CAP_ENV, env[REVIEW_CAP_ENV], REVIEW_CAP_DEFAULT_MS);
 }
 
 /**

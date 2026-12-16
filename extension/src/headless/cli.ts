@@ -10,13 +10,6 @@
  *                          [--verify-roster <cmd>] [--test-dir <dir> --test-glob <glob>]
  *
  * `work` runs the lean engine through the supervised composition below (#2837).
- * `work-classic` runs the classic driver — the path `work` ran before that change —
- * with the classic flags, multi-issue grouping, the signal contract (exit 20/21) and
- * the `.pi/work-state/` crash projections. It is a bridge through 1.0 only and is
- * deleted in the first release after 1.0.
- *
- *   pi-rukas-headless work-classic <issue> [more issues] [--restart]
- *                          [--continue-pr] [--timeout <minutes>] [--json]
  *
  *   pi-rukas-headless plan | research | agents-md | lens-review | wiki …
  *
@@ -37,21 +30,18 @@
  * stdout: one summary line, or with --json exactly one JSON document. The exit code is derived from the
  * state file (exit-code.ts).
  *
- * Ctrl-C (SIGINT) and SIGTERM interrupt a classic cycle: the driver records
- * `interrupted` at its next step boundary, and every child it started is killed
- * with its process group (exit 21). Interactive /work is unchanged: its
+ * Ctrl-C (SIGINT) and SIGTERM interrupt a run: every child the driver started is
+ * killed with its process group. Interactive /work is unchanged: its
  * children stay in the terminal's group, so Ctrl-C reaches them as before.
  *
- * Both work paths run the SAME two tiers — the supervisor (`superviseWork`,
+ * Both lean verbs run the SAME two tiers — the supervisor (`superviseWork`,
  * #1591) and the result guarantee (#1863) behind the one work-path stdout writer
  * — because both are runners that must answer even when they die without writing
- * their result. What differs is the guarantee's `work` callback (`runWorkLean`
- * for the lean verbs, `runHeadless` for the bridge) and where the tiers are
- * owned: `lean-run.ts` for `work` / `work-lean`, `classic-run.ts` for
- * `work-classic`. Both projections ask the same per-issue question (#2836):
- * `.pi/work-state/` or `.pi/lean-state/`, whichever record the issue's engine
- * wrote, so a lean run that died reports the crash its own record describes
- * rather than the `not-started` answer only a genuine absence earns.
+ * their result. The guarantee's `work` callback is `runWorkLeanVerb` and the
+ * tiers are owned by `lean-run.ts`. The crash projection (#2836) reads the issue's
+ * `.pi/lean-state/` record, so a lean run that died reports the crash its own
+ * record describes rather than the `not-started` answer only a genuine absence
+ * earns.
  *
  * `work` has no `--merge`: its merge authority comes only from the project's
  * AGENTS.md (judged by the policy judge), as it does for start_work_driver.
@@ -60,10 +50,10 @@
 
 import { scrubGitLocation } from "../git-env.ts";
 import { withoutCallerMerge } from "../lean-caller-merge.ts";
+import { resolveRepoRoot } from "../repo-root.ts";
 import { killLiveProcessGroups } from "../spawn-kill.ts";
 import { trace } from "../trace.ts";
 import { releaseHeldIntegrationLocks } from "../work-driver-lock.ts";
-import { resolveRepoRoot } from "../work-entry.ts";
 import { runAgentsMdHeadless } from "./agents-md.ts";
 import { readBuildCommit, readBuildVersion } from "./build.ts";
 import { buildCapabilities } from "./capabilities.ts";
@@ -76,7 +66,6 @@ import { runResearchVerb } from "./research.ts";
 import { type StderrCapture, captureStrayOutput } from "./stderr.ts";
 import type { VerbContext, VerbOutcome } from "./verb.ts";
 import { runWikiVerb } from "./wiki.ts";
-import { runWorkClassicVerb } from "./work-classic-verb.ts";
 import { runWorkLeanVerb } from "./work-lean.ts";
 import { workPathStdout } from "./work-path-stdout.ts";
 
@@ -88,9 +77,12 @@ import { workPathStdout } from "./work-path-stdout.ts";
 const LEAN_VERBS = ["work", "work-lean"] as const;
 
 export const SUBCOMMANDS: Record<string, Subcommand> = {
+  // The keys are the published verb names, and the doctrine gate
+  // (`tool-name-roster.ts`) reads them as part of the known-tool roster, so
+  // the line stays `export const SUBCOMMANDS … = {` — a rewrite that drops
+  // the declared type stops the gate's source scan seeing the entries.
   work: runWorkLeanVerb,
   "work-lean": runWorkLeanVerb,
-  "work-classic": runWorkClassicVerb,
   plan: runPlanVerb,
   research: runResearchVerb,
   "agents-md": runAgentsMdHeadless,
@@ -127,7 +119,7 @@ export async function runSubcommand(
     },
   });
   // A verb that wrote its OWN document (the supervised composition in
-  // `classic-run.ts`, whose one-document latch owns stdout) says so by leaving
+  // `lean-run.ts`, whose one-document latch owns stdout) says so by leaving
   // `doc` out, and this prints nothing. `runHeadless` answers with results it
   // built and `withResultGuarantee` prints them; printing a second object here
   // would put two documents on the host's stream — the property #1863 exists to
@@ -235,9 +227,9 @@ export async function main(argv: readonly string[]): Promise<number> {
   // #1571 — this process runs the driver without the extension activating:
   // drop an inherited GIT_DIR & co. here too (git-env.ts).
   scrubGitLocation(process.env);
-  // `work`, `work-lean` and a classic run's children may read the caller's
-  // merge word (`--merge`); no other verb's children may inherit it.
-  if (verb !== "work" && verb !== "work-lean" && verb !== "work-classic") {
+  // `work` and `work-lean` may read the caller's merge word (`--merge`); no
+  // other verb's children may inherit it.
+  if (verb !== "work" && verb !== "work-lean") {
     withoutCallerMerge(process.env);
   }
   // #1306 — `--capabilities` answers before any cycle, repo or network is
@@ -256,7 +248,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     capture = captureStrayOutput();
     return runLeanVerb(verb, rest, await resolveRepoRoot(process.cwd()), capture.write);
   }
-  const usage = `usage: pi-rukas-headless work-lean <issue> [--json] [--timeout <min>] | work-classic <issue...> [--restart] [--continue-pr] [--timeout <min>] [--json] | ${Object.keys(SUBCOMMANDS).join(" | ")} … | --capabilities\n`;
+  const usage = `usage: pi-rukas-headless work-lean <issue> [--json] [--timeout <min>] | ${Object.keys(SUBCOMMANDS).join(" | ")} … | --capabilities\n`;
   process.stderr.write(usage);
   return EXIT.refused;
 }

@@ -10,6 +10,7 @@
  * `error-outcome.ts`.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { EXIT } from "../headless/exit-code.ts";
 import { lowerCallerMerge } from "../lean-caller-merge.ts";
 import { startedCaller } from "../lean-caller-verify-args.ts";
 import { reportErroredReview } from "../lean-errored-review-report.ts";
@@ -27,6 +28,7 @@ import { engineFacts } from "./engine-facts.ts";
 import { killCause, settleHandler } from "./engine-kill.ts";
 import { type HandbackHandler, stopAtBoundary } from "./engine-report.ts";
 import { errorOutcome } from "./error-outcome.ts";
+import { refuseLegacyWorkState } from "./legacy-work-state.ts";
 import { acquireLock } from "./lock.ts";
 import { exitCodeFor, hasTransition } from "./machine.ts";
 import { verifiedPosition } from "./resume.ts";
@@ -128,6 +130,18 @@ function newRun(opts: RunLeanOpts): LeanRun {
   if (problem !== undefined) throw new LeanStateError(problem);
   const seed = opts.seed ?? {};
   return { ...buildRun(opts), callerMerge: seed.callerMerge };
+}
+
+/**
+ * The record the legacy-state refusal answers with: the shape every other lean
+ * record has, ended in `handed-back` with the refusal as its reason. It is never
+ * saved — the refusal writes no lean record, so the legacy file is never
+ * adopted and a projection of the issue reads only the legacy file.
+ */
+function legacyRefusalRecord(opts: RunLeanOpts, reason: string): LeanRun {
+  const run = newRun(opts);
+  const state = "handed-back" as const;
+  return { ...run, state, result: { code: EXIT.refused, reason } };
 }
 
 export interface Drive {
@@ -312,6 +326,19 @@ async function settle(
  * `{kind: "error", message}` and the run ends `handed-back`.
  */
 export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
+  // The upgrade refusal BEFORE the lock and before any record: a legacy
+  // `.pi/work-state/<issue>.json` is a cycle no live engine resumes, and a run
+  // that wrote a lean record beside it would answer the collision differently on
+  // the next start. Nothing about another issue's leftover reaches here — each
+  // run asks only about its own issue.
+  const legacy = refuseLegacyWorkState(opts.repoRoot, opts.issue);
+  if (legacy !== undefined) {
+    return {
+      run: legacyRefusalRecord(opts, legacy.reason),
+      code: legacy.code,
+      state: legacy.state,
+    };
+  }
   const now = opts.now ?? Date.now;
   const maxSteps = opts.maxSteps ?? DEFAULT_MAX_STEPS;
   const release = acquireLock(opts.repoRoot, opts.issue);

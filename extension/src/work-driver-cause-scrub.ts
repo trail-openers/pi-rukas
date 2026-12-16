@@ -1,31 +1,21 @@
 /**
- * work-driver-cause-scrub — #1675: the one text scrub every cause surface runs
- * before it prints or stores an explanation. The cause verdict is scrubbed
- * once, at its producer (causeForCycle in work-driver-cause-for.ts), so the
- * headless JSON, the markdown body, the in-chat message and the queue line
- * carry identical text. The renderers still call causeSafeText, which is
- * idempotent: it is the fallback for a state file written before the producer
- * scrubbed.
- *
- * What it removes:
- *   - the "dependencies are still missing" hint, unless a dependency signature
- *     is on an extracted failing line (depsHintApplies, #1673). The hint's
- *     opening phrases come from work-driver-deps-hint.ts, the module that
- *     writes them, so the two cannot drift;
- *   - the N=1 "cannot be attributed to a per-workstream defect" wording, which
- *     is replaced with the verify command's own failing line (#1675 criterion 5);
- *   - ANSI control sequences, C0/DEL control characters and invisible bidi or
- *     zero-width characters, which a tool's output can carry into a comment or
- *     a log line.
- *
- * `escapeMarkdownText` escapes untrusted text where it lands in a heading,
- * where a code span is not available.
+ * work-driver-cause-scrub — the text every printed verdict passes through.
+ * Reason and evidence lines are scrubbed at the producer, so no surface can
+ * print an unscrubbed verdict: control characters and invisible bidi are
+ * stripped, a deps hint that does not apply is removed, and the stale N=1
+ * sentence is replaced with what it now says.
  */
 
 import { DEPS_HINT_STARTS } from "./work-driver-deps-hint.ts";
-import { depsHintApplies } from "./work-driver-verify-record.ts";
 
-/** Removes a dependency hint that the extracted failing lines do not support. */
+/** A hint only applies when the output really reads as missing dependencies. */
+function depsHintApplies(text: string): boolean {
+  return /Cannot find module|No module named|ModuleNotFoundError|command not found|npm ERR!|pip install|cargo: command not found|not installed|bun install/i.test(
+    text,
+  );
+}
+
+/** Remove a deps hint that does not apply, line by line. */
 export function scrubDepsHint(text: string): string {
   if (!DEPS_HINT_STARTS.some((s) => text.includes(s))) return text;
   if (depsHintApplies(text)) return text;

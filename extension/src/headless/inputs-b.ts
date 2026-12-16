@@ -147,10 +147,10 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   flag("HANDOFF_POST_RETRY", true),
   ms("HANDOFF_POST_RETRY_BACKOFF_MS", 1_000),
   ms("HANDOFF_TIMEOUT_MS", 480_000),
-  // The headless supervisor marks its supervised child (#1591); "1" runs either
-  // work composition in-process instead of spawning. Read by BOTH tiers
-  // (`classic-run.ts` for `work-classic`, `lean-run.ts` for `work` / `work-lean`),
-  // and never passed to the engine — it says how THIS process should run.
+  // The headless supervisor marks its supervised child (#1591); "1" runs the
+  // work composition in-process instead of spawning. Read by the lean tier
+  // (`lean-run.ts` for `work` / `work-lean`), and never passed to the engine —
+  // it says how THIS process should run.
   flag("HEADLESS_SUPERVISED", false, "internal"),
   // name:ip pairs passed to the container as --add-host; none unless the operator sets it.
   list("HOST_ALIASES", ",", "", "wrapper"),
@@ -282,13 +282,6 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   // Sorted here because the name comparator folds `_` to a space, so "PUBLIC "
   // (space, not underscore) sorts after every "PROVIDER_" prefix.
   flag("PUBLIC_HYGIENE", true),
-  // #1101 — how long a group may wait on a sibling it depends on before the
-  // queue caps the wait (`dependency-timeout`).
-  ms("QUEUE_DEFER_CAP_MS", 1_800_000),
-  flag("QUEUE_HALT_ON_FAILURE", false),
-  // #1101 escape hatch: `0` drops the cross-group ordering edge, so groups
-  // dispatch under the #676 overlap rule alone (the pre-#1101 shape).
-  flag("QUEUE_ORDERING", true),
   flag("QUIET_LIFECYCLE", false, "interactive"),
   flag("QUIET_STATUS", false, "interactive"),
   input("RATE_LIMIT_BURST_MAX_S", "number", 300, "cycle", { unit: "s" }),
@@ -299,13 +292,10 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   flag("REPEAT_PARK", true),
   flag("RESEARCH_FALLBACK", true, "interactive"),
   flag("RESUME", true),
-  // The ceiling the `check_review_cap` tool answers against (#1429). Separate
-  // from REVIEW_WALL_CLOCK_MS: different ceiling, different consumer.
   // #2140 — the wall-clock bound on ONE bash call of a reviewer child, lowered
   // into the call by a child-side `tool_call` hook: Pi's bash enforces it and
   // answers the child with its own timeout error, so nothing is killed.
   ms("REVIEW_BASH_TIMEOUT_MS", 600_000),
-  ms("REVIEW_CAP_MS", 5_400_000),
   // The 90-min review-loop budget is enforced at the fix dispatch, not just displayed.
   flag("REVIEW_ENFORCE", true),
   dir("REVIEW_LEDGER_FILE", null, "cycle"),
@@ -340,10 +330,6 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   flag("UNFENCE_DOCS_TESTS", true),
   str("USER_EXTENSION", null),
   flag("VERIFY", true),
-  // #2283 — the classic /work command-criteria tier: the spec's verify:"command" criteria,
-  // run beside the ratchet and smoke gates and independently of the discovered verify
-  // command. 0 restores the pre-#2283 behaviour, where a /work cycle ran none of them.
-  flag("VERIFY_COMMAND_CRITERIA", true),
   // Unset: derived from the host budget (CPUs, memory, cgroup limits); 0 = unbounded.
   int("VERIFY_CONCURRENCY", null),
   // #2679 — the consolidated verify names an environment fault when every

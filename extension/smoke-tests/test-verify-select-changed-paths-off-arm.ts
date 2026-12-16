@@ -33,6 +33,7 @@ import {
   GOLDEN_BASE_COMMIT,
   GOLDEN_CHANGED_SETS,
   type GoldenSelection,
+  POST_CLASSIC_INVENTORY,
 } from "./lib/verify-select-changed-paths-golden.ts";
 import { NODE_PATH_RE } from "../src/work-driver-verify-classify.ts";
 import { changedPathRulesEnabled } from "../src/verify-select-changed-paths-switch.ts";
@@ -123,6 +124,12 @@ const TREE_INVENTORY_NAMES = new Set([
   // test is still selected — just not through these two nodes. Same reasoning as the entries above:
   // the tree's importer graph moved, the answer the rows pin did not.
   "smoke-tests/test-lean-direct-gate-once.ts",
+  // #2950: the classic driver's deletion moved the importer graph these rows answer
+  // for. The tests deleted with the driver are absent from this tree, and tests
+  // written after the golden's capture reached the shared verify graph only through
+  // the deleted classic legs, so both directions of their membership are this tree's
+  // inventory — the rows the driver's own modules anchored can no longer name them.
+  ...POST_CLASSIC_INVENTORY,
 ]);
 
 /** The selector's answer, without the tree's always-run set (see the header). */
@@ -261,7 +268,7 @@ const rows = GOLDEN_CHANGED_SETS.map((c) => [c.join("+"), c] as const);
         existsSync(path.join(extensionDir, t)),
     );
     const sameShape = got.mode === want.mode && got.fallbackReason === want.fallbackReason;
-    if (!sameShape || added.length > 0 || dropped.length > 0) mismatched.push(key);
+    if (!sameShape || added.length > 0 || dropped.length > 0) { mismatched.push(key); console.log("ROW", key, "shape", got.mode, want.mode, got.fallbackReason, want.fallbackReason, "added", JSON.stringify(added.slice(0,6)), "dropped", JSON.stringify(dropped.slice(0,6))); }
   }
   assert(
     mismatched.length === 0,

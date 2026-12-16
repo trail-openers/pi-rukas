@@ -18,7 +18,7 @@
  * shape are `test-headless-supervise-rig-guards.ts`.
  */
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { type RunOutcome, formatResultDocument } from "../src/headless/ensure-result.ts";
@@ -33,8 +33,7 @@ import {
   proseLinesBefore,
   superviseWork,
 } from "../src/headless/supervise.ts";
-import { initialState } from "../src/workflow-state-update.ts";
-import { writeState } from "../src/workflow-state.ts";
+import { nonTerminalLeanRecord } from "./lib/lean-record-fixture-records.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string, actual?: unknown) {
@@ -51,7 +50,12 @@ const bun = process.execPath;
 const docs = (out: string): string[] =>
   out.split("\n").filter((l) => l.trim().startsWith("{") && l.includes('"schemaVersion"'));
 try {
-  await writeState(repoRoot, initialState(345));
+  // The record a mid-step kill leaves, under the name the projection reads.
+  mkdirSync(path.join(repoRoot, ".pi", "lean-state"), { recursive: true });
+  writeFileSync(
+    path.join(repoRoot, ".pi", "lean-state", "345.json"),
+    JSON.stringify(nonTerminalLeanRecord(345, "develop")),
+  );
 
   // ── a child with a result is passed through.
   // The document reaches the child as an ARGV element, never as an inline
@@ -296,7 +300,8 @@ try {
     );
     const [a, b] = doc.issues ?? [];
     assert(
-      a?.issue === 345 && a.status === "running" && a.exitCode === 30,
+      a?.issue === 345 && a.status === "not-started" && a.exitCode === 30 &&
+        a.failure?.kind === "crashed",
       "an issue with a state file is projected from it",
       a,
     );
@@ -324,7 +329,7 @@ try {
       },
     });
     assert(
-      out.startsWith("pi-rukas-headless: #345 running (exit 30)") &&
+      out.startsWith("pi-rukas-headless: #345 not-started (exit 30)") &&
         out.includes("exited 3 without a result") &&
         docs(out).length === 0,
       "the plain summary names each issue and how the runner ended, with no document on a crash",
@@ -340,10 +345,12 @@ try {
   // from "the supervisor defaulted to 30" without a document in the stream.
   {
     let out = "";
+    // #2950 — the child answers with a code from the PUBLISHED set (21 left it
+    // with the classic driver, and an out-of-contract code is not forwarded).
     const child = [
       "process.on('SIGTERM', () => {",
-      "  process.stdout.write(JSON.stringify({ schemaVersion: 5, exitCode: 21, issues: [] }));",
-      "  process.exit(21);",
+      "  process.stdout.write(JSON.stringify({ schemaVersion: 5, exitCode: 10, issues: [] }));",
+      "  process.exit(10);",
       "});",
       "process.stdout.write('');",
       "setTimeout(() => {}, 10_000);",
@@ -361,7 +368,7 @@ try {
     process.kill(process.pid, "SIGTERM");
     const code = await run;
     assert(
-      code === 21 && out.trim().includes('"exitCode":21'),
+      code === 10 && out.trim().includes('"exitCode":10'),
       "SIGTERM reaches the child, which keeps its own exit code",
       { code, out },
     );
@@ -383,19 +390,17 @@ try {
       "cli.ts's direct-invocation guard is argv-only",
       cli.match(/const invokedDirectly =[^\n]*/)?.[0],
     );
-    // #2837 moved the supervised composition out of `main()` and into
-    // `classic-run.ts`, where the classic tier owns it; the entry-point guard
-    // itself is argv-only, and the re-spawn refusal lives in the bridge's own
-    // supervise arm. So the composition is asserted where it now lives.
-    const classicRun = readFileSync(
-      path.join(import.meta.dirname, "../src/headless/classic-run.ts"),
+    // #2837 moved the supervised composition out of `main()` into the verb's own
+    // composition; #2950 deleted the classic one, so `lean-run.ts` is the only
+    // supervised work composition left. The entry-point guard itself is
+    // argv-only, so the composition is asserted where it now lives.
+    const leanRun = readFileSync(
+      path.join(import.meta.dirname, "../src/headless/lean-run.ts"),
       "utf8",
     );
     assert(
-      classicRun.includes("superviseWork(") &&
-        !/if \(process\.env\[SUPERVISED_ENV\] !== "1"\)/.test(
-          classicRun.slice(classicRun.indexOf("export async function classicRun")),
-        ),
+      leanRun.includes("superviseWork(") &&
+        !/if \(process\.env\[SUPERVISED_ENV\] !== "1"\)/.test(leanRun),
       "no SUPERVISED_ENV exclusion anywhere near the entry-point guard",
     );
     assert(SUPERVISED_ENV === "PI_ENSEMBLE_HEADLESS_SUPERVISED", "the documented env name");
@@ -414,14 +419,13 @@ try {
         !superviseSrc.slice(superviseSrc.indexOf("export async function superviseWork")).includes("process.env["),
       "spawnChild is an @internal test seam and nothing in the tier decides it from the environment",
     );
+    // #2950 deleted the classic composition; `lean-run.ts` is the only shipped
+    // one, and it must not reach the rig's seam either.
     assert(
       !/spawnChild/.test(
         readFileSync(path.join(import.meta.dirname, "../src/headless/lean-run.ts"), "utf8"),
-      ) &&
-        !/spawnChild/.test(
-          readFileSync(path.join(import.meta.dirname, "../src/headless/classic-run.ts"), "utf8"),
-        ),
-      "neither shipped composition passes spawnChild — the seam is unreachable from the CLI",
+      ),
+      "the shipped composition passes no spawnChild — the seam is unreachable from the CLI",
     );
   }
 

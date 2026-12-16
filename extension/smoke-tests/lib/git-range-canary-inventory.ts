@@ -22,13 +22,6 @@ import { readFileSync, readdirSync } from "node:fs";
 export const LISTED = [
   "git-range.ts",
   "work-driver-diff.ts",
-  // #1634 — the adversarial gate's discriminated diff read. Every call goes
-  // through `execGit` (argv + the module's own timeout + a bounded maxBuffer),
-  // and test-work-driver-adversarial-diff-unreadable.ts asserts on the argv
-  // the fake receives, so this file is under the same discipline as the rest.
-  "work-driver-diff-read.ts",
-  "work-driver-verify.ts",
-  "work-driver-verify-pr17.ts",
   "comment-retention.ts",
   // #1378 — the protected-path reads take `DEFAULT_GIT_TIMEOUT_MS` from here so a
   // hung git cannot hang the develop step; both its git calls are argv-form.
@@ -36,10 +29,6 @@ export const LISTED = [
   // #1378 (split for the file cap) — the uncommitted half of that read takes the
   // same bound from here, and its single git call is argv-form.
   "work-driver-protected-paths-status.ts",
-  // #1378 (round 3) — the develop gate's `git rev-list --count` read used to have
-  // no timeout at all, so a wedged object store hung the whole step. It now takes
-  // the same bound from here.
-  "work-driver-verify-develop.ts",
   // #1002 round 2 — the path-existence probe reads git at `origin/<branch>` for
   // a path that came out of prose, so it takes the argv form (`argv: ["cat-file",
   // "-e", treeish]`) and this module's own timeout. Its test fakes assert on
@@ -97,11 +86,6 @@ export const LISTED = [
   // module's own `ALLOWLIST_TIMEOUT_MS` / `ALLOWLIST_MAX_BUFFER`, and
   // test-merge-author-base-unreadable.ts asserts on `argv`.
   "merge-author-allowlist.ts",
-  // #2283 — the data-provenance gate reads the added file's committed bytes with
-  // `git show --end-of-options <oid>:<path>` under its own named bounds, the ref
-  // always the oid it pinned first. Its test asserts on `argv`, so the read is
-  // under the same discipline as the rest of the develop path.
-  "work-driver-verify-develop-provenance.ts",
   // #2283 (split for the file cap) — the token classifier and display forms behind that
   // gate: it issues no git call of its own, and is listed so a future edit that adds one
   // is checked under the same rule rather than joining the argv discipline by silence.
@@ -112,13 +96,6 @@ export const LISTED = [
   // subsystem whose cost is the size of the tree rather than of one path, so its argv, its ceiling
   // and its fail-closed-to-`unreadable` bound are asserted by name in test-git-range-1153.ts.
   "work-driver-verify-develop-provenance-commit.ts",
-  // #2295 — the per-candidate verdict seam: it issues no git call itself (every read is a callback
-  // the gate hands it) and is listed so a future edit that reaches for `execFn` directly is checked
-  // under the same argv rule rather than joining the discipline by silence.
-  "work-driver-verify-develop-provenance-verdict.ts",
-  // #2283 — the classic command-criteria tier's head probe (`git rev-parse --verify
-  // HEAD`), argv-form under its own bound, so a moved head is a note rather than a hang.
-  "work-driver-verify-develop-command-criteria.ts",
 ];
 
 /** A git command string handed to an exec call: a `(` then a literal beginning `git `. */

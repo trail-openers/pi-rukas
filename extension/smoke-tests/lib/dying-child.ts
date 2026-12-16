@@ -46,7 +46,6 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { EXIT } from "../../src/headless/exit-code.ts";
-import type { ProjectionEngine } from "../../src/headless/lean-crash-projection.ts";
 import type { SuperviseInvocation } from "../../src/headless/lean-run.ts";
 import { SUPERVISED_ENV, superviseWork } from "../../src/headless/supervise.ts";
 
@@ -159,8 +158,6 @@ export interface DyingChildAnswer {
     /** The `close` exit code this process observed for that child. */
     code: number | null;
   };
-  /** The engine the caller asked for, as the shipped tier received it. */
-  requestedEngine?: ProjectionEngine;
   /**
    * The request the shipped `superviseWork` was actually handed. The rig reports
    * the tier's own argument rather than its own `opts`, so a case can tell "the
@@ -194,7 +191,6 @@ export interface DyingChildAnswer {
 export async function dyingChild(opts: {
   repoRoot: string;
   issues: number[];
-  engine?: ProjectionEngine;
   json?: boolean;
   /** Where the crash arm's document goes — the caller's host stream. */
   write?: (s: string) => void;
@@ -216,7 +212,6 @@ export async function dyingChild(opts: {
     issues: opts.issues,
     json: opts.json ?? true,
     command,
-    ...(opts.engine === undefined ? {} : { engine: opts.engine }),
   };
   // ONE child per call, started HERE by this module and handed to the shipped
   // tier to reap. The rig's listeners are on that exact handle before the tier sees
@@ -287,6 +282,5 @@ export async function dyingChild(opts: {
     spawned: { started: seen.spawned, signal: seen.signal, code: seen.code },
     request,
     thisMessage: error?.message ?? "",
-    requestedEngine: opts.engine,
   };
 }

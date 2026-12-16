@@ -49,22 +49,17 @@ import { WORK_LEAN_FLAGS } from "./work-lean.ts";
  * answer's shape (added/removed top-level fields); the caller's drift test
  * (#1306) reads this and re-derives the answer from the live constants.
  * v2 (#1326): every input with type/default/scope, and `files`.
- * v3 (#2837): `verbs` gained the `work-classic` key and `verbs.work` changed its
- * flag list — `work` publishes the lean flags and the classic list belongs to the
- * bridge verb. A key added to `verbs` is a shape change, not an addition to one
+ * v3 (#2837): `verbs` gained a second verb key and `verbs.work` changed its
+ * flag list — `work` publishes the lean flags. A key added to `verbs` is a
+ * shape change, not an addition to one
  * field, so the version moves rather than rides the additive rule below.
+ * v4 (#2950): the classic driver is deleted — its verb key and its two signal
+ * exit codes leave the published set (exit-code contract v2).
  * Additive, no bump (docs/headless.md versioning rule): `resources` (#1325),
  * `contracts.resultSchema.failureKinds` (#1367), the S6 verbs (#1021),
- * `--continue-pr` and `features.continuePr` (#1468), `features.issueSpec`,
- * the `wiki` verb (#2456).
+ * `features.issueSpec`, the `wiki` verb (#2456).
  */
-export const CAPABILITIES_VERSION = 3 as const;
-
-/**
- * The flags `work-classic` accepts, in the order the classic parser accepts them.
- * The bridge verb only: `work` itself publishes `WORK_LEAN_FLAGS` (#2837).
- */
-export const WORK_CLASSIC_FLAGS = ["--restart", "--continue-pr", "--json", "--timeout"] as const;
+export const CAPABILITIES_VERSION = 4 as const;
 
 export { HEADLESS_FILES, HEADLESS_INPUTS } from "./inputs.ts";
 export { readBakedCommit, readBuildVersion } from "./build.ts";
@@ -92,7 +87,9 @@ export const HEADLESS_FEATURES = {
   usageTools: true,
   /** `usage` and each `usage.byRole` row carry `costFromProvider` where Pi (>= 1.5) marks billed cost. */
   usageCostFromProvider: true,
-  /** #1468 — `work --continue-pr` continues the issue's open PR; the result's `continuedPr`. */
+  /**
+   * #1468 — `work-lean --continue-pr` continues the issue's open PR; the result's `continuedPr`.
+   */
   continuePr: true,
   /** #1471 — `plan --start` / `--resume`: a planning session, one turn per run, filed only on a confirm. */
   planTurns: true,
@@ -109,7 +106,7 @@ export const HEADLESS_FEATURES = {
    * lean engine once and exit with the code its own step log stamped;
    * `--capabilities` lists their flags under `verbs.work.flags` and
    * `verbs["work-lean"].flags`. True for as long as any verb dispatches the lean
-   * engine — `work-classic` does not.
+   * engine.
    */
   workLeanVerb: true,
   /**
@@ -226,7 +223,6 @@ export interface Capabilities {
   };
   verbs: {
     work: { flags: (typeof WORK_LEAN_FLAGS)[number][] };
-    "work-classic": { flags: (typeof WORK_CLASSIC_FLAGS)[number][] };
     plan: { flags: (typeof PLAN_FLAGS)[number][] };
     research: { flags: (typeof RESEARCH_FLAGS)[number][] };
     "agents-md": { flags: (typeof AGENTS_MD_FLAGS)[number][] };
@@ -279,7 +275,6 @@ export function buildCapabilities(installRoot: string = INSTALL_ROOT): Capabilit
     },
     verbs: {
       work: { flags: [...WORK_LEAN_FLAGS] },
-      "work-classic": { flags: [...WORK_CLASSIC_FLAGS] },
       plan: { flags: [...PLAN_FLAGS] },
       research: { flags: [...RESEARCH_FLAGS] },
       "agents-md": { flags: [...AGENTS_MD_FLAGS] },

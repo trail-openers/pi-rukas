@@ -151,11 +151,6 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   dir("CHILD_TMP", null, "internal"),
   ms("CI_WATCH_TIMEOUT_MS", 1_800_000),
   flag("CLAIM_SCAN", true),
-  // #1454 — how long a claim whose claimant state file cannot be read may
-  // still park a sibling. The reader is CLAIM_STALE_MS in
-  // work-driver-path-claims.ts; a non-finite/non-positive value falls back to
-  // the 1 h default there, which is the default recorded here.
-  ms("CLAIM_STALE_MS", 3_600_000, "cycle"),
   flag("COMMENT_RETENTION", true),
   list("COMMENT_RETENTION_PATHS", ",", "extension/src,extension/smoke-tests,agents-base"),
   // #1240 — 0 restores the pre-#1240 shape: the consolidated verify always runs,
@@ -170,7 +165,6 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   ms("CONTINUATION_BOUND_MS", null, "internal"),
   input("CONVENTIONAL_COMMITS", "boolean", null),
   flag("CONVERGE", true),
-  flag("CROSS_GROUP_CONFLICTS", true),
   ms("CYCLE_BUDGET_MS", null),
   // An absolute deadline; a value below 1e12 (epoch seconds) is ignored. #1593 —
   // where step work ends: a host sets it to its kill minus HANDOFF_TIMEOUT_MS.

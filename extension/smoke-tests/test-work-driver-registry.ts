@@ -14,8 +14,6 @@
  */
 
 import { claimCycle, liveCycles, resetRegistry } from "../src/work-driver-registry.ts";
-import { classifyRunningState } from "../src/work-driver-resume.ts";
-import type { WorkState } from "../src/workflow-state.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -24,33 +22,6 @@ function assert(cond: boolean, msg: string) {
     console.error(`✗ ${msg}`);
     exit = 1;
   }
-}
-
-// --------------------------------------------- the hole this exists to close
-
-{
-  // A running state file owned by THIS process — the shape a second
-  // tool-launched cycle would find.
-  const state = {
-    issue: 664,
-    owner: { pid: process.pid, at: 1 },
-    pipelineState: { status: "running", currentStep: "develop", inFlightJobIds: [] },
-    eventLog: [],
-    // biome-ignore lint/suspicious/noExplicitAny: partial fixture; only the read fields matter
-  } as any as WorkState;
-
-  const verdict = classifyRunningState(state);
-  assert(
-    verdict.action !== "refuse",
-    "canary: the on-disk check does NOT refuse a same-process cycle — the exclusion is deliberate, so the registry must cover it",
-  );
-
-  // ...and it must still refuse a genuinely foreign owner. pid 1 is always live.
-  const foreign = { ...state, owner: { pid: 1, at: 1 } };
-  assert(
-    classifyRunningState(foreign).action === "refuse",
-    "the cross-process refusal is untouched",
-  );
 }
 
 // ------------------------------------------------------ the registry itself

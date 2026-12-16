@@ -22,7 +22,6 @@ import { readFileSync } from "node:fs";
 import type { ReaskOutcome, VerdictReaskFn } from "../src/adversarial-verdict-reask-child.ts";
 import { readAdversarialVerdict } from "../src/adversarial-verdict-read.ts";
 import type { DispatchResult } from "../src/types.ts";
-import type { AdversarialOutcome } from "../src/work-driver-adversarial-types.ts";
 import {
   DIFF,
   FENCE,
@@ -175,23 +174,6 @@ for (const shape of SHAPES) {
     );
   }
   setNextTranscript(undefined);
-}
-
-// The /work driver's `adversarial-round` event carries the record's re-ask fields.
-{
-  const { roundsRecords } = await import("../src/work-driver-adversarial-reentry.ts");
-  const { outcomeEvents } = await import("../src/work-driver-adversarial-fanout-events.ts");
-  answer = { ok: false, reason: "no-session" };
-  const lost = await drive(SHAPES[0]?.reply ?? "");
-  const events = outcomeEvents(
-    [{ id: "ws", records: roundsRecords(lost) } as unknown as AdversarialOutcome],
-    false,
-  ).filter((e) => e.kind === "adversarial-round");
-  const ev = events[0] as { verdictFromReask?: boolean; reaskFailure?: string } | undefined;
-  assert(
-    events.length === 1 && ev?.verdictFromReask === false && ev.reaskFailure === "no-session",
-    `(AC2) the adversarial-round event carries verdictFromReask false and reaskFailure no-session (got ${JSON.stringify(events)})`,
-  );
 }
 
 // The off arm attempts nothing and records nothing new.

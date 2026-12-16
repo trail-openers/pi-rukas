@@ -9,4 +9,3 @@ export { BUNDLED_SKILL_DIR } from "../../../src/lens-roster.ts";
 export { PLAN_REPORTER_PATH } from "../../../src/plan-investigate.ts";
 export { RESEARCH_REPORTER_PATH } from "../../../src/research-driver.ts";
 export { piEnsembleExtensionPath } from "../../../src/spawn-extension-forward.ts";
-export { WORKSTREAM_REPORTER_PATH } from "../../../src/work-driver-plan-calls.ts";

@@ -3,10 +3,10 @@
  * (#2837 decision (c)).
  *
  * `work` and `work-lean` are one verb with two published keys, and this is the
- * body `main` dispatches for both: the same two tiers `classic-run.ts` runs for
- * `work-classic` — `superviseWork` (#1591), `withResultGuarantee` (#1863) and
+ * body `main` dispatches for both: the two tiers — `superviseWork` (#1591),
+ * `withResultGuarantee` (#1863) and
  * the one work-path stdout writer (#1863 round 1) — with the guarantee's `work`
- * arm calling the lean engine entry instead of `runHeadless`.
+ * arm calling the lean engine entry.
  *
  * The composition is a function of its own, and not inlined into `cli.ts`, for
  * the same reason `classicRun` is: one owner for the two tiers, so neither can
@@ -18,14 +18,12 @@
  *
  * What the two tiers differ in from the classic path is the record they fall back
  * on when the run died. Both ask `lean-crash-projection.ts` (#2836), which reads
- * `.pi/lean-state/` for the issue as well as `.pi/work-state/` and takes whichever
- * record exists: a lean record with no terminal verdict answers `crashed`/30, a
- * terminal one answers its own code (0 / 10 / 11), an unreadable one is the crash
- * rather than a silence, and an issue with no record at all keeps the published
- * `not-started` answer at 30 — with no `driver` key, and its `stateFile` naming the
- * lean path because THIS composition said which engine it was asked to run. The
- * lean verbs never call `runHeadless`, so the signal contract (exit 20/21) stays
- * the bridge's.
+ * the lean record under `.pi/lean-state/`: a lean record with no terminal
+ * verdict answers `crashed`/30, a terminal one answers its own code (0 / 10 / 11),
+ * an unreadable one is the crash rather than a silence, and an issue with no
+ * record at all keeps the published `not-started` answer at 30 — with no `driver`
+ * key. A legacy `.pi/work-state/<issue>.json` is the operator's upgrade refusal
+ * (`lean/legacy-work-state.ts`), never a record a projection reads.
  *
  * `PI_ENSEMBLE_HEADLESS_SUPERVISED=1` means "this process is already the
  * supervised child": run in-process, no re-spawn — for the lean verbs exactly
@@ -54,13 +52,11 @@ type LeanChildCommand = (args: {
 /**
  * What the supervisor tier is asked to supervise.
  *
- * `engine` is included because the lean composition is the one that says which
- * engine its crash projection should name when an issue has no record at all; a
- * tier a caller injects sees the same field the shipped one is handed.
+ * A tier a caller injects sees the same fields the shipped one is handed.
  */
 export type SuperviseInvocation = Pick<
   SuperviseOptions,
-  "repoRoot" | "issues" | "json" | "command" | "engine"
+  "repoRoot" | "issues" | "json" | "command"
 >;
 
 /** What the guarantee tier is asked to guarantee. */
@@ -167,10 +163,6 @@ export async function leanRun(opts: LeanRunOptions): Promise<number> {
       issues: [plan.issue as number],
       json: plan.json,
       command,
-      // The crash projection is told which engine this verb runs, so the one arm
-      // with no record of either engine names the lean state file. Where a record
-      // exists, the record itself picks the engine.
-      engine: "lean" as const,
     });
   }
 
@@ -180,7 +172,6 @@ export async function leanRun(opts: LeanRunOptions): Promise<number> {
     repoRoot: opts.repoRoot,
     issues: [plan.issue as number],
     write: opts.write ?? ((s: string) => workPathStdout(s)),
-    engine: "lean" as const,
     ...(opts.wedgeMs === undefined ? {} : { wedgeMs: opts.wedgeMs }),
     // The guarantee's lean arm: the lean engine entry, through the verb that
     // parses this run's flags. The verb owns its document — the answered one it

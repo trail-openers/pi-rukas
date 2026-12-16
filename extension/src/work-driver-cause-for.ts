@@ -3,7 +3,7 @@
  * the same way for every surface. The headless result (headless/result.ts),
  * the issue comment and PR body (work-driver-handoff-markdown.ts), the in-chat
  * message (work-driver-handoff-message.ts) and the queue line
- * (work-queue-single-entry.ts) all call causeForCycle, so they cannot disagree.
+ * the handoff surfaces all call causeForCycle, so they cannot disagree.
  *
  * The verdict is scrubbed here, at the producer (causeSafeText): reason and
  * evidence are the text every surface prints. A verdict that cannot be computed

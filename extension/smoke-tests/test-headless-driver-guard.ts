@@ -152,11 +152,11 @@ for (const [label, command] of PASSED) {
 // ============================================================
 {
   const generated = REFUSED.filter(([label]) => label.includes(" § "));
-  // 3 verbs × 15 wrappers × 7 shell/flag pairs × 2 body forms = 630, plus the
-  // unquoted-payload product: 3 verbs × 4 wrappers × 6 shell/flag pairs × 3 body
-  // fronts = 216.
+  // 2 verbs × 15 wrappers × 7 shell/flag pairs × 2 body forms = 420, plus the
+  // unquoted-payload product: 2 verbs × 4 wrappers × 6 shell/flag pairs × 3 body
+  // fronts = 144. (The classic verb left the roster, so its cells left with it.)
   assert(
-    generated.length === 846,
+    generated.length === 564,
     `A6: the wrapper/body cross product generated its full cell count (got ${generated.length})`,
   );
   const cells = new Set(generated.map(([label, command]) => `${label}=${command}`));
@@ -219,11 +219,12 @@ for (const [label, command] of PASSED) {
   const runnerRows = REFUSED.filter(
     ([label]) => label.includes(" ‖ ") || label.includes(" ∥ "),
   );
-  // 3 verbs × 26 runner spellings × 3 entry spellings = 234, plus the same 78
-  // behind a `sudo`, plus the unknown-flag product: 3 verbs × 5 runners × (9
-  // operand-carrying flags + the two-flag form) = 150.
+  // 2 verbs × 26 runner spellings × 3 entry spellings = 156, plus the same 52
+  // behind a `sudo`, plus the unknown-flag product: 2 verbs × 5 runners × (9
+  // operand-carrying flags + the two-flag form) = 100. (The classic verb left
+  // the roster, so its cells left with it.)
   assert(
-    runnerRows.length === 462,
+    runnerRows.length === 308,
     `A7: the runner/flag cross product generated its full cell count (got ${runnerRows.length})`,
   );
   const runnerCells = new Set(runnerRows.map(([label, command]) => `${label}=${command}`));

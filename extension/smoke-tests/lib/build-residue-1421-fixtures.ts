@@ -10,7 +10,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { buildResidueFailure } from "../../src/work-driver-dirty-root-classify.ts";
-import { parkReason } from "../../src/work-queue-park-reason.ts";
+import { parkReason } from "../../src/work-status-park-reason.ts";
 import { gitTestEnv } from "./git-test-env.ts";
 import type { WorkState } from "../../src/workflow-state.ts";
 

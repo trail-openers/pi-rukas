@@ -214,17 +214,6 @@ const WRAPPED = /\brunNetGit\(/g;
 const EXPECTED: Record<string, number> = {
   "work-driver-branch-mechanized.ts": 2,
   "work-driver-git.ts": 2,
-  "work-driver-integrate.ts": 1,
-  // The branch step's check for a remote branch of the issue this cycle did not push.
-  "work-driver-stale-remote-branch.ts": 1,
-  // The adversarial push moved to `work-driver-adversarial-lens-land.ts` when the
-  // lens-fix landing arms split out of `work-driver-adversarial.ts` (d916d373) —
-  // the row follows the call, as the sweep row below does.
-  "work-driver-adversarial-lens-land.ts": 1,
-  "work-driver-adversarial-lensfix.ts": 1,
-  "work-driver-branch-ops.ts": 1,
-  "work-driver-handoff-consolidate-branch.ts": 1,
-  "work-driver-handoff-capped-pr.ts": 1,
   // The sweep's network git call moved to `work-driver-sweep-policy.ts` when the
   // holder-branch sweep split out of `work-driver-worktree-sweep.ts` for the
   // 500-line gate; the row follows the call, not the file that used to host it.
@@ -237,16 +226,7 @@ const EXPECTED: Record<string, number> = {
   // answers.
   "merge-protected-paths.ts": 1,
   "merge-guard-reads-git.ts": 1,
-  "work-driver-handoff-snapshot.ts": 1,
-  "work-driver-lens-fix-reposition-gate.ts": 1,
   "lens-review-residuals.ts": 1,
-  "work-driver-continue-pr-branch.ts": 1,
-  "work-driver-continue-pr-guard.ts": 1,
-  // #1533 — the merged step fetches `<remote>/<branch>` and `<remote>/<mainline>`
-  // before it trusts any patch identity, so its one network git call is a
-  // killGroup call like every other one: a wedged fetch must not sit on the
-  // merge step with no bound.
-  "work-driver-merged-identity.ts": 1,
   // #2255 — the publishable-branch guard's origin probe is a network git read on the
   // path that decides whether a force-push happens, so it goes through the wrapper
   // like every other one: the probe's non-interactive env, process-group kill and

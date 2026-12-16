@@ -24,8 +24,18 @@
 import { neutraliseFenceEntry } from "./plan-fence-render.ts";
 import { fenceDirPrefix } from "./work-driver-declared-path.ts";
 import { isPlainRepoRelativePath } from "./work-driver-plan-paths.ts";
-import type { UnfenceResult } from "./work-driver-plan-unfence.ts";
-import { normaliseDeclaredPath } from "./work-driver-verify.ts";
+/** The outcome of one unfence pass, in the shape the plan step records it. */
+interface UnfenceResult {
+  workstreams: Record<string, Workstream>;
+  /** `unfenced <path>: named by the issue` — one per removed fence entry. */
+  notes: string[];
+  /** `unresolved identifier <name>: <candidates>` — never unfences anything. */
+  warnings: string[];
+  /** Paths the issue named that no workstream declared, and where each went. */
+  placed: Array<{ path: string; workstream: string }>;
+  removed: UnfenceRecord[];
+}
+import { normaliseDeclaredPath } from "./work-driver-declared-path.ts";
 import type { PlanUnfenceSummary, Workstream } from "./workflow-state-schema.ts";
 
 /**

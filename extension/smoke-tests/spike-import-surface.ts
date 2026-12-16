@@ -46,7 +46,7 @@ const SRC = path.join(__dirname, "..", "src");
 
 /** The five entry points the epic asks about. */
 const ENTRIES: { label: string; rel: string; args: string[] }[] = [
-  { label: "runDriver (work-entry.ts)", rel: "work-entry.ts", args: [] },
+  { label: "runWorkLean (lean/command.ts)", rel: "lean/command.ts", args: [] },
   { label: "runPlanPipeline (plan-driver.ts)", rel: "plan-driver.ts", args: [] },
   { label: "runResearchPipeline (research-driver.ts)", rel: "research-driver.ts", args: [] },
   { label: "runLensReview (lens-review.ts)", rel: "lens-review.ts", args: [] },

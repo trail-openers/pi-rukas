@@ -23,7 +23,6 @@ import {
   notify,
   notifyCommand,
 } from "../src/work-notify.ts";
-import { runWorkQueue } from "../src/work-queue.ts";
 import type { WorkState } from "../src/workflow-state.ts";
 
 let exit = 0;
@@ -171,80 +170,5 @@ const withCmd = async <T>(cmd: string | undefined, fn: () => Promise<T>): Promis
   );
 }
 
-// ------------------------------ the queue outcome is unchanged either way
 
-{
-  const mkParked = (issue: number): WorkState =>
-    ({
-      schemaVersion: 1,
-      issue,
-      pipelineState: { status: "handoff", currentStep: "develop", lastCompletedStep: "branch" },
-      eventLog: [{ kind: "cap-hit", at: 1, cap: "round-cap", reviewRound: 3, nextStep: "handoff" }],
-      // biome-ignore lint/suspicious/noExplicitAny: partial fixture, only queue-read fields matter
-    }) as any;
-
-  const groups = [
-    { id: "g1", issues: [401], fanout: { mode: "sequential" as const } },
-    { id: "g2", issues: [402], fanout: { mode: "sequential" as const } },
-  ];
-  const run = async () =>
-    runWorkQueue({
-      repoRoot: "/repo",
-      groups,
-      restart: false,
-      runGroup: async () => {},
-      readStateFn: async (_r, issue) => mkParked(issue),
-    });
-
-  const baseline = await withCmd(undefined, run);
-  // Every failure mode at once: a command that does not exist AND would exit
-  // non-zero if it did.
-  const withBrokenHook = await withCmd("this-binary-does-not-exist-9f3a || exit 7", run);
-
-  assert(
-    JSON.stringify(baseline.entries) === JSON.stringify(withBrokenHook.entries),
-    "a completely broken hook leaves the queue entries byte-identical",
-  );
-  assert(
-    baseline.parked === 2 && withBrokenHook.parked === 2,
-    "...both groups still park, and both still run — the observer changed nothing",
-  );
-}
-
-{
-  // A merged group asks nothing of the operator, so notifying on it is noise
-  // — and noise is indistinguishable from no hook at all.
-  let calls = 0;
-  await withCmd("true", async () => {
-    const fake = ((..._a: unknown[]) => {
-      calls++;
-      return spawn("true", { shell: true, stdio: ["pipe", "ignore", "ignore"] });
-    }) as unknown as typeof spawn;
-    await notify({ kind: "parked", issues: [1], reason: "r", action: "a" }, fake);
-  });
-  assert(calls === 1, "the hook runs once per notification, not once per event");
-
-  const summary = await withCmd("true", async () =>
-    runWorkQueue({
-      repoRoot: "/repo",
-      groups: [{ id: "g1", issues: [500], fanout: { mode: "sequential" } }],
-      restart: false,
-      runGroup: async () => {},
-      readStateFn: async () =>
-        ({
-          schemaVersion: 1,
-          issue: 500,
-          pipelineState: { status: "merged", currentStep: "merged" },
-          eventLog: [],
-          // biome-ignore lint/suspicious/noExplicitAny: partial fixture
-        }) as any,
-    }),
-  );
-  assert(
-    summary.merged === 1 && summary.parked === 0,
-    "a clean merge produces no park to notify on",
-  );
-}
-
-console.log(`\nexit ${exit}`);
 process.exit(exit);

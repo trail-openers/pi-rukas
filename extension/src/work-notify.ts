@@ -20,9 +20,9 @@
  *      mode — missing binary, non-zero exit, a hook that hangs — is swallowed
  *      after a short timeout and recorded only in the trace.
  *   3. **Name the action, not the event.** "Issue #287 parked" is not
- *      actionable. "add acceptance criteria to #287" is. The queue already
- *      computes this in `humanActionFor`; the hook carries it rather than
- *      inventing its own wording.
+ *      actionable. "add acceptance criteria to #287" is. The queue computed
+ *      this in `humanActionFor` before that renderer was deleted; the hook
+ *      carries it rather than inventing its own wording.
  *
  * The message is passed on **stdin**, not interpolated into a shell line.
  * Issue titles and provider error text are untrusted input, and building a

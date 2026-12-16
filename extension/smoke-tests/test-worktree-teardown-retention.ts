@@ -28,7 +28,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { processAlive } from "../src/work-driver-resume.ts";
+import { processAlive } from "../src/process-liveness.ts";
 import { resolveSweepTarget, runWorktreeSweep } from "../src/work-driver-worktree-sweep.ts";
 import type { WorkState } from "../src/workflow-state.ts";
 import {

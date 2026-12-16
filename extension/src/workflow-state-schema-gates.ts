@@ -110,7 +110,7 @@ export interface VerifyEvidence {
    * #1421 fix round — the consolidated gate DECLINED to consolidate because
    * the root held nothing but untracked, git-ignored build output, and
    * nothing else was in the way. Recorded so the queue's park reason (and
-   * the advice `humanActionFor` renders from it) reads a fact the gate
+   * the advice rendered from it) reads a fact the gate
    * established, rather than substring-matching a failure string whose path
    * text an operator or a tool chose.
    */

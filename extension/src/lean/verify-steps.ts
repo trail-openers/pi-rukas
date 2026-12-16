@@ -38,6 +38,10 @@ export const TIER_TAIL_LINES = 40;
  * NOT a third shape: a real test can exit 127 after printing its failure, so routing on the number alone
  * hides genuine reds.
  *
+ * When a tier throws, the `VerifyInfraError`'s `kind` names WHICH infra refusal it was — `killed`,
+ * `overflow` or `never-started` — so a caller that answers refusals instead of throwing (the direct
+ * gate) can tell a killed tier's leftovers from a command that never wrote anything.
+ *
  * The asymmetry that makes the split worth keeping: a `fail` is evidence a later green can answer, while
  * an `infra` is the absence of evidence at all — so a caller that conflated them would let a suite that
  * never started be reported as one that passed.
@@ -127,20 +131,25 @@ export async function runTier(
   };
   const out = outputOf([e.stdout, e.stderr, e.message]);
   // A kill or timeout means nobody observed the work, so no verdict may be recorded.
+  // The phrase is load-bearing: it is what the run record and the handback quote to name a gate
+  // timeout (`verify.<tier> ... was killed or timed out`), so this wording is a contract, not prose.
   if (wasKilled(err))
     throw new VerifyInfraError(
       `the verify.${name} tier was killed or timed out at ${timeoutMs}ms: ${cmd}`,
+      "killed",
     );
   // `execp` stamps `overflow` on the maxBuffer path and NOT `timedOutKill`, so a chatty tier is not
   // mistaken for a hung one. Nor is it a verdict: the output was truncated.
   if (e.overflow !== undefined)
     throw new VerifyInfraError(
       `the verify.${name} tier exceeded its output bound on ${e.overflow}: ${cmd}`,
+      "overflow",
     );
   // A command that never started (ENOENT, EACCES) rejects with a string code and no exit status.
   if (neverStarted(err))
     throw new VerifyInfraError(
       `the verify.${name} tier could not be started: ${cmd}: ${out.slice(0, 300)}`,
+      "never-started",
     );
   return {
     kind: "fail",

@@ -78,7 +78,7 @@ export const SEAMS: Seam[] = [
     // surface; commands.ts is its production caller.
     file: "work-driver-host.ts",
     pending: {},
-    canary: { symbol: "piSessionHost", importer: "commands.ts" },
+    canary: { symbol: "piSessionHost", importer: "plan-tool.ts" },
   },
   {
     // #1247 — the process-level origin trackers; index.ts is the production caller.
@@ -98,14 +98,25 @@ export const SEAMS: Seam[] = [
     file: "workflow-state.ts",
     pending: {
       requestInterrupt: "#1024 \u2014 set by markInterrupted; has no caller of its own",
+      // #2950 — markInterrupted's only production caller was the classic
+      // queue's single-entry reader, deleted with the driver. The interrupted
+      // STATUS it wrote stays rendered for state files already on disk.
+      markInterrupted:
+        "#2950 \u2014 the classic queue's single-entry reader was its only caller; " +
+        "the interrupted status it wrote is still rendered for on-disk state files",
+      // The driver's own seam: its classic callers died with the step table.
+      dispatchArtifactPath: "#2950 \u2014 the classic driver's artifact paths were its only caller",
+      readState: "#2950 \u2014 the classic driver's cycle reads were its only caller",
+      parkProviderInterrupt: "#2950 \u2014 the classic provider-interrupt park was its only caller",
+      writeStateSync: "#2950 \u2014 the classic driver's sync writes were its only caller",
     },
+    canary: { symbol: "workStateDir", importer: "work-driver-park-record.ts" },
     testOnly: {
       writeState:
         "the write primitive behind persistCycle; driver code persists through persistCycle",
       drainStateWrites:
         "the write-chain drain used only by the heartbeat verifier (lib/verify-heartbeat-scheduler.ts)",
     },
-    canary: { symbol: "persistCycle", importer: "work-driver-resume.ts" },
   },
   {
     file: "vipune.ts",
@@ -121,6 +132,13 @@ export const SEAMS: Seam[] = [
       // Consumed inside the seam by functions that are themselves unwired, so
       // these reach production only once those do.
       searchArgv: "#422 — called by vipuneSearch (and by the offline argv gate)",
+      // The recency leg and its brief renderer were read by the classic
+      // driver's memory brief; the CLI paths keep the rest of the seam.
+      HYBRID_AGREEMENT:
+        "#2950 — the classic memory brief was its only caller (recency blending)",
+      isIdentifierShaped: "#2950 — the classic memory brief was its only caller",
+      preferNewest: "#2950 — the classic memory brief was its only caller",
+      renderBrief: "#2950 — the classic memory brief was its only caller",
     },
     // #2160 — the child-env assembly moved to spawn-child-env.ts when spawn.ts
     // reached the §12 cap; the vipune additions are made there, by the one
@@ -165,71 +183,6 @@ export const SEAMS: Seam[] = [
     canary: { symbol: "createAgent", importer: "agents-md-tool.ts" },
   },
   {
-    // #543 F3a — the crash-resume re-attach seam ships as default-off
-    // infrastructure. `resolveReattach` / `reattachArgs` / `reattachPrompt`
-    // have no production caller yet (the resume step does not record
-    // `transcriptPath` on `dispatch-started`); they are wired when the
-    // resume path learns to re-attach a surviving session instead of
-    // re-dispatching. Flag default-off (PI_ENSEMBLE_SESSION_REATTACH=0),
-    // so the seam is inert on every real cycle until then.
-    file: "work-driver-resume.ts",
-    pending: {
-      reattachArgs: "#543 F3a — the crash-resume path will call it",
-    },
-    testOnly: {
-      // #543 F3a — the re-attach floor + fan-out guard + the write-ahead
-      // dispatch markers ship with no production caller yet (the crash-resume
-      // path re-dispatches for now); exercised by test-session-reattach.ts /
-      // test-resume.ts.
-      sessionReattachEnabled: "#543 F3a — flag reader; test-asserted only",
-      FAN_OUT_STEPS: "#543 F3a — re-attach exclusion set; test-asserted only",
-      REATTACH_GRANT_FLOOR_MS: "#543 F3a — re-attach grant floor; test-asserted only",
-      mintJobId: "resume plumbing — jobId minting; exercised by test-resume.ts",
-      markDispatchStarted:
-        "resume plumbing — write-ahead dispatch-started; exercised by test-resume.ts",
-    },
-    canary: {
-      symbol: "beginDispatch",
-      importer: "work-driver-explore-dispatch.ts",
-    },
-  },
-  {
-    // #594 — spec artifact validation, precedence, and file operations.
-    // Wired into runExplore by work-driver-explore.ts. The pure validator
-    // and precedence function are exercised by test-work-driver-pr12.ts.
-    file: "work-driver-intent-artifact.ts",
-    pending: {
-      specArtifactDir: "#594 — test helper for the raw artifact path; no caller yet",
-    },
-    testOnly: {
-      parseNormalisedSpecArtifact:
-        "#594 — strict JSON spec artifact validator; called by test-work-driver-pr12.ts",
-      exploreSpecArtifactPath:
-        "#594 — artifact path helper; called by test-work-driver-pr12.ts and internally by readSpecArtifact/deleteSpecArtifact",
-      // #1187 — the version the writer stamps and the reader requires. Read by the tests
-      // that build an artifact's bytes; production reaches it only through persistSpecArtifact.
-      SPEC_ARTIFACT_GATE_VERSION:
-        "#1187 — gate-version constant; written by persistSpecArtifact, asserted by test-work-driver-pr12.ts and the open-point gate tests",
-    },
-    canary: {
-      symbol: "resolveIntentVerdict",
-      importer: "work-driver-explore-dispatch.ts",
-    },
-  },
-  {
-    // #750 — the shared verified-restore helper for consolidation abort
-    // paths. The old per-site restore claimed "repoRoot restored" without
-    // verifying the porcelain; this one preserves the discarded state,
-    // resets, restores the checkout, and reports success only when the
-    // post-condition read confirms the root is clean.
-    file: "work-driver-restore.ts",
-    pending: {},
-    canary: {
-      symbol: "verifiedRestoreRoot",
-      importer: "work-driver-integrate.ts",
-    },
-  },
-  {
     // #729 — the dispatch deck's single composite widget factory. Replaces
     // the pre-#729 deck-prompt-label.ts + aboveEditor DECK_PROMPT_KEY widget
     // with a belowEditor composite that renders ONE widget key. The pure
@@ -251,31 +204,6 @@ export const SEAMS: Seam[] = [
   ...SEAMS_MERGE_LEDGER,
   ...SEAMS_SPAWN_CONFIG,
   ...SEAMS_CONTINUATION,
-  {
-    // #1019 — the pi binary version probe. The probe half (getPiResolutionInfo)
-    // used to ship with no production caller, so its PATH-source / older-than-
-    // verified warnings never fired. spawn.ts now kicks it fire-and-forget on
-    // the first child spawn in a process; this canary pins that wiring so it
-    // cannot silently ship unwired again.
-    file: "pi-binary-resolve.ts",
-    pending: {},
-    testOnly: {
-      // Pure/low-level helpers asserted directly by test-pi-binary-resolve.ts
-      // or used by the wired exports above. resolvePackageBin's injected-path
-      // overload is called directly by tests (unmemoized by design); the
-      // default-package branch is wired through resolvePiBinarySync.
-      looksLikePiCli: "shared Pi CLI path predicate; exercised by test-pi-binary-resolve.ts",
-      parsePiVersion: "the --version output parser; exercised by test-pi-binary-resolve.ts",
-      resolvePackageBin:
-        "the injected-path overload is test-asserted; the default branch is wired via resolvePiBinarySync",
-      resolvePiBinarySync:
-        "the sync resolver; wired via getPiInvocation; also directly test-asserted",
-    },
-    canary: {
-      symbol: "getPiInvocation",
-      importer: "work-driver-resume-reattach.ts",
-    },
-  },
   {
     // #1038 — the version probe split out of pi-binary-resolve.ts. The fire-and-
     // forget kick stays wired from spawn.ts (first spawn in a process).
@@ -327,33 +255,6 @@ export const SEAMS: Seam[] = [
     canary: { symbol: "redactUnscannedRuns", importer: "decision-log.ts" },
   },
   {
-    // #1101 fix-round — the path-claim registry. Registered because the issue
-    // shipped a declared, documented, never-called half of it (`setSiblingClaimWait`
-    // and the `claimWaitsForIssues` filter it drives) — the exact shape this file
-    // exists to make visible. The remaining exports are all wired from the plan
-    // step (`work-driver-plan.ts` reads the registry and registers claims) and
-    // from the terminal steps that release them.
-    file: "work-driver-path-claims.ts",
-    pending: {},
-    testOnly: {
-      // Read by the plan step's conflict path and by the terminal steps; exported
-      // so those callers batch one disk read across the workstreams rather than
-      // one per cycle.
-      readClaims:
-        "#1101 — batched read; work-driver-plan.ts + test-work-driver-cross-group-conflicts.ts",
-      checkCrossGroupClaims: "#571 — the async entry to the overlap check; test-asserted",
-      checkCrossGroupClaimsSync: "#571 — the pure core the batched read feeds; test-asserted",
-      registerClaim: "#571 — registers a plan-declared claim; test-asserted",
-      claimWaitsForIssues: "#1101 — the sibling filter readClaims consults; test-asserted",
-      // The negative control for the sibling filter: `readClaims` is the
-      // production reader and asserting only through it could not tell "filter
-      // works" from "filter always says sibling". No production caller reads
-      // back what its own setter just wrote.
-      siblingClaimWaitSnapshot: "#1101 — test-work-entry-queue-wiring.ts",
-    },
-    canary: { symbol: "setSiblingClaimWait", importer: "work-entry-queue.ts" },
-  },
-  {
     // #1002 round 1 — git's "that is not there" rule, the one place that reads
     // git's exit code + wording for an absent ref or tree object. `gitSaysAbsent`
     // is consumed inside this module by `refResolves`; `gitCatFileSaysAbsent` has
@@ -383,46 +284,6 @@ export const SEAMS: Seam[] = [
     canary: { symbol: "backlogReminderSection", importer: "commands.ts" },
   },
   {
-    // #1762 — the ONE table of failure-line shapes, read by every verify-evidence
-    // reader in the driver (`exec-error`, `cause-class`,
-    // `consolidation-classify`, `commit-verify-evidence`, `verify-record`).
-    // Registered because two exports have no production CALLER even though they
-    // have production READERS: the scan bound is a cost contract that only a
-    // test measures, and `isSuccessLine` is asked by `classifyFailureLine` in
-    // this same module — the only reason the gate treats a `0 failed` tally as
-    // passing — while the test asserts the arm directly so a change that keeps
-    // `classifyFailureLine` green while inverting the count guard still fails.
-    // `depsHintStartFor` is NOT declared here: it is called from
-    // `work-driver-verify-failures.ts`'s own cut and from the residue strip in
-    // `work-driver-verify-inner-line.ts`, so labelling it test-only would let a
-    // declaration stand in for a caller that exists. `splitLines` moved to
-    // `work-driver-verify-support.ts` (#1762 round 1, to break the cycle between
-    // the classifier and the strip), where it is registered.
-    file: "work-driver-verify-failures.ts",
-    pending: {},
-    testOnly: {
-      FAILURE_LINE_SCAN_MAX:
-        "the per-line scan bound; test-verify-failure-shapes-1762.ts times a 200 KB line against it",
-      isSuccessLine:
-        "the passing arm of the classifier, called in-module by classifyFailureLine and asserted directly by test-verify-failure-shapes-1762.ts: every passing veto in the table rests on it, so a change that keeps classifyFailureLine green while inverting the count guard must still fail here",
-      // #1762 round 2 (D2) — `matchShape` is the table WITHOUT the wrapper read,
-      // so it is the half every wrapper path ends in and the half a caller can
-      // reach directly. It has production callers (the cut's judge, the inner-line
-      // pass, this module's own classifier), which the reachability gate cannot see
-      // through a re-export, and the round-2 assertion-mark exemption lives in it
-      // alone — so it is asserted directly, the way `isNonAssertionLine` is.
-      matchShape:
-        "the plain shape table, asked directly by test-verify-failure-shapes-1762.ts: the assertion-mark-before-the-success-veto exemption exists only in this function, so a change that keeps classifyFailureLine green while re-ordering the veto must still fail there",
-      // #1808 round — the exhaustive consumer of `FailureShape`. A `Record<FailureShape,
-      // boolean>` cannot omit a shape without failing the build, which is the point;
-      // the assertion below is that its VALUES still describe the table, so a shape
-      // whose rule is flipped to `true` (or `false`) without a test noticing fails here.
-      SHAPE_NAMES_A_CHECK:
-        "the exhaustive per-shape rule for 'may this line be the specific assertion'; #1808 — the union previously had no consumer, so a new shape was compile-clean. test-verify-failure-shapes-g-1762.ts cross-checks every entry against classifyFailureLine's namesTest",
-    },
-    canary: { symbol: "classifyFailureLine", importer: "work-driver-exec-error.ts" },
-  },
-  {
     // #1762 — the marker's internal grammar, split out of the table for the
     // 500-line cap. `payloadDetail` is the single judge of the payload shape and
     // has no production CALLER outside the two modules that wrap it (the table's
@@ -442,7 +303,13 @@ export const SEAMS: Seam[] = [
     // 500-line cap. The classifier imports all four exports, which its own file is
     // excluded from, so each is declared here and asserted by the shape suite.
     file: "work-driver-verify-shapes.ts",
-    pending: {},
+    pending: {
+      // Its classic harvester died with the driver; the classifier still
+      // reaches the predicate through the table's `test` member, and the
+      // export stands for callers outside the driver.
+      isFailHeaderLine:
+        "#2950 — the classic failure harvest was its only direct caller",
+    },
     testOnly: {
       SHAPES:
         "the table in priority order; asserted as a whole by test-verify-failure-shapes-1762.ts, which pins the payload marker sitting ahead of the bare marker",

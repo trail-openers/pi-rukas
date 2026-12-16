@@ -5,20 +5,21 @@
  *
  * `test-headless-supervise.ts` owns the child's answer and its code: what a
  * supervised run hands the host when the child writes, garbles, or dies. This
- * file owns the structural pins around that contract — that the per-engine
- * crash-projection suite still asks the projection per engine, that the shared
- * dying-child rig is still the shipped `superviseWork` with a real child it
- * spawned and observed, and that the prose-forwarding suite still reads the
+ * file owns the structural pins around that contract — that the crash-projection
+ * suite still derives its expected answer from the shipped projection, that the
+ * shared dying-child rig is still the shipped `superviseWork` with a real child
+ * it spawned and observed, and that the prose-forwarding suite still reads the
  * stream through the real parser. Those are the assertions a refactor breaks by
  * deleting a file or quietly replacing a rig, and they read source text rather
  * than driving a child, so they live apart from the behaviour they protect.
  *
  * The guards are the BEHAVIOURAL spellings, not the option names: a file that
- * merely mentions `engine` in a comment satisfies no assertion below, while one
- * that stopped asking the projection per engine — or stopped reporting the death
- * it caused — fails here even with the words still in it. Every needle and every
- * message is the one that ran in the supervise suite before this split; a moved
- * assertion that changed its wording would stop being the guard people reviewed.
+ * merely mentions the projection in a comment satisfies no assertion below,
+ * while one that stopped asking the shipped projection — or stopped reporting the
+ * death it caused — fails here even with the words still in it. Every needle and
+ * every message is the one that ran in the supervise suite before this split; a
+ * moved assertion that changed its wording would stop being the guard people
+ * reviewed.
  *
  * Nothing here spawns a child or executes the driver: these are text reads, so
  * the suite runs in milliseconds.
@@ -36,35 +37,32 @@ function assert(cond: boolean, msg: string, actual?: unknown) {
   }
 }
 
-// ── #2836's per-engine crash projection lives in its own suite
+// ── the crash projection lives in its own suite
 // (`test-headless-lean-crash-projection.ts`): the supervise suite owns the child's
 // answer and its code, that one owns which record the projection reads. A refactor
 // that silently deletes it must fail here as well as there. The guards are the
-// BEHAVIOURAL spellings, not the option name: a file that merely mentions
-// `engine` in a comment satisfies no assertion below, while one that stopped
-// asking the projection per engine — or stopped reporting the death it caused —
+// BEHAVIOURAL spellings, not the option name: a file that merely mentions the
+// projection in a comment satisfies no assertion below, while one that stopped
+// asking the shipped projection — or stopped reporting the death it caused —
 // fails here even with the words still in it.
 {
-  const perEngine = readFileSync(
+  const projection = readFileSync(
     path.join(import.meta.dirname, "test-headless-lean-crash-projection.ts"),
     "utf8",
   );
   assert(
-    perEngine.includes("dyingChild(") &&
-      perEngine.includes("projectIssuesFromRecords") &&
-      perEngine.includes("seen.request.engine") &&
-      perEngine.includes("seen.spawned") &&
-      perEngine.includes("project(root, engine") &&
-      perEngine.includes('"lean-state"') &&
-      perEngine.includes("driver"),
-    "the per-engine crash-projection suite exists, derives its expected projection from the shipped projection, and asserts the engine of the request and the real child's death",
+    projection.includes("dyingChild(") &&
+      projection.includes("projectIssuesFromRecords") &&
+      projection.includes("seen.request") &&
+      projection.includes("seen.spawned") &&
+      projection.includes("project(root,") &&
+      projection.includes('"lean-state"') &&
+      projection.includes("driver"),
+    "the crash-projection suite exists, derives its expected projection from the shipped projection, and asserts the request's own fields and the real child's death",
   );
   const rig = readFileSync(path.join(import.meta.dirname, "lib", "dying-child.ts"), "utf8");
   assert(
     rig.includes("superviseWork({") &&
-      // The engine option travels into the request the shipped tier receives —
-      // conditionally, so an unstated engine stays absent rather than `undefined`.
-      rig.includes("{ engine: opts.engine }") &&
       // The child's argv reaches the tier from the SAME array the rig reports,
       // so there is no second copy of it a mutant could swap for a live child.
       rig.includes("command,\n") &&
@@ -94,7 +92,7 @@ function assert(cond: boolean, msg: string, actual?: unknown) {
       rig.includes("supervisorWrote += s") &&
       rig.includes('supervisorWrote.trim() === ""') &&
       rig.includes("out !== supervisorWrote"),
-    "the shared dying-child rig is the shipped superviseWork, carries the engine option, spawns and observes the child it reports, verifies the document against the caller's projection, and refuses an answer the tier did not write",
+    "the shared dying-child rig is the shipped superviseWork, spawns and observes the child it reports, verifies the document against the caller's projection, and refuses an answer the tier did not write",
   );
 }
 

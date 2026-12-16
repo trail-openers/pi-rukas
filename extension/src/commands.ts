@@ -47,16 +47,11 @@ import { GLOBAL_KEY, getAllOverrides } from "./model-config.ts";
 import { modelConfigSnapshot } from "./models.ts";
 import { loadPlanImages } from "./plan-images.ts";
 import { armPmMode, isPmModeActive, peekDoctrinePending, takeDoctrinePending } from "./pm-mode.ts";
+import { resolveRepoRoot } from "./repo-root.ts";
 import { transcriptsSummary } from "./runs.ts";
 import { trace } from "./trace.ts";
-import { groupIssues, resolvedParallelGroups } from "./work-driver-grouping.ts";
-import { piSessionHost } from "./work-driver-host.ts";
 import { issueImagesSection, toDispatchImages } from "./work-driver-issue-images.ts";
-import { runWorkDriver } from "./work-driver.ts";
-import { launchWork, parseWorkArgs, resolveRepoRoot } from "./work-entry.ts";
-import { renderQueueSummary, runWorkQueue } from "./work-queue.ts";
 import { registerWorkStatusCommand } from "./work-status.ts";
-import { readState } from "./workflow-state.ts";
 
 // Captured by /ensemble-debug so the operator can verify what setActiveTools
 // removed from the PM's active set.
@@ -134,7 +129,6 @@ export const SLASH_COMMANDS = [
   "start",
   "research",
   "plan",
-  "work-classic",
   "review",
   "audit",
   "do",
@@ -195,54 +189,8 @@ export function registerCommands(pi: ExtensionAPI) {
         // #393 deleted the flag that used to bypass the driver: it fell back
         // to a prose flow with no state file and none of the verification
         // gates, which is the whole class of failure the driver replaced.
-        // #2837 — `/work` itself is registered in lean/command.ts and runs the
-        // lean engine; this branch is the CLASSIC driver, which keeps the
-        // unchanged `parseWorkArgs` (one or more issues, `--restart`, `--merge`,
-        // `--allow-protected`). `/work-classic` is its own command name.
-        if (name === "work-classic") {
-          // Parse N issue tokens — `/work 547` (single) or `/work 561 562`
-          // (multi-issue).
-          //
-          // PR16 — multi-issue shape now runs a DETERMINISTIC GROUPING
-          // pass at the entry point (groupIssues in work-driver.ts) that
-          // partitions the issues into K groups using explicit rules
-          // (link markers, path-overlap Jaccard ≥ 0.5, SPLIT markers,
-          // subsystem-tag prefixes). Related issues share ONE PR (via the
-          // PR10 bundled driver-level API); unrelated issues run as
-          // separate cycles. This restores the old PM-driven /work's
-          // "analyze first, decide the plan" shape but in pure code.
-          //
-          // Pre-PR16 (v0.12.15/PR15): `/work N M P` = strictly sequential
-          // one-PR-per-issue. That was safe but ignored the fact that
-          // related issues genuinely belong together. PR16 keeps the
-          // sequential cycle boundary (halt-on-non-merged between
-          // groups) but uses grouping to decide what a "cycle" is.
-          //
-          // Also accept `--restart` (order-independent) — applied to
-          // every cycle in the queue.
-          const parsed = parseWorkArgs(args, { repoRoot: await resolveRepoRoot(ctx.cwd) });
-          if ("error" in parsed) {
-            ctx.ui.notify(parsed.error, "warning");
-            return;
-          }
-          if (!ctx.isIdle()) {
-            ctx.ui.notify(
-              "pi-rukas: agent is busy — try /work-classic again when idle, or use /steer for an inline nudge",
-              "warning",
-            );
-            return;
-          }
-          // PM stays in reporter mode so user-visible progress messages
-          // emitted by the driver via notifyAgent land cleanly.
-          armPmMode();
-          stripPmTools(pi);
-          await launchWork(piSessionHost(pi), {
-            repoRoot: await resolveRepoRoot(ctx.cwd),
-            invocation: { ...parsed, headless: !ctx.hasUI },
-            sink: { notify: (t) => ctx.ui.notify(t, "info") },
-          });
-          return;
-        }
+        // The classic driver is deleted: `/work` and `/work-lean` are registered
+        // in lean/command.ts and are the only work entries.
 
         let body: string;
         try {
@@ -321,7 +269,7 @@ export function registerCommands(pi: ExtensionAPI) {
           : []),
         "commands:         /start /research /plan /work /review /audit /runs /ensemble-model /ensemble-debug",
         "tools:            dispatch_specialist, dispatch_parallel, adversarial_loop, dispatch_lens_review (all async),",
-        "                  dispatch_status, dispatch_kill, dispatch_peek, dispatch_steer, check_review_cap",
+        "                  dispatch_status, dispatch_kill, dispatch_peek, dispatch_steer",
         ...(runsLine ? [`transcripts:      ${runsLine}`] : []),
         "",
         "subagent models  (change via /ensemble-model — saved to ~/.pi/agent/ensemble-models.json)",
@@ -431,8 +379,6 @@ function descriptionFor(name: SlashCommand): string {
       return "<topic> — Compiled research: parallel angles → verification → dated artifact + provenance (start_research_driver)";
     case "plan":
       return "<bug|feature|epic|chore|spike description> — Create a well-structured GitHub issue";
-    case "work-classic":
-      return "<issue-number...> — Classic driver (bridge through 1.0): branch → implement → adversarial → PR → review → CI → merge. /work runs the lean engine.";
     case "review":
       return "[#PR | path | latest N | empty=full] — On-demand code review (SECURITY/ERROR/TYPES/PERF/ARCH/SIMPLICITY lenses)";
     case "audit":

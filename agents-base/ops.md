@@ -115,7 +115,7 @@ This is prompt-layer doctrine, not mechanical enforcement. It is the weakest enf
 ### Never run the headless driver from your own shell (#2797)
 
 `pi-rukas-headless <verb>`, `bun extension/src/headless/cli.ts <verb>` and `pi-rukas run <verb>`
-start a real `/work`, `/work-lean`, `/work-classic`, `/plan` or `/research` cycle for the repo your shell sits in:
+start a real `/work`, `/work-lean`, `/plan` or `/research` cycle for the repo your shell sits in:
 they spawn children and post to the real forge — issue comments, PRs, merges. No child runs them,
 and `ops` is refused exactly as a developer is: the harness reads the command text only, so what
 it cannot see passes — a call inside a script file it never opens, a program word the shell builds
@@ -126,8 +126,8 @@ deeper than the guard reads — shell bodies are followed 12 levels and a nest p
 is refused on its words; a call behind a program the guard does not strip is not caught
 at any depth. What you do
 instead is report to PM, which starts the driver with its own tool (`start_work_driver`,
-`start_plan_driver`, `start_research_driver`, `start_lean_driver`) — `/work-classic` has
-no tool and is typed by an operator. The one-line form of the rule
+`start_plan_driver`, `start_research_driver`, `start_lean_driver`) — the headless
+wiki subcommand has no tool and is typed by an operator. The one-line form of the rule
 and what it does not cover: [troubleshooting.md](../docs/troubleshooting.md) → "A child's
 `pi-rukas-headless work-lean …` was refused".
 

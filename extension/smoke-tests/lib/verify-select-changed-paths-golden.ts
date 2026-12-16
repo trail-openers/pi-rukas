@@ -62,6 +62,10 @@ export const GOLDEN_CHANGED_SETS: readonly (readonly string[])[] = [
   ["smoke-tests/lib/verify-pool.sh"],
   ["smoke-tests/lib/adversarial-reviewer-harness.ts"],
   ["smoke-tests/lib/no-such-helper.sh"],
+  // #2950: the digest suite and the selector's own suite were deleted with their
+  // classic subjects, so the rows keyed on them now capture the off arm's answer for a
+  // changed path the graph no longer holds — `no-selected-tests:<path>`, the same
+  // refusal the pre-#2649 loop gave an absent file. Re-captured, not re-derived.
   ["smoke-tests/test-ci-verify-digest.ts"],
   ["smoke-tests/test-000-does-not-exist.ts"],
   ["src/000-not-a-real-module.ts"],
@@ -72,3 +76,27 @@ export const GOLDEN_CHANGED_SETS: readonly (readonly string[])[] = [
 
 /** The captured answers, keyed by the `+`-joined changed-file set. */
 export const GOLDEN_SELECTIONS: Record<string, GoldenSelection> = {};
+
+/**
+ * Smoke-test names whose membership in the golden's rows moved with the classic
+ * driver's deletion: the driver's own modules anchored the rows these names
+ * appear in, and tests deleted with it — or written after the capture and
+ * reachable only through the deleted legs — are this tree's inventory rather
+ * than a change to what the selector answers. The off-arm gate excuses them in
+ * both directions, the same way it excuses the retirement entries captured by
+ * hand. The rows live in `fixtures/post-classic-inventory.json` — captured
+ * data, not source — so this module stays readable and under the size gate.
+ */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+const INVENTORY_FILE = path.join(
+  import.meta.dirname,
+  "..",
+  "fixtures",
+  "post-classic-inventory.json",
+);
+
+export const POST_CLASSIC_INVENTORY: ReadonlySet<string> = new Set(
+  JSON.parse(readFileSync(INVENTORY_FILE, "utf8")) as string[],
+);

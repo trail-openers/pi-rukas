@@ -47,14 +47,14 @@ argument-hint: ""
    **AGENTS.md staleness check** (reuses the output already read above — no new command). If the AGENTS.md read came back empty (the file is missing), or its commit date is older than the 10th-most-recent commit from the `git log --oneline -10` output above, note it in the readiness line and point the operator at the sibling `/agents-md` command to regenerate — check-and-pointer only, never run a regenerate yourself. If the AGENTS.md read came back empty AND the CLAUDE.md existence check in the bullet list above is also empty, the readiness line must name that state explicitly: **"auto-merge off: no AGENTS.md/CLAUDE.md — the cycle will park as awaiting-human-merge"**. A repo without doctrine files has nothing for the `/work` policy judge to read at the merged step, so auto-merge is off for every cycle in it — say so rather than only pointing at regeneration.
 
 5. **What `/work` left behind** — run these directly, one call each, alongside step 4. Use the `read` tool for the directory listing — **NOT a bash `ls`**: `ls` is not on the PM's bash allowlist and a refused call is a data gap that must be reported, not narrated around.
-   - `read` tool on `.pi/work-state/` (directory listing — the read tool handles directories; `ls` is not allowlisted for the PM)
-   - `cat .pi/work-state/queue-summary.json`
+   - `read` tool on `.pi/lean-state/` (directory listing — the read tool handles directories; `ls` is not allowlisted for the PM)
+   - `read` tool on each `<issue>.json` the listing names, for runs whose `state` is not terminal — the write-ahead a killed run leaves
 
-   This is the most actionable state in the repo and the only part of it that is invisible everywhere else. A parked cycle has no open PR and no issue comment; a group that never started has no state file at all — `queue-summary.json` is the only record it existed.
+   This is the most actionable state in the repo and the only part of it that is invisible everywhere else. A handed-back run has no open PR and no issue comment, and its record is the only place its cap and reason are kept.
 
-   Both reads fail harmlessly in a repo that has never run `/work` (a missing directory is an empty result, not an error). **Absence is silent** — say nothing rather than reporting a missing file as a finding. A *refused or failed* read, by contrast, is a data gap, not an absence — handle it per the rule in the Output section below.
+   The read fails harmlessly in a repo that has never run `/work` (a missing directory is an empty result, not an error). **Absence is silent** — say nothing rather than reporting a missing file as a finding. A *refused or failed* read, by contrast, is a data gap, not an absence — handle it per the rule in the Output section below.
 
-   From the summary, carry into step 6: each parked group's issue numbers and its `humanAction`, the groups under `notStarted`, and how long ago `at` was. A summary from last week is history, not this morning's queue — say which.
+   From the records, carry into step 6: each run's issue number, its terminal state and reason, and how long ago its newest step ended. A record from last week is history, not this morning's queue — say which.
 
 6. **End your turn after step 4's and step 5's reads — do NOT wait or poll.** The explore dispatch's `[ensemble:async]` report auto-delivers when it completes and resumes you; **then** synthesise step 4's raw output + step 5's driver state + explore's synthesis tier into the one readiness line. Never spin on `dispatch_status`. If the report is incomplete or missing its synthesis tier (the maturity judgment, or the not-in-AGENTS.md gotchas), re-dispatch explore once (Reconnaissance Doctrine resilience fallback) and end your turn again.
 
@@ -65,10 +65,10 @@ argument-hint: ""
 One readiness line:
 - Project (with maturity + team size from telemetry)
 - Current status (active work, CI health, hotspots)
-- **Anything `/work` parked, named with its action** — "#287 parked, needs acceptance criteria; group g4 (#301, #302) never started". This goes before the general status: it is the only part the operator cannot find any other way, and it is usually why they opened the session.
+- **Anything `/work` parked, named with its action** — "#287 handed back, round-cap at review — needs acceptance criteria". This goes before the general status: it is the only part the operator cannot find any other way, and it is usually why they opened the session.
 - "Ready for instructions."
 
-**Report data gaps, don't narrate them away.** If any readiness data source fails or is refused (the `.pi/work-state/` reads, `gh issue list`, `gh pr list`, the CI check), say so explicitly in the line — e.g. "parked-work status: unavailable (check refused)". Never present a partial readiness summary as complete, and never invent a benign explanation for a failed or refused call — report the failure and continue with the sources that worked.
+**Report data gaps, don't narrate them away.** If any readiness data source fails or is refused (the `.pi/lean-state/` reads, `gh issue list`, `gh pr list`, the CI check), say so explicitly in the line — e.g. "parked-work status: unavailable (check refused)". Never present a partial readiness summary as complete, and never invent a benign explanation for a failed or refused call — report the failure and continue with the sources that worked.
 
 This is NOT a report — you are confirming readiness.
 

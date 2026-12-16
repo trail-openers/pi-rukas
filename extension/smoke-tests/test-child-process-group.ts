@@ -20,7 +20,6 @@ import type { DispatchHost } from "../src/async-jobs-lifecycle.ts";
 import { clearJobsForTesting, killAllJobs } from "../src/async-jobs.ts";
 import { dispatchCore } from "../src/dispatch.ts";
 import { leadsProcessGroup } from "../src/spawn-kill.ts";
-import { runGroupedIssues } from "../src/work-entry.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -119,79 +118,8 @@ try {
   if (ttyRun.pid > 0 && alive(ttyRun.pid)) process.kill(ttyRun.pid, "SIGKILL");
   setStdinTTY(undefined);
 
-  // ── 3. the queue forwards the abort signal to each group's driver ─────
-  {
-    const seen: AbortSignal[] = [];
-    const run = runGroupedIssues(
-      { sendUserMessage: () => {} } as never,
-      dir,
-      [9101],
-      { restart: false, mergeGrant: false, protectedGrant: [], headless: true },
-      () => {},
-      {
-        fetchBodies: async () => ({ 9101: "one" }),
-        runDriver: async (_primary, ctx) => {
-          if (ctx.signal) seen.push(ctx.signal);
-          await waitFor(() => ctx.signal?.aborted === true, 5_000);
-        },
-      },
-    );
-    await waitFor(() => seen.length === 1, 5_000);
-    assert(seen.length === 1, `3: the group's driver received a signal (got ${seen.length})`);
-    killAllJobs();
-    await Promise.race([run.catch(() => ""), sleep(10_000)]);
-    assert(
-      seen.length === 1 && seen.every((s) => s.aborted),
-      "3: killAllJobs aborts the group's driver signal",
-    );
-    clearJobsForTesting();
-  }
-  {
-    const outer = new AbortController();
-    let got: AbortSignal | undefined;
-    const run = runGroupedIssues(
-      { sendUserMessage: () => {} } as never,
-      dir,
-      [9103],
-      {
-        restart: false,
-        mergeGrant: false,
-        protectedGrant: [],
-        headless: true,
-        signal: outer.signal,
-      },
-      () => {},
-      {
-        fetchBodies: async () => ({ 9103: "three" }),
-        runDriver: async (_primary, ctx) => {
-          got = ctx.signal;
-          await waitFor(() => ctx.signal?.aborted === true, 5_000);
-        },
-      },
-    );
-    await waitFor(() => got !== undefined, 5_000);
-    outer.abort("killed");
-    await Promise.race([run.catch(() => ""), sleep(10_000)]);
-    assert(
-      got?.aborted === true,
-      "3: aborting the launching job's signal reaches the group's driver",
-    );
-    clearJobsForTesting();
-  }
-
-  // ── 4. the single-issue and tool entry paths forward the job signal ───
+  // ── 3. the lean start path forwards the job signal to the engine ───
   const SRC = path.join(import.meta.dirname, "..", "src");
-  const entry = readFileSync(path.join(SRC, "work-entry.ts"), "utf8");
-  assert(
-    /work: async \(signal\) => \{[\s\S]{0,80}runSingleIssue\(pi, repoRoot, soleIssue, \{ \.\.\.flags, signal \}\)/.test(
-      entry,
-    ),
-    "4: launchWork's single-issue job passes its signal to the driver",
-  );
-  assert(
-    /const flags = \{ \.\.\.rest, signal \}/.test(entry),
-    "4: runDriver threads its signal into both paths",
-  );
   // #2932 — the tool's classic launch path is gone, so the signal contract lives on
   // the ONE lean start both agent entries share: the job's signal reaches the engine
   // through `startLeanRun`, and work-tool.ts no longer calls `runDriver` at all.
