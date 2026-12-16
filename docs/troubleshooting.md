@@ -4468,6 +4468,43 @@ Both halves are on by default and governed by one switch — [configuration.md](
 Sources: `review-diff.ts`, `lens-diff-bound.ts`, `lens-provider-cause.ts`,
 `lens-review-child-failure.ts`.
 
+## A direct proof review ends `review incomplete: a ref of the run repo moved`
+
+### The symptom
+
+A `/work` lean cycle's `review` step on a direct-only run ends as an error whose reason opens
+with one of:
+
+```
+review incomplete: a ref of the run repo moved (local refs/heads/<base> 1234567890ab -> fedcba987654)
+review incomplete: the head moved (worktree HEAD 1234567890ab -> fedcba987654)
+review incomplete: the fixer ran git stash: a ref of the run repo moved (local refs/stash absent -> …)
+```
+
+Nothing else failed: the reviewer answered, the checks ran. The run hands back at exit 10 with
+`review-incomplete`, and the head stays a draft.
+
+### What was wrong
+
+Something moved a ref the review depends on while a review child, a witness child, or a fixer
+was running. The guard snapshots the run repo's refs before each child and compares after it and
+after the driver's check pass; a move inside that window means the verdict was judged against a
+repo that is no longer the repo that produced it, so the step refuses to report `done`.
+
+### The fix
+
+Nothing to fix in the harness — the guard is doing its job. What to check on your side:
+
+| Situation | Action |
+|---|---|
+| The message names `local refs/stash` and opens with `the fixer ran git stash` | A fix-round child ran `git stash` (its ref is shared by every worktree of the repo, so any stash anywhere moves it). The fixer's brief forbids it; re-run the step. |
+| The message names the base ref — `local refs/heads/<base>` / `origin refs/heads/<base>` — where `<base>` is the run's recorded base (`main` for a default run; the `--base` branch for a stacked one) | Something merged, reset, or force-pushed that branch inside the bracket. Nothing under review is at fault; re-run the step after whatever moved the branch is done. A mover must not touch the base branch, the run's branch, or `refs/stash` while a lean review is running. |
+| The message names the run's branch or `worktree HEAD` and is not the loop's own fold | The branch or the run's worktree moved mid-child. Check for a concurrent lane, an operator commit to the run's branch, or a tool that rewrote HEAD; then re-run. |
+| You believe the moved ref is not one the review reads | The watched set is one rule (`runDependentRefKeys` in `lean-direct-proof-review-tree.ts`): the run's branch (local, origin, tracked), the run's recorded base (local, origin, tracked), `refs/stash`, and the worktree's HEAD. Anything else — a sibling lane's branch, a tag, another branch's remote-tracking ref — is already noise. The full contract: [configuration.md](configuration.md) → `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX`, "The guard is the dependent-ref contract". |
+
+Sources: `lean-direct-proof-review-tree.ts` (the snapshot, the key set, the comparison),
+`lean-direct-proof-review.ts`, `lean-direct-proof-witness.ts`, `lean-direct-proof-fix.ts`.
+
 ## The offline smoke suite
 
 ### The offline suite is slow, or a test interferes with its neighbours
