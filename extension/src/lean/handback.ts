@@ -69,17 +69,30 @@ function terminalCause(steps: Step[]): string | undefined {
 /**
  * Why the run is ending, in the record's own words. The order is the order of USEFULNESS, not
  * recency: what the run's own gate complained about is what a developer can act on.
+ *
+ * A direct fall-through keeps its step reason FIRST and the fold cause is APPENDED: the two facts
+ * answer different questions — why the step ended, and what the fold saw when it did — and either
+ * alone is a worse comment than both. Every other reading is a single choice: the first that has
+ * something to say speaks, and the rest stay silent.
  */
 export function neededFromLog(steps: Step[], onOrigin?: string): string {
+  // The direct step's own reason and the fold cause beside it: reason first, cause appended.
+  const fellReason = directFellReason(steps);
+  const fellCause = directFellCause(steps);
+  const fell =
+    fellReason === undefined
+      ? fellCause
+      : fellCause === undefined
+        ? fellReason
+        : `${fellReason}; ${fellCause}`;
   const reason =
     directReviewCause(steps, onOrigin) ??
     landHeldCause(steps, newestDecidedWorkStep(steps)) ??
     endedBy(steps) ??
     // After `endedBy`: an unprepared run's `no-runner` line stays the wording `test-lean-unprepared-run.ts` pins.
-    // The fold-arm cause when one was recorded, else the step's own fall-through reason — before
-    // these readers the comment printed the generic fallback for a fall-through whose cause the run HAD.
-    directFellCause(steps) ??
-    directFellReason(steps) ??
+    // The fall-through's reason with its fold cause appended when one was recorded — before these
+    // readers the comment printed the generic fallback for a fall-through whose cause the run HAD.
+    fell ??
     refusedByReady(steps) ??
     newestReason(steps, "ci", "red") ??
     newestReason(steps, "ci", "green") ??
