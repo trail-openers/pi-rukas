@@ -53,13 +53,10 @@ const PRE_FIX = "pre-fix";
 const POST_FIX = "post-fix";
 
 /**
- * Run the gate's biome over `files`, with or without the vcs overrides. The
- * overrides are stripped from the shipped argv itself — derived, not retyped, so a
- * future flag added to the gate appears in both arms and the diff is only ever the
- * overrides. NOTE: `runBiome` runs its child from the pinned binary's own package
- * directory, a location that is never under the ignored tree, so the pre-fix arm
- * through this seam measures the SAME way the fixed one does; the false red needs
- * the whole pre-fix shape, which `preFixRun` below spells.
+ * Run the gate's biome over `files`, with or without the vcs overrides — the argv-
+ * only difference, both arms from `runBiome`'s own cwd. The overrides are stripped
+ * from the shipped argv itself — derived, not retyped, so a future flag added to
+ * the gate appears in both arms and the diff is only ever the overrides.
  */
 function biomeRun(
   extRoot: string,
@@ -143,18 +140,17 @@ function main(): void {
       before.stderr.includes("No files were processed"),
       `canary: biome's own zero-processed wording is carried for the reader (${before.stderr.slice(0, 120).trim()})`,
     );
-    // The drop is the SPAWN SHAPE, not the file tree: the same files, run through
-    // the gate's own child-cwd (the binary's package dir, never inside the ignored
-    // tree), measure fine even without the overrides. Without this row the pre-fix
-    // red above could be a fixture accident rather than the invocation's doing.
-    const sameTreeNoOverride = biomeRun(fx.extRoot, fx.files, PRE_FIX);
-    assert(
-      sameTreeNoOverride.files === fx.files.length,
-      `canary: with no overrides at all, only the pre-fix spawn cwd drops the files — the gate's own spawn shape measures them (${JSON.stringify({ files: sameTreeNoOverride.files, unavailable: sameTreeNoOverride.unavailable })})`,
-    );
-    // The fix works AT THE PRE-FIX SPAWN SHAPE too: same cwd, same argv plus the
-    // overrides, and every file is measured — which is what makes the overrides the
-    // fix rather than a bystanding difference.
+    // The drop is the SPAWN SHAPE, not the file tree — and the shape that drops is
+    // the CWD, not the argv. `runBiome` runs its child from
+    // `path.dirname(biomeRoot())`; in a checkout whose `extension/node_modules` is a
+    // symlink into the main checkout (the hand-fix layout), that cwd resolves INTO
+    // the main checkout's git-ignored `extension/node_modules/` and biome inherits
+    // the main checkout's ignore stack there too. An assertion that the gate's own
+    // spawn shape measures the files WITHOUT the overrides would then fail exactly
+    // where the bug lives, while passing in a checkout that stands outside the main
+    // one. What holds in every layout is the other arm — that the overrides cure the
+    // gate's own spawn shape — and `cured` below runs it at the same cwd, so the
+    // earlier rows stay the pre-fix replay and this seam stays the argv-only diff.
     const cured = spawnSync(
       "node",
       [
@@ -169,11 +165,10 @@ function main(): void {
       { cwd: EXTENSION_ROOT, encoding: "utf8" },
     );
     const curedCount = /"changed":(\d+),"unchanged":(\d+)/.exec(cured.stdout ?? "");
+    const curedFiles = curedCount ? Number(curedCount[1]) + Number(curedCount[2]) : -1;
     assert(
-      cured.status === 0 &&
-        curedCount !== null &&
-        Number(curedCount[1]) + Number(curedCount[2]) === fx.files.length,
-      `canary: the overrides cure the pre-fix spawn shape itself — same cwd, same argv minus nothing, overrides added, every file measured (${JSON.stringify({ status: cured.status, files: curedCount ? curedCount[1] : "?", stderr: cured.stderr.slice(0, 80) })})`,
+      cured.status === 0 && curedFiles === fx.files.length,
+      `canary: the overrides cure the pre-fix spawn shape itself — same cwd, same argv minus nothing, overrides added, every file measured (${JSON.stringify({ status: cured.status, files: curedFiles, stderr: cured.stderr.slice(0, 80) })})`,
     );
 
     // The fix: same tree, same files, overrides present.
@@ -185,7 +180,7 @@ function main(): void {
     const gateRun = runBiome(fx.extRoot, fx.files);
     assert(
       gateRun.files === fx.files.length && gateRun.unavailable === null,
-      `the gate's own run on an ignored worktree measures a NON-ZERO file count, not the false red (${JSON.stringify({ files: gateRun.files, unavailable: gateRun.unavailable, raw: gateRun.raw.slice(0, 0) })})`,
+      `the gate's own run on an ignored worktree measures a NON-ZERO file count, not the false red (${JSON.stringify({ files: gateRun.files, unavailable: gateRun.unavailable })})`,
     );
     assert(
       checkGateRun(gateFileSet(fx.extRoot), gateRun) === null,
@@ -208,7 +203,7 @@ function main(): void {
     const found = runBiome(fx.extRoot, fx.files);
     const verdict = checkGateRun(gateFileSet(fx.extRoot), found);
     assert(
-      verdict?.includes("noUnused"),
+      verdict !== null && verdict.includes("noUnused"),
       `canary: a planted unused code finding in an IGNORED worktree file IS reported (${String(verdict)})`,
     );
     writeFileSync(quiet, original);
@@ -231,21 +226,14 @@ function main(): void {
 
     // The gate's own argv carries the overrides — read back from the seam it gives
     // tests, so this row cannot drift from what the gate actually execs.
-    const seen: string[][] = [];
-    runBiome(fx.extRoot, ["src/lean/a.ts"], biomeArgv);
-    // biomeArgv is pure, so the production call's argv is this argv; reading the
-    // shipped builder is what keeps the row honest about what the gate execs.
-    seen.push(biomeArgv([path.resolve(fx.extRoot, "src/lean/a.ts")]));
+    const shipped = biomeArgv([path.resolve(fx.extRoot, "src/lean/a.ts")]);
     assert(
-      seen.length > 0 &&
-        seen[0].includes("--vcs-enabled=true") &&
-        seen[0].includes("--vcs-use-ignore-file=false"),
-      `the gate's own argv carries the vcs overrides (${String(seen[0])})`,
+      shipped.includes("--vcs-enabled=true") && shipped.includes("--vcs-use-ignore-file=false"),
+      `the gate's own argv carries the vcs overrides (${String(shipped)})`,
     );
     assert(
-      seen.length > 0 &&
-        seen[0].indexOf("--vcs-use-ignore-file=false") < seen[0].indexOf("--reporter=json"),
-      `the gate's own argv turns the ignore file off for THIS run (${String(seen[0])})`,
+      shipped.indexOf("--vcs-use-ignore-file=false") < shipped.indexOf("--reporter=json"),
+      `the gate's own argv turns the ignore file off for THIS run (${String(shipped)})`,
     );
 
     // The fix is per-invocation: the shared config must still carry the ignore
@@ -274,6 +262,9 @@ function main(): void {
   );
   assert(checkGateRun([], mk(3)) !== null, "a clean run carries no findings to miscount");
 
+  console.log(
+    failures() === 0 ? "\nAll lean-unused-code worktree checks passed." : "\nFAILED",
+  );
   process.exit(failures());
 }
 

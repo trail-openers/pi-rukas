@@ -147,6 +147,21 @@ let cleanupHooked = false;
 /** `mkdtempSync(join(tmpdir(), prefix))`, removed at process end. */
 export function trackedTempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
+  trackDir(dir);
+  return dir;
+}
+
+/**
+ * Register an ALREADY-minted directory for the same end-of-process sweep, for the
+ * fixture that mints its dir elsewhere (a specific parent, a custom prefix) and
+ * still needs the sweep: `trackedTempDir` can only make the dir it removes.
+ */
+export function trackedTempDirAt(dir: string): string {
+  trackDir(dir);
+  return dir;
+}
+
+function trackDir(dir: string): void {
   tracked.push(dir);
   if (!cleanupHooked) {
     cleanupHooked = true;
@@ -160,7 +175,6 @@ export function trackedTempDir(prefix: string): string {
       process.exit(143);
     });
   }
-  return dir;
 }
 
 /** Remove every tracked dir, newest first. Never throws: it runs on exit. */

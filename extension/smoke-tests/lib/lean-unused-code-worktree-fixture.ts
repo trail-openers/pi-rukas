@@ -30,12 +30,16 @@
  * Every git call runs under `gitTestEnv()` (#1145): the operator's global config,
  * system config, `~/.config/git/ignore` and XDG config are not part of what is
  * under test. The only thing written into a real checkout is the fixture directory
- * under its ignored `tmp/`, which `cleanup` removes.
+ * under its ignored `tmp/`, which `cleanup` removes — and which the `git-test-env`
+ * end-of-process sweep (exit, SIGINT, SIGTERM) removes too, because the fixture
+ * lands under the host checkout's `tmp/` where the OS-temp backstops of verify-loop's
+ * TMPDIR never reach it: a run killed mid-test used to leave `pi-ens-leanunusedwt-*`
+ * in the checkout until someone removed it by hand.
  */
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { gitTestEnv } from "./git-test-env.ts";
+import { gitTestEnv, trackedTempDirAt } from "./git-test-env.ts";
 import { makeTemp } from "./lean-size-cap-fixtures.ts";
 
 /** Run one git command in `dir`, throwing with its stderr so a fixture failure names the cause. */
@@ -114,7 +118,12 @@ export function makeIgnoredWorktreeFixture(
 ): WorktreeFixture {
   const tmpParent = path.join(hostRepoRoot, "tmp");
   mkdirSync(tmpParent, { recursive: true });
-  const base = makeTemp("leanunusedwt", tmpParent);
+  // `makeTemp` mints the name (the `pi-ens-` prefix the neighbouring fixtures use);
+  // `trackedTempDirAt` registers that exact directory for the process-end sweep,
+  // which is what a SIGTERM through a mid-fixture run cannot skip. `cleanup` remains
+  // the normal-path removal — every rm here is force:true, so an order between them
+  // cannot fail.
+  const base = trackedTempDirAt(makeTemp("leanunusedwt", tmpParent));
   const repoRoot = path.join(base, "repo");
   mkdirSync(repoRoot, { recursive: true });
   fixtureGit(repoRoot, ["init", "-q", "--initial-branch=main"]);
