@@ -2113,95 +2113,34 @@ If after `./install.sh` something still doesn't work, capture:
 3. The exact failing command + error message
 4. Open an issue at <https://github.com/trail-openers/pi-rukas/issues>.
 
-## `/work` driver state recovery
+## A legacy classic state file makes `/work` refuse
 
 ### Symptom
 
-`/work N` says it can't start, or halts immediately with a message like:
+`/work N` refuses before any step runs:
 
 ```
-pi-rukas /work driver halted on issue #N: state-file inconsistencies detected.
-  - pipelineState.inFlightJobIds includes <jobId> but log has no record of it
-Inspect <project>/.pi/work-state/N.json or rm to start fresh (your git work is unaffected; only the workflow tracker state is removed).
+a legacy classic state file exists for issue N: <project>/.pi/work-state/N.json. Nothing resumes it — remove <project>/.pi/work-state/N.json, then run /work N
 ```
 
-Or you get a loud schema-version error when re-invoking `/work` after upgrading pi-rukas:
-
-```
-work-state: <path> has schemaVersion=2 but this build expects 1. This /work cycle was started under a different driver version. …
-```
+The same refusal is what a dead lean run's crash projection answers with for an issue that carries one (exit 30, naming the file).
 
 ### Cause
 
-Since this PR, `/work` runs through a compiled state-machine driver (`extension/src/work-driver.ts`). Workflow state persists at `<project>/.pi/work-state/<issue>.json` so the user can intervene surgically when subagent providers degrade and the driver can resume cleanly after restart.
+The classic driver was deleted (#2950) and its state lived at `.pi/work-state/<issue>.json`; the lean engine's record lives at `.pi/lean-state/<issue>.json`. A classic file an unfinished cycle left behind is a record nothing resumes: a silent resume would hand the host a verdict no live engine wrote, and a silent ignore would let one issue number carry two records with two answers. So a lean run whose issue has a legacy file refuses; a legacy file for a *different* issue is ignored — that leftover is nobody's verdict about this run.
 
-The state file is the durable contract that lets the driver know which step is current, what dispatches have completed, and which caps have already fired. Two situations can leave it in a state the driver refuses to run against:
-
-1. **Mid-flight crash**: Pi got killed (process exit, machine reboot, OOM) while a dispatch was in flight. The eventLog has a `dispatch-started` without a matching `dispatch-completed`. The driver detects the orphan jobId on resume and halts rather than fabricating a result.
-2. **Schema version mismatch**: you upgraded pi-rukas between `/work` invocations, and the saved state-file's `schemaVersion` no longer matches what the new driver expects. We never auto-migrate state silently.
+"A file exists" is decided by errno: `ENOENT`/`ENOTDIR` are absence; every other read failure (`EISDIR`, `EACCES`, garbage bytes, I/O) means bytes exist that nobody can interpret, and the loud refusal is the safe answer for those.
 
 ### Fix
 
-Pick the option that matches your context:
+Read the leftover first if the cycle had value — `eventLog` shows every step the old driver completed and `pipelineState` holds the worktree path, branch name and PR number — then remove it and re-run:
 
-**A. Resume manually (preferred for valuable in-flight work).** Open `<project>/.pi/work-state/<issue>.json` in your editor. The `eventLog` array shows every step the driver completed and every dispatch's outcome. Worktree path, branch name, PR number (if any), and last review round are all in `pipelineState`. Use that to decide what to do next yourself: finish the work in the worktree manually, or push the PR if the branch is ready, or rm the state file and start fresh.
-
-**B. Start fresh.** `rm <project>/.pi/work-state/<issue>.json` — only the workflow-tracker state goes; your git work (worktree, branch, commits, PR) is unaffected. Then re-run `/work N` to begin a new cycle. The driver will detect that no PR / branch / worktree exists yet for this issue and run Steps 1-3 from scratch — for issues where the developer already pushed a PR, you may want to skip that path and resume manually instead.
-
-**C. Work the issue outside the driver.** There is no longer a prose `/work` fallback — #393 deleted it, because a flow with no state file and none of the verification gates is the failure class the driver exists to remove. If the driver itself is the problem, use `/do "<what you want done>"`: same subagent toolkit, no compiled cycle, no GitHub issue required. The driver's state file is left untouched.
-
-### Inspecting the state file directly
-
-The state file shape (schema v1) is:
-
-```jsonc
-{
-  "schemaVersion": 1,
-  "resumable": false,          // v1 is observational; user intervenes, no auto-replay
-  "issue": 547,                    // primary issue (state-file path + branch anchor)
-  "issues": [547, 548, 549],       // PR10 — all issues passed to /work; absent for single-issue cycles
-  "startedAt": <epoch-ms>,
-  "updatedAt": <epoch-ms>,
-  "pipelineState": {
-    "currentStep": "lens-review",   // explore | plan | branch | develop | adversarial | commit-pr | lens-review | lens-fix | step-back | handoff | ci | merged
-    "lastCompletedStep": "commit-pr",
-    "inFlightJobIds": [],
-    "branchName": "feature/issue-547-fix-thing",
-    "worktrees": { "task-a": "/abs/path/.worktrees/task-a", ... },  // populated for N>1 fanout
-    "workstreams": { "task-a": { id, scope, paths, outOfScope }, ... },  // PR3 decomposition
-    "reviewRound": 2,
-    "reviewCapStartedAt": <epoch-ms>,
-    "ciRetryCount": 0,        // PR2 — outer ci → develop retry counter, capped at MAX_CI_RETRIES
-    "retryAttempts": { "adversarial": 1 },  // PR5 — per-step RETRY_ONCE budget tracking
-    "exploreVerdict": "NEEDS_WORK",  // PR6 — explore's parsed verdict (NEEDS_WORK | ALREADY_COMPLETE | NEEDS_CLARIFICATION)
-    "activeIssues": [561, 563],      // PR10 — NEEDS_WORK subset for multi-issue cycles; fallback [issue] when absent
-    "droppedIssues": [               // PR10 — ALREADY_COMPLETE / NEEDS_CLARIFICATION issues filtered out
-      { "issue": 562, "verdict": "ALREADY_COMPLETE", "reason": "satisfied by PR #534" }
-    ],
-    "handoffSnapshot": {       // PR5 — captured by runHandoff for renderer surfaces
-      "modifiedFiles": ["src/foo.ts"], "unstagedCount": 1, "stagedCount": 0,
-      "branchExists": true, "branchPushed": true, "headSha": "abc1234",
-      "capturedAt": <epoch-ms>
-    },
-    "plumbReports": [],
-    "status": "running"             // running | merged | handoff | aborted
-  },
-  "eventLog": [
-    { "kind": "step-started", "step": "explore", "at": <epoch-ms> },
-    { "kind": "dispatch-completed", "step": "explore", "role": "explore", "ok": true, ... },
-    { "kind": "branches-fanned-out", "step": "develop", "workstreams": ["task-a", "task-b"], "at": ... },  // PR3
-    { "kind": "branch-completed", "step": "develop", "workstreamId": "task-a", "ok": true, ... },         // PR3
-    { "kind": "branches-converged", "step": "develop", "verdicts": [{ "id": "task-a", "ok": true }, ...] },// PR3
-    { "kind": "lens-skipped-empty-diff", "round": 1, "at": ... },  // PR6 — guard fired (no diff to review)
-    { "kind": "adversarial-skipped-empty-diff", "workstreamId": "default", "at": ... },  // #286 — guard fired (empty diff, no adversarial spawn)
-    { "kind": "cap-hit", "cap": "spawn-backstop", "nextStep": "handoff", ... },  // PR5 cap shapes (below)
-    ...
-  ]
-}
+```bash
+rm <project>/.pi/work-state/<issue>.json
+/work <issue>
 ```
 
-The `eventLog` is append-only and authoritative; `pipelineState` is a derived snapshot for O(1) "where are we" reads. Large subagent outputs go to claim-check artifacts under `.pi/work-state/<issue>/<jobId>.txt` and are referenced from the corresponding `dispatch-completed` event's `artifactPath`.
-
+Only the workflow-tracker state goes; your git work (worktree, branch, commits, PR) is unaffected. The lean run starts its own record at `.pi/lean-state/<issue>.json`. To inspect a lean run instead of starting one, `/work-status <issue>` renders the lean record (badge, reason, exit code, per-step rows); `--json` answers with the record's bytes.
 ### Cap-hit shapes and what to do about each
 
 When the driver halts intentionally on a load-bearing failure (rather than crashing), it appends a `cap-hit` event with a named `cap` shape, sets `currentStep="handoff"`, and runs `runHandoff` which posts a rich operator comment to the GitHub issue / PR (or surfaces it in chat if the GitHub post fails). The cap shape determines the operator-readable explanation and the recovery commands the renderer suggests.
@@ -2213,19 +2152,19 @@ Every cap id the driver can record has exactly one row in this table (`extension
 | `child-timeout:<step>` | A develop or explore child outlived its per-child run bound (`PI_ENSEMBLE_DEVELOP_BOUND_MS`, 90 min; `PI_ENSEMBLE_EXPLORE_BOUND_MS`, 30 min; never past the cycle deadline). It was steered to wrap up at the bound and ended `PI_ENSEMBLE_CHILD_BOUND_GRACE_MS` (10 min) later. A child that had committed or finished its reply by then is treated as done instead ([#1560](https://github.com/trail-openers/pi-rukas/issues/1560)). | Inspect the worktree (`git status`, `git log`): the child's work is left there. Split the issue, or raise the bound. |
 | `spawn-backstop` | (Was `developer-timeout` before result schema v5.) A developer child hit the spawn backstop (`PI_ENSEMBLE_SPAWN_TIMEOUT_MS`; no default since #2759), which only catches runaway loops. A child that had already committed or finished its reply when the backstop fired is ended as done instead, with no cap ([#1521](https://github.com/trail-openers/pi-rukas/issues/1521)). Files-modified-but-uncommitted count appears in the message. Also recorded when the develop step went on to a verdict of its own (a fence or verify park) on the tree the killed child left: the backstop kill is then the cycle's cap, and `evidence` quotes the verdict it replaces ([#1593](https://github.com/trail-openers/pi-rukas/issues/1593)). | Inspect with `git status` in the worktree; split the issue into smaller workstreams, or take over. |
 | `step-failed:<step>` | A HALT-class step's dispatch failed (network / provider error / non-zero exit). For multi-workstream steps (`develop`, `lens-review`), explainCap surfaces an `(N/M workstream branches failed)` parenthetical. Retry exhausted on RETRY_ONCE-class steps (`adversarial`, `lens-review`) also lands here. PR10: `step-failed:merged` fires when ops can't actually merge (auth / branch protection / conflicts / missing required review) — the merge ATTEMPT itself failed (authority and the evidence gate already passed, so this is not `awaiting-human-merge`); recovery is to remove the blocking cause and run `gh pr merge <PR-N> --squash --delete-branch` once by hand (the driver does not retry the merge step). | Read the failing dispatch's transcript via `/runs` (path in the handoff comment); retry, or take over manually. |
-| `provider-unavailable` | A dispatch the model ENDPOINT caused ended a HALT-class step after its transient retries were spent, or a RETRY_ONCE step's single retry was exhausted: a severed stream (`Request timed out.` / `terminated`) or a 429 whose stated delay was short enough to wait out. Chosen from the dispatch that ENDED the step, not from anything provider-shaped earlier in the window — a step that met a blip, recovered, then died of a crash parks as `step-failed:<step>` with `failure.kind` `process`. A quota window or a spend cap does NOT get this cap (waiting does not clear it). Quota windows are systemic (see `runWorkQueue`) and halt the queue. | Nothing in the cycle's code was judged, so there is no defect to inspect. Re-run `/work N` once the endpoint answers — the step resumes where it stopped; do NOT `--restart` (it wipes the state file and rebuilds finished steps). A headless caller may re-queue on `failure.kind === "provider"` itself. To lengthen the ladder: `PI_ENSEMBLE_PROVIDER_RETRY_FLOOR_MS` / `PI_ENSEMBLE_PROVIDER_RETRY_MAX_WAIT_MS`. |
-| `explore-already-complete` | Explore concluded the issue is already done (e.g., satisfied by a prior PR). Driver halts before any branch/develop. No code was written. | `gh issue close N --comment "Verified complete by /work — see prior PR"` if you agree; or `gh issue comment N --body "Additional context: …"` + `rm .pi/work-state/N.json && pi` if you disagree. |
-| `explore-needs-clarification` | Explore couldn't determine concrete work (issue ambiguous / missing acceptance criteria). PR13 fixed a false-positive variant where multi-issue cycles produced NEEDS_CLARIFICATION even when bodies existed (the agent's verdict raced the parallel `gh issue view` fetch — pre-PR13 the body was never inlined in the prompt). Re-running on v0.12.13+ resolves recurrences if you saw this before. | Edit issue body via `gh issue edit N`, then `/work N --restart`. |
-| `explore-bodies-empty` | PR11 — `gh issue view <N>` returned empty or errored for one or more issues. Pre-condition failure; the driver cannot reliably classify work it can't read. Common causes: gh version with projectCards GraphQL deprecation, gh extension hijacking stdout, expired auth, network. | `gh auth status && gh --version` to confirm gh setup. `gh api repos/<owner>/<repo>/issues/<N> --jq .body` works when `gh issue view` is broken — use it to verify the issue body fetches via REST. `gh extension list` if a misbehaving extension is suspected. Once fixed, `rm .pi/work-state/N.json && pi`. |
-| `step-back-revise-spec` | PR12 — `runStepBack` fired (lens-review fix loop kept flagging the same shape across rounds — spec-level problem fingerprint). The @explore SDD analysis identified which of the six SDD elements (outcomes / scope / constraints / prior decisions / task breakdown / verification) is underspecified, and produced a proposed revision. | Read the proposed revision (surfaced in the handoff body): `cat tmp/issue-N/handoff-comment.md`. Apply the revision via `/plan N` (or `gh issue edit N`). Restart the cycle: `/work N --restart`. The `--restart` flag wipes the prior state file so the fresh cycle reads the revised spec. |
-| `commit-pr-incomplete-consolidation` | PR14 — multi-workstream cycles run N developers in N worktrees with uncommitted changes; ops's commit-pr step is supposed to consolidate ALL of them onto the integration branch. The post-dispatch gate found files from one or more workstreams missing from the committed diff — ops drifted and committed a partial slice. Pre-PR14 the partial diff shipped silently (v0.12.13 /work 577 closed an issue with 1 of 3 workstreams' changes — root fix lost from main). | Each missing workstream's work is still uncommitted in its worktree: `git -C .worktrees/issue-N-<id> status --porcelain`. Apply each missing diff to the integration tree: `git -C .worktrees/issue-N-<id> diff HEAD \| git apply --index`. Verify (`git diff --name-only --cached`), commit, push. Or restart: `rm .pi/work-state/N.json && /work N --restart`. The handoff comment quotes paste-and-run-ready commands for each missing workstream. |
-| `adversarial-loop` | `adversarial_loop` ran its 3-round internal fix loop and could not reach APPROVED. For N>1 multi-workstream cycles, the aggregate-rejected case (any per-workstream adversarial REJECTED) also fires this cap, with per-workstream findings tagged `[workstream <id>]`. Only `CRITICAL_ISSUES_FOUND` blocks at the last round, so this is a CRITICAL verdict; when the cycle had no PR yet, the handoff pushes the consolidated branch and opens a **draft** PR carrying the findings (#1402; `PI_ENSEMBLE_HANDOFF_DRAFT_PR=0` keeps it local). | Read the rejection findings; if phantom, re-run with `--merge` (the driver performs the merge once its gate passes — it is not a human step); if real, take over the worktree to fix or split the work. |
+| `provider-unavailable` | A dispatch the model ENDPOINT caused ended a HALT-class step after its transient retries were spent, or a RETRY_ONCE step's single retry was exhausted: a severed stream (`Request timed out.` / `terminated`) or a 429 whose stated delay was short enough to wait out. Chosen from the dispatch that ENDED the step, not from anything provider-shaped earlier in the window — a step that met a blip, recovered, then died of a crash parks as `step-failed:<step>` with `failure.kind` `process`. A quota window or a spend cap does NOT get this cap (waiting does not clear it). Quota windows are systemic. | Nothing in the cycle's code was judged, so there is no defect to inspect. Re-run `/work N` once the endpoint answers — a finished step is never rebuilt. A headless caller may re-queue on `failure.kind === "provider"` itself. To lengthen the ladder: `PI_ENSEMBLE_PROVIDER_RETRY_FLOOR_MS` / `PI_ENSEMBLE_PROVIDER_RETRY_MAX_WAIT_MS`. |
+| `explore-already-complete` | Explore concluded the issue is already done (e.g., satisfied by a prior PR). The run stops before any branch/develop. No code was written. | `gh issue close N --comment "Verified complete by /work — see prior PR"` if you agree; or `gh issue comment N --body "Additional context: …"` and re-run `/work N` if you disagree. |
+| `explore-needs-clarification` | Explore couldn't determine concrete work (issue ambiguous / missing acceptance criteria). PR13 fixed a false-positive variant where multi-issue cycles produced NEEDS_CLARIFICATION even when bodies existed (the agent's verdict raced the parallel `gh issue view` fetch — pre-PR13 the body was never inlined in the prompt). Re-running on v0.12.13+ resolves recurrences if you saw this before. | Edit the issue body via `gh issue edit N`, then re-run `/work N` — a run whose record reached a terminal state restarts with `/work N --restart`. |
+| `explore-bodies-empty` | PR11 — `gh issue view <N>` returned empty or errored for one or more issues. Pre-condition failure; the driver cannot reliably classify work it can't read. Common causes: gh version with projectCards GraphQL deprecation, gh extension hijacking stdout, expired auth, network. | `gh auth status && gh --version` to confirm gh setup. `gh api repos/<owner>/<repo>/issues/<N> --jq .body` works when `gh issue view` is broken — use it to verify the issue body fetches via REST. `gh extension list` if a misbehaving extension is suspected. Once fixed, re-run `/work N`. |
+| `step-back-revise-spec` | PR12 — `runStepBack` fired (lens-review fix loop kept flagging the same shape across rounds — spec-level problem fingerprint). The @explore SDD analysis identified which of the six SDD elements (outcomes / scope / constraints / prior decisions / task breakdown / verification) is underspecified, and produced a proposed revision. | Read the proposed revision (surfaced in the handoff body): `cat tmp/issue-N/handoff-comment.md`. Apply the revision via `/plan N` (or `gh issue edit N`), then restart the cycle with `/work N --restart` so the fresh cycle reads the revised spec. |
+| `commit-pr-incomplete-consolidation` | PR14 — multi-workstream cycles run N developers in N worktrees with uncommitted changes; ops's commit-pr step is supposed to consolidate ALL of them onto the integration branch. The post-dispatch gate found files from one or more workstreams missing from the committed diff — ops drifted and committed a partial slice. Pre-PR14 the partial diff shipped silently (v0.12.13 /work 577 closed an issue with 1 of 3 workstreams' changes — root fix lost from main). | Each missing workstream's work is still uncommitted in its worktree: `git -C .worktrees/issue-N-<id> status --porcelain`. Apply each missing diff to the integration tree: `git -C .worktrees/issue-N-<id> diff HEAD \| git apply --index`. Verify (`git diff --name-only --cached`), commit, push. Or restart with `/work N --restart`. The handoff comment quotes paste-and-run-ready commands for each missing workstream. |
+| `adversarial-loop` | `adversarial_loop` ran its 3-round internal fix loop and could not reach APPROVED. For multi-workstream cycles, the aggregate-rejected case (any per-workstream adversarial REJECTED) also fires this cap, with per-workstream findings tagged `[workstream <id>]`. Only `CRITICAL_ISSUES_FOUND` blocks at the last round, so this is a CRITICAL verdict; when the cycle had no PR yet, the handoff pushes the consolidated branch and opens a **draft** PR carrying the findings (#1402; `PI_ENSEMBLE_HANDOFF_DRAFT_PR=0` keeps it local). | Read the rejection findings; if phantom, re-run — the driver performs the merge once its gate passes (it is not a human step, and no flag asks for it); if real, take over the worktree to fix or split the work. |
 | `round-cap` | The lens review reached the **end of its budget** — one full review, one fix wave, one scoped re-review ([#1537](https://github.com/trail-openers/pi-rukas/issues/1537)) — with findings still open. It is the loop finishing the way it is designed to, not a loop that failed to converge: a second fix wave does not exist. Reaching handoff means the verdict was `CRITICAL_ISSUES_FOUND`, a row carried from the first review was still open at HIGH or above, the adversarial gate had not approved, or the findings could not be posted to the PR; otherwise the cap routes to `ci` instead (see "A `round-cap` cycle reached CI instead of parking"). | Inspect the latest `lens-issues-found` event in `eventLog`; if findings cluster around a theme, that's a spec-level problem (consider revising the issue body before re-running). |
-| `lens-review-timeout` | The lens-review fix loop (lens-review → lens-fix → adversarial → re-review) outlived its **own** budget, `PI_ENSEMBLE_REVIEW_WALL_CLOCK_MS` (90 min by default). It is not the cycle's time limit and not a host's kill — a cycle stopped by its caller's clock carries `deadline` (pi-rukas parked first) or the host's own cap. Named `wall-clock` before result schema v4 ([#1384](https://github.com/trail-openers/pi-rukas/issues/1384)): a host that ends cycles on its own limit read that id as its own clock, and its operator raised the wrong number. The cap-hit's `evidence` (and so the headless `failure.message`) names the elapsed time, the round and the budget. Since [#1416](https://github.com/trail-openers/pi-rukas/issues/1416) the budget is enforced at the fix dispatch, not only at the next verdict: a fixer started while budget remains is bound to what remains and killed at the bound; a fixer the budget has already outlived is never dispatched. Since [#1242](https://github.com/trail-openers/pi-rukas/issues/1242) a lens-fix is not dispatched with less than 15 min of the budget left, nor a lens round started with less than 10 min: a round started at 84 of 90 min ran 27 min and its findings were never fixed. Since [#1742](https://github.com/trail-openers/pi-rukas/issues/1742) a fixer's bound is what remains **minus the owed lens round's 10-minute reserve** (a committed fix owes its re-review, and fixers that spent the whole budget starved that round), one `lens-fix` is additionally capped by `PI_ENSEMBLE_LENS_FIX_BOUND_MS` (45 min), and a refused owed round takes the round cap's own route: adversarial approved + non-critical residuals disclosed to the PR ⇒ the cycle carries on to `ci`, anything else ⇒ `handoff`. Since [#1644](https://github.com/trail-openers/pi-rukas/issues/1644) the adversarial fix pass on develop is refused the same way with under 15 min left — zero dispatches, and the `evidence` names the refused step and `PI_ENSEMBLE_REVIEW_WALL_CLOCK_MS` ([#1695](https://github.com/trail-openers/pi-rukas/issues/1695)). Since [#1779](https://github.com/trail-openers/pi-rukas/issues/1779) a fixer killed AT that bound that had already committed is no longer a `step-failed:lens-fix` park — see "A lens-fix was killed at its bound" — and every fixer dispatch traces the bound it was armed with, so a kill is attributable to the clock that produced it. Since [#1798](https://github.com/trail-openers/pi-rukas/issues/1798) that attribution reaches the handoff: a fixer killed by pi-rukas's own bound reports `pi-rukas` with the one knob to raise (`PI_ENSEMBLE_LENS_FIX_BOUND_MS`, `PI_ENSEMBLE_REVIEW_WALL_CLOCK_MS` or `PI_ENSEMBLE_CYCLE_DEADLINE`, per the source that armed it) instead of the generic `environment` verdict and its advice to clear a provider or host that was never failing. | Same as `round-cap` — inspect findings, decide whether to retry or take over. If the review genuinely needs longer, raise `PI_ENSEMBLE_REVIEW_WALL_CLOCK_MS`; raising a host's cycle limit does nothing for this cap. If the fixer never started, `evidence` says so. Escape hatch: `PI_ENSEMBLE_REVIEW_ENFORCE=0`. A state file from an older build that recorded `wall-clock` is refused on re-entry as an unknown cap — `/work N --restart`. |
-| `ci-retry` | CI failed `MAX_CI_RETRIES` times in a row (default 2 → 3 attempts total). Either CI is permanently broken for this branch, or develop keeps producing the same failure. | Read CI logs (URL in the handoff `ci-status` event); fix manually, or `rm .pi/work-state/N.json && pi` to re-run from scratch. |
+| `lens-review-timeout` | The lens-review fix loop (lens-review → lens-fix → adversarial → re-review) outlived its **own** budget, `PI_ENSEMBLE_REVIEW_WALL_CLOCK_MS` (90 min by default). It is not the cycle's time limit and not a host's kill — a cycle stopped by its caller's clock carries `deadline` (pi-rukas parked first) or the host's own cap. Named `wall-clock` before result schema v4 ([#1384](https://github.com/trail-openers/pi-rukas/issues/1384)): a host that ends cycles on its own limit read that id as its own clock, and its operator raised the wrong number. The cap-hit's `evidence` (and so the headless `failure.message`) names the elapsed time, the round and the budget. Since [#1416](https://github.com/trail-openers/pi-rukas/issues/1416) the budget is enforced at the fix dispatch, not only at the next verdict: a fixer started while budget remains is bound to what remains and killed at the bound; a fixer the budget has already outlived is never dispatched. Since [#1242](https://github.com/trail-openers/pi-rukas/issues/1242) a lens-fix is not dispatched with less than 15 min of the budget left, nor a lens round started with less than 10 min: a round started at 84 of 90 min ran 27 min and its findings were never fixed. Since [#1742](https://github.com/trail-openers/pi-rukas/issues/1742) a fixer's bound is what remains **minus the owed lens round's 10-minute reserve** (a committed fix owes its re-review, and fixers that spent the whole budget starved that round), one `lens-fix` is additionally capped by `PI_ENSEMBLE_LENS_FIX_BOUND_MS` (45 min), and a refused owed round takes the round cap's own route: adversarial approved + non-critical residuals disclosed to the PR ⇒ the cycle carries on to `ci`, anything else ⇒ `handoff`. Since [#1644](https://github.com/trail-openers/pi-rukas/issues/1644) the adversarial fix pass on develop is refused the same way with under 15 min left — zero dispatches, and the `evidence` names the refused step and `PI_ENSEMBLE_REVIEW_WALL_CLOCK_MS` ([#1695](https://github.com/trail-openers/pi-rukas/issues/1695)). Since [#1779](https://github.com/trail-openers/pi-rukas/issues/1779) a fixer killed AT that bound that had already committed is no longer a `step-failed:lens-fix` park — see "A lens-fix was killed at its bound" — and every fixer dispatch traces the bound it was armed with, so a kill is attributable to the clock that produced it. Since [#1798](https://github.com/trail-openers/pi-rukas/issues/1798) that attribution reaches the handoff: a fixer killed by pi-rukas's own bound reports `pi-rukas` with the one knob to raise (`PI_ENSEMBLE_LENS_FIX_BOUND_MS`, `PI_ENSEMBLE_REVIEW_WALL_CLOCK_MS` or `PI_ENSEMBLE_CYCLE_DEADLINE`, per the source that armed it) instead of the generic `environment` verdict and its advice to clear a provider or host that was never failing. | Same as `round-cap` — inspect findings, decide whether to retry or take over. If the review genuinely needs longer, raise `PI_ENSEMBLE_REVIEW_WALL_CLOCK_MS`; raising a host's cycle limit does nothing for this cap. If the fixer never started, `evidence` says so. Escape hatch: `PI_ENSEMBLE_REVIEW_ENFORCE=0`. A record from an older build that recorded `wall-clock` is refused on re-entry as an unknown cap — remove the run's `.pi/lean-state/N.json` and re-run. |
+| `ci-retry` | CI failed `MAX_CI_RETRIES` times in a row (default 2 → 3 attempts total). Either CI is permanently broken for this branch, or develop keeps producing the same failure. | Read CI logs (URL in the handoff `ci-status` event); fix manually, then re-run `/work N`. |
 | `adversarial-infra-failure` | A workstream's adversarial loop failed on infrastructure every attempt. No verdict exists for it; this is not a rejection. | Re-run `/work N`: it re-enters adversarial and re-runs only the workstreams that never produced a verdict. |
 | `adversarial-diff-unreadable` | The driver could not read the worktree's diff for the adversarial gate — no worktree path, a directory that is not a git worktree, or a `git diff` that threw or overflowed its buffer. The gate halted rather than reading "could not tell" as "nothing changed" (the #1634 defect: `fetchDiff` returned `""` for every failure and the empty-diff guard approved with zero rounds). The cap's `evidence` is the git error verbatim. See "Why a cycle halted at `adversarial-diff-unreadable`". | Fix the git error in `evidence` — usually the worktree no longer exists (`git -C <path> rev-parse --show-toplevel`), then re-run `/work N`. |
-| `awaiting-human-merge` | The PR is open and green, but nothing granted the driver merge authority, the `gh` evidence refused, (#1533) the head at merge time was not the head the review covered — read `mergeHold.headCheckReason`, `reviewedHead` and `headAtMerge` — or the PR's own commits change a protected path (`.github/`, `.pi/`, `CODEOWNERS`, `agents.json`). See "Merge authority", "A green PR parks with a head the review did not cover", and "`--allow-protected` does not make the driver merge the PR". | Merge by hand, or grant authority in `AGENTS.md` / `/work N --merge`. A protected-path park has no flag: you merge that PR yourself. |
+| `awaiting-human-merge` | The PR is open and green, but nothing granted the driver merge authority, the `gh` evidence refused, (#1533) the head at merge time was not the head the review covered — read `mergeHold.headCheckReason`, `reviewedHead` and `headAtMerge` — or the PR's own commits change a protected path (`.github/`, `.pi/`, `CODEOWNERS`, `agents.json`). See "Merge authority", "A green PR parks with a head the review did not cover", and the protected-path paragraph under "A cycle cannot grant itself authority". | Merge by hand, or grant authority in `AGENTS.md` — merging is not a flag. A protected-path park has no flag either: you merge that PR yourself. |
 | `branch-ahead:<count>` | The branch step found a local branch of the cycle's name `<count>` commits ahead of `origin/<mainline>`. Nothing was reset. | `git log origin/<mainline>..<branch>`; push the commits if live, delete the branch if stale, re-run. |
 | `consolidated-verify-conflict` | Develop-time consolidation hit a file-level conflict: two workstreams edited the same lines. The decomposition is incoherent. | Re-split the work into disjoint file sets (or resolve the overlap by hand), then `/work N --restart`. |
 | `consolidated-verify-consolidation-created` | The consolidated tree fails an assertion neither workstream trips alone: the combination created the defect. | Fix the interaction named in the evidence, then re-run. |
@@ -2236,14 +2175,9 @@ Every cap id the driver can record has exactly one row in this table (`extension
 | `continue-pr-not-found` | `--continue-pr` could not prove exactly one open PR for the issue: none matched, `gh` failed, its output was unreadable, the 500-row page was full, or the forge is not GitHub. `evidence` says which. Stopped before the branch step. | Check that the PR is open and `gh pr list` works, then re-run with `--continue-pr`. |
 | `continue-pr-unresolved` | At commit-pr the merge of the mainline into the PR head was not finished: a conflict, a leftover conflict marker, or a history without the PR head as first parent. Nothing was pushed. The handoff removes the worktree; its files, conflict markers included, are on the stop-salvage ref it names, but the merge state is not. | `--restart --continue-pr` redoes the merge. A bare `--restart` stops on `existing-pr-detected`. |
 | `continue-pr-unsafe-head` | The PR's head is not safe to continue: an unsafe branch name, the mainline itself, a base other than the mainline, a local branch ahead of or diverged from the PR head, or another worktree holding it at another commit. Stopped before the branch step. | Fix the branch by hand, then re-run with `--continue-pr`. |
-| `claims-lock-unavailable` | At plan, the path-claim registry could not be written: either the lockfile `.pi/work-state/path-claims.lock` could not be created, or another cycle held it past the wait window. No claim was registered; the driver refuses rather than write a claim outside the lock ([#1454](https://github.com/trail-openers/pi-rukas/issues/1454)). | If the evidence says the lockfile cannot be created, make `.pi/work-state` exist and be writable by the driver's user. Otherwise check the lockfile's holder pid; if it has exited, remove the stale lock. Then re-run `/work N`. |
-| `cross-group-conflict` | Another cycle holds a claim on paths this plan declares; two cycles cannot edit the same files at once. Also the cap of a queue claim wait that timed out. | Let the other cycle finish, or re-plan with disjoint files. |
 | `deadline` | The caller's whole-cycle deadline (`PI_ENSEMBLE_CYCLE_DEADLINE` / `PI_ENSEMBLE_CYCLE_BUDGET_MS`) ended the cycle. Either it was within the handoff grace at a step boundary, so pi-rukas started no new step and parked; or a step was running when it arrived — that step's children were stopped at the deadline less the handoff grace (`PI_ENSEMBLE_HANDOFF_TIMEOUT_MS`, [#1567](https://github.com/trail-openers/pi-rukas/issues/1567) item 6), and the cap is recorded after the step's own verdict, which `evidence` quotes ("passed while step … ran") ([#1593](https://github.com/trail-openers/pi-rukas/issues/1593)). The headless `failedStep` is the step in flight. | Re-run with the deadline raised or cleared; the handoff names the branch, the PR and the round reached. The quoted verdict judged unfinished work — do not act on it as if the step had completed. |
 | `deadline:no-fit` | Time was left before the caller's deadline (less the handoff grace), but less than the next step needs to do useful work — 15 min for develop and lens-fix, 10 min for a lens round — so pi-rukas did not start it and parked ([#1447](https://github.com/trail-openers/pi-rukas/issues/1447), [#1547](https://github.com/trail-openers/pi-rukas/issues/1547)). A step that does fit is clamped to the time left instead of being refused for not fitting its own longer bound. `evidence` names the step, the useful time left and the time it needed. | Re-run with the deadline raised or cleared; the handoff names the branch, the PR and the round reached. A host that sees this often is giving the cycle too little time past its last long step. |
 | `deferred-creation:develop` | A dependent workstream's deferred worktree creation was refused (a dirty same-issue leftover at the path) or failed. | Inspect and salvage the leftover worktree, then re-run. |
-| `dependency-cycle` | Queue-level: the group sits inside an ordering loop (`Depends-on:` edges that form a cycle). It never dispatched. | Break the loop in the issue bodies, then re-run the queue. |
-| `dependency-parked` | Queue-level: a group this one depends on settled on something other than `merged`. It never dispatched. | Resolve the dependency's handoff first, then re-run this issue. |
-| `dependency-timeout` | Queue-level: the group waited on a sibling past its bound and never dispatched. | Re-run once the dependency has merged. |
 | `develop-child-crash` | A develop child's engine died mid-pass and left uncommitted work in its worktree. | `git -C <worktree> status` before re-running: the dead pass's work is uncommitted and the driver never commits it for you. |
 | `develop-incomplete-deliverables` | The converge gate found plan deliverables absent from the end-of-develop diff, even after the corrective re-dispatch. The code builds. | Implement the missing deliverables on the branch, or re-run `/work N` for a fresh corrective budget. |
 | `draft-rearm-failed` | The review had to run again after the PR was marked ready, and the driver could not make the PR a draft again. | Make the PR a draft (`gh pr ready <N> --undo`) and re-run, or merge it deliberately. |
@@ -2266,7 +2200,6 @@ Every cap id the driver can record has exactly one row in this table (`extension
 | `plan-spec-mismatch` | The plan-to-spec gate refused the plan before the branch step. See "The plan-to-spec gate halted the cycle". | As that section says. |
 | `plan-timeout` | The plan step's own bound (`PI_ENSEMBLE_PLAN_TIMEOUT_MS`, 30 min) expired and the corrective re-plan did not recover. | `/work N --restart`, or raise `PI_ENSEMBLE_PLAN_TIMEOUT_MS` if planning genuinely needs longer. |
 | `pr-not-open:<step>` | The cycle's PR was merged or closed when the step started. See "What `verify-failed:<step>` means, and the caps that split from it". | Check the PR's state; re-run with `--restart` for a new PR. |
-| `queue-stranded` | Queue-level: the group was still in the wait list when a halt released every worker. It never dispatched. | Re-run the issue once the halt's cause is fixed. |
 | `repeat-finding-seam` | Round 1 of the lens review found the same finding shape across several files: a missing seam, so the driver ran a step-back analysis. | Read the analysis, revise the issue, then `/work N --restart`. |
 | `repeat-park` | #1743 — the start was refused before any step ran: two cycles already parked this issue for the same reason, against the same issue text, AND reported it. Nothing was dispatched — no worktree touched, no state file written; headless exit 40 with `issues[].status: "not-started"` and no `handoff` field, and a group sibling of the refusing issue is reported `not evaluated: …`, naming the issue that armed the guard. The full rule (what is remembered, what may refuse, what fails open) is written once in [headless.md → Parks for hosts](headless.md#parks-for-hosts); see also "`/work N --restart` parked again and posted no new comment" below. | Revise the issue body — any substantive edit clears the guard and the next park reports in full — or run once with `PI_ENSEMBLE_REPEAT_PARK=0` to report it regardless. For an open-PR park you can also close or merge that PR, or run `/work N --continue-pr` (the guard stands down for that park, and only that park). `--restart` does NOT bypass it. |
 | `repo-root-residue` | The branch step found uncommitted work at the repo root before any develop dispatch. Nothing was deleted. | `git status` at the root; commit, move or ignore the paths, then re-run. |
@@ -2842,122 +2775,11 @@ That hold is deliberate and not redundant with the grant. Every grant this gate 
 
 **What to do.** Read the PR comment. The findings are severity-ordered, worst first, and none has been fixed. Decide them, then push a fix to the branch so the gate can pass on a re-run.
 
-## Multi-issue `/work` — how grouping is decided (PR16+)
+## Multi-issue `/work` — what remains of grouping (PR16+)
 
-### Behavior
+The multi-issue driver is deleted (#2950): `/work` takes **one issue number** (the headless `work` / `work-lean` verbs refuse a second positional with `error.code: "bad-arguments"` naming the one-issue-per-run rule), and the queue that iterated groups, ordered dependencies and raised queue-level caps went with it. What the grouping pass produced is kept only where a retained surface still reads it: the cause rows for `dependency-cycle`, `dependency-parked`, `dependency-timeout` and `queue-stranded` stay rendered for state files an older build recorded, and `isQueueLevelPark` stays the single test that keeps a never-dispatched group's entry from being read as a parked cycle. A fresh lean run raises none of them.
 
-`/work 561 562 563` runs a **deterministic grouping analysis** first, then iterates the resulting groups sequentially:
-
-1. Fetches each issue's body via `gh issue view` (in parallel).
-2. Runs `groupIssues()` (pure code, no LLM) which partitions the N issues into K groups.
-3. Iterates groups: each group runs as one cycle producing one PR. Multi-issue groups use the PR10 bundled driver-level API (all issues in the group's PR body via `Fixes #X #Y`).
-4. Halt-on-non-merged between groups: if a cycle handoffs / aborts, remaining groups are NOT started.
-
-### Grouping rules (first-match-wins, union-find)
-
-**R1 — Explicit link markers** merge issues into the same group. Regex on each body: `depends-on: #N`, `companion-to: #N`, `blocks #N`, `blocked-by: #N` (case-insensitive, hyphen or space).
-
-**R2 — Path overlap ≥ 50% (Jaccard)** merges issues that touch the same files. Extract path-shaped tokens (`src/foo/bar.ts` etc.) from each body's prose + code blocks; compute Jaccard between issue pairs.
-
-**R3 — SPLIT markers** force an issue into its own singleton group even if R1/R2 would have merged it. Regex on the body: `split`, `separate PRs`, `independent`.
-
-**R4 — Subsystem tag prefix** in the issue title merges same-prefix issues (`[frontend]`, `[docs]`, `[ci]`, `[extension]`, ...).
-
-**R5 — Default** is separate groups. Absent R1-R4 evidence, two issues do NOT merge.
-
-### Guardrails
-
-- **`MAX_ISSUES_PER_GROUP` = 3**: a component with more than 3 issues splits into per-issue singletons. Empirical convergence ceiling from project memory — bigger groups approach the adversarial fix-loop wall.
-- **Fanout policy**: today groups run sequentially regardless of `fanout.mode`. Future PR may add per-group parallel worktrees; the `groupIssues()` return already carries the intended mode (`parallel` for K ≤ 2, `sequential` for K > 2), overridable via `PI_ENSEMBLE_PARALLEL_GROUPS`.
-
-### Cycle shape per group
-
-Each group's cycle runs end-to-end (explore → plan → branch → develop → adversarial → commit-pr → lens-review → ci → merged) with the group's issues in `ctx.issues`. Single-issue groups follow today's shape exactly. Multi-issue groups use the PR10 bundled shape — safe *because the grouping rules said the issues belong together*.
-
-Each cycle produces **its own PR** and its own state file (`.pi/work-state/<primary>.json`).
-
-### Pre-PR16 behavior (v0.12.6–v0.12.15)
-
-- **PR10 (v0.12.6–v0.12.9)**: bundled ALL N issues into ONE PR unconditionally. Empirically failed 3× (project memory: convergence-drop, phantom-bundle, oversized-diff cap).
-- **PR15 (v0.12.15)**: retreated to strictly sequential one-PR-per-issue. Safe but ignored the "these issues genuinely belong together" signal.
-- **PR16 (v0.12.16+)**: deterministic grouping decides the middle path.
-
-### A dependent issue started before the issue it depends on (#1101)
-
-**Symptom:** `/work 12 13` where #13's body says `Depends-on: #12`. Both cycles
-start. One of them parks at `plan` with `cross-group-conflict` — after an
-explore and a plan dispatch have already been paid for — and nothing in the
-handoff names the other group as the cause. Re-running the parked issue with
-`--restart` usually reproduces it, in the other direction this time.
-
-**Cause:** grouping and ordering were never connected. `groupIssues()` R1
-merges issues that declare a link, but three of its own exit paths split them
-apart anyway — an `R3 Split: true` marker, a component over
-`MAX_ISSUES_PER_GROUP` (3) broken into singletons, or R1 not matching the
-phrasing at all. Once they are two groups, the queue had no ordering notion
-whatsoever: its only pre-dispatch gate is a path-overlap check that keys on
-extracted file tokens, so a pair whose bodies name no path runs side by side and
-the reactive plan-time claim check parks the loser later. The queue could see
-that two groups collided, and could not see that one was meant to wait.
-
-**What changed:** ordering statements are read from the bodies at grouping time
-and carried on the grouping result (`depsByIssue`), independently of R1's union
-decisions — so an R3 split cannot make the obligation invisible. Before a group
-dispatches, the queue requires every group it waits on to have reached `merged`.
-
-**The three things to check when an issue does not wait for its dependency:**
-
-1. **Is the statement one the scanner recognises?** The ordering set is
-   `depends on` / `depends-on` / `blocked by` / `blocked-by` / `blocked on` /
-   `requires` / `predecessor(s)`, each followed by `#N`. It is deliberately
-   narrower than R1's link regex: `closes #12`, `fixes #12`, `related to #12`
-   and `part of #12` merge, they do not order. An unnumbered "this depends on
-   the API being stable" declares nothing — guessing a group to wait for is how
-   a queue serialises work nobody asked it to order.
-2. **Are they actually two groups?** If R1 merged them, the edge is intra-group
-   and there is nothing for the queue to enforce; the whole issue runs as one
-   cycle. Check the grouping notes in the state file for `R1 link:`.
-3. **Is the dependency in this invocation?** `Depends-on: #44` where #44 was not
-   passed to `/work` is ignored and noted — it cannot block, because nothing in
-   this run will ever merge it. It does not park the dependent either.
-
-**What you see when the wait does what it should:**
-
-| Situation | Queue outcome |
-|---|---|
-| dependency merges | dependent dispatches immediately — the wait costs no timer, the queue wakes it |
-| dependency parks, fails, or refuses to start | dependent parks `cap dependency-parked:#N`, **`runGroup` never invoked**, no dispatch spent |
-| two issues depend on each other | every group in the loop parks `cap dependency-cycle`, naming its edge, before any dispatch |
-| the queue halts (a driver throw, a systemic failure) while a group was waiting | the waiting group parks `cap queue-stranded:<blocker>`, with an action naming the halt to resolve first — it never leaves a group with no reason and no action |
-
-The last row is a deliberate reversal of the old behaviour. A wait that gave up
-and proceeded was the pre-#1101 shape, and for an ordering edge it is the
-irreversible direction: the thing that was supposed to land first does not land
-at all, and the dependent is already built on top of it.
-
-**The 30-minute cap is a bound, not an interval.** Do not lower it to make the
-queue "poll faster" — waiters park on an event and are woken the instant
-anything they wait on settles, so the cap only ever fires when a dependency
-genuinely never reaches a terminal state. A healthy cycle really can take that
-long. It is injectable for tests (`deferCapMs`).
-
-**Reading the report:** a queue-level park renders with a distinct mark and
-**names no step**, because nothing ran — there is no diff, no branch, no
-findings. `⏸ … at lens-review` means a cycle ran and died somewhere, and has
-work to salvage; `◌ … cap dependency-parked:#12` means the group produced
-nothing and the action to take is on #12, not on this group. The headline counts
-them separately (`2 parked (1 never dispatched)`) for the same reason. All four
-queue-raised reasons — `dependency-parked`, `dependency-timeout`,
-`dependency-cycle`, `queue-stranded` — get that treatment, and `isQueueLevelPark`
-is the one test for it. (`cross-group-conflict` is classified by its detail,
-not its name: the queue's own carries `in-flight sibling(s)`, a plan-time one
-does not and keeps its step.)
-
-The classic queue's escape hatch (`PI_ENSEMBLE_QUEUE_ORDERING=0`) went with the
-queue (#2950); the cause rows above stay rendered for state files that recorded
-them. A pair that should not be ordered: For a single pair, per-pair opt-out is simpler: delete the ordering
-statement from the dependent's body and the queue has nothing to act on. Both
-leave the queue unable to order the work, so reach for the per-pair edit first.
+To run several issues, start one lean run per issue (each run takes its own lock under `.pi/lean-state/`), or work them as one issue whose `pi-spec v1` contract covers the whole — `Depends-on:` statements in issue bodies no longer order anything.
 
 ### Verify-full tier: "fast green, full unrun"
 
@@ -3078,14 +2900,6 @@ Grouping markers (`Split:`, `Depends-on:`, subsystem tags) remain a **fast path*
 
 Escape hatch: `PI_ENSEMBLE_INTENT=0`.
 
-### Why the queue halted when only one group failed
-
-A multi-issue `/work` parks a failed group and continues (#368). It halts everything only for a **systemic** failure — a provider spend cap or a quota window — because only those make the next group's attempt pointless.
-
-Before #386 that check read the last `dispatch-failed*` event in the log with no regard for whether it had been **retried and recovered**. The driver retries transient faults, so a cycle could hit a quota window at `explore`, recover, run for another twenty minutes, and park for a completely unrelated reason — and the queue would still stop, citing a failure that had resolved itself twenty minutes earlier.
-
-The check now scans back only as far as the last successful `dispatch-completed`. A failure followed by a success was recovered and does not count.
-
 ### Why a cycle halted at `adversarial-diff-unreadable`
 
 The adversarial gate approves when a workstream's diff is empty — a developer that changed nothing has nothing to review. Until #1634 the pre-commit read could not tell that from "I could not find out": `fetchDiff` returned `""` for every failure — no worktree path recorded, a plain directory that was not a repository, a `git diff` that threw or overflowed its 1 MiB buffer — and the fan-out's `!diff.trim()` guard read that as a clean tree: `adversarial-skipped-empty-diff`, then `adversarial-approved` with zero rounds. A killed develop round whose worktree nobody could read was therefore approved and merged. This is #384's lens-side defect reproduced on the read the gate actually uses, and it is fixed the same way.
@@ -3199,17 +3013,13 @@ export PI_ENSEMBLE_NOTIFY_CMD='notify-send "pi-rukas" "$PI_ENSEMBLE_NOTIFY_MESSA
 export PI_ENSEMBLE_NOTIFY_CMD='curl -sS -d @- https://ntfy.sh/your-topic'
 ```
 
-It fires on the four states that need a human — parked, queue halted, `awaiting-human-merge`, driver crash — **once per group**, never on a clean merge. The second line is always the action, taken from the same `humanActionFor` the queue summary uses: *"add acceptance criteria to #287"*, not *"issue #287 parked"*.
+It fires on the states that need a human — a parked run, `awaiting-human-merge`, a driver crash — once per run, never on a clean merge. The second line is always the action: *"add acceptance criteria to #287"*, not *"issue #287 parked"*.
 
-**It cannot hurt the run.** A missing binary, a non-zero exit, or a hook that never returns is timed out after 5s and swallowed; the queue's outcome is byte-identical with a completely broken hook. The message is never interpolated into the command string — issue titles and provider errors are untrusted text, so they travel on stdin.
+**It cannot hurt the run.** A missing binary, a non-zero exit, or a hook that never returns is timed out after 5s and swallowed; the run's outcome is byte-identical with a completely broken hook. The message is never interpolated into the command string — issue titles and provider errors are untrusted text, so they travel on stdin.
 
-### Queue state after you walk away
+### The run's record after you walk away
 
-A multi-issue `/work` run writes its outcome to `.pi/work-state/queue-summary.json`: which groups merged, which parked and why, the human action for each, and — the part nothing else records — the groups that **never started**. Those leave no state file at all, so before #382 the run that parked them was the only place they were ever named, and it died with the session.
-
-`/work-status` with no issue argument now shows the multi-cycle index when more than one cycle exists, including that never-started list. Pass an explicit issue number for the single-cycle detail view.
-
-`/start` reads both files at session open (#390) and leads its readiness line with anything parked — that is usually why you opened the session, and it is the one part you cannot find from `gh pr list` or `gh issue list`. A repo that has never run `/work` sees no change.
+A lean run persists at `.pi/lean-state/<issue>.json` — where the walk stands, with what each step decided. `/work-status <issue>` renders it (badge, reason, exit code, per-step rows); `--json` answers with the record's bytes. A repo that has never run `/work` has no record and sees no change.
 
 ### Why a cycle parked as `intent-park:underspecified`
 
@@ -3524,19 +3334,13 @@ Two different mechanisms close this, because there are two different threats:
 | `AGENTS.md`, `CLAUDE.md` | **Neutralised** — doctrine is read at the cycle's `baseSha` via `git show`, never from the working tree | A grant written during the cycle is invisible to the gate, but an *honest* docs change still ships in the PR. Blanket-halting would break the rule that documentation ships alongside the behaviour it describes. |
 | `.github/`, `.pi/`, `CODEOWNERS`, `agents.json` | **Halted** — the develop gate fails with `protected path` and the cycle parks | These define what *verified*, *reviewed* and *green* mean, and they take effect within the same cycle: a workflow edited at develop is the workflow the `ci` step then reads. Reading them at base does not help, because the running system uses the working-tree copy. |
 
-If the develop gate halts on a protected path, the message names each path and prints the exact command to re-run with. A developer re-dispatch can never satisfy this gate, so the remedy is yours. Either make that change yourself, or — if editing those files genuinely *is* the work you asked for — grant exactly those paths for one cycle (#1090):
+If the develop gate halts on a protected path, the message names each path. A developer re-dispatch can never satisfy this gate, so the remedy is yours. Either make that change yourself — `AGENTS.md` ships in the PR alongside the behaviour it documents, and an operator merges it — or, if editing the other gate files genuinely *is* the work you asked for, run that work outside a cycle (`/do`) or land it as a PR the operator merges: gate files halt a cycle that changes them, and a PR that changes one is merged by the operator.
 
-```text
-/work <issue> --restart --allow-protected .github/workflows/ci.yml
-```
+**A rename is checked on both sides (#1378).** `git mv .github/workflows/ci.yml src/ci.yml` — a workflow moved out of the way — halts on the **source**, even though the destination is an ordinary `src/` path; `git mv src/app.ts .github/workflows/deploy.yml` halts on the **destination**, so moving a protected file aside is not a way through the gate. The rename *source* feeds only the protected-path check: it is not counted as a changed file by the frontend-only verify skip, the falsily-green evidence check, or the scope/fanout gate, so moving a file cannot change those verdicts.
 
-`--allow-protected` (or `--allow-protected=<path>`) is repeatable, takes a comma-separated list, and applies to a single-issue invocation only — a queue would hand it to unrelated cycles. It admits **only the paths it names**, matched exactly — case included — after normalisation (a leading `./`; a trailing `(new)`-style annotation is stripped from what you type, never from the paths develop touched): a grant for `.github/workflows/ci.yml` does not admit `.github/CODEOWNERS`, the `.github/workflows/` directory, or the destination of a rename it does not name. Any ungranted protected path in the same diff still halts, committed or not. The grant does not bypass the scope fence — a granted file outside the workstream's declared scope still trips it. Like `--merge`, it is operator-only: the agent-callable `start_work_driver` runs the lean engine, has no parameter for it and refuses the argument, which says the flag no longer exists, and nothing in the issue body, the spec or the planner's output is read as a grant. It is recorded in the state file (`protectedGrant`) and shown in the handoff and the PR body, so the reviewer knows to read those files as changes to what verification means. A path the gate never halts on (e.g. `src/a.ts`), or a flag with no path, is refused rather than ignored.
+**A deferred protected path is fenced out of the plan, and an edit to it anyway halts (#1676).** When the plan-to-spec gate leaves a protected path out of its deliverables, the path is removed from every workstream's `paths` and named in its `outOfScope`, and the develop prompt marks it "protected" — so the developer is told not to touch it. If a developer edits it anyway, the cycle halts at the protected-path gate exactly as it does for any other protected path. A workstream whose only declared path *was* that deferred path and which changed other files fails the scope-fanout gate ("cannot be bounded") rather than silently skipping the bound it has no denominator for.
 
-**A rename is checked on both sides (#1378), and each side needs naming separately.** `git mv .github/workflows/ci.yml src/ci.yml` — a workflow moved out of the way — halts on the **source**, even though the destination is an ordinary `src/` path; `git mv src/app.ts .github/workflows/deploy.yml` halts on the **destination**. A grant naming only one side does not admit the other, so moving a protected file aside is not a way through the gate. The rename *source* feeds only the protected-path check: it is not counted as a changed file by the frontend-only verify skip, the falsily-green evidence check, or the scope/fanout gate, so moving a file cannot change those verdicts.
-
-**A deferred protected path is fenced out of the plan, and an edit to it anyway halts (#1676).** When the plan-to-spec gate leaves a protected, ungranted path out of its deliverables, the path is removed from every workstream's `paths` and named in its `outOfScope`, and the develop prompt marks it "protected, no `--allow-protected` grant" — so the developer is told not to touch it. If a developer edits it anyway, the cycle halts at the protected-path gate exactly as it does for any other protected path, printing the exact `--allow-protected <path>` command to re-run with. A workstream whose only declared path *was* that deferred path and which changed other files fails the scope-fanout gate ("cannot be bounded") rather than silently skipping the bound it has no denominator for.
-
-**A protected path with a non-ASCII name cannot be granted.** The gate reads both change sets NUL-separated (`status --porcelain -z --untracked-files=all`, `diff -z --name-status -M -C`), so a name like `.github/workflows/wörkflows.yml` is decoded and named verbatim in the halt rather than as the `"…\303\266…"` git prints by default. But `--allow-protected` accepts only plain path tokens (`[A-Za-z0-9._/@+-]`), so such a path is ungrantable by construction: the halt says so and names it in prose instead of printing a copy-paste command for it. The command is printed for the paths that **can** be granted — one ungrantable name in a mixed change set does not cost the operator the grant for the ordinary paths, nor the caution to review each path's diff before granting. `PI_ENSEMBLE_PROTECTED_PATHS=0` is the only way past an ungrantable name — and the right answer is usually that a cycle should not be writing that file at all.
+**A protected path with a non-ASCII name is named verbatim.** The gate reads both change sets NUL-separated (`status --porcelain -z --untracked-files=all`, `diff -z --name-status -M -C`), so a name like `.github/workflows/wörkflows.yml` is decoded and named in the halt rather than as the `"…\303\266…"` git prints by default. `PI_ENSEMBLE_PROTECTED_PATHS=0` is the only way past it — and the right answer is usually that a cycle should not be writing that file at all.
 
 The process-wide escape hatch still exists and turns the gate off for every path, in every cycle that Pi process runs:
 
@@ -3546,51 +3350,16 @@ PI_ENSEMBLE_PROTECTED_PATHS=0 /work <issue>
 
 A doctrine-prose edit is not a failure; it appears in the verify notes as *"allowed, and inert for this cycle"*. If merge authority is unexpectedly denied on a repo whose `AGENTS.md` clearly grants it, check that the grant is **committed at or before the cycle's base** — an uncommitted grant in your working tree is exactly what this gate ignores.
 
-**`--allow-protected` does not make the driver merge the PR (#1529).** The grant authorises the develop-time *write*; the merge is a separate question, and a protected diff is not agent-merged either way. The `merged` step and the merge guard both read the PR's own commits — `diff -z --name-status -M -C` from `merge-base(<remote>/<branch>, <remote>/<mainline>)` to the **head the merge is pinned to** — and park the cycle `awaiting-human-merge` with the PR left open when it names `.github/`, `.pi/`, `CODEOWNERS` or `agents.json`, on either side of a rename. Neither gate reads `PI_ENSEMBLE_PROTECTED_PATHS`, so the process-wide switch above disables the develop halt and never re-enables an auto-merge of a protected diff; a read that cannot be had is a refusal too. **The fix is not a flag: you merge that PR yourself**, after reading the diff of each named path. A protected file that changed on `main` after the branch was cut does not hold the cycle — the merge base, not the two-dot range, is what the read diffs from.
+**A protected diff is never auto-merged (#1529).** The develop-time write and the merge are separate questions, and a protected diff is not agent-merged either way. The merge guard reads the PR's own commits — `diff -z --name-status -M -C` from `merge-base(<remote>/<branch>, <remote>/<mainline>)` to the **head the merge is pinned to** — and parks the run `awaiting-human-merge` with the PR left open when it names `.github/`, `.pi/`, `CODEOWNERS` or `agents.json`, on either side of a rename. It does not read `PI_ENSEMBLE_PROTECTED_PATHS`, so the process-wide switch above disables the develop halt and never re-enables an auto-merge of a protected diff; a read that cannot be had is a refusal too. **The fix is not a flag: you merge that PR yourself**, after reading the diff of each named path. A protected file that changed on `main` after the branch was cut does not hold the run — the merge base, not the two-dot range, is what the read diffs from.
+### Concurrency, spawn load, and verify timeouts
 
-### Parallel group execution
+`/work` runs one issue at a time; several lean runs may go at once (one per issue, each under its own `.pi/lean-state/` lock). Up to `PI_ENSEMBLE_PARALLEL_GROUPS` (default **3**) cycles is what the resource budget sizes for, and every operation that touches the repo root — branch creation, patch integration, commit, push, `gh pr create`, the verify gates, worktree teardown — runs under a single integration lock: an in-process promise chain plus an `O_EXCL` lockfile under `.git/`, so a second `/work` invocation or a second Pi process on the same clone is also serialised.
 
-`/work N M P …` runs up to `PI_ENSEMBLE_PARALLEL_GROUPS` (default **3**) groups concurrently. Each group develops in its own `.worktrees/` tree, so the only shared resource is the repo root, and every operation that touches it — branch creation, patch integration, commit, push, `gh pr create`, the verify gates, lens-fix re-integration, `restoreCheckout`, worktree teardown — runs under a single integration lock. That lock is an in-process promise chain plus an `O_EXCL` lockfile under `.git/`, so a second `/work` invocation or a second Pi process on the same clone is also serialised.
+Child-process load is bounded by `PI_ENSEMBLE_SPAWN_CAP` (default 64): excess spawns queue FIFO. Each workstream's develop step spends one child — the developer; the speculative explore that used to accompany it is opt-in (`PI_ENSEMBLE_SPECULATIVE_EXPLORE=1`), so develop's default fanout is M, not 2M.
 
-Child-process load is bounded by `PI_ENSEMBLE_SPAWN_CAP` (default 64), **not** by the group count: excess spawns queue FIFO. Each workstream's develop step spends one child — the developer; the speculative explore that used to accompany it is opt-in (`PI_ENSEMBLE_SPECULATIVE_EXPLORE=1`), so develop's default fanout is M, not 2M.
-
-**Verify timeouts in a CPU-limited container** (#1325). Groups × workstreams each running a full suite used to ignore the machine: in a container with a 2-CPU quota, three concurrent cycles' verify runs starved each other past `PI_ENSEMBLE_VERIFY_TIMEOUT_MS`. The driver now reads the host's CPUs and memory (`os.availableParallelism()`, `os.totalmem()`, lowered by a cgroup v2 `cpu.max` / `memory.max` or the v1 equivalents) and lowers the unset group and workstream defaults to fit, and the verify commands it runs queue behind `PI_ENSEMBLE_VERIFY_CONCURRENCY`. Explicit settings win. The group and workstream defaults hold only from about 9 CPUs and 18 GiB up, so an 8-CPU / 16 GiB laptop now runs 2 groups and 4 concurrent verifies; set `PI_ENSEMBLE_PARALLEL_GROUPS`, `PI_ENSEMBLE_MAX_WORKSTREAMS` or `PI_ENSEMBLE_VERIFY_CONCURRENCY=0` to restore the old limits. To see what a cycle chose, run with `PI_ENSEMBLE_DEBUG=1` (the `resource budget` line at cycle start) or read `resources` in `pi-rukas-headless --json`. A verify run that probes its base to attribute a failure runs the probe in the slot it already holds, so a ceiling of 1 (a host under 4 GiB or 4 CPUs) never queues behind itself.
+**Verify timeouts in a CPU-limited container** (#1325). Concurrent workstreams each running a full suite used to ignore the machine: in a container with a 2-CPU quota, three concurrent cycles' verify runs starved each other past `PI_ENSEMBLE_VERIFY_TIMEOUT_MS`. The driver now reads the host's CPUs and memory (`os.availableParallelism()`, `os.totalmem()`, lowered by a cgroup v2 `cpu.max` / `memory.max` or the v1 equivalents) and lowers the unset group and workstream defaults to fit, and the verify commands it runs queue behind `PI_ENSEMBLE_VERIFY_CONCURRENCY`. Explicit settings win. The group and workstream defaults hold only from about 9 CPUs and 18 GiB up, so an 8-CPU / 16 GiB laptop now runs 2 groups and 4 concurrent verifies; set `PI_ENSEMBLE_PARALLEL_GROUPS`, `PI_ENSEMBLE_MAX_WORKSTREAMS` or `PI_ENSEMBLE_VERIFY_CONCURRENCY=0` to restore the old limits. To see what a cycle chose, run with `PI_ENSEMBLE_DEBUG=1` (the `resource budget` line at cycle start) or read `resources` in `pi-rukas-headless --json`. A verify run that probes its base to attribute a failure runs the probe in the slot it already holds, so a ceiling of 1 (a host under 4 GiB or 4 CPUs) never queues behind itself.
 
 Set `PI_ENSEMBLE_PARALLEL_WORK=0` for strictly sequential execution.
-
-### Park-and-continue (was: halt-on-non-merged)
-
-If a group's cycle terminates as anything other than `merged`, the queue **parks that group and carries on**. At the end you get one report:
-
-```
-pi-rukas: /work queue finished — 4 merged, 1 parked
-  ✓ group-a (#561) — merged
-  ⏸ group-b (#562, #563) — cap round-cap at lens-review
-      → review the findings on #562's PR — the fix loop did not converge
-  ✓ group-c (#564) — merged
-```
-
-Each parked entry carries the cap that fired, the step it died on, and the action *you* have to take.
-
-**Only a systemic failure halts the whole queue**, because only those make the next group's attempt pointless:
-
-| Failure | Queue |
-|---|---|
-| Review cap, adversarial rejection, verify-gate rejection, dirty tree, exhausted transient retries | **parks**, continues |
-| `rate-limited:quota-window` — nothing will succeed until the reset | **halts** |
-| `rate-limited:quota-terminal` — provider spend cap | **halts** |
-| Driver throw (unknown shape; unsafe to continue past) | **halts** |
-
-
-**Why this reversed (#368).** The old rationale was that an intermediate handoff signals something the operator wants to review before the next group starts. In practice the halt *buried* that signal: one reviewable handoff arrived underneath N unstarted issues that then had to be re-driven by hand. Measured on this repo, `/work` over 13 issues died on #279 and left **11 unrelated groups unstarted** — and 69% of the failures that trigger a halt are provider infrastructure (#366), i.e. they say nothing at all about the remaining work. The parked entry preserves the review signal; halting the queue only added work.
-
-### `--restart` semantics with a multi-issue queue
-
-`/work 561 562 --restart` applies `--restart` to **every** cycle — each group's state file is wiped before its cycle starts. For groups that have no prior state file, `--restart` is a no-op.
-
-### Why deterministic grouping rather than PM-narrated?
-
-The compiled driver's PR10 shortcut (v0.12.5–v0.12.14) bundled ALL issues into ONE PR without any judgment — that empirically failed 3× (project memory). PR15's retreat to strictly-sequential was safe but ignored real relatedness signal. PR16's grouping rules encode explicit heuristics (link markers, path overlap, subsystem tags) that produce reproducible partitions — same input → same groups, testable, no LLM budget, no drift between runs.
 
 ### `develop` no longer spawns a second `explore:speculative` child
 

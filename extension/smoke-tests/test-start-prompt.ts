@@ -5,11 +5,11 @@
  * Two separate things are checked here, and the second is the one that rots.
  *
  * `/start` reads git status, issues, PRs and CI at session open, and until
- * #390 it never read `.pi/work-state/`. So the most actionable state in the
- * repo — the cycles that stopped last night waiting on a human — was
- * invisible at exactly the moment the operator decides what to do. Groups
- * that never started are worse: they leave no state file and no PR, so
- * `queue-summary.json` (#382) is the only record they existed.
+ * #390 it never read the driver's state. So the most actionable state in the
+ * repo — the runs that stopped last night waiting on a human — was
+ * invisible at exactly the moment the operator decides what to do. The lean
+ * record is the only record a run writes (#2950 deleted the classic driver,
+ * its queue and the queue summary along with it).
  *
  * The second check is the file's own bash rule. `permission-guard` DENIES any
  * command containing `&&`, `||`, `;`, `|`, `>`, backticks or `$(…)`, and a
@@ -48,16 +48,16 @@ const exploreBody = await fs.readFile(EXPLORE, "utf8");
 // ------------------------------------------------- it looks at the driver
 
 assert(
-  body.includes(".pi/work-state/queue-summary.json"),
-  "/start reads the queue summary — the only record of groups that never started",
+  body.includes(".pi/lean-state/"),
+  "/start reads the lean run records — the only record a run writes",
 );
 assert(
-  /read[\s\S]*?\.pi\/work-state\//.test(body),
-  "...and reads the state dir, so parked cycles are visible at session open",
+  /read[\s\S]*?\.pi\/lean-state\//.test(body),
+  "...and reads the state dir, so parked runs are visible at session open",
 );
 assert(
-  /humanAction/.test(body) && /notStarted/.test(body),
-  "it is told which fields matter: the action for each park, and what never ran",
+  /terminal state/.test(body) && /reason/.test(body),
+  "it is told which fields matter: each run's terminal state and its reason",
 );
 assert(
   /Absence is silent/i.test(body),
@@ -100,7 +100,7 @@ assert(
   // reject. Without this, a broken regex would make the check above pass
   // forever on any input at all.
   assert(
-    FORBIDDEN.test("cat .pi/work-state/queue-summary.json | head -20"),
+    FORBIDDEN.test("cat .pi/lean-state/7.json | head -20"),
     "the forbidden-character matcher does reject a piped command",
   );
   assert(
@@ -108,7 +108,7 @@ assert(
     "...and chained or substituted ones",
   );
   assert(
-    !FORBIDDEN.test("cat .pi/work-state/queue-summary.json"),
+    !FORBIDDEN.test("cat .pi/lean-state/7.json"),
     "...while passing the plain command /start actually runs",
   );
 }
