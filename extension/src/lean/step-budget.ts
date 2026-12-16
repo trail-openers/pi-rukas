@@ -35,6 +35,14 @@ export interface BudgetOpts {
   signal?: AbortSignal;
   onProgress?: (s: RunningState) => void;
   budgetTurns?: number;
+  /**
+   * #3043 — the tokens ceiling in its own field, the counterpart of `budgetTurns`:
+   * the number the budget-progress steer paces its tokens lever against. The abort
+   * itself rides `signal`; this field is only the denominator, so the steer and
+   * {@link armBudget}'s abort read the SAME `tokens` row and cannot disagree about
+   * what the child's last warning means.
+   */
+  budgetTokens?: number;
   /** The grace the bound's kill sits behind: absent means the configured `childBoundGraceMs()`, a
    *  deadline-derived arm passes what the deadline still owns. */
   childBoundGraceMs?: number;
@@ -242,8 +250,9 @@ export function armBudget(
       ...(boundMs === undefined ? {} : { childBoundMs: boundMs, ...grace }),
       signal: controller.signal,
       onProgress,
-      // The steer's denominator, present only when a turns ceiling exists.
+      // The steer's denominators, present only when the corresponding ceiling exists.
       ...(turns > 0 ? { budgetTurns: turns } : {}),
+      ...(tokens > 0 ? { budgetTokens: tokens } : {}),
       ...(stallOpts === undefined
         ? {}
         : { stall: { ...stallOpts, fire: (b: StallFired) => fire(b as BudgetFired) } }),

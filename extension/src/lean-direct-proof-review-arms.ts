@@ -15,13 +15,17 @@
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import { type ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
+import { proofReplyEvidence, treeRelative } from "./lean-direct-proof-review-checks.ts";
 import type { ProofFinding } from "./lean-direct-proof-review-checks.ts";
 import { type ProofNormalised, normalisedNote } from "./lean-direct-proof-review-normalise.ts";
 import type { PathNote } from "./lean-direct-proof-review-repath.ts";
+import { readChecks, trackedAt } from "./lean-direct-proof-review-tree.ts";
 import { type Judged, disclosure, proofCounts, telemetry } from "./lean-direct-proof-telemetry.ts";
+import type { ReviewDeps } from "./lean/review-args.ts";
 import { DISPATCHES_MAX_ROWS } from "./lean/state-dispatches.ts";
 import type { Outcome } from "./lean/state.ts";
 import type { DispatchUsageRow } from "./lean/step-budget.ts";
+import type { DispatchResult } from "./types.ts";
 
 /** Everything the arms accumulate before any of them formats an outcome. Mutated by each arm as it
  *  reads and read whole by `incomplete`/`tail`/`persist` — never copied, so a reason, a durable record
@@ -137,6 +141,40 @@ export function proofReviewArms(
 
 /** The rows one CLAIMED clause lists — the same cap the bound end's disclosures use. */
 const CLAIMED_ROWS = 4;
+
+/**
+ * #2757 — record the FIRST reply of an unreadable review before the re-ask goes out: until a
+ * readable answer replaces them, the first reply's grammar-valid findings are what the record
+ * holds (stated, and never run), and the check files the reviewer wrote — read by the same rule
+ * the run uses (untracked, inside the tree) — are an unreadable review's most wanted bytes.
+ * Best-effort on the file read: an unreadable check file (the reviewer's own mode bits) must not
+ * turn the re-ask path into a throw; the record simply goes without that text.
+ */
+export async function recordUnreadableFirstReply(
+  deps: ReviewDeps,
+  state: ProofReviewState,
+  scratch: string,
+  head: string,
+  base: string,
+  result: DispatchResult,
+): Promise<ReturnType<typeof proofReplyEvidence>> {
+  const first = proofReplyEvidence(result.text ?? "");
+  state.normalised.push(first.normalised, { kinds: [], skipped: first.stated });
+  state.stated = first.valid.map((f) => treeRelative(scratch, f));
+  state.unjudged = {
+    verdict: "not-checked",
+    why: "review incomplete before checks ran",
+  };
+  const untracked: string[] = [];
+  for (const f of state.stated)
+    if (!(await trackedAt(deps, scratch, [head, base], f.check))) untracked.push(f.check);
+  try {
+    state.laid = readChecks(scratch, untracked);
+  } catch {
+    state.laid = new Map();
+  }
+  return first;
+}
 
 /**
  * The reason's CLAIMED clause (#3017 AC4): what an ended reviewer's last words asserted when its

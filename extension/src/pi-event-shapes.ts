@@ -48,6 +48,15 @@ export interface SpawnOptions extends WriteFenceOpt {
    */
   budgetTurns?: number;
   /**
+   * #3043 — the child's own cumulative-token bound — the same number `armBudget`'s
+   * tokens lever aborts at, handed here by the dispatching step (`BudgetOpts.budgetTokens`).
+   * Like `budgetTurns` it does NOT stop the child (the caller's `signal` does); it is the
+   * denominator the budget-progress steer reports against, so a seat that burns ~150k a
+   * turn sees "90M of 60M tokens"-style position and closes out before the abort lands.
+   * Absent or `<= 0` = no tokens lever.
+   */
+  budgetTokens?: number;
+  /**
    * #1991 — false stands the budget-progress steer off for one child that the
    * caller already paces some other way (a deck-steered driver child). Absent
    * means ON: a child with a bound armed is paced by default, which is the

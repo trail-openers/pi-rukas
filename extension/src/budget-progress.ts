@@ -18,15 +18,23 @@
  * throwing seam — this runs on the child's hot stdout path, where an escaping
  * throw costs the whole dispatch.
  *
- * Two levers — turns against `maxTurns`, wall clock against the minutes bound —
- * and TWO latches, one per fraction, SHARED across the levers: a stage fires
- * when ANY armed lever crosses its fraction and the line reports the lever
- * closest to its limit. At 50% the child is told where it stands; at 80% it is
- * told to close out — commit, if it is a child that commits, otherwise report.
- * Never more than the two, because there are only two latches: the count is a
- * property of the stage pair, not of any counter that has to remember it. A
- * child with neither lever armed gets nothing, which is what makes the absent
- * bound distinguishable from a bound it has not yet crossed.
+ * Three levers — turns against `maxTurns`, wall clock against the minutes bound,
+ * cumulative tokens against the tokens bound — and TWO latches, one per fraction,
+ * SHARED across the levers: a stage fires when ANY armed lever crosses its
+ * fraction and the line reports the lever closest to its limit. At 50% the child
+ * is told where it stands; at 80% it is told to close out — commit, if it is a
+ * child that commits, otherwise report. Never more than the two, because there
+ * are only two latches: the count is a property of the stage pair, not of any
+ * counter that has to remember it. A child with no lever armed gets nothing,
+ * which is what makes the absent bound distinguishable from a bound it has not
+ * yet crossed.
+ *
+ * The tokens lever exists because a lean proof reviewer (#3043) burned its whole
+ * 60M token ceiling at turn 370 of a 400-turn bound: the tokens lever fired while
+ * turns and minutes both sat under their pace point, and the close-out steer —
+ * which paced on turns and minutes only — never told the seat to conclude. The
+ * lever nearest its limit must be the lever the steer paces on, tokens included,
+ * or a budget breach lands with no verdict.
  *
  * `turnNudge` (turn-nudge.ts) is the sibling for a child with NO armed bound:
  * it fires once at an operator-set turn count and asks for a status write.
@@ -58,6 +66,13 @@ export interface BudgetProgressLevers {
   turns?: number;
   /** Wall-clock ms the child may run — the same number `childBoundMs` carries. */
   boundMs?: number;
+  /**
+   * #3043 — cumulative tokens (input + output + cache reads, as `RunningState.totalTokens`
+   * counts them) the child may spend — the same number `armBudget`'s `tokens` lever aborts
+   * at. The caller supplies the ceiling only; the used figure arrives per turn on
+   * {@link BudgetProgressSteer.onAssistantTurn}, since only the pump holds the child's tally.
+   */
+  tokens?: number;
 }
 
 /**
@@ -118,16 +133,18 @@ export function closeOutInstruction(commits: boolean): string {
 
 /**
  * The exact line the child reads. It states turns used of the limit, minutes
- * left of the total when a wall clock is armed, and — at close-out time — the
- * instruction. No token figure anywhere: tokens are not what this steer bounds,
- * and `budgetSteerText` (progress.ts) talks about a spend this feature does
- * not measure.
+ * left of the total when a wall clock is armed, tokens spent of the ceiling when
+ * a tokens lever is armed, and — at close-out time — the instruction. Each
+ * figure is stated only for the levers that exist, so a child is never shown a
+ * bound it was never given.
  */
 export function budgetProgressText(o: {
   turnsUsed: number;
   turnsLimit?: number;
   minutesLeftMs?: number;
   minutesTotalMs?: number;
+  tokensUsed?: number;
+  tokensLimit?: number;
   closeOut: boolean;
   commits: boolean;
 }): string {
@@ -142,8 +159,19 @@ export function budgetProgressText(o: {
       `about ${minutesLeftText(o.minutesLeftMs)} left of ${Math.floor(o.minutesTotalMs / 60_000)}`,
     );
   }
+  if (o.tokensUsed !== undefined && o.tokensLimit !== undefined) {
+    parts.push(`${formatTokens(o.tokensUsed)} of ${formatTokens(o.tokensLimit)} tokens`);
+  }
   const sentence = `${parts.join(", ")}.`;
   return o.closeOut ? `${sentence} ${closeOutInstruction(o.commits)}` : sentence;
+}
+
+/** A token count in the words the child reads: millions with one decimal, plain below a
+ *  million. A raw 60000000 in a steer line is unreadable at a glance. */
+export function formatTokens(n: number): string {
+  return n >= 1_000_000
+    ? `${String(Math.floor((n / 1_000_000) * 10) / 10)}M`
+    : String(Math.floor(n));
 }
 
 /**
@@ -157,22 +185,31 @@ export function budgetProgressReached(used: number, limit: number | undefined, f
 }
 
 /**
- * Which lever to speak of when both are armed: the larger used/limit fraction,
- * minutes winning a tie. The two levers have different units, so a fraction is
+ * Which lever to speak of: the larger used/limit fraction among the armed levers,
+ * minutes winning every tie. The levers have different units, so a fraction is
  * the only scale they share; the tie goes to the wall clock because that kill
- * is the one nearest in real time.
+ * is the one nearest in real time. A tokens lever enters the comparison as
+ * `tokensUsed/tokensLimit` (#3043): the tokens ceiling is a real lever, and a
+ * child nearest its token limit must be paced on it, not on a lever that merely
+ * ties or trails it.
  */
 export function closestBudgetLever(o: {
   turnsUsed: number;
   turnsLimit?: number;
   minutesUsedMs: number;
   minutesLimitMs?: number;
-}): "turns" | "minutes" {
-  const ratio = (used: number, limit: number | undefined): number =>
-    limit === undefined || limit <= 0 ? 0 : used / limit;
-  return ratio(o.minutesUsedMs, o.minutesLimitMs) >= ratio(o.turnsUsed, o.turnsLimit)
-    ? "minutes"
-    : "turns";
+  tokensUsed?: number;
+  tokensLimit?: number;
+}): "turns" | "minutes" | "tokens" {
+  const ratio = (used: number | undefined, limit: number | undefined): number =>
+    limit === undefined || limit <= 0 ? 0 : (used ?? 0) / limit;
+  const minutes = ratio(o.minutesUsedMs, o.minutesLimitMs);
+  const tokens = ratio(o.tokensUsed, o.tokensLimit);
+  const turns = ratio(o.turnsUsed, o.turnsLimit);
+  // Tokens beats the other levers outright; minutes still wins every tie, which
+  // keeps the two-lever answers byte-identical when no tokens lever is armed.
+  if (tokens > turns && tokens > minutes) return "tokens";
+  return minutes >= turns ? "minutes" : "turns";
 }
 
 /**
@@ -182,8 +219,12 @@ export function closestBudgetLever(o: {
  * sit on, and {@link BudgetProgressSteer.stop} in the spawn's `finally`.
  */
 export interface BudgetProgressSteer {
-  /** Drive both levers after an assistant turn completed. Never throws. */
-  onAssistantTurn(turns: number, now?: number): void;
+  /**
+   * Drive the levers after an assistant turn completed. Never throws.
+   * `tokens` is the child's cumulative spend (#3043) — supplied only when a tokens
+   * ceiling exists; absent reads as 0, which keeps a turns/minutes child unchanged.
+   */
+  onAssistantTurn(turns: number, now?: number, tokens?: number): void;
   /** Tear down the wall-clock timers (the spawn's `finally`). */
   stop(): void;
 }
@@ -197,6 +238,8 @@ export interface BudgetProgressOpts extends BudgetProgressLevers {
   commits: boolean;
   /** The spawn's minutes schedule, absolute (budgetProgressClock). */
   clock?: BudgetProgressClock;
+  /** #3043 — the cumulative-token ceiling this steer paces against (used arrives per turn). */
+  tokens?: number;
   /** The driver's steer seam; without one the steer goes to `stdin`. An
    * explicit `false` means the line did not reach the child, which leaves the
    * stage open so the next turn retries it. */
@@ -294,7 +337,11 @@ export function minutesTotalMs(clock: BudgetProgressClock | undefined): number |
  * child and the check would silently pass every clock through.
  */
 function inert(o: BudgetProgressOpts): boolean {
-  return (o.turns === undefined || o.turns <= 0) && minutesTotalMs(o.clock) === undefined;
+  return (
+    (o.turns === undefined || o.turns <= 0) &&
+    minutesTotalMs(o.clock) === undefined &&
+    !(o.tokens !== undefined && o.tokens > 0)
+  );
 }
 
 export function createBudgetProgressSteer(o: BudgetProgressOpts): BudgetProgressSteer {
@@ -302,6 +349,7 @@ export function createBudgetProgressSteer(o: BudgetProgressOpts): BudgetProgress
 
   const turnsLimit = o.turns !== undefined && o.turns > 0 ? o.turns : undefined;
   const minutesTotal = minutesTotalMs(o.clock);
+  const tokensLimit = o.tokens !== undefined && o.tokens > 0 ? o.tokens : undefined;
 
   /**
    * The two latches, one per fraction, SHARED by both levers — not one per
@@ -324,24 +372,26 @@ export function createBudgetProgressSteer(o: BudgetProgressOpts): BudgetProgress
    */
   const settled = { half: false, closeOut: false };
 
-  /** The one delivery point, shared by both levers and both fractions. Returns
+  /** The one delivery point, shared by the levers and both fractions. Returns
    * whether the line reached the child, which is what settles a latch. */
-  const fire = (closeOut: boolean, now: number, turns: number): boolean => {
+  const fire = (closeOut: boolean, now: number, turns: number, tokensUsed: number): boolean => {
     if (stoodDown(o) || gone(o)) return false;
     const minutesArmed = minutesTotal !== undefined;
     const turnsArmed = turnsLimit !== undefined;
+    const tokensArmed = tokensLimit !== undefined;
     const minutesUsedMs = o.clock ? now - o.clock.anchorAtMs : 0;
-    const speaksMinutes = closestBudgetLever({
+    const speaks = closestBudgetLever({
       turnsUsed: turns,
       turnsLimit,
       minutesUsedMs,
       minutesLimitMs: minutesTotal,
+      ...(tokensArmed ? { tokensUsed, tokensLimit } : {}),
     });
     // A lever that is not armed can never be the closest one, so the comparison
-    // above only decides anything when BOTH levers exist. With one lever armed
-    // it speaks, which is what keeps a turns-only child from printing a bogus
+    // above only decides anything when more than one lever exists. With one lever
+    // armed it speaks, which is what keeps a turns-only child from printing a bogus
     // "0 min left" and a clock-only child from printing a bogus "turn 0 of 0".
-    const reportMinutes = minutesArmed && (!turnsArmed || speaksMinutes === "minutes");
+    const reportMinutes = minutesArmed && (speaks === "minutes" || (!turnsArmed && !tokensArmed));
     if (
       !deliver(
         o,
@@ -350,6 +400,8 @@ export function createBudgetProgressSteer(o: BudgetProgressOpts): BudgetProgress
           turnsLimit: reportMinutes ? undefined : turnsLimit,
           minutesLeftMs: reportMinutes && o.clock ? minutesLeft(o.clock, now) : undefined,
           minutesTotalMs: reportMinutes ? minutesTotal : undefined,
+          tokensUsed: tokensArmed ? tokensUsed : undefined,
+          tokensLimit: tokensArmed ? tokensLimit : undefined,
           closeOut,
           commits: o.commits,
         }),
@@ -361,37 +413,40 @@ export function createBudgetProgressSteer(o: BudgetProgressOpts): BudgetProgress
   };
 
   /**
-   * Per-fraction evaluation on the turn that makes it true, with BOTH levers
-   * asked: a fast child that burns its turns while its clock idles is paced on
-   * the lever that is actually running out, and a child that idles on its clock
-   * while its turns run is paced on that one instead. Crossing close-out on any
-   * lever settles half with it — a child that skipped the half reading entirely
-   * (a dispatch resumed at turn 30 of 40) gets the instruction, not a stale
-   * position line followed by nothing — and a stage that delivered is settled,
-   * while a stage whose line never landed stays open for the next turn.
+   * Per-fraction evaluation on the turn that makes it true, with EVERY armed lever
+   * asked: a fast child that burns its turns while its clock idles is paced on the
+   * lever that is actually running out, a child that idles on its clock while its
+   * turns run is paced on that one instead, and a child that burns tokens past the
+   * other two levers is paced on tokens (#3043). Crossing close-out on any lever
+   * settles half with it — a child that skipped the half reading entirely (a
+   * dispatch resumed at turn 30 of 40) gets the instruction, not a stale position
+   * line followed by nothing — and a stage that delivered is settled, while a stage
+   * whose line never landed stays open for the next turn.
    */
-  const onTurn = (turns: number, now: number): void => {
+  const onTurn = (turns: number, now: number, tokensUsed: number): void => {
     const minutesNow = minutesFraction(o.clock, minutesTotal, now);
     const crossingCloseOut =
       budgetProgressReached(turns, turnsLimit, BUDGET_PROGRESS_CLOSE_OUT) ||
-      minutesNow >= BUDGET_PROGRESS_CLOSE_OUT;
-    if (!settled.closeOut && crossingCloseOut && fire(true, now, turns)) {
+      minutesNow >= BUDGET_PROGRESS_CLOSE_OUT ||
+      budgetProgressReached(tokensUsed, tokensLimit, BUDGET_PROGRESS_CLOSE_OUT);
+    if (!settled.closeOut && crossingCloseOut && fire(true, now, turns, tokensUsed)) {
       settled.closeOut = true;
       settled.half = true;
       return;
     }
     const crossingHalf =
       budgetProgressReached(turns, turnsLimit, BUDGET_PROGRESS_HALF) ||
-      minutesNow >= BUDGET_PROGRESS_HALF;
-    if (!settled.half && crossingHalf && fire(false, now, turns)) {
+      minutesNow >= BUDGET_PROGRESS_HALF ||
+      budgetProgressReached(tokensUsed, tokensLimit, BUDGET_PROGRESS_HALF);
+    if (!settled.half && crossingHalf && fire(false, now, turns, tokensUsed)) {
       settled.half = true;
     }
   };
 
   return {
-    onAssistantTurn: (turns, now = Date.now()) => {
+    onAssistantTurn: (turns, now = Date.now(), tokens = 0) => {
       try {
-        onTurn(turns, now);
+        onTurn(turns, now, tokens);
       } catch {
         /* the hot path owns this call; a broken steer never costs the child */
       }

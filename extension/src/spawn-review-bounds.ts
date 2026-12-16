@@ -297,6 +297,32 @@ export function failedByKill(result: DispatchResult): boolean {
 }
 
 /**
+ * Collapse a killed child into a failed result and carry the pump's silence reading
+ * with it (`lastActivity`: kind, age, lines seen). Folded here for the same reason
+ * {@link recordKillBudgets} is: this module owns how a kill is written into a result,
+ * and `spawn.ts` sits at the AGENTS.md §12 size cap. The post-verdict reviewer stop
+ * carries no `killCause` at all, so it falls out of `failedByKill` by construction and
+ * keeps its verdict. Attaching `lastActivity` only on a kill is deliberate — attaching
+ * it always would imply we killed every child.
+ */
+export function lastActivitySilence(
+  result: DispatchResult,
+  pump: {
+    lastActivityKind: () => string;
+    lastActivityAt: () => number;
+    lines: () => number;
+  },
+): void {
+  if (!failedByKill(result)) return;
+  result.ok = false;
+  result.lastActivity = {
+    kind: pump.lastActivityKind(),
+    agoMs: Date.now() - pump.lastActivityAt(),
+    linesSeen: pump.lines(),
+  };
+}
+
+/**
  * Record the wall-clock budget behind a silence kill (#951), on the cause the
  * caps / watchdog already resolved. Folded here rather than in `spawn.ts`
  * because this module already owns how a kill is written into a result, and
@@ -310,7 +336,11 @@ export function failedByKill(result: DispatchResult): boolean {
  */
 export function recordKillBudgets(
   result: DispatchResult,
-  budgets: { timeoutMs: number; clamped: boolean; killedBudgetMs: () => number },
+  budgets: {
+    timeoutMs: number;
+    clamped: boolean;
+    killedBudgetMs: () => number;
+  },
 ): void {
   switch (result.killCause) {
     case "timeout":

@@ -51,13 +51,18 @@ import {
 import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
 import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
 import { ProofEvidence } from "./lean-direct-proof-record.ts";
-import { newProofReviewState, proofReviewArms } from "./lean-direct-proof-review-arms.ts";
+import {
+  newProofReviewState,
+  proofReviewArms,
+  recordUnreadableFirstReply,
+} from "./lean-direct-proof-review-arms.ts";
 import {
   boundEndDisclosure,
   boundEndIsDone,
   keepBoundEndFindings,
   unverifiedChecksClause,
 } from "./lean-direct-proof-review-bound-end.ts";
+import { budgetStoppedOutcome, fillStoppedState } from "./lean-direct-proof-review-budget-end.ts";
 import {
   PROOF_SEVERITIES,
   type ProofFinding,
@@ -65,7 +70,6 @@ import {
   parseProofReply,
   proofCheckEnv,
   proofClock,
-  proofReplyEvidence,
   treeRelative,
 } from "./lean-direct-proof-review-checks.ts";
 import { judgeFindings } from "./lean-direct-proof-review-judge.ts";
@@ -79,7 +83,6 @@ import {
   refsMoved,
   refsSnapshot,
   sweepScratch,
-  trackedAt,
 } from "./lean-direct-proof-review-tree.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
@@ -235,7 +238,14 @@ export async function directProofReview(
     const fired = budget.fired(result);
     // #2943 AC4 — the budget sentence the step's clock produced, plus the bound's own
     // facts when a bound (rather than the step) ended the child.
-    if (fired !== undefined) return incomplete(budgetStopped(result, fired));
+    // #3043 AC2 — the stop no longer RETURNS before the salvage below can read: a seat
+    // that filed grammar-valid findings and then crossed a ceiling keeps them in the
+    // counters, the record and the reason, the way the bound-ended arm keeps them. The
+    // sentence is held as `firedReason` and decides the OUTCOME below — the arm stays
+    // an error/incomplete carrying the budget sentence, never a salvaged done — so the
+    // merged breach-stays-a-breach invariant holds and the host still sees an
+    // incomplete review (`reviewComplete` false, `review-incomplete` raised).
+    const firedReason = fired === undefined ? undefined : budgetStopped(result, fired);
     // #2969 AC2 — a bound that ENDED this child with its evidence kept set no `killCause` and
     // left `ok` alone (#2943), so the failure guard below would not see it and control would
     // fall through to `parseProofReply`: a reviewer cut mid-wander would read as a review that
@@ -262,27 +272,28 @@ export async function directProofReview(
     // never-run rows — while `failed` still decides the OUTCOME below: only a bound end that set no
     // kill cause salvages into the disclose-only `done`, so a real kill is never dressed up as a
     // review that returned.
-    const kept =
-      boundEnd === undefined
-        ? undefined
-        : await keepBoundEndFindings(deps, { scratch, head, base, result });
-    if (kept !== undefined) {
+    const childStopped = boundEnd !== undefined || firedReason !== undefined;
+    if (childStopped) {
+      const kept = await keepBoundEndFindings(deps, {
+        scratch,
+        head,
+        base,
+        result,
+      });
       if (afterChild !== undefined) return incomplete(afterChild);
-      state.normalised.push(...kept.normalised);
-      state.stated = kept.stated;
-      state.laid = kept.laid;
-      state.judged = kept.judged;
-      state.total = kept.total;
-      state.unjudged = kept.unjudged;
-      // The durable record carries the same fact the reason's UNVERIFIED-CHECKS clause states, per
-      // row, so a bench reading the jsonl cannot take a salvaged check for one the head holds.
-      state.unverifiedChecks = kept.laidPaths;
-      state.claims = kept.claimRows;
-      // The certificate's HIGH/refused counts are read from `facts.judged`, so the salvage states
-      // them the way the check loop does — otherwise an ended review that filed a HIGH certifies as
-      // though nothing severe had been reported (the two certificate rows of
-      // `test-lean-proof-bound-end-done.ts` go red when this line is dropped).
-      facts.judged = kept.judged;
+      fillStoppedState(state, facts, kept);
+      // #3043 AC2 — the budget stop takes its incomplete FROM the salvage state (the arm
+      // lives in `lean-direct-proof-review-budget-end.ts`): the counters the `incomplete`
+      // renders are the kept findings, not zeroes, and the arm stays an error carrying the
+      // budget sentence — never a salvaged done — so the breach-stays-a-breach invariant
+      // holds and the host still sees an incomplete review.
+      if (firedReason !== undefined)
+        return budgetStoppedOutcome(
+          { result, fired, firedReason },
+          { state, incomplete },
+          facts,
+          kept,
+        );
       const bound = String(result.boundedPartial?.bound);
       // #2996 — a review the bound ENDED mid-work still filed findings, and reporting them beats
       // reporting nothing: the step ends `done` in the disclose-only form, with the bound's own
@@ -339,26 +350,11 @@ export async function directProofReview(
     let reply = parseProofReply(result.text ?? "");
     if (!reply.ok) {
       // #2757: one re-ask on the reviewer's own session, read by the same strict grammar; the
-      // scratch tree is NOT reset first — the checks the reviewer wrote are in it.
+      // scratch tree is NOT reset first — the checks the reviewer wrote are in it. The first
+      // reply's evidence, its stated findings and its untracked check files are recorded by
+      // `recordUnreadableFirstReply` (the arms module) before the ask goes out.
       const unreadable = `the reviewer's reply was unreadable: ${reply.why}`;
-      // Until a readable answer replaces them, the first reply's grammar-valid findings are what the
-      // record holds: stated, and never run.
-      const first = proofReplyEvidence(result.text ?? "");
-      state.normalised.push(first.normalised, { kinds: [], skipped: first.stated });
-      state.stated = first.valid.map((f) => treeRelative(scratch, f));
-      state.unjudged = { verdict: "not-checked", why: "review incomplete before checks ran" };
-      // The check files the reviewer wrote, read by the same rule the run uses (untracked, inside
-      // the tree): an unreadable review's checks are the record's most wanted bytes.
-      const untracked: string[] = [];
-      for (const f of state.stated)
-        if (!(await trackedAt(deps, scratch, [head, base], f.check))) untracked.push(f.check);
-      // Best-effort: an unreadable check file (the reviewer's own mode bits) must not turn the
-      // re-ask path into a throw; the record simply goes without that text.
-      try {
-        state.laid = readChecks(scratch, untracked);
-      } catch {
-        state.laid = new Map();
-      }
+      await recordUnreadableFirstReply(deps, state, scratch, head, base, result);
       const late = stopped();
       if (late !== undefined) return incomplete(`${unreadable}; no re-ask: ${late}`);
       const again = await reaskProofReply(deps, reaskOpts());
@@ -390,7 +386,10 @@ export async function directProofReview(
     let refusals = await pathRefusals(deps, scratch, [head, base], sorted);
     // Stated before the re-ask, so an incomplete after it still records and discloses them.
     state.stated = sorted;
-    state.unjudged = { verdict: "not-checked", why: "review incomplete before checks ran" };
+    state.unjudged = {
+      verdict: "not-checked",
+      why: "review incomplete before checks ran",
+    };
     state.laid = readChecks(
       scratch,
       sorted.filter((f) => !refusals.has(f)).map((f) => f.check),

@@ -257,7 +257,10 @@ export function createStdoutLineHandler(opts: {
       // construction: the nudge stands down when a bound is armed (inside
       // `turnNudge`), and the progress steer is inert when none is.
       caps.turnNudge?.(runningState.turns);
-      budgetProgress.onAssistantTurn(runningState.turns, Date.now());
+      // #3043 — the child's cumulative spend rides the same call so the steer can
+      // pace on the tokens lever: the closest-to-its-limit lever gets the line, and
+      // a seat burning 150k a turn hears "conclude" before the ceiling aborts it.
+      budgetProgress.onAssistantTurn(runningState.turns, Date.now(), runningState.totalTokens);
       onProgress?.({ ...runningState, usage: { ...runningState.usage } });
     }
     // #839 — raw-event observer for the dispatch deck's live view. Fires
