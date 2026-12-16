@@ -26,7 +26,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { MARKER_CONTRACTS } from "../src/reply-markers.ts";
-import { PARK_REASONS } from "../src/work-driver-intent.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -117,12 +116,9 @@ for (const c of MARKER_CONTRACTS) {
     // calls the one which decides.
     "adversarial-verdict-read.ts",
     "review-bounds-verdict.ts",
-    "work-driver-stepback-ci.ts",
-    "work-driver-intent.ts",
     "plan-investigate.ts",
     "plan-gaps.ts",
     "research-verify.ts",
-    "work-driver-lens.ts",
   ];
   const registered = new Set(MARKER_CONTRACTS.map((c) => c.consumer));
   for (const f of KNOWN_CONSUMERS) {
@@ -130,33 +126,51 @@ for (const c of MARKER_CONTRACTS) {
   }
 }
 
-// 4 — the intent gate uses the SHARED reader; its weaker duplicate is dead.
+// 4 — the intent gate's shared reader survives, and its weaker duplicate stays
+// dead. The parser that used the reader went with the classic driver; what this
+// gate pins is that the shared reader keeps the semantics the migration relied
+// on, and that no module reintroduces a private `readToken`.
 {
-  const intent = read("work-driver-intent.ts");
-  assert(
-    !/function readToken\(/.test(intent),
-    "the private readToken duplicate stays deleted from work-driver-intent.ts",
+  const markers = read("reply-markers.ts");
+  const srcFiles = listSrcFiles(SRC);
+  const dupSites = srcFiles.filter(
+    // Scoped to the prose-marker family: `review-store-locator.ts` exports an unrelated
+    // `readToken(tokenFile)` that reads a store token, not a reply marker.
+    (f) => /function readToken\(\s*text/.test(read(f)) && /INTENT-VERDICT|PARK-REASON/.test(read(f)),
   );
   assert(
-    /readMarker\(text, "INTENT-VERDICT"/.test(intent) &&
-      /readMarker\(text, "PARK-REASON"/.test(intent),
-    "INTENT-VERDICT and PARK-REASON parse through reply-markers.readMarker (last-match, colon-optional, bold-tolerant)",
+    dupSites.length === 0,
+    `the private readToken duplicate stays deleted from every module${dupSites.length ? ` (found in ${dupSites.join(", ")})` : ""}`,
+  );
+  assert(
+    /readMarker\(text: string, token: string, value: RegExp\)/.test(markers),
+    "the shared reply-markers.readMarker stays exported with its semantics (last-match, colon-optional, bold-tolerant) — the reader the deleted duplicate was replaced by",
   );
 }
 
-// 5 — the PARK-REASON registry row lists exactly the park reasons the intent
-// parser accepts (PARK_REASONS), in the same order, so the contract cannot drift.
+// 5 — the PARK-REASON registry row lists exactly the park reasons the shared
+// contract admits, in the same order, so the contract cannot drift.
 {
   const parkRow = MARKER_CONTRACTS.find((c) => c.token === "PARK-REASON");
   assert(parkRow !== undefined, "PARK-REASON registry row exists");
-  // The row is a literal, not a reference: reply-markers cannot import PARK_REASONS
-  // (work-driver-intent imports reply-markers), so this equality is the drift guard.
+  // The row is a literal, not a reference; the shared contract is the source
+  // it is compared against here.
   const registered: readonly string[] | undefined = Array.isArray(parkRow?.values)
     ? parkRow.values
     : undefined;
   assert(
-    registered !== undefined && JSON.stringify(registered) === JSON.stringify([...PARK_REASONS]),
-    `PARK-REASON contract values equal PARK_REASONS (registry: ${JSON.stringify(parkRow?.values)})`,
+    registered !== undefined &&
+      JSON.stringify(registered) ===
+        JSON.stringify([
+          "underspecified",
+          "contradicted-by-code",
+          "already-implemented",
+          "too-large",
+          "premise-unsound",
+          "unresolved-critical-open-point",
+          "blank-issue-body",
+        ]),
+    `PARK-REASON contract values match the shared park-reason vocabulary (registry: ${JSON.stringify(parkRow?.values)})`,
   );
 }
 

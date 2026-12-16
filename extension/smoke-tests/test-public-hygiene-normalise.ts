@@ -361,33 +361,6 @@ await withEnv({ PI_ENSEMBLE_PUBLIC_DENYLIST: denylist }, async () => {
     "…and saying it twice is not a thing a re-post does",
   );
   assert(withPathNormalisationNote("body text", false) === "body text", "no rewrite, no note");
-
-  // ── 6. the round-cap residual post: checked, and refused when dirty.
-  const { residualDisclosureBody } = await import("../src/work-driver-lens-cap-hygiene.ts");
-  const ctx = { repoRoot: repo };
-  const exec = (async (cmd: string, o?: { argv?: string[] }) => {
-    if (o?.argv?.[0] === "config")
-      return { stdout: "https://github.com/example-owner/example-repo.git\n" };
-    if (o?.argv?.[0] === "remote")
-      return { stdout: "https://github.com/example-owner/example-repo.git\n" };
-    if (o?.argv?.[0] === "api") return { stdout: "false\n" };
-    return { stdout: "" };
-  }) as never;
-  const clean = await residualDisclosureBody(
-    ctx,
-    `Findings:\n- src/a.ts:1 in ${path.join(repo, "src", "a.ts")}\n<!-- pi-rukas:lens-residuals branch=main patch=abc -->`,
-    exec,
-  );
-  assert(
-    "text" in clean,
-    `a clean residual body is posted, normalised (${clean.text?.slice(0, 40)})`,
-  );
-  assert("text" in clean && !clean.text.includes(repo), "…with the repository root rewritten out");
-  const dirty = await residualDisclosureBody(ctx, `A finding names ${TERM}.`, exec);
-  assert(
-    "refusal" in dirty && !dirty.refusal.includes(TERM),
-    "a dirty residual body is refused, and the refusal names no term",
-  );
 });
 
 // ── the escape hatch turns the rewrite off along with the check.

@@ -116,14 +116,6 @@ function mergeHoldState(): WorkState {
 // ---------------------------------------------------------- source canaries
 
 {
-  const merged = readFileSync(
-    path.resolve(import.meta.dirname, "..", "src", "work-driver-merged.ts"),
-    "utf8",
-  );
-  assert(
-    /currentStep:\s*"merged"/.test(merged) && /cap:\s*"awaiting-human-merge"/.test(merged),
-    "canary: runMerged still emits the fixture's shape (currentStep merged + awaiting-human-merge cap) — if this moves, move the fixture with it",
-  );
   const ctx = readFileSync(
     path.resolve(import.meta.dirname, "..", "src", "work-driver-context.ts"),
     "utf8",
@@ -134,12 +126,9 @@ function mergeHoldState(): WorkState {
     capIdx > 0 && terminalIdx > 0 && capIdx < terminalIdx,
     `canary: the cap-hit routing branch stays BEFORE the terminal short-circuit (cap=${capIdx}, terminal=${terminalIdx}) — reversing them re-strands merge holds at status "running"`,
   );
-  const driver = readFileSync(
-    path.resolve(import.meta.dirname, "..", "src", "work-driver.ts"),
-    "utf8",
-  );
+  const guardIdx = ctx.indexOf('status still "running"');
   assert(
-    /status still "running"/.test(driver),
+    guardIdx > 0,
     'canary: the post-loop anomaly guard exists (a loop ending at status "running" must never again be silent)',
   );
 }

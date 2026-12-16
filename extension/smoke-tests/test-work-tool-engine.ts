@@ -203,16 +203,16 @@ try {
   hold?.resolve({ summary: "s", result: { state: "landed" } } as never);
   await waitForJobReport(String(intakeLaunch.details.jobId));
 
-  // ── AC4: every classic-only argument and a queue is refused naming /work-classic.
-  // A classic FLAG answers with the shared sentence for that flag; a QUEUE answers
-  // with its own sentence, built from the issues the caller passed, so neither names
-  // an option the caller never sent. `restart` is NOT in this table: the lean verb has
-  // accepted `--restart` since the lean accept change, so it is a published parameter
-  // (its rows are in test-lean-tool.ts), and refusing it here would name the classic
-  // verb for an option this engine implements.
+  // ── AC3: every removed argument and a queue is refused naming only the lean
+  // call form and saying the flag no longer exists.
+  // A removed FLAG answers with the shared sentence for that flag; a QUEUE answers
+  // with its own sentence, built from what the caller passed, so neither names
+  // an option the caller never sent. `restart` is NOT in this table: the lean verb
+  // has accepted `--restart` since the lean accept change, so it is a published
+  // parameter (its rows are in test-lean-tool.ts).
   // The two forced grants (#408 merge authority, #1090 the protected-path grant)
-  // are UNREACHABLE, which is what the next block pins; they are not classic
-  // arguments the caller may type, so they are not in this refusal table either.
+  // are UNREACHABLE, which is what the next block pins; they are not arguments
+  // the caller may type, so they are not in this refusal table either.
   for (const [params, flag] of [
     [{ issue: 7, merge: true }, "--merge"],
     [{ issue: 7, allowProtected: ".github" }, "--allow-protected"],
@@ -225,9 +225,11 @@ try {
     });
     assert(
       r.details.started === false &&
-        (r.content[0]?.text ?? "").includes("/work-classic") &&
-        (r.content[0]?.text ?? "").includes(flag),
-      `refuses ${JSON.stringify(params)} naming /work-classic and ${flag}`,
+        (r.content[0]?.text ?? "").includes("run /work 7") &&
+        (r.content[0]?.text ?? "").includes("no longer exists") &&
+        (r.content[0]?.text ?? "").includes(flag) &&
+        !(r.content[0]?.text ?? "").includes("work-classic"),
+      `refuses ${JSON.stringify(params)} naming the lean call, saying ${flag} no longer exists, and naming no dead verb`,
       r.content[0]?.text,
     );
     assert(calls.length === before, `…and the refusal started no job (${JSON.stringify(params)})`);
@@ -248,9 +250,10 @@ try {
     const text = r.content[0]?.text ?? "";
     assert(
       r.details.started === false &&
-        text.includes("/work-classic 7 8") &&
-        text.includes("one issue per call"),
-      "refuses a queue with its own sentence naming /work-classic and the issues it passed",
+        text.includes("run /work ") &&
+        text.includes("one issue per call") &&
+        !text.includes("work-classic"),
+      "refuses a queue with its own sentence naming the lean call and no dead verb",
       text,
     );
     assert(

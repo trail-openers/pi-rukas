@@ -50,16 +50,17 @@ function assert(cond: boolean, msg: string, needle?: string) {
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 const headless = readFileSync(path.join(ROOT, "docs", "headless.md"), "utf8");
 
-/** The bridge is the work verb that is NOT the lean entry (`work-lean` is `work`'s
- * own identical second key), so it never survives here as a copied literal. */
+/** The classic verb is deleted (#2950): no work verb besides the lean entry may
+ * exist, and no sentence of the runner contract may name it. Both directions are
+ * asserted — an absence in SUBCOMMANDS and an absence in the document — so a
+ * re-add turns its own row red. */
 const CLASSIC = Object.keys(SUBCOMMANDS).find(
   (v) => v.startsWith("work") && SUBCOMMANDS[v] !== SUBCOMMANDS.work,
 );
 assert(
-  CLASSIC === "work-classic",
-  `SUBCOMMANDS names exactly one work verb that is not the lean entry (got ${String(CLASSIC)})`,
+  CLASSIC === undefined,
+  `SUBCOMMANDS names no work verb besides the lean entry (got ${String(CLASSIC)})`,
 );
-if (CLASSIC === undefined) throw new Error("no bridge verb to build docs needles from");
 
 /** The lean verb's published set: the machine's three terminal codes, the runner's
  * crash and its refusal. Built from `EXIT`, never spelled as digits. */
@@ -83,38 +84,22 @@ assert(
   `the set derived from EXIT is the one decision (i) names (${LEAN_EXIT_SET})`,
 );
 
-// ── 2. 20 and 21 belong to the bridge alone. Both halves: the digits as this
-// build publishes them, and the exclusivity sentence naming the bridge's key.
-has(
-  `Exit **${EXIT.aborted}** (` +
-    "`aborted`" +
-    `) and **${EXIT.interrupted}** (` +
-    "`interrupted`" +
-    `)`,
-  "docs/headless.md names the two signal codes by the values EXIT publishes",
-);
-has(
-  `stay exclusive to \`${CLASSIC}\``,
-  `docs/headless.md says the signal codes are exclusive to the bridge verb`,
-);
-has(
-  `| ${EXIT.aborted} | \`aborted\` | Aborted — reachable only through \`${CLASSIC}\``,
-  `the exit-code table's ${EXIT.aborted} row names ${CLASSIC} as the only way to reach it`,
-);
-has(
-  `| ${EXIT.interrupted} | \`interrupted\` | Interrupted by a signal (SIGINT/SIGTERM) — reachable only through \`${CLASSIC}\``,
-  `the exit-code table's ${EXIT.interrupted} row names ${CLASSIC} as the only way to reach it`,
-);
-// The claim the sentence rests on, checked against the code rather than asserted
-// in prose: the codes are `EXIT`'s, and the lean verb never produces them.
+// ── 2. 20 and 21 left the published set with the classic driver (#2950), and
+// the document carries neither code nor the verb that produced them. Both
+// directions are pinned: the contract publishes neither code, and the docs
+// carry no row that does.
 assert(
-  EXIT.aborted === 20 && EXIT.interrupted === 21,
-  `EXIT publishes ${EXIT.aborted} as aborted and ${EXIT.interrupted} as interrupted`,
+  !("aborted" in EXIT) && !("interrupted" in EXIT),
+  "EXIT publishes neither aborted nor interrupted",
 );
 assert(
-  !LEAN_EXIT_SET.includes(String(EXIT.aborted)) &&
-    !LEAN_EXIT_SET.includes(String(EXIT.interrupted)),
+  !LEAN_EXIT_SET.includes("20") && !LEAN_EXIT_SET.includes("21"),
   "the lean verb's published set holds neither signal code",
+);
+assert(!headless.includes("| 20 | `aborted`"), "the exit-code table carries no aborted row");
+assert(
+  !headless.includes("| 21 | `interrupted`"),
+  "the exit-code table carries no interrupted row",
 );
 
 // ── 3. The lean crash projection reads the lean record (#2836). Both halves are
@@ -142,21 +127,17 @@ assert(
   `the projection the docs promise stamps schemaVersion ${RESULT_SCHEMA_VERSION}`,
 );
 
-// ── 4. The bridge is temporary, and the docs say when it goes.
+// ── 4. The classic verb is deleted, and the document carries no trace of it.
 has(
-  "It is a bridge through 1.0 only and is deleted in the first release after 1.0.",
-  `docs/headless.md states the bridge's retirement in its own verb entry`,
+  "classic driver is deleted",
+  "docs/headless.md states the classic driver is deleted",
 );
-has(
-  `the bridge is deleted in the first release after 1.0`,
-  `the capabilities row a host reads before depending on \`${CLASSIC}\` repeats its retirement`,
-);
-// The lean verbs are the opposite promise, and the two sentences must not be
-// confusable: the bridge is named as a distinct verb, not as `work`.
+assert(!headless.includes("work-classic"), "docs/headless.md names no classic verb");
 assert(
-  SUBCOMMANDS.work !== SUBCOMMANDS[CLASSIC],
-  "`work` and the bridge are different entries, so the retirement sentence cannot be about `work`",
+  SUBCOMMANDS.work === SUBCOMMANDS["work-lean"],
+  "the two work keys are the single lean entry — there is no third verb",
 );
+
 
 // ── 5. The four inputs 1.1 added are named in the runner contract, not only
 // in the capabilities answer (#2983). A host that reads the document instead

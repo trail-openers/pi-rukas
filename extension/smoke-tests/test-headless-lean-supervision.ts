@@ -259,9 +259,8 @@ try {
 
   // ── 6. A child that died without printing, through the REAL `superviseWork`:
   // one document, exit 30, and the issue read from the records on disk. With no
-  // record of either engine the answer is the published `not-started` at 30, with
-  // no `driver` key, and its `stateFile` names the LEAN path because the lean
-  // composition said which engine it runs (#2836 decision (2)).
+  // lean record the answer is the published `not-started` at 30, with no
+  // `driver` key, and its `stateFile` names the lean path.
   {
     const d = await drive({ childDies: true });
     assert(
@@ -293,13 +292,13 @@ try {
     const entry = p.issues?.[0];
     assert(
       entry?.issue === 7 && entry.status === "not-started" && entry.exitCode === EXIT.crash,
-      "with no record of either engine the issue projects the published not-started answer",
+      "with no lean record the issue projects the published not-started answer",
       entry,
     );
     assert(entry?.driver === undefined, "the no-record arm claims no engine: no driver key", entry);
     assert(
       entry?.stateFile?.endsWith(path.join(".pi", "lean-state", "7.json")) === true,
-      "the lean verb's no-record arm names the lean state file, not the classic one",
+      "the no-record arm names the lean state file, not the classic one",
       entry,
     );
     // Every drive on this arm spawns its own child, so the REQUEST the supervisor
@@ -309,9 +308,8 @@ try {
     assert(
       d.supervise?.repoRoot === repoRoot &&
         d.supervise.issues.length === 1 &&
-        d.supervise.issues[0] === 7 &&
-        d.supervise.engine === "lean",
-      "the crash arm was asked about THIS case's repo, issue and engine",
+        d.supervise.issues[0] === 7,
+      "the crash arm was asked about THIS case's repo and issue",
       d.supervise,
     );
     // And the child really died: the rig's own listener saw a process start and
@@ -361,8 +359,10 @@ try {
       error?: { code?: string; message?: string };
     };
     assert(
-      p.error?.code === "bad-arguments" && p.error.message?.includes("work-classic") === true,
-      "the refusal names work-classic as the verb that takes several issues",
+      p.error?.code === "bad-arguments" &&
+        p.error.message?.includes("once per issue") === true &&
+        p.error.message?.includes("work-classic") === false,
+      "the refusal names only the lean call — no dead verb — as the answer to several issues",
       p.error,
     );
     assert(

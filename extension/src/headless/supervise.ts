@@ -76,7 +76,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { resourceReport } from "../resource-budget.ts";
 import { readBuildCommit, readBuildVersion } from "./build.ts";
 import { EXIT } from "./exit-code.ts";
-import { type ProjectionEngine, projectIssuesFromRecords } from "./lean-crash-projection.ts";
+import { projectIssuesFromRecords } from "./lean-crash-projection.ts";
 import {
   ERROR_PREFIX,
   type IssueResult,
@@ -89,8 +89,8 @@ import { workPathStdout } from "./work-path-stdout.ts";
 
 /**
  * The marker the supervisor stamps on the child it spawns. Read by the verb
- * dispatcher (`cli.ts`) and by both compositions (`classic-run.ts`,
- * `lean-run.ts`): present and `1` means "this process is already the supervised
+ * dispatcher (`cli.ts`) and by the composition (`lean-run.ts`): present and `1`
+ * means "this process is already the supervised
  * child", so no supervisor is started and the run happens here, under the
  * guarantee. Nothing else in the environment reaches the child unchanged.
  */
@@ -116,12 +116,6 @@ export interface SuperviseOptions {
   /** The child's argv: `[command, ...args]`. Defaults to re-running this CLI. */
   command: string[];
   write?: (s: string) => void;
-  /**
-   * Which engine the supervised verb runs. Like the guarantee's, it decides only
-   * the arm where an issue has no record of either engine; wherever a record
-   * exists the record decides. Omitted is `"classic"`.
-   */
-  engine?: ProjectionEngine;
   /**
    * @internal Test-only. Starts the child from `opts.command` and returns the
    * handle; the default is this module's own `spawn` with the shipped env and
@@ -248,12 +242,8 @@ export function proseLinesBefore(lines: string[], index: number): string {
  * projection, and a lean run writes `.pi/lean-state/`, so the copy could only
  * ever answer `not-started` for it. Both call sites now ask the same function.
  */
-async function projectFromState(
-  repoRoot: string,
-  issues: number[],
-  engine: ProjectionEngine,
-): Promise<IssueResult[]> {
-  return projectIssuesFromRecords(repoRoot, issues, engine);
+async function projectFromState(repoRoot: string, issues: number[]): Promise<IssueResult[]> {
+  return projectIssuesFromRecords(repoRoot, issues);
 }
 
 /** Run `work` in a child and return the exit code to use. */
@@ -326,7 +316,7 @@ export async function superviseWork(opts: SuperviseOptions): Promise<number> {
       ? `died with ${exit.signal}`
       : `exited ${exit.code} without a result`;
   const message = `the runner process ${how}; each issue is projected from its state file`;
-  const results = await projectFromState(opts.repoRoot, opts.issues, opts.engine ?? "classic");
+  const results = await projectFromState(opts.repoRoot, opts.issues);
   if (opts.json) {
     const doc = resultDocument(
       { exitCode: EXIT.crash, results, error: { code: "crash", message } },

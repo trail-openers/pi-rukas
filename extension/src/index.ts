@@ -28,7 +28,6 @@ import { registerProviderEnvOverrides } from "./provider-env.ts";
 import { registerQuestionTool } from "./question-tool.ts";
 import { registerResearchTool } from "./research-tool.ts";
 import { warnIfRetryConfigTooLow } from "./retry-config-check.ts";
-import { registerCheckReviewCapTool } from "./review-cap.ts";
 import { pruneOldRuns, registerRunsCommand } from "./runs.ts";
 import { registerSandboxFsGuard } from "./sandbox-fs-guard.ts";
 import * as sessionAutosave from "./session-autosave.ts";
@@ -85,7 +84,6 @@ export default async function (pi: ExtensionAPI) {
   registerDispatchStatusTool(pi);
   registerDispatchPeekTool(pi);
   registerDispatchSteerTool(pi);
-  registerCheckReviewCapTool(pi);
   registerAdversarialTool(pi);
   registerLensReviewTool(pi);
   registerCommands(pi);

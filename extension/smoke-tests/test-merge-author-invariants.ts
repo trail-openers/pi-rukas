@@ -120,28 +120,27 @@ function stripComments(text: string): string {
 
 // --------------------------------------------------- the driver/lean wiring reads the file
 {
-	// Structural: the driver and the guard reach the SAME function, so the rule cannot
+	// Structural: the guard and lean reach the SAME function, so the rule cannot
 	// be implemented twice and drift. Lean's wiring is proven by behaviour instead:
 	// test-lean-land-author-opt-in.ts drives the real `landDeps()` against a real clone.
-	const driver = await Bun.file(
-		new URL("../src/work-driver-merged.ts", import.meta.url),
-	).text();
 	const land = await Bun.file(
 		new URL("../src/lean/land.ts", import.meta.url),
 	).text();
 	const guard = await Bun.file(
 		new URL("../src/merge-guard.ts", import.meta.url),
 	).text();
+	const authorModule = await Bun.file(
+		new URL("../src/merge-guard-author.ts", import.meta.url),
+	).text();
 	assert(
-		driver.includes("heldForMergeAuthor") && driver.includes("authorGate"),
-		"the driver's merged step consults the shared gate",
+		authorModule.includes("heldForMergeAuthor"),
+		"the merge-author module consults the shared gate",
 	);
 	assert(
 		guard.includes("guardMergeAuthorRefusal"),
 		"the hand-run guard consults the same gate through the hook",
 	);
 	for (const [name, text] of [
-		["driver", driver],
 		["land", land],
 	] as const) {
 		assert(

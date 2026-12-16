@@ -1,15 +1,15 @@
 #!/usr/bin/env bun
 /**
- * #2837 — `work` means lean. The roster, the flags it publishes and the entry it
- * reaches are one contract, and this file pins each of its three parts:
+ * #2837 / #2950 — `work` means lean and is the ONLY work verb. The roster, the
+ * flags it publishes and the entry it reaches are one contract, and this file
+ * pins each of its three parts:
  *
- *   - `SUBCOMMANDS` registers `work`, `work-lean` (the SAME entry, the SAME flags)
- *     and `work-classic` (the classic path `work` ran before this change);
- *   - `--capabilities` publishes the lean flag list for `work` and `work-lean`, the
- *     classic list for `work-classic`, and the version of the capabilities object
- *     moves because a verb key was added;
+ *   - `SUBCOMMANDS` registers `work` and `work-lean` (the SAME entry, the SAME
+ *     flags) and no classic verb: the classic driver is deleted;
+ *   - `--capabilities` publishes the lean flag list for `work` and `work-lean`,
+ *     no classic verb key, and the exit-code contract no longer publishes 20/21;
  *   - the headless verb and the `/work` slash command both reach the lean engine
- *     entry (`runWorkLean`), and the classic slash command is still registered.
+ *     entry (`runWorkLean`), and no classic slash command is registered.
  *
  * The flag expectations are derived from the exported constants — never copied
  * literals — because a copied list passes while the published list drifts.
@@ -18,11 +18,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   CAPABILITIES_VERSION,
-  WORK_CLASSIC_FLAGS,
+  HEADLESS_FEATURES,
   buildCapabilities,
 } from "../src/headless/capabilities.ts";
-import { HEADLESS_FEATURES } from "../src/headless/capabilities.ts";
-import { SUBCOMMANDS, parseHeadlessArgs } from "../src/headless/cli.ts";
+import { SUBCOMMANDS } from "../src/headless/cli.ts";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { WORK_LEAN_FLAGS } from "../src/headless/work-lean.ts";
@@ -41,12 +40,15 @@ function assert(cond: boolean, msg: string) {
 }
 const sorted = (xs: string[]): string[] => [...xs].sort();
 
-// ── The roster: three work verbs, and nothing else gained.
+// ── The roster: the two lean verbs, and no classic verb gained back.
 assert(
   Object.hasOwn(SUBCOMMANDS, "work") && Object.hasOwn(SUBCOMMANDS, "work-lean"),
   "SUBCOMMANDS registers both `work` and `work-lean`",
 );
-assert(Object.hasOwn(SUBCOMMANDS, "work-classic"), "SUBCOMMANDS registers `work-classic`");
+assert(
+  !Object.hasOwn(SUBCOMMANDS, "work-classic"),
+  "SUBCOMMANDS registers no `work-classic` (#2950 — the classic driver is deleted)",
+);
 assert(
   SUBCOMMANDS.work === SUBCOMMANDS["work-lean"],
   "`work` and `work-lean` dispatch the identical entry",
@@ -67,45 +69,25 @@ assert(
   JSON.stringify(caps.verbs["work-lean"].flags) === JSON.stringify([...WORK_LEAN_FLAGS]),
   '`verbs["work-lean"].flags` is the live WORK_LEAN_FLAGS',
 );
+assert(!("work-classic" in caps.verbs), 'no "work-classic" key in `verbs`');
 assert(
-  JSON.stringify(caps.verbs["work-classic"].flags) === JSON.stringify([...WORK_CLASSIC_FLAGS]),
-  '`verbs["work-classic"].flags` is the live WORK_CLASSIC_FLAGS',
-);
-assert(
-  JSON.stringify([...WORK_CLASSIC_FLAGS]) ===
-    JSON.stringify(["--restart", "--continue-pr", "--json", "--timeout"]),
-  "WORK_CLASSIC_FLAGS keeps the four values WORK_FLAGS carried",
-);
-assert(
-  CAPABILITIES_VERSION === 3 && caps.schemaVersion === 3,
-  `CAPABILITIES_VERSION is 3 for the new verbs key (got ${CAPABILITIES_VERSION})`,
+  CAPABILITIES_VERSION === 4 && caps.schemaVersion === 4,
+  `CAPABILITIES_VERSION is 4 for the removed classic verb key (got ${CAPABILITIES_VERSION})`,
 );
 const capsSource = readFileSync(
   path.resolve(import.meta.dirname, "..", "src", "headless", "capabilities.ts"),
   "utf8",
 );
 assert(
-  /export const WORK_CLASSIC_FLAGS =/.test(capsSource) &&
-    !/export const WORK_FLAGS =/.test(capsSource),
-  "the classic constant is named WORK_CLASSIC_FLAGS and no WORK_FLAGS remains",
+  !/WORK_CLASSIC_FLAGS/.test(capsSource),
+  "no WORK_CLASSIC_FLAGS constant remains in capabilities.ts",
 );
 assert(
-  /verbs:/.test(capsSource) && /"work-classic":/.test(capsSource),
-  "the verbs type and literal carry the `work-classic` key",
+  !/work-classic/.test(capsSource),
+  "capabilities.ts carries no classic verb key or constant (migration note: CHANGELOG and docs)",
 );
 
-// ── The lean features are unchanged in meaning (AC5).
-assert(
-  caps.features.workLeanVerb === true && HEADLESS_FEATURES.workLeanVerb === true,
-  "features.workLeanVerb stays true while any verb dispatches the lean engine",
-);
-assert(
-  caps.features.workLeanResultSchema === RESULT_SCHEMA_VERSION && RESULT_SCHEMA_VERSION === 5,
-  "features.workLeanResultSchema stays RESULT_SCHEMA_VERSION (5)",
-);
-
-// ── Decision (i): the PUBLISHED exit-code set of `work` is {0,10,11,30,40}.
-// 20 and 21 belong to `work-classic` alone until the signal ticket lands, and
+// ── The published exit-code set no longer carries the classic signal codes.
 // `EXIT_CODES` (lean/machine.ts) is the engine's own table: its three terminal
 // codes plus this verb's two refusals and its crash are the whole published set.
 {
@@ -118,26 +100,18 @@ assert(
     EXIT.refused === 40 && EXIT.crash === 30,
     "the verb adds 40 (refusal) and 30 (crash) to the engine's three",
   );
-  // 20 (aborted) and 21 (interrupted) come only from `runHeadless`'s signal
-  // contract, which the lean verb never calls: the head is that no lean module
-  // names either code, and the classic runner is the only producer.
   assert(
-    EXIT.aborted === 20 && EXIT.interrupted === 21,
-    "exit 20/21 exist in the contract and belong to the classic verb",
+    !("aborted" in EXIT) && !("interrupted" in EXIT),
+    "the contract publishes no aborted/interrupted code (20/21 left with the classic driver)",
   );
-  for (const file of ["work-lean.ts", "work-answer.ts", "work-lean-result.ts"]) {
-    const src = readFileSync(
-      path.resolve(import.meta.dirname, "..", "src", "headless", file),
-      "utf8",
-    );
-    assert(
-      !/\bEXIT\.(aborted|interrupted)\b/.test(src),
-      `${file} produces no aborted/interrupted code — 20/21 are reachable only through work-classic`,
-    );
-  }
+  assert(
+    !Object.values(EXIT).includes(20 as never) && !Object.values(EXIT).includes(21 as never),
+    "no published code is 20 or 21",
+  );
 }
 
-// ── Decision (i): the producer of 40 a test can drive — the multi-issue refusal.
+// ── The producer of 40 a test can drive — the multi-issue refusal, which names
+// only the lean call form and no dead verb.
 {
   const r = await runVerb("work", ["7", "8"], REPO, (_argv, ctx) =>
     runWorkLeanVerb(["7", "8"], ctx, async () => {
@@ -149,11 +123,14 @@ assert(
     (r.doc.error as { code?: string } | undefined)?.code === "bad-arguments",
     `the multi-issue refusal carries error.code bad-arguments (${JSON.stringify(r.doc.error)})`,
   );
+  const message = String((r.doc.error as { message?: string } | undefined)?.message ?? "");
   assert(
-    String((r.doc.error as { message?: string } | undefined)?.message ?? "").includes(
-      "work-classic",
-    ),
-    "the refusal names work-classic as the verb that takes several issues",
+    !message.includes("work-classic"),
+    `the multi-issue refusal names no dead verb (got ${JSON.stringify(message)})`,
+  );
+  assert(
+    message.includes("once per issue"),
+    "the multi-issue refusal names the lean call: run the engine once per issue",
   );
   assert(
     r.doc.schemaVersion === RESULT_SCHEMA_VERSION && Array.isArray(r.doc.issues),
@@ -161,21 +138,19 @@ assert(
   );
 }
 
-// ── #2982: the two flags `work-classic` carried are now the lean verb's own.
+// ── #2982: the two flags the classic verb carried are the lean verb's own.
 // They are published in `WORK_LEAN_FLAGS`, and each reaches its OWN path — not
-// the classic parser and not an unknown-flag refusal. `--restart` reaches the
-// engine (a fresh attempt superseding a finished record); `--continue-pr` is the
-// entry path and must NOT drive the engine. Observed red: reverting either flag
-// to the old unknown-flag refusal makes `work 7 --restart` exit 40 with
-// `bad-arguments` and makes `--continue-pr` reach the engine, which is the shape
-// these assertions exist to refuse.
+// an unknown-flag refusal. `--restart` reaches the engine (a fresh attempt
+// superseding a finished record); `--continue-pr` is the entry path and must NOT
+// drive the engine. Observed red: reverting either flag to the unknown-flag
+// refusal makes `work 7 --restart` exit 40 with `bad-arguments` and makes
+// `--continue-pr` reach the engine, which is the shape these assertions refuse.
 {
   assert(
     WORK_LEAN_FLAGS.includes("--restart" as never) &&
       WORK_LEAN_FLAGS.includes("--continue-pr" as never),
     "--restart and --continue-pr are published in WORK_LEAN_FLAGS (#2982)",
   );
-  // `--restart` reaches the engine: a run started (no record) and stamped its code.
   let restartReached = false;
   const rr = await runVerb("work", ["7", "--restart"], REPO, (argv, ctx) =>
     runWorkLeanVerb(argv, ctx, async () => {
@@ -205,8 +180,6 @@ assert(
     restartReached && rr.code === 10,
     `\`work 7 --restart\` reaches the engine and takes its code (reached=${String(restartReached)}, code ${rr.code})`,
   );
-  // `--continue-pr` is the entry path: the engine is NOT driven; the refresh's own
-  // document answers. A stubbed adopt returns a landed refresh.
   let cpEngineRan = false;
   let cpDoc: Record<string, unknown> | undefined;
   {
@@ -236,15 +209,10 @@ assert(
     cpEntry !== undefined && cpEntry.continuedPr !== undefined,
     "the --continue-pr answer carries the additive continuedPr field",
   );
-  // The bridge still parses both classic flags.
-  const classic = parseHeadlessArgs(["7", "--restart", "--continue-pr"]);
-  assert(
-    !("error" in classic) && classic.restart && classic.continuePr && classic.issues[0] === 7,
-    `\`work-classic 7 --restart --continue-pr\` still parses (got ${JSON.stringify(classic)})`,
-  );
 }
 
-// ── The headless verb and the slash command both reach the lean entry.
+// ── The headless verb and the slash command both reach the lean entry, and no
+// classic wiring remains anywhere along the path.
 {
   const cliSource = readFileSync(
     path.resolve(import.meta.dirname, "..", "src", "headless", "cli.ts"),
@@ -254,14 +222,7 @@ assert(
     /work:\s*runWorkLeanVerb/.test(cliSource) && /"work-lean":\s*runWorkLeanVerb/.test(cliSource),
     "cli.ts maps `work` and `work-lean` to runWorkLeanVerb",
   );
-  assert(
-    /"work-classic":\s*runWorkClassicVerb/.test(cliSource),
-    "cli.ts maps `work-classic` to the classic verb entry",
-  );
-  // The dispatch shape is part of the roster: the two lean verbs go to the lean
-  // composition and NOTHING else may go through it, or a plain verb would gain
-  // a supervisor no one asked for. The roster test for the arms themselves is
-  // `test-headless-lean-supervision.ts`; this pins the wiring in the dispatcher.
+  assert(!/work-classic/.test(cliSource), "cli.ts carries no classic verb wiring");
   assert(
     /verb === "work" \|\| verb === "work-lean"/.test(cliSource) &&
       /return runLeanVerb\(/.test(cliSource),
@@ -276,14 +237,14 @@ assert(
     path.resolve(import.meta.dirname, "..", "src", "commands.ts"),
     "utf8",
   );
+  assert(
+    !/work-classic/.test(commandsSource),
+    "commands.ts registers no classic slash command and carries no classic description",
+  );
   const leanSource = readFileSync(
     path.resolve(import.meta.dirname, "..", "src", "lean", "command-work-registration.ts"),
     "utf8",
   );
-  // #2932 — the classic-flag rule moved to the leaf both lean entries share
-  // (`lean/classic-flags.ts`), so the agent-callable start judges its arguments
-  // by the same list and answers with the same sentence. Two copies of the list
-  // is how one entry began accepting what the other refused.
   const classicFlagsSource = readFileSync(
     path.resolve(import.meta.dirname, "..", "src", "lean", "classic-flags.ts"),
     "utf8",
@@ -297,17 +258,11 @@ assert(
       /const CLASSIC_ONLY = \["--restart", "--merge", "--allow-protected"\]/.test(
         classicFlagsSource,
       ),
-    "the lean work registration registers /work and /work-lean and refuses the classic flags (the rule and the refusal sentence live in lean/classic-flags.ts)",
+    "the lean work registration registers /work and /work-lean and refuses the removed flags (the rule and the refusal sentence live in lean/classic-flags.ts)",
   );
   assert(
-    /name === "work-classic"/.test(commandsSource) && /case "work-classic":/.test(commandsSource),
-    "commands.ts registers the classic slash command and its own description",
-  );
-  assert(
-    /runWorkDriver/.test(
-      readFileSync(path.resolve(import.meta.dirname, "..", "src", "work-entry.ts"), "utf8"),
-    ),
-    "the classic driver source is not deleted (work-entry still runs runWorkDriver)",
+    !/work-classic/.test(classicFlagsSource),
+    "the refusal sentence names no dead verb — every refusal names only the lean call",
   );
 }
 

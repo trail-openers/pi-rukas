@@ -308,7 +308,7 @@ export function hasCaptureFailure(state: WorkState): boolean {
 
 /**
  * #1093 — the operator's checkout, read once per /work invocation by the queue
- * before any group starts (`runWorkQueue`). Undefined when the read fails; the
+ * before any group starts. Undefined when the read fails; the
  * per-cycle stamp then falls back to its own locked capture.
  */
 export async function captureInvocationStartRef(repoRoot: string): Promise<string | undefined> {

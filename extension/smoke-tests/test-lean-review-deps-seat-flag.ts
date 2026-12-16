@@ -32,6 +32,10 @@ const RESULT: DispatchResult = {
 
 // The mock is installed before the module is imported, so `reviewDeps`'s own `import` of
 // `spawn.ts` resolves to this — the seam the row is about, with no Pi and no token.
+// It declares EVERY export a transitive static import of spawn.ts names (`makeRunId`,
+// `buildChildArgs`, `buildCwdHint`): bun's `mock.module` replaces the module record
+// wholesale, so an export the mock omits is a load-time SyntaxError for any importer
+// that names it (test-lens-kill-ledger.ts documents the same bun constraint).
 const { mock } = await import("bun:test");
 mock.module("../src/spawn.ts", () => ({
   spawnSpecialist: async (_spec: unknown, opts: SpawnOptions = {}) => {
@@ -39,6 +43,9 @@ mock.module("../src/spawn.ts", () => ({
     handed = opts;
     return RESULT;
   },
+  makeRunId: () => "run-seat-flag",
+  buildChildArgs: () => [],
+  buildCwdHint: (cwd: string | undefined) => cwd ?? "",
 }));
 const { reviewDeps } = await import("../src/lean/review-deps.ts");
 

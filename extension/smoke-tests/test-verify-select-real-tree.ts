@@ -178,10 +178,12 @@ assert(
     floor.alwaysRun.length === ign.alwaysRun.length,
     "the always-run half of both selections is the same computed set",
   );
-  // A shell helper selects the tests that quote its exact path.
+  // A shell helper selects the tests that quote its exact path. The former
+  // namer was `test-verify-select-hardening.ts`, deleted with its classic
+  // subjects; the surviving namers quote the loop by repo path.
   const loop = sel(["smoke-tests/lib/verify-loop.sh"]);
   assert(
-    loop.mode === "selected" && loop.tests.includes("smoke-tests/test-verify-select-hardening.ts"),
+    loop.mode === "selected" && loop.tests.includes("smoke-tests/test-verify-cmd-timing-ceiling.ts"),
     `the verify-loop helper selects the tests that reference it (${loop.mode}/${loop.fallbackReason ?? "-"}, ${loop.tests.length} selected)`,
   );
 }

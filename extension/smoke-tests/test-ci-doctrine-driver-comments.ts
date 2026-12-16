@@ -55,11 +55,7 @@ function assert(cond: boolean, msg: string): void {
 }
 
 /** Driver modules whose prose describes the CI wait that #2333 changed. */
-const DRIVER_FILES = [
-  "extension/src/work-driver-stepback-ci.ts",
-  "extension/src/work-driver-ci-wait-brief.ts",
-  "extension/src/dispatch.ts",
-];
+const DRIVER_FILES = ["extension/src/dispatch.ts"];
 
 for (const rel of DRIVER_FILES) {
   const text = readFileSync(path.join(ROOT, rel), "utf8");
@@ -112,15 +108,6 @@ for (const rel of DRIVER_FILES) {
   assert(
     absent.step === "develop",
     `an absent marker is the failure path: ci-status{failure} routes to "${String(absent.step)}"`,
-  );
-
-  const briefSrc = readFileSync(
-    path.join(ROOT, "extension/src/work-driver-ci-wait-brief.ts"),
-    "utf8",
-  );
-  assert(
-    !/has no `?pending`? arm/i.test(briefSrc),
-    "work-driver-ci-wait-brief.ts: does not claim the router has no `pending` arm (routeCiTier has one)",
   );
 }
 

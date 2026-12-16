@@ -136,20 +136,18 @@ const cmdCtx = (notices: string[]) => ({
 });
 
 // ── 1. The headless verbs: `work` and `work-lean` ARE the lean verb entry, and
-// `work-classic` is a distinct entry that is not it.
+// no classic verb exists any more (#2950).
 assert(
   SUBCOMMANDS.work === runWorkLeanVerb && SUBCOMMANDS["work-lean"] === runWorkLeanVerb,
   "the headless `work` and `work-lean` verbs both dispatch runWorkLeanVerb",
 );
 assert(
-  SUBCOMMANDS["work-classic"] !== runWorkLeanVerb,
-  "`work-classic` is not the lean entry — it is the classic path",
+  SUBCOMMANDS["work-classic"] === undefined,
+  "SUBCOMMANDS has no `work-classic` entry — the classic driver is deleted (#2950)",
 );
 assert(
-  // #2932 — the classic bridge names no tool: the agent-callable start runs lean,
-  // so the refusal for a child's `work-classic` call says the route names nothing.
-  DRIVER_ROUTES["work-classic"] === "",
-  "`work-classic` names no agent-callable tool (the classic driver is operator-typed only)",
+  !("work-classic" in DRIVER_ROUTES),
+  "DRIVER_ROUTES routes no `work-classic` verb (the child guard cannot refuse a verb that does not exist)",
 );
 assert(
   typeof runWorkLean === "function",
@@ -178,7 +176,8 @@ assert(
 }
 
 // ── 3. The slash commands. /work and /work-lean are registered over the lean
-// entry; /work refuses each classic-only flag by name and names /work-classic.
+// entry; /work refuses each removed flag by name, says the flag no longer
+// exists, and names only the lean call form.
 {
   const { pi } = fakePi();
   registerWorkLeanCommand(pi as never);
@@ -188,9 +187,9 @@ assert(
   assert(
     work !== undefined &&
       lean !== undefined &&
-      (work.description ?? "").includes("/work-classic") &&
+      !(work.description ?? "").includes("work-classic") &&
       (lean.description ?? "").includes("lean"),
-    "both descriptions name the lean engine, and /work's points the classic flags at /work-classic",
+    "both descriptions name the lean engine, and neither points anywhere at the deleted verb",
   );
 
   for (const flag of ["--restart", "--merge", "--allow-protected"]) {
@@ -202,8 +201,9 @@ assert(
     const seen: string[] = [];
     await work!.handler(`7 ${flag} x`, cmdCtx(seen));
     assert(
-      seen.some((m) => m.includes("/work-classic") && m.includes(flag)),
-      `/work ${flag} is refused with a message naming /work-classic (got ${JSON.stringify(seen)})`,
+      seen.some((m) => m.includes(flag) && m.includes("no longer exists") && m.includes("run /work ")) &&
+        !seen.some((m) => m.includes("work-classic")),
+      `/work ${flag} is refused, says the flag no longer exists, and names only /work (got ${JSON.stringify(seen)})`,
     );
     assert(
       !seen.some((m) => m.includes("is not a /work argument")),
@@ -243,8 +243,8 @@ assert(
       `/work ${token} is judged token by token, so the unknown word is named as itself (got ${JSON.stringify(seen)})`,
     );
     assert(
-      !seen.some((m) => m.includes(" belongs to the classic driver")),
-      `/work ${token} is not refused as a classic flag it merely contains (got ${JSON.stringify(seen)})`,
+      !seen.some((m) => m.includes("no longer exists")),
+      `/work ${token} is not refused as a removed flag it merely contains (got ${JSON.stringify(seen)})`,
     );
     assert(spy.calls.length === 0, `/work ${token} called no engine`, spy.calls);
   }
@@ -287,25 +287,17 @@ assert(
   );
   assert(
     pi.commands["work-classic"] === undefined,
-    "registerWorkLeanCommand does not register /work-classic — commands.ts owns the bridge",
+    "registerWorkLeanCommand registers no /work-classic — the verb is deleted (#2950)",
   );
 }
 
-// ── 4. /work-classic is registered, and its parser still takes the classic flags.
+// ── 4. The full command roster registers no classic verb either.
 {
-  const { pi, notices } = fakePi();
+  const { pi } = fakePi();
   registerCommands(pi as never);
-  const classic = pi.commands["work-classic"];
-  assert(classic !== undefined, "`/work-classic` is a registered slash command");
   assert(
-    (classic?.description ?? "").toLowerCase().includes("classic"),
-    `its description says it is the classic driver (${JSON.stringify(classic?.description)})`,
-  );
-  await classic!.handler("7 8 --restart --continue-pr", cmdCtx(notices));
-  await new Promise((r) => setTimeout(r, 50));
-  assert(
-    !notices.some((m) => /unknown argument|usage:/i.test(m)),
-    `the classic parser still takes its own flags (notices: ${JSON.stringify(notices.slice(0, 3))})`,
+    pi.commands["work-classic"] === undefined,
+    "commands.ts registers no /work-classic command (#2950 — the only work verb is /work)",
   );
 }
 

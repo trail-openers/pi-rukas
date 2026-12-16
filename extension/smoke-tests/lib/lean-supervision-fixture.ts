@@ -280,7 +280,7 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
               // THIS invocation: `dyingChild` throws unless the document on the
               // stream carries exactly that `issues[]`, so this arm cannot be
               // satisfied by a canned, synthesized or stale answer.
-              return projectIssuesFromRecords(o.repoRoot, o.issues, o.engine ?? "classic")
+              return projectIssuesFromRecords(o.repoRoot, o.issues)
                 .then((expected) =>
                   dyingChild({
                     repoRoot: o.repoRoot,
@@ -288,7 +288,6 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
                     json: o.json,
                     write,
                     expected,
-                    ...(o.engine === undefined ? {} : { engine: o.engine }),
                   }),
                 )
                 .then((seen) => {

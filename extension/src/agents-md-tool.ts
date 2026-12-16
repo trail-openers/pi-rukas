@@ -38,8 +38,8 @@ import {
 } from "./agents-md/agents-md.ts";
 import { type AgentFacts, agentFactsToDetectedFacts } from "./agents-md/detect.ts";
 import type { AgentOverride, OperatorAnswers, ScaffoldOpts } from "./agents-md/scaffold.ts";
+import { resolveRepoRoot } from "./repo-root.ts";
 import { trace } from "./trace.ts";
-import { resolveRepoRoot } from "./work-entry.ts";
 
 export function registerAgentsMdTools(pi: ExtensionAPI) {
   pi.registerTool({

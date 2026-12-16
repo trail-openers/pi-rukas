@@ -76,7 +76,7 @@ export function terminalProviderClass(
  * `providerMessage` when the stream was severed at the same moment (#1798
  * round 1), and the kill branches all returned before that field was read — so
  * a fixer killed at its bound by a spend-cap 429 classified
- * `self-killed:timeout`, `isSystemicFailure` (work-queue.ts) saw a non-provider
+ * `self-killed:timeout`, `isSystemicFailure` saw a non-provider
  * cause and let the remaining groups start, and each of them met the same cap.
  *
  * ROUND 4 — WHAT THE OVERRIDE IS ALLOWED TO READ. Round 3 applied it on ANY

@@ -25,7 +25,12 @@
 import path from "node:path";
 import { execp } from "./exec.ts";
 import { scrubGitLocation } from "./git-env.ts";
-import { hardenedGitArgv } from "./work-driver-fix-pass-strays-target.ts";
+
+/** Git argv with hooks and the filesystem monitor disabled, so a driver-run
+ *  write cannot be intercepted by a checkout's hooks or slowed by a monitor. */
+function hardenedGitArgv(args: readonly string[]): string[] {
+  return ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args];
+}
 
 export type DevelopBranchOutcome =
   /** Nothing to do: on a branch already, not a linked worktree, or not a repository. */

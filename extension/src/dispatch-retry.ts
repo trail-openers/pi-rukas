@@ -4,7 +4,7 @@
  * The #366/#433 fault taxonomy knows that a 429 stating a 59-second delay is a
  * burst worth waiting out, and that one stating 24 hours is a quota window that
  * waiting cannot fix. That knowledge was reachable only from the compiled
- * `/work` driver (`work-driver-step-router.ts`, `work-queue.ts`).
+ * `/work` driver (`work-driver-step-router.ts`).
  * `dispatch_specialist` and `dispatch_parallel` had no retry at all.
  *
  * Measured on one `/research` run: four parallel `explore` children, all four

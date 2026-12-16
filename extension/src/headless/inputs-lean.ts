@@ -23,8 +23,7 @@ import { type HostInput, flag, input, ms } from "./entry.ts";
 export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // Default OFF, on only at `1`: a repo with neither `.pi/work.json` nor `.pi/verify-cmd`
   // gets verify tiers detected at the base (pytest, or a package.json test script) instead
-  // of `ready`'s setup refusal — the refusal a host's driver fallback keys on. The shared
-  // loader also hands it to classic /work's command-criteria tier. The reader is
+  // of `ready`'s setup refusal — the refusal a host's driver fallback keys on. The reader is
   // `leanDetectVerifyEnabled` in lean/config-detect.ts.
   flag("LEAN_DETECT_VERIFY", false),
   // Whether the direct attempt's OWN green certifies the head it delivered — the rule lives in

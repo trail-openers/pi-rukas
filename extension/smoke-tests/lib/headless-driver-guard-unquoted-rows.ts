@@ -53,7 +53,6 @@ export function unquotedPayloadRows(): RefuseRow[] {
   const rows: RefuseRow[] = [];
   for (const [verb, arg] of [
     ["work", "5"],
-    ["work-classic", "5"],
     ["plan", "4"],
   ] as const) {
     for (const [wrapperLabel, wrapper] of UNQUOTED_WRAPPERS) {

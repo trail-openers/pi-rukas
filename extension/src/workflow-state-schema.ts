@@ -4,10 +4,9 @@
  */
 
 import type { Verdict } from "./lens-review.ts";
-import type { ContinuedPr } from "./work-driver-continue-pr-state.ts";
-import type { NormalisedSpec } from "./work-driver-intent.ts";
-import type { CapEvidence, CapedPartialState } from "./workflow-state-cap.ts";
 import type { WorkEvent, WorkStep } from "./workflow-state-events.ts";
+
+import type { NormalisedSpec } from "./work-driver-intent.ts";
 import type { PipelineStateReviewTail } from "./workflow-state-schema-lens-fix.ts";
 // #679/#728 — workstream shape + consolidation record, split for the 500-line gate.
 // Re-exported so existing importers keep their paths.
@@ -21,6 +20,7 @@ export type { ConvergeEvidence } from "./workflow-state-schema-converge.ts";
 // #814 — FenceViolation lives with the other verifyEvidence shapes.
 export type { FenceViolation } from "./workflow-state-schema-verify.ts";
 import type { ConsolidationCompleteness } from "./workflow-state-schema-consolidation-completeness.ts";
+import type { ContinuedPr } from "./workflow-state-schema-continued-pr.ts";
 import type { ConvergeEvidence } from "./workflow-state-schema-converge.ts";
 // #861 / #1167 — `PlanQualityReason` and `PlanUnfenceSummary` live in the
 // plan-quality fragment (the 500-line cap); re-exported here so importers of
@@ -53,6 +53,7 @@ import type { IncompleteConsolidation } from "./workflow-state-consolidation.ts"
 /** Current schema version. Bump on breaking changes. */
 export const WORK_STATE_SCHEMA_VERSION = 1 as const;
 
+import type { CapEvidence, CapedPartialState } from "./workflow-state-cap.ts";
 export type { CapedPartialState, CapEvidence } from "./workflow-state-cap.ts";
 export { WORK_STEPS } from "./workflow-state-events.ts";
 
@@ -394,9 +395,9 @@ export interface PipelineState extends IssueClosedState, PipelineStateReviewTail
     unreadable?: string[];
   };
   /**
-   * Epoch ms when the 90-min wall-clock cap was started. Persists across
-   * Pi restarts — the cap-state accessor (review-cap.ts) reads this on
-   * boot to restore in-memory timers.
+   * Epoch ms when the 90-min review-loop wall clock was started. Persists
+   * across Pi restarts so the cap checks and every rendered cap line read the
+   * same clock a resume saw before it.
    */
   reviewCapStartedAt?: number;
   /** #1238 — the caller's whole-cycle deadline as an absolute epoch ms, so a

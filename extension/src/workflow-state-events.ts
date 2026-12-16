@@ -5,7 +5,19 @@
  * live in the `workflow-state-events-*.ts` leaves; this file only assembles them.
  */
 import type { DispatchUsage } from "./types.ts";
-import type { DevelopCrashFragment } from "./work-develop-crash.ts";
+
+/** One crashed develop pass, as recorded on its `branch-completed` event.
+ *  Lives with the event shape so the event vocabulary needs no driver import. */
+export type DevelopCrashFragment = {
+  /** The child's exit code, when it exited. Absent when it never did. */
+  exitCode?: number | null;
+  /** How much of the worktree the driver could read after the death. */
+  tree: "dirty" | "committed" | "empty" | "unreadable" | "no-commits";
+  /** Paths left uncommitted, for the `dirty` reading. */
+  paths?: string[];
+  /** Why the pass died, in one line. */
+  reason: string;
+};
 import type { FixerBoundSource } from "./work-driver-fixer-bound.ts";
 import type { IssueCommentsEvent } from "./work-driver-issue-comments.ts";
 import type { AdversarialEventFragment } from "./workflow-state-events-adversarial.ts";

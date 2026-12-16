@@ -16,7 +16,8 @@
  *     `- [CRITICAL] [RESOLVED] …`), or after the topic followed by a separator and the
  *     answer (`- [CRITICAL] topic [RESOLVED] - answer`; `–`, `—` or `:` also separate).
  *     `**[RESOLVED]**` does not count and parks.
- *     Answer the point in the issue body, then re-run with `/work N --restart`.
+ *     Answer the point in the issue body, then re-run the lean `/work` (a
+ *     terminal record restarts with `--restart`).
  *     `[RESOLVED]` is matched CASE-SENSITIVELY by design: `[resolved]` is emphasis-free
  *     markup an author could reach by accident, and only the exact machine-written token
  *     the writer emits counts as an answer — a near-miss keeps the point gating.

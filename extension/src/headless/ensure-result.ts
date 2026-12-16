@@ -24,7 +24,7 @@
 import { type ResourceReport, resourceReport } from "../resource-budget.ts";
 import { readBuildCommit, readBuildVersion } from "./build.ts";
 import { EXIT } from "./exit-code.ts";
-import { type ProjectionEngine, projectIssuesFromRecords } from "./lean-crash-projection.ts";
+import { projectIssuesFromRecords } from "./lean-crash-projection.ts";
 import { ERROR_PREFIX, type IssueResult, SUMMARY_PREFIX, resultDocument } from "./result.ts";
 
 /**
@@ -48,20 +48,17 @@ export interface RunOutcome {
 }
 
 /**
- * Each issue as its own engine's record shows it; a non-terminal state exits 30.
+ * Each issue as the lean record shows it; a non-terminal state exits 30.
  *
- * The engine is decided PER ISSUE by which record exists (`lean-crash-projection.ts`),
- * so `wedgedRun` — the only caller that has no verb to ask — inherits the choice
- * rather than assuming the classic driver wrote `.pi/work-state/`. `engine` says
- * which verb this process was asked to run, and it decides only the arm where
- * neither record exists: the classic path stays byte-identical for `work-classic`.
+ * The lean engine is the only driver, so `wedgedRun` — the only caller with no
+ * verb to ask — reads the same single record the supervisor's crash arm reads
+ * (`lean-crash-projection.ts`); neither ever assumes a run wrote `.pi/work-state/`.
  */
 export async function projectFromStateFiles(
   repoRoot: string,
   issues: number[],
-  engine: ProjectionEngine = "classic",
 ): Promise<IssueResult[]> {
-  return projectIssuesFromRecords(repoRoot, issues, engine);
+  return projectIssuesFromRecords(repoRoot, issues);
 }
 
 /**
@@ -73,9 +70,8 @@ export async function wedgedRun(
   repoRoot: string,
   issues: number[],
   reason: string,
-  engine: ProjectionEngine = "classic",
 ): Promise<RunOutcome> {
-  const results = await projectFromStateFiles(repoRoot, issues, engine);
+  const results = await projectFromStateFiles(repoRoot, issues);
   return {
     exitCode: EXIT.crash,
     results,
@@ -188,14 +184,6 @@ export interface ResultGuaranteeOpts {
    */
   repoRoot: string | (() => string | Promise<string>);
   issues: number[];
-  /**
-   * Which engine this process was asked to run. It decides only the wedge and
-   * crash arms where an issue has NO record of either engine — the state file a
-   * person is pointed at. Where a record exists, that record picks the engine.
-   * Omitted is `"classic"`, the bridge's answer, so a classic run's bytes are
-   * unchanged.
-   */
-  engine?: ProjectionEngine;
   /** stdout sink; injectable so the offline test observes the stream. */
   write: (s: string) => void;
   /**
@@ -255,7 +243,7 @@ export async function withResultGuarantee(opts: ResultGuaranteeOpts): Promise<nu
     return EXIT.crash;
   }
   const repoRoot = await (typeof opts.repoRoot === "function" ? opts.repoRoot() : opts.repoRoot);
-  const run = await wedgedRun(repoRoot, opts.issues, reason, opts.engine ?? "classic");
+  const run = await wedgedRun(repoRoot, opts.issues, reason);
   write(formatResultDocument(run, opts.json));
   // A driver that settles later is abandoned: nothing it returns can be printed
   // now, and its locks / groups are released by cli.ts's exit path.

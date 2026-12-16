@@ -17,7 +17,7 @@
  * absent-on-old-state-files by the same rule, so moving them is additive — the
  * schema version stays 1.
  */
-import type { ProvenanceDisclosure } from "./work-driver-verify-develop-provenance.ts";
+import type { ProvenanceDisclosure } from "./work-driver-verify-develop-provenance-disclosure.ts";
 import type { VerifyAttributionRecord } from "./work-driver-verify-shared.ts";
 import type { GatePass, WorkstreamGreen } from "./workflow-state-schema-gate-reuse.ts";
 import type { LensFixFenceSnapshot } from "./workflow-state-schema-lens-fix-fence.ts";

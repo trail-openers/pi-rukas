@@ -338,14 +338,14 @@ assert(!lensPassed("ISSUES_FOUND", "MEDIUM"), "lens ISSUES_FOUND blocks at the M
 // ------------------------------------------------ mechanizedMerge canary
 {
   const SRC = path.resolve(import.meta.dirname, "..", "src");
-  const merged = readFileSync(path.join(SRC, "work-driver-merged-mechanized.ts"), "utf8");
+  const merged = readFileSync(path.join(SRC, "lean", "land-deps.ts"), "utf8");
   assert(
-    /import \{ exec \} from "node:child_process"/.test(merged),
-    "canary: mechanizedMerge merges via in-process exec",
+    /import \{ execp \} from "..\/exec.ts"/.test(merged),
+    "canary: the land step merges via in-process exec",
   );
   assert(
-    /execp\(|forge\.prMerge\(|forge\.prView\(/.test(merged),
-    "…executing gh directly in-process",
+    /execp\(|f\.prMerge\(/.test(merged),
+    "…executing the forge CLI directly in-process",
   );
   assert(
     !merged.includes("tool_call"),

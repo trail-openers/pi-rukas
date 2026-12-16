@@ -11,7 +11,10 @@
  * fixture repo. Same #861 seam the consolidation and cap-evidence validators use.
  */
 
-import { isValidBaseSha } from "./work-develop-git.ts";
+const SHA_RE = /^[0-9a-f]{40}$/;
+/** The only shape `roundTip` may carry: a full 40-hex SHA, the ONE predicate
+ *  the develop paths used and the gate and validator share. */
+const isValidBaseSha = (s: unknown): s is string => typeof s === "string" && SHA_RE.test(s);
 
 /**
  * The shape of a `LensFixFenceSnapshot` that got into the state file whole

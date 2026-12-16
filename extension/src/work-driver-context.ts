@@ -79,11 +79,8 @@ export const MAX_CI_RETRIES = 2;
  */
 export {
   MIN_REVIEW_BUDGET_MS,
-  REVIEW_CAP_DEFAULT_MS,
-  REVIEW_CAP_ENV,
   REVIEW_WALL_CLOCK_ENV,
   REVIEW_WALL_CLOCK_MS,
-  reviewCapMs,
   reviewWallClockMs,
 } from "./review-budget.ts";
 

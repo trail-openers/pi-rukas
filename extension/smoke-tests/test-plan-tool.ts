@@ -399,8 +399,8 @@ setPlanDispatch(((pi: unknown, spec: { role: string; prompt: string }) => {
 {
   const wt = readFileSync(path.resolve(import.meta.dirname, "..", "src", "work-tool.ts"), "utf8");
   assert(
-    /extends "work-classic" \| "plan" \| "work"/.test(wt),
-    "DOCTRINE_COMMANDS assertion: `work-classic | plan | work` — the two compiled drivers stay excluded, and `work` is excluded as the lean entry (#2837)",
+    /extends "plan" \| "work"/.test(wt),
+    "DOCTRINE_COMMANDS assertion: `plan | work` — the compiled drivers stay excluded, and `work` is excluded as the lean entry (#2837; the classic verb is deleted, #2950)",
   );
   assert(
     !/"plan",/.test(
