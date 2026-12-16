@@ -22,7 +22,8 @@
  *      either channel, the opt-out removes the timing lines and NOTHING else, and a
  *      run that never reaches the reporter times nothing.
  *
- * Durations are asserted as LOWER bounds on a known sleep and ordering as a strict
+ * Durations are asserted as LOWER bounds on a known sleep (except the tie case, which
+ * compares the record's own readings) and ordering as a strict
  * inequality between sleeps far apart: the loop's clock is bash `SECONDS` — whole
  * seconds, the same portable choice the pool's bound and the watchdog make — so an
  * exact-equality assertion would pin a rounding rule the loop never promised, and a
