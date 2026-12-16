@@ -20,21 +20,26 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { scrubGitLocation } from "../src/git-env.ts";
+import { SpecifyResetError } from "../src/lean-tree-inputs.ts";
 import { assertToplevel, preserveEnv } from "../src/lean/specify-git-location.ts";
 import {
-  preserveUncommitted,
   preserveRefFor,
+  preserveUncommitted,
   readPreservedKeep,
   writeBackKeepTree,
 } from "../src/lean/specify-preserv.ts";
-import { SpecifyResetError } from "../src/lean-tree-inputs.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import { gitTestEnv, trackedTempDir } from "./lib/git-test-env.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 
-const IDENTITY = { GIT_AUTHOR_NAME: "preserve-test", GIT_AUTHOR_EMAIL: "preserve-test@invalid", GIT_COMMITTER_NAME: "preserve-test", GIT_COMMITTER_EMAIL: "preserve-test@invalid" };
+const IDENTITY = {
+  GIT_AUTHOR_NAME: "preserve-test",
+  GIT_AUTHOR_EMAIL: "preserve-test@invalid",
+  GIT_COMMITTER_NAME: "preserve-test",
+  GIT_COMMITTER_EMAIL: "preserve-test@invalid",
+};
 
 /** `git <args>` in `dir` under the isolated view (location vars deleted by gitTestEnv). */
 function rig(dir: string, ...args: string[]): string {
@@ -43,8 +48,7 @@ function rig(dir: string, ...args: string[]): string {
     encoding: "utf8",
     env: { ...gitTestEnv(), ...IDENTITY },
   });
-  if (r.status !== 0)
-    throw new Error(`git ${args.join(" ")} failed: ${(r.stderr ?? "").trim()}`);
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${(r.stderr ?? "").trim()}`);
   return (r.stdout ?? "").trim();
 }
 
@@ -88,8 +92,19 @@ function gitVerb(argv: readonly string[]): string | undefined {
 /** The production ExecFn shape over the isolated env; `failVerb` sabotages one git subcommand by
  *  making it reject (git refused). `dropVerb` sabotages it differently: the command reports success
  *  but writes nothing, which is how a checkout that was merely willing to run looks to a caller that
- *  trusts the exit status — the shape the write-back's byte proof exists to catch. */
-function execOf(failVerb?: string, dropVerb?: string): ExecFn {
+ *  trusts the exit status — the shape the write-back's byte proof exists to catch. A git child
+ *  that carries NO `env` option inherits the test process's env verbatim — the shape production's
+ *  `execp` gives `execFile`, where an inherited `GIT_DIR` + `GIT_WORK_TREE` pair retargets exactly
+ *  the call that forgot the scrub (bun drops `process.env` deletions on synchronous spawns, so an
+ *  inherited pair survives in the child; the rows that plant one end scrubbed for the rig's own
+ *  git). A call that carries its own env keeps it on top, with the isolation and the author
+ *  identity merged UNDER it — a `commit-tree` without one dies in a repo whose commits the rig
+ *  authored with it. */
+function execOf(
+  failVerb?: string,
+  dropVerb?: string,
+  opts?: { readonly bareProcessEnv?: NodeJS.ProcessEnv },
+): ExecFn {
   return (async (cmd, o) => {
     const argv = (o?.argv as string[] | undefined) ?? [];
     const verb = gitVerb(argv);
@@ -100,10 +115,19 @@ function execOf(failVerb?: string, dropVerb?: string): ExecFn {
       // Success, but the side effect never happened: the tree keeps whatever it had.
       return { stdout: "", stderr: "" };
     }
+    const given = o?.env as NodeJS.ProcessEnv | undefined;
+    // With `bareProcessEnv`, an env-less git child inherits THAT object verbatim — the production
+    // `execFile` shape with a hostile location pair planted in the inherited environment. An
+    // unscrubbed git call honours the pair, so every remaining call of the module must carry its
+    // own scrubbed env: a field mutant that drops one reads or writes the decoy, and the rows
+    // below turn that red (observed in scratch copies: commit-tree green only under the fixture's
+    // own isolation, update-ref and the scan both red under this shape).
+    const inherited = opts?.bareProcessEnv ?? process.env;
+    const env = { ...gitTestEnv(), ...IDENTITY, ...(given ?? inherited) };
     const r = spawnSync(cmd, argv, {
       cwd: o?.cwd,
       encoding: "utf8",
-      env: { ...IDENTITY, ...((o?.env as NodeJS.ProcessEnv | undefined) ?? gitTestEnv()) },
+      env,
       timeout: o?.timeout ?? 30_000,
       maxBuffer: o?.maxBuffer ?? 16 * 1024 * 1024,
     });
@@ -145,7 +169,7 @@ const throwsResetError = (e: unknown): boolean => e instanceof SpecifyResetError
 
   const exec = execOf();
   await preserveUncommitted(exec, repo);
-  const keep = await readPreservedKeep(exec, repo);
+  const keep = await readPreservedKeep(exec, repo, preserveEnv(undefined));
   assert(keep !== undefined, "(1) the keep exists for the rename/deletion residue");
   const keepMode = rig(repo, "ls-tree", keep as string, "mode.txt").split(" ")[0] ?? "";
   assert(
@@ -154,7 +178,9 @@ const throwsResetError = (e: unknown): boolean => e instanceof SpecifyResetError
   );
   const listed = rig(repo, "ls-tree", "-r", "--name-only", `${keep ?? "x"}^{tree}`);
   assert(
-    listed.includes("b.txt") && listed.includes("new.txt") && !listed.includes("a.txt") &&
+    listed.includes("b.txt") &&
+      listed.includes("new.txt") &&
+      !listed.includes("a.txt") &&
       !listed.includes("x.txt"),
     `(1) the keep holds the destinations and NOT the rename source or the deletion (${JSON.stringify(listed.split("\n"))})`,
   );
@@ -163,7 +189,10 @@ const throwsResetError = (e: unknown): boolean => e instanceof SpecifyResetError
   rig(repo, "checkout", "-f", "-B", "main", base);
   rig(repo, "reset", "--hard", base);
   rig(repo, "clean", "-qfdx");
-  assert(existsSync(join(repo, "x.txt")), "(1) the reset put the deleted file back (before the write-back)");
+  assert(
+    existsSync(join(repo, "x.txt")),
+    "(1) the reset put the deleted file back (before the write-back)",
+  );
   await writeBackKeepTree(exec, repo, keep as string, base);
   assert(
     !existsSync(join(repo, "x.txt")),
@@ -183,10 +212,7 @@ const throwsResetError = (e: unknown): boolean => e instanceof SpecifyResetError
     "(1) the binary edit came back byte for byte",
   );
   const modeDisk = (spawnSync("test", ["-x", join(repo, "mode.txt")], {}).status ?? 1) === 0;
-  assert(
-    modeDisk,
-    "(1) the write-back left the executable bit on mode.txt for the fold to commit",
-  );
+  assert(modeDisk, "(1) the write-back left the executable bit on mode.txt for the fold to commit");
 }
 
 // ── (2) The GIT_DIR row: production code reads `process.env`, so a hostile location variable in
@@ -232,8 +258,6 @@ const throwsResetError = (e: unknown): boolean => e instanceof SpecifyResetError
     );
     void base;
   } finally {
-    delete process.env.GIT_DIR;
-    delete process.env.GIT_WORK_TREE;
     // The rig's own scrubbed view, not the host's: a hostile variable that leaked through the
     // module's scrub would corrupt every git call of the rig itself, which is the incident the
     // toplevel assertion exists to refuse. This loop owns the variables, so it owns their absence.
@@ -306,7 +330,7 @@ const throwsResetError = (e: unknown): boolean => e instanceof SpecifyResetError
       act: async (r, base) => {
         const exec = execOf();
         await preserveUncommitted(exec, r);
-        const keep = await readPreservedKeep(exec, r);
+        const keep = await readPreservedKeep(exec, r, preserveEnv(undefined));
         if (keep === undefined) throw new SpecifyResetError("no keep to write back");
         await writeBackKeepTree(execOf("checkout"), r, keep, base);
       },
@@ -322,7 +346,7 @@ const throwsResetError = (e: unknown): boolean => e instanceof SpecifyResetError
       act: async (r, base) => {
         const exec = execOf();
         await preserveUncommitted(exec, r);
-        const keep = await readPreservedKeep(exec, r);
+        const keep = await readPreservedKeep(exec, r, preserveEnv(undefined));
         if (keep === undefined) throw new SpecifyResetError("no keep to write back");
         await writeBackKeepTree(execOf(undefined, "checkout"), r, keep, base);
       },

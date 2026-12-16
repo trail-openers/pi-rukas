@@ -26,15 +26,15 @@ import type { ExecFn } from "../worktree.ts";
 import { gitQuiet } from "./specify-reset.ts";
 
 /** The env one preserve call's git children run under: the process env with every repository-location
- *  variable removed, then the temp index named (empty for a call that needs no index). The scrub is
- *  not decoration — `GIT_DIR` outranks `cwd`, and an inherited one would put the keep's objects in
- *  another repository. */
-export function preserveEnv(index: string): NodeJS.ProcessEnv {
+ *  variable removed, then the temp index named when the call stages into one (`undefined` — the
+ *  scrub already removed `GIT_INDEX_FILE` — for a call that needs no index). The scrub is not
+ *  decoration — `GIT_DIR` outranks `cwd`, and an inherited one would put the keep's objects in
+ *  another repository. ONE git-env policy covers the whole keep protocol: every git call of
+ *  `lean/specify-preserv.ts` and its reader in `lean/specify-tree.ts` runs under this env. */
+export function preserveEnv(index: string | undefined): NodeJS.ProcessEnv {
   const env: Record<string, string | undefined> = { ...process.env };
-  // The scrub already removes GIT_INDEX_FILE (it is a location variable), so the empty-index caller
-  // — a call that stages into no temp index — needs only to not set it back.
   scrubGitLocation(env);
-  if (index !== "") env.GIT_INDEX_FILE = index;
+  if (index !== undefined) env.GIT_INDEX_FILE = index;
   return Object.fromEntries(
     Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined),
   );

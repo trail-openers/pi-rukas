@@ -22,6 +22,7 @@ import { assertLeanTreeInputs } from "../lean-tree-inputs.ts";
 import { traceWarn } from "../trace.ts";
 import { ensureGitExclude } from "../work-driver-git-exclude.ts";
 import { type ExecFn, worktreePath } from "../worktree.ts";
+import { preserveEnv } from "./specify-git-location.ts";
 import { preserveRefFor, readPreservedKeep, writeBackKeepTree } from "./specify-preserv.ts";
 import { NO_HOOKS, gitQuiet, headIsDescendant, resetWorktreeToBase } from "./specify-reset.ts";
 import { type SubmoduleNote, submoduleNoteClause } from "./specify-submodules.ts";
@@ -45,13 +46,16 @@ async function readPreservedKeepForBase(
   wt: string,
   baseSha: string,
 ): Promise<string | undefined> {
-  const sha = await readPreservedKeep(exec, wt);
+  // The scrubbed env, the same one the keep's writer and reader run under: an inherited location
+  // variable here would read some other repository's keep onto this tree.
+  const env = preserveEnv(undefined);
+  const sha = await readPreservedKeep(exec, wt, env);
   if (sha === undefined) return undefined;
   const parent = (
-    (await gitQuiet(exec, wt, ["rev-parse", `${sha}^`], { timeout: 30_000 }))?.stdout ?? ""
+    (await gitQuiet(exec, wt, ["rev-parse", `${sha}^`], { env, timeout: 30_000 }))?.stdout ?? ""
   ).trim();
   if (parent === baseSha) return sha;
-  await gitQuiet(exec, wt, ["update-ref", "-d", preserveRefFor(wt)]);
+  await gitQuiet(exec, wt, ["update-ref", "-d", preserveRefFor(wt)], { env });
   return undefined;
 }
 
@@ -322,13 +326,23 @@ export function parsePorcelainZ(out: string): PorcelainEntry[] {
   return entries;
 }
 
-/** Paths git reports as changed, added or deleted in `wt` (base-relative). */
-export async function changedPaths(exec: ExecFn, wt: string): Promise<PorcelainEntry[]> {
+/** Paths git reports as changed, added or deleted in `wt` (base-relative).
+ *  `env` pins the repository git scans: an inherited `GIT_DIR` + `GIT_WORK_TREE` pair outranks
+ *  `cwd`, and an unscrubbed porcelain read of the KEEP protocol would report a DECOY tree clean —
+ *  the keep kept nothing and the caller's reset destroyed the visit while git exited 0 the way.
+ *  A caller that has proven its git location passes the scrubbed env it proved with; the scan then
+ *  reads the same repository the proof read. */
+export async function changedPaths(
+  exec: ExecFn,
+  wt: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<PorcelainEntry[]> {
   const { stdout } = await exec("git", {
     argv: [...NO_HOOKS, "status", "--porcelain=v1", "-z", "--untracked-files=all"],
     cwd: wt,
     timeout: 60_000,
     maxBuffer: 8 * 1024 * 1024,
+    ...(env === undefined ? {} : { env }),
   });
   return parsePorcelainZ(stdout ?? "");
 }

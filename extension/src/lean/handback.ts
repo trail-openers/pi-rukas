@@ -72,13 +72,17 @@ function terminalCause(steps: Step[]): string | undefined {
  *
  * A direct fall-through keeps its step reason FIRST and the fold cause is APPENDED: the two facts
  * answer different questions — why the step ended, and what the fold saw when it did — and either
- * alone is a worse comment than both. Every other reading is a single choice: the first that has
- * something to say speaks, and the rest stay silent.
+ * alone is a worse comment than both. Each half is clipped to {@link REASON_CLIP} on its OWN before
+ * the join, so a wall of a reason cannot clip the appended cause away. Every other reading is a
+ * single choice: the first that has something to say speaks, and the rest stay silent.
  */
 export function neededFromLog(steps: Step[], onOrigin?: string): string {
-  // The direct step's own reason and the fold cause beside it: reason first, cause appended.
+  // The direct step's own reason and the fold cause beside it: reason first, cause appended — each
+  // clipped to the budget on its OWN, so a wall of a reason cannot push the appended cause past the
+  // clip and away from the comment entirely.
   const fell = [directFellReason(steps), directFellCause(steps)]
     .filter((s): s is string => s !== undefined)
+    .map((s) => (s.length > REASON_CLIP ? `${s.slice(0, REASON_CLIP)}…` : s))
     .join("; ");
   const reason =
     directReviewCause(steps, onOrigin) ??
@@ -93,7 +97,7 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
     newestReason(steps, "ci", "green") ??
     terminalCause(steps) ??
     "the run ended without recording why";
-  return reason.length > REASON_CLIP ? `${reason.slice(0, REASON_CLIP)}…` : reason;
+  return reason;
 }
 
 /** The PR URL the publish step recorded, or `undefined` when there is none. */

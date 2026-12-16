@@ -40,6 +40,14 @@
  * deliberately NOT deleted after a successful write-back: the fold's own commit is what makes the
  * bytes permanent, but the keep is the evidence they survived until then, so an operator removes it
  * by hand (`git update-ref -d <ref>`); see docs/troubleshooting.md.
+ *
+ * ONE git-env policy covers the whole protocol: every git call here — the porcelain scan, the
+ * reads, `commit-tree`, the ref writes, the write-back's checkouts and unstage — runs under
+ * `preserveEnv`, the scrubbed env the location assertion proves. A single unscrubbed call in the
+ * middle of the protocol reads a decoy tree the proven scrub never reaches: the porcelain scan with
+ * an inherited `GIT_DIR` + `GIT_WORK_TREE` pair reports the handed tree clean, this function returns
+ * quietly having kept nothing, and the caller's reset destroys the visit while git exited 0 the
+ * whole way.
  */
 import { randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -47,6 +55,7 @@ import { join } from "node:path";
 import { SpecifyResetError } from "../lean-tree-inputs.ts";
 import type { ExecFn } from "../worktree.ts";
 import { assertToplevel, preserveEnv } from "./specify-git-location.ts";
+import { keepProof } from "./specify-keep-proof.ts";
 import { gitQuiet } from "./specify-reset.ts";
 import { type PorcelainEntry, changedPaths } from "./specify-tree.ts";
 
@@ -101,11 +110,19 @@ export async function preserveUncommitted(exec: ExecFn, wt: string): Promise<voi
   // would run in the OTHER tree, report it clean, and the function would return having kept nothing
   // while its caller resets this one. A hostile environment is refused whether or not this tree
   // holds anything to keep.
-  await assertToplevel(exec, wt, preserveEnv(""), "preserve the uncommitted work of");
-  const changed = await changedPaths(exec, wt);
+  await assertToplevel(exec, wt, preserveEnv(undefined), "preserve the uncommitted work of");
+  // The SAME scrubbed env the assertion above just proved: a scan git runs under an inherited
+  // location variable reads the decoy's tree, and an empty list here is the module's only quiet
+  // return — a hostile env must never be able to buy it.
+  const changed = await changedPaths(exec, wt, preserveEnv(undefined));
   if (changed.length === 0) return;
   const head = (
-    (await gitQuiet(exec, wt, ["rev-parse", "HEAD"], { timeout: 30_000 }))?.stdout ?? ""
+    (
+      await gitQuiet(exec, wt, ["rev-parse", "HEAD"], {
+        env: preserveEnv(undefined),
+        timeout: 30_000,
+      })
+    )?.stdout ?? ""
   ).trim();
   // The keep is parented on the commit the fold diffs against; a tree not sitting at a named commit
   // has no history to join, and is refused rather than guessed at.
@@ -121,6 +138,7 @@ export async function preserveUncommitted(exec: ExecFn, wt: string): Promise<voi
   const common = (
     (
       await gitQuiet(exec, wt, ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+        env: preserveEnv(undefined),
         timeout: 30_000,
       })
     )?.stdout ?? ""
@@ -135,10 +153,6 @@ export async function preserveUncommitted(exec: ExecFn, wt: string): Promise<voi
   }
   const index = uniqueIndexPath(commonReal);
   const env = preserveEnv(index);
-  // FIRST thing before a single write: prove git answers for the tree it was handed and not for a
-  // repository some inherited GIT_DIR names (the scrub above removed the variables, the assertion
-  // proves the scrub held — an env copy that kept one would act on the other repository).
-  await assertToplevel(exec, wt, env, "preserve the uncommitted work of");
   try {
     const staged =
       (await gitQuiet(exec, wt, ["-c", "core.excludesFile=/dev/null", "add", "-A", "--"], {
@@ -154,14 +168,19 @@ export async function preserveUncommitted(exec: ExecFn, wt: string): Promise<voi
       );
     const sha = (
       (
-        await gitQuiet(exec, wt, [
-          "commit-tree",
-          tree,
-          "-p",
-          head,
-          "-m",
-          "lean: uncommitted work of a visit that never folded",
-        ])
+        await gitQuiet(
+          exec,
+          wt,
+          [
+            "commit-tree",
+            tree,
+            "-p",
+            head,
+            "-m",
+            "lean: uncommitted work of a visit that never folded",
+          ],
+          { env },
+        )
       )?.stdout ?? ""
     ).trim();
     if (!/^[0-9a-f]{40}$/.test(sha))
@@ -194,9 +213,11 @@ export async function preserveUncommitted(exec: ExecFn, wt: string): Promise<voi
     // creating from nothing makes every claim below a git action that had to happen. The keep is
     // deliberately NOT removed after the write-back: the fold's own commit is what makes the bytes
     // permanent, and the ref is the evidence they survived until then.
-    await gitQuiet(exec, wt, ["update-ref", "-d", ref]);
-    const written = await gitQuiet(exec, wt, ["update-ref", ref, sha, "0".repeat(40)]);
-    const now = ((await gitQuiet(exec, wt, ["rev-parse", ref]))?.stdout ?? "").trim();
+    await gitQuiet(exec, wt, ["update-ref", "-d", ref], { env });
+    const written = await gitQuiet(exec, wt, ["update-ref", ref, sha, "0".repeat(40)], { env });
+    const now = (
+      (await gitQuiet(exec, wt, ["rev-parse", ref], { env, timeout: 30_000 }))?.stdout ?? ""
+    ).trim();
     if (written === undefined || now !== sha)
       throw new SpecifyResetError(
         `could not preserve the uncommitted work of ${wt}: the keep ref ${ref} does not name ${sha}`,
@@ -207,19 +228,30 @@ export async function preserveUncommitted(exec: ExecFn, wt: string): Promise<voi
 }
 
 /** The keep this tree's previous visit left, or `undefined` when nothing waits. A keep whose commit
- *  no longer names a tree is no keep at all: the ref is dropped and the re-entry proceeds at base. */
-export async function readPreservedKeep(exec: ExecFn, wt: string): Promise<string | undefined> {
+ *  no longer names a tree is no keep at all: the ref is dropped and the re-entry proceeds at base.
+ *  `env` is the scrubbed env of the whole protocol (`preserveEnv`): a keep read under an inherited
+ *  location variable names some other repository's commit, and the re-entry would write it back onto
+ *  this tree. */
+export async function readPreservedKeep(
+  exec: ExecFn,
+  wt: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string | undefined> {
   const ref = preserveRefFor(wt);
   const sha = (
-    (await gitQuiet(exec, wt, ["rev-parse", ref], { timeout: 30_000 }))?.stdout ?? ""
+    (await gitQuiet(exec, wt, ["rev-parse", ref], { env, timeout: 30_000 }))?.stdout ?? ""
   ).trim();
   if (!/^[0-9a-f]{40}$/.test(sha)) return undefined;
   const tree = (
-    (await gitQuiet(exec, wt, ["cat-file", "-p", `${sha}^{tree}`], { timeout: 30_000 }))?.stdout ??
-    ""
+    (
+      await gitQuiet(exec, wt, ["cat-file", "-p", `${sha}^{tree}`], {
+        env,
+        timeout: 30_000,
+      })
+    )?.stdout ?? ""
   ).trim();
   if (tree === "") {
-    await gitQuiet(exec, wt, ["update-ref", "-d", ref]);
+    await gitQuiet(exec, wt, ["update-ref", "-d", ref], { env });
     return undefined;
   }
   return sha;
@@ -232,8 +264,10 @@ async function treePaths(
   exec: ExecFn,
   wt: string,
   rev: string,
+  env: NodeJS.ProcessEnv,
 ): Promise<Map<string, string> | undefined> {
   const r = await gitQuiet(exec, wt, ["ls-tree", "-r", "-z", rev], {
+    env,
     timeout: 60_000,
     maxBuffer: 16 * 1024 * 1024,
   });
@@ -290,10 +324,12 @@ export async function writeBackKeepTree(
 ): Promise<void> {
   // FIRST, before a single path is checked out or removed: prove git answers for the tree it was
   // handed, under the same scrubbed env — a write-back that acted on the repository an inherited
-  // GIT_DIR named would delete files in somebody else's tree.
-  await assertToplevel(exec, wt, preserveEnv(""), "put the kept work of");
-  const keep = await treePaths(exec, wt, `${sha}^{tree}`);
-  const base = await treePaths(exec, wt, `${baseSha}^{tree}`);
+  // GIT_DIR named would delete files in somebody else's tree. EVERY git call below runs under
+  // `env`: one policy, so no unscrubbed read or write sits inside the proven location.
+  const env = preserveEnv(undefined);
+  await assertToplevel(exec, wt, env, "put the kept work of");
+  const keep = await treePaths(exec, wt, `${sha}^{tree}`, env);
+  const base = await treePaths(exec, wt, `${baseSha}^{tree}`, env);
   if (keep === undefined || base === undefined)
     throw new SpecifyResetError(
       `could not put the kept work of ${wt} back on the tree: the keep ${sha} or the base ${baseSha} could not be listed`,
@@ -316,7 +352,9 @@ export async function writeBackKeepTree(
     // `-f`: the tree sits at the base after the reset, and the bytes the checkout writes must win
     // over whatever the reset left at those paths — a refusal here would be the reset's bytes
     // surviving, which is the loss this whole module exists to prevent.
-    const done = await gitQuiet(exec, wt, ["checkout", "-f", sha, "--", ...literal(restore)]);
+    const done = await gitQuiet(exec, wt, ["checkout", "-f", sha, "--", ...literal(restore)], {
+      env,
+    });
     if (done === undefined)
       throw new SpecifyResetError(`could not put the kept work of ${wt} back on the tree`);
   }
@@ -328,14 +366,12 @@ export async function writeBackKeepTree(
     // re-commit as a restoration. `rm -f` has no index precondition: it takes the bytes, and the
     // proof below is the verdict. `--ignore-unmatch` on the index pass because a submodule gitlink
     // is listed by ls-tree and is not a removable path.
-    const untracked = await gitQuiet(exec, wt, [
-      "rm",
-      "-f",
-      "--cached",
-      "--ignore-unmatch",
-      "--",
-      ...literal(deleted),
-    ]);
+    const untracked = await gitQuiet(
+      exec,
+      wt,
+      ["rm", "-f", "--cached", "--ignore-unmatch", "--", ...literal(deleted)],
+      { env },
+    );
     if (untracked === undefined)
       throw new SpecifyResetError(
         `could not drop the files the kept visit deleted from the index of ${wt}: ${deleted.slice(0, 5).join(", ")}`,
@@ -359,7 +395,7 @@ export async function writeBackKeepTree(
   // make. Every path the keep added over the base must now sit on the tree — and no path the keep
   // removed may still be there. A keep whose bytes are absent is exactly the sabotage this catches
   // before the fold reads an empty tree and calls the attempt empty.
-  const proof = await keepProof(exec, wt, keep, restore, deleted);
+  const proof = await keepProof(exec, wt, keep, restore, deleted, env);
   if (proof !== undefined) {
     if (proof.length > 0) throw missingBytesError(wt, proof);
   } else {
@@ -370,8 +406,12 @@ export async function writeBackKeepTree(
     );
   }
   const staged = (
-    (await gitQuiet(exec, wt, ["diff", "--cached", "--name-only"], { timeout: 60_000 }))?.stdout ??
-    ""
+    (
+      await gitQuiet(exec, wt, ["diff", "--cached", "--name-only"], {
+        env,
+        timeout: 60_000,
+      })
+    )?.stdout ?? ""
   )
     .split("\n")
     .filter((l) => l !== "");
@@ -382,65 +422,12 @@ export async function writeBackKeepTree(
   // the result is checked: an unstage that did not happen leaves staged bytes the fold would claim
   // as its own.
   if (staged.length > 0) {
-    const unstaged = await gitQuiet(exec, wt, ["reset", "-q", "HEAD", "--", ...literal(staged)]);
+    const unstaged = await gitQuiet(exec, wt, ["reset", "-q", "HEAD", "--", ...literal(staged)], {
+      env,
+    });
     if (unstaged === undefined)
       throw new SpecifyResetError(
         `could not unstage the kept work on the tree of ${wt}: the fold would read staged bytes as its own`,
       );
   }
-}
-
-/**
- * The write-back's byte proof, as the list of paths that failed (the caller owns the error). Two
- * batched whole-tree reads, never a process per path:
- *
- *   - the INDEX (`git ls-files -z`) — a restored path git does not track is a `checkout` that wrote
- *     nothing (a checkout stages what it writes, so presence in the index IS the bytes arriving);
- *     and a deleted path the index still tracks is a `git rm` that missed, the fold would re-commit
- *     it as a restoration.
- *   - the WORKING BYTES (`git status --porcelain=v1 -z`) — the restored path must still read as the
- *     tree's own uncommitted work the way a live child leaves it: tracked and, unless the keep's
- *     bytes happen to equal HEAD's, reported dirty. A path neither dirty nor byte-equal-to-keep is
- *     unknowable here and is left to the fold, which reads the tree itself.
- *
- * `undefined` when a read git refused leaves the proof unknowable — never an empty list standing in
- * for an unread tree.
- */
-async function keepProof(
-  exec: ExecFn,
-  wt: string,
-  keep: Map<string, string>,
-  restore: string[],
-  deletePaths: string[],
-): Promise<string[] | undefined> {
-  const indexed = await gitQuiet(exec, wt, ["ls-files", "-z"], {
-    timeout: 60_000,
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  const status = await gitQuiet(exec, wt, ["status", "--porcelain=v1", "-z", "--untracked=all"], {
-    timeout: 60_000,
-    maxBuffer: 8 * 1024 * 1024,
-  });
-  if (indexed === undefined || status === undefined) return undefined;
-  const tracked = new Set(indexed.stdout.split("\0").filter((p) => p !== ""));
-  const dirty = new Set<string>();
-  const fields = status.stdout.split("\0");
-  for (let i = 0; i < fields.length; i++) {
-    const rec = fields[i];
-    if (rec === undefined || rec.length < 4) continue;
-    const xy = rec.slice(0, 2);
-    if (xy[0] === " " && xy[1] === " ") continue;
-    if (xy[0] === "R" || xy[0] === "C") i++; // consume the source field; its path is not this question
-    dirty.add(rec.slice(3));
-  }
-  const missing: string[] = [];
-  for (const p of restore) {
-    // A path the keep does not even hold could never have been restored honestly; a path the index
-    // does not track is a checkout that wrote nothing.
-    if (!keep.has(p) || !tracked.has(p)) missing.push(p);
-  }
-  for (const p of deletePaths) {
-    if (tracked.has(p)) missing.push(p);
-  }
-  return missing;
 }
