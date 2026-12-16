@@ -676,13 +676,11 @@ Opt out with `PI_ENSEMBLE_ALLOW_DESTRUCTIVE_GIT=1`.
 **Cause:** `GIT_DIR` (or `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, …) was set in the environment pi-rukas was launched from, typically a git hook, `git rebase --exec` or a wrapper that exported it. Git honours these ahead of the working directory. `GIT_DIR` without `GIT_WORK_TREE` takes the index and objects from `GIT_DIR` and the work tree from the cwd, then exits 0 on the wrong tree.
 
 **Fix (#1571):** pi-rukas removes git's repository-location variables from its own process env at activation and from every child it spawns (`extension/src/git-env.ts`), so every git command it runs follows its `cwd`. There is no opt-out: nothing in pi-rukas sets these variables on purpose. If you need a different repository, launch pi-rukas from inside it. Work already lost this way may survive in `git stash list` or in `git fsck --lost-found` on the main checkout; don't run `git gc` until you have looked.
-### The queue says a group "did not start"
+### A refusal says the run "did not start"
 
-Not a failure, and not a halt. The driver declined to run that group — usually because a live cycle already owns the issue, but also for a terminal status, a `needs-human-attention` label, or state-file inconsistencies. All five of those return in about a millisecond.
+Not a failure, and not a halt. The start declined to run — usually because a live run already owns the issue, but also for a terminal record, a `needs-human-attention` label, a legacy classic state file, or record inconsistencies. All of those return in about a millisecond.
 
-Previously the queue could not distinguish them from a cycle that ran and parked, so it read whatever state file was on disk — which in the interesting cases belongs to the cycle that is *actually running* — took its most recent `cap-hit` as this group's park reason, and recommended `--restart`. Restarting a live cycle wipes its state file and starts a second driver on the same issue, which is the interleaving the claim check exists to prevent. The field report was *"finished — 0 merged, 2 parked"* while both explores were still alive, with `updatedAt` only 1.3 s after `startedAt`.
-
-Two independent guards now: the queue refuses to interpret a state file at all when the driver reports it never started, and `parkReason` separately refuses to call a `running` cycle with a live owner "parked".
+The distinction that keeps a refusal honest: a declined start has no record of its own, so nothing reads a state file for its verdict. `parkReason` separately refuses to call a `running` cycle with a live owner "parked" — reading the record of the cycle that is *actually running* and recommending `--restart` was how a refusal once proposed to wipe a live run and start a second driver on the same issue.
 ### An inactivity kill — read `line(s)` before touching the budget
 
 A kill now reports the shape of the silence, not just the budget:

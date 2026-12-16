@@ -111,7 +111,7 @@ The headless runner's contract with its caller is four independent surfaces, eac
 
 The lean `work` / `work-lean` verb publishes the set **{0, 10, 11, 30, 40}**: its three terminal engine codes, the crash the verb reports when the run threw, and the refusal. The classic driver's signal codes 20 and 21 left the published set when the driver was deleted (#2950): an interrupting signal reaches a lean run's children the way any child's does and the run answers with its own code.
 
-A `provider-unavailable` park on a `work` cycle (#1243 — the model endpoint, not the code) reports `issues[].status` as `interrupted` with `reason: "provider"` and exits as `handoff` (10): nothing was cut off and the handoff was delivered, so the host's contract for a park the endpoint caused is the handoff code. A lean run has no classic state file to resume — the lean record answers from the state the machine reached, and `--restart` supersedes a terminal one ([`--restart` for hosts](#--restart-for-hosts)).
+A `provider-unavailable` park on a `work` cycle (#1243 — the model endpoint, not the code) reports `issues[].failure.kind: "provider"` and exits as `handoff` (10): nothing was cut off and the handoff was delivered, so the host's contract for a park the endpoint caused is the handoff code, and a host re-queues on the failure kind. A lean run has no classic state file to resume — the lean record answers from the state the machine reached, and `--restart` supersedes a terminal one ([`--restart` for hosts](#--restart-for-hosts)).
 
 A legacy `.pi/work-state/` record a pre-#2950 run left behind has no engine that reads it any more: a signal-interrupted legacy record answers `crashed`/30 like any mid-flight record, and `issues[].driver` says `classic` on the projection so the host can tell an orphan apart from a run.
 
@@ -762,7 +762,7 @@ A host that wants a single-issue `work` cycle to see the comments on the issue a
 
 What `--restart` does:
 
-- **Starts a fresh cycle.** The driver ignores the issue's state file and overwrites it. The previous cycle's event log is lost, so copy the state file first if you need it. Without `--restart`, a terminal cycle (`merged`, `handoff`, `aborted`) is refused with exit 40, and a `running` or `interrupted` one resumes (`issues[].resumable`).
+- **Starts a fresh cycle.** The run ignores the issue's record and overwrites it. The previous cycle's step log is lost, so copy the record first if you need it. Without `--restart`, a run whose record reached a terminal state (`landed`, `handed-back`, `not-ready`) is refused with exit 40 and answers from its own record (`issues[].resumable` is `false` on every answer a live engine writes).
 - **Overrides the attention gate (#408).** Without `--restart`, an issue labelled `needs-human-attention` is refused with exit 40 before any dispatch. With it, the gate does not refuse.
 - **Clears `needs-human-attention`** from every issue in the cycle that carries it, whoever applied it, including a host on the `host` channel. The restart is the answer the label asked for, and the next `forge` handoff applies it again. If the restarted cycle is interrupted, a plain re-run resumes it without hitting the gate. Clearing is best-effort and never stops the restart. A PR's copy of the label stays in place: the gate does not read it.
 
