@@ -6,6 +6,7 @@
  * deleted with the driver, and the lean record is the one state a run that
  * exists writes. `--json` answers with the record's bytes as loaded.
  */
+import { readdir } from "node:fs/promises";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { leanStateFile, loadRun } from "./lean/state-store.ts";
 import { type LeanRun, isTerminal } from "./lean/state.ts";
@@ -63,7 +64,6 @@ export function renderLeanStatus(run: LeanRun, repoRoot: string): string {
 
 /** The lean records on disk, as issue numbers, ascending. */
 async function discoverLeanIssues(repoRoot: string): Promise<number[]> {
-  const { readdir } = await import("node:fs/promises");
   let entries: string[];
   try {
     entries = await readdir(leanStateDirOf(repoRoot));
