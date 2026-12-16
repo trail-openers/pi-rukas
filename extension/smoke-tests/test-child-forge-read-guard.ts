@@ -238,10 +238,16 @@ import {
   );
   // A codemode-routed call reaches the same hook: the hook reads the event, and
   // Pi's nested-call runner emits it with the same shape plus parentToolCallId.
+  // The registration reads its role off the ambient process env (no injectable
+  // `env` seam — the production read is what runs) and role=ops stands the rule
+  // down, so the rows' refusals depend on no role being set out here.
   const fake = makeFakePi();
-  await withEnv({ [FORGE_PROTECTED_PATHS_ENV]: dirs.map((d) => d.lexical).join(":") }, async () => {
-    registerForgeReadGuard(fake as unknown as ExtensionAPI, { dirs, cwd: "/tmp" });
-  });
+  await withEnv(
+    { PI_ENSEMBLE_ROLE: undefined, [FORGE_PROTECTED_PATHS_ENV]: dirs.map((d) => d.lexical).join(":") },
+    async () => {
+      registerForgeReadGuard(fake as unknown as ExtensionAPI, { dirs, cwd: "/tmp" });
+    },
+  );
   const nested = await dispatch(fake, {
     toolName: "read",
     input: { path: ghFile },
@@ -352,10 +358,12 @@ import {
   // A malformed serialised value is a set the child cannot trust. Driven through the
   // env the guard itself reads, with the judge's own set left absent.
   const bad = makeFakePi();
-  await withEnv({ [FORGE_PROTECTED_PATHS_ENV]: "relative/gh:" }, async () => {
-    registerForgeReadGuard(bad as unknown as ExtensionAPI, { cwd: "/tmp" });
-  });
-  const badVerdict = await dispatch(bad, {
+  await withEnv(
+    { PI_ENSEMBLE_ROLE: undefined, [FORGE_PROTECTED_PATHS_ENV]: "relative/gh:" },
+    async () => {
+      registerForgeReadGuard(bad as unknown as ExtensionAPI, { cwd: "/tmp" });
+    },
+  );  const badVerdict = await dispatch(bad, {
     toolName: "bash",
     input: { command: `cat ${fx.ghFiles[1] as string}` },
   });
@@ -364,9 +372,15 @@ import {
     "D/a malformed protected set (a relative entry): refused as a whole, never judged partially",
   );
   const good = makeFakePi();
-  await withEnv({ [FORGE_PROTECTED_PATHS_ENV]: dirs.map((d) => d.lexical).join(":") }, async () => {
-    registerForgeReadGuard(good as unknown as ExtensionAPI, { cwd: "/tmp" });
-  });
+  await withEnv(
+    {
+      PI_ENSEMBLE_ROLE: undefined,
+      [FORGE_PROTECTED_PATHS_ENV]: dirs.map((d) => d.lexical).join(":"),
+    },
+    async () => {
+      registerForgeReadGuard(good as unknown as ExtensionAPI, { cwd: "/tmp" });
+    },
+  );
   const goodVerdict = await dispatch(good, {
     toolName: "bash",
     input: { command: `cat ${fx.ghFiles[1] as string}` },

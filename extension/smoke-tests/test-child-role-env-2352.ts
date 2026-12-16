@@ -27,6 +27,7 @@ import {
   reviewerScratchHomeEnabled,
   reviewerWriteGuardEnabled,
 } from "../src/reviewer-scratch-home.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import { WRITE_FENCE_ENV } from "../src/write-fence-contract.ts";
 import { CHILD_TMP_ENV } from "../src/write-fence-deletion.ts";
 import {
@@ -49,7 +50,13 @@ const child = (env: Record<string, string>) =>
 
 async function run() {
   await structuralCanaries();
-  await stampReachesTheChild();
+  // Group B asks what `buildChildEnv` puts in the child's env. An ambient
+  // `PI_ENSEMBLE_ROLE` in this process is copied by the base env, so it would
+  // read as a stamp the construction never made — the off arm's assertion
+  // depends on the name being absent, and the on arm reads a value the test
+  // never passed. The switch under test is left untouched; the delete removes
+  // only what the assertions cannot tolerate.
+  await withEnv({ PI_ENSEMBLE_ROLE: undefined }, stampReachesTheChild);
   await guardJudgeTable();
   await registrationGates();
   console.log("\nchild-role-env / reviewer write guard (#2352): all groups passed");
