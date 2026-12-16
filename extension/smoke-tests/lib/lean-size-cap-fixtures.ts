@@ -43,9 +43,14 @@ export function failures(): number {
   return exit;
 }
 
-/** A fixture tree in the OS temp directory. */
-export function makeTemp(prefix: string): string {
-  return mkdtempSync(path.join(tmpdir(), `pi-ens-${prefix}-`));
+/**
+ * A fixture tree in the OS temp directory, or under `parent` when the row needs
+ * the tree to sit somewhere specific — a fixture whose location is itself the
+ * thing under test (the unused-code gate's ignored-worktree rows) must live under
+ * a path the project's own ignore rules cover, and `tmpdir()` cannot say that.
+ */
+export function makeTemp(prefix: string, parent?: string): string {
+  return mkdtempSync(path.join(parent ?? tmpdir(), `pi-ens-${prefix}-`));
 }
 
 export function removeTemp(dir: string): void {

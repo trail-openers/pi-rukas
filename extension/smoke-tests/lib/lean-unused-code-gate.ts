@@ -18,7 +18,14 @@
  * **Biome's own enumeration is not trusted.** `biome.json` sets `vcs.useIgnoreFile`,
  * so a lean file the ignore stack excludes is never linted, and an unmatched glob
  * checks nothing at all. The gate therefore passes its own explicit path list and
- * refuses an empty one: an absent verdict must never read as a clean tree.
+ * refuses an empty one: an absent verdict must never read as a clean tree. The
+ * ignore stack is defeated on the gate's own invocation only — `VCS_OVERRIDES` turns
+ * `vcs.useIgnoreFile` off for this run — because biome resolves the ignore file
+ * against the shared git top level: run from a checkout under an ignored
+ * `.worktrees/` (the driver-cycle layout), the main checkout's ignore rules match
+ * every path in the list and biome processes none. The repo's `biome.json` keeps
+ * `useIgnoreFile: true` for every other biome run; only the gate's CLI override
+ * changes, and the zero-processed verdict below is never suppressed for any tree.
  *
  * **It is a module, not a script** — the same rule the size gate's module states for
  * itself. No top-level side effects, no `process.env`, no `process.exit`, so the test
@@ -128,15 +135,37 @@ function dedupe(files: GateFile[]): GateFile[] {
 
 /**
  * The pinned biome, absolute. `BIOME_BIN` is the package-relative path `bun run check`
- * resolves through the local `node_modules/.bin`; `BIOME_ROOT` is that same file found
+ * resolves through the local `node_modules/.bin`; `biomeRoot()` is that same file found
  * from *this module's* own package directory — two levels up, the package root (three up would
- * relative `cwd` must not silently retarget the binary into a fixture tree).
+ * go past it). Resolved at call time, not at import, so an absent binary is the RUN's
+ * fail-closed condition, never the module's.
  */
-export const BIOME_ROOT = path.resolve(import.meta.dirname, "..", "..", BIOME_BIN);
+export function biomeRoot(): string {
+  return path.resolve(import.meta.dirname, "..", "..", BIOME_BIN);
+}
+
+/**
+ * The CLI overrides that make biome process vcs-ignored paths on the gate's own
+ * invocation — validated on the pinned biome 1.9.4 (`biome lint --help`, and
+ * measured: without them the driver-layout fixture below yields
+ * `changed+unchanged == 0` and exit 1; with them, every listed file is counted).
+ * `--vcs-enabled=true` keeps the VCS integration nominally on so a future biome
+ * cannot read `--vcs-use-ignore-file=false` as an unspecified default behind a
+ * disabled client; the ignore file is the one setting this gate must flip, and
+ * nothing here edits `biome.json` — every other biome run still honours it.
+ */
+export const VCS_OVERRIDES = ["--vcs-enabled=true", "--vcs-use-ignore-file=false"] as const;
 
 /** The argv for one biome run over `paths`, from `cwd`. Explicit files, never globs. */
 export function biomeArgv(paths: string[]): string[] {
-  return [BIOME_BIN, "lint", "--max-diagnostics=none", "--reporter=json", ...paths];
+  return [
+    BIOME_BIN,
+    "lint",
+    ...VCS_OVERRIDES,
+    "--max-diagnostics=none",
+    "--reporter=json",
+    ...paths,
+  ];
 }
 
 /**
@@ -169,8 +198,17 @@ function runner(): string | null {
  * binary, a non-zero exit whose output is not a diagnostics report (a bad config, a
  * CLI misuse), unparsable JSON, a summary without its counts. Exit 0 with no findings
  * is the ONLY shape that means clean.
+ *
+ * `argvFor` is a test seam, not an operator knob: it replaces `biomeArgv` for one
+ * call so a row can replay a historical invocation (the #3022 pre-fix argv, with
+ * the vcs overrides stripped) through this same parsing and these same fail-closed
+ * arms. The production callers pass nothing and get the shipped argv.
  */
-export function runBiome(cwd: string, files: string[]): GateRun {
+export function runBiome(
+  cwd: string,
+  files: string[],
+  argvFor: (paths: string[]) => string[] = biomeArgv,
+): GateRun {
   const empty: GateRun = { files: 0, findings: [], unavailable: null, raw: "" };
   if (files.length === 0) {
     return { ...empty, unavailable: "the gate's file list is empty — nothing was measured" };
@@ -181,7 +219,7 @@ export function runBiome(cwd: string, files: string[]): GateRun {
       unavailable: `the pinned biome is missing at ${BIOME_BIN} — an uninstalled devDependency is not a clean tree`,
     };
   }
-  const argv = biomeArgv(files.map((f) => path.resolve(cwd, f)));
+  const argv = argvFor(files.map((f) => path.resolve(cwd, f)));
   if (files.some((f) => !existsSync(path.resolve(cwd, f)))) {
     return {
       ...empty,
@@ -201,8 +239,9 @@ export function runBiome(cwd: string, files: string[]): GateRun {
   // package directory that carries the pinned binary. biome takes its configuration
   // from each file's own ancestors, so a fixture tree is judged by the `biome.json`
   // copied next to it; `--config-path` would disable that resolution entirely.
-  const res = spawnSync(runner_, [BIOME_ROOT, ...argv.slice(1)], {
-    cwd: path.dirname(BIOME_ROOT),
+  const biome = biomeRoot();
+  const res = spawnSync(runner_, [biome, ...argv.slice(1)], {
+    cwd: path.dirname(biome),
     encoding: "utf8",
     maxBuffer: 64 << 20,
   });
@@ -216,6 +255,18 @@ export function runBiome(cwd: string, files: string[]): GateRun {
       ...empty,
       raw: firstLines(raw, res.stderr),
       unavailable: `biome exited ${String(res.status)} without a parsable diagnostics report`,
+    };
+  }
+  // A run that processed NO file is never a verdict — checked before the finding
+  // logic and for every tree, including the checkout the module lives in. The count
+  // is structural (`summary.changed + summary.unchanged`, which `parseReport` already
+  // computes), never a match on biome's "No files were processed" wording; that
+  // wording is shown to the reader through `raw` when it appears.
+  if (parsed.files === 0) {
+    return {
+      ...empty,
+      raw: firstLines(raw, res.stderr),
+      unavailable: `biome exited ${String(res.status)} but no files were processed — a vcs-ignored or stale path list measures nothing and is never a clean tree`,
     };
   }
   // Exit 0 IS the clean verdict and needs no count check; any other status must be
