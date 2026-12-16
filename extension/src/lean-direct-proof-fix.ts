@@ -66,7 +66,12 @@ import {
   type ProofFinding,
   type ProofVerdict,
 } from "./lean-direct-proof-review-checks.ts";
-import { layChecks, refsMoved, refsSnapshot } from "./lean-direct-proof-review-tree.ts";
+import {
+  dependentRefKeys,
+  layChecks,
+  refsMoved,
+  refsSnapshot,
+} from "./lean-direct-proof-review-tree.ts";
 import { findWitnesses } from "./lean-direct-proof-witness.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
 import { provisionWorktree } from "./lean-project-provision.ts";
@@ -281,11 +286,17 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     rounds++;
     blockedBy = "";
     i.rows.push(dispatchUsageRow(result));
-    // The same bracket the reviewer gets: a ref the fixer moved is the step's incomplete, not a round.
-    // The run's own branch and worktree HEAD are the fold's to judge (it squashes a child's commits
-    // and refuses a HEAD that left the round's head); any other ref, or origin, is not a round's.
+    // The same dependent-ref rule the reviewer's bracket applies, minus the keys a fixer's commit
+    // legitimately moves: the run's own branch and the worktree HEAD are the fold's to judge (it
+    // squashes a child's commits and refuses a HEAD that left the round's head); the base ref and
+    // origin's head of the branch are not a round's to move.
     const refsAfter = await refsSnapshot(deps, repoRoot, issue);
-    incomplete = refsMoved(othersOf(refsBefore, branch), othersOf(refsAfter, branch), branch);
+    incomplete = refsMoved(
+      refsBefore,
+      refsAfter,
+      branch,
+      dependentRefKeys(branch, [`local refs/heads/${branch}`, "worktree HEAD"]),
+    );
     if (incomplete !== undefined) {
       if (refsBefore.get(STASH) !== refsAfter.get(STASH))
         incomplete = `the fixer ran git stash: ${incomplete}`;
@@ -426,9 +437,3 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
 
 /** Where `git stash` writes, in every worktree of the repo. */
 const STASH = "local refs/stash";
-
-/** A ref snapshot without the run's own local branch and worktree HEAD. */
-function othersOf(snap: ReadonlyMap<string, string>, branch: string): Map<string, string> {
-  const own = new Set([`local refs/heads/${branch}`, "worktree HEAD"]);
-  return new Map([...snap].filter(([k]) => !own.has(k)));
-}

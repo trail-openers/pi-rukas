@@ -4,9 +4,13 @@
  * A scratch tree is a LOCAL CLONE of the run repo (`--shared`, so no object is copied) detached at
  * one commit, with its `origin` removed: a child or a check working in it moves only the clone's own
  * refs and has no remote to push to. Nothing stops a process from naming the run repo by its path, so
- * the step also snapshots EVERY ref of the run repo, origin's heads and the run worktree's HEAD before
- * the child runs and compares after the child and after the checks: any difference is incomplete,
- * and the step never reports `done` over a repo that changed under it.
+ * the step snapshots the refs the review DEPENDS on before the child runs and compares after the
+ * child and after the checks: the run's own branch (locally, on origin, and tracked), the frozen
+ * base's branch, `refs/stash` and the run worktree's HEAD. A moved dependent ref is incomplete, and
+ * the step never reports `done` over a repo that changed under it. The whole repo is never compared:
+ * a shared clone sees every sibling lane's branch, every release tag and every fetch inside a
+ * bracket that spans hours, and a review that found nothing wrong keeps its verdict over noise it
+ * does not read. A ref the snapshot cannot even read is incomplete too — fail-closed, never a pass.
  */
 import { mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -40,28 +44,53 @@ export async function refsSnapshot(
   return out;
 }
 
-/** What moved between two snapshots, or `undefined`: the run's branch first, then any other ref. */
+/**
+ * The keys a review depends on, as the one rule every ref-compare site takes:
+ * the run's own branch locally, on origin and tracked, the base ref the checks are judged at
+ * (`main` — the run's frozen base is a commit of it), `refs/stash` and the run worktree's HEAD.
+ * `exclude` drops the keys this bracket cannot hold still — a fixer's commit legitimately moves the
+ * run's own branch and the worktree's HEAD, which the fold then judges on its own.
+ */
+export function dependentRefKeys(branch: string, exclude: readonly string[] = []): Set<string> {
+  const keys = [
+    `local refs/heads/${branch}`,
+    `local refs/remotes/origin/${branch}`,
+    `origin refs/heads/${branch}`,
+    "local refs/heads/main",
+    "origin refs/heads/main",
+    "local refs/stash",
+    "worktree HEAD",
+  ];
+  return new Set(keys.filter((k) => !exclude.includes(k)));
+}
+
+/** The head's own keys, of the dependent set: their move is the head moving, not any other ref. */
+const headKeys = (branch: string): string[] => [
+  `local refs/heads/${branch}`,
+  `local refs/remotes/origin/${branch}`,
+  `origin refs/heads/${branch}`,
+  "worktree HEAD",
+];
+
+/**
+ * What moved between two snapshots within `watched`, or `undefined`: the head first, then any other
+ * dependent ref. A key no snapshot could read is `?`, and a `?` on a watched key is a move — a ref
+ * the guard cannot read cannot clear the review.
+ */
 export function refsMoved(
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>,
   branch: string,
+  watched: ReadonlySet<string> = dependentRefKeys(branch),
 ): string | undefined {
-  const changed = [...new Set([...before.keys(), ...after.keys()])].filter(
-    (k) => before.get(k) !== after.get(k),
-  );
+  const changed = [...watched].filter((k) => before.get(k) !== after.get(k));
   if (changed.length === 0) return undefined;
   const say = (k: string) =>
     `${k} ${(before.get(k) ?? "absent").slice(0, 12)} -> ${(after.get(k) ?? "absent").slice(0, 12)}`;
-  const own = [
-    `local refs/heads/${branch}`,
-    `local refs/remotes/origin/${branch}`,
-    `origin refs/heads/${branch}`,
-    "worktree HEAD",
-  ];
-  const head = changed.filter((k) => own.includes(k));
+  const head = headKeys(branch);
   const list = (ks: string[]) => ks.slice(0, 5).map(say).join(", ");
-  return head.length > 0
-    ? `the head moved (${list(head)})`
+  return changed.some((k) => head.includes(k))
+    ? `the head moved (${list(changed)})`
     : `a ref of the run repo moved (${list(changed)})`;
 }
 

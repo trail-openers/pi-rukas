@@ -279,16 +279,30 @@ for (const [tag, check, counts] of [
   );
 }
 
-// (N7) a ref moved by the witness child, or by a check of its, ends the step as incomplete.
-for (const [tag, child] of [
+// (N7) a ref the witness child, or a check of its, moves that the review depends on ends the step
+// as incomplete; a ref it does not depend on — a stray branch — leaves the run's verdict alone (AC4).
+for (const [tag, child, moved] of [
   [
-    "the child",
+    "the child, a dependent ref",
+    (wt: string) => {
+      git(path.join(wt, "..", "lean-7"), "update-ref", "refs/heads/main", "HEAD~1");
+      return witness({ [W]: HAS_ADD })(wt);
+    },
+    true,
+  ],
+  [
+    "its check, a dependent ref",
+    witness({ [W]: `git -C ../lean-7 update-ref refs/heads/main HEAD~1 2>/dev/null\n${HAS_ADD}` }),
+    true,
+  ],
+  [
+    "the child, a stray branch",
     (wt: string) => {
       git(path.join(wt, "..", "lean-7"), "branch", "stray");
       return witness({ [W]: HAS_ADD })(wt);
     },
+    false,
   ],
-  ["its check", witness({ [W]: `git -C ../lean-7 branch stray 2>/dev/null\n${HAS_ADD}` })],
 ] as const) {
   const r = await run(
     {
@@ -297,10 +311,14 @@ for (const [tag, child] of [
     [fixAdd],
   );
   assert(
-    r.outcome?.kind === "error" &&
-      /^review incomplete: a ref of the run repo moved/.test(r.outcome.reason ?? "") &&
-      git(r.repoRoot, "rev-parse", `origin/${BRANCH}`) === r.head,
-    `(N7 ${tag}) a moved ref is review incomplete (${r.outcome?.kind}: ${r.outcome?.reason})`,
+    moved
+      ? r.outcome?.kind === "error" &&
+          /^review incomplete: a ref of the run repo moved/.test(r.outcome.reason ?? "") &&
+          (r.outcome.reason ?? "").includes("local refs/heads/main") &&
+          git(r.repoRoot, "rev-parse", `origin/${BRANCH}`) === r.head
+      : !/^review incomplete: a ref of the run repo moved/.test(r.outcome?.reason ?? "") &&
+          git(r.repoRoot, "rev-parse", `origin/${BRANCH}`) !== r.head,
+    `(N7 ${tag}) ${moved ? "a moved dependent ref is review incomplete" : "a stray branch is not"} (${r.outcome?.kind}: ${r.outcome?.reason})`,
   );
 }
 

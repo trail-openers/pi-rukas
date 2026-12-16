@@ -230,7 +230,36 @@ for (const [reason10, accepted] of [
   );
 }
 
-// (X13) a ref the fixer moves is `review incomplete`, an error, as the reviewer's would be.
+// (X13) a ref the fixer moves that the review depends on is `review incomplete`, an error, as the
+// reviewer's would be: the base ref, which every check is judged against.
+{
+  const r = await direct(
+    children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [
+      (wt) => {
+        git(wt, "update-ref", "refs/heads/main", "HEAD~1");
+        put(wt, "feature.ts", ADD);
+        return "fixed add";
+      },
+    ]),
+    deps,
+    () => {},
+    () => {},
+    ON,
+  );
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "error" &&
+      /^review incomplete: a ref of the run repo moved/.test(reason) &&
+      reason.includes("local refs/heads/main") &&
+      /proof fix: rounds=1 accepted=0 .*gate=green→green delivered=/.test(reason) &&
+      !/rejectedGate=/.test(reason) &&
+      git(r.repoRoot, "rev-parse", `origin/${BRANCH}`) === r.head,
+    `(X13) a moved dependent ref is review incomplete and names the ref (${r.outcome?.kind}: ${reason || r.threw?.message})`,
+  );
+}
+
+// (X13b) a ref the fixer moves that the review does NOT depend on — a stray branch — is no
+// incomplete: the fixer is not watched for noise, only for the refs the review reads.
 {
   const r = await direct(
     children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [
@@ -247,12 +276,8 @@ for (const [reason10, accepted] of [
   );
   const reason = r.outcome?.reason ?? "";
   assert(
-    r.outcome?.kind === "error" &&
-      /^review incomplete: a ref of the run repo moved/.test(reason) &&
-      /proof fix: rounds=1 accepted=0 .*gate=green→green delivered=/.test(reason) &&
-      !/rejectedGate=/.test(reason) &&
-      git(r.repoRoot, "rev-parse", `origin/${BRANCH}`) === r.head,
-    `(X13) a moved ref is review incomplete and nothing is pushed (${r.outcome?.kind}: ${reason || r.threw?.message})`,
+    r.outcome?.kind === "done" && /proof fix: rounds=1 accepted=1/.test(reason),
+    `(X13b) a stray branch does not end the fix loop (${r.outcome?.kind}: ${reason || r.threw?.message})`,
   );
 }
 

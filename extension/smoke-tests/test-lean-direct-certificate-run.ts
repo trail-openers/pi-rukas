@@ -118,12 +118,28 @@ await row(
   {
     over: {
       dispatch: async (spec) => {
-        git(String(spec.cwd).replace(/\/\.worktrees\/.*/, ""), "tag", "moved");
+        git(String(spec.cwd).replace(/\/\.worktrees\/.*/, ""), "update-ref", "refs/heads/main", "HEAD~1");
         return reviewer({}, DONE)(spec);
       },
     },
   },
   "review-incomplete,ref-moved",
+);
+// The other half of the pair (AC4): a move of a ref the run does not depend on — a tag — keeps the
+// certificate clean: neither `ref-moved` nor `review-incomplete` fires for it.
+await row(
+  assert,
+  "R9 an unrelated tag under the reviewer",
+  {
+    over: {
+      dispatch: async (spec) => {
+        git(String(spec.cwd).replace(/\/\.worktrees\/.*/, ""), "tag", "v9.9.9", "HEAD~1");
+        return reviewer({}, DONE)(spec);
+      },
+    },
+  },
+  "",
+  (_d, r) => r.outcome?.kind === "done",
 );
 await row(assert, "R10 a gate with no roster", { onCtx: gated({ roster: undefined }) }, "roster-missing");
 await row(
