@@ -8,6 +8,13 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.0.1](https://github.com/trail-openers/pi-rukas/compare/v2.0.0...v2.0.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **test:** two smoke tests stop depending on host speed ([#3056](https://github.com/trail-openers/pi-rukas/issues/3056)) ([1f4cbd0](https://github.com/trail-openers/pi-rukas/commit/1f4cbd013ed8ab336aaea986098a0b43cd3b88d3))
+
 ## [2.0.0](https://github.com/trail-openers/pi-rukas/compare/v1.3.1...v2.0.0) (2026-12-16)
 
 
