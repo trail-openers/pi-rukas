@@ -4,7 +4,8 @@
  * The single reader that turns a terminal `WorkState` into the `cap <name>`
  * reason every surface renders, so the advice cannot disagree with the state
  * file. The suffixes it appends (`:build-residue`, `:import-fault`, the
- * host-exhaustion marker) are the carriers `humanActionFor` matches on.
+ * host-exhaustion marker) are the carriers the park-advice renderer matched on
+ * (`humanActionFor`, deleted with the classic `/work-status` surface).
  */
 import { capStep as capToStep } from "./headless/caps.ts";
 import { ownerIsGone, selfIdentity } from "./process-liveness.ts";
@@ -29,7 +30,7 @@ function ownerAlive(state: WorkState): boolean {
   return owner !== undefined && !ownerIsGone(owner, selfIdentity());
 }
 
-/** The reason suffix `humanActionFor` reads for a gate the host could not run. */
+/** The reason suffix the park-advice renderer matched on for a gate the host could not run. */
 export const HOST_EXHAUSTION_SUFFIX = "host-resource-exhaustion";
 
 /** #1421 — the suffix for a gate declined by git-ignored build output. */
@@ -37,14 +38,14 @@ export const BUILD_RESIDUE_SUFFIX = "build-residue";
 
 /**
  * #2679 — the suffix for a gate whose command imported nothing. Carried on the
- * reason because `humanActionFor` matches there: without it an environment
+ * reason because the park-advice renderer matched there: without it an environment
  * fault gets the "inspect the diff" advice for a diff that was never judged.
  */
 export const VERIFY_ENV_FAULT_SUFFIX = "import-fault";
 
 /**
- * #1101 — queue-raised park reasons, recognised here as well as in
- * `work-status-park-action.ts`.
+ * #1101 — queue-raised park reasons, recognised here as well as by
+ * `isQueueLevelPark`.
  *
  * These never came from a cycle: the queue raised them about a group it never
  * dispatched. `parkReason` reads a STATE FILE, and for these groups there is
@@ -138,7 +139,7 @@ export function parkReason(state: WorkState | undefined): {
       : undefined;
   const step = capStep ?? state.pipelineState.lastCompletedStep ?? state.pipelineState.currentStep;
   if (cap?.kind === "cap-hit") {
-    // Carry the specific reason so humanActionFor can be specific rather
+    // Carry the specific reason so the park advice can be specific rather
     // than saying "cap intent-park". #380: the merge hold carries the PR
     // number and whether authority was the blocker.
     let suffix = "";
@@ -182,7 +183,7 @@ export function parkReason(state: WorkState | undefined): {
     } else if (
       cap.cap.startsWith("verify-") &&
       // #1421 — same treatment for a gate declined by build output: the
-      // reason string is what `humanActionFor` matches on, and without the
+      // reason string is what the park-advice renderer matched on, and without the
       // suffix it gets the "inspect the diff" advice.
       //
       // #1421 fix round — read the gate's STRUCTURED decline, not a substring
