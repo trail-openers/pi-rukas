@@ -8,7 +8,6 @@
  *
  * `command.ts` keeps the engine entry (`runWorkLean`) and the handler wiring; this file
  * reaches it by import, so `/work` and `/work-lean` stay ONE entry point and not two.
- * `work-classic` is not registered here — `commands.ts` owns that bridge and its parser.
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { RunLean } from "../lean-tool.ts";
@@ -20,14 +19,13 @@ import { runWorkLean } from "./command.ts";
 export { classifyWorkArgs } from "./classic-flags.ts";
 
 /**
- * Register the lean work commands: `/work`, `/work-lean` (the same entry, #2837)
- * and the classic bridge `/work-classic`.
+ * Register the lean work commands: `/work` and `/work-lean` (the same entry, #2837).
  *
  * `/work` accepts exactly what `/work-lean` accepts — one issue number and the
- * `--timeout <minutes>` the headless verb takes. The three classic-only arguments
- * (`--restart`, `--merge`, `--allow-protected <path>`) are refused with a message
- * naming `/work-classic`, because the lean engine has no such switch; all three
- * belong to the bridge verb, whose parser is unchanged.
+ * `--timeout <minutes>` the headless verb takes. The three arguments the deleted
+ * classic driver implemented (`--restart`, `--merge`, `--allow-protected <path>`)
+ * stay refused: each refusal says the flag no longer exists and names only the
+ * lean call form, because there is no other verb to point at.
  */
 // #2932 — the slash arm's engine seam. `runLeanCommand` resolves `runWorkLean`
 // through this module-level indirection so the two entries can be driven by ONE
@@ -48,8 +46,7 @@ export function registerWorkLeanCommand(pi: ExtensionAPI): void {
   // #2837 — `work` means lean at every entry point. A second command on the same
   // entry, not a second engine: same arguments, same `runWorkLean` call.
   pi.registerCommand("work", {
-    description:
-      "<issue> [--timeout <minutes>] — run the lean /work engine. Classic flags (--restart, --merge, --allow-protected) → /work-classic.",
+    description: "<issue> [--timeout <minutes>] — run the lean /work engine.",
     handler: async (args: string, ctx: ExtensionCommandContext) => {
       // Each TOKEN is judged, never a substring of the argument string: a token
       // that merely contains a classic word (`--restart-foo`) is not the classic
@@ -105,7 +102,7 @@ async function runLeanCommand(
     }
     timeoutMs = minutes * 60_000;
   }
-  const { resolveRepoRoot } = await import("../work-entry.ts");
+  const { resolveRepoRoot } = await import("../repo-root.ts");
   const repoRoot = await resolveRepoRoot(ctx.cwd);
   try {
     const { summary } = await engineForTests(repoRoot, issue, { timeoutMs });

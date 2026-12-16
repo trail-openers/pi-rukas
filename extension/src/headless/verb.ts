@@ -18,9 +18,8 @@ export interface VerbOutcome {
    * The document `runSubcommand` prints, spread over the build fields.
    *
    * `undefined` means the verb wrote its own document to stdout and this one is
-   * not to be printed — the supervised compositions (`classic-run.ts`,
-   * `lean-run.ts`, #2837) are the only such verbs: their guarantee owns the one
-   * document.
+   * not to be printed — the supervised composition (`lean-run.ts`, #2837) is the
+   * only such verb: its guarantee owns the one document.
    */
   doc?: Record<string, unknown>;
 }

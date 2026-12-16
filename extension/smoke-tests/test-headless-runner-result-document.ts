@@ -43,8 +43,7 @@ import {
 import { EXIT } from "../src/headless/exit-code.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { leanAnswerDocument, leanRefusalDocument } from "../src/headless/work-answer.ts";
-import { runWorkClassicVerb } from "../src/headless/work-classic-verb.ts";
-import { initialState } from "../src/workflow-state.ts";
+import { terminalLeanRecord } from "./lib/lean-record-fixture-records.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -59,7 +58,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 const cliPath = join(here, "..", "src", "headless", "cli.ts");
 // Drives `main()` in-process and then attempts a second stdout write; the
 // stdout-ownership case spawns this instead of the CLI (see its header).
-const latchFixture = join(here, "lib", "headless-stdout-latch-fixture.ts");
 const tmpRoot = await mkdtemp(join(tmpdir(), "pi-1863-runner-"));
 // Every real run fails the issue-body fetch (no remote) and ends in a handoff.
 // What is pinned here is the document the run ends with, so the runs neither
@@ -180,20 +178,16 @@ try {
   // ── 3. The wedge projection distinguishes "no state file" from a real state.
   {
     const repo = await mkdtemp(join(tmpRoot, "state-"));
-    await mkdir(join(repo, ".pi", "work-state"), { recursive: true });
-    const state = initialState(1863);
-    state.pipelineState.status = "handoff";
+    await mkdir(join(repo, ".pi", "lean-state"), { recursive: true });
     await writeFile(
-      join(repo, ".pi", "work-state", "1863.json"),
-      JSON.stringify({ ...state, eventLog: [] }),
+      join(repo, ".pi", "lean-state", "1863.json"),
+      JSON.stringify(terminalLeanRecord(1863, "handed-back", EXIT.handoff)),
     );
-    // #2836 — the OTHER half of "a record exists": an unreadable CLASSIC record.
-    // Its three-way contrast (unreadable bytes / genuine absence / a readable
-    // classic record) is pinned in `test-headless-lean-crash-projection-
-    // unreadable.ts`, where it sits beside the lean arm it diverges from and
-    // beside the shipped projection function they both run through. What stays
-    // here is the half this file owns: a readable record keeps the classic
-    // projection's own code, and an issue with no file is never claimed a success.
+    // What this file owns: a readable terminal record keeps its own code, and an
+    // issue with no file is never claimed a success. The per-arm contrasts —
+    // unreadable bytes, genuine absence, a legacy classic record — are pinned in
+    // `test-headless-lean-crash-projection-unreadable.ts`, beside the function
+    // they all run through.
     const run = await wedgedRun(repo, [1863, 4242], "test");
     const handoff = run.results.find((r) => r.issue === 1863);
     const missing = run.results.find((r) => r.issue === 4242);
@@ -209,96 +203,6 @@ try {
     assert(
       formatResultDocument(run, false).includes("driver-wedged"),
       "the non-json form names the wedge too — hosts read both",
-    );
-  }
-
-  // ── 4. END-TO-END: a real `bun cli.ts work-classic` process never exits 0
-  // silently. #2837 — `work` means lean now, and the classic runner is what this
-  // case has always exercised: its document is projected from `.pi/work-state/`,
-  // which is the projection under test.
-  {
-    const repo = await mkdtemp(join(tmpRoot, "e2e-"));
-    const out = await runCli(
-      ["work-classic", "1863", "--json"],
-      { PI_ENSEMBLE_HEADLESS: "1" },
-      repo,
-    );
-    const lines = docs(out.stdout);
-    assert(
-      out.code !== 0 || lines.length > 0,
-      `a real runner NEVER exits 0 with an empty stdout — the field symptom (exit=${out.code}, stdout lines=${lines.length}, stderr=${JSON.stringify(out.stderr.slice(0, 80))})`,
-    );
-    assert(
-      lines.length >= 1,
-      `the real runner printed its result document (got ${lines.length} line(s))`,
-    );
-    if (lines.length >= 1) {
-      let parsed: { exitCode?: number; issues?: unknown[]; error?: { code?: string } } | undefined;
-      try {
-        parsed = JSON.parse(lines[0] as string);
-      } catch {
-        parsed = undefined;
-      }
-      assert(
-        parsed !== undefined && Array.isArray(parsed.issues) && typeof parsed.exitCode === "number",
-        "the real document is a parseable result document with the per-issue array and a numeric exitCode",
-      );
-      assert(
-        parsed?.exitCode === out.code,
-        `the real process exits with the code its document declares (doc ${parsed?.exitCode} vs process ${out.code})`,
-      );
-      // #1866 — "a document exists" was never enough: the SUPERVISOR writes a
-      // document too, so the whole crash projection satisfied this gate while the
-      // runner underneath printed nothing. A crash projection is now a FAILURE,
-      // not a pass — this is the assertion that would have caught the regression.
-      assert(
-        parsed?.error?.code !== "crash",
-        `the real runner's document is its OWN result, not the supervisor's crash projection (error=${JSON.stringify(parsed?.error)})`,
-      );
-      assert(
-        out.code !== 0 || parsed?.error === undefined,
-        `a real run that exits 0 does not also report an error (error=${JSON.stringify(parsed?.error)})`,
-      );
-    }
-  }
-
-  // ── 5. STDOUT OWNERSHIP: only the runner's result writer may write stdout.
-  // A second document — from a late wedge racing a healthy run, or from any
-  // code path that found `process.stdout.write` itself — would leave the host
-  // reading one line and discarding the other, and which one wins depends on
-  // the reader. The writer is a latch: the first document is the document, and
-  // a later call is refused (#1863 round 1, HIGH/security).
-  {
-    const repo = await mkdtemp(join(tmpRoot, "latch-"));
-    // THE CONTROL first: without the second attempt the stream carries exactly
-    // one line, so the case below cannot pass because the run printed nothing.
-    const alone = await runCli(["work-classic", "1863", "--json"], {}, repo, latchFixture);
-    assert(
-      docs(alone.stdout).length === 1,
-      `the harness's own run prints one stdout line (got ${docs(alone.stdout).length}) — the control for the latch case`,
-    );
-    const out = await runCli(
-      ["work-classic", "1863", "--json", "--extra-stdout"],
-      {},
-      repo,
-      latchFixture,
-    );
-    const lines = docs(out.stdout);
-    assert(
-      lines.length === 1,
-      `a SECOND stdout write attempt by the supervisor reaches no document (got ${lines.length} line(s))`,
-    );
-    assert(
-      !out.stdout.includes("SECOND"),
-      `the refused document never reaches the host (${JSON.stringify(out.stdout.slice(0, 120))})`,
-    );
-    assert(
-      lines.length === 1 && JSON.parse(lines[0] as string)?.exitCode === out.code,
-      "the one line the host reads is the runner's document, and its code is the process code",
-    );
-    assert(
-      out.stderr.includes("refused a second stdout result document"),
-      `the refusal is traced rather than silent (stderr tail ${JSON.stringify(out.stderr.slice(-160))})`,
     );
   }
 
@@ -427,26 +331,11 @@ try {
     );
   }
 
-  // ── 7. The classic bridge's bad-argv refusal keeps the SHARED shape, and the
-  // lean verb's multi-issue refusal keeps this ticket's. The two differ on
-  // purpose and the difference is a contract a host reads: `runWorkClassicVerb`
-  // answers a bad argv with `error` alone at the process's 40 (the shape every
-  // subcommand has always used, and the one `work-classic`'s contract is), while
-  // the lean refusal of a run it was asked to make stamps `schemaVersion` 5 with
-  // `issues: []`. Nothing parses either document except by `error.code`, which
-  // both carry — so neither is changed here, and each is pinned so a silent
-  // change of one shape is caught rather than read as a schema by a host.
+  // ── 7. The lean verb's multi-issue refusal keeps this ticket's shape. The
+  // classic bridge that answered a bad argv with `error` alone is deleted (#2950);
+  // what remains is pinned so a silent change of shape is caught rather than read
+  // as a schema by a host.
   {
-    const classicBad = await runWorkClassicVerb(["not-an-issue"], {
-      repoRoot: tmpRoot,
-      host: { sendUserMessage: () => undefined, emit: () => undefined },
-    });
-    assert(
-      classicBad.exitCode === EXIT.refused &&
-        JSON.stringify(Object.keys(classicBad.doc ?? {})) === JSON.stringify(["error"]) &&
-        (classicBad.doc as { error?: { code?: string } }).error?.code === "bad-arguments",
-      `the bridge's bad-argv document is the shared refusal: error alone at exit 40 (got ${JSON.stringify(classicBad)})`,
-    );
     const leanRefusal = leanRefusalDocument("work runs one issue; 2 were given");
     assert(
       leanRefusal.exitCode === EXIT.refused &&

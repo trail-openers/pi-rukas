@@ -108,7 +108,7 @@ export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): 
     return {
       json: p.bool.has("--json"),
       refusal: leanRefusalDocument(
-        `work runs one issue; ${p.positional.length} were given — run the lean engine once per issue, or use work-classic for a multi-issue cycle`,
+        `work runs one issue; ${p.positional.length} were given — run the lean engine once per issue`,
       ),
     };
   }
@@ -203,16 +203,6 @@ export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): 
       refusal: badArguments(
         `${givenFlags(commands.value).join(", ")} refused with --adopt: an adoption builds no head, so no caller command steers anything`,
       ),
-    };
-  // `--unprepared draft` runs a repository with no verify settings as a draft that verified
-  // nothing, and it strips the gate config from every later step of the run. An adoption has no
-  // such repository to draft and no build to excuse: the head it adopts is judged by the gate the
-  // run itself executes, and a drafted adoption would certify a gate its steps never ran. Refused
-  // like the other build-steering flags.
-  if (adopt !== undefined && p.value.has("--unprepared"))
-    return {
-      json: p.bool.has("--json"),
-      refusal: badArguments("--unprepared and --adopt are exclusive; an adoption drafts nothing"),
     };
   return {
     issue,

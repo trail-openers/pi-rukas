@@ -43,21 +43,6 @@ export const HEADLESS_INPUTS_D: readonly HostInput[] = [
   str("SUBAGENT_MODEL", null),
   str("SUBAGENT_PROVIDER", null),
   flag("SYMBOL_MERGE_RETRY", true),
-  // #1454 r2 — a TEST-ONLY fault injection: force the path-claims lock
-  // unreachable so `test-work-driver-claims-concurrent-writers.ts` can prove its
-  // own positive assertion can fail. Listed (not exempted) because the gate
-  // sweeps every `PI_ENSEMBLE_*` read in src/ regardless of who sets it: an
-  // operator who exports it gets an UNSERIALISED claim registry, which is
-  // exactly the kind of outcome-changing knob this table exists to surface.
-  flag("TEST_CLAIMS_LOCK_BLOCKED", false, "internal"),
-  // #1454 r2 — a TEST-ONLY knob: widen the read-modify-write window of a claim
-  // writer by this many ms, so the mutation arm of
-  // `test-work-driver-claims-concurrent-writers.ts` loses a claim
-  // DETERMINISTICALLY instead of only when eight children happen to overlap.
-  // Read ONLY while `PI_ENSEMBLE_TEST_CLAIMS_LOCK_BLOCKED=1` is also set —
-  // `resolveClaimsWindowMs` returns 0 without it — so a production cycle never
-  // waits here and the delay cannot reach a real run.
-  ms("TEST_CLAIMS_WINDOW_MS", 0, "internal"),
   int("TEST_DELETE_TOLERANCE", 0),
   flag("TIMEOUT_FLAG_PRECEDENCE", true), // #2362: --timeout beats an exported budget
   // Unset: no budget for any role (#1642); an explicit value arms a ceiling.

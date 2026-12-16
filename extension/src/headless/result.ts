@@ -11,7 +11,6 @@
 
 import type { ResourceReport } from "../resource-budget.ts";
 import { type UsageTotals, foldUsage } from "../usage-fold.ts";
-import { causeVerdictOf } from "../work-driver-cause-class.ts";
 import type { CauseVerdict } from "../work-driver-cause-class.ts";
 import { causeForCycle } from "../work-driver-cause-for.ts";
 import type { CauseClass } from "../work-driver-cause-table.ts";
@@ -20,7 +19,7 @@ import { withoutRemovedTrees } from "../work-driver-handoff-snapshot.ts";
 import { type CommentsReport, commentsReport } from "../work-driver-issue-comments.ts";
 import { resumeEnabled } from "../work-driver-resume.ts";
 import type { WorkStep } from "../workflow-state-events.ts";
-import { type WorkState, initialState } from "../workflow-state.ts";
+import type { WorkState } from "../workflow-state.ts";
 import { type HeadlessCap, capStep } from "./caps.ts";
 import { EXIT, exitCodeForState, lastCap, lastCapIndex, lastEvent } from "./exit-code.ts";
 import { failedStepOf } from "./failed-step.ts";
@@ -315,8 +314,14 @@ export function repeatParkRefusalResult(
     failure,
   });
   if (!opts.notEvaluated) {
-    const cause = causeVerdictOf(initialState(issue), "repeat-park", failure);
-    if (cause) applyCause(result, cause);
+    // The `repeat-park` verdict straight from the cause table: two earlier
+    // cycles already parked this issue for this reason against the same issue
+    // text, so a third report says nothing new.
+    result.causeClass = "issue";
+    result.causeReason =
+      "two earlier cycles already parked this issue for this reason against the same issue text, so a third report says nothing new";
+    result.causeEvidence = [];
+    result.userAction = `revise the body of #${String(issue)} (any substantive edit clears the guard), or run once with PI_ENSEMBLE_REPEAT_PARK=0`;
   } else {
     // No `repeat-park` cause for a sibling: the cause table would tell the host
     // THIS issue parked twice, which nothing ever checked. It is the group's

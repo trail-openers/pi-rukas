@@ -19,7 +19,6 @@ import {
   HEADLESS_FEATURES,
   HEADLESS_FILES,
   HEADLESS_INPUTS,
-  WORK_CLASSIC_FLAGS,
   buildCapabilities,
 } from "../src/headless/capabilities.ts";
 import { SUBCOMMANDS } from "../src/headless/cli.ts";
@@ -82,8 +81,14 @@ assert(
 assert(caps.contracts.exitCodes.values.merged === 0, "merged → 0");
 assert(caps.contracts.exitCodes.values.handoff === 10, "handoff → 10");
 assert(caps.contracts.exitCodes.values.clarification === 11, "clarification → 11");
-assert(caps.contracts.exitCodes.values.aborted === 20, "aborted → 20");
-assert(caps.contracts.exitCodes.values.interrupted === 21, "interrupted → 21");
+// The classic driver's signal codes (20 aborted, 21 interrupted) left the
+// published set; the contract version moved to 2 with them.
+assert(
+  !("aborted" in caps.contracts.exitCodes.values) &&
+    !("interrupted" in caps.contracts.exitCodes.values),
+  "aborted and interrupted are absent from the published exit-code set",
+);
+assert(caps.contracts.exitCodes.version === 2, "exit-code contract version is 2");
 assert(caps.contracts.exitCodes.values.crash === 30, "crash → 30");
 assert(caps.contracts.exitCodes.values.refused === 40, "refused → 40");
 
@@ -100,20 +105,16 @@ assert(
   `NDJSON version matches the live NDJSON_VERSION (${caps.contracts.ndjson.version})`,
 );
 
-// ── #2837 — `work` means lean: the verb publishes the lean flag list, and the
-// classic list now belongs to `work-classic` (a bridge through 1.0 only). Both
+// ── #2837 / #2950 — `work` means lean and is the ONLY work verb: the verb
+// publishes the lean flag list and no classic verb key exists any more. Both
 // expectations are derived from the exported constants, never copied literals.
 assert(
   deepEqual(caps.verbs.work.flags, [...WORK_LEAN_FLAGS]),
   "work flags match the live WORK_LEAN_FLAGS array",
 );
 assert(
-  deepEqual(caps.verbs["work-classic"].flags, [...WORK_CLASSIC_FLAGS]),
-  "work-classic flags match the live WORK_CLASSIC_FLAGS array",
-);
-assert(
-  caps.verbs["work-classic"].flags.includes("--continue-pr"),
-  "work-classic flags include --continue-pr (#1468 lives on the bridge)",
+  !("work-classic" in caps.verbs),
+  "no work-classic verb key in the capabilities answer (#2950)",
 );
 
 // ── #1021 — the S6 subcommands are listed with the flags their parsers accept,
@@ -191,8 +192,8 @@ assert(
   "features.repeatParkGuard is true (#1743: parks are remembered and a third identical start is refused)",
 );
 assert(
-  CAPABILITIES_VERSION === 3,
-  "CAPABILITIES_VERSION is 3: a verb key was added to `verbs` (#2837), which is a shape change",
+  CAPABILITIES_VERSION === 4,
+  "CAPABILITIES_VERSION is 4: the work-classic verb key was removed with the classic driver (#2950), which is a shape change",
 );
 // #1883 — the `work-lean` verb is additive too: its flags and feature appear
 // under the same keys, and its children carry the /work-cycle trust stamp.
@@ -285,68 +286,49 @@ assert(
   const has = (text: string, needle: string, msg: string): void =>
     assert(text.includes(needle), `${msg} (needle ${JSON.stringify(needle)})`);
 
-  // Built from the live constants, never typed here: renaming the bridge verb in
-  // SUBCOMMANDS without touching the docs turns every row below red. The bridge
-  // is the work verb that is NOT the lean entry (`work-lean` is `work`'s own
-  // identical second key, not a bridge).
+  // Built from the live roster, never typed here: the classic verb is gone, so
+  // every work verb in SUBCOMMANDS is the lean entry and the docs must carry no
+  // trace of the deleted verb. A re-add anywhere in the roster or the docs turns
+  // these rows red.
   const CLASSIC = Object.keys(SUBCOMMANDS).find(
     (v) => v.startsWith("work") && SUBCOMMANDS[v] !== SUBCOMMANDS.work,
   );
   assert(
-    CLASSIC === "work-classic",
-    `SUBCOMMANDS names exactly one work verb that is not the lean entry (got ${String(CLASSIC)})`,
+    CLASSIC === undefined,
+    `SUBCOMMANDS names no work verb besides the lean entry (got ${String(CLASSIC)})`,
   );
-  if (CLASSIC === undefined) throw new Error("no bridge verb to build docs needles from");
+  for (const [name, text] of [
+    ["docs/headless.md", headless],
+    ["docs/lean.md", lean],
+    ["docs/configuration.md", configuration],
+    ["docs/troubleshooting.md", troubleshooting],
+    ["docs/README.md", readme],
+  ] as const) {
+    assert(
+      !text.includes("work-classic"),
+      `${name} carries no trace of the deleted classic verb`,
+    );
+  }
   const LEAN_FLAG_ARRAY = JSON.stringify([...WORK_LEAN_FLAGS]).replace(/","/g, '", "');
   const WORK_LEAN_VERB_FEATURE = `"${HEADLESS_FEATURES.workLeanVerb === true ? "workLeanVerb" : ""}"`;
 
-  // (1) Each of the three operator-facing docs names the bridge as a verb, and
-  // describes `work` as the lean verb. headless.md and lean.md are the verb
-  // references and are held to the capabilities key spelling; configuration.md
-  // is the env table — it names the verb in prose (`verbs[...]` keys belong to
-  // headless.md, and no env row of configuration.md is a capabilities table).
-  const VERB_REF = `verbs["${CLASSIC}"]`;
+  // (1) The operator-facing docs describe `work` as the lean verb.
   for (const name of ["headless.md", "lean.md"] as const) {
     const text = name === "headless.md" ? headless : lean;
-    has(text, VERB_REF, `docs/${name} names ${CLASSIC} as a verb (its capabilities key)`);
     has(text, "the lean verb", `docs/${name} describes \`work\` as the lean verb`);
   }
-  has(configuration, `\`${CLASSIC}\``, `docs/configuration.md names ${CLASSIC} as a verb`);
   has(configuration, "the lean verb", "docs/configuration.md describes `work` as the lean verb");
-  const CLASSIC_FLAG_LIST = WORK_CLASSIC_FLAGS.map((f) => `\`${f}\``).join(", ");
 
-  // (2) The flag lists, in the doc that publishes them. headless.md is the
-  // capabilities reference, so it carries both lists verbatim; lean.md carries
-  // the two classic flags an operator would otherwise reach for on `work`.
-  has(
-    headless,
-    CLASSIC_FLAG_LIST,
-    `docs/headless.md carries the ${CLASSIC} flag list built from WORK_CLASSIC_FLAGS`,
-  );
+
+  // (2) The lean flag list, in the doc that publishes it.
   has(
     headless,
     LEAN_FLAG_ARRAY,
     "docs/headless.md carries the lean flag list built from WORK_LEAN_FLAGS",
   );
-  has(
-    lean,
-    WORK_CLASSIC_FLAGS.slice(0, 2)
-      .map((f) => `\`${f}\``)
-      .join(", "),
-    `docs/lean.md carries the ${CLASSIC} flags the bridge is known by (built from WORK_CLASSIC_FLAGS)`,
-  );
 
-  // (3) The two shorter docs each carry one needle for the bridge.
-  has(
-    troubleshooting,
-    `pi-rukas-headless ${CLASSIC}`,
-    `docs/troubleshooting.md carries the ${CLASSIC} needle (the symptom a host hits on the bridge)`,
-  );
-  has(
-    readme,
-    `\`${CLASSIC}\``,
-    `docs/README.md carries the ${CLASSIC} needle (the bridge is listed where the engine is described)`,
-  );
+  // (3) The shorter docs carry no bridge remnants — covered by the absence
+  // rows above; the guard-refusal pins live in section (6) below.
 
   // (4) Decision (h): docs/headless.md carries the `features.workLeanVerb` row in
   // BOTH its capabilities-example block and its field-descriptions table, built

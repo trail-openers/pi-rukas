@@ -69,7 +69,7 @@ export const HEADLESS_FILES: readonly HostFile[] = [
     path: ".pi/work.json",
     kind: "config",
     whenAbsent:
-      'work-lean refuses the run at ready as a setup fault (failure.kind "setup", exit 10, nothing posted), because lean needs verify.test; classic /work\'s command-criteria tier finds no verify.test runner. With PI_ENSEMBLE_LEAN_DETECT_VERIFY=1 and no .pi/verify-cmd either, a runner detected at the base commit (pytest, or a package.json test script) stands in for both, so that refusal is bypassed and the classic tier runs: .pi/work.json beats .pi/verify-cmd, which beats detection',
+      'work-lean refuses the run at ready as a setup fault (failure.kind "setup", exit 10, nothing posted), because lean needs verify.test. With PI_ENSEMBLE_LEAN_DETECT_VERIFY=1 and no .pi/verify-cmd either, a runner detected at the base commit (pytest, or a package.json test script) stands in for both, so that refusal is bypassed: .pi/work.json beats .pi/verify-cmd, which beats detection',
   },
   {
     path: ".pi/worktree-setup",

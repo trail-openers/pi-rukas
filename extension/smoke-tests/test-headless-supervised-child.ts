@@ -2,11 +2,11 @@
 /**
  * #1866 — the SUPERVISED runner child runs `main()`, and both tiers answer.
  *
- * #2837 — THE RUNS ARE `work-classic`. The supervisor tier, the wedge projection
- * and the text-mode stream this file pins belong to the classic composition
- * (`classic-run.ts`), which reads `.pi/work-state/`. `work` means the lean engine
- * now, so the verb under test is the bridge verb that kept that composition; what
- * the tiers do with a document is unchanged.
+ * #2950 — THE RUNS ARE `work-lean`. The supervisor tier and the text-mode stream
+ * this file pins are the shared composition (`supervise.ts`, `lean-run.ts`); the
+ * classic composition it drove before #2950 is deleted, and the lean verb runs the
+ * same two tiers with its own projection. What the tiers do with a document is
+ * unchanged.
  *
  * #2787 — THE RUN IS HERMETIC, AND THIS FILE CANNOT ESCAPE IT. Two developers
  * on that issue ran this file from their own shells — outside the verify loop —
@@ -45,17 +45,21 @@
  * the only shape that exercises the entry guard and the real text-mode stream.
  *
  * WHY THE RUN TERMINATES, AND WHY THAT IS THE ASSERTION. The supervised child
- * reaches `main()`, and the driver's entry gate `refuseAttentionLabelled`
- * (work-driver-state-guards.ts:40) cannot read the `needs-human-attention`
- * label: with no forge, `checkAttentionLabel` returns `checked: false`
- * (work-driver-attention.ts:125) and issues no `gh` call, so the cycle takes the
- * no-forge path and stops at the step boundary the headless runner enforces
- * (src/headless/run.ts:230 `planGroups` → `groupIssues`, the fork of #1579's
- * hang). So the shape asserted below is ONE document — from the runner, never
- * the supervisor's crash projection — with the issue in it, an exit code the
- * process agrees with, and in text mode the `pi-rukas-headless: #N` summary
- * ahead of it. A run that printed nothing and exited 0 is the #1866 symptom and
- * fails.
+ * reaches `main()` and the lean verb's own gate: with no forge the run cannot
+ * fetch the issue's body, and the verb answers with its own refusal/handback
+ * document — never the supervisor's crash projection. A run that printed
+ * nothing and exited 0 is the #1866 symptom and fails.
+ *
+ * #2950 — THE TEXT-MODE CASE IS A UNIT CASE NOW. Before the deletion this file
+ * drove the classic verb, whose text-mode stream carried the human summary
+ * (`formatResultDocument`'s `pi-rukas-headless: #N …` line) ahead of its
+ * document. The lean verb prints ONE document and no prose line — its human
+ * words go to the host channel (`say`/NDJSON on stderr), and docs/headless.md
+ * promises the summary line only of the deleted classic runner. So cases 4 and
+ * 5 assert the one-document property on the lean stream, and the summary-
+ * forwarding contract itself is owned at the unit tier by
+ * `test-headless-supervise-prose.ts`, which builds the producer's real bytes
+ * and reads them through the shipped `proseLinesBefore` / `parseResultLine`.
  *
  * The run cannot reach a forge by CONSTRUCTION, and this file states how rather
  * than trusting one guard: `PI_ENSEMBLE_FORGE=none` in the child (the exact-value
@@ -124,7 +128,7 @@ const GIT_IDENTITY = {
  * A throwaway directory that IS its own git repository, with NO remote and no
  * `.pi/forge`.
  *
- * `resolveRepoRoot` (src/work-entry.ts:78) falls back to `process.cwd()` when
+ * `resolveRepoRoot` (src/repo-root.ts) falls back to `process.cwd()` when
  * `git rev-parse --show-toplevel` fails — it does not refuse. Before this
  * function existed the test handed the child a plain `mkdtemp` directory, and a
  * directory under `/tmp` is not inside a repository, so the child resolved the
@@ -227,7 +231,7 @@ try {
   // (`bun cli.ts work-classic N --json`), stdout a pipe. Before Fix A it printed
   // nothing and exited 0.
   {
-    const out = await run(["work-classic", "1900", "--json"], repo, { [SUPERVISED_ENV]: "1" });
+    const out = await run(["work-lean", "1900", "--json"], repo, { [SUPERVISED_ENV]: "1" });
     const lines = docs(out.stdout);
     assert(
       lines.length === 1,
@@ -268,7 +272,7 @@ try {
   // The outer process spawns the inner one; exactly one document reaches the
   // host, and it is the RUN's, not the supervisor's crash projection.
   {
-    const out = await run(["work-classic", "1901", "--json"], repo);
+    const out = await run(["work-lean", "1901", "--json"], repo);
     const lines = docs(out.stdout);
     assert(
       lines.length === 1,
@@ -298,38 +302,23 @@ try {
   // ── 3. THE PROPERTY THE OLD GUARD CLAIMED TO PROTECT: one document per
   // process, so admitting the supervised child cannot re-introduce a double.
   {
-    const out = await run(["work-classic", "1902", "--json"], repo, { [SUPERVISED_ENV]: "1" });
+    const out = await run(["work-lean", "1902", "--json"], repo, { [SUPERVISED_ENV]: "1" });
     assert(docs(out.stdout).length === 1, "one document per process — the latch still holds", {
       stdout: out.stdout.slice(0, 200),
     });
   }
 
-  // ── 4. TEXT MODE (no --json): the supervisor must accept the child's output,
-  // and must give the text-mode host the human lines with it.
-  // Before Fix B the child printed a summary line and no document, so
-  // `parseResultDocument` saw nothing and the supervisor wrote `crash`/30 over
-  // results the runner had already produced. The fix that followed forwarded the
-  // document LINE only, which made every text-mode host read a JSON blob and
-  // lose the `pi-rukas-headless: #N status (exit N)` summary the docs promise:
-  // the supervisor now forwards the child's non-document lines first, then the
-  // one document line.
+  // ── 4. TEXT MODE (no --json): the two-tier host still reads exactly one
+  // document, and it is the RUN's answer, not the supervisor's crash over it.
+  // (The classic verb's human summary line went with the driver in #2950; the
+  // lean verb prints one document and no prose, and the prose-forwarding rule
+  // is pinned by `test-headless-supervise-prose.ts`.)
   {
-    const out = await run(["work-classic", "1903"], repo);
+    const out = await run(["work-lean", "1903"], repo);
     const lines = docs(out.stdout);
     assert(
       lines.length === 1,
       `a text-mode run still carries exactly one result document for its supervisor (got ${lines.length})`,
-      { stdout: out.stdout.slice(0, 200) },
-    );
-    const summary = out.stdout.split("\n").findIndex((l) => l.startsWith("pi-rukas-headless: #"));
-    assert(
-      summary !== -1,
-      "the text-mode host still reads the human summary line, not only a JSON blob",
-      { stdout: out.stdout.slice(0, 200) },
-    );
-    assert(
-      summary !== -1 && summary < out.stdout.split("\n").findIndex((l) => docs(l).length === 1),
-      "the summary line comes BEFORE the document line",
       { stdout: out.stdout.slice(0, 200) },
     );
     if (lines.length === 1) {
@@ -343,10 +332,6 @@ try {
         doc.exitCode === out.code,
         `the text-mode process exits with the code its document declares (doc ${doc.exitCode}, process ${out.code})`,
       );
-      // The prose is NOT dropped any more — the assertion above is the host-facing
-      // half of it. What the supervisor must still not forward is anything the
-      // child printed AFTER its document, which is what the stray-bytes rule in
-      // `test-headless-supervise.ts` covers at the unit tier.
       assert(
         doc.exitCode === EXIT.crash || doc.error === undefined,
         `a text-mode run reports either its own outcome or a named reason (error=${JSON.stringify(doc.error)}, exit ${doc.exitCode})`,
@@ -354,9 +339,10 @@ try {
     }
   }
 
+
   // ── 5. TEXT MODE, supervised child tier: the child answers on its own pipe.
   {
-    const out = await run(["work-classic", "1904"], repo, { [SUPERVISED_ENV]: "1" });
+    const out = await run(["work-lean", "1904"], repo, { [SUPERVISED_ENV]: "1" });
     assert(
       docs(out.stdout).length === 1,
       "the supervised child's text-mode stream carries its one document",

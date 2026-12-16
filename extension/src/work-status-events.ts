@@ -10,9 +10,36 @@ import path from "node:path";
  * registration stay in `work-status.ts`.
  */
 
-import { crashTreeSentence } from "./work-develop-crash.ts";
 import type { VerifyTarget } from "./workflow-state-events-verify.ts";
+import type { DevelopCrashFragment } from "./workflow-state-events.ts";
 import type { WorkEvent } from "./workflow-state.ts";
+
+/** One crashed develop pass, as read back from its `branch-completed` event. */
+export type DevelopCrashRecord = {
+  id: string;
+  tree: DevelopCrashFragment["tree"];
+  paths: string[];
+  reason: string;
+};
+
+/** The operator-facing sentence for one crash's tree state, in the status
+ *  line's compact register. ONE mapping so the same crash reads the same on
+ *  every surface; the dirty case is shortened here to the first three paths,
+ *  because this is a one-line log. */
+function crashTreeSentence(c: DevelopCrashRecord): string {
+  switch (c.tree) {
+    case "dirty":
+      return `left ${c.paths.length} uncommitted path(s): ${c.paths.join(", ")}`;
+    case "committed":
+      return "had committed its work before it died, so nothing is left in the worktree";
+    case "empty":
+      return "left an empty worktree — it had written nothing when it died";
+    case "no-commits":
+      return "left a tree whose commits could not be counted (no base resolved, or the commit check was unreadable)";
+    case "unreadable":
+      return "left a worktree the driver could not read";
+  }
+}
 
 export function fmtElapsed(ms: number): string {
   if (ms < 1000) return `${ms}ms`;

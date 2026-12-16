@@ -106,8 +106,7 @@ export const PI_RUKAS_BIN_WORD = ["pi", "rukas"].join("-");
 export const MAX_BODY_DEPTH = 12;
 
 /**
- * The published driver verbs: every verb the CLI dispatches, `work` (lean, #2837)
- * and the `work-classic` bridge among them.
+ * The published driver verbs: every verb the CLI dispatches.
  *
  * DERIVED, not copied, so a verb published by the CLI cannot be missing from the
  * guard: `test-headless-driver-guard.ts` asserts this set equals the keys of
@@ -118,10 +117,6 @@ export const DRIVER_ROUTES: Record<string, string> = {
   plan: "start_plan_driver",
   research: "start_research_driver",
   "work-lean": "start_lean_driver",
-  // #2932 — the bridge verb names no tool: since the agent-callable start runs
-  // lean, the classic driver has no PM tool to route to; an operator types the
-  // verb. The bridge is deleted in the first release after 1.0.
-  "work-classic": "",
   "agents-md": "agents_md_run",
   "lens-review": "dispatch_lens_review",
   // `wiki` has no project-manager tool, so the refusal for it names no route.
