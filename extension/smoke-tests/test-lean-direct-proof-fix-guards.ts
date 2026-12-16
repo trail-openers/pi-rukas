@@ -281,6 +281,68 @@ for (const [reason10, accepted] of [
   );
 }
 
+// (X13c) a fixer that runs `git stash` is named as its own: the stash is NOT in the fixer's
+// exclude, so the relabel on the moved-`refs/stash` line can actually fire.
+{
+  const r = await direct(
+    children(reviewer(B, `${B_FINDING}\nREVIEW: DONE`), [
+      (wt) => {
+        put(wt, "feature.ts", ADD);
+        git(wt, "stash", "push", "-u", "-m", "swept away");
+        return "fixed and stashed";
+      },
+    ]),
+    deps,
+    () => {},
+    () => {},
+    ON,
+  );
+  assert(
+    r.outcome?.kind === "error" &&
+      /^review incomplete: the fixer ran git stash: a ref of the run repo moved \(local refs\/stash/.test(
+        r.outcome?.message ?? "",
+      ),
+    `(X13c) a fixer's stash is relabelled as the fixer's own, not a bare ref move (${r.outcome?.kind}: ${r.outcome?.message ?? r.threw?.message})`,
+  );
+}
+
+// (X13d) the loop's own accepted push is no foreign move across rounds: round 1's accepted head
+// is pushed, round 2 runs (a second blocking finding keeps the loop buying), and the snapshot pair
+// around it — taken AFTER round 1's push landed — must read clean. Two accepted rounds are the proof.
+{
+  const r = await direct(
+    children(
+      reviewer(
+        { "proof-checks/a.sh": REGRESSION_CHECK, ...B },
+        `${A_FINDING}\n${B_FINDING}\nREVIEW: DONE`,
+      ),
+      [
+        (wt) => {
+          put(wt, "feature.ts", ADD);
+          git(wt, "commit", "-qam", "fix: add adds");
+          return "round 1 committed";
+        },
+        (wt) => {
+          put(wt, "a.ts", KEEP_A);
+          git(wt, "commit", "-qam", "fix: a is 1");
+          return "round 2 committed";
+        },
+      ],
+    ),
+    deps,
+    () => {},
+    () => {},
+    ON,
+  );
+  const reason = r.outcome?.reason ?? r.threw?.message ?? "";
+  assert(
+    r.outcome?.kind === "done" &&
+      /rounds=2 accepted=2 fixed=2/.test(reason) &&
+      !/review incomplete/.test(reason),
+    `(X13d) two rounds each ending on the loop's own push are no foreign move (${r.outcome?.kind}: ${reason.slice(0, 220)})`,
+  );
+}
+
 // (X14) a fixer that commits moves only the run's own branch and HEAD: the fold squashes it.
 {
   const r = await direct(

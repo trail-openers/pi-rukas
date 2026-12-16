@@ -67,10 +67,10 @@ import {
   type ProofVerdict,
 } from "./lean-direct-proof-review-checks.ts";
 import {
-  dependentRefKeys,
   layChecks,
   refsMoved,
   refsSnapshot,
+  runFixerDependentRefKeys,
 } from "./lean-direct-proof-review-tree.ts";
 import { findWitnesses } from "./lean-direct-proof-witness.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
@@ -160,6 +160,9 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
   const { ctx, deps, branch } = i;
   const { repoRoot, issue } = ctx;
   const wt = specifyWorktreePath(repoRoot, issue);
+  // The refs this loop holds still: the dependent set of the run's recorded base, minus the keys
+  // the round's own commit and the fold move (`lean-direct-proof-review-tree.ts`).
+  const fixerWatched = runFixerDependentRefKeys(branch, ctx.run);
   const initial = blockingOf(i.judged);
   let blocking = initial;
   let current = i.head;
@@ -286,22 +289,21 @@ export async function proofFixLoop(i: ProofFixInput): Promise<ProofFixResult> {
     rounds++;
     blockedBy = "";
     i.rows.push(dispatchUsageRow(result));
-    // The same dependent-ref rule the reviewer's bracket applies, minus the keys a fixer's commit
-    // legitimately moves: the run's own branch and the worktree HEAD are the fold's to judge (it
-    // squashes a child's commits and refuses a HEAD that left the round's head); the base ref and
-    // origin's head of the branch are not a round's to move.
+    // The same dependent-ref rule the reviewer's bracket applies, read from the run's recorded base,
+    // minus the keys a fixer's commit legitimately moves: the run's own branch and the worktree HEAD
+    // are the fold's to judge (it squashes a child's commits and refuses a HEAD that left the
+    // round's head); the base ref, origin's head of the branch and the stash are not a round's to
+    // move — a moved stash is the fixer running `git stash`, which the brief forbids.
     const refsAfter = await refsSnapshot(deps, repoRoot, issue);
-    incomplete = refsMoved(
-      refsBefore,
-      refsAfter,
-      branch,
-      dependentRefKeys(branch, [`local refs/heads/${branch}`, "worktree HEAD"]),
-    );
+    incomplete = refsMoved(refsBefore, refsAfter, branch, fixerWatched);
     if (incomplete !== undefined) {
       if (refsBefore.get(STASH) !== refsAfter.get(STASH))
         incomplete = `the fixer ran git stash: ${incomplete}`;
       return incomplete;
     }
+    // The loop's own accepted push is not a foreign move of origin's head: the next round's
+    // before-snapshot is taken after it, so a move counted here is one nobody in this loop made.
+    // Pinned behaviourally by (G2b) in `test-lean-direct-proof-fix-guards.ts`.
     const fired = budget.fired(result);
     if (fired !== undefined) return budgetSentence("review", fired);
     if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)

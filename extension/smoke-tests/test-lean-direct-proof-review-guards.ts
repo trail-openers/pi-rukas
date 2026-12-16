@@ -170,6 +170,43 @@ for (const [tag, move, named] of [
   );
 }
 
+// (D4) a stacked run — the record says the base was read from `origin/feature/stacked`, the
+// `--base` shape — watches ITS base, not main: moving the stacked base ends the review naming it,
+// and moving `main` (which is no longer the run's base) is the noise the U rows promise.
+{
+  const stackedMove = async (ref: string): Promise<ProofRow> =>
+    direct(
+      async (spec: DispatchSpec) => {
+        git(path.join(spec.cwd as string, "..", ".."), "update-ref", ref, "HEAD~1");
+        return result({ role: "developer", text: "REVIEW: DONE" });
+      },
+      {},
+      (repoRoot) => {
+        // The base branch exists locally and on origin, as a stacked run's would.
+        git(repoRoot, "branch", "feature/stacked", "refs/heads/main");
+        git(repoRoot, "push", "-q", "origin", "feature/stacked");
+        git(repoRoot, "fetch", "-q", "origin", "feature/stacked");
+      },
+      (ctx) => {
+        ctx.run.baseRef = "origin/feature/stacked";
+      },
+    );
+  const movedBase = await stackedMove("refs/heads/feature/stacked");
+  invariants(assert, "D4 stacked base", movedBase, { moved: true });
+  assert(
+    movedBase.outcome?.kind === "error" &&
+      /^review incomplete: a ref of the run repo moved \(local refs\/heads\/feature\/stacked/.test(
+        movedBase.outcome?.message ?? "",
+      ),
+    `(D4) moving the stacked base ends the review naming it (${movedBase.outcome?.kind}: ${movedBase.outcome?.message ?? movedBase.threw?.message})`,
+  );
+  const movedMain = await stackedMove("refs/heads/main");
+  assert(
+    movedMain.outcome?.kind === "done",
+    `(D4) main moves while the base is another branch: the review keeps its verdict (${movedMain.outcome?.kind}: ${movedMain.outcome?.message ?? movedMain.threw?.message})`,
+  );
+}
+
 // (D3) the run's worktree HEAD moves during the child while every branch ref stands still: the
 // head's own sentence, distinct from a moved dependent ref (AC5). The tree is first detached from
 // its branch (a byte-identical no-op for the snapshot — the branch itself is untouched), so a drift

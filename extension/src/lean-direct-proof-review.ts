@@ -81,6 +81,7 @@ import {
   readChecks,
   refsMoved,
   refsSnapshot,
+  runDependentRefKeys,
   sweepScratch,
 } from "./lean-direct-proof-review-tree.ts";
 import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
@@ -161,8 +162,12 @@ export async function directProofReview(
 
   const before = await refsSnapshot(deps, repoRoot, issue);
   facts.origin = before.get(`origin refs/heads/${branch}`);
+  // The base the guards watch is the base the RUN recorded (`origin/<branch>` for a stacked
+  // `--base` run, `main` for a default one): a stacked run's frozen base is a commit of that
+  // branch, and `main` is no more its base than a sibling lane's branch is.
+  const watched = runDependentRefKeys(branch, ctx.run);
   const moved = async (): Promise<string | undefined> => {
-    const why = refsMoved(before, await refsSnapshot(deps, repoRoot, issue), branch);
+    const why = refsMoved(before, await refsSnapshot(deps, repoRoot, issue), branch, watched);
     if (why !== undefined) facts.refMoved = true;
     return why;
   };
