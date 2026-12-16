@@ -113,8 +113,3 @@ export function exitCodeForState(state: WorkState): number {
       return EXIT.crash;
   }
 }
-
-/** Exit code for a grouped run: the highest per-issue code. */
-export function exitCodeForGroup(codes: readonly number[]): number {
-  return codes.reduce((max, c) => (c > max ? c : max), EXIT.merged);
-}
