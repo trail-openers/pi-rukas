@@ -107,6 +107,53 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   noCwd.stop();
 }
 
+// ── #3043: the arm paces a child on a tokens ceiling, through the pump's tally ──
+//
+// `spawn.ts` hands `armChildBounds` a getter over its own `RunningState.totalTokens`;
+// the arm must arm the tokens lever from the ceiling AND the getter (a caller that
+// cannot report spend never paces a child on tokens), and the pump's per-turn reading
+// must be what crosses the pace point. This is the wiring between `spawn-inflight.ts`'s
+// `onAssistantTurn(turns, now, totalTokens)` and the ceiling `armBudget` aborts on.
+{
+  const out = capture();
+  const progress = armChild({
+    role: "code-review-specialist",
+    stdin: out.stdin,
+    start: 0,
+    tokens: () => 800_000,
+    opts: { budgetTokens: 1_000_000 },
+  });
+  eq(progress.armed(), true, "a tokens lever alone arms the progress steer");
+  // Turns sit at 1 of nothing: the ONLY lever that can cross a fraction is tokens.
+  // 499999 is under ceil(0.5·1M)=500000; 800000 is ceil(0.8·1M).
+  progress.onAssistantTurn(1, 0, 499_999);
+  eq(out.lines().length, 0, "under the tokens pace point: no line");
+  progress.onAssistantTurn(1, 0, 500_000);
+  eq(out.lines().length, 1, "the tokens half steer lands at 50% of the ceiling");
+  progress.onAssistantTurn(2, 0, 800_000);
+  eq(out.lines().length, 2, "the tokens close-out steer lands at 80% of the ceiling");
+  const closeOut = JSON.parse(out.lines()[1] ?? "{}").message ?? "";
+  assert(
+    /800k of 1\.0M tokens/.test(closeOut) && /Report your findings now/.test(closeOut),
+    `the line speaks the tokens lever and carries the instruction (${closeOut})`,
+  );
+  progress.stop();
+
+  // A ceiling with no tally to read arms nothing: absent `tokens()` is not a bound
+  // the child can feel, and must not silence the #546 nudge through `armed()`.
+  const blind = capture();
+  const noTally = armChild({
+    role: "code-review-specialist",
+    stdin: blind.stdin,
+    start: 0,
+    opts: { budgetTokens: 1_000_000 },
+  });
+  eq(noTally.armed(), false, "a tokens ceiling with no pump tally to read arms no steer");
+  noTally.onAssistantTurn(9, 0, 999_999);
+  eq(blind.lines().length, 0, "and no line reaches the child");
+  noTally.stop();
+}
+
 // ── no levers → inert arm, and the nudge is NOT stood down ──────────────
 {
   const out = capture();

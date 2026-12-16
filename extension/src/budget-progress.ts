@@ -51,6 +51,7 @@
 
 import type { Writable } from "node:stream";
 import { type SteerDelivery, type SteerSource, steerChild } from "./dispatch-steer.ts";
+import { formatTokens as formatTokensProgress } from "./progress.ts";
 
 /** Fraction of a bound at which the child is told where it stands. */
 export const BUDGET_PROGRESS_HALF = 0.5;
@@ -166,12 +167,11 @@ export function budgetProgressText(o: {
   return o.closeOut ? `${sentence} ${closeOutInstruction(o.commits)}` : sentence;
 }
 
-/** A token count in the words the child reads: millions with one decimal, plain below a
- *  million. A raw 60000000 in a steer line is unreadable at a glance. */
+/** A token count in the words the child reads — ONE formatter, `progress.ts`'s, so
+ *  the budget-progress line and every other token figure the operator sees render
+ *  the same way ("500k", "1.0M"). A raw 60000000 in a steer line is unreadable. */
 export function formatTokens(n: number): string {
-  return n >= 1_000_000
-    ? `${String(Math.floor((n / 1_000_000) * 10) / 10)}M`
-    : String(Math.floor(n));
+  return formatTokensProgress(n);
 }
 
 /**

@@ -96,6 +96,7 @@ function harness(opts: Partial<BudgetProgressOpts> & { role?: string } = {}) {
             return true;
           },
     ...(opts.turns === undefined ? {} : { turns: opts.turns }),
+    ...(opts.tokens === undefined ? {} : { tokens: opts.tokens }),
     ...(opts.clock === undefined ? {} : { clock: opts.clock }),
     ...(opts.boundArmed === undefined ? {} : { boundArmed: opts.boundArmed }),
     ...(opts.exited === undefined ? {} : { exited: opts.exited }),
@@ -319,17 +320,16 @@ function harness(opts: Partial<BudgetProgressOpts> & { role?: string } = {}) {
     "neither lever armed is a defined comparison, not a crash",
   );
 
-  // Both armed, crossing on the same turn → ONE line, not two.
+  // F1 through the harness: a minutes lever that crosses on the SAME turn as the
+  // turns lever must not double-speak. Under a per-lever latch pair this block
+  // yields four lines (half on turns, half on minutes, then the same twice at
+  // close-out) for what is two moments in the child's life.
   const both = harness({ turns: 40, commits: true });
   both.steer.onAssistantTurn(20, Date.now());
   both.steer.onAssistantTurn(32, Date.now());
   eq(both.steers.length, 2, "both latches on the turns lever: still exactly two steers");
   both.steer.stop();
 
-  // F1 through the harness: a minutes lever that crosses on the SAME turn as the
-  // turns lever must not double-speak. Under a per-lever latch pair this block
-  // yields four lines (half on turns, half on minutes, then the same twice at
-  // close-out) for what is two moments in the child's life.
   const anchor = Date.now();
   const fusedClock = budgetProgressClock({ wrapAtMs: 10 * MINUTE, killAtMs: 20 * MINUTE }, anchor);
   const fused = harness({ turns: 40, commits: true, clock: fusedClock });
@@ -340,6 +340,74 @@ function harness(opts: Partial<BudgetProgressOpts> & { role?: string } = {}) {
   fused.steer.onAssistantTurn(40, anchor + 25 * MINUTE);
   eq(fused.steers.length, 2, "never a third line, whichever lever ran out first");
   fused.steer.stop();
+}
+
+// ── 7b. #3043 — the tokens lever paces the close-out, tokens included ────
+{
+  // The run record: a proof reviewer burned its whole token ceiling at turn 370
+  // of 400 while the steer paced on turns and minutes only, so no close-out line
+  // ever reached it. The lever nearest its limit must be the lever the steer
+  // speaks on — tokens included — or a budget breach lands with no verdict.
+  const tokens = harness({ turns: 40, tokens: 1_000_000, commits: false });
+  for (let t = 1; t < 20; t++) tokens.steer.onAssistantTurn(t, Date.now(), 300_000);
+  eq(
+    tokens.steers.length,
+    0,
+    "30% tokens with turns under their pace point: no steer (the contrast row)",
+  );
+  tokens.steer.onAssistantTurn(1, Date.now(), 500_000); // 50% of the tokens ceiling
+  eq(tokens.steers.length, 1, "the tokens half steer fires at 50% of the ceiling");
+  assert(
+    /500k of 1\.0M tokens/.test(tokens.steers[0]?.text ?? ""),
+    `the tokens position states spent of ceiling (${tokens.steers[0]?.text})`,
+  );
+  tokens.steer.onAssistantTurn(2, Date.now(), 800_000); // 80% — the close-out pace point
+  eq(tokens.steers.length, 2, "the tokens close-out steer fires at 80% of the ceiling");
+  assert(
+    /Report your findings now/i.test(tokens.steers[1]?.text ?? ""),
+    `the tokens close-out carries the instruction (${tokens.steers[1]?.text})`,
+  );
+  // The shape of the recorded failure: turns still idle at 20/40 while tokens
+  // crossed the pace point — the steer speaks on tokens, not on the idle lever.
+  tokens.steer.onAssistantTurn(3, Date.now(), 900_000);
+  tokens.steer.stop();
+
+  // A child with NO token budget is paced exactly as before: the extra reading
+  // never invents a line (absence must stay distinguishable from a bound not yet
+  // crossed — AC2 of this suite). Turns stay under their own pace point, so the
+  // only line that could land is one the tokens reading fabricated.
+  const plain = harness({ turns: 40, commits: false });
+  plain.steer.onAssistantTurn(5, Date.now(), 900_000);
+  plain.steer.onAssistantTurn(19, Date.now(), 90_000_000);
+  eq(plain.steers.length, 0, "with no tokens ceiling armed, huge spend paces nothing");
+  plain.steer.stop();
+
+  // Which lever speaks when tokens trail the turns lever: turns still wins, and
+  // an unarmed tokens lever never enters the comparison with a bogus zero limit.
+  eq(
+    closestBudgetLever({
+      turnsUsed: 30,
+      turnsLimit: 40,
+      minutesUsedMs: 0,
+      minutesLimitMs: undefined,
+      tokensUsed: 100,
+      tokensLimit: 1_000_000,
+    }),
+    "turns",
+    "tokens far from its limit do not steal the line from a near-spent turns lever",
+  );
+  eq(
+    closestBudgetLever({
+      turnsUsed: 5,
+      turnsLimit: 40,
+      minutesUsedMs: 0,
+      minutesLimitMs: undefined,
+      tokensUsed: 900_000,
+      tokensLimit: 1_000_000,
+    }),
+    "tokens",
+    "the lever nearest its limit speaks: tokens at 90% beats turns at 12.5%",
+  );
 }
 
 // ── 8. thresholds are per-lever and per-fraction ─────────────────────────
