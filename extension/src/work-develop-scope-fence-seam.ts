@@ -30,7 +30,6 @@ import type { DecideRequest } from "./decision-seam.ts";
 import { shadowDecide } from "./decision-shadow.ts";
 import { flattenIssueText } from "./text-flatten.ts";
 import { trace } from "./trace.ts";
-import type { CycleContext } from "./work-driver-context.ts";
 import { isProtectedPath } from "./work-driver-doctrine.ts";
 import { isTestPath } from "./work-driver-plan-paths.ts";
 import { type WorkState, workStateDir } from "./workflow-state.ts";
@@ -181,7 +180,7 @@ const MAX_SHADOW_ASKS = 5;
  * A grouped cycle and a cycle with no usable body lift nothing and ask nothing.
  */
 export function scopeFenceLift(
-  ctx: CycleContext,
+  ctx: { repoRoot: string },
   state: WorkState,
   lifts?: FenceLift[],
 ): (workstreamId: string, file: string) => boolean {
