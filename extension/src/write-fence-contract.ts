@@ -11,13 +11,18 @@
  * write-fence removal and the role stamp, and it also applies the forge strip so
  * that a caller which builds its env here cannot get an env with a login in it.
  * It is NOT the only child-env construction: the spawn path assembles its env in
- * `spawn-child-env.ts` (`childBaseEnv`) and the resume-reattach path calls
- * `forgeReadChildEnv` directly (`work-driver-resume-reattach.ts`), because both
- * own a forge-config dir with a teardown, which this function deliberately does
+ * `spawn-child-env.ts` (`childBaseEnv`) and the re-ask and continuation paths call
+ * `forgeReadChildEnv` directly (`adversarial-verdict-reask-child.ts`,
+ * `developer-session-continuation.ts`), because each owns its forge-config dir
+ * with a teardown, which this function deliberately does
  * not have (`configDir` is a parameter for exactly that reason — an absent one
  * means "no config root is available", and `stripForgeCredentials` then deletes
  * BOTH roots rather than leaving an inherited one: a token-less child must not
- * keep a populated config root). The invariant "no non-ops child env carries a
+ * keep a populated config root). This function itself has no production caller:
+ * the nested-dispatch and resume paths named here were deleted, and it is kept
+ * for its test seam — the smoke tests are what exercise it, and it OVERWRITES
+ * the role name with the dispatched role instead of deleting the inherited one
+ * the way `buildChildForgeEnv` does. The invariant "no non-ops child env carries a
  * forge token or an operator config root" therefore has three construction sites,
  * and its single point of truth is `stripForgeCredentials` in
  * `child-forge-env.ts`, which each of them calls — not this function.

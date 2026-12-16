@@ -53,13 +53,23 @@ async function main(): Promise<void> {
     try {
       // The pair is handed to the child the way the spawn layer hands it: the
       // broker's own key beside its own path, through the one env builder.
-      const env = forgeReadChildEnv(
-        { PATH: "/bin", PI_ENSEMBLE_ROLE: "developer" },
-        "developer",
-        bound.socketPath,
-        undefined,
-        bound.secret,
-      );
+      // The child env OWNS the role name, as `callChildTool`'s contract
+      // requires: it is written into the env the child runs with, never read
+      // from the session that ran the suite. The builder deletes the inherited
+      // name from its copy, so the case re-states the helper role on the env
+      // — the same reading of the spawn hand-down (the broker pair beside the
+      // role the dispatch carried), with the ambient parent kept out of the
+      // registration predicate's answer.
+      const env = {
+        ...forgeReadChildEnv(
+          { PATH: "/bin", PI_ENSEMBLE_ROLE: "developer" },
+          "developer",
+          bound.socketPath,
+          undefined,
+          bound.secret,
+        ),
+        PI_ENSEMBLE_ROLE: "developer",
+      };
       const res = await callChildTool(env, { verb: "issue_view", number: 9 });
       assert(seen === 1, "the parent ran the read once");
       // The proved request reached the executor with its verb and target intact

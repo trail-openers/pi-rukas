@@ -16,6 +16,11 @@
  * there serialises as the literal string "undefined" for `gh` — the same
  * unset-vs-undefined trap `scrubGitLocation` (git-env.ts) avoids the same way.
  *
+ * The role delete below is a co-owned invariant with `child-role-env.ts`: this
+ * module strips the role NAME from the copied parent env, and that module owns
+ * the stamp of the dispatched role — neither half may be judged complete
+ * without the other.
+ *
  * The strip reaches SPAWNED HELPER CHILDREN and nothing else. The driver's own
  * forge execs — `glabCreateEnv` below — are copies of the run's env that keep
  * every credential: they run in the driver process, which is the process that
@@ -63,6 +68,7 @@ import {
   protectedForgeHomesEnvValue,
   protectedForgePathsEnvValue,
 } from "./child-forge-read-roots.ts";
+import { CHILD_ROLE_ENV } from "./child-role-env.ts";
 import { withoutCallerMerge } from "./lean-caller-merge.ts";
 import { trace } from "./trace.ts";
 
@@ -238,6 +244,19 @@ export function buildChildForgeEnv(
   for (const [k, v] of Object.entries(source)) {
     if (v !== undefined) env[k] = v;
   }
+  // The role is the spawner's to stamp, never the parent's to hand down: a
+  // session that carries `PI_ENSEMBLE_ROLE` is the NORMAL parent (every
+  // dispatch, re-ask and continuation runs inside one), and a copy that kept
+  // the inherited name let a child the stamp left unstamped be judged — or
+  // exempted — by a role nobody dispatched it as. `childEnvFor`
+  // (write-fence-contract.ts) is the in-repo contrast for the name's owner:
+  // it overwrites the key with the dispatched role, and here the child owns it
+  // only when its spawner stamps one. DELETED at this shared copy point — the
+  // one place the five helper-child builders funnel through, above any stamp a
+  // caller may add later — with the same `Reflect.deleteProperty` discipline
+  // the forge names below use: an `env[k] = undefined` here survives the
+  // reattach copy as the literal string "undefined".
+  Reflect.deleteProperty(env, CHILD_ROLE_ENV);
   withoutCallerMerge(env);
   stripForgeCredentials(env, role, configDir);
   // The protected set travels with the strip, in the ONE place every child env is
