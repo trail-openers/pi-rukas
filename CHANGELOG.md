@@ -8,6 +8,13 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.0.4](https://github.com/trail-openers/pi-rukas/compare/v2.0.3...v2.0.4) (2026-12-16)
+
+
+### Bug Fixes
+
+* **spawn:** a child env drops the role it inherited ([#3065](https://github.com/trail-openers/pi-rukas/issues/3065)) ([decefe5](https://github.com/trail-openers/pi-rukas/commit/decefe56aa83824cf5da359305f5ac87376720d4))
+
 ## [2.0.3](https://github.com/trail-openers/pi-rukas/compare/v2.0.2...v2.0.3) (2026-12-16)
 
 
