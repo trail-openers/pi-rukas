@@ -77,14 +77,9 @@ function terminalCause(steps: Step[]): string | undefined {
  */
 export function neededFromLog(steps: Step[], onOrigin?: string): string {
   // The direct step's own reason and the fold cause beside it: reason first, cause appended.
-  const fellReason = directFellReason(steps);
-  const fellCause = directFellCause(steps);
-  const fell =
-    fellReason === undefined
-      ? fellCause
-      : fellCause === undefined
-        ? fellReason
-        : `${fellReason}; ${fellCause}`;
+  const fell = [directFellReason(steps), directFellCause(steps)]
+    .filter((s): s is string => s !== undefined)
+    .join("; ");
   const reason =
     directReviewCause(steps, onOrigin) ??
     landHeldCause(steps, newestDecidedWorkStep(steps)) ??
@@ -92,7 +87,7 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
     // After `endedBy`: an unprepared run's `no-runner` line stays the wording `test-lean-unprepared-run.ts` pins.
     // The fall-through's reason with its fold cause appended when one was recorded — before these
     // readers the comment printed the generic fallback for a fall-through whose cause the run HAD.
-    fell ??
+    (fell === "" ? undefined : fell) ??
     refusedByReady(steps) ??
     newestReason(steps, "ci", "red") ??
     newestReason(steps, "ci", "green") ??

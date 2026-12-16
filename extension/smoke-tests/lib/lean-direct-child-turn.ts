@@ -4,7 +4,7 @@
  */
 import type { ChildWrites } from "./lean-direct-rows.ts";
 import { childResult, collapsedReply } from "./lean-direct-forge.ts";
-import type { DispatchResult } from "../../src/dispatch.ts";
+import type { DispatchResult } from "../../src/types.ts";
 
 /** One dispatch's worth of the child's work, applied when the step asks for its child. */
 export interface ChildTurn {
@@ -15,13 +15,9 @@ export interface ChildTurn {
   committed?: ChildWrites;
   /** The child answered without writing anything; a kind is a real reply (`collapsedReply`). */
   emptyAnswer?: boolean | "thinking" | "text";
-  /** The child's final turn's stop reason (`"length"`: cut at its output cap). The reply is silent;
-   *  a seat that reported what it did and was cut anyway says so with `reportedWorkWithStop` — the
-   *  shape a child cut at its bound leaves to the step: a reply that reads like work, no fold run. */
+  /** The child's final turn's stop reason (`"length"`: cut at its output cap). The reply is silent —
+   *  the shape a child cut at its bound leaves to the step: a reply that reads like nothing, no fold run. */
   stopReason?: string;
-  /** The reply carries text and tool uses WITH the stop reason — what a real child cut at its cap
-   *  after saying what it did looks like to the step. */
-  reportedWorkWithStop?: boolean;
   /** Git commands the child runs in the tree after its writes (amend, reset, detach). */
   git?: string[][];
   /** The child died: `ok:false`, with these fields. */
@@ -34,15 +30,15 @@ export function childReply(
   turn: ChildTurn,
   fired?: { limit: "minutes" | "turns" | "tokens" | "stall"; value: number; used: number },
 ): DispatchResult {
-  if (fired !== undefined)
-    return childResult(fired) as unknown as DispatchResult;
+  if (fired !== undefined) return childResult(fired);
   if (turn.stopReason !== undefined)
     return {
-      ...(turn.reportedWorkWithStop === true
-        ? childResult()
-        : { ...childResult(), text: "", toolUses: [], observedToolCalls: 0 }),
+      ...childResult(),
+      text: "",
+      toolUses: [],
+      observedToolCalls: 0,
       stopReason: turn.stopReason,
-    } as unknown as DispatchResult;
+    };
   if (typeof turn.emptyAnswer === "string") return collapsedReply(turn.emptyAnswer);
   if (turn.emptyAnswer === true)
     return {
@@ -56,13 +52,13 @@ export function childReply(
       // a rig whose empty answer lacked it would let the step accept a no-decision child as an
       // answer and deliver a head the fold never earned.
       thinkingOnly: true,
-    } as unknown as DispatchResult;
+    };
   if (turn.dies !== undefined)
     return {
       ...childResult(),
       ok: false,
       ...(turn.dies.killCause === undefined ? {} : { killCause: turn.dies.killCause }),
       ...(turn.dies.errorStop === undefined ? {} : { errorStop: turn.dies.errorStop }),
-    } as unknown as DispatchResult;
+    };
   return childResult();
 }

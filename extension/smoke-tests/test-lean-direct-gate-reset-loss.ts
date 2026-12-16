@@ -268,7 +268,7 @@ const REPO_WORK_JSON = {
       "roster@head": { code: 0, failing: [] },
       "full@head": { code: 0, failing: null },
     } as never,
-    { turn: { stopReason: "length", reportedWorkWithStop: true } },
+    { turn: { stopReason: "length" } },
   );
   const cause = (r.outcome.directFellCause ?? {}) as Record<string, unknown>;
   assert(

@@ -22,8 +22,8 @@ import { assertLeanTreeInputs } from "../lean-tree-inputs.ts";
 import { traceWarn } from "../trace.ts";
 import { ensureGitExclude } from "../work-driver-git-exclude.ts";
 import { type ExecFn, worktreePath } from "../worktree.ts";
-import { readPreservedKeep, writeBackKeepTree } from "./specify-preserv.ts";
-import { NO_HOOKS, headIsDescendant, resetWorktreeToBase } from "./specify-reset.ts";
+import { preserveRefFor, readPreservedKeep, writeBackKeepTree } from "./specify-preserv.ts";
+import { NO_HOOKS, gitQuiet, headIsDescendant, resetWorktreeToBase } from "./specify-reset.ts";
 import { type SubmoduleNote, submoduleNoteClause } from "./specify-submodules.ts";
 import { joinNotes } from "./text-fence.ts";
 import { ROSTER_REPORT_FILE } from "./verify-roster-command.ts";
@@ -31,6 +31,28 @@ import { ROSTER_REPORT_FILE } from "./verify-roster-command.ts";
 /** The worktree directory name for one issue's specify step. */
 function specifyWorktreeName(issue: number): string {
   return `lean-${issue}`;
+}
+
+/**
+ * The keep of `wt` that belongs to THIS run: the same read as `readPreservedKeep`, plus the one
+ * fact that makes it safe to put on a tree — its parent is the run's base. A keep whose parent is
+ * some other commit descends from a different run's history, and writing it back would graft that
+ * history's bytes onto this run and make the fold commit them; such a keep is dropped and the
+ * re-entry proceeds at the base, which is what an unkept tree means anyway.
+ */
+async function readPreservedKeepForBase(
+  exec: ExecFn,
+  wt: string,
+  baseSha: string,
+): Promise<string | undefined> {
+  const sha = await readPreservedKeep(exec, wt);
+  if (sha === undefined) return undefined;
+  const parent = (
+    (await gitQuiet(exec, wt, ["rev-parse", `${sha}^`], { timeout: 30_000 }))?.stdout ?? ""
+  ).trim();
+  if (parent === baseSha) return sha;
+  await gitQuiet(exec, wt, ["update-ref", "-d", preserveRefFor(wt)]);
+  return undefined;
 }
 
 /** The worktree path for one issue, derived rather than remembered. */
@@ -174,9 +196,10 @@ export async function ensureSpecifyWorktreeWithProvision(
     /** Keep what the dispatches of a killed visit left uncommitted before the reset takes it: the
      *  visit that died never folded its bytes, so the reset that puts the re-entered tree at the base
      *  is their last moment. Production is `preserveUncommitted` (`lean/specify-preserv.ts`), which
-     *  commits them to a keep ref the reset cannot reach; a keep then rides back onto the tree below,
-     *  where the visit's own fold commits it like a child's work. A keep that cannot be written or
-     *  read back throws — never discards. */
+     *  commits them to a keep ref the reset cannot reach. THIS SEAM IS THE WHOLE PROTOCOL: when it is
+     *  absent, nothing here reads, writes or applies a keep — a caller without it (a continue-pr
+     *  provisioning) must not have a keep of some earlier direct visit applied to its tree. A keep
+     *  that cannot be written or read back throws — never discards. */
     preserveUncommitted?: (wt: string) => Promise<void> | void;
     /** Threaded to the reset's submodule re-initialisation; observation only, never a product call. */
     beforeSubmoduleInit?: (wt: string) => void | Promise<void>;
@@ -198,9 +221,13 @@ export async function ensureSpecifyWorktreeWithProvision(
     // Before the reset, while the bytes are still there: a visit the kill cut never folded, and this
     // reset is the last moment its uncommitted work can be kept — it goes to a keep commit no reset
     // reaches (`preserveUncommitted`, `lean/specify-preserv.ts`), and the bytes ride back onto the
-    // tree below, where the visit's own fold commits them like any child's.
-    if (opts.preserveUncommitted !== undefined) await opts.preserveUncommitted(wt);
-    const kept = await readPreservedKeep(exec, wt);
+    // tree below, where the visit's own fold commits them like any child's. The read and the write
+    // are gated on the SAME seam as the write: a keep protocol is a conversation with one caller, and
+    // a stale keep must never be applied to a provisioning that never asked for one.
+    const preserve = opts.preserveUncommitted;
+    if (preserve !== undefined) await preserve(wt);
+    const kept =
+      preserve === undefined ? undefined : await readPreservedKeepForBase(exec, wt, opts.fromRef);
     // The reset cleans WITHOUT exemptions — `clean -fdx` takes the dependency links AND the submodule
     // contents — and provisioning rebuilds the links. One code path for a created and a leftover tree.
     const notes = await resetWorktreeToBase(
@@ -216,7 +243,7 @@ export async function ensureSpecifyWorktreeWithProvision(
     // whatever the tree holds. Restoring the keep here (checkout of the keep's tree, no commit) puts
     // the bytes back exactly where that fold reads them, and the keep's own commit stays on its ref
     // as the proof until the fold's commit supersedes it on the branch.
-    if (kept !== undefined) await writeBackKeepTree(exec, wt, kept);
+    if (kept !== undefined) await writeBackKeepTree(exec, wt, kept, opts.fromRef);
     return { wt, linked: provision.linked, ...problemOf(provision, notes, wt) };
   }
   const name = specifyWorktreeName(opts.issue);
@@ -257,7 +284,7 @@ function problemOf(
 }
 
 /** A porcelain `v1 -z` record: the status letters and the path. */
-interface PorcelainEntry {
+export interface PorcelainEntry {
   status: string;
   path: string;
 }
@@ -281,10 +308,13 @@ export function parsePorcelainZ(out: string): PorcelainEntry[] {
     const p = rec.slice(3);
     if (xy[0] === " " && xy[1] === " ") continue;
     if (xy[0] === "R" || xy[0] === "C") {
-      // Both sides are named: the source is where a byte the step is about to discard
-      // lived, and a reason that omitted it reads as though nothing was touched there.
+      // Only the DESTINATION is the path the step must account for: the source is where a byte the
+      // step is about to discard lived — a reason that omitted it would read as though nothing was
+      // touched there — but as a path handed to a keep it is indistinguishable from a deletion the
+      // keep must not hold, and `git add -A` cannot stage it either way. The source's fate is proven
+      // by the absence check on the destination's own rename.
       const src = fields[i + 1];
-      if (src !== undefined && src !== "") entries.push({ status: xy, path: src });
+      if (src !== undefined && src !== "") entries.push({ status: "D ", path: src });
       i++;
     }
     entries.push({ status: xy, path: p });
