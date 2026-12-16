@@ -117,13 +117,13 @@ function installStubPi(opts: { channel: string; answer: string; helper: boolean 
   const { channel, answer, helper } = opts;
   const stub = path.join(dir, `pi-stub-${channel}.sh`);
   const script = [
-    `#!/bin/sh`,
+    "#!/bin/sh",
     `[ "$1" = "--version" ] && { echo 1.4.0; exit 0; }`,
-    `IFS= read -r _ </dev/null`,
-    `trap "" TERM`,
+    "IFS= read -r _ </dev/null",
+    'trap "" TERM',
     ...(helper
       ? [
-          `while :; do sleep 300 </dev/null; done &`,
+          "while :; do sleep 300 </dev/null; done &",
           `printf '%s ' $$ $! </dev/null > ${JSON.stringify(path.join(dir, `${channel}.pids`))}`,
         ]
       : [`printf '%s ' $$ $$ </dev/null > ${JSON.stringify(path.join(dir, `${channel}.pids`))}`]),
@@ -134,8 +134,8 @@ function installStubPi(opts: { channel: string; answer: string; helper: boolean 
     // temp root is the parent's at mode 0700, so a child-side write there is not
     // something a row may depend on. Its existence is "this stub ran".
     `mkdir -p ${JSON.stringify(`${dir}/started-${channel}`)}`,
-    `sleep 3`,
-    `exit 0`,
+    "sleep 3",
+    "exit 0",
     "",
   ].join("\n");
   writeFileSync(stub, script, { mode: 0o755 });
@@ -223,11 +223,11 @@ try {
       spawnSpecialist({ role: "developer", prompt: "stub", cwd: dir }, row.opts),
       sleep(SETTLE_BOUND_MS).then(() => null),
     ]);
-    assert(settled !== null, `2: the child exited normally on its own`);
+    assert(settled !== null, "2: the child exited normally on its own");
     const pids = stubPids(row.channel);
     assert(
       pids.childPid > 0 && pids.grandchildPid > 0 && ranMarker(row.channel),
-      `2 premise: the child ran, led a group and started a helper that ignores SIGTERM`,
+      "2 premise: the child ran, led a group and started a helper that ignores SIGTERM",
     );
     const reaped = await gone(pids.grandchildPid, 6_000);
     assert(
