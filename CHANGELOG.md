@@ -8,6 +8,13 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.0.5](https://github.com/trail-openers/pi-rukas/compare/v2.0.4...v2.0.5) (2026-12-16)
+
+
+### Bug Fixes
+
+* **test:** keep the child's compile cache out of the measured temp dir ([#3070](https://github.com/trail-openers/pi-rukas/issues/3070)) ([a58146b](https://github.com/trail-openers/pi-rukas/commit/a58146b64b29d04eb3a73561062a7b3d30676156))
+
 ## [2.0.4](https://github.com/trail-openers/pi-rukas/compare/v2.0.3...v2.0.4) (2026-12-16)
 
 
