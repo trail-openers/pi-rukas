@@ -74,11 +74,19 @@ function gitVerb(argv: readonly string[]): string | undefined {
  *  child; the rig own git children run under `gitTestEnv`, which deletes the location vars). A
  *  call that carries its own env keeps it on top, with the isolation and the author identity
  *  merged UNDER it, so the call scrubbed env still wins. */
-function execOf(opts?: { readonly bareProcessEnv?: NodeJS.ProcessEnv }): ExecFn {
+function execOf(opts?: {
+  readonly bareProcessEnv?: NodeJS.ProcessEnv;
+  /** Merge `bareProcessEnv` even OVER a call's given env — the shape a parent that exported the
+   *  hostile pair hands a module that forgot the scrub (2c). Without it an env-less child inherits
+   *  and a scrubbed child wins. */
+  readonly hostileEnvOnEveryCall?: boolean;
+}): ExecFn {
   return (async (cmd, o) => {
     const argv = (o?.argv as string[] | undefined) ?? [];
     const given = o?.env as NodeJS.ProcessEnv | undefined;
-    const env = { ...gitTestEnv(), ...IDENTITY, ...(given ?? opts?.bareProcessEnv ?? process.env) };
+    const env = opts?.hostileEnvOnEveryCall
+      ? { ...gitTestEnv(), ...IDENTITY, ...(given ?? {}), ...(opts.bareProcessEnv ?? {}) }
+      : { ...gitTestEnv(), ...IDENTITY, ...(given ?? opts?.bareProcessEnv ?? process.env) };
     const r = spawnSync(cmd, argv, {
       cwd: o?.cwd,
       encoding: "utf8",
@@ -97,6 +105,32 @@ function execOf(opts?: { readonly bareProcessEnv?: NodeJS.ProcessEnv }): ExecFn 
     }
     return { stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
   }) as ExecFn;
+}
+
+/** The decoy repository's own contents: every loose object, packed object and ref git can see in
+ *  it. An unscrubbed `commit-tree`/`write-tree` lands loose objects there and an unscrubbed ref
+ *  write lands a ref, so a row that asserts this is EMPTY proves the protocol never ran against
+ *  the decoy — the present-and-correct keep assertion alone cannot, because a keep written INTO
+ *  the decoy can still be read back through the handed tree's own object database. The loose key
+ *  is `count:` (this git build prints no `loose objects:` line — verified against the binary),
+ *  and a `garbage:` row is contamination too: a stray object-shaped file in the store is exactly
+ *  what an unscrubbed write leaves behind. */
+function decoyContents(decoy: string): string {
+  const objects = spawnSync("git", ["count-objects", "-v"], {
+    cwd: decoy,
+    encoding: "utf8",
+    env: gitTestEnv(),
+  });
+  const refs = spawnSync("git", ["for-each-ref"], {
+    cwd: decoy,
+    encoding: "utf8",
+    env: gitTestEnv(),
+  });
+  const field = (name: string): string =>
+    new RegExp(`^${name}: (\\d+)$`, "m").exec(objects.stdout ?? "")?.[1] ?? "?";
+  const refLines =
+    (refs.stdout ?? "").trim() === "" ? 0 : (refs.stdout as string).trim().split("\n").length;
+  return `loose=${field("count")} in-pack=${field("in-pack")} garbage=${field("garbage")} refs=${String(refLines)}`;
 }
 
 // ── (2c) The scan itself under a hostile process env — the row adversarial ISSUE 1 reproduced red
@@ -129,6 +163,11 @@ function execOf(opts?: { readonly bareProcessEnv?: NodeJS.ProcessEnv }): ExecFn 
   let threw = false;
   let msg = "";
   try {
+    // The pair on EVERY git child, merged even over a given env (the shape a parent with the pair
+    // exported hands a module that forgot the scrub) — the mutant that drops the commit-tree env
+    // argument then writes the keep's objects into the DECOY, and the decoy-contents assertion
+    // below is what catches it: the unscrubbed commit-tree's loose objects land there even though
+    // the ref write stays scrubbed and the keep still reads back from the handed tree's store.
     await preserveUncommitted(
       execOf({
         bareProcessEnv: {
@@ -139,6 +178,7 @@ function execOf(opts?: { readonly bareProcessEnv?: NodeJS.ProcessEnv }): ExecFn 
         },
       }),
       repo,
+      { hostileEnvOnEveryCall: true },
     );
   } catch (e) {
     threw = e instanceof SpecifyResetError;
@@ -152,9 +192,26 @@ function execOf(opts?: { readonly bareProcessEnv?: NodeJS.ProcessEnv }): ExecFn 
     env: gitTestEnv(),
   });
   const keepSha = r.status === 0 ? (r.stdout ?? "").trim() : "";
+  // Not "threw or kept": with the pair delivered by inheritance alone the scrub makes the
+  // protocol SUCCEED on the handed tree, so the correct answer is a keep whose commit names a
+  // tree — a mutant that drops one call's env argument either loses the keep or writes it into the
+  // decoy, and either way one of the two assertions below goes red (verified in scratch copies).
+  const keepTree = spawnSync("git", ["cat-file", "-p", `${keepSha}^{tree}`], {
+    cwd: repo,
+    encoding: "utf8",
+    env: gitTestEnv(),
+  });
   assert(
-    (threw || /^[0-9a-f]{40}$/.test(keepSha)) && existsSync(join(repo, "visit-work.txt")),
-    `(2c) dirty tree + hostile GIT_DIR/GIT_WORK_TREE handed to every git call: preserveUncommitted throws or acts on the handed tree only — never a quiet return with nothing kept (${msg.slice(0, 140)}, keep ${keepSha === "" ? "ABSENT" : "present"})`,
+    /^[0-9a-f]{40}$/.test(keepSha) && keepTree.status === 0 && (keepTree.stdout ?? "") !== "",
+    `(2c) dirty tree + hostile GIT_DIR/GIT_WORK_TREE handed to every git call: the scrubbed protocol keeps on the handed tree — the keep ref resolves to a commit whose tree reads back (${msg.slice(0, 140)}, keep ${keepSha === "" ? "ABSENT" : keepSha})`,
+  );
+  assert(
+    existsSync(join(repo, "visit-work.txt")),
+    "(2c) the visit's bytes are still on the handed tree after the hostile-env preserve",
+  );
+  assert(
+    decoyContents(decoy) === "loose=0 in-pack=0 garbage=0 refs=0",
+    `(2c) the decoy repository gained ZERO loose objects and zero refs: ${decoyContents(decoy)}`,
   );
 }
 
@@ -315,17 +372,16 @@ function execOf(opts?: { readonly bareProcessEnv?: NodeJS.ProcessEnv }): ExecFn 
     msg = e instanceof Error ? e.message : String(e);
   }
   assert(
-    threw || keep !== undefined,
-    `(2e) the pair on every git child, even over a given env: the protocol refuses or keeps — never the quiet nothing whose reset destroys the visit (${msg.slice(0, 140)})`,
+    threw,
+    `(2e) the pair on every git child, even over a given env: the location assertion refuses — nothing is kept and nothing ran (${msg.slice(0, 140)})`,
   );
-  const refs = spawnSync("git", ["for-each-ref"], {
-    cwd: decoy,
-    encoding: "utf8",
-    env: gitTestEnv(),
-  });
   assert(
-    (refs.stdout ?? "").trim() === "",
-    "(2e) the decoy holds no refs: nothing of the protocol landed in the decoy repository",
+    keep === undefined,
+    `(2e) the refusal keeps NOTHING: no keep read back under the hostile pair (${String(keep)})`,
+  );
+  assert(
+    decoyContents(decoy) === "loose=0 in-pack=0 garbage=0 refs=0",
+    `(2e) the decoy repository gained ZERO loose objects and zero refs: ${decoyContents(decoy)}`,
   );
 }
 if (failures() > 0) process.exit(1);

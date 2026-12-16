@@ -17,7 +17,15 @@
  * APPLIED to the tree on write-back.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { scrubGitLocation } from "../src/git-env.ts";
 import { SpecifyResetError } from "../src/lean-tree-inputs.ts";
@@ -55,13 +63,27 @@ function rig(dir: string, ...args: string[]): string {
 // ── The rig refuses to run at all before its first git write: its own repo's toplevel must sit
 // under its own temp root. If this fails, every row below would be operating on some repository
 // the process env points elsewhere — the exact incident this file's GIT_DIR row exists to pin.
+// The root is the run's REAL temp dir — `realpath(tmpdir())`, the same resolution git's toplevel
+// reports — never a literal: the runner moves TMPDIR (verify-loop allocates `${TMPDIR:-/tmp}/vl.XXXXXX`,
+// CI hands /tmp, this host hands /var/tmp/…), so a hardcoded prefix refuses the rig on a healthy
+// machine. Both legs matter: equality with the temp root is the location-variable redirect the row
+// exists to catch (`rev-parse` then answers whatever GIT_DIR/GIT_WORK_TREE name), and a toplevel
+// outside the temp root is a fixture whose repo was not the dir it made.
 {
+  const tempRoot = realpathSync(tmpdir());
+  const refuse = (top: string): boolean => top !== tempRoot && top.startsWith(`${tempRoot}/`);
   const probe = mkdtempSync(join(trackedTempDir("preserve-rig-probe-"), "repo"));
   rig(probe, "init", "-q", "-b", "main");
   const top = rig(probe, "rev-parse", "--show-toplevel");
   assert(
-    top.startsWith("/var/tmp/") && top !== "/",
-    `(rig) the fixture root is a real temp path, not a location-variable redirect (${top})`,
+    refuse(top),
+    `(rig) the fixture root is a real temp path, not a location-variable redirect (${top} vs ${tempRoot})`,
+  );
+  // A pure mutant of the gate itself, so the green row above is a gate and not a tautology: the
+  // redirect shape (toplevel === the root) and an outside-the-rig path must both be refused.
+  assert(
+    !refuse(tempRoot) && !refuse("/") && !refuse("/some/other/tree"),
+    "(rig) the gate refuses the redirect (toplevel === the temp root) and any path outside it",
   );
   if (failures() > 0) process.exit(1);
 }
@@ -369,6 +391,34 @@ const throwsResetError = (e: unknown): boolean => e instanceof SpecifyResetError
       `(3) ${arm.name}: the arm throws SpecifyResetError and the tree's existing bytes survive (${msg.slice(0, 120)})`,
     );
   }
+}
+
+// ── (4) The unstage: after a successful write-back the kept work sits on the tree as UNCOMMITTED
+// work — `diff --cached --name-only` empty is the whole difference between "a plain dirty tree, as
+// a live child leaves one" and "staged bytes the fold claims as its own". A field mutant that drops
+// the write-back's `reset HEAD -- <staged>` leaves every kept path staged and this row goes red
+// (scratch copy: the row fails naming the staged list).
+{
+  const [repo, base] = freshRepo({ "a.txt": "one\n" });
+  writeFileSync(join(repo, "a.txt"), "edited by the visit\n");
+  writeFileSync(join(repo, "keep-me.txt"), "the visit's work\n");
+  const exec = execOf();
+  await preserveUncommitted(exec, repo);
+  const keep = await readPreservedKeep(exec, repo, preserveEnv(undefined));
+  assert(keep !== undefined, "(4) the keep exists for the unstage row");
+  rig(repo, "reset", "--hard", base);
+  rig(repo, "clean", "-qfdx");
+  await writeBackKeepTree(exec, repo, keep as string, base);
+  const stagedAfter = rig(repo, "diff", "--cached", "--name-only");
+  assert(
+    stagedAfter === "",
+    `(4) after the write-back nothing is staged: the fold sees a plain dirty tree, not staged bytes it would claim (${JSON.stringify(stagedAfter)})`,
+  );
+  assert(
+    existsSync(join(repo, "keep-me.txt")) &&
+      readFileSync(join(repo, "a.txt"), "utf8") === "edited by the visit\n",
+    "(4) the kept bytes are on the tree as the uncommitted work the unstage left them as",
+  );
 }
 
 if (failures() > 0) process.exit(1);
