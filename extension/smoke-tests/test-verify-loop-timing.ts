@@ -22,7 +22,8 @@
  *      either channel, the opt-out removes the timing lines and NOTHING else, and a
  *      run that never reaches the reporter times nothing.
  *
- * Durations are asserted as LOWER bounds on a known sleep and ordering as a strict
+ * Durations are asserted as LOWER bounds on a known sleep (except the tie case, which
+ * compares the record's own readings) and ordering as a strict
  * inequality between sleeps far apart: the loop's clock is bash `SECONDS` — whole
  * seconds, the same portable choice the pool's bound and the watchdog make — so an
  * exact-equality assertion would pin a rounding rule the loop never promised, and a
@@ -282,17 +283,28 @@ for (const jobs of ["1", "3"]) {
             .every((x, i) => x.file === tieRows[i]?.file && x.secs === tieRows[i]?.secs),
         `case 2 (tie): the window is the block's own rule applied to the run's record — descending seconds, ties in record order (got ${JSON.stringify({ rows: tieRows.map((x) => [path.basename(x.file), x.secs]), expected: expected.slice(0, 2).map((x) => [path.basename(x.file), x.secs]), record: tieRecord.map((x) => [path.basename(x.file), x.secs]) })})`,
       );
-      // The tie itself, as the block's stability claim requires: the two 3 s fixtures
-      // share one reading, and among them the EARLIER-RECORDED one leads. This is the
-      // half a non-stable oracle gets wrong — a last-max rule would put the 2 s row in
-      // position two, and a path-ordered one would agree with neither.
+      // The tie itself, as the block's stability claim requires: among the two
+      // SLOWEST RECORDED the earlier-recorded leads and the other follows —
+      // derived from the record, never from two independent clock readings
+      // being equal. Whether the pair actually ties this run is a fact about
+      // the whole-second SECONDS clock the record itself carries: the shipped
+      // rule (`sort -s`) and the mirror agree about the order whatever the
+      // clock reads, and a run whose readings straddled a tick is not a broken
+      // tie rule — it is a measurement. Pinning the readings themselves pins
+      // the machine's tick, which no bound on a loaded host can promise.
+      const slowest = tieRecord.filter((x) => x.secs === expected[0]?.secs);
       assert(
-        tieRows.length === 2 && tieRows[0]?.file === tied[2] && tieRows[1]?.file === tied[4],
+        tieRows.length === 2 &&
+          slowest.length >= 2 &&
+          slowest[0] !== undefined &&
+          slowest[1] !== undefined &&
+          tieRows[0]?.file === slowest[0].file &&
+          tieRows[1]?.file === slowest[1].file,
         `case 2 (tie): the earlier-recorded of the two tied slowest fixtures leads, and the other one follows it — not a faster file (got ${JSON.stringify({ rows: tieRows.map((x) => [path.basename(x.file), x.secs]), record: tieRecord.map((x) => [path.basename(x.file), x.secs]) })})`,
       );
       assert(
-        tieRecord.length === 5 && tieRecord[2]?.secs === tieRecord[4]?.secs && tieRows[0]?.secs === tieRows[1]?.secs,
-        `case 2 (tie): the two slowest fixtures really do record one whole-second reading, so the tie is exercised rather than assumed (got ${JSON.stringify({ block: tieRows.map((x) => [path.basename(x.file), x.secs]), record: tieRecord.map((x) => [path.basename(x.file), x.secs]) })})`,
+        tieRecord.length === 5 && tieRows[0]?.secs === tieRows[1]?.secs,
+        `case 2 (tie): the block's two rows carry one recorded reading, the shape a tie sorts (got ${JSON.stringify({ block: tieRows.map((x) => [path.basename(x.file), x.secs]), record: tieRecord.map((x) => [path.basename(x.file), x.secs]) })})`,
       );
     } finally {
       for (const p of tied) removeGenerated(p);

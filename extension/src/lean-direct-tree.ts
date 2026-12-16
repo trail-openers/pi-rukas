@@ -25,10 +25,12 @@ export async function resetGateTree(exec: VerifyExec, wt: string, head: string):
   await exec("git", { argv: ["clean", "-fdq"], cwd: wt, timeout: 60_000 }).catch(() => undefined);
 }
 
-/** The gate's per-leg ledger: seconds per leg that started (opening a leg closes the one before
- *  it), plus the two flags the answer reads. The roster's three figures are said by the roster
- *  itself as each of its runs ends. */
-export function legLedger(): {
+/** The gate's per-leg ledger: a figure for each leg that started (opening a leg closes the one
+ *  before it), plus the two flags the answer reads. The figures are seconds read on the caller's
+ *  clock — the run's clock the gate threads — so what a reader asks of the map is IDENTITY (which
+ *  legs ran), not a duration the host's scheduler happened to allow. The roster's three figures
+ *  are said by the roster itself as each of its runs ends, on the same clock. */
+export function legLedger(now: () => number = Date.now): {
   legSeconds: Record<string, number>;
   cut: boolean;
   cleanup: boolean;
@@ -47,8 +49,8 @@ export function legLedger(): {
   let open: { name: string; at: number } | undefined;
   const mark = (name?: string): void => {
     if (open !== undefined)
-      legSeconds[open.name] = Math.max(0, Math.round((Date.now() - open.at) / 10) / 100);
-    open = name === undefined ? undefined : { name, at: Date.now() };
+      legSeconds[open.name] = Math.max(0, Math.round((now() - open.at) / 10) / 100);
+    open = name === undefined ? undefined : { name, at: now() };
   };
   return { legSeconds, cut: false, cleanup: false, mark, rosterLeg };
 }

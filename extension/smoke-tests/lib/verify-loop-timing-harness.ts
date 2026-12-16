@@ -39,9 +39,15 @@ export const GENERATED = {
   many: [0, 1, 2, 3, 4].map((i) => `generated-timing-many-${i}.ts`),
   /** The tied-slowest set: two fixtures asked for the same sleep, the first of them
    * earlier in the argument list, so the block's tie rule is what decides their order
-   * (test-verify-loop-timing.ts case 2). Distinct names from `many` so a case that
-   * leaves one behind cannot change what another case measures. */
-  tie: [0, 1, 2, 3, 4].map((i) => `generated-timing-tie-${i}.ts`),
+   * (test-verify-loop-timing.ts case 2). Distinct names from `many` so a leftover
+   * cannot change what another case measures.
+   *
+   * The two 3 s fixtures (indices 2 and 4) are named so their byte order is the REVERSE
+   * of their record order: the earlier-recorded one (index 2, `...-y`) sorts
+   * lexicographically AFTER the later one (index 4, `...-a`). A `sort` that lost its
+   * `-s` falls back to a whole-line byte comparison on ties — it puts `...-a` first and
+   * the tie assertion goes RED; names in record order would hide a dropped `-s`. */
+  tie: ["d", "c", "y", "e", "a"].map((c) => `generated-timing-tie-${c}.ts`),
   /** The #2813 split's own sets (`channels*` are the names the pre-split channels file
    * wrote and no longer does — kept on the roster so a leftover from an older build is
    * still attributed to this suite rather than judged an unowned leak). The ceiling

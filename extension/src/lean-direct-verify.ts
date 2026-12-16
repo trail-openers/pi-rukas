@@ -212,7 +212,9 @@ export async function directVerifyOutcome(
   const clock = gateClock(ctx.run.deadlineMs, ctx.now, ctx.reserveMs);
   const left = clock.left;
   const bounded = (): number => Math.max(1, Math.min(timeoutMs, left()));
-  const ledger = legLedger();
+  // The leg figures ride the run's clock — the same seam the wall's deadline is read on — so the
+  // record says WHICH legs ran rather than how fast the host let them run.
+  const ledger = legLedger(ctx.now);
   const { mark, rosterLeg } = ledger;
   // A killed leg never ran its own cleanup, and its leftovers would read as a dirty worktree — a
   // killed gate handed back as dirt. So the answer resets the tree for ANY killed tier leg, the
@@ -280,6 +282,7 @@ export async function directVerifyOutcome(
       config: config.verify,
       fullTier: config.verify.full,
       legSeconds: rosterLeg,
+      now: ctx.now,
     }).catch((err: unknown) => ({
       status: "none" as const,
       reason: (err as Error)?.message ?? String(err),

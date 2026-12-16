@@ -57,9 +57,10 @@ const { assert, failures } = makeAssert();
   );
   const legs = (r.reloaded.legSeconds ?? {}) as Record<string, number>;
   assert(
-    (legs.roster ?? 0) > 0 &&
-      (legs.rosterHead ?? 0) > 0 &&
-      (legs.rosterBase ?? 0) > 0,
+    // Identity, not elapsed time: the figures are the record's way of naming the legs it paid for
+    // (a leg that never ran says nothing), so each is asserted PRESENT — the split figures are said
+    // on the run's clock and no bound on their size is a claim about the gate.
+    "roster" in legs && "rosterHead" in legs && "rosterBase" in legs,
     `(narrowed) a head-red record names a head figure and a base figure (${JSON.stringify(r.reloaded.legSeconds)})`,
   );
   assert(
@@ -114,7 +115,7 @@ const { assert, failures } = makeAssert();
   );
   const legs = (whole.reloaded.legSeconds ?? {}) as Record<string, number>;
   assert(
-    (legs.rosterHead ?? 0) > 0 && (legs.rosterBase ?? 0) > 0,
+    "rosterHead" in legs && "rosterBase" in legs,
     `(explicit roster) the whole-suite base leg says its own figure (${JSON.stringify(whole.reloaded.legSeconds)})`,
   );
 }
