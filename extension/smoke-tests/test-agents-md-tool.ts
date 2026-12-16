@@ -6,7 +6,7 @@
  * body told PM to run `bun extension/src/agents-md/agents-md.ts` — a path
  * relative to the HOST repo, which has no extension/ directory. The tool
  * reaches the same verbs in-process, resolving the repo root from
- * `ctx.cwd` (work-entry's `resolveRepoRoot`), never `process.cwd()`.
+ * `ctx.cwd` (repo-root's `resolveRepoRoot`), never `process.cwd()`.
  *
  * This test drives the real registered tool with a fake ExtensionAPI and a
  * stubbed FsOps, asserting:

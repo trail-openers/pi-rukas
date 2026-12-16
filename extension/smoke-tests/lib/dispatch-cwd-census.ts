@@ -21,26 +21,16 @@ export const SEAM = /\b(?:dispatch|dispatchCore|dispatchFn|spawnSpecialist|runSi
  * The /work driver's dispatch seams, per file — one entry per site, with the cwd that pins it.
  */
 export const AUDITED: Record<string, number> = {
-  "work-develop-run.ts": 2, // developer + speculative explore (dependents go through runOneWorkstream)
-  "work-driver-converge-gate.ts": 1, // the corrective re-dispatch
-  "work-driver-lens-fix.ts": 1, // the lens-fix runSingleDispatch (the review is an exec)
   "adversarial-phase.ts": 1, // makeRunPhase's inner spawn — cwd threaded by the fan-out
   "lens-review-child.ts": 1, // the lens child — cwd: runOpts.cwd, set by the lens review seam
-  "work-driver-explore-dispatch.ts": 1, // runExplore (the integration-point read, no cwd)
-  "work-driver-commit-fallback.ts": 1, // #861 — the ops-fallback commit-pr dispatch, pinned to the integrate worktree (cwd: integratePath)
-  "work-develop-fence-recovery-run.ts": 1, // #849 — the fence recovery's single re-dispatch, pinned to the violator's worktree
-  "work-develop-fence-merge.ts": 1, // #1005 — the merge-and-retry's re-dispatch of the MERGED workstream, pinned to that worktree
   // #1044 splits: the two /plan + /research sites the split moved out of their NON_WORK_DRIVER
   // homes. Both carry an explicit cwd on the spec — canaries in the test, in the shape every other
   // cwd-audited file has.
   "plan-driver-gate.ts": 1, // the gap gate's bounded reviewer dispatch — cwd: args.repoRoot (the plan run has no worktree)
   "research-angle.ts": 1, // one retrieval angle — cwd: ctx.repoRoot, threaded by research-driver.ts
-  "work-driver-corrective-round.ts": 1, // #1667 — the corrective developer, pinned to the failing workstream's own worktree (cwd: t.cwd)
   "issue-spec-check.ts": 1, // the approved-spec check child — cwd: input.worktree, the PR's tree
-  "work-driver-plan-quality-corrective.ts": 1, // #1756 r2 — the one-shot plan corrective (repoRoot-intentional; see the allowlist row)
   // The oracle repair round's seat: the spec (cwd included) is built HERE, at the tree the round
   // reset and the fence roots, so this is the site and `oracle-repair-wiring.ts` is the wrapper.
-  "oracle-repair-dispatch.ts": 1, // the repair seat — cwd: wt, the specify worktree reset to the judged commit
   // #2676 — the direct attempt's seat: the spec (cwd included) is built HERE, at the specify
   // worktree the step's fold commits to. `lean-direct-handler.ts` is the wrapper below.
   // #2676 — the direct attempt's seat, and #2989's one fix round on the head's own red gate: two seats

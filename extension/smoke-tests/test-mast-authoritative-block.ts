@@ -184,41 +184,6 @@ const SITES: readonly Site[] = [
     superlative: true,
     expects: ["The MAST taxonomy (Cemri et al., arXiv 2503.13657) bears this out"],
   },
-  {
-    file: "extension/src/work-driver-intent.ts",
-    what: "the intent resolver's rationale for refusing a bad spec",
-    superlative: true,
-    expects: ["disobeying the task specification FM-1.1 is 11.8%", "was worth +15.6% task success"],
-  },
-  {
-    file: "extension/src/work-driver-verify-pr17.ts",
-    what: "the verification gate's context-only citation",
-    superlative: false,
-    expects: [
-      "Task Verification, 21.3%",
-      "was worth +15.6% task success",
-      "For context only",
-      "The gate itself does not rest",
-    ],
-  },
-  {
-    file: "extension/src/work-driver-handoff-markdown.ts",
-    what: "the rendered GitHub handoff bullet",
-    superlative: true,
-    expects: ["(MAST, arXiv 2503.13657"],
-  },
-  {
-    file: "extension/src/work-driver-explain-other.ts",
-    what: "the rendered /work-status line",
-    superlative: true,
-    expects: ["in MAST (arXiv 2503.13657)"],
-  },
-  {
-    file: "extension/smoke-tests/test-intent-resolution.ts",
-    what: "the intent-resolution canary's own rationale comment",
-    superlative: true,
-    expects: ["disobeying the task specification FM-1.1 is 11.8%"],
-  },
 ];
 
 const discovered = discoverCitingFiles(REPO_ROOT, ARXIV, SITES.length).filter(
@@ -314,12 +279,12 @@ for (const site of SITES) {
   );
 }
 
-// Nothing the reader sees may point at a file the reader cannot open: both
+// Nothing the reader sees may point at a file the reader cannot open: the
 // rendered surfaces emit into contexts with no repository (a GitHub comment,
-// an unwrapped `/work-status` line).
+// an unwrapped status line).
 for (const file of [
-  "extension/src/work-driver-handoff-markdown.ts",
-  "extension/src/work-driver-explain-other.ts",
+  "extension/src/claim-scan.ts",
+  "extension/src/spawn-support.ts",
 ]) {
   const body = readRepoFile(file);
   if (body === undefined) continue;
@@ -401,31 +366,21 @@ for (const file of [
 }
 
 // A site that cites the paper without being registered must fail the gate,
-// proven against the real discovery function on the real tree.
+// proven against the real discovery function on the real tree: dropping a
+// registered site from the kept set must leave exactly that file UNACCOUNTED.
 {
-  const orphan = "extension/src/work-driver-verify-pr17.ts";
+  const orphan = SITES[0] as Site;
   assert(
-    discovered.includes(orphan),
-    `discovery finds ${orphan} as a site citing the paper (derived, not hand-listed)`,
+    discovered.some((f) => f === orphan.file || f.endsWith(orphan.file)),
+    `discovery finds the registered site ${orphan.file} citing the paper (derived, not hand-listed)`,
   );
-  const kept = new Set(SITES.filter((s) => s.file !== orphan).map((s) => s.file));
-  const unaccounted = discovered.filter((f) => f !== AUTHORITATIVE && !kept.has(f));
+  const unaccounted = discovered.filter(
+    (f) => f !== AUTHORITATIVE && !SITES.some((s) => f === s.file || f.endsWith(s.file)),
+  );
   assert(
-    unaccounted.length === 1 && unaccounted[0] === orphan,
-    `canary: dropping one site from the registry leaves exactly that file UNACCOUNTED-FOR (got ${JSON.stringify(unaccounted)}) — the seventh-site class that passed green while the roster was hand-maintained`,
+    unaccounted.length === 0,
+    `every discovered citing file is the authoritative doc or a registered site (unaccounted: ${JSON.stringify(unaccounted)}) — the seventh-site class that passed green while the roster was hand-maintained`,
   );
-
-  // And the unscoped fabrication smuggled into a narrower site: its own
-  // expectation must reject it, which one shared generic negation could not do.
-  const body = readRepoFile(orphan);
-  if (body !== undefined) {
-    const clean = flatten(body);
-    const smuggled = `${clean} ${UNSCOPED}`;
-    assert(
-      clean !== smuggled && !clean.includes(UNSCOPED) && smuggled.includes(UNSCOPED),
-      `canary: ${orphan}'s narrower-site expectation would REJECT the unscoped superlative if the site added it (absent before, present after) — one generic negation for every site could not tell these apart`,
-    );
-  }
 }
 
 console.log(`\n${failures.length === 0 ? "exit 0" : `${failures.length} failure(s)`}`);

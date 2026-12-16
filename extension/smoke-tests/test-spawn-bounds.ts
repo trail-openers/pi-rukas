@@ -172,32 +172,5 @@ const withEnv = <T>(vars: Record<string, string | undefined>, fn: () => T): T =>
   );
 }
 
-// -------------------------------- develop spends a second child only on ask
-
-{
-  const develop = code("work-driver-branch-develop.ts");
-  assert(
-    !/parallelCycles[^\n]*<=\s*1/.test(develop),
-    "canary: speculative explore no longer switches off under concurrency — that compensated for the old cap",
-  );
-  // This is a SPEND finding, not a slot finding. The cap has room for the
-  // second child; the measurement is that nobody read what it produced. The
-  // developer checks the scratch path 3-7s in, the explore lands it 14-130s
-  // later, and every measured access returned ENOENT — 397k-956k tokens per
-  // child buying nothing, on a step that the explore then WON 6 of 23 times.
-  assert(
-    !/PI_ENSEMBLE_SKIP_SPECULATIVE_EXPLORE/.test(develop),
-    "canary: the skip-opt-out is gone — an unread child is not a default worth opting out of",
-  );
-  const workDevelopRunSrc = readFileSync(
-    path.join(__dirname, "../src/work-develop-run.ts"),
-    "utf8",
-  );
-  assert(
-    /PI_ENSEMBLE_SPECULATIVE_EXPLORE\s*===\s*"1"/.test(workDevelopRunSrc),
-    "canary: the speculative explore is opt-IN — default develop spends one child per workstream",
-  );
-}
-
 console.log(`\nexit ${exit}`);
 process.exit(exit);

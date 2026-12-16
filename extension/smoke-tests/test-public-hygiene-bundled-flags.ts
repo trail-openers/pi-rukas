@@ -333,44 +333,6 @@ await withEnv(env, async () => {
     scanPublishSurfaces("gh pr comment 3 --body 'don't do this'", dir).texts.length === 1,
     "the same body is read as one text surface",
   );
-
-  // ──────────────────────────────────────────────────────────────────────
-  // 7. THE THIRD DRIVER COMMIT SITE (#1788 follow-up, item 4). The cherry-pick /
-  //    patch path in `work-driver-integrate.ts` committed `commitTitle`/
-  //    `commitBody` through an exec with no check — the fast-forward path had
-  //    been gated and this one had not, so the same issue prose reached the
-  //    branch by the other route. Pinned structurally: the site calls the same
-  //    seam BEFORE its `git commit` exec.
-  // ──────────────────────────────────────────────────────────────────────
-  const integrateSrc = readFileSync(
-    path.join(import.meta.dirname, "..", "src", "work-driver-integrate.ts"),
-    "utf8",
-  );
-  const gateSrc = readFileSync(
-    path.join(import.meta.dirname, "..", "src", "work-driver-commit-message-publish.ts"),
-    "utf8",
-  );
-  const commitAt = integrateSrc.indexOf("git commit -m ${JSON.stringify(gate.title)}");
-  const gateCallAt = integrateSrc.indexOf("cherryPickCommitGate(");
-  assert(commitAt > 0, "the cherry-pick path still carries its own commit exec");
-  assert(
-    integrateSrc.indexOf("JSON.stringify(opts.commitTitle)") < 0,
-    "the cherry-pick exec no longer commits the caller's RAW title: it commits the bytes " +
-      "the gate judged (#1820 — a rewrite the commit site discards is a rewrite that never ships)",
-  );
-  assert(
-    gateCallAt > 0 && gateCallAt < commitAt,
-    "the cherry-pick commit site calls the gate before it execs git commit",
-  );
-  assert(
-    gateSrc.includes("commitMessageForPublish(") &&
-      /refusalResult:[\s\S]{0,160}?ok: false,[\s\S]{0,80}?failure: "apply-publish"/.test(gateSrc),
-    "the gate checks the message and returns a parked failure (ok:false/apply-publish) rather than throwing",
-  );
-  assert(
-    !/\bthrow\s+new\b/.test(gateSrc),
-    "the gate returns a reason rather than throwing past integrate()'s contract",
-  );
 });
 
 rmSync(dir, { recursive: true, force: true });

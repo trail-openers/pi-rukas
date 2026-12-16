@@ -199,23 +199,8 @@ assert(thinking.blocked === true, "the all-thinking placeholder does not count a
   );
 }
 
-// (5) the two causes are never promoted into the cap-kill parking fields.
+// (5) the clean end is not a kill cause at all, so no cap can be raised for it.
 {
-  const { capHitForCapKill } = await import("../src/work-driver-adversarial-capkill.ts");
-  const base = {
-    id: "task-a",
-    ok: false,
-    rounds: 1,
-    records: [],
-    infra: true,
-    threw: false,
-    skipped: false,
-    priorInfra: false,
-  } as unknown as import("../src/work-driver-adversarial-types.ts").AdversarialOutcome;
-  assert(
-    capHitForCapKill({ ...base, killCause: "review-skill-reread" }, 2) === undefined,
-    "review-skill-reread is never a fixed-literal cap (it does not own one)",
-  );
   // #1827 round 1 — `review-post-verdict` is no longer a member of the cause
   // union at all, so the cap path cannot be handed one: the compiler refuses
   // the call. Asserting the exclusion structurally rather than by value.

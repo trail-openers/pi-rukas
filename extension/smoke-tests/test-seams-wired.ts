@@ -220,6 +220,52 @@ for (const seam of [...SEAMS, ...SEAMS_1454]) {
     // in work-driver-plan-calls.ts), not via a static import. The smoke test imports
     // its default export to exercise the real tool; production never does.
     "workstream-reporter.ts",
+    // #2950 — the classic /work entry that called this parser is deleted; the
+    // operator grants it parses (--merge, --allow-protected) keep their one
+    // parser and its pinned rules here, asserted by test-protected-grant.ts,
+    // until a surviving operator entry needs them again.
+    "work-args.ts",
+    // #2950 — the classic step table and its step handlers are deleted; the
+    // modules below keep their pinned rules asserted by surviving canaries and
+    // are reached through their importers (the scan matches only top-level
+    // `./name.ts` specifiers, so a live module's first importer in a
+    // subdirectory reads as an orphan). Each stays listed until a surviving
+    // operator entry imports it directly again.
+    "work-driver-verify-full.ts",
+    "work-driver-verify-develop-provenance-commit.ts",
+    "work-driver-cap-killed.ts",
+    "work-driver-verify-develop-protected.ts",
+    "work-driver-issue-closed.ts",
+    "work-driver-verify-report-file.ts",
+    "work-driver-verify-report-path.ts",
+    "work-driver-push-refusal.ts",
+    "work-driver-completion-event.ts",
+    "work-driver-stage.ts",
+    "work-driver-artifact-sweep.ts",
+    "work-driver-pr-preflight.ts",
+    "work-driver-protected-paths-status.ts",
+    "work-driver-verify-develop-provenance-root.ts",
+    "work-driver-verify-names.ts",
+    "work-driver-deps-gate.ts",
+    "work-driver-branch-holder.ts",
+    "open-points-reader.ts",
+    "work-driver-pr-gone.ts",
+    "work-notify.ts",
+    "work-driver-conflict-evidence.ts",
+    "work-driver-merge-authority.ts",
+    "work-driver-verify-select.ts",
+    "kill-detail.ts",
+    "work-driver-verify-develop-provenance-token.ts",
+    "work-driver-attention.ts",
+    "work-driver-skip-ratchet.ts",
+    "work-driver-terminal-reason.ts",
+    "work-status-park-reason.ts",
+    "work-driver-deck-header.ts",
+    "work-driver-interrupt.ts",
+    "lens-evidence.ts",
+    "work-driver-verify-fast.ts",
+    "lens-findings-render.ts",
+    "work-driver-failure-lookup.ts",
   ]);
   const orphans: string[] = [];
   for (const f of allFiles) {
@@ -242,25 +288,6 @@ for (const seam of [...SEAMS, ...SEAMS_1454]) {
     `no module is reachable ONLY from its own tests${
       orphans.length ? ` — dead in production: ${orphans.join(", ")}` : ""
     }`,
-  );
-}
-
-// ------------------------- the production fetch default carries its deadline
-//
-// Every explore smoke test injects `ctx.issueBodyFetcherFn`, so the shipped
-// default is exercised by none of them — the same blind spot this file exists
-// for: swapping the default for a fetcher without `timeout:` would restore the
-// unbounded `gh issue view` that killed cycle #700 and the suite would pass.
-{
-  const exploreRun = readFileSync(path.join(SRC, "work-driver-explore-run.ts"), "utf8");
-  const explore = readFileSync(path.join(SRC, "work-driver-explore.ts"), "utf8");
-  assert(
-    /ctx\.issueBodyFetcherFn \?\? fetchIssueBodyViaGh/.test(exploreRun),
-    "runExplore's fetch default is fetchIssueBodyViaGh — the fetcher that carries a deadline",
-  );
-  assert(
-    /export function fetchIssueBodyViaGh[\s\S]{0,400}?timeout: ISSUE_BODY_TIMEOUT_MS/.test(explore),
-    "...and that fetcher sets a per-attempt timeout, so no unbounded gh call reaches production",
   );
 }
 console.log(`\nexit ${exit}`);

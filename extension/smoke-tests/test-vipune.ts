@@ -241,7 +241,7 @@ if (!haveVipune) {
     await add("work-driver-merged.ts must not merge without an explicit AGENTS.md grant");
     await add("work-driver-resume.ts write-ahead must persist before awaiting any dispatch");
     await add("work-driver-lens.ts must never approve on an unreadable diff");
-    await add("work-queue.ts must not halt on a failure that was retried and recovered");
+    await add("work-driver-verify.ts must not halt on a failure that was retried and recovered");
     await add("worktree.ts must always create detached worktrees at baseSha");
 
     const leg = async (q: string, hybrid: boolean) => {
@@ -263,7 +263,7 @@ if (!haveVipune) {
     const inject = async (q: string) =>
       selectResults(await leg(q, false), await leg(q, true), { requireAgreement: true });
 
-    for (const q of ["work-driver-merged.ts", "work-driver-lens.ts", "work-queue.ts"]) {
+    for (const q of ["work-driver-merged.ts", "work-driver-lens.ts", "work-driver-verify.ts"]) {
       const got = await inject(q);
       assert(got.length > 0, `LIVE: a basename that HAS a guard injects one (${q})`);
     }

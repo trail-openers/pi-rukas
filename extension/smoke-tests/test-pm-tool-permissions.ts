@@ -116,8 +116,7 @@ assert(
   // loop / check_review_cap naming; everything else (write, edit, webfetch, `*`,
   // the bash subcommand allowlist, and the #598 `gh issue create*` deny) is a
   // permission entry for a Pi builtin or a bash subcommand, not a tool grant.
-  const toolShaped = (k: string) =>
-    k.startsWith("dispatch_") || k.endsWith("_loop") || k === "check_review_cap";
+  const toolShaped = (k: string) => k.startsWith("dispatch_") || k.endsWith("_loop");
   const orphans = Object.keys(perm).filter((k) => toolShaped(k) && !known.has(k));
   assert(
     orphans.length === 0,
