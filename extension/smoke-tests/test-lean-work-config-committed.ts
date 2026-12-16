@@ -28,10 +28,14 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { validateTestDir, validateTestGlob } from "../src/lean/config-test-location.ts";
 import { LeanConfigError, WORK_CONFIG_FILE, validateTestRunner } from "../src/lean/config.ts";
+import { renderRosterCommand } from "../src/lean/verify-roster-command.ts";
+import { fullTierSatisfiedBy } from "../src/lean/verify-suite-command.ts";
 import { LOCAL_TSC_CMD } from "../src/work-driver-cap-checkpoint-typecheck.ts";
+import { withEnv } from "./lib/env-scope.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 /**
@@ -230,9 +234,14 @@ assert(
  */
 const TYPECHECK_SRC = `${LOCAL_TSC_CMD} --noEmit -p tsconfig.json`;
 const TYPECHECK_SMOKE = `${LOCAL_TSC_CMD} --noEmit -p tsconfig.smoke-tests.json`;
+/** The vipune fixtures under their REQUIRED arm, the whole-suite check they replaced. */
+const VIPUNE = "PI_ENSEMBLE_VIPUNE_REQUIRED=1 bun smoke-tests/test-vipune-capability.ts";
 
 /** The one spelling the committed file must match, character for character. */
-const FAST_EXACT = `cd extension && ${TYPECHECK_SRC} && ${TYPECHECK_SMOKE} && bun run check`;
+const FAST_EXACT = `cd extension && ${TYPECHECK_SRC} && ${TYPECHECK_SMOKE} && ${VIPUNE} && bun run check`;
+
+/** `verify.full` is the roster command verbatim, so the tier's words equal the head run's. */
+const FULL_EXACT = "bash extension/smoke-tests/lib/lean-roster.sh {dir} {report}";
 
 if (typeof fast === "string") {
   // EXACT equality, not "contains": a substring check passed while the file
@@ -249,6 +258,97 @@ if (typeof fast === "string") {
     !/\b(bunx|bun\s+x|npx|yarn|pnpm)\s+[^\n]*\btsc\b/.test(fast),
     "verify.fast runs every tsc through the project's own compiler, never a launcher",
   );
+}
+
+// Every `smoke-tests/<file>.ts` the pinned tiers name must exist under
+// extension/. #3048 deleted test-memory-brief.ts while #3047 pinned it into
+// verify.fast: the FAST_EXACT equality still passed (both sides re-spelled the
+// dead path) and CI never runs verify.fast, so only this row can say a pinned
+// smoke-test path is a path nothing can run. Placeholders (`{dir}`, `{report}`)
+// never match the token shape; the roster script itself is checked like any
+// other path it names.
+{
+  const tierStrings = [verify.fast, verify.full].filter((s): s is string => typeof s === "string");
+  const smokePaths = new Set<string>();
+  for (const s of tierStrings) {
+    for (const m of s.matchAll(/smoke-tests\/[^\s"'&;|]+\.ts/g)) smokePaths.add(m[0]);
+  }
+  const missing = [...smokePaths].filter((p) => !existsSync(path.join(REPO_ROOT, "extension", p)));
+  assert(
+    missing.length === 0 && smokePaths.size > 0,
+    `every smoke-tests path named by verify.fast / verify.full exists under extension/ (${String(smokePaths.size)} named${missing.length > 0 ? `; missing: ${missing.join(", ")}` : ""})`,
+  );
+}
+
+const full = verify.full;
+assert(
+  full === FULL_EXACT,
+  `verify.full is exactly \`${FULL_EXACT}\` — the roster run standing in for the whole-suite tier (got: ${full === undefined ? "absent" : full})`,
+);
+
+// ─── the roster head run IS the full tier, and its list is the suite ─────────
+//
+// `verify.full` is the roster command verbatim, so the predicate's word-for-word
+// comparison is what makes a green roster head stand in for the tier. Asked of the
+// OLD compound tier it answers false, which is the difference this config change is.
+// With the operand switch off the answer is false even for the new string, so the
+// arm is pinned rather than left ambient.
+{
+  const WT = path.join(os.tmpdir(), "pi-rukas-lean-full-tier-pin");
+  const rosterCmd =
+    typeof verify.roster === "string" ? verify.roster : "undefined-not-a-roster";
+  await withEnv({ PI_ENSEMBLE_LEAN_FULL_TIER_OPERAND: "1" }, async () => {
+    const rendered = renderRosterCommand(verify, WT);
+    assert(!("reason" in rendered), "the committed roster config renders a command");
+    if ("reason" in rendered) return;
+    assert(
+      fullTierSatisfiedBy(typeof full === "string" ? full : undefined, rendered, { failed: [] }, WT),
+      "the real predicate: a green roster head run satisfies the committed verify.full",
+    );
+    assert(
+      !fullTierSatisfiedBy(typeof full === "string" ? full : undefined, rendered, { failed: ["x"] }, WT),
+      "the real predicate: a roster head that failed a test satisfies nothing",
+    );
+    // The tier this config replaced is NOT satisfied: the roster's word list is not the
+    // old compound command's, so an un-migrated config still pays for the full suite.
+    const COMPOUND = `cd extension && ${TYPECHECK_SRC} && cd .. && bun run check && cd extension && ${VIPUNE} && { files=$(ls "$PWD"/smoke-tests/test-*.ts | grep -v -- '-live[.]ts$'); [ -n "$files" ] || { echo "verify-cmd-full: no offline smoke tests enumerated, refusing to pass an empty suite" >&2; exit 1; }; } && bash smoke-tests/lib/verify-loop.sh --jobs-from-host $files`;
+    assert(
+      !fullTierSatisfiedBy(COMPOUND, rendered, { failed: [] }, WT),
+      "the compound tier this config replaced is not satisfied by the roster's head run",
+    );
+    // The roster script enumerates its files by a literal `ls … | grep …` line of its own;
+    // that line is extracted from its bytes and executed, so the gate judges the command the
+    // script would run, not a copy of it. The comparison is with the full-suite enumeration
+    // the driver's old tier ran, by sorted basenames — names, not a count: the suite grows
+    // every PR and a pinned number rots on the first one.
+    const scriptText = readFileSync(
+      path.join(REPO_ROOT, "extension", "smoke-tests", "lib", "lean-roster.sh"),
+      "utf8",
+    );
+    const enumeration =
+      "ls smoke-tests/test-*.ts | grep -v -- '-live[.]ts$'";
+    assert(
+      scriptText.includes(enumeration),
+      "lean-roster.sh carries its own offline-suite enumeration, verbatim",
+    );
+    const list = (cmd: string): string[] => {
+      const ran = spawnSync("bash", ["-c", cmd], {
+        cwd: path.join(REPO_ROOT, "extension"),
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      return ran.status === 0 ? ran.stdout.split("\n").filter((l) => l !== "").sort() : [];
+    };
+    const basenames = (l: string[]): string[] => l.map((f) => path.basename(f));
+    const fullList = list(`ls smoke-tests/test-*.ts | grep -v -- '-live[.]ts$'`);
+    assert(
+      scriptText.includes(enumeration) &&
+        basenames(fullList).length > 0 &&
+        JSON.stringify(basenames(list(enumeration))) === JSON.stringify(basenames(fullList)),
+      `lean-roster.sh's own enumeration is today's full-suite offline smoke tests (${String(basenames(fullList).length)} files)`,
+    );
+    assert(rosterCmd.includes("lean-roster.sh"), "verify.roster names the roster script");
+  });
 }
 
 // ------------------------------------------------------- canaries: the gate can fail
@@ -271,6 +371,7 @@ function check(text: string): number {
   const t = v.test;
   const td = v.testDir;
   const tg = v.testGlob;
+  const fu = v.full;
   let n = 0;
   if (obj.version !== 1) n++;
   // The rot direction is "the grant went missing", not "the grant was made":
@@ -280,6 +381,8 @@ function check(text: string): number {
   if (obj.autoMerge !== true) n++;
   if (typeof f !== "string" || f.length === 0) n++;
   else if (f !== FAST_EXACT) n++;
+  if (typeof fu !== "string" || fu.length === 0) n++;
+  else if (fu !== FULL_EXACT) n++;
   if (typeof t !== "string" || t.length === 0) n++;
   else if (/\bbun\s+run\s+\{file\}/.test(t) || validateTestRunner(t) !== undefined) n++;
   // #1883 — the pair the adversary is aimed at. Absent, or pointing at a folder
@@ -294,6 +397,7 @@ const GOOD = JSON.stringify({
   autoMerge: true,
   verify: {
     fast: FAST_EXACT,
+    full: FULL_EXACT,
     test: "bun {file}",
     testDir: TEST_DIR_EXACT,
     testGlob: TEST_GLOB_EXACT,
@@ -313,6 +417,14 @@ const SWAPPED = GOOD.replace(
 const MUTATIONS: Array<[string, string]> = [
   ["verify.test back to `bun run {file}`", GOOD.replace('"bun {file}"', '"bun run {file}"')],
   ["verify.fast without the smoke-tree typecheck", GOOD.replace(` && ${TYPECHECK_SMOKE}`, "")],
+  [
+    "verify.fast without the required vipune fixtures",
+    GOOD.replace(` && ${VIPUNE}`, ""),
+  ],
+  [
+    "verify.full back to the compound full-suite command",
+    GOOD.replace(`"${FULL_EXACT}"`, `"cd extension && ${TYPECHECK_SRC} && cd .. && bun run check"`),
+  ],
   ["version bumped to 2", GOOD.replace('"version":1', '"version":2')],
   ["autoMerge flipped to false", GOOD.replace('"autoMerge":true', '"autoMerge":false')],
   ["verify.fast with biome moved first", SWAPPED],
