@@ -40,11 +40,11 @@
  * by hand (`git update-ref -d <ref>`); see docs/troubleshooting.md.
  */
 import { randomBytes } from "node:crypto";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
-import { scrubGitLocation } from "../git-env.ts";
 import { SpecifyResetError } from "../lean-tree-inputs.ts";
 import type { ExecFn } from "../worktree.ts";
+import { assertToplevel, preserveEnv } from "./specify-git-location.ts";
 import { gitQuiet } from "./specify-reset.ts";
 import { type PorcelainEntry, changedPaths } from "./specify-tree.ts";
 
@@ -53,18 +53,6 @@ import { type PorcelainEntry, changedPaths } from "./specify-tree.ts";
  *  (`specifyWorktreePath`) — a per-issue name, so no two trees of a clone share one ref. */
 export function preserveRefFor(wt: string): string {
   return `refs/pi-rukas/lean-keep/${wt.replace(/\/+$/g, "").replace(/.*\//, "")}`;
-}
-
-/** The env one preserve call's git children run under: the process env with every repository-location
- *  variable removed, then the temp index named. The scrub is not decoration — `GIT_DIR` outranks
- *  `cwd`, and an inherited one would put the keep's objects in another repository. */
-function preserveEnv(index: string): NodeJS.ProcessEnv {
-  const env: Record<string, string | undefined> = { ...process.env };
-  scrubGitLocation(env);
-  env.GIT_INDEX_FILE = index;
-  return Object.fromEntries(
-    Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined),
-  );
 }
 
 /** The temp index: inside the common dir (so its objects live where the re-entry reads them),
@@ -97,70 +85,6 @@ async function stagedPathsOf(
   const r = await gitQuiet(exec, wt, ["ls-files", "-z", "--cached"], { env, timeout: 60_000 });
   if (r === undefined) return undefined;
   return new Set(r.stdout.split("\0").filter((p) => p !== ""));
-}
-
-/** The realpath of the git directory the tree itself records: a normal repo's `.git` directory,
- *  or a LINKED WORKTREE's `.git` pointer file resolved to the directory its `gitdir:` line names.
- *  Throws on an unreadable tree (the caller's catch turns that into the refusal). */
-function ownGitDirRealpath(wtReal: string): string {
-  const dotGit = join(wtReal, ".git");
-  if (statSync(dotGit).isDirectory()) return realpathSync(dotGit);
-  // A pointer file: `gitdir: <path>`, absolute or tree-relative, per the git worktree layout.
-  const text = readFileSync(dotGit, "utf8").trim();
-  const match = /^gitdir:\s*(.+)$/.exec(text);
-  const pointed = match?.[1]?.trim();
-  if (pointed === undefined || pointed === "") return realpathSync(dotGit);
-  return realpathSync(pointed.startsWith("/") ? pointed : join(wtReal, pointed));
-}
-
-/**
- * must name `wt` (realpath equality), AND `rev-parse --absolute-git-dir` must resolve to the git
- * directory the tree itself names. A location variable inherited from the environment outranks
- * `cwd`; the pair that exits 0 while writing elsewhere is `GIT_DIR` + `GIT_WORK_TREE` aimed at
- * another checkout, whose toplevel can read as `wt` while every object and ref lands in the other's
- * object database — which is why the toplevel equality alone is not enough. The tree's own `.git`
- * is the anchor: for a normal repo it is the directory git answers for; for a LINKED WORKTREE it is
- * a file whose `gitdir:` line names the real one, and a linked worktree's git dir sits under the
- * MAIN checkout, not under `wt`, so the containment is against that record rather than `wt/.git`.
- * A function that writes commits into the tree it was handed first proves the repository git answers
- * for is that tree's own.
- */
-async function assertToplevel(
-  exec: ExecFn,
-  wt: string,
-  env: NodeJS.ProcessEnv,
-  what: string,
-): Promise<void> {
-  const top = (
-    await gitQuiet(exec, wt, ["rev-parse", "--show-toplevel"], { env, timeout: 30_000 })
-  )?.stdout?.trim();
-  const gitDir = (
-    await gitQuiet(exec, wt, ["rev-parse", "--absolute-git-dir"], { env, timeout: 30_000 })
-  )?.stdout?.trim();
-  let topReal: string | undefined;
-  let wtReal: string | undefined;
-  let gitDirReal: string | undefined;
-  let ownGitReal: string | undefined;
-  try {
-    topReal = top === undefined || top === "" ? undefined : realpathSync(top);
-    wtReal = realpathSync(wt);
-    gitDirReal = gitDir === undefined || gitDir === "" ? undefined : realpathSync(gitDir);
-    // A normal repo's `.git` is a directory realpath-resolves to itself; a LINKED WORKTREE's `.git`
-    // is a pointer file whose `gitdir:` line names the real git dir, so the pointer's target — not
-    // the file — is the anchor a linked worktree matches against.
-    ownGitReal = ownGitDirRealpath(wtReal);
-  } catch {
-    // An unreadable path on any side is not a match; the refusal below is the answer.
-  }
-  // A normal repo: the git dir IS the tree's `.git`. A linked worktree: `.git` is a pointer file,
-  // so realpath resolves to the git dir it points at (git's own answer) — matching it proves the
-  // tree records this repository. A decoy's `.git` resolves elsewhere, so the pair fails.
-  const sameRepo =
-    gitDirReal !== undefined && ownGitReal !== undefined && gitDirReal === ownGitReal;
-  if (topReal === undefined || wtReal === undefined || topReal !== wtReal || !sameRepo)
-    throw new SpecifyResetError(
-      `could not ${what} ${wt}: the repository git answers for is not the tree it was handed (toplevel ${topReal ?? "unreadable"}, git dir ${gitDirReal ?? "unreadable"})`,
-    );
 }
 
 /**
