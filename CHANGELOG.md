@@ -8,6 +8,13 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.0.3](https://github.com/trail-openers/pi-rukas/compare/v2.0.2...v2.0.3) (2026-12-16)
+
+
+### Bug Fixes
+
+* **test:** four tests stop depending on the session env ([#3063](https://github.com/trail-openers/pi-rukas/issues/3063)) ([799648f](https://github.com/trail-openers/pi-rukas/commit/799648f378c0640b35e2aa00c545b30b7745ea53))
+
 ## [2.0.2](https://github.com/trail-openers/pi-rukas/compare/v2.0.1...v2.0.2) (2026-12-16)
 
 
