@@ -48,7 +48,8 @@ export function legLedger(now: () => number = Date.now): {
   };
   let open: { name: string; at: number } | undefined;
   const mark = (name?: string): void => {
-    if (open !== undefined) legSeconds[open.name] = Math.max(0, Math.round((now() - open.at) / 10) / 100);
+    if (open !== undefined)
+      legSeconds[open.name] = Math.max(0, Math.round((now() - open.at) / 10) / 100);
     open = name === undefined ? undefined : { name, at: now() };
   };
   return { legSeconds, cut: false, cleanup: false, mark, rosterLeg };
