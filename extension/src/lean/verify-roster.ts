@@ -140,9 +140,14 @@ async function runProjectSuiteAtBase(opts: {
   }
 }
 
-/** Seconds one roster leg took, to two decimals — the figure the gate records per leg. */
-function secondsOf(at: number): number {
-  return Math.max(0, Math.round((Date.now() - at) / 10) / 100);
+/**
+ * Seconds one roster leg took, to two decimals — the figure the gate records per leg. The clock is
+ * the gate's, threaded from `directVerifyOutcome` (`ctx.now`), so a driven case's frozen clock
+ * decides what a leg cost; the figure then says that a leg RAN under that clock, and a leg under a
+ * running clock still says what it cost.
+ */
+function secondsOf(now: () => number, at: number): number {
+  return Math.max(0, Math.round((now() - at) / 10) / 100);
 }
 
 /** What one roster leg cost, as the roster says it to the gate: the head run, the base run, and the
@@ -165,6 +170,9 @@ export async function buildProjectRoster(opts: {
   fullTier?: string;
   /** Called with each project-suite leg's seconds as it ends, so the gate can record them apart. */
   legSeconds?: RosterLegSink;
+  /** The gate's clock — the same one its wall is read on; {@link secondsOf}. Production passes the
+   *  run's clock, which is also the seam a driven case freezes. Absent is the host's wall clock. */
+  now?: () => number;
 }): Promise<ProjectRosterOutcome> {
   const { exec, repoRoot, wt, baseSha, timeoutMs, config } = opts;
   const loc = testLocationOf(config);
@@ -189,7 +197,8 @@ export async function buildProjectRoster(opts: {
   // the derived one this gate knows how to hand node ids to, and whether that runner speaks pytest.
   const derivedAsk = idAskProblem(config);
 
-  const headAt = Date.now();
+  const clock = opts.now ?? Date.now;
+  const headAt = clock();
   const head = await runProjectSuite(exec, {
     cwd: wt,
     bin: rendered.bin,
@@ -199,7 +208,7 @@ export async function buildProjectRoster(opts: {
     // Read from the WORKTREE: the probe tree is removed before the caller reads anything.
     reportCwd: wt,
   });
-  opts.legSeconds?.({ head: secondsOf(headAt) });
+  opts.legSeconds?.({ head: secondsOf(clock, headAt) });
   if (!head.ran) return none(`at head: ${head.reason}`);
   // Deduped ONCE, so the two red arms below and the roster's own `failed` list cannot disagree.
   const headFailed = dedupe(head.failed);
@@ -216,7 +225,7 @@ export async function buildProjectRoster(opts: {
   // cannot express, a failure set the record could not name in full) runs the WHOLE suite, so a base
   // verdict is never taken from a partial ask.
   const narrowed = skipBase || derivedAsk !== undefined ? undefined : failingIdOperands(headFailed);
-  const baseAt = Date.now();
+  const baseAt = clock();
   const base: SuiteRun = skipBase
     ? { ran: true, passed: [], failed: [] }
     : await runProjectSuiteAtBase({
@@ -229,7 +238,7 @@ export async function buildProjectRoster(opts: {
         headTree: wt,
         ...(narrowed === undefined ? {} : { ids: narrowed }),
       });
-  if (!skipBase) opts.legSeconds?.({ base: secondsOf(baseAt) });
+  if (!skipBase) opts.legSeconds?.({ base: secondsOf(clock, baseAt) });
   if (!base.ran) return none(`at the base commit: ${base.reason}`);
 
   // What the suite did on both sides, recorded BEFORE the red arms: a roster red carries it, so the
@@ -284,7 +293,7 @@ export async function buildProjectRoster(opts: {
       "this run edited pre-existing test files and no verify.test runner template is configured, so their base versions cannot be run",
     );
 
-  const editedAt = Date.now();
+  const editedAt = clock();
   const baseVersions = await runEditedBaseVersions({
     exec,
     repoRoot,
@@ -296,7 +305,7 @@ export async function buildProjectRoster(opts: {
   });
   // The figure is said whether or not anything was re-run: an unedited run paid nothing, and a leg
   // that took no time is a different fact from a leg that was never asked.
-  opts.legSeconds?.({ edited: secondsOf(editedAt) });
+  opts.legSeconds?.({ edited: secondsOf(clock, editedAt) });
   if (!baseVersions.ok) return none(baseVersions.reason);
   // A failing base version is not builder-fixable — no build round makes the old expectation pass —
   // so it is RECORDED for review to accept or withhold, and land refuses it unaccepted. A list past

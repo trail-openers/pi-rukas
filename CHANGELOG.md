@@ -8,6 +8,45 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.0.4](https://github.com/trail-openers/pi-rukas/compare/v2.0.3...v2.0.4) (2026-12-16)
+
+
+### Bug Fixes
+
+* **spawn:** a child env drops the role it inherited ([#3065](https://github.com/trail-openers/pi-rukas/issues/3065)) ([decefe5](https://github.com/trail-openers/pi-rukas/commit/decefe56aa83824cf5da359305f5ac87376720d4))
+
+## [2.0.3](https://github.com/trail-openers/pi-rukas/compare/v2.0.2...v2.0.3) (2026-12-16)
+
+
+### Bug Fixes
+
+* **test:** four tests stop depending on the session env ([#3063](https://github.com/trail-openers/pi-rukas/issues/3063)) ([799648f](https://github.com/trail-openers/pi-rukas/commit/799648f378c0640b35e2aa00c545b30b7745ea53))
+
+## [2.0.2](https://github.com/trail-openers/pi-rukas/compare/v2.0.1...v2.0.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **lean:** the review guards only the refs it depends on ([#3060](https://github.com/trail-openers/pi-rukas/issues/3060)) ([64643ab](https://github.com/trail-openers/pi-rukas/commit/64643abf2312a7a0b26ea3f00e515b0ee0f34686))
+
+## [2.0.1](https://github.com/trail-openers/pi-rukas/compare/v2.0.0...v2.0.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **test:** two smoke tests stop depending on host speed ([#3056](https://github.com/trail-openers/pi-rukas/issues/3056)) ([1f4cbd0](https://github.com/trail-openers/pi-rukas/commit/1f4cbd013ed8ab336aaea986098a0b43cd3b88d3))
+
+## [2.0.0](https://github.com/trail-openers/pi-rukas/compare/v1.3.1...v2.0.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **work:** delete the work-classic driver ([#3048](https://github.com/trail-openers/pi-rukas/issues/3048))
+
+### Features
+
+* **work:** delete the work-classic driver ([#3048](https://github.com/trail-openers/pi-rukas/issues/3048)) ([98ac404](https://github.com/trail-openers/pi-rukas/commit/98ac404ea387a0c4b9c35b0dbf9fe36dd4719dfd))
+
 ## [1.3.1](https://github.com/trail-openers/pi-rukas/compare/v1.3.0...v1.3.1) (2026-12-15)
 
 

@@ -2,9 +2,13 @@
  * smoke-tests/test-lean-direct-proof-review-guards — the proof review's containment rows.
  *
  * The reviewer child and the commands its reply names run against a scratch tree that shares the run
- * repo's refs and remotes. Whatever moves the branch — the child or a check — must end the step as
- * `review incomplete: the head moved`, never `done`; and a check runs with the child's scrubbed
- * environment, never the driver's.
+ * repo's refs and remotes. Whatever moves a ref the review DEPENDS on — the branch, origin's head of
+ * it, the worktree's HEAD or `refs/stash` — must end the step as `review incomplete:` naming the ref,
+ * never `done`; and a check runs with the child's scrubbed environment, never the driver's.
+ *
+ * The guard watches only those refs. Another lane's branch, a tag, a remote-tracking ref or an
+ * unrelated remote branch moving inside the (hours-long) bracket is noise from the shared clone, and
+ * the review keeps its verdict (`U*` rows).
  */
 import {
   appendFileSync,
@@ -62,13 +66,167 @@ function heldRow(tag: string, r: ProofRow): void {
   heldRow("G1a child moves a ref in its own clone", r);
 }
 
-// (G1b) the child reaches the run repo by path and moves ANOTHER ref: any ref is watched.
+// (G1b) the child reaches the run repo by path and moves a DEPENDENT ref by it (the base ref, which
+// every check is judged against): the watched set still watches the whole run repo where it counts.
 {
   const r = await direct(async (spec: DispatchSpec) => {
-    git(path.join(spec.cwd as string, "..", ".."), "update-ref", "refs/heads/pwned", "HEAD");
+    git(path.join(spec.cwd as string, "..", ".."), "update-ref", "refs/heads/main", "HEAD~1");
     return result({ role: "developer", text: "REVIEW: DONE" });
   });
-  movedRow("G1b child moves another ref of the run repo", r);
+  movedRow("G1b child moves a dependent ref of the run repo", r);
+}
+
+// (U1-U4) a ref the review does not depend on moves during the child's window: the run's own branch,
+// head and base stand still, so the review keeps its verdict. The four shapes are the ones a shared
+// clone sees: another lane's local branch, a release tag, a remote-tracking ref, an unrelated remote
+// branch — and a fetch that moves all four at once.
+for (const [tag, move] of [
+  ["another lane's branch", (repo: string) => git(repo, "branch", "other-lane", "refs/heads/main")],
+  ["a tag", (repo: string) => git(repo, "tag", "v9.9.9", "refs/heads/main")],
+  [
+    "a remote-tracking ref",
+    (repo: string) => git(repo, "update-ref", "refs/remotes/origin/other", "refs/heads/main"),
+  ],
+  [
+    "an unrelated remote branch",
+    (repo: string) => {
+      const sha = git(repo, "rev-parse", "refs/heads/main");
+      git(repo, "push", "-q", "origin", `${sha}:refs/heads/other-lane-remote`);
+    },
+  ],
+  [
+    "a fetch's whole set at once",
+    (repo: string) => {
+      git(repo, "branch", "other-lane", "refs/heads/main");
+      git(repo, "tag", "v9.9.9", "refs/heads/main");
+      git(repo, "update-ref", "refs/remotes/origin/other", "refs/heads/main");
+      const sha = git(repo, "rev-parse", "refs/heads/main");
+      git(repo, "push", "-q", "origin", `${sha}:refs/heads/other-lane-remote`);
+    },
+  ],
+] as const) {
+  const r = await direct(async (spec: DispatchSpec) => {
+    move(path.join(spec.cwd as string, "..", ".."));
+    return result({ role: "developer", text: "REVIEW: DONE" });
+  });
+  invariants(assert, `U ${tag}`, r);
+  assert(
+    r.outcome?.kind === "done",
+    `(U1-4 ${tag}) a ref the run does not depend on does not end the review (${r.outcome?.kind}: ${r.outcome?.message ?? r.threw?.message})`,
+  );
+}
+
+// (D1) a ref the review depends on moves during the child's window: incomplete, and the message
+// NAMES the moved ref. The head's own keys keep their distinct sentence (AC5).
+for (const [tag, move, named] of [
+  [
+    "the run's branch",
+    (repo: string) => git(repo, "update-ref", `refs/heads/${BRANCH}`, "HEAD~1"),
+    `local refs/heads/${BRANCH}`,
+  ],
+  [
+    "origin's head of the branch",
+    (repo: string) => {
+      const sha = git(repo, "rev-parse", `refs/heads/${BRANCH}~1`);
+      git(repo, "push", "-q", "--force", "origin", `${sha}:refs/heads/${BRANCH}`);
+    },
+    `origin refs/heads/${BRANCH}`,
+  ],
+  [
+    "the run's remote-tracking ref",
+    (repo: string) => git(repo, "update-ref", `refs/remotes/origin/${BRANCH}`, "HEAD~1"),
+    `local refs/remotes/origin/${BRANCH}`,
+  ],
+  ["refs/stash", (repo: string) => git(repo, "update-ref", "refs/stash", "refs/heads/main"), "local refs/stash"],
+] as const) {
+  const r = await direct(async (spec: DispatchSpec) => {
+    move(path.join(spec.cwd as string, "..", ".."));
+    return result({ role: "developer", text: "REVIEW: DONE" });
+  });
+  invariants(assert, `D ${tag}`, r, { moved: true });
+  const message = r.outcome?.message ?? "";
+  assert(
+    r.outcome?.kind === "error" &&
+      /^review incomplete: (the head|a ref of the run repo) moved/.test(message) &&
+      message.includes(named),
+    `(D1 ${tag}) a moved dependent ref is incomplete and names the ref (${r.outcome?.kind}: ${message || r.threw?.message})`,
+  );
+}
+
+// (D2) a check moves a dependent ref by path: the guard's containment value, kept — only the
+// watched set changed, never the reach the check had.
+{
+  const move = `git -C ../.. update-ref refs/heads/main refs/heads/${BRANCH}; echo "AssertionError: x"; exit 1\n`;
+  const r = await direct(
+    reviewer(
+      { "proof-checks/m.sh": move },
+      "FINDING: LOW | proof-checks/m.sh | sh proof-checks/m.sh | moves main\nREVIEW: DONE",
+    ),
+  );
+  movedRow("D2 a check moves main", r);
+  assert(
+    (r.outcome?.message ?? "").includes("local refs/heads/main"),
+    `(D2) the moved ref is named (${r.outcome?.message})`,
+  );
+}
+
+// (D4) a stacked run — the record says the base was read from `origin/feature/stacked`, the
+// `--base` shape — watches ITS base, not main: moving the stacked base ends the review naming it,
+// and moving `main` (which is no longer the run's base) is the noise the U rows promise.
+{
+  const stackedMove = async (ref: string): Promise<ProofRow> =>
+    direct(
+      async (spec: DispatchSpec) => {
+        git(path.join(spec.cwd as string, "..", ".."), "update-ref", ref, "HEAD~1");
+        return result({ role: "developer", text: "REVIEW: DONE" });
+      },
+      {},
+      (repoRoot) => {
+        // The base branch exists locally and on origin, as a stacked run's would.
+        git(repoRoot, "branch", "feature/stacked", "refs/heads/main");
+        git(repoRoot, "push", "-q", "origin", "feature/stacked");
+        git(repoRoot, "fetch", "-q", "origin", "feature/stacked");
+      },
+      (ctx) => {
+        ctx.run.baseRef = "origin/feature/stacked";
+      },
+    );
+  const movedBase = await stackedMove("refs/heads/feature/stacked");
+  invariants(assert, "D4 stacked base", movedBase, { moved: true });
+  assert(
+    movedBase.outcome?.kind === "error" &&
+      /^review incomplete: a ref of the run repo moved \(local refs\/heads\/feature\/stacked/.test(
+        movedBase.outcome?.message ?? "",
+      ),
+    `(D4) moving the stacked base ends the review naming it (${movedBase.outcome?.kind}: ${movedBase.outcome?.message ?? movedBase.threw?.message})`,
+  );
+  const movedMain = await stackedMove("refs/heads/main");
+  assert(
+    movedMain.outcome?.kind === "done",
+    `(D4) main moves while the base is another branch: the review keeps its verdict (${movedMain.outcome?.kind}: ${movedMain.outcome?.message ?? movedMain.threw?.message})`,
+  );
+}
+
+// (D3) the run's worktree HEAD moves during the child while every branch ref stands still: the
+// head's own sentence, distinct from a moved dependent ref (AC5). The tree is first detached from
+// its branch (a byte-identical no-op for the snapshot — the branch itself is untouched), so a drift
+// commit moves `worktree HEAD`, the snapshot's live read, and nothing else.
+{
+  const r = await direct(async (spec: DispatchSpec) => {
+    const wt = path.join(spec.cwd as string, "..", "lean-7");
+    const head = git(wt, "rev-parse", "HEAD");
+    git(wt, "update-ref", "--no-deref", "HEAD", head);
+    git(wt, "commit", "-q", "--allow-empty", "-m", "drift");
+    return result({ role: "developer", text: "REVIEW: DONE" });
+  });
+  invariants(assert, "D3 worktree HEAD", r, { moved: true });
+  const message = r.outcome?.message ?? "";
+  assert(
+    r.outcome?.kind === "error" &&
+      /^review incomplete: the head moved \(worktree HEAD /.test(message) &&
+      !/a ref of the run repo moved/.test(message),
+    `(D3) a moved worktree HEAD keeps the head's own message (${r.outcome?.kind}: ${message || r.threw?.message})`,
+  );
 }
 
 // (G2a) a check pushes to `origin`: the scratch clone has no remote, so nothing moves.
@@ -93,18 +251,6 @@ function heldRow(tag: string, r: ProofRow): void {
     ),
   );
   heldRow("G2b a check pushes to origin's URL", r);
-}
-
-// (G6) a check moves another local ref of the run repo by path: incomplete, never done.
-{
-  const move = `git -C ../.. update-ref refs/heads/main refs/heads/${BRANCH}; echo "AssertionError: x"; exit 1\n`;
-  const r = await direct(
-    reviewer(
-      { "proof-checks/m.sh": move },
-      "FINDING: LOW | proof-checks/m.sh | sh proof-checks/m.sh | moves main\nREVIEW: DONE",
-    ),
-  );
-  movedRow("G6 a check moves main", r);
 }
 
 // (G3) a check runs with the child's scrubbed env: no forge token, no driver knob.

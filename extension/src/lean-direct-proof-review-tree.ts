@@ -4,9 +4,13 @@
  * A scratch tree is a LOCAL CLONE of the run repo (`--shared`, so no object is copied) detached at
  * one commit, with its `origin` removed: a child or a check working in it moves only the clone's own
  * refs and has no remote to push to. Nothing stops a process from naming the run repo by its path, so
- * the step also snapshots EVERY ref of the run repo, origin's heads and the run worktree's HEAD before
- * the child runs and compares after the child and after the checks: any difference is incomplete,
- * and the step never reports `done` over a repo that changed under it.
+ * the step snapshots the refs the review DEPENDS on before the child runs and compares after the
+ * child and after the checks: the run's own branch (locally, on origin, and tracked), the frozen
+ * base's branch, `refs/stash` and the run worktree's HEAD. A moved dependent ref is incomplete, and
+ * the step never reports `done` over a repo that changed under it. The whole repo is never compared:
+ * a shared clone sees every sibling lane's branch, every release tag and every fetch inside a
+ * bracket that spans hours, and a review that found nothing wrong keeps its verdict over noise it
+ * does not read. A ref the snapshot cannot even read is incomplete too — fail-closed, never a pass.
  */
 import { mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -35,34 +39,110 @@ export async function refsSnapshot(
     const [sha, name] = l.split("\t");
     out.set(`origin ${name ?? "?"}`, sha ?? "?");
   }
+  // The remote-tracking copies of a run's own refs only: `for-each-ref` already read every ref the
+  // clone holds — every tracking ref included — and a base ref the clone has never fetched has no
+  // local copy to watch. The `origin` set is one non-fetching `ls-remote` reading, asked once per
+  // bracket; this loop adds no read and invents no key.
   const wt = await lines(specifyWorktreePath(repoRoot, issue), ["rev-parse", "HEAD"]);
   out.set("worktree HEAD", wt[0] ?? "?");
   return out;
 }
 
-/** What moved between two snapshots, or `undefined`: the run's branch first, then any other ref. */
+/**
+ * The keys a review depends on, as the one rule every ref-compare site takes:
+ * the run's own branch locally, on origin and tracked, the base ref the checks are judged at (the
+ * ref the run's frozen base was read from — `run.baseRef`, `main` for a default run — so a stacked
+ * run with a `--base <branch>` watches THAT branch, not main), the base's remote-tracking ref (a
+ * fetch inside the bracket is the one ordinary mover of it), `refs/stash` and the run worktree's
+ * HEAD. A ref of the run that is not one of these — a sibling lane's branch, any tag, a tracking
+ * ref of another branch — is noise, watched nowhere. `exclude` drops the keys this bracket cannot
+ * hold still — a fixer's commit legitimately moves the run's own branch and the worktree's HEAD,
+ * which the fold then judges on its own; a fixer passes {@link fixerDependentRefKeys}.
+ */
+export function dependentRefKeys(
+  branch: string,
+  baseRef = "main",
+  exclude: readonly string[] = [],
+): Set<string> {
+  const keys = [
+    `local refs/heads/${branch}`,
+    `local refs/remotes/origin/${branch}`,
+    `origin refs/heads/${branch}`,
+    `local refs/heads/${baseRef}`,
+    `origin refs/heads/${baseRef}`,
+    `local refs/remotes/origin/${baseRef}`,
+    "local refs/stash",
+    "worktree HEAD",
+  ];
+  return new Set(keys.filter((k) => !exclude.includes(k)));
+}
+
+/**
+ * The dependent set a fix round compares, from the tree module itself: no call site re-spells key
+ * strings. It excludes the run's own local branch and the worktree's HEAD — what the round's
+ * commit and the fold move — and keeps everything else watched, `refs/stash` included: the brief
+ * forbids the fixer from stashing, and the relabel that names it needs the key to stay watched.
+ */
+export function fixerDependentRefKeys(branch: string, baseRef = "main"): Set<string> {
+  return dependentRefKeys(branch, baseRef, [`local refs/heads/${branch}`, "worktree HEAD"]);
+}
+
+/**
+ * The dependent set of a run, from what the run itself recorded: the one place the base is read,
+ * so the reviewer's bracket, the witness bracket and the fix loop watch the same refs a step later.
+ * `baseRef` is the ref the seed read the frozen base from (`lean/seed.ts`) — always `origin/<name>`,
+ * the `--base` branch for a stacked run; a run whose record carries none (one written before the
+ * pair existed) keeps the default: main.
+ */
+export function runDependentRefKeys(
+  branch: string,
+  run: { baseRef?: string },
+  exclude: readonly string[] = [],
+): Set<string> {
+  const ref = run.baseRef ?? "";
+  const name = ref.startsWith("origin/") ? ref.slice("origin/".length) : ref;
+  return dependentRefKeys(branch, name === "" ? "main" : name, exclude);
+}
+
+/**
+ * The fix round's dependent set of a run: the fixer's exclude over {@link runDependentRefKeys}.
+ * One call site, no re-spelled keys, no re-spelled base.
+ */
+export function runFixerDependentRefKeys(branch: string, run: { baseRef?: string }): Set<string> {
+  return runDependentRefKeys(branch, run, [`local refs/heads/${branch}`, "worktree HEAD"]);
+}
+
+/** The head's own keys, of the dependent set: their move is the head moving, not any other ref. */
+const headKeys = (branch: string): readonly string[] => [
+  `local refs/heads/${branch}`,
+  `local refs/remotes/origin/${branch}`,
+  `origin refs/heads/${branch}`,
+  "worktree HEAD",
+];
+
+/**
+ * What moved between two snapshots within `watched`, or `undefined`: the head first, then any other
+ * dependent ref, and each sentence lists ONLY the keys of its own category — a head move never
+ * drags an unrelated base-ref clause along. A key no snapshot could read is `?`, and a `?` on a
+ * watched key is a move — a ref the guard cannot read cannot clear the review. `watched` is
+ * required: a compare site never silently decides for itself what the run depends on.
+ */
 export function refsMoved(
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>,
   branch: string,
+  watched: ReadonlySet<string>,
 ): string | undefined {
-  const changed = [...new Set([...before.keys(), ...after.keys()])].filter(
-    (k) => before.get(k) !== after.get(k),
-  );
+  const changed = [...watched].filter((k) => before.get(k) !== after.get(k));
   if (changed.length === 0) return undefined;
   const say = (k: string) =>
     `${k} ${(before.get(k) ?? "absent").slice(0, 12)} -> ${(after.get(k) ?? "absent").slice(0, 12)}`;
-  const own = [
-    `local refs/heads/${branch}`,
-    `local refs/remotes/origin/${branch}`,
-    `origin refs/heads/${branch}`,
-    "worktree HEAD",
-  ];
-  const head = changed.filter((k) => own.includes(k));
+  const head = headKeys(branch);
+  const inHead = (k: string): boolean => head.includes(k);
   const list = (ks: string[]) => ks.slice(0, 5).map(say).join(", ");
-  return head.length > 0
-    ? `the head moved (${list(head)})`
-    : `a ref of the run repo moved (${list(changed)})`;
+  return changed.some(inHead)
+    ? `the head moved (${list(changed.filter(inHead))})`
+    : `a ref of the run repo moved (${list(changed.filter((k) => !inHead(k)))})`;
 }
 
 /**

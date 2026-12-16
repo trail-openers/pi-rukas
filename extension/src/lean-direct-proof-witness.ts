@@ -41,6 +41,7 @@ import {
   readChecks,
   refsMoved,
   refsSnapshot,
+  runDependentRefKeys,
 } from "./lean-direct-proof-review-tree.ts";
 import { proveWithRunner, runnerNote } from "./lean-direct-proof-runner.ts";
 import { type Uncovered, uncoveredBy } from "./lean-direct-proof-sufficiency.ts";
@@ -146,6 +147,8 @@ export async function findWitnesses(
   const { ctx, deps, scratch, head } = i;
   const { repoRoot, issue } = ctx;
   const base = ctx.run.baseSha;
+  // The same dependent set the reviewer's bracket watches, read from the run's recorded base once.
+  const watchedRefs = runDependentRefKeys(i.branch, ctx.run);
   const baseTree = `${scratch}-base`;
   let opened = false;
 
@@ -218,7 +221,7 @@ export async function findWitnesses(
     }
     i.rows.push({ ...dispatchUsageRow(result), role: PROOF_WITNESS_ROLE });
     const movedRef = async (): Promise<string | undefined> =>
-      refsMoved(before, await refsSnapshot(deps, repoRoot, issue), i.branch);
+      refsMoved(before, await refsSnapshot(deps, repoRoot, issue), i.branch, watchedRefs);
     const moved = await movedRef();
     if (moved !== undefined) return moved;
     const fired = budget.fired(result);

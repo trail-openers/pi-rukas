@@ -3511,7 +3511,7 @@ The check guards the develop verify gate (per-worktree and consolidated), the ci
 
 **A reviewer can no longer write outside the tree it was given (#2352).** The dependency rule above is narrow on purpose, and the shapes it does not judge are the ones a probing reviewer actually used: three `/work` cycles in a day ended with an adversarial or lens child that had moved the target project's live state directory into its scratch and copied it back, planted thousands of files in it, and left a name with a leading space plus a symlink — in the operator's real home, because a child inherits `$HOME` and no command-text guard sees a write made by the target's own CLI through `XDG_STATE_HOME`.
 
-Two things were wrong, and the first is the one that makes a guard audit necessary rather than optional: **a spawned child's env carried no `PI_ENSEMBLE_ROLE`**, and every role-scoped child-side rule reads the role from that name — so the dependency rule above, the deletion rule's roots and its `ops` carve-out, the reviewer bash bound and the push ban each reported itself as working while judging nothing. `spawn-child-env.ts` stamps it now (`PI_ENSEMBLE_CHILD_ROLE_ENV=0` restores the old env byte-for-byte, inert guards included — that is the honest off arm). If a role-scoped rule seems not to fire, check the child's env for the name before reading the rule.
+Two things were wrong, and the first is the one that makes a guard audit necessary rather than optional: **a spawned child's env carried no `PI_ENSEMBLE_ROLE`**, and every role-scoped child-side rule reads the role from that name — so the dependency rule above, the deletion rule's roots and its `ops` carve-out, the reviewer bash bound and the push ban each reported itself as working while judging nothing. `spawn-child-env.ts` stamps it now. `PI_ENSEMBLE_CHILD_ROLE_ENV=0` takes the stamp out, and a switch-off child then carries **no role at all** — the inherited name is deleted at the shared copy point (`buildChildForgeEnv`, child-forge-env.ts), so the hatch restores neither the stamp nor the parent's role; a child the switch leaves unstamped is judged by no role, never by a role nobody dispatched it as. That is the honest off arm. If a role-scoped rule seems not to fire, check the child's env for the name before reading the rule.
 
 The second is the rule those guards could not enforce without: `write-fence-reviewer.ts` registers a third whole-tree rule beside the write fence and the deletion rule, in the mode-independent companion, so a child with no `PI_ENSEMBLE_WRITE_ROOT` is still confined. A write, move, link or delete whose target resolves outside the child's `cwd` and its `PI_ENSEMBLE_CHILD_TMP` blocks that one tool call with both roots named; the child's own scratch stays writable and every read runs, so `git status --porcelain`, a `grep` with a glob and the target's compiler are unaffected. Words the judge cannot resolve are refused only for the verbs the readers name as write positions — the arm exists for a probe that hides its destination, not for a reviewer's search commands. Refusals land in the write fence's own `<scratch>/write-fence-<pid>.jsonl` (or, for an unfenced reviewer, in its per-spawn dir), and they are advisory: no verdict, cap or handoff reads them. A tool that resolves its own store through the passwd entry rather than `$HOME` is outside the hook's reach — that half is covered by the scratch `HOME`/XDG set the spawn gives a confined child, with `VIPUNE_DATABASE_PATH` pinned explicitly because vipune follows neither.
 
@@ -4467,6 +4467,43 @@ Both halves are on by default and governed by one switch — [configuration.md](
 
 Sources: `review-diff.ts`, `lens-diff-bound.ts`, `lens-provider-cause.ts`,
 `lens-review-child-failure.ts`.
+
+## A direct proof review ends `review incomplete: a ref of the run repo moved`
+
+### The symptom
+
+A `/work` lean cycle's `review` step on a direct-only run ends as an error whose reason opens
+with one of:
+
+```
+review incomplete: a ref of the run repo moved (local refs/heads/<base> 1234567890ab -> fedcba987654)
+review incomplete: the head moved (worktree HEAD 1234567890ab -> fedcba987654)
+review incomplete: the fixer ran git stash: a ref of the run repo moved (local refs/stash absent -> …)
+```
+
+Nothing else failed: the reviewer answered, the checks ran. The run hands back at exit 10 with
+`review-incomplete`, and the head stays a draft.
+
+### What was wrong
+
+Something moved a ref the review depends on while a review child, a witness child, or a fixer
+was running. The guard snapshots the run repo's refs before each child and compares after it and
+after the driver's check pass; a move inside that window means the verdict was judged against a
+repo that is no longer the repo that produced it, so the step refuses to report `done`.
+
+### The fix
+
+Nothing to fix in the harness — the guard is doing its job. What to check on your side:
+
+| Situation | Action |
+|---|---|
+| The message names `local refs/stash` and opens with `the fixer ran git stash` | A fix-round child ran `git stash` (its ref is shared by every worktree of the repo, so any stash anywhere moves it). The fixer's brief forbids it; re-run the step. |
+| The message names the base ref — `local refs/heads/<base>` / `origin refs/heads/<base>` — where `<base>` is the run's recorded base (`main` for a default run; the `--base` branch for a stacked one) | Something merged, reset, or force-pushed that branch inside the bracket. Nothing under review is at fault; re-run the step after whatever moved the branch is done. A mover must not touch the base branch, the run's branch, or `refs/stash` while a lean review is running. |
+| The message names the run's branch or `worktree HEAD` and is not the loop's own fold | The branch or the run's worktree moved mid-child. Check for a concurrent lane, an operator commit to the run's branch, or a tool that rewrote HEAD; then re-run. |
+| You believe the moved ref is not one the review reads | The watched set is one rule (`runDependentRefKeys` in `lean-direct-proof-review-tree.ts`): the run's branch (local, origin, tracked), the run's recorded base (local, origin, tracked), `refs/stash`, and the worktree's HEAD. Anything else — a sibling lane's branch, a tag, another branch's remote-tracking ref — is already noise. The full contract: [configuration.md](configuration.md) → `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX`, "The guard is the dependent-ref contract". |
+
+Sources: `lean-direct-proof-review-tree.ts` (the snapshot, the key set, the comparison),
+`lean-direct-proof-review.ts`, `lean-direct-proof-witness.ts`, `lean-direct-proof-fix.ts`.
 
 ## The offline smoke suite
 

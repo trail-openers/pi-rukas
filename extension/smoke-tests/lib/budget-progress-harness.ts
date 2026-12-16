@@ -13,8 +13,8 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { BudgetProgressSteer } from "../../src/budget-progress.ts";
 import type { SteerDelivery, SteerSource } from "../../src/dispatch-steer.ts";
-import type { ChildBound } from "../../src/spawn-child-bound.ts";
 import { type SpawnBudgetOpts, armChildBounds } from "../../src/spawn-budget-arms.ts";
+import type { ChildBound } from "../../src/spawn-child-bound.ts";
 
 export type { SteerSource };
 
@@ -45,6 +45,9 @@ export interface ArmArgs {
   onKill?: () => void;
   stdin: PassThrough;
   start?: number;
+  /** #3043 — the spawn's cumulative-token tally, the getter `spawn.ts` passes to
+   *  `armChildBounds`; a case that paces the tokens lever supplies one. */
+  tokens?: () => number;
   deckKey?: string;
   boundArmed?: () => boolean;
   exited?: boolean;
@@ -86,6 +89,7 @@ export function armChild(
     cwd: o.cwd ?? process.cwd(),
     stdin: o.stdin,
     start: o.start ?? 0,
+    ...(o.tokens === undefined ? {} : { tokens: o.tokens }),
     boundArmed: o.boundArmed ?? (() => false),
     reported: () => false,
     ...(o.head === undefined ? {} : { head: o.head }),

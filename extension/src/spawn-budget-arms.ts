@@ -54,6 +54,10 @@ export interface SpawnBudgetOpts {
   /** #1991 — the denominator the progress steer reports against. A turns
    *  breach is ended by the caller's abort, not here, so this lever paces. */
   budgetTurns?: number;
+  /** #3043 — the tokens denominator, the same number `armBudget`'s tokens lever
+   *  aborts at. Absent or `<= 0` means no tokens lever; the used figure arrives
+   *  per turn from the pump, which holds the child's running tally. */
+  budgetTokens?: number;
   /** #1560 — the run bound's ms. The lever that both paces and stops. */
   childBoundMs?: number;
   /** #2660 — the grace between this child's wrap-up steer and its kill, ms. Absent means
@@ -134,6 +138,11 @@ export function armChildBounds(o: {
    *  read this ONE instant — the schedule the child is paced against and the
    *  timers that end it must come from the same `now`. */
   start: number;
+  /** #3043 — the spawn's cumulative-token tally, read per turn for the progress
+   *  steer's tokens lever. Absent means this spawn has no tokens pump to read —
+   *  `spawn.ts` always supplies it, and the steer ignores the ceiling without it
+   *  so a caller that cannot report spend never paces a child on tokens. */
+  tokens?: () => number;
   /** #1827 — true once a DIFFERENT killing bound has armed. Both advisories
    *  stand down on it: a child that is already being ended needs no advice. */
   boundArmed: () => boolean;
@@ -179,8 +188,17 @@ export function armChildBounds(o: {
   });
 
   const turns = o.opts.budgetTurns;
+  const tokens = o.opts.budgetTokens;
   const boundMs = o.opts.budgetProgress === false ? undefined : o.opts.childBoundMs;
   const turnsArmed = o.opts.budgetProgress === false ? false : turns !== undefined && turns > 0;
+  // #3043 — a tokens ceiling paces exactly like a turns ceiling: the abort that ends
+  // the child is the caller's, and the steer is the half that costs nothing. The used
+  // figure is not held here — `o.tokens()` reads the spawn's own `RunningState`, the
+  // same tally `armBudget`'s hook compares against its ceiling.
+  const tokensArmed =
+    o.opts.budgetProgress === false
+      ? false
+      : tokens !== undefined && tokens > 0 && o.tokens !== undefined;
   // The run bound is inert under `PI_ENSEMBLE_DISPATCH_CAPS=0` (`armChildBound`
   // returns before it arms a timer), so a minutes lever armed there is armed in
   // no sense the child can feel — and `armed()` gates the #546 turn nudge, which
@@ -196,6 +214,7 @@ export function armChildBounds(o: {
     role: o.spec.role,
     commits: commitsWork(o.spec),
     ...(turnsArmed ? { turns } : {}),
+    ...(tokensArmed ? { tokens } : {}),
     ...(clock === undefined ? {} : { clock }),
     ...(o.opts.onSteer ? { onSteer: o.opts.onSteer } : {}),
     ...(o.opts.budgetSteerDeckKey ? { deckKey: o.opts.budgetSteerDeckKey } : {}),
@@ -206,7 +225,7 @@ export function armChildBounds(o: {
     // is noise written to a pipe nobody is reading.
     exited: () => childHasExited(o.flags, o.child),
   });
-  const active = turnsArmed || minutesArmed;
+  const active = turnsArmed || minutesArmed || tokensArmed;
   return {
     childBound,
     budgetProgress: { ...steer, armed: () => active },

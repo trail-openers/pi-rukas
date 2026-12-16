@@ -359,6 +359,7 @@
     "smoke-tests/test-adversarial-verdict-reask-off-arm.ts",
     
     "smoke-tests/test-work-driver-explore-reask-child.ts",
+    "smoke-tests/test-child-role-inherit.ts",
     "smoke-tests/lib/adversarial-reask-fixtures.ts",
     "smoke-tests/lib/adversarial-verdict-reask-off-arm-golden.ts",
     "smoke-tests/test-build-prompt-writes-atomic.ts",
@@ -447,6 +448,7 @@
     "smoke-tests/test-plan-fixture-repo-is-checkout.ts",
     "smoke-tests/test-lean-direct-proof-denial.ts",
     "smoke-tests/test-lean-direct-proof-check-tails.ts",
+    "smoke-tests/test-lean-direct-proof-refs-moved.ts",
     "smoke-tests/lib/lean-proof-classifier-mutant-2952.ts",
     "smoke-tests/test-lean-direct-proof-fix-default-off.ts",
     "smoke-tests/test-lean-land-unreadable-paths.ts",
@@ -518,6 +520,7 @@
     "smoke-tests/test-review-repeat-wire.ts",
     "smoke-tests/test-lean-proof-seat-bound.ts",
     "smoke-tests/test-lean-proof-bound-end-kill.ts",
+    "smoke-tests/test-lean-proof-bound-end-budget-stop.ts",
     "smoke-tests/test-review-bounded-salvage.ts",
     "smoke-tests/test-lens-stalled-lane.ts",
     "smoke-tests/test-lean-proof-outcome-counts.ts"

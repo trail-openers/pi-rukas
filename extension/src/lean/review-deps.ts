@@ -41,6 +41,10 @@ export function reviewDeps(headless: boolean): ReviewDeps {
         ...(o.childBoundMs === undefined ? {} : { childBoundMs: o.childBoundMs }),
         ...(o.childBoundGraceMs === undefined ? {} : { childBoundGraceMs: o.childBoundGraceMs }),
         budgetTurns: o.budgetTurns,
+        // #3043 — the tokens denominator, so the progress steer paces on the lever
+        // `armBudget` actually aborts on (a seat whose turns sit idle while tokens
+        // burn gets told to conclude, instead of silently crossing the ceiling).
+        ...(o.budgetTokens === undefined ? {} : { budgetTokens: o.budgetTokens }),
         ...(o.stall === undefined ? {} : { stall: o.stall }),
         // #2969 — the named reviewer seat, so the proof reviewer (a `developer` child by
         // necessity) falls under the repeated-message bound. A worker child of the same step

@@ -10,15 +10,20 @@
  * `PI_ENSEMBLE_ROLE` at all: the spawn path builds it in `spawn-child-env.ts`
  * (`childBaseEnv` → `forgeReadChildEnv` → `buildChildForgeEnv`), and none of
  * those three stamp the role. The only stamper was `childEnvFor`
- * (write-fence-contract.ts), which the nested-dispatch and resume paths call and
- * the smoke tests exercise — so the guards read `undefined`, every role test
+ * (write-fence-contract.ts), which the then-live nested-dispatch and resume
+ * paths called and the smoke tests exercise — so the guards read `undefined`,
+ * every role test
  * failed, and each rule reported itself as working while judging nothing.
  *
  * Stamping the role ACTIVATES rules that were inert for every child, so the
  * switch is the operator's escape hatch for the whole set, not for one guard:
- * `PI_ENSEMBLE_CHILD_ROLE_ENV=0` leaves the child env byte-identical to the
- * pre-#2352 shape. That is the honest off arm — it restores the bug alongside
- * the behaviour, which is what an escape hatch is for.
+ * `PI_ENSEMBLE_CHILD_ROLE_ENV=0` leaves the child with NO role to read — the
+ * value is stamped only when the switch is on AND the dispatch named a role
+ * (`childRoleEnvValue` is undefined for the empty role), so the whole set
+ * stays inert: the honest off arm, and what an escape hatch is for.
+ * The inherited name never stands in for a stamp: `buildChildForgeEnv`
+ * (child-forge-env.ts) deletes `PI_ENSEMBLE_ROLE` from the copied parent env
+ * at the shared copy point, so off means no role, never the parent's.
  *
  * The parent session is untouched: it sets no `PI_ENSEMBLE_ROLE` of its own
  * (permission-guard.ts falls back to `project-manager` for an unset one), and
