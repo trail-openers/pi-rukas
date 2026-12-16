@@ -46,8 +46,8 @@ import {
 } from "./lean/state.ts";
 import { oneLine } from "./lean/text-fence.ts";
 import { formatIdentity, parseIdentity } from "./process-liveness.ts";
+import { resolveRepoRoot } from "./repo-root.ts";
 import { trace } from "./trace.ts";
-import { resolveRepoRoot } from "./work-entry.ts";
 
 /** The run seam: `runWorkLean`'s signature, so a test drives the tool without spawning children. */
 export type RunLean = typeof runWorkLean;
