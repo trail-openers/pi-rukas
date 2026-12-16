@@ -24,7 +24,7 @@
 
 import { isPlainRepoRelativePath, isPlannedRepoRelativePath } from "./plan-path-shape.ts";
 import { fenceDirPrefix } from "./work-driver-declared-path.ts";
-import { normaliseDeclaredPath } from "./work-driver-verify.ts";
+import { normaliseDeclaredPath } from "./work-driver-declared-path.ts";
 
 // #1005 / #819 — the predicates live in plan-path-shape.ts (import-free, so the
 // report_workstream companion can use them inside the child). Re-exported here so

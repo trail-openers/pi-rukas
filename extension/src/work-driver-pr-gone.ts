@@ -30,8 +30,6 @@ import { trace } from "./trace.ts";
 import { recordedPrState } from "./work-driver-commit-reentry.ts";
 import type { DriverContext } from "./work-driver-context.ts";
 import { forgeForCycle } from "./work-driver-forge-ctx.ts";
-import { releaseClaim } from "./work-driver-path-claims.ts";
-import { activeIssuesOf } from "./work-driver-workspace.ts";
 import { PR_NOT_OPEN_MARKER } from "./workflow-state-cap.ts";
 import type { WorkStep } from "./workflow-state-events.ts";
 import { type WorkState, appendEvent } from "./workflow-state.ts";
@@ -140,7 +138,7 @@ function unreadablePrNote(
 // `mergedDuringReview` shares status "merged" with the driver's own merge. The
 // consumers that key on it were checked and none counts the human merge as the
 // driver's: terminal delivery and work-status render mergedByOtherDuring ("by
-// someone else during <step>"); work-queue / work-queue-summary record outcome
+// someone else during <step>"); the handoff records the outcome
 // "merged", which is true of the PR; work-notify never notifies a merged group
 // (the person who merged it knows); headless exit-code 0 means the work landed;
 // the resume guard (work-driver.ts) refuses any non-running status without
@@ -152,13 +150,6 @@ async function mergedDuringReview(
   step: WorkStep,
 ): Promise<WorkState> {
   trace(`work-driver: PR #${prNumber} was merged by someone else before ${step} — cycle ends`);
-  try {
-    // #1454 — the whole group, not just the primary (see runMerged/runHandoff).
-    await releaseClaim(ctx.repoRoot, activeIssuesOf(state));
-  } catch (err) {
-    // best-effort, as on the driver's own merge — but traced, not invisible
-    trace(`work-driver: releaseClaim after the human merge failed: ${String(err)}`);
-  }
   return appendEvent(
     {
       ...state,
