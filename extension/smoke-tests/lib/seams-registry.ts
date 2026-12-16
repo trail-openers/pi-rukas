@@ -110,7 +110,7 @@ export const SEAMS: Seam[] = [
       parkProviderInterrupt: "#2950 \u2014 the classic provider-interrupt park was its only caller",
       writeStateSync: "#2950 \u2014 the classic driver's sync writes were its only caller",
     },
-    canary: { symbol: "workStateDir", importer: "work-status-interrupted.ts" },
+    canary: { symbol: "workStateDir", importer: "work-driver-park-record.ts" },
     testOnly: {
       writeState:
         "the write primitive behind persistCycle; driver code persists through persistCycle",
