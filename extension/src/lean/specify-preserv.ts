@@ -18,6 +18,8 @@
  * The temp index's `core.excludesFile=/dev/null` is what makes `-A` mean "everything git tracks"
  * rather than "every ignored file in the tree": provisioning's dependency links and a child's build
  * output are ignored paths, and a keep commit that baked them in would not be reproducible anywhere.
+ * A `.gitignore` the child WROTE itself is a tracked or untracked path like any other and is kept and
+ * restored with the visit's work — parity with the un-killed fold, which would have committed it.
  * The index file's own name is unique per call (pid plus entropy) and removed in a `finally`, and
  * the env git runs under is the process env with the repository-location variables SCRUBBED
  * (`git-env.ts`) before `GIT_INDEX_FILE` is set — a `{...process.env}` copy would forward an

@@ -20,6 +20,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { scrubGitLocation } from "../src/git-env.ts";
+import { assertToplevel, preserveEnv } from "../src/lean/specify-git-location.ts";
 import {
   preserveUncommitted,
   preserveRefFor,
@@ -84,12 +85,20 @@ function gitVerb(argv: readonly string[]): string | undefined {
   return argv[i];
 }
 
-/** The production ExecFn shape over the isolated env; `failVerb` sabotages one git subcommand. */
-function execOf(failVerb?: string): ExecFn {
+/** The production ExecFn shape over the isolated env; `failVerb` sabotages one git subcommand by
+ *  making it reject (git refused). `dropVerb` sabotages it differently: the command reports success
+ *  but writes nothing, which is how a checkout that was merely willing to run looks to a caller that
+ *  trusts the exit status — the shape the write-back's byte proof exists to catch. */
+function execOf(failVerb?: string, dropVerb?: string): ExecFn {
   return (async (cmd, o) => {
     const argv = (o?.argv as string[] | undefined) ?? [];
-    if (failVerb !== undefined && gitVerb(argv) === failVerb) {
+    const verb = gitVerb(argv);
+    if (failVerb !== undefined && verb === failVerb) {
       throw new Error(`sabotage: ${failVerb} refused`);
+    }
+    if (dropVerb !== undefined && verb === dropVerb) {
+      // Success, but the side effect never happened: the tree keeps whatever it had.
+      return { stdout: "", stderr: "" };
     }
     const r = spawnSync(cmd, argv, {
       cwd: o?.cwd,
@@ -235,6 +244,37 @@ const throwsResetError = (e: unknown): boolean => e instanceof SpecifyResetError
   assert(true, "(2) after the hostile-env row, the clean-env path still completes");
 }
 
+// ── (2b) The containment arm, run against the assertion directly: `GIT_WORK_TREE=wt GIT_DIR=decoy`
+// is the shape toplevel-equality CANNOT catch — `--show-toplevel` still reads `wt`, so a caller that
+// trusted the toplevel alone would go on to write objects into the decoy. Only the git-dir
+// containment (git's dir must equal the tree's own .git record) refuses it. The env is handed
+// UNSCRUBBED to assertToplevel on purpose: this row judges the containment in isolation, the fact
+// the scrub exists to make unreachable — a scrub that regressed still has to be caught here.
+{
+  const [repo, base] = freshRepo({ "a.txt": "one\n" });
+  void base;
+  const decoy = mkdtempSync(join(trackedTempDir("preserve-decoy2b-"), "d"));
+  rig(decoy, "init", "-q", "-b", "main");
+  const hostile: NodeJS.ProcessEnv = {
+    GIT_WORK_TREE: repo, // toplevel stays the handed tree
+    GIT_DIR: join(decoy, ".git"), // objects and refs go to the decoy
+  };
+  let threw = false;
+  let msg = "";
+  try {
+    // The unscrubbed env: preserveEnv would have removed these; here the assertion sees them and
+    // must refuse on the git-dir mismatch, not on the (matching) toplevel.
+    await assertToplevel(execOf(), repo, hostile, "preserve the uncommitted work of");
+  } catch (e) {
+    threw = e instanceof SpecifyResetError;
+    msg = e instanceof Error ? e.message : String(e);
+  }
+  assert(
+    threw,
+    `(2b) GIT_WORK_TREE=wt + GIT_DIR=decoy is refused by the git-dir containment even though the toplevel matches (${msg.slice(0, 120)})`,
+  );
+}
+
 // ── (3) The fail-closed arms, one sabotage each: the exec wrapper fails the one git verb the arm
 // depends on, and the row asserts a SpecifyResetError AND that the tree's bytes are untouched.
 {
@@ -269,6 +309,22 @@ const throwsResetError = (e: unknown): boolean => e instanceof SpecifyResetError
         const keep = await readPreservedKeep(exec, r);
         if (keep === undefined) throw new SpecifyResetError("no keep to write back");
         await writeBackKeepTree(execOf("checkout"), r, keep, base);
+      },
+    },
+    {
+      // The byte proof's own arm: `checkout` reports success but writes nothing (a git that was
+      // merely willing to run, which a caller that trusts the exit status would accept). The keep
+      // added a path over the base; with the restore silently skipped it is absent from the index,
+      // and `keepProof`'s restored-path check must refuse the tree rather than hand the fold an
+      // empty one. This is the arm that turns the restore-presence proof red when it is neutered.
+      name: "checkout succeeds but writes nothing",
+      setup: (r) => writeFileSync(join(r, "added-by-visit.txt"), "the visit's new file\n"),
+      act: async (r, base) => {
+        const exec = execOf();
+        await preserveUncommitted(exec, r);
+        const keep = await readPreservedKeep(exec, r);
+        if (keep === undefined) throw new SpecifyResetError("no keep to write back");
+        await writeBackKeepTree(execOf(undefined, "checkout"), r, keep, base);
       },
     },
   ];
