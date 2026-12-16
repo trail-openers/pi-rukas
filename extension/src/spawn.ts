@@ -46,7 +46,7 @@ import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./
 import { groupSpawnOpts, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { planChildPermissions } from "./spawn-permission.ts";
-import { lastActivitySilence, recordKillBudgets } from "./spawn-review-bounds.ts";
+import { failedByKill, lastActivitySilence, recordKillBudgets } from "./spawn-review-bounds.ts";
 import { wireReviewSupervisors } from "./spawn-review-supervisors.ts";
 import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
 import {
@@ -275,9 +275,8 @@ async function spawnSpecialistInner(
     cwd,
     stdin: child.stdin,
     start,
-    // #3043 — the pump reads this per assistant turn for the progress steer's tokens
-    // lever: the SAME tally the caller's `armBudget` hook compares against its
-    // ceiling, so the number the child is warned with is the number that kills it.
+    // #3043 — the SAME tally the caller's `armBudget` ceiling is compared against, so the
+    // number the progress steer warns with is the one that kills the child.
     tokens: () => runningState.totalTokens,
     boundArmed: boundArmedState.armed,
     reported: prompt.reported,
@@ -320,10 +319,7 @@ async function spawnSpecialistInner(
     // REPLAYED — the same gate `onAgentEnd` below applies.
     willRetry: () => willRetryAfter(lastAgentEnd),
     // The child's own tally, and the wall clock `armChildBounds` armed it with.
-    usage: () => ({
-      turns: runningState.turns,
-      tokens: runningState.totalTokens,
-    }),
+    usage: () => ({ turns: runningState.turns, tokens: runningState.totalTokens }),
     boundMs: childBound.boundMs,
     // #1847 — the ONE liveness seam, shared with the caps stack and child bound.
     exited: childExited,
@@ -466,16 +462,21 @@ async function spawnSpecialistInner(
   reviewSupervisors.supervisors.apply(result, appendStderr, traceWarn);
   result.transcriptPath = transcriptPath;
   result.modelSource = modelChoice.source;
-  // #1847 — the wall-clock budget behind each kill, folded onto the result by the
-  // shared helper (spawn-review-bounds.ts), which owns writing kills into results.
+  // #1847 — the wall-clock budget behind each kill, written onto the result by the
+  // kill-attribution module (spawn-review-bounds.ts).
   recordKillBudgets(result, {
     timeoutMs,
     clamped: bound.clamped,
     killedBudgetMs: () => flags.killedBudgetMs(),
   });
-  // A killed child never completed its assignment, whatever its exit code, and carries the
-  // pump's silence reading with it (`lastActivitySilence` here; why it is kill-only lives there).
-  lastActivitySilence(result, stdoutPump);
+  // A killed child never completed its assignment, whatever its exit code. A
+  // post-verdict stop carries no `killCause`, so it falls out of `failedByKill` by
+  // construction and keeps its verdict. The pump is read HERE — the only place a line is
+  // counted — and the shape of the silence lands on the kill alongside its budget.
+  if (failedByKill(result)) {
+    result.ok = false;
+    result.lastActivity = lastActivitySilence(stdoutPump, stdoutPump.lines());
+  }
   if (modelChoice.model && !result.model) {
     // collapseEvents only sets `model` from assistant message metadata, which
     // is present when the child actually got a reply. If the child failed

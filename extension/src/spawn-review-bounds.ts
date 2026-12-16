@@ -297,28 +297,24 @@ export function failedByKill(result: DispatchResult): boolean {
 }
 
 /**
- * Collapse a killed child into a failed result and carry the pump's silence reading
- * with it (`lastActivity`: kind, age, lines seen). Folded here for the same reason
- * {@link recordKillBudgets} is: this module owns how a kill is written into a result,
- * and `spawn.ts` sits at the AGENTS.md §12 size cap. The post-verdict reviewer stop
- * carries no `killCause` at all, so it falls out of `failedByKill` by construction and
- * keeps its verdict. Attaching `lastActivity` only on a kill is deliberate — attaching
- * it always would imply we killed every child.
+ * Read the pump's silence reading for the kill report: what the child last
+ * emitted (`lastActivityKind()`), how long before the kill, and how many lines it
+ * produced in total (`linesSeen: 0` is a provider stall, not a hang — the CALLER
+ * reads the pump, the only place a line is counted, and passes the tally in).
+ * Attached only on a kill (`failedByKill`): attaching it always would imply we
+ * killed every child.
  */
 export function lastActivitySilence(
-  result: DispatchResult,
   pump: {
     lastActivityKind: () => string;
     lastActivityAt: () => number;
-    lines: () => number;
   },
-): void {
-  if (!failedByKill(result)) return;
-  result.ok = false;
-  result.lastActivity = {
+  linesSeen: number,
+): DispatchResult["lastActivity"] {
+  return {
     kind: pump.lastActivityKind(),
     agoMs: Date.now() - pump.lastActivityAt(),
-    linesSeen: pump.lines(),
+    linesSeen,
   };
 }
 
