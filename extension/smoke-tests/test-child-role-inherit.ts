@@ -397,6 +397,28 @@ async function productionReaskCarriesItsStampedRole(): Promise<void> {
     stampChildRole(env, blank);
     noRoleKey(env, `the re-ask's env composition for a blank role ${JSON.stringify(blank)}`);
   }
+
+  // `stampChildRole`'s own gate, in-process — the helper is the documented
+  // shape for the two direct sites, and the header names the half a
+  // hand-rolled site drops. The spawn rows read the helper only through a
+  // started child; these read both arms of the gate directly, so a site that
+  // forgets `childRoleEnvEnabled() &&` fails here without a child in sight.
+  await withEnv({ [ROLE_SWITCH]: "0" }, async () => {
+    const off: Record<string, string | undefined> = {};
+    stampChildRole(off, "explore");
+    assert(
+      !(CHILD_ROLE_ENV in off),
+      `stampChildRole switch off: the key is ABSENT, never stamped (present: ${String(CHILD_ROLE_ENV in off)}, value ${JSON.stringify(off[CHILD_ROLE_ENV])})`,
+    );
+  });
+  await withEnv({ [ROLE_SWITCH]: undefined }, async () => {
+    const on: Record<string, string | undefined> = {};
+    stampChildRole(on, "explore");
+    assert(
+      CHILD_ROLE_ENV in on && on[CHILD_ROLE_ENV] === "explore",
+      `stampChildRole default (switch unset): the key is stamped exactly "explore" (present: ${String(CHILD_ROLE_ENV in on)}, value ${JSON.stringify(on[CHILD_ROLE_ENV])})`,
+    );
+  });
 }
 
 /** The two production sites that call `forgeReadChildEnv(process.env, …)`
