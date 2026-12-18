@@ -47,7 +47,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import childGuards from "../src/child-guards.ts";
 import { spawnVerdictReaskChild } from "../src/adversarial-verdict-reask-child.ts";
-import { CHILD_ROLE_ENV } from "../src/child-role-env.ts";
+import { forgeReadChildEnv } from "../src/child-forge-env.ts";
+import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "../src/child-role-env.ts";
 import { insideRun, takeCallerMerge } from "../src/lean-caller-merge.ts";
 import { CHILD_TMP_ENV } from "../src/write-fence-deletion.ts";
 import { createReaskSpawnStage } from "./lib/adversarial-reask-spawn-fixtures.ts";
@@ -212,6 +213,29 @@ async function registeredForgeReads(env: Record<string, string | undefined>): Pr
       "the re-ask child's own env carries no pair (forgeReadChildEnv deletes both halves), so forge_read stays unregistered for it whatever its role",
     );
   });
+}
+
+// ── 2b. The blank-role arms ──────────────────────────────────────────────────────
+// An empty or whitespace role is no stamp — neither the dispatched role nor
+// the ambient parent's may stand, and the key must be ABSENT, not a blank
+// value. A blank role can never reach a stub child (`writeReviewerPromptFile`
+// refuses a role that is neither reviewer nor explore, and the ask returns
+// `spawn-failed` before any spawn), so the arms are proven in-process on the
+// exact delete-then-stamp composition `runReaskChild` performs, under the
+// ambient parent — the same reading the file's other rows take from the
+// dump, applied where the stub cannot go.
+for (const blank of ["", "   "]) {
+  const env = forgeReadChildEnv({ ...process.env, [CHILD_ROLE_ENV]: "ops" }, blank);
+  const stamped = childRoleEnvValue(blank);
+  if (childRoleEnvEnabled() && stamped !== undefined) env[CHILD_ROLE_ENV] = stamped;
+  assert(
+    !(CHILD_ROLE_ENV in env) && !Object.keys(env).includes(CHILD_ROLE_ENV),
+    `the re-ask's env composition for a blank role ${JSON.stringify(blank)} carries no PI_ENSEMBLE_ROLE key (present: ${String(CHILD_ROLE_ENV in env)}, value ${JSON.stringify(env[CHILD_ROLE_ENV])})`,
+  );
+  assert(
+    env[CHILD_ROLE_ENV] !== "" && env[CHILD_ROLE_ENV] !== "undefined",
+    `the blank role ${JSON.stringify(blank)} leaves no empty or "undefined" value standing for the deleted key`,
+  );
 }
 
 // ── 3. The ninth reader: `insideRun` recognises a stamped re-ask child ─────
