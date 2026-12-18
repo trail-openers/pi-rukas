@@ -48,7 +48,7 @@ import path from "node:path";
 import childGuards from "../src/child-guards.ts";
 import { spawnVerdictReaskChild } from "../src/adversarial-verdict-reask-child.ts";
 import { forgeReadChildEnv } from "../src/child-forge-env.ts";
-import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "../src/child-role-env.ts";
+import { CHILD_ROLE_ENV, stampChildRole } from "../src/child-role-env.ts";
 import { insideRun, takeCallerMerge } from "../src/lean-caller-merge.ts";
 import { CHILD_TMP_ENV } from "../src/write-fence-deletion.ts";
 import { createReaskSpawnStage } from "./lib/adversarial-reask-spawn-fixtures.ts";
@@ -112,8 +112,13 @@ async function withReaskDump(
 
 /** The guard-scoped env cleared, so a hook or tool count says only what this
  * row set (the dump carries the child's own values; the cleared keys here are
- * the ones a leftover from a previous row could contaminate). */
+ * the ones a leftover from a previous row could contaminate). The role is
+ * among them: the companion's guards read `PI_ENSEMBLE_ROLE` off `process.env`,
+ * not off the object a row hands them, so under a session-shaped parent an
+ * ambient role would stand in for the stamp and the negative-control rows
+ * below would judge the parent's role rather than the absence they name. */
 const PIN_CLEARED = {
+  PI_ENSEMBLE_ROLE: undefined,
   PI_ENSEMBLE_WRITE_ROOT: undefined,
   PI_ENSEMBLE_WRITE_REPO: undefined,
   PI_ENSEMBLE_WRITE_SCRATCH: undefined,
@@ -226,8 +231,7 @@ async function registeredForgeReads(env: Record<string, string | undefined>): Pr
 // dump, applied where the stub cannot go.
 for (const blank of ["", "   "]) {
   const env = forgeReadChildEnv({ ...process.env, [CHILD_ROLE_ENV]: "ops" }, blank);
-  const stamped = childRoleEnvValue(blank);
-  if (childRoleEnvEnabled() && stamped !== undefined) env[CHILD_ROLE_ENV] = stamped;
+  stampChildRole(env, blank);
   assert(
     !(CHILD_ROLE_ENV in env) && !Object.keys(env).includes(CHILD_ROLE_ENV),
     `the re-ask's env composition for a blank role ${JSON.stringify(blank)} carries no PI_ENSEMBLE_ROLE key (present: ${String(CHILD_ROLE_ENV in env)}, value ${JSON.stringify(env[CHILD_ROLE_ENV])})`,

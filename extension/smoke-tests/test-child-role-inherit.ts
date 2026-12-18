@@ -45,7 +45,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnVerdictReaskChild } from "../src/adversarial-verdict-reask-child.ts";
 import { buildChildForgeEnv, forgeReadChildEnv, glabCreateEnv } from "../src/child-forge-env.ts";
-import { CHILD_ROLE_ENV, ROLE_SWITCH, childRoleEnvEnabled, childRoleEnvValue } from "../src/child-role-env.ts";
+import { CHILD_ROLE_ENV, ROLE_SWITCH, stampChildRole } from "../src/child-role-env.ts";
 import { spawnDeveloperContinuationChild } from "../src/developer-session-continuation.ts";
 import { buildChildEnv, buildResumedChildEnv } from "../src/spawn-child-env.ts";
 import {
@@ -394,8 +394,7 @@ async function productionReaskCarriesItsStampedRole(): Promise<void> {
   // parent. The spawn rows above pin that the site calls this composition.
   for (const blank of ["", "   "]) {
     const env = forgeReadChildEnv(process.env, blank);
-    const stamped = childRoleEnvValue(blank);
-    if (childRoleEnvEnabled() && stamped !== undefined) env[CHILD_ROLE_ENV] = stamped;
+    stampChildRole(env, blank);
     noRoleKey(env, `the re-ask's env composition for a blank role ${JSON.stringify(blank)}`);
   }
 }
