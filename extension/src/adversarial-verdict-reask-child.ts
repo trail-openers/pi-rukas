@@ -32,6 +32,14 @@ import { isReviewerRole } from "./review-bounds.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES } from "./roles.ts";
 import { type OneShotChildExit, runOneShotChild } from "./rpc-oneshot-child.ts";
+import {
+  groupSpawnOpts,
+  killProcessTree,
+  leadsProcessGroup,
+  reapProcessGroup,
+  registerChild,
+  signalChildTree,
+} from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace } from "./trace.ts";
@@ -209,6 +217,9 @@ export async function spawnVerdictReaskChild(args: {
     // still runs its own kill and settle), so the `finally` covers success,
     // failure and the bound alike.
     let promptDir: string | undefined;
+    // Set by `runReaskChild` so the `finally` can reap the tree it launched
+    // before removing the prompt dir (#3074).
+    let reap: (() => Promise<boolean>) | undefined;
     try {
       const written = await writeReviewerPromptFile(args.role);
       if (written === undefined) return { ok: false, reason: "spawn-failed" };
@@ -222,12 +233,19 @@ export async function spawnVerdictReaskChild(args: {
           ...(provider === undefined ? {} : { provider }),
         }),
       );
-      return await runReaskChild(invocation.command, invocation.args, args);
+      return await runReaskChild(invocation.command, invocation.args, args, (reapFn) => {
+        reap = reapFn;
+      });
     } catch (err) {
       const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       trace(`${VERDICT_REASK_SOURCE_TAG}: prompt file could not be prepared (${reason})`);
       return { ok: false, reason: "spawn-failed" };
     } finally {
+      // #3074 — the group dies before its scratch goes: the prompt dir is
+      // deleted only once the tree the child started is reaped (or recorded as
+      // SIGKILL-proof, which `reapProcessGroup` warns about and does not hold
+      // cleanup for). Best-effort teardown, same rule as the rm below.
+      if (reap !== undefined) await reap().catch(() => undefined);
       if (promptDir !== undefined) {
         const fs = await import("node:fs/promises");
         await fs.rm(promptDir, { recursive: true, force: true }).catch(() => undefined);
@@ -240,9 +258,18 @@ async function runReaskChild(
   command: string,
   argv: string[],
   args: { role: string; cwd?: string; boundMs: number; prompt: string },
+  /** Hands the caller's `finally` the group reaper for this exact child. */
+  onReap: (reap: () => Promise<boolean>) => void,
 ): Promise<ReaskOutcome> {
   const childEnv = forgeReadChildEnv(process.env, args.role);
   scrubGitLocation(childEnv);
+  // #3074 — the re-ask child leads its own process group (`processGroup:
+  // true`, as `lens-review-tool` already passes): the bare `child.kill()` below
+  // reached the leader alone, so a child — or a probe it started — that trapped
+  // SIGTERM was orphaned. Every kill here goes to the whole group and the
+  // group's death is awaited in `spawnVerdictReaskChild`'s `finally`, before the
+  // prompt dir is deleted.
+  const leadsGroup = leadsProcessGroup(true);
   const child = spawn(command, argv, {
     // Absent means the parent's cwd, which is the loop's process directory, not
     // the reviewed tree — so the loop always names one (adversarial.ts).
@@ -250,7 +277,10 @@ async function runReaskChild(
     shell: false,
     stdio: ["pipe", "pipe", "pipe"],
     env: childEnv,
+    ...groupSpawnOpts(leadsGroup),
   });
+  registerChild(child, leadsGroup);
+  onReap(() => reapProcessGroup(child));
   attachStdinErrorGuard(child.stdin, VERDICT_REASK_SOURCE_TAG);
   // ONE prompt, stdin held open, and the close done by the first `agent_end`. The
   // bound below stays the backstop: this kills nothing, so a child that never
@@ -263,11 +293,9 @@ async function runReaskChild(
         if (done) return;
         done = true;
         clearTimeout(timer);
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          /* best effort */
-        }
+        // #3074 — the whole group, escalated: a re-ask child that trapped
+        // SIGTERM used to leave its probe running behind the settle.
+        killProcessTree(child);
         resolve(r);
       };
       // The bound is the backstop this module does not replace: a child that never
@@ -276,11 +304,7 @@ async function runReaskChild(
         // A child killed by the bound may still have printed its reply, and that
         // reply is the answer: SIGTERM ends it and the verdict below reads whatever
         // arrived. Only a child that printed nothing at all fails as a timeout.
-        try {
-          child.kill("SIGTERM");
-        } catch {
-          /* best effort */
-        }
+        signalChildTree(child, "SIGTERM");
         finish({ timedOut: true });
       }, args.boundMs);
       child.on("exit", () => finish({ timedOut: false }));

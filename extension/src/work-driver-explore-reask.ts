@@ -59,6 +59,14 @@ import {
   runOneShotChild,
 } from "./rpc-oneshot-child.ts";
 import { buildResumedChildEnv } from "./spawn-child-env.ts";
+import {
+  groupSpawnOpts,
+  killProcessTree,
+  leadsProcessGroup,
+  reapProcessGroup,
+  registerChild,
+  signalChildTree,
+} from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { assertLiveSpawnAllowed } from "./spawn-support.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
@@ -194,6 +202,9 @@ export async function spawnExploreReaskChild(args: {
   return withOperatorConfigGuard(args.role, async () => {
     let promptDir: string | undefined;
     let childTmp: string | undefined;
+    // Set by `runExploreReaskChild` so the `finally` reaps the tree the child
+    // started before deleting its scratch root (#3074).
+    let reap: (() => Promise<boolean>) | undefined;
     try {
       const written = await writeExplorePromptFile();
       promptDir = written.dir;
@@ -212,7 +223,15 @@ export async function spawnExploreReaskChild(args: {
       // root the deletion rule (#2200) judges the child against, so it must
       // exist before `spawn()`.
       childTmp = await mkdtempChildRoot();
-      return await runExploreReaskChild(invocation.command, invocation.args, args, childTmp);
+      return await runExploreReaskChild(
+        invocation.command,
+        invocation.args,
+        args,
+        childTmp,
+        (reapFn) => {
+          reap = reapFn;
+        },
+      );
     } catch (err) {
       traceWarnReask(
         `the child could not be prepared: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`,
@@ -220,6 +239,11 @@ export async function spawnExploreReaskChild(args: {
       return { ok: false, reason: "spawn-failed" };
     } finally {
       const fs = await import("node:fs/promises");
+      // #3074 — the group dies before its scratch goes, for the same reason the
+      // spawn path reaps before its temp dir: an orphaned child holding a deleted
+      // root is how a probe burned CPU for hours. Recorded and left alone past
+      // SIGKILL (`reapProcessGroup` warns), never a reason to skip the removal.
+      if (reap !== undefined) await reap().catch(() => undefined);
       for (const dir of [promptDir, childTmp]) {
         if (dir !== undefined) {
           await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
@@ -238,6 +262,8 @@ async function runExploreReaskChild(
   argv: string[],
   args: { cwd: string; boundMs: number; prompt: string },
   childTmp: string,
+  /** Hands the caller's `finally` the group reaper for this exact child. */
+  onReap: (reap: () => Promise<boolean>) => void,
 ): Promise<ExploreReaskOutcome> {
   // The SAME env the dispatch path builds (`buildChildEnv`, spawn-child-env.ts):
   // the forge strip, the role stamp, the git scrub and its non-interactive pins,
@@ -245,6 +271,13 @@ async function runExploreReaskChild(
   // `HOME`/XDG derived from it — written LAST, so no inherited `TMPDIR` wins.
   // Nothing below writes the env: it goes straight to `spawn()`.
   const childEnv = buildResumedChildEnv("explore", childTmp);
+  // #3074 — the re-ask child ALWAYS leads its own process group (`processGroup:
+  // true`, as `lens-review-tool` already passes): the bare `child.kill()` below
+  // reached the leader alone, so a probe the child started that trapped SIGTERM
+  // was orphaned. Every kill now goes to the whole group, and the group's death
+  // is awaited in `spawnExploreReaskChild`'s `finally`, before the scratch root
+  // is deleted.
+  const leadsGroup = leadsProcessGroup(true);
   const child = spawn(command, argv, {
     // The explore child's own tree: the session is resumed by absolute path, so
     // cwd only decides what a `bash` call it makes resolves against.
@@ -252,7 +285,10 @@ async function runExploreReaskChild(
     shell: false,
     stdio: ["pipe", "pipe", "pipe"],
     env: childEnv,
+    ...groupSpawnOpts(leadsGroup),
   });
+  registerChild(child, leadsGroup);
+  onReap(() => reapProcessGroup(child));
   attachStdinErrorGuard(child.stdin, EXPLORE_REASK_SOURCE_TAG);
   // ONE prompt, stdin held open, and the close done by the first `agent_end` — the
   // contract pi's rpc mode requires of a parent (it shuts down on stdin's EOF
@@ -265,11 +301,9 @@ async function runExploreReaskChild(
         if (done) return;
         done = true;
         clearTimeout(timer);
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          /* best effort */
-        }
+        // #3074 — the whole group, escalated: a child that trapped SIGTERM used
+        // to leave its probe running behind the settle.
+        killProcessTree(child);
         resolve(r);
       };
       // A child killed by the bound may still have printed its reply, and that
@@ -277,11 +311,7 @@ async function runExploreReaskChild(
       // arrived. Only a child that printed nothing at all fails as a timeout
       // (`text` is the reader's answer, examined below).
       timer = setTimeout(() => {
-        try {
-          child.kill("SIGTERM");
-        } catch {
-          /* best effort */
-        }
+        signalChildTree(child, "SIGTERM");
         finish({ timedOut: true });
       }, args.boundMs);
       child.on("exit", () => finish({ timedOut: false }));

@@ -37,7 +37,7 @@ import { armChildBounds } from "./spawn-budget-arms.ts";
 import { capKillAttribution } from "./spawn-caps.ts";
 import { applyChildBound } from "./spawn-child-bound.ts";
 import { buildChildEnv } from "./spawn-child-env.ts";
-import { installExitKillSeam, startExitWait } from "./spawn-exit-await-session.ts";
+import { installExitKillSeam, settleChildExit, startExitWait } from "./spawn-exit-await-session.ts";
 import { parentEndStdin } from "./spawn-stdin-close.ts";
 
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
@@ -182,8 +182,8 @@ async function spawnSpecialistInner(
     // agent_end has fired.
     stdio: ["pipe", "pipe", "pipe"],
     env: childEnv,
-    // #1024/#1260 — own process group when headless or stdin is no TTY, so a kill
-    // reaches grandchildren (spawn-kill.ts); normal exit still closes stdin.
+    // #1024/#1260 — own process group when headless, when stdin is no TTY, or
+    // when the caller asks (spawn-kill.ts); normal exit still closes stdin.
     ...groupSpawnOpts(leadsGroup),
   });
   registerChild(child, leadsGroup);
@@ -410,7 +410,10 @@ async function spawnSpecialistInner(
   const exitWait = startExitWait(child, exitKillSeam);
   let exitCode: number | null = null;
   try {
-    [exitCode] = await exitWait.promise;
+    // #3074 — the settle REAPS the child's process group (SIGTERM then SIGKILL,
+    // awaited) whenever it leads one — the orphan incident was a review that
+    // deleted its scratch dir while the tree it started ran on (settleChildExit).
+    [exitCode] = await settleChildExit(child, exitWait);
   } finally {
     stopWallClockBackstop();
     childBound.stop();

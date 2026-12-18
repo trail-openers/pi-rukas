@@ -31,7 +31,8 @@
 import type { ChildProcess } from "node:child_process";
 import { EXIT_AWAIT_GRACE_MS, awaitExitWithin } from "./spawn-exit-await.ts";
 import { installKillObserver } from "./spawn-kill-observed.ts";
-import { killProcessTree } from "./spawn-kill.ts";
+import { isGroupChild, killProcessTree, reapProcessGroup } from "./spawn-kill.ts";
+import { traceWarn } from "./trace.ts";
 
 /** What `spawn.ts` holds onto: the wait, and nothing else. */
 export interface ChildExitWait {
@@ -76,4 +77,37 @@ export function startExitWait(child: ChildProcess, killed: () => boolean): Child
       kill: () => killProcessTree(child),
     }),
   };
+}
+
+/**
+ * End the wait and REAP the child's process group (#3074).
+ *
+ * Settling the dispatch is not the end of the child's tree: a child that exits
+ * normally after starting a descendant that ignores SIGTERM leaves that
+ * descendant running, and until #3074 the spawn deleted its scratch directory
+ * while it lived — the orphan incident. So the await resolves here, and a group
+ * child then awaits `reapProcessGroup` before the caller's teardown touches the
+ * scratch dir. A group that survives SIGKILL is recorded by the reaper itself
+ * (a named warning) and left behind; a reaper that throws can never cost the
+ * dispatch its result, so the settle value comes back whatever the reap did.
+ */
+export async function settleChildExit(
+  child: ChildProcess,
+  wait: ChildExitWait,
+): Promise<[number | null, NodeJS.Signals | null]> {
+  const settled = await wait.promise;
+  if (!isGroupChild(child)) return settled;
+  // #3074 — the reap runs AFTER the wait resolves, and re-probes the group from
+  // scratch: a leader that exited on its own left any SIGTERM-ignoring
+  // descendant running, and `killProcessTree`'s SIGKILL rides a timer no one
+  // else is watching — so the wait's own kill (or none) is not evidence the
+  // group is gone. The leader is already reaped here, so the settle grace costs
+  // a clean child one signal-0 probe.
+  const reaped = await reapProcessGroup(child).catch(() => false);
+  if (!reaped) {
+    traceWarn(
+      `spawn: child ${child.pid ?? "?"} left a process group that survived SIGKILL — recorded and the scratch directory is deleted anyway`,
+    );
+  }
+  return settled;
 }
