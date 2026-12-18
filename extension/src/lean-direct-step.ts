@@ -298,15 +298,10 @@ export async function runDirectAttempt(
 
   /**
    * The step's own fold, reused for the fix round: the same source-only rule, the same protected globs,
-   * the same reset when the tree cannot be accounted for — see `lean-direct-fell-fold.ts`.
+   * the same reset when the tree cannot be accounted for — see `lean-direct-fell-fold.ts`. `recordCause`
+   * is the attempt's own fold only, never a fix round's, whose refusal leaves a head standing.
    */
-  function foldTo(
-    at: string,
-    attempt: number,
-    /** Record this fold's outcome as the fall-through cause — only the attempt's own fold, never a
-     *  fix round's, whose refusal leaves a delivered head standing. */
-    recordCause?: boolean,
-  ): Promise<DirectFoldOutcome> {
+  function foldTo(at: string, attempt: number, recordCause?: boolean): Promise<DirectFoldOutcome> {
     return directFold({
       exec: deps.exec,
       wt,

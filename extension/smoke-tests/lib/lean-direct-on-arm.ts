@@ -31,7 +31,7 @@ import { renderPiSpec } from "../../src/lean/spec.ts";
 import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
 import { type Outcome, type Step, leanStateFile } from "../../src/lean/state.ts";
 import { commitAsChild, writeAsChild, type ChildWrites } from "./lean-direct-rows.ts";
-import type { ChildTurn } from "./lean-direct-child-turn.ts";
+import { childReply, type ChildTurn } from "./lean-direct-child-turn.ts";
 import type { DispatchResult, DispatchSpec } from "../../src/types.ts";
 import { foldCounters } from "./lean-direct-crash.ts";
 import { caseArms, childResult, collapsedReply, gateExec, recordingForge } from "./lean-direct-forge.ts";
@@ -272,23 +272,7 @@ export async function runDirectCase(opts: {
     if (turn.committed !== undefined) commitAsChild(wt, turn.committed);
     if (turn.writes !== undefined) writeAsChild(wt, turn.writes);
     for (const argv of turn.git ?? []) spawnGit(wt, ...argv);
-    if (stoppedChild)
-      return childResult(
-        opts.childStop ?? { limit: "turns", value: 3, used: 4 },
-      ) as unknown as DispatchResult;
-    if (turn.stopReason !== undefined)
-      return { ...childResult(), text: "", stopReason: turn.stopReason } as unknown as DispatchResult;
-    if (typeof turn.emptyAnswer === "string") return collapsedReply(turn.emptyAnswer);
-    if (turn.emptyAnswer === true)
-      return { ...childResult(), text: "" } as unknown as DispatchResult;
-    if (turn.dies !== undefined)
-      return {
-        ...childResult(),
-        ok: false,
-        ...(turn.dies.killCause === undefined ? {} : { killCause: turn.dies.killCause }),
-        ...(turn.dies.errorStop === undefined ? {} : { errorStop: turn.dies.errorStop }),
-      } as unknown as DispatchResult;
-    return childResult();
+    return childReply(turn, stoppedChild ? opts.childStop : undefined);
   };
 
   const handlers: LeanHandlers = {

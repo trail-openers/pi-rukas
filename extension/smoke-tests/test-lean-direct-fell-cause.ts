@@ -21,6 +21,7 @@ import path from "node:path";
  *         their wordings and now reach the comment verbatim (the rows pin the words).
  */
 import { buildDirectFellCause, directFellCauseProblem } from "../src/lean-direct-fell-cause.ts";
+import { directFellCauseSentence } from "../src/lean-direct-fell-cause.ts";
 import { directFold } from "../src/lean-direct-fell-fold.ts";
 import {
   DIRECT_FELL_CONFIG,
@@ -276,6 +277,26 @@ async function drive(
 }
 
 // ── AC1: the field is schema-checked and direct-owned.
+// The empty fold's own words, rendered by the one sentence renderer: no reverted test path and no
+// non-test file is the "the fold kept no files and reverted none" line the handback appends. A fold
+// that kept nothing used to print nothing, which is the silence this row pins against.
+{
+  const empty = directFellCauseSentence({ arm: "kept-nothing", nonTestFilesChanged: 0 });
+  assert(
+    empty === "the fold kept no files and reverted none",
+    `(sentence) an empty fold renders the kept-nothing line, not a blank (${JSON.stringify(empty)})`,
+  );
+  const threw = directFellCauseSentence({
+    arm: "threw",
+    nonTestFilesChanged: 0,
+    throwMessage: "the tree could not be read",
+  });
+  assert(
+    threw.includes("the tree could not be read") && threw.includes("the fold could not account"),
+    `(sentence) the threw arm names the fold's own refusal (${JSON.stringify(threw.slice(0, 80))})`,
+  );
+}
+
 for (const [bad, why] of [
   [{ arm: "maybe", nonTestFilesChanged: 0 }, "arm"],
   [{ arm: "kept-nothing", nonTestFilesChanged: -1 }, "non-negative"],

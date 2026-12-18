@@ -8,7 +8,9 @@
  *
  * This module owns the field that closes that gap: the TWO fold arms only — the fold kept nothing and
  * the fold threw. The purse, config and no-head arms keep their reasons with no new field, because
- * there the reason already is the whole cause and no fold report exists to record.
+ * there the reason already is the whole cause and no fold report exists to record. A cause names
+ * only what the fold itself saw: which files it kept, which it reverted, what it threw. Who moved
+ * the tree is not knowable from its bytes, so no cause ever says so.
  *
  * The field is `direct`-owned like `directVerify` and `directHead` (see `lean/state-outcome.ts`), and
  * its rules mirror {@link directVerifyProblem}'s cap-and-screen discipline: a path list bounded like
@@ -216,9 +218,10 @@ export function directFellCauseSentence(cause: DirectFellCause): string {
   if (cause.nonTestFilesChanged === 0 && shown.length > 0)
     return `only test files were edited and the fold reverted them (${list})`;
   if (cause.nonTestFilesChanged === 0)
-    // No reverted test path and no non-test file: the child wrote nothing worth folding, which is
-    // the step's own empty answer, not a test-only edit — the wording stays the step's reason.
-    return "the attempt changed nothing the fold could keep";
+    // No reverted test path and no non-test file: the fold was handed a tree with nothing the rule
+    // could keep and nothing it took back. That is no longer silent — an empty fold says so, and the
+    // handback appends this to the step's own reason rather than replacing it.
+    return "the fold kept no files and reverted none";
   return `the fold kept no source change across ${String(cause.nonTestFilesChanged)} non-test file(s)${
     shown.length === 0 ? "" : `, and the fold reverted ${list}`
   }`;

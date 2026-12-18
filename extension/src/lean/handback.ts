@@ -69,23 +69,35 @@ function terminalCause(steps: Step[]): string | undefined {
 /**
  * Why the run is ending, in the record's own words. The order is the order of USEFULNESS, not
  * recency: what the run's own gate complained about is what a developer can act on.
+ *
+ * A direct fall-through keeps its step reason FIRST and the fold cause is APPENDED: the two facts
+ * answer different questions — why the step ended, and what the fold saw when it did — and either
+ * alone is a worse comment than both. Each half is clipped to {@link REASON_CLIP} on its OWN before
+ * the join, so a wall of a reason cannot clip the appended cause away. Every other reading is a
+ * single choice: the first that has something to say speaks, and the rest stay silent.
  */
 export function neededFromLog(steps: Step[], onOrigin?: string): string {
+  // The direct step's own reason and the fold cause beside it: reason first, cause appended — each
+  // clipped to the budget on its OWN, so a wall of a reason cannot push the appended cause past the
+  // clip and away from the comment entirely.
+  const fell = [directFellReason(steps), directFellCause(steps)]
+    .filter((s): s is string => s !== undefined)
+    .map((s) => (s.length > REASON_CLIP ? `${s.slice(0, REASON_CLIP)}…` : s))
+    .join("; ");
   const reason =
     directReviewCause(steps, onOrigin) ??
     landHeldCause(steps, newestDecidedWorkStep(steps)) ??
     endedBy(steps) ??
     // After `endedBy`: an unprepared run's `no-runner` line stays the wording `test-lean-unprepared-run.ts` pins.
-    // The fold-arm cause when one was recorded, else the step's own fall-through reason — before
-    // these readers the comment printed the generic fallback for a fall-through whose cause the run HAD.
-    directFellCause(steps) ??
-    directFellReason(steps) ??
+    // The fall-through's reason with its fold cause appended when one was recorded — before these
+    // readers the comment printed the generic fallback for a fall-through whose cause the run HAD.
+    (fell === "" ? undefined : fell) ??
     refusedByReady(steps) ??
     newestReason(steps, "ci", "red") ??
     newestReason(steps, "ci", "green") ??
     terminalCause(steps) ??
     "the run ended without recording why";
-  return reason.length > REASON_CLIP ? `${reason.slice(0, REASON_CLIP)}…` : reason;
+  return reason;
 }
 
 /** The PR URL the publish step recorded, or `undefined` when there is none. */

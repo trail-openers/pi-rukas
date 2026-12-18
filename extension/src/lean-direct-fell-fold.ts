@@ -88,10 +88,17 @@ export async function directFold(opts: {
       report: undefined,
       ...(report.fellCause === undefined ? {} : { fellCause: report.fellCause }),
     };
-  // The kept-nothing arm, and only when the fold has more to say than the generic reason: a revert
-  // list names what the reset took back. An empty tree that reverted nothing is the step's own
-  // empty answer, and its reason already says everything the record could.
-  if (recordCause && report.files.length === 0 && report.reverted.length > 0)
+  // The kept-nothing arm: the fold accounted for the tree and kept no source file. It records even
+  // when nothing was reverted — an empty fold says what it saw instead of saying nothing — unless this
+  // fold's emptiness IS the step's own empty answer: a visit whose seats never said they worked and
+  // whose non-test reading came back unreadable says nothing the record could vouch for, and the
+  // step's reason already is the whole cause there. The cause names only what the fold observed: a
+  // reset leaves no trace in the bytes, so no cause here can ever name who moved the tree.
+  if (
+    recordCause &&
+    report.files.length === 0 &&
+    !(report.reverted.length === 0 && nonTestFilesChanged < 0)
+  )
     return {
       report,
       fellCause: buildDirectFellCause({

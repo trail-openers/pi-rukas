@@ -97,7 +97,6 @@ export function directFellReason(steps: readonly Step[]): string | undefined {
   for (let i = steps.length - 1; i >= 0; i--) {
     const step = steps[i];
     if (step?.state !== "direct" || step.outcome?.kind !== "fell-through") continue;
-    if (step.outcome.directFellCause !== undefined) return undefined;
     const reason = step.outcome.reason ?? step.outcome.message;
     return typeof reason === "string" && reason.trim() !== "" ? reason : undefined;
   }
