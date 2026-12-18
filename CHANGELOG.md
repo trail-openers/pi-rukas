@@ -8,6 +8,13 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.0.7](https://github.com/trail-openers/pi-rukas/compare/v2.0.6...v2.0.7) (2026-12-18)
+
+
+### Bug Fixes
+
+* **spawn:** stamp the dispatched role into the verdict re-ask child's env ([#3082](https://github.com/trail-openers/pi-rukas/issues/3082)) ([b86e646](https://github.com/trail-openers/pi-rukas/commit/b86e646d53e7da77c06034c3bd12ee4b7b7061ee))
+
 ## [2.0.6](https://github.com/trail-openers/pi-rukas/compare/v2.0.5...v2.0.6) (2026-12-18)
 
 
