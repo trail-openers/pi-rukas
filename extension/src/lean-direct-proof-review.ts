@@ -40,6 +40,7 @@
  * off: with the switch not at `"1"`, or with nothing blocking, the record is the disclose-only one
  * above.
  */
+import { preChildReads } from "./lean-direct-adopt-gate.ts";
 import { type ProofFacts, proofReviewRange } from "./lean-direct-certificate-read.ts";
 import {
   boundClause,
@@ -84,8 +85,7 @@ import {
   runDependentRefKeys,
   sweepScratch,
 } from "./lean-direct-proof-review-tree.ts";
-import { isDirectOnlyRun } from "./lean-direct-review-switch.ts";
-import { runConfig } from "./lean-unprepared.ts";
+import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -109,30 +109,25 @@ import { worktreePath } from "./worktree.ts";
 export const PROOF_REVIEWER_ROLE = "proof-reviewer";
 
 /**
- * The review step on a direct-only run with the switch on, or `undefined` for every other run, which
- * the caller then reviews as before. `facts` is filled on the way for the shadow certificate, and read
- * by nothing here.
+ * The review step on a run the proof review covers — a delivered direct head, or an adopted one,
+ * which the land readers judge by the SAME certificate — or `undefined` for every other run, which
+ * the caller refuses. `facts` is filled on the way for the certificate, and read by nothing here.
  */
 export async function directProofReview(
   ctx: HandlerCtx,
   deps: ReviewDeps,
   facts: ProofFacts = {},
 ): Promise<Outcome | undefined> {
-  if (!isDirectOnlyRun(ctx.steps)) return undefined;
+  if (!(isDirectOnlyRun(ctx.steps) || isAdoptedRun(ctx.steps))) return undefined;
   const { repoRoot, issue } = ctx;
   const branch = specifyBranch(ctx.run.branch, issue);
   const base = ctx.run.baseSha;
   await assertReviewEntry({ repoRoot, branch, base, exec: deps.exec });
-  const read = await deps.loadConfig(repoRoot, base).catch((err: unknown) => {
-    throw new ReviewInfraError(`could not load the project config: ${(err as Error).message}`);
-  });
-  const config = runConfig(ctx.steps, read);
-  const issueBody = await deps.fetchIssueBody(repoRoot, issue).catch((err: unknown) => {
-    throw new ReviewInfraError(`could not read the issue: ${(err as Error).message}`);
-  });
+  const { config, issueBody, gateRun } = await preChildReads(ctx, deps, base);
   const rows: DispatchUsageRow[] = [];
   const head = await reviewedHead(deps, repoRoot, branch, rows);
   Object.assign(facts, { head, issueBody, autoMerge: config.autoMerge });
+  if (gateRun !== undefined) facts.gateRun = gateRun;
   // A head an earlier attempt of this step pushed, and may have died before saving.
   const saved = ctx.steps.find((s) => s.key === ctx.stepKey)?.progress?.directMoved?.head;
   if (head !== (saved ?? newestDecided(ctx.steps, "direct")?.outcome?.directHead))
