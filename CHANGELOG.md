@@ -8,6 +8,16 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.0.6](https://github.com/trail-openers/pi-rukas/compare/v2.0.5...v2.0.6) (2026-12-18)
+
+
+### Bug Fixes
+
+* **lean:** a killed direct visit keeps its uncommitted work across the re-entry reset ([#3075](https://github.com/trail-openers/pi-rukas/issues/3075)) ([840d302](https://github.com/trail-openers/pi-rukas/commit/840d302fe29db56c4543c76d0c558d4674868c31))
+* **spawn:** reap a child's process group on every exit ([#3076](https://github.com/trail-openers/pi-rukas/issues/3076)) ([32a4924](https://github.com/trail-openers/pi-rukas/commit/32a4924b927c99325940138eafcce42cb8bf766f))
+* **test:** the unused-code gate keeps working inside .worktrees checkouts ([#3077](https://github.com/trail-openers/pi-rukas/issues/3077)) ([f9ed71e](https://github.com/trail-openers/pi-rukas/commit/f9ed71eb8ef424ec8623ebc564267414fe90fc21))
+* **verify:** drop the deleted memory-brief test from verify-cmd-full ([#3080](https://github.com/trail-openers/pi-rukas/issues/3080)) ([b96fcc6](https://github.com/trail-openers/pi-rukas/commit/b96fcc617569b5b1799be65398fead87e03a0ba4))
+
 ## [2.0.5](https://github.com/trail-openers/pi-rukas/compare/v2.0.4...v2.0.5) (2026-12-16)
 
 
