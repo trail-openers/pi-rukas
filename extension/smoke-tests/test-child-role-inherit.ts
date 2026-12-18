@@ -30,7 +30,11 @@
  * (`lib/adversarial-reask-spawn-fixtures.ts`) and assert from its env dump; a
  * stub that never started has no dump, and those rows fail with the spawn's
  * own reason instead of throwing ENOENT — so one dead child cannot silence
- * the rows after it. The claim "every builder funnels through
+ * the rows after it. The verdict re-ask stamps `args.role` under the switch
+ * the same way the continuation child does — its stamp rows run under the
+ * ambient parent and pin verbatim, switch-off and empty-role arms; the
+ * continuation row here stays the switch-OFF arm, where a stamp must not be
+ * present. The claim "every builder funnels through
  * `buildChildForgeEnv`" holds for the five builders above; `childEnvFor`
  * (write-fence-contract.ts) is the one builder that does not — it copies and
  * OVERWRITES the name, pinned as the exception below.
@@ -41,7 +45,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnVerdictReaskChild } from "../src/adversarial-verdict-reask-child.ts";
 import { buildChildForgeEnv, forgeReadChildEnv, glabCreateEnv } from "../src/child-forge-env.ts";
-import { CHILD_ROLE_ENV, ROLE_SWITCH } from "../src/child-role-env.ts";
+import { CHILD_ROLE_ENV, ROLE_SWITCH, stampChildRole } from "../src/child-role-env.ts";
 import { spawnDeveloperContinuationChild } from "../src/developer-session-continuation.ts";
 import { buildChildEnv, buildResumedChildEnv } from "../src/spawn-child-env.ts";
 import {
@@ -60,6 +64,15 @@ const dir = mkdtempSync(path.join(tmpdir(), "child-role-inherit-"));
 
 /** The role an agent session's parent carries — the poison every row sets. */
 const AMBIENT = { [CHILD_ROLE_ENV]: "ops" };
+
+/** The child's role read off a recording — ABSENCE, never `=== undefined`.
+ * An `env[k] = undefined` keeps the key and the stub's `printenv` dump
+ * serialises it as the literal "undefined", which an equality check would
+ * bless; only the `in`/`Object.keys` reading distinguishes "no key" from
+ * "a key whose value is nothing". */
+function hasRoleKey(env: Record<string, string>): boolean {
+  return CHILD_ROLE_ENV in env || Object.keys(env).includes(CHILD_ROLE_ENV);
+}
 
 /** Absence, not undefined: the key is gone from the copy AND carries neither
  * an empty nor the "undefined" string an assignment of undefined leaves behind. */
@@ -280,6 +293,7 @@ async function run(): Promise<void> {
   });
 
   await productionSitesCarryNoInheritedRole();
+  await productionReaskCarriesItsStampedRole();
 
   rmSync(dir, { recursive: true, force: true });
 }
@@ -310,6 +324,103 @@ function recordedEnv(
   return rec.env;
 }
 
+/** The re-ask child's own stamp rows. The production site stamps `args.role`
+ * through the same gated, verbatim rule the continuation child uses, so each
+ * production re-ask role is asked for under the ambient ops parent — the role
+ * the child carries must be the one the spawner stamped, never the parent's —
+ * and the arms that must carry NO role carry none as an ABSENCE. */
+async function productionReaskCarriesItsStampedRole(): Promise<void> {
+  // One stage per spawn: each stub records its own invocation, and a shared
+  // one would let a later row read an earlier child's dump.
+  const spawnReask = async (
+    label: string,
+    role: string,
+    env: Record<string, string | undefined>,
+  ): Promise<Record<string, string> | undefined> => {
+    const stage = createReaskSpawnStage(label);
+    try {
+      stage.installStubPi({ hang: false, answer: "VERDICT: APPROVED" });
+      let out: { ok: boolean; detail: string } = { ok: false, detail: "the ask never ran" };
+      await withEnv(env, async () => {
+        const r = await spawnVerdictReaskChild({
+          transcriptPath: stage.SESSION,
+          role,
+          cwd: stage.REVIEW_TREE,
+          boundMs: 5_000,
+          prompt: "reply with the verdict line",
+        });
+        out = { ok: r.ok, detail: JSON.stringify(r) };
+      });
+      return recordedEnv(stage, out.ok, out.detail, `(${label}) runReaskChild`);
+    } finally {
+      stage.dispose();
+    }
+  };
+
+  // The on arm, red on main: with the switch on and an ambient ops parent, the
+  // child the re-ask spawned carries EXACTLY the role it was asked for. On
+  // main the site stamped nothing, so under this parent the key was absent —
+  // without the ambient role the key is absent there too and the row could
+  // not tell a stamp from nothing.
+  for (const role of ["code-review-specialist", "adversarial-developer", "explore"]) {
+    const rec = await spawnReask(`reask-stamp-${role}`, role, { ...AMBIENT });
+    if (rec === undefined) continue;
+    assert(
+      rec[CHILD_ROLE_ENV] === role,
+      `a re-ask child spawned for ${role} under an ambient ops parent carries PI_ENSEMBLE_ROLE exactly ${role} (got ${JSON.stringify(rec[CHILD_ROLE_ENV])})`,
+    );
+  }
+
+  // The off-arm PIN — green before and after, and it is named as a pin, not a
+  // red row: the operator's escape hatch means a switch-off re-ask carries NO
+  // role key at all, neither its dispatched role nor the ambient parent's.
+  const off = await spawnReask("reask-stamp-off", "code-review-specialist", {
+    ...AMBIENT,
+    [ROLE_SWITCH]: "0",
+  });
+  if (off !== undefined) {
+    assert(
+      !hasRoleKey(off),
+      `PIN (switch off): a re-ask child under an ambient ops parent carries no PI_ENSEMBLE_ROLE key at all (present: ${String(CHILD_ROLE_ENV in off)}, value ${JSON.stringify(off[CHILD_ROLE_ENV])})`,
+    );
+  }
+
+  // An empty or whitespace role is no stamp: the key stays ABSENT rather than
+  // standing as "" — the guards read "" as some judged role, absence as none.
+  // In-process, on the builder the spawn's env comes from: a blank role can
+  // never reach a stub child (no prompt file exists for a role the spawner
+  // invented, and the ask refuses before spawning), so the row reads the same
+  // delete-then-stamp composition `runReaskChild` performs, under the ambient
+  // parent. The spawn rows above pin that the site calls this composition.
+  for (const blank of ["", "   "]) {
+    const env = forgeReadChildEnv(process.env, blank);
+    stampChildRole(env, blank);
+    noRoleKey(env, `the re-ask's env composition for a blank role ${JSON.stringify(blank)}`);
+  }
+
+  // `stampChildRole`'s own gate, in-process — the helper is the documented
+  // shape for the two direct sites, and the header names the half a
+  // hand-rolled site drops. The spawn rows read the helper only through a
+  // started child; these read both arms of the gate directly, so a site that
+  // forgets `childRoleEnvEnabled() &&` fails here without a child in sight.
+  await withEnv({ [ROLE_SWITCH]: "0" }, async () => {
+    const off: Record<string, string | undefined> = {};
+    stampChildRole(off, "explore");
+    assert(
+      !(CHILD_ROLE_ENV in off),
+      `stampChildRole switch off: the key is ABSENT, never stamped (present: ${String(CHILD_ROLE_ENV in off)}, value ${JSON.stringify(off[CHILD_ROLE_ENV])})`,
+    );
+  });
+  await withEnv({ [ROLE_SWITCH]: undefined }, async () => {
+    const on: Record<string, string | undefined> = {};
+    stampChildRole(on, "explore");
+    assert(
+      CHILD_ROLE_ENV in on && on[CHILD_ROLE_ENV] === "explore",
+      `stampChildRole default (switch unset): the key is stamped exactly "explore" (present: ${String(CHILD_ROLE_ENV in on)}, value ${JSON.stringify(on[CHILD_ROLE_ENV])})`,
+    );
+  });
+}
+
 /** The two production sites that call `forgeReadChildEnv(process.env, …)`
  * directly: the verdict re-ask (which stamps NO role at all) and the developer
  * continuation (whose stamp is gated and can be off). Each spawns the stub, so
@@ -318,11 +429,15 @@ async function productionSitesCarryNoInheritedRole(): Promise<void> {
   // The re-ask child: no stamp site, so before the delete an ambient parent
   // role reached it unopposed — and a parent whose env carried "ops" left the
   // reviewer-role child out of the credential strip entirely.
+  // The re-ask child now stamps its dispatched role under the switch; the
+  // row's claim — the inherited name is deleted at the shared copy point —
+  // is judged on the arm that stamps nothing: the switch off. With it on the
+  // child carries exactly its stamped role, pinned by the rows below.
   const reask = createReaskSpawnStage("reask-inherit");
   try {
     reask.installStubPi({ hang: false, answer: "VERDICT: APPROVED" });
     let out: { ok: boolean; detail: string } = { ok: false, detail: "the ask never ran" };
-    await withEnv({ ...AMBIENT }, async () => {
+    await withEnv({ ...AMBIENT, [ROLE_SWITCH]: "0" }, async () => {
       const r = await spawnVerdictReaskChild({
         transcriptPath: reask.SESSION,
         role: "code-review-specialist",

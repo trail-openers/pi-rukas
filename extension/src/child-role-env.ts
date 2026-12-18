@@ -47,6 +47,25 @@ export function childRoleEnvEnabled(env: NodeJS.ProcessEnv = process.env): boole
 }
 
 /**
+ * Stamps the dispatched role into one child env at a site the spawn layer does
+ * not build — the verdict re-ask child and the developer continuation. The gate
+ * and the value rule are the whole function: only when the switch is on and
+ * `childRoleEnvValue` names a role does the key get written, verbatim and
+ * trimmed-only. Call it AFTER the shared copy point (`buildChildForgeEnv`)
+ * deleted the inherited name, so the stamped value is the only one the child
+ * reads; with the switch off the key stays absent — no role, never the
+ * parent's. A site that hand-rolls the gate instead of calling this drops a
+ * half of it and the off-arm pins are the only thing that notices.
+ */
+export function stampChildRole(
+  env: Record<string, string | undefined>,
+  role: string | undefined,
+): void {
+  const stamped = childRoleEnvValue(role);
+  if (childRoleEnvEnabled() && stamped !== undefined) env[CHILD_ROLE_ENV] = stamped;
+}
+
+/**
  * The value stamped for one dispatch: the plan's role string, verbatim, or
  * `undefined` when the dispatch named none.
  *

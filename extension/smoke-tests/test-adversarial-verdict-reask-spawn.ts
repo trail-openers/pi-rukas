@@ -71,9 +71,11 @@ function withoutModel(role: string): DispatchResult {
 
 try {
   // ── (13) the production child: role-derived strip, reviewed tree, no login ─
-  // A role OTHER than `adversarial-developer` is the point: the env strip must
-  // follow `args.role`, so a hardcoded literal shows up as a child that kept a
-  // credential the asked-for role should not have held.
+  // A role OTHER than `adversarial-developer` is the point: every part of the
+  // assembly must follow `args.role`, so a hardcoded literal shows up as a
+  // child assembled for the wrong reviewer — a kept credential, the wrong
+  // model, or a missing tool fence. The role is a real helper role and the
+  // switch-off arm is what makes the no-role claim below true for it.
   const TOKENS = ["GH_TOKEN", "GITHUB_TOKEN", "GITLAB_TOKEN"];
   installStubPi({ hang: false, answer: "VERDICT: ISSUES_FOUND" });
   // The asked role's OWN model, distinct from every other role's and from the
@@ -92,9 +94,14 @@ try {
   await withEnv(
     {
       PI_ENSEMBLE_MODELS_CONFIG: modelsConfig,
-      // The role the spawner never stamps must be absent HERE too: the re-ask's
-      // child env is a copy of this process's, so an inherited session role
-      // would reach the child no matter what the assembly did.
+      // The child-role switch off for this case: the row's claim is that a
+      // stamp-less child carries NO role, and with the switch on the re-ask
+      // stamps `args.role` — the same escape hatch every other unstamped arm
+      // is judged by.
+      PI_ENSEMBLE_CHILD_ROLE_ENV: "0",
+      // The role must be absent HERE too: the re-ask's child env is a copy of
+      // this process's, so an inherited session role would reach the child no
+      // matter what the assembly did.
       PI_ENSEMBLE_ROLE: undefined,
       ...Object.fromEntries(TOKENS.map((t) => [t, "operator-login-must-not-travel"])),
       GH_CONFIG_DIR: path.join(dir, "operator-config"),
@@ -175,9 +182,18 @@ try {
       readdirSync(childConfig).length === 0,
     `(13) both forge config roots point at one fresh EMPTY dir, not the inherited one (${childConfig || "<unset>"})`,
   );
+  // No role is stamped for a child the switch lets go unstamped: with the
+  // escape hatch off (and no inherited name to stand in for a stamp — the
+  // shared copy point deletes it), the key is ABSENT. This is the same claim
+  // the row made before the re-ask child learned to stamp `args.role`, kept
+  // for the arm where nothing stamps: the assertion still reads a role-less
+  // child, and a stamp the switch could not suppress reddens it.
   assert(
-    rec.env.PI_ENSEMBLE_ROLE === undefined,
-    "(13) and no PI_ENSEMBLE_ROLE was stamped for a role the spawner invented",
+    !("PI_ENSEMBLE_ROLE" in rec.env) &&
+      !Object.keys(rec.env).includes("PI_ENSEMBLE_ROLE") &&
+      rec.env.PI_ENSEMBLE_ROLE !== "undefined" &&
+      rec.env.PI_ENSEMBLE_ROLE !== "",
+    "(13) and no PI_ENSEMBLE_ROLE was stamped for the role with the switch off",
   );
   // The tree the child started in is the reviewed one, not this process's cwd.
   const sameTree = (a: string, b: string): boolean => {

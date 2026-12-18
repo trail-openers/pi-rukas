@@ -25,6 +25,7 @@ import { existsSync } from "node:fs";
 import { VERDICT_REASK_SOURCE_TAG } from "./adversarial-verdict-reask-constants.ts";
 import { forgeReadChildEnv } from "./child-forge-env.ts";
 import { childGuardsArgs } from "./child-guards.ts";
+import { stampChildRole } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
@@ -262,6 +263,12 @@ async function runReaskChild(
   onReap: (reap: () => Promise<boolean>) => void,
 ): Promise<ReaskOutcome> {
   const childEnv = forgeReadChildEnv(process.env, args.role);
+  // The role stamp, asked through the same helper the spawn path uses — gated
+  // and verbatim like the continuation child's, AFTER `forgeReadChildEnv`
+  // deleted the inherited name at the shared copy point, so the only value the
+  // child reads is the one this dispatch stamped. Without it the child is
+  // role-less and every role-scoped guard stands down.
+  stampChildRole(childEnv, args.role);
   scrubGitLocation(childEnv);
   // #3074 — the re-ask child leads its own process group (`processGroup:
   // true`, as `lens-review-tool` already passes): the bare `child.kill()` below

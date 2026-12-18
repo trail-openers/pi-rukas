@@ -44,7 +44,7 @@ import { existsSync } from "node:fs";
 import { writeReaskPromptFile } from "./adversarial-verdict-reask-child.ts";
 import { forgeReadChildEnv } from "./child-forge-env.ts";
 import { childGuardsArgs, preflightChildGuards } from "./child-guards.ts";
-import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
+import { stampChildRole } from "./child-role-env.ts";
 import { continuationReplyText, lastAgentEndFinalTurn } from "./continuation-stream.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { FIXER_ROLE } from "./lean/step-budget.ts";
@@ -309,8 +309,7 @@ async function runContinuationChild(
   // The role stamp, asked through the same helper the spawn path uses — verbatim, and gated on the
   // same switch. An empty role would leave the key absent, which the child-side guards read as "no
   // role judged anything" rather than as some default role.
-  const stamped = childRoleEnvValue(args.role);
-  if (childRoleEnvEnabled() && stamped !== undefined) childEnv[CHILD_ROLE_ENV] = stamped;
+  stampChildRole(childEnv, args.role);
   // The run's permission stamp, applied the way `applyChildPermissionEnv` applies it to a
   // `spawnSpecialist` child. A headless lean run's fixer is trusted through the /work-cycle stamp
   // (`isParentInTrustMode()` is false with no UI and the strict opt-in set), and this child resumes
