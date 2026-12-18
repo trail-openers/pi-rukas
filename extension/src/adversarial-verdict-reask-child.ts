@@ -25,6 +25,7 @@ import { existsSync } from "node:fs";
 import { VERDICT_REASK_SOURCE_TAG } from "./adversarial-verdict-reask-constants.ts";
 import { forgeReadChildEnv } from "./child-forge-env.ts";
 import { childGuardsArgs } from "./child-guards.ts";
+import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
@@ -262,6 +263,18 @@ async function runReaskChild(
   onReap: (reap: () => Promise<boolean>) => void,
 ): Promise<ReaskOutcome> {
   const childEnv = forgeReadChildEnv(process.env, args.role);
+  // The role stamp, the same gated, verbatim stamp the spawn path and the
+  // continuation child apply — asked AFTER `forgeReadChildEnv` returns, so the
+  // inherited name is already deleted at the shared copy point and the only
+  // value the child can read is the one this dispatch stamped. Without it the
+  // child is fully role-less and every role-scoped child-side rule (the
+  // reviewer write guard, the bash bound, the read-only dependency rule,
+  // lean-caller-merge's insideRun) stands down for the very child the role was
+  // picked for. An empty or whitespace role leaves the key absent, which the
+  // guards honestly read as "no role judged", and the switch is the operator's
+  // escape hatch for the whole set.
+  const stamped = childRoleEnvValue(args.role);
+  if (childRoleEnvEnabled() && stamped !== undefined) childEnv[CHILD_ROLE_ENV] = stamped;
   scrubGitLocation(childEnv);
   // #3074 — the re-ask child leads its own process group (`processGroup:
   // true`, as `lens-review-tool` already passes): the bare `child.kill()` below
