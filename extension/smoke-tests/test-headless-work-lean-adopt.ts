@@ -17,13 +17,23 @@
  *   (3) AC5 — the head may be the stop-salvage reference a handoff names, kept in the object
  *       store by nothing else; the run accepts it and records the resolved oid;
  *   (4) the resume: a second start of the finished run answers from its own record and the head
- *       still stands; and `direct` never ran in either round.
+ *       still stands; and `direct` never ran in either round. A start WITHOUT `--adopt` on an
+ *       issue of its own runs the ordinary walk, whose log holds the `direct` entry;
+ *   (5) the handback of a withheld adopted certificate prints the certificate's own cause.
+ *
+ * The adopt-then-land rows — the clean certificate, the merged head, and the two certificate
+ * refusals — live in `test-lean-adopt-certify-land.ts`, each in its own child process: a run
+ * that earns the merge is graded on its own record alone, never on an earlier row's.
  */
 import { spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { isAdoptedRun } from "../src/lean-direct-review-switch.ts";
+import { neededFromLog } from "../src/lean/handback.ts";
+import type { Step } from "../src/lean/state.ts";
 import { writeStopSalvageRef } from "../src/worktree-salvage.ts";
 import { adoptRig } from "./lib/lean-adopt-fixture.ts";
+import { ROW_RUNNER_SCRIPT } from "./lib/lean-adopt-land.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -48,6 +58,10 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
       r.walk.startsWith("ready:adopted publish:"),
       `(1) the walk is ready:adopted then publish — no direct (${r.walk})`,
     );
+    check(
+      r.walk.includes(" review:done "),
+      `(1) the adopted head is reviewed to the end, never an errored review (${r.walk}: ${r.run?.steps.find((s) => s.state === "review")?.outcome?.reason ?? ""})`,
+    );
     check(!r.walk.includes("direct"), `(1) the step log never holds a direct entry (${r.walk})`);
     check(
       r.run?.steps.find((s) => s.state === "ready")?.outcome?.adoptedHead === rig.adoptedHead,
@@ -62,7 +76,10 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
       "(1) and they still descend from the base",
     );
     check(
-      rig.prompts().length === 0,
+      // The plain stub records EVERY seat's kickoff; this row counts only a builder's. The proof
+      // reviewer (which the walk does dispatch) always quotes the grammar's own last-line rule in
+      // its prompt, and a builder's prompt never does — the one shape that tells the two seats apart.
+      rig.prompts().filter((p) => !(JSON.parse(p).message ?? "").includes("last line")).length === 0,
       `(1) no builder child was dispatched for the adopted head (${rig.prompts().length})`,
     );
     const f = rig.forge.read();
@@ -187,7 +204,25 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
 
 // ── (4) The record: a finished adoption replays from its own log, and no start runs `direct`.
 {
-  const rig = await adoptRig({ issue: 7 });
+  // The rig carries the gate's config at the base and a runner in its bin: an ordinary start on
+  // its own issue must get PAST the setup refusal to reach `direct`, and the seat that answers
+  // every seat below writes nothing — the adopted rows read the commits off the disk, and a
+  // builder that kept nothing falls through after the step ran, which is still the `direct` entry
+  // this row asserts.
+  const rig = await adoptRig({
+    issue: 7,
+    workJson: JSON.stringify({
+      version: 1,
+      verify: {
+        roster: "lean-row-runner {report} {dir}",
+        test: "lean-row-runner {file}",
+        testDir: "tests",
+        testGlob: "test_*.py",
+      },
+    }),
+    baseFiles: { "tests/test_base.py": "def test_base():\n    assert True\n" },
+  });
+  installRowRunner(rig);
   try {
     const first = await rig.verb(["7", "--adopt", rig.adoptedHead]);
     check(first.walk.includes("ready:adopted"), `(4 setup) first run adopted (${first.walk})`);
@@ -198,17 +233,57 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
     );
     check(!again.walk.includes("direct"), "(4) and the replay never grew a direct entry");
     check(rig.wtHead() === rig.adoptedHead, "(4) the head still stands after the replay");
-    // A plain start WITHOUT --adopt on an issue with no record still runs the ordinary walk —
-    // adoption is an entry the caller asks for, never a default.
-    const plain = await rig.verb(["8", "--adopt", rig.adoptedHead]);
-    void plain; // A different issue's adoption needs its own branch; (1) covers the run's shape.
+    // A plain start WITHOUT --adopt on an issue of its own runs the ordinary walk — adoption is an
+    // entry the caller asks for, never a default — and the ordinary walk's log holds the `direct`
+    // entry the adopted walk never grows. Its OWN issue number: the rig's first call resolved that
+    // issue's title through the fake forge, which answers EVERY issue with it, so an adopted row's
+    // record would be replayed for a fresh number and this row would read the wrong run's log.
+    const plain = await rig.verb(["8"]);
+    check(
+      plain.run?.issue === 8 && plain.walk.includes("direct"),
+      `(4) a start without --adopt runs the ordinary walk, direct and all (${plain.code} "${plain.walk}" issue ${String(plain.run?.issue)})`,
+    );
   } finally {
     rig.dispose();
   }
 }
 
-// Keep the import used even when every row above was skipped by an early exit.
-void join;
-void rmSync;
+/** The row's runner, answering the gate template committed at the base, in the rig's own bin. */
+function installRowRunner(rig: Awaited<ReturnType<typeof adoptRig>>): void {
+  const runner = join(dirname(rig.piStub), "lean-row-runner");
+  writeFileSync(runner, ROW_RUNNER_SCRIPT);
+  chmodSync(runner, 0o755);
+}
+
+// ── (5) The handback of a withheld adopted certificate prints the certificate's own cause.
+{
+  const head = "a".repeat(40);
+  const steps = [
+    { key: "7:ready:0", state: "ready", outcome: { kind: "adopted", adoptedHead: head } },
+    { key: "7:publish:0", state: "publish", outcome: { kind: "ok", publishedHead: head } },
+    {
+      key: "7:review:0",
+      state: "review",
+      outcome: {
+        kind: "done",
+        reason: "direct proof review, disclose-only",
+        directCertificate: { causes: ["criteria-unread"] },
+      },
+    },
+  ] as unknown as Step[];
+  check(isAdoptedRun(steps), "(5) the log is an adopted run's");
+  const saved = process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
+  process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND = "1";
+  try {
+    const cause = neededFromLog(steps, head);
+    check(
+      cause.includes("criteria-unread"),
+      `(5) the handback names the certificate's own cause (${cause.slice(0, 200)})`,
+    );
+  } finally {
+    if (saved === undefined) delete process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
+    else process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND = saved;
+  }
+}
 
 process.exit(failures());

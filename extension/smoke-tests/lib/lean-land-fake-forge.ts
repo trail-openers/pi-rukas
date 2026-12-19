@@ -16,7 +16,6 @@ import { LEAN_FIXTURE_AUTHOR } from "./lean-gh-payloads.ts";
 export interface FakeForgeState {
   origin: string;
   branch: string;
-  issueBody: string;
   opened: boolean;
   draft: boolean;
   merged: boolean;
@@ -28,6 +27,9 @@ export interface FakeForgeState {
   mergedAt?: string;
   /** The description the PR/MR was created with. */
   prBody?: string;
+  /** The issue body this stub answers with. The sentinel `"__issueFails"` makes the issue read fail
+   *  as a real forge outage does (exit 1, its own stderr), instead of answering a body. */
+  issueBody: string;
   comments: string[];
   calls: string[][];
 }
@@ -45,6 +47,8 @@ s.calls.push([cli, ...a]);
 const save = () => fs.writeFileSync(file, JSON.stringify(s));
 const out = (v) => { save(); process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); process.exit(0); };
 const fail = (m) => { save(); process.stderr.write(m); process.exit(1); };
+if (s.issueBody === "__issueFails" && a[0] === "issue" && a[1] === "view")
+  fail("issue view: could not read the issue (HTTP 502)");
 const head = () => cp.execFileSync("git", ["--git-dir", s.origin, "rev-parse", "refs/heads/" + s.branch], { encoding: "utf8" }).trim();
 const has = (f) => a.includes(f);
 const val = (f) => a[a.indexOf(f) + 1];
@@ -70,7 +74,7 @@ if (cli === "gh") {
   if (k === "pr view") { const row = pr(); out(Object.fromEntries(val("--json").split(",").filter((f) => f in row).map((f) => [f, row[f]]))); }
   if (k === "pr checks") out([{ name: "ci", state: "SUCCESS", bucket: "pass" }]);
   if (k === "pr merge") { s.merged = true; s.mergedAt = val("--match-head-commit"); out(""); }
-  if (k === "pr ready" && has("--undo")) { if (s.draftFails) fail("draft refused"); s.draft = true; out(""); }
+  if (k === "pr ready") { if (s.draftFails) fail("draft refused"); s.draft = has("--undo"); out(""); }
   if (k === "issue comment" || k === "pr comment") { s.comments.push(body()); out("https://github.com/o/r/issues/7#issuecomment-1\n"); }
 } else {
   const url = "https://gitlab.com/o/r/-/merge_requests/42";
@@ -81,7 +85,7 @@ if (cli === "gh") {
   if (k === "mr create") { s.prBody = val("-d"); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
   if (k === "mr view") out(mr());
   if (k === "mr merge") { s.merged = true; s.mergedAt = val("--sha"); out(""); }
-  if (k === "mr update" && has("--draft")) { if (s.draftFails) fail("draft refused"); s.draft = true; out(""); }
+  if (k === "mr update") { if (s.draftFails) fail("draft refused"); s.draft = has("--draft"); out(""); }
   if (a[0] === "api" && has("POST") && /notes$/.test(a.at(-1))) {
     const i = a.findIndex((x) => x.startsWith("body="));
     const v = a[i].slice("body=".length);

@@ -25,6 +25,7 @@ import path from "node:path";
 import { runWorkLeanVerb } from "../../src/headless/work-lean.ts";
 import { leanStateFile, loadRun } from "../../src/lean/state.ts";
 import type { LeanRun } from "../../src/lean/state.ts";
+import { _resetPiVersionProbe } from "../../src/pi-version-probe.ts";
 import { gitTestEnv } from "./git-test-env.ts";
 import { e2eAgentEndLine } from "./lean-direct-e2e-seats.ts";
 import { writeFakeForge } from "./lean-land-fake-forge.ts";
@@ -48,6 +49,8 @@ export interface AdoptRig {
   /** `.worktrees/lean-<issue>` — the tree the run owns. */
   wt: string;
   forge: ReturnType<typeof writeFakeForge>;
+  /** The stub `pi` every seat answers from; its directory is first on the run's PATH. */
+  piStub: string;
   verb: (argv: string[], env?: Record<string, string | undefined>) => Promise<AdoptDrive>;
   /** `git rev-parse HEAD` in the run's worktree, `""` when no tree is there. */
   wtHead: () => string;
@@ -102,6 +105,20 @@ export async function adoptRig(opts: {
   dirty?: string;
   gateFile?: boolean;
   body?: string;
+  /** Committed at the BASE: the project's `.pi/work.json` (the plain rig commits the bare
+   *  `{version: 1}`, which every start without `--adopt` refuses as a setup fault). */
+  workJson?: string;
+  /** Extra `path → contents` committed at the BASE beside the config — the rows whose gate must
+   *  execute something keep their suite's bytes in the base, where the gate's legs run them. */
+  baseFiles?: Record<string, string>;
+  /** The forge's `issue view` answers this instead of the spec body — a broken read, so a row can
+   *  drive the shape of an issue the run cannot read (the fake forge's own unknown-command refusal
+   *  is the shape a forge failure reaches the run as). */
+  issueFails?: boolean;
+  /** The adopted commit is a MERGE a host made for a conflicted pull request: first parent the pull
+   *  request's old head, second parent the base's newer tip. Origin's branch already holds the
+   *  merge and its pull request is already open, ready for review. */
+  mergedOpenPr?: boolean;
 }): Promise<AdoptRig> {
   const issue = opts.issue ?? 7;
   const root = mkdtempSync(path.join(tmpdir(), "lean-adopt-rig-"));
@@ -110,11 +127,19 @@ export async function adoptRig(opts: {
   mkdirSync(repoRoot, { recursive: true });
   runGit(repoRoot, ["init", "-q", "-b", "main"]);
   mkdirSync(path.join(repoRoot, ".pi"), { recursive: true });
-  writeFileSync(path.join(repoRoot, ".pi", "work.json"), JSON.stringify({ version: 1 }));
+  writeFileSync(
+    path.join(repoRoot, ".pi", "work.json"),
+    opts.workJson ?? JSON.stringify({ version: 1 }),
+  );
+  for (const [rel, text] of Object.entries(opts.baseFiles ?? {})) {
+    const target = path.join(repoRoot, rel);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, text);
+  }
   writeFileSync(path.join(repoRoot, "a.ts"), "export const a = 1;\n");
   runGit(repoRoot, ["add", "-A"]);
   runGit(repoRoot, ["commit", "-q", "-m", "base"]);
-  const baseSha = runGit(repoRoot, ["rev-parse", "HEAD"]);
+  let baseSha = runGit(repoRoot, ["rev-parse", "HEAD"]);
   runGit(repoRoot, ["init", "-q", "--bare", origin]);
   runGit(repoRoot, ["remote", "add", "origin", origin]);
   runGit(repoRoot, ["push", "-q", "origin", "main"]);
@@ -132,6 +157,18 @@ export async function adoptRig(opts: {
     runGit(repoRoot, ["commit", "-q", "-m", `adopted work ${String(i)}`]);
     commits.push(runGit(repoRoot, ["rev-parse", "HEAD"]));
   }
+  if (opts.mergedOpenPr === true) {
+    runGit(repoRoot, ["switch", "-q", "main"]);
+    writeFileSync(path.join(repoRoot, "b.ts"), "export const b = 1;\n");
+    runGit(repoRoot, ["add", "-A"]);
+    runGit(repoRoot, ["commit", "-q", "-m", "the base moves on"]);
+    baseSha = runGit(repoRoot, ["rev-parse", "HEAD"]);
+    runGit(repoRoot, ["push", "-q", "origin", "main"]);
+    runGit(repoRoot, ["switch", "-q", branch]);
+    runGit(repoRoot, ["merge", "-q", "--no-ff", "-m", "merge the base", "main"]);
+    commits.push(runGit(repoRoot, ["rev-parse", "HEAD"]));
+    runGit(repoRoot, ["push", "-q", "origin", branch]);
+  }
   const adoptedHead = commits.at(-1) ?? baseSha;
   runGit(repoRoot, ["switch", "-q", "main"]);
 
@@ -147,8 +184,11 @@ export async function adoptRig(opts: {
 
   const bin = mkdtempSync(path.join(root, "bin-"));
   const forge = writeFakeForge(bin, { origin, branch, issueBody: opts.body ?? ADOPT_SPEC_BODY });
-  // A stub `pi` that answers every seat with a clean RPC line and writes nothing: an adoption run
-  // should never buy a model, and any prompt reaching this stub is visible in `prompts()`.
+  if (opts.issueFails === true) forge.patch({ issueBody: "__issueFails" });
+  if (opts.mergedOpenPr === true) forge.patch({ opened: true });
+  // A stub `pi` that answers every seat with the proof review's clean reply and writes nothing: the
+  // reviewer is the one seat an adoption run buys, and any prompt reaching this stub is visible in
+  // `prompts()`.
   const pi = path.join(bin, "pi-stub");
   writeFileSync(
     pi,
@@ -157,7 +197,7 @@ export async function adoptRig(opts: {
       'if [ "$1" = "--version" ]; then echo 0.0.0; exit 0; fi',
       "IFS= read -r KICKOFF",
       'printf "%s\\n" "$KICKOFF" >> "$ADOPT_BIN/prompts"',
-      `printf '%s\\n' '${e2eAgentEndLine("done")}'`,
+      `printf '%s\\n' '${e2eAgentEndLine("REVIEW: DONE")}'`,
       "while IFS= read -r LINE; do :; done",
       "",
     ].join("\n"),
@@ -193,6 +233,7 @@ export async function adoptRig(opts: {
     commits,
     adoptedHead,
     wt,
+    piStub: pi,
     forge,
     wtHead: () => {
       try {
@@ -234,6 +275,9 @@ export async function adoptRig(opts: {
         stderr += String(chunk);
         return true;
       }) as typeof process.stderr.write;
+      // The binary resolution every child spawn makes is cached per process, so an earlier rig's
+      // stub, deleted with it, would be the one this rig's child ran.
+      _resetPiVersionProbe();
       set(env);
       try {
         const ctx = {
@@ -241,8 +285,15 @@ export async function adoptRig(opts: {
           host: { sendUserMessage: (t: string) => void said.push(t) },
         } as never;
         const out = await runWorkLeanVerb(argv, ctx);
+        // The record of the issue THIS call ran, read from the argv the verb was given — not the
+        // rig's first call's issue: a row that drives a second issue in the same rig reads that
+        // issue's own log back, and a row that reads one issue's record would replay another's.
+        const called = Number.parseInt(argv[0] ?? "", 10);
+        const recordIssue = Number.isInteger(called) && called > 0 ? called : issue;
         const run = (
-          existsSync(leanStateFile(repoRoot, issue)) ? loadRun(repoRoot, issue) : undefined
+          existsSync(leanStateFile(repoRoot, recordIssue))
+            ? loadRun(repoRoot, recordIssue)
+            : undefined
         ) as LeanRun | undefined;
         return {
           code: out.exitCode,
