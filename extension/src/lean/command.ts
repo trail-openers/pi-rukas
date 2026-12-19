@@ -20,7 +20,7 @@ import { bindRefusal } from "../lean-refusal.ts";
 import { startsFresh } from "../lean-refused-tree.ts";
 import { type CycleBudgetMs, flagBudgetMs } from "../work-driver-deadline.ts";
 import { handoffChannel } from "../work-driver-handoff-channel.ts";
-import { LeanAdoptRefusal, adoptCheckDeps, adoptPrecheck } from "./adopt.ts";
+import { LeanAdoptRefusal, adoptCheckDeps, adoptPrecheck, adoptSupersedes } from "./adopt.ts";
 import { ciLandHandlers, publishHandler } from "./command-post-publish.ts";
 import { type HandlerCtx, type LeanHandlers, type RunLeanResult, runLean } from "./engine.ts";
 import { fetchIssueBody } from "./io.ts";
@@ -255,11 +255,14 @@ export async function runWorkLean(
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),
     // `--restart` rides the same under-the-lock seam: a finished record is superseded, an
     // unfinished one refuses (`restartSupersedes`). It is ORed LAST, so a record the existing
-    // stale rules already drop never reaches the restart judgement.
+    // stale rules already drop never reaches the restart judgement. `--adopt` excludes `--restart`
+    // and asks the same question of a record that is not of its head (`adoptSupersedes`).
+    // `startsFresh` is awaited here: a bare promise is truthy, and ends the chain at its own answer.
     isStale: async (run) =>
       bringsSetup(opts, run) ||
-      startsFresh(repoRoot, run, () => fetchIssueBody(repoRoot, issue)) ||
-      restartSupersedes(run, restart),
+      (await startsFresh(repoRoot, run, () => fetchIssueBody(repoRoot, issue))) ||
+      restartSupersedes(run, restart) ||
+      adoptSupersedes(run, adopt),
   });
   return { summary: summarize(result, issue), result };
 }

@@ -19,6 +19,8 @@
 import { execp } from "../exec.ts";
 import { isDoctrineProsePath, isProtectedPath } from "../work-driver-doctrine.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
+import type { LeanRun } from "./state.ts";
+import { isTerminal } from "./state.ts";
 
 /** The worktree the run owns — the one the adoption must find clean, and never reset. */
 export const adoptWorktreePath = (repoRoot: string, issue: number): string =>
@@ -69,7 +71,9 @@ export type AdoptRefusalKind =
   /** The range touches a path the cycle is judged by, or the range could not be read. */
   | "gate-files"
   /** The run's worktree holds bytes no commit does, or its status could not be read. */
-  | "dirty";
+  | "dirty"
+  /** The issue's record is a run still in flight, and not of this head. */
+  | "unfinished";
 
 export type AdoptCheckResult =
   | {
@@ -193,6 +197,23 @@ export async function adoptPrecheck(
       message: `the run's worktree is not clean — an adoption takes commits, not the bytes beside them: ${dirty.slice(0, 400)}`,
     };
   return { ok: true, head };
+}
+
+/**
+ * The adoption arm of the `isStale` question (`command.ts`), asked under the lock with the head the
+ * entry check resolved (#3084). A record of THIS head answers for it: replayed when finished,
+ * resumed when not. Any other record says nothing about the head, so a finished one is dropped and
+ * the adoption starts fresh, and one still in flight refuses: dropping it would discard work its
+ * step log still owes, and resuming it would answer about another head.
+ */
+export function adoptSupersedes(run: LeanRun, head: string | undefined): boolean {
+  if (head === undefined || run.adopt === head) return false;
+  if (isTerminal(run.state)) return true;
+  const of = run.adopt === undefined ? "" : ` of ${run.adopt.slice(0, 12)}`;
+  throw new LeanAdoptRefusal(
+    "unfinished",
+    `--adopt ${head.slice(0, 12)} needs a finished run, but issue ${String(run.issue)} has a run${of} still at ${run.state} — resume it without --adopt, or wait for it to end`,
+  );
 }
 
 /**
