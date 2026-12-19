@@ -97,10 +97,10 @@ Replace `trail-openers/pi-rukas` with the relevant repo (look it up with `git re
 ### Multiple-ticket fallback (GitHub)
 
 ```bash
-gh api repos/trail-openers/pi-rukas/issues -f state=open -f per_page=30 | jq -r '.[] | "\(.number): \(.title)"'
+gh issue list --state open --limit 30 --json number,title --jq '.[] | "\(.number): \(.title)"'
 ```
 
-Avoids `&&` chaining and for-loop+jq pitfalls. Keep `per_page` bounded (≤30) — `gh api` raw JSON has no compression, so unbounded responses cost real context. Note: `permission-guard` refuses commands containing `$(...)` (injection-vector invariant), so build the owner/repo path as a literal in the command rather than via shell substitution.
+Avoids `&&` chaining and for-loop+jq pitfalls. Keep `--limit` bounded (≤30) — raw JSON has no compression, so unbounded responses cost real context. Use the `issue list` verb rather than the REST issues collection: a `-f`/`-F` body flag makes `gh api` POST, so listing through the collection endpoint would file an issue rather than read one, and the issue-creation guard refuses it. Note: `permission-guard` refuses commands containing `$(...)` (injection-vector invariant), so build the owner/repo path as a literal in the command rather than via shell substitution.
 
 ### GitLab ticket reading
 

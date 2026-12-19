@@ -102,6 +102,11 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   flag("ALLOW_DESTRUCTIVE_GIT", false),
   flag("ALLOW_DEVELOPER_PUSH", false),
   flag("ALLOW_DIRECT_ISSUE_CREATE", false),
+  // The REST half of the issue-creation guard on its own: `gh api` / `glab api` writes to
+  // the issue collection are refused while `gh issue create` stays refused. The sibling
+  // above opens both doors, so this one exists to arm half the guard for a run that
+  // needs the collection endpoint and nothing else.
+  flag("ALLOW_DIRECT_ISSUE_REST", false),
   // #2797 — a child's bash call that runs the headless driver is refused by the
   // mode-independent headless-driver guard; `1` registers no hook, for an
   // operator who needs a driver started from a helper of their own.
