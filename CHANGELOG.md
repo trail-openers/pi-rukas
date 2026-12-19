@@ -8,6 +8,14 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.0.8](https://github.com/trail-openers/pi-rukas/compare/v2.0.7...v2.0.8) (2026-12-19)
+
+
+### Bug Fixes
+
+* **lean:** --restart and --adopt no longer replay a finished run ([#3087](https://github.com/trail-openers/pi-rukas/issues/3087)) ([311a9bb](https://github.com/trail-openers/pi-rukas/commit/311a9bb40804423056e67bcded7f4a12c6adfbd2))
+* **lean:** review an adopted head again, and let it land ([#3085](https://github.com/trail-openers/pi-rukas/issues/3085)) ([8f92773](https://github.com/trail-openers/pi-rukas/commit/8f9277304b373424f52872330d165d80eb8baa55))
+
 ## [2.0.7](https://github.com/trail-openers/pi-rukas/compare/v2.0.6...v2.0.7) (2026-12-18)
 
 
