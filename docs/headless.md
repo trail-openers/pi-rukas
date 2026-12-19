@@ -809,6 +809,8 @@ What the entry check accepts, and refuses closed **before a record is written** 
 - **No caller test commands ride an adoption**: `--verify-full`, `--verify-test`, `--verify-roster`, `--test-dir` and `--test-glob` steer the BUILD (`direct`'s gate), and an adoption has no build — the head it adopts is the head the CI tier runs. The combination is refused at exit 40 (`bad-arguments`).
 - **`--unprepared draft` does not ride an adoption either**: the draft mode excuses a build the run never verified, and an adoption builds nothing — its head is judged by the gate the run itself executes. `--unprepared` with `--adopt` is refused at exit 40 (`bad-arguments`).
 
+**An issue that already has a run on record in this clone** (#3084): a record of the same commit answers for it, replayed when the run is finished and resumed when it is not. A finished run of anything else (another adopted commit, or a built head) is superseded, as `--restart` supersedes it, and the adoption runs fresh. The earlier run's pull request is usually still open, and the publish step does not rewrite a branch under review: push the newer commit to that branch first. A run of anything else that has not finished is refused at exit 40, and its record is left as it was: resume it without `--adopt`, or wait for it to end.
+
 Adoption changes no permission: the run reviews, gates and lands the adopted head by the ordinary rules (`PI_ENSEMBLE_LEAN_DIRECT_LAND`, the certificate, the CI tier), and its host line names the adoption (`— adopted existing head <sha>`).
 
 The caps (each has a row in [troubleshooting.md](troubleshooting.md)):
