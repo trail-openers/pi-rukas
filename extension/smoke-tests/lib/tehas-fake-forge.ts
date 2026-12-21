@@ -32,6 +32,8 @@ export interface TehasReplayRow {
   flags?: string[];
   /** The exact bytes the CLI prints on stdout — usually a `tehasOkText`/`tehasFailText` envelope. */
   stdout: string;
+  /** The exact bytes the CLI prints on stderr — a failing row's one line. */
+  stderr?: string;
   /** The summary exit code the row names (default 0). */
   exit?: number;
 }

@@ -12,6 +12,7 @@
  *
  * Run: cd extension && bun run smoke-tests/test-tehas-forge-mapping.ts
  */
+import { FORGE_LIST_LIMIT } from "../src/forge-commands.ts";
 import type { ForgeDetection } from "../src/forge-detect.ts";
 import { overflowMarker } from "../src/forge-overflow.ts";
 import { createTehasForge } from "../src/forge-tehas.ts";
@@ -119,9 +120,17 @@ async function main(): Promise<void> {
     const rows = await forge.issueList({ state: "open" });
     assert(rows.length === 2, `rows: ${String(rows.length)}`);
     assert(rows[1]?.state === "CLOSED", `row 2 state: ${String(rows[1]?.state)}`);
-    assert(argvs[0]?.includes("--state"), `--state: ${JSON.stringify(argvs[0])}`);
-    assert(argvs[0]?.includes("open"), `state value: ${JSON.stringify(argvs[0])}`);
-    assert(argvs[0]?.includes("100"), `limit: ${JSON.stringify(argvs[0])}`);
+    const argv = argvs[0] ?? [];
+    const stateAt = argv.indexOf("--state");
+    assert(
+      stateAt >= 0 && argv[stateAt + 1] === "open",
+      `--state and its value are adjacent, not loose tokens: ${JSON.stringify(argv)}`,
+    );
+    const limitAt = argv.indexOf("--limit");
+    assert(
+      limitAt >= 0 && argv[limitAt + 1] === String(FORGE_LIST_LIMIT),
+      `--limit and the page size are adjacent, not loose tokens: ${JSON.stringify(argv)}`,
+    );
   });
 
   await check("issueListRaw answers the WHOLE envelope text, more flag and all", async () => {
@@ -145,7 +154,16 @@ async function main(): Promise<void> {
     const argv = argvs[0] ?? [];
     assert(argv[0] === "blueprint" && argv[1] === "search", `noun/verb: ${JSON.stringify(argv)}`);
     assert(argv[2] === "widget", `words are one token: ${JSON.stringify(argv)}`);
-    assert(argv.includes("all"), `--state all: ${JSON.stringify(argv)}`);
+    const stateAt = argv.indexOf("--state");
+    assert(
+      stateAt >= 0 && argv[stateAt + 1] === "all",
+      `--state and its value are adjacent, not loose tokens: ${JSON.stringify(argv)}`,
+    );
+    const limitAt = argv.indexOf("--limit");
+    assert(
+      limitAt >= 0 && argv[limitAt + 1] === String(FORGE_LIST_LIMIT),
+      `--limit and the page size are adjacent, not loose tokens: ${JSON.stringify(argv)}`,
+    );
   });
 
   await check("issueSearchRaw answers the whole envelope text", async () => {

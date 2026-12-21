@@ -45,6 +45,16 @@ const HELD: Array<[string, string]> = [
   // shape, and a tehas merge behind a shell keeps the `not-a-forge-command` hold.
   ["tehas-forge change close 17 --why merge", "not-pr-merge"],
   ["bash -c 'tehas-forge change merge 17'", "not-a-forge-command"],
+  // The tehas verb pair fires for the trigger even when the CLI runs under
+  // another name (a `tf` symlink or wrapper): behind a shell the command
+  // word cannot be excused, so this is the bare-text proof that
+  // `change merge` pairs the way `pr merge` does. The non-pairs
+  // (`changelog merge`, `change the merge`) are the NOT_MERGES rows in
+  // lib/merge-allowlist-non-merges.ts.
+  ["bash -c 'tf change merge 7 --how squash --json --forge 1'", "not-a-forge-command"],
+  // A tehas creation is exempt as a read only when its prose is not inline:
+  // an inline `--body` spelling a merge holds, exactly like `gh pr create`.
+  ['tehas-forge blueprint create --title x --body "please merge"', "not-pr-merge"],
 ];
 for (const [cmd, code] of HELD) {
   const m = readMergeCommand(cmd);

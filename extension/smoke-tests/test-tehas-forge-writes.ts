@@ -10,13 +10,20 @@
  * comment answers with the stored URL the envelope names — or the whole
  * envelope text when it does not. The PATH tier repeats the merge argv on a
  * real spawn (`test-tehas-forge-argv.ts`); the head-moved classification is
- * `test-tehas-forge-errors.ts`.
+ * `test-tehas-forge-errors.ts`. The public-only gate is observed firing here
+ * too: over a public target with a scratch denylist, every publish surface
+ * refuses a denylisted term before a single exec runs.
  *
  * Run: cd extension && bun run smoke-tests/test-tehas-forge-writes.ts
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ForgeDetection } from "../src/forge-detect.ts";
 import { createTehasForge } from "../src/forge-tehas.ts";
+import { resetVisibilityCacheForTests } from "../src/public-hygiene-visibility.ts";
 import { ghDetection } from "./forge-fixtures.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
 import { mkTehasExec, tehasOkText } from "./lib/tehas-fake-forge.ts";
 
@@ -41,7 +48,7 @@ const PR = {
   base_ref_name: "main",
 };
 
-/** Stubbed private: the public gate's `gh` lookup is the gh/glab adapter's path, not this backend's. */
+/** Stubbed private so the argv cases' text reaches the fake untouched; the public-gate case below drives the real check. */
 const visibility = async () => true;
 
 async function refused(fn: () => Promise<unknown>): Promise<Error & Record<string, unknown>> {
@@ -240,6 +247,64 @@ async function main(): Promise<void> {
         `refusal names the guard: ${err.message.slice(0, 120)}`,
       );
       assert(calls.length === 0, `no exec happened: ${JSON.stringify(calls)}`);
+    },
+  );
+
+  await check(
+    "the public gate fires on every write surface: a denylisted term is refused before any exec",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "tehas-writes-gate-"));
+      const denylistPath = join(dir, "denylist");
+      const TERM = "zebra-fleet-token";
+      writeFileSync(denylistPath, `# operator list\n${TERM}\n`, "utf8");
+      try {
+        // The argv cases above answered the resolver private for this slug; the
+        // process-wide visibility cache must forget that for the public answer
+        // to reach the check.
+        resetVisibilityCacheForTests();
+        const { fn, calls } = mkTehasExec({});
+        const forge = createTehasForge(det, { visibility: async () => false, execFn: fn });
+        const dirty = `a body naming ${TERM}`;
+        const surfaces: Array<{ label: string; run: () => Promise<unknown> }> = [
+          { label: "issue title", run: () => forge.issueCreate(`plan for ${TERM}`, "clean body") },
+          { label: "issue body (create)", run: () => forge.issueCreate("clean title", dirty) },
+          { label: "issue body (edit)", run: () => forge.issueEdit(42, dirty) },
+          { label: "issue comment", run: () => forge.issueComment(42, dirty) },
+          {
+            label: "pull request title",
+            run: () => forge.prCreate(`PR for ${TERM}`, "feature/issue-17-x", "clean body"),
+          },
+          {
+            label: "pull request body",
+            run: () => forge.prCreate("clean title", "feature/issue-17-x", dirty),
+          },
+          { label: "pull request comment", run: () => forge.prComment(17, dirty) },
+          {
+            label: "merge commit subject",
+            run: () => forge.prMerge(17, OID, "squash", `feat: lands ${TERM}`),
+          },
+        ];
+        await withEnv({ PI_ENSEMBLE_PUBLIC_DENYLIST: denylistPath }, async () => {
+          for (const w of surfaces) {
+            const err = await refused(w.run);
+            assert(
+              err.publicHygiene === true,
+              `${w.label}: the refusal is the public-hygiene one, not some other error: ${err.name}: ${err.message.slice(0, 120)}`,
+            );
+            assert(
+              err.message.includes("denylist line 2"),
+              `${w.label}: the refusal names the denylist line: ${err.message.slice(0, 160)}`,
+            );
+          }
+        });
+        assert(
+          calls.length === 0,
+          `every refusal stopped before any tehas-forge exec: ${JSON.stringify(calls)}`,
+        );
+      } finally {
+        resetVisibilityCacheForTests();
+        rmSync(dir, { recursive: true, force: true });
+      }
     },
   );
 

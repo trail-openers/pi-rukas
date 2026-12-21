@@ -52,6 +52,24 @@ export const NOT_MERGES: string[] = [
   'gh pr create --title "refuse merge shapes" --body-file x.md',
   "gh issue create --title 'merge the thing' --body-file b.md",
   "gh pr create --title x",
+  // The tehas reads are inert exactly as their gh twins: the merge word in a
+  // `--head` pattern, a title or a read-command NAME (`code merge-ways`
+  // asks how a change may land) is prose (the pairs: READ_ONLY_TEHAS in
+  // merge-command-gh-pair.ts). The tehas MERGE still fires — it is an
+  // accepted row in merge-allowlist-tehas.ts, never a member of this table.
+  "tehas-forge change list --head fix/merge-x --json --forge 1",
+  "tehas-forge code merge-ways 17 --json --forge 1",
+  "tehas-forge blueprint create --title \"merge policy\" --body-file b.md",
+  "tehas-forge ticket view 3 --title merge-triage --json --forge 1",
+  // `change merge` is a VERB_PAIR for the trigger, with the same false-
+  // positive discipline as `pr merge`: a word merely CONTAINING `change`, or
+  // words merely ADJACENT to `merge`, do not pair. The `bash -c` forms pin
+  // it where the trigger alone decides the verdict — an excused plain
+  // command would answer `none` whatever the pattern matched.
+  "echo changelog merge",
+  "git commit -m \"change the merge\"",
+  "bash -c 'changelog merge --style classic'",
+  "bash -c 'echo change the merge'",
   "",
 ];
 

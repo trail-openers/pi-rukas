@@ -13,10 +13,14 @@
  * an in-process fake; here `execFn` is left at production's `execp` so a
  * fake executor can never hide an argv-dropping regression. `visibility` is
  * stubbed so the public-hygiene gate never dials a real `gh` (the offline
- * loop records — and reds — any real forge CLI call).
+ * loop records — and reds — any real forge CLI call). A row that names an
+ * exit code and a stderr line but no envelope proves the shim replays its
+ * row exits through the real rejection route — classification from the code
+ * alone (signed-out on exit 4) is then a transport fact, not a fake courtesy.
  *
  * Run: cd extension && bun run smoke-tests/test-tehas-forge-argv.ts
  */
+import { FORGE_LIST_LIMIT } from "../src/forge-commands.ts";
 import type { ForgeDetection } from "../src/forge-detect.ts";
 import { createTehasForge } from "../src/forge-tehas.ts";
 import { createForge } from "../src/forge.ts";
@@ -194,6 +198,77 @@ async function main(): Promise<void> {
             if (e instanceof Error)
               assert(e.message.includes("not found"), `sentence: ${e.message.slice(0, 80)}`);
           }
+        });
+      } finally {
+        fake.cleanup();
+      }
+    },
+  );
+
+  await check(
+    "the three list reads carry --limit with its value ADJACENT — a pair, not two loose tokens",
+    async () => {
+      const fake = mkTehasFake([
+        { key: "ticket recent", stdout: tehasOkText({ tickets: [] }) },
+        { key: "blueprint search", stdout: tehasOkText({ issues: [] }) },
+        { key: "change list", stdout: tehasOkText({ changes: [] }) },
+      ]);
+      try {
+        await withEnv(fake.env, async () => {
+          const forge = createTehasForge(det, { visibility });
+          await forge.issueListRaw();
+          await forge.issueSearchRaw("widget");
+          await forge.prListRaw();
+          const calls = fake.calls();
+          assert(calls.length === 3, `three list reads ran: ${JSON.stringify(calls)}`);
+          for (const [i, nounVerb] of [
+            "ticket recent",
+            "blueprint search",
+            "change list",
+          ].entries()) {
+            const argv = calls[i]?.argv ?? [];
+            const at = argv.indexOf("--limit");
+            assert(
+              at >= 0 && argv[at + 1] === String(FORGE_LIST_LIMIT),
+              `${nounVerb}: --limit ${FORGE_LIST_LIMIT} must be one adjacent pair, not two loose tokens: ${JSON.stringify(argv)}`,
+            );
+          }
+        });
+      } finally {
+        fake.cleanup();
+      }
+    },
+  );
+
+  await check(
+    "a row exit with no envelope arrives classified by its code alone, through the real execp rejection",
+    async () => {
+      const fake = mkTehasFake([
+        { key: "run view 901", stdout: "", exit: 4, stderr: "sign in first\n" },
+      ]);
+      try {
+        await withEnv(fake.env, async () => {
+          const forge = createTehasForge(det, { visibility });
+          try {
+            await forge.ciRun(901);
+            throw new Error("expected a refusal");
+          } catch (e) {
+            assert(
+              e instanceof Error && (e as Error & { kind?: string }).kind === "signed-out",
+              `the exit code alone classifies the refusal: ${e instanceof Error ? e.message : String(e)}`,
+            );
+            if (e instanceof Error) {
+              assert(
+                (e as Error & { exitCode?: number }).exitCode === 4,
+                "the summary exit rides along",
+              );
+              assert(
+                e.message.includes("sign in first"),
+                `the stderr line arrives over the real pipe: ${e.message.slice(0, 140)}`,
+              );
+            }
+          }
+          assert(fake.calls().length === 1, "the call reached the CLI");
         });
       } finally {
         fake.cleanup();

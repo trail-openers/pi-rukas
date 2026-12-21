@@ -19,10 +19,11 @@
  *      `none` as a short one would. The bound holds merge-bearing text, not
  *      long text.
  *
- *   0b. READ-ONLY GH. A command lexing as ONE simple command whose words are
- *      `gh` + a genuine read (or a creation with no inline body) is not a
- *      merge, whatever merge words its titles or searches carry —
- *      `READ_ONLY_GH` is the list, `BODY_FLAGS` the creation split. The noun
+ *   0b. READ-ONLY FORGE. A command lexing as ONE simple command whose words
+ *      are `gh` (or `tehas-forge`) + a genuine read (or a creation with no
+ *      inline body) is not a merge, whatever merge words its titles or
+ *      searches carry — `READ_ONLY_GH` and `READ_ONLY_TEHAS` are the lists,
+ *      `BODY_FLAGS` the creation split. The noun
  *      and verb are matched EXACTLY (#1431 round 3): `gh label create` merely
  *      contains the word `create`, and it mutates the forge, so it is not
  *      `pr create` and it is not exempt.
@@ -39,7 +40,7 @@
  *
  *        gh          [-R|--repo OWNER/REPO | --repo=OWNER/REPO] pr merge [N] [FLAGS]
  *        glab        [-R|--repo GROUP/…/REPO]                mr merge [N] [FLAGS]
- *        tehas-forge [-R|--repo OWNER/REPO]                  change merge [N] [FLAGS]
+ *        tehas-forge [-R|--repo|--project OWNER/REPO]        change merge [N] [FLAGS]
  *
  *      Words are split on blanks; quotes are removed as bash removes them.
  *      Outside single quotes the text may not contain any shell
@@ -60,6 +61,7 @@
  */
 
 import { unwrapMergeTimeout } from "./merge-command-classify.ts";
+import { READ_ONLY_TEHAS, tehasPair } from "./merge-command-gh-pair.ts";
 import { isCommandWordExempt } from "./merge-command-word.ts";
 import { READ_ONLY_GH } from "./merge-command-words.ts";
 import { type ForgeGrammar, GH, GLAB, TEHAS } from "./merge-grammars.ts";
@@ -152,7 +154,9 @@ function repoAt(
   i: number,
 ): { span: number; repo: string } | undefined {
   const w = words[i] ?? "";
-  if (w === "-R" || w === "--repo") return { span: 2, repo: words[i + 1] ?? "" };
+  if (w === "-R" || w === "--repo" || (g.projectFlag !== undefined && w === g.projectFlag)) {
+    return { span: 2, repo: words[i + 1] ?? "" };
+  }
   if (g.repoEq && w.startsWith("--repo=")) return { span: 1, repo: w.slice("--repo=".length) };
   return undefined;
 }
@@ -305,21 +309,45 @@ function isCreationWithBody(words: string[]): boolean {
   return words.some(isBodyFlag);
 }
 
-/** Whether the words are one of the known read-only or creating gh subcommands. */
-function isReadOnlyGh(words: string[]): boolean {
-  if (words[0] !== "gh") return false;
-  if (isCreationWithBody(words)) return false;
-  const [, noun = "", verb = ""] = words;
-  // `search` is exempt whatever it searches — every subcommand is a read. It
-  // is matched by noun ALONE, so a search that spells its own subcommand as an
-  // empty argument (`gh search "" merge`) cannot dodge the exemption by
-  // shifting the verb slot.
-  if (noun === "search") return true;
-  // #1431 round 3 — EXACT pair, never a substring: `${noun} ${verb}` is built
-  // from the two words bash would dispatch on, so `gh release create` (which
-  // contains `create`) and a plugin verb of that shape answer `false` here and
-  // reach the grammar like any other mutating command.
-  return READ_ONLY_GH.has(`${noun} ${verb}`);
+/**
+ * The tehas creations exempt as reads when their prose is not inline: the
+ * twin of gh's `pr create` / `issue create` (see `isCreationWithBody`).
+ */
+const TEHAS_CREATION_PAIRS = new Set(["blueprint create", "change create"]);
+
+/** Whether the words are one of the known read-only or creating forge subcommands. */
+function isReadOnlyForgeRead(words: string[]): boolean {
+  if (words[0] === GH.tool) {
+    if (isCreationWithBody(words)) return false;
+    const [, noun = "", verb = ""] = words;
+    // `search` is exempt whatever it searches — every subcommand is a read. It
+    // is matched by noun ALONE, so a search that spells its own subcommand as an
+    // empty argument (`gh search "" merge`) cannot dodge the exemption by
+    // shifting the verb slot.
+    if (noun === "search") return true;
+    // #1431 round 3 — EXACT pair, never a substring: `${noun} ${verb}` is built
+    // from the two words bash would dispatch on, so `gh release create` (which
+    // contains `create`) and a plugin verb of that shape answer `false` here and
+    // reach the grammar like any other mutating command.
+    return READ_ONLY_GH.has(`${noun} ${verb}`);
+  }
+  if (words[0] === TEHAS.tool) {
+    // The pair is read positionally past the CLI's repo selectors, so a read
+    // under `-R`/`--repo`/`--project` is excused exactly as its bare form is.
+    const pair = tehasPair(words);
+    // A creation is exempt only when no INLINE body carries a merge word —
+    // the same `isBodyFlag` discipline that costs a `gh pr create` its
+    // exemption: `--body` is text the agent typed and reaches the forge
+    // verbatim, while `--body-file` (the guard's documented remedy) and a
+    // bare creation stay exempt.
+    if (TEHAS_CREATION_PAIRS.has(pair)) return !words.some(isBodyFlag);
+    // The reads are the CLI's own read surface; the merge verb (`change
+    // merge`) is absent, so a tehas merge never reaches the grammar through
+    // here. `code merge-ways` names the merge word inside a READ (the ways a
+    // change may land) and is exempt by that exact pair name.
+    return READ_ONLY_TEHAS.has(pair);
+  }
+  return false;
 }
 
 /** Classify a bash command for the merge guard. Linear in the command length. */
@@ -379,7 +407,7 @@ function classify(command: string, inChain: boolean): MergeCommand {
   const bounded = analysisBound(command);
   if (bounded !== undefined) return bounded;
   const lexed = lex(command);
-  if ("words" in lexed && isReadOnlyGh(lexed.words)) return { kind: "none" };
+  if ("words" in lexed && isReadOnlyForgeRead(lexed.words)) return { kind: "none" };
   const trigger = triggerCode(command);
   if (trigger === undefined) return { kind: "none" };
   // #2390 — a merge word in an ARGUMENT is not a merge. Once the trigger has
@@ -407,9 +435,12 @@ function classify(command: string, inChain: boolean): MergeCommand {
   }
   const words = lexed.words;
   // A tehas merge classifies {kind:"merge", forge:"github"}: the code-host
-  // backend speaks `change merge` into the same project namespace, and the
-  // container's `gh` is a link to tehas-forge, so the guard's gh-side target
-  // reads stay valid for it (see merge-grammars.ts for the table).
+  // backend speaks `change merge` into the same github-style `owner/repo`
+  // project namespace. The guard's target read runs against the repo the
+  // grammar records — its own project when no selector is given, the named
+  // project when the command carries `-R`/`--repo`/`--project` — so a
+  // command naming a foreign project is checked, and fails, against that
+  // one (the table and its reason: merge-grammars.ts).
   const g =
     words[0] === GH.tool
       ? GH

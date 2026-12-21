@@ -8,11 +8,13 @@
  * the envelope on stdout) and the resolved-exec route (an envelope that says
  * `ok:false` on exit 0). One case per exit: 0 ok-but-refused-by-envelope,
  * 1 not-found / conflict(head-moved) / refused, 2 unread (never empty),
- * 4 signed-out, 64 usage, 69 retryable, 74 read-before-retry, 75 spent
- * (ciWatch keeps waiting, ciRun says retry after), 77 forbidden, 78 not
- * backed by this forge. The contract major is the one field that decides
- * whether anything below it can be trusted: a foreign major is a refusal
- * that names it, never a parse.
+ * 4 signed-out, 64 usage, 69 retryable (unavailable, not sent), 74
+ * read-before-retry (unavailable, maybe sent), 75 spent (ciWatch keeps
+ * waiting, ciRun says retry after), 77 forbidden, 78 not backed by this
+ * forge — and a watch on any NON-spent refusal rejects with it on the first
+ * poll rather than waiting out the cap. The contract major is the one field
+ * that decides whether anything below it can be trusted: a foreign major is
+ * a refusal that names it, never a parse.
  *
  * Run: cd extension && bun run smoke-tests/test-tehas-forge-errors.ts
  */
@@ -183,8 +185,8 @@ async function main(): Promise<void> {
       forgeOver({ "blueprint create": { code: 69, stderr: "not sent" } }).issueCreate("t", "b"),
     );
     assert(
-      notSent.message.includes("safe to retry"),
-      `69 sentence: ${notSent.message.slice(0, 140)}`,
+      notSent.kind === "unavailable" && notSent.message.includes("safe to retry"),
+      `69 kind/sentence: ${String(notSent.kind)} / ${notSent.message.slice(0, 140)}`,
     );
     const maybeSent = await refused(() =>
       forgeOver({ "blueprint create": { code: 74, stderr: "connection dropped" } }).issueCreate(
@@ -193,8 +195,9 @@ async function main(): Promise<void> {
       ),
     );
     assert(
-      maybeSent.message.includes("read the forge back before retrying"),
-      `74 sentence: ${maybeSent.message.slice(0, 160)}`,
+      maybeSent.kind === "unavailable" &&
+        maybeSent.message.includes("read the forge back before retrying"),
+      `74 kind/sentence: ${String(maybeSent.kind)} / ${maybeSent.message.slice(0, 160)}`,
     );
   });
 
@@ -229,6 +232,35 @@ async function main(): Promise<void> {
       `a spent answer keeps the watch polling, it does not fail it: sleeps=${String(sleeps)}`,
     );
   });
+
+  await check(
+    "ciWatch REJECTS a non-spent refusal (exit 4 signed-out) on the first poll, never waits out the cap",
+    async () => {
+      const { fn } = mkTehasExec({ "run view 901": { code: 4, stderr: "sign in first" } });
+      const forge = createTehasForge(det, { execFn: fn });
+      let clock = 0;
+      let sleeps = 0;
+      const err = await refused(() =>
+        forge.ciWatch(901, {
+          pollMs: 1000,
+          timeoutMs: 30_000,
+          now: () => clock,
+          sleep: async (ms) => {
+            sleeps += 1;
+            clock += ms;
+          },
+        }),
+      );
+      assert(
+        err.kind === "signed-out" && err.exitCode === 4,
+        `the watch rejects with the refusal: ${String(err.kind)}/${String(err.exitCode)} ${err.message.slice(0, 120)}`,
+      );
+      assert(
+        sleeps === 0 && clock === 0,
+        `rejected on the first poll, not polled toward the cap: sleeps=${String(sleeps)} clock=${String(clock)}`,
+      );
+    },
+  );
 
   await check("exit 77 forbidden names the read-only/scope/other-project meanings", async () => {
     const err = await refused(() =>

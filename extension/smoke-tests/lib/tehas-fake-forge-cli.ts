@@ -9,10 +9,13 @@
  * are the tokens the adapter built, never a shell-joined string. Every call
  * appends its received argv (plus the bytes behind `--body-file`, when one
  * was passed, so a write conformance case can name what the CLI actually
- * carried) to a JSONL log. One recorded row answers: exactly one envelope on
- * stdout and the exit code the row names — the native face's one-envelope
- * contract, success and failure alike. A call no row answers exits 9 with
- * one stderr line: a new production call is seen, never silently swallowed.
+ * carried) to a JSONL log. One recorded row answers with the bytes and code
+ * it names — stdout, an optional stderr line, and the exit code — so a row
+ * can be envelope-less, carrying only a stderr line and a summary exit: the
+ * exit codes the native face answers on by their code alone are replayed
+ * through the real transport, never flattened to success. A call no row
+ * answers exits 9 with one stderr line: a new production call is seen, never
+ * silently swallowed.
  */
 import { appendFileSync, readFileSync } from "node:fs";
 
@@ -33,6 +36,7 @@ interface Row {
   key: string;
   flags?: string[];
   stdout: string;
+  stderr?: string;
   exit?: number;
 }
 
@@ -55,5 +59,6 @@ candidates.sort(
     (b.flags?.length ?? 0) - (a.flags?.length ?? 0),
 );
 const row = candidates[0] as Row;
+if (row.stderr !== undefined) process.stderr.write(row.stderr);
 process.stdout.write(row.stdout);
 process.exit(row.exit ?? 0);

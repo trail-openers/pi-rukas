@@ -27,6 +27,14 @@ export interface ForgeGrammar {
   valued: ReadonlySet<string>;
   /** Whether `--repo=VALUE` is accepted. */
   repoEq: boolean;
+  /**
+   * A repo-selector flag this CLI takes in addition to `-R`/`--repo`, in its
+   * spaced valued form only: its value is recorded as the merge's repo, so
+   * the guard's target read executes against the named project (tehas-forge:
+   * `--project OWNER/REPO`). A glued `--flag=` form is not a selector — the
+   * CLI's own spelling is spaced, and the grammar refuses the glued form.
+   */
+  projectFlag?: string;
   /** A flag every merge must carry (the deferred-merge opt-out, glab). */
   requiredFlag?: string;
 }
@@ -88,17 +96,24 @@ export const GLAB: ForgeGrammar = {
 };
 
 // The tehas code-host backend merges with `tehas-forge change merge`. Its
-// project is a github-style `owner/repo` and the container's `gh` is a link to
-// tehas-forge, so a tehas merge classifies as `github` and the guard's gh-side
-// target reads (merge-target.ts) keep working unchanged. The CLI has no
-// deferred-merge form to opt out of, so no requiredFlag, and it takes a repo
-// only as `-R`/`--repo VALUE` — never glued `--repo=`.
+// project is a github-style `owner/repo`, so a tehas merge classifies as
+// `github` and shares the gh-side target reads (merge-target.ts): the guard
+// executes its target read against the project the command SELECTS —
+// `-R`/`--repo`, or the CLI's own `--project`, both recorded as the repo —
+// so a command naming a foreign project fails closed at that read rather
+// than being checked against the container's own PR. A foreign project is
+// refused there by whoever answers the read (an unknown repo, or the tehas
+// host's own project refusal); trusting that refusal is the host contract,
+// not this table's claim. The CLI has no deferred-merge form to opt out of,
+// so no requiredFlag, and it takes a repo only as a spaced `-R`/`--repo`/
+// `--project` VALUE — never a glued `--repo=` or `--project=`.
 export const TEHAS: ForgeGrammar = {
   forge: "github",
   tool: "tehas-forge",
   noun: "change",
   repoSegments: 2,
   bool: new Set(["--squash", "--merge", "--rebase", "--delete-branch", "--json"]),
-  valued: new Set(["--subject", "--head-commit", "--how", "--forge", "--project"]),
+  valued: new Set(["--subject", "--head-commit", "--how", "--forge"]),
   repoEq: false,
+  projectFlag: "--project",
 };

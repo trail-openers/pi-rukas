@@ -185,9 +185,16 @@ export function tehasIssueMethods(deps: TehasIssueDeps) {
       const issue = mapTehasIssue(data, ctx);
       // Labels are the ticket's half of the issue: `ticket mark KEY M` per
       // label, where on GitHub the ticket KEY is the issue number itself.
+      // A mark failure after the create is a compound-step refusal, not the
+      // mark's own: the generic retry sentence on a mark refusal points at a
+      // fresh create, which would file a duplicate blueprint.
       const labels = fileOpts?.labels ?? [];
-      for (const label of labels) {
-        await runEnvelope(ticketMarkCmd(issue.number, label), "ticket mark");
+      for (const [i, label] of labels.entries()) {
+        try {
+          await runEnvelope(ticketMarkCmd(issue.number, label), "ticket mark");
+        } catch (err) {
+          throw partialMarksRefusal(issue.number, labels.slice(i), err);
+        }
       }
       return { ...issue, labels: labels.map(toMarkLabel) };
     },
@@ -216,6 +223,29 @@ export function tehasIssueMethods(deps: TehasIssueDeps) {
 /** A mark name → NormalizedLabel: tehas marks are keyed by name, no id/color. */
 function toMarkLabel(name: string): NormalizedLabel {
   return { name, id: undefined, color: undefined, description: undefined };
+}
+
+/**
+ * The refusal for a create whose marks did not all land. A plain mark failure
+ * carries its own retry instruction, which for this compound step points the
+ * caller back at `issueCreate` and files a duplicate blueprint — so the
+ * refusal replaces it: it names the created number, lists the labels that are
+ * missing, and says in place of the retry sentence to mark the existing issue
+ * instead of creating again. The mark failure's kind and exit code stay
+ * visible on the error; its own message is not quoted, because that message
+ * is the instruction this refusal overrides.
+ */
+function partialMarksRefusal(number: number, pending: string[], err: unknown): TehasForgeError {
+  const source = err instanceof TehasForgeError ? err : undefined;
+  const kind = source?.kind ?? "unavailable";
+  const origin = `${kind}${source?.exitCode === undefined ? "" : ` exit ${String(source.exitCode)}`}`;
+  const missing = pending.map((label) => `"${label}"`).join(", ");
+  return new TehasForgeError(
+    kind,
+    `tehas-forge ticket mark: issue ${String(number)} was created but ${pending.length === 1 ? "label" : "labels"} ${missing} did not land (${origin}) — do not create again — mark the existing issue instead: run \`ticket mark ${String(number)} <label>\` for each missing label`,
+    source?.detail,
+    source?.exitCode,
+  );
 }
 
 /** The author of a blueprint record: the mechanical form names it plainly. */
