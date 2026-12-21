@@ -19,6 +19,21 @@
  * carries no numeric code and stays the caller's plain tooling refusal.
  */
 
+/**
+ * Is `err` gh's answer that the PR has no checks? `gh pr checks` never prints `[]`
+ * for an empty board: it exits 1 with nothing on stdout and this sentence on stderr,
+ * `--json` or not. It is an answer about the PR, so a caller reads it as zero rows
+ * (and refuses on them) instead of reporting a broken gh. Any other exit 1 is not it.
+ */
+export function isGhNoChecks(err: unknown): boolean {
+  const e = err as { code?: unknown; stdout?: unknown; stderr?: unknown } | null;
+  return (
+    e?.code === 1 &&
+    String(e.stdout ?? "").trim() === "" &&
+    /^no checks reported on the '/m.test(String(e.stderr ?? ""))
+  );
+}
+
 /** The version probe. Callers that decorate every argv (the merge guard's `-R`) exempt it. */
 export const GH_VERSION_CMD = "gh --version";
 

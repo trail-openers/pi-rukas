@@ -7,6 +7,9 @@
  * the adapter's `prChecks` and lean's ci tier — and none may produce a pass.
  * A failure that is not gh's own unknown-flag answer (a kill) keeps the plain
  * tooling refusal, and a probe that cannot answer reports the version unknown.
+ *
+ * gh's other exit-1 answer on this argv, a PR with no checks, is a verdict about
+ * the PR and not a tooling failure: still refused, and refused in those words.
  */
 
 import { prChecksCmd } from "../src/forge-commands.ts";
@@ -111,6 +114,37 @@ const kill = await gatherMergeEvidence(oldGh("ok", killed), "/r", PR, "github");
 assert(
   !kill.ok && kill.failureKind === "tooling" && !(kill.reason ?? "").includes("does not accept"),
   `a kill with no exit code stays the plain tooling refusal (${kill.reason})`,
+);
+
+/** gh's exit 1 on `pr checks` with an empty stdout and `stderr` as given. */
+const exit1 = (stderr: string) =>
+  Object.assign(new Error(`Command failed: ${CMD}\n${stderr}`), { code: 1, stdout: "", stderr });
+const NO_CHECKS = "no checks reported on the 'feature/x' branch\n";
+
+const empty = await gatherMergeEvidence(oldGh("ok", exit1(NO_CHECKS)), "/r", PR, "github");
+assert(
+  !empty.ok &&
+    empty.failureKind === undefined &&
+    (empty.reason ?? "").startsWith("no checks reported"),
+  `gatherer: a PR with no checks is refused as that, not as tooling (${empty.reason})`,
+);
+
+const emptyGuard = await refuseUnlessCiGreen(
+  oldGh("ok", exit1(NO_CHECKS)),
+  "/r",
+  PR,
+  "github",
+  { expectedHeadOid: HEAD, repoValue: "o/r" },
+);
+assert(
+  emptyGuard?.block === true && emptyGuard.reason.includes("no checks reported"),
+  `guard: a PR with no checks still blocks the merge (${emptyGuard?.reason})`,
+);
+
+const other = await gatherMergeEvidence(oldGh("ok", exit1("HTTP 403\n")), "/r", PR, "github");
+assert(
+  !other.ok && other.failureKind === "tooling",
+  `any other exit 1 stays a tooling refusal (${other.reason})`,
 );
 
 process.exit(exit);
