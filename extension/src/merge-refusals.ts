@@ -25,7 +25,7 @@
 
 /** The one merge shape the guard will check, quoted verbatim in every refusal. */
 export const ACCEPTED_MERGE_FORM =
-  "`gh [-R OWNER/REPO] pr merge [N] [flags]` or `glab [-R GROUP/REPO] mr merge [N] [flags]`, run on its own";
+  "`gh [-R OWNER/REPO] pr merge [N] [flags]`, `glab [-R GROUP/REPO] mr merge [N] [flags]` or `tehas-forge change merge [N] [flags]`, run on its own";
 
 /** The shapes the accepted form excludes — the "what to change" half. */
 const HOLD_FORM_TEXT = `the guard checks exactly one shape: ${ACCEPTED_MERGE_FORM}: no pipes, chains, substitutions, variables, wrappers (env/sudo/nice/time/exec/oo), \`bash -c\`, \`eval\`, \`gh api\`/curl REST or GraphQL merges, no request body read from a file, stdin or a shell expansion, no deferred \`--auto\` merge`;
@@ -66,7 +66,7 @@ function heldHow(code: string): string {
     case "brace-expansion":
       return "a brace pattern bash would expand sits beside a forge word, so the verb is not readable here";
     case "not-a-forge-command":
-      return "a forge word and a merge word appear together but the command does not begin with `gh` or `glab`, so it is not a merge the guard can check";
+      return "a forge word and a merge word appear together but the command does not begin with `gh`, `glab` or `tehas-forge`, so it is not a merge the guard can check";
     case "glab-auto-merge":
       return "the merge is a deferred auto-merge";
     case "quote-unbalanced":
@@ -135,8 +135,8 @@ export function renderHold(details: HoldDetails, held: string): { block: true; r
     details.kind === "unanalysable"
       ? "split it into simple commands, or run the forge read on its own"
       : details.kind === "not-a-merge"
-        ? "name the PR/MR number in the merge command (`gh pr merge <N>` / `glab mr merge <N> --auto-merge=false`); a read needs nothing from the guard"
-        : "run the merge as one plain `gh pr merge <N>` / `glab mr merge <N> --auto-merge=false`, on its own; run a read on its own";
+        ? "name the PR/MR number in the merge command (`gh pr merge <N>` / `glab mr merge <N> --auto-merge=false` / `tehas-forge change merge <N>`); a read needs nothing from the guard"
+        : "run the merge as one plain `gh pr merge <N>` / `glab mr merge <N> --auto-merge=false` / `tehas-forge change merge <N>`, on its own; run a read on its own";
   return {
     block: true,
     reason: `command held (not a merge): ${what} — ${details.reasonText}. ${why}; this hold is not a review gate, and the merge escape hatch would not unblock it. ${how}. The shape the guard does check is ${ACCEPTED_MERGE_FORM}. If this command is genuinely not a merge, report it as a false hold — the guard's classifier is the thing to fix, not the reviews. Held command: ${JSON.stringify(quote)}`,

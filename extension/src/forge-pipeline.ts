@@ -23,7 +23,7 @@
  * `truncated`, never as the shorter list: a caller handed a partial list it could
  * grade as complete is exactly the false green the page size exists to prevent.
  */
-import { mapGlPipelineJobs } from "./forge-mapping.ts";
+import { mapGlPipelineJobs } from "./forge-mapping-ci.ts";
 import type { NormalizedCICheck } from "./forge-types.ts";
 
 /** Run one forge command and map its stdout. The adapter's own `run`. */

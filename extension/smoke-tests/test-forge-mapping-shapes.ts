@@ -18,14 +18,13 @@
 import {
   mapGlIssue,
   mapGlMr,
-  mapGlPipelineJobs,
   mapGlRepo,
   mapGhIssue,
   mapGhPr,
   mapGhRepo,
-  mapGhRun,
   parsePrNumberFromResponse,
 } from "../src/forge-mapping.ts";
+import { mapGhRun, mapGlPipelineJobs } from "../src/forge-mapping-ci.ts";
 import { GH_REPO, GH_RUN_DONE, GL_JOBS, GL_MR, GL_PROJECT } from "./forge-fixtures.ts";
 
 let exitCode = 0;
@@ -139,6 +138,23 @@ async function main() {
     assert(run.id === 901, "id");
     assert(run.status === "COMPLETED", "status");
     assert(run.conclusion === "SUCCESS", "conclusion");
+    assert(
+      run.url === "https://github.com/acme/widget/actions/runs/901",
+      `url is the human page (html_url), not the api URL (${run.url})`,
+    );
+  });
+  await check("mapGhRun takes id, falls back to database_id, refuses neither", () => {
+    const modern = mapGhRun({ id: 902, status: "completed", conclusion: "success" });
+    assert(modern.id === 902, `id (${modern.id})`);
+    const legacy = mapGhRun({ database_id: 903, status: "completed" });
+    assert(legacy.id === 903, `database_id fallback (${legacy.id})`);
+    let threw = false;
+    try {
+      mapGhRun({ status: "completed" });
+    } catch {
+      threw = true;
+    }
+    assert(threw, "a row with neither id nor database_id is unreadable, not id 0");
   });
   await check("mapGhRepo normalizes", () => {
     const r = mapGhRepo(GH_REPO as Record<string, unknown>);

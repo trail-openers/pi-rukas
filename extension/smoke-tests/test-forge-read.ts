@@ -229,7 +229,10 @@ async function main(): Promise<void> {
   await check("a GitHub run with no failed job answers empty, not an error", async () => {
     const exec = mkExec({
       "/jobs": {
-        stdout: JSON_([{ id: 1, name: "build", status: "completed", conclusion: "success" }]),
+        stdout: JSON_({
+          total_count: 1,
+          jobs: [{ id: 1, name: "build", status: "completed", conclusion: "success" }],
+        }),
       },
       "--log-failed": { stdout: "should not be called" },
     });

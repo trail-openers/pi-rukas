@@ -14,6 +14,9 @@
  *     page size, and a reply that FILLS it says so in one plain line the child
  *     reads. The cap is the parent's, never a request field: a child that could
  *     raise it would be choosing how much of its own context a read spends.
+ *     The tehas backend answers a list read as one JSON OBJECT rather than an
+ *     array, so it carries its own truncation signal — the envelope's `more`
+ *     — and the same disclosure line rides on that boolean.
  *   - RAW-TEXT READS. `pr_diff` and `ci_run_log` answer the forge's own text
  *     rather than a mapped row set, so nothing between the CLI and the child's
  *     context bounded them: a generated lockfile's diff or a build's whole log
@@ -27,6 +30,7 @@
  */
 
 import { FORGE_LIST_LIMIT } from "../src/forge-commands.ts";
+import type { ForgeDetection } from "../src/forge-detect.ts";
 import { createForge } from "../src/forge.ts";
 import { FORGE_RAW_TEXT_CAP_BYTES, executeForgeRead } from "../src/forge-read-execute.ts";
 import {
@@ -36,6 +40,7 @@ import {
 } from "./forge-fixtures.ts";
 import { ghIssueRows, ghPrRows, glIssueRows, glMrRows } from "./lib/forge-list-rows.ts";
 import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
+import { mkTehasExec, tehasOkText } from "./lib/tehas-fake-forge.ts";
 
 const JSON_ = (v: unknown): string => JSON.stringify(v);
 const GH_DET = ghDetection("acme", "widget");
@@ -54,6 +59,18 @@ async function read(
   req: Record<string, unknown>,
 ): Promise<string> {
   return executeForgeRead(det, "/repo", req as never, {
+    buildForge: (d, o) => createForge(d, { execFn: exec.fn, cwd: o.cwd }),
+  });
+}
+
+const TEHAS_DET: ForgeDetection = { ...GH_DET, backend: "tehas" };
+
+/** Run one verb on the tehas backend, whose list answer is one envelope object. */
+function readTehas(
+  exec: ReturnType<typeof mkTehasExec>,
+  req: Record<string, unknown>,
+): Promise<string> {
+  return executeForgeRead(TEHAS_DET, "/repo", req as never, {
     buildForge: (d, o) => createForge(d, { execFn: exec.fn, cwd: o.cwd }),
   });
 }
@@ -141,6 +158,27 @@ async function main(): Promise<void> {
       );
     }
   });
+  await check(
+    "a tehas envelope list read discloses truncation through the envelope's own `more`",
+    async () => {
+      const truncated = tehasOkText({ tickets: [] }, { more: true });
+      const capped = await readTehas(mkTehasExec({ "ticket recent": { stdout: truncated } }), {
+        verb: "issue_list",
+      });
+      assert(
+        capped.endsWith(CAP_NOTE),
+        `an envelope saying more:true gains the array path's disclosure line (${JSON_(capped.slice(-70))})`,
+      );
+      const complete = tehasOkText({ tickets: [] }, { more: false });
+      const answer = await readTehas(mkTehasExec({ "ticket recent": { stdout: complete } }), {
+        verb: "issue_list",
+      });
+      assert(
+        answer === complete,
+        `more:false returns the envelope bytes unchanged (${JSON_(answer.slice(-70))})`,
+      );
+    },
+  );
 
   console.log("raw-text caps:");
   await check("a diff read past its cap keeps its head and names the bytes it dropped", async () => {
@@ -162,7 +200,10 @@ async function main(): Promise<void> {
   await check("a log read past its cap keeps its head and names the bytes it dropped", async () => {
     const exec = mkExec({
       "/jobs": {
-        stdout: JSON_([{ id: 1, name: "build", status: "completed", conclusion: "failure" }]),
+        stdout: JSON_({
+          total_count: 1,
+          jobs: [{ id: 1, name: "build", status: "completed", conclusion: "failure" }],
+        }),
       },
       "--log-failed": { stdout: `${"y".repeat(FORGE_RAW_TEXT_CAP_BYTES)}TAIL` },
     });

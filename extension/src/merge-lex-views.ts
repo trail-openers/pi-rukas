@@ -32,9 +32,14 @@
 
 /**
  * A merge verb even when the forge CLI runs under another name (`./g pr merge
- * 17`): `pr merge` / `mr merge` / `mr accept` (glab's alias).
+ * 17`, a `tf` symlink running the tehas CLI): `pr merge` / `mr merge` /
+ * `mr accept` (glab's alias) and `change merge` (tehas-forge's verb pair).
+ * Every branch keeps the same boundary discipline — the pair must start at a
+ * non-word boundary and end at one — so `changelog merge` and `change the
+ * merge` are not a pair, exactly as `prmerge` and `xpr merge` are not.
  */
-export const VERB_PAIR = /(?:^|[^a-z0-9_])[pm]r\s+(?:merge|accept)(?![a-z0-9_])/i;
+export const VERB_PAIR =
+  /(?:^|[^a-z0-9_])(?:[pm]r\s+(?:merge|accept)|change\s+merge)(?![a-z0-9_])/i;
 
 /** The words that name a merge: the bare noun, and each forge's API name for one. */
 export const MERGE_WORD =
@@ -42,7 +47,7 @@ export const MERGE_WORD =
 
 /** A word that puts the command next to a forge: a forge CLI, an HTTP client, a script runner, a forge host. */
 export const FORGE_WORD =
-  /(?:^|[^a-z0-9_])(?:gh|glab|hub|curl|wget|https?|python3?|node|bun|deno|ruby|perl)(?![a-z0-9_])|api\.github\.com|gitlab|octokit/i;
+  /(?:^|[^a-z0-9_])(?:gh|glab|hub|tehas-forge|curl|wget|https?|python3?|node|bun|deno|ruby|perl)(?![a-z0-9_])|api\.github\.com|gitlab|octokit/i;
 
 /** An HTTP client, whether or not it is aimed at a forge. */
 export const HTTP_CLIENT = /(?:^|[^a-z0-9_])(?:curl|wget|https?|httpie)(?![a-z0-9_])/i;

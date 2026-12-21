@@ -10,6 +10,8 @@
  * tidied: reword one and the shape it pins stops being covered.
  */
 
+import { FULL_OID, TEHAS_ACCEPTED, TEHAS_CODES, TEHAS_REFUSED } from "./merge-allowlist-tehas.ts";
+
 /**
  * A long forge-naming command past the bound, built here so the row above and
  * the tests read the same fixture. `--subject` keeps the words inside the
@@ -43,14 +45,6 @@ export function longReadCommands(): string[] {
 
 /** `[command, forge, prNumber, repo]` — every form the reader accepts. */
 export type AcceptedRow = [string, "github" | "gitlab", number | undefined, string | undefined];
-
-/**
- * #1533 — a full 40-char head OID, the shape the driver pins with. The
- * pre-existing rows used the `abc123` token, which only proves the flag is
- * known; the driver emits a full SHA and a guard that rejected one would be a
- * merge that cannot happen.
- */
-export const FULL_OID = "0123456789abcdef0123456789abcdef01234567";
 
 export const ACCEPTED: AcceptedRow[] = [
   ["gh pr merge 17", "github", 17, undefined],
@@ -133,6 +127,7 @@ export const ACCEPTED: AcceptedRow[] = [
   ["glab -R group/sub/proj mr merge 12 --auto-merge=false", "gitlab", 12, "group/sub/proj"],
   ["glab --repo g/p mr merge 3 --auto-merge=false", "gitlab", 3, "g/p"],
   ["glab mr merge 3 -R a/b --auto-merge=false", "gitlab", 3, "a/b"],
+  ...TEHAS_ACCEPTED,
 ];
 
 /**
@@ -329,6 +324,7 @@ export const REFUSED: string[] = [
   "glab mr merge 12 -m --auto-merge=false",
   "glab mr merge 12 --sha --auto-merge=false",
   "glab mr merge 12 --message=--auto-merge=false",
+  ...TEHAS_REFUSED,
   // REST, GraphQL, other clients — refused whatever the method.
   //
   // `hubcli` stays held for the reason it was held before #2390: the trigger's
@@ -406,6 +402,7 @@ export const CODES: Array<[string, string, string?]> = [
   // exempt, so a merge word cannot be smuggled through the one exempt verb
   // whose argument reaches the forge verbatim.
   ['gh pr create --title x --body "gh pr merge 12"', "not-pr-merge", "expected `pr merge` here"],
+  ...TEHAS_CODES,
 ];
 
 /**
